@@ -7,7 +7,10 @@
  * Which definition (the order every spawn uses, src/lib/mcp-store.ts): the dreamcontext stores
  * (`syncImports` once per client, then `storeServers`: Settings and account sandboxes included),
  * then the machine's `~/.claude.json`, then the project's `.mcp.json`, which needs the OWNER's
- * pin first (`mcp_needs_owner_ok`; changed since → `mcp_definition_changed`). A name the owner
+ * pin first (`mcp_needs_owner_ok`; changed since → `mcp_definition_changed`). An app installed
+ * from someone else needs that pin for EVERY source ({@link mcpNeedsPin}): its install card no
+ * longer lists its MCP servers (owner, 2026-11-26: "Kalksın, kullanım anındaki onay yeter"), so
+ * this is the approval at use. A name the owner
  * removed in Settings (`removedInApp`) falls through to nothing. Only names in the manifest's
  * `mcp` list are reachable.
  *
@@ -72,6 +75,17 @@ export function resolveMcpDefinition(projectRoot: string, name: string, home: st
 
 // ─── pins (.mcp.json definitions the owner approved, per app) ───────────────────────
 
+/** Whether a server needs the owner's per-app pin: a project `.mcp.json` one, or any for an installed app. */
+export function mcpNeedsPin(source: McpSource, installed: boolean): boolean {
+  return source === 'project' || installed;
+}
+
+/** The pin of one reviewed definition: 'ok', 'missing' or 'changed' (approved, then edited). */
+export function pinState(home: string, appHash: string, name: string, def: ReviewedMcp): 'ok' | 'missing' | 'changed' {
+  const pin = readPins(home, appHash).servers[name];
+  return !pin ? 'missing' : pin.hash === mcpHash(def) ? 'ok' : 'changed';
+}
+
 export function pinsPath(home: string, appHash: string): string {
   if (!/^[0-9a-f]{16}$/.test(appHash)) throw new Error('bad app hash');
   return join(appsHome(home), 'mcp-pins', `${appHash}.json`);
@@ -105,6 +119,14 @@ export function removePins(home: string, appHash: string): void {
   try { rmSync(pinsPath(home, appHash), { force: true }); } catch { /* none */ }
 }
 
+/** An installed app may use `name`: it resolves, reads cleanly and the owner's pin matches it. */
+export function mcpPinnedForInstalled(home: string, projectRoot: string, appHash: string, name: string): boolean {
+  const hit = resolveMcpDefinition(projectRoot, name, home);
+  if (!hit) return false;
+  const r = reviewMcpDefinition(hit.raw);
+  return r.ok && pinState(home, appHash, name, r.def) === 'ok';
+}
+
 // ─── expansion ──────────────────────────────────────────────────────────────────────
 
 function appEnv(appRoot: string): Record<string, string> {
@@ -135,7 +157,7 @@ export interface ResolvedMcp {
 }
 
 /** Resolve, gate (manifest list, pins) and expand one server for one app. */
-export function prepareMcp(opts: { home?: string; projectRoot: string; appRoot: string; appHash: string; allowed: readonly string[]; name: string }): ResolvedMcp {
+export function prepareMcp(opts: { home?: string; projectRoot: string; appRoot: string; appHash: string; allowed: readonly string[]; name: string; installed?: boolean }): ResolvedMcp {
   const home = opts.home ?? homedir();
   if (!opts.allowed.includes(opts.name)) throw new McpBridgeError('mcp_not_in_manifest', `"${opts.name}" is not in the app manifest's mcp list.`);
   const hit = resolveMcpDefinition(opts.projectRoot, opts.name, home);
@@ -143,10 +165,11 @@ export function prepareMcp(opts: { home?: string; projectRoot: string; appRoot: 
   const reviewed = reviewMcpDefinition(hit.raw);
   if (!reviewed.ok) throw new McpBridgeError(reviewed.code, reviewed.message);
   const def = reviewed.def;
-  if (hit.source === 'project') {
-    const pin = readPins(home, opts.appHash).servers[opts.name];
-    if (!pin) throw new McpBridgeError('mcp_needs_owner_ok', `The owner has not approved "${opts.name}" from .mcp.json for this app yet (Apps card → approve in the notch).`);
-    if (pin.hash !== mcpHash(def)) throw new McpBridgeError('mcp_definition_changed', `"${opts.name}" in .mcp.json changed since the owner approved it; it needs a new approval.`);
+  if (mcpNeedsPin(hit.source, opts.installed === true)) {
+    const where = hit.source === 'project' ? ' from .mcp.json' : '';
+    const st = pinState(home, opts.appHash, opts.name, def);
+    if (st === 'missing') throw new McpBridgeError('mcp_needs_owner_ok', `The owner has not approved "${opts.name}"${where} for this app yet (Apps card → approve in the notch).`);
+    if (st === 'changed') throw new McpBridgeError('mcp_definition_changed', `"${opts.name}"${where} changed since the owner approved it; it needs a new approval.`);
   }
   const vars = appEnv(opts.appRoot);
   const ex = (v: string) => expandVars(v, vars);
@@ -248,14 +271,14 @@ async function open(client: Client, projectRoot: string, r: ResolvedMcp, deps: C
 /** Call `tool` on `server` for this app. `syncImports` runs once per app per process. */
 export async function callMcpTool(opts: {
   home?: string; projectRoot: string; appRoot: string; appHash: string; allowed: readonly string[];
-  server: string; tool: string; args: Record<string, unknown>; deps?: ConnectDeps;
+  server: string; tool: string; args: Record<string, unknown>; deps?: ConnectDeps; installed?: boolean;
 }): Promise<{ result: unknown; secrets: Array<{ key: string; value: string }> }> {
   const home = opts.home ?? homedir();
   if (!synced.has(opts.appHash)) {
     synced.add(opts.appHash);
     try { syncImports(home, opts.projectRoot); } catch { /* the stores as they are */ }
   }
-  const r = prepareMcp({ home, projectRoot: opts.projectRoot, appRoot: opts.appRoot, appHash: opts.appHash, allowed: opts.allowed, name: opts.server });
+  const r = prepareMcp({ home, projectRoot: opts.projectRoot, appRoot: opts.appRoot, appHash: opts.appHash, allowed: opts.allowed, name: opts.server, installed: opts.installed });
   const client = await connect(opts.appHash, opts.projectRoot, r, opts.deps ?? {});
   const result = await client.callTool({ name: opts.tool, arguments: opts.args });
   return { result, secrets: r.secrets };

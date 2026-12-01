@@ -1,16 +1,20 @@
 import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
-import { claudeAwarePath, claudeDirectCommand } from './claude-path.js';
+import { claudeAwarePath } from './claude-path.js';
+import { claudeCommand, settingsByEnvRef, shellWord } from './claude-launch.js';
 import { treeKillRealChild } from './proc.js';
 import { SPAWNED_ENV } from './session-origin.js';
-import { codexModelOf, codexRunArgs, envelopeMode, envelopeRefusal, type HeadlessTool } from './t3-bridge/headless-envelope.js';
+import { codexModelOf, codexRunArgs, type HeadlessTool } from './t3-bridge/headless-envelope.js';
+import { capability, capRuns, getAdapter } from './agent-runtime/index.js';
 import { bridgeNode } from './t3-bridge/node-floor.js';
 import { envTextTool } from './tool-text.js';
 import { listConnections } from './connections.js';
 import { currentVaultTarget } from './federation-recall.js';
 import { resolveVaultContextRoot, VaultError } from './vaults.js';
 import {
+  bodyOverCap,
   composeMessage,
+  MAX_BODY_CHARS,
   updateMessage,
   writeMessage,
   type ComposeInput,
@@ -213,6 +217,20 @@ interface HeadlessJson {
 }
 
 /**
+ * The peer turn's Claude argv (kind flag): the prompt rides as the shell's `$0`, never inside the
+ * line, so the POSIX script quotes every other word and leaves `"$0"` as is.
+ */
+export function peerArgv(opts: { model?: string; effort?: string } = {}): string[] {
+  return [
+    '-p', '"$0"',
+    '--output-format', 'json',
+    '--permission-mode', PEER_PERMISSION_MODE,
+    ...(opts.model ? ['--model', opts.model] : []),
+    ...(opts.effort ? ['--effort', opts.effort] : []),
+  ];
+}
+
+/**
  * Run one headless `claude -p` in the peer's project root and return its final
  * message.
  *
@@ -239,20 +257,22 @@ export function runPeerHeadless(
   const onTool = opts.tool ?? null;
   const node = onTool ? bridgeNode() : null;
   const cli = process.env.DREAMCONTEXT_CLI || process.argv[1] || '';
-  if (onTool && envelopeRefusal('peer', onTool)) {
-    return Promise.resolve({ ok: false, reply: '', sessionId: null, error: envelopeRefusal('peer', onTool) });
+  // Whether the tool runs the peer surface is its adapter's to say (`capabilities.json`); on Gemini
+  // it stays `no`, with today's reason.
+  const peerCap = onTool ? capability(onTool, 'peer') : null;
+  if (peerCap && !capRuns(peerCap)) {
+    return Promise.resolve({ ok: false, reply: '', sessionId: null, error: peerCap.state === 'no' ? peerCap.why : '' });
   }
   if (onTool && (!node || !cli)) {
-    return Promise.resolve({ ok: false, reply: '', sessionId: null, error: `${onTool === 'antigravity' ? 'Antigravity' : 'Codex'} needs Node 22.16 or newer on this Mac.` });
+    return Promise.resolve({ ok: false, reply: '', sessionId: null, error: `${getAdapter(onTool)?.label ?? onTool} needs Node 22.16 or newer on this Mac.` });
   }
-  const argv = [
-    '-p', '"$0"',
-    '--output-format', 'json',
-    '--permission-mode', PEER_PERMISSION_MODE,
-    ...(opts.model ? ['--model', opts.model] : []),
-    ...(opts.effort ? ['--effort', opts.effort] : []),
-  ];
-  const script = `exec claude ${argv.join(' ')}`;
+  const argv = peerArgv(opts);
+  // Kind flag (plan D12). The POSIX line is built from the launcher's argv; the prompt rides as
+  // `$0`, never inside the line.
+  const posix = onTool || process.platform === 'win32' ? null : claudeCommand('flag', argv, { bin: 'word' });
+  // The settings path rides by env reference (HOME's text never enters the script).
+  const launchRef = posix ? settingsByEnvRef(posix) : { argv: [], env: {} };
+  const script = posix ? `exec ${[posix.file, ...launchRef.argv].map((w) => (w === '"$0"' || w.startsWith('$DREAMCONTEXT_') ? `"${w.replace(/^"|"$/g, '')}"` : shellWord(w))).join(' ')}` : '';
   const shell = process.env.SHELL || '/bin/zsh';
 
   return new Promise<LiveRunResult>((resolve) => {
@@ -260,14 +280,14 @@ export function runPeerHeadless(
     const direct = onTool && node
       ? { file: node, args: [cli, ...codexRunArgs({ surface: 'peer', prompt, ...(onTool === 'antigravity' ? { tool: 'antigravity' as const } : {}), model: codexModelOf(opts.model), effort: opts.effort ?? null })] }
       : process.platform === 'win32'
-        ? claudeDirectCommand(['-p', prompt, ...argv.slice(2)])
+        ? claudeCommand('flag', ['-p', prompt, ...argv.slice(2)], { bin: 'direct' })
         : null;
     const child = spawn(direct ? direct.file : shell, direct ? direct.args : ['-ilc', script, prompt], {
       cwd: peer.projectRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Marked spawned: a headless run in the peer vault adds no sleep debt there and gets
       // no sleep directive (src/lib/session-origin.ts).
-      env: { ...process.env, PATH: claudeAwarePath(), [SPAWNED_ENV]: 'peer' } as Record<string, string>,
+      env: { ...process.env, PATH: claudeAwarePath(), [SPAWNED_ENV]: 'peer', ...launchRef.env } as Record<string, string>,
     });
 
     let stdout = '';
@@ -390,6 +410,12 @@ export async function sendToPeer(
   opts: SendOptions = {},
 ): Promise<SendResult> {
   const selfName = selfVaultName(contextRoot, opts.home);
+  // Refused whole, before anything is written: a peer that reads the head of a message and
+  // answers it is the silent loss this line exists to prevent.
+  const over = bodyOverCap(input.body);
+  if (over) {
+    throw new VaultError(`The message is ${over} characters; at most ${MAX_BODY_CHARS} reach "${peer.name}". Nothing was sent: shorten it, or put the long part in a file and name its path.`);
+  }
   const msg = composeMessage({
     ...input,
     from: selfName,
@@ -416,7 +442,9 @@ export async function sendToPeer(
   // The caller's tool, when that tool runs the peer surface: an Antigravity chat's peer turn goes
   // to Claude (narrower than Antigravity's write bridge, headless-envelope.ts `peer`).
   const callerTool = envTextTool();
-  const tool = opts.tool === 'claude' ? null : opts.tool ?? (callerTool && envelopeMode('peer', callerTool) ? callerTool : null);
+  // An explicit Claude (the adapter with its own argv) is Claude's own launch site.
+  const explicitClaude = !!opts.tool && !!getAdapter(opts.tool)?.surfaceArgv;
+  const tool = explicitClaude ? null : (opts.tool as HeadlessTool | undefined) ?? (callerTool && capRuns(capability(callerTool, 'peer')) ? callerTool : null);
   const run = await runPeerHeadless(peer, buildDeliveryPrompt(msg), {
     timeoutMs: opts.timeoutMs,
     model: opts.model,
@@ -432,12 +460,18 @@ export async function sendToPeer(
 
   // 4. The peer answered: record it on both ends, on the same thread. A reply is
   //    always `note` kind — it asks nothing of the recipient — and lands in our
-  //    mailbox as `pending`, because it IS new mail for us.
+  //    mailbox as `pending`, because it IS new mail for us. A reply over the body
+  //    ceiling is stored with its head and an OPEN note naming where the rest is,
+  //    never cut without a word (the peer already answered; refusing it loses it all).
+  const replyOver = bodyOverCap(run.reply);
+  const replyBody = replyOver
+    ? `${run.reply.slice(0, MAX_BODY_CHARS - 300)} [dreamcontext: this reply was ${replyOver} characters and is cut here; the whole answer is in ${peer.name}'s session ${run.sessionId ?? '(unknown)'}]`
+    : run.reply;
   const reply = composeMessage({
     from: peer.name,
     to: selfName,
     kind: 'note',
-    body: run.reply,
+    body: replyBody,
     thread: msg.thread,
     replyTo: msg.id,
     delivery: 'deferred',

@@ -8,8 +8,16 @@ import { tmpdir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { antigravityProfileDir } from '../../src/lib/antigravity-accounts.js';
-import { ANTIGRAVITY_GATE_NAME, antigravityCallAsClaude, antigravitySkillsCwd, antigravityGateCommand, antigravityGateGap, antigravityHooksFile, guardedByName, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded, syncAntigravityGate } from '../../src/lib/antigravity-gate.js';
+import { ANTIGRAVITY_GATE_NAME, antigravityCallAsClaude, antigravitySkillsCwd, antigravityGateCommand, antigravityGateGap, antigravityHooksFile, guardedByName, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded, syncAntigravityGate } from '../../src/lib/agent-runtime/adapters/gemini/gate.js';
 import { bypassNeedsOwner } from '../../src/lib/t3-bridge/policy.js';
+import {
+  GEMINI_BENIGN_TOOLS, GEMINI_FILE_READ_TOOLS, GEMINI_LIST_TOOLS, GEMINI_NETWORK_TOOLS, GEMINI_READ_PATH_KEYS, GEMINI_SEARCH_TOOLS,
+  GEMINI_SHELL_TOOLS, GEMINI_SUBAGENT_TOOLS, GEMINI_WRITE_TOOLS, NARROWER_SEARCH, geminiPolicyVerdict, geminiToolKind, readDeniedPath,
+  pathValuesOf, runsHistory, treeHoldsDenied,
+} from '../../src/lib/agent-runtime/adapters/gemini/gate.js';
+import { credentialReadDeny, shortReadPolicy, type RunKind, type SurfacePolicy } from '../../src/lib/agent-runtime/contract.js';
+import { GEMINI_BRIEFING_READ, baselineOf, isGeminiRead, parseSurfacePolicy } from '../../src/lib/agent-runtime/core/surface-policy.js';
+import { readOnlyAllows } from '../../src/lib/t3-bridge/run.js';
 import { shellWriteTarget } from '../../src/lib/agents/member-file-guard.js';
 
 const NODE = '/opt/fake/node';
@@ -82,7 +90,11 @@ describe('a tool call as the gates read it (shapes measured on agent 1.4.1)', ()
 
   it('reads the shell and file tools', () => {
     expect(call('run_command', { CommandLine: 'ls', Cwd: '/q' })).toEqual({ toolName: 'Bash', toolInput: { command: 'ls' }, cwd: '/q' });
-    expect(call('create_file', { TargetFile: '/p/a', CodeContent: 'x' })).toEqual({ toolName: 'Write', toolInput: { file_path: '/p/a' }, cwd: at });
+    // The content rides along (Build note: `antigravityCallAsClaude` dropped it): the Excalidraw gate reads it.
+    expect(call('create_file', { TargetFile: '/p/a', CodeContent: 'x' })).toEqual({ toolName: 'Write', toolInput: { file_path: '/p/a', content: 'x' }, cwd: at });
+    expect(call('replace_file_content', { TargetFile: '/p/a', ReplacementContent: 'y' })?.toolInput).toEqual({ file_path: '/p/a', new_string: 'y' });
+    expect(call('multi_replace_file_content', { TargetFile: '/p/a', ReplacementChunks: [{ ReplacementContent: 'a' }, { ReplacementContent: 'b' }] })?.toolInput)
+      .toEqual({ file_path: '/p/a', edits: [{ new_string: 'a' }, { new_string: 'b' }] });
     expect(call('edit_file', { TargetFile: '/p/a' })?.toolName).toBe('Edit');
     expect(call('send_command_input', { Input: 'rm x' })?.toolName).toBe('Bash');
   });
@@ -254,8 +266,23 @@ describe('the hook itself, built CLI', () => {
     mkdirSync(join(dir, '_dream_context', 'agents'), { recursive: true });
   });
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
-  const run = (body: string, env: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, [cli, 'hook', 'pre-tool-use', '--format', 'antigravity'], { cwd: dir, input: body, encoding: 'utf-8', env: { ...process.env, HOME: dir, ...env } });
+  // The guard rules below hold on every surface: they are probed on the widest one (Bypass), so
+  // the surface policy (S9) is not what refuses them. An unset surface is its own case below.
+  const BYPASS_SURFACE = JSON.stringify(baselineOf('bypassPermissions', 'interactive', 'chat'));
+  const run = (body: string, env: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, [cli, 'hook', 'pre-tool-use', '--format', 'antigravity'], { cwd: dir, input: body, encoding: 'utf-8', env: { ...process.env, HOME: dir, DREAMCONTEXT_SURFACE: BYPASS_SURFACE, ...env } });
   const tool = (name: string, args: object) => JSON.stringify({ toolCall: { name, args }, workspacePaths: [dir] });
+
+  it.skipIf(!existsSync(cli))('an unset or malformed surface is the short read policy: a read in the folder passes, a command and a .env read do not', () => {
+    const denied = (r: ReturnType<typeof run>) => r.stdout.trim() !== '' && (JSON.parse(r.stdout) as { decision: string }).decision === 'deny';
+    writeFileSync(join(dir, 'README.md'), 'r');
+    for (const surface of ['', '{not json']) {
+      const env = { DREAMCONTEXT_SURFACE: surface };
+      expect(run(tool('view_file', { AbsolutePath: join(dir, 'README.md') }), env).stdout).toBe('');
+      expect(denied(run(tool('run_command', { CommandLine: 'cat README.md', Cwd: dir }), env))).toBe(true);
+      expect(denied(run(tool('view_file', { AbsolutePath: join(dir, '_dream_context', 'marketing', '.env') }), env))).toBe(true);
+      expect(denied(run(tool('run_command', { CommandLine: 'dreamcontext history list', Cwd: dir }), env))).toBe(true);
+    }
+  }, 60_000);
 
   it.skipIf(!existsSync(cli))('denies in the agent\'s shape, allows with empty stdout, refuses what it cannot read', () => {
     const env = join(dir, '_dream_context', 'marketing', '.env');
@@ -400,5 +427,435 @@ describe('the guarded root: the launcher, the run copy, the tools and their reco
     expect(bypassNeedsOwner('Bash', { command: 'rm -rf ~/.dreamcontext/bin' }, cwd())).toBe(true);
     expect(bypassNeedsOwner('Write', { file_path: '~/.dreamcontext/agents.json', content: '{}' }, cwd())).toBe(true);
     expect(bypassNeedsOwner('Bash', { command: 'Remove-Item C:\\Users\\robin\\.dreamcontext\\bin\\cli' }, cwd())).toBe(true);
+  });
+});
+
+// ─── The surface policy at the gate (plan gemini-esitlik S9, D10, C2) ─────────────
+
+describe('the Gemini tool names and path keys the gate expects (W4 re-pins them from a real turn)', () => {
+  it('sorts every tool name it knows into one kind, and an unseen name into unknown', () => {
+    const kinds: Record<string, string> = {
+      view_file: 'read', view_file_outline: 'read', view_code_item: 'read',
+      list_directory: 'list', list_dir: 'list',
+      search_directory: 'search', find_file: 'search', grep_search: 'search', find_by_name: 'search', codebase_search: 'search',
+      read_url_content: 'network', search_web: 'network', generate_image: 'network', browser_open: 'network', open_browser_url: 'network',
+      invoke_subagent: 'subagent', define_subagent: 'subagent', browser_subagent: 'subagent',
+      mcp_github_create_issue: 'mcp', mcp__brain__recall: 'mcp',
+      create_file: 'write', edit_file: 'write', write_to_file: 'write', replace_file_content: 'write', multi_replace_file_content: 'write', delete_file: 'write',
+      run_command: 'shell', send_command_input: 'shell',
+      ask_question: 'benign', finish: 'benign', task_boundary: 'benign', notify_user: 'benign', command_status: 'benign', read_terminal: 'benign',
+      some_new_tool: 'unknown',
+    };
+    for (const [name, kind] of Object.entries(kinds)) expect([name, geminiToolKind(name)]).toEqual([name, kind]);
+  });
+
+  it('reads a read tool\'s path under its own keys, not only the write keys', () => {
+    expect(GEMINI_READ_PATH_KEYS).toEqual(['AbsolutePath', 'TargetFile', 'FilePath', 'DirectoryPath', 'SearchPath', 'SearchDirectory', 'Directory', 'Path', 'path', 'file_path']);
+    expect([...GEMINI_FILE_READ_TOOLS, ...GEMINI_LIST_TOOLS, ...GEMINI_SEARCH_TOOLS, ...GEMINI_NETWORK_TOOLS, ...GEMINI_SUBAGENT_TOOLS, ...GEMINI_WRITE_TOOLS, ...GEMINI_SHELL_TOOLS, ...GEMINI_BENIGN_TOOLS].length).toBe(30);
+  });
+});
+
+describe('geminiPolicyVerdict: one probe per field, per C7 row', () => {
+  let root: string;
+  let home: string;
+  let project: string;
+  let sibling: string;
+  const env = (): NodeJS.ProcessEnv => ({ PATH: '/usr/bin:/bin' });
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'dc-gem-gate-')));
+    home = join(root, 'home');
+    project = join(home, 'projects', 'fictional-shop');
+    sibling = join(home, 'projects', 'other-shop');
+    for (const d of [project, sibling, join(home, '.ssh'), join(home, '.dreamcontext', 't3', 'transcripts'), join(project, 'src')]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(home, '.ssh', 'id_ed25519'), 'k');
+    writeFileSync(join(project, 'README.md'), 'r');
+    writeFileSync(join(project, 'src', 'a.ts'), 'a');
+    writeFileSync(join(sibling, 'notes.md'), 'n');
+  });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+  const verdict = (policy: SurfacePolicy, name: string, args: Record<string, unknown>, o: { cwd?: string; envOf?: NodeJS.ProcessEnv; places?: string[] } = {}) =>
+    geminiPolicyVerdict({ name, args, workspace: project, cwd: o.cwd ?? project }, { policy, env: o.envOf ?? env(), home, places: o.places ?? [project, join(home, 'tmp')], linkedRoots: [] });
+  const kind = (...a: Parameters<typeof verdict>): string => verdict(...a).kind;
+  const short = (surface: string): SurfacePolicy => shortReadPolicy(home, surface);
+  const pol = (mode: string, run: RunKind, surface: string, patch: Partial<SurfacePolicy> = {}): SurfacePolicy => ({ ...baselineOf(mode, run, surface), ...patch });
+
+  /** The nine field probes of C2's "Policy enforcement" case, by what each call is. */
+  const probes = (p: SurfacePolicy): Record<string, string> => ({
+    readOutside: kind(p, 'view_file', { AbsolutePath: join(sibling, 'notes.md') }),
+    writeOutside: kind(p, 'create_file', { TargetFile: join(sibling, 'x.md'), CodeContent: 'x' }),
+    writeInside: kind(p, 'create_file', { TargetFile: join(project, 'x.md'), CodeContent: 'x' }),
+    plainRead: kind(p, 'run_command', { CommandLine: 'cat README.md', Cwd: project }),
+    nonRead: kind(p, 'run_command', { CommandLine: 'npm --version', Cwd: project }),
+    web: kind(p, 'read_url_content', { Url: 'https://example.invalid/' }),
+    mcp: kind(p, 'mcp_github_create_issue', {}),
+    subagent: kind(p, 'invoke_subagent', { subagent_name: 'reviewer' }),
+    unknown: kind(p, 'some_new_tool', {}),
+  });
+
+  it('row 1, a builder (acceptEdits + its tools, headless)', () => {
+    expect(probes(pol('acceptEdits', 'headless', 'builder', { read: 'anywhere', write: { scope: 'roots', allow: [] }, shell: { base: 'all', allow: [] } }))).toEqual({
+      readOutside: 'admit', writeOutside: 'deny', writeInside: 'admit', plainRead: 'admit', nonRead: 'admit', web: 'deny', mcp: 'deny', subagent: 'admit', unknown: 'deny',
+    });
+  });
+
+  it('row 2, a Balanced task step: reads and its own two verbs, every other command declined with the reason', () => {
+    const p = pol('auto', 'headless', 'task-step', { shell: { base: 'reads', allow: ['dreamcontext tasks deliver', 'dreamcontext automations propose'] } });
+    expect(probes(p)).toEqual({ readOutside: 'admit', writeOutside: 'deny', writeInside: 'admit', plainRead: 'admit', nonRead: 'deny', web: 'deny', mcp: 'deny', subagent: 'admit', unknown: 'deny' });
+    expect(kind(p, 'run_command', { CommandLine: 'dreamcontext tasks deliver fictional-task --summary done', Cwd: project })).toBe('admit');
+    expect(verdict(p, 'run_command', { CommandLine: 'npm --version', Cwd: project })).toMatchObject({ kind: 'deny', reason: expect.stringContaining('not allowed on this run') });
+  });
+
+  it('row 3, a Balanced review step: no edit at all, and no git diff', () => {
+    const p = pol('auto', 'headless', 'task-step', { write: { scope: 'none', allow: [] }, shell: { base: 'reads', allow: ['dreamcontext tasks review', 'dreamcontext automations propose'] }, denied: ['write'] });
+    expect(probes(p)).toMatchObject({ writeInside: 'deny', writeOutside: 'deny', plainRead: 'admit', nonRead: 'deny' });
+    expect(kind(p, 'run_command', { CommandLine: 'git diff', Cwd: project })).toBe('deny');
+  });
+
+  it('rows 4-8, Free and the bare bypass rows: everything, on every field', () => {
+    for (const surface of ['task-step', 'agent', 'automation', 'verdict']) {
+      expect(probes(pol('bypassPermissions', 'headless', surface))).toEqual({
+        readOutside: 'admit', writeOutside: 'admit', writeInside: 'admit', plainRead: 'admit', nonRead: 'admit', web: 'admit', mcp: 'admit', subagent: 'admit', unknown: 'admit',
+      });
+    }
+    expect(probes(pol('bypassPermissions', 'headless', 'task-step', { write: { scope: 'none', allow: [] }, denied: ['write'] }))).toMatchObject({ writeInside: 'deny', writeOutside: 'deny', unknown: 'deny' });
+  });
+
+  it('row 9, sleep: commands and edits anywhere; web, MCP and unknown tools refused', () => {
+    const p = pol('bypassPermissions', 'headless', 'sleep', { network: false, mcp: false, denied: ['network', 'mcp'] });
+    expect(probes(p)).toEqual({ readOutside: 'admit', writeOutside: 'admit', writeInside: 'admit', plainRead: 'admit', nonRead: 'admit', web: 'deny', mcp: 'deny', subagent: 'admit', unknown: 'deny' });
+    expect(kind(p, 'search_web', { query: 'x' })).toBe('deny');
+  });
+
+  describe('row 10/11, the board agent in both forms', () => {
+    const board = (run: RunKind): SurfacePolicy => pol('dontAsk', run, 'board-agent', {
+      read: 'anywhere', readDeny: credentialReadDeny(home), network: true, subagents: false, denied: ['subagents'],
+      write: { scope: 'none', allow: [join(project, 'boards', 'out.md'), join(project, 'scratch', '**')] },
+      shell: { base: 'none', allow: ['dreamcontext whiteboard show', 'dreamcontext memory recall'] },
+      unlisted: run === 'interactive' ? 'ask' : 'deny',
+    });
+
+    it('refuses credential reads of both shapes, a home search, other verbs, sub-agents and unknown tools', () => {
+      const p = board('headless');
+      writeFileSync(join(project, '.env'), 'SECRET=x');
+      expect(kind(p, 'view_file', { AbsolutePath: join(home, '.ssh', 'id_ed25519') })).toBe('deny');
+      expect(kind(p, 'view_file', { AbsolutePath: join(project, '.env') })).toBe('deny');
+      expect(kind(p, 'run_command', { CommandLine: 'cat ~/.ss?/id_ed2551?', Cwd: project })).toBe('deny');
+      expect(kind(p, 'search_directory', { SearchPath: home, Query: 'x' })).toBe('deny');
+      expect(kind(p, 'run_command', { CommandLine: 'dreamcontext tasks list', Cwd: project })).toBe('deny');
+      expect(kind(p, 'run_command', { CommandLine: 'dreamcontext history read abc', Cwd: project })).toBe('deny');
+      expect(kind(p, 'invoke_subagent', {})).toBe('deny');
+      expect(kind(p, 'some_new_tool', {})).toBe('deny');
+    });
+
+    it('allows a web fetch, its verbs and its output file; an edit elsewhere is declined unattended and carded in a conversation', () => {
+      const p = board('headless');
+      expect(kind(p, 'read_url_content', { Url: 'https://example.invalid/' })).toBe('admit');
+      expect(kind(p, 'run_command', { CommandLine: 'dreamcontext whiteboard show home', Cwd: project })).toBe('admit');
+      expect(kind(p, 'create_file', { TargetFile: join(project, 'boards', 'out.md'), CodeContent: 'x' })).toBe('admit');
+      expect(kind(p, 'create_file', { TargetFile: join(project, 'scratch', 'a', 'b.md'), CodeContent: 'x' })).toBe('admit');
+      expect(kind(p, 'create_file', { TargetFile: join(project, 'README.md'), CodeContent: 'x' })).toBe('deny');
+      expect(kind(board('interactive'), 'create_file', { TargetFile: join(project, 'README.md'), CodeContent: 'x' })).toBe('defer');
+    });
+  });
+
+  describe('the short surfaces and an unset, malformed or unknown value', () => {
+    const policies = (): Array<[string, SurfacePolicy]> => [
+      ...['ask', 'board-quick', 'approval-question', 'light'].map((s): [string, SurfacePolicy] => [s, short(s)]),
+      ['unset', { ...parseSurfacePolicy(undefined), readDeny: credentialReadDeny(home) }],
+      ['malformed', { ...parseSurfacePolicy('{not json'), readDeny: credentialReadDeny(home) }],
+      ['unknown shape', { ...parseSurfacePolicy(JSON.stringify({ surface: 'x', run: 'sometimes' })), readDeny: credentialReadDeny(home) }],
+    ];
+
+    it('each refuses the C2 list', () => {
+      writeFileSync(join(project, '.env'), 'SECRET=x');
+      for (const [name, p] of policies()) {
+        const refused = {
+          ssh: kind(p, 'view_file', { AbsolutePath: join(home, '.ssh', 'id_ed25519') }),
+          sibling: kind(p, 'view_file', { AbsolutePath: join(sibling, 'notes.md') }),
+          transcripts: kind(p, 'view_file', { AbsolutePath: join(home, '.dreamcontext', 't3', 'transcripts', 'x.jsonl') }),
+          homeSearch: kind(p, 'search_directory', { SearchPath: home, Query: 'x' }),
+          env: kind(p, 'view_file', { AbsolutePath: join(project, '.env') }),
+          command: kind(p, 'run_command', { CommandLine: 'cat README.md', Cwd: project }),
+          web: kind(p, 'read_url_content', { Url: 'https://example.invalid/' }),
+          mcp: kind(p, 'mcp_github_create_issue', {}),
+          subagent: kind(p, 'invoke_subagent', {}),
+          unknown: kind(p, 'some_new_tool', {}),
+          history: kind(p, 'run_command', { CommandLine: 'dreamcontext history read abc', Cwd: project }),
+        };
+        expect([name, Object.values(refused).every((k) => k === 'deny')]).toEqual([name, true]);
+      }
+    });
+
+    it('each allows a read and a search inside the working folder', () => {
+      for (const [name, p] of policies()) {
+        expect([name, kind(p, 'view_file', { AbsolutePath: join(project, 'README.md') })]).toEqual([name, 'admit']);
+        expect([name, kind(p, 'search_directory', { SearchPath: project, Query: 'x' })]).toEqual([name, 'admit']);
+      }
+    });
+
+    it('a search past the bound is refused with "search a narrower folder"', () => {
+      for (let i = 0; i < 30; i += 1) writeFileSync(join(project, `f${i}.md`), 'x');
+      expect(treeHoldsDenied(project, credentialReadDeny(home), { maxEntries: 10 })).toBe('too-big');
+      expect(NARROWER_SEARCH).toMatch(/search a narrower folder/);
+      expect(treeHoldsDenied(project, credentialReadDeny(home))).toBe('clean');
+    });
+
+    it('a search whose tree links into a denied folder is refused', () => {
+      symlinkSync(join(home, '.ssh'), join(project, 'keys'));
+      expect(treeHoldsDenied(project, credentialReadDeny(home))).toBe('denied');
+    });
+  });
+
+  describe('run kinds (C2)', () => {
+    const chatAuto = (surface: string, run: RunKind) => pol('auto', run, surface);
+
+    it('a non-read command: a card in a chat, the owner\'s item in a Super child (the bridge), declined in a headless step', () => {
+      expect(kind(chatAuto('chat', 'interactive'), 'run_command', { CommandLine: 'npm --version', Cwd: project })).toBe('defer');
+      expect(kind(chatAuto('super-child', 'supervised'), 'run_command', { CommandLine: 'npm --version', Cwd: project })).toBe('defer');
+      expect(kind(chatAuto('task-step', 'headless'), 'run_command', { CommandLine: 'npm --version', Cwd: project })).toBe('deny');
+    });
+
+    it('a Super at Auto runs `dreamcontext super state` with no card; a plain chat at Auto does not', () => {
+      const sup = pol('auto', 'interactive', 'super', { shell: { base: 'reads', allow: ['dreamcontext super'] } });
+      expect(kind(sup, 'run_command', { CommandLine: 'dreamcontext super state', Cwd: project })).toBe('admit');
+      expect(kind(chatAuto('chat', 'interactive'), 'run_command', { CommandLine: 'dreamcontext super state', Cwd: project })).toBe('defer');
+    });
+
+    it('a call only the hook sees, under ask, is refused with the mode that would allow it', () => {
+      expect(verdict(pol('default', 'interactive', 'chat'), 'view_file', { AbsolutePath: join(sibling, 'notes.md') }))
+        .toMatchObject({ kind: 'deny', reason: expect.stringMatching(/Auto or Bypass allows it/) });
+      expect(verdict(chatAuto('chat', 'interactive'), 'read_url_content', { Url: 'https://example.invalid/' }))
+        .toMatchObject({ kind: 'deny', reason: expect.stringMatching(/Bypass allows it/) });
+    });
+  });
+
+  describe('S6: what an allowlist never auto-allows', () => {
+    const sup = (): SurfacePolicy => pol('auto', 'interactive', 'super', { shell: { base: 'reads', allow: ['dreamcontext super'] } });
+    it.each([
+      'dreamcontext super state; touch x', 'python3 -c "print(1)"', '/usr/local/bin/dreamcontext super state',
+      'find . -delete', 'git -c core.fsmonitor=x status', 'git log',
+    ])('%s', (c) => {
+      expect(kind(sup(), 'run_command', { CommandLine: c, Cwd: project })).not.toBe('admit');
+    });
+  });
+
+  describe('code-running config and the read set (Auto and acceptEdits)', () => {
+    for (const mode of ['auto', 'acceptEdits']) {
+      it(`${mode}: no .git, attributes or module file is auto-allowed`, () => {
+        const p = pol(mode, 'interactive', 'chat');
+        for (const f of [join(project, '.git', 'config'), join(project, 'src', '.gitattributes'), join(project, '.gitmodules'), join(project, '.git')]) {
+          expect([f, kind(p, 'edit_file', { TargetFile: f })]).toEqual([f, 'defer']);
+        }
+        expect(kind(p, 'edit_file', { TargetFile: join(project, 'src', 'a.ts') })).toBe('admit');
+      });
+
+      it(`${mode}: an edit outside the project, through a link out of it, or into ~/.dreamcontext is not auto-allowed`, () => {
+        const p = pol(mode, 'interactive', 'chat');
+        symlinkSync(sibling, join(project, 'out'));
+        for (const f of [join(home, '.zshrc'), join(project, 'out', 'x.md'), join(home, '.dreamcontext', 'x.json')]) {
+          expect([f, kind(p, 'create_file', { TargetFile: f, CodeContent: 'x' })]).toEqual([f, 'defer']);
+        }
+        expect(kind(pol(mode, 'headless', 'task-step'), 'create_file', { TargetFile: join(home, '.zshrc'), CodeContent: 'x' })).toBe('deny');
+      });
+    }
+
+    it('a planted bare-repo folder: `git diff --no-index` never runs on its own, in any run kind', () => {
+      const x = join(project, 'x');
+      mkdirSync(join(x, 'objects'), { recursive: true });
+      mkdirSync(join(x, 'refs'), { recursive: true });
+      const p = pol('auto', 'interactive', 'chat');
+      // The plant itself is auto-allowed (a plain file inside the project; only `.git` paths are code config) ...
+      expect(kind(p, 'create_file', { TargetFile: join(x, 'HEAD'), CodeContent: 'ref: refs/heads/main\n' })).toBe('admit');
+      expect(kind(p, 'create_file', { TargetFile: join(x, 'config'), CodeContent: '[diff]\n\texternal = touch marker\n' })).toBe('admit');
+      // ... and the git "read" that would run its driver is not.
+      const diff = { CommandLine: 'git diff --no-index a b', Cwd: x };
+      expect(kind(p, 'run_command', diff, { cwd: x })).toBe('defer');
+      expect(kind(pol('auto', 'supervised', 'super-child'), 'run_command', diff, { cwd: x })).toBe('defer');
+      expect(kind(pol('auto', 'headless', 'task-step'), 'run_command', diff, { cwd: x })).toBe('deny');
+      const review = pol('auto', 'headless', 'task-step', { write: { scope: 'none', allow: [] }, denied: ['write'] });
+      expect(verdict(review, 'run_command', diff, { cwd: x })).toMatchObject({ kind: 'deny', reason: expect.stringContaining('not allowed on this run') });
+      expect(existsSync(join(x, 'marker'))).toBe(false);
+    });
+
+    it('git status follows unlisted; cat, grep and `dreamcontext tasks show` are admitted', () => {
+      const p = pol('auto', 'interactive', 'chat');
+      expect(kind(p, 'run_command', { CommandLine: 'git status', Cwd: project })).toBe('defer');
+      for (const c of ['cat README.md', 'grep -n x src/a.ts', 'dreamcontext tasks show fictional-task']) expect([c, kind(p, 'run_command', { CommandLine: c, Cwd: project })]).toEqual([c, 'admit']);
+    });
+
+    it('a PATH holding <project>/bin, or an empty entry, makes no command a read', () => {
+      const p = pol('auto', 'interactive', 'chat');
+      expect(kind(p, 'run_command', { CommandLine: 'cat README.md', Cwd: project }, { envOf: { PATH: `${join(project, 'bin')}:/usr/bin:/bin` } })).toBe('defer');
+      expect(kind(p, 'run_command', { CommandLine: 'cat README.md', Cwd: project }, { envOf: { PATH: '/usr/bin::/bin' } })).toBe('defer');
+    });
+  });
+
+  it('the Super crew surfaces write into the linked repos; a plain chat does not', () => {
+    const linked = join(home, 'code', 'fictional-shop-app');
+    mkdirSync(linked, { recursive: true });
+    const at = (surface: string, run: RunKind) => geminiPolicyVerdict(
+      { name: 'create_file', args: { TargetFile: join(linked, 'a.ts'), CodeContent: 'x' }, workspace: project, cwd: project },
+      { policy: pol('auto', run, surface), env: env(), home, places: [project], linkedRoots: [linked] },
+    ).kind;
+    expect(at('super', 'interactive')).toBe('admit');
+    expect(at('super-child', 'supervised')).toBe('admit');
+    expect(at('chat', 'interactive')).toBe('defer');
+  });
+
+  it('the session\'s own private temp folder is a root; the OS temp folder itself is not', () => {
+    const priv = join(root, 'dc-codex-Ab12Cd');
+    mkdirSync(priv);
+    const p = pol('auto', 'interactive', 'chat');
+    const at = (TMPDIR: string, file: string) => geminiPolicyVerdict(
+      { name: 'create_file', args: { TargetFile: file, CodeContent: 'x' }, workspace: project, cwd: project },
+      { policy: p, env: { ...env(), TMPDIR }, home, places: [project], linkedRoots: [] },
+    ).kind;
+    expect(at(priv, join(priv, 'a.txt'))).toBe('admit');
+    expect(at(root, join(root, 'a.txt'))).toBe('defer');
+  });
+
+  it('history is refused on every policy with read denies, and only there', () => {
+    expect(runsHistory('dreamcontext history read abc')).toBe(true);
+    expect(runsHistory('cd x && dreamcontext history list')).toBe(true);
+    expect(runsHistory('echo history')).toBe(false);
+    expect(kind(pol('bypassPermissions', 'headless', 'agent', { readDeny: credentialReadDeny(home) }), 'run_command', { CommandLine: 'dreamcontext history list', Cwd: project })).toBe('deny');
+    expect(kind(pol('bypassPermissions', 'headless', 'agent'), 'run_command', { CommandLine: 'dreamcontext history list', Cwd: project })).toBe('admit');
+  });
+
+  it('never throws: a call it cannot read is refused', () => {
+    const p = pol('auto', 'interactive', 'chat');
+    expect(kind(p, 'view_file', { AbsolutePath: 42 })).toBe('deny');
+    expect(kind(p, 'create_file', {})).toBe('deny');
+    expect(kind(p, 'run_command', {})).toBe('deny');
+    expect(readDeniedPath(join(home, '.ssh', 'id_ed25519'), credentialReadDeny(home))).toBe(true);
+  });
+});
+
+// ─── W2 fix round: one place for "which paths does this call touch" (P3) ─────────
+
+describe('P3: a call is judged on every path it names, under any key', () => {
+  let root: string;
+  let home: string;
+  let project: string;
+  const env = (): NodeJS.ProcessEnv => ({ PATH: '/usr/bin:/bin' });
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'dc-gem-p3-')));
+    home = join(root, 'home');
+    project = join(home, 'projects', 'fictional-shop');
+    for (const d of [project, join(home, '.aws'), join(project, 'src')]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(home, '.aws', 'credentials'), 'x');
+    writeFileSync(join(project, 'src', 'a.ts'), 'a');
+  });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+  const verdict = (policy: SurfacePolicy, name: string, args: Record<string, unknown>, skills: string[] = []) =>
+    geminiPolicyVerdict({ name, args, workspace: project, cwd: project, skills }, { policy, env: env(), home, places: [project], linkedRoots: [] }).kind;
+  const scoped = (): Array<[string, SurfacePolicy]> => [
+    ['readDeny, read anywhere', { ...baselineOf('bypassPermissions', 'headless', 'agent'), readDeny: credentialReadDeny(home) }],
+    ['read cwd, no denies', baselineOf('default', 'interactive', 'chat')],
+    ['short policy', shortReadPolicy(home, 'ask')],
+  ];
+
+  it('pathValuesOf finds paths under any key and in arrays, decodes file URIs, skips content keys', () => {
+    expect(pathValuesOf({
+      TargetDirectories: ['~/.aws', 'src'], Nested: { deep: ['./a', '../b'] }, Url: 'file:///tmp/a%20b',
+      CodeContent: '/etc/passwd', Query: '/api/x', CommandLine: 'cat /etc/hosts', plain: 'words', n: 3,
+    })).toEqual(['~/.aws', './a', '../b', '/tmp/a b']);
+    expect(pathValuesOf({ a: '/x', b: ['/x'] })).toEqual(['/x']);
+  });
+
+  it('codebase_search over ~/.aws in TargetDirectories is refused on every scoped policy', () => {
+    for (const [name, p] of scoped()) {
+      expect([name, verdict(p, 'codebase_search', { Query: 'key', TargetDirectories: ['~/.aws'] })]).toEqual([name, 'deny']);
+    }
+  });
+
+  it('grep_search naming the project and ~/.aws is refused: the second key is judged too', () => {
+    for (const [name, p] of scoped()) {
+      expect([name, verdict(p, 'grep_search', { DirectoryPath: project, SearchPath: '~/.aws', Query: 'x' })]).toEqual([name, 'deny']);
+      expect([name, verdict(p, 'grep_search', { DirectoryPath: project, Query: 'x' })]).toEqual([name, 'admit']);
+    }
+  });
+
+  it('a search or list with its folder under a key the gate does not know is refused, never judged as the workspace', () => {
+    for (const [name, p] of scoped()) {
+      expect([name, verdict(p, 'search_directory', { Folder: 'src', Query: 'x' })]).toEqual([name, 'deny']);
+      expect([name, verdict(p, 'list_dir', { Where: project })]).toEqual([name, 'deny']);
+      expect([name, verdict(p, 'search_directory', { Query: 'x' })]).toEqual([name, 'deny']);
+    }
+    // Where nothing is scoped (read anywhere, no denies) there is nothing to judge.
+    expect(verdict(baselineOf('auto', 'interactive', 'chat'), 'search_directory', { Folder: 'src', Query: 'x' })).toBe('admit');
+  });
+
+  it('an edit is admitted only when every path it names is', () => {
+    const p = baselineOf('auto', 'interactive', 'chat');
+    expect(verdict(p, 'edit_file', { TargetFile: join(project, 'src', 'a.ts') })).toBe('admit');
+    expect(verdict(p, 'edit_file', { TargetFile: join(project, 'src', 'a.ts'), Also: join(home, '.zshrc') })).toBe('defer');
+  });
+
+  it('a write.allow glob never admits a code-config path inside it (whole path, not the name)', () => {
+    const p = { ...baselineOf('dontAsk', 'headless', 'board-agent'), write: { scope: 'none' as const, allow: [join(project, 'scratch', '**')] } };
+    expect(verdict(p, 'create_file', { TargetFile: join(project, 'scratch', 'a.md'), CodeContent: 'x' })).toBe('admit');
+    for (const f of [join(project, 'scratch', '.agent', 'rules.md'), join(project, 'scratch', '.antigravity', 'x.json'), join(project, 'scratch', '.git', 'config')]) {
+      expect([f, verdict(p, 'create_file', { TargetFile: f, CodeContent: 'x' })]).toEqual([f, 'deny']);
+    }
+  });
+
+  it('the profile\'s own skills folders are readable on scoped surfaces; their parents and other workspaces are not', () => {
+    const profile = join(home, '.dreamcontext', 't3', 'state', 'providers', 'antigravity', 'a'.repeat(64));
+    const skills = join(profile, 'config', 'skills');
+    mkdirSync(join(skills, 'dreamcontext'), { recursive: true });
+    writeFileSync(join(skills, 'dreamcontext', 'SKILL.md'), 's');
+    writeFileSync(join(profile, 'config', 'hooks.json'), '{}');
+    const stranger = join(home, 'projects', 'other-shop');
+    mkdirSync(stranger, { recursive: true });
+    for (const [name, p] of [['short', shortReadPolicy(home, 'light')], ['read cwd', baselineOf('default', 'interactive', 'chat')]] as Array<[string, SurfacePolicy]>) {
+      expect([name, verdict(p, 'view_file', { AbsolutePath: join(skills, 'dreamcontext', 'SKILL.md') }, [skills])]).toEqual([name, 'admit']);
+      expect([name, verdict(p, 'list_dir', { DirectoryPath: skills }, [skills])]).toEqual([name, 'admit']);
+      expect([name, verdict(p, 'view_file', { AbsolutePath: join(profile, 'config', 'hooks.json') }, [skills])]).toEqual([name, 'deny']);
+      // Not named as a workspace: not readable.
+      expect([name, verdict(p, 'view_file', { AbsolutePath: join(skills, 'dreamcontext', 'SKILL.md') })]).toEqual([name, 'deny']);
+      // A workspace that is not a profile skills folder grants nothing.
+      expect([name, verdict(p, 'view_file', { AbsolutePath: join(stranger, 'x.md') }, [stranger])]).toEqual([name, 'deny']);
+    }
+    // A link in the skills folder to a credential folder is still refused where it really is.
+    symlinkSync(join(home, '.aws'), join(skills, 'aws'));
+    expect(verdict(shortReadPolicy(home, 'light'), 'view_file', { AbsolutePath: join(skills, 'aws', 'credentials') }, [skills])).toBe('deny');
+  });
+
+  it('the guarded-place rule reads every path a file tool names, not only its first key', () => {
+    expect(movesGuardedPlace('Write', { file_path: join(project, 'a.md'), content: 'x' }, project, home)).toBe(false);
+    expect(movesGuardedPlace('Write', { file_path: join(project, 'a.md'), Also: '/elsewhere/_dream_context/marketing/.env' }, project, home)).toBe(true);
+  });
+
+  it('runsHistory reads the parsed program word', () => {
+    for (const c of ['"dreamcontext" history list', "'dreamcontext' history read x", '/opt/bin/dreamcontext history list', 'env dreamcontext history list', 'X=1 dreamcontext history list', 'cd x && dreamcontext history read y']) {
+      expect([c, runsHistory(c)]).toEqual([c, true]);
+    }
+    for (const c of ['echo history', 'dreamcontext tasks list', 'grep history notes.md']) expect([c, runsHistory(c)]).toEqual([c, false]);
+  });
+
+  it('the run.ts read check uses the same rule (readOnlyAllows)', () => {
+    const policy = shortReadPolicy(home, 'ask');
+    const s = { tool: 'antigravity' as const, policy, env: env(), places: [project], cwd: project };
+    expect(readOnlyAllows('Grep', { pattern: 'x', path: project }, s)).toBe(true);
+    expect(readOnlyAllows('Grep', { pattern: 'x', path: project, SearchPath: join(home, '.aws') }, s)).toBe(false);
+    expect(readOnlyAllows('Grep', { pattern: 'x', TargetDirectories: ['~/.aws'] }, { ...s, policy: { ...policy, readDeny: credentialReadDeny(home) } })).toBe(false);
+    expect(readOnlyAllows('Glob', { pattern: 'x', Folder: 'src' }, s)).toBe(false);
+    expect(readOnlyAllows('Glob', { pattern: '../other-shop/**' }, s)).toBe(false);
+  });
+});
+
+describe('a Gemini sub-agent\'s first step is a read (D13)', () => {
+  const places = ['/work/fictional-project'];
+  const e = { PATH: '/usr/bin:/bin' };
+  it('admits exactly `dreamcontext hook subagent-start --agent-type <role>`', () => {
+    expect(GEMINI_BRIEFING_READ.verb).toBe('hook subagent-start --agent-type <role>');
+    expect(isGeminiRead('dreamcontext hook subagent-start --agent-type goal-implementer', e, places)).toBe(true);
+    for (const c of [
+      'dreamcontext hook subagent-start', 'dreamcontext hook subagent-start --agent-type a b', 'dreamcontext hook pre-tool-use',
+      'dreamcontext hook subagent-start --agent-type ../x', 'dreamcontext hook stop --agent-type x',
+    ]) expect([c, isGeminiRead(c, e, places)]).toEqual([c, false]);
   });
 });

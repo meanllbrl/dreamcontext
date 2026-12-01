@@ -16,6 +16,8 @@ import {
   MOTION_FPS,
   RESCAN_DELAY_MS,
   REHOLD_DELAY_MS,
+  FRAME_LOCK_PREFIX,
+  parseSteps,
   type MotionClockEnv,
 } from '../../dashboard/src/lib/motionClock';
 import type { WindowActivity } from '../../dashboard/src/lib/windowActivity';
@@ -549,5 +551,144 @@ describe('motion clock', () => {
     expect(isEndless(anim(Infinity) as unknown as Animation)).toBe(true);
     expect(isEndless(anim(51) as unknown as Animation)).toBe(true);
     expect(isEndless(anim(3) as unknown as Animation)).toBe(false);
+  });
+});
+
+/** An orb strip walk: a CSS animation named dc-orb-walk-*, timing easing linear, its keyframes
+ *  easing steps(N) (how a CSS animation reports animation-timing-function). */
+function orbWalk(currentTime = 0, opts: { n?: number; duration?: number; easing?: string; name?: string } = {}): FakeAnim {
+  const n = opts.n ?? 71;
+  const duration = opts.duration ?? (n * 1000) / 15;
+  const a = anim(Infinity, currentTime, { target: {}, name: opts.name ?? 'dc-orb-walk' });
+  Object.assign(a.effect, {
+    getTiming: () => ({ duration, easing: 'linear' }),
+    getKeyframes: () => [{ offset: 0, easing: opts.easing ?? `steps(${n})` }, { offset: 1, easing: 'linear' }],
+  });
+  return a;
+}
+const STEP = 1000 / 15;
+const frameOf = (ms: number, n = 71) => Math.floor(ms / STEP) % n;
+
+describe('motion clock: frame-locked orb strips (dc-orb-walk*)', () => {
+  beforeEach(() => { resetMotionClockForTests(); log.length = 0; });
+
+  it('parseSteps reads steps(N) and steps(N, position), nothing else', () => {
+    expect(parseSteps('steps(71)')).toBe(71);
+    expect(parseSteps('steps(249, end)')).toBe(249);
+    expect(parseSteps('steps(12, jump-none)')).toBe(12);
+    expect(parseSteps('linear')).toBeNull();
+    expect(parseSteps('steps(0)')).toBeNull();
+    expect(parseSteps(undefined)).toBeNull();
+    expect(FRAME_LOCK_PREFIX).toBe('dc-orb-walk');
+  });
+
+  it('moves exactly one frame per step under +-5 ms jitter and one 30 ms late step', () => {
+    const h = host();
+    const orb = orbWalk(0);
+    h.animations = [orb];
+    initMotionClock(h.env);
+    h.settle();
+    const gaps = [61, 71, 66, 62, 70, 96, 64, 69, 61, 71, 66, 67, 65, 68, 62, 70];
+    for (let i = 0; i < 200; i++) { h.advance(gaps[i % gaps.length]); h.tick(); }
+    const frames = orb.writes.slice(1).map((w) => frameOf(w));
+    // the first step shows the frame it was held at, then one frame per step
+    expect(frames[0]).toBe(0);
+    for (let i = 1; i < frames.length; i++) expect((frames[i] - frames[i - 1] + 71) % 71).toBe(1);
+    // always the middle of a frame, never its edge
+    for (const w of orb.writes.slice(1)) expect((w / STEP) % 1).toBeCloseTo(0.5, 6);
+  });
+
+  it('a re-held phase keeps its frame', () => {
+    const h = host();
+    const orb = orbWalk(STEP * 30.4); // held mid-frame 30
+    h.animations = [orb];
+    initMotionClock(h.env);
+    h.settle();
+    h.advance(66); h.tick();
+    h.advance(66); h.tick();
+    expect(orb.writes.slice(1).map((w) => frameOf(w))).toEqual([30, 31]);
+    // past the end of an iteration (currentTime grows past the duration): mod N
+    resetMotionClockForTests(); log.length = 0;
+    const h2 = host();
+    const late = orbWalk(STEP * (71 * 3 + 5.2));
+    h2.animations = [late];
+    initMotionClock(h2.env);
+    h2.settle();
+    h2.advance(66); h2.tick();
+    expect(frameOf(late.writes[1])).toBe(5);
+  });
+
+  it('no advance while the window is hidden or the animation is CSS-paused', () => {
+    const h = host();
+    const orb = orbWalk(0);
+    h.animations = [orb];
+    initMotionClock(h.env);
+    h.settle();
+    h.advance(66); h.tick(); // frame 0
+    h.advance(66); h.tick(); // frame 1
+    h.setHidden(true);
+    expect(h.running).toBe(false);
+    h.advance(5000);
+    h.setHidden(false);
+    h.advance(66); h.tick();
+    expect(frameOf(orb.writes.at(-1)!)).toBe(2);
+    orb.cssState = 'paused';
+    h.signal(orb.effect.target!);
+    const n = orb.writes.length;
+    h.advance(66); h.tick();
+    h.advance(66); h.tick();
+    expect(orb.writes.length).toBe(n);
+    orb.cssState = 'running';
+    h.signal(orb.effect.target!);
+    h.advance(66); h.tick();
+    expect(frameOf(orb.writes.at(-1)!)).toBe(3);
+  });
+
+  it('an unparsable easing stays on wall-clock time, warns once, and the others still advance', () => {
+    const h = host();
+    const warns: unknown[] = [];
+    const orig = console.warn;
+    console.warn = (...args: unknown[]) => { warns.push(args[0]); };
+    try {
+      const bad = orbWalk(0, { easing: 'linear', name: 'dc-orb-walk-bad' });
+      const good = orbWalk(0);
+      h.animations = [bad, good];
+      initMotionClock(h.env);
+      h.settle();
+      h.advance(100); h.tick();
+      h.advance(100); h.tick();
+      expect(bad.writes).toEqual([0, 100, 200]); // wall clock
+      expect(good.writes.slice(1).map((w) => frameOf(w))).toEqual([0, 1]);
+      expect(warns).toHaveLength(1);
+      expect(String(warns[0])).toContain('dc-orb-walk-bad');
+    } finally { console.warn = orig; }
+  });
+
+  it('a throwing write does not stop the rest of the step', () => {
+    const h = host();
+    const broken = orbWalk(0, { name: 'dc-orb-walk-broken' });
+    const ring = anim(Infinity, 0, { target: {}, name: 'projectTabRing' });
+    const orb = orbWalk(0);
+    h.animations = [broken, ring, orb];
+    initMotionClock(h.env);
+    h.settle();
+    Object.defineProperty(broken, 'currentTime', { get: () => 0, set: () => { throw new Error('detached'); } });
+    h.advance(66);
+    expect(() => h.tick()).not.toThrow();
+    expect(ring.writes).toEqual([0, 66]);
+    expect(orb.writes.length).toBe(2);
+    expect(h.running).toBe(true);
+  });
+
+  it('every other animation keeps wall-clock time beside a locked one', () => {
+    const h = host();
+    const ring = anim(Infinity, 300, { target: {}, name: 'projectTabRing' });
+    const orb = orbWalk(0);
+    h.animations = [ring, orb];
+    initMotionClock(h.env);
+    h.settle();
+    h.advance(83); h.tick();
+    h.advance(83); h.tick();
+    expect(ring.writes).toEqual([300, 383, 466]);
   });
 });

@@ -16,7 +16,7 @@ import { INSTANCE_PRIMARY_ID, isInstanceAccountId } from '../instance-accounts.j
 import { codexStorePlan } from '../codex-mcp.js';
 import { acpStoreServers, scrubbedCodexEnv, type AcpMcpServer } from './launch.js';
 import { BridgeSession } from './session.js';
-import { syncAntigravityGate } from '../antigravity-gate.js';
+import { syncAntigravityGate } from '../agent-runtime/adapters/gemini/gate.js';
 
 /** The route stops a probe at 60 s: two passes of an open and a wait stay under that. */
 const MAX_ATTEMPTS = 2;

@@ -18,7 +18,7 @@ import { Notch, ASSISTANT_VAULT } from './components/assistant/Notch';
 import { VaultProvider } from './context/VaultContext';
 import { ViewerWindow } from './components/appLink/ViewerWindow';
 import { InboxWindow } from './components/appLink/InboxWindow';
-import type { StartIntent } from './lib/desktop';
+import { isStartIntent, type StartIntent } from './lib/desktop';
 import { isMacPhoneSurface } from './lib/phoneSurface';
 import './styles/global.css';
 import './styles/tags.css';
@@ -94,6 +94,9 @@ const checklistId = params.get('checklist');
 const assistantMode = params.get('assistant') === '1';
 /** `?viewer=<project-relative path>&vault=<v>`: the small document window (`openViewerWindow`). */
 const viewerPath = params.get('viewer');
+/** `?present=<json>&vault=<v>`: a presentation tab in its own window (`openPresentWindow`). */
+const presentPayload = params.get('present');
+const PresentWindow = lazy(() => import('./components/appLink/PresentWindow'));
 /** `?boardprint=<slug>`: a whiteboard drawn for `dreamcontext whiteboard export` (headless). */
 const boardPrintSlug = params.get('boardprint');
 const BoardPrint = lazy(() => import('./components/whiteboard/BoardPrint'));
@@ -121,7 +124,8 @@ if (initialLink !== null) {
  * On the phone (Mac mode) the intent is ignored: a link someone else sent must never start work on
  * the Mac (D9b). `open=` stays: it only navigates.
  */
-const initialStart: StartIntent | null = params.get('start') === 'initializer' && !isMacPhoneSurface() ? 'initializer' : null;
+const startParam = params.get('start');
+const initialStart: StartIntent | null = isStartIntent(startParam) && !isMacPhoneSurface() ? startParam : null;
 if (params.has('start')) {
   try {
     const url = new URL(window.location.href);
@@ -186,6 +190,23 @@ export function App() {
    * `VaultProvider` for its vault because the file routes it reads are vault-scoped. Runs under
    * the narrow `viewer-*` capability, so nothing in it may emit events or build windows.
    */
+  // A presentation tab in its own window: the viewer's narrow capability, its own bus.
+  if (presentPayload !== null) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider>
+          <QueryClientProvider client={windowQueryClient}>
+            <I18nProvider>
+              <VaultProvider vault={params.get('vault') ?? ''} instanceId="viewer" isActive bus={viewerBus}>
+                <Suspense fallback={null}><PresentWindow payload={presentPayload} /></Suspense>
+              </VaultProvider>
+            </I18nProvider>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </ErrorBoundary>
+    );
+  }
+
   if (viewerPath !== null) {
     const vault = params.get('vault') ?? '';
     return (

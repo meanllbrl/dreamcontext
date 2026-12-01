@@ -76,8 +76,9 @@ describe('an explanation on a whiteboard is drawn with the excalidraw kit', () =
     expect(description).toContain('`dreamcontext whiteboard');
     // B7 (2026-11-12, IN-9): the description is one sentence plus triggers; the metric rule lives in
     // the skill body (§1, asserted below), read the moment the skill loads.
-    expect(DRAW_SKILL).toContain('Run `dreamcontext whiteboard kit`');
-    expect(DRAW_SKILL).toContain('**a number (MRR,\nrevenue, signups, a trend, a split) is a live `insight` widget**');
+    // 2026-11-29 (tahta-parca): the core routes a whiteboard to its board loop and `whiteboard kit`.
+    expect(DRAW_SKILL).toContain('`dreamcontext whiteboard kit` for the types');
+    expect(DRAW_SKILL).toContain('A number (MRR, signups, a trend) is a live `insight` widget');
     expect(EXCALIDRAW_SKILL).toContain('> **Drawing on a dreamcontext whiteboard?**');
     expect(EXCALIDRAW_SKILL).not.toContain('STOP if the target is a dreamcontext whiteboard');
   });

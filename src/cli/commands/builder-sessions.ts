@@ -1,14 +1,16 @@
+import { ecoPlusInEffect } from '../../lib/context-watch.js';
 import { Command } from 'commander';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BASE_FRAMING,
   BASE_ID,
   BASE_TOKEN_CAP,
   BUILDER_DEFAULT_EFFORT,
-  BUILDER_DEFAULT_MODEL,
+  builderLineageModel,
+  builderRunModel,
   BUILDER_EFFORTS,
   BuilderInputError,
   NEEDS_ATTENTION,
@@ -34,6 +36,8 @@ import {
   resolvedModel,
   sessionAlive,
   sessionStatus,
+  toolBuilderArgs,
+  toolPromptPath,
   waveOf,
   writeRegistryAtomic,
   type BaseRecord,
@@ -45,6 +49,7 @@ import {
 } from '../../lib/builder-spawn.js';
 import { HEAVY_LOCK_BUSY_EXIT, heavyLockPath, heavySlotDir, heavySpawnPlan, listProcesses, repoToplevel } from '../../lib/builder-tools.js';
 import { acquireHeavyReporting } from '../../lib/heavy-acquire.js';
+import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
 import { contentTree, describeHit, distFingerprint, dropReceipt, findReceipt, planArgvReceipt, receiptState, receiptsDir, writeReceipt } from '../../lib/check-receipt.js';
 import {
   branchOf, buildCommand, cliSpawnTests, distGateApplies, distProof, distProofHeld, judgeSuiteRun, pinTree, recordToplevel, seedDist, splitBaseRed, suiteRecordsHere, summaryFromReport, treeDiff, writeSuiteRecord,
@@ -75,6 +80,9 @@ import { acquireFileLockWithin, releaseFileLock } from '../../lib/file-lock.js';
 import { today } from '../../lib/id.js';
 import { getTaskBackend } from '../../lib/task-backend/index.js';
 import { goalLiveActor, type ActorOptions } from './goal-live.js';
+import { claudeCommand } from '../../lib/claude-launch.js';
+import { capability, capRuns, getAdapter, outcomeOk, type AgentAdapter, type HeadlessRequest, type HeadlessRun, type NeutralResult } from '../../lib/agent-runtime/index.js';
+import { outcomeReason } from '../../lib/automations/runner.js';
 
 /**
  * `dreamcontext builder base|spawn|fork|resume|wait|status`: the Develop lead starts and
@@ -122,6 +130,13 @@ export interface SessionDeps {
   runCheck: (argv: string[], cwd: string, logFile: string, opts?: { fresh?: boolean }) => Promise<number | null>;
   print: (line: string) => void;
   printErr: (line: string) => void;
+  /**
+   * Start `dreamcontext <args>` detached (a `builder tool-run` helper for a tool that is not
+   * Claude's own launch site), stdout+stderr appended to `logFile`; returns its pid.
+   */
+  launchTool?: (args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; logFile: string }) => number;
+  /** Tests stand in for the adapter's `runHeadless` inside `builder tool-run`. */
+  runHeadless?: (tool: string, req: HeadlessRequest) => HeadlessRun;
 }
 
 /** Why a builder cannot be launched here, or null. Windows has no `ps` for the liveness checks. */
@@ -137,8 +152,28 @@ function launchDetached(argv: string[], o: { cwd: string; env: NodeJS.ProcessEnv
   const fd = openSync(o.logFile, 'a');
   try {
     const env = { ...o.env, PATH: claudeAwarePath(o.env.PATH ?? '') };
-    const child = spawn('claude', argv, { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
+    // Kind flag (plan D12): `--settings` lands at the front for base, fork and resume alike, so a
+    // fork keeps the base's argv shape (its prompt cache).
+    const cmd = claudeCommand('flag', argv, { bin: 'word' });
+    const child = spawn(cmd.file, cmd.args, { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
     if (child.pid == null) throw new BuilderInputError('could not start claude (not on PATH?)');
+    child.unref();
+    return child.pid;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** `dreamcontext <args>` detached, on this same CLI (the `builder tool-run` helper of another tool). */
+function launchToolDetached(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; logFile: string }): number {
+  const refusal = builderLaunchRefusal();
+  if (refusal) throw new BuilderInputError(refusal);
+  const cli = o.env.DREAMCONTEXT_CLI || process.argv[1] || '';
+  if (!cli) throw new BuilderInputError('could not find the dreamcontext CLI to start the builder with');
+  const fd = openSync(o.logFile, 'a');
+  try {
+    const child = spawn(process.execPath, [cli, ...args], { cwd: o.cwd, env: o.env, detached: true, stdio: ['ignore', fd, fd] });
+    if (child.pid == null) throw new BuilderInputError('could not start the builder helper');
     child.unref();
     return child.pid;
   } finally {
@@ -191,6 +226,8 @@ async function runCheckLocked(argv: string[], cwd: string, logFile: string, opts
   }
   // Queued behind the same check from another session: its receipt may be there now.
   if (!opts.fresh && useReceipt(argv, cwd, logFile)) { held.release(); return 0; }
+  // A worktree's npm deps match their lockfiles before the check runs (lib/worktree-deps.ts).
+  await ensureDepsBeforeHeavy(cwd, (l) => { process.stderr.write(`builder test: ${l}\n`); });
   const planned = planArgvReceipt(cwd, argv);
   const before = 'plan' in planned ? receiptState(planned.plan) : null;
   const ran = Date.now();
@@ -235,6 +272,7 @@ export const DEFAULT_SESSION_DEPS: SessionDeps = {
   uuid: () => randomUUID(),
   ps: listProcesses,
   launch: launchDetached,
+  launchTool: launchToolDetached,
   logTask: async (slug, line) => {
     await getTaskBackend().addChangelog(slug, `### ${today()} - Session Update\n- ${line}`, { createIfMissing: true });
   },
@@ -309,7 +347,8 @@ function transcriptCalls(deps: SessionDeps, rec: SessionRecord) {
 }
 
 function observe(deps: SessionDeps, root: string, slug: string, id: string, rec: SessionRecord, psText: string): LaneStatus {
-  const t = findTranscript(rec.sid, rec.cfg, deps.home);
+  // A session on another tool has no Claude transcript: its helper touches the log every minute.
+  const t = rec.tool ? logPath(root, slug, id) : findTranscript(rec.sid, rec.cfg, deps.home);
   let mtime: number | null = null;
   if (t) { try { mtime = statSync(t).mtimeMs; } catch { /* rotated away */ } }
   return sessionStatus(id, rec, {
@@ -335,7 +374,9 @@ function describe(deps: SessionDeps, s: LaneStatus, rec: SessionRecord | undefin
     extra = ` | ${b.state}, ${b.tokens != null ? `${kTok(b.tokens)} tokens` : 'size unknown'}, absorbed through wave ${b.absorbedWave}, effort ${b.effort}`;
   } else if (rec) {
     const l = rec as LaneRecord;
-    extra = ` | ${l.kind}, round ${l.round}, effort ${l.effort}${l.kind === 'fork' ? cacheNote(deps, rec) : ''}`;
+    extra = l.tool
+      ? ` | ${l.tool}, round ${l.round}, session ${l.received ?? 'not received yet'}`
+      : ` | ${l.kind}, round ${l.round}, effort ${l.effort}${l.kind === 'fork' ? cacheNote(deps, rec) : ''}`;
   }
   return `${s.id} ${s.state}: ${s.detail}${extra}`;
 }
@@ -443,6 +484,7 @@ export async function builderBase(
     await withRegistry(root, slug, (reg) => {
       const b = reg.base!;
       const offset = fileSize(log);
+      b.model = builderRunModel(b.model, deps.env);
       const argv = builderArgv(delta, { kind: 'resume', sessionId: b.sid }, { model: b.model, effort: b.effort });
       b.pid = deps.launch(argv, { cwd: root, env: builderEnv(deps.env, b.cfg), logFile: log });
       Object.assign(b, { state: 'updating', round: b.round + 1, logOffset: offset, startedAt: new Date(deps.now()).toISOString() });
@@ -468,10 +510,11 @@ export async function builderBase(
   const cfg = rawConfigDir(deps.env);
   await withRegistry(root, slug, (reg) => {
     const offset = fileSize(log);
-    const argv = builderArgv(`${BASE_FRAMING(slug)}\n\n${prompt}`, { kind: 'new', sessionId: sid }, { model: BUILDER_DEFAULT_MODEL, effort });
+    const model = builderLineageModel(ecoPlusInEffect(undefined, deps.env));
+    const argv = builderArgv(`${BASE_FRAMING(slug)}\n\n${prompt}`, { kind: 'new', sessionId: sid }, { model, effort });
     const pid = deps.launch(argv, { cwd: root, env: builderEnv(deps.env, cfg), logFile: log });
     reg.base = {
-      sid, pid, cfg, model: BUILDER_DEFAULT_MODEL, effort, round: 1, logOffset: offset,
+      sid, pid, cfg, model, effort, round: 1, logOffset: offset,
       startedAt: new Date(deps.now()).toISOString(), state: 'minting', absorbedWave: 0, tokens: null,
     };
   });
@@ -488,7 +531,22 @@ export async function builderBase(
 
 // ─── lanes ───────────────────────────────────────────────────────────────────
 
-export interface LaneOptions { owns?: string[]; promptFile?: string; effort?: string; name?: string; canary?: boolean }
+export interface LaneOptions { owns?: string[]; promptFile?: string; effort?: string; name?: string; canary?: boolean; tool?: string }
+
+/**
+ * The adapter a lane runs on when it names a tool that is not Claude's own launch site, or null
+ * (Claude, unchanged). An unregistered tool, or one that does not declare the builder surface,
+ * is refused with the reason before anything starts.
+ */
+function laneAdapter(tool: string | undefined): AgentAdapter | null {
+  if (!tool) return null;
+  const a = getAdapter(tool);
+  if (!a) throw new BuilderInputError(`--tool ${tool} is not a registered tool`);
+  if (a.surfaceArgv) return null;
+  const cap = capability(a.id, 'builder');
+  if (!capRuns(cap)) throw new BuilderInputError(`${a.label} cannot run a builder: ${cap.state === 'no' ? cap.why : ''}`.trim());
+  return a;
+}
 
 export async function builderLane(deps: SessionDeps, slug: string, lane: string, kind: 'fork' | 'fresh', opts: LaneOptions): Promise<number> {
   assertLane(lane);
@@ -502,6 +560,12 @@ export async function builderLane(deps: SessionDeps, slug: string, lane: string,
   const psText = deps.ps();
   const log = logPath(root, slug, lane);
   const wave = waveOf(lane);
+  const adapter = laneAdapter(opts.tool);
+  // D12: a tool with no prompt-cache fork starts a fresh builder from the brief, and says so.
+  const noFork = adapter && kind === 'fork' && !capRuns(capability(adapter.id, 'fork'))
+    ? (() => { const c = capability(adapter.id, 'fork'); return c.state === 'no' ? c.why : 'fork yok'; })()
+    : null;
+  if (adapter && kind === 'fork' && opts.canary) throw new BuilderInputError(`--canary reads a Claude cache hit; ${adapter.label} has none`);
 
   const outcome = await withRegistry(root, slug, (reg): { rec: LaneRecord; already: boolean } => {
     const existing = reg.lanes[lane];
@@ -517,6 +581,21 @@ export async function builderLane(deps: SessionDeps, slug: string, lane: string,
       const hits = sameWave ? ownsOverlap(owns, other.owns) : [];
       if (hits.length) throw new BuilderInputError(`lane ${lane} would share files with ${other.lane}: ${hits.join(', ')}. Lanes of one wave own disjoint files; coupled work is one lane.`);
     }
+    if (adapter) {
+      // Another tool: a detached `builder tool-run` helper runs the turn through the adapter and
+      // writes the received session into this registry at receipt. Its model is the account's own.
+      const run = deps.uuid();
+      const offset = fileSize(log);
+      const promptFile = toolPromptPath(root, slug, lane, 1);
+      writeFileSync(promptFile, `${builderFraming(lane, slug, 'fresh')}\n\n${prompt}`, { mode: 0o600 });
+      const pid = launchTool(deps, toolBuilderArgs({ slug, id: lane, tool: adapter.id, run, promptFile }), { cwd: root, env: builderEnv(deps.env, '-'), logFile: log });
+      const rec: LaneRecord = {
+        lane, kind: 'fresh', parent: null, owns, sid: run, pid, cfg: '-', model: '', effort: '',
+        round: 1, logOffset: offset, startedAt: new Date(deps.now()).toISOString(), tool: adapter.id,
+      };
+      reg.lanes[lane] = rec;
+      return { rec, already: false };
+    }
     let mode: SessionMode;
     let identity: { model: string; effort: string };
     let cfg: string;
@@ -526,12 +605,12 @@ export async function builderLane(deps: SessionDeps, slug: string, lane: string,
       if (!b || b.state !== 'ready') throw new BuilderInputError(`no ready base for ${slug} (${b ? b.state : 'none'}): builder base ${slug} --prompt-file <f>`);
       if (sessionAlive(b.pid, b.sid, psText)) throw new BuilderInputError('the base is still running; builder wait first');
       mode = { kind: 'fork', from: b.sid, sessionId: deps.uuid() };
-      identity = { model: b.model, effort: b.effort };
+      identity = { model: builderRunModel(b.model, deps.env), effort: b.effort };
       cfg = b.cfg; // the base's account: its transcript and its cache live there
       parent = b.sid;
     } else {
       mode = { kind: 'new', sessionId: deps.uuid() };
-      identity = { model: BUILDER_DEFAULT_MODEL, effort };
+      identity = { model: builderLineageModel(ecoPlusInEffect(undefined, deps.env)), effort };
       cfg = rawConfigDir(deps.env);
     }
     const offset = fileSize(log);
@@ -550,14 +629,19 @@ export async function builderLane(deps: SessionDeps, slug: string, lane: string,
     deps.print(`${lane} is already running: sid ${rec.sid} pid ${rec.pid}`);
     return 0;
   }
+  if (noFork) deps.print(`${lane}: ${adapter!.label}'da çatal yok (${noFork}); tabandan değil, brief ile taze bir builder başlatıldı.`);
   const base = kind === 'fork' && rec.parent ? ` (fork of base ${rec.parent})` : '';
-  await logQuietly(deps, slug, `${lane} spawned sid ${rec.sid} pid ${rec.pid} cfg ${rec.cfg}${base}`);
+  await logQuietly(deps, slug, `${lane} spawned sid ${rec.sid} pid ${rec.pid} cfg ${rec.cfg}${base}${rec.tool ? ` on ${rec.tool}${noFork ? ' (fresh: no fork)' : ''}` : ''}`);
   // A comma separates actors in a goal-live spec: one inside the name would split this lane into several.
   goalLiveQuietly(deps, `${lane}${opts.name ? `=${opts.name.replace(/,/g, ';')}` : ''}`, {
-    kind: kind === 'fork' ? 'fork' : 'spawn', role: 'implementer', session: rec.sid,
+    kind: rec.kind === 'fork' ? 'fork' : 'spawn', role: 'implementer', session: rec.sid,
     ...(wave != null ? { wave: String(wave) } : {}),
     ...(kind === 'fork' && rec.parent ? { contextOf: rec.parent } : {}),
   });
+  if (rec.tool) {
+    deps.print(`${lane} spawned on ${rec.tool}: run ${rec.sid} pid ${rec.pid}, owns ${rec.owns.length} path(s); its session id is recorded when it is received`);
+    return 0;
+  }
   deps.print(`${lane} ${kind === 'fork' ? 'forked from the base' : 'spawned'}: sid ${rec.sid} pid ${rec.pid}, owns ${rec.owns.length} path(s), effort ${rec.effort}`);
   if (kind === 'fork' && opts.canary) return canary(deps, rec);
   return 0;
@@ -600,6 +684,17 @@ export async function builderResume(
       throw new BuilderInputError(`${lane} was already resumed ${l.round - 1} times; a lane that does not converge goes to the owner (--force to override)`);
     }
     const offset = fileSize(log);
+    if (l.tool) {
+      // D12: the same builder again is the session its adapter RECEIVED, on a fresh helper run.
+      if (!l.received) throw new BuilderInputError(`${lane} never received a session on ${l.tool}: spawn it again instead`);
+      const run = deps.uuid();
+      const promptFile = toolPromptPath(root, slug, lane, l.round + 1);
+      writeFileSync(promptFile, message, { mode: 0o600 });
+      l.pid = launchTool(deps, toolBuilderArgs({ slug, id: lane, tool: l.tool, run, promptFile, resume: l.received }), { cwd: root, env: builderEnv(deps.env, '-'), logFile: log });
+      Object.assign(l, { sid: run, round: l.round + 1, logOffset: offset, startedAt: new Date(deps.now()).toISOString() });
+      return l;
+    }
+    l.model = builderRunModel(l.model, deps.env);
     const argv = builderArgv(message, { kind: 'resume', sessionId: l.sid }, { model: l.model, effort: l.effort });
     l.pid = deps.launch(argv, { cwd: root, env: builderEnv(deps.env, l.cfg), logFile: log });
     Object.assign(l, { round: l.round + 1, logOffset: offset, startedAt: new Date(deps.now()).toISOString() });
@@ -613,6 +708,89 @@ export async function builderResume(
   });
   deps.print(`${lane} resumed: sid ${rec.sid} pid ${rec.pid}, round ${rec.round}`);
   return 0;
+}
+
+// ─── another tool's builder turn (plan gemini-esitlik D12) ───────────────────
+
+function launchTool(deps: SessionDeps, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; logFile: string }): number {
+  return (deps.launchTool ?? launchToolDetached)(args, o);
+}
+
+/**
+ * The result document `builder wait` reads, in the `claude -p --output-format json` shape
+ * (`lastResultObject`, `classifyBuilderResult`): `success` only when the adapter's outcome is
+ * success, so a capacity or limit refusal is never a reported lane.
+ */
+export function builderResultDoc(r: NeutralResult, adapter: Pick<AgentAdapter, 'id' | 'label' | 'vendor'>): Record<string, unknown> {
+  const ok = outcomeOk(r.outcome);
+  const reason = ok ? '' : outcomeReason(r.outcome, adapter, r.fallback ?? null);
+  // `usage limit` is what the lane state reads as paused (a limit), whatever the wording.
+  const text = ok ? r.text : `${r.outcome.kind === 'limit' ? 'usage limit: ' : ''}${reason}${r.text ? `\n\n${r.text}` : ''}`;
+  return {
+    type: 'result',
+    subtype: ok ? 'success' : 'error_during_execution',
+    is_error: !ok,
+    result: text,
+    session_id: r.sessionId,
+    dc_tool: adapter.id,
+    dc_outcome: r.outcome,
+    ...(r.fallback ? { dc_fallback: r.fallback } : {}),
+  };
+}
+
+export interface ToolRunOptions { tool?: string; run?: string; promptFile?: string; resume?: string }
+
+/**
+ * `builder tool-run` (internal, started detached by spawn, fork and resume): one builder turn on
+ * another tool through its adapter's `runHeadless`, under the `builder` surface's policy from
+ * core (C7 row 1). The received session goes into the registry the moment it is known (D12),
+ * the result document onto stdout (the lane's log), and the log is touched every minute so
+ * `wait` can tell a working builder from a stalled one.
+ */
+export async function builderToolRun(deps: SessionDeps, slug: string, id: string, o: ToolRunOptions): Promise<number> {
+  const root = deps.root();
+  const adapter = getAdapter(o.tool);
+  if (!adapter) throw new BuilderInputError(`--tool ${o.tool ?? ''} is not a registered tool`.trim());
+  if (!o.run) throw new BuilderInputError('--run <id> is required');
+  if (id !== BASE_ID) assertLane(id);
+  const prompt = readPrompt(o.promptFile, '--prompt-file');
+  const log = logPath(root, slug, id);
+  const beat = setInterval(() => { try { const t = new Date(); utimesSync(log, t, t); } catch { /* the log is gone */ } }, 60_000);
+  beat.unref?.();
+  const cleanup: Array<() => void> = [];
+  try {
+    const req: HeadlessRequest = {
+      spec: { surface: 'builder', cwd: root, projectRoot: root },
+      prompt,
+      cwd: root,
+      ...(o.resume ? { resume: o.resume } : {}),
+      env: deps.env,
+    };
+    const run = (deps.runHeadless ?? ((tool: string, r: HeadlessRequest) => getAdapter(tool)!.runHeadless(r)))(adapter.id, req);
+    // P1: the adapter's process leads its OWN group, so a signal to this helper (the pid the
+    // registry records, which a lead or `kill` reaches) must stop that group too, or it outlives us.
+    const off: Array<() => void> = [];
+    for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+      const onSig = (): void => { run.stop(`the builder helper got ${sig}`); };
+      process.on(sig, onSig);
+      off.push(() => { process.off(sig, onSig); });
+    }
+    cleanup.push(() => { for (const f of off) f(); });
+    // Recorded only on this run's own record: a lane re-spawned meanwhile keeps its own.
+    const recorded = run.receipt.then((r) => withRegistry(root, slug, (reg) => {
+      const rec = id === BASE_ID ? reg.base : reg.lanes[id];
+      if (rec && rec.sid === o.run) rec.received = r.sessionId;
+    }), () => undefined).catch((err: unknown) => {
+      deps.printErr(`builder: the received session was not recorded (${err instanceof Error ? err.message : String(err)})`);
+    });
+    const result = await run.result;
+    await recorded;
+    deps.print(JSON.stringify(builderResultDoc(result, adapter)));
+    return 0;
+  } finally {
+    clearInterval(beat);
+    for (const f of cleanup) f();
+  }
 }
 
 // ─── wave-end checks ─────────────────────────────────────────────────────────
@@ -986,6 +1164,7 @@ export function registerBuilderSessionCommands(cmd: Command, deps: SessionDeps =
       .requiredOption('--owns <paths...>', 'The files (or directories) only this lane may change')
       .requiredOption('--prompt-file <file>', 'The lane brief')
       .option('--name <text>', 'What it builds, for the live map')
+      .option('--tool <id>', 'Run the lane on another registered tool (e.g. gemini); a tool with no fork starts a fresh builder and says so')
       .option(kind === 'spawn' ? '--effort <level>' : '--canary', kind === 'spawn'
         ? `${BUILDER_EFFORTS.join('|')} (default ${BUILDER_DEFAULT_EFFORT})`
         : `Wait for the first call and report the cache read (exit ${BUILDER_CANARY_MISS_EXIT} on a miss, ${BUILDER_WAIT_RUNNING_EXIT} when none landed in ${CANARY_MAX_MS / 60_000} min)`)
@@ -995,6 +1174,17 @@ export function registerBuilderSessionCommands(cmd: Command, deps: SessionDeps =
       .action((slug: string, lane: string, opts: LaneOptions) =>
         run(deps, () => builderLane(deps, slug, lane, kind === 'fork' ? 'fork' : 'fresh', opts)));
   }
+
+  cmd
+    .command('tool-run', { hidden: true })
+    .argument('<slug>', 'The task slug')
+    .argument('<id>', 'The lane id')
+    .requiredOption('--tool <id>', 'The registered tool')
+    .requiredOption('--run <id>', 'This helper run\'s id (the registry record it belongs to)')
+    .requiredOption('--prompt-file <file>', 'The turn')
+    .option('--resume <session>', 'The received session to continue')
+    .description('INTERNAL: one builder turn on another tool through its adapter (started detached by spawn, fork, resume)')
+    .action((slug: string, id: string, opts: ToolRunOptions) => run(deps, () => builderToolRun(deps, slug, id, opts)));
 
   cmd
     .command('resume')

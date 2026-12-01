@@ -32,7 +32,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 /**
- * Not the Lab's `force`: the Super Agent's park request (`super end --force`, 667ffa57) carries
+ * Not the Lab's `force`: Excalidraw's sidebar toggle, and the Super Agent's park request (`super end --force`, 667ffa57) carries
  * its own boolean `force` over the chat socket, one pass-through each in the reader and the
  * session. Exempt BY COUNT, not by file: a second `force: true` in either file still fails, and
  * an exemption whose occurrence is gone fails too, so the list cannot rot into a blind spot.
@@ -40,6 +40,8 @@ function walk(dir: string, out: string[] = []): string[] {
 const NOT_LAB_FORCE: Record<string, number> = {
   'dashboard/src/lib/chatProtocol.ts': 1,
   'dashboard/src/components/sleepy/chatSession.ts': 1,
+  // Excalidraw's own `toggleSidebar({ force: true })` (the board's Library opens, never closes).
+  'dashboard/src/components/whiteboard/WhiteboardCanvas.tsx': 1,
 };
 
 describe('dashboard source', () => {

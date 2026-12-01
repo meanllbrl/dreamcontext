@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { shownQuestion } from '../../../lib/questionText';
 import { revealHiddenCard } from './superThreadFilter';
 import { useI18n } from '../../../context/I18nContext';
 import { useAgent } from '../../../hooks/useAgents';
@@ -10,7 +11,7 @@ import {
   optionsFit, ownerWaitOf, permissionSummary, type JobLook, type OptionsFit,
 } from './superHandover';
 import {
-  MAIN_RECORD, allowAnswer, allowedWaiting, callOf, claimOwnerItem, releaseOwnerItem, recordOf, declineAnswer, grantChoices, oneChoiceQuestion, ownerRowKind, questionAnswer, rewriteAnswer, useOwnerAnswer, visibleText, type GrantChoices, noAllowReasonKey } from './ownerAnswer';
+  MAIN_RECORD, allowAnswer, allowedLineKey, allowedWaiting, callOf, claimOwnerItem, releaseOwnerItem, recordOf, declineAnswer, grantChoices, oneChoiceQuestion, ownerRowKind, questionAnswer, rewriteAnswer, useOwnerAnswer, visibleText, type GrantChoices, noAllowReasonKey } from './ownerAnswer';
 import { sizeWords } from '../chat/RefusalCard';
 import {
   claimOwnerAnswer, memberItemText, noteOwnerPending, openOwnerQuestions, ownerAnswerKey, ownerAnswerLocked, ownerPendingPresent,
@@ -207,7 +208,7 @@ export function JobBar({ state, head, waiting, rect, look, superSession, session
               : head.kind === 'owner' && ownerWaitOf(head) === 'stalled'
                 ? <StalledHead item={head} record={record} onOpen={() => onShowChild(head.sessionId)} />
               : head.kind === 'owner'
-                ? <OwnerHead text={head.ownerText ?? ''} onOpen={() => onShowChild(head.sessionId)} />
+                ? <OwnerHead text={shownQuestion(head.ownerText)} onOpen={() => onShowChild(head.sessionId)} />
               // A question is asked in the chat as its card, never here (owner 2026-11-13): the
               // band's head (bandHead) never holds one.
               : null}
@@ -645,15 +646,16 @@ function GrantHead({ item, record, memberName, onOpen, showOptions = true }: { i
 }
 
 /**
- * A permission or a refused command the owner already allowed, waiting for its call to run (its
- * chat is closed: `allowed`, set by the server). Asking again would grant twice: the row says it
+ * A permission or a refused command the owner already allowed, waiting for its call to run
+ * (`allowed`, set by the server; its chat open or closed, `allowedLineKey`). Asking again would grant twice: the row says it
  * is allowed and offers Open only.
  */
 function AllowedHead({ item, onOpen }: { item: SuperQueueItem; onOpen: () => void }) {
   const { t } = useI18n();
   const call = callOf(item);
   const input = call ? visibleText(call.input) : '';
-  const line = t('owner.answer.allowedWaiting');
+  // Running next in its open chat, or waiting for its chat (the server's mark on the item).
+  const line = t(allowedLineKey(item));
   return (
     <>
       <QueueText full={[call?.tool, input].filter(Boolean).join(' ') + ` · ${line}`}>
@@ -672,7 +674,7 @@ function AllowedHead({ item, onOpen }: { item: SuperQueueItem; onOpen: () => voi
 function StalledHead({ item, record, onOpen }: { item: SuperQueueItem; record: string; onOpen: () => void }) {
   const { t } = useI18n();
   const answer = useOwnerAnswer(record, item, 'bar');
-  const text = t('owner.answer.stalled').replace('{text}', visibleText(item.ownerText ?? ''));
+  const text = t('owner.answer.stalled').replace('{text}', visibleText(shownQuestion(item.ownerText)));
   return (
     <>
       <span className="super-queue-needs" data-testid="super-queue-stopped">{t('owner.answer.stopped')}</span>
@@ -704,7 +706,7 @@ function RoutineHead({ item, record }: { item: SuperQueueItem; record: string })
   const memberName = useAgent(member || null).data?.agent.title || member;
   const routineTitle = (useAutomation(slug || null).data?.automation as { title?: string } | undefined)?.title || slug;
   const title = [memberName, routineTitle].filter(Boolean).join(' · ');
-  const text = visibleText(item.ownerText ?? '');
+  const text = visibleText(shownQuestion(item.ownerText));
   return (
     <>
       <span className="super-queue-who" data-testid="super-queue-routine">{title}</span>

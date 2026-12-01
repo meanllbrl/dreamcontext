@@ -58,6 +58,15 @@ Sandboxed with NO network: everything inline, any data you show is in your marku
 (a `dc-tablist` of `dc-tab` buttons over a `dc-panels`: tab N opens panel N). Two views of
 one thing = the reader switches; don't stack both.
 
+**A page file** (an `.html` the side panel or the stage opens) is drawn the same way: the app
+adds the CURRENT kit to it. Never paste the kit's CSS into the file: the app drops a copy, and a
+copy it cannot recognise freezes old rules. A deck that shows one slide at a time: hide the
+others with your own class (`.dc-slide:not(.on) { display: none; }`), step it with buttons and
+arrow keys, and `history.replaceState(null, '', '#3')` or an `<a href="#slide-3">` both stay in
+the page; never assign `location.hash` yourself (the Mac app reads that as leaving the page).
+React to a link with a `hashchange` listener, not CSS `:target` (it does not move here). On
+paper (a PDF) every slide prints, hidden or not.
+
 **Use the `dc-` kit; never your own colors, fonts or spacing** — it follows the user's
 theme and brand, a hardcoded hex is wrong on another screen. `style=` only for geometry the
 kit has no word for (an SVG path, a bar width). That is your page's rule: a mockup of a real

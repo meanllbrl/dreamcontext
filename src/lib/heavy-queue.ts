@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import path, { posix, type PlatformPath } from 'node:path';
@@ -181,11 +182,20 @@ export interface Ticket {
   seen: number;
   size: number;
   label: string;
+  /** The machine that wrote it: a pid means nothing on another host. */
+  host?: string;
+  /** The wait ran out on purpose: the place is kept without a process (see {@link QueuePlace.park}). */
+  parked?: boolean;
+  /** It cannot run right now (a browser step with both browser slots busy): it stands in the line but holds nobody back, unless it is starving. */
+  blocked?: boolean;
 }
 
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException)?.code !== 'ESRCH'; }
 }
+
+/** A waiting ticket whose process is gone was killed (a tool timeout, a closed shell): a ghost. Another host's pid says nothing, so it stays. */
+const ghost = (t: Ticket): boolean => !t.parked && (t.host === undefined || t.host === hostname()) && !alive(t.pid);
 
 const isLive = (t: Ticket, now: number): boolean => now - t.seen <= HEARTBEAT_MS * 4 && alive(t.pid);
 
@@ -197,8 +207,17 @@ function write(dir: string, t: Ticket): void {
   renameSync(tmp, path);
 }
 
-/** Every ticket worth keeping; one past its keep, or unreadable, is deleted on the way. */
+/**
+ * Every ticket in the line. One whose waiter was killed before it parked (a ghost) is left out, so
+ * it is never counted or listed; its FILE stays until its keep ends, because the retry of the same
+ * job inherits its `at` (see {@link readKept}).
+ */
 export function readTickets(dir: string, now: number): Ticket[] {
+  return readKept(dir, now).filter((t) => !ghost(t));
+}
+
+/** Every ticket still inside its keep, ghosts too; one past its keep, or unreadable, is deleted on the way. */
+function readKept(dir: string, now: number): Ticket[] {
   let names: string[];
   try { names = readdirSync(dir); } catch { return []; }
   const out: Ticket[] = [];
@@ -231,14 +250,15 @@ export interface QueueSpot { position: number; ahead: Ticket[] }
 /** One waiter's ticket in one line. */
 export class QueuePlace {
   private lastBeat = 0;
+  private blocked = false;
   private constructor(private readonly dir: string, private readonly key: string) {}
 
   /** Take a place, or the one this job already has. Never throws. */
   static enter(dir: string, job: { key: string; size: number; label: string }, now: number): QueuePlace {
     const place = new QueuePlace(dir, job.key);
     try {
-      const old = readTickets(dir, now).find((t) => t.key === job.key);
-      write(dir, { key: job.key, pid: process.pid, at: old?.at ?? now, seen: now, size: job.size, label: job.label.slice(0, 120) });
+      const old = readKept(dir, now).find((t) => t.key === job.key);
+      write(dir, { key: job.key, pid: process.pid, host: hostname(), at: old?.at ?? now, seen: now, size: job.size, label: job.label.slice(0, 120) });
       place.lastBeat = now;
     } catch { /* no ticket: spot() reads as first in line */ }
     return place;
@@ -248,7 +268,9 @@ export class QueuePlace {
   spot(now: number): QueueSpot {
     const all = readTickets(this.dir, now);
     if (!all.some((t) => t.key === this.key)) return { position: 1, ahead: [] };
-    const line = ordered(all.filter((t) => t.key === this.key || isLive(t, now)), now);
+    // A blocked step cannot use a slot now, so it does not hold the place of one that can; a
+    // starving one (past QUEUE_AGE_MS) still outranks everybody, which is what protects it.
+    const line = ordered(all.filter((t) => t.key === this.key || (isLive(t, now) && (!t.blocked || now - t.at >= QUEUE_AGE_MS))), now);
     const i = line.findIndex((t) => t.key === this.key);
     return { position: i + 1, ahead: line.slice(0, i) };
   }
@@ -259,13 +281,23 @@ export class QueuePlace {
     try {
       if (now - this.lastBeat >= HEARTBEAT_MS) {
         const me = readTickets(this.dir, now).find((t) => t.key === this.key);
-        if (me) write(this.dir, { ...me, pid: process.pid, seen: now });
+        if (me) write(this.dir, { ...me, pid: process.pid, host: hostname(), seen: now });
         this.lastBeat = now;
       }
       return this.spot(now).position <= Math.max(1, room);
     } catch {
       return true;
     }
+  }
+
+  /** Say whether this step can run right now. Written only when it changes. Never throws. */
+  setBlocked(blocked: boolean, now: number): void {
+    if (blocked === this.blocked) return;
+    try {
+      const me = readTickets(this.dir, now).find((t) => t.key === this.key);
+      if (me) write(this.dir, { ...me, blocked: blocked || undefined });
+      this.blocked = blocked;
+    } catch { /* the place is a courtesy */ }
   }
 
   /** The check got its lock: the place is spent. */
@@ -277,12 +309,12 @@ export class QueuePlace {
   park(now: number): void {
     try {
       const me = readTickets(this.dir, now).find((t) => t.key === this.key);
-      if (me) write(this.dir, { ...me, seen: now });
+      if (me) write(this.dir, { ...me, seen: now, parked: true });
     } catch { /* the place is a courtesy */ }
   }
 }
 
 /** One readable row: `#2 tsc (first asked 40s ago)`. */
 export function ticketRow(t: Ticket, i: number, now: number): string {
-  return `#${i + 1} ${t.label} (first asked ${Math.round((now - t.at) / 1000)}s ago)`;
+  return `#${i + 1} ${t.label} (first asked ${Math.round((now - t.at) / 1000)}s ago${t.blocked ? ', waiting for a browser slot, holds nobody back' : ''})`;
 }

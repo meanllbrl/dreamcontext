@@ -285,3 +285,14 @@ export function readEnvelopeLimitSignal(
   if (/^\s*#{1,6}\s/m.test(resultText)) return null;
   return fromText(resultText);
 }
+
+/**
+ * A frame the CLI wrote ITSELF in the model's place: a refusal, an API error, a "no response"
+ * filler (`message.model === '<synthetic>'`, or `isApiErrorMessage`). Never the agent's own words,
+ * so nothing that reads a reply as what the agent said to the owner may take it as one.
+ */
+export function isCliOwnLine(frame: Record<string, unknown>): boolean {
+  if (frame.isApiErrorMessage === true) return true;
+  const message = asRecord(frame.message);
+  return message?.model === '<synthetic>';
+}

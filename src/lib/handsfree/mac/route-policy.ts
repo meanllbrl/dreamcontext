@@ -19,7 +19,7 @@
  * `sandboxed` (any other body, always with `Content-Security-Policy: default-src 'none';
  * sandbox`). A test asserts every `sandboxed` row's handler really sends that header.
  *
- * `scope` says which project an allowed route acts on (AC16, the projects chosen at start):
+ * `scope` says which project an allowed route acts on (AC16, the projects exposed at start: every registered project, D18):
  * `request` = the project the gate resolved (header / `?vault=`, checked against the chosen
  * set); `none` = no project (the phone's own session, push, health, display preferences);
  * `cross:filter` = it reads several projects and the handler itself narrows the answer to the
@@ -57,13 +57,16 @@ const ASSISTANT = 'laptop-only: the dreamcontext Assistant belongs to this Mac\'
 const INSTALL = 'laptop-only: installs, updates or downloads software on this Mac';
 const SECRET = 'laptop-only: writes or reveals a secret, key or token';
 const SIGN_IN = 'laptop-only: signs an account in or out on this Mac';
-const OTHER_PROJECTS = 'laptop-only: lists, opens, registers or changes other projects on this Mac (the phone reaches only the projects chosen at start)';
+const SCORECARD_SETUP = 'laptop-only: criteria, goal and adopting a held lesson are set at the machine';
+const SCORECARD_RETRY = 'laptop-only: re-running a check or a lesson draft is started at the machine; a note rated from the phone still drafts its lesson';
+const OTHER_PROJECTS = 'laptop-only: lists, opens, registers or changes other projects on this Mac (the phone reaches only the projects exposed at start)';
 const LAUNCHER = 'laptop-only: launcher administration (projects, logos, app updates, its settings)';
 const SETTINGS = 'laptop-only: Settings (the phone shows no Settings page)';
 const VOICE = 'laptop-only: this Mac\'s microphone, speaker and voice setup';
 const DESKTOP = 'laptop-only: acts on the Mac\'s desktop (Finder, Terminal, Downloads, macOS banners, file grants)';
 const BRAIN_WRITE = 'laptop-only: brain sync writes (git remote, fetch, sync) run from the laptop';
 const ONBOARDING = 'laptop-only: first-run setup of this Mac';
+const LIVE_LINK = 'laptop-only: live links (a public link to one app or board) are opened, listed and closed on the laptop';
 
 // ─── Allow reasons ──────────────────────────────────────────────────────────
 
@@ -91,10 +94,27 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/handsfree/mac/password': deny(MAC_ADMIN),
   'GET /api/handsfree/mac/devices': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/devices/revoke-all': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/devices/:id/revoke': deny(MAC_ADMIN),
+  'GET /api/handsfree/mac/address': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/address': deny(MAC_ADMIN),
+  'DELETE /api/handsfree/mac/address': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/prefs': deny(MAC_ADMIN),
+  'POST /api/handsfree/device-key': agnostic('the installed app posts its own wake key once (kept device only, from its cookie, never the body; set once, 409 after)'),
   'POST /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'DELETE /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/uninstall': deny(MAC_ADMIN),
   'POST /api/admin/shutdown': deny(SERVER_ADMIN),
+  // Live links: opening a public link is the owner's own click on the laptop; the list, the
+  // reveal and the close stay there too (shares are this Mac's, never the phone's).
+  'GET /api/shares': deny(LIVE_LINK),
+  'POST /api/shares': deny(LIVE_LINK),
+  'POST /api/shares/:id/reveal': deny(SECRET),
+  'POST /api/shares/:id/access': deny(LIVE_LINK),
+  'POST /api/shares/:id/close': deny(LIVE_LINK),
+  // The board copy on the owner's Cloudflare account (tahta-uyku-kopya G2): a key to his account.
+  'GET /api/shares/edge': deny(SECRET),
+  'POST /api/shares/edge/connect': deny(SECRET),
+  'POST /api/shares/edge/disconnect': deny(LIVE_LINK),
 
   // Tasks
   'GET /api/tasks': allow(READ),
@@ -158,10 +178,19 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/knowledge-assets/*slug': allow(READ),
   'GET /api/knowledge/*slug': allow(READ),
   'PATCH /api/knowledge/*slug': allow(PROJECT_WRITE),
+  // The Knowledge notebook (C7): writes are project writes; the trash list and backlinks read.
+  'POST /api/knowledge': allow(PROJECT_WRITE),
+  'GET /api/knowledge/trash': allow(READ),
+  'POST /api/knowledge/trash/:id/restore': allow(PROJECT_WRITE),
+  'GET /api/knowledge/*slug/backlinks': allow(READ),
+  'PUT /api/knowledge/*slug/body': allow(PROJECT_WRITE),
+  'POST /api/knowledge/*slug/move': allow(PROJECT_WRITE),
+  'DELETE /api/knowledge/*slug': allow(PROJECT_WRITE),
 
   // Recall
   'GET /api/recall/haiku': allow('a recall query over this project; side-effect free'),
   'GET /api/recall': allow('a recall query over this project; side-effect free'),
+  'POST /api/agents/work/select': deny('laptop-only: a member\'s hook asks the running app'),
   'POST /api/recall/prompt': deny('laptop-only: an agent hook on this Mac hands its prompt recall to the running app (the phone has GET /api/recall)'),
   'GET /api/recall/options': deny(SETTINGS),
   'GET /api/recall/cloud/status': deny(SETTINGS),
@@ -297,13 +326,24 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/super/seen': deny(SUPER),
   'POST /api/super/owed/drop': deny(SUPER),
   'POST /api/super/pad': deny(SUPER),
+  'GET /api/super/first-read': deny(SUPER),
+  'POST /api/super/first-read': deny(SUPER),
   'POST /api/super/pad/add': deny(SUPER),
   'POST /api/super/pad/remove': deny(SUPER),
+  // Later (bekleyen-sonra C4): the Mac's own Today only; never the phone list (out of scope).
+  'POST /api/super/later': deny(SUPER),
+  // The Super panel's browser is the Mac's (super-sag-panel D12, G1).
+  'POST /api/super/browser': deny(SUPER),
+  'POST /api/panel/v/:verb': deny(WINDOW),
+  'GET /api/chat-panel/state': allow(`${CHAT}: one chat's panel (what its agent presented); side-effect free`),
+  'POST /api/chat-panel/browser': deny('laptop-only: a chat\'s browser is driven from the Mac (the phone watches it)'),
   // The Super never reads past days through it: it has `super state`.
   'GET /api/super/agenda-day': deny(SUPER),
   'GET /api/super/agenda-days': deny(SUPER),
   'POST /api/super/open': deny(SUPER),
   'POST /api/super/member': deny(SUPER),
+  // The Global team's home is prepared from the Mac's side menu only (plan ekip-penceresi-v2 C5 G4).
+  'POST /api/global-team/open': deny(SUPER),
   // The bar's in-place answer can write a grant and the owner's words into a member's Super, so it
   // takes the shell's owner key, which the phone never holds; the phone answers through its own
   // phone-questions route (question and permission only, never a grant).
@@ -316,7 +356,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // Agent surface (chat)
   'GET /api/agent/capabilities': agnostic(`${CHAT}: what this host offers; side-effect free`),
   'GET /api/agent/model-config': agnostic(`${CHAT}: models and efforts; side-effect free`),
+  'GET /api/agent/model-catalog': agnostic(`${CHAT}: each tool's models per signed-in account (Settings > Models); read from a catalog file, side-effect free`),
   'GET /api/agent/tools': agnostic(`${CHAT}: which tools a chat can run on, their readiness and models; asks codex --version once per installed file; side-effect free`),
+  'GET /api/agent-runtime/tools': agnostic(`${CHAT}: every registered tool as data: label, readiness, capability states, accounts by id and label, models with live capacity marks; no emails, no tokens; side-effect free`),
   'GET /api/agent/usage-limits': agnostic(`${CHAT}: the cached usage reading; side-effect free`),
   'GET /api/agent/stats': deny(OTHER_PROJECTS),
   'POST /api/agent/stats/price': deny(SETTINGS),
@@ -380,13 +422,13 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/agent/slash-commands': allow(`${CHAT}: the slash command list; side-effect free`),
   'GET /api/agent/chat-sessions': allow(`${CHAT}: this project's past chats; side-effect free`),
   'GET /api/agent/bg-output': allow(`${CHAT}: a background shell's output; side-effect free`),
-  'GET /api/agent/file': allow(`${CHAT}: a file inside this project: JSON, or (raw=1) media from a fixed type table, an SVG sandboxed. Outside the project the phone reads MEDIA only (raster image, audio, video), decided on the real path: under this project's own linked repos and their worktrees without asking, anywhere else after a one-tap phone grant; a file inside a project not chosen at start is refused. Desktop grants never count here`, 'media'),
+  'GET /api/agent/file': allow(`${CHAT}: a file inside this project: JSON, or (raw=1) media from a fixed type table, an SVG sandboxed. Outside the project the phone reads MEDIA only (raster image, audio, video), decided on the real path: under this project's own linked repos and their worktrees without asking, anywhere else after a one-tap phone grant; a file inside a project not exposed at start is refused. Desktop grants never count here`, 'media'),
   'GET /api/agent/board-assets': allow(`${CHAT}: a board's images inside this project; side-effect free`),
   'POST /api/agent/reveal': deny(DESKTOP),
   'POST /api/agent/grant': deny(DESKTOP),
   // The phone's own one-tap consent for ONE outside media file (task hands-free-phone-shows-every-
   // picture…): held in memory for that device only, never written to the desktop's grant file,
-  // and refused for a file inside a project not chosen at start.
+  // and refused for a file inside a project not exposed at start.
   'POST /api/agent/phone-grant': allow(`${CHAT}: the phone allows one media file outside the project for this device only (in memory, ends with its session); other projects refused`),
   'GET /api/agent/loopback-grants': deny(DESKTOP),
   'POST /api/agent/loopback-grant': deny(DESKTOP),
@@ -398,11 +440,14 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/agent/task-progress': allow(`${CHAT}: the shelf's task progress; side-effect free`),
   'GET /api/agent/session-facts': allow(`${CHAT}: the shelf's branch and checkout; side-effect free`),
   'POST /api/agent/open-terminal': deny(DESKTOP),
+  'POST /api/agent/open-full-disk-access': deny(DESKTOP),
   'POST /api/agent/install': deny(INSTALL),
   'GET /api/agent/install/status': deny(INSTALL),
   'GET /api/onboarding/readiness': deny(ONBOARDING),
   'POST /api/onboarding/fix': deny(ONBOARDING),
   'POST /api/onboarding/fix/cancel': deny(ONBOARDING),
+  'POST /api/onboarding/agents': deny(ONBOARDING),
+  'GET /api/onboarding/github-probe': deny(ONBOARDING),
   'POST /api/agent/prompt': filtered(`${CHAT}: hands an opening prompt to a new chat (the body's vault is checked with isMacExposed)`),
   // A photo or any file from the phone (task hands-free-phone-shows-every-picture…, any type since
   // 2026-10-27): an image is decided by its bytes and named by the server; another file keeps its
@@ -450,6 +495,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/telegram-forward/:id/confirm': deny(SECRET, 'cross:deny'),
   'POST /api/telegram-creation/:id/start': deny(SECRET, 'cross:deny'),
   'GET /api/telegram-readopt/:id/preview': deny(SECRET, 'cross:deny'),
+  'GET /api/telegram-group/:id': deny(SECRET, 'cross:deny'),
+  'POST /api/telegram-group/:id/confirm': deny(SECRET, 'cross:deny'),
+  'DELETE /api/telegram/:target/groups/:chatId': deny(SECRET),
   'POST /api/telegram-readopt/:id/start': deny(SECRET, 'cross:deny'),
   // The ONE voice route the phone reaches (task the-hands-free-phone-sends-a-voice-message…): its
   // take, recorded on the phone, transcribed by the engine the owner chose on this Mac (local
@@ -458,6 +506,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // that primes whisper is the request project's. Read-aloud, warm, focus and setup stay here.
   'POST /api/agent/voice/stt': allow(`${CHAT}: a voice message from the phone, transcribed by this Mac's chosen dictation engine (phone caps: 4 MB, 2 min, 1 in flight, 12/min)`),
   'POST /api/agent/voice/tts': deny(VOICE),
+  'POST /api/agent/voice/summary': deny(VOICE),
   'POST /api/agent/voice/warm': deny(VOICE),
   // A chat's agent retranscribes its own take (`dreamcontext voice retry`): a CLI on this Mac,
   // never the phone. The handler refuses the phone socket too.
@@ -496,6 +545,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'PUT /api/lab-prefs': allow(PROJECT_WRITE),
   'GET /api/whiteboard-prefs': allow(READ),
   'PUT /api/whiteboard-prefs': allow(PROJECT_WRITE),
+  'GET /api/team-draft': allow(READ),
+  'PUT /api/team-draft': allow(PROJECT_WRITE),
+  'GET /api/board-chats': allow(READ),
+  'PUT /api/board-chats/:id': allow(PROJECT_WRITE),
+  'DELETE /api/board-chats/:id': allow(PROJECT_WRITE),
 
   // Roadmap
   'GET /api/roadmap': allow(READ),
@@ -549,7 +603,19 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agents/:slug/approve': allow('the owner approves this project\'s agent, as on the laptop'),
   'POST /api/agents/:slug/board-scope': allow('the owner answers whether an old board agent stays limited to its board, as on the laptop; a session cannot call it'),
   'POST /api/agents/:slug/place': allow(PROJECT_WRITE),
+  'POST /api/agents/:slug/summary': allow(PROJECT_WRITE),
   'GET /api/agents/:slug/stage': allow('read: an agent\'s stage (its live work, reports, files, routines); side-effect free'),
+  'GET /api/agents/:slug/scorecard': filtered('read: one member\'s scorecard, narrowed to the chosen projects on a phone; side-effect free'),
+  'POST /api/agents/:slug/scorecard/rate': allow('he rates a run, or takes a lesson out of the prompt, from the phone as on the laptop'),
+  'POST /api/agents/:slug/scorecard/lessons/:id/undo': allow('he rates a run, or takes a lesson out of the prompt, from the phone as on the laptop'),
+  'POST /api/agents/:slug/scorecard/criteria': deny(SCORECARD_SETUP),
+  'POST /api/agents/:slug/scorecard/goal': deny(SCORECARD_SETUP),
+  'POST /api/agents/:slug/scorecard/lessons/:id/use': deny(SCORECARD_SETUP),
+  'POST /api/agents/:slug/scorecard/verdict': deny(SCORECARD_SETUP),
+  'POST /api/agents/:slug/scorecard/fresh': deny(SCORECARD_SETUP),
+  'POST /api/agents/:slug/scorecard/move': deny(SCORECARD_SETUP),
+  'POST /api/agents/:slug/scorecard/check': deny(SCORECARD_RETRY),
+  'POST /api/agents/:slug/scorecard/draft': deny(SCORECARD_RETRY),
   'GET /api/agents/:slug/history': allow('read: one page of an agent\'s runs and talks (the stage pane); side-effect free beyond pruning its own machine-local index of glances'),
   'GET /api/agents/:slug/amendments': allow('read: what the Super Agent changed in a member, with the text before and after; side-effect free'),
   'GET /api/agents/:slug/permissions': allow('read: a member\'s autonomy level and the "Always allowed" rules the owner gave it, secrets redacted; side-effect free'),
@@ -558,6 +624,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agents/:slug/amendments/:id/revert': allow('the owner takes a change back, as on the laptop; it only restores text this machine recorded'),
   'GET /api/agents/:slug/photo': allow('read: an agent photo (png/jpeg/gif/webp by magic bytes); side-effect free', 'media'),
   'POST /api/agents/:slug/photo': allow(PROJECT_WRITE),
+  'POST /api/agents/:slug/photo/remove': allow(PROJECT_WRITE),
 
   // Automations
   'GET /api/automations': allow(READ),
@@ -586,6 +653,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/learned/:id': allow(READ),
   'POST /api/learned/:id/undo': allow('the owner undoes a rule an agent learned from him, from its chat card, as on the laptop'),
   'POST /api/learned/:id/keep': deny('laptop-only: a rule waiting for his word is kept on the Mac, where he reads the whole card'),
+  'POST /api/learned/:id/edit': deny('laptop-only: a rule is rewritten on the Mac, where he reads the whole rule'),
+  'GET /api/agents/:slug/rules': allow(READ),
   'POST /api/learned/:id/drop': deny('laptop-only: a rule waiting for his word is dropped on the Mac, where he reads the whole card'),
   'POST /api/automations/:slug/enable': allow(PROJECT_WRITE),
   'POST /api/automations/:slug/disable': allow(PROJECT_WRITE),
@@ -625,7 +694,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/whiteboards/groups/rename': allow(PROJECT_WRITE),
   'GET /api/whiteboards/groups/order': allow(READ),
   'PUT /api/whiteboards/groups/order': allow(PROJECT_WRITE),
+  'POST /api/whiteboards/groups/empty': allow(PROJECT_WRITE),
   'GET /api/whiteboards/:slug/rev': allow(READ),
+  'GET /api/whiteboards/:slug/comments': allow(READ),
+  'POST /api/whiteboards/:slug/comments': allow(PROJECT_WRITE),
+  'POST /api/whiteboards/:slug/comments/:id': allow(PROJECT_WRITE),
   // The quick edit (plan tahta-hizli-duzenle D14): the signed-in phone already runs bypass chats
   // on this Mac, so starting one adds no capability; an app is refused by deniedForEveryone.
   'GET /api/whiteboards/quick-edit/status': allow(READ),
@@ -634,6 +707,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/whiteboards/:slug/quick-edit/:job': allow(READ),
   'POST /api/whiteboards/:slug/quick-edit/:job/stop': allow(QUICK_EDIT),
   'POST /api/whiteboards/:slug/quick-edit/:edit/undo': allow(QUICK_EDIT),
+  'GET /api/whiteboards/:slug/guest-changes': allow(READ),
+  'POST /api/whiteboards/:slug/guest-undo': allow(PROJECT_WRITE),
   'POST /api/whiteboards/:slug/files/:id': allow(PROJECT_WRITE),
   'GET /api/whiteboards/:slug/files/:id': allow('read: a board file, always sent with the sandbox CSP; side-effect free', 'sandboxed'),
   'GET /api/whiteboards/:slug': allow(READ),
@@ -662,9 +737,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/sleep-eval/labels': deny('laptop-only: the sleep-eval test set is local copies of past sleep rounds'),
   'POST /api/sleep-eval/labels': deny('laptop-only: labels the local sleep-eval test set'),
   // dreamcontext Apps (src/server/routes/apps.ts): app windows are Mac windows. The phone sees
-  // the project's list (no paths); everything that opens, stops, reads logs or calls a backend
-  // stays on the laptop.
-  'GET /api/apps': allow('this project\'s app list without paths or logs (the phone shows "opens in the Mac app"); side-effect free'),
+  // the apps of the projects exposed to it (no paths); everything that opens, stops, reads logs
+  // or calls a backend stays on the laptop.
+  'GET /api/apps': allow('the app list of the projects exposed to the phone only, without paths or logs (the phone shows "opens in the Mac app"); side-effect free'),
   'POST /api/apps/launch-window': deny(WINDOW, 'cross:deny'),
   'GET /api/apps/running': deny(WINDOW),
   'POST /api/apps/embed-check': deny(WINDOW),

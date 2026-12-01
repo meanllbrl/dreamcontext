@@ -4,6 +4,8 @@ import {
 } from '../../src/lib/automations/types.js';
 import { setCapacityFactsForTests } from '../../src/lib/super/capacity.js';
 import { setMcpHomeRedirectForTests } from '../../src/lib/mcp-store.js';
+import { setBrowsersHomeRedirectForTests } from '../../src/lib/browser-profiles.js';
+import { setAppsReadRedirectForTests } from '../../src/lib/apps/registry.js';
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,6 +57,12 @@ setCapacityFactsForTests({
 //    retired mirror: writes aimed at the real home land in a throwaway dir. Tests that fake HOME
 //    (or pass one) are untouched.
 setMcpHomeRedirectForTests(homedir(), mkdtempSync(join(tmpdir(), 'dc-test-mcp-home-')));
+//    Likewise every chat spawn makes its identity's kept browser profile (owner 2026-11-28): one
+//    aimed at the real home lands in a throwaway dir, never in the developer's ~/.dreamcontext/browsers.
+setBrowsersHomeRedirectForTests(homedir(), mkdtempSync(join(tmpdir(), 'dc-test-browsers-home-')));
+//    The apps registry likewise: every app on the Mac is a recall doc and a tool now, so a test that does not
+//    fake HOME must not see the developer's installed apps.
+setAppsReadRedirectForTests(homedir(), mkdtempSync(join(tmpdir(), 'dc-test-apps-home-')));
 
 // 5. The prompt hook prints its long blocks in full once per session, keyed by session id under
 //    HOME (hook-delivery.ts firstInSession). Hook processes spawned with the real HOME and a reused
@@ -66,3 +74,14 @@ process.env.DREAMCONTEXT_PROMPT_ONCE = '0';
 //    the default mode then answers with its model-free rule. A test of the judged path sets
 //    DREAMCONTEXT_RECALL_JUDGE=on and points DREAMCONTEXT_RECALL_JUDGE_BIN at a stub.
 process.env.DREAMCONTEXT_RECALL_JUDGE = 'off';
+
+// 7. `super delegate` waits for the child the window named to be really running before it says
+//    `started: true` (super.ts liveCheck). The suite's fake windows spawn nothing, so every
+//    delegate would wait its full 8 s: off here; the test of that check sets its own wait.
+process.env.DREAMCONTEXT_DELEGATE_LIVE_MS = '0';
+
+// 8. An agent's `open web <url>` opens a tab of the owner's panel browser, which starts a real
+//    headless Chrome (panel-browser.ts). Every route test that opens a web card would leave one
+//    running per test home: off here, so those fall back to the card. panel-browser.test.ts
+//    stands in its own Chrome through setPanelDepsForTests.
+process.env.DREAMCONTEXT_PANEL_CHROME = 'off';

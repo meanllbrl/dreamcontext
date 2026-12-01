@@ -26,8 +26,11 @@ export { FILE_ID_RE, isValidFileId } from './validate.js';
 
 export const FILES_DIR = 'files';
 
-/** The largest picture a board takes. */
-export const WHITEBOARD_MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** GitHub refuses any one file over 100 MiB on a push (GH001). Mirrored in the dashboard's
+ *  `boardSize.ts`; `whiteboard-size-notice.test.ts` holds the two together. */
+export const GITHUB_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
+/** The largest picture a board takes: GitHub's own per-file limit, so a picture that saves here can always be sent. */
+export const WHITEBOARD_MAX_FILE_BYTES = GITHUB_FILE_LIMIT_BYTES;
 
 
 export const IMAGE_TYPES = {
@@ -150,14 +153,20 @@ function findBoardFile(dir: string, id: string): { file: string; mimeType: Image
   return null;
 }
 
-/** Read a board's picture. Throws not-found for a bad id, a missing file or one outside the board. */
-export function readBoardFile(root: string, slug: string, id: string): { bytes: Buffer; mimeType: ImageMime; file: string } {
+/** Where a board's picture is stored, unread. Throws not-found for a bad id, a missing file or one outside the board. */
+export function locateBoardFile(root: string, slug: string, id: string): { mimeType: ImageMime; file: string } {
   if (!isValidFileId(id)) throw new WhiteboardNotFoundError(`no picture '${String(id).slice(0, 80)}'`);
   const { boardDir, dir } = filesDirOf(root, slug);
   const found = findBoardFile(dir, id);
   if (!found) throw new WhiteboardNotFoundError(`no picture '${id}' on board '${slug}'`);
   const real = realPath(found.file);
   if (!real.startsWith(realPath(boardDir) + sep)) throw new WhiteboardNotFoundError(`no picture '${id}' on board '${slug}'`);
+  return { mimeType: found.mimeType, file: found.file };
+}
+
+/** Read a board's picture. Throws not-found for a bad id, a missing file or one outside the board. */
+export function readBoardFile(root: string, slug: string, id: string): { bytes: Buffer; mimeType: ImageMime; file: string } {
+  const found = locateBoardFile(root, slug, id);
   return { bytes: readFileSync(found.file), mimeType: found.mimeType, file: found.file };
 }
 

@@ -67,15 +67,29 @@ export function getActiveVault(): string | null {
  *
  * `raw` asks for the bytes (range-streamed, so video seeks); without it the endpoint
  * answers the JSON text preview that `api.get` reads.
+ *
+ * `thumb` (with `raw`): a picture drawn small (a tile, a filmstrip slot, a thumbnail) asks for
+ * a downscaled copy whose SHORT side is at least this many pixels (snapped up to 256, 512, 1024
+ * or 2048), instead of a several-megabyte original; the server sends the original when the
+ * picture is already that small or it has no copy. Pass twice the box's longer CSS side (a
+ * Retina screen), via {@link THUMB_SMALL} or {@link THUMB_LARGE}: then the copy is sharp in that
+ * box whether it is painted `cover` or `contain`, landscape or portrait. A view that zooms or
+ * goes full screen never passes it.
  */
-export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null } = {}): string {
-  const raw = opts.raw ? '&raw=1' : '';
+export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null; thumb?: number } = {}): string {
+  const raw = opts.raw ? `&raw=1${opts.thumb ? `&thumb=${Math.round(opts.thumb)}` : ''}` : '';
   const scope = vault ? `&vault=${encodeURIComponent(vault)}` : '';
   // The chat session the path was written in: a child working in its own worktree names files
   // relative to THAT tree, which only the server can map back (session-worktree.ts).
   const session = opts.session ? `&session=${encodeURIComponent(opts.session)}` : fileSessionParam();
   return `${BASE_URL}/agent/file?path=${encodeURIComponent(path)}${raw}${scope}${session}`;
 }
+
+/** A box up to 256 CSS px on its longer side: a small stage tile, a filmstrip slot, a strip
+ *  thumbnail, a turn card. */
+export const THUMB_SMALL = 512;
+/** A box up to 512 CSS px: a wide or floating stage card, a chat picture, a chip's hover peek. */
+export const THUMB_LARGE = 1024;
 
 /**
  * The URL for one file INSIDE the vault (`path` relative to `_dream_context/`), for the same
@@ -146,10 +160,69 @@ function countPhoneRefusal(): void {
   w.__dcPhoneRefused = (w.__dcPhoneRefused ?? 0) + 1;
 }
 
+/**
+ * How long one request may go unanswered before it fails with {@link REQUEST_TIMEOUT}.
+ *
+ * Without it a request that never answers is a loading state that never ends (owner 2026-11-29: a
+ * member's chat and photo stayed blank and grey). A stalled server (a machine deep in swap, a
+ * record lock that never frees) cuts the socket at 30 s, but WebKit then sends the same request
+ * again, twice: 90 s per request, measured. Six of those fill the browser's six connections to
+ * the server, and every request after them (a photo, a member's open) waits in the browser
+ * forever. Failing at 25 s, before the server's cut, frees the connection, and the caller's own
+ * error path (React Query's retry, a Retry line) takes over.
+ */
+export const REQUEST_DEADLINE_MS = 25_000;
+/** The {@link RequestError} code of a request that hit {@link REQUEST_DEADLINE_MS}. */
+export const REQUEST_TIMEOUT = 'timeout';
+
+/**
+ * Routes the server itself keeps open past its 30 s cut, by either door: `holdOpen` (an app's
+ * launch, build, call or install, the Assistant's long verbs, an account refresh) or a longer
+ * socket time of their own (Mac mode's setup and start, its fixed address's browser sign-in, its
+ * uninstall: `guarded(…, longMs)` in src/server/routes/handsfree-mac.ts). These answer when their
+ * work does, so no deadline applies to them. tests/unit/api-request-deadline.test.ts fails when a
+ * server file starts lifting the cut and is not accounted for here.
+ */
+const HELD_ROUTE = /^\/(apps|assistant)\/|^\/agent\/accounts\/|^\/handsfree\/mac\/(setup|start|tunnel\/fixed|uninstall)\b/;
+
+/** The deadline a request to `path` gets: none for a held route, else {@link REQUEST_DEADLINE_MS}. */
+export function requestDeadlineMs(path: string): number {
+  return HELD_ROUTE.test(path) ? 0 : REQUEST_DEADLINE_MS;
+}
+
+function isAbort(e: unknown): boolean {
+  return (e as { name?: unknown } | null)?.name === 'AbortError';
+}
+
+/**
+ * `fetch` that fails with a `timeout` {@link RequestError} once `deadlineMs` passes (0 = none),
+ * the body's read included: `read` runs inside the deadline, so a response whose body stalls
+ * ends too. A caller's own `signal` still aborts it.
+ */
+async function fetchWithin<T>(url: string, init: RequestInit, deadlineMs: number, read: (res: Response) => Promise<T>): Promise<T> {
+  if (!deadlineMs) return read(await fetch(url, init));
+  const ctl = new AbortController();
+  const outer = init.signal;
+  const follow = () => ctl.abort(outer?.reason);
+  if (outer?.aborted) follow();
+  else outer?.addEventListener('abort', follow, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, deadlineMs);
+  try {
+    return await read(await fetch(url, { ...init, signal: ctl.signal }));
+  } catch (err) {
+    if (timedOut) throw new RequestError('The app did not answer in time. Try again.', 0, REQUEST_TIMEOUT);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', follow);
+  }
+}
+
 export class ApiClient {
   constructor(private readonly vault: string | null) {}
 
-  private async request<T>(path: string, options?: RequestInit): Promise<T> {
+  private async request<T>(path: string, options?: RequestInit, deadlineMs = requestDeadlineMs(path)): Promise<T> {
     // On the phone only the allowed routes exist for this page: answer the
     // server's own refusal locally instead of sending a request it is built to refuse.
     if (!phoneAllows(options?.method ?? 'GET', `${BASE_URL}${path}`)) {
@@ -163,30 +236,46 @@ export class ApiClient {
     if (this.vault) {
       headers['X-Dreamcontext-Vault'] = this.vault;
     }
-    const res = await fetch(`${BASE_URL}${path}`, {
-      ...options,
-      headers,
+    return fetchWithin(`${BASE_URL}${path}`, { ...options, headers }, deadlineMs, async (res) => {
+      if (!res.ok) {
+        let message = `Request failed: ${res.status}`;
+        let code = '';
+        try {
+          const err = await res.json() as ApiError;
+          if (err.message) message = err.message;
+          if (err.error) code = err.error;
+        } catch (e) { if (isAbort(e)) throw e; /* else a non-JSON error response */ }
+        // The route's own `error` slug rides along. Callers that show a failure to a PERSON
+        // need to pick their own words for it — matching on the English of `message` would be
+        // a UI that breaks when a route reworded itself.
+        throw new RequestError(message, res.status, code);
+      }
+      return await res.json() as T;
     });
-
-    if (!res.ok) {
-      let message = `Request failed: ${res.status}`;
-      let code = '';
-      try {
-        const err = await res.json() as ApiError;
-        if (err.message) message = err.message;
-        if (err.error) code = err.error;
-      } catch { /* non-JSON error response */ }
-      // The route's own `error` slug rides along. Callers that show a failure to a PERSON
-      // need to pick their own words for it — matching on the English of `message` would be
-      // a UI that breaks when a route reworded itself.
-      throw new RequestError(message, res.status, code);
-    }
-
-    return await res.json() as T;
   }
 
   get<T>(path: string): Promise<T> {
     return this.request<T>(path);
+  }
+
+  /**
+   * A request whose error answers carry data the caller needs (the Knowledge body save's 409
+   * `conflict` holds both versions): never throws on an HTTP status, only on a network failure.
+   * The phone gate still answers locally, as `request` does.
+   */
+  async send<T = unknown>(method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
+    if (!phoneAllows(method, `${BASE_URL}${path}`)) {
+      countPhoneRefusal();
+      return { status: 403, data: { error: 'phone_unavailable' } as T };
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.vault) headers['X-Dreamcontext-Vault'] = this.vault;
+    const init: RequestInit = { method, headers, body: body === undefined ? undefined : JSON.stringify(body) };
+    return fetchWithin(`${BASE_URL}${path}`, init, requestDeadlineMs(path), async (res) => {
+      let data: T;
+      try { data = await res.json() as T; } catch (e) { if (isAbort(e)) throw e; data = {} as T; }
+      return { status: res.status, data };
+    });
   }
 
   post<T>(path: string, body: unknown): Promise<T> {
@@ -220,6 +309,14 @@ export class ApiClient {
     }
   }
 
+  /** A GET in the owner's name (the first-read offer, plan ilk-acilis C17): the same key
+   *  {@link ownerPost} carries, for a read only the app's own window may make. */
+  async ownerGet<T>(path: string): Promise<T> {
+    const { ownerKey } = await import('../lib/desktop');
+    const key = await ownerKey();
+    return this.request<T>(path, { headers: key ? { 'X-Dreamcontext-Owner-Key': key } : {} });
+  }
+
   /** A PATCH in the owner's name (a task's status by hand, a kanban drag): the same key
    *  {@link ownerPost} carries, so his hand changes ride his next message to the Super. */
   async ownerPatch<T>(path: string, body: unknown): Promise<T> {
@@ -248,6 +345,20 @@ export class ApiClient {
 
   del<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>(path, { method: 'DELETE', ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  }
+
+  /** A DELETE in the owner's name ("Adresi bırak"): the same key {@link ownerPost} carries. */
+  async ownerDel<T>(path: string): Promise<T> {
+    const { ownerKey, isDesktop } = await import('../lib/desktop');
+    const key = await ownerKey();
+    try {
+      return await this.request<T>(path, { method: 'DELETE', headers: key ? { 'X-Dreamcontext-Owner-Key': key } : {} });
+    } catch (e) {
+      if (e instanceof RequestError && e.code === 'owner_page_only' && isDesktop()) {
+        throw new RequestError(OWNER_REOPEN_LINE, e.status, e.code);
+      }
+      throw e;
+    }
   }
 
   /**

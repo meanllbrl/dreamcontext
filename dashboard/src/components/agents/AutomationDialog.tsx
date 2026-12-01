@@ -10,7 +10,10 @@ import {
   useUploadAgentPhoto,
 } from '../../hooks/useAutomations';
 import { findAgent, useAgents } from '../../hooks/useAgents';
-import { useAgentTools, useCodexAccounts } from '../../hooks/useAgentCapabilities';
+import { useAgentModelConfig, useAgentTools, useRuntimeTools, useToolAccounts, type AgentToolInfo } from '../../hooks/useAgentCapabilities';
+import { servedModelChoices } from '../../lib/agentComposer';
+import { defaultToolId, isDefaultTool, sameTool, toolLabel, type RuntimeTool } from '../../lib/runtimeTools';
+import { runsSurface } from '../../hooks/usePickerTools';
 import { RequestError } from '../../api/client';
 import { requestOpenAgents } from '../../lib/openAgents';
 import { useI18n } from '../../context/I18nContext';
@@ -25,6 +28,7 @@ import {
   slotFromRow,
   slotsFromRows,
   timeFromDescription,
+  withCadence,
   type SlotCadence,
   type SlotRow,
 } from '../../lib/agentDraft';
@@ -40,6 +44,40 @@ const MODELS = ['opus', 'sonnet', 'fable', 'haiku'] as const;
 const EFFORTS = ['low', 'medium', 'high'] as const;
 /** What a Claude alias reads as on Codex: its account's own default. */
 const CODEX_DEFAULT = '';
+
+/**
+ * The tools this dialog pins an account for: the run goes out on the picked account, '' = per
+ * run (Track T W4, `automations/codex-account.ts`). Any other tool sends '' and its own pick
+ * decides. A tool joins here when this dialog draws its account select.
+ */
+export const PINNED_ACCOUNT_TOOLS: readonly string[] = ['codex'];
+export const pinsAccount = (tool: string): boolean => PINNED_ACCOUNT_TOOLS.includes(tool);
+
+export interface AutomationToolOption { value: string; label: string; disabled: boolean }
+
+/**
+ * The Tool select's options, as data (plan gemini-esitlik W3): the default tool first, then every
+ * tool `/api/agent/tools` lists whose `automation` capability (`/api/agent-runtime/tools`) is
+ * declared and not `no`, by its registry label, disabled with "(sign in first)" while not ready.
+ * Values are wire ids (a stored `antigravity` selects the Gemini row). Before the tool list
+ * arrives only the default tool is offered, plus the automation's own stored tool so an edit
+ * never shows a value its select lacks.
+ */
+export function automationToolOptions(current: string, agentTools: readonly AgentToolInfo[] | undefined, runtime: readonly RuntimeTool[]): AutomationToolOption[] {
+  const out: AutomationToolOption[] = [{ value: defaultToolId(runtime), label: toolLabel('', runtime), disabled: false }];
+  const row = (tool: string, info: AgentToolInfo | undefined): AutomationToolOption => {
+    const name = toolLabel(tool, runtime);
+    return { value: tool, label: info?.ready ? name : `${name} (sign in first)`, disabled: !info?.ready };
+  };
+  for (const x of agentTools ?? []) {
+    if (isDefaultTool(x.tool, runtime) || !runsSurface(x.tool, 'automation', runtime)) continue;
+    out.push(row(x.tool, x));
+  }
+  if (current && !isDefaultTool(current, runtime) && !out.some((o) => sameTool(o.value, current, runtime))) {
+    out.push(row(current, (agentTools ?? []).find((x) => sameTool(x.tool, current, runtime))));
+  }
+  return out;
+}
 
 /** Day chips, in the order a week is read. Short labels so seven fit one row
  *  at every dialog width. */
@@ -93,7 +131,7 @@ export function SlotRowEditor({
         <select
           className="agent-select agent-cadence"
           value={row.cadence}
-          onChange={(e) => set({ cadence: e.target.value as SlotCadence })}
+          onChange={(e) => onChange(withCadence(row, e.target.value as SlotCadence, new Date()))}
           aria-label={`How time ${n} repeats`}
         >
           {CADENCES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
@@ -349,20 +387,25 @@ export function AutomationDialog({
   const [rows, setRows] = useState<SlotRow[]>(() =>
     initialSlotRows(agent?.schedule?.slots, agent ? undefined : start, new Date()));
   const [model, setModel] = useState(agent?.model ?? 'opus');
-  const [tool, setTool] = useState<'claude' | 'codex' | 'antigravity'>(agent?.tool ?? 'claude');
+  // `agent.tool` is a wire id (string): a stored `antigravity` is the Gemini row.
+  const [tool, setTool] = useState<string>(() => agent?.tool || defaultToolId());
   const [account, setAccount] = useState(agent?.account ?? '');
   // A home board's read denies stay on Claude (Track T W4), and a Codex run cannot hold them.
   const hasBoard = !!(start?.whiteboard || agent?.whiteboard);
   const tools = useAgentTools().data;
-  const codexInfo = tools?.find((t) => t.tool === 'codex');
-  const agyInfo = tools?.find((t) => t.tool === 'antigravity');
-  // The model list is the picked tool's own; a Claude model never goes to another vendor.
-  const toolInfo = tool === 'antigravity' ? agyInfo : codexInfo;
-  const codexAccounts = useCodexAccounts(tool === 'codex').data?.accounts ?? [];
-  const pickTool = (next: 'claude' | 'codex' | 'antigravity') => {
+  const runtime = useRuntimeTools().data ?? [];
+  const onDefault = isDefaultTool(tool, runtime);
+  const toolOptions = automationToolOptions(tool, tools, runtime);
+  // D11: the default tool's choices are the served list (the constant is first paint only); a saved model stays.
+  const claudeModels = servedModelChoices(useAgentModelConfig().data, MODELS, onDefault ? model : '');
+  // The model list is the picked tool's own; a default-tool model never goes to another vendor.
+  const toolInfo = onDefault ? undefined : tools?.find((t) => sameTool(t.tool, tool, runtime));
+  const pinned = pinsAccount(tool);
+  const toolAccounts = useToolAccounts(tool, pinned).data?.accounts ?? [];
+  const pickTool = (next: string) => {
     setTool(next);
     setAccount('');
-    setModel(next !== 'claude' ? CODEX_DEFAULT : 'opus');
+    setModel(isDefaultTool(next, runtime) ? 'opus' : CODEX_DEFAULT);
   };
   const [effort, setEffort] = useState<string>(agent?.effort ?? 'medium');
 
@@ -532,7 +575,7 @@ export function AutomationDialog({
       ...(mode === 'sched' && !('error' in parsedSlots) ? { slots: parsedSlots.slots } : {}),
       model,
       tool,
-      account: tool === 'codex' ? account : '',
+      account: pinsAccount(tool) ? account : '',
       effort: effort as AutomationDraft['effort'],
       // Edit only: a changed Job ('' removes it). The server re-approves the edit like any other.
       ...(editsJob && job.trim() !== (jobSeed.current ?? '').trim() ? { job: job.trim() } : {}),
@@ -799,27 +842,25 @@ export function AutomationDialog({
           <label className="agent-field">
             <span className="agent-label">Model</span>
             <select className="agent-select" value={model} onChange={(e) => setModel(e.target.value)}>
-              {tool !== 'claude'
+              {!onDefault
                 ? <><option value={CODEX_DEFAULT}>Account default</option>{(toolInfo?.models ?? []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</>
-                : MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+                : claudeModels.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
-          {(codexInfo || agyInfo || tool !== 'claude') && !hasBoard && !bound && (
+          {(toolOptions.length > 1 || !onDefault) && !hasBoard && !bound && (
             <label className="agent-field">
               <span className="agent-label">Tool</span>
-              <select className="agent-select" value={tool} onChange={(e) => pickTool(e.target.value as 'claude' | 'codex' | 'antigravity')} data-testid="automation-tool">
-                <option value="claude">Claude</option>
-                <option value="codex" disabled={!codexInfo?.ready}>{codexInfo?.ready ? 'Codex' : 'Codex (sign in first)'}</option>
-                {(agyInfo || tool === 'antigravity') && <option value="antigravity" disabled={!agyInfo?.ready}>{agyInfo?.ready ? 'Antigravity' : 'Antigravity (sign in first)'}</option>}
+              <select className="agent-select" value={tool} onChange={(e) => pickTool(e.target.value)} data-testid="automation-tool">
+                {toolOptions.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
               </select>
             </label>
           )}
-          {tool === 'codex' && (
+          {pinned && (
             <label className="agent-field">
               <span className="agent-label">Account</span>
               <select className="agent-select" value={account} onChange={(e) => setAccount(e.target.value)} data-testid="automation-account">
                 <option value="">Picked per run</option>
-                {codexAccounts.filter((a) => !a.isPrimary).map((a) => <option key={a.id} value={a.id}>{a.email || a.id}</option>)}
+                {toolAccounts.filter((a) => !a.isPrimary).map((a) => <option key={a.id} value={a.id}>{a.email || a.id}</option>)}
               </select>
             </label>
           )}

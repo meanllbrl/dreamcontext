@@ -47,6 +47,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, wr
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { goPage } from './lib/shell-nav.mjs';
+import { withNewMember } from './lib/automations.mjs';
+import { SkipRun, runMain } from './lib/skip.mjs';
 import { contrast, distIndex, faceWidths, overlapArea, rect, scratchDir, setTheme, shotsDir } from './lib/measure.mjs';
 
 /** process.env minus what makes the CLI believe it runs inside a Claude session or an agent
@@ -95,6 +98,7 @@ const BIN_PATH = () =>
   [join(HOME, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
 
 function cli(args, opts = {}) {
+  args = withNewMember(args);
   const r = spawnSync(process.execPath, [DIST_INDEX, ...args], {
     cwd: PROJ, env: { ...hostEnv(), HOME }, encoding: 'utf-8',
   });
@@ -469,8 +473,17 @@ async function main() {
     await page.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
     await dismissOverlays();
-    await page.locator('.sidebar-item', { hasText: 'Automations' }).first().click();
-    check('the channel opens', await until(async () => (await page.locator('.agent-msg').count()) >= 2, 20000));
+    await goPage(page, 'automations', /Automations|AI Team/);
+    // The Automations channel (a feed of `.agent-msg` rows) was a page of its own; the new shell has no
+    // such screen (`?page=automations` opens the AI Team's "manage members"). Sections 0 and 1 above
+    // proved the CLI and the vault route; what is left drives the removed screen, so it is skipped.
+    if (!(await until(async () => (await page.locator('.agent-msg').count()) >= 2, 12000))) {
+      // A skip never hides a red: checks that failed before the planned stop keep the run red.
+      check('no uncaught page errors up to the planned skip', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
+      if (report.fail > 0) throw new Error(`${report.fail} check(s) failed before the planned skip`);
+      throw new SkipRun('the Automations channel screen (.agent-msg feed) no longer exists in the product; its successor, the AI Team conversation, is checked by ai-team*.mjs and member-*.mjs. Sections 0-1 (CLI and vault route) passed above.', { errors: pageErrors, fails: report.fail });
+    }
+    check('the channel opens', true);
 
     const digestMsg = page.locator('.agent-msg', { hasText: 'Daily insight digest' }).first();
     check('the body is the agent\'s own post', (await digestMsg.locator('.agent-msg-md').innerText()).trim() === POSTED);
@@ -536,7 +549,7 @@ async function main() {
     // Asked the way Chat asks: context strip (the agent), the question, the chat's own
     // always-visible free-text field under the options.
     check('…asked with Chat\'s own question card: context names the agent, one free-text field (was a separate button row)',
-      /Pricing watch/.test(await askerMsg.locator('.chat-surveycard-context').innerText().catch(() => ''))
+      /Pricing watch/.test(await askerMsg.locator('.chat-surveycard-about').innerText().catch(() => ''))
         && await askerMsg.locator('.chat-surveycard-fieldinput').count() === 1);
 
     await choices.first().click();
@@ -750,7 +763,7 @@ async function main() {
     await deskPage.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
     await deskPage.waitForTimeout(2500);
     for (let i = 0; i < 4; i++) { await deskPage.keyboard.press('Escape'); await deskPage.waitForTimeout(200); }
-    await deskPage.locator('.sidebar-item', { hasText: 'Automations' }).first().click();
+    await goPage(deskPage, 'automations', /Automations|AI Team/);
     // In the THREAD: the feed row now draws only a post's first visual and folds the rest
     // into cards (A4), and this post's first visual is its picture.
     await deskPage.locator('.agent-msg', { hasText: 'Daily insight digest' }).first().locator('.agent-thread-bar').click();
@@ -833,7 +846,7 @@ async function main() {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
     await dismissOverlays();
-    await page.locator('.sidebar-item', { hasText: 'Automations' }).first().click();
+    await goPage(page, 'automations', /Automations|AI Team/);
     await until(async () => (await page.locator('.agent-msg').count()) >= 2, 20000);
     const openBtn = page.locator('.agent-msg', { hasText: 'Daily insight digest' }).first()
       .getByText('Open session').first();
@@ -861,7 +874,7 @@ async function main() {
       await p.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
       await p.waitForTimeout(2000);
       for (let i = 0; i < 4; i++) { await p.keyboard.press('Escape'); await p.waitForTimeout(200); }
-      await p.locator('.sidebar-item', { hasText: 'Automations' }).first().click();
+      await goPage(p, 'automations', /Automations|AI Team/);
       await p.locator('.agent-msg').first().waitFor({ timeout: 20000 }).catch(() => {});
     };
     const namedRow = (title, p = page) => p.locator('article.agent-msg', { has: p.locator('.agent-msg-name', { hasText: title }) }).first();
@@ -1385,7 +1398,7 @@ async function main() {
     check('…each option says what it does',
       (await signQ.locator('.chat-surveycard-opt-desc').count()) === 2);
     check('…asks in one sentence', (await signQ.locator('.chat-surveycard-title').innerText()).trim() === 'Weekly report wrote this report. Publish it?');
-    check('…under a context strip naming the agent', /Weekly report/.test(await signQ.locator('.chat-surveycard-context').innerText()));
+    check('…under a context strip naming the agent', /Weekly report/.test(await signQ.locator('.chat-surveycard-about').innerText()));
     check('…with the report folded above it', await signQ.locator('.agent-report-section').count() === 3);
     check('…and the chat\'s one free-text field', await signQ.locator('.chat-surveycard-fieldinput').count() === 1);
     await page.screenshot({ path: join(SHOTS, '18-signoff-question.png') });
@@ -1437,4 +1450,4 @@ async function main() {
   process.exit(report.fail === 0 ? 0 : 1);
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+runMain(main);

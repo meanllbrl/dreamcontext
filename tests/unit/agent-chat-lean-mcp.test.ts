@@ -124,11 +124,12 @@ vi.mock('../../src/cli/commands/sleep.js', async (importOriginal) => {
   return { ...real, resolveRecallMode: () => state.vaultMode };
 });
 
-const { startChatSession, leanChildMcpArgs, leanMcpForUpgrade, mcpConfigArgs } = await import('../../src/server/routes/agent-chat.js');
+const { startChatSession, leanChildMcpArgs, leanMcpForUpgrade, mcpConfigArgs, firstReadUpgrade } = await import('../../src/server/routes/agent-chat.js');
+const { mintFirstReadTicket, mintCrewTicket, takeFirstReadLock, releaseFirstReadLock } = await import('../../src/lib/super/delegating.js');
 const { _resetChatRegistry } = await import('../../src/lib/assistant/chat-registry.js');
 const { setAutoSwitchEnabled } = await import('../../src/lib/claude-accounts.js');
 const {
-  MAX_LEAN_MCP, knownMcpServers, leanMcpDir, mcpCardServers, mcpGrantFor, parseMcpNames, sweepLeanMcpDir, writeLeanMcpConfig,
+  MAX_LEAN_MCP, childMcpNarrowed, knownMcpServers, leanMcpDir, mcpCardServers, mcpGrantFor, parseMcpNames, sweepLeanMcpDir, writeLeanMcpConfig,
 } = await import('../../src/lib/super/lean-mcp.js');
 const { leanMcpFor, leanMcpParam, mcpNames, delegateArgs } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
 
@@ -141,12 +142,12 @@ class FakeWs extends EventEmitter {
 
 let projectRoot: string;
 
-function spawnChat(o: { mode?: 'basic' | 'develop' | 'super'; leanMcp?: string[]; resumeId?: string } = {}): { ws: FakeWs; child: FakeChild | undefined } {
+function spawnChat(o: { mode?: 'basic' | 'develop' | 'super'; leanMcp?: string[]; resumeId?: string; firstRead?: boolean } = {}): { ws: FakeWs; child: FakeChild | undefined } {
   const ws = new FakeWs();
   const before = spawned.length;
   startChatSession(ws as unknown as import('ws').WebSocket, projectRoot, {
     bypass: false, sessionId: '', resumeId: o.resumeId ?? '', model: '', effort: '', mode: o.mode ?? 'basic', account: '',
-    initialPrompt: '', deferPrompt: false, vault: 'demo-vault', ...(o.leanMcp ? { leanMcp: o.leanMcp } : {}),
+    initialPrompt: '', deferPrompt: false, vault: 'demo-vault', ...(o.leanMcp ? { leanMcp: o.leanMcp } : {}), ...(o.firstRead ? { firstRead: true } : {}),
   });
   return { ws, child: spawned.length > before ? spawned[spawned.length - 1] : undefined };
 }
@@ -194,10 +195,56 @@ describe('names', () => {
 });
 
 describe('the spawn', () => {
-  it('a lean child: --strict-mcp-config and only its named servers, in a 0600 file inside the 0700 lean dir', () => {
-    const { child } = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'] });
-    const a = argvOf(child!);
+  // Owner 2026-11-26 ("evet bağlansın"): a Super's child opens with the MCP servers set up in the
+  // project, exactly as an ordinary chat of this project does. `--mcp` names no longer narrow it.
+  const mcpPart = (child: FakeChild): { files: string[]; env: string[]; strict: boolean } => {
+    const a = argvOf(child);
+    // Every chat browses on its own kept profile by default (owner 2026-11-28): the browser's config
+    // is a fresh per-spawn file, so it is compared by kind, not by its random folder.
+    const files = mcpFiles(a).map((f) => (f.startsWith(join(tmpdir(), 'dreamcontext-browser')) ? '<browser>' : f));
+    return { files, env: Object.keys(child.env).filter((k) => k.startsWith('DREAMCONTEXT_MCP_CFG')).sort(), strict: a.includes('--strict-mcp-config') };
+  };
+
+  it('a Super child starts with the project\'s whole MCP set, the same stores as an ordinary chat, no strict flag, no lean file', () => {
+    const normal = mcpPart(spawnChat({ mode: 'develop' }).child!);
+    expect(normal.strict).toBe(false);
+    expect(normal.env.length).toBeGreaterThan(0);
+    for (const leanMcp of [[], ['whatsapp'], ['posthog']]) {
+      const kid = spawnChat({ mode: 'develop', leanMcp }).child!;
+      const part = mcpPart(kid);
+      expect(part, leanMcp.join(',')).toEqual(normal);
+      expect(kid.script, leanMcp.join(',')).toContain('DREAMCONTEXT_MCP_CFG');
+      expect(argvOf(kid).join(' ')).not.toContain(leanMcpDir(fakeHome));
+      // Every set-up server is in its stores: the user's and the project's local one.
+      const names = part.env.flatMap((k) => { try { return Object.keys(JSON.parse(readFileSync(kid.env[k]!, 'utf-8')).mcpServers ?? {}); } catch { return []; } });
+      expect(new Set(names), leanMcp.join(',')).toEqual(new Set([...Object.keys(USER_SERVERS), 'github']));
+    }
+  });
+
+  it('a resumed Super child keeps the whole set', () => {
+    state.transcripts.add('11111111-2222-4333-8444-555555555555');
+    const kid = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'], resumeId: '11111111-2222-4333-8444-555555555555' }).child!;
+    const a = argvOf(kid);
+    expect(a).toContain('--resume');
+    expect(a).not.toContain('--strict-mcp-config');
+    expect(kid.script).toContain('DREAMCONTEXT_MCP_CFG');
+  });
+
+  it('the project\'s first read stays narrowed: strict, no store, not even the project\'s .mcp.json', () => {
+    writeFileSync(join(projectRoot, '.mcp.json'), JSON.stringify({ mcpServers: {} }));
+    const kid = spawnChat({ leanMcp: [], firstRead: true }).child!;
+    const a = argvOf(kid);
     expect(a).toContain('--strict-mcp-config');
+    expect(a).not.toContain('--mcp-config');
+    expect(kid.script).not.toContain('DREAMCONTEXT_MCP_CFG');
+    expect(childMcpNarrowed({ leanMcp: [], firstRead: true })).toEqual([]);
+    expect(childMcpNarrowed({ leanMcp: ['whatsapp'] })).toBeUndefined();
+    expect(childMcpNarrowed({})).toBeUndefined();
+  });
+
+  it('a narrowed subset is a 0600 file inside the 0700 lean dir, removed when the child exits; a gone name is dropped', () => {
+    const { child } = spawnChat({ mode: 'develop', leanMcp: ['whatsapp', 'posthog'], firstRead: true });
+    const a = argvOf(child!);
     expect(a.indexOf('--strict-mcp-config')).toBeLessThan(a.indexOf('--mcp-config'));
     const files = mcpFiles(a);
     expect(files).toHaveLength(1);
@@ -206,64 +253,9 @@ describe('the spawn', () => {
     expect(JSON.parse(readFileSync(f, 'utf-8'))).toEqual({ mcpServers: { whatsapp: USER_SERVERS.whatsapp } });
     if (process.platform !== 'win32') expect(statSync(f).mode & 0o777).toBe(0o600); // Windows has no POSIX mode bits
     if (process.platform !== 'win32') expect(statSync(leanMcpDir(fakeHome)).mode & 0o777).toBe(0o700); // Windows has no POSIX mode bits
-    // No store (every user server) rides along: no path, no env reference (task mcp-management).
-    expect(a.join(' ')).not.toContain('mcp-config.json');
-    expect(a.join(' ')).not.toContain(join(fakeHome, '.dreamcontext', 'mcp.json'));
     expect(child!.script).not.toContain('DREAMCONTEXT_MCP_CFG');
-    expect(child!.env.DREAMCONTEXT_MCP_CFG_0).toBeUndefined();
-    // Removed when the child exits.
     child!.emit('close', 0);
     expect(existsSync(f)).toBe(false);
-  });
-
-  it('a lean child with no servers named starts no user MCP server: strict and no config file', () => {
-    const a = argvOf(spawnChat({ leanMcp: [] }).child!);
-    expect(a).toContain('--strict-mcp-config');
-    expect(a).not.toContain('--mcp-config');
-  });
-
-  it('a local-scope server (the project\'s own entry in ~/.claude.json) can be granted', () => {
-    const f = mcpFiles(argvOf(spawnChat({ leanMcp: ['github', 'apple-mail'] }).child!))[0];
-    expect(Object.keys(JSON.parse(readFileSync(f, 'utf-8')).mcpServers)).toEqual(['github', 'apple-mail']);
-  });
-
-  it('the project\'s own .mcp.json is passed explicitly (strict would drop it)', () => {
-    writeFileSync(join(projectRoot, '.mcp.json'), JSON.stringify({ mcpServers: {} }));
-    const files = mcpFiles(argvOf(spawnChat({ leanMcp: ['fathom'] }).child!));
-    expect(files).toEqual([expect.stringContaining(leanMcpDir(fakeHome)), join(projectRoot, '.mcp.json')]);
-  });
-
-  it('a name the user no longer has at spawn time is dropped: the child still starts lean, never wider', () => {
-    const a = argvOf(spawnChat({ leanMcp: ['posthog', 'whatsapp'] }).child!);
-    expect(a).toContain('--strict-mcp-config');
-    expect(Object.keys(JSON.parse(readFileSync(mcpFiles(a)[0], 'utf-8')).mcpServers)).toEqual(['whatsapp']);
-    const b = argvOf(spawnChat({ leanMcp: ['posthog'] }).child!);
-    expect(b).toContain('--strict-mcp-config');
-    expect(b).not.toContain('--mcp-config');
-  });
-
-  it('a project folder a shell would expand keeps its .mcp.json out of the script (narrower, never an expansion)', () => {
-    const odd = mkdtempSync(join(tmpdir(), 'dc-lean-proj-$x-'));
-    mkdirSync(join(odd, '_dream_context'), { recursive: true });
-    writeFileSync(join(odd, '.mcp.json'), JSON.stringify({ mcpServers: {} }));
-    const saved = projectRoot;
-    projectRoot = odd;
-    try {
-      const a = argvOf(spawnChat({ leanMcp: [] }).child!);
-      expect(a).toContain('--strict-mcp-config');
-      expect(a.join(' ')).not.toContain('.mcp.json');
-    } finally {
-      projectRoot = saved;
-      rmSync(odd, { recursive: true, force: true });
-    }
-  });
-
-  it('a resumed lean child keeps its set; its successor process too', () => {
-    state.transcripts.add('11111111-2222-4333-8444-555555555555');
-    const a = argvOf(spawnChat({ mode: 'develop', leanMcp: ['whatsapp'], resumeId: '11111111-2222-4333-8444-555555555555' }).child!);
-    expect(a).toContain('--strict-mcp-config');
-    expect(a).toContain('--resume');
-    expect(Object.keys(JSON.parse(readFileSync(mcpFiles(a)[0], 'utf-8')).mcpServers)).toEqual(['whatsapp']);
   });
 
   it('normal chats and the Super Agent spawn as before: no strict flag, no lean file', () => {
@@ -373,6 +365,44 @@ describe('the surface briefing of a delegated child', () => {
     expect(lean).toMatch(/Never look for it among peers/);
     expect(briefingOf(spawnChat().child!)).not.toContain('Reaching the Super Agent');
   });
+
+  // Owner 2026-11-22: a narrowed child never learned a server sat set up for the project. Since
+  // 2026-11-26 only the first read is narrowed; a Super child has the whole set and no such line.
+  it('a narrowed child is told which set-up servers it may ask for on its mcp card; a Super child and a normal chat are not', () => {
+    expect(briefingOf(spawnChat({ mode: 'develop', leanMcp: [] }).child!)).not.toContain('MCP servers you may ask for');
+    expect(briefingOf(spawnChat({ mode: 'develop', leanMcp: ['whatsapp'] }).child!)).not.toContain('MCP servers you may ask for');
+    const none = briefingOf(spawnChat({ mode: 'develop', leanMcp: [], firstRead: true }).child!);
+    expect(none).toContain('## MCP servers you may ask for');
+    expect(none).toContain('started with none of the project\'s MCP servers');
+    expect(none).toMatch(/not loaded in this chat, so this chat cannot use them until it asks: apple-mail, fathom, github, whatsapp\./);
+    expect(none).toContain('send ONE `mcp` card');
+    const some = briefingOf(spawnChat({ mode: 'develop', leanMcp: ['whatsapp'], firstRead: true }).child!);
+    expect(some).toContain('This chat has these MCP servers: whatsapp.');
+    expect(some).toMatch(/until it asks: apple-mail, fathom, github\./);
+    const all = briefingOf(spawnChat({ mode: 'develop', leanMcp: ['whatsapp', 'apple-mail', 'fathom', 'github'], firstRead: true }).child!);
+    expect(all).not.toContain('MCP servers you may ask for');
+    expect(briefingOf(spawnChat().child!)).not.toContain('MCP servers you may ask for');
+  });
+});
+
+describe('childMcpOfferLine', () => {
+  it('connectors only for a Claude child, and never one its account is known to lack', async () => {
+    const { childMcpOfferLine } = await import('../../src/lib/super/lean-mcp.js');
+    const local = new Map<string, unknown>([['posthog', {}]]);
+    const connectors = new Map([
+      ['notion', { alias: 'notion', name: 'claude.ai Notion', urls: { me: 'https://n' } }],
+      ['slack', { alias: 'slack', name: 'claude.ai Slack', urls: { other: 'https://s' } }],
+    ]);
+    const claude = childMcpOfferLine({ have: [], local, connectors, bridge: false, accountId: 'me', read: new Set(['me', 'other']) });
+    expect(claude).toMatch(/until it asks: notion, posthog\./);
+    const unread = childMcpOfferLine({ have: [], local, connectors, bridge: false, accountId: 'me', read: new Set(['other']) });
+    expect(unread).toMatch(/until it asks: notion, posthog, slack\./);
+    const codex = childMcpOfferLine({ have: [], local, connectors, bridge: true, accountId: 'me', read: new Set() });
+    expect(codex).toMatch(/until it asks: posthog\./);
+    expect(childMcpOfferLine({ have: ['posthog'], local, connectors: new Map(), bridge: true, accountId: '', read: new Set() })).toBe('');
+    // At the lean cap a card grants nothing, so the line promises nothing.
+    expect(childMcpOfferLine({ have: ['a', 'b', 'c', 'd', 'e', 'f'], local, connectors, bridge: false, accountId: 'me', read: new Set() })).toBe('');
+  });
 });
 
 describe('a set-up server the chat asks for on its card joins it (owner 2026-11-12, memoryos Slack)', () => {
@@ -395,8 +425,8 @@ describe('a set-up server the chat asks for on its card joins it (owner 2026-11-
     expect(mcpGrantFor({ asked: ['slack', 'a', 'b'], have: ['c', 'd', 'e', 'github'], known, lean: false })).toEqual(['slack', 'a', 'b']);
   });
 
-  it('a lean child that asks for a set-up server respawns with it and is told it is connected', () => {
-    const { child } = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'] });
+  it('a narrowed child that asks for a set-up server respawns with it and is told it is connected', () => {
+    const { child } = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'], firstRead: true });
     const first = child!;
     expect(Object.keys(JSON.parse(readFileSync(mcpFiles(argvOf(first))[0], 'utf-8')).mcpServers)).toEqual(['whatsapp']);
     say(first, { type: 'system', subtype: 'init', session_id: 'aaaaaaaa-1111-4222-8333-444444444444', model: 'opus' });
@@ -422,7 +452,7 @@ describe('a set-up server the chat asks for on its card joins it (owner 2026-11-
 
   it('every name granted and none waiting on a sign-in: the successor\'s next turn is the card\'s receipt', async () => {
     const sid = 'dddddddd-1111-4222-8333-444444444444';
-    const first = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'] }).child!;
+    const first = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'], firstRead: true }).child!;
     say(first, { type: 'system', subtype: 'init', session_id: sid, model: 'opus' });
     say(first, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: card(['github', 'whatsapp']) }] } });
     say(first, { type: 'result', subtype: 'success', is_error: false, session_id: sid });
@@ -436,7 +466,7 @@ describe('a set-up server the chat asks for on its card joins it (owner 2026-11-
 
   it('a grant waits for the chat\'s background work to end (a dev server would die with the process)', async () => {
     const sid = 'eeeeeeee-1111-4222-8333-444444444444';
-    const { ws, child } = spawnChat({ mode: 'develop', leanMcp: [] });
+    const { ws, child } = spawnChat({ mode: 'develop', leanMcp: [], firstRead: true });
     const first = child!;
     say(first, { type: 'system', subtype: 'init', session_id: sid, model: 'opus' });
     say(first, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ id: 'dev' }] });
@@ -607,4 +637,39 @@ describe('the Super follows the project\'s MCP set (owner 2026-11-12, a teammate
     expect(away.child!.stdin.end).not.toHaveBeenCalled();
     expect(basic.stdin.end).not.toHaveBeenCalled();
   }, 10_000);
+});
+
+// Plan ilk-acilis C15a: the first read's child spawn is the server's: auto, no MCP at all.
+describe('the first read\'s child spawn', () => {
+  it('a ticketed child is a first read once; a replay is not, unless a first read is in flight', () => {
+    const ctx = join(projectRoot, '_dream_context');
+    const ticket = mintFirstReadTicket(ctx);
+    const params = new URLSearchParams({ crewTicket: ticket, bypass: '1', lean: '1', mcp: 'whatsapp' });
+    expect(firstReadUpgrade(params, ctx, ['c1'])).toBe(true);
+    expect(firstReadUpgrade(params, ctx, ['c1'])).toBe(false);
+    // Fail closed while the read is in flight: a reconnect re-sends the URL with no live ticket.
+    expect(takeFirstReadLock(ctx, 60_000)).toBe(true);
+    expect(firstReadUpgrade(params, ctx, ['c1'])).toBe(true);
+    expect(firstReadUpgrade(new URLSearchParams({ bypass: '1' }), ctx, ['c1'])).toBe(false);
+    releaseFirstReadLock(ctx);
+    // A member's crew ticket is no first-read ticket, and a first-read ticket of another vault is none.
+    expect(firstReadUpgrade(new URLSearchParams({ crewTicket: mintCrewTicket(ctx, 'member:ege' as never, 'job-1') }), ctx, [])).toBe(false);
+    expect(firstReadUpgrade(new URLSearchParams({ crewTicket: mintFirstReadTicket('/elsewhere/_dream_context') }), ctx, [])).toBe(false);
+  });
+
+  it('spawns auto with --strict-mcp-config and no project .mcp.json, no lean servers', () => {
+    writeFileSync(join(projectRoot, '.mcp.json'), JSON.stringify({ mcpServers: { x: { command: 'x' } } }));
+    const ws = new FakeWs();
+    const before = spawned.length;
+    startChatSession(ws as unknown as import('ws').WebSocket, projectRoot, {
+      bypass: false, sessionId: '', resumeId: '', model: 'opus', effort: 'medium', mode: 'basic', account: '',
+      initialPrompt: '', deferPrompt: false, vault: 'demo-vault', leanMcp: [], firstRead: true,
+    });
+    const child = spawned.length > before ? spawned[spawned.length - 1] : undefined;
+    const a = argvOf(child!);
+    expect(a).toContain('--strict-mcp-config');
+    expect(a[a.indexOf('--permission-mode') + 1]).toBe('auto');
+    expect(mcpFiles(a).some((f) => f.endsWith('.mcp.json'))).toBe(false);
+    expect(child!.script).not.toContain('bypassPermissions');
+  });
 });

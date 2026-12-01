@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { needsOwnerItem } from '../../lib/super/owner-needs.js';
+import { laterKeys } from '../../lib/super/later.js';
 import { join, dirname } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -23,8 +24,10 @@ import { superRestoreHold, type SuperRestoreHold } from '../../lib/super/restore
 import { emptySuperState, queueCounter, type SuperState } from '../../lib/super/types.js';
 import { parkedSince } from '../chat-park.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
+import { sanitizeEffort } from './agent-spawn-shared.js';
 import { getClaudeAccount, isSafeAccountId } from '../../lib/claude-accounts.js';
 import { childDefaultEffort } from '../../lib/model-facts.js';
+import { defaultToolId, getAdapter } from '../../lib/agent-runtime/index.js';
 
 /**
  * Per-vault persistence of the embedded-agent session ROSTER (titles + layout) so a
@@ -104,9 +107,10 @@ export interface SavedMeta {
   /**
    * Present only alongside `kind: 'chat'` — the tool this conversation runs on when it is not
    * Claude (Track T: `codex`), so the tab reopens on the same tool and resumes its own thread.
-   * Absent = Claude, which every roster written before this field already means.
+   * Absent = Claude, which every roster written before this field already means. A registered
+   * tool's stored id (plan gemini-esitlik D2: `gemini` is kept as `antigravity`).
    */
-  tool?: 'codex' | 'antigravity';
+  tool?: string;
   /**
    * Which PANE this tab sat in, as a 0-based index into the surface's left-to-right pane row.
    *
@@ -135,7 +139,8 @@ export interface SavedMeta {
    * running on, so a relaunch resumes it on them. Without these a restored chat fell back to
    * the owner's Chat default (often xhigh): a Super child started at medium came back at xhigh
    * after every app restart (owner, 2026-10-24). Each is gated like its spawn parameter
-   * (`sanitizeModel`, {@link EFFORT_LEVELS}, `isSafeAccountId`); the spawn gates them again.
+   * (`sanitizeModel`, `sanitizeEffort` with the saved tool and model, `isSafeAccountId`); the spawn
+   * gates them again.
    */
   model?: string;
   effort?: string;
@@ -150,15 +155,12 @@ export interface SavedMeta {
   window?: string;
 }
 
-/** `claude --effort`'s documented set, the same list `agent-spawn-shared.ts` gates a spawn by. */
-const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-
 /** A conversation's unsent composer content, kept across restarts (the dashboard's
  *  `chat/composerDrafts.ts`; mirrors its `SavedDraft`). Text the user wrote: coerced to the
  *  client's caps, never trusted. */
 export interface SavedDraft {
   text: string;
-  chips: Array<{ kind: 'image' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'card'; name: string; path?: string; text?: string; inline?: true; chip?: string; tid?: string; cardKind?: string; url?: string }>;
+  chips: Array<{ kind: 'image' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'card'; name: string; path?: string; text?: string; inline?: true; chip?: string; tid?: string; cardKind?: string; url?: string; failed?: true }>;
   quote: string | null;
   savedAt: number;
 }
@@ -199,6 +201,8 @@ export function coerceDraft(raw: unknown): SavedDraft | null {
         ...(typeof r.tid === 'string' && /^\d{1,12}$/.test(r.tid) ? { tid: r.tid } : {}),
         ...(r.kind === 'card' && typeof r.cardKind === 'string' && /^[a-z]{1,16}$/.test(r.cardKind) ? { cardKind: r.cardKind } : {}),
         ...(r.kind === 'card' && typeof r.url === 'string' && CARD_PICTURE_URL_RE.test(r.url) ? { url: r.url } : {}),
+        // A picture or file that never reached disk comes back as a not-attached chip.
+        ...(r.failed === true && (r.kind === 'image' || r.kind === 'file') ? { failed: true as const } : {}),
       });
     }
   }
@@ -333,10 +337,12 @@ function coerceMeta(raw: unknown): SavedMeta {
     ? (o.mode as ChatMode)
     : undefined;
   const agent = kind === 'chat' && typeof o.agent === 'string' && isSafeAutomationSlug(o.agent) ? o.agent : undefined;
-  const tool = kind === 'chat' && (o.tool === 'codex' || o.tool === 'antigravity') ? o.tool : undefined;
+  const toolAdapter = kind === 'chat' && typeof o.tool === 'string' && o.tool ? getAdapter(o.tool) : null;
+  const tool = toolAdapter && toolAdapter.id !== defaultToolId() ? toolAdapter.storedIds[0] ?? toolAdapter.id : undefined;
   // What the chat was running on: chat only, like `mode`, and each through its spawn gate.
   const model = kind === 'chat' && typeof o.model === 'string' ? sanitizeModel(o.model) : '';
-  const effort = kind === 'chat' && typeof o.effort === 'string' && EFFORT_LEVELS.includes(o.effort) ? o.effort : '';
+  // D10: the spawn's own gate, with the tool and model saved beside it.
+  const effort = kind === 'chat' && typeof o.effort === 'string' ? sanitizeEffort(o.effort, { tool: tool ?? 'claude', model }) : '';
   const account = kind === 'chat' && typeof o.account === 'string' && o.account.length <= 64 && isSafeAccountId(o.account) ? o.account : '';
   // A pane index is clamped into range rather than dropped: it is a layout hint, and the
   // worst a clamped value can do is put a tab in the nearest real pane. MAX_SESSIONS is the
@@ -380,7 +386,8 @@ export function restoredLaunch(m: SavedMeta, superState: SuperState, hasAccount:
   // own, but may come back as a chat: its record still answers. Any other non-chat tab: nothing.
   if (m.kind !== 'chat' && !child) return {};
   const model = m.model || (child?.model ? sanitizeModel(child.model) : '');
-  const effort = m.effort || (child ? (child.effort && EFFORT_LEVELS.includes(child.effort) ? child.effort : childDefaultEffort(child.mode ?? 'basic')) : '');
+  const childEffort = child?.effort ? sanitizeEffort(child.effort, { tool: child.tool ?? 'claude', model: child.model ?? model }) : '';
+  const effort = m.effort || (child ? (childEffort || childDefaultEffort(child.mode ?? 'basic')) : '');
   const account = m.account && hasAccount(m.account) ? m.account : '';
   return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(account ? { account } : {}) };
 }
@@ -786,6 +793,13 @@ export async function handleAgentSessionsGet(
     return;
   }
   const body = surfaceBody(saved, (id) => isAutomationBoundSession(id, home) !== null);
+  // The member Supers' sessions ride WITH the tabs they decide (field 2026-11-29): a window homed a
+  // restored member child from a separate poll, and while that poll had no answer (a reopen whose
+  // server was still reconnecting) every member helper sat in a chat window as a plain tab.
+  body.memberHeld = [...await memberSuperSessions(contextRoot, superSanitizeOpts()).catch((err: unknown) => {
+    console.warn("[agent-sessions] member records unread: member helpers may show as chat tabs", err);
+    return new Set<string>();
+  })];
   for (const m of body.sessions as SessionRosterEntry[]) {
     const hold = m.sessionId ? superRestoreHold(superState, m.sessionId, parkedSince(m.sessionId) !== null) : null;
     if (hold) m.superHold = hold;
@@ -798,7 +812,7 @@ export async function handleAgentSessionsGet(
 
 /** One Mac window tab as a remote screen seeds it: never a path, a mode, an agent or an
  *  automation. */
-export interface DesktopSeedTab { title: string; sessionId: string; pane: number; kind: 'agent' | 'chat'; bypass: boolean; active?: true; tool?: 'codex' | 'antigravity' }
+export interface DesktopSeedTab { title: string; sessionId: string; pane: number; kind: 'agent' | 'chat'; bypass: boolean; active?: true; tool?: string }
 
 /**
  * The Mac window's tabs a remote screen may seed from (`GET /api/agent/sessions?of=desktop` on a
@@ -845,7 +859,7 @@ function childRunsNow(sid: string): boolean {
   return act !== 'gone' && (act !== 'idle' || backgroundBusy(e));
 }
 
-export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>, superState: Pick<SuperState, 'enabled' | 'session'> & Partial<Pick<SuperState, 'children' | 'formerChildren' | 'queue' | 'released' | 'presentQueue'>>, runsNow: (sid: string) => boolean = childRunsNow, memberSessions: ReadonlySet<string> = new Set()): RosterSummary {
+export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>, superState: Pick<SuperState, 'enabled' | 'session'> & Partial<Pick<SuperState, 'children' | 'formerChildren' | 'queue' | 'released' | 'presentQueue' | 'later' | 'member'>>, runsNow: (sid: string) => boolean = childRunsNow, memberSessions: ReadonlySet<string> = new Set()): RosterSummary {
   const settled = withWindows({ sessions: saved.sessions }, saved.windows);
   // The drawer's count of a project: the owner's chats, never the Super Agent's sessions (they
   // stay in the roster; only this count leaves them out).
@@ -855,7 +869,9 @@ export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>,
   const own = settled.sessions.filter((m) => !m.sessionId || !isSupers(m.sessionId));
   const perWindow = settled.windows.map((w) => ({ id: w.id, name: w.name, tabs: own.filter((m) => m.window === w.id).length }));
   // The window's `needsOwner`, the agenda's own rule (owner-needs.ts, pinned by its mirror test).
-  const superAsking = (superState.queue ?? []).some(needsOwnerItem);
+  // A row he put in Later waits on him only when it comes back (later.ts, the server clock).
+  const later = laterKeys(superState);
+  const superAsking = (superState.queue ?? []).some((q) => needsOwnerItem(q, later));
   // Off, nothing works for the Super Agent (the window's `superRowMarks` says the same).
   const superWorking = !superState.enabled ? 0 : Object.entries(superState.children ?? {}).filter(([sid, c]) => c.endedAt === undefined && c.row === 'working' && runsNow(sid)).length;
   const superWaiting = queueCounter(superState.presentQueue).waiting;

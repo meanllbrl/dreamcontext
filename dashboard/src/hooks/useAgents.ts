@@ -7,6 +7,8 @@ export type AgentAutonomy = 'balanced' | 'free';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { isConditionUnseen } from './useAutomations';
+import { bumpPhotoEpoch } from '../components/agents/photoEpoch';
+import { shrinkPhoto } from '../lib/shrinkPhoto';
 
 /**
  * Agents: the dashboard's read and write surface over `/api/agents*` (`src/server/routes/agents.ts`).
@@ -64,12 +66,15 @@ export interface AgentSummary {
   /** Its soul flattened to one line, at most 160 chars, `''` when it has none. A preview only:
    *  an edit always loads the full soul from `AgentDetail.soul`. */
   soulExcerpt: string;
+  /** Its one line "what it does" (frontmatter `summary`), written by the owner, never derived from
+   *  the prompt; null (or absent from an older server) when he never wrote one. Unhashed. */
+  summary?: string | null;
   /** The first line of its prompt, markdown markers stripped, at most 90 chars. */
   roleLine: string;
   model: string | null;
   effort: AgentEffort | null;
-  /** The tool it runs on, and the Codex account it is pinned to. */
-  tool?: 'claude' | 'codex' | 'antigravity';
+  /** The tool it runs on (its wire id, `/api/agent-runtime/tools`), and the account it is pinned to. */
+  tool?: string;
   account?: string | null;
   /** Its home board, or null: where its work shows and its card lives. */
   whiteboard: string | null;
@@ -162,8 +167,8 @@ export interface AgentIdentityDraft {
   slug?: string;
   model?: string | null;
   effort?: AgentEffort | null;
-  /** A changed tool waits for the owner's approval. */
-  tool?: 'claude' | 'codex' | 'antigravity';
+  /** A changed tool (its wire id) waits for the owner's approval. */
+  tool?: string;
   account?: string | null;
   whiteboard?: string | null;
   /** Limit it to its home board (`scope: board`). Meaningless without a board. */
@@ -300,8 +305,20 @@ export function useUploadAgentIdentityPhoto() {
   const api = useApi();
   return useMutation({
     mutationFn: ({ slug, bytes }: { slug: string; bytes: Blob }) =>
-      api.postBytes<{ agent: AgentSummary }>(`/agents/${encodeURIComponent(slug)}/photo`, bytes).then((r) => r.agent),
-    onSuccess: (_agent, { slug }) => invalidateAgent(queryClient, slug),
+      shrinkPhoto(bytes).then((small) => api.postBytes<{ agent: AgentSummary }>(`/agents/${encodeURIComponent(slug)}/photo`, small)).then((r) => r.agent),
+    onSuccess: (_agent, { slug }) => { bumpPhotoEpoch(); invalidateAgent(queryClient, slug); },
+  });
+}
+
+/** Take an agent's photo away: the face falls back to its figure. */
+export function useRemoveAgentIdentityPhoto() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: (slug: string) =>
+      api.post<{ agent: AgentSummary }>(`/agents/${encodeURIComponent(slug)}/photo/remove`, {}).then((r) => r.agent),
+    // No epoch bump: the face stops asking for the file as soon as `hasPhoto` reads false.
+    onSuccess: (_agent, slug) => { invalidateAgent(queryClient, slug); },
   });
 }
 
@@ -349,6 +366,61 @@ export interface AgentAmendment {
   why: string;
   changes: Array<{ field: 'prompt' | 'soul' | 'job'; routine?: string; before: string; after: string }>;
   revertedAt?: string;
+  /** Who wrote it: his own edit, the Super Agent, an in-app session, or a process (a member's own
+   *  run, a routine). Optional: an older server sends none (read as the Super Agent). */
+  by?: 'owner' | 'super' | 'session' | 'agent';
+  /** His words this change carries out, as given. */
+  quote?: string;
+  /** A routine or member an agent created: a trace, no text to take back. */
+  created?: true;
+}
+
+/** One rule this member follows because of his words (`dreamcontext learn --scope member`). */
+export interface MemberRule {
+  id: string;
+  headline: string;
+  text: string;
+  quote: { text: string; at: string } | null;
+  status: 'active' | 'proposed' | 'superseded' | 'undone' | 'invalid';
+  by: string;
+  /** When the rule last changed (its learn, an edit). */
+  at: string;
+}
+
+/** The member's own active rules (`GET /api/agents/:slug/rules`), for its Learned tab. */
+export function useMemberRules(slug: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['agents', slug, 'rules'],
+    queryFn: () => api.get<{ rules: MemberRule[] }>(`/agents/${encodeURIComponent(slug ?? '')}/rules`).then((r) => r.rules),
+    enabled: !!slug,
+    retry: 0,
+  });
+}
+
+/** Undo or rewrite one of its rules: his page only (the route refuses an agent's call). */
+export function useRuleWrite(slug: string) {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: (w: { id: string; op: 'undo' } | { id: string; op: 'edit'; text: string }) =>
+      api.post(`/learned/${encodeURIComponent(w.id)}/${w.op}`, w.op === 'edit' ? { text: w.text } : {}),
+    onSuccess: (_r, w) => {
+      queryClient.invalidateQueries({ queryKey: ['agents', slug, 'rules'] });
+      queryClient.invalidateQueries({ queryKey: ['learned', w.id] });
+    },
+  });
+}
+
+/** Write its one line "what it does" (null removes it). Unhashed: never asks for re-approval. */
+export function useSetMemberSummary() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: ({ slug, summary }: { slug: string; summary: string | null }) =>
+      api.post(`/agents/${encodeURIComponent(slug)}/summary`, { summary }),
+    onSuccess: (_r, { slug }) => invalidateAgent(queryClient, slug),
+  });
 }
 
 /** What the Super Agent changed in this member, newest first. Empty for almost everyone. */
@@ -461,6 +533,8 @@ export interface AgentHistorySession {
   elsewhere?: true;
   truncated?: true;
   missing?: true;
+  /** A run's rating request facts (W3 C9): its first terminal entry and whether it asks. */
+  request?: { eligible: boolean; endedAt: string; status?: string };
   rows: Array<{ id: string; kind: 'user' | 'agent'; text: string; at: string; files?: string[]; origin?: 'answer' | 'failure' | 'note' }>;
 }
 

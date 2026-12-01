@@ -12,7 +12,9 @@
  *      its own arrival first, so an earlier identical "ok" never takes a later pair's place. A
  *      message with no time (`ts: 0`, a replay) matches by order only when the line holds as
  *      many of that ref's pairs as there are such messages; otherwise none (a wrong message is
- *      worse than a missing one). A `sent` pair was stamped by this window's own clock: 5 s;
+ *      worse than a missing one). A pair no message fits was linked after the fact (`--origin`
+ *      or `super note link` in a later turn, stamped when linked): it takes the newest message
+ *      with that ref that arrived before it. A `sent` pair was stamped by this window's own clock: 5 s;
  *  M3. an event turn naming the key's job, with the Super's text and step rows of that turn;
  *  M4. the Super group whose tool row asked the key's item;
  *  M5. every Super group (`replyGroups` over the FULL conversation) answering an M1/M2 message.
@@ -66,7 +68,7 @@ function namesKey(it: ChatUserItem, key: ThreadKey): boolean {
 }
 
 /** M2: each pair to ONE distinct owner message (see the module note). */
-function resolvePairs(owners: readonly ChatUserItem[], pairs: readonly PadRef[], taken: Set<string>, skew = CLOCK_SKEW_MS): string[] {
+function resolvePairs(owners: readonly ChatUserItem[], pairs: readonly PadRef[], taken: Set<string>, skew = CLOCK_SKEW_MS, late = true): string[] {
   const out: string[] = [];
   const byRef = new Map<string, PadRef[]>();
   for (const p of pairs) {
@@ -90,6 +92,21 @@ function resolvePairs(owners: readonly ChatUserItem[], pairs: readonly PadRef[],
       taken.add(f.id);
       out.push(f.id);
     }
+    // Linked late: a pair stamped when the link was MADE (`--origin` or `note link` outside his
+    // turn, his arrival no longer known) lies after its message. A link never precedes its
+    // message, so the newest one with that ref that arrived before the pair is the one meant.
+    // Already taken (a second link to the same message): the pair names nothing more, never an
+    // older identical "devam" (review r1).
+    if (late) sorted.forEach((pair, k) => {
+      if (done.has(k)) return;
+      let best: ChatUserItem | undefined;
+      for (const o of cands) if (o.ts && o.ts < pair.at - skew && (!best || o.ts > (best.ts ?? 0))) best = o;
+      if (!best) return;
+      done.add(k);
+      if (taken.has(best.id)) return;
+      taken.add(best.id);
+      out.push(best.id);
+    });
     // Untimed (a replay): by order, only when the counts say which is which.
     const left = sorted.filter((_, k) => !done.has(k));
     const untimed = cands.filter((o) => !o.ts && !taken.has(o.id));
@@ -121,7 +138,7 @@ export function lineThread(
   // M2: the messages its refs (and the sends made from the filter) resolve to.
   const taken = new Set<string>();
   for (const id of resolvePairs(owners, key.refs, taken)) ownerIds.add(id);
-  if (key.sent.length) for (const id of resolvePairs(owners, key.sent, taken, SENT_SKEW_MS)) ownerIds.add(id);
+  if (key.sent.length) for (const id of resolvePairs(owners, key.sent, taken, SENT_SKEW_MS, false)) ownerIds.add(id);
 
   const out = new Set<string>(ownerIds);
   const groupMembers = new Map<string, string[]>();
@@ -177,4 +194,23 @@ export function lineThread(
     count: ownerIds.size + textGroups.size,
     empty: out.size === 0 && !known.some(card),
   };
+}
+
+/**
+ * ajanda-baglar: the time to read earlier conversations back to, when a pair of `key` names a
+ * message this conversation does not hold (it was said before a handoff opened a fresh one), else
+ * null. The oldest such pair's time, a clock's skew earlier; a pair linked late reads one
+ * conversation back (the walk stops at the first that began before it).
+ */
+export function earlierNeeded(entries: readonly ChatItem[], key: Pick<ThreadKey, 'refs'>): number | null {
+  if (!key.refs.length) return null;
+  const held = new Set<string>();
+  for (const e of entries) {
+    if (!isOwnerMessage(e)) continue;
+    held.add(ownerRefOf(e));
+    for (const r of ownerPartRefsOf(e)) held.add(r);
+  }
+  const missing = key.refs.filter((p) => !held.has(p.ref));
+  if (!missing.length) return null;
+  return Math.max(1, Math.min(...missing.map((p) => p.at)) - CLOCK_SKEW_MS);
 }

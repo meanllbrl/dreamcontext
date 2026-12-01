@@ -125,3 +125,36 @@ describe('desktop splash: the shell starts the clip', () => {
     });
   });
 });
+
+/**
+ * A SLOW SERVER ON A BUSY MAC IS WAITED FOR, AND THE OPENING SCREEN SAYS SO.
+ *
+ * Owner, 2026-11-29: under heavy load the app showed "couldn't start" and killed a server
+ * that was only slow. poll_health now waits for a living server past the normal budget and
+ * calls splash::still_starting, which must reach the page's __dcSplashSlow; a missing link
+ * leaves the screen looking frozen for up to two minutes.
+ */
+describe('desktop splash: still starting on a busy Mac', () => {
+  const html = read('frontend-placeholder/splash.html');
+
+  it('host_dashboard hands poll_health the splash notice', () => {
+    const lib = read('src/lib.rs');
+    expect(lib).toMatch(/splash::still_starting\(&slow_app\)/);
+    expect(lib).toMatch(/poll_health\(port, &child_handle, health_timeout, SERVER_ALIVE_CAP, on_slow\)/);
+  });
+
+  it('splash.rs still_starting evaluates __dcSplashSlow on the splash window', () => {
+    const rs = read('src/splash.rs');
+    const at = rs.indexOf('pub(crate) fn still_starting');
+    expect(at).toBeGreaterThan(-1);
+    const { start, end } = blockAt(rs, at);
+    expect(rs.slice(start, end)).toContain('.eval("window.__dcSplashSlow && window.__dcSplashSlow()")');
+  });
+
+  it('the page defines __dcSplashSlow and shows the busy line in Turkish and English, no em dash', () => {
+    expect(html).toContain('window.__dcSplashSlow = function');
+    expect(html).toContain("'Hâlâ açılıyor, Mac şu an yoğun'");
+    expect(html).toContain("'Still starting, your Mac is busy right now'");
+    expect(html).not.toContain('—');
+  });
+});

@@ -221,6 +221,17 @@
 
 .wbx-badge--bad { color: var(--color-error-ink); }
 
+/* Open comments on the board (W3): the bubble and the count, in the accent. */
+.wbx-comments {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-accent-ink, var(--color-accent));
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .wbx-twisty {
   display: grid;
   place-items: center;
@@ -252,7 +263,8 @@
 .wbx-more:hover { background: var(--color-bg-secondary); color: var(--color-text); }
 
 .wbx-kids {
-  margin-left: 15px;
+  /* 16 px a level (rapor al1): the rail under the twisty, then the children. */
+  margin-left: 7px;
   padding-left: var(--space-2);
   border-left: 1px solid var(--color-border);
 }
@@ -544,3 +556,97 @@
 .wbx-trash-restore:hover:not(:disabled) { background: var(--color-accent-soft); }
 .wbx-trash-restore:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-accent); }
 .wbx-trash-restore:disabled { opacity: 0.6; cursor: default; }
+
+/* ── Embedded in the local new shell's sidebar (tek-kenar C4): the sidebar is the panel, so no
+   width, border, background or scroll of its own; menus are fixed so the column never clips them. */
+.wbx[data-embedded] {
+  flex: none;
+  width: auto;
+  border-right: none;
+  background: transparent;
+}
+.wbx[data-embedded] .wbx-scroll {
+  overflow: visible;
+  padding: 0 0 var(--space-1);
+}
+.wbx[data-embedded] .wbx-sec:first-child { margin-top: var(--space-1); }
+.wbx[data-embedded] .wbx-menu {
+  position: fixed;
+  right: auto;
+  width: 240px;
+  max-height: calc(100vh - var(--space-8));
+}
+.wbx-foot[data-testid="sidebar-boards-foot"] {
+  border-top: none;
+  padding: var(--space-2) var(--space-2) 0;
+}
+
+/* Whiteboard Tur 2 (rapor §R1): the drag's ghost and tip, the menu's pages, the phone sheet. */
+.wbx-ghost {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 240px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text);
+  font: 500 13px/1.2 var(--font-sans, system-ui);
+  white-space: nowrap;
+}
+.wbx-ghost-count {
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+  font-size: 11px;
+}
+.wbx-drag-tip {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-text);
+  color: var(--color-bg);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.wbx-menu-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbx-menu-noicon { flex-shrink: 0; width: 16px; }
+.wbx-menu-more { display: grid; place-items: center; color: var(--color-text-tertiary); }
+.wbx-back { display: grid; place-items: center; transform: rotate(180deg); }
+.wbx-menu-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-2xs);
+}
+.wbx-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  border: 0;
+  background: rgb(0 0 0 / 0.32);
+}
+.wbx-menu[data-sheet] {
+  position: fixed;
+  z-index: 41;
+  top: auto;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  max-height: 70vh;
+  padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom));
+  border-radius: var(--radius-xl, 16px) var(--radius-xl, 16px) 0 0;
+}
+.wbx-menu[data-sheet] .wbx-menu-item { min-height: var(--touch-target); }

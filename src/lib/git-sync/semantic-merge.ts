@@ -16,8 +16,10 @@ import { addPath, readOursTheirsBase, takeSide, unmergedStages } from './git.js'
 import { loadStatuses } from '../overrides.js';
 import { DEFAULT_STATUSES, pickMergedStatus, type StatusDef } from '../task-status.js';
 import { parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
-import { mergeElements, stripTombstones } from '../whiteboards/merge.js';
+import { mergeBoardElements, stripTombstones, unionLedgers } from '../whiteboards/merge.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
+import { mergeCommentsJson } from '../whiteboards/comments.js';
+import { GUEST_TEXT_KEY, readGuestMarks } from '../whiteboards/recall-text.js';
 import { parkConflictCopy } from '../agents/agent-sync.js';
 import { WhiteboardCorruptError } from '../whiteboards/errors.js';
 import {
@@ -33,6 +35,7 @@ import { withFileLockSync } from '../file-lock.js';
 import {
   LEARNED_RULES_VIEW_REL,
   RULES_JSON_REL,
+  memberStoreRef,
   mergeRulesStores,
   parseStore,
   projectStoreRef,
@@ -62,6 +65,8 @@ export type MergeClass =
   | 'whiteboard-md'
   /** `whiteboards/.groups.json`: the explorer's group order, ours first (mergeGroupOrderJson). */
   | 'whiteboard-group-order'
+  /** `whiteboards/<slug>/<slug>.comments.json`: record by record (mergeCommentsJson). */
+  | 'whiteboard-comments'
   /** `lab/boards/*.md`: union of cards by id (mergeLabBoard). `lab/blocks/*.md` stays on the prose path. */
   | 'lab-board'
   /** `agents/*.md`, `automations/*.md` (AI Team v2 B1-8): never blended. Same id: the owner's copy
@@ -76,6 +81,7 @@ export type MergeClass =
   | 'other'
   /** `core/RULES.json` (learning loop C2): union of records by id, events by eid (mergeRulesJson). */
   | 'rules-json'
+  | 'member-rules-json'
   /** `knowledge/patterns/learned-rules.md`: a generated view, never merged: regenerated from the merged store. */
   | 'learned-rules-view'
   /**
@@ -102,6 +108,8 @@ export function classifyPath(relPath: string): MergeClass {
   if (norm === 'core/taxonomy.json') return 'taxonomy-json';
   if (norm === TASKS_MAP_REL) return 'tasks-map-json';
   if (norm === RULES_JSON_REL) return 'rules-json';
+  // A shared project member's rules (D1): merged as a rules store, by id and event.
+  if (/^agents\/[a-z0-9][a-z0-9-]*\.rules\.json$/.test(norm)) return 'member-rules-json';
   if (norm === LEARNED_RULES_VIEW_REL) return 'learned-rules-view';
   if (norm === 'state/.task-objections.json') return 'task-objections-json';
   if (/^state\/[^/]+\.md$/.test(norm)) return 'task-md';
@@ -109,6 +117,7 @@ export function classifyPath(relPath: string): MergeClass {
   if (/^knowledge\//.test(norm)) return 'knowledge-md';
   if (/^whiteboards\/([^/]+)\/\1\.excalidraw\.md$/.test(norm)) return 'whiteboard-md';
   if (norm === 'whiteboards/.groups.json') return 'whiteboard-group-order';
+  if (/^whiteboards\/([^/]+)\/\1\.comments\.json$/.test(norm)) return 'whiteboard-comments';
   if (/^lab\/boards\/[^/]+\.md$/.test(norm)) return 'lab-board';
   if (/^agents\/\.active\/[a-z0-9][a-z0-9-]*\.json$/.test(norm)) return 'agent-active';
   if (/^(?:agents|automations)\/[a-z0-9][a-z0-9-]*\.md$/.test(norm)) return 'agent-manifest';
@@ -533,8 +542,9 @@ export function mergeTaskMd(
 //
 // `whiteboards/.gitattributes` (`* merge=binary`) stops git from line-splicing two copies of
 // an element, so every two-sided board edit lands here. Elements merge with the store's own
-// rule (higher version, then lower nonce; tombstones travel as higher-version deletions);
-// frontmatter merges per key with 3-way semantics. An empty stage is an absent file, never a
+// rule (higher version, then lower nonce; tombstones travel as higher-version deletions), and
+// an id only one side holds is decided by that side's purge ledger, else the ancestor (a purged
+// tombstone stays gone); the ledgers union; frontmatter merges per key with 3-way semantics. An empty stage is an absent file, never a
 // corrupt one. A side that does not parse is never written over: it goes to the agent.
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -575,14 +585,32 @@ export function mergeWhiteboardMd(base: string, ours: string, theirs: string): {
     const v = sameValue(ov, tv) ? ov : sameValue(ov, bv) ? tv : ov;
     if (v !== undefined) frontmatter[key] = v;
   }
+  // Guest-text marks are add-only (wb-paylasim-yetki G10): the union of both sides, never the
+  // 3-way rule, so a mark made on either copy survives. A mark coming back through a merge is
+  // expected, not a bug.
+  if (o.frontmatter[GUEST_TEXT_KEY] !== undefined || t.frontmatter[GUEST_TEXT_KEY] !== undefined) {
+    frontmatter[GUEST_TEXT_KEY] = [...new Set([...readGuestMarks(o.frontmatter[GUEST_TEXT_KEY]), ...readGuestMarks(t.frontmatter[GUEST_TEXT_KEY])])].sort();
+  }
+  // An id one side purged stays gone (its ledger, else the ancestor); an empty ancestor
+  // (add/add) had nothing; a corrupt one leaves it to the ledgers. The ledgers union, so
+  // neither side's purge is undone.
+  const ancestor = b ? b.elements : base.trim() === '' ? [] : null;
+  const ledger = unionLedgers(o.purged ?? {}, t.purged ?? {});
   const merged: Whiteboard = {
     frontmatter,
-    elements: stripTombstones(mergeElements(o.elements, t.elements).elements),
+    ...(Object.keys(ledger).length ? { purged: ledger } : {}),
+    elements: stripTombstones(mergeBoardElements(ancestor, o.elements, t.elements, { ours: o.purged, theirs: t.purged })),
     appState: o.appState,
     files: { ...t.files, ...o.files },
     embeddedFiles: o.embeddedFiles ?? t.embeddedFiles,
   };
-  return { merged: serializeWhiteboard(merged), needsAgent: false };
+  try {
+    return { merged: serializeWhiteboard(merged), needsAgent: false };
+  } catch (err) {
+    // G11: the merged bytes would read back as another board: the agent merges it by hand.
+    if (err instanceof WhiteboardCorruptError) return { merged: null, needsAgent: true };
+    throw err;
+  }
 }
 
 // ─── lab/boards/*.md — cards unioned by id, strictly validated ──────────────
@@ -737,6 +765,19 @@ function writeMergedRules(cwd: string, prefix: string, mergedJson: string | null
     }
     writeStore(ref, store, { fromMerge: true });
     return [`${prefix}${RULES_JSON_REL}`, `${prefix}${LEARNED_RULES_VIEW_REL}`];
+  });
+}
+
+/** A shared project member's rules file, merged by union and written under its own lock (its view stays local). */
+function writeMergedMemberRules(cwd: string, relPath: string, mergedJson: string, opts: ResolveConflictsOptions): string {
+  const norm = relPath.replace(/\\/g, '/');
+  const m = /(?:^|\/)agents\/([a-z0-9][a-z0-9-]*)\.rules\.json$/.exec(norm);
+  if (!m) throw new Error(`${relPath} is not a member rules file`);
+  const contextRoot = join(cwd, norm.slice(0, norm.length - `agents/${m[1]}.rules.json`.length));
+  const ref = memberStoreRef({ slug: m[1]!, scope: 'project' }, contextRoot, opts.home);
+  return withFileLockSync(ref.lock, () => {
+    writeStore(ref, parseStore(mergedJson), { fromMerge: true });
+    return relPath;
   });
 }
 
@@ -923,6 +964,9 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
       case 'whiteboard-group-order':
         mergedContent = mergeGroupOrderJson(base, ours, theirs);
         break;
+      case 'whiteboard-comments':
+        mergedContent = mergeCommentsJson(base, ours, theirs);
+        break;
       case 'task-md': {
         const taskResult = mergeTaskMd(base, ours, theirs, { statuses: statusSet() });
         mergedContent = taskResult.merged;
@@ -1015,6 +1059,20 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
           rulesWritten.add(prefix);
           resolved.push(relPath);
           if (cls === 'rules-json') notes.push(`${relPath}: learned rules merged by id and event; the view was regenerated.`);
+        } catch {
+          deferredToHuman.push({ path: relPath, class: cls });
+        }
+        continue;
+      }
+      case 'member-rules-json': {
+        let working = '';
+        try { working = readFileSync(join(cwd, relPath), 'utf-8'); } catch { working = ''; }
+        const merged = mergeRulesJson(base, ours, theirs, working).merged;
+        if (merged === null) { deferredToHuman.push({ path: relPath, class: cls }); continue; }
+        try {
+          addPath(cwd, writeMergedMemberRules(cwd, relPath, merged, opts));
+          resolved.push(relPath);
+          notes.push(`${relPath}: a member's rules merged by id and event.`);
         } catch {
           deferredToHuman.push({ path: relPath, class: cls });
         }

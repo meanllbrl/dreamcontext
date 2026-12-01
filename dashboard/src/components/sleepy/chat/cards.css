@@ -266,17 +266,23 @@ button.chat-msg-about--reply:focus-visible { outline: 2px solid var(--color-acce
 @media (hover: none) {
   .chat-msg-about.chat-reply-head::after { content: ''; position: absolute; inset: calc(-1 * var(--space-2)) 0; }
 }
-/* A group's thin line on its left, from the strip to its last row (one element per group,
-   measured by ChatPane over the rows: tool cards clip their own overflow, so a per-row
-   pseudo-element could not reach outside them). Out of flow, never hit. */
-.chat-scroll-inner--reply { position: relative; }
+/* A group's thin line on its left, along each run of the group's CONSECUTIVE rows (one element
+   per run, measured by ChatPane over the rows: tool cards clip their own overflow, so a per-row
+   pseudo-element could not reach outside them). Out of flow, never hit. It sits 24px left of the
+   text, inside the column's own 24px gutter (owner 2026-11-26: "soldaki şerit çok yakın"), so it
+   never leaves the pane at any width; the phone keeps its own rule (MobileChat.css). */
+.chat-scroll-inner--reply { position: relative; padding-left: 24px; }
 .chat-reply-lines { position: absolute; inset: 0; pointer-events: none; }
 .chat-reply-line {
   position: absolute;
-  left: calc(-1 * var(--space-3));
-  width: 2px;
+  left: 0;
+  width: 1px;
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  /* Owner 2026-11-27 (look B): a hairline over the whole answer that only fades a little toward
+     its end, so the last lines still show which answer this is. */
+  background: linear-gradient(to bottom,
+    color-mix(in srgb, var(--color-accent) 45%, var(--color-border)) 0,
+    color-mix(in srgb, var(--color-accent) 18%, var(--color-border)) 100%);
 }
 /* The message a strip just scrolled to. */
 /* ── Reference chips (owner 2026-10-24: several references in one message) ───────────
@@ -391,16 +397,13 @@ video.chat-msg-user-media-el { cursor: default; }
   position: relative;
 }
 .chat-msg-assistant-body {
-  /* Hugs its content and grows to the transcript's measure — a one-line answer (or an
-     interrupted half-sentence) reads as a note, not as an empty full-width slab. */
-  align-self: flex-start;
-  width: fit-content;
+  /* Plain text on the chat floor, no box (owner 2026-11-26, the Claude / ChatGPT / Claude Code
+     convention: only the user's message sits in a bubble). Flows in the reading column; the
+     vertical padding is what keeps two consecutive answers apart now the box no longer does. */
+  align-self: stretch;
+  width: 100%;
   max-width: 100%;
-  padding: var(--space-5) var(--space-6);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  box-shadow: var(--shadow-sm);
+  padding: var(--space-3) 0;
   color: var(--color-text);
 }
 /* ── The sentence the Assistant is SAYING ────────────────────────────────────────────────
@@ -438,9 +441,16 @@ video.chat-msg-user-media-el { cursor: default; }
   overflow: visible;
 }
 .chat-msg-assistant-body .md-preview .markdown-body {
-  font-size: var(--chat-text, var(--font-size-base));
-  line-height: var(--chat-line-height, 1.75);
+  /* Reading measure of Claude.ai / Claude Code on a boxless answer (owner 2026-11-26, "daha
+     okunabilir"): 16px body, 1.65 leading, a clear paragraph gap, full-contrast text. */
+  font-size: var(--answer-text, var(--chat-text, var(--font-size-base)));
+  line-height: var(--answer-lh, var(--chat-line-height, 1.5));
+  color: var(--color-text);
 }
+.chat-msg-assistant-body .md-preview .markdown-body :is(strong, b) { font-weight: var(--font-weight-semibold, 600); }
+.chat-msg-assistant-body .md-preview .markdown-body :is(ul, ol) { padding-left: var(--answer-list-indent, 1.4em); }
+.chat-msg-assistant-body .md-preview .markdown-body :is(h1, h2, h3, h4) { line-height: 1.3; margin: var(--space-5) 0 var(--space-2); }
+.chat-msg-assistant-body .md-preview .markdown-body > :first-child { margin-top: 0; }
 /* Blocks stand apart at the transcript's own block gap — see --chat-block-gap. (MarkdownPreview's
    own rules are `.md-preview .markdown-body p`, i.e. exactly as specific as a two-class chat
    selector, so every override here carries `.md-preview` too and wins on specificity instead of
@@ -448,7 +458,7 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-msg-assistant-body .md-preview .markdown-body p,
 .chat-msg-assistant-body .md-preview .markdown-body ul,
 .chat-msg-assistant-body .md-preview .markdown-body ol {
-  margin-bottom: var(--chat-block-gap, var(--space-4));
+  margin-bottom: var(--answer-gap, var(--chat-block-gap, var(--space-3)));
 }
 /* ...but the LAST block ends at the card's padding. The rule above out-specifies
    MarkdownPreview's own `> :last-child { margin-bottom: 0 }` (0,3,1 over 0,3,0), so every answer
@@ -471,6 +481,7 @@ video.chat-msg-user-media-el { cursor: default; }
   line-height: var(--chat-line-height, 1.75);
   margin-bottom: var(--space-2);
 }
+.chat-msg-assistant-body .md-preview .markdown-body li { line-height: var(--answer-lh, var(--chat-line-height, 1.5)); }
 /* A fenced block inside a chat answer is a self-contained card (language bar + Copy),
    so it gets a real surface instead of MarkdownPreview's inline-doc treatment. */
 .chat-msg-assistant-body .md-preview .markdown-body pre {
@@ -544,45 +555,6 @@ video.chat-msg-user-media-el { cursor: default; }
    flush, and let the card's own radius + overflow clip the bottom pair. */
 .chat-toolcard-body > .chat-m-terminal { border-radius: 0; }
 
-/* ── Tool run group (owner report 08-01) ─────────────────────────────────────────────
-   A contiguous stretch of tool calls under one collapsing header. Same box as a tool
-   card, so a run and a single call read as the same KIND of thing in the transcript. */
-.chat-toolrun {
-  align-self: stretch;
-  width: 100%;
-  max-width: var(--chat-line-width, 100%);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-secondary);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
-  contain: content;   /* same rationale as .chat-toolcard — see its note */
-}
-.chat-toolrun[data-live] { border-color: var(--color-accent); }
-.chat-toolrun-rows { border-top: 1px solid var(--color-border); }
-
-/* Inside a run, a tool card is a ROW: the card chrome would be a box drawn inside a box,
-   and the transcript's between-cards spacing has nothing to separate here. Everything the
-   card DOES — collapse, expand, show a diff or a terminal block — is untouched; only its
-   frame is dropped, which is why the rows are real ToolCards rather than a bespoke widget
-   that would have had to re-earn all of it. */
-.chat-toolrun .chat-toolcard {
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  contain: none;      /* the row no longer clips its own box; let the run's `contain` hold */
-}
-.chat-toolrun .chat-toolcard + .chat-toolcard { margin-top: 0; }
-.chat-toolrun .chat-toolcard:hover { background: var(--color-bg-tertiary); }
-/* A row that opened is a body being read — separate it from the rows either side. */
-.chat-toolrun .chat-toolcard[data-open] {
-  background: var(--color-bg-tertiary);
-  border-top: 1px solid var(--color-border);
-  border-bottom: 1px solid var(--color-border);
-}
-.chat-toolrun .chat-toolcard[data-status='error'] { background: var(--color-error-subtle, transparent); }
-
 /* Generic body (any tool that is neither Bash nor an edit) */
 .chat-toolcard-generic {
   display: flex;
@@ -649,64 +621,108 @@ video.chat-msg-user-media-el { cursor: default; }
 
 /* ── Survey card (state 5) ────────────────────────────────────────────────────────── */
 
+/* The light card (soru-karti D2, owner's pick A, 2026-11-26): the same family as the other cards
+   in the transcript, no shadow and no accent edge. ONE look on every host: no host restyles it. */
 .chat-surveycard {
   align-self: flex-start;
   width: 100%;
   max-width: var(--chat-card-width, min(680px, 100%));
   padding: 16px;
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-elevated, var(--color-bg-secondary));
-  border: 1px solid var(--color-accent-soft);
-  box-shadow: var(--shadow-lg);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.chat-surveycard-head { display: flex; align-items: center; justify-content: space-between; }
+/* Focusable so a click on its text takes the keys away from the composer (C3); a click is
+   not a keyboard focus, so no ring. */
+.chat-surveycard:focus { outline: none; }
+/* The one head line (D3): pink dot · who asks · what about. Nothing on an open card is cut
+   off (owner 2026-11-26, "kırpılmış"): a long "what about" wraps under itself, never "…". */
+.chat-surveycard-headline {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.chat-surveycard-waitdot { flex: none; margin-top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--mood-waiting); }
+.chat-surveycard-headline > .agent-av { flex: none; margin-top: 1px; }
+.chat-surveycard-who { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--color-text-secondary); font-weight: 600; }
+.chat-surveycard-sep { flex: none; }
+.chat-surveycard-about { flex: 1 1 0%; min-width: 0; overflow-wrap: anywhere; }
+.chat-surveycard-open {
+  flex: none;
+  margin-left: auto;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chat-surveycard-open:hover:not(:disabled) { text-decoration: underline; }
+.chat-surveycard-open:disabled { opacity: 0.55; cursor: default; }
+.chat-surveycard-open:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 .chat-surveycard-pill {
+  flex: none;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px;
+  padding: 2px 10px;
   border-radius: var(--radius-full);
   background: var(--color-accent-soft);
-  color: var(--color-accent);
+  color: var(--color-accent-ink);
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.chat-surveycard-block { display: flex; flex-direction: column; gap: 8px; }
-/* Horizontal pageview: one question per page, the track slid by whole viewport widths.
-   The viewport's height is written by the card from the ACTIVE page's measured height (see
-   SurveyCard.tsx) — `align-items: flex-start` is load-bearing for that, since a stretched
-   page's height would then depend on the height we just wrote and the observer would chase
-   itself. Height is left `auto` until the first measurement lands (no-ResizeObserver
-   fallback), which degrades to "as tall as the tallest question" rather than to zero. */
-.chat-surveycard-viewport { overflow: hidden; transition: height var(--transition-normal); }
-.chat-surveycard-track {
-  display: flex;
-  align-items: flex-start;
-  transition: transform var(--transition-normal);
-}
-.chat-surveycard-page { flex: 0 0 100%; min-width: 0; }
+.chat-surveycard-block { display: flex; flex-direction: column; gap: 12px; }
+/* Horizontal pages, one question each, and NO HEIGHT AT REST (D7, SurveyCard.tsx): only the
+   active page takes layout, so the viewport is as tall as that page by itself and grows with it.
+   A height is written only while it slides from the old page's to the new one's. At rest it
+   clips sideways only (no horizontal scroll on a phone); while sliding, both ways. */
+.chat-surveycard-viewport { position: relative; overflow-x: clip; transition: height var(--transition-normal); }
+.chat-surveycard-viewport[data-sliding] { overflow: hidden; }
+.chat-surveycard-track { position: relative; }
+.chat-surveycard-page { min-width: 0; }
+/* An off page: out of layout and out of sight (its controls are `inert` too). */
+.chat-surveycard-page[data-off] { position: absolute; top: 0; left: 0; width: 100%; height: 0; overflow: hidden; visibility: hidden; }
+/* The page sliding out, over the viewport until the height slide ends. */
+.chat-surveycard-page[data-leave] { position: absolute; top: 0; left: 0; width: 100%; animation: survey-leave-next var(--transition-normal) both; }
+.chat-surveycard-page[data-leave='prev'] { animation-name: survey-leave-prev; }
+.chat-surveycard-page[data-enter='next'] { animation: survey-enter-next var(--transition-normal) both; }
+.chat-surveycard-page[data-enter='prev'] { animation: survey-enter-prev var(--transition-normal) both; }
+@keyframes survey-leave-next { to { transform: translateX(-100%); } }
+@keyframes survey-leave-prev { to { transform: translateX(100%); } }
+@keyframes survey-enter-next { from { transform: translateX(100%); } }
+@keyframes survey-enter-prev { from { transform: translateX(-100%); } }
 /* Inset outline: the viewport clips at its own edge, so an offset ring would lose its
    left/right sides on a full-width page. */
+.chat-surveycard-page:focus { outline: none; }
 .chat-surveycard-page:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; border-radius: var(--radius-lg); }
 @media (prefers-reduced-motion: reduce) {
-  .chat-surveycard-viewport, .chat-surveycard-track { transition: none; }
+  .chat-surveycard-viewport { transition: none; }
+  .chat-surveycard-page[data-leave], .chat-surveycard-page[data-enter] { animation: none; }
 }
 .chat-surveycard-pager { display: flex; align-items: center; gap: 6px; }
 .chat-surveycard-arrow {
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
-  background: var(--color-bg);
+  background: transparent;
   color: var(--color-text-secondary);
   font-size: 15px;
   line-height: 1;
@@ -740,50 +756,159 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-dot.done .chat-surveycard-dot-i { background: var(--color-accent); border-color: var(--color-accent); }
 .chat-surveycard-dot.on .chat-surveycard-dot-i { transform: scale(1.5); border-color: var(--color-accent); }
 .chat-surveycard-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.chat-surveycard-helper { color: var(--color-text-tertiary); font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
-.chat-surveycard-title { margin: 0; font-family: var(--font-family-display); font-size: var(--font-size-lg, 18px); color: var(--color-text); }
-.chat-surveycard-options { display: flex; flex-direction: column; gap: 6px; }
+.chat-surveycard-helper { color: var(--color-text-tertiary); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.chat-surveycard-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; color: var(--color-text); }
+/* A plan summary rides here as lines and "- " bullets (plan-question.ts): its line breaks stay. */
+/* The "why" as light markdown: paragraphs, real lists, bold, code. A long one folds to three
+   lines (max-height 3 x line-height) with "Show more" under it. */
+.chat-surveycard-descwrap { margin: -4px 0 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.chat-surveycard-desc { color: var(--color-text-secondary); font-size: 14px; line-height: 22px; overflow-wrap: anywhere; align-self: stretch; }
+.chat-surveycard-desc[data-folded] {
+  max-height: 66px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+.chat-surveycard-desc > * { margin: 0; }
+.chat-surveycard-desc > * + * { margin-top: 8px; }
+.chat-surveycard-desc ul, .chat-surveycard-desc ol { padding-left: 20px; }
+.chat-surveycard-desc ul { list-style: disc outside; }
+.chat-surveycard-desc ol { list-style: decimal outside; }
+.chat-surveycard-desc li::marker { color: var(--color-text-tertiary); }
+.chat-surveycard-desc li { margin: 2px 0; }
+.chat-surveycard-desc li > p { margin: 0; }
+.chat-surveycard-desc strong, .chat-surveycard-desc b { color: var(--color-text); font-weight: 600; }
+.chat-surveycard-desc code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  background: var(--color-bg-tertiary);
+  border-radius: var(--radius-sm);
+  padding: 0 4px;
+}
+.chat-surveycard-desc pre { white-space: pre-wrap; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; }
+.chat-surveycard-desc pre code { background: none; padding: 0; }
+.chat-surveycard-descmore {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-ink, var(--color-accent));
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.chat-surveycard-descmore:hover { text-decoration: underline; }
+.chat-surveycard-descmore:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.chat-surveycard-options { display: flex; flex-direction: column; gap: 8px; }
+/* One option: its key-cap on the left, then its words (D4). */
 .chat-surveycard-opt {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--radius-lg);
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
   background: var(--color-bg);
   color: var(--color-text);
+  font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast);
 }
-.chat-surveycard-opt:hover { border-color: var(--color-border-hover); }
-.chat-surveycard-opt:active { transform: scale(0.99); }
+.chat-surveycard-opt:hover { border-color: var(--color-border-hover); background: var(--color-bg-tertiary); }
 .chat-surveycard-opt.on { background: var(--color-accent-soft); border-color: var(--color-accent); }
-/* "Other" is quieter than a real option until it is picked — it is the way out, not a choice
-   the agent offered. The board draws it under its tiles, so it takes the page's spacing. */
-.chat-surveycard-opt.other:not(.on) { border-style: dashed; }
-.chat-surveycard-opt.other:not(.on) .chat-surveycard-opt-title { font-weight: 500; color: var(--color-text-secondary); }
-.chat-surveycard-opt-mark {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1.5px solid var(--color-border-hover);
-  color: var(--color-accent-text);
-  font-size: 11px;
-  margin-top: 1px;
+.chat-surveycard-opt:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.chat-surveycard-opt-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-surveycard-opt-title { font-size: 14.5px; line-height: 22px; font-weight: 600; }
+.chat-surveycard-opt-desc { font-size: 13.5px; line-height: 20px; color: var(--color-text-secondary); }
+/* The key-cap: the number that picks the option, also the mark of a pick. Outlined in the ink
+   accent when a single pick is on; FILLED (strong accent, white number) for a multi pick, so the
+   key that turns it off stays readable. */
+.chat-surveycard-key {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-hover);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font: 600 12px/1 var(--font-mono);
 }
-.chat-surveycard-opt-mark.box { border-radius: var(--radius-sm); }
-.chat-surveycard-opt-mark.radio { border-radius: 50%; }
-.chat-surveycard-opt.on .chat-surveycard-opt-mark { background: var(--color-accent); border-color: var(--color-accent); }
-.chat-surveycard-opt-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.chat-surveycard-opt-title { font-size: 13px; font-weight: 600; }
-.chat-surveycard-opt-desc { font-size: 11.5px; color: var(--color-text-secondary); }
-.chat-surveycard-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.chat-surveycard-opt.on .chat-surveycard-key { background: transparent; border-color: var(--color-accent-ink); color: var(--color-accent-ink); }
+.chat-surveycard-opt.on .chat-surveycard-key.multi { background: var(--color-accent-strong); border-color: var(--color-accent-strong); color: var(--color-accent-text); }
+
+/* The free-text field: a note on the pick, or the answer when nothing is picked. Same height
+   whatever is clicked — only typing past a line grows it (see SurveyCard.tsx). A text question
+   and the swipe deck draw it on its own; a choice question draws it as its LAST ROW (D5). */
+.chat-surveycard-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  transition: border-color var(--transition-fast);
+}
+.chat-surveycard-field:focus-within { border-color: var(--color-accent); }
+.chat-surveycard-own { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 12px; cursor: text; }
+.chat-surveycard-key.own { color: var(--color-text-tertiary); }
+/* No key (an option past 9, the own row under lettered options): keep its column, draw no empty box. */
+.chat-surveycard-key:empty { border-color: transparent; }
+.chat-surveycard-fieldinput {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 22px;
+  max-height: 160px;
+  padding: 0;
+  border: 0;
+  resize: none;
+  overflow-y: auto;
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 22px;
+}
+.chat-surveycard-fieldinput:focus { outline: none; }
+.chat-surveycard-fieldinput::placeholder { color: var(--color-text-tertiary); opacity: 1; }
+
+.chat-surveycard-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat-surveycard-footlead { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
 .chat-surveycard-actions { flex: 0 0 auto; }
 .chat-surveycard-go { white-space: nowrap; flex: 0 0 auto; }
+/* The key hint names only keys that work now (C3); a pointer device's, while the card has focus.
+   `visibility`, so showing it never moves anything. Body font: the mono stack lacks ↵. */
+.chat-surveycard-hint {
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+  line-height: 20px;
+  visibility: hidden;
+}
+.chat-surveycard-hint kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-hover);
+  color: var(--color-text-secondary);
+  font: 600 11px var(--font-mono);
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-surveycard:focus-within .chat-surveycard-hint { visibility: visible; }
+}
+/* A hidden hint still takes layout: on a card too narrow for it beside the dots and the buttons
+   it wrapped into hidden lines and made the footer three rows tall (and the card 65px taller
+   than the same card offline, where the hint is not drawn). The footer is ONE row at every
+   width: below the width where the hint fits, it is not drawn at all. */
+.chat-surveycard { container-type: inline-size; }
+@container (max-width: 560px) {
+  .chat-surveycard-hint { display: none; }
+}
+.chat-surveycard-hint { white-space: nowrap; }
 /* "Waiting for connection" is drawn over the pager's box (or, with no pager, in the space left
    of the buttons), out of the flow and on ONE line: nothing reflows, the card never grows. */
 .chat-surveycard-pager { position: relative; }
@@ -806,83 +931,23 @@ video.chat-msg-user-media-el { cursor: default; }
   color: var(--color-warning);
   font-size: 11.5px;
 }
+/* The answered card is NOT framed (D9): one quiet line in the transcript. */
+.chat-surveycard[data-state='submitted'] { padding: 0; gap: 0; border: 0; border-radius: 0; background: transparent; }
 .chat-surveycard-receipt {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-text-secondary);
-  font-size: 12.5px;
-}
-.chat-surveycard-receipt-check { color: var(--color-success); font-weight: 700; }
-
-/* The context strip — the call's `title`, the "what we were doing" line that lets a card be
-   answered cold. Quiet on purpose: it frames the question, it is not the question. */
-.chat-surveycard-context {
-  display: flex;
   align-items: baseline;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--radius-lg);
-  border-left: 3px solid var(--color-accent);
-  background: var(--color-bg);
-  color: var(--color-text);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.chat-surveycard-context-label {
-  flex: 0 0 auto;
-  color: var(--color-text-tertiary);
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-/* A plan summary rides here as lines and "- " bullets (plan-question.ts): its line breaks stay. */
-.chat-surveycard-desc { margin: -2px 0 2px; color: var(--color-text-secondary); font-size: 12.5px; line-height: 1.5; white-space: pre-line; }
-/* The option's number — the key that picks it. Tertiary so it reads as a hint, not a label. */
-.chat-surveycard-opt-key {
-  flex: 0 0 auto;
-  align-self: center;
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  display: none;
-}
-@media (hover: hover) and (pointer: fine) { .chat-surveycard-opt-key { display: inline; } }
-
-/* The always-on free-text field: a note on the pick, or the answer when nothing is picked.
-   Same height whatever is clicked — only typing past a line grows it (see SurveyCard.tsx). */
-.chat-surveycard-field {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 4px 8px;
-  padding: 7px 10px;
-  border-radius: var(--radius-lg);
-  border: 1px dashed var(--color-border-hover);
-  background: var(--color-bg);
-  transition: border-color var(--transition-fast);
-}
-.chat-surveycard-field:focus-within { border-style: solid; border-color: var(--color-accent); }
-.chat-surveycard-fieldinput {
-  flex: 1 1 200px;
+  gap: 6px;
   min-width: 0;
-  min-height: 22px;
-  max-height: 160px;
-  padding: 1px 0;
-  border: 0;
-  resize: none;
-  overflow-y: auto;
-  background: transparent;
-  color: var(--color-text);
-  font-family: inherit;
+  color: var(--color-text-secondary);
   font-size: 13px;
   line-height: 20px;
+  white-space: nowrap;
 }
-.chat-surveycard-fieldinput:focus { outline: none; }
-.chat-surveycard-fieldinput::placeholder { color: var(--color-text-tertiary); }
-/* Body font, not mono: the mono stack has no ↵ glyph on every platform. */
-.chat-surveycard-fieldhint { flex: 1 0 100%; color: var(--color-text-tertiary); font-size: 11px; }
+.chat-surveycard-receipt-check { flex: none; color: var(--color-success); font-weight: 700; }
+.chat-surveycard-receipt-who { flex: none; font-weight: 600; }
+.chat-surveycard-receipt-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-surveycard-receipt-about { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-tertiary); }
+.chat-surveycard-receipt .chat-surveycard-sep { color: var(--color-text-tertiary); }
 
 /* The "more" menu: Unclear / Already answered, rare, so out of the footer's way. */
 .chat-surveycard-more { position: relative; }
@@ -2088,7 +2153,7 @@ video.chat-msg-user-media-el { cursor: default; }
   min-width: 0;
   /* Matches `.pin-shelf` and `.chat-cmp`'s own horizontal padding, so all three objects in
      this column share one pair of vertical edges. */
-  padding: 6px 12px;
+  padding: 6px max(12px, calc((100% - var(--chat-column)) / 2));
   background: var(--color-bg);
   /* Its OWN size container, for the same reason the shelf has one: this sits beside a
      composer that is portaled into a detached per-session container, so a query resolved
@@ -2348,11 +2413,28 @@ video.chat-msg-user-media-el { cursor: default; }
    transcript card. Accent-tinted while it is going to fire on its own; the tint drops when
    the queue is paused, because "waiting its turn" and "held back" must not look alike. */
 
+/* A TRAY ON THE COMPOSER (owner 2026-11-26: "why is this not the composer's size, on top of it"):
+   inset by the composer's own 12px side padding so its edges are the card's edges, top corners
+   rounded, and (when the composer follows directly) pulled down over the composer's 8px top
+   padding + its 1px rule + the card's 1px top border so it touches the card with no gap. Bottom border dropped: the card's own
+   top border is the seam. The tint sits over `--color-bg` so the pane colour never shows through. */
 .chat-queue {
   flex: 0 0 auto;
-  border-top: 1px solid var(--color-border);
-  background: var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 8%, transparent));
+  min-width: 0;
+  margin: 6px 12px 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl, 16px) var(--radius-xl, 16px) 0 0;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 8%, transparent)), var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 8%, transparent))),
+    var(--color-bg);
 }
+.chat-queue:has(+ .chat-cmp) { border-bottom: 0; margin-bottom: -10px; position: relative; z-index: 1; }
+/* The composer under an attached tray: its own top rule and the card's rounded top corners and
+   top border would leave stubs and notches beside the tray, so they go (same as `.is-shelved`). */
+.chat-queue + .chat-cmp { border-top-color: transparent; }
+.chat-queue + .chat-cmp .chat-cmp-card { border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: transparent; }
+.chat-queue:not(:has(+ .chat-cmp)) { border-radius: var(--radius-xl, 16px); margin-bottom: 6px; }
 .chat-queue[data-paused] { background: var(--color-bg-secondary); }
 .chat-queue-head {
   display: flex;
@@ -2473,3 +2555,31 @@ video.chat-msg-user-media-el { cursor: default; }
    and nothing to press. */
 .chat-cmp-hl-img.is-sent[data-state='gone'] { cursor: default; opacity: 0.62; }
 .chat-cmp-hl-img.is-sent[data-state='gone']:hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+
+/* The boxless 16px reading measure belongs to the chat transcript only (reviewer 2026-11-26):
+   AI Team reports and other surfaces that reuse the answer body keep their own compact size. */
+.chat-scroll {
+  --answer-text: calc(16px * var(--zoom, 1));
+  --answer-lh: 1.65;
+  --answer-gap: var(--space-4);
+  --answer-list-indent: 1.6em;
+}
+
+/* A Stop the tool cannot do (D16): the control stays on screen, greyed, and says why: as its
+   description for assistive tech always, and in words beside it on tap or focus. */
+.chat-subagents-stop-why {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.chat-subagents-stop-why.is-open {
+  position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal;
+  flex: 1 1 100%; margin: var(--space-1) var(--space-4) 0 0;
+  color: var(--color-text-secondary); font-size: var(--font-size-xs); overflow-wrap: anywhere;
+}
+.chat-subagents-stop.is-missing,
+.chat-subagents-stop.is-missing:hover {
+  opacity: 1;
+  color: var(--color-text-tertiary, var(--color-text-secondary));
+  background: var(--color-bg-tertiary);
+  font-weight: 600;
+  cursor: not-allowed;
+}

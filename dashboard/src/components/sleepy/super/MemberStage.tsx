@@ -3,10 +3,12 @@ import { useI18n } from '../../../context/I18nContext';
 import { findAgent, useAgents, type AgentSummary } from '../../../hooks/useAgents';
 import { useStatusModel, useTaskList, type AgentJobDelivery } from '../../../hooks/useTasks';
 import { jobChip, reviewRounds } from '../../../lib/taskAgentJob';
-import { requestManageMembers } from '../../../lib/openAgents';
+import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { AgentAvatar } from '../../agents/AgentAvatar';
 import { TeamApproval } from '../../aiteam/TeamApproval';
-import { MemberAutonomy } from '../../aiteam/AutonomyChip';
+import { TeamIcon } from '../../aiteam/TeamIcons';
+import { useLauncherStatus } from '../../../hooks/useLauncher';
+import { VaultLogo } from '../../layout/VaultLogo';
 import { pendingApprovals } from '../../aiteam/teamModel';
 import { JobChipView } from '../../tasks/JobChipView';
 import type { MemberCardRef } from '../../../lib/superTypes';
@@ -16,21 +18,22 @@ import type { SuperRequestTurn } from './superHandover';
 import '../../../pages/AiTeamPage.css';
 import './TaskStrip.css';
 
+/** How a member card draws (plan uye-ekrani-jakob C1): a stage tile, the whole card (a tab), a
+ *  panel section, or a head line (Scorecard's average, Settings' switch). */
+export type MemberCardVariant = 'tile' | 'full' | 'section' | 'headline' | 'goal' | 'notebox';
+
 /** Everything the stage shows of the member whose Super it is (plan-r10 1, mockup r8-08). */
 export interface MemberStageInfo {
   slug: string;
-  /** The vault the stage is in (a global member's chip names it). */
+  /** The vault the stage is in: a global member's head names it first, as the side menu does. */
   vault: string;
   /** The task strip on top (a task face's click, or a pick in "Görevleri"); null = none. */
   task: string | null;
   onTask: (slug: string | null) => void;
   onOpenTask: (slug: string) => void;
-  /** Other open projects a GLOBAL member can be opened in (its chip); empty for a project member. */
-  projects: readonly string[];
-  onSwitchProject?: (vault: string) => void;
   /** The summary says it waits for its one approval card (plan-r10 1e). */
   approval: boolean;
-  /** The summary says it is a global member (its project chip, plan-r10 1f). */
+  /** The summary says it is a global member (the project in front of its name, its Global chip). */
   global?: boolean;
   /** Why the open was refused (the stage says so instead of a chat), or null. */
   refusal: MemberRefusal | null;
@@ -38,10 +41,22 @@ export interface MemberStageInfo {
   /** The strip itself, drawn by the stage (TaskStrip). */
   strip?: ReactNode;
   /** Its own cards' bodies (plan r4 K2), handed in by the Chat surface like the routine questions. */
-  card?: (ref: MemberCardRef, variant: 'tile' | 'full') => ReactNode;
+  card?: (ref: MemberCardRef, variant: MemberCardVariant, opts?: { onOpen?: (ref: MemberCardRef) => void }) => ReactNode;
   /** Its routines' open questions (MemberRoutineQuestions), handed in by the Chat surface: the
    *  answer card is chat UI, which this pure stage module must not import (super-size.test.ts). */
   routineQuestions?: ReactNode;
+  /** Where the stage is (plan ekip-penceresi-v2 C4): a project, or the Global team's general chat.
+   *  Presentation only: the panel's tabs, its counts and Profile's project-bound sections. */
+  place?: 'project' | 'global';
+  /** The member's Profile (the panel's fourth tab, and a not-live member's whole panel), handed in
+   *  by the Chat surface like the routine questions: its sections are Team UI. */
+  profile?: ReactNode;
+  /** The Routines tab's body: the routine list with its inline editor (C3). */
+  routines?: ReactNode;
+  /** The Learned tab's body (plan uye-profil A): his rules, the Super's fixes, his ratings. */
+  learned?: ReactNode;
+  /** How many of its jobs run right now (for him or for main): the head's status chip. */
+  working?: number;
 }
 
 /** The member's model as its chip says it: "Opus · medium". */
@@ -53,43 +68,59 @@ export function memberModelLabel(agent: Pick<AgentSummary, 'model' | 'effort'> |
 }
 
 /**
- * The centre's head on a member's stage (mockup r8-08): its face, its name, "<job> · tek konuşma",
- * the model chip, a non-Claude member's note, the project chip of a global member, and "Profil"
- * (Üyeleri yönet on its profile). Main's head is unchanged (`SuperCentreHead`).
+ * The centre's head on a member's stage, one row (owner 2026-11-17, option A): a GLOBAL member's
+ * reads "<project logo> <project> › <face> <name> (Global)", so which project it works in is the
+ * first thing read; a project member's is just its face and name. Its model, a non-Claude
+ * member's note and its switch live in the panel's head (plan uye-ekrani-jakob D11); "Profile" is
+ * a row of the ⋯ (Üyeleri yönet on its profile). No project switch here
+ * (the member opens in another project from that project's Ekip list), no job line (it is on
+ * the profile) and no autonomy label (it is in the composer). Main's head is `SuperCentreHead`.
  */
-export function MemberStageHead({ info, spawn }: { info: MemberStageInfo; spawn: { model: string; effort: string } }) {
+export function MemberStageHead({ info, onName }: { info: MemberStageInfo; /** A page: the name opens the panel on Profile (C4). */ onName?: () => void }) {
   const { t } = useI18n();
   const { data: agents } = useAgents();
   const agent = findAgent(agents, info.slug);
   const name = agent?.title || info.slug;
-  const job = agent?.roleLine || '';
-  const tool = agent?.tool && agent.tool !== 'claude' ? agent.tool : null;
   // The manifest's scope, or the summary's word (a refused member's stage draws before its agent loads).
   const global = agent?.scope === 'global' || info.global === true;
-  const toolName = tool === 'codex' ? 'Codex' : tool === 'antigravity' ? 'Antigravity' : '';
+  // The project's logo as the side menu draws it (the launcher read; the tunnel refuses that
+  // route, so a phone draws the name alone).
+  const { data: launcher } = useLauncherStatus(global && !isMacPhoneSurface());
+  const project = global ? launcher?.vaults.find((v) => v.name === info.vault) : undefined;
+  // The Global team's general chat (plan ekip-penceresi-v2, C7): "Global team ›", and "No project"
+  // where the project's chip would be.
+  const general = info.place === 'global';
   return (
-    <div className="super-member-head" data-testid="super-member-head" data-slug={info.slug}>
-      <AgentAvatar of="agent" slug={info.slug} title={name} hasPhoto={!!agent?.hasPhoto} size={28} face={agent?.face} />
-      <span className="super-member-name" data-testid="super-member-name">{name}</span>
-      <span className="super-member-sub">{t('superStage.member.subtitle').replace('{job}', job || name)}</span>
-      <span className="super-member-model" data-testid="super-member-model">{memberModelLabel(tool ? null : agent, spawn)}</span>
-      <MemberAutonomy slug={info.slug} variant="head" />
-      {tool && <span className="super-member-note" data-testid="super-member-claude-only">{t('superStage.member.claudeOnly').replace('{tool}', toolName)}</span>}
-      {global && (
-        <label className="super-member-chip" data-testid="member-project-chip" title={t('superStage.member.projectChip')}>
-          <select
-            aria-label={t('superStage.member.projectChip')}
-            value={info.vault}
-            disabled={!info.onSwitchProject || info.projects.length === 0}
-            onChange={(e) => { if (e.target.value !== info.vault) info.onSwitchProject?.(e.target.value); }}
-          >
-            {[info.vault, ...info.projects.filter((p) => p !== info.vault)].map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
-        </label>
+    <div className="super-member-head" data-testid="super-member-head" data-slug={info.slug} data-global={global ? 'true' : undefined} data-place={general ? 'global' : undefined}>
+      {general && (
+        <>
+          <span className="super-member-project" data-testid="super-member-project" title={t('aiteam.window.globalTitle')}>
+            <TeamIcon name="globe" size={16} />
+            <span className="super-member-project-name">{t('aiteam.window.globalTitle')}</span>
+          </span>
+          <span className="super-member-sep" aria-hidden="true">›</span>
+        </>
       )}
-      <button type="button" className="super-member-btn" data-testid="super-member-profile" onClick={() => requestManageMembers({ slug: info.slug })}>
-        {t('superStage.member.profile')}
-      </button>
+      {!general && global && info.vault && (
+        <>
+          <span className="super-member-project" data-testid="super-member-project" title={info.vault}>
+            <VaultLogo name={info.vault} hasLogo={!!project?.logo} stamp={project?.logoStamp ?? null} size={18} />
+            <span className="super-member-project-name">{info.vault}</span>
+          </span>
+          <span className="super-member-sep" aria-hidden="true">›</span>
+        </>
+      )}
+      <AgentAvatar of="agent" slug={info.slug} title={name} hasPhoto={!!agent?.hasPhoto} size={28} face={agent?.face} />
+      {onName
+        ? <button type="button" className="super-member-name super-member-name-btn" data-testid="super-member-name" title={name} onClick={onName}>{name}</button>
+        : <span className="super-member-name" data-testid="super-member-name" title={name}>{name}</span>}
+      {general && <span className="super-member-global super-member-noproject" data-testid="super-member-noproject">{t('aiteam.window.noProject')}</span>}
+      {!general && global && (
+        <span className="super-member-global" data-testid="super-member-global" title={t('superStage.member.globalHint')}>
+          <TeamIcon name="globe" size={12} />{t('superStage.member.global')}
+        </span>
+      )}
+      <span className="super-member-gap" aria-hidden="true" />
     </div>
   );
 }
@@ -111,6 +142,17 @@ export function MemberApprovalBand({ slug }: { slug: string }) {
       <TeamApproval agentTitle={agent.title || slug} pending={pending} onToast={setToast} />
       {toast && <p role="status" className="super-member-note">{toast}</p>}
     </div>
+  );
+}
+
+/** While a member's conversation is being opened on the desktop stage: its name, never a blank
+ *  stage (owner 2026-11-29). The open's request ends in the chat or a {@link MemberRefusalLine}. */
+export function MemberOpeningLine({ slug }: { slug: string }) {
+  const { t } = useI18n();
+  const { data: agents } = useAgents();
+  const name = findAgent(agents, slug)?.title || slug;
+  return (
+    <p className="super-member-refusal" role="status" data-testid="member-opening">{t('superStage.member.opening').replace('{name}', name)}</p>
   );
 }
 

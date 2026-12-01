@@ -28,9 +28,12 @@ import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright';
 import { distIndex, markAnnouncementsSeen, scratchDir, shotsDir } from './measure.mjs';
 import { HarnessError, OLD_BUILD_ON_PURPOSE, reportHarness, staleDist } from './preflight.mjs';
+import { knownFirstRead403 } from './measure.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-export const WIDTHS = [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1440, height: 900 }];
+// DC_VERIFY_DESKTOP=1280x800 shoots the desktop pass at another size (a reference taken at that width).
+const [dW, dH] = (process.env.DC_VERIFY_DESKTOP ?? '').split('x').map(Number);
+export const WIDTHS = [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: dW || 1440, height: dH || 900 }];
 
 const freePort = () => new Promise((done, fail) => {
   const s = createServer();
@@ -195,10 +198,11 @@ async function openAppInner({ suite = 'look', build = false, desktop = false, cl
         await markAnnouncementsSeen(context, base);
         const page = await context.newPage();
         const where = `${name}@${w.name}`;
-        page.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text())) findings.push(`${where} console: ${m.text().slice(0, 200)}`); });
+        const known = knownFirstRead403();
+        page.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text()) && !known.console(m.text())) findings.push(`${where} console: ${m.text().slice(0, 200)}`); });
         page.on('pageerror', (e) => findings.push(`${where} crash: ${String(e.message).slice(0, 200)}`));
         page.on('requestfailed', (r) => { if (!NOISE.test(r.url())) findings.push(`${where} failed request: ${pathOf(r.url())}`); });
-        page.on('response', (r) => { if (r.status() >= 400 && !NOISE.test(r.url())) findings.push(`${where} ${r.status()}: ${pathOf(r.url())}`); });
+        page.on('response', (r) => { if (r.status() >= 400 && !NOISE.test(r.url()) && !known.response(r)) findings.push(`${where} ${r.status()}: ${pathOf(r.url())}`); });
         await page.goto(`${base}${path}`, { waitUntil: 'domcontentloaded' });
         await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
         await act(page, w);

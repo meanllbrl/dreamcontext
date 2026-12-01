@@ -10,6 +10,8 @@ import { MASK } from '../../src/lib/apps/redact.js';
 import { configureGatewayW3 } from '../../src/server/apps/gateway-w3.js';
 import { countFindings, listFindings } from '../../src/lib/apps/learn-queue.js';
 import { realpathSync } from 'node:fs';
+import { SHARE_LINK_PLACE, spendLinkNonce } from '../../src/server/apps/link-nonces.js';
+import { parseAppLink } from '../../src/lib/app-link.js';
 
 /**
  * The gateway + supervisor end to end, with a real backend process (tests/fixtures/apps/
@@ -159,6 +161,24 @@ describe('gateway', () => {
     const hb = await req(gw.port, { method: 'POST', path: '/__dc/runner/heartbeat', headers: { authorization: `Bearer ${runner}` } });
     expect(hb.json).toMatchObject({ rev: 1, theme: 'dark', state: 'running', lastError: null });
     expect(a.liveWindows()).toBe(1);
+  });
+
+  it('the window\'s Paylaş: runner token only, a one-time link to this app\'s share form; the heartbeat says whether it is live', async () => {
+    const runner = gw.mintRunnerToken();
+    // The app's page (its cookie) and its backend (DC_TOKEN) never get a share link.
+    expect((await req(gw.port, { method: 'POST', path: '/__dc/runner/share', headers: { cookie, origin: gw.origin } })).status).toBe(401);
+    expect((await req(gw.port, { method: 'POST', path: '/__dc/runner/share', headers: { authorization: `Bearer ${a.dcToken}` } })).status).toBe(401);
+    expect((await req(gw.port, { method: 'GET', path: '/__dc/runner/share', headers: { authorization: `Bearer ${runner}` } })).status).toBe(405);
+    const r = await req(gw.port, { method: 'POST', path: '/__dc/runner/share', headers: { authorization: `Bearer ${runner}` } });
+    expect(r.status).toBe(200);
+    const link = parseAppLink(r.json.link);
+    expect(link).toMatchObject({ kind: 'app', vault: 'acme', slug: 'alpha' });
+    const nonce = link && link.kind === 'app' ? link.nonce : null;
+    expect(spendLinkNonce('another-app', nonce)).toBeNull();
+    expect(spendLinkNonce(a.hash, nonce)).toBe(SHARE_LINK_PLACE);
+    expect(spendLinkNonce(a.hash, nonce)).toBeNull();
+    const hb = await req(gw.port, { method: 'POST', path: '/__dc/runner/heartbeat', headers: { authorization: `Bearer ${runner}` } });
+    expect(hb.json.live).toBe(false);
   });
 
   it('/__dc/api: the page reaches only PAGE_ROUTES, narrowed; Origin dropped, vault pinned', async () => {

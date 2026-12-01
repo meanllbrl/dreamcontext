@@ -2,7 +2,7 @@ import type {
   RemoteChild, RemoteContainer, RemoteGroup, RemoteTeamJob, RemoteView, SuperRemoteView,
 } from '../handsfree/mac/contract.js';
 import { childDigestName, superDigest } from './phone-mirror.js';
-import { superQueueHead } from './inbox.js';
+import { ownerHead } from './inbox.js';
 import type { TeamLiveRow } from './team.js';
 import type { SuperState } from './types.js';
 
@@ -177,7 +177,7 @@ export function superRemoteView(
   teamLive: Record<string, TeamLiveRow> | undefined = undefined,
 ): SuperRemoteView {
   const digest = superDigest(state);
-  const head = superQueueHead(state);
+  const head = ownerHead(state);
   // The agenda's child names: the digest's, the same the `super_digest` frame carries.
   const names: Record<string, string> = { ...digest.names };
   const children: Record<string, RemoteChild> = {};

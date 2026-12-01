@@ -28,14 +28,15 @@
  * Super (`superOf`). The manager goes through `manager.ts`.
  */
 import { appendOpenLog } from '../../lib/window-open-log.js';
+import { findLiveChat } from '../routes/agent-chat-live.js';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import {
-  chatInjector, getChat, onChatAssistantText, onChatChange, onChatInjector, onChatUserSent, telegramRefs,
-  type ChatEntry, type PendingQuestion,
+  chatInjector, getChat, onChatAssistantText, onChatChange, onChatInjector, onChatTurnHint, onChatUserSent, telegramRefs,
+  type AssistantTextFacts, type ChatEntry, type PendingQuestion,
 } from '../../lib/assistant/chat-registry.js';
 import { appLinkForContextRoot } from '../../lib/app-link.js';
 import { listVaults } from '../../lib/vaults.js';
@@ -48,25 +49,32 @@ import { telegramHold } from '../../lib/super/owner-text-gate.js';
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import type { OwnerLanguage } from '../../lib/super/owner-language.js';
 import { superTokenOfSession, sendHubCommand } from '../../lib/window-control.js';
-import { msgRef } from '../../lib/super/types.js';
+import { MSG_REF_RE, msgRef } from '../../lib/super/types.js';
 import {
   CALLBACK_DATA_RE, MEMBER_TELEGRAM_COMMANDS, PAIRING_TTL_MS, TELEGRAM_COMMANDS, TG_ALLOWED_UPDATES, TG_REF_RE,
   TURN_ROUTABLE_MS, TYPING_EVERY_MS, telegramSideSource, withTelegramRef,
-  type BotBinding, type ButtonRecord, type JournalEntry, type PairingPreview, type PairingStart,
+  type BotBinding, type ButtonRecord, type GroupBindPreview, type JournalEntry, type PairingPreview, type PairingStart,
   type TelegramHubApi, type TelegramScope, type TelegramStatusRow, type TelegramTarget, type TurnRecord,
 } from '../../lib/telegram/contract.js';
 import {
-  bindingDir, isValidScope, isValidTarget, isValidToken, listBindings, readBinding, readPollState, readTurns,
-  redactToken, removeBindingDir, scopeOfContextRoot, writeBinding, writePollState, writeTurns,
+  bindingDir, isValidScope, isValidTarget, isValidToken, listBindings, readBinding, readPollState, readSade, readTurns,
+  redactToken, removeBindingDir, scopeOfContextRoot, withKeptGroups, writeBinding, writePollState, writeSade, writeTurns,
 } from '../../lib/telegram/config.js';
 import { writeAwayState } from '../../lib/telegram/away-state.js';
 import { onOwnerAtMac } from '../../lib/telegram/back-at-mac.js';
-import { isAuthorized, PairingBook, StrangerCounter, type TgUpdateLike } from '../../lib/telegram/auth.js';
-import { TelegramTransport, type FetchLike } from '../../lib/telegram/transport.js';
+import { actorOf, admit, cleanLabel, commandOf, isAuthorized, mintPairingSecret, PairingBook, senderOf, StrangerCounter, type TgUpdateLike } from '../../lib/telegram/auth.js';
+import { isGroupKind, oneLine, ownerName, ROOM_LINES, type GroupKind } from '../../lib/telegram/rooms.js';
+import type { RoomRunner } from './room-agent.js';
+import { identityFor } from './identity.js';
+import { TelegramTransport, type FetchLike, type UploadFile } from '../../lib/telegram/transport.js';
 import { TelegramPoller, type PollStateIO, type UpdateDisposition } from '../../lib/telegram/poller.js';
 import { hasHiddenChars, showHiddenChars } from '../../lib/hidden-chars.js';
-import { escapeHtml, redactSecrets, showsAsWritten, splitReplySections, stripReplyMarks, toTelegramMessages } from '../../lib/telegram/format.js';
-import { SILENT, noticeHtml, permissionHtml, voiceEchoHtml, type NoticeKind } from '../../lib/telegram/system-lines.js';
+import { escapeHtml, markedOnly, redactSecrets, showsAsWritten, splitReplySections, stripReplyMarks, toTelegramMessages } from '../../lib/telegram/format.js';
+import { SILENT, cardAbout, closedCardHtml, jobStatusHtml, noticeHtml, permissionHtml, voiceEchoHtml, type NoticeKind } from '../../lib/telegram/system-lines.js';
+import {
+  API_DOWN_LINE, HELD_CAP_MS, limitLine, limitTextReset, nextOccurrence, resetClock, NOTICE_ONCE_MS, OWNER_ACTIVE_MS, TEXT_GRACE_MS, agendaPinHtml, asksForText, dayOf, isApiErrorText, isNight,
+  mergeHeld, nightDigestMarkdown, picturesOnly, statusBlocks, voiceFromText, chatterRemains, isOnlyMarks, type StatusBlock,
+} from './sade.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes } from '../../lib/telegram/ask-format.js';
 import { appendAskLog } from './ask-log.js';
 import { asksForVoice, voiceAnswer } from '../../lib/telegram/voice-block.js';
@@ -76,15 +84,32 @@ import { cleanOwnerText, inboundTurnText, pickInboundMedia, saveInbound } from '
 import { parseReaction, shortQuote, telegramReactionNotes } from '../../lib/telegram/reactions.js';
 import { displayNameFor, syncBotIdentity, type IdentityIssue, type JpegConverter } from './identity.js';
 import { TextLedger, turnOf } from './sent-once.js';
+import { PhoneLedger } from '../../lib/telegram/phone-ledger.js';
+
+/** What a `room-voice` or `room-file` send carries (`sendRoom`). */
+export type RoomPayload = { kind: 'voice'; file: UploadFile; seconds: number } | { kind: 'file'; file: UploadFile; photo: boolean };
 
 type Obj = Record<string, unknown>;
 
 /** A Super answer Telegram refused, said back to the Super (undelivered.ts). */
 const LOST_TEXT = 'One of your answers did not reach his phone: Telegram refused the message. It is on the Mac only.';
+/** The refused section's own refs on its undelivered line (super-sessiz-kalmaz D5): the note
+ *  tells the Super to re-send it under the first one, the only way it reaches the phone. */
+const lostText = (refs: readonly string[]): string => {
+  const own = [...new Set(refs.filter((r) => MSG_REF_RE.test(r)))];
+  return own.length ? `${LOST_TEXT} refs=${own.join(',')}` : LOST_TEXT;
+};
 /** A turn whose only text was held (owner-text-gate.ts) waits this long for the Super's corrected
  *  answer before it says "ended silent": the correction turn may never be written (a turn that did
  *  not end cleanly, the answer to a feedback turn), and then he must still hear something. */
 export const HELD_RETELL_GRACE_MS = 120_000;
+/** "HH:MM" of an epoch ms on this machine's clock. */
+const clockOf = (ms: number): string => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+/** How long a limit refusal waits for its pane's switch decision (an account probe takes seconds). */
+const LIMIT_MOVING_WAIT_MS = 20_000;
 
 /**
  * What the owner himself typed or said in one Telegram message (learning loop C3): the cleaned
@@ -105,11 +130,20 @@ const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.is
 
 /** The pairing target the manager uses on the wire (W3 route proposal): never a member slug. */
 export const MANAGER_PAIRING_TARGET = '@manager';
+/** Telegram out of reach this long raises one Mac banner (a blip does not). */
+export const REACH_BANNER_MS = 2 * 60_000;
+export const REACH_LOST_BANNER = "Telegram'a ulaşılamıyor: bağlantı yavaş ya da kapalı (VPN?). Yeniden deneniyor; bu arada yazılanlar bağlanınca gelir.";
+export const REACH_BACK_BANNER = 'Telegram bağlantısı geri geldi; bekleyen mesajlar işleniyor.';
 /** How long a reopened Super has to register its injector (A3). */
 export const INJECTOR_WAIT_MS = 45_000;
 /** An owner message that cannot reach a closed Super waits this long for it, never dropped at the
  *  first failed open (owner 2026-11-15: four "açılamadı" lines while the Mac's window was hidden). */
 export const INJECTOR_HOLD_MS = 2 * 60 * 60 * 1000;
+/** A button tap is answered to Telegram within this, whatever its work costs: Telegram shows the
+ *  spinner until then and gives up at about 15 s, and the owner taps again (owner 2026-11-26,
+ *  "2/3 kere tıkladıktan sonra kabul ediyor": a window command took 7-35 s under load). Work that
+ *  runs longer goes on after the answer, off the poll loop. */
+export const TAP_ACK_MS = 1_500;
 /** A message kept in the journal is delivered at the next start only this soon after it came. */
 export const JOURNAL_REPLAY_MAX_MS = 24 * 60 * 60 * 1000;
 /** While a message waits, the Super's link is opened again this often. */
@@ -141,6 +175,12 @@ export const LINES = {
   notWritten: "Mesajın Mac'e yazılamadı; tekrar gönder.",
   writtenNotDone: "Mesajın Mac'e yazıldı ama iş bitmedi; tekrar göndermeden önce Mac'e bak.",
   stale: 'Bu soru artık geçerli değil.',
+  /** A tap from a keyboard the hub just redrew on the same message (a toggle, `⋯` / Geri): the
+   *  question is still open, only that keyboard is gone (rich-asks D9). */
+  redrawn: 'Düğmeler yenilendi, tekrar dokun.',
+  working: '⏳ İşleniyor…',
+  /** The window took an answer and did not confirm in time: it may have acted, so it is never sent twice. */
+  unconfirmed: '✓ Gönderildi (Mac henüz onaylamadı)',
   waitingOnMac: "Mac'te seni bekliyor.",
   unknownCommand: 'Bu komut yok. Komutlar: /durum /gundem /dur /handsfree',
   bound: (who: string) => `Bağlandı: ${who}. Buradan yazabilirsin.`,
@@ -198,6 +238,8 @@ export interface HubDeps {
    *  inject). Absent = only the window can start one (the old path). */
   wakeHeadless?: (o: { contextRoot: string; vault?: string; sessionId: string; member: string | null; home?: string }) => Promise<'live' | 'started' | 'refused'>;
   injectorWaitMs?: number;
+  /** How long a tap's work may run before Telegram hears "working on it" (default `TAP_ACK_MS`). */
+  tapAckMs?: number;
   /** How long an owner message waits for a closed Super (default `INJECTOR_HOLD_MS`). */
   injectorHoldMs?: number;
   /** How often a waiting message opens the Super's link again (default `INJECTOR_RETRY_MS`). */
@@ -219,9 +261,24 @@ export interface HubDeps {
   speakSummary?: (text: string) => Promise<SpeakSummaryResult>;
   /** The owner's language for a Super session (default inbox.ts `superKnownLanguage`; tests inject). */
   ownerLanguage?: (sessionId: string) => OwnerLanguage | null;
+  /** How long a Super text waits for a tool call or its end before it goes (default `TEXT_GRACE_MS`). */
+  textGraceMs?: number;
+  /** How often the agenda pins and the night's results are looked at (default 30 s; 0 = never, tests call `tickSade`). */
+  sadeTickMs?: number;
 }
 
 export type BindingKey = string; // `${scope}/${target}`
+
+/** Why an edit of the bot's own message failed. `gone`: Telegram says the message is not there or
+ *  can no longer be edited, the only case a copy may be replaced. Anything else (a flood limit, a
+ *  timeout, a 5xx) passes: try again later, never send a second copy. */
+export type EditFailure = { gone: true } | { gone: false; why: string; retryAfterS?: number };
+export function editFailureOf(err: unknown): EditFailure {
+  const why = String((err as Error)?.message ?? err ?? 'unknown').replace(/\s+/g, ' ').slice(0, 200);
+  if (/message to edit not found|message can'?t be edited|MESSAGE_ID_INVALID|message not found/i.test(why)) return { gone: true };
+  const retry = (err as { retryAfter?: unknown })?.retryAfter;
+  return { gone: false, why, ...(typeof retry === 'number' && retry > 0 ? { retryAfterS: retry } : {}) };
+}
 export const keyOf = (scope: TelegramScope, target: TelegramTarget): BindingKey => `${scope}/${target}`;
 
 export interface ActiveBinding {
@@ -259,6 +316,9 @@ interface LivePairing {
   paused?: ActiveBinding[];
   /** The manager's own loop yielded this token to the pairing (re-key): resumed if unconfirmed. */
   managerYielded?: boolean;
+  /** Manager pairings: getMe's `can_manage_bots` at paste (null = not said), carried to the
+   *  manager's mode value on confirm. */
+  canManageBots?: boolean | null;
 }
 
 /** One Telegram message's live turn (status, typing, final line). In memory only. */
@@ -283,7 +343,45 @@ interface TgTurn {
 
 /** One Super turn as Telegram saw it: when it began, and the newest message the bot had posted in
  *  its chat by then (-1 until read, in line with the sends before it). */
+/** An event line shorter than this may update a job's status message (`foldEvent`). */
+export const EVENT_LINE_MAX = 200;
+/** A status message touched within this long takes an event line. */
+export const EVENT_FOLD_MS = 12 * 60 * 60 * 1000;
+
+/** The event lines a status message shows under its block fit in this many characters (the
+ *  newest first in, an older one leaves when they no longer fit). */
+export const EVENT_NOTES_MAX_CHARS = 1200;
+
+/** What a job's status message shows: its block, then the event lines folded into it, oldest
+ *  first. A line the block itself now says is not repeated under it. */
+function statusWant(e: { lines: readonly string[]; done: boolean; notes: string[] }): string {
+  const html = jobStatusHtml(e.lines, e.done);
+  const said = new Set(e.lines.map((l) => l.replace(/\s+/g, ' ').trim().toLowerCase()));
+  const shown: string[] = [];
+  let room = EVENT_NOTES_MAX_CHARS;
+  for (const n of [...e.notes].reverse()) {
+    if (said.has(n.toLowerCase())) continue;
+    if (n.length > room) break;
+    room -= n.length;
+    shown.unshift(n);
+  }
+  return shown.length ? `${html}\n${shown.map((n) => `<i>${escapeHtml(n)}</i>`).join('\n')}` : html;
+}
+
 export interface SuperTurnSpan { startedAt: number; before: number }
+
+/**
+ * Edits one of the hub's own messages in place: 'ok' (also when nothing changed), 'gone' (Telegram
+ * says the message is not there or can no longer be edited: a new one may replace it), 'failed'
+ * (a timeout, a 429, a network blip: the edit may still have landed, so nothing replaces it).
+ */
+async function editInPlace(ab: ActiveBinding, messageId: number, html: string): Promise<'ok' | 'gone' | 'failed'> {
+  return ab.transport.editMessageText(ab.binding.chatId, messageId, html).then(() => 'ok' as const, (err) => {
+    const m = String((err as Error)?.message ?? err);
+    if (/not modified/i.test(m)) return 'ok' as const;
+    return /message to edit not found|message can't be edited|message_id_invalid|message not found/i.test(m) ? 'gone' as const : 'failed' as const;
+  });
+}
 
 export class TelegramHub implements TelegramHubApi {
   readonly home: string;
@@ -321,8 +419,24 @@ export class TelegramHub implements TelegramHubApi {
    *  chat (`onOwnerAtMac`, owner 2026-11-09) mark every binding `mac`. Memory only: a restarted
    *  server starts off Telegram (fails toward fewer sends). */
   private presence = new Map<BindingKey, { via: 'telegram' | 'mac'; at: number }>();
-  /** Prompts already sent (requestId), so a re-emitted `asking` does not send twice. */
-  private sentPrompts = new Set<string>();
+  /** Per Super chat: its turn's text waiting for the turn's last word (telegram-sade: one turn,
+   *  one message). `interim` = a tool call came after it. Memory only. */
+  private held = new Map<string, { text: string; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number; ask: { landed: boolean; inTurn?: boolean } | undefined; interim: boolean; timer: ReturnType<typeof setTimeout> | null }>();
+  /** `${binding}:${job id}` → that job's one status message (telegram-sade). Memory only. */
+  /** Per `${binding}:${job id}`: a job's ONE status message. `lines`/`done` are its block, `notes`
+   *  the event lines folded into it (`foldEvent`), kept in its phone-ledger unit too (`keepStatus`):
+   *  a restart does not forget them. Never pinned (owner 2026-11-26: only a question is pinned). */
+  private statusMsgs = new Map<string, { messageId?: number; shown: string; want: string; at: number; lines: string[]; done: boolean; notes: string[] }>();
+  /** Per status message: its draws, one at a time (`drawStatus`). */
+  private statusChains = new Map<string, Promise<boolean>>();
+  /** Per bot: the agenda pin's look in progress (`refreshPin` runs one at a time). */
+  private pinChains = new Map<string, Promise<void>>();
+  /** D12: `${binding}|limit|${reset}` keys whose Turkish limit line went (in memory: a restart
+   *  inside the same reset may say it once more). */
+  private readonly limitSeen = new Set<string>();
+  /** Per binding: the day he asked for voice there (`dayOf`), until he asks for text. */
+  private voiceDays = new Map<BindingKey, string>();
+  private sadeTimer: ReturnType<typeof setInterval> | null = null;
   private unsubs: Array<() => void> = [];
   /** Loops being stopped whose lock the next `activate` must wait for. */
   private waitTokens: Promise<unknown>[] = [];
@@ -339,9 +453,10 @@ export class TelegramHub implements TelegramHubApi {
     if (this.started) return;
     this.started = true;
     this.unsubs.push(
-      onChatAssistantText((sid, text) => this.queueAssistantText(sid, text)),
+      onChatAssistantText((sid, text, facts) => this.queueAssistantText(sid, text, facts)),
       onChatChange((c) => this.onChatChange(c.entry, c.from)),
       onChatUserSent((sid, _text, source) => this.noteUserSent(sid, source)),
+      onChatTurnHint((sid, hint) => this.onTurnHint(sid, hint)),
       onOwnerAtMac((at) => this.backAtMac(at)),
       telegramRefs.onTelegramRefDropped((id, ref, written) => this.onRefDropped(id, ref, written)),
       telegramRefs.onTelegramRefWritten((id, ref) => this.onRefWritten(id, ref)),
@@ -351,6 +466,8 @@ export class TelegramHub implements TelegramHubApi {
       this.activate(row.scope, row.target, row.read.binding);
     }
     this.manager?.start();
+    const tickMs = this.deps.sadeTickMs ?? 30_000;
+    if (tickMs > 0) { this.sadeTimer = setInterval(() => { void this.tickSade().catch(() => {}); }, tickMs); this.sadeTimer.unref?.(); }
     // Every bot already bound is brought up to date once per start: a bot bound before a release
     // that added a profile field (the Super's command menu, 2026-11-08) gets it here.
     void (async () => { for (const ab of [...this.active.values()]) await this.syncProfile(ab); })();
@@ -358,6 +475,9 @@ export class TelegramHub implements TelegramHubApi {
 
   /** Last identity issue per binding (name or photo not set), for the status row. */
   private identityIssues = new Map<BindingKey, IdentityIssue>();
+  /** One "Telegram'a ulaşılamıyor" banner per outage, for every poller of this hub (they share
+   *  the network): set when it is shown, cleared with a "geri geldi" banner once all answer. */
+  private reachBannered = false;
   private identityChains = new Map<BindingKey, Promise<void>>();
 
   /** Bots whose command menu this process has already set, by bot id and menu kind: once per
@@ -412,6 +532,9 @@ export class TelegramHub implements TelegramHubApi {
 
   /** The device-level manager (manager.ts `wireManager`). */
   manager: import('./manager.js').TelegramManager | null = null;
+  /** A managed bot whose first message failed (it cannot write before the owner's /start): what its
+   *  intro names once he presses Start (C4). Memory only: after a restart it answers "Buradayım". */
+  readonly awaitingStart = new Map<BindingKey, { name: string; projectName: string }>();
 
   async stop(): Promise<void> {
     for (const u of this.unsubs.splice(0)) u();
@@ -420,6 +543,10 @@ export class TelegramHub implements TelegramHubApi {
     for (const p of this.pairings.values()) p.poller.stop();
     for (const t of this.turns.values()) if (t.typing) clearInterval(t.typing);
     this.turns.clear();
+    if (this.sadeTimer) clearInterval(this.sadeTimer);
+    this.sadeTimer = null;
+    for (const h of this.held.values()) if (h.timer) clearTimeout(h.timer);
+    this.held.clear();
     this.pairings.clear();
     this.started = false;
   }
@@ -446,12 +573,17 @@ export class TelegramHub implements TelegramHubApi {
     const key = keyOf(scope, target);
     const prev = this.active.get(key);
     if (prev) this.halt(prev);
+    // A new binding for the key starts with no pending Start; bindManaged sets it again after this.
+    this.awaitingStart.delete(key);
     const project = this.projectOf(scope);
     const ab: ActiveBinding = {
       key, scope, target, binding, transport: this.transportFor(binding.token), poller: null, done: Promise.resolve(), chain: Promise.resolve(),
       contextRoot: project?.contextRoot ?? null, projectName: project?.name ?? '',
     };
+    // The bot's phone ledger: what it put in the chat, kept across restarts (phone-ledger.ts).
+    ab.transport.ledger = PhoneLedger.forDir(bindingDir(scope, target, this.home), this.home, this.now);
     this.active.set(key, ab);
+    this.rateHook?.activated(ab);
     this.recoverJournal(ab);
     let reported = false;
     ab.poller = new TelegramPoller({
@@ -461,6 +593,7 @@ export class TelegramHub implements TelegramHubApi {
       allowedUpdates: TG_ALLOWED_UPDATES,
       onUpdate: (u) => this.onUpdate(key, u),
       onStop: (why) => { reported = true; if (why !== 'stopped') void this.loseBinding(key, why === 'conflict' ? 'conflict' : 'unauthorized'); },
+      onReach: () => this.noteReach(),
       home: this.home,
       now: this.now,
       sleep: this.deps.sleep,
@@ -497,6 +630,9 @@ export class TelegramHub implements TelegramHubApi {
   halt(ab: ActiveBinding): void {
     ab.halted = true;
     ab.poller?.stop();
+    // The failing loop is gone: the next outage gets its banner again (no "back" banner here,
+    // nothing came back).
+    if (this.unreachableSince() === null) this.reachBannered = false;
   }
 
   /** Shutdown: stop every loop and drop the token locks synchronously (the run's own finally
@@ -507,13 +643,40 @@ export class TelegramHub implements TelegramHubApi {
     this.manager?.releaseNow();
   }
 
+  /** Since when the longest-failing poller of this hub (bindings and the manager) has not
+   *  reached Telegram; null while every one answers. */
+  private unreachableSince(): number | null {
+    const all = [...[...this.active.values()].map((ab) => (ab.disabled || ab.halted ? null : ab.poller?.unreachableSince() ?? null)), this.manager?.unreachableSince() ?? null];
+    const out = all.filter((v): v is number => v !== null);
+    return out.length ? Math.min(...out) : null;
+  }
+
+  /** A poller's reach changed: one banner when Telegram has been out of reach for
+   *  `REACH_BANNER_MS`, one when it answers again (never silent, owner 2026-11-25). */
+  noteReach(): void {
+    const since = this.unreachableSince();
+    if (since !== null && !this.reachBannered && this.now() - since >= REACH_BANNER_MS) {
+      this.reachBannered = true;
+      this.deps.banner?.('Telegram', REACH_LOST_BANNER);
+    } else if (since === null && this.reachBannered) {
+      this.reachBannered = false;
+      this.deps.banner?.('Telegram', REACH_BACK_BANNER);
+    }
+  }
+
   status(): TelegramStatusRow[] {
     const rows: TelegramStatusRow[] = [];
     for (const ab of this.active.values()) {
+      const asks = this.liveGroupAsks(ab).map((a) => ({ id: a.id, title: a.title }));
+      const out = ab.disabled || ab.halted ? null : ab.poller?.unreachableSince() ?? null;
       rows.push({
         scope: ab.scope, target: ab.target, state: ab.disabled ? 'disabled' : 'active', botUsername: ab.binding.botUsername,
         ...(ab.binding.managed ? { managed: true } : {}), ...(ab.disabled ? { disabledReason: ab.disabled } : {}),
+        ...(this.awaitingStart.has(ab.key) ? { awaitingStart: true as const } : {}),
         ...(this.identityIssues.has(ab.key) ? { identityIssue: this.identityIssues.get(ab.key) } : {}),
+        ...(ab.binding.groups?.length ? { groups: ab.binding.groups.map((g) => ({ chatId: g.chatId, title: g.title, boundAt: g.boundAt })) } : {}),
+        ...(asks.length ? { groupAsks: asks } : {}),
+        ...(out !== null ? { unreachableSince: new Date(out).toISOString() } : {}),
       });
     }
     for (const p of this.pairings.values()) {
@@ -592,7 +755,14 @@ export class TelegramHub implements TelegramHubApi {
     expiry.unref?.();
     live.paused = same;
     live.managerYielded = managerYielded;
-    return { pairingId: pairing.pairingId, deepLink: `https://t.me/${botUsername}?start=${pairing.payload}`, botUsername, expiresAt: pairing.expiresAt };
+    const out: PairingStart = { pairingId: pairing.pairingId, deepLink: `https://t.me/${botUsername}?start=${pairing.payload}`, botUsername, expiresAt: pairing.expiresAt };
+    if (scope === 'manager') {
+      // The guide's step 3 hint (C1); the gate is the manager row's mode value (C2), never this.
+      const can = (me as { can_manage_bots?: unknown }).can_manage_bots;
+      live.canManageBots = can === true ? true : can === false ? false : null;
+      out.canManageBots = live.canManageBots;
+    }
+    return out;
   }
 
   private async onPairingUpdate(pairingId: string, u: Obj): Promise<void> {
@@ -634,7 +804,7 @@ export class TelegramHub implements TelegramHubApi {
       this.waitTokens = this.waitTokens.filter((p) => p !== live.done);
       await live.done;
       const b = await this.adoptManager(fields);
-      await this.manager?.onPairingConfirmed(b);
+      await this.manager?.onPairingConfirmed(b, live.canManageBots ?? null);
       return 'ok';
     }
     // A confirmed bind that replaces an active one: the old bot says its last word first (C3).
@@ -645,7 +815,7 @@ export class TelegramHub implements TelegramHubApi {
     if (old && (old.binding.botId !== live.botId || old.binding.chatId !== user.chatId || old.binding.userId !== user.userId)) {
       removeBindingDir(live.scope, live.target, this.home);
     }
-    const binding = writeBinding(live.scope, live.target, fields, this.home);
+    const binding = writeBinding(live.scope, live.target, withKeptGroups(live.scope, live.target, fields, this.home), this.home);
     const ab = this.activate(live.scope, live.target, binding);
     try { this.deps.ensureDispatcher?.(); } catch { /* the bind sheet names it; never fails the bind */ }
     void this.afterBound(ab, displayNameFor(ab, this.home));
@@ -669,6 +839,7 @@ export class TelegramHub implements TelegramHubApi {
     const key = keyOf(scope, target);
     const ab = this.active.get(key);
     for (const [id, p] of [...this.pairings]) if (p.scope === scope && p.target === target) { p.poller.stop(); this.pairings.delete(id); }
+    this.awaitingStart.delete(key);
     if (ab) {
       // The route only takes the owner's own page (fromPageHeaders), whose Remove button never sends the key: an unkeyed unbind is his own click, so the last line is quiet.
       await this.lastMessage(ab, 'info', LINES.unbound(), false);
@@ -713,7 +884,7 @@ export class TelegramHub implements TelegramHubApi {
     const sent = await (ab.transport.sendMessage(ab.binding.chatId, html, extra) as Promise<{ message_id: number; text?: string }>);
     // What a reaction to it quotes (reactions.ts): the first words Telegram shows, memory only.
     if (Number.isSafeInteger(sent?.message_id) && typeof sent.text === 'string' && sent.text.trim()) {
-      this.sentQuotes.set(`${ab.key}:${sent.message_id}`, shortQuote(sent.text));
+      this.sentQuotes.set(msgKey(ab, sent.message_id), shortQuote(sent.text));
       if (this.sentQuotes.size > 2000) this.sentQuotes.delete(this.sentQuotes.keys().next().value as string);
     }
     return sent;
@@ -727,9 +898,9 @@ export class TelegramHub implements TelegramHubApi {
    *  answer paths call `answerExtras`); every other caller (notices) keeps "Mac'te" lines.
    *  `reply.answers`: the owner turn this text answers; when he wrote again since, the first
    *  message is a native Telegram reply to his (B2). */
-  async sendMarkdown(ab: ActiveBinding, md: string, reply?: { ref: string; quote?: string; answers?: string }, blocks: 'hub' | 'mac' = 'mac', fold = false): Promise<void> {
-    // No bot's conversation folds (owner 2026-11-14, B2): a Super's words, a member's own Super's
-    // words and every question read whole. Only a routine's forwarded result folds (member-forward.ts).
+  async sendMarkdown(ab: ActiveBinding, md: string, reply?: { ref: string; quote?: string; answers?: string }, blocks: 'hub' | 'mac' = 'mac', fold: boolean | 'answer' = false): Promise<void> {
+    // A Super's answer folds its `**Ayrıntı**` quote, never the answer or a state line (`'answer'`,
+    // owner 2026-11-21, replacing the 2026-11-14 "never folds"); a question reads whole; a routine's forwarded result folds long.
     const first = this.replyParamsFor(ab, reply?.answers);
     let n = 0;
     for (const html of toTelegramMessages(redactSecrets(md), { blocks, fold })) {
@@ -746,6 +917,25 @@ export class TelegramHub implements TelegramHubApi {
    *  `loud` (the owner has to do something). The only way the hub says a warning or a state. */
   async notice(ab: ActiveBinding, kind: NoticeKind, sentence: string, loud = false): Promise<void> {
     await this.send(ab, noticeHtml(kind, sentence), loud ? {} : SILENT).catch(() => {});
+  }
+
+  /** `notice`, but the same sentence on the same bot goes at most once a day (Doc 2026-11-21:
+   *  the same hands-free, battery and error lines came up to 20 times). True when it went now. */
+  async noticeOnce(ab: ActiveBinding, kind: NoticeKind, sentence: string, loud = false): Promise<boolean> {
+    // The phone ledger keeps the day, so a restart does not say it again (phone-ledger.ts `once`).
+    const l = this.ledgerOf(ab);
+    const key = `notice|${sentence}`;
+    // Taken while it is on its way (a second call does not send it twice), kept only once it
+    // LANDED: a failed send must not hide the warning for a day (review r1).
+    if (!l.once(ab.binding.chatId, key, NOTICE_ONCE_MS)) return false;
+    const landed = await this.send(ab, noticeHtml(kind, sentence), loud ? {} : SILENT).then(() => true, () => false);
+    if (!landed) l.unOnce(ab.binding.chatId, key);
+    return landed;
+  }
+
+  /** The binding's phone ledger (one in memory for a binding made without `activate`: tests). */
+  ledgerOf(ab: ActiveBinding): PhoneLedger {
+    return ab.transport.ledger ?? (ab.transport.ledger = PhoneLedger.memory(this.now));
   }
 
   // ── Inbound ──
@@ -815,17 +1005,36 @@ export class TelegramHub implements TelegramHubApi {
   async onUpdate(key: BindingKey, u: Obj): Promise<UpdateDisposition> {
     const ab = this.active.get(key);
     if (!ab || ab.disabled) return 'accepted';
-    if (!isAuthorized(u as unknown as TgUpdateLike, ab.binding)) { this.strangers.note(u as unknown as TgUpdateLike); return 'accepted'; }
+    // A group's update takes its own branch, before anything private can see it (tg-grup G1): only
+    // the room runner and the bind / unbind / owner-command handlers ever read it.
+    if (obj(u.my_chat_member) || isGroupUpdate(u)) { await this.onGroupUpdate(ab, u); return 'accepted'; }
+    if (!isAuthorized(u as unknown as TgUpdateLike, ab.binding)) {
+      // G3: a press by anyone but the owner reaches no record and no handler; he sees one toast.
+      const cb = obj(u.callback_query);
+      if (cb) await ab.transport.answerCallbackQuery(String(cb.id ?? ''), ROOM_LINES.notYourButton(await this.ownerNameOf(ab))).catch(() => {});
+      this.strangers.note(u as unknown as TgUpdateLike);
+      return 'accepted';
+    }
     if (!this.intact(ab)) { await this.loseBinding(key, 'tamper'); return 'accepted'; }
     if (u.message_reaction) { await this.onReaction(ab, u); return 'accepted'; }
     const cb = obj(u.callback_query);
     if (cb) { await this.onCallback(ab, cb); return 'accepted'; }
     const msg = obj(u.message);
     if (!msg) return 'accepted';
+    // A reply to a rating prompt is his note (W3 E7): taken before any run or session lookup.
+    if (this.rateHook && await this.rateHook.onReply(ab, Number(u.update_id), msg)) return 'accepted';
     const text = typeof msg.text === 'string' ? msg.text.trim() : '';
     // A reply to a live run's output goes to that run's stdin before anything else (W4, H6).
     if (this.messageHook && await this.messageHook(ab, msg)) return 'accepted';
     if (text.startsWith('/')) {
+      // The owner's first /start on a bot the manager just made (bare or with any payload): the
+      // intro it could not send before (C4). Past isAuthorized above: a stranger's changes nothing.
+      const intro = /^\/start(?:@\w+)?(?:\s|$)/.test(text) ? this.awaitingStart.get(key) : undefined;
+      if (intro) {
+        this.awaitingStart.delete(key);
+        await this.reply(ab, `Ben ${intro.name} (${intro.projectName} projesi). Buradan yazabilirsin.`);
+        return 'accepted';
+      }
       if (await this.deps.handsfree?.onCommand?.(this, key, u)) return 'accepted';
       if (this.commandHook && await this.commandHook(ab, u)) return 'accepted';
       const isSuper = ab.target === 'super';
@@ -838,6 +1047,251 @@ export class TelegramHub implements TelegramHubApi {
     return this.onOwnerMessage(ab, Number(u.update_id), msg);
   }
 
+  // ── Groups (tg-grup C1-C5, D1-D10) ──
+
+  /** The room runner (`room-agent.ts`, wired by start.ts). Null: groups are read by nobody. */
+  rooms: RoomRunner | null = null;
+
+  /** A `/bagla` the owner wrote in an unbound group, waiting for the Mac's native confirm (D3).
+   *  Memory only: a restart voids it (he writes /bagla again). */
+  private groupAsks = new Map<string, { id: string; key: BindingKey; chatId: number; title: string; at: number }>();
+
+  private liveGroupAsks(ab: ActiveBinding): { id: string; key: BindingKey; chatId: number; title: string; at: number }[] {
+    const out = [];
+    for (const [id, a] of [...this.groupAsks]) {
+      if (this.now() - a.at > PAIRING_TTL_MS) { this.groupAsks.delete(id); continue; }
+      if (a.key === ab.key) out.push(a);
+    }
+    return out;
+  }
+
+  /** The owner's first name, as Telegram shows his private chat (a group hears "Mehmet onayladı").
+   *  Asked once per binding; a neutral word when Telegram does not say. */
+  private ownerNames = new Map<BindingKey, string>();
+  async ownerNameOf(ab: ActiveBinding): Promise<string> {
+    const have = this.ownerNames.get(ab.key);
+    if (have) return have;
+    const chat = await ab.transport.call<{ first_name?: string; username?: string }>('getChat', { chat_id: ab.binding.chatId }).catch(() => null);
+    const name = ownerName(oneLine(chat?.first_name ?? chat?.username ?? '', 32));
+    if (chat) this.ownerNames.set(ab.key, name);
+    return name;
+  }
+
+  /** The session of the Super a binding talks to, or null (the owner was told why): main's when it
+   *  is on, a member's own (born on its first use). */
+  async sessionOfBound(ab: ActiveBinding): Promise<string | null> {
+    const root = this.rootOf(ab);
+    if (!root) return null;
+    if (ab.target === 'super') {
+      const state = await this.readBound(ab);
+      return state?.enabled && state.session ? state.session : null;
+    }
+    return this.memberSession(ab, root);
+  }
+
+  /**
+   * THE one way to a group (G4): only a {@link GroupKind}, only to a group this binding permits,
+   * never a button (no call here carries a keyboard). A voice (`room-voice`) and a file
+   * (`room-file`) ride only an approved request's result (`RoomRunner.say`); `html` is then their
+   * caption. Every other sender of the hub has no target and reaches the private chat only. True
+   * when Telegram took it.
+   */
+  async sendRoom(ab: ActiveBinding, chatId: number, kind: GroupKind, html: string, payload?: RoomPayload): Promise<boolean> {
+    if (!isGroupKind(kind)) throw new Error('not a group kind');
+    if (!Number.isSafeInteger(chatId) || chatId >= 0 || !(ab.binding.groups ?? []).some((g) => g.chatId === chatId)) return false;
+    if (this.active.get(ab.key) !== ab || ab.disabled || ab.halted) return false;
+    const took = (p: Promise<unknown>): Promise<boolean> => p.then(() => true, () => false);
+    if (kind === 'room-typing') return took(ab.transport.sendChatAction(chatId, html === 'record_voice' ? 'record_voice' : 'typing'));
+    if (kind === 'room-voice') {
+      if (!payload || payload.kind !== 'voice') return false;
+      return took(ab.transport.sendVoice(chatId, payload.file, { ...(html ? { caption: html } : {}), duration: Math.max(1, Math.ceil(payload.seconds)) }));
+    }
+    if (kind === 'room-file') {
+      if (!payload || payload.kind !== 'file') return false;
+      // A picture Telegram will not take as a photo (too big, an odd shape) goes as a document.
+      if (payload.photo && await took(ab.transport.sendPhoto(chatId, payload.file, html || undefined))) return true;
+      return took(ab.transport.sendDocument(chatId, payload.file, html || undefined));
+    }
+    if (!html.trim()) return false;
+    return took(ab.transport.sendMessage(chatId, html, {}));
+  }
+
+  /** Writes the binding's groups (hub only, C2) and makes the live binding the one written. */
+  private writeGroups(ab: ActiveBinding, groups: NonNullable<BotBinding['groups']>): void {
+    const { v: _v, bindingHash: _h, groups: _g, ...fields } = ab.binding;
+    ab.binding = writeBinding(ab.scope, ab.target, { ...fields, ...(groups.length ? { groups } : {}) }, this.home);
+  }
+
+  /** A group's update (G1): service messages first (D3), then the owner's bind and unbind, the
+   *  owner-only commands (D8), and an addressed message of a permitted group to its room (D5). */
+  private async onGroupUpdate(ab: ActiveBinding, u: Obj): Promise<void> {
+    const mcm = obj(u.my_chat_member);
+    if (mcm) {
+      const chatId = Number(obj(mcm.chat)?.id);
+      const member = obj(mcm.new_chat_member);
+      const left = member && Number(obj(member.user)?.id) === ab.binding.botId && (member.status === 'left' || member.status === 'kicked');
+      if (left && this.boundGroup(ab, chatId)) { await this.removeGroup(ab, chatId, 'left'); return; }
+      // Made admin, or no longer admin, in a bound group: whether its mentions reach the bot
+      // changes with it (privacy mode). Said once, only when it truly changed.
+      const isSelf = member && Number(obj(member.user)?.id) === ab.binding.botId;
+      const was = String(obj(mcm.old_chat_member)?.status ?? '');
+      const now = String(member?.status ?? '');
+      const admin = (s: string) => s === 'administrator' || s === 'creator';
+      if (isSelf && this.boundGroup(ab, chatId) && admin(was) !== admin(now) && (now === 'member' || admin(now))) {
+        const me = await ab.transport.call<{ can_read_all_group_messages?: unknown }>('getMe').catch(() => null);
+        if (me && typeof me === 'object' && me.can_read_all_group_messages === true) return;
+        await this.sendRoom(ab, chatId, 'room-line', escapeHtml(admin(now) ? ROOM_LINES.nowHearing(`@${ab.binding.botUsername}`) : ROOM_LINES.deafAgain));
+      }
+      return;
+    }
+    const cb = obj(u.callback_query);
+    if (cb) {
+      // No button is ever sent to a group (G4): a tap there reaches nothing.
+      const presser = obj(cb.from);
+      const own = Number(presser?.id) === ab.binding.userId && presser?.is_bot !== true;
+      await ab.transport.answerCallbackQuery(String(cb.id ?? ''), own ? LINES.stale : ROOM_LINES.notYourButton(await this.ownerNameOf(ab))).catch(() => {});
+      return;
+    }
+    const msg = obj(u.message);
+    const chat = obj(msg?.chat);
+    const chatId = Number(chat?.id);
+    if (!msg || !Number.isSafeInteger(chatId)) return;
+    const bound = this.boundGroup(ab, chatId);
+    // The old group became a supergroup: its binding moves, only from a message of the bound old id.
+    const to = Number(msg.migrate_to_chat_id);
+    if (msg.migrate_to_chat_id !== undefined) {
+      if (bound && Number.isSafeInteger(to) && to < 0 && !this.boundGroup(ab, to)) {
+        this.rooms?.stop(ab, chatId);
+        this.writeGroups(ab, (ab.binding.groups ?? []).map((g) => (g.chatId === chatId ? { ...g, chatId: to } : g)));
+      }
+      return;
+    }
+    if (Array.isArray(msg.new_chat_members)) {
+      const names = (msg.new_chat_members as Obj[]).filter((m) => m && m.is_bot !== true).map((m) => oneLine(String(m.first_name ?? m.username ?? ''), 40)).filter(Boolean);
+      if (bound && names.length) await this.notice(ab, 'info', ROOM_LINES.joined(bound.title, names.join(', ')));
+      return;
+    }
+    if (obj(msg.left_chat_member)) {
+      if (bound && Number(obj(msg.left_chat_member)?.id) === ab.binding.botId) await this.removeGroup(ab, chatId, 'left');
+      return;
+    }
+    const upd = u as unknown as TgUpdateLike;
+    const actor = actorOf(upd, ab.binding);
+    if (actor === 'stranger') { this.strangers.note(upd); return; }
+    const text = typeof msg.text === 'string' ? msg.text : '';
+    const c = commandOf(text);
+    const forMe = c && (c.bot === null || c.bot.toLowerCase() === ab.binding.botUsername.toLowerCase());
+    if (c && forMe && (c.cmd === 'bagla' || c.cmd === 'birak')) {
+      // Only the owner binds or unbinds; anyone else's word changes nothing and gets no answer.
+      if (actor !== 'owner' || !this.intact(ab)) return;
+      if (c.cmd === 'bagla') await this.askGroupBind(ab, chatId, cleanLabel(String(chat?.title ?? '')) || 'Grup');
+      else if (bound) await this.removeGroup(ab, chatId, 'owner');
+      return;
+    }
+    if (!bound) return;
+    const admitted = admit(upd, ab.binding);
+    // Not addressed to the bot: never read, stored or journaled (D4).
+    if (!admitted || admitted.room.kind !== 'group') return;
+    if (!this.intact(ab)) { await this.loseBinding(ab.key, 'tamper'); return; }
+    if (c && c.bot !== null && ['dur', 'durum', 'gundem', 'handsfree', 'start'].includes(c.cmd)) {
+      // D8: the owner's commands answer in his private chat; a member hears one fixed line.
+      if (actor !== 'owner') { await this.sendRoom(ab, chatId, 'room-line', escapeHtml(ROOM_LINES.ownerOnly(await this.ownerNameOf(ab)))); return; }
+      const priv = { ...u, message: { ...msg, chat: { id: ab.binding.chatId, type: 'private' }, text: `/${c.cmd}` } };
+      if (await this.deps.handsfree?.onCommand?.(this, ab.key, priv)) return;
+      if (this.commandHook && await this.commandHook(ab, priv)) return;
+      return;
+    }
+    this.rooms?.onMessage(ab, chatId, msg);
+  }
+
+  private boundGroup(ab: ActiveBinding, chatId: number): { chatId: number; title: string } | null {
+    return (ab.binding.groups ?? []).find((g) => g.chatId === chatId) ?? null;
+  }
+
+  /** D3: the owner's `/bagla` in a group opens the Mac's native confirm (Settings › Telegram). */
+  private async askGroupBind(ab: ActiveBinding, chatId: number, title: string): Promise<void> {
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) return;
+    if (this.boundGroup(ab, chatId)) { await this.notice(ab, 'info', ROOM_LINES.alreadyBound(title)); return; }
+    for (const [id, a] of [...this.groupAsks]) if (a.key === ab.key && a.chatId === chatId) this.groupAsks.delete(id);
+    const id = mintPairingSecret();
+    this.groupAsks.set(id, { id, key: ab.key, chatId, title, at: this.now() });
+    await this.notice(ab, 'info', ROOM_LINES.bindAsked(title), true);
+    this.deps.banner?.('Telegram', `«${title}» grubu bağlanmak istiyor: Ayarlar › Telegram`);
+  }
+
+  /** What Rust shows for a group bind (D3); null when the id is wrong, expired or used. */
+  groupBindPreview(id: string): GroupBindPreview | null {
+    const a = this.groupAsks.get(id);
+    if (!a || this.now() - a.at > PAIRING_TTL_MS) return null;
+    const ab = this.active.get(a.key);
+    if (!ab || ab.disabled) return null;
+    const ident = ab.target === 'super' ? null : identityFor({ scope: ab.scope, target: ab.target, contextRoot: ab.contextRoot, projectName: ab.projectName }, this.home);
+    return {
+      projectName: ab.projectName, target: ab.target, targetLabel: ab.target === 'super' ? 'Super' : ident?.name ?? ab.target,
+      botUsername: ab.binding.botUsername, botId: ab.binding.botId, chatId: a.chatId, title: a.title,
+    };
+  }
+
+  /** The vault a group bind belongs to (the route checks it against the page's vault). */
+  groupBindContext(id: string): { contextRoot: string | null } | null {
+    const a = this.groupAsks.get(id);
+    const ab = a ? this.active.get(a.key) : undefined;
+    return ab ? { contextRoot: ab.contextRoot } : null;
+  }
+
+  /** The owner's click on the native confirm (D3): binds only if what he was shown still matches. */
+  async confirmGroupBind(id: string, shown: { botId: number; chatId: number }): Promise<'ok' | 'gone' | 'mismatch'> {
+    const a = this.groupAsks.get(id);
+    if (!a || this.now() - a.at > PAIRING_TTL_MS) return 'gone';
+    const ab = this.active.get(a.key);
+    if (!ab || ab.disabled || ab.halted) return 'gone';
+    if (shown.botId !== ab.binding.botId || shown.chatId !== a.chatId) return 'mismatch';
+    this.groupAsks.delete(id);
+    if (!this.intact(ab)) { await this.loseBinding(ab.key, 'tamper'); return 'gone'; }
+    if (!this.boundGroup(ab, a.chatId)) {
+      this.writeGroups(ab, [...(ab.binding.groups ?? []), { chatId: a.chatId, title: a.title, boundAt: new Date(this.now()).toISOString() }]);
+    }
+    // Privacy mode (every bot's default, managed ones too): a plain @mention never reaches a bot
+    // that is not an admin. The group and the owner are told how to reach it, never left silent.
+    const hears = await this.hearsMentions(ab, a.chatId);
+    await this.sendRoom(ab, a.chatId, 'room-line', escapeHtml(hears === false ? ROOM_LINES.boundDeaf : ROOM_LINES.bound(`@${ab.binding.botUsername}`)));
+    await this.notice(ab, 'info', ROOM_LINES.groupBound(a.title));
+    if (hears === false) await this.notice(ab, 'warn', ROOM_LINES.groupDeaf(a.title), true);
+    return 'ok';
+  }
+
+  /**
+   * Does Telegram hand this bot a plain @mention in this group? Yes when privacy mode is off for
+   * the bot (`getMe.can_read_all_group_messages`) or the bot is the group's admin (admins get every
+   * message). Null when Telegram does not say (a failed call): no claim either way.
+   */
+  async hearsMentions(ab: ActiveBinding, chatId: number): Promise<boolean | null> {
+    const me = await ab.transport.call<{ can_read_all_group_messages?: unknown }>('getMe').catch(() => null);
+    if (me && typeof me === 'object' && me.can_read_all_group_messages === true) return true;
+    const m = await ab.transport.call<{ status?: unknown }>('getChatMember', { chat_id: chatId, user_id: ab.binding.botId }).catch(() => null);
+    if (!m || typeof m !== 'object' || typeof m.status !== 'string') return null;
+    return m.status === 'administrator' || m.status === 'creator';
+  }
+
+  /** A group stops: removed from the binding, its room stopped (a running turn killed, waiting
+   *  requests dropped), the owner told. `settings` and `owner` also make the bot leave the group. */
+  async removeGroup(ab: ActiveBinding, chatId: number, why: 'left' | 'owner' | 'settings'): Promise<boolean> {
+    const g = this.boundGroup(ab, chatId);
+    if (!g) return false;
+    this.rooms?.stop(ab, chatId);
+    this.writeGroups(ab, (ab.binding.groups ?? []).filter((x) => x.chatId !== chatId));
+    if (why !== 'left') await ab.transport.call('leaveChat', { chat_id: chatId }).catch(() => {});
+    await this.notice(ab, 'info', ROOM_LINES.groupLeft(g.title));
+    return true;
+  }
+
+  /** "Gruptan çıkar" (Settings): the vault's own page names the target and the group. */
+  async removeGroupOf(scope: TelegramScope, target: TelegramTarget, chatId: number): Promise<boolean> {
+    const ab = this.active.get(keyOf(scope, target));
+    if (!ab || ab.disabled) return false;
+    return this.removeGroup(ab, chatId, 'settings');
+  }
+
   /**
    * His reaction on one of the bot's messages (owner 2026-11-09): a NOTE for the agent's next
    * turn, never a turn of its own, never an answer, never an approval (reactions.ts). Reached
@@ -848,10 +1302,28 @@ export class TelegramHub implements TelegramHubApi {
     if (!r || r.chatId !== ab.binding.chatId || r.userId !== ab.binding.userId) return;
     // Only what the bot sent: a reaction on his own message quotes nothing.
     const mapped = this.replyOf(ab, r.messageId);
-    const quote = this.sentQuotes.get(`${ab.key}:${r.messageId}`) ?? (mapped?.from === 'super' ? mapped.quote : null);
+    const quote = this.sentQuotes.get(msgKey(ab, r.messageId)) ?? (mapped?.from === 'super' ? mapped.quote : null);
     // The bound Super's next turn reads it (main's, or the member's own).
     const session = (await this.readBound(ab))?.session ?? null;
     if (session) telegramReactionNotes.add(`super:${session}`, r.messageId, r.emojis, quote, this.now());
+  }
+
+  /** The journal, for a branch outside the hub (the rating note, rate.ts). */
+  editJournal(ab: ActiveBinding, fn: (pending: JournalEntry[]) => JournalEntry[]): void {
+    this.journal(ab, fn);
+  }
+
+  /**
+   * A voice note of his saved and transcribed with the retry ladder, for a branch outside a Super
+   * turn (the rating note). Null when the message holds no voice note.
+   */
+  async hearVoice(ab: ActiveBinding, msg: Obj, contextRoot: string): Promise<{ ok: true; text: string } | { ok: false } | null> {
+    const media = pickInboundMedia(msg);
+    if (!media || (media.kind !== 'voice' && media.kind !== 'audio')) return null;
+    const saved = await saveInbound({ transport: ab.transport, contextRoot, media, now: this.now() });
+    if (!saved.ok) return { ok: false };
+    const heard = await this.transcribeVoiceNote(ab, saved.path, true);
+    return heard.ok ? heard : { ok: false };
   }
 
   private journal(ab: ActiveBinding, fn: (pending: JournalEntry[]) => JournalEntry[]): void {
@@ -872,8 +1344,11 @@ export class TelegramHub implements TelegramHubApi {
     const s = io.read();
     if (!s.pending.length) return;
     const replay = s.pending.filter((e) => this.replayable(ab, e));
-    const lines = s.pending.filter((e) => !replay.includes(e)).map((e) => (e.written ? LINES.writtenNotDone : LINES.notWritten));
-    io.write({ ...s, pending: replay });
+    // A note to a rating prompt has its own rule (W3 E7): replayed within its run's window.
+    const notes = this.rateHook ? s.pending.filter((e) => e.kind === 'rate-note') : [];
+    const lines = s.pending.filter((e) => !replay.includes(e) && !notes.includes(e)).map((e) => (e.written ? LINES.writtenNotDone : LINES.notWritten));
+    io.write({ ...s, pending: [...replay, ...notes] });
+    for (const e of notes) this.rateHook!.replay(ab, e);
     void (async () => { for (const l of new Set(lines)) await this.notice(ab, 'warn', l, true); })();
     if (!replay.length) return;
     void this.notice(ab, 'info', LINES.replaying(replay.length));
@@ -1065,18 +1540,18 @@ export class TelegramHub implements TelegramHubApi {
   private replies = new Map<string, { ref: string; quote: string; from: 'super' | 'owner' }>();
 
   noteReply(ab: ActiveBinding, messageId: number, entry: { ref: string; quote: string; from: 'super' | 'owner' }): void {
-    this.replies.set(`${ab.key}:${messageId}`, entry);
+    this.replies.set(msgKey(ab, messageId), entry);
     if (this.replies.size > 2000) this.replies.delete(this.replies.keys().next().value as string);
   }
 
   replyOf(ab: ActiveBinding, messageId: number): { ref: string; quote: string; from: 'super' | 'owner' } | null {
-    return this.replies.get(`${ab.key}:${messageId}`) ?? null;
+    return this.replies.get(msgKey(ab, messageId)) ?? null;
   }
 
   /** The owner's own message under `ref` in this binding's chat (the newest), or null: what a
    *  spoken summary replies to. Read from this binding's entries only. */
   ownerMessageOf(ab: ActiveBinding, refs: readonly (string | null | undefined)[]): number | null {
-    const head = `${ab.key}:`;
+    const head = msgKey(ab, '');
     // In order: the first ref that names one of his messages wins (a part ref never does: it falls
     // through to the turn's own ref).
     for (const ref of refs) {
@@ -1099,13 +1574,31 @@ export class TelegramHub implements TelegramHubApi {
    * A failed text send throws, as `sendMarkdown` does; the voice never throws.
    */
   async sendAnswer(ab: ActiveBinding, md: string, sessionId: string | null, reply: { ref: string; quote?: string; answers?: string } | undefined, blocks: 'hub' | 'mac', replyRefs: readonly (string | null | undefined)[] = []): Promise<boolean> {
-    const { text, voice } = voiceAnswer(md);
+    return (await this.sendAnswerSpoken(ab, md, sessionId, reply, blocks, replyRefs)).landed;
+  }
+
+  /** `sendAnswer`, also saying whether a voice was sent (its block, or a voice day's own words). */
+  private async sendAnswerSpoken(...[ab, md, sessionId, reply, blocks, replyRefs = []]: Parameters<TelegramHub['sendAnswer']>): Promise<{ landed: boolean; voiced: boolean }> {
+    let { text, voice } = voiceAnswer(md);
+    // A voice day (he asked for voice there today): an answer with no block speaks its own words,
+    // its one bold line beside it (Doc 2026-11-21, item 7).
+    if (!voice && this.voiceDayOn(ab)) {
+      const spoken = voiceFromText(text);
+      if (spoken) { voice = spoken.voice; text = `**${spoken.line.replace(/\*/g, '')}**${picturesOnly(text)}`; }
+    }
     let landed = false;
-    if (text.trim()) {
-      await this.sendMarkdown(ab, text, reply ? { ...reply, quote: reply.quote === md ? text : reply.quote } : undefined, blocks);
+    // The result and its pictures as one message (owner 2026-11-25, "sonuç albümün yazısı"): only
+    // an answer to his latest message (a reply-quote rides on a text message alone).
+    const album = text.trim() && blocks === 'hub' && this.answerAlbum && !this.replyParamsFor(ab, reply?.answers)
+      ? await this.answerAlbum(ab, text, sessionId ?? '').catch(() => null) : null;
+    if (album !== null) {
+      if (reply) this.noteReply(ab, album, { ref: reply.ref, quote: reply.quote === md ? text : reply.quote ?? text, from: 'super' });
+      landed = true;
+    } else if (text.trim()) {
+      await this.sendMarkdown(ab, text, reply ? { ...reply, quote: reply.quote === md ? text : reply.quote } : undefined, blocks, 'answer');
       landed = true;
     }
-    if (text.trim()) await this.answerExtras?.(ab, text, sessionId ?? '').catch(() => {});
+    if (text.trim() && album === null) await this.answerExtras?.(ab, text, sessionId ?? '').catch(() => {});
     if (voice) {
       const spoke = await sendVoiceSummary(this, ab, voice, {
         replyTo: this.ownerMessageOf(ab, replyRefs),
@@ -1113,15 +1606,16 @@ export class TelegramHub implements TelegramHubApi {
       });
       landed = spoke || landed;
     }
-    return landed;
+    return { landed, voiced: !!voice };
   }
 
-  /** `sendAnswer` for a Super text of these turns: once it returns, a text carrying a `dream-voice`
-   *  block marks them voiced (the voice reply lands its voice or its line + text; a text send that
-   *  throws never reached it), read at turn end. */
+  /** `sendAnswer` for a Super text of these turns: once it returns, an answer that had a voice to
+   *  send (its `dream-voice` block, or a voice day speaking its words; review r1) marks them voiced
+   *  (the voice reply lands its voice or its line + text; a text send that throws never reached
+   *  it), read at turn end. */
   private async answerFor(turns: readonly TgTurn[], ...args: Parameters<TelegramHub['sendAnswer']>): Promise<boolean> {
-    const landed = await this.sendAnswer(...args);
-    if (voiceAnswer(args[1]).voice) {
+    const { landed, voiced } = await this.sendAnswerSpoken(...args);
+    if (voiced) {
       for (const t of turns) t.voiced = true;
       const sid = args[2];
       if (landed && sid) this.voicedCount.set(sid, (this.voicedCount.get(sid) ?? 0) + 1);
@@ -1134,6 +1628,9 @@ export class TelegramHub implements TelegramHubApi {
   commandHook: ((ab: ActiveBinding, update: Obj) => Promise<boolean>) | null = null;
   turnPrefix: ((ab: ActiveBinding, msg: Obj) => string) | null = null;
   answerExtras: ((ab: ActiveBinding, text: string, sessionId: string) => Promise<void>) | null = null;
+  /** A short answer whose only extras are its pictures, sent as ONE album with the answer as its
+   *  caption (blocks.ts `sendCaptionedAnswer`): the message id, or null = send it the usual way. */
+  answerAlbum: ((ab: ActiveBinding, text: string, sessionId: string) => Promise<number | null>) | null = null;
   /** A text that answers the hub itself (a rich ask's "Not ekle", W5): never a turn. */
   interceptText: ((ab: ActiveBinding, msg: Obj) => Promise<boolean>) | null = null;
   /** A prompt richer than one single-select question (multi-select, several questions, M3). */
@@ -1163,7 +1660,7 @@ export class TelegramHub implements TelegramHubApi {
   /** Writes one owner turn into the project's Super under a fresh Telegram ref (B1, D1): the
    *  window reopened when needed; the ref put in the store BEFORE the text goes; turns.json,
    *  status and typing begun. False = it did not reach the Super (the owner was told). */
-  async injectText(ab: ActiveBinding, updateId: number, text: string, sessionId: string, as: { kind: 'run-report'; cardRef: string } | { kind: 'schedule' } | null = null, own = '', hold: { arrivedAt: number } | null = null): Promise<string | false> {
+  async injectText(ab: ActiveBinding, updateId: number, text: string, sessionId: string, as: { kind: 'run-report'; cardRef: string } | { kind: 'schedule' } | { kind: 'room-request'; requestId: string } | null = null, own = '', hold: { arrivedAt: number } | null = null): Promise<string | false> {
     const drop = () => this.journal(ab, (p) => p.filter((e) => e.updateId !== updateId));
     // Only a caller on `ab.chain` (his message, his voice tap) may wait for a closed Super: a button
     // handler runs inside the poll loop and keeps the 45 s fail-fast, as do run reports and schedules.
@@ -1174,11 +1671,13 @@ export class TelegramHub implements TelegramHubApi {
       if (r === 'expired') return false;
       inj = r;
     } else {
-      inj = await this.waitInjector(ab, sessionId);
+      // Only his own message may reopen the Super's window; a run report or a schedule never
+      // opens one (owner 2026-11-30: an automation popped a second app window over his work).
+      inj = await this.waitInjector(ab, sessionId, { window: as === null });
       if (!inj) { await this.notice(ab, 'warn', LINES.cannotOpen, true); return false; }
     }
     const ref = this.mintRef(ab);
-    telegramRefs.put(inj.chatRegistryId, ref, { updateId, at: this.now(), written: false, kind: as?.kind ?? 'text', ...(as?.kind === 'run-report' ? { cardRef: as.cardRef } : {}) });
+    telegramRefs.put(inj.chatRegistryId, ref, { updateId, at: this.now(), written: false, kind: as?.kind ?? 'text', ...(as?.kind === 'run-report' ? { cardRef: as.cardRef } : {}), ...(as?.kind === 'room-request' ? { requestId: as.requestId } : {}) });
     // Handed to a Super now: his words leave the journal (a replay could only repeat them).
     this.journal(ab, (p) => p.map((e) => { if (e.updateId !== updateId) return e; const { msg: _m, ...rest } = e; return { ...rest, ref, chatRegistryId: inj.chatRegistryId }; }));
     const dir = bindingDir(ab.scope, ab.target, this.home);
@@ -1187,7 +1686,10 @@ export class TelegramHub implements TelegramHubApi {
     const rec: TurnRecord = { ref, updateId, chatId: ab.binding.chatId, sessionId, firstAt: this.now() };
     writeTurns(dir, { v: 1, turns: [...fresh, rec].slice(-500) }, this.home);
     this.superSessions.set(sessionId, ab.key);
-    this.beginTurn(ab, ref, sessionId, !as && asksForVoice(own)); // his own words only, never a card's question
+    // A voice day starts with his asking for voice there and ends with his asking for text.
+    if (!as && asksForText(own)) this.voiceDays.delete(ab.key);
+    else if (!as && asksForVoice(own)) this.voiceDays.set(ab.key, dayOf(this.now()));
+    this.beginTurn(ab, ref, sessionId, !as && (asksForVoice(own) || this.voiceDayOn(ab))); // his own words only, never a card's question
     // `own` only for a message he wrote (`deliver`); a card tap, a run report or a schedule has none.
     const r = await inj.sendOwnerText(withTelegramRef(ref, text), { ref, source: as ? as.kind : 'telegram-text', ...(!as && own.trim() ? { own } : {}) });
     if (!r.ok) {
@@ -1200,6 +1702,8 @@ export class TelegramHub implements TelegramHubApi {
     // A run report or a scheduled job is the app's, not a message he wrote: it moves no presence.
     if (!as) {
       this.presence.set(ab.key, { via: 'telegram', at: this.now() });
+      // He is writing: the night's results come now, before his answer.
+      void this.flushNight(ab, true).catch(() => {});
       try { this.deps.handsfree?.onPresence?.(this, ab.key, 'telegram'); } catch { /* best-effort */ }
       this.flushAway();
       writeAwayState(this.ownerAway(), this.home, this.now());
@@ -1282,8 +1786,9 @@ export class TelegramHub implements TelegramHubApi {
   /** The live injector; else the Super started by the server itself, with no window (owner
    *  2026-11-16: a slept or closed Super never woke from Telegram, because only a window could
    *  start it); else, when the server may not start it, the window reopened through its session
-   *  link and awaited (A3). */
-  private async waitInjector(ab: ActiveBinding, sessionId: string) {
+   *  link and awaited (A3). `window: false` (work nobody at the Mac asked for: a run report, a
+   *  schedule) stops before that last step: it never opens a window. */
+  private async waitInjector(ab: ActiveBinding, sessionId: string, opts: { window: boolean } = { window: true }) {
     const have = chatInjector(sessionId);
     if (have) return have;
     const root = this.rootOf(ab);
@@ -1295,6 +1800,7 @@ export class TelegramHub implements TelegramHubApi {
         if (inj) return inj;
       }
     }
+    if (!opts.window) return null;
     // A member's own Super opens on its stage through the same session link (AgentSurface).
     const link = root ? appLinkForContextRoot(root, { kind: 'session', claudeId: sessionId } as never, this.home) : null;
     if (!link) return null;
@@ -1390,6 +1896,8 @@ export class TelegramHub implements TelegramHubApi {
     const key = this.superSessions.get(entry.sessionId);
     if (!key) return;
     const ab = this.active.get(key);
+    // A card, the turn's end or the chat's end: the text this turn wrote goes first, in order.
+    if (entry.status === 'asking' || entry.status === 'idle' || entry.status === 'gone') this.flushHeld(entry.sessionId, entry.status === 'asking');
     if (entry.status === 'asking' && entry.pendingQuestion && ab) void this.sendPrompt(ab, entry.sessionId, entry.pendingQuestion).catch(() => {});
     if ((entry.status === 'working' || entry.status === 'starting') && !this.turnStartedAt.has(entry.sessionId)) this.turnStartedAt.set(entry.sessionId, Date.now());
     if ((entry.status === 'idle' || entry.status === 'gone') && from !== entry.status) {
@@ -1428,6 +1936,8 @@ export class TelegramHub implements TelegramHubApi {
           return false;
         });
       }
+      // The agenda pin follows what the turn moved.
+      if (ab && !ab.disabled) this.queueSend(entry.sessionId, async () => { await this.refreshPin(ab).catch(() => {}); return false; });
       // Every text of this turn was emitted before its `result`: the ones still sending are here.
       const sending = this.textChains.get(entry.sessionId);
       for (const t of [...this.turns.values()]) {
@@ -1555,7 +2065,10 @@ export class TelegramHub implements TelegramHubApi {
    * says a message LANDED on Telegram (a failed send leaves the turn silent, so its end says so).
    * The turn's end waits on this chain before it judges.
    */
-  queueSend(sessionId: string, send: (turns: TgTurn[]) => Promise<boolean>): void {
+  queueSend(sessionId: string, send: (turns: TgTurn[]) => Promise<boolean>, fromHold = false): void {
+    // Anything else this chat sends (a card, a picture, a turn's end) goes after the text the turn
+    // already wrote: the held text is let out first, in order.
+    if (!fromHold) this.flushHeld(sessionId, true);
     const turns = this.turnsOf(sessionId);
     const next = (this.textChains.get(sessionId) ?? Promise.resolve())
       .then(() => send(turns))
@@ -1584,6 +2097,36 @@ export class TelegramHub implements TelegramHubApi {
     return m;
   }
 
+  /**
+   * The Super's own card is about to go and the running turn held a short line just before it
+   * (`tails`): that line is the card's finding (owner 2026-11-25: "sorunun bilgisi yukarıda
+   * kalıyor"), so it goes INSIDE the card's one message, never as a bubble above it. Null = no
+   * such line, or one the owner-text gate holds (then it takes its usual way, `flushTail`).
+   */
+  async takeTail(sessionId: string): Promise<string | null> {
+    const tail = this.tails.get(sessionId);
+    if (!tail) return null;
+    const text = stripReplyMarks(tail.text).replace(/\*\*|__|`/g, '').replace(/\s*\n\s*/g, ' ').trim();
+    const lang = (this.deps.ownerLanguage ?? superKnownLanguage)(sessionId);
+    if (!text || telegramHold(text, { lang })) { await this.flushTail(sessionId); return null; }
+    this.tails.delete(sessionId);
+    return text;
+  }
+
+  /** A question's message pinned (owner 2026-11-25, "sabit çubuk"): the bar above the chat shows
+   *  the question that waits on him and one tap goes to it; the question itself never moves.
+   *  Silent. True when Telegram pinned it. */
+  async pinQuestion(ab: ActiveBinding, messageId: number): Promise<boolean> {
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) return false;
+    return ab.transport.call('pinChatMessage', { chat_id: ab.binding.chatId, message_id: messageId, disable_notification: true }).then(() => true, () => false);
+  }
+
+  /** The answered question leaves the bar (the agenda pin, if any, is the bar again). */
+  async unpinQuestion(ab: ActiveBinding, messageId: number): Promise<boolean> {
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) return false;
+    return ab.transport.call('unpinChatMessage', { chat_id: ab.binding.chatId, message_id: messageId }).then(() => true, () => false);
+  }
+
   /** The Super's own card is about to go (asks.ts `offerItem`, in line with its texts): a short
    *  line it held before the card (`tails`) was its word to him, not a step between tools, so it
    *  goes first and the phone reads line, then card (owner 2026-11-18, kitUP). */
@@ -1594,25 +2137,332 @@ export class TelegramHub implements TelegramHubApi {
     await this.onAssistantText(sessionId, tail.text, { turns: tail.turns, inputs: tail.inputs, mark: tail.mark, turn: tail.turn, cards: tail.cards, tail: true }).catch(() => false);
   }
 
+  /** A limit refusal this pane answers by moving to another account (the switch is owed and
+   *  will be performed): read once the pane decided, at most `LIMIT_MOVING_WAIT_MS`. */
+  private async limitMoving(sessionId: string): Promise<boolean> {
+    const ask = findLiveChat(sessionId)?.limitMoving;
+    if (!ask) return false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const late = new Promise<boolean>((done) => { timer = setTimeout(() => done(false), LIMIT_MOVING_WAIT_MS); timer.unref?.(); });
+    try { return await Promise.race([ask().catch(() => false), late]); } finally { if (timer) clearTimeout(timer); }
+  }
+
   /** One Super text: its turn's inputs read now, as it is written, never after a send. */
-  private queueAssistantText(sessionId: string, text: string): void {
+  private queueAssistantText(sessionId: string, raw: string, facts?: AssistantTextFacts): void {
     const inputs = this.turnInputs.get(sessionId);
     const mark = superTurnMark(sessionId);
     const ask = this.askInTurn.get(sessionId);
     const turn = turnOf(sessionId);
     const cards = this.textsSent.cardsOf(sessionId, turn);
+    // D12: the usage-limit text, as the whole text, reaches him as one Turkish line, once per
+    // (binding, reset); no model turn. A report that quotes it inside other words goes as written.
+    // The refusal frame itself (`facts.limit`) is one whatever its wording, its reset read off the
+    // frame (this machine's clock, the bot's zone).
+    const limit = limitTextReset(raw) ?? (facts?.limit ? { reset: facts.limitResetsAtMs ? clockOf(facts.limitResetsAtMs) : '', zone: '' } : null);
+    if (limit) {
+      this.queueSend(sessionId, async (turns) => {
+        const ab = this.bindingOfSession(sessionId);
+        if (!ab || ab.disabled || !(this.onTelegram(ab) || this.telegramTurnOf(sessionId))) return false;
+        // The pane moves to an account with room and runs the refused turn there (owner
+        // 2026-11-25: "bizim kullanım sınırımız yok"): he hears nothing, and the turn's end says
+        // no "ended silent" either: its answer comes from the resent turn.
+        if (await this.limitMoving(sessionId)) {
+          for (const t of turns) t.answered = true;
+          return false;
+        }
+        const clock = resetClock(limit.reset);
+        const key = `${ab.key}|limit|${clock ? nextOccurrence(clock, this.now()) : limit.reset}|${limit.zone}`;
+        if (this.limitSeen.has(key)) return false;
+        this.limitSeen.add(key);
+        if (this.limitSeen.size > 200) this.limitSeen.delete(this.limitSeen.values().next().value as string);
+        const resumes = findLiveChat(sessionId)?.resumeArmed?.() === true;
+        const landed = await this.send(ab, noticeHtml('warn', limitLine(clock, resumes)), {}).then(() => true, () => false);
+        if (!landed) this.limitSeen.delete(key);
+        return landed;
+      });
+      return;
+    }
+    // Any other line the CLI wrote in the model's place ("No response requested.", an error in a
+    // form `isApiErrorText` does not know) is never words for him either; the turn's end tells him
+    // when it left him with nothing.
+    if (facts?.cliOwn && !isApiErrorText(raw)) return;
+    // A raw model or network error is never words for him: one plain sentence, once a day.
+    if (isApiErrorText(raw)) {
+      this.queueSend(sessionId, async () => {
+        const ab = this.bindingOfSession(sessionId);
+        if (!ab || ab.disabled || !(this.onTelegram(ab) || this.telegramTurnOf(sessionId))) return false;
+        // Spoken only when it went now: a turn whose line was already said today stays silent,
+        // and its end says so (review r1: he must still learn his message got no answer).
+        return this.noticeOnce(ab, 'warn', API_DOWN_LINE, true);
+      });
+      return;
+    }
+    // A job's status block is its one message, edited in place, at once (never held).
+    const { rest: text, blocks } = statusBlocks(raw);
+    for (const b of blocks) this.queueSend(sessionId, () => this.jobStatus(sessionId, b));
+    if (!text.trim()) return;
+    // Hands-free streaming reads every text as it comes.
+    const bound = this.bindingOfSession(sessionId);
+    if (bound && this.deps.handsfree?.streamsTo(bound.scope, bound.target)) {
+      this.queueSend(sessionId, (turns) => this.onAssistantText(sessionId, text, { turns, inputs, mark, turn, cards }));
+      return;
+    }
+    // One turn, one message: the text waits for the turn's last word (a tool call after it makes
+    // it a line between calls; the end of the message, the turn's end or another send lets it out).
+    const prev = this.held.get(sessionId);
+    if (prev?.timer) clearTimeout(prev.timer);
+    const h = { text: prev ? mergeHeld(prev.text, text, prev.interim) : text, inputs, mark, turn, cards, ask, interim: false, timer: null as ReturnType<typeof setTimeout> | null };
+    this.held.set(sessionId, h);
+    h.timer = setTimeout(() => this.flushHeld(sessionId), this.deps.textGraceMs ?? TEXT_GRACE_MS);
+    h.timer.unref?.();
+  }
+
+  /** The model started a tool call (the held text is a line between calls: it waits for the
+   *  answer, at most `HELD_CAP_MS`) or ended its message (the held text is the answer: it goes). */
+  private onTurnHint(sessionId: string, hint: 'tool' | 'end'): void {
+    const h = this.held.get(sessionId);
+    if (!h) return;
+    if (hint === 'end') { this.flushHeld(sessionId); return; }
+    if (h.timer) clearTimeout(h.timer);
+    h.interim = true;
+    h.timer = setTimeout(() => this.flushHeld(sessionId), HELD_CAP_MS);
+    h.timer.unref?.();
+  }
+
+  /**
+   * The held text of this chat goes now, through the one sender, in order. `beforeOther` = it is
+   * let out because something else goes (a job status, a card, a picture): a line written before
+   * a tool call that is only chatter ("Bakıyorum.") does not go then (review r1, AC2); it stays
+   * held as its reply mark alone, so the answer after it still answers his message. A held text
+   * of reply marks only never goes.
+   */
+  private flushHeld(sessionId: string, beforeOther = false): void {
+    const h = this.held.get(sessionId);
+    if (!h) return;
+    if (beforeOther && h.interim) {
+      const mark = chatterRemains(h.text);
+      if (mark !== null) { h.text = mark; return; }
+    }
+    this.held.delete(sessionId);
+    if (h.timer) clearTimeout(h.timer);
+    if (isOnlyMarks(h.text)) return;
     this.queueSend(sessionId, (turns) => {
       // Owner 2026-11-18 ("tekrara düşme"): on his phone the card IS the question. A short line,
       // with no reply mark, the turn writes after its own ask landed ("seçimlerini bekliyorum") only says it again;
       // the Super's prompt forbids it, and here it never reaches Telegram (the Mac still draws
       // it). A real report after the card (owner-prose length) still goes.
-      if (ask?.landed && text.trim().length < OWNER_PROSE_MIN_CHARS && !splitReplySections(text).some((s) => s.refs.length)) return Promise.resolve(false);
-      return this.onAssistantText(sessionId, text, { turns, inputs, mark, turn, cards });
-    });
+      if (h.ask?.landed && h.text.trim().length < OWNER_PROSE_MIN_CHARS && !splitReplySections(h.text).some((s) => s.refs.length)) return Promise.resolve(false);
+      return this.onAssistantText(sessionId, h.text, { turns, inputs: h.inputs, mark: h.mark, turn: h.turn, cards: h.cards });
+    }, true);
+  }
+
+  /** One job's status message (telegram-sade, owner 2026-11-21 17:15): sent once, silently, and
+   *  edited in place on every later block of the same id; a new one only when the old one cannot
+   *  be edited any more. Sent at first only while he is on Telegram or in a Telegram turn. */
+  private async jobStatus(sessionId: string, b: StatusBlock): Promise<boolean> {
+    let ab = this.bindingOfSession(sessionId);
+    // Just after a start the Super's session may not be read yet (as `onAssistantText`).
+    if (!ab) { await this.refreshSuperSessions(); ab = this.bindingOfSession(sessionId); }
+    if (!ab || !this.serving(ab)) return false;
+    const key = `${ab.key}:${b.id}`;
+    const had = this.statusMsgs.get(key);
+    if (had) { had.lines = b.lines; had.done = b.done; had.want = statusWant(had); had.at = this.now(); }
+    else {
+      // Its message from before a restart (phone ledger): edited, never a second one.
+      const kept = this.ledgerOf(ab).unit(ab.binding.chatId, `status:${b.id}`)?.messageIds.at(-1);
+      if (kept === undefined && !(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.deps.handsfree?.streamsTo(ab.scope, ab.target))) return false;
+      const st = kept !== undefined ? this.ledgerOf(ab).unitState(ab.binding.chatId, `status:${b.id}`) : null;
+      const e = { shown: '', want: '', at: this.now(), lines: b.lines, done: b.done, notes: st?.notes ?? [], ...(kept !== undefined ? { messageId: kept } : {}) };
+      e.want = statusWant(e);
+      this.statusMsgs.set(key, e);
+    }
+    for (const [k, v] of [...this.statusMsgs]) if (k.startsWith(`${ab.key}:`) && this.now() - v.at > NOTICE_ONCE_MS) this.statusMsgs.delete(k);
+    return this.drawStatus(ab, key);
+  }
+
+  /** A status message's notes written to its phone-ledger unit (after a restart the next block
+   *  draws the same lines). */
+  private keepStatus(ab: ActiveBinding, key: string): void {
+    const e = this.statusMsgs.get(key);
+    if (!e) return;
+    this.ledgerOf(ab).setUnitState(ab.binding.chatId, `status:${key.slice(ab.key.length + 1)}`, { notes: e.notes });
+  }
+
+  /**
+   * An event the Super tells about a job that has a status message (owner 2026-11-25: "başladı,
+   * C yeniden, B hazır, B kapandı" came as eight bubbles): a short line of a server event turn,
+   * with no Telegram message of his in flight, updates that status message in place (its last
+   * line) instead of a new bubble. Never a result: a long text, a picture, a block or a question
+   * goes as a message. Called only with the turn's last word that passed the same checks as a
+   * message (the language gate, never an interim line between tool calls), redacted like one.
+   * Its job: the one running job of this bot, or with several the one the line names (its id or
+   * its first line); a line tied to no job goes as a message. Every folded line stays on the
+   * status message, its later blocks too. True when it was folded (the status message shows it).
+   */
+  private async foldEvent(ab: ActiveBinding, text: string, turns: readonly TgTurn[], mark: SuperTurnMark, held: (part: string) => boolean): Promise<boolean> {
+    if (turns.length || !mark.event) return false;
+    const line = redactSecrets(stripReplyMarks(text)).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+    if (!line || line.length >= EVENT_LINE_MAX || /!\[|```|~~~|\]\(/.test(text) || held(line)) return false;
+    const running = [...this.statusMsgs].filter(([k, v]) => k.startsWith(`${ab.key}:`) && !v.done && v.messageId !== undefined && this.now() - v.at <= EVENT_FOLD_MS);
+    const low = line.toLowerCase();
+    const named = (k: string, v: { lines: string[] }): boolean => {
+      const id = k.slice(ab.key.length + 1).toLowerCase();
+      const title = (v.lines[0] ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+      return (id.length >= 2 && low.includes(id)) || (title.length >= 3 && low.includes(title));
+    };
+    const tied = running.length === 1 ? running : running.filter(([k, v]) => named(k, v));
+    if (tied.length !== 1) return false;
+    const [key, e] = tied[0];
+    e.notes.push(line);
+    // Only the lines it can show are kept (characters, never a count).
+    let room = EVENT_NOTES_MAX_CHARS;
+    let from = e.notes.length;
+    while (from > 0 && e.notes[from - 1].length <= room) { room -= e.notes[from - 1].length; from--; }
+    e.notes = e.notes.slice(from);
+    e.want = statusWant(e);
+    this.keepStatus(ab, key);
+    return this.drawStatus(ab, key);
+  }
+
+  /**
+   * The ONE writer of a job's status message (review r3: a retry and a new block raced and the
+   * phone ended on an older state). Each message has what it should show (`want`) and what Telegram
+   * confirmed (`shown`); its draws run one at a time and always read the entry fresh, so the last
+   * block wins. A timeout or a 429 leaves `want` waiting for the next look (`tickSade`); a message
+   * Telegram says is gone is sent again; never a second message otherwise. True when the message
+   * shows `want` now.
+   */
+  private drawStatus(ab: ActiveBinding, key: string): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      for (let guard = 0; guard < 5; guard++) {
+        const e = this.statusMsgs.get(key);
+        if (!e || !this.serving(ab)) return false;
+        if (e.messageId !== undefined && e.shown === e.want) return true;
+        const target = e.want;
+        if (e.messageId !== undefined) {
+          const edit = await editInPlace(ab, e.messageId, target);
+          if (edit === 'failed') return false;
+          const now = this.statusMsgs.get(key);
+          if (!now) return false;
+          if (edit === 'gone') { if (now.messageId === e.messageId) { now.messageId = undefined; now.shown = ''; } continue; }
+          if (now.messageId === e.messageId) now.shown = target;
+          continue;
+        }
+        const sent = await this.send(ab, target, SILENT).catch(() => null);
+        if (!sent || !Number.isSafeInteger(sent.message_id)) return false;
+        const now = this.statusMsgs.get(key);
+        if (!now) return false;
+        now.messageId = sent.message_id; now.shown = target;
+        // Its message is the job's unit in the phone ledger: after a restart the next block edits it.
+        this.ledgerOf(ab).noteUnit(ab.binding.chatId, `status:${key.slice(ab.key.length + 1)}`, 'status', [sent.message_id]);
+        if (now.notes.length) this.keepStatus(ab, key);
+      }
+      return false;
+    };
+    const next = (this.statusChains.get(key) ?? Promise.resolve(false)).then(run, run).catch(() => false);
+    this.statusChains.set(key, next);
+    void next.then(() => { if (this.statusChains.get(key) === next) this.statusChains.delete(key); });
+    return next;
+  }
+
+  /** Status messages still waiting on an edit that failed (a timeout, a 429): drawn again. */
+  private async retryStatusEdits(ab: ActiveBinding): Promise<void> {
+    if (!this.serving(ab)) return;
+    for (const [key, v] of [...this.statusMsgs]) {
+      if (!key.startsWith(`${ab.key}:`)) continue;
+      // A message that could not be edited for a day is let go (a blocked bot, a chat gone).
+      if (this.now() - v.at > NOTICE_ONCE_MS) { this.statusMsgs.delete(key); continue; }
+      if (v.messageId !== undefined && v.shown !== v.want) await this.drawStatus(ab, key);
+    }
+  }
+
+  /** He asked for voice on this bot today and has not asked for text since. */
+  voiceDayOn(ab: ActiveBinding): boolean {
+    return this.voiceDays.get(ab.key) === dayOf(this.now());
+  }
+
+  /** The pinned agenda and the night's results, looked at on a timer (and at a turn's end). */
+  async tickSade(): Promise<void> {
+    for (const ab of [...this.active.values()]) {
+      if (ab.disabled) continue;
+      await this.retryStatusEdits(ab).catch(() => {});
+      await this.refreshPin(ab).catch(() => {});
+      await this.flushNight(ab).catch(() => {});
+    }
+  }
+
+  /**
+   * The ONE pinned agenda message of a Super bot (owner 2026-11-21 17:31): drawn from the Super's
+   * agenda card, edited in place when it changes (an edit never rings), pinned silently once. Made
+   * only once the agenda holds something while he is away; kept up to date from then on.
+   */
+  async refreshPin(ab: ActiveBinding): Promise<void> {
+    // One at a time per bot (review r1: the timer and a turn's end both saw no pin and both pinned).
+    const prev = this.pinChains.get(ab.key) ?? Promise.resolve();
+    const next = prev.then(() => this.refreshPinNow(ab)).catch(() => {});
+    this.pinChains.set(ab.key, next);
+    await next;
+    if (this.pinChains.get(ab.key) === next) this.pinChains.delete(ab.key);
+  }
+
+  private async refreshPinNow(ab: ActiveBinding): Promise<void> {
+    // A stopped or replaced hub does nothing (a turn's end queued this before `stop`): it would read
+    // the project's state after it is gone and send on a binding no longer served.
+    if (ab.target !== 'super' || !ab.contextRoot || !this.serving(ab)) return;
+    const dir = bindingDir(ab.scope, ab.target, this.home);
+    let file = readSade(dir, this.home);
+    // No pin yet and he is at the Mac: nothing to make, nothing to read.
+    if (!file.pin && !this.ownerAway()) return;
+    const s = await readSuperState(ab.contextRoot).catch(() => null);
+    if (!s?.enabled || !this.serving(ab)) return;
+    file = readSade(dir, this.home);
+    const html = agendaPinHtml(s, this.now()) ?? (file.pin ? '📌 <b>Gündem</b>\n<i>Şu an süren iş yok.</i>' : null);
+    if (!html || file.pin?.html === html) return;
+    if (file.pin) {
+      const edit = await editInPlace(ab, file.pin.messageId, html);
+      if (edit === 'ok') { writeSade(dir, { ...readSade(dir, this.home), pin: { messageId: file.pin.messageId, html } }, this.home); return; }
+      // A slow or refused edit may still have landed: the next look tries again, never a second pin.
+      if (edit === 'failed') return;
+    } else if (!this.ownerAway()) return;
+    const old = file.pin?.messageId;
+    const sent = await this.send(ab, html, SILENT).catch(() => null);
+    if (!sent || !Number.isSafeInteger(sent.message_id)) return;
+    writeSade(dir, { ...readSade(dir, this.home), pin: { messageId: sent.message_id, html } }, this.home);
+    // The old pin (deleted by him, or too old to edit) is unpinned: ONE pinned agenda.
+    if (old !== undefined) await ab.transport.call('unpinChatMessage', { chat_id: ab.binding.chatId, message_id: old }).catch(() => {});
+    await ab.transport.call('pinChatMessage', { chat_id: ab.binding.chatId, message_id: sent.message_id, disable_notification: true }).catch(() => {});
+  }
+
+  /** It is night and he is not writing: results of turns he did not open wait for the morning. */
+  private nightHolds(ab: ActiveBinding): boolean {
+    if (!isNight(this.now()) || this.deps.handsfree?.streamsTo(ab.scope, ab.target)) return false;
+    const p = this.presence.get(ab.key);
+    return !(p && p.via === 'telegram' && this.now() - p.at < OWNER_ACTIVE_MS);
+  }
+
+  private holdForMorning(ab: ActiveBinding, md: string): void {
+    const dir = bindingDir(ab.scope, ab.target, this.home);
+    const f = readSade(dir, this.home);
+    writeSade(dir, { ...f, night: [...(f.night ?? []), { at: this.now(), md }] }, this.home);
+  }
+
+  /** The night's results as ONE message, once the night is over or he writes. */
+  async flushNight(ab: ActiveBinding, force = false): Promise<boolean> {
+    if (!this.serving(ab)) return false;
+    const dir = bindingDir(ab.scope, ab.target, this.home);
+    const f = readSade(dir, this.home);
+    if (!f.night?.length || (!force && this.nightHolds(ab))) return false;
+    writeSade(dir, { v: 1, ...(f.pin ? { pin: f.pin } : {}) }, this.home);
+    try { return await this.sendAnswer(ab, nightDigestMarkdown(f.night), null, undefined, this.extrasMode()); } catch {
+      // Not sent: kept for the next look.
+      const now = readSade(dir, this.home);
+      writeSade(dir, { ...now, night: [...f.night, ...(now.night ?? [])] }, this.home);
+      return false;
+    }
   }
 
   /** True when a message of this text landed on Telegram. */
-  async onAssistantText(sessionId: string, text: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean }): Promise<boolean> {
+  async onAssistantText(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean }): Promise<boolean> {
     // A new text: the short one held before it was a step between tools, never his answer.
     if (!at?.tail) this.tails.delete(sessionId);
     const turns = at?.turns ?? this.turnsOf(sessionId);
@@ -1627,6 +2477,12 @@ export class TelegramHub implements TelegramHubApi {
     // folds by; a result he waits on, a job waiting on him, an owed answer are owner batches.
     // A reply written for him (`isOwnerProse`) goes out whatever the turn: the Mac draws it too.
     const mark = at?.mark ?? superTurnMark(sessionId);
+    // A recap retells, for the Mac he just came back to, what his phone was already sent (owner
+    // 25 Nov, "telegram mesajları hala kalabalık ve tekrara düşüyor"): none of it goes again, by
+    // any path below (sections, hands-free, the held tail). A section under a `re:` mark is an
+    // owed answer, not a retelling: only those go.
+    const text = mark.recap ? markedOnly(whole) : whole;
+    if (mark.recap && !text) return false;
     if (!isOwnerProse(text)) {
       const st = await this.readBound(ab);
       if (st && superTurnFolds(mark, st.ownerBatches)) return false;
@@ -1645,9 +2501,9 @@ export class TelegramHub implements TelegramHubApi {
       if (!all.trim() || hold(all)) return false;
       const refs = splitReplySections(text).flatMap((s) => s.refs);
       try {
-        return await this.onceThisTurn(ab, sessionId, all, refs, turn, cards, () => this.answerFor(turns, ab!, all, sessionId, { ref: msgRef(text), quote: all, answers: turns[0]?.ref }, this.extrasMode(), [...refs, ...turns.map((t) => t.ref)]));
+        return await this.onceThisTurn(ab, sessionId, all, refs, turn, cards, () => this.answerFor(turns, ab!, all, sessionId, { ref: msgRef(whole), quote: all, answers: turns[0]?.ref }, this.extrasMode(), [...refs, ...turns.map((t) => t.ref)]));
       } catch (e) {
-        noteUndelivered(sessionId, 'text', LOST_TEXT);
+        noteUndelivered(sessionId, 'text', lostText(refs));
         throw e;
       }
     }
@@ -1659,25 +2515,34 @@ export class TelegramHub implements TelegramHubApi {
       if (text.trim()) this.tails.set(sessionId, { text, turns, inputs, mark, turn, cards });
       return false;
     }
+    // A short event line about a running job updates its status message, never a new bubble.
+    if (await this.foldEvent(ab, text, turns, mark, hold)) return true;
     // On Telegram, every owner-facing section goes, whatever ref it opens with (a job's result
-    // under a Mac ref, an owed answer); each section once, through this one sender.
+    // under a Mac ref, an owed answer), and they go TOGETHER as one message (Doc 2026-11-21: 913
+    // bubbles came within 3 s of the one before), a reply to the first message they answer.
     const wide = this.onTelegram(ab);
-    let sent = false;
-    let tried = false;
-    for (const s of sections) {
-      const hit = s.refs.find((r) => this.routable(ab!, r));
-      if ((!hit && !wide) || !s.text.trim()) continue;
-      tried = true;
-      if (hold(s.text)) continue;
-      // One section that does not land does not stop the next.
-      try { if (await this.onceThisTurn(ab, sessionId, s.text, s.refs, turn, cards, () => this.answerFor(turns, ab!, s.text, sessionId, { ref: msgRef(text), quote: s.text, answers: hit ?? turns[0]?.ref }, this.extrasMode(), [hit, ...s.refs, ...turns.map((t) => t.ref)]))) sent = true; } catch { noteUndelivered(sessionId, 'text', LOST_TEXT); continue; }
+    const going = sections.map((s) => ({ s, hit: s.refs.find((r) => this.routable(ab!, r)) })).filter(({ s, hit }) => (hit || wide) && s.text.trim());
+    if (going.length) {
+      // A section in the wrong language is held, never sent (owner-text-gate.ts); the rest go together.
+      const sending = going.filter(({ s }) => !hold(s.text));
+      // A section tried (landed or not) is this text's one way out: never sent again as a whole.
+      if (!sending.length) return false;
+      const body = sending.map(({ s }) => s.text.trim()).join('\n\n');
+      // A result of a turn he did not open, at night while he is not writing: the morning's message.
+      if (!turns.length && this.nightHolds(ab)) { this.holdForMorning(ab, body); return true; }
+      const hit = sending.find((g) => g.hit)?.hit;
+      const refs = sending.flatMap(({ s }) => s.refs);
+      try {
+        return await this.onceThisTurn(ab, sessionId, body, refs, turn, cards, () => this.answerFor(turns, ab!, body, sessionId, { ref: msgRef(whole), quote: body, answers: hit ?? turns[0]?.ref }, this.extrasMode(),
+          [hit, ...refs, ...turns.map((t) => t.ref)]));
+      } catch { noteUndelivered(sessionId, 'text', lostText(refs)); return false; }
     }
-    // A section tried (landed or not) is this text's one way out: never sent again as a whole.
-    if (tried || sections.some((s) => s.refs.length)) return sent;
+    // A section with a ref that is not his to see here: this text's one way out was that.
+    if (sections.some((s) => s.refs.length)) return false;
     // No `re:` section: the whole text, only when the turn held Telegram text alone.
     if (!turns.length || inputs?.mac || !text.trim() || hold(text)) return false;
     try {
-      return await this.onceThisTurn(ab, sessionId, text, [], turn, cards, () => this.answerFor(turns, ab!, text, sessionId, { ref: msgRef(text), answers: turns[0]?.ref }, this.extrasMode(), turns.map((t) => t.ref)));
+      return await this.onceThisTurn(ab, sessionId, text, [], turn, cards, () => this.answerFor(turns, ab!, text, sessionId, { ref: msgRef(whole), answers: turns[0]?.ref }, this.extrasMode(), turns.map((t) => t.ref)));
     } catch (e) {
       noteUndelivered(sessionId, 'text', LOST_TEXT);
       throw e;
@@ -1723,6 +2588,12 @@ export class TelegramHub implements TelegramHubApi {
     return false;
   }
 
+  /** A live (unpressed, in-memory) card for this room request: records do not survive a restart. */
+  hasRequestCard(requestId: string): boolean {
+    for (const b of this.buttons.values()) if (b.kind === 'room-request' && b.requestId === requestId) return true;
+    return false;
+  }
+
   /** The message a button record was sent on (`sendButtons`' id), or null. */
   buttonMessageId(recId: string): number | null {
     return this.buttons.get(recId)?.messageId ?? null;
@@ -1732,11 +2603,18 @@ export class TelegramHub implements TelegramHubApi {
    *  records it had die, a FRESH one is bound to it (hub-edited, so the tap check accepts the
    *  edit). False when Telegram refuses the edit; the old buttons then stay as they were. */
   async editButtons(ab: ActiveBinding, messageId: number, html: string, labels: string[][], rec: Omit<ButtonRecord, 'id' | 'botId' | 'chatId' | 'messageId' | 'textHash' | 'options'>, data?: Obj): Promise<boolean> {
+    return (await this.rebindButtons(ab, messageId, html, labels, rec, data)) === true;
+  }
+
+  /** {@link editButtons}, saying WHY a refused edit failed (a card's copy taken back after a
+   *  restart, asks.ts: only a message that is gone may be replaced; a passing failure retries). */
+  async rebindButtons(ab: ActiveBinding, messageId: number, html: string, labels: string[][], rec: Omit<ButtonRecord, 'id' | 'botId' | 'chatId' | 'messageId' | 'textHash' | 'options'>, data?: Obj): Promise<true | EditFailure> {
     const id = randomBytes(8).toString('hex');
     let idx = 0;
     const keyboard = labels.map((row) => row.map((label) => ({ text: label, callback_data: `a:${id}:${idx++}` })));
-    const edited = await ab.transport.editMessageText(ab.binding.chatId, messageId, html, { reply_markup: { inline_keyboard: keyboard } }).catch(() => null);
-    if (edited === null) return false;
+    let failed = null as EditFailure | null;
+    const edited = await ab.transport.editMessageText(ab.binding.chatId, messageId, html, { reply_markup: { inline_keyboard: keyboard } }).catch((err) => { failed = editFailureOf(err); return null; });
+    if (edited === null) return failed ?? { gone: false, why: 'refused' };
     const plain = html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
     const text = typeof (edited as Obj | undefined)?.text === 'string' ? String((edited as Obj).text) : plain;
     for (const b of [...this.buttons.values()]) if (b.key === ab.key && b.messageId === messageId) this.buttons.delete(b.id);
@@ -1750,8 +2628,23 @@ export class TelegramHub implements TelegramHubApi {
   /** The question on this message was answered elsewhere: its text says so and its buttons go
    *  (an edit with no reply_markup removes the keyboard; every record bound to it dies). */
   async closeAnswered(ab: ActiveBinding, messageId: number, html: string): Promise<boolean> {
+    return (await this.closeEdit(ab, messageId, html)) === true;
+  }
+
+  /** {@link closeAnswered}, saying why it failed. A message already showing exactly this text
+   *  counts as closed. */
+  async closeEdit(ab: ActiveBinding, messageId: number, html: string): Promise<true | EditFailure> {
     for (const b of [...this.buttons.values()]) if (b.key === ab.key && b.messageId === messageId) this.buttons.delete(b.id);
-    return ab.transport.editMessageText(ab.binding.chatId, messageId, html).then(() => true, () => false);
+    return ab.transport.editMessageText(ab.binding.chatId, messageId, html).then(() => true as const, (err) => {
+      return /message is not modified/i.test(String((err as Error)?.message ?? '')) ? true as const : editFailureOf(err);
+    });
+  }
+
+  /** A message of the hub's gone from the chat (an old copy of a card sent again below), its
+   *  buttons with it. False when Telegram refuses (a bot may delete its own message for 48 h). */
+  async deleteMessage(ab: ActiveBinding, messageId: number): Promise<boolean> {
+    for (const b of [...this.buttons.values()]) if (b.key === ab.key && b.messageId === messageId) this.buttons.delete(b.id);
+    return ab.transport.call('deleteMessage', { chat_id: ab.binding.chatId, message_id: messageId }).then(() => true, () => false);
   }
 
   /** A multi-select toggle (P4): the message's buttons re-drawn under a FRESH record bound to the
@@ -1773,31 +2666,68 @@ export class TelegramHub implements TelegramHubApi {
 
   /** A tap: every binding checked, consumed on first use (single-use records). */
   private async onCallback(ab: ActiveBinding, cb: Obj): Promise<void> {
+    // A star or "Not ekle" under a run's result (W3 C12): never an `a:` record.
+    if (this.rateHook && this.rateHook.isRateTap(typeof cb.data === 'string' ? cb.data : '')) { await this.rateHook.onTap(ab, cb); return; }
     const id = typeof cb.id === 'string' ? cb.id : '';
     const m = CALLBACK_DATA_RE.exec(typeof cb.data === 'string' ? cb.data : '');
     const rec = m ? this.buttons.get(m[1]) : undefined;
     const message = obj(cb.message);
     const idx = m ? Number(m[2]) : -1;
+    // G3: who pressed, and where, BEFORE any record or handler: only the owner, only in the chat
+    // the record was bound to. Anyone else gets a toast only; the message is not touched.
+    const presser = obj(cb.from);
+    const pressChat = Number(obj(message?.chat)?.id);
+    if (Number(presser?.id) !== ab.binding.userId || presser?.is_bot === true || (rec && pressChat !== rec.chatId) || pressChat !== ab.binding.chatId) {
+      await ab.transport.answerCallbackQuery(id, ROOM_LINES.notYourButton(await this.ownerNameOf(ab))).catch(() => {});
+      return;
+    }
     const ok = !!rec && rec.key === ab.key && rec.botId === ab.binding.botId && rec.chatId === ab.binding.chatId
       && Number(message?.message_id) === rec.messageId && (message?.edit_date === undefined || rec.hubEdited === true)
       && sha256(typeof message?.text === 'string' ? message.text : '') === rec.textHash && idx >= 0 && idx < rec.options;
-    if (!ok) { await ab.transport.answerCallbackQuery(id, LINES.stale).catch(() => {}); return; }
+    if (!ok) {
+      // The record is gone because the hub redrew this message's keyboard (his phone still showed
+      // the old one): the question is open, so never "no longer valid".
+      const redrawn = !rec && [...this.buttons.values()].some((x) => x.key === ab.key && x.hubEdited === true && x.messageId === Number(message?.message_id));
+      await ab.transport.answerCallbackQuery(id, redrawn ? LINES.redrawn : LINES.stale).catch(() => {});
+      return;
+    }
     if (rec!.singleUse) this.buttons.delete(rec!.id);
-    let answer: string | null = null;
-    try {
-      answer = await this.handleButton(ab, rec!, idx);
-    } catch {
-      answer = LINES.stale;
-    }
-    await ab.transport.answerCallbackQuery(id, answer ?? undefined).catch(() => {});
-    if (answer && rec!.singleUse) {
-      await ab.transport.editMessageText(ab.binding.chatId, rec!.messageId, `${escapeHtml(String(message?.text ?? ''))}\n\n${escapeHtml(answer)}`).catch(() => {});
-    }
+    const started = this.now();
+    const work = this.handleButton(ab, rec!, idx).catch(() => LINES.stale as string | null);
+    const finish = async (answer: string | null, late: boolean): Promise<void> => {
+      if (!late) await ab.transport.answerCallbackQuery(id, answer ?? undefined).catch(() => {});
+      if (answer && rec!.singleUse) {
+        // The card becomes ONE line: what he picked, and what it was about (telegram-sade, Doc C3).
+        await ab.transport.editMessageText(ab.binding.chatId, rec!.messageId, closedCardHtml(answer, cardAbout(String(message?.text ?? '')))).catch(() => {});
+      } else if (late && answer && !/^[✓↺]/.test(answer)) {
+        // His toast said "working on it": an outcome that is not a delivery reaches him as a line.
+        await this.reply(ab, answer).catch(() => {});
+      }
+    };
+    // Telegram hears back within TAP_ACK_MS whatever the work costs; slower work goes on after it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const quick = await Promise.race([
+      work.then((answer) => ({ answer })),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.deps.tapAckMs ?? TAP_ACK_MS); }),
+    ]);
+    clearTimeout(timer);
+    if (quick) { await finish(quick.answer, false); return; }
+    await ab.transport.answerCallbackQuery(id, LINES.working).catch(() => {});
+    const kind = rec!.kind;
+    const tail = work.then(async (answer) => {
+      appendAskLog(this.home, `tap ${kind} answered at once; its work took ${this.now() - started} ms`);
+      await finish(answer, true);
+    }).catch(() => {});
+    this.lateTaps.add(tail);
+    void tail.finally(() => this.lateTaps.delete(tail));
   }
+  /** Taps whose work outlived their answer to Telegram (TAP_ACK_MS), still running. */
+  readonly lateTaps = new Set<Promise<void>>();
 
   private async handleButton(ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number): Promise<string | null> {
     if (rec.kind === 'handsfree') return this.deps.handsfree?.onCallback?.(this, ab.key, rec, idx) ?? LINES.stale;
     if (rec.kind === 'voice-retry') return this.voiceRetryTap(ab, rec);
+    if (rec.kind === 'room-request') return this.rooms ? this.rooms.onButton(ab, rec, idx) : LINES.stale;
     if ((rec.kind === 'permission' || rec.kind === 'question') && rec.data?.queue !== true) {
       const sessionId = rec.sessionId ?? '';
       const entry = getChat(sessionId);
@@ -1812,7 +2742,7 @@ export class TelegramHub implements TelegramHubApi {
         ? { kind: 'permission', requestId: rec.requestId, choice: allow ? 'allow_once' : 'deny' }
         : { kind: 'question', requestId: rec.requestId, picked: { [String(rec.data?.question ?? '')]: String((rec.data?.labels as string[] | undefined)?.[idx] ?? '') } };
       const r = await sendHubCommand(token, 'answer_pending', args);
-      if (!r.ok) return r.error === 'no_window' ? LINES.waitingOnMac : LINES.stale;
+      if (!r.ok) return r.error === 'no_window' ? (r.sent === true ? LINES.unconfirmed : LINES.waitingOnMac) : LINES.stale;
       return rec.kind === 'permission' ? (allow ? '✓ İzin verildi (bir kez)' : '✗ Reddedildi') : `✓ ${String((rec.data?.labels as string[] | undefined)?.[idx] ?? '')}`;
     }
     return this.extraButton ? this.extraButton(ab, rec, idx) : LINES.stale;
@@ -1821,7 +2751,7 @@ export class TelegramHub implements TelegramHubApi {
   /** Kaldır on a managed target revokes its token through the manager first (X6); manager.ts sets it. */
   replaceManagedToken: ((botId: number) => Promise<void>) | undefined = undefined;
   /** Settings → Telegram (W3 route proposal); manager.ts widens it. */
-  managerStatus(): { manager: TelegramStatusRow | null; bots: { projectName: string; target: string; label: string; botUsername: string; state: string }[]; alarm?: 'conflict' | 'unauthorized' | 'tamper' } {
+  managerStatus(): { manager: TelegramStatusRow | null; bots: { projectName: string; target: string; label: string; botUsername: string; state: string }[]; alarm?: 'conflict' | 'unauthorized' | 'tamper'; notice?: string } {
     const bots = [...this.active.values()].map((ab) => ({
       projectName: ab.scope === 'global' ? 'Tüm projeler' : ab.projectName, target: ab.target,
       label: ab.target === 'super' ? 'Super' : ab.target, botUsername: ab.binding.botUsername, state: ab.disabled ? 'disabled' : 'active',
@@ -1851,6 +2781,14 @@ export class TelegramHub implements TelegramHubApi {
   extraButton: ((ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number) => Promise<string | null>) | null = null;
   /** W4 (runs.ts): an owner message the run cards take (a reply into a live run). True = handled. */
   messageHook: ((ab: ActiveBinding, msg: Obj) => Promise<boolean>) | null = null;
+  /** W3 (rate.ts): a run's stars, his note to their prompt, its replay, a binding brought up. */
+  rateHook: {
+    isRateTap: (data: string) => boolean;
+    onTap: (ab: ActiveBinding, cb: Obj) => Promise<void>;
+    onReply: (ab: ActiveBinding, updateId: number, msg: Obj) => Promise<boolean>;
+    replay: (ab: ActiveBinding, e: JournalEntry) => void;
+    activated: (ab: ActiveBinding) => void;
+  } | null = null;
 
   /** The Super chat's own pending prompt as buttons (permission: allow once / deny only). */
   private async sendPrompt(ab: ActiveBinding, sessionId: string, q: PendingQuestion): Promise<void> {
@@ -1858,9 +2796,9 @@ export class TelegramHub implements TelegramHubApi {
     // closes it, asks.ts): its bot never sends that prompt a second time.
     if (this.superOf(ab)?.id !== 'main') return;
     // At the Mac: the Mac card only, and nothing marked sent (`flushAway` sends it if he turns away).
-    if (!this.ownerAway() || this.sentPrompts.has(q.requestId)) return;
-    this.sentPrompts.add(q.requestId);
-    if (this.sentPrompts.size > 500) this.sentPrompts.delete(this.sentPrompts.values().next().value as string);
+    // Taken on the phone ledger (in memory: a prompt's buttons die with the process, so after a
+    // restart it goes again).
+    if (!this.ownerAway() || !this.ledgerOf(ab).claim(ab.binding.chatId, `prompt|${q.requestId}`)) return;
     await this.sendPendingQuestion(ab, sessionId, q);
   }
 
@@ -1879,7 +2817,7 @@ export class TelegramHub implements TelegramHubApi {
     const previews = !!this.richQuestion && qs.some((x) => x.options.some((o) => typeof o.preview === 'string' && o.preview.trim()));
     if (qs.length === 1 && !qs[0].multiSelect && qs[0].options.length > 0 && qs[0].options.length <= 8 && !previews) {
       const labels = qs[0].options.map((o) => o.label);
-      await this.sendButtons(ab, formatAskQuestionHtml(withDrawingNotes(qs[0], 0, NOTHING_DRAWN), { title: q.title, prefix }), labels.map((l) => [l.slice(0, 60)]), { kind: 'question', requestId: q.requestId, sessionId, singleUse: true }, { question: qs[0].question, labels });
+      await this.sendButtons(ab, formatAskQuestionHtml(withDrawingNotes(qs[0], 0, NOTHING_DRAWN), { title: q.title, project: ab.projectName, prefix }), labels.map((l) => [l.slice(0, 60)]), { kind: 'question', requestId: q.requestId, sessionId, singleUse: true }, { question: qs[0].question, labels });
       return;
     }
     if (this.richQuestion && await this.richQuestion(ab, sessionId, q).catch(() => false)) return;
@@ -1890,7 +2828,7 @@ export class TelegramHub implements TelegramHubApi {
       const wanted = qs.reduce((n, x) => n + x.options.filter((o) => o.preview?.trim()).length, 0);
       if (drawn) appendAskLog(this.home, `${q.requestId} question sent as text: the picture card did not go whole`);
       else if (wanted) appendAskLog(this.home, `${q.requestId} pictures 0/${wanted} NOT ALL SENT (sent as text: this card has no picture path)`);
-      for (const html of formatAskCardMessages(qs.map((x, i) => withDrawingNotes(x, i, drawn ?? NOTHING_DRAWN)), { title: q.title, prefix, footer: escapeHtml(LINES.waitingOnMac) })) await this.send(ab, html).catch(() => {});
+      for (const html of formatAskCardMessages(qs.map((x, i) => withDrawingNotes(x, i, drawn ?? NOTHING_DRAWN)), { title: q.title, project: ab.projectName, prefix, footer: escapeHtml(LINES.waitingOnMac) })) await this.send(ab, html).catch(() => {});
       return;
     }
     await this.reply(ab, `${prefix ? `${prefix} ` : ''}❓ ${redactSecrets(q.text).slice(0, 300)}\n${LINES.waitingOnMac}`);
@@ -1922,6 +2860,19 @@ export class HubError extends Error {
 
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
+}
+
+/** THE key of a message the hub remembers (G2): its binding, its CHAT and its id. Every message
+ *  these maps hold is in the private chat; a group's message id N can never resolve one. */
+export function msgKey(ab: Pick<ActiveBinding, 'key' | 'binding'>, messageId: number | string, chatId: number = ab.binding.chatId): string {
+  return `${ab.key}:${chatId}:${messageId}`;
+}
+
+/** Any update whose chat is not a private chat (a group, a supergroup, a channel): the group
+ *  branch takes it, whatever it is (G1). */
+export function isGroupUpdate(u: Obj): boolean {
+  const chat = senderOf(u as unknown as TgUpdateLike).chat;
+  return !!chat && chat.type !== 'private';
 }
 
 /** A pairing poll keeps no file (nothing is bound yet). */

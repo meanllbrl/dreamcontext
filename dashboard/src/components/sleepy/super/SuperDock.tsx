@@ -15,14 +15,14 @@ import './SuperDock.css';
  * band, the dock's session tile), and the chat itself is the Super session's own container, homed
  * into `[data-super-slot="dock"]` by AgentSurface's placement like the stage centre's.
  */
-export function SuperDock({ pill, pillHidden, open, lift, head, band, rows, connecting, slotRef, pillRef, onOpen, onMinimize }: {
+export function SuperDock({ pill, open, lift, boardLift, head, band, rows, connecting, slotRef, pillRef, onOpen, onMinimize }: {
   pill: SuperDockPill;
-  /** A page's own Super field carries the pill (the board writing field, 2026-11-11): the closed
-   *  pill is not drawn; the window, its chat slot and the asking rows render as ever. */
-  pillHidden?: boolean;
   open: boolean;
-  /** The page lifts the corner above its own bottom control (AI Team's composer). */
-  lift: 'team' | null;
+  /** The page lifts the corner above its own bottom control: AI Team's composer a fixed step,
+   *  a ready whiteboard by its writing field's measured box (`boardLift`, px; the pill only,
+   *  the window keeps its place). */
+  lift: 'team' | 'board' | null;
+  boardLift?: number;
   /** The window's head (SuperCentreHead with its two buttons). */
   head: ReactNode;
   /** The question band (the stage's JobBar, as a row). */
@@ -60,7 +60,13 @@ export function SuperDock({ pill, pillHidden, open, lift, head, band, rows, conn
   }, [open]);
 
   return (
-    <div className="super-dock" data-testid="super-dock" data-open={open ? 'true' : undefined} data-lift={lift ?? undefined}>
+    <div
+      className="super-dock"
+      data-testid="super-dock"
+      data-open={open ? 'true' : undefined}
+      data-lift={lift ?? undefined}
+      style={lift === 'board' ? { ['--super-dock-board-lift' as string]: `${Math.max(0, Math.round(boardLift ?? 0))}px` } : undefined}
+    >
       {open && (
         <section ref={windowRef} className="super-dock-window" data-testid="super-dock-window" role="dialog" aria-label={name}>
           <div className="super-centre-bg" aria-hidden />
@@ -73,7 +79,7 @@ export function SuperDock({ pill, pillHidden, open, lift, head, band, rows, conn
           </div>
         </section>
       )}
-      {!open && !pillHidden && (
+      {!open && (
         <StagePill
           buttonRef={pillRef}
           testId="super-dock-pill"

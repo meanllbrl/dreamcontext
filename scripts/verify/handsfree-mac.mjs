@@ -432,7 +432,7 @@ try {
     && (spawnSync('stat', ['-f', '%Lp', authFile], { encoding: 'utf8' }).stdout.trim() === '600'));
   // AC1: the sheet's first step offers both modes, "From this Mac" selected.
   await dvis('[data-testid="hf-button"]').first().click();
-  report.check('the sheet opens on Mac mode only (no cloud option)', await until(async () => (await desk.locator('[data-testid="hf-mac-start"]').count()) === 1
+  report.check('the sheet opens on Mac mode only (no cloud option)', await until(async () => (await desk.locator('[data-testid="hf-mac-pair"]').count()) === 1
     && (await desk.locator('[data-testid="hf-mode-cloud"]').count()) === 0, 10000));
   await desk.screenshot({ path: join(SHOTS, 'desktop-1440-sheet-modes.png') });
   await desk.locator('.hf-sheet-head .hf-icon-btn').first().click();
@@ -709,8 +709,8 @@ try {
   report.check('the desktop chip reads "On phone"', (await desk.locator('[data-testid="hf-button"]').first().innerText()).includes('On phone'));
   report.check('the sheet shows the Mac panel (address, devices, risk, Return)', await until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="on"]').count()) > 0
     && (await desk.locator('[data-testid="hf-mac-risk"]').count()) > 0, 10000));
-  await desk.locator('[data-testid="hf-mac-show-qr"]').click();
-  report.check('"Show QR" draws the one-time QR', await until(async () => (await desk.locator('[data-testid="hf-mac-qr"] svg').count()) > 0, 10000));
+  await desk.locator('[data-testid="hf-mac-add-phone"]').click();
+  report.check('"Telefon ekle" draws the one-time QR', await until(async () => (await desk.locator('[data-testid="hf-mac-qr"] svg').count()) > 0, 10000));
   await desk.screenshot({ path: join(SHOTS, 'desktop-1440-sheet.png') });
   report.check('the desktop page has no horizontal overflow', await noOverflow(desk));
   const closesBeforeReturn = phoneCloses.length;

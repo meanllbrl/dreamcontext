@@ -17,10 +17,12 @@
  */
 import { superAnswerPicks, type QuestionLike } from '../../../../../src/lib/super/request-answer.js';
 import {
-  ABOUT_AGENDA_RE, ABOUT_CARD_RE, ABOUT_TASK_RE, MAX_ABOUT_LINE, MAX_REPLY_QUOTE, MAX_SELECTION_QUOTE, PAD_STALE_MS, REPLY_TO_RE, SUPER_EVENT_PREFIXES, aboutHeads, msgRef, owedVisible, type ChildRow, type PadRef, type PadStatus, type QueueKind, type SuperChild, type SuperPadItem, type SuperEventKind, type SuperOwed, type SuperQueueItem, type SuperState,
+  ABOUT_AGENDA_RE, ABOUT_CARD_RE, ABOUT_TASK_RE, MAX_ABOUT_LINE, MAX_REPLY_QUOTE, MAX_SELECTION_QUOTE, PAD_STALE_MS, REPLY_TO_RE, SUPER_EVENT_PREFIXES, aboutHeads, isSafetyRefusal, msgRef, owedVisible, type ChildRow, type PadRef, type PadStatus, type QueueKind, type SuperChild, type SuperPadItem, type SuperEventKind, type SuperOwed, type SuperQueueItem, type SuperState,
 } from '../../../lib/superTypes';
 import { cardMentionText } from '../../../lib/cardMention';
+import { shownQuestion } from '../../../lib/questionText';
 import { isOwnerCardItem } from './superJobsStore';
+import { findRuntimeTool, isDefaultTool } from '../../../lib/runtimeTools';
 
 // ─── Who is the Super Agent ────────────────────────────────────────────────────
 
@@ -63,9 +65,10 @@ const MAX_TITLE = 120;
  * Agent itself, never the Assistant's own mode, never a dormant tab (nothing is running behind
  * it, so the server would drop it anyway), never twice.
  */
-export function adoptionBody(tabs: readonly HandoverTab[], superSession: string | null | undefined): {
+export function adoptionBody(tabs: readonly HandoverTab[], superSession: string | null | undefined, quiet = false): {
   adopt: string[];
   titles: Record<string, string>;
+  quiet?: true;
 } {
   const adopt: string[] = [];
   const titles: Record<string, string> = {};
@@ -77,7 +80,8 @@ export function adoptionBody(tabs: readonly HandoverTab[], superSession: string 
     // eslint-disable-next-line no-control-regex
     titles[t.claudeId] = (t.title || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAX_TITLE);
   }
-  return { adopt, titles };
+  // Quiet (plan ilk-acilis C8a): the onboarding landing's hand-over queues no new Super turn.
+  return quiet ? { adopt, titles, quiet: true } : { adopt, titles };
 }
 
 /** The tabs that cannot be adopted (terminals: a shell, a terminal Claude) — the Terminals row. */
@@ -112,6 +116,27 @@ export function liveChildIds(children: SuperState['children']): Set<string> {
 export function endedChildIds(state: Pick<SuperState, 'children'> | null | undefined): Set<string> {
   if (!state) return new Set();
   return new Set(Object.entries(state.children).filter(([, c]) => c?.endedAt !== undefined).map(([k]) => k));
+}
+
+/**
+ * The children this window has no tab for at all (field 2026-11-26, another project: "bu izin promptu
+ * çıkıyor ama o sessiona tıklıyor gidiyorum ve orada yok hiçbir durum"). A child the SERVER
+ * started while no window was there (headless-child.ts) is in no window's roster, so its chat
+ * card drew the read-only transcript, its permission row had no Allow / Deny, and the request
+ * waited for ever. Not ended, not opened here in any form (a dormant or parked tab is resumed by
+ * its own path), and not a tool other than Claude (only a window starts one). Whether it really
+ * runs on the server is the caller's check (`live-chats`): a passive reattach of a conversation
+ * nothing runs would start it again. Pure.
+ */
+export function unopenedChildren(
+  children: SuperState['children'],
+  rosterClaudeIds: ReadonlySet<string>,
+  superSession: string | null = null,
+): string[] {
+  return Object.entries(children)
+    .filter(([sid, c]) => !!c && sid !== superSession && c.endedAt === undefined && !c.tool && !rosterClaudeIds.has(sid))
+    .map(([sid]) => sid)
+    .sort();
 }
 
 /** How long past the server's own delegate deadline a just-opened child stays marked before
@@ -220,6 +245,23 @@ export function needsOwner(item: SuperQueueItem): boolean {
     || item.own === true || item.state === 'escalated' || directChildQuestion(item);
 }
 
+/**
+ * A member's item from the owner's OWN conversation with that member (`ownerTalk`, stamped by the
+ * server's `memberItemForOwnerOnly`): his and the member's alone (owner 2026-11-27, Dwight: "bana
+ * sorusunu saçma sapan bir super üzerinden soruyor"). The member's own chat asks it, the Team row
+ * counts it, the notch and the agenda list it and open the member; the Super Agent's chat, its top
+ * band, its row and its tab never carry it. Work the Super Agent gave the member keeps its path.
+ */
+export function memberOwnTalk(item: Pick<SuperQueueItem, 'kind' | 'ownerTalk'>): boolean {
+  return item.kind === 'member' && item.ownerTalk === true;
+}
+
+/** What waits on the owner THROUGH the Super Agent: its chat's, band's and row's view of
+ *  `needsOwner`, without a member's question from his own talk with it ({@link memberOwnTalk}). */
+export function superCarries(item: SuperQueueItem): boolean {
+  return needsOwner(item) && !memberOwnTalk(item);
+}
+
 /** What an owner item (or the mirror of one) waits on, when it is a refusal or a stalled member.
  *  A mirror that carries an offer and no wait is a refusal: an offer rides only a permission or
  *  a refusal (store.ts `cleanGrantOffer`). */
@@ -242,12 +284,25 @@ export function directChildQuestion(item: SuperQueueItem): boolean {
   return item.kind === 'question' && item.direct === true && !item.team && item.state !== 'done';
 }
 
+/** The keys in Later as the server pushed them (task bekleyen-sonra C5). The server pushes only
+ *  entries still in Later by its own clock, so the window never compares a time itself. */
+export function laterSet(state: Pick<SuperState, 'later'> | null | undefined): Set<string> {
+  return new Set((state?.later ?? []).map((e) => e.key));
+}
+
+/** The ONE client gate: an item waits on him NOW (needsOwner and not in Later). Every counter,
+ *  head and dot reads this; the Later group alone reads the items it leaves out. */
+export function waitingNow(state: Pick<SuperState, 'later'> | null | undefined): (item: SuperQueueItem) => boolean {
+  const later = laterSet(state);
+  return (item) => needsOwner(item) && !later.has(`q:${item.id}`);
+}
+
 /**
  * The strip's head (D7): a permission jumps the line — the oldest pending one first — then the
  * oldest escalated question. Nothing else reaches the owner.
  */
-export function queueHead(state: Pick<SuperState, 'queue'> | null | undefined): SuperQueueItem | null {
-  const items = (state?.queue ?? []).filter(needsOwner);
+export function queueHead(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): SuperQueueItem | null {
+  const items = (state?.queue ?? []).filter(waitingNow(state));
   if (items.length === 0) return null;
   const byAge = (a: SuperQueueItem, b: SuperQueueItem) => a.createdAt - b.createdAt;
   const permissions = items.filter(isPermission).sort(byAge);
@@ -255,9 +310,18 @@ export function queueHead(state: Pick<SuperState, 'queue'> | null | undefined): 
   return items.sort(byAge)[0];
 }
 
-/** How many items wait on the owner (the strip's "n more", the header button's dot). */
-export function ownerQueueCount(state: Pick<SuperState, 'queue'> | null | undefined): number {
-  return (state?.queue ?? []).filter(needsOwner).length;
+/** The head of what waits on him THROUGH the Super Agent ({@link superCarries}): the folded dock's
+ *  Super chip opens the Super stage, so it never names a member's question from his own talk with
+ *  it (the stage has no card for it). The notch and the agenda keep {@link queueHead}. */
+export function superQueueHead(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): SuperQueueItem | null {
+  return queueHead(state ? { queue: state.queue.filter((it) => !memberOwnTalk(it)), later: state.later } : state);
+}
+
+/** How many items wait on the owner through the Super (the strip's "n more", the header button's dot,
+ *  the Super row): a member's question from his own talk with it is not one ({@link superCarries}). */
+export function ownerQueueCount(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): number {
+  const now = waitingNow(state);
+  return (state?.queue ?? []).filter((it) => now(it) && superCarries(it)).length;
 }
 
 /** A question is asked in the chat, as its card, never in the top band (owner 2026-11-13: "şu tip
@@ -265,13 +329,24 @@ export function ownerQueueCount(state: Pick<SuperState, 'queue'> | null | undefi
  *  `queueHead`. */
 /** Nor an owner-only CARD (a run, a secret, a checklist, an MCP connect; owner 2026-11-14: "şu
  *  üstteki kart kalksın"): its card is drawn in the Super chat where it was posted and it is
- *  listed in Waiting on you, so the top row only said it twice. */
-const bandItem = (it: SuperQueueItem) => it.kind !== 'ask' && it.kind !== 'question' && !isOwnerCardItem(it);
-export function bandHead(state: Pick<SuperState, 'queue'> | null | undefined): SuperQueueItem | null {
-  return queueHead(state ? { queue: state.queue.filter(bandItem) } : state);
+ *  listed in Waiting on you, so the top row only said it twice. Nor a member's question from his own
+ *  talk with it ({@link memberOwnTalk}): the member's chat asks it, never the Super's band. */
+const bandItem = (it: SuperQueueItem) => it.kind !== 'ask' && it.kind !== 'question' && !isOwnerCardItem(it) && !memberOwnTalk(it);
+export function bandHead(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): SuperQueueItem | null {
+  return queueHead(state ? { queue: state.queue.filter(bandItem), later: state.later } : state);
 }
-export function bandCount(state: Pick<SuperState, 'queue'> | null | undefined): number {
-  return (state?.queue ?? []).filter((it) => needsOwner(it) && bandItem(it)).length;
+/**
+ * The band's head with the item he asked for first (a press on its Today row, field 2026-11-26:
+ * the band showed only its own head, so a row for any other item had nowhere to be answered),
+ * while that item is still a band item waiting on him; else the band's own head.
+ */
+export function bandHeadFor(state: Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>> | null | undefined, focus: string | null | undefined): SuperQueueItem | null {
+  const f = focus ? state?.queue.find((q) => q.id === focus) : undefined;
+  return f && waitingNow(state)(f) && bandItem(f) ? f : bandHead(state);
+}
+export function bandCount(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): number {
+  const now = waitingNow(state);
+  return (state?.queue ?? []).filter((it) => now(it) && bandItem(it)).length;
 }
 
 /** Items whose alarm this window already raised, per project: the strip remounts (the stage is
@@ -557,11 +632,32 @@ export function modelChip(model: string | undefined | null, effort: string | und
   return p ? (p.level ? `${p.name} · ${p.level}` : p.name) : null;
 }
 
+/**
+ * The tool ids a frame or a stored record may carry before the tool list has arrived (D2: stored
+ * data keeps `antigravity` for Gemini). Afterwards the list (`/api/agent-runtime/tools`) answers.
+ */
+const BOOT_OTHER_TOOLS: readonly string[] = ['codex', 'antigravity'];
+/** The tools whose effort is part of the model id before the list says so (its `effort` capability is `emulated`). */
+const BOOT_EFFORT_IN_ID: readonly string[] = ['antigravity'];
+
+/** `tool` when it names a tool other than the default one, else null (absent, default or unknown). */
+function otherToolOf(tool: unknown): string | null {
+  if (typeof tool !== 'string' || !tool || isDefaultTool(tool)) return null;
+  return BOOT_OTHER_TOOLS.includes(tool) || findRuntimeTool(tool) ? tool : null;
+}
+
+/** Whether this tool names its effort inside the model id (Gemini's `-high`), so a stored effort never overrides it. */
+function effortInModelId(tool: string | null | undefined): boolean {
+  if (!tool) return false;
+  const cap = findRuntimeTool(tool)?.capabilities.effort;
+  return cap ? cap.state === 'emulated' : BOOT_EFFORT_IN_ID.includes(tool);
+}
+
 /** {@link modelChip} in two parts, so a narrow tile shortens the name and always keeps the level. */
 export function modelChipParts(model: string | undefined | null, effort: string | undefined | null, tool?: string | null): { name: string; level: string } | null {
   const m = (model ?? '').trim();
   if (!m) return null;
-  if (tool === 'antigravity' || tool === 'codex') return bridgeModelChip(m, tool === 'antigravity' ? null : effort);
+  if (otherToolOf(tool)) return bridgeModelChip(m, effortInModelId(tool) ? null : effort);
   const family = /opus/i.test(m) ? 'Opus' : /sonnet/i.test(m) ? 'Sonnet' : /haiku/i.test(m) ? 'Haiku' : /fable/i.test(m) ? 'Fable' : m.replace(/^claude-/, '').slice(0, 16);
   return { name: family, level: (effort ?? '').trim().toLowerCase() };
 }
@@ -576,7 +672,7 @@ export function chipFromPickerLabel(label: string | null | undefined, rawId: str
   const id = rawId.trim();
   const l = (label ?? '').trim();
   if (!l && !id) return null;
-  const e = tool === 'antigravity' ? '' : (effort ?? '').trim().toLowerCase();
+  const e = effortInModelId(tool) ? '' : (effort ?? '').trim().toLowerCase();
   if (!l) return { name: id, level: e };
   const paren = /^(.*\S)\s*\(([A-Za-z-]+)\)$/.exec(l);
   if (paren) return { name: paren[1]!, level: paren[2]!.toLowerCase() };
@@ -617,6 +713,9 @@ export interface AgendaRow {
   text: string;
   /** An open question's own words (its second line). */
   line?: string;
+  /** A refused command Claude Code's built-in safety check stopped (no Allow lifts it): the row
+   *  says so; any other refusal says only that a command was stopped. */
+  safety?: true;
   /** An open question to the owner: its queue item, its child (none for the super's own), its kind. */
   item?: string;
   sid?: string;
@@ -648,8 +747,13 @@ export interface AgendaRow {
   author?: 'owner';
   bornAt?: number;
   for?: string;
+  /** He moved the line by hand (`by: 'owner'`): no job state moves it (pad.ts settlePad). */
+  byOwner?: true;
   /** A closed line read from its day file (C8): its header names its day-file id (ajanda-filtre C3). */
   archived?: true;
+  /** He put this Waiting row in Later until this time (ms): Today draws it in Later, no count
+   *  includes it (task bekleyen-sonra). Absent = it waits on him now. */
+  laterUntil?: number;
   /** The row's thread in the Super chat (ajanda-filtre C5): pressing the row shows only it.
    *  Absent = the row keeps today's press. Decided by `threadKeyOf`, nowhere else. */
   thread?: ThreadKey;
@@ -818,8 +922,10 @@ export function plainJobName(name: string): string {
   return name.replace(/\s+·\s+(basic|plan|develop)\b[^·]*$/i, '').trim() || name;
 }
 
-function isQuestionOpen(state: Pick<SuperState, 'queue'>): boolean {
-  return state.queue.some((q) => (q.kind === 'question' || q.kind === 'ask') && q.state === 'escalated');
+function isQuestionOpen(state: Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>): boolean {
+  // A question he put in Later holds nothing (C13): no `queued` row stands behind it.
+  const later = laterSet(state);
+  return state.queue.some((q) => (q.kind === 'question' || q.kind === 'ask') && q.state === 'escalated' && !later.has(`q:${q.id}`));
 }
 
 /**
@@ -827,11 +933,18 @@ function isQuestionOpen(state: Pick<SuperState, 'queue'>): boolean {
  * (`state.pad`, written with `super note`), never a mirror of its children: Now and Done are only
  * its own lines. Waiting on you adds, before its own lines, every question that is open with the
  * owner right now (`needsOwner`, head first; the questions held behind an open one, "queued"),
- * so nothing he must answer is missing from it. Done: newest first.
+ * so nothing he must answer is missing from it. Done: newest first. `unconfirmed`: the Super's
+ * Waiting lines from an earlier day it has not kept again today (pad.ts `padUnconfirmed`): they
+ * wait on nobody, so no count reads them; the view lists them folded, under earlier days.
  */
-export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperState['pad'] }, look: JobLook, now = Date.now()): Record<AgendaSection, AgendaRow[]> {
-  const out: Record<AgendaSection, AgendaRow[]> = { waiting: [], now: [], done: [] };
+export type SuperNotepad = Record<AgendaSection, AgendaRow[]> & { unconfirmed: AgendaRow[] };
+export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperState['pad']; later?: SuperState['later'] }, look: JobLook, now = Date.now()): SuperNotepad {
+  const out: SuperNotepad = { waiting: [], now: [], done: [], unconfirmed: [] };
   const head = queueHead(state);
+  // A row he put in Later is still listed, marked with its time: Today draws it in its Later
+  // group, and every count leaves it out (`agendaWaitingCount`).
+  const laterUntil = new Map((state.later ?? []).map((e) => [e.key, e.until]));
+  const lat = (key: string) => { const u = laterUntil.get(key); return u !== undefined ? { laterUntil: u } : {}; };
   const owner = state.queue.filter(needsOwner).sort((a, b) => (a.id === head?.id ? -1 : b.id === head?.id ? 1 : a.createdAt - b.createdAt));
   const chipOf = (k: QueueKind): AgendaChip => (k === 'permission' ? 'permission' : k === 'ask' ? 'ask' : k === 'owner' ? 'needsYou' : 'question');
   // A member's mirror: chipped by what the member's item is. A refused command and a stalled
@@ -844,14 +957,14 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       const slug = q.routine ?? '';
       out.waiting.push({
         key: `q:${q.id}`, section: 'waiting', item: q.id, routine: slug, ...(q.member ? { member: q.member } : {}),
-        text: look.routineTitleFor?.(slug) || slug, line: q.ownerText ?? '', chip: 'routine', at: q.createdAt,
+        text: look.routineTitleFor?.(slug) || slug, line: q.ownerText ?? '', chip: 'routine', at: q.createdAt, ...lat(`q:${q.id}`),
       });
       continue;
     }
     if (q.kind === 'member') {
       out.waiting.push({
         key: `q:${q.id}`, section: 'waiting', item: q.id, member: q.member ?? '', text: look.memberTitleFor?.(q.member ?? '') || (q.member ?? ''),
-        line: q.of === 'permission' ? '' : (q.ownerText ?? ''), chip: memberChip(q), at: q.createdAt, ...(q.allowed ? { allowed: true as const } : {}),
+        line: q.of === 'permission' ? '' : shownQuestion(q.ownerText), chip: memberChip(q), at: q.createdAt, ...(q.allowed ? { allowed: true as const } : {}),
       });
       continue;
     }
@@ -864,8 +977,9 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       key: `q:${q.id}`, section: 'waiting', item: q.id, ...(own ? {} : { sid: q.sessionId }),
       text, ...(thread ? { thread } : {}),
       // A permission row shows only the child's own request (the bar draws it); never the super's words.
-      line: q.kind === 'permission' ? '' : (q.ownerText ?? ''), ...(q.allowed ? { allowed: true as const } : {}),
-      chip: ownerWaitOf(q) ?? chipOf(q.kind), at: q.createdAt, ...(directChildQuestion(q) ? { direct: true } : {}),
+      line: q.kind === 'permission' ? '' : shownQuestion(q.ownerText), ...(q.allowed ? { allowed: true as const } : {}),
+      ...(isSafetyRefusal(q.wait?.refusal) ? { safety: true as const } : {}),
+      chip: ownerWaitOf(q) ?? chipOf(q.kind), at: q.createdAt, ...(directChildQuestion(q) ? { direct: true } : {}), ...lat(`q:${q.id}`),
     });
   }
   if (isQuestionOpen(state)) {
@@ -882,15 +996,18 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
   const dayStart = day.getTime();
   for (const p of state.pad ?? []) {
     if (p.section === 'done' && p.at < dayStart) continue;
-    const stale = p.author !== 'owner' && (!p.for || p.by === 'owner') && now - p.at >= PAD_STALE_MS
-      && (p.section === 'now' || (p.section === 'waiting' && p.at < dayStart));
-    out[p.section].push({
+    // Mirrors padUnconfirmed: the Super's Waiting line from an earlier day, not kept again today.
+    const unconfirmed = p.author !== 'owner' && p.section === 'waiting' && p.at < dayStart;
+    const stale = unconfirmed || (p.author !== 'owner' && (!p.for || p.by === 'owner') && now - p.at >= PAD_STALE_MS && p.section === 'now');
+    (unconfirmed ? out.unconfirmed : out[p.section]).push({
       key: `n:${p.id}`, section: p.section, text: p.text, note: p.id, at: p.at, status: padStatusOf(p),
       ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
       ...(typeof p.bornAt === 'number' ? { bornAt: p.bornAt } : {}),
       ...(p.for ? { for: p.for } : {}),
+      ...(p.by === 'owner' ? { byOwner: true as const } : {}),
       ...(p.section === 'done' && p.by === 'auto' ? { auto: true } : {}),
       ...(stale ? { stale: true } : {}),
+      ...(p.section === 'waiting' ? lat(`n:${p.id}`) : {}),
       thread: threadKeyOf({ line: p })!,
     });
   }
@@ -901,8 +1018,8 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
 /** What waits on the owner everywhere a count is drawn (the tile, the phone chip, the Agenda
  *  button and pill): Waiting on you plus what the Super left unanswered. One rule, so no surface
  *  reads "nothing" while a line is unanswered. */
-export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'>, look: JobLook, now = Date.now()): number {
-  return superNotepad(state, look, now).waiting.length + superUnanswered(state, now).length;
+export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later'>>, look: JobLook, now = Date.now()): number {
+  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length + superUnanswered(state, now).length;
 }
 
 // ─── Writing about one agenda line (owner 2026-10-23) ────────────────────────────
@@ -1335,18 +1452,23 @@ export function delegateExpired(args: Record<string, unknown>, now: number = Dat
   return typeof args.deadline === 'number' && now > args.deadline;
 }
 
+/** A conversation id the server may name for the child: a lowercase UUID, nothing else. */
+const CHILD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** The `delegate` command's arguments, validated: the mode is one an agent may spawn, the
- *  prompt is present. */
+ *  prompt is present. `childId`: the id the server named for the child (it finds the child by it
+ *  when this window's answer is lost); absent from an older server, then the window picks one. */
 export function delegateArgs(args: Record<string, unknown>): {
-  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: 'codex' | 'antigravity';
+  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: string; childId?: string;
 } | { ok: false; error: string } {
+  const childId = typeof args.childId === 'string' && CHILD_ID_RE.test(args.childId) ? args.childId : undefined;
   const prompt = typeof args.prompt === 'string' ? args.prompt : '';
   if (!prompt.trim()) return { ok: false, error: 'no_prompt' };
   const mode = (AGENT_SPAWN_MODES as readonly string[]).includes(args.mode as string) ? args.mode as AgentSpawnMode : 'basic';
   // eslint-disable-next-line no-control-regex
   const str = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) : '');
   const title = str(args.title, MAX_TITLE) || str(args.brief, MAX_TITLE);
-  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(args.tool === 'antigravity' ? { tool: 'antigravity' as const } : args.tool === 'codex' ? { tool: 'codex' as const } : {}) };
+  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}) };
 }
 
 // ─── Lean children (orchestration plan r5 D14) ──────────────────────────────────
@@ -1511,8 +1633,27 @@ export function permissionSummary(input: unknown): string {
 
 /** The ONE gate (plan R1): handed over (`handedOver` alone does not check the record), the
  *  record on, the desktop app, the Agents surface on. Nothing in the dock path writes the view. */
-export function superDockOn(opts: { handedOver: boolean; enabled: boolean | undefined; desktop: boolean | undefined; agentsEnabled: boolean }): boolean {
+export function superDockOn(opts: {
+  handedOver: boolean; enabled: boolean | undefined; desktop: boolean | undefined; agentsEnabled: boolean;
+  /** The active super, and the member the dock window was opened on from a page (plan
+   *  tahta-uye-sohbet M2): the dock holds main, or that held member, never another member. */
+  active?: string; hold?: string | null;
+}): boolean {
+  if (opts.active !== undefined && opts.active !== 'main' && opts.active !== opts.hold) return false;
   return opts.handedOver && !!opts.enabled && !!opts.desktop && opts.agentsEnabled;
+}
+
+/**
+ * Which super is active outside the Chat screen (plan tahta-uye-sohbet M2, Decision 3): main,
+ * except while the dock window is open on the member a page put there (`hold`). The window
+ * closing by any path lets the hold go and gives main back. On the Chat screen (`expanded`)
+ * nothing changes: its stages pick their super themselves.
+ */
+export function dockActiveSuper(i: { expanded: boolean; dockOpen: boolean; activeSuperId: string; dockMemberHold: string | null }): { activeSuperId: string; dockMemberHold: string | null } {
+  if (i.expanded) return { activeSuperId: i.activeSuperId, dockMemberHold: i.dockMemberHold };
+  if (!i.dockOpen) return { activeSuperId: 'main', dockMemberHold: null };
+  if (i.activeSuperId !== 'main' && i.activeSuperId !== i.dockMemberHold) return { activeSuperId: 'main', dockMemberHold: i.dockMemberHold };
+  return { activeSuperId: i.activeSuperId, dockMemberHold: i.dockMemberHold };
 }
 
 /** Where the Super chat's container is homed while handed over: the dock's slot while the dock is
@@ -1532,12 +1673,36 @@ export interface SuperDockPill {
   news: boolean;
 }
 
-/** How far the corner lifts on this page (D4): AI Team (its composer); any other page none. The
- *  whiteboard page no longer lifts it: its help button is gone and its own field carries the pill
- *  (2026-11-11). */
-export function superDockLift(ctx: { page: string; board?: string } | null | undefined): 'team' | null {
+/** How far the corner lifts on this page (D4): AI Team (its composer) a fixed step; a ready
+ *  whiteboard (`board` set) by its writing field's measured box ({@link boardPillLift}, task
+ *  tahtada-ajanla-calisma C3); any other page none. */
+export function superDockLift(ctx: { page: string; board?: string } | null | undefined): 'team' | 'board' | null {
   if (!ctx) return null;
+  if (ctx.page === 'whiteboards' && typeof ctx.board === 'string' && ctx.board) return 'board';
   return ctx.page === 'automations' || ctx.page === 'agents' ? 'team' : null;
+}
+
+/** The gap kept between the corner pill and the board's writing field. */
+export const BOARD_PILL_GAP_PX = 12;
+
+/**
+ * The board pill's lift in px above its resting place (bottom `inset` from the window's bottom,
+ * right `inset` from its right): 0 when the pill's column is clear of the field, else enough to
+ * put the pill's bottom `gap` above the field's top. The pill's painted box never intersects the
+ * field's (C3), at every width.
+ */
+export function boardPillLift(
+  field: { left: number; right: number; top: number } | null,
+  viewport: { width: number; height: number },
+  pillWidth: number,
+  inset: number,
+  gap = BOARD_PILL_GAP_PX,
+): number {
+  if (!field) return 0;
+  const pillLeft = viewport.width - inset - pillWidth;
+  const pillRight = viewport.width - inset;
+  if (field.right + gap <= pillLeft || field.left - gap >= pillRight) return 0;
+  return Math.max(0, Math.ceil(viewport.height - inset - field.top + gap));
 }
 
 /** The pill's model; null = draw nothing (Super off, or the record not read yet). */

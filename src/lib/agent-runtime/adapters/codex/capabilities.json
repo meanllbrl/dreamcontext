@@ -1,0 +1,41 @@
+{
+  "capabilities": {
+    "startChat": { "state": "yes" },
+    "runHeadless": { "state": "yes" },
+    "receipt": { "state": "partial", "why": "The thread id is known on the first frame, not before the turn." },
+    "fork": { "state": "no", "why": "The builder runner starts Claude sessions only; Codex's thread/fork is not wired (D7: relocated, not upgraded)." },
+    "classify": { "state": "yes" },
+    "history": { "state": "emulated", "how": "The Codex rollout is translated into the Claude transcript shape at read time." },
+    "guards": { "state": "partial", "why": "The OS sandbox and the project's trusted hooks.json hold; a read-only run answers plain read commands only." },
+    "permissions": { "state": "partial", "why": "auto maps to workspace-write with approvals declined; network is off in the sandbox." },
+    "cards": { "state": "yes" },
+    "subagents": { "state": "yes" },
+    "skills": { "state": "yes" },
+    "context": { "state": "yes" },
+    "text": { "state": "yes" },
+    "usage": { "state": "yes" },
+    "price": { "state": "partial", "why": "An estimate at list prices: a ChatGPT login pays by its plan." },
+    "effort": { "state": "yes" },
+    "compact": { "state": "no", "why": "Codex compacts on its own; dreamcontext has no compact control for it." },
+    "superLeader": { "state": "no", "why": "The Super leader runs on Claude only today (D7)." },
+    "resumeAcrossAccounts": { "state": "yes" }
+  },
+  "surfaces": {
+    "chat": { "state": "yes" },
+    "super": { "state": "no", "why": "The Super leader runs on Claude only today (D7)." },
+    "automation": { "state": "yes", "mode": "auto" },
+    "agent": { "state": "yes", "mode": "auto" },
+    "light": { "state": "yes", "mode": "default" },
+    "verdict": { "state": "yes", "mode": "auto" },
+    "sleep": { "state": "yes", "mode": "auto" },
+    "super-child": { "state": "yes", "mode": "auto" },
+    "board-agent": { "state": "no", "why": "Codex proved no read-denies (S3)." },
+    "task-step": { "state": "no", "why": "A task step pins a Claude session id before its first turn." },
+    "approval-question": { "state": "yes", "mode": "default" },
+    "builder": { "state": "no", "why": "Not built yet: Codex threads do fork (thread/fork, a real turn on 0.164.0 kept the parent's words), but the builder runner starts Claude sessions only. A Codex lead builds its waves itself, its reviewers as spawn_agent sub-agents." },
+    "peer": { "state": "yes", "mode": "auto" },
+    "ask": { "state": "yes", "mode": "default" },
+    "board-quick": { "state": "partial", "mode": "default", "why": "Codex and Antigravity run it in their headless read-only mode, started in an empty temp folder; they get the same recalled memory in the message but do not search the brain, since neither can deny a read by path (the brain holds machine-local secrets) and a Codex run inside a project runs its hooks. The server applies the one JSON answer exactly as for Claude (owner, 2026-11-12: no sandbox beyond that)." },
+    "ask-write": { "state": "yes", "mode": "auto" }
+  }
+}

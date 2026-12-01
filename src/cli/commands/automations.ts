@@ -20,7 +20,6 @@ import {
   MAX_TIMEOUT_MINUTES,
   DEFAULT_CATCHUP_HOURS,
   MAX_CATCHUP_HOURS,
-  PATTERN_LESSON_LIMIT,
   AGENT_SELF_ENV,
   type Weekday,
   type EffortLevel,
@@ -1116,7 +1115,7 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--at <HH:MM>', 'One-slot shorthand: time, 24h local (e.g. 18:00) (with --days)')
     .option('--mode <sched|call>', 'sched = runs on its schedule (default); call = no schedule, runs only when you call it')
     .option('--photo <path>', `Agent photo, brain-relative under ${AUTOMATION_PHOTOS_DIR}/ (default: initials)`)
-    .option('--model <model>', 'Model override (default: let claude pick)')
+    .option('--model <model>', 'Model override (default: let claude pick; the list: dreamcontext models)')
     .option('--effort <level>', `Reasoning effort: ${EFFORT_LEVELS.join('|')} (default: let claude pick)`)
     .option('--timeout <minutes>', `Timeout in minutes, 1-${MAX_TIMEOUT_MINUTES} (default ${DEFAULT_TIMEOUT_MINUTES})`)
     .option('--catchup <hours>', `Catch-up window in hours, 1-${MAX_CATCHUP_HOURS} (default ${DEFAULT_CATCHUP_HOURS})`)
@@ -1586,7 +1585,7 @@ export function registerAutomationsCommand(program: Command): void {
         console.log(chalk.dim('  No lessons recorded yet.'));
         return;
       }
-      console.log(`  ${chalk.dim(`Lessons (${pattern.lessons.length}/${PATTERN_LESSON_LIMIT}, newest first)`)}`);
+      console.log(`  ${chalk.dim(`Lessons (${pattern.lessons.length}, newest first, every one kept)`)}`);
       for (const lesson of pattern.lessons) {
         console.log(`    ${chalk.dim(`[${lesson.date}]`)} ${lesson.text}`);
       }
@@ -1627,7 +1626,7 @@ export function registerAutomationsCommand(program: Command): void {
         const pattern = readPattern(updated);
         success(`Pattern updated for "${slug}".`);
         if (opts.lesson) {
-          console.log(chalk.dim(`  lessons: ${pattern.lessons.length}/${PATTERN_LESSON_LIMIT}${pattern.lessons.length >= PATTERN_LESSON_LIMIT ? ' (oldest dropping off)' : ''}`));
+          console.log(chalk.dim(`  lessons: ${pattern.lessons.length} (none is dropped; each is its own line)`));
         }
         if (playbook !== undefined) console.log(chalk.dim('  playbook rewritten.'));
       } catch (err) {

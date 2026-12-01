@@ -10,10 +10,9 @@
  * previous instructions" stays a title.
  */
 
-import { dirname } from 'node:path';
 import { buildFields, bm25Search, tokenize, type CorpusDoc } from '../recall.js';
 import { cleanText } from './manifest.js';
-import { projectAppTools, type InstalledApp, type InstalledTool, type NotInstalledApp } from './tools.js';
+import { appArgs, macAppTools, toolDocId, type InstalledApp, type InstalledTool, type NotInstalledApp } from './tools.js';
 
 export const APP_TOOLS_MAX_LINES = 2;
 export const APP_TOOLS_MAX_CHARS = 600;
@@ -35,12 +34,12 @@ function doc(id: string, title: string, description: string, tags: string[], bod
 
 /** The documents and what each one stands for. Exported for recall's `app` type. */
 export function appToolDocs(home: string, contextRoot: string): Array<{ doc: CorpusDoc; ref: Ref }> {
-  const list = projectAppTools(home, dirname(contextRoot), contextRoot);
+  const list = macAppTools(home, contextRoot);
   const out: Array<{ doc: CorpusDoc; ref: Ref }> = [];
   for (const app of list.installed) {
     for (const tool of app.tools) {
       const body = [tool.does ?? '', tool.output ?? '', ...(tool.params ? Object.entries(tool.params).map(([k, v]) => `${k} ${v.desc ?? ''}`) : [])].join(' ');
-      out.push({ doc: doc(`${app.slug}/${tool.id}`, `${app.name} ${tool.title}`, tool.does ?? '', [...(tool.topics ?? []), app.slug, tool.id.replace(/-/g, ' ')], body), ref: { kind: 'tool', app, tool } });
+      out.push({ doc: doc(toolDocId(app, tool.id), `${app.name} ${tool.title}`, tool.does ?? '', [...(tool.topics ?? []), app.slug, tool.id.replace(/-/g, ' ')], body), ref: { kind: 'tool', app, tool } });
     }
   }
   for (const app of list.notInstalled) {
@@ -52,12 +51,14 @@ export function appToolDocs(home: string, contextRoot: string): Array<{ doc: Cor
 const quote = (s: string) => `"${cleanText(s, 80).replace(/"/g, "'")}" (app text)`;
 
 function toolLine(app: InstalledApp, tool: InstalledTool): string {
-  const head = `→ APP TOOL (this Mac): ${app.slug} › ${tool.id} ${quote(tool.title)}`;
+  const where = app.duplicate && app.project ? ` (project ${app.project})` : '';
+  const head = `→ APP TOOL (this Mac): ${app.slug}${where} › ${tool.id} ${quote(tool.title)}`;
+  const cmd = `dreamcontext apps do ${appArgs(app)} ${tool.id}`;
   const agent = tool.usesAgent ? ' · runs an agent turn (spends usage)' : '';
   if (tool.effect === 'read') {
-    return `${head} · reads${agent}. Take the app's answer instead of computing it: dreamcontext apps do ${app.slug} ${tool.id} --json`;
+    return `${head} · reads${agent}. Take the app's answer instead of computing it: ${cmd} --json`;
   }
-  return `${head} · CHANGES${agent}: say in one line what it will do; run dreamcontext apps do ${app.slug} ${tool.id} --confirm only after the owner says yes in this chat.`;
+  return `${head} · CHANGES${agent}: say in one line what it will do; run ${cmd} --confirm only after the owner says yes in this chat.`;
 }
 
 function appLine(app: NotInstalledApp): string {
@@ -86,7 +87,7 @@ export function appToolsBlock(prompt: string, contextRoot: string, home: string)
     // with one app installed, its name is in every document and BM25 gives it no weight.
     const trTokens = (t: string) => tokenize(t.toLocaleLowerCase('tr'));
     const promptTokens = new Set(trTokens(prompt));
-    const appKey = (r: Ref) => r.app.slug;
+    const appKey = (r: Ref) => (r.kind === 'tool' && r.app.duplicate ? `${r.app.project ?? '?'}/${r.app.slug}` : r.app.slug);
     const scoreOf = new Map(scored.map((h) => [h.doc.relPath, h.score]));
     const named = new Set<string>();
     for (const d of docs) {

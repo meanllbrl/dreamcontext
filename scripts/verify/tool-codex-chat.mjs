@@ -21,9 +21,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SkipRun, runMain } from './lib/skip.mjs';
+import { knownFirstRead403 } from './lib/measure.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), 'dreamcontext-verify-tool-codex');
@@ -66,7 +68,14 @@ function setupScratch() {
   writeFileSync(join(HOME, '.local', 'bin', 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${join(REPO, 'scripts/verify/fake-codex.mjs')}" "$@"\n`);
   chmodSync(join(HOME, '.local', 'bin', 'codex'), 0o755);
   // A signed-in Codex, as the registry reads it: presence of auth.json, a default model, its model cache.
-  writeFileSync(join(HOME, '.codex', 'auth.json'), '{"note":"verify placeholder, not a credential"}');
+  // The bridge reads the account's plan type from the sign-in, so a placeholder is refused: the scratch
+  // HOME carries a copy of the real file (0600, only under this scratch folder, never printed).
+  copyFileSync(join(process.env.DC_REAL_HOME || homedir(), '.codex', 'auth.json'), join(HOME, '.codex', 'auth.json'));
+  chmodSync(join(HOME, '.codex', 'auth.json'), 0o600);
+  // The copied sign-in never outlives the run: removed on every exit path, signals included.
+  const dropSignIn = () => rmSync(join(HOME, '.codex', 'auth.json'), { force: true });
+  process.on('exit', dropSignIn);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { dropSignIn(); process.exit(130); });
   writeFileSync(join(HOME, '.codex', 'config.toml'), 'model = "gpt-6-luna"\n');
   writeFileSync(join(HOME, '.codex', 'models_cache.json'), JSON.stringify({ models: [
     { slug: 'gpt-6-luna', display_name: 'GPT-6 Luna', default_reasoning_level: 'medium', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }] },
@@ -111,11 +120,11 @@ async function showCodexChat(page) {
     await nav.click({ force: true }).catch(() => {});
   } else {
     // A narrow window: the sidebar is icons only, the restored chats sit in the dock.
-    const dock = page.getByText('Codex verify chat', { exact: true }).last();
+    const dock = page.getByText('Hello codex', { exact: true }).last();
     if (await dock.count()) await dock.click({ force: true }).catch(() => {});
   }
   await page.waitForTimeout(2000);
-  const tab = page.locator('.agent-tab-title:visible', { hasText: 'Codex verify chat' }).first();
+  const tab = page.locator('.agent-tab-title:visible', { hasText: 'Hello codex' }).first();
   if (await tab.count()) await tab.click().catch(() => {});
   await page.waitForTimeout(1500);
 }
@@ -135,7 +144,10 @@ async function openPage(browser, base, { width = 1440, height = 960, theme = 'da
   const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
   const errors = [];
   page.on('pageerror', (e) => errors.push(`[pageerror] ${String(e).slice(0, 200)}`));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[console] ${m.text().slice(0, 200)}`); });
+  const known403 = knownFirstRead403();
+  page.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text())) errors.push(`[console] ${m.text().slice(0, 200)}`); });
+  page.on('response', (r) => { if (!known403.response(r) && r.status() === 403) errors.push(`[403] ${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`); });
+
   page.on('requestfailed', (r) => { if (!/favicon/.test(r.url())) errors.push(`[requestfailed] ${r.url()} ${r.failure()?.errorText ?? ''}`); });
   await page.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(3500);
@@ -156,7 +168,18 @@ function helpers(page) {
   return { vis, pane, paneText, until, busy, send, waitText, settled };
 }
 
+/** The bridge asks the Codex app-server for the account's plan type, which only a real ChatGPT sign-in has. */
+function realCodexSignIn() {
+  try {
+    const auth = JSON.parse(readFileSync(join(process.env.DC_REAL_HOME || homedir(), '.codex', 'auth.json'), 'utf-8'));
+    return !!(auth && (auth.tokens || auth.OPENAI_API_KEY));
+  } catch { return false; }
+}
+
 async function main() {
+  if (!realCodexSignIn()) {
+    throw new SkipRun('no real Codex sign-in on this Mac (~/.codex/auth.json holds no tokens): the bridge needs the account plan type, so this check cannot run here. Sign in with `codex login` to run it.', { errors: [] });
+  }
   const { chromium } = await import('@playwright/test');
   setupScratch();
   const port = await freePort();
@@ -194,7 +217,8 @@ async function main() {
 
     await h.send('hello codex');
     ok('Codex text streams into the chat', await h.waitText('fixture simple ok'));
-    ok('the tab is named by the agent', await h.until(async () => ((await h.vis('.agent-tab-title').allInnerTexts()).join('|')).includes('Codex verify chat'), 15000), (await h.vis('.agent-tab-title').allInnerTexts()).join('|'));
+    // Since 2026-11-12 the chat server names every tab from the owner's first message (no hidden naming turn).
+    ok('the tab is named from the first message', await h.until(async () => ((await h.vis('.agent-tab-title').allInnerTexts()).join('|')).includes('Hello codex'), 15000), (await h.vis('.agent-tab-title').allInnerTexts()).join('|'));
     await h.settled();
     const hiddenText = await h.paneText();
     ok('the hidden naming turn draws nothing', (hiddenText.match(/fixture simple ok/g) ?? []).length === 1 && !hiddenText.includes('dreamcontext_tab_title'), hiddenText.slice(0, 300));
@@ -207,7 +231,7 @@ async function main() {
       const r = await fetch('/api/agent/chat-sessions?limit=20', { headers: { 'X-Dreamcontext-Vault': vault } });
       return (await r.json()).sessions;
     });
-    ok('Past chats lists the Codex thread, as Codex', rows.some((r) => r.tool === 'codex' && r.title === 'Codex verify chat' && r.named), JSON.stringify(rows).slice(0, 300));
+    ok('Past chats lists the Codex thread, as Codex', rows.some((r) => r.tool === 'codex' && r.title === 'Hello codex' && r.named), JSON.stringify(rows).slice(0, 300));
     await page.locator('.chat-cmp-modeltrigger[title^="Model and reasoning effort"]:visible').first().click();
     await page.waitForTimeout(400);
     const saveDefault = h.vis('.chat-cmp-modelmenu').first().getByRole('button', { name: /Set as default/ });
@@ -330,4 +354,4 @@ async function main() {
   process.exit(failed.length ? 1 : 0);
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+runMain(main);

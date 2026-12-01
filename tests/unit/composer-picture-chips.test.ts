@@ -11,7 +11,7 @@ import {
 } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import {
   __resetScratchForTests, addAttachments, composeOutgoing, dropRefs, dropSentAttachments, markInserted, nextAttachmentId,
-  pendingUploads, readScratch, repend, restoreRefs, settleAttachment, stageRefs, stageUpload, type Attachment,
+  pendingUploads, readScratch, repend, restoreRefs, settleAttachment, stageRefs, stageUpload, unattachedInText, type Attachment,
 } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 import { refMirrorSegments, refsInOrder } from '../../dashboard/src/components/sleepy/chat/ComposerRefLayer.js';
 
@@ -187,5 +187,66 @@ describe('end review r1: nothing staged is lost', () => {
     expect(composeOutgoing(draft, [b, a], null, q).message).toBe('[Picture 1: /v/ok.png]\nfine\n\nlater');
     const unsent = new Set([a].map((x) => parseRefTokens(refToken(x))[0].id));
     expect(parseRefTokens(tokensOnly(draft, (s) => unsent.has(s.id)))).toHaveLength(1);
+  });
+});
+
+// resim-ulasmadi (owner report 2026-11-24): a picture's token whose chip is gone (its text carried
+// to another conversation, or put back without it) went out as "🖼 Screenshot…" with no picture.
+describe('a picture that is not attached is never sent as words, nor silently', () => {
+  it('reconcile with `mint` turns an orphaned picture token into a not-attached chip, never "🖼 name"', () => {
+    const shot = pic('Screenshot 2026-11-24 at 00.25.13.png');
+    const draft = `${refToken(shot)} bu side panel'de ${refToken(pic('notes.pdf'))}`;
+    const r = reconcileRefs(draft, [], draft.length, { mint: nextAttachmentId });
+    expect(r.draft).not.toContain('🖼');
+    expect(r.lost.map((a) => [a.kind, a.failed, a.path, a.inline])).toEqual([['image', true, undefined, true], ['file', true, undefined, true]]);
+    expect(parseRefTokens(r.draft).map((t) => t.id)).toHaveLength(2);
+    // Staged, they claim their tokens: the next reconcile keeps them as they are.
+    expect(reconcileRefs(r.draft, r.lost, r.draft.length, { mint: nextAttachmentId })).toMatchObject({ draft: r.draft, lost: [] });
+    // Without `mint` (a paste) the anti-forge rule stands: a stranger is text.
+    expect(reconcileRefs(draft, []).draft).toContain('🖼 Screenshot');
+  });
+
+  it('a second copy of a staged chip and a pending chip\'s token are never minted', () => {
+    const a = pic('shot.png', '/t/a.png');
+    const twice = `${refToken(a)} ${refToken(a)}`;
+    expect(reconcileRefs(twice, [a], twice.length, { mint: nextAttachmentId }).lost).toEqual([]);
+    const p = { ...pic('up.png'), pending: true };
+    expect(reconcileRefs(refToken(p), [p], 0, { mint: nextAttachmentId }).lost).toEqual([]);
+  });
+
+  it('paste: a picture chip cut in another chat becomes a not-attached chip; a copy of one here stays text', () => {
+    const elsewhere = pic('Screenshot 2026-11-24 at 00.25.13.png', '/t/x.png');
+    const pasted = `${refToken(elsewhere)} bu side panel'de`;
+    const r = sanitizePaste(pasted, { draft: '', selStart: 0, selEnd: 0, staged: [], recent: [], mint: nextAttachmentId });
+    expect(r.text).not.toContain('🖼');
+    expect(r.lost.map((a) => [a.kind, a.failed, a.path])).toEqual([['image', true, undefined]]);
+    expect(parseRefTokens(r.text)).toHaveLength(1);
+    // Staged, the box holds a chip that refuses the send, never his words.
+    expect(unattachedInText(r.text, r.lost)).toEqual({ lost: 1, waiting: false });
+    // A copy of a chip already in the box: its picture goes once, the copy is text.
+    const here = pic('shot.png', '/t/a.png');
+    const box = `${refToken(here)} `;
+    const copy = sanitizePaste(refToken(here), { draft: box, selStart: box.length, selEnd: box.length, staged: [here], recent: [], mint: nextAttachmentId });
+    expect(copy).toMatchObject({ text: '🖼 shot.png', lost: [] });
+  });
+
+  it('an undo that brings a cut chip back restores it from recent, path included', () => {
+    const a = pic('shot.png', '/t/a.png');
+    const r = reconcileRefs(`${refToken(a)} x`, [], 0, { mint: nextAttachmentId, recent: [a] });
+    expect(r).toMatchObject({ restore: [a], lost: [] });
+    expect(parseRefTokens(r.draft)).toHaveLength(1);
+  });
+
+  it('unattachedInText counts a lost token and a refused picture, waits on one uploading, passes the rest', () => {
+    const ok = pic('ok.png', '/t/ok.png');
+    const bad = { ...pic('bad.png'), failed: true };
+    const up = { ...pic('up.png'), uploading: true };
+    const gone = pic('gone.png');
+    const about = note('n1', 'a line');
+    expect(unattachedInText(`${refToken(ok)} ${refToken(about)} hi`, [ok, about])).toEqual({ lost: 0, waiting: false });
+    expect(unattachedInText(`${refToken(ok)} ${refToken(bad)} ${refToken(gone)}`, [ok, bad])).toEqual({ lost: 2, waiting: false });
+    expect(unattachedInText(`${refToken(up)} x`, [up])).toEqual({ lost: 0, waiting: true });
+    // A chip that is not in the text is no business of this send.
+    expect(unattachedInText('just words', [bad])).toEqual({ lost: 0, waiting: false });
   });
 });

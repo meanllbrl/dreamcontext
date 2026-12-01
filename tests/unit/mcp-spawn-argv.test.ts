@@ -138,15 +138,15 @@ describe('chat', () => {
     expect(chatStoreMcp({ scopedCard: false, lean: true, projectRoot, platform: 'win32' }).refs).toEqual([]);
   });
 
-  it('a lean Super child under a HOME that is not shell-safe is refused, never spawned with a store', () => {
-    const before = spawned.length;
-    const ws = new FakeWs();
-    startChatSession(ws as unknown as import('ws').WebSocket, projectRoot, {
-      bypass: false, sessionId: '', resumeId: '', model: '', effort: '', mode: 'develop', account: '',
-      initialPrompt: '', deferPrompt: false, vault: 'demo-vault', leanMcp: ['whatsapp'],
-    });
-    expect(spawned.length).toBe(before);
-    expect(ws.send.mock.calls.map((c) => String(c[0])).join('\n')).toContain('mcp_refused');
+  // Owner 2026-11-26: a Super child takes the project's stores like any chat, by env reference,
+  // so a HOME that is not shell-safe never reaches its script (it used to refuse the lean subset).
+  it('a Super child under a HOME that is not shell-safe spawns with the stores by env reference, the path text never in the script', () => {
+    const child = spawnChat({ leanMcp: ['whatsapp'] });
+    const a = argvOf(child.script);
+    const win = process.platform === 'win32';
+    expect(after(a, '--mcp-config').slice(0, 2)).toEqual(win ? [computerStorePath(fakeHome), projectStorePath(projectRoot, fakeHome)] : ['$DREAMCONTEXT_MCP_CFG_0', '$DREAMCONTEXT_MCP_CFG_1']);
+    expect(child.script).not.toContain('--strict-mcp-config');
+    if (!win) expect(child.script).not.toContain(fakeHome);
   });
 });
 
@@ -190,19 +190,22 @@ describe('the terminal agent PTY', () => {
   });
 
   it('agentExecLine never swallows the prompt', () => {
-    expect(agentExecLine(' --x', ' "$0"', ['$A'])).toBe('exec claude --x "$0" --mcp-config "$A"');
-    expect(agentExecLine(' --x', '', [])).toBe('exec claude --x');
+    expect(agentExecLine(' --x', ' "$0"', ['$A'], fakeHome)).toBe('exec claude --settings "$DREAMCONTEXT_LAUNCH_SETTINGS" --x "$0" --mcp-config "$A"');
+    expect(agentExecLine(' --x', '', [], fakeHome)).toBe('exec claude --settings "$DREAMCONTEXT_LAUNCH_SETTINGS" --x');
   });
 });
 
 describe('automations and Settings children', () => {
-  async function runArgv(o: { env: Record<string, string | undefined>; shared: boolean }): Promise<string[]> {
+  async function runArgv(o: { env: Record<string, string | undefined>; shared: boolean; browser?: string }): Promise<string[]> {
     let argv: string[] = [];
     await executeClaudeDetached(['-p', 'x'], {
+      guard: 'flag',
+      launchHome: fakeHome,
       cwd: projectRoot,
       env: o.env,
       timeoutMs: 1000,
       sharedMcpHome: o.shared ? fakeHome : undefined,
+      ...(o.browser ? { browserMcpFile: o.browser } : {}),
       spawnImpl: ((_cmd: string, args: string[]) => {
         argv = args;
         const c = new EventEmitter() as EventEmitter & { pid: number | null };
@@ -218,6 +221,12 @@ describe('automations and Settings children', () => {
       const a = await runArgv({ env, shared: true });
       expect(a.slice(-3)).toEqual(['--mcp-config', computerStorePath(fakeHome), projectStorePath(projectRoot, fakeHome)]);
     }
+  });
+
+  it("a run's own browser file rides LAST, after the stores, so a store `playwright` never wins (AC10)", async () => {
+    const a = await runArgv({ env: {}, shared: true, browser: '/tmp/run-browser/mcp.json' });
+    expect(a.slice(-4)).toEqual(['--mcp-config', computerStorePath(fakeHome), projectStorePath(projectRoot, fakeHome), '/tmp/run-browser/mcp.json']);
+    expect(await runArgv({ env: {}, shared: false, browser: '/tmp/b.json' })).toEqual(expect.arrayContaining(['--mcp-config', '/tmp/b.json']));
   });
 
   it('a board-scoped run carries none', async () => {

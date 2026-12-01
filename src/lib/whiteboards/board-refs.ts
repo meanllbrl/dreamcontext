@@ -3,6 +3,7 @@ import { readWhiteboard } from './store.js';
 import { boardFileRelPath } from './files.js';
 import { describeElement, liveElements, type ElementView } from './ops.js';
 import { widgetPayloadOf, type WhiteboardElement } from './widgets.js';
+import { boardSections, outlineLine, sectionOf, type BoardSection } from './sections.js';
 
 /**
  * Board element references in a message to an agent. Dragging an element onto an agent card
@@ -44,6 +45,8 @@ interface ResolvedRef {
   title: string;
   board: string;
   view: (ElementView & { label?: string }) | null;
+  /** The section the element sits in, as one outline line (the rest of it: `show <b> --section <id>`). */
+  section?: string;
 }
 
 /** One line, whitespace collapsed, control characters gone. */
@@ -138,6 +141,7 @@ function renderBlock(root: string, refs: readonly ResolvedRef[], nonce: string):
     const json = JSON.stringify(r.view);
     lines.push(`[${i + 1}] ${r.title} (board ${r.board}, element ${oneLine(r.view.id, 64)})`);
     lines.push(json.length > BOARD_REF_MAX_CHARS ? `${json.slice(0, BOARD_REF_MAX_CHARS)} (cut)` : json);
+    if (r.section) lines.push(`In section ${r.section}`);
     const hint = readHint(r.view) ?? pictureHint(root, r.board, r.view);
     if (hint) lines.push(`Read more: ${hint}`);
   });
@@ -153,6 +157,12 @@ function renderBlock(root: string, refs: readonly ResolvedRef[], nonce: string):
 export function expandBoardRefs(root: string, text: string, nonce: string): ExpandedBoardRefs {
   const boards = new Map<string, WhiteboardElement[] | null>();
   const resolved = new Map<string, ResolvedRef>();
+  const sectionsOf = new Map<string, BoardSection[]>();
+  const sectionLine = (board: string, live: readonly WhiteboardElement[], id: string): string | undefined => {
+    if (!sectionsOf.has(board)) sectionsOf.set(board, boardSections(live));
+    const sec = sectionOf(sectionsOf.get(board)!, id);
+    return sec ? outlineLine(sec) : undefined;
+  };
   const display = text.replace(TOKEN_RE, (token: string, board: string, id: string) => {
     const seen = resolved.get(token);
     if (seen) return seen.view ? `[${seen.title}]` : NOT_FOUND;
@@ -160,6 +170,9 @@ export function expandBoardRefs(root: string, text: string, nonce: string): Expa
     const live = readLive(root, board, boards);
     const view = live ? resolveElement(live, id) : null;
     const ref: ResolvedRef = { board, view, title: view ? titleOf(view) : '' };
+    if (view && live) {
+      try { ref.section = sectionLine(board, live, view.id); } catch { /* the element alone still goes */ }
+    }
     resolved.set(token, ref);
     return view ? `[${ref.title}]` : NOT_FOUND;
   });

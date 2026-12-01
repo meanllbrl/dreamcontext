@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { bm25Search, docKey, type CorpusDoc, type RecallHit } from './recall.js';
 import { buildCorpusCached } from './recall-corpus-cache.js';
 import { claudeAwarePath } from './claude-path.js';
+import { claudeCommand } from './claude-launch.js';
 
 export type ClaudeExecutor = (prompt: string, systemPrompt: string) => string;
 
@@ -36,23 +37,33 @@ const DEFAULT_TIMEOUT_MS = 120_000;
  * timeout — so both callers share one hardened invocation.
  */
 export function makeClaudeExecutor(timeoutMs = DEFAULT_TIMEOUT_MS): ClaudeExecutor {
-  return (prompt, systemPrompt) => execFileSync('claude', [
+  return (prompt, systemPrompt) => {
+    // Kind scoped (plan D12): no tools; `--strict-mcp-config` also keeps every MCP server out.
+    const cmd = claudeCommand('scoped', queryExtractorArgs(prompt, systemPrompt), { bin: 'word' });
+    return execFileSync(cmd.file, cmd.args, {
+      timeout: timeoutMs,
+      encoding: 'utf-8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+      // `claude` installs into ~/.local/bin, which is on no default PATH — the hook
+      // path in particular inherits whatever env the agent gave it. See claude-path.ts.
+      env: { ...process.env, PATH: claudeAwarePath() },
+    });
+  };
+}
+
+/** The extractor's argv (the launcher adds the binary). No tools, no MCP, no settings sources. */
+export function queryExtractorArgs(prompt: string, systemPrompt: string): string[] {
+  return [
     '--model', 'haiku',
     '-p',
     '--setting-sources', '',
     '--tools', '',
+    '--strict-mcp-config',
     '--no-session-persistence',
     '--exclude-dynamic-system-prompt-sections',
     '--system-prompt', systemPrompt,
     prompt,
-  ], {
-    timeout: timeoutMs,
-    encoding: 'utf-8',
-    stdio: ['pipe', 'pipe', 'pipe'],
-    // `claude` installs into ~/.local/bin, which is on no default PATH — the hook
-    // path in particular inherits whatever env the agent gave it. See claude-path.ts.
-    env: { ...process.env, PATH: claudeAwarePath() },
-  });
+  ];
 }
 
 const defaultExecutor: ClaudeExecutor = makeClaudeExecutor();

@@ -69,10 +69,10 @@ export const CHAT_MODE_ROWS: readonly ChatModeRow[] = [
   // Basic stays Basic until it can switch modes by itself (owner, 2026-10-12). When the
   // dreamcontext MCP lets a chat change its own mode, this row becomes Pilot 2.0: a name that
   // promises the capability only once it exists.
-  { id: 'basic', name: 'Basic', version: '1.0', insight: 'Plain Claude. No mode enabled.' },
-  { id: 'plan', name: 'Planner', version: '2.1', insight: 'Understands, drafts, gets reviewed, ends with a task.' },
-  { id: 'develop', name: 'Developer', version: '1.8', insight: 'Builds in waves, checks each one, then a clean review.' },
-  { id: 'train', name: 'Train Me', version: '0.1', insight: 'Learns your taste from swipes and picks, then writes a pattern.', maturity: 'ALPHA' },
+  { id: 'basic', name: 'Basic', version: '1.0', insight: 'Plain chat, no mode.' },
+  { id: 'plan', name: 'Planner', version: '2.3', insight: 'Plans, gets reviewed, ends with a task.' },
+  { id: 'develop', name: 'Developer', version: '1.9', insight: 'Builds in waves, then a clean review.' },
+  { id: 'train', name: 'Train Me', version: '0.1', insight: 'Learns your taste from your picks.', maturity: 'ALPHA' },
 ];
 
 /** What a chat is in when nothing asked for anything else. There is deliberately no

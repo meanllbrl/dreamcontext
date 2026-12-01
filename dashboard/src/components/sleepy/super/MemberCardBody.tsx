@@ -4,14 +4,18 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../../context/I18nContext';
 import { useApi } from '../../../context/VaultContext';
 import { findAgent, useAgent, useAgents } from '../../../hooks/useAgents';
-import { useAutomations, useDeleteAgent, type AutomationSummary } from '../../../hooks/useAutomations';
+import { useAutomations, useDeleteAgent, useSetAutomationEnabled, type AutomationSummary } from '../../../hooks/useAutomations';
+import { nextFireWords } from '../../../lib/agentDraft';
 import { confirmAction } from '../../../lib/desktop';
 import { RoutineCard } from '../../aiteam/TeamPanel';
 import { routineOf, setMemberEnabled, type TeamAutomation } from '../../aiteam/teamModel';
-import { AutomationDialog } from '../../agents/AutomationDialog';
-import { AgentIdentityDialog } from '../../agents/AgentIdentityDialog';
+import { DeleteDialog } from '../../aiteam/member/DeleteDialog';
 import type { MemberCardRef } from '../../../lib/superTypes';
+import type { DraftTarget } from '../../aiteam/teamDrafts';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
+import { ScorecardCard } from './ScorecardCard';
+import { ReadFailedLine, TodaySection } from './TodaySection';
+import { memberKey } from './memberDrafts';
 import './MemberCardBody.css';
 
 /**
@@ -23,10 +27,24 @@ import './MemberCardBody.css';
  * Delete asks in-app (never `window.confirm`), filled from the server's dry run.
  */
 
+/** The edit dialogs a card asks for: hosted by the Chat surface for the member page's whole life
+ *  (plan uye-ekrani-jakob D8), so a panel or tab change never unmounts one with his text in it. */
+export type MemberEdit = { slug: string; kind: 'instructions' } | { slug: string; kind: 'own-routine'; automation: string } | { slug: string; kind: 'routine' };
+
 export interface MemberCardBodyProps {
   slug: string;
   cardRef: MemberCardRef;
-  variant: 'tile' | 'full';
+  /** `section`: the member page's panel section; `headline`: Scorecard's head line, Settings' switch;
+   *  `notes`: Scorecard's list of his notes and lessons (the Instructions tab). */
+  variant: 'tile' | 'full' | 'section' | 'headline' | 'goal' | 'notebox';
+  /** The vault the page is in (memberDrafts' key). */
+  vault?: string;
+  /** Opens this card's full body as a panel tab (a section's title, "All work ›"). */
+  onOpen?: (ref: MemberCardRef) => void;
+  /** Asks the Chat surface to open an edit dialog. */
+  onEdit: (edit: MemberEdit) => void;
+  /** An unapproved member: the head's switch waits for his approval. */
+  unapproved?: boolean;
   /** The member's call is on (the Team summary's word). */
   enabled: boolean;
   /** It works right now (for the owner or for main): delete waits. */
@@ -40,8 +58,6 @@ export interface MemberCardBodyProps {
   onNewRoutine?: (title: string) => boolean;
 }
 
-interface DeletePlan { slug: string; title: string; global: boolean; routines: Array<{ project: string; slug: string; title: string }>; blockers: string[] }
-
 type CardProps = MemberCardBodyProps & { onToast: (msg: string) => void };
 
 export function MemberCardBody(props: MemberCardBodyProps) {
@@ -53,11 +69,18 @@ export function MemberCardBody(props: MemberCardBodyProps) {
     return () => window.clearTimeout(t);
   }, [note]);
   const p: CardProps = { ...props, onToast: setNote };
-  const body = p.cardRef === 'routines' ? <RoutinesCard {...p} /> : p.cardRef === 'instructions' ? <InstructionsCard {...p} /> : <SettingsCard {...p} />;
+  const memberName = findAgent(useAgents().data, props.slug)?.title || props.slug;
+  // Each ref its own branch: an unknown one never falls through to Settings.
+  const body = p.cardRef === 'routines' ? <RoutinesCard {...p} />
+    : p.cardRef === 'instructions' ? <InstructionsCard {...p} />
+      : p.cardRef === 'scorecard' ? <ScorecardCard slug={p.slug} variant={p.variant} phone={p.phone} name={memberName}
+        member={memberKey(p.vault ?? '', p.slug)} onOpen={p.onOpen ? () => p.onOpen?.('scorecard') : undefined} />
+        : p.cardRef === 'settings' ? <SettingsCard {...p} /> : null;
   return (
     <>
       {body}
-      {note && props.variant === 'full' && <p className="mcb-note" role="status" data-testid="member-card-note">{note}</p>}
+      {note && (props.variant === 'full' || props.variant === 'section') && <p className="mcb-note" role="status" data-testid="member-card-note">{note}</p>}
+      {note && props.variant === 'headline' && props.cardRef === 'settings' && <span className="mcb-note mcb-note--head" role="status" data-testid="member-card-note">{note}</span>}
     </>
   );
 }
@@ -87,12 +110,23 @@ export function ownAutomation<T extends TeamAutomation>(all: readonly T[], slug:
   return implicit ? all.find((a) => a.slug === slug && routineOf(a, slug)) ?? null : null;
 }
 
-function useMemberRoutines(slug: string): TeamAutomation[] {
+export function useMemberRoutines(slug: string): TeamAutomation[] {
   const autos = useAutomations();
   const implicit = !!findAgent(useAgents().data, slug)?.implicit;
   // The member's own unsplit scheduled manifest IS the member (the server's rule): never a row
   // here, so a routine's Sil can never delete the member itself, and the count is the dialog's.
   return useMemo(() => memberRoutines((autos.data ?? []) as TeamAutomation[], slug, implicit), [autos.data, slug, implicit]);
+}
+
+/** How many routines the member's Routines tab lists (its own scheduled job included), or null
+ *  before the list is read: the panel's tab bar shows it. */
+export function useMemberRoutineCount(slug: string): number | null {
+  const autos = useAutomations();
+  const routines = useMemberRoutines(slug);
+  const agent = findAgent(useAgents().data, slug);
+  if (!autos.data) return null;
+  const own = ownAutomation(autos.data as AutomationSummary[], slug, !!agent?.implicit);
+  return routines.length + (own ? 1 : 0);
 }
 
 function RoutinesCard(p: CardProps) {
@@ -101,11 +135,12 @@ function RoutinesCard(p: CardProps) {
   const agents = useAgents();
   const agent = findAgent(agents.data, p.slug);
   const remove = useDeleteAgent();
-  const [creating, setCreating] = useState(false);
-  const [editingOwn, setEditingOwn] = useState(false);
   const readOnly = !!agent?.readOnly;
   const autos = useAutomations();
   const own = ownAutomation((autos.data ?? []) as AutomationSummary[], p.slug, !!agent?.implicit);
+  // "+ New": the job goes to this member's composer as a chip (owner 2026-11-05, "no form there");
+  // no Super chat to take it: the form, hosted by the Chat surface.
+  const pressNew = () => { if (!p.onNewRoutine?.(t('superStage.member.cards.routineNewChip'))) p.onEdit({ slug: p.slug, kind: 'routine' }); };
   if (p.variant === 'tile') {
     const on = routines.filter((r) => r.enabled).length;
     return (
@@ -113,6 +148,36 @@ function RoutinesCard(p: CardProps) {
         <span className="mcb-big">{routines.length}</span>
         <span className="mcb-sub">{t('superStage.member.cards.routinesSub').replace('{n}', String(on))}</span>
       </div>
+    );
+  }
+  if (p.variant === 'section' || p.variant === 'headline') {
+    if (!autos.data) {
+      // Never "No routines yet." for a list that was not read: a failed read says so with a retry.
+      return autos.isError ? (
+        <TodaySection id="routines" label={t('superStage.member.cards.routines')}>
+          <ReadFailedLine text={t('superStage.member.panel.routinesFailed')} testId="member-routines-error" onRetry={() => void autos.refetch()} />
+        </TodaySection>
+      ) : null;
+    }
+    const n = routines.length + (own ? 1 : 0);
+    if (n === 0 && readOnly) return null;
+    return (
+      <TodaySection id="routines" label={t('superStage.member.cards.routines')} count={n}
+        aside={readOnly ? undefined : (
+          <button type="button" className="member-sec-link" data-testid="member-routine-new" onClick={pressNew}>+ {t('superStage.member.panel.new')}</button>
+        )}>
+        {own && (
+          <div className="member-routine" data-testid="member-own-automation">
+            <button type="button" className="member-row-main member-row-btn" onClick={() => p.onOpen?.('routines')}>
+              <span className="member-row-name">{own.title}</span>
+              <span className="member-row-sub">{own.enabled ? own.cadenceLabel : t('aiteam.routine.paused')}</span>
+            </button>
+            {!readOnly && <button type="button" className="mcb-link" data-testid="member-own-edit" onClick={() => p.onEdit({ slug: p.slug, kind: 'own-routine', automation: own.slug })}>{t('superStage.member.cards.ownEdit')}</button>}
+          </div>
+        )}
+        {routines.map((r) => <RoutineRow key={r.slug} routine={r} readOnly={readOnly} onOpen={() => p.onOpen?.('routines')} onToast={p.onToast} />)}
+        {n === 0 && <p className="mcb-muted member-sec-state">{t('superStage.member.cards.routinesEmpty')}</p>}
+      </TodaySection>
     );
   }
   const del = async (r: TeamAutomation) => {
@@ -133,7 +198,7 @@ function RoutinesCard(p: CardProps) {
           <span className="mcb-strong">{own.title}</span>
           <span className="mcb-muted">{own.enabled ? own.cadenceLabel : t('aiteam.routine.paused')}</span>
           {!readOnly && (
-            <button type="button" className="mcb-link" data-testid="member-own-edit" onClick={() => setEditingOwn(true)}>
+            <button type="button" className="mcb-link" data-testid="member-own-edit" onClick={() => p.onEdit({ slug: p.slug, kind: 'own-routine', automation: own.slug })}>
               {t('superStage.member.cards.ownEdit')}
             </button>
           )}
@@ -145,23 +210,41 @@ function RoutinesCard(p: CardProps) {
           {...(readOnly ? {} : { onDelete: () => void del(r) })} />
       ))}
       {!readOnly && (
-        <button type="button" className="mcb-new" data-testid="member-routine-new"
-          onClick={() => { if (!p.onNewRoutine?.(t('superStage.member.cards.routineNewChip'))) setCreating(true); }}>
+        <button type="button" className="mcb-new" data-testid="member-routine-new" onClick={pressNew}>
           {t('superStage.member.cards.routineNew')}
         </button>
       )}
-      {editingOwn && own && (
-        <WindowLayer>
-          {/* Keyed by slug: the form state never carries over from one automation to another. */}
-          <AutomationDialog key={own.slug} automation={own} noDelete onToast={p.onToast} onClose={() => setEditingOwn(false)} />
-        </WindowLayer>
-      )}
-      {creating && (
-        <WindowLayer>
-          <AutomationDialog automation={null} onToast={p.onToast} onClose={() => setCreating(false)}
-            initial={{ title: '', description: '', mode: 'sched', agent: p.slug }} />
-        </WindowLayer>
-      )}
+    </div>
+  );
+}
+
+/** One routine in the panel: its name, when it runs, and its switch (optimistic; a refusal rolls
+ *  it back and says so on the row). The name opens the full Routines card. */
+function RoutineRow({ routine, readOnly, onOpen, onToast }: { routine: TeamAutomation; readOnly: boolean; onOpen: () => void; onToast: (m: string) => void }) {
+  const { t } = useI18n();
+  const enable = useSetAutomationEnabled();
+  const [on, setOn] = useState(routine.enabled);
+  useEffect(() => { setOn(routine.enabled); }, [routine.enabled]);
+  const next = nextFireWords(routine.nextFireAt, new Date());
+  const when = on
+    ? [routine.cadenceLabel, next ? t('aiteam.routine.next').replace('{when}', next) : null].filter(Boolean).join(' · ')
+    : t('aiteam.routine.paused');
+  const flip = () => {
+    const want = !on;
+    setOn(want);
+    enable.mutate({ slug: routine.slug, enabled: want }, { onError: (err) => { setOn(!want); onToast((err as Error).message); } });
+  };
+  return (
+    <div className="member-routine" data-testid="member-routine" data-routine={routine.slug}>
+      <button type="button" className="member-row-main member-row-btn" onClick={onOpen}>
+        <span className="member-row-name" title={routine.title}>{routine.title}</span>
+        <span className="member-row-sub">{when}</span>
+      </button>
+      <button type="button" role="switch" aria-checked={on} disabled={readOnly || enable.isPending} data-testid="member-routine-switch"
+        aria-label={t('aiteam.routine.toggle').replace('{name}', routine.title)}
+        className={`agent-switch${on ? ' agent-switch--on' : ''}`} onClick={flip}>
+        <span className="agent-switch-knob" aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -192,7 +275,6 @@ function InstructionsCard(p: CardProps) {
   const agents = useAgents();
   const agent = findAgent(agents.data, p.slug);
   const routines = useMemberRoutines(p.slug);
-  const [editing, setEditing] = useState(false);
   const [slow, setSlow] = useState(false);
   // Each retry is a new attempt with its own clock: a retried request that hangs again is said
   // again (the query stays pending across a refetch, so `pending` alone would not restart it).
@@ -215,18 +297,43 @@ function InstructionsCard(p: CardProps) {
       </div>
     );
   }
+  const retryRead = () => { setSlow(false); setAttempt((n) => n + 1); void detail.refetch(); };
+  const edit = () => p.onEdit({ slug: p.slug, kind: 'instructions' });
+  if (p.variant === 'section' || p.variant === 'headline') {
+    // The panel's Instructions: the job's opening words (three lines) and Edit; the title opens
+    // the whole card as a panel tab. A failed or slow read says so with a retry, never empty.
+    const words = lede || plainWords(rest || agent?.description || '');
+    return (
+      <TodaySection id="instructions" label={t('superStage.member.cards.instructions')}
+        aside={agent?.readOnly ? undefined : (
+          <button type="button" className="member-sec-link" data-testid="member-instructions-edit" disabled={!detail.data} onClick={edit}>{t('superStage.member.cards.edit')}</button>
+        )}>
+        {detail.isError || slow ? (
+          <p className="member-sec-state" role="status" data-testid="member-instructions-error">
+            <span className="mcb-muted">{t(detail.isError ? 'superStage.member.cards.readFailed' : 'superStage.member.cards.readSlow')}</span>{' '}
+            <button type="button" className="mcb-link" data-testid="member-instructions-retry" onClick={retryRead}>{t('superStage.member.retry')}</button>
+          </p>
+        ) : !detail.data ? (
+          <div className="mcb-ins-skeleton member-sec-state" aria-hidden="true" data-testid="member-instructions-pending"><span /><span /></div>
+        ) : (
+          <button type="button" className="member-ins" data-testid="member-instructions-lede" onClick={() => p.onOpen?.('instructions')}>
+            {words || t('superStage.member.cards.jobEmpty')}
+          </button>
+        )}
+      </TodaySection>
+    );
+  }
   const summary = detail.data?.agent ?? agent;
   const model = summary?.model ? summary.model.charAt(0).toUpperCase() + summary.model.slice(1) : t('agents.profile.modelDefault');
   const effort = summary?.effort ? t(`superStage.member.cards.effort.${summary.effort}`) : null;
   const meta = [model, effort, t('superStage.member.cards.metaRoutines').replace('{n}', String(routines.length))].filter(Boolean).join(' · ');
-  const retry = () => { setSlow(false); setAttempt((n) => n + 1); void detail.refetch(); };
   return (
     <div className="mcb-body mcb-ins" data-testid="member-card-instructions">
       <div className="mcb-ins-top">
         <span className="mcb-ins-meta" data-testid="member-instructions-meta" title={meta}>{detail.data ? meta : ''}</span>
         {!agent?.readOnly && (
           <button type="button" className="mcb-icon" data-testid="member-instructions-edit" disabled={!detail.data}
-            aria-label={t('superStage.member.cards.edit')} title={t('superStage.member.cards.edit')} onClick={() => setEditing(true)}>
+            aria-label={t('superStage.member.cards.edit')} title={t('superStage.member.cards.edit')} onClick={edit}>
             <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M10.5 2.5l3 3L5.5 13.5H2.5v-3z" /><path d="M9 4l3 3" />
             </svg>
@@ -237,7 +344,7 @@ function InstructionsCard(p: CardProps) {
         {detail.isError || slow ? (
           <div className="mcb-ins-state" role="status" data-testid="member-instructions-error">
             <p className="mcb-muted">{t(detail.isError ? 'superStage.member.cards.readFailed' : 'superStage.member.cards.readSlow')}</p>
-            <button type="button" className="mcb-link" data-testid="member-instructions-retry" onClick={retry}>{t('superStage.member.retry')}</button>
+            <button type="button" className="mcb-link" data-testid="member-instructions-retry" onClick={retryRead}>{t('superStage.member.retry')}</button>
           </div>
         ) : !detail.data ? (
           <div className="mcb-ins-skeleton" aria-hidden="true" data-testid="member-instructions-pending"><span /><span /><span /></div>
@@ -255,12 +362,6 @@ function InstructionsCard(p: CardProps) {
           </>
         )}
       </div>
-      {editing && (
-        <WindowLayer>
-          <AgentIdentityDialog slug={p.slug} onClose={() => setEditing(false)}
-            onSaved={(_slug, message) => { setEditing(false); p.onToast(message); }} />
-        </WindowLayer>
-      )}
     </div>
   );
 }
@@ -285,24 +386,7 @@ function SettingsCard(p: CardProps) {
       (err: unknown) => { setBusy(false); setOn(!next); p.onToast((err as Error).message); },
     );
   };
-  const del = async () => {
-    setBusy(true);
-    let plan: DeletePlan;
-    try {
-      plan = (await api.post<{ plan: DeletePlan }>(`/agents/${encodeURIComponent(p.slug)}/delete`, { withRoutines: true, dryRun: true })).plan;
-    } catch (err) { setBusy(false); p.onToast((err as Error).message); return; }
-    if (plan.blockers.length) { setBusy(false); p.onToast(t(plan.blockers.includes('read_only') ? 'superStage.member.cards.deleteReadOnly' : 'superStage.member.cards.deleteWorking')); return; }
-    const yes = await confirmAction(deleteDialog(plan, t));
-    if (!yes) { setBusy(false); return; }
-    try {
-      await api.post(`/agents/${encodeURIComponent(p.slug)}/delete`, { withRoutines: true });
-    } catch (err) { setBusy(false); p.onToast((err as Error).message); return; }
-    setBusy(false);
-    void qc.invalidateQueries({ queryKey: ['agents'] });
-    void qc.invalidateQueries({ queryKey: ['automations'] });
-    p.onToast(t('superStage.member.cards.deleted').replace('{name}', plan.title));
-    p.onDeleted();
-  };
+  const [deleting, setDeleting] = useState(false);
   const switchEl = (
     <button type="button" role="switch" aria-checked={on} disabled={busy || !mac || readOnly}
       aria-label={t('superStage.member.cards.toggle')} data-testid="member-card-switch"
@@ -310,6 +394,20 @@ function SettingsCard(p: CardProps) {
       <span className="agent-switch-knob" aria-hidden="true" />
     </button>
   );
+  if (p.variant === 'headline' || p.variant === 'section') {
+    // The panel head's switch (plan D11): the same flip, its reason in its title when it cannot move.
+    const why = readOnly ? t('superStage.member.panel.readOnly') : p.unapproved ? t('superStage.member.panel.waitsApproval') : !mac ? t('superStage.member.cards.macOnly') : undefined;
+    return (
+      <span className="member-head-switch" title={why} data-testid="member-head-switch">
+        <button type="button" role="switch" aria-checked={on} disabled={busy || !mac || readOnly || !!p.unapproved}
+          aria-label={t('superStage.member.cards.toggle')} data-testid="member-card-switch"
+          className={`agent-switch${on ? ' agent-switch--on' : ''}`} onClick={flip}>
+          <span className="agent-switch-knob" aria-hidden="true" />
+        </button>
+        {why && p.unapproved && <span className="member-head-why">{why}</span>}
+      </span>
+    );
+  }
   if (p.variant === 'tile') {
     return (
       <div className="mcb-tile mcb-settings-tile" data-testid="member-card-tile" data-ref="settings">
@@ -327,35 +425,29 @@ function SettingsCard(p: CardProps) {
       {!mac && <p className="mcb-muted">{t('superStage.member.cards.macOnly')}</p>}
       {mac && !readOnly && (
         <button type="button" className="mcb-danger" data-testid="member-delete" disabled={busy || p.working}
-          title={p.working ? t('superStage.member.cards.deleteWorking') : undefined} onClick={() => void del()}>
+          title={p.working ? t('superStage.member.cards.deleteWorking') : undefined} onClick={() => setDeleting(true)}>
           {t('superStage.member.cards.delete')}
         </button>
       )}
       {mac && p.working && <p className="mcb-muted" data-testid="member-delete-working">{t('superStage.member.cards.deleteWorking')}</p>}
+      {deleting && (
+        <WindowLayer>
+          <DeleteDialog floating slug={p.slug} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); p.onDeleted(); }} onToast={p.onToast} />
+        </WindowLayer>
+      )}
     </div>
   );
 }
 
-/** The in-app dialog's words, from the server's plan (plan r4 R4, F4, F5): what goes, by project
- *  for a global member, what stays, no undo, a trash copy. */
-export function deleteDialog(plan: DeletePlan, t: (k: string) => string): { title: string; body: string; confirmLabel: string; cancelLabel: string; destructive: true } {
-  const lines = [t('superStage.member.cards.deleteGoes'), `• ${t('superStage.member.cards.deleteSelf')}`];
-  if (plan.routines.length) {
-    const names = plan.global
-      ? plan.routines.map((r) => `${r.title} (${r.project})`).join(', ')
-      : plan.routines.map((r) => r.title).join(', ');
-    lines.push(`• ${t('superStage.member.cards.deleteRoutines').replace('{n}', String(plan.routines.length)).replace('{names}', () => names)}`);
-  }
-  lines.push(`• ${t('superStage.member.cards.deleteApprovals')}`);
-  if (plan.global) lines.push(`• ${t('superStage.member.cards.deleteEveryProject')}`);
-  lines.push('', t('superStage.member.cards.deleteStays'));
-  return {
-    title: t('superStage.member.cards.deleteTitle').replace('{name}', plan.title),
-    body: lines.join('\n'),
-    confirmLabel: plan.routines.length
-      ? t('superStage.member.cards.deleteConfirmRoutines').replace('{n}', String(plan.routines.length))
-      : t('superStage.member.cards.deleteConfirm'),
-    cancelLabel: t('superStage.member.cards.cancel'),
-    destructive: true,
-  };
+
+/**
+ * Where an edit button of the member panel lands (plan ekip-penceresi-v2, C3): in place, in the
+ * panel, through the instance's edit gate. Instructions opens in edit on Profile; "+ New" (no
+ * Super chat took the chip) opens an empty routine on Routines; Edit on its own routine opens
+ * that row on Routines.
+ */
+export function memberEditTarget(edit: MemberEdit): DraftTarget {
+  if (edit.kind === 'instructions') return { slug: edit.slug, section: 'instructions' };
+  if (edit.kind === 'own-routine') return { slug: edit.slug, section: 'routines', routine: edit.automation };
+  return { slug: edit.slug, section: 'routines', routine: 'new' };
 }

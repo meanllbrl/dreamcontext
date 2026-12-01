@@ -133,6 +133,46 @@ export interface BrowserFrame {
   url: string;
   title: string;
   at: number;
+  /** Chrome's screencast metadata (the panel browser maps a click back to page pixels with it). */
+  metadata?: { deviceWidth: number; deviceHeight: number; offsetTop: number; pageScaleFactor: number };
+}
+
+/**
+ * Where the agent just clicked or typed on its browser's page, in the page's CSS pixels (the
+ * agent cursor, src/server/browser-pointer.ts). `secret`: typing into a password field.
+ */
+export interface BrowserPointer {
+  kind: 'click' | 'type';
+  x: number;
+  y: number;
+  box: [number, number, number, number] | null;
+  vw: number;
+  vh: number;
+  secret: boolean;
+  at: number;
+}
+
+/** The Super panel's browser, as its server module reports it (src/server/panel-browser.ts). */
+export interface PanelBrowserState {
+  state: 'idle' | 'starting' | 'live' | 'closed' | 'failed';
+  reason?: string;
+  title?: string;
+  url?: string;
+  superActing?: { verb: string; at: number };
+  /** The browser's tabs, in the order they opened, and the shown one's id. */
+  tabs?: PanelBrowserTab[];
+  tab?: string;
+  /** The owner's fluid mode. */
+  fluid?: boolean;
+  /** An agent opened an address as a tab: `show` = bring the Browser tab forward. */
+  opened?: { at: number; show: boolean };
+}
+
+export interface PanelBrowserTab { id: string; url: string; title: string }
+
+/** Text from the server drawn as text only: capped, control and bidi characters stripped (C10). */
+export function plainLine(v: unknown, max = 120): string {
+  return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, '').slice(0, max) : '';
 }
 
 /** A context handoff as the server watches it happen (src/lib/handoff-progress.ts). MIRRORED
@@ -155,6 +195,18 @@ export interface ContextHandoffState {
   nudgeAt: number;
   hardAt: number;
   remindEvery: number;
+  /** A person flipped THIS pane's switch. False: the pane follows this Mac's Eco mode live. */
+  chosen?: boolean;
+}
+
+/**
+ * What a pane's ECO lamp shows: the pane's own switch when a person chose it, otherwise this
+ * Mac's Eco mode as Settings holds it NOW, so turning Eco on in Settings lights every open chat
+ * in every project at once, the same way the hooks read it (src/lib/context-watch.ts).
+ */
+export function shownContextHandoff(state: ContextHandoffState | undefined, machineEco: boolean): ContextHandoffState | undefined {
+  if (!state || state.chosen) return state;
+  return state.enabled === machineEco ? state : { ...state, enabled: machineEco };
 }
 
 export type ChatEvent =
@@ -170,9 +222,12 @@ export type ChatEvent =
   /** One frame of the session's headless browser (server: src/server/browser-mirror.ts). Not
    *  conversation state: chatSession hands it to `chat/browserLiveStore.ts` before the reducer, so
    *  a frame never re-renders the transcript. */
-  | { kind: 'browser-frame'; frame: BrowserFrame }
+  | { kind: 'browser-frame'; frame: BrowserFrame; source?: 'panel' }
   /** That browser went away (closed by the agent, or its session ended). */
   | { kind: 'browser-closed' }
+  | { kind: 'browser-pointer'; pointer: BrowserPointer }
+  /** The Super panel's browser state (super-sag-panel C10): its frames ride `browser-frame` with source panel. */
+  | { kind: 'panel-browser-state'; state: PanelBrowserState }
   /** The Super Agent's spoken turn opened (read its answer aloud) or ended. */
   | { kind: 'voice-turn'; open: boolean }
   /** The CLI's authoritative roster of tasks STILL RUNNING in the background, pushed on
@@ -269,8 +324,8 @@ export type ChatEvent =
    *                     The user is TOLD which account —
    *                     the billed account never changes silently.
    * `switched: false` → nothing changed and the turn already went out on the current account.
-   *                     `reason` says why: `all_exhausted` (with `earliestResetAt`, so the
-   *                     surface can say WHEN work resumes), `stayed_put`, or
+   *                     `reason` says why: `all_exhausted` (no account serves; with `earliestResetAt`, so the
+   *                     surface can say WHEN work resumes), `all_near` (none under the switch line, but this one still serves), `stayed_put`, or
    *                     `auto_switch_disabled`.
    *
    * `limit_near` is a FORECAST — the percentage is approaching the threshold. `limit_hit` is
@@ -289,7 +344,7 @@ export type ChatEvent =
       kind: 'account-switch';
       switched: boolean;
       reason: 'limit_near' | 'limit_hit' | 'limit_known' | 'needs_relogin' | 'all_exhausted'
-        | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'come_home' | 'resumed_at_reset';
+        | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'come_home' | 'resumed_at_reset' | 'all_near';
       accountId: string;
       fromAccountId?: string;
       email?: string;
@@ -298,7 +353,7 @@ export type ChatEvent =
       /** The destination's weekly window, so the banner never names only the cheap one. */
       weeklyPercent?: number;
       earliestResetAt?: number;
-      rejected?: Array<{ id: string; why: string }>;
+      rejected?: Array<{ id: string; why: string; until?: number }>;
       pendingText?: string;
       /** EVERY owner message held for this restart, oldest first (`pendingText` is the first).
        *  A message typed while the restart is owed joins it instead of going out on the account
@@ -335,6 +390,9 @@ export type ChatEvent =
   /** The CLI withdrew a `can_use_tool` request it sent (`control_cancel_request`), e.g. its
    *  stdin closed ("Stream closed"): the card for it is dead and must go. */
   | { kind: 'request-cancelled'; requestId: string }
+  /** The server's word on which requests the CLI still waits on (`_meta/open_requests`, told
+   *  whenever one leaves, whoever settled it). Every card not named is dead and goes. */
+  | { kind: 'open-requests'; requestIds: string[] }
   /** A `control_response` ack for a control request WE sent (set_model / rewind_conversation).
    *  `payload` is the CLI's nested `response` object when present (e.g. rewind's
    *  `{rewound, prefillText, precedingAssistantUuid, error?}`). */
@@ -410,6 +468,9 @@ export type ChatEvent =
   /** The server's fresh-session branch guard reporting what it did to the working tree.
    *  `warn` for a refusal, `info` for a move it made. See `fromMeta`. */
   | { kind: 'branch-start'; tone: 'info' | 'warn'; message: string }
+  /** A turn moved to another model or account, or the move stopped (`system/dc_fallback`, plan
+   *  gemini-esitlik C5). Drawn as one grey line where it happened (Banners `FallbackLine`). */
+  | { kind: 'fallback'; frame: FallbackWire }
   | { kind: 'ignored'; rawType: string };
 
 // ─── Render urgency ───────────────────────────────────────────────────────────────
@@ -933,6 +994,13 @@ function fromAssistant(obj: Record<string, unknown>): ChatEvent {
   return ignored('assistant:' + (blockType ?? 'unknown'));
 }
 
+/**
+ * How the server's live browser frame starts on the wire: `JSON.stringify({ type: '_meta',
+ * ...frame })` with the frame's `subtype` first (src/server/browser-mirror.ts). A fast path only:
+ * a frame written any other way still parses the long way.
+ */
+export const BROWSER_FRAME_PREFIX = '{"type":"_meta","subtype":"browser_frame"';
+
 /** How Claude Code opens the summary message a compaction leaves behind (CLI 2.1.261). Live
  *  frames carry only `isSynthetic` beside it; the transcript adds `isCompactSummary`. */
 export const COMPACT_SUMMARY_PREFIX = 'This session is being continued from a previous conversation';
@@ -1145,6 +1213,13 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
     const text = str(obj.text);
     return text ? { kind: 'prompt-echo', text } : ignored('_meta:prompt_echo');
   }
+  // Read strictly: anything but a list of ids is dropped, so a malformed frame never clears a
+  // card the CLI still waits on.
+  if (subtype === 'open_requests') {
+    const ids = obj.requestIds;
+    if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) return ignored('_meta:open_requests');
+    return { kind: 'open-requests', requestIds: ids as string[] };
+  }
   // The user signed into another Claude account (server-detected — claude-auth-watch.ts).
   // `restart` and `loggedIn` are read STRICTLY: anything that is not a literal `true` /
   // boolean is the conservative answer, because the fallback for both is "do nothing to a
@@ -1165,6 +1240,7 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
         nudgeAt: typeof st.nudgeAt === 'number' && st.nudgeAt > 0 ? st.nudgeAt : 300_000,
         hardAt: typeof st.hardAt === 'number' && st.hardAt > 0 ? st.hardAt : 650_000,
         remindEvery: typeof st.remindEvery === 'number' && st.remindEvery > 0 ? st.remindEvery : 100_000,
+        chosen: st.chosen === true,
       },
     };
   }
@@ -1206,7 +1282,8 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
           const o = r && typeof r === 'object' ? r as Record<string, unknown> : null;
           const id = str(o?.id);
           const why = str(o?.why);
-          return id && why ? [{ id, why }] : [];
+          const until = typeof o?.until === 'number' && Number.isFinite(o.until) ? o.until : undefined;
+          return id && why ? [{ id, why, ...(until === undefined ? {} : { until }) }] : [];
         })
       : undefined;
     const reason = obj.reason;
@@ -1215,7 +1292,7 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
       switched: obj.switched === true,
       reason: reason === 'limit_near' || reason === 'limit_hit' || reason === 'limit_known'
         || reason === 'needs_relogin' || reason === 'all_exhausted' || reason === 'stayed_put'
-        || reason === 'switch_stalled' || reason === 'come_home' || reason === 'resumed_at_reset'
+        || reason === 'switch_stalled' || reason === 'come_home' || reason === 'resumed_at_reset' || reason === 'all_near'
         ? reason
         : 'auto_switch_disabled',
       accountId: str(obj.accountId) ?? '',
@@ -1337,12 +1414,47 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
     const width = typeof obj.width === 'number' && obj.width > 0 ? obj.width : 0;
     const height = typeof obj.height === 'number' && obj.height > 0 ? obj.height : 0;
     if (!data || !width || !height) return ignored('_meta:browser_frame');
+    const md = isRecord(obj.metadata) ? obj.metadata : null;
+    const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+    const metadata = md ? { deviceWidth: num(md.deviceWidth, width), deviceHeight: num(md.deviceHeight, height), offsetTop: num(md.offsetTop, 0), pageScaleFactor: num(md.pageScaleFactor, 1) || 1 } : undefined;
     return {
       kind: 'browser-frame',
-      frame: { data, width, height, url: str(obj.url) ?? '', title: str(obj.title) ?? '', at: typeof obj.at === 'number' ? obj.at : 0 },
+      frame: { data, width, height, url: str(obj.url) ?? '', title: str(obj.title) ?? '', at: typeof obj.at === 'number' ? obj.at : 0, ...(metadata ? { metadata } : {}) },
+      ...(obj.source === 'panel' ? { source: 'panel' as const } : {}),
     };
   }
+  if (subtype === 'browser_pointer') {
+    const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+    const kind = obj.kind === 'click' || obj.kind === 'type' ? obj.kind : null;
+    if (!kind || !fin(obj.x) || !fin(obj.y) || !fin(obj.vw) || !fin(obj.vh) || obj.vw <= 0 || obj.vh <= 0) return ignored('_meta:browser_pointer');
+    const b = Array.isArray(obj.box) && obj.box.length === 4 && obj.box.every(fin) ? obj.box as [number, number, number, number] : null;
+    return { kind: 'browser-pointer', pointer: { kind, x: obj.x, y: obj.y, box: b, vw: obj.vw, vh: obj.vh, secret: obj.secret === true, at: Date.now() } };
+  }
   if (subtype === 'browser_state') {
+    if (obj.source === 'panel') {
+      const s = obj.state;
+      if (s !== 'idle' && s !== 'starting' && s !== 'live' && s !== 'closed' && s !== 'failed') return ignored('_meta:browser_state');
+      const acting = isRecord(obj.superActing) && typeof obj.superActing.at === 'number' ? { verb: plainLine(obj.superActing.verb, 60), at: obj.superActing.at } : undefined;
+      const tabs = Array.isArray(obj.tabs)
+        ? obj.tabs.slice(0, 40).filter((t): t is Record<string, unknown> => isRecord(t) && typeof t.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(t.id))
+          .map((t) => ({ id: t.id as string, url: plainLine(t.url, 2048), title: plainLine(t.title) }))
+        : undefined;
+      const opened = isRecord(obj.opened) && typeof obj.opened.at === 'number' ? { at: obj.opened.at, show: obj.opened.show === true } : undefined;
+      return {
+        kind: 'panel-browser-state',
+        state: {
+          state: s,
+          ...(typeof obj.reason === 'string' ? { reason: plainLine(obj.reason, 40) } : {}),
+          ...(typeof obj.title === 'string' ? { title: plainLine(obj.title) } : {}),
+          ...(typeof obj.url === 'string' ? { url: plainLine(obj.url, 2048) } : {}),
+          ...(acting ? { superActing: acting } : {}),
+          ...(tabs ? { tabs } : {}),
+          ...(typeof obj.tab === 'string' && tabs?.some((t) => t.id === obj.tab) ? { tab: obj.tab } : {}),
+          ...(typeof obj.fluid === 'boolean' ? { fluid: obj.fluid } : {}),
+          ...(opened ? { opened } : {}),
+        },
+      };
+    }
     return obj.state === 'closed' ? { kind: 'browser-closed' } : ignored('_meta:browser_state');
   }
   // A spoken owner message to the Super Agent was written / its turn ended (K1).
@@ -1350,6 +1462,38 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
   if (subtype === 'voice_turn_end') return { kind: 'voice-turn', open: false };
   return ignored('_meta:' + (subtype ?? 'unknown'));
 }
+
+// ─── the C5 fallback frame (plan gemini-esitlik) ────────────────────────────────────
+
+/** The C5 frame as the chat receives it (`system` / `dc_fallback`). */
+export interface FallbackSide { model: string; effort: string | null; account: string | null }
+export interface FallbackWire {
+  reason: 'capacity' | 'limit';
+  from: FallbackSide;
+  to: FallbackSide | null;
+  ranTools: string[];
+  /** The adapter's own sentence, when the frame carries one: it wins over the words below. */
+  text?: string;
+}
+
+/** A frame object read off the wire, or null when it is not a C5 fallback frame. */
+export function fallbackOf(obj: Record<string, unknown>): FallbackWire | null {
+  if (obj.type !== 'system' || obj.subtype !== 'dc_fallback') return null;
+  if (obj.reason !== 'capacity' && obj.reason !== 'limit') return null;
+  const side = (s: unknown): FallbackSide | null => {
+    if (!s || typeof s !== 'object') return null;
+    const r = s as Record<string, unknown>;
+    if (typeof r.model !== 'string') return null;
+    return { model: r.model, effort: typeof r.effort === 'string' ? r.effort : null, account: typeof r.account === 'string' ? r.account : null };
+  };
+  const from = side(obj.from);
+  if (!from) return null;
+  const to = obj.to === null ? null : side(obj.to);
+  if (obj.to !== null && !to) return null;
+  const ranTools = Array.isArray(obj.ranTools) ? obj.ranTools.filter((x): x is string => typeof x === 'string') : [];
+  return { reason: obj.reason, from, to, ranTools, ...(typeof obj.text === 'string' && obj.text.trim() ? { text: obj.text.trim() } : {}) };
+}
+
 
 // ─── system (init, or noise) ────────────────────────────────────────────────────────
 
@@ -1370,6 +1514,10 @@ function fromSystem(obj: Record<string, unknown>): ChatEvent {
       preTokens: num(meta.pre_tokens),
       postTokens: num(meta.post_tokens),
     };
+  }
+  if (subtype === 'dc_fallback') {
+    const frame = fallbackOf(obj);
+    return frame ? { kind: 'fallback', frame } : ignored('system:dc_fallback');
   }
   if (subtype === 'status' && obj.status === 'compacting') return { kind: 'compact-start' };
   if (subtype === 'status' && typeof obj.compact_result === 'string' && obj.compact_result !== 'success') {

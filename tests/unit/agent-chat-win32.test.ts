@@ -47,8 +47,10 @@ describe('chatSpawnCommand', () => {
 
   it('win32: no shell, argv intact, not detached, hidden', () => {
     const argv = ['-p', '--append-system-prompt-file', 'C:\\Users\\John Smith\\Temp\\b.md', '--model', 'opus'];
-    const c = chatSpawnCommand({ argv, script, platform: 'win32', shell: '/bin/zsh' });
-    expect(c.args).toEqual(argv);
+    const claude = { file: 'C:\\Users\\me\\.local\\bin\\claude.exe', args: ['--settings', 'C:\\s.json', ...argv] };
+    const c = chatSpawnCommand({ argv, script, platform: 'win32', shell: '/bin/zsh', claude });
+    expect(c.args).toEqual(claude.args);
+    expect(c.file).toBe(claude.file);
     expect(c.file).not.toMatch(/zsh|sh$/);
     expect(c.detached).toBe(false);
     expect(c.windowsHide).toBe(true);

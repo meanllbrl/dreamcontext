@@ -26,8 +26,8 @@ import { githubErrorPayload } from '../../lib/git-sync/failure.js';
 import { publishApp, PublishError, RESHARE_OK } from '../../lib/apps/share/publish.js';
 import { mintPublishGrant } from '../../lib/apps/share/publish-grant.js';
 import { peekAppGrant, takeAppGrant, type AppAction, type TakeResult } from '../../lib/apps/share/app-grant.js';
-import { openAppRequest, requestLogoBytes, requestSessionsOf, type ActionPlan } from '../../lib/apps/share/app-request.js';
-import { buildInstallPlan, inviteWarnList, updateStillBound } from '../../lib/apps/share/app-plan.js';
+import { requestLogoBytes, type ActionPlan } from '../../lib/apps/share/app-request.js';
+import { inviteBlocks, updateStillBound } from '../../lib/apps/share/app-plan.js';
 import { parseAppRepoRef } from '../../lib/apps/share/host.js';
 import { clearSharedCache, listShared, sharedWaiting } from '../../lib/apps/share/shared.js';
 import { clearInvitersCache } from '../../lib/apps/share/inviters.js';
@@ -102,7 +102,7 @@ function realRoot(p: string): string {
 
 function sendFailure(res: ServerResponse, e: unknown): void {
   if (e instanceof PublishError) { sendJson(res, e.code === 'gate_blocked' ? 422 : 409, { error: e.code, message: e.message, ...(e.report ? { report: e.report } : {}) }); return; }
-  if (e instanceof InstallError) { sendJson(res, 409, { error: e.code, message: e.message, ...(e.report ? { report: e.report } : {}) }); return; }
+  if (e instanceof InstallError) { sendJson(res, 409, { error: e.code, message: e.message, ...(e.report ? { report: e.report } : {}), ...(e.detail ?? {}) }); return; }
   if (e instanceof HostError) {
     // C5: a GitHub sign-in problem carries its kind and whether one Reconnect click fixes it.
     const gh = e.code === 'github_auth' ? githubErrorPayload('auth', 'global')
@@ -370,10 +370,10 @@ function failureReason(e: unknown): string {
 /**
  * The spend of an invitation install (K2, S1): the grant is the owner's yes to THIS invitation.
  * It is accepted only when its id and repo id still match one addressed to the signed-in account;
- * then the content is read like any preview. The install runs only when nothing on the warn list
- * shows (MCP servers, risky actions, a package problem, a gate block); otherwise nothing is
- * installed, the invitation stays accepted (read only), and a normal sha-bound card opens in the
- * same chat with exactly those facts.
+ * then the content is read like any preview and installed. MCP servers and risky actions open no
+ * second card (owner, 2026-11-26, superseding K2: "Kalksın, kullanım anındaki onay yeter"): each
+ * still asks him when it is used. Only what can never install (a gate block, a package problem)
+ * stops it: nothing is installed and the invitation stays accepted (read only).
  */
 async function spendInviteInstall(req: IncomingMessage, res: ServerResponse, held: Held, invite: Extract<ActionPlan['body'], { action: 'install-invite' }>, projectRoot: string, settingsOf: (rec: AppRecord) => number): Promise<void> {
   const home = appsHomeDir();
@@ -394,15 +394,12 @@ async function spendInviteInstall(req: IncomingMessage, res: ServerResponse, hel
     }
     const pv = await previewInstall({ home, projectRoot, ref: invite.fullName, host });
     if (pv.repoId !== invite.repoId) { held.done(false); sendError(res, 409, 'stale_request', `The repo behind that invitation changed: nothing was installed. ${ASK_AGAIN}`); return; }
-    const warn = inviteWarnList(pv);
-    if (warn.length) {
-      // The yes covered the acceptance; what the content holds needs its own look. The spend
-      // carries what it held back, so the card reads "accepted, not installed", never "installed".
-      held.done(true, invite.fullName, warn.join('; '));
-      if (!pv.gate.ok) { sendJson(res, 409, { error: 'gate_blocked', message: `The invitation is accepted, but this app holds something an app may not, so nothing was installed: ${warn.join('; ')}.` }); return; }
-      const built = await buildInstallPlan({ home, vault, contextRoot: '', projectRoot }, invite.fullName, { config: invite.config });
-      const out = openAppRequest({ plan: built.plan, stillFresh: built.stillFresh, agentSessions: held.requestId ? requestSessionsOf(held.requestId) : [] });
-      sendJson(res, 200, { ok: false, needsLook: true, accepted: true, warn, request: out.id, state: out.state, proposal: out.proposalId });
+    const blocks = inviteBlocks(pv);
+    if (blocks.length) {
+      // The yes covered the acceptance; the spend carries what it held back, so the card reads
+      // "accepted, not installed", never "installed".
+      held.done(true, invite.fullName, blocks.join('; '));
+      sendJson(res, 409, { error: 'gate_blocked', message: `The invitation is accepted, but this app cannot be installed, so nothing was installed: ${blocks.join('; ')}.` });
       return;
     }
     const { rec, renamed } = await trackInstall(invite.fullName, () => installApp({ home, projectRoot, vault, previewId: pv.previewId, sha: pv.sha, config: invite.config }), settingsOf);
@@ -640,16 +637,18 @@ export async function handleUninstall(req: IncomingMessage, res: ServerResponse,
   } catch (e) { sendFailure(res, e); }
 }
 
-export async function handleTrashList(req: IncomingMessage, res: ServerResponse, _p: Params, contextRoot: string): Promise<void> {
+export async function handleTrashList(req: IncomingMessage, res: ServerResponse, _p: Params, _contextRoot: string): Promise<void> {
   if (!requireLocalDesktop(req, res)) return;
-  sendJson(res, 200, { trash: listTrash(appsHomeDir(), realRoot(projectRootOf(contextRoot))) });
+  // Mac-wide (apps-tek-yer D9): each entry names the project it goes back to.
+  sendJson(res, 200, { trash: listTrash(appsHomeDir()) });
 }
 
-export async function handleTrashRestore(req: IncomingMessage, res: ServerResponse, _p: Params, contextRoot: string): Promise<void> {
+export async function handleTrashRestore(req: IncomingMessage, res: ServerResponse, _p: Params, _contextRoot: string): Promise<void> {
   if (!ownerOnly(req, res)) return;
   const b = (await parseJsonBody(req)) ?? {};
   const id = String(b.id ?? '');
-  const mine = listTrash(appsHomeDir(), realRoot(projectRootOf(contextRoot))).some((t) => t.id === id);
-  if (!mine) { sendError(res, 404, 'not_in_trash', 'No such app in this project\'s trash.'); return; }
-  try { const rec = restoreFromTrash(appsHomeDir(), id); clearSharedCache(); sendJson(res, 200, { ok: true, slug: rec.slug }); } catch (e) { sendFailure(res, e); }
+  // Any entry from the owner's page: it goes back to its own project (C9).
+  const known = listTrash(appsHomeDir()).some((t) => t.id === id);
+  if (!known) { sendError(res, 404, 'not_in_trash', 'No such app in the trash.'); return; }
+  try { const rec = restoreFromTrash(appsHomeDir(), id); clearSharedCache(); sendJson(res, 200, { ok: true, slug: rec.slug, vault: rec.vault }); } catch (e) { sendFailure(res, e); }
 }

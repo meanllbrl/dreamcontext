@@ -175,15 +175,16 @@ function RunningRow({ r, now }: { r: RunningAutomation; now: number }) {
   );
 }
 
-/** A task job waiting on the owner: opens the task, where its buttons are (AI Team v2 C2). */
+/** A task job waiting on the owner: opens the task, where its buttons are (AI Team v2 C2). A stuck
+ *  brain sync (no task) opens its project, where `brain sync` says why. */
 function TaskRow({ r, now }: { r: OwnerTaskRow; now: number }) {
   return (
     <li className="dc-inbox__row" data-kind="task" data-task-kind={r.kind}>
       <button
         type="button"
         className="dc-inbox__main"
-        onClick={() => openLink(buildAppLink({ kind: 'page', vault: r.vault, page: 'tasks', id: r.task }))}
-        title={`Open this task in ${r.vault}`}
+        onClick={() => openLink(buildAppLink(r.task ? { kind: 'page', vault: r.vault, page: 'tasks', id: r.task } : { kind: 'project', vault: r.vault }))}
+        title={r.task ? `Open this task in ${r.vault}` : `Open ${r.vault}`}
       >
         <span className="dc-inbox__icon dc-inbox__icon--task" aria-hidden>●</span>
         <span className="dc-inbox__body">

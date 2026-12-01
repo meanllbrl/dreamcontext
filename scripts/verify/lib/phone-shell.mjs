@@ -89,8 +89,9 @@ export async function newChat(p, vault) {
   await p.getByTestId('drawer-new-window').click();
 }
 
-/** The handed-over project's one row on a device shell: its Super Agent (a chat row by title). */
-export const superRow = (p, vault = 'proj') => chatRow(p, vault, 'Super Agent');
+/** The project's Super Agent row on a device shell. A phone or tablet lists it as a chat row
+ *  titled "Super Agent" (drawerModel deviceChildren); the desktop sidebar has `drawer-super-row`. */
+export const superRow = (p, vault = 'proj') => projRow(p, vault).locator('[data-testid="drawer-super-row"], [data-testid="drawer-chat-row"][data-chat-id^="super:"]');
 
 /** How many Super rows the drawer lists for `vault` (opening and expanding it first). */
 export async function superRows(p, vault = 'proj') {
@@ -110,7 +111,7 @@ export async function drawerShape(p, vault = 'proj') {
   await expand(p, vault);
   return p.evaluate((v) => {
     const el = document.querySelector(`[data-drawer-project="${v}"]`);
-    const rows = [...(el?.querySelectorAll('[data-testid="drawer-chat-row"]') ?? [])].map((r) => {
+    const rows = [...(el?.querySelectorAll('[data-testid="drawer-chat-row"], [data-testid="drawer-super-row"]') ?? [])].map((r) => {
       const text = (r.textContent || '').replace(/\s+/g, ' ').trim();
       return { kind: /^Super Agent/.test(r.querySelector('.ns-dr-t')?.textContent ?? '') ? 'super' : 'chat', id: r.getAttribute('data-chat-id'), state: r.getAttribute('data-state'), text, h: Math.round(r.getBoundingClientRect().height) };
     });

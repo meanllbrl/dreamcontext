@@ -83,7 +83,7 @@ export function registerWindowCommand(program: Command): void {
     .description('Open a new chat as a tab of the focused pane, or beside it with --split')
     .option('--prompt <text>', 'First message to send')
     .option('--mode <mode>', 'basic | plan | develop', 'basic')
-    .option('--model <id>', 'Model id or alias (e.g. opus, sonnet, claude-opus-5-5)')
+    .option('--model <id>', 'Model id or alias, e.g. opus (the list: dreamcontext models)')
     .option('--effort <level>', 'low | medium | high | xhigh | max')
     .option('--split', 'Open it in a new pane beside the focused one (side by side)')
     .option('--terminal', 'A terminal tab instead of a chat')

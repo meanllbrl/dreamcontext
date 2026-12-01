@@ -104,6 +104,28 @@ export function isChatReply(a: Pick<Attachment, 'kind' | 'text'>): boolean {
   return a.kind === 'about' && (a.text ?? '').startsWith('> ');
 }
 
+/** The block a whiteboard element's chip carries: `[Board element <id> on <board>: …]`. */
+export const BOARD_ELEMENT_RE = /^\[Board element ([^\s\]]+) on ([^\s:\]]+):/;
+
+/** The block ONE chip carries for several board elements picked together (a box drag, shift, a
+ *  group): `[Board elements on <board>: <id>=<label>; <id>=<label> "37 shapes"]`. Every id and its
+ *  words stay in the block, so the agent loses nothing; the chip reads the quoted count. */
+export const BOARD_GROUP_RE = /^\[Board elements on ([^\s:\]]+): /;
+
+/** The elements a group block names, in its order (null: not a group block). */
+export function boardGroupItems(text: string): { id: string; label: string }[] | null {
+  const head = BOARD_GROUP_RE.exec(text);
+  if (!head) return null;
+  const end = text.lastIndexOf(' "');
+  const body = text.slice(head[0].length, end > head[0].length ? end : text.length);
+  const out: { id: string; label: string }[] = [];
+  for (const part of body.split('; ')) {
+    const eq = part.indexOf('=');
+    if (eq > 0) out.push({ id: part.slice(0, eq), label: part.slice(eq + 1) });
+  }
+  return out;
+}
+
 /** What a ref names, for "the same target twice": `note:n7`, `item:q-1`, `reply:k3f9q0`, a chat
  *  reply's `quote:> …`. */
 export function refKey(att: Pick<Attachment, 'text'>): string | null {
@@ -116,6 +138,11 @@ export function refKey(att: Pick<Attachment, 'text'>): string | null {
   if (r) return `reply:${r[1]}${text.slice(r[0].length)}`;
   const c = ABOUT_CARD_RE.exec(text);
   if (c) return `card:${c[1]}${text.slice(c[0].length)}`;
+  // A whiteboard element the owner selected (the board's composer): the element is the target.
+  const el = BOARD_ELEMENT_RE.exec(text);
+  if (el) return `el:${el[2]}/${el[1]}`;
+  const grp = BOARD_GROUP_RE.exec(text);
+  if (grp) return `els:${grp[1]}/${(boardGroupItems(text) ?? []).map((x) => x.id).sort().join(',')}`;
   // A normal chat's ↩: the quote is the target (the same message twice is one chip).
   return text.startsWith('> ') ? `quote:${text}` : null;
 }
@@ -171,6 +198,24 @@ export function parseRefTokens(draft: string): RefTokenSpan[] {
 
 /** A token read as plain text: its glyph and name, delimiters and id gone. */
 const asText = (t: Pick<RefTokenSpan, 'glyph' | 'label'>) => `${t.glyph === GLYPH_IMAGE ? '🖼' : t.glyph} ${t.label.replace(/\u00A0/g, ' ')}`;
+/**
+ * The ONE place a token no chip claims is decided (reconcile and paste both come here). With
+ * `mint`, a picture's token (any inline chip: picture, file, folder…) becomes a new chip that
+ * says it is not attached, never its glyph and name as his words: "🖼 Screenshot…" once went to
+ * the Super as text with no picture (owner report 2026-11-24). The send refuses that chip, so he
+ * is told. Without `mint`, or for an About line, it reads as text as before.
+ */
+function unclaimed(t: RefTokenSpan, mint?: () => string): { rep: string; chip?: Attachment } {
+  if (!mint || t.glyph !== GLYPH_IMAGE) return { rep: asText(t) };
+  const name = t.label.replace(/\u00A0/g, ' ');
+  const chip: Attachment = { id: mint(), kind: LOST_FILE_RE.test(name) ? 'file' : 'image', name, inline: true, failed: true, chip: t.label };
+  return { rep: refToken(chip), chip };
+}
+
+/** A lost chip's name that ends in a non-picture extension is a file; anything else (a clipped
+ *  name included) reads as a picture. */
+const LOST_FILE_RE = /\.(?!(?:png|jpe?g|gif|webp|bmp|svg|heic)$)[A-Za-z0-9]{1,8}$/i;
+
 /** Stray token characters (a delimiter or id digit outside any token) never reach the wire. */
 const stripStray = (s: string) => s.replace(/[\u2068\u2069\u2061-\u2064]/g, '');
 
@@ -343,30 +388,44 @@ function damageEdits(text: string, from: number, to: number): Array<Edit & { ids
  * autocorrect, a paste already sanitised, an external adoption). Each well-formed token is matched
  * by id to a staged token ref, an About line or an inline picture (`pending` ones are skipped:
  * their tokens are not in yet); a token
- * no ref claims becomes plain text; a damaged token's remains go whole (and its ref with them);
+ * no ref claims becomes plain text, except a picture's token when `mint` is given: that one
+ * becomes a new not-attached chip (`lost`, for the caller to stage); a damaged token's remains go whole (and its ref with them);
  * a staged ref with no token is `dropped` (the caller keeps it in `recent`). `caret` follows.
  */
 export function reconcileRefs(
-  draft: string, staged: readonly Attachment[], caret = draft.length,
-): { draft: string; caret: number; keep: Attachment[]; dropped: Attachment[] } {
+  draft: string, staged: readonly Attachment[], caret = draft.length, opts: { mint?: () => string; recent?: readonly Attachment[] } = {},
+): { draft: string; caret: number; keep: Attachment[]; dropped: Attachment[]; lost: Attachment[]; restore: Attachment[] } {
   const abouts = staged.filter((a) => isTokenRef(a) && !a.pending);
   const byId = new Map(abouts.map((a) => [refTokenId(a), a] as const));
   const spans = parseRefTokens(draft);
   const edits: Edit[] = [];
   const keep: Attachment[] = [];
+  const lost: Attachment[] = [];
+  const restore: Attachment[] = [];
+  const pendingIds = new Set(staged.filter((a) => isTokenRef(a) && a.pending).map(refTokenId));
+  const recentById = new Map((opts.recent ?? []).filter(isTokenRef).map((a) => [refTokenId(a), a] as const));
   let pos = 0;
   for (const t of spans) {
     edits.push(...damageEdits(draft, pos, t.start));
     const att = byId.get(t.id);
+    const back = !att && !pendingIds.has(t.id) ? recentById.get(t.id) : undefined;
     if (att && !keep.includes(att)) keep.push(att);
-    else edits.push({ s: t.start, e: t.end, rep: asText(t) });
+    // A chip cut and brought back (an undo) is staged again whole, path included.
+    else if (back && !restore.includes(back)) restore.push(back);
+    else if (!att && !pendingIds.has(t.id) && !recentById.has(t.id) && opts.mint) {
+      // A picture's token whose chip is gone (its text was carried to another conversation, or
+      // put back without it): a not-attached chip, never words (`unclaimed`).
+      const u = unclaimed(t, opts.mint);
+      if (u.chip) lost.push(u.chip);
+      edits.push({ s: t.start, e: t.end, rep: u.rep });
+    } else edits.push({ s: t.start, e: t.end, rep: asText(t) });
     pos = t.end;
   }
   edits.push(...damageEdits(draft, pos, draft.length));
   const dropped = abouts.filter((a) => !keep.includes(a));
-  if (!edits.length) return { draft, caret, keep, dropped };
+  if (!edits.length) return { draft, caret, keep, dropped, lost, restore };
   const done = applyEdits(draft, edits, caret);
-  return { draft: done.text, caret: done.caret, keep, dropped };
+  return { draft: done.text, caret: done.caret, keep, dropped, lost, restore };
 }
 
 /** What a paste does to the chips. */
@@ -379,6 +438,8 @@ export interface PasteResult {
   flash: string[];
   /** A pasted chip would have passed the hidden MAX_MESSAGE_REFS ceiling: it became text (no notice). */
   max: boolean;
+  /** Not-attached chips for pictures from another conversation (`mint` given): the caller stages them. */
+  lost: Attachment[];
 }
 
 /**
@@ -391,7 +452,7 @@ export interface PasteResult {
  */
 export function sanitizePaste(
   pasted: string,
-  ctx: { draft: string; selStart: number; selEnd: number; staged: readonly Attachment[]; recent: readonly Attachment[] },
+  ctx: { draft: string; selStart: number; selEnd: number; staged: readonly Attachment[]; recent: readonly Attachment[]; mint?: () => string },
 ): PasteResult {
   const spans = parseRefTokens(pasted);
   const outsideSpans = parseRefTokens(ctx.draft).filter((t) => t.end <= ctx.selStart || t.start >= ctx.selEnd);
@@ -404,6 +465,7 @@ export function sanitizePaste(
   let count = outsideSpans.filter((t) => isAbout.has(t.id)).length + abouts.filter((a) => a.kind === 'about' && a.pending).length;
   const seen = new Set<string>();
   const restore: Attachment[] = [];
+  const lost: Attachment[] = [];
   const flash: string[] = [];
   let max = false;
   let text = '';
@@ -417,6 +479,15 @@ export function sanitizePaste(
     if (dup) {
       const same = abouts.find((a) => refTokenId(a) === t.id) ?? (key ? outsideRefs.find((a) => refKey(a) === key) : undefined);
       if (same && !flash.includes(same.id)) flash.push(same.id);
+      // A chip from no ref of this conversation (cut in another chat) and not a copy of one
+      // already here: a picture stays a not-attached chip (`unclaimed`), never words. A copy of a
+      // chip already in the box reads as text: its picture goes once.
+      if (!cand && !same && !outsideIds.has(t.id) && !seen.has(t.id)) {
+        const u = unclaimed(t, ctx.mint);
+        if (u.chip) { lost.push(u.chip); seen.add(t.id); }
+        text += u.rep;
+        continue;
+      }
       text += asText(t);
       continue;
     }
@@ -428,7 +499,7 @@ export function sanitizePaste(
     text += pasted.slice(t.start, t.end);
   }
   text += stripStray(pasted.slice(pos));
-  return { text, restore, flash, max };
+  return { text, restore, flash, max, lost };
 }
 
 /** What a chip reads for a ref the window reads back from a sent message. */

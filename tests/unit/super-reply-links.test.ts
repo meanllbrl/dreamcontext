@@ -193,7 +193,7 @@ describe('the bubble and the queue draw a reply as a strip', () => {
     // The answer's markdown needs the app's theme; its row attributes are pinned in the source.
     expect(read('dashboard/src/components/sleepy/chat/TranscriptItem.tsx'))
       .toMatch(/className="chat-msg-assistant-row" data-done=\{item\.done\} data-item-id=\{item\.id\} data-reply-grp=\{replyGroup\}/);
-    for (const f of ['ToolCard.tsx', 'ToolRunCard.tsx', 'DreamActionCard.tsx', 'molecules.tsx']) {
+    for (const f of ['ToolCard.tsx', 'DreamActionCard.tsx', 'molecules.tsx']) {
       expect(read(`dashboard/src/components/sleepy/chat/${f}`)).toContain('data-reply-grp={replyGroup}');
     }
   });

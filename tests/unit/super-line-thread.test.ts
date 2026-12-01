@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { ChatItem } from '../../dashboard/src/components/sleepy/chatSession.js';
-import { lineThread } from '../../dashboard/src/components/sleepy/super/lineThread.js';
+import { CLOCK_SKEW_MS, earlierNeeded, lineThread } from '../../dashboard/src/components/sleepy/super/lineThread.js';
 import { threadKeyOf, type ThreadKey } from '../../dashboard/src/components/sleepy/super/superHandover.js';
 import { msgRef } from '../../dashboard/src/lib/superTypes.js';
 
@@ -94,6 +94,35 @@ describe('M2: refs resolve to distinct messages by arrival', () => {
     expect(ids(lineThread(conv, key({ refs: [{ ref: msgRef('ok'), at: 31_000 }] }), [], SUPER))).toEqual(['b', 'tb']);
   });
 
+  it('a link made after his message arrived (an `--origin` or `note link` in a later turn) still finds it', () => {
+    // Field 2026-11-20: his message at 1000, the line noted with --origin twelve minutes later.
+    const first = 'The memory regression: the Orbit Super picked the wrong skill';
+    const follow = 'A second example: the Atlas skill was not found either';
+    const conv = [
+      user('u1', first, 1000), say('t1', '<!-- re:' + msgRef(first) + ' -->\nDoc is on it.', 1100, [msgRef(first)]),
+      user('u2', follow, 300_000), say('t2', '<!-- re:' + msgRef(follow) + ' -->\nAdded to the same job.', 300_100, [msgRef(follow)]),
+      user('u3', 'unrelated: the weekly numbers?', 400_000), say('t3', 'Here.', 400_100),
+    ];
+    const late = 1000 + 12 * 60_000 + 60_000;
+    expect(ids(lineThread(conv, key({ refs: [{ ref: msgRef(first), at: late }] }), [], SUPER))).toEqual(['t1', 'u1']);
+    // The Super tied his follow-up later still: both messages and both answers.
+    const both = lineThread(conv, key({ refs: [{ ref: msgRef(first), at: late }, { ref: msgRef(follow), at: 500_000 }] }), [], SUPER);
+    expect(ids(both)).toEqual(['t1', 't2', 'u1', 'u2']);
+    expect(both.count).toBe(4);
+  });
+
+  it('a late link takes the newest identical message before it, never one after it', () => {
+    const conv = [user('a', 'ok', 1000), user('b', 'ok', 2_000_000), user('c', 'ok', 9_000_000)];
+    expect(ids(lineThread(conv, key({ refs: [{ ref: msgRef('ok'), at: 5_000_000 }] }), [], SUPER))).toEqual(['b']);
+    // A second, late link to a message already taken names nothing more: never an older twin.
+    const twice = [user('old', 'devam', 1000), say('to', 'Old job.', 1100), user('new', 'devam', 2_000_000), say('tn', 'Going on.', 2_000_100)];
+    expect(ids(lineThread(twice, key({ refs: [{ ref: msgRef('devam'), at: 2_000_000 }, { ref: msgRef('devam'), at: 3_000_000 }] }), [], SUPER))).toEqual(['new', 'tn']);
+    // Two late links, one after each "devam": each its own.
+    expect(ids(lineThread(twice, key({ refs: [{ ref: msgRef('devam'), at: 500_000 }, { ref: msgRef('devam'), at: 3_000_000 }] }), [], SUPER))).toEqual(['new', 'old', 'tn', 'to']);
+    // Nothing before it: nothing (a wrong message is worse than a missing one).
+    expect(ids(lineThread([user('c', 'ok', 9_000_000)], key({ refs: [{ ref: msgRef('ok'), at: 5_000_000 }] }), [], SUPER))).toEqual([]);
+  });
+
   it('a replay with no times: a line holding only some of a ref\'s pairs matches none', () => {
     const conv = [user('hist-1', 'devam', 0), say('hist-2', 'Going on.', 0), user('hist-5', 'devam', 0), say('hist-6', 'Again.', 0)];
     expect(ids(lineThread(conv, key({ refs: [{ ref: msgRef('devam'), at: 500_000 }] }), [], SUPER))).toEqual([]);
@@ -157,5 +186,23 @@ describe('the empty state (criterion 3)', () => {
     const t = lineThread(conv, key({ note: 'n42', refs: [{ ref: 'abc123', at: 5 }] }), [], SUPER);
     expect(t.empty).toBe(true);
     expect(t.count).toBe(0);
+  });
+});
+
+describe('ajanda-baglar: a line whose messages predate a handoff', () => {
+  it('earlierNeeded names the oldest missing pair\'s time; null when every ref is here or there are none', () => {
+    const conv = [user('a', 'start the orbit job', 9_000_000), say('ta', 'Started.', 9_000_100)];
+    expect(earlierNeeded(conv, { refs: [] })).toBeNull();
+    expect(earlierNeeded(conv, { refs: [{ ref: msgRef('start the orbit job'), at: 9_000_000 }] })).toBeNull();
+    expect(earlierNeeded(conv, { refs: [{ ref: msgRef('older ask'), at: 5_000_000 }, { ref: msgRef('even older'), at: 4_000_000 }, { ref: msgRef('start the orbit job'), at: 9_000_000 }] }))
+      .toBe(4_000_000 - CLOCK_SKEW_MS);
+  });
+
+  it('with the earlier conversation in front, the thread holds the old message and its answer, never the unrelated rest', () => {
+    const earlier = [user('e1', 'redesign the question card', 1_000_000), say('et1', 'Mockups coming.', 1_000_100), user('e2', 'unrelated: numbers?', 2_000_000), say('et2', 'Here.', 2_000_100)];
+    const now = [user('n1', 'how does the agenda filter work?', 9_000_000), say('nt1', 'Looking.', 9_000_100)];
+    const k = key({ note: 'n7', refs: [{ ref: msgRef('redesign the question card'), at: 1_000_000 }] });
+    expect(lineThread(now, k, [], SUPER).empty).toBe(true);
+    expect(ids(lineThread([...earlier, ...now], k, [], SUPER))).toEqual(['e1', 'et1']);
   });
 });

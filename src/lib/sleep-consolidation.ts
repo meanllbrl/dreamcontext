@@ -41,6 +41,9 @@ export interface SessionRecord {
    *  (enforced by `upsertSessionOnStop`). Absent on human sessions and on records written
    *  before the marker existed. See `src/lib/session-origin.ts`. */
   spawn?: SpawnMarker;
+  /** The registry id of the tool that ran the session (plan gemini-esitlik D15: sleep reads any
+   *  tool's session through the neutral history). Absent on records written before it was kept. */
+  tool?: string;
 }
 
 /** Current scoring generation stamped onto every newly-scored session.
@@ -173,6 +176,11 @@ export interface SleepState {
   dashboard_changes: DashboardChange[];
   compaction_log: CompactionRecord[];
   recall_mode: 'haiku' | 'raw' | 'hybrid' | 'off';
+  /**
+   * The question field (doc2query): judged recall's keyword search also matches each file's "needed
+   * when" lines. Absent or false = off (the default until measured); `dreamcontext recall questions on|off`.
+   */
+  recall_questions?: boolean;
   /**
    * Depth pinned for the in-progress consolidation cycle. Computed + persisted
    * by `sleep start` (always, even with no --deep flag, so it never holds a
@@ -773,6 +781,8 @@ export interface StopUpsertInput {
   /** The spawn marker resolved at this Stop, when there is one. Sticky: once a session is
    *  recorded as spawned it stays spawned even if a later Stop cannot resolve the marker. */
   spawn?: SpawnMarker;
+  /** The registry id of the tool that ran the session; a later Stop that knows none keeps the stored one. */
+  tool?: string;
 }
 
 /**
@@ -814,6 +824,7 @@ export function upsertSessionOnStop(state: SleepState, input: StopUpsertInput): 
       ...(input.novel_tokens !== undefined ? { novel_tokens: input.novel_tokens } : {}),
       ...(input.scoring_version !== undefined ? { scoring_version: input.scoring_version } : {}),
       ...(spawn ? { spawn } : {}),
+      ...(input.tool ? { tool: input.tool } : {}),
     };
     next.debt += score ?? 0;
   } else {
@@ -830,6 +841,7 @@ export function upsertSessionOnStop(state: SleepState, input: StopUpsertInput): 
       ...(input.novel_tokens !== undefined ? { novel_tokens: input.novel_tokens } : {}),
       ...(input.scoring_version !== undefined ? { scoring_version: input.scoring_version } : {}),
       ...(input.spawn ? { spawn: input.spawn } : {}),
+      ...(input.tool ? { tool: input.tool } : {}),
     });
     next.debt += score ?? 0;
     if (!input.spawn) next.sessions_since_last_sleep = (next.sessions_since_last_sleep || 0) + 1;

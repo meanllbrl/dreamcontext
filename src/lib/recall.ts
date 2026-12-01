@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, basename, dirname, relative } from 'node:path';
 import { homedir } from 'node:os';
-import { projectAppTools } from './apps/tools.js';
+import { appArgs, macAppTools, toolDocId } from './apps/tools.js';
 import { relPosix } from './paths.js';
 import fg from './glob.js';
 import { readFrontmatter } from './frontmatter.js';
 import { AGENT_CORE_SKILL } from './catalog.js';
 import { readJsonArray } from './json-file.js';
 import { expandQueryTerms } from './recall-synonyms.js';
+import { foldAscii } from './fold-ascii.js';
 import { loadDigestDocs } from './session-digest.js';
 import { tagIndexValue } from './taxonomy.js';
 import { featuresDir, featureProductFromRelPath } from './features-path.js';
@@ -19,12 +20,13 @@ import {
   isDarkDiagramSibling,
 } from './excalidraw-text.js';
 import { parseWhiteboard } from './whiteboards/format.js';
-import { whiteboardRecallText } from './whiteboards/recall-text.js';
+import { GUEST_TEXT_KEY, readGuestMarks, whiteboardRecallText } from './whiteboards/recall-text.js';
 import { resolveWhiteboardPath, whiteboardsDir } from './whiteboards/store.js';
 
 // 'skill' docs are produced ONLY by loadSkillDocs (called directly by the hook);
 // intentionally excluded from buildCorpus defaults so they never pollute the recall corpus.
-export type CorpusType = 'knowledge' | 'feature' | 'task' | 'memory' | 'changelog' | 'skill' | 'objective' | 'insight' | 'thesis' | 'automation' | 'agent' | 'whiteboard' | 'core' | 'app';
+// 'media' docs (picture records) are built ONLY by media/recall.ts for its own Pictures list.
+export type CorpusType = 'knowledge' | 'feature' | 'task' | 'memory' | 'changelog' | 'skill' | 'objective' | 'insight' | 'thesis' | 'automation' | 'agent' | 'whiteboard' | 'core' | 'app' | 'media';
 
 /**
  * Every corpus type `buildCorpus` can produce, in snapshot/report order. The
@@ -347,7 +349,7 @@ const STOPWORDS = new Set([
   'başla','başlayalım',
   'ok','okay','yeah','yep','sure','please','thanks','thank','lgtm','go','ahead','continue',
   'looks','good','great','fine','nice','just','let','lets',
-]);
+].flatMap((w) => [w, foldAscii(w)]));
 
 // ── B4: conservative morphological folding ──────────────────────────────────
 // Applied to BOTH index and query (so the base flat-haystack BM25 also benefits
@@ -386,7 +388,9 @@ const TR_SUFFIXES = [
   'daki', 'deki', 'taki', 'teki',
   // instrumental: hook'la → hookla / sunucuyla
   'yla', 'yle',
-].sort((a, b) => b.length - a.length);
+].map(foldAscii).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => b.length - a.length);
+// Folded to ascii (step I3), as every token is before it is stemmed: `adımında` and `adiminda` lose the
+// same suffix, so a Turkish word typed without its letters finds the doc that has them, and back.
 
 // English suffix strip: only the safest plural/verb inflections, len gate > 4.
 // v3 fix: the old `-es` rule made e-final words unfindable from their plural
@@ -432,18 +436,60 @@ function stemTr(token: string): string {
  * for the index/query, keeping them aligned.
  */
 export function stemToken(token: string): string {
-  const t = stemTr(stemEn(token));
+  const f = foldAscii(token);
+  const t = stemTr(stemEn(f));
   // If the TR strip exposed a trailing `e`, apply the same final-e fold stemEn
   // applies to uninflected forms — otherwise `seviyeleri` → `seviye` while the
   // doc's `seviye` → `seviy`, splitting the family across index and query.
-  if (t !== token && t.endsWith('e') && t.length > 5) return t.slice(0, -1);
+  if (t !== f && t.endsWith('e') && t.length > 5) return t.slice(0, -1);
   return t;
 }
 
+/**
+ * The candidate shape of a phone number as people write it: with a country code (`+44 20 7946 0000`,
+ * `0044 …`), with a trunk 0 (`020 7946 0000`), or a mobile in its bare grouping (`5xx xxx xx xx`).
+ * A candidate is a phone number only when `isPhoneNumber` says so; the tokenizer and the skill check
+ * both read this one shape.
+ */
+const PHONE_SHAPE_RE = /(?<![\w+])(?:(?:\+|00)\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}|0\(?\d{2,4}\)?(?:[\s.-]?\d{2,4}){2,4}|5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2})(?![\w])/g;
+/** Digits a phone number keeps as its one token: the last ten (country code and trunk 0 dropped). */
+export const PHONE_TOKEN_DIGITS = 10;
+/** The most digits a phone number has (E.164 is 15 with the country code; written ones stop at 14 here). */
+const PHONE_MAX_DIGITS = 14;
+/** A national mobile written without spaces, trunk 0 included (`05xxxxxxxxx`): a phone number with no group. */
+const UNGROUPED_MOBILE_RE = /^05\d{9}$/;
+
+/**
+ * A candidate from PHONE_SHAPE_RE is a phone number: 10 to 14 digits, and written in groups unless it
+ * starts with `+` or is a national mobile with its trunk 0 (`+905xxxxxxxxx` and `05xxxxxxxxx` are
+ * one; a bare `5000000000` or an order id `0012345678901` is not). So `+150 ms`, `+200 users`, a
+ * date or a version is never one.
+ */
+export function isPhoneNumber(candidate: string): boolean {
+  const digits = candidate.replace(/\D/g, '').length;
+  if (digits < PHONE_TOKEN_DIGITS || digits > PHONE_MAX_DIGITS) return false;
+  return candidate.startsWith('+') || /[\s.()-]/.test(candidate) || UNGROUPED_MOBILE_RE.test(candidate);
+}
+
+/** The turn holds a phone number (the shape the tokenizer folds into one token). */
+export function hasPhoneNumber(text: string): boolean {
+  for (const m of text.matchAll(PHONE_SHAPE_RE)) if (isPhoneNumber(m[0])) return true;
+  return false;
+}
+
+/**
+ * Every phone number in a text as ONE token in its digit form (step I3): `+44 20 7946 0000` and
+ * `020 7946 0000` are the same `2079460000` on both sides; written apart, its groups matched any
+ * number that shared a `0000`. A match with fewer than ten digits is left as it was.
+ */
+export function phoneTokens(text: string): string {
+  return text.replace(PHONE_SHAPE_RE, (m) => (isPhoneNumber(m) ? ` ${m.replace(/\D/g, '').slice(-PHONE_TOKEN_DIGITS)} ` : m));
+}
+
 export function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9çğıöşü_\-\s]/g, ' ')
+  // Folded to ascii first (step I3): `Çınar` and `Cinar`, `seçeneği` and `secenegi` are one token.
+  return phoneTokens(foldAscii(text))
+    .replace(/[^a-z0-9_\-\s]/g, ' ')
     .split(/[\s_\-]+/)
     .filter((t) => t.length > 1 && !STOPWORDS.has(t))
     .map(stemToken)
@@ -973,10 +1019,17 @@ function loadWhiteboardDocs(contextRoot: string): CorpusDoc[] {
       const { data, content } = readFrontmatter(file);
       let body: string;
       let refs: string[] = [];
+      // Text a live-link guest wrote is left out (wb-paylasim-yetki G10): its mark travels in the
+      // board file itself, so every copy of the brain leaves it out too.
+      const guestMarks = readGuestMarks(data[GUEST_TEXT_KEY]);
       try {
-        ({ body, refs } = whiteboardRecallText(parseWhiteboard(raw).elements));
+        ({ body, refs } = whiteboardRecallText(parseWhiteboard(raw).elements, guestMarks));
       } catch {
-        body = extractExcalidrawText(content);
+        // A board that does not parse cannot tell guest text from the owner's: no body then.
+        const marked = data[GUEST_TEXT_KEY];
+        body = guestMarks.size > 0 || (marked !== undefined && marked !== null && !(Array.isArray(marked) && marked.length === 0))
+          ? ''
+          : extractExcalidrawText(content);
       }
       const title = String(data.name ?? slug);
       const description = String(data.description ?? '');
@@ -1024,52 +1077,174 @@ function loadWhiteboardDocs(contextRoot: string): CorpusDoc[] {
  */
 export function loadSkillDocs(skillsRoot: string): CorpusDoc[] {
   if (!existsSync(skillsRoot)) return [];
-  const files = fg.sync('*/SKILL.md', { cwd: skillsRoot, absolute: true });
   const out: CorpusDoc[] = [];
-  for (const file of files) {
-    try {
-      const { data, content } = readFrontmatter(file);
-      // EXCLUDE always-apply skills — already loaded, surfacing them is noise.
-      if (data.alwaysApply === true) continue;
-      const slug = (typeof data.name === 'string' && data.name)
-        ? data.name
-        : basename(dirname(file));
-      // EXCLUDE the sub-agent core skill: it is a trimmed copy of the dreamcontext
-      // skill the main session already carries, preloaded only into sub-agents.
-      if (slug === AGENT_CORE_SKILL) continue;
-      const title = slug;
-      const description = (typeof data.description === 'string') ? data.description : '';
-      const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
-      const body = content.trim();
-      const fields = buildFields({ slug, title, description, tags, body });
-      out.push({
-        type: 'skill',
-        path: file,
-        relPath: relPosix(skillsRoot, file),
-        slug,
-        title,
-        description,
-        tags,
-        body,
-        tokens: fields.tokens,
-        tokenSet: new Set(fields.tokens),
-        termFreq: fields.termFreq,
-        fieldFreq: fields.fieldFreq,
-        fieldLen: fields.fieldLen,
-        links: fields.links,
-        identityTokens: fields.identityTokens,
-      });
-    } catch {
-      // skip malformed
-    }
+  for (const file of skillFiles(skillsRoot)) {
+    const doc = loadSkillDoc(skillsRoot, file);
+    if (doc) out.push(doc);
   }
   return out;
 }
 
-/** One doc per installed app tool (`app:<slug>/<id>`), one per catalog app not installed here. */
+/** Every `<dir>/SKILL.md` under a skills folder, absolute (what {@link loadSkillDocs} reads). */
+export function skillFiles(skillsRoot: string): string[] {
+  return fg.sync('*/SKILL.md', { cwd: skillsRoot, absolute: true });
+}
+
+/**
+ * One SKILL.md as a corpus doc, or null when it is left out: an always-apply skill (already loaded,
+ * surfacing it is noise), the sub-agent core skill (a trimmed copy of the dreamcontext skill the main
+ * session already carries) or a malformed file.
+ */
+export function loadSkillDoc(skillsRoot: string, file: string): CorpusDoc | null {
+  try {
+    const { data, content } = readFrontmatter(file);
+    if (data.alwaysApply === true) return null;
+    const slug = (typeof data.name === 'string' && data.name) ? data.name : basename(dirname(file));
+    if (slug === AGENT_CORE_SKILL) return null;
+    const title = slug;
+    const description = (typeof data.description === 'string') ? data.description : '';
+    const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
+    const body = content.trim();
+    const fields = buildFields({ slug, title, description, tags, body });
+    return {
+      type: 'skill',
+      path: file,
+      relPath: relPosix(skillsRoot, file),
+      slug,
+      title,
+      description,
+      tags,
+      body,
+      tokens: fields.tokens,
+      tokenSet: new Set(fields.tokens),
+      termFreq: fields.termFreq,
+      fieldFreq: fields.fieldFreq,
+      fieldLen: fields.fieldLen,
+      links: fields.links,
+      identityTokens: fields.identityTokens,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A project skill the prompt hook NAMES (`→ SKILL: <name>`, hook.ts) scores at least this on its
+ * own name, description and tags. The body is left out: a long SKILL.md matched every turn (a
+ * 40k-char reel skill scored 11.7 on "kurum paneline yeni bir filtre ekle"); the description is
+ * the trigger its author wrote. Measured on one project's skills 2026-11-20: true matches 3.8-8.6, the
+ * strongest false one 2.7.
+ */
+export const SKILL_NAME_MIN_SCORE = 3.5;
+/** ...and at least this share of the turn's best such score: what qualifies, never a count. */
+export const SKILL_NAME_NEAR_TOP = 0.75;
+
+/**
+ * A word names a skill on its own only when at most this many skills carry it (name, description,
+ * tags): "video" in one skill is a sign, "ekran" in six is not.
+ */
+export const SKILL_DISTINCT_MAX_DF = 2;
+/** Name words too generic to name a skill on their own ("social-media-manager" is not named by "media"). */
+const GENERIC_SKILL_WORDS = new Set(['manager', 'maker', 'generator', 'helper', 'tool', 'tools', 'skill', 'kit', 'setup',
+  'standard', 'builder', 'writer', 'runner', 'pipeline', 'flow', 'social', 'media', 'verify', 'check', 'kontrol', 'test',
+  'new', 'yeni', 'app', 'web', 'data', 'api', 'hatti', 'hattı']);
+/** A skill whose description names phone numbers or messenger contacts, as whole words (never iPhone or headphones). */
+const PHONE_SKILL_RE = /\b(?:tele)?phones?\b|\btelefon|\bnumara|\bnumbers?\b|\bwhatsapp/i;
+/** A request for a video (any inflection: "video", "videoya", "a reel"). */
+const VIDEO_TURN_RE = /\bvideo|\breels?\b/i;
+/**
+ * A skill that MAKES videos: video or reel in its name, or in its description beside a making word.
+ * Each starts a word (`promo-video`, `videomaker`, `tanitim-videosu`); reel is a whole word, so
+ * `freelance-invoices` is none.
+ */
+const VIDEO_SKILL_NAME_RE = /(?:^|[^a-z])(?:video|reels?(?![a-z]))/i;
+const VIDEO_SKILL_DESC_RE = /\bvideo|\breels?\b/i;
+const MAKING_RE = /produc|üret|render|\bmake|\byap|promo|tanıtım|reklam|\bedit/i;
+
+/** The words a skill's author wrote as its triggers: tags, and the text after "Triggers:" / "Tetikleyici:". */
+function triggerTokens(d: CorpusDoc): Set<string> {
+  const out = new Set(tokenize(d.tags.map(tagIndexValue).join(' ')));
+  const re = /(?:triggers?|tetikleyici(?:ler)?|tetik)\s*:\s*([^\n]*)/gi;
+  for (let m = re.exec(d.description); m; m = re.exec(d.description)) for (const t of tokenize(m[1])) out.add(t);
+  return out;
+}
+
+/**
+ * A strong, specific match (774-turn replay, 2026-11-20: about 38 of 101 named skills were noise, a
+ * paywall skill on calendar and SQL turns, one common word each): a distinctive word of the turn is in
+ * the skill's NAME or its written triggers, or two distinctive words of the turn are in its description.
+ * Distinctive: at most {@link SKILL_DISTINCT_MAX_DF} skills carry it.
+ */
+function specificSkillMatch(q: ReadonlySet<string>, d: CorpusDoc, df: ReadonlyMap<string, number>): boolean {
+  const distinct = (t: string): boolean => t.length >= 3 && (df.get(t) ?? 0) <= SKILL_DISTINCT_MAX_DF;
+  const named = new Set([...tokenize(d.slug), ...tokenize(basename(dirname(d.path)))]);
+  const triggers = triggerTokens(d);
+  for (const t of q) {
+    if (!distinct(t) || GENERIC_SKILL_WORDS.has(t)) continue;
+    if (named.has(t) || triggers.has(t)) return true;
+  }
+  const desc = new Set(tokenize(d.description));
+  let n = 0;
+  for (const t of q) if (distinct(t) && desc.has(t) && ++n >= 2) return true;
+  return false;
+}
+
+/**
+ * The project skills a turn's words fall in, by name, strongest first. Three ways in:
+ *  - the lexical way: the skill's name, description and tags clear {@link SKILL_NAME_MIN_SCORE}, come
+ *    near the best one ({@link SKILL_NAME_NEAR_TOP}) AND match specifically ({@link specificSkillMatch});
+ *  - the turn says the skill's own name (a distinctive, non-generic word of it, four letters or more);
+ *  - the shape way: a phone number in the turn names a skill whose description names phone numbers or
+ *    messenger contacts; a video request names a skill that makes videos.
+ * Skills dreamcontext installs (`owned`, by folder name) are left out: the skill list and the gate's
+ * review line already carry them; this names the project's own (owner 2026-11-20: a video turn missed
+ * the project's reel skill, a bare phone number missed its messenger skill).
+ */
+export function namedProjectSkills(query: string, docs: readonly CorpusDoc[], owned: ReadonlySet<string>): Array<{ name: string; dir: string }> {
+  const isOwned = (d: CorpusDoc): boolean => owned.has(basename(dirname(d.path))) || owned.has(d.slug);
+  const own = docs.filter((d) => !isOwned(d));
+  if (own.length === 0) return [];
+  // Scored over every installed skill (a steadier word weight), then dreamcontext's own are dropped.
+  const heads = docs.map((d) => {
+    const f = buildFields({ slug: d.slug, title: d.title, description: d.description, tags: d.tags, body: '' });
+    return { ...d, body: '', tokens: f.tokens, tokenSet: new Set(f.tokens), termFreq: f.termFreq, fieldFreq: f.fieldFreq, fieldLen: f.fieldLen, links: f.links, identityTokens: f.identityTokens };
+  });
+  const df = new Map<string, number>();
+  for (const h of heads) for (const t of h.tokenSet) df.set(t, (df.get(t) ?? 0) + 1);
+  const q = new Set(tokenize(query));
+  const picked: CorpusDoc[] = [];
+  const hits = bm25Search(query, heads, heads.length).filter((h) => !isOwned(h.doc) && h.score >= SKILL_NAME_MIN_SCORE);
+  if (hits.length > 0) {
+    const top = Math.max(...hits.map((h) => h.score));
+    for (const h of hits.filter((x) => x.score >= top * SKILL_NAME_NEAR_TOP).sort((a, b) => b.score - a.score)) {
+      if (specificSkillMatch(q, h.doc, df)) picked.push(h.doc);
+    }
+  }
+  // His turn says the skill's own name (a distinctive, non-generic word of it): named at any score.
+  for (const d of own) {
+    const named = [...tokenize(d.slug), ...tokenize(basename(dirname(d.path)))];
+    if (named.some((t) => t.length >= 4 && q.has(t) && !GENERIC_SKILL_WORDS.has(t) && (df.get(t) ?? 0) <= SKILL_DISTINCT_MAX_DF)) picked.push(d);
+  }
+  if (hasPhoneNumber(query)) for (const d of own) if (PHONE_SKILL_RE.test(d.description)) picked.push(d);
+  if (VIDEO_TURN_RE.test(query)) {
+    for (const d of own) {
+      if (VIDEO_SKILL_NAME_RE.test(d.slug) || VIDEO_SKILL_NAME_RE.test(basename(dirname(d.path))) || (VIDEO_SKILL_DESC_RE.test(d.description) && MAKING_RE.test(d.description))) picked.push(d);
+    }
+  }
+  const seen = new Set<string>();
+  const out: Array<{ name: string; dir: string }> = [];
+  for (const d of picked) {
+    if (seen.has(d.path)) continue;
+    seen.add(d.path);
+    out.push({ name: d.slug, dir: basename(dirname(d.path)) });
+  }
+  return out;
+}
+
+/** One doc per tool of every app on this Mac (`app:<slug>/<id>`; a duplicate slug `app:<vault>/<slug>/<id>`), one per catalog app not on this Mac. An app chat sees only its own project's (tools.ts). */
 function loadAppDocs(contextRoot: string): CorpusDoc[] {
   try {
-    const list = projectAppTools(homedir(), dirname(contextRoot), contextRoot);
+    const list = macAppTools(homedir(), contextRoot);
     const out: CorpusDoc[] = [];
     const push = (id: string, title: string, description: string, tags: string[], body: string) => {
       const f = buildFields({ slug: id, title, description, tags, body });
@@ -1081,7 +1256,7 @@ function loadAppDocs(contextRoot: string): CorpusDoc[] {
     };
     for (const a of list.installed) {
       for (const t of a.tools) {
-        push(`${a.slug}/${t.id}`, `${a.name} › ${t.title}`, t.does ?? '', [...(t.topics ?? []), a.slug], `${t.effect === 'read' ? 'Reads' : 'Changes'}: dreamcontext apps do ${a.slug} ${t.id}${t.effect === 'change' ? ' --confirm (after the owner says yes)' : ''}. ${t.output ?? ''}`);
+        push(toolDocId(a, t.id), `${a.name} › ${t.title}${a.project ? ` (project ${a.project})` : ''}`, t.does ?? '', [...(t.topics ?? []), a.slug], `${t.effect === 'read' ? 'Reads' : 'Changes'}: dreamcontext apps do ${appArgs(a)} ${t.id}${t.effect === 'change' ? ' --confirm (after the owner says yes)' : ''}. ${t.output ?? ''}`);
       }
     }
     for (const a of list.notInstalled) {
@@ -1130,7 +1305,7 @@ function loadDigestDocsMemo(contextRoot: string, memo?: CorpusSourceMemo): Corpu
   if (!memo || !existsSync(dir)) return loadDigestDocs(contextRoot);
   const files = fg.sync('*.md', { cwd: dir, absolute: true }).sort();
   const sig = createHash('sha1')
-    .update(files.map((file) => `${file}:${fileSignature(file) ?? 'unreadable'}`).join('\n'))
+    .update(files.map((file) => `${basename(file)}:${fileSignature(file) ?? 'unreadable'}`).join('\n'))
     .digest('hex');
   const key = sourceKey('task', join(dir, '*.md'));
   const cached = memo.lookup(key, sig);
@@ -1244,6 +1419,18 @@ export function buildCorpusWith(
 }
 
 /**
+ * The build's hash of the corpus builder's source files (scripts/corpus-source.mjs, stamped by tsup),
+ * or null running from src/. The CLI (dist/cli.js) and the recall worker (dist/recall-worker.js) are
+ * separate bundles and the bundler renames identifiers per bundle (`text` -> `text4`), so `String(fn)`
+ * differed between them and each rebuilt and rewrote the other's corpus cache. The stamp is one
+ * literal in every bundle of a build, and any edit to those files changes it.
+ */
+export function corpusSourceStamp(): string | null {
+  const stamp = process.env.DREAMCONTEXT_CORPUS_SOURCE;
+  return typeof stamp === 'string' && stamp.length > 0 ? stamp : null;
+}
+
+/**
  * Fingerprint of everything that decides what a built CorpusDoc looks like: the
  * tokenizer's tables, the stemmers, the field weights and the source text of the
  * loaders and helpers that assemble a doc. The corpus cache stores it and discards
@@ -1256,14 +1443,19 @@ export function corpusBuildFingerprint(): string {
     [...STOPWORDS].sort().join(','),
     TR_SUFFIXES.join(','),
     JSON.stringify(FIELD_WEIGHTS),
+    PHONE_SHAPE_RE.source,
+    UNGROUPED_MOBILE_RE.source,
+    `phone digits ${PHONE_TOKEN_DIGITS}-${PHONE_MAX_DIGITS}`,
   ];
   const sources: Array<(...args: never[]) => unknown> = [
-    stemEn, stemTrOnce, stemTr, stemToken, tokenize, buildFields, parseLinks, tagIndexValue,
+    stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, parseLinks, tagIndexValue,
     starLevel, priorityLevel, deriveLevel, readUpdatedAt, readStatus, productFromRelPath,
     loadMarkdownDocs, loadChangelogEntries, loadDigestDocs, readFrontmatter, featureProductFromRelPath,
     extractExcalidrawText, isDarkDiagramSibling, diagramFolderDirs, isExcalidrawPath,
   ];
-  for (const fn of sources) parts.push(String(fn));
+  const stamp = corpusSourceStamp();
+  if (stamp !== null) parts.push(`source ${stamp}`);
+  else for (const fn of sources) parts.push(String(fn));
   return createHash('sha1').update(parts.join('\u0000')).digest('hex');
 }
 
@@ -1434,6 +1626,50 @@ export interface Bm25Options {
    *  default: only a surface that prints the folded count asks for it (the prompt hook, `memory
    *  recall`), so no other list ever loses a matching file without a trace. */
   collapseFamilies?: boolean;
+  /** Skip the per-hit `snippet` (the best line of each body, the costliest part of a search): for callers that
+   *  read only the ranked docs. The hits then carry an empty snippet. */
+  snippets?: false;
+  /**
+   * The question field (doc2query): per doc, the questions it answers (sleep's Haiku "needed when"
+   * lines), scored as a field of its own and added to `rankScore` only, times its weight. A doc that
+   * matches only there is a hit with raw `score` 0, so no threshold on `.score` ever moves. Absent = off.
+   */
+  questions?: QuestionField;
+}
+
+/** One doc's question field, tokenized. */
+export interface QuestionTerms { tf: Map<string, number>; len: number }
+
+/** The question field of a search: each doc's tokenized questions (null = none) and the field's weight. */
+export interface QuestionField { of: (doc: CorpusDoc) => QuestionTerms | null; weight: number }
+
+/** The question field's default weight against the body's raw BM25 (`DREAMCONTEXT_RECALL_QUESTIONS_WEIGHT` overrides it in the hook). */
+export const QUESTION_WEIGHT = 1;
+
+/**
+ * A question field over a lookup of each doc's questions, tokenized once per doc (the same tokenizer
+ * and stemmer as the body, so a question's words meet the query's).
+ */
+export function questionField(lookup: (doc: CorpusDoc) => readonly string[] | null, weight: number = QUESTION_WEIGHT): QuestionField {
+  const memo = new Map<CorpusDoc, QuestionTerms | null>();
+  return {
+    weight,
+    of: (doc) => {
+      if (memo.has(doc)) return memo.get(doc)!;
+      const qs = lookup(doc);
+      let v: QuestionTerms | null = null;
+      if (qs && qs.length) {
+        const toks = tokenize(qs.join('\n'));
+        if (toks.length) {
+          const tf = new Map<string, number>();
+          for (const t of toks) tf.set(t, (tf.get(t) ?? 0) + 1);
+          v = { tf, len: toks.length };
+        }
+      }
+      memo.set(doc, v);
+      return v;
+    },
+  };
 }
 
 /** Raw BM25 score a printed hit must reach for the prompt hook's block to be injected (threshold
@@ -1483,6 +1719,39 @@ export function bm25Search(
     const den = tf + K1 * (1 - B + B * (dl / avgFieldLen));
     return idfOf(term) * (num / den);
   };
+
+  // The question field (doc2query), when asked for: its own document frequency and length, so a
+  // question word every file's questions share weighs little, and a long list does not win by length.
+  const qField = opts.questions && opts.questions.weight > 0 ? opts.questions : null;
+  let questionScore: ((doc: CorpusDoc) => number) | null = null;
+  if (qField) {
+    const qdf = new Map<string, number>();
+    let qLenSum = 0;
+    let qDocs = 0;
+    for (const d of corpus) {
+      const q = qField.of(d);
+      if (!q) continue;
+      qDocs++;
+      qLenSum += q.len;
+      for (const term of queryTerms) if (q.tf.has(term)) qdf.set(term, (qdf.get(term) ?? 0) + 1);
+    }
+    if (qDocs > 0 && qdf.size > 0) {
+      const avgQLen = qLenSum / qDocs;
+      questionScore = (doc) => {
+        const q = qField.of(doc);
+        if (!q) return 0;
+        let s = 0;
+        for (const term of queryTerms) {
+          const tf = q.tf.get(term) ?? 0;
+          if (tf === 0) continue;
+          const dfT = qdf.get(term) ?? 0;
+          const idf = Math.log(1 + (N - dfT + 0.5) / (dfT + 0.5));
+          s += idf * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + B * (q.len / avgQLen))));
+        }
+        return qField.weight * s;
+      };
+    }
+  }
 
   // The query's whole IDF mass: a hit's `coverage` is the share of it the hit matched.
   let queryIdf = 0;
@@ -1550,7 +1819,10 @@ export function bm25Search(
     // (topical guard) yet enough partial credit to help paraphrase.
     const identityBoost = IDENTITY_BOOST * qCoverage * qCoverage * Math.max(rawScore, 1);
 
-    const rankBase = rawScore + fieldBonus + synonymContrib + identityBoost;
+    // The question field (rankScore only; 0 when off).
+    const questionContrib = questionScore ? questionScore(doc) : 0;
+
+    const rankBase = rawScore + fieldBonus + synonymContrib + identityBoost + questionContrib;
 
     // A doc that matched nothing on either channel is not a hit.
     if (rankBase <= 0) continue;
@@ -1595,8 +1867,24 @@ export function bm25Search(
   const hits = scored.map((s) => s.hit);
   hits.sort((a, b) => b.rankScore - a.rankScore);
   const top = opts.collapseFamilies === true ? collapseTaskFamilies(hits, topK) : hits.slice(0, topK);
-  for (const hit of top) hit.snippet = extractSnippet(hit.doc, queryTerms);
+  if (opts.snippets !== false) for (const hit of top) lazySnippet(hit, queryTerms);
   return top;
+}
+
+/**
+ * The snippet is worked out the first time it is read, then kept. Picking it tokenizes every line of
+ * the doc, and most callers read only a few hits' snippets or none (the judge's shortlist asks 450
+ * hits for their keys): done eagerly it was ~95% of a shortlist on a 2,400-doc brain (7.6 of 7.9 s
+ * per prompt, 22 Nov profile). Same text as before, an own enumerable property, and still writable.
+ */
+function lazySnippet(hit: RecallHit, queryTerms: string[]): void {
+  let v: string | undefined;
+  Object.defineProperty(hit, 'snippet', {
+    enumerable: true,
+    configurable: true,
+    get: () => (v ??= extractSnippet(hit.doc, queryTerms)),
+    set: (x: string) => { v = x; },
+  });
 }
 
 // ─── Task families (audit MM-8) ──────────────────────────────────────────────

@@ -12,7 +12,8 @@ import { CloudTaskSync } from '../components/settings/CloudTaskSync';
 import { SettingGroup, SettingRow, Toggle } from '../components/settings/SettingRow';
 import { VoiceSettings } from '../components/settings/VoiceSettings';
 import { useInstantSave, SaveMark } from '../components/settings/useInstantSave';
-import { useAgentCapabilities } from '../hooks/useAgentCapabilities';
+import { useAgentCapabilities, useAgentModelConfig } from '../hooks/useAgentCapabilities';
+import { servedModelChoices } from '../lib/agentComposer';
 import { useAuthStatus } from '../hooks/useBrainStatus';
 import { useSleep, useUpdateSleep, type RecallMode } from '../hooks/useSleep';
 import { useTheses, useSetLearningEnabled } from '../hooks/useTheses';
@@ -168,6 +169,8 @@ export function SettingsPage({ focus }: SettingsPageProps) {
   // (`DREAMCONTEXT_DESKTOP=1`, the signal the agent dock itself uses) is the
   // authoritative one; union the two so either positive shows the panels.
   const { data: agentCaps } = useAgentCapabilities();
+  // D11: the Super's model choices are the served list; the constant is first paint only.
+  const servedClaude = useAgentModelConfig().data;
   const desktopSurfaces = (agentCaps?.desktop ?? false) || isDesktop();
 
   // Team sync's two preconditions, read here so the SWITCH can be gated on them rather
@@ -650,7 +653,7 @@ export function SettingsPage({ focus }: SettingsPageProps) {
                     value={agentCfg.superModel}
                     onChange={(e) => updateAgentCfg({ superModel: e.target.value })}
                   >
-                    {[...SUPER_MODEL_CHOICES, ...((SUPER_MODEL_CHOICES as readonly string[]).includes(agentCfg.superModel) ? [] : [agentCfg.superModel])].map((m) => (
+                    {servedModelChoices(servedClaude, SUPER_MODEL_CHOICES, agentCfg.superModel).map((m) => (
                       <option key={m} value={m}>{m.charAt(0).toUpperCase() + m.slice(1)}</option>
                     ))}
                   </select>

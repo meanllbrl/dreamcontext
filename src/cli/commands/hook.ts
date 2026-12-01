@@ -1,23 +1,28 @@
 import { noteRunSession } from '../../lib/automations/run-session.js';
 import { readIndexStop } from '../../lib/embeddings/index-stop.js';
 import { logHandoff } from '../../lib/usage-records.js';
-import { directHeavy, heavySuggestion } from '../../lib/run-budget.js';
+import { browserAny, chatBrowserRefusal, ciWaitAny, ciWatchIn, directHeavy, heavyRefusalLead, heavySuggestion } from '../../lib/run-budget.js';
 import { suiteRedOpen } from '../../lib/suite-record.js';
 import { isCodexRollout, readTranscriptText } from '../../lib/codex-rollout.js';
 import { hookTool, setHookTool } from '../../lib/hook-tool.js';
-import { GATE_BEAT_ENV, antigravityCallAsClaude, antigravitySkillsCwd, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded } from '../../lib/antigravity-gate.js';
+import { GATE_BEAT_ENV, antigravityCallAsClaude, antigravitySkillsCwd, geminiPolicyVerdict, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded } from '../../lib/agent-runtime/adapters/gemini/gate.js';
+// The light core only (never `agent-runtime/index.js`, which loads every builder on each hook call).
+import { SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
+import { parseSurfacePolicy } from '../../lib/agent-runtime/core/surface-policy.js';
 import { classifyBash, gateHookOutput, parseGateContext, type BashGateContext } from '../../lib/apps/bash-gate.js';
 import { classifyFileTool } from '../../lib/apps/write-gate.js';
 import { appToolsBlock } from '../../lib/apps/tool-index.js';
+import { appChatField } from '../../lib/apps/tools.js';
 import { AGENT_CHAT_ENV } from '../../lib/automations/types.js';
-import { antigravityTranscriptsDir } from '../../lib/antigravity-conversation.js';
+// The Gemini adapter's transcript folder, read directly: the hook stays light (never the registry).
+import { antigravityTranscriptsDir } from '../../lib/agent-runtime/adapters/gemini/history.js';
 import { SESSION_START_PARTS } from '../../lib/snapshot-budget.js';
 import { Command } from 'commander';
 import {
   readFileSync, existsSync, statSync, lstatSync, rmSync, writeFileSync, renameSync, openSync, readSync, closeSync, mkdirSync, readdirSync,
 } from 'node:fs';
 import { format as formatArgs } from 'node:util';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { execFileSync, execSync, spawn } from 'node:child_process';
 import { get as httpGet, request as httpRequest } from 'node:http';
@@ -25,16 +30,18 @@ import { dirname, resolve, join, extname, basename, relative, sep } from 'node:p
 import { resolveContextRoot } from '../../lib/context-path.js';
 import { detectDrawIntent, drawDirective, excalidrawHandWriteRefusal } from '../../lib/draw-intent.js';
 import {
-  enterHookProject, firstActInSession, firstInSession, fitPromptContext, hookContextRoot, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput,
-  resetSessionOnce, takeSessionStartPart, writePromptOverflow, writeSessionStartParts, writeStdoutSync,
-  markSessionRecall, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn,
+  enterHookProject, firstActInSession, firstInSession, fitPromptContext, markShownBlocks, hookContextRoot, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput,
+  resetSessionOnce, takeSessionStartPart, writePromptOverflow, writeSessionStartParts, writeStdoutSync, readStdinSync,
+  markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
-import { judgedRecall, type JudgedHit, type JudgedRecall } from '../../lib/recall-judged.js';
+import { isPattern, isRecallNoise, judgedRecall, judgedSearchOf, shortlistFromWire, type JudgedHit, type JudgedRecall, type Shortlist } from '../../lib/recall-judged.js';
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
+import { promptPictures } from '../../lib/media/prompt.js';
+import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
 import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
-import { readSleepState, writeSleepState, resolveRecallMode, type RecallMode } from './sleep.js';
+import { readSleepState, writeSleepState, resolveRecallMode, recallQuestionsOn, recallQuestionsWeight, type RecallMode } from './sleep.js';
 import {
   upsertSessionOnStop,
   appendCompactionRecord,
@@ -68,7 +75,9 @@ import { briefingFormForAgent, generateSnapshot, generateSubagentBriefing } from
 import { listStaleRecs } from '../../lib/marketing/snapshot.js';
 import { isMarketingEnvPath } from '../../lib/marketing/path-guards.js';
 import { codexProjectOptedIn } from '../../lib/t3-bridge/codex-user-gate.js';
-import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
+import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shareEdgeRefusal, shareEdgeTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
+import { shellWipeRefusal } from '../../lib/shell-wipe-guard.js';
+import { hostAppQuitRefusal } from '../../lib/host-app-quit-guard.js';
 import { cwdInRoots, realProcSys, whoAmI, type ProcSys } from '../../lib/grants/binding.js';
 import { match } from '../../lib/grants/match.js';
 import { realResolver, type Resolver } from '../../lib/grants/eligible.js';
@@ -76,15 +85,22 @@ import { bindingsByConversation, consumeOnce, listGrants } from '../../lib/grant
 import type { Grant } from '../../lib/grants/types.js';
 import { grantRoots } from '../../lib/t3-bridge/policy.js';
 import { chatTabTitleNudge, chatTabTitleStopBlock } from '../../lib/chat-tab-title-nudge.js';
-import { bm25Search, docKey, loadSkillDocs, queryTermCount, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
-import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, stripSuperTeamBlocks, teamPromptDirectives, teamRouteOf } from '../../lib/agents/team-roster.js';
+import { bm25Search, docKey, loadSkillDocs, namedProjectSkills, queryTermCount, questionField, QUESTION_WEIGHT, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
+import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, recallTurn, stripSuperTeamBlocks, teamFitQuery, teamHitsFromWire, teamPromptDirectives, teamRouteOf, type TeamHit } from '../../lib/agents/team-roster.js';
 import { REMEMBER_INTENT_LINE, detectRememberIntent } from '../../lib/remember-intent.js';
+import { nearLimitLine } from '../../lib/super/usage-line.js';
+import { SUPER_CHILD_SLEEP_LINE, isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import {
-  actKind, actRefusal, appendToDispatch, deliverForTurn, helperLines, momentLines, promptSurface,
+  actKind, actRefusal, appendToDispatch, deliverForTurn, helperLines, momentLines, newSinceLines, promptSurface, stampSession,
 } from '../../lib/rules-delivery.js';
+import { sessionMember } from '../../lib/agents/session-member.js';
+import { hookQueryOf, workRoot } from '../../lib/agents/work-trace.js';
+import { renderPastWork, selectViaServer } from '../../lib/agents/work-index.js';
 import { HOOK_OUTPUT_MAX_CHARS } from '../../lib/snapshot-budget.js';
 import { stripSuperToolsBlocks } from '../../lib/super/tools-block.js';
-import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
+import { stripOwnerBlocks } from '../../lib/agents/owner-block.js';
+import { stripSuperModelsBlocks } from '../../lib/super/models-block.js';
+import { buildCorpusCached, loadSkillDocsCached } from '../../lib/recall-corpus-cache.js';
 import {
   loadPatternsReporting, matchPatterns, selectForInjection, syncPatternShimsIfStale,
 } from '../../lib/patterns.js';
@@ -99,7 +115,8 @@ import {
 } from '../../lib/federation-recall.js';
 import { ensureTaxonomyFile } from '../../lib/taxonomy.js';
 import { readVersionCache, isCacheFresh, refreshVersionCache, maybeAutoUpgrade } from '../../lib/version-check.js';
-import { dreamcontextVersion } from '../../lib/manifest.js';
+import { dreamcontextVersion, readManifest } from '../../lib/manifest.js';
+import { knownArtifactNames } from '../../lib/catalog.js';
 import { desktopAppPresent, maybeTriggerAppUpdate, readAppManifest } from './app.js';
 import { appUpdateNotice } from '../../lib/app-windows.js';
 import { runAssetDriftRefresh } from './asset-drift.js';
@@ -113,7 +130,14 @@ import {
   renderHandoffBanner,
   stampHandoffRecord,
   lastMainChainContext,
+  tailRecords,
+  ecoPlusDefault,
+  ecoPlusInEffect,
+  appendLowered,
 } from '../../lib/context-watch.js';
+import { MODEL_PIN_LINE, agentDefinitionModel, parentModelFrom, pinSubagentModel } from '../../lib/agent-model-pin.js';
+import { ecoPlusDispatchModel } from '../../lib/eco-plus-dispatch.js';
+import { listAgentTargets } from '../../lib/agents/store.js';
 import { withSleepStateLock, autoSleepSidecarRunning } from '../../lib/sleep-state-lock.js';
 import {
   checkEditedFile, checkAtStop, takeTscResults, tscStopReason, tscWorkFor, defaultTscRunner, filterTscErrors, TSC_TIMEOUT_MS,
@@ -238,10 +262,27 @@ export function rewritesInput(input: Record<string, unknown> | null | undefined)
   return input?.permission_mode !== 'auto';
 }
 
+/**
+ * The model a dispatch is pinned to, or null (untouched): only the Fable cases of
+ * {@link pinSubagentModel}. The parent's model is read from this hook's own transcript tail, never
+ * from the Eco nudge (which returns early with Eco off).
+ */
+export function dispatchModelPin(input: Record<string, unknown>, toolInput: Record<string, unknown>, home: string = homedir()): 'opus' | null {
+  const requested = typeof toolInput.model === 'string' ? toolInput.model : null;
+  const type = typeof toolInput.subagent_type === 'string' ? toolInput.subagent_type : '';
+  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
+  if (requested && requested.trim()) return pinSubagentModel({ requested, definition: 'unknown', parentModel: null });
+  const definition = agentDefinitionModel(type, cwd, home);
+  if (definition !== 'none') return null;
+  const path = typeof input.transcript_path === 'string' ? input.transcript_path : '';
+  const parentModel = path ? parentModelFrom(tailRecords(path, 256 * 1024) as unknown as Record<string, unknown>[]) : null;
+  return pinSubagentModel({ requested: null, definition, parentModel });
+}
+
 function readStdin(): Record<string, unknown> | null {
-  if (process.stdin.isTTY) return null;
   try {
-    const raw = readFileSync(0, 'utf-8');
+    const raw = readStdinSync();
+    if (raw === null) return null;
     if (!raw.trim()) return null;
     const parsed = JSON.parse(raw);
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
@@ -780,7 +821,7 @@ export async function selectPromptRecall(prompt: string, root: string, recallMod
     // cloud-index's nano query: 0.7-1.6 s per prompt, measured). When the app's dashboard server is
     // running it holds the model warm: it runs the very same search (hybridPromptRecall) and answers
     // in milliseconds. The hook names the tier it resolved; an answer for another tier (an older
-    // server that serves only local) is discarded. Not running, too slow (1.5 s), `not_ready` or an
+    // server that serves only local) is discarded. Not running, too slow (RECALL_VIA_SERVER_TIMEOUT_MS), `not_ready` or an
     // older server: the in-process path below, exactly as before.
     if (recallMode === 'hybrid' && deps.viaDashboard !== null && env.DREAMCONTEXT_RECALL_VIA_SERVER !== '0') {
       const remote = await (deps.viaDashboard ?? recallViaDashboard)(prompt, root, { tier }).catch(() => null);
@@ -817,6 +858,75 @@ export function judgeFor(recallMode: RecallMode, env: NodeJS.ProcessEnv = proces
 export interface JudgedPromptRecall {
   result: JudgedRecall;
   label: string;
+  /** The AI Team match the server ran with the shortlist (`teamQuery` given and the server answered), else absent. */
+  teamHits?: TeamHit[];
+}
+
+/** What a shortlist request needs; `now` pins the BM25 recency score to the hook's clock. */
+export interface ShortlistRequest {
+  search: string;
+  prev: string | null;
+  root: string;
+  tier: RecallTier;
+  now: Date;
+  /** The owner's words for the AI Team line (`teamFitQuery`), when this chat shows one. */
+  teamQuery?: string | null;
+}
+
+/**
+ * Ask the running dashboard server for the judge's shortlist (POST /api/recall/prompt `kind: 'shortlist'`):
+ * BM25, e5, the cloud index and every passage come from its warm memory, so this process loads no corpus,
+ * no vectors and no model. Null on anything but a 200 whose `kind` and `tier` match (no server, another
+ * vault, an older server's 400, a timeout, a malformed answer): the caller then builds the list itself.
+ */
+export function shortlistViaDashboard(
+  r: ShortlistRequest,
+  opts: { port?: number; timeoutMs?: number; home?: string } = {},
+): Promise<{ shortlist: Shortlist; teamHits?: TeamHit[] } | null> {
+  const port = opts.port ?? resolveRecallServerPort(process.env, opts.home);
+  const timeoutMs = opts.timeoutMs ?? RECALL_VIA_SERVER_TIMEOUT_MS;
+  let vault: string | null = null;
+  try {
+    const projectRoot = resolve(dirname(r.root));
+    vault = listVaults(opts.home).find((v) => resolve(v.path) === projectRoot)?.name ?? null;
+  } catch { /* unregistered: the server's own vault must then be this one */ }
+  const body = JSON.stringify({
+    kind: 'shortlist', search: r.search, prev: r.prev, root: r.root, tier: r.tier, now: r.now.toISOString(),
+    ...(r.teamQuery ? { teamQuery: r.teamQuery } : {}),
+  });
+  return new Promise((done0) => {
+    let settled = false;
+    const done = (v: { shortlist: Shortlist; teamHits?: TeamHit[] } | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done0(v);
+    };
+    const timer = setTimeout(() => { req.destroy(); done(null); }, timeoutMs);
+    const headers: Record<string, string | number> = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) };
+    if (vault) headers['x-dreamcontext-vault'] = vault;
+    const req = httpRequest({ host: '127.0.0.1', port, path: '/api/recall/prompt', method: 'POST', headers }, (res) => {
+      let data = '';
+      res.setEncoding('utf-8');
+      res.on('data', (c: string) => { data += c; });
+      res.on('end', () => {
+        if (res.statusCode !== 200) return done(null);
+        try {
+          const parsed = JSON.parse(data) as { kind?: unknown; tier?: unknown; shortlist?: unknown; teamHits?: unknown };
+          if (parsed.kind !== 'shortlist' || parsed.tier !== r.tier) return done(null);
+          const shortlist = shortlistFromWire(parsed.shortlist);
+          if (!shortlist) return done(null);
+          const teamHits = r.teamQuery ? teamHitsFromWire(parsed.teamHits) : null;
+          done(teamHits ? { shortlist, teamHits } : { shortlist });
+        } catch {
+          done(null);
+        }
+      });
+      res.on('error', () => done(null));
+    });
+    req.on('error', () => done(null));
+    req.end(body);
+  });
 }
 
 /**
@@ -826,11 +936,26 @@ export interface JudgedPromptRecall {
  */
 export async function judgedPromptRecall(
   prompt: string, prev: string | null, root: string, recallMode: RecallMode, judge: 'claude' | 'codex',
-  o: { env?: NodeJS.ProcessEnv; home?: string; seen?: SessionRecall } = {},
+  o: {
+    env?: NodeJS.ProcessEnv; home?: string; seen?: SessionRecall; about?: string | null;
+    /** The AI Team line's query (`teamFitQuery`): matched by the server with the shortlist when it answers. */
+    teamQuery?: string | null;
+    /** The dashboard's shortlist (tests inject; `null` = never ask it). */
+    viaDashboard?: typeof shortlistViaDashboard | null;
+    now?: Date;
+  } = {},
 ): Promise<JudgedPromptRecall> {
   const env = o.env ?? process.env;
   const tier = recallMode === 'hybrid' ? resolvePromptTier(root, env, o.home).tier : 'local';
-  const corpus = buildCorpusCached(root);
+  const now = o.now ?? new Date();
+  // The free half (BM25, e5, the cloud index, passages) from the app's warm server when it runs; the judge
+  // stays here, on this session's own account. No server, another vault, an older server: built here, as before.
+  let remote: { shortlist: Shortlist; teamHits?: TeamHit[] } | null = null;
+  if (o.viaDashboard !== null && env.DREAMCONTEXT_RECALL_VIA_SERVER !== '0') {
+    const { search } = judgedSearchOf(prompt, o.about);
+    remote = await (o.viaDashboard ?? shortlistViaDashboard)({ search, prev, root, tier, now, teamQuery: o.teamQuery ?? null }, { home: o.home }).catch(() => null);
+  }
+  const corpus = remote ? [] : buildCorpusCached(root);
   let judgeOpts: RunJudgeOpts = {};
   if (judge === 'codex') {
     const { askCommand, readAskOutput } = await import('../../lib/cross-tool-ask.js');
@@ -848,16 +973,22 @@ export async function judgedPromptRecall(
       cwd,
     };
   }
-  const { whenLinesLookup } = await import('../../lib/when-lines.js');
+  const { whenLinesLookup, whenLinesForContent } = await import('../../lib/when-lines.js');
+  // The question field (doc2query): the keyword search also matches each file's "needed when" lines.
+  const questions = recallQuestionsOn(root, env)
+    ? questionField(whenLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
+    : undefined;
   const result = await judgedRecall(prompt, prev, corpus, root, {
-    tier, home: o.home,
+    tier, home: o.home, now, ...(questions ? { questions } : {}),
     inContext: o.seen?.inContext, passedOver: o.seen?.passedOver,
     whenLines: whenLinesLookup(root, o.home),
     judge: judgeOpts,
+    about: o.about ?? null,
+    ...(remote ? { shortlist: remote.shortlist } : {}),
   });
   const where = result.channel === 'voyage' ? 'cloud index' : result.channel === 'e5' ? 'local search' : 'keyword search';
   const label = `${judge === 'codex' ? 'Codex judge' : 'Haiku'} · ${where}`;
-  return { result, label };
+  return remote?.teamHits ? { result, label, teamHits: remote.teamHits } : { result, label };
 }
 
 /**
@@ -867,7 +998,7 @@ export async function judgedPromptRecall(
 export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): string[] {
   const lines: string[] = ['', `— Memory recall (${label}, top ${hits.length}) —`];
   for (const h of hits) {
-    const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.body)})`;
+    const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.bodyChars)})`;
     lines.push(`  [${h.doc.type}${h.level >= 2 ? ' · must' : ''}] ${h.doc.relPath}${size}`);
     if (h.reason) lines.push(`    Why: ${capLine(h.reason, RECALL_SNIPPET_MAX_CHARS)}`);
     else if (h.doc.description) lines.push(`    ${capLine(h.doc.description, RECALL_SNIPPET_MAX_CHARS)}`);
@@ -875,6 +1006,45 @@ export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): st
     const at = h.section.heading ? `§ ${capLine(h.section.heading, 80)}: ` : '';
     const text = h.section.text.slice(0, 200);
     if (text) lines.push(`    > ${at}${text}${h.section.text.length > 200 ? '…' : ''}`);
+  }
+  return lines;
+}
+
+/**
+ * The judge outcomes where nothing was judged, so a strong keyword match still prints unjudged (plan
+ * hafiza-en-iyi step I2): it was late, failed this once or answered badly. Never `picked` (a judge that
+ * saw the files and chose none decided; printing them as "not judged" would be false), `nothing_new`
+ * or `no_candidates`.
+ */
+export const UNJUDGED_OUTCOMES: ReadonlySet<JudgedRecall['outcome']> = new Set(['judge_timeout', 'judge_no_time', 'judge_failed', 'judge_unusable']);
+
+/**
+ * The files a turn matches strongly on its words plus what it points at (`strongRecallHit`, the same rule
+ * the model-free gate uses), minus what this context already holds and the brain's bookkeeping
+ * (`isRecallNoise`), patterns (they arrive through their own block) and files an earlier judge already
+ * passed over, the same exclusions the judge's own candidates get. What prints when nothing was judged:
+ * a lexically obvious file is not lost to a late or failed judge.
+ */
+export function unjudgedStrongHits(search: string, corpus: CorpusDoc[], inContext: ReadonlySet<string>, passedOver: ReadonlySet<string> = new Set()): RecallHit[] {
+  const terms = queryTermCount(search);
+  return bm25Search(search, corpus, RECALL_INJECT_TOP_K, { collapseFamilies: true })
+    .filter((h) => strongRecallHit(h, terms) && !inContext.has(docKey(h.doc)) && !passedOver.has(docKey(h.doc)) && !isRecallNoise(h.doc) && !isPattern(h.doc));
+}
+
+/** The files no unjudged line may print again: those a judge delivered and those already printed unjudged. */
+export function heldOrPrinted(seen: SessionRecall): Set<string> {
+  return new Set([...seen.inContext, ...seen.unjudged]);
+}
+
+/** The label the unjudged block's header carries, in the recall header's one shape (`(<label>, top N)`). */
+export const UNJUDGED_LABEL = 'not judged · keyword match only, open one only if it fits this turn';
+
+/** The unjudged block: one line per file, under a header that says nothing judged them. */
+export function renderUnjudgedBlock(hits: readonly RecallHit[]): string[] {
+  const lines: string[] = ['', `— Memory recall (${UNJUDGED_LABEL}, top ${hits.length}) —`];
+  for (const h of hits) {
+    const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.body)})`;
+    lines.push(`  [${h.doc.type}] ${h.doc.relPath}${size}`);
   }
   return lines;
 }
@@ -934,14 +1104,61 @@ function fromWirePromptHit(w: WirePromptHit): RecallHit {
   return hit;
 }
 
-/** How long the prompt hook waits for the dashboard before recalling in-process. */
-export const RECALL_VIA_SERVER_TIMEOUT_MS = 1500;
+/**
+ * How long the prompt hook waits for the dashboard before recalling in-process. No server answers at
+ * once (connection refused), so this only bounds a RUNNING server. The server answers one search at a
+ * time (~0.3-0.9 s each); the in-process search it saves costs 2-6 s alone and 9-26 s when 8 hooks start
+ * together (measured 2026-11-26, 8 child kickoffs at once). At 1.5 s a burst sent every hook in-process,
+ * and each abandoned request still ran on the server. A/B of 8 hooks at once, 6 rounds, server drained
+ * before each: 1.5 s p50 19.5 s (5/48 answered by the server), 6 s p50 4.5 s (35/48). Same budget as
+ * `memory recall` (QUERY_VIA_SERVER_TIMEOUT_MS).
+ */
+export const RECALL_VIA_SERVER_TIMEOUT_MS = 6000;
 
 /**
  * Ask the running dashboard server to recall for this prompt with its warm model. Null on any
  * miss (no server, a server for another vault, an older server without the route, a timeout,
  * a malformed answer): the caller then recalls in-process. Never throws.
  */
+/**
+ * A member chat turn's past-work block (D8, D10), or null: only in a member's CHAT session (its
+ * Chat tab or its own Super stage), never in a run, a crew child or an app's chat; only when the
+ * prompt has something to search on (`hookQueryOf`) and the member has a work folder at all; asked
+ * of the running app's warm index. No server, a late answer or an error is no block (G3).
+ */
+export async function pastWorkForTurn(
+  root: string,
+  rawPrompt: string,
+  input: Record<string, unknown>,
+  deps: { env?: NodeJS.ProcessEnv; home?: string; select?: typeof selectViaServer } = {},
+): Promise<{ text: string; ids: string[]; sessionId: string } | null> {
+  const env = deps.env ?? process.env;
+  const home = deps.home ?? homedir();
+  const chat = (env.DREAMCONTEXT_AGENT_CHAT ?? '').trim();
+  if (!chat || chat.startsWith('app-')) return null;
+  if (env.DREAMCONTEXT_AGENT_SELF !== undefined || env.DREAMCONTEXT_AUTOMATION_RUN !== undefined
+    || env.DREAMCONTEXT_AUTOMATION_SLUG || env.DREAMCONTEXT_MEMBER_CREW || env.DREAMCONTEXT_RUN_MEMBER) return null;
+  if (isAutomationFirePrompt(rawPrompt)) return null;
+  const member = sessionMember(env, root, home);
+  if (!member || member.slug !== chat) return null;
+  const query = hookQueryOf(rawPrompt);
+  if (!query) return null;
+  const projectRoot = dirname(root);
+  const workDir = workRoot(member.slug, projectRoot, home, member.scope);
+  if (!workDir || !existsSync(workDir)) return null;
+  const sid = typeof input.session_id === 'string' ? input.session_id : '';
+  const seen = sessionWork(sid, home);
+  let vault: string | null = null;
+  try { vault = listVaults(home).find((v) => resolve(v.path) === resolve(projectRoot))?.name ?? null; } catch { vault = null; }
+  const sel = await (deps.select ?? selectViaServer)(
+    { member: member.slug, root: projectRoot, query, audience: 'owner', exclude: { ids: seen.ids, conversation: sid || null, since: seen.since ?? 0 } },
+    { port: resolveRecallServerPort(env, home), vault },
+  );
+  if (!sel || sel.lines.length === 0) return null;
+  const text = renderPastWork(sel.lines, sel.more, member.slug, randomBytes(3).toString('hex'), query, { all: member.scope === 'global', fold: sel.fold });
+  return text ? { text: `\n${text}`, ids: sel.lines.map((l) => l.id), sessionId: sid } : null;
+}
+
 export function recallViaDashboard(
   prompt: string,
   root: string,
@@ -956,7 +1173,9 @@ export function recallViaDashboard(
   } catch { /* unregistered: the server's own vault must then be this one */ }
   // `tier`: the tier this hook resolved. A server that cannot serve it answers 409 `not_ready`; one too old
   // to read it answers for local, and the caller discards that (its timing names another tier).
-  const body = JSON.stringify(opts.tier ? { prompt, root, tier: opts.tier } : { prompt, root });
+  // An app's own chat (apps-tek-yer C6, G3): the server answers for it with that chat's app scope,
+  // since its own env carries no chat marker.
+  const body = JSON.stringify({ prompt, root, ...(opts.tier ? { tier: opts.tier } : {}), ...appChatField() });
   return new Promise((resolveRecall) => {
     let settled = false;
     const done = (v: PromptRecall | null) => {
@@ -2036,7 +2255,7 @@ export function userPromptReminder(
  *     Do not use workflows or deep-research unless the user requested it
  *
  * That outranks a SKILL.md instruction, so `sleep` silently degraded to running
- * `sleep-tasks` / `sleep-state` / `sleep-product` / `sleep-migration` INLINE in the
+ * `sleep-tasks` / `sleep-state` / `sleep-product` INLINE in the
  * main context — the exact opposite of why those specialists exist. Fan-out is not
  * a speed optimization here: each specialist owns a disjoint file domain, and the
  * no-stomp guarantee plus the per-agent context budget both come from them running
@@ -2068,7 +2287,7 @@ export function userPromptReminder(
 export const SUBAGENT_DISPATCH_AUTHORIZATION =
   'Sub-agent dispatch is pre-authorized by the user for dreamcontext\'s documented '
   + 'orchestration flows — sleep (sleep-tasks / sleep-state / sleep-product / '
-  + 'sleep-migration / sleep-learn), curator, initializer, goal-skill, '
+  + 'sleep-learn), curator, initializer, goal-skill, '
   + 'dreamcontext-deep-research, council, multi-review, and the Plan and Develop chat '
   + 'modes\' clean judges (goal-plan-reviewer, reviewer, goal-validator, and the '
   + 'review-router and review-* specialists of the end review the diff picks). '
@@ -2087,17 +2306,40 @@ export const SUBAGENT_DISPATCH_REMINDER =
   'Pre-authorized by the user: sub-agents for sleep, curator, initializer, goal-skill, deep-research, '
   + 'council, multi-review, Plan/Develop judges; nothing ad-hoc.';
 
-/** The "Before you act" gate after its first full print in a session. */
+/** The "Before you act" gate after its first full print in a session: still names skills (owner 2026-11-20). */
 export const CONTEXT_GATE_REMINDER =
-  '⛔ Before acting: read the matching sections, recall more, check for a task.';
+  '⛔ Before acting: read the matching sections, load the skill that fits this turn, recall more, check for a task.';
+
+/** One project skill a turn falls in (`namedProjectSkills`), by name. A non-Claude tool has no Skill tool: it opens the file (by its folder). */
+export function skillNameLine(skill: { name: string; dir: string }, otherTool: boolean): string {
+  return otherTool
+    ? `→ SKILL: ${skill.name} (this project's skill fits this turn: open .claude/skills/${skill.dir}/SKILL.md before acting)`
+    : `→ SKILL: ${skill.name} (this project's skill fits this turn: load it with the Skill tool before acting)`;
+}
+
+/**
+ * Skill folders dreamcontext itself installs, never named as "this project's": the shipped names, and every
+ * folder under a skills root this project's install manifest records, whatever its kind (the installer
+ * writes its own skills as `core`, packs as `pack-skill`).
+ */
+export function dreamcontextSkillDirs(projectRoot: string): Set<string> {
+  const out = new Set(knownArtifactNames().skillDirs);
+  try {
+    for (const rel of Object.keys(readManifest(projectRoot)?.files ?? {})) {
+      const m = /^\.(?:claude|agents|codex)\/skills\/([^/]+)\//.exec(rel);
+      if (m) out.add(m[1]);
+    }
+  } catch { /* no manifest: the shipped names alone */ }
+  return out;
+}
 
 /** The pattern banner after its first full print in a session. */
 export const PATTERN_BANNER_REMINDER =
   '  ⛔ FOLLOW these; update that file if the user corrects one.';
 
 /** A recalled file's size, so the agent reads the matching section of a big one, never the whole (MM-13). */
-export function hitSize(body: string): string {
-  const n = body.length;
+export function hitSize(body: string | number): string {
+  const n = typeof body === 'number' ? body : body.length;
   return n >= 1000 ? `${Math.round(n / 1000)}k chars` : `${n} chars`;
 }
 
@@ -2300,7 +2542,7 @@ function spawnDashboard(port: number): void {
  * The tool the turn that just ended ran on, so its background sleep runs there too (TABLO row 6).
  * A Claude hook is Claude. A bridge or Codex hook (`--format codex`) is Codex unless the turn says
  * Antigravity: its own `dc_tool`, or a transcript the bridge wrote from an Antigravity
- * conversation (antigravity-conversation.ts).
+ * conversation (agent-runtime/adapters/gemini/history.ts).
  */
 export function stopTurnTool(input: Record<string, unknown>, home: string = homedir()): 'codex' | 'antigravity' | null {
   if (hookTool() === 'antigravity') return 'antigravity';
@@ -2309,6 +2551,11 @@ export function stopTurnTool(input: Record<string, unknown>, home: string = home
   const transcript = typeof input.transcript_path === 'string' ? resolve(input.transcript_path) : '';
   const agTranscripts = resolve(antigravityTranscriptsDir(home));
   return transcript && transcript.startsWith(agTranscripts + sep) ? 'antigravity' : 'codex';
+}
+
+/** The registry id recorded for a stopped session: a stored `antigravity` is the Gemini adapter (D2). */
+export function stopRegistryTool(tool: ReturnType<typeof stopTurnTool>): string {
+  return tool === 'antigravity' ? 'gemini' : tool ?? 'claude';
 }
 
 function spawnAutoSleep(tool: 'codex' | 'antigravity' | null = null): void {
@@ -2536,6 +2783,7 @@ function beginPromptDelivery(sessionId: string): void {
   process.once('exit', () => {
     if (blocks.length === 0) return;
     const fit = fitPromptContext(blocks);
+    markShownBlocks(blocks, fit);
     let text = fit.text;
     if (fit.overflow !== null) {
       try {
@@ -2549,9 +2797,9 @@ function beginPromptDelivery(sessionId: string): void {
 }
 
 /** Print a block the turn can lose before its rules; `console.log` is `must`. */
-function emitPromptBlock(kind: PromptBlockKind, text: string, compact?: string): void {
-  if (promptBlocks) promptBlocks.push({ kind, text, compact });
-  else console.log(text);
+function emitPromptBlock(kind: PromptBlockKind, text: string, compact?: string, onShown?: () => void): void {
+  if (promptBlocks) promptBlocks.push({ kind, text, compact, onShown });
+  else { console.log(text); onShown?.(); }
 }
 
 /**
@@ -2571,6 +2819,63 @@ export function codexToolCallsAsClaude(toolName: string, toolInput: Record<strin
   }
   if (toolName === 'shell' || toolName === 'exec_command' || toolName === 'local_shell') return [{ toolName: 'Bash', toolInput: { command: raw } }];
   return [{ toolName, toolInput }];
+}
+
+/**
+ * Is `sessionId` a Super (main's or a member's) of the brain at `contextRoot`? Read off the records
+ * on disk, the `session` field only; false on anything unreadable. Only asked for a line that waits
+ * on CI or runs a browser, so the ordinary call never reads a record.
+ */
+export function superSessionOnDisk(contextRoot: string, sessionId: string): boolean {
+  if (!sessionId) return false;
+  const files = [join(contextRoot, 'state', '.super-agent.json')];
+  try {
+    const dir = join(contextRoot, 'state', '.super', 'members');
+    if (lstatSync(dir).isDirectory()) for (const n of readdirSync(dir)) if (n.endsWith('.json') && !n.endsWith('.read-marks.json')) files.push(join(dir, n));
+  } catch { /* no member supers */ }
+  for (const f of files) {
+    try {
+      const st = lstatSync(f);
+      if (!st.isFile() || st.size > 2 * 1024 * 1024) continue;
+      const v = JSON.parse(readFileSync(f, 'utf-8')) as { session?: unknown };
+      if (v.session === sessionId) return true;
+    } catch { /* unreadable: not this one */ }
+  }
+  return false;
+}
+
+/**
+ * Why this shell line is refused by the CI gate, or null (plan sirket-yavaslik D6). Every session:
+ * a foreground `gh run watch`, `gh pr checks --watch` or `gh run` polling loop becomes
+ * `dreamcontext ci wait`. A Super session: no CI wait of any kind and no browser run either; the
+ * child waits and reports, and the owner's next message does not queue behind a watch.
+ */
+/**
+ * Where a foreground CI watch is ours to refuse: the same sessions the heavy-step limit holds
+ * (gate 1d). Our own children, a Claude session inside a dreamcontext project, a Codex or
+ * Antigravity session in a project that opted in. The Mac-wide Codex and Antigravity hooks run in
+ * every folder: the owner's own sessions elsewhere are not ours to hold (review r1).
+ */
+export function ciWatchGated(cwd: string): boolean {
+  if (process.env.DREAMCONTEXT_CONTEXT_BY) return true;
+  if (hookTool() !== null) return codexProjectOptedIn(cwd);
+  return resolveContextRoot(cwd) !== null;
+}
+
+export function ciGateRefusal(command: string, cwd: string, sessionId: string): string | null {
+  const wait = ciWaitAny(command);
+  const browser = !wait && /playwright|puppeteer|shots|verify|node|tsx|bun/.test(command) && browserAny(command, cwd);
+  if (wait || browser) {
+    const root = resolveContextRoot(cwd);
+    if (root && superSessionOnDisk(root, sessionId)) {
+      return `Not run: a Super does not ${wait ? `wait on CI (${wait})` : 'run a browser'}. Give it to the child that owns the work (super delegate, or super update <child>) and read the result from its report; the owner's next message must not wait behind this.`;
+    }
+  }
+  const watch = ciWatchIn(command);
+  if (watch && ciWatchGated(cwd)) {
+    return `Not run: ${watch} holds this session in the foreground and hits the tool's 600 s ceiling. Run: dreamcontext ci wait <run-id> (or --branch <branch>: every run of this checkout's HEAD) with the Bash tool's timeout 600000; it returns before the ceiling (exit 4 = still running: run the same command again).`;
+  }
+  return null;
 }
 
 export function registerHookCommand(program: Command): void {
@@ -2767,6 +3072,8 @@ export function registerHookCommand(program: Command): void {
           ? { novel_tokens: analysis.novelTokens, scoring_version: SCORING_VERSION }
           : {}),
         ...(spawn ? { spawn } : {}),
+        // D15: which tool ran it, by registry id, so sleep reads it through the neutral history.
+        tool: stopRegistryTool(stopTurnTool(input)),
       };
       const nextState = upsertSessionOnStop(state, upsertInput);
       const stopSession = nextState.sessions.find(s => s.session_id === sessionId);
@@ -2965,7 +3272,13 @@ export function registerHookCommand(program: Command): void {
       if (sid) recordTabSessionFromHook(root, sid);
       // The prompt hook's once-per-session blocks print in full again on the next prompt: a fresh,
       // resumed, cleared or compacted session no longer holds the first copy in its context.
-      if (sid) resetSessionOnce(sid);
+      if (sid) {
+        // A member's chat stamps its reset for its past work (D10) on its very first start too.
+        const chat = (process.env.DREAMCONTEXT_AGENT_CHAT ?? '').trim();
+        resetSessionOnce(sid, undefined, undefined, { memberChat: !!chat && !chat.startsWith('app-') });
+      }
+      // D5: the snapshot below delivers every rule in force; later ones are "new since" on a turn.
+      if (sid) stampSession(sid);
 
       // Codex has its own limit and splitter; a session with no id has nothing to key the parts on.
       const claudeHook = hookTool() !== 'codex';
@@ -3118,7 +3431,9 @@ export function registerHookCommand(program: Command): void {
       // A spawned session (builder, automation run, nested `claude -p`) gets no
       // sleep directive: it has no human to tell and cannot run a sleep.
       const selfSpawn = selfSpawnMarker(root, sid || null, state);
-      const directive = getConsolidationDirective(
+      // A Super's delegated child is told once that sleep is not its job, instead of the debt nudge.
+      const superChild = isDelegatedSuperChild(root, [sid || null, process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]);
+      const directive = superChild ? SUPER_CHILD_SLEEP_LINE : getConsolidationDirective(
         state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), readAutoSleepNagState(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
@@ -3251,7 +3566,7 @@ export function registerHookCommand(program: Command): void {
         try { writeFileSync(process.env[GATE_BEAT_ENV], ''); } catch { /* a child without its beat stops itself */ }
       }
       // A shell in a skills folder instead of the project (a sub-agent's starts there): run it again in
-      // the project (antigravity-gate.ts antigravitySkillsCwd).
+      // the project (agent-runtime/adapters/gemini/gate.ts antigravitySkillsCwd).
       const projectCwd = agy && input ? antigravitySkillsCwd(input) : null;
       if (projectCwd) {
         deny(`Not run: this command would run in a skills folder, not in the project. Run it again with Cwd set to ${projectCwd}.`);
@@ -3268,7 +3583,8 @@ export function registerHookCommand(program: Command): void {
       if (hookTool() === 'codex') {
         const calls = codexToolCallsAsClaude(toolName, toolInput);
         const at = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
-        const pick = calls.find((c) => isMarketingEnvPath(typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : ''))
+        const pick = calls.find((c) => shareEdgeTarget(c.toolName, c.toolInput))
+          ?? calls.find((c) => isMarketingEnvPath(typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : ''))
           ?? calls.find((c) => memberFileWriteTarget(c.toolName, c.toolInput, at))
           ?? calls.find((c) => ownerStoreWriteTarget(c.toolName, c.toolInput, at))
           ?? calls[0]!;
@@ -3332,6 +3648,31 @@ export function registerHookCommand(program: Command): void {
           deny('Blocked: this file holds Meta access tokens, or this command touches dreamcontext\'s gate or its own program files. Agents never write them: setup is `mk init`, and rotation is the owner\'s. To verify config, run `dreamcontext mk config check`.');
           return;
         }
+        // S9 (plan gemini-esitlik D10, D18): the surface's own policy, from the env the bridge or
+        // `t3-run` set. Missing, malformed or out of schema = SHORT_READ_POLICY (history refused).
+        // A call the policy admits, or hands to the bridge, still passes every gate below.
+        const workspaces = Array.isArray(input?.workspacePaths) ? input.workspacePaths : [];
+        const workspace = typeof workspaces[0] === 'string' && workspaces[0] ? workspaces[0] : process.cwd();
+        const verdict = geminiPolicyVerdict(
+          // The other workspaces: only the profile's own skills folders among them are readable (gate.ts).
+          { name: call.name, args: raw, workspace, cwd: agy.cwd, skills: workspaces.slice(1).filter((w): w is string => typeof w === 'string') },
+          { policy: parseSurfacePolicy(process.env[SURFACE_ENV]), env: process.env },
+        );
+        if (verdict.kind === 'deny') {
+          deny(verdict.reason);
+          return;
+        }
+      }
+
+      // Gate 0 (incident 2026-11-25): a shell command that could wipe a home folder, one directly under it or root, or a
+      // heredoc whose body holds its own end line (the rest would run as commands), never runs.
+      // Read on the raw text, every format, before any other gate (shell-wipe-guard.ts).
+      if (toolName === 'Bash') {
+        const wipe = shellWipeRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
+        if (wipe) { deny(wipe); return; }
+        // Inside the app, quitting or killing it ends this very session (incident 2026-11-29).
+        const quit = hostAppQuitRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
+        if (quit) { deny(quit); return; }
       }
 
       // Gate 1: block direct writes/edits to _dream_context/marketing/.env
@@ -3367,6 +3708,14 @@ export function registerHookCommand(program: Command): void {
         return;
       }
 
+      // Gate 1s (plan tahta-uyku-kopya D12): the Cloudflare key of shared board copies. Read or
+      // write, any format, before the grant gate: no grant opens it, and the owner never needs an
+      // agent to touch it (the CLI and the app read it themselves).
+      if (shareEdgeTarget(toolName, toolInput)) {
+        deny(shareEdgeRefusal());
+        return;
+      }
+
       // Gate 1f (uye-bildirim G3): the owner's grant store and approval registry. A session that
       // wrote either could allow itself, so every format refuses it, before the grant gate is
       // reached (a grant never opens the door to the grants).
@@ -3376,10 +3725,11 @@ export function registerHookCommand(program: Command): void {
         return;
       }
 
-      // Gate 1e: a hand-written Excalidraw scene goes back to the `draw` skill's builder. Claude
-      // only: a Codex or Antigravity hook sees a file path, never the content, and runs Mac-wide.
-      // Only inside a dreamcontext project; anything unreadable is allowed (guidance, not safety).
-      if (hookTool() === null && !agy && (toolName === 'Edit' || toolName === 'Write' || toolName === 'MultiEdit')) {
+      // Gate 1e: a hand-written Excalidraw scene goes back to the `draw` skill's builder. Every
+      // tool: a Gemini write carries its content (`antigravityCallAsClaude`); a Codex patch carries
+      // a path only, which the gate lets through. Only inside a dreamcontext project, so a Mac-wide
+      // hook never judges a folder that is not one; anything unreadable is allowed (guidance, not safety).
+      if (toolName === 'Edit' || toolName === 'Write' || toolName === 'MultiEdit') {
         try {
           const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
           const refusal = resolveContextRoot(cwd) ? excalidrawHandWriteRefusal(toolName, toolInput) : null;
@@ -3405,7 +3755,7 @@ export function registerHookCommand(program: Command): void {
         if (act && sid) {
           const actRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
           const reason = actRoot
-            ? actRefusal(act, deliverForTurn(actRoot, { ...input, tool_name: toolName, tool_input: toolInput, surface: 'act' }))
+            ? actRefusal(act, deliverForTurn(actRoot, { ...input, tool_name: toolName, tool_input: toolInput, surface: 'act' }, { member: sessionMember(process.env, actRoot) }))
             : null;
           if (reason && firstActInSession(sid, act)) {
             deny(reason);
@@ -3414,11 +3764,23 @@ export function registerHookCommand(program: Command): void {
         }
       } catch { /* fail open: the act gate never blocks a call it could not read */ }
 
+      // Gate 1c (plan sirket-yavaslik D6): no foreground CI watch past `ci wait`, and a Super
+      // never waits on CI or runs a browser. Read only when the line could be one; any error lets
+      // the call through.
+      if (toolName === 'Bash') {
+        try {
+          const command = typeof toolInput.command === 'string' ? toolInput.command : '';
+          const at = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
+          const reason = ciGateRefusal(command, at, typeof input.session_id === 'string' ? input.session_id : '');
+          if (reason) { deny(reason); return; }
+        } catch { /* fail open */ }
+      }
+
       // Gate 1d: a heavy step goes through the lock and the repeat limit. Measured 2026-10-31:
       // 88% of them went straight past `builder`, so the limit would count almost nothing.
       if (toolName === 'Bash') {
         const command = typeof toolInput.command === 'string' ? toolInput.command : '';
-        const kind = directHeavy(command);
+        const kind = directHeavy(command, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
         if (!kind) allow();
         const suggested = heavySuggestion(command, { redOpen: kind === 'suite' && suiteRedOpen(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()) });
         // The Mac-wide Codex hook runs in every Codex session in every folder: the owner's own
@@ -3428,8 +3790,10 @@ export function registerHookCommand(program: Command): void {
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'deny',
-            permissionDecisionReason: [
-              `Not run: this is a heavy step (${kind}), and those go through the lock and the repeat limit.`,
+            permissionDecisionReason: kind === 'browser' && process.env.DREAMCONTEXT_CHAT_TAB === '1'
+              ? chatBrowserRefusal(command, suggested)
+              : [
+              heavyRefusalLead(command, kind ?? 'check', suggested),
               `Run it as: ${suggested}`,
               'A check that already passed on the same code prints its receipt instead of running (--fresh runs it anyway).',
               kind === 'suite'
@@ -3447,16 +3811,57 @@ export function registerHookCommand(program: Command): void {
       // is refused as unreviewed ("a hook changed this call's input after auto mode reviewed it"),
       // so a harmless Agent call was lost and its refusal reached the owner as an Allow card. The
       // same rules still reach the sub-agent through the SubagentStart hook (`subagent-start`).
+      // The same one answer also pins the model off Fable (agent-model-pin.ts): an explicit Fable
+      // model, or none under a Fable parent for an agent with no model of its own, becomes opus.
       const dispatchInput = (): Record<string, unknown> | null => {
         if (!rewritesInput(input as Record<string, unknown>)) return null;
+        let prompt: string | null = null;
         try {
           const dRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
-          if (!dRoot || typeof toolInput.prompt !== 'string') return null;
-          const prompt = appendToDispatch(toolInput.prompt, deliverForTurn(dRoot, { ...input, surface: 'dispatch' }));
-          return prompt ? { ...toolInput, prompt } : null;
-        } catch { return null; }
+          if (dRoot && typeof toolInput.prompt === 'string') {
+            prompt = appendToDispatch(toolInput.prompt, deliverForTurn(dRoot, { ...input, surface: 'dispatch' }, { member: sessionMember(process.env, dRoot) })) || null;
+          }
+        } catch { prompt = null; }
+        let model: 'opus' | null = null;
+        try { model = dispatchModelPin(input as Record<string, unknown>, toolInput); } catch { model = null; }
+        if (!prompt && !model) return null;
+        const out: Record<string, unknown> = { ...toolInput };
+        if (prompt) out.prompt = prompt;
+        if (model) {
+          out.model = model;
+          const base = typeof out.prompt === 'string' ? out.prompt : '';
+          out.prompt = base ? `${base}\n\n${MODEL_PIN_LINE}` : MODEL_PIN_LINE;
+        }
+        return out;
       };
-      if (toolName === 'Task') allow(dispatchInput());
+      // Eco Plus (plan eco-plus D6, K4): an Opus/Fable dispatch runs on `sonnet`, the judges kept.
+      // Computed apart from the prompt append and merged into the one `updatedInput`; sent even
+      // when nothing is appended. Claude format only; any error leaves the dispatch as it is.
+      const dispatchUpdate = (): Record<string, unknown> | null => {
+        const appended = dispatchInput();
+        if (hookTool() || agy) return appended;
+        let rewrite: ReturnType<typeof ecoPlusDispatchModel> = null;
+        try {
+          // A kept-heavy tree (an escalated job) keeps its sub-agents too (ECO_PLUS_KEEP_ENV).
+          if (ecoPlusInEffect()) {
+            const dRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
+            rewrite = ecoPlusDispatchModel(toolInput, true, {
+              projectDir: process.env.CLAUDE_PROJECT_DIR || null,
+              memberSlugs: () => { try { return dRoot ? listAgentTargets(dRoot).map((m) => m.slug) : []; } catch { return []; } },
+            });
+          }
+        } catch { rewrite = null; }
+        if (!rewrite) return appended;
+        appendLowered({
+          site: 'agent',
+          agentType: typeof toolInput.subagent_type === 'string' ? toolInput.subagent_type : '',
+          session: typeof input.session_id === 'string' ? input.session_id : undefined,
+          from: rewrite.from,
+          to: rewrite.model,
+        });
+        return { ...(appended ?? toolInput), model: rewrite.model };
+      };
+      if (toolName === 'Task') allow(dispatchUpdate());
 
       // Gate 2: redirect default Explore agent to dreamcontext-explore.
       if (toolName !== 'Agent') allow();
@@ -3467,11 +3872,11 @@ export function registerHookCommand(program: Command): void {
       // Only gate the default Explore agent. Case/whitespace-tolerant so a casing
       // variant ("explore") still hits the gate, while never matching our own
       // redirect target ("dreamcontext-explore", which !== "explore").
-      if (subagentType.trim().toLowerCase() !== 'explore') allow(dispatchInput());
+      if (subagentType.trim().toLowerCase() !== 'explore') allow(dispatchUpdate());
 
       // Only gate when _dream_context/ exists (context-managed projects)
       const root = resolveContextRoot();
-      if (!root) allow(dispatchInput()); // no context directory, default Explorer is fine
+      if (!root) allow(dispatchUpdate()); // no context directory, default Explorer is fine
 
       // Block default Explorer and redirect to context-aware version
       console.log(JSON.stringify({
@@ -3528,7 +3933,16 @@ export function registerHookCommand(program: Command): void {
   hook
     .command('subagent-start')
     .description('Inject context briefing into sub-agents (called by Claude Code SubagentStart hook)')
-    .action(() => {
+    .option('--agent-type <type>', 'plain-text form for a sub-agent that runs it itself (a Gemini role\'s first step): the briefing of this agent type, no stdin read')
+    .action((opts: { agentType?: string }) => {
+      // D13: a Gemini sub-agent runs this from its own shell as its first step, so it gets the
+      // same per-type briefing a Claude sub-agent gets. Its stdin is the agent's, never a hook
+      // payload, so nothing is read from it, and the answer is plain text.
+      const plain = typeof opts.agentType === 'string';
+      if (plain && !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(opts.agentType!)) {
+        console.error('dreamcontext hook subagent-start: --agent-type takes a role name (letters, digits, - _ . :).');
+        process.exit(1);
+      }
       const brainNote = hookTool() === 'codex' ? null : enterHookProject();
       const root = resolveContextRoot();
       if (!root) process.exit(0);
@@ -3536,18 +3950,22 @@ export function registerHookCommand(program: Command): void {
       // The dispatched agent's type picks the briefing: the brain's own agents
       // (sleep, explore, curator, initializer) get the inventory, every other
       // one the lean form. No stdin or no type is lean (audit MM-11).
-      const input = readStdin();
-      const agentType = input?.agent_type ?? input?.subagent_type;
+      const input = plain ? { agent_type: opts.agentType } : readStdin();
+      const agentType = input?.agent_type ?? (input as Record<string, unknown> | null)?.subagent_type;
       const briefing = generateSubagentBriefing({ form: briefingFormForAgent(agentType) });
       // His always and hot rules ride every sub-agent's start (learning loop C7), inside the one
       // addition's host limit: what does not fit folds into one "more" line, never cut mid-rule.
       let rules: string | null = null;
       try {
         const room = HOOK_OUTPUT_MAX_CHARS - (briefing?.length ?? 0) - (brainNote?.length ?? 0) - 200;
-        if (room > 300) rules = helperLines(deliverForTurn(root, { ...(input ?? {}), surface: 'child' }, { max: room }));
+        if (room > 300) rules = helperLines(deliverForTurn(root, { ...(input ?? {}), surface: 'child' }, { max: room, member: sessionMember(process.env, root) }));
       } catch { rules = null; }
       const body = [briefing, rules].filter(Boolean).join('\n\n');
       if (!body) process.exit(0);
+      if (plain) {
+        console.log(brainNote ? `${brainNote}\n\n${body}` : body);
+        return;
+      }
 
       // SubagentStart hooks must output JSON with hookSpecificOutput.additionalContext
       console.log(JSON.stringify({
@@ -3664,6 +4082,15 @@ export function registerHookCommand(program: Command): void {
       if (!superChat) {
         console.log(fullBlock('authorization') ? SUBAGENT_DISPATCH_AUTHORIZATION : SUBAGENT_DISPATCH_REMINDER);
       }
+      // C5 (iyilesme-360 D11): the main Super near its account's limit; one small read, no state.
+      if (!isNestedClaudeHook()) {
+        const usage = nearLimitLine({
+          contextRoot: root,
+          ids: [onceSid, process.env.CLAUDE_CODE_SESSION_ID ?? '', process.env.DREAMCONTEXT_TAB_SESSION ?? ''],
+          configDir: process.env.CLAUDE_CONFIG_DIR,
+        });
+        if (usage) console.log(usage);
+      }
 
       // What the owner wrote, without what a machine wrapped around it (audit MM-1). Null `query`:
       // a task notification, a Super event, a bare wrapper: the lines above and below that must
@@ -3671,6 +4098,9 @@ export function registerHookCommand(program: Command): void {
       const rawPrompt = String((input as Record<string, unknown>).prompt ?? '');
       const ownerText = promptOwnerText(rawPrompt);
       const query = recallQuery(rawPrompt);
+      // Recall and the skills check also read what the turn points at (an agenda line, a replied
+      // message, a card: `recallTurn`), so a short "shall we move to the video" under a line recalls on that line.
+      const turn = recallTurn(rawPrompt, { root });
       // He asked for a rule to be remembered (learning loop C4): one must-print cue, on his own words
       // only. It writes nothing (the hook never writes the owner-words ledger) and makes no rule active.
       if (ownerText !== null && detectRememberIntent(ownerText)) console.log(REMEMBER_INTENT_LINE);
@@ -3679,8 +4109,13 @@ export function registerHookCommand(program: Command): void {
       try {
         const surface = promptSurface(rawPrompt);
         if (surface !== 'machine') {
-          const lines = momentLines(deliverForTurn(root, { ...input, surface }));
+          const member = sessionMember(process.env, root);
+          const lines = momentLines(deliverForTurn(root, { ...input, surface }, { member }));
           if (lines) console.log(lines);
+          // D5: a rule written while this session was open, on its very next turn.
+          const sidNow = typeof input.session_id === 'string' ? input.session_id : '';
+          const fresh = sidNow ? newSinceLines(root, sidNow, { member }) : null;
+          if (fresh) console.log(fresh);
         }
       } catch { /* the rules are also in the session-start block */ }
 
@@ -3693,7 +4128,9 @@ export function registerHookCommand(program: Command): void {
       // A spawned session gets no sleep line at all (see selfSpawnMarker).
       const promptSessionId = typeof input.session_id === 'string' ? input.session_id : null;
       const selfSpawn = selfSpawnMarker(root, promptSessionId, state);
-      const reminder = userPromptReminder(
+      // A Super's delegated child never gets the per-prompt sleep nudge (sleep is not its job).
+      const superChildPrompt = isDelegatedSuperChild(root, [promptSessionId, process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]);
+      const reminder = superChildPrompt ? null : userPromptReminder(
         state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), readAutoSleepNagState(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
@@ -3757,6 +4194,20 @@ export function registerHookCommand(program: Command): void {
           }
         } catch (drawErr) {
           if (process.env.DREAMCONTEXT_DEBUG) console.error('[draw] error:', (drawErr as Error).message ?? drawErr);
+        }
+      }
+
+      // What the owner pointed at on a board: a message whose own words end with a page tail
+      // naming a board selection or area gets exactly those elements, fenced as DATA, so the agent
+      // never reads the whole board to find them. Only the dashboard writes the tail: never in a
+      // nested hook, a background sleep or an automation run (the team line's gates).
+      if (!isNestedClaudeHook() && !isBackgroundAutoSleep() && !process.env.DREAMCONTEXT_AUTOMATION_SLUG) {
+        try {
+          const { pageFocusBlock } = await import('../../lib/whiteboards/focus.js');
+          const block = pageFocusBlock(root, rawPrompt, randomBytes(8).toString('hex'));
+          if (block) emitPromptBlock('must', block);
+        } catch (focusErr) {
+          if (process.env.DREAMCONTEXT_DEBUG) console.error('[focus] error:', (focusErr as Error).message ?? focusErr);
         }
       }
 
@@ -3825,6 +4276,21 @@ export function registerHookCommand(program: Command): void {
       // surfaced something; gatedSkills = a related skill surfaced.
       let hadRecallHits = false;
       let gatedSkills = false;
+      // The project skills this turn falls in, by name (`→ SKILL: <name>`): printed on every turn
+      // they match, never once per session (owner 2026-11-20).
+      let namedSkills: Array<{ name: string; dir: string }> = [];
+
+      // ── A member's past work (uye-gecmis-is D8): asked now, in parallel with recall, printed after it.
+      const pastWork = pastWorkForTurn(root, rawPrompt, input as Record<string, unknown>);
+
+      // The AI Team member line's route (an app chat only, never a nested hook, a background sleep cycle
+      // or an automation run). Decided before recall so the server can match the line with the shortlist.
+      const teamRoute = (() => {
+        const route = teamRouteOf(process.env.DREAMCONTEXT_TEAM_ROUTE);
+        return route && !isNestedClaudeHook() && !isBackgroundAutoSleep() && !process.env.DREAMCONTEXT_AUTOMATION_SLUG ? route : null;
+      })();
+      const teamPrompt = String((input as Record<string, unknown>).prompt ?? '');
+      let serverTeamHits: TeamHit[] | undefined;
 
       // Memory recall injection — single Haiku call sees corpus index + prompt,
       // returns only relevant docs. Falls back to raw BM25 if Haiku fails.
@@ -3832,11 +4298,12 @@ export function registerHookCommand(program: Command): void {
       // never disagree (env override, else persisted .sleep.json, else 'haiku').
       if (process.env.DREAMCONTEXT_MEMORY_HOOK !== '0') {
         try {
-          // The owner's words only (recallQuery: no Super roster or tools block, no notification,
-          // no wrapper line, no paths). Null: a machine turn, no recall at all.
+          // The owner's words and the subject his turn points at (recallTurn: no Super roster or tools
+          // block, no notification, no wrapper line, no paths). Null: a machine turn, no recall at all.
           // An automation's fire prompt is the runner's text, the same on every fire: no recall, no peers.
-          const prompt = isAutomationFirePrompt(rawPrompt) ? null : query;
-          if (prompt !== null) {
+          const recallTurnNow = isAutomationFirePrompt(rawPrompt) ? null : turn;
+          if (recallTurnNow !== null) {
+            const prompt = recallTurnNow.search;
             const recallMode = resolveRecallMode(root);
 
             if (recallMode !== 'off') {
@@ -3845,38 +4312,52 @@ export function registerHookCommand(program: Command): void {
               const recallSid = hookTool() === null && promptSessionId ? promptSessionId : '';
               const seen = sessionRecall(recallSid);
               // The owner's previous turn (the judge reads it), then this turn becomes the previous one.
+              // His words only: a subject he pointed at never reaches the judge as his previous turn.
               const prevOwner = promptSessionId ? readPrevOwnerTurn(promptSessionId) : null;
-              if (promptSessionId && ownerText !== null) writePrevOwnerTurn(promptSessionId, prompt);
+              if (promptSessionId && recallTurnNow.words) writePrevOwnerTurn(promptSessionId, recallTurnNow.words);
 
               const judge = judgeFor(recallMode);
               let judged: JudgedPromptRecall | null = null;
               if (judge !== null) {
-                judged = await judgedPromptRecall(prompt, prevOwner, root, recallMode, judge, { seen });
+                judged = await judgedPromptRecall(recallTurnNow.words, prevOwner, root, recallMode, judge, {
+                  seen, about: recallTurnNow.about, teamQuery: teamRoute ? teamFitQuery(teamPrompt) : null,
+                });
+                serverTeamHits = judged.teamHits;
                 const r = judged.result;
                 if (process.env.DREAMCONTEXT_RECALL_TIMING === '1') {
                   console.error(JSON.stringify({ judged: r.outcome, channel: r.channel, shown: r.shown.length, picked: r.hits.length, searchMs: r.searchMs, judgeMs: r.judgeMs, usd: r.usd }));
                 }
                 if (process.env.DREAMCONTEXT_DEBUG && r.cause) console.error(`[recall] judge: ${r.outcome} (${r.cause})`);
-                if (r.hits.length > 0) {
-                  emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
-                  hadRecallHits = true;
-                }
-                // Passed over only when the judge decided: a failed or late judge looked at nothing.
-                markSessionRecall(recallSid, r.hits.map((h) => docKey(h.doc)), r.outcome === 'picked' ? r.shown : []);
                 // A judge that was late or answered badly this once: JUDGE_FALLBACK (nothing extra). A judge
                 // that cannot run at all (no claude, signed out, out of quota) makes this a no-model machine:
                 // the model-free rule answers, as it does for every user without a model.
                 const failed = r.outcome === 'judge_failed' || r.outcome === 'judge_timeout' || r.outcome === 'judge_unusable' || r.outcome === 'judge_no_time';
                 const lasting = r.outcome === 'judge_failed' && /not found|not signed in|rate limited|could not start/.test(r.cause ?? '');
-                if (failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
+                // Nothing was judged (the judge was late or failed this once): a file the turn
+                // matches strongly still prints, one line each, marked as not judged (step I2).
+                const unjudged = r.hits.length === 0 && UNJUDGED_OUTCOMES.has(r.outcome) && !lasting
+                  ? unjudgedStrongHits(prompt, buildCorpusCached(root), heldOrPrinted(seen), seen.passedOver) : [];
+                if (r.hits.length > 0) {
+                  emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
+                  hadRecallHits = true;
+                } else if (unjudged.length > 0) {
+                  emitPromptBlock('recall', renderUnjudgedBlock(unjudged).join('\n'));
+                  hadRecallHits = true;
+                }
+                // Passed over only when the judge decided: a failed or late judge looked at nothing. What
+                // printed unjudged is never marked delivered: a later judge still has it as a candidate.
+                markSessionRecall(recallSid, r.hits.map((h) => h.key), r.outcome === 'picked' ? r.shown : []);
+                markSessionUnjudged(recallSid, unjudged.map((h) => docKey(h.doc)));
+                if (unjudged.length === 0 && failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
               }
               if (judged === null) {
                 const picked = await selectPromptRecall(prompt, root, recallMode);
                 const timingLine = recallTimingLine(picked.timing);
                 if (timingLine) console.error(timingLine);
                 const haiku = picked.haiku;
-                // A file this context already holds is not delivered again.
-                const hits = picked.hits.filter((h) => !seen.inContext.has(docKey(h.doc)));
+                // A file this context already holds, or this path already printed, is not delivered again.
+                const held = heldOrPrinted(seen);
+                const hits = picked.hits.filter((h) => !held.has(docKey(h.doc)));
 
                 // Hits are ordered by rankScore (field/recency/synonym signals), but the
                 // gate must test the RAW BM25 score, which may not sit at index 0 after
@@ -3885,7 +4366,8 @@ export function registerHookCommand(program: Command): void {
                   const lines = renderRecallBlock(hits, picked.label);
                   emitPromptBlock('recall', lines.join('\n'));
                   hadRecallHits = true;
-                  markSessionRecall(recallSid, hits.map((h) => docKey(h.doc)), []);
+                  // No judge chose these: a later judge still has them as candidates.
+                  markSessionUnjudged(recallSid, hits.map((h) => docKey(h.doc)));
                   // No knowledge_access bump here (audit MM-13): a hit printed is not a file read, and
                   // counting every printed hit gave pinned files 300+ "accesses" of pure recall noise.
                   // `knowledge touch` still counts.
@@ -3939,18 +4421,47 @@ export function registerHookCommand(program: Command): void {
         }
       }
 
+      // ── Pictures (task hafiza-resimleri…): record the owner's pictures, show the pictures this
+      // turn is about (current first, an old one naming the current), nudge on an approval. ──
+      if (process.env.DREAMCONTEXT_MEMORY_HOOK !== '0' && !isAutomationFirePrompt(rawPrompt)) {
+        try {
+          const mode = resolveRecallMode(root);
+          const pics = promptPictures(root, {
+            rawPrompt,
+            search: turn?.search ?? '',
+            sessionId: promptSessionId,
+            transcriptPath: turn !== null && typeof input.transcript_path === 'string' ? input.transcript_path : null,
+            cwd: typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd(),
+            recallOff: mode === 'off' || turn === null,
+          });
+          if (pics.block) { emitPromptBlock('recall', pics.block); hadRecallHits = true; }
+          if (pics.nudge) emitPromptBlock('must', pics.nudge);
+          if (pics.created.length) spawnCaptionRun(root, captionAllowed(mode));
+        } catch (picErr) {
+          if (process.env.DREAMCONTEXT_DEBUG) console.error('[pictures] error:', (picErr as Error).message ?? picErr);
+        }
+      }
+
+      try {
+        const pw = await pastWork;
+        if (pw) {
+          // Marked shown only if the fitted output kept the block (a dropped block arrives next turn).
+          emitPromptBlock('pastwork', pw.text, undefined, () => markSessionWork(pw.sessionId, pw.ids));
+        }
+      } catch { /* no block: the member can still search its history */ }
+
       // ── The AI Team member line (task super-agent-isi-bolerken-…) ──────────
       // An app chat only (`DREAMCONTEXT_TEAM_ROUTE` super|offer, never a nested hook): when the
       // OWNER's own words fall in a callable member's field, one line says so (super: give it with
       // `super team ask`; offer: offer the owner to ask it). Never on a server-written Super turn,
       // never on a quote or a held digest (team-roster.ts `ownerWords`). Own try/catch.
       {
-        const route = teamRouteOf(process.env.DREAMCONTEXT_TEAM_ROUTE);
         // A background sleep cycle or an automation run a chat started is no chat, whatever it
-        // inherited (the spawns strip the route too; neither gate alone is load-bearing).
-        if (route && !isNestedClaudeHook() && !isBackgroundAutoSleep() && !process.env.DREAMCONTEXT_AUTOMATION_SLUG) {
+        // inherited (the spawns strip the route too; neither gate alone is load-bearing): `teamRoute`.
+        if (teamRoute) {
           try {
-            const lines = teamPromptDirectives({ prompt: String((input as Record<string, unknown>).prompt ?? ''), contextRoot: root, route });
+            // The server's match when it built this turn's shortlist; else the search runs here.
+            const lines = teamPromptDirectives({ prompt: teamPrompt, contextRoot: root, route: teamRoute, ...(serverTeamHits ? { hits: serverTeamHits } : {}) });
             if (lines.length) console.log(['', '— AI Team —', ...lines.map((l) => `  ${l}`)].join('\n'));
           } catch (teamErr) {
             if (process.env.DREAMCONTEXT_DEBUG) console.error('[team] error:', (teamErr as Error).message ?? teamErr);
@@ -3964,7 +4475,7 @@ export function registerHookCommand(program: Command): void {
       // line is what stops the agent recomputing what an installed app already answers.
       if (!isBackgroundAutoSleep()) {
         try {
-          const prompt = stripSuperToolsBlocks(stripSuperTeamBlocks(String((input as Record<string, unknown>).prompt ?? '')));
+          const prompt = stripSuperModelsBlocks(stripOwnerBlocks(stripSuperToolsBlocks(stripSuperTeamBlocks(String((input as Record<string, unknown>).prompt ?? '')))));
           const block = appToolsBlock(prompt, root, homedir());
           if (block) console.log(block);
         } catch (appErr) {
@@ -4111,12 +4622,17 @@ export function registerHookCommand(program: Command): void {
       // Own try/catch so it can never throw out of the action.
       if (process.env.DREAMCONTEXT_SKILLS_HOOK !== '0') {
         try {
-          const prompt = query;
+          const prompt = turn?.search ?? null;
           if (prompt !== null) {
             const skillsRoot = join(process.cwd(), '.claude', 'skills');
-            const docs = loadSkillDocs(skillsRoot);
+            // Each unchanged SKILL.md from the vault's cache: a warm turn re-reads none of them.
+            const docs = loadSkillDocsCached(skillsRoot, join(root, '.recall-cache'));
             if (docs.length > 0 && bm25Search(prompt, docs, 5).some(h => h.score >= SKILL_SCORE_THRESHOLD)) {
               gatedSkills = true;
+            }
+            if (docs.length > 0) {
+              namedSkills = namedProjectSkills(prompt, docs, dreamcontextSkillDirs(dirname(root)));
+              if (namedSkills.length > 0) gatedSkills = true;
             }
           }
         } catch (skillErr) {
@@ -4131,10 +4647,11 @@ export function registerHookCommand(program: Command): void {
       // depth, and check for an existing task. We never name specific files —
       // the recall block above lists candidates; the agent judges relevance.
       // Pure string ops over local state, so no try/catch needed.
+      const skillLines = namedSkills.map((n) => skillNameLine(n, hookTool() !== null));
       if ((hadRecallHits || gatedSkills) && !fullBlock('gate')) {
-        emitPromptBlock('gate', `\n${CONTEXT_GATE_REMINDER}`);
+        emitPromptBlock('gate', ['', ...skillLines, CONTEXT_GATE_REMINDER].join('\n'));
       } else if (hadRecallHits || gatedSkills) {
-        const g: string[] = ['', '⛔ Before you act, get the full picture from project memory — not optional:'];
+        const g: string[] = ['', ...skillLines, '⛔ Before you act, get the full picture from project memory — not optional:'];
         if (hadRecallHits) {
           // Any non-Claude turn (`--format codex`; hookTool() names the tool) has no Read or Skill tool: its words, not Claude's.
           g.push(hookTool() !== null

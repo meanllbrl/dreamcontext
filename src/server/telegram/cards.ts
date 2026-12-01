@@ -24,6 +24,7 @@ import type { SuperContainer } from '../../lib/super/types.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
 import { findLocalAssets, inlineLocalAssets, MAX_ASSET_BYTES, MAX_TOTAL_BYTES } from '../../lib/telegram/html-local-assets.js';
 import { renderPagePdf, type PagePdfRenderer } from './page-pdf.js';
+import { TG_UPLOAD_MAX_BYTES } from '../../lib/telegram/contract.js';
 import { pictureTitle, pngFile, type MediaItem, type Snapshotter } from './pictures.js';
 
 export type CardOut =
@@ -64,7 +65,7 @@ export function cardTitle(c: Pick<SuperContainer, 'kind' | 'ref' | 'title'>): st
 }
 
 /** A project-relative or absolute path read through H; the project root and nothing else. */
-export function readProjectFile(ctx: Pick<CardContext, 'contextRoot' | 'isGitIgnored' | 'mediaRoots'>, ref: string, maxBytes = 20 * 1024 * 1024): { ok: true; file: UploadFile; ext: string; rel: string } | { ok: false; reason: OutboundRefusal } {
+export function readProjectFile(ctx: Pick<CardContext, 'contextRoot' | 'isGitIgnored' | 'mediaRoots'>, ref: string, maxBytes = TG_UPLOAD_MAX_BYTES): { ok: true; file: UploadFile; ext: string; rel: string } | { ok: false; reason: OutboundRefusal } {
   const projectRoot = dirname(ctx.contextRoot);
   const abs = isAbsolute(ref) ? ref : resolve(projectRoot, ref);
   const r = readOutbound(abs, { roots: [projectRoot], projectRoot, maxBytes, ...(ctx.mediaRoots ? { mediaRoots: ctx.mediaRoots } : {}), ...(ctx.isGitIgnored ? { isGitIgnored: ctx.isGitIgnored } : {}) });
@@ -81,11 +82,10 @@ const IMAGE_MIME: Record<string, string> = {
 /**
  * The page at project-relative `rel` with its OWN pictures and stylesheets written in, the way
  * the Mac card writes them (`html-local-assets.ts`, generated from the dashboard's
- * `htmlLocalAssets.ts`): only files in the page's folder or below, no `../`, no hidden segment,
+ * `htmlLocalAssets.ts`): only pictures and stylesheets inside the project (a `../` into a sibling folder is fine), no hidden segment,
  * no scheme. Each file is read through H (`readProjectFile`: inside the project, no symlink or
  * hardlink, no secret class, the git-ignore rule), capped per file and per page as the card caps
- * them. A file that cannot be read stays as written; the print layer draws it as a named
- * placeholder (`page-pdf.ts`), never a broken icon.
+ * them. A picture that cannot be read becomes a named marker picture, never a broken icon.
  */
 export function pageWithOwnAssets(ctx: Pick<CardContext, 'contextRoot' | 'isGitIgnored' | 'mediaRoots'>, html: string, rel: string): string {
   const { images, styles } = findLocalAssets(html, rel);

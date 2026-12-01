@@ -13,6 +13,11 @@ never in the brain. It runs on this Mac only. The owner opens it from the Apps p
 you do (`dreamcontext apps open <slug>`). It never spends Claude usage: its backend calls APIs and
 key-based MCP servers directly.
 
+Apps are Mac-wide: the Apps page, `apps list`, `apps tools` and `apps do` reach every app on this
+Mac from any project's window or session. Each app keeps its one project (its data, chats and
+schedules live there) and its code stays beside that project. When two apps share a slug, name
+one with `--project <project>`; a new app's slug must be free on the whole Mac.
+
 ## The app's data: what the team builds up
 
 What a team makes by hand in its apps builds up in the brain, and everyone on the same brain
@@ -287,6 +292,13 @@ It MUST:
   owner can fill it in the app's Settings, or ask with a secret card:
   `{"type":"secret","id":"…","title":"…","app":"<slug>","fields":[{"key":"META_TOKEN"}]}`).
 - serve `public/` for the page. Escape everything it puts into HTML (`esc()` in the template).
+- change nothing on a GET. A live link (the owner's Canlı link) has a level: Kullanabilir (the
+  default) lets a guest use the app as the owner does, saves included; Yalnız görüntüleme makes the
+  gateway refuse a guest's POST, PUT, PATCH and DELETE and drop what a guest sends over a
+  WebSocket, so a save is refused for that guest (and live updates that wait for a
+  message from the page, a subscribe frame, never start for them). A GET that writes, or calls
+  `dc.data.write`, an MCP tool or a task write, would let a view-only guest change things anyway.
+  A request carrying `x-dc-guest: 1` comes from a guest (only the gateway sets it).
 
 The dreamcontext SDK is `lib/dc.mjs` in the backend and `/__dc/sdk.js` in the page:
 see references/sdk.md. Asking the assistant (`dc.ask`), asking an agent, MCP calls, automations and

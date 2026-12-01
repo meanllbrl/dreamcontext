@@ -16,9 +16,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  claudeBinDirs, findClaudeBin, claudeAwarePath, claudePathExportLine,
+  claudeBinDirs, claudeAwarePath, claudePathExportLine,
   ensureClaudeOnShellPath, RC_MARKER,
 } from '../../src/lib/claude-path.js';
+import { launchInternals } from '../../src/lib/claude-launch.js';
+
+const { findClaudeBin } = launchInternals;
 
 let home = '';
 let realHome: string | undefined;

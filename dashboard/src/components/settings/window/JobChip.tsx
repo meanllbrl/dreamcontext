@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../../context/I18nContext';
-import { useAgentModelConfig, useAgentTools, codexModelConfig } from '../../../hooks/useAgentCapabilities';
+import { useAgentModelConfig, useAgentTools, useRuntimeTools, codexModelConfig } from '../../../hooks/useAgentCapabilities';
+import { capOf, capRuns, defaultToolId, isDefaultTool, sameTool, wireIdOf } from '../../../lib/runtimeTools';
 import {
   SLEEP_EFFORT_OPTIONS, useConfig, useSleepSpecialistDefaults, useUpdateConfig, type SleepSpecialist,
 } from '../../../hooks/useConfig';
 import { FALLBACK_MODEL_CONFIG } from '../../../lib/agentComposer';
-import { SUPER_EFFORT_CHOICES, type AgentSettings } from '../../../lib/agentSettings';
+import { SUPER_EFFORT_CHOICES, chatDefaultEffortPatch, chatDefaultPatch, savedChatDefault, savesDefault, type AgentSettings } from '../../../lib/agentSettings';
 import { getAssistantStatus, saveProfile } from '../../../lib/assistantProfile';
 import { SaveMark, useInstantSave } from '../useInstantSave';
 import { ModelChip } from './ModelChip';
@@ -42,24 +43,28 @@ export function JobChip({ job, onOpenTab }: { job: Job; onOpenTab?: (t: Settings
 function ChatChip({ onOpenTab }: { onOpenTab?: (t: SettingsTarget) => void }) {
   const { t } = useI18n();
   const { cfg, write, state } = useCfgWrite();
-  const claude = useAgentModelConfig().data ?? FALLBACK_MODEL_CONFIG;
-  const codex = codexModelConfig(useAgentTools().data?.find((x) => x.tool === 'codex'));
-  if (!cfg) return null;
-  const onCodex = cfg.chatDefaultTool === 'codex';
+  const own = useAgentModelConfig().data ?? FALLBACK_MODEL_CONFIG;
+  const saved = cfg ? savedChatDefault(cfg) : null;
+  const other = codexModelConfig(useAgentTools().data?.find((x) => !!saved?.tool && sameTool(x.tool, saved.tool)));
+  // The chip lists every tool that runs a chat (surface `chat`); this setting stores only the
+  // default tool and SAVED_DEFAULT_TOOLS, so any other tool is shown, passive, with the way to use it.
+  const runtime = useRuntimeTools().data ?? [];
+  const unsaved = Object.fromEntries(runtime.map(wireIdOf).filter((id) => !isDefaultTool(id, runtime) && !savesDefault(id)).map((id) => [id, t('shell.sw.locked.chatTool')]));
+  if (!cfg || !saved) return null;
   return (
     <>
       <SaveMark state={state} />
       <ModelChip
         label={t('shell.sw.models.chat')}
         testId="sw-chip-chat"
-        value={{ tool: onCodex ? 'codex' : 'claude', model: onCodex ? cfg.codexDefaultModel : cfg.chatDefaultModel, effort: onCodex ? cfg.codexDefaultEffort : cfg.chatDefaultEffort }}
-        fallback={onCodex
-          ? { model: codex?.defaultModel ?? '', effort: codex?.defaultEffort ?? '' }
-          : { model: claude.defaultModel, effort: claude.defaultEffort }}
-        onPick={(tool, model) => write(tool === 'codex'
-          ? { chatDefaultTool: 'codex', codexDefaultModel: model }
-          : { chatDefaultTool: '', chatDefaultModel: model })}
-        onEffort={(effort) => write(onCodex ? { codexDefaultEffort: effort } : { chatDefaultEffort: effort })}
+        surface="chat"
+        {...(Object.keys(unsaved).length ? { target: { lockedTools: unsaved } } : {})}
+        value={{ tool: saved.tool || defaultToolId(runtime), model: saved.model, effort: saved.effort }}
+        fallback={saved.tool
+          ? { model: other?.defaultModel ?? '', effort: other?.defaultEffort ?? '' }
+          : { model: own.defaultModel, effort: own.defaultEffort }}
+        onPick={(tool, model) => write(chatDefaultPatch(tool, model))}
+        onEffort={(effort) => write(chatDefaultEffortPatch(cfg, effort))}
         onOpenTab={onOpenTab}
       />
     </>
@@ -69,15 +74,21 @@ function ChatChip({ onOpenTab }: { onOpenTab?: (t: SettingsTarget) => void }) {
 function SuperChip() {
   const { t } = useI18n();
   const { cfg, write, state } = useCfgWrite();
+  // This chip writes the Super's model and effort only, never its tool: every other tool is
+  // passive here (the Super's own composer picks one).
+  const runtime = useRuntimeTools().data ?? [];
+  const others = Object.fromEntries(runtime.map(wireIdOf).filter((id) => !isDefaultTool(id, runtime))
+    .map((id) => [id, capRuns(capOf(id, 'super', runtime)) ? t('shell.sw.locked.chatTool') : t('shell.sw.locked.super')]));
   if (!cfg) return null;
   return (
     <>
       <SaveMark state={state} />
       <ModelChip
         label={t('shell.sw.models.super')}
+        surface="super"
         testId="sw-chip-super"
-        value={{ tool: 'claude', model: cfg.superModel, effort: cfg.superEffort }}
-        target={{ lockedTools: { codex: t('shell.sw.locked.super') }, efforts: [...SUPER_EFFORT_CHOICES] }}
+        value={{ tool: defaultToolId(runtime), model: cfg.superModel, effort: cfg.superEffort }}
+        target={{ lockedTools: { codex: t('shell.sw.locked.super'), ...others }, efforts: [...SUPER_EFFORT_CHOICES] }}
         onPick={(_tool, model) => write({ superModel: model })}
         onEffort={(effort) => write({ superEffort: effort })}
       />
@@ -121,7 +132,7 @@ function AssistantChip() {
       <ModelChip
         label={t('shell.sw.models.assistant')}
         testId="sw-chip-assistant"
-        value={{ tool: 'claude', model: cur.model, effort: cur.effort }}
+        value={{ tool: defaultToolId(), model: cur.model, effort: cur.effort }}
         fallback={ASSISTANT_DEFAULT}
         disabled={a === null || a === 'none'}
         why={a === 'none' ? t('shell.sw.models.noAssistant') : undefined}
@@ -149,7 +160,7 @@ function SleepChip() {
       <ModelChip
         label={t('shell.sw.models.sleep')}
         testId="sw-chip-sleep"
-        value={{ tool: 'claude', model: line?.model ?? '', effort: line?.effort ?? '' }}
+        value={{ tool: defaultToolId(), model: line?.model ?? '', effort: line?.effort ?? '' }}
         fallback={{ model: '', effort: '', text: t('shell.sw.models.sleep.unset') }}
         target={{ lockedTools: { codex: t('shell.sw.locked.sleep') }, efforts: [...SLEEP_EFFORT_OPTIONS] }}
         onPick={(_tool, model) => write({ model })}
@@ -187,7 +198,7 @@ export function HelperChip({ name, label }: { name: SleepSpecialist; label: stri
       <ModelChip
         label={label}
         testId={`sw-chip-${name}`}
-        value={{ tool: 'claude', model: pin?.model ?? '', effort: pin?.effort ?? '' }}
+        value={{ tool: defaultToolId(), model: pin?.model ?? '', effort: pin?.effort ?? '' }}
         fallback={follows.model ? follows : { ...follows, text: t('shell.sw.models.sleep.unset') }}
         inherited={!pinned}
         target={{ lockedTools: { codex: t('shell.sw.locked.sleep') }, efforts: [...SLEEP_EFFORT_OPTIONS] }}

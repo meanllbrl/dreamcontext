@@ -2,7 +2,8 @@
  * The agenda's pure model (task ajanda-gunluk, plan C3, C4, C8) and the render rule that no row
  * draws an action `rowActions` did not return:
  *  - groups by who acts next, every Waiting row kind kept; his open lines in Added by you; lines
- *    opened before today in "From earlier days";
+ *    an open line opened before today stays in its own group with its day (owner 26 Nov); lines
+ *    finished on an earlier day, still on the pad, in "From earlier days", last;
  *  - newest update first in each group (a job's newer state lifts its line), untimed rows below;
  *    the order holds while the pointer is over the list;
  *  - today's Done merge: route only, both, push only, each once, the push winning;
@@ -28,7 +29,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 }));
 
 const G = await import('../../dashboard/src/components/sleepy/super/agendaGroups.js');
-const { superNotepad, superUnanswered, padStatusOf } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
+const { superNotepad, superUnanswered, padStatusOf, agendaWaitingCount } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
 const { SuperAgenda } = await import('../../dashboard/src/components/sleepy/super/SuperAgenda.js');
 
 const NOW = new Date(2026, 10, 14, 15, 0).getTime();
@@ -43,6 +44,8 @@ const pad: SuperPadItem[] = [
   { id: 'n5', section: 'waiting', text: 'Left from Friday', at: at(16, 0, 13), bornAt: at(16, 0, 13) },
   { id: 'n6', section: 'done', text: 'Finished today', at: at(14), bornAt: at(9) },
   { id: 'n7', section: 'done', text: 'Finished today, opened Thursday', at: at(9, 30), bornAt: at(10, 0, 12) },
+  { id: 'n8', section: 'done', text: 'Finished Friday, still on the pad', at: at(18, 0, 13), bornAt: at(9, 0, 13) },
+  { id: 'n9', section: 'now', text: 'Super running since Friday', at: at(17, 0, 13), bornAt: at(17, 0, 13) },
 ];
 const queue = [{ id: 'q1', sessionId: 'S', kind: 'ask', state: 'escalated', ownerText: 'Ship it?', createdAt: at(14, 30) }];
 const owed = [{ id: 'o1', kind: 'msg', ref: 'abc', seq: 1, at: at(8), gist: 'Your message about pricing', nudges: 2 }];
@@ -57,20 +60,25 @@ const input = (extra: Partial<Parameters<typeof G.todayGroups>[0]> = {}) => {
 const keys = (es: { key: string }[]) => es.map((e) => e.key);
 
 describe('groups by who acts next (criterion 3)', () => {
-  it('Waiting on you comes before the lines left from earlier days, then the rest as before (owner 15 Nov)', () => {
-    expect([...G.TODAY_GROUPS]).toEqual(['waiting', 'earlier', 'super', 'mine', 'done']);
+  it('From earlier days comes last, under Done (owner 26 Nov: it sat over the live work)', () => {
+    expect([...G.TODAY_GROUPS]).toEqual(['waiting', 'super', 'later', 'mine', 'done', 'earlier']);
   });
 
-  it('every row lands in its group; his open line in Added by you; an earlier day sits under Waiting on you', () => {
+  it('every row lands in its group; an open line from an earlier day keeps its group and its day', () => {
     const g = G.todayGroups(input({
       approvals: [{ key: 'agent:turing', kind: 'agent', slug: 'turing', title: 'Turing', memberTitle: 'Turing', member: 'turing', changed: false }] as never,
       taskRows: [{ id: 't1', kind: 'task-review', ref: 'task-a', agent: null, title: 'Review task a', actions: [], createdAt: new Date(at(7)).toISOString() }] as never,
       recallRows: [{ id: 'r1', kind: 'recall-index-stopped', ref: '', agent: null, title: 'Index', actions: [], createdAt: new Date(at(6)).toISOString() }] as never,
       syncRows: [{ id: 's1', kind: 'brain-sync-paused', ref: '', agent: null, title: 'Sync', actions: [], createdAt: 'not a date' }] as never,
     }));
-    expect(keys(g.earlier)).toEqual(['n:n5']);
+    // Only a line FINISHED on an earlier day is history; open ones stay where they act.
+    // The Super's Waiting line left from Friday is not confirmed today: it sits in Earlier (owner 26 Nov), not in Waiting on you.
+    expect(keys(g.earlier)).toEqual(['n:n8', 'n:n5']);
     expect(g.earlier[0].fromDay).toBe('2026-11-13');
-    expect(keys(g.super)).toEqual(['n:n1', 'n:n2']); // n1's job moved at 14:45: it is the newest
+    expect(keys(g.super)).toEqual(['n:n1', 'n:n2', 'n:n9']); // n1's job moved at 14:45: it is the newest
+    expect(g.super.find((e) => e.key === 'n:n9')?.fromDay).toBe('2026-11-13');
+    expect(g.super.find((e) => e.key === 'n:n1')?.fromDay).toBeUndefined();
+    expect(g.earlier.find((e) => e.key === 'n:n5')?.fromDay).toBe('2026-11-13');
     expect(keys(g.mine)).toEqual(['n:n4']);
     expect(keys(g.done)).toEqual(['n:n6', 'n:n7']);
     expect(g.done[1].fromDay).toBe('2026-11-12');
@@ -79,16 +87,57 @@ describe('groups by who acts next (criterion 3)', () => {
     expect(g.waiting.map((e) => e.kind)).toEqual(['question', 'line', 'owed', 'task', 'recall', 'approval', 'sync']);
   });
 
+  it('an earlier day\'s Super Waiting line not confirmed today is never in Waiting on you nor its count (owner 26 Nov)', () => {
+    const stalePad: SuperPadItem[] = [
+      { id: 'n1', section: 'waiting', text: 'Try the 0.41.24 DMG', at: at(11, 0, 13), bornAt: at(11, 0, 13) },
+      { id: 'n2', section: 'waiting', text: 'His own reminder', at: at(11, 0, 13), bornAt: at(11, 0, 13), author: 'owner' },
+    ];
+    const state = { queue: [], pad: stalePad, owed: [] } as never;
+    const notepad = superNotepad(state, look, NOW);
+    expect(notepad.unconfirmed.map((r) => r.note)).toEqual(['n1']);
+    const g = G.todayGroups({ notepad, unanswered: [], pad: stalePad, now: NOW });
+    expect(keys(g.waiting)).toEqual([]);
+    expect(keys(g.earlier)).toContain('n:n1');
+    expect(g.earlier.find((e) => e.key === 'n:n1')?.fromDay).toBe('2026-11-13');
+    expect(G.agendaProgress(g).waiting).toBe(0);
+  });
+
+  it('a line the Super kept today (`note keep`: at today, bornAt earlier) is back in Waiting on you, where every count reads it', () => {
+    const keptPad: SuperPadItem[] = [{ id: 'n1', section: 'waiting', text: 'Pick the paywall', at: at(9), bornAt: at(11, 0, 13) }];
+    const state = { queue: [], pad: keptPad, owed: [] } as never;
+    const notepad = superNotepad(state, look, NOW);
+    const g = G.todayGroups({ notepad, unanswered: [], pad: keptPad, now: NOW });
+    expect(keys(g.waiting)).toEqual(['n:n1']);
+    expect(g.waiting[0].fromDay).toBe('2026-11-13');
+    expect(keys(g.earlier)).toEqual([]);
+    expect(G.agendaProgress(g).waiting).toBe(agendaWaitingCount(state, look, NOW));
+  });
+
   it('a status change (stage only included) moves a line up', () => {
     const moved = pad.map((p) => (p.id === 'n2' ? { ...p, stage: undefined, at: at(14, 50) } : p));
     const state = { queue, pad: moved, owed } as never;
     const g = G.todayGroups({ notepad: superNotepad(state, look, NOW), unanswered: [], pad: moved, children: children as never, now: NOW });
-    expect(keys(g.super)).toEqual(['n:n2', 'n:n1']);
+    expect(keys(g.super)).toEqual(['n:n2', 'n:n1', 'n:n9']);
   });
 
-  it('progress counts the view and the leftovers; questions count in Y', () => {
+  it('progress counts today and the open leftovers, not what an earlier day finished; questions count in Y', () => {
     const p = G.agendaProgress(G.todayGroups(input()));
-    expect(p).toEqual({ done: 2, total: 9, working: 2, waiting: 3 });
+    expect(p).toEqual({ done: 2, total: 9, working: 3, waiting: 3 });
+  });
+
+  it('no filter, column or small list draws an earlier day\'s finished line as work', () => {
+    const g = G.todayGroups(input());
+    for (const f of ['waiting', 'onit', 'done'] as const) expect(keys(G.filterEntries(g, f))).not.toContain('n:n8');
+    expect(keys(G.filterEntries(g, 'onit'))).toContain('n:n9');
+    expect(keys(G.smallEntries(g, 99))).not.toContain('n:n8');
+  });
+
+  it('the hover word: Answer on what waits on him, Write on the rest (owner 26 Nov)', () => {
+    expect(G.askVerb({ kind: 'question' })).toBe('answer');
+    expect(G.askVerb({ kind: 'line', row: { section: 'waiting' } as never })).toBe('answer');
+    expect(G.askVerb({ kind: 'line', row: { section: 'now' } as never })).toBe('write');
+    expect(G.askVerb({ kind: 'line', row: { section: 'done' } as never })).toBe('write');
+    expect(G.askVerb({ kind: 'owed' })).toBe('write');
   });
 });
 
@@ -124,7 +173,7 @@ describe('a past day (C4)', () => {
       { id: 'old', section: 'done', text: 'closed Friday', at: at(10, 0, 13), bornAt: at(10, 0, 11) },
     ]);
     expect(d.dayDone.map((e) => [e.key, e.live, e.fromDay])).toEqual([['n:old', false, '2026-11-11']]);
-    expect(keys(d.dayOpen)).toEqual(['n:n5']);
+    expect(keys(d.dayOpen)).toEqual(['n:n9', 'n:n5']);
   });
 });
 
@@ -191,14 +240,37 @@ describe('no row draws an action rowActions did not return', () => {
         const kind = /data-kind="([^"]+)"/.exec(attrs)![1];
         const live = /data-live="true"/.test(attrs);
         const k = kind === 'note' ? 'line' : kind;
-        const want = G.rowActions({ kind: k, live, row: { section: /data-state="([^"]+)"/.exec(attrs)![1] } } as never);
+        const want = G.rowActions({ kind: k, live, row: { section: /data-state="([^"]+)"/.exec(attrs)![1] } } as never, { size });
         expect(/data-testid="super-agenda-status"/.test(inner), `${size} ${attrs}`).toBe(want.menu);
         // Owner 2026-11-17: no Done or Details on a row's hover, at any size (Done is in the detail).
         expect(/data-testid="super-agenda-done"|data-testid="super-agenda-detail-open"/.test(inner), `${size} ${attrs}`).toBe(false);
         expect(/data-testid="super-agenda-about"/.test(inner), `${size} ${attrs}`).toBe(want.hover.includes('ask'));
+        // Owner 27 Nov (one press, one job): ⋯ opens a line's detail at wide and full, never smaller.
+        expect(/data-testid="super-agenda-row-more"/.test(inner), `${size} ${attrs}`).toBe(want.hover.includes('more'));
       }
     }
     vi.useRealTimers();
+  });
+
+  it('drawn: From earlier days last and folded, an open leftover says since its day, the hover word fits the row (owner 26 Nov)', () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    const html = renderToStaticMarkup(createElement(SuperAgenda, {
+      state: { queue: queue as never, pad, owed: owed as never, children: children as never }, look, size: 'large',
+      canShowChild: () => true, onShowChild: () => {}, onShowQuestion: () => {}, onWriteAbout: () => {},
+      onPadStatus: async () => {}, onPadAdd: async () => {}, onPadRemove: async () => {}, onDropOwed: () => {},
+    }));
+    vi.useRealTimers();
+    const earlier = /<details[^>]*data-testid="super-agenda-section-earlier"[^>]*>/.exec(html);
+    expect(earlier?.[0]).toBeDefined();
+    expect(earlier![0]).not.toMatch(/\sopen/);
+    expect(html.indexOf('super-agenda-section-earlier')).toBeGreaterThan(html.indexOf('super-agenda-section-done'));
+    expect(html.indexOf('super-agenda-section-super')).toBeLessThan(html.indexOf('super-agenda-section-done'));
+    const rowOf = (key: string) => new RegExp(`data-row="${key}"[\\s\\S]*?(?=<div class="super-agenda-row"|</section>|</details>)`).exec(html)![0];
+    expect(rowOf('n:n9')).toMatch(/data-kind="day">since /);
+    expect(rowOf('n:n9')).not.toContain('class="agenda-time"');
+    expect(rowOf('n:n3')).toContain('super.agenda.answer');
+    expect(rowOf('n:n1')).toContain('super.agenda.write');
+    expect(html).not.toContain('>super.agenda.ask<');
   });
 
   it('read only (the phone): no +, Done, Ask or status menu', () => {
@@ -236,10 +308,16 @@ describe('the filter strip (owner 2026-11-17): the press filters, the line name 
     expect(got).toEqual(['mine n:n3']);
   });
 
-  it('no row offers Done or Details on its hover; Done is in the detail', () => {
+  it('no row offers Done on its hover; Done is in the detail, which ⋯ opens at column, wide and full (owner 27 Nov)', () => {
     const live = G.rowActions({ kind: 'line', live: true, row: { section: 'now', status: 'in-progress' } } as never);
     expect(live.hover).toEqual(['ask']);
     expect(live.menu).toBe(true);
+    for (const size of ['column', 'wide', 'full']) expect(G.rowActions({ kind: 'line', live: true, row: { section: 'now' } } as never, { size }).hover, size).toEqual(['ask', 'more']);
+    for (const size of ['small', 'medium', 'large']) expect(G.rowActions({ kind: 'line', live: true, row: { section: 'now' } } as never, { size }).hover, size).toEqual(['ask']);
+    // An archived line keeps its read-only detail behind ⋯; a question or owed row has no detail.
+    expect(G.rowActions({ kind: 'line', live: false, row: { section: 'done' } } as never, { size: 'column' }).hover).toEqual(['ask', 'more']);
+    expect(G.rowActions({ kind: 'question', row: {} } as never, { size: 'column' }).hover).toEqual(['ask']);
+    expect(G.rowActions({ kind: 'owed', row: {} } as never, { size: 'column' }).hover).toEqual(['notNeeded', 'ask']);
   });
 });
 
@@ -339,5 +417,226 @@ describe('a line reads across the whole row; its chips sit in one small line und
     expect(src).toMatch(/\.super-agenda-row-btn \.super-agenda-chip \{[^}]*background: none;[^}]*padding: 0;/);
     expect(src).toMatch(/\.super-agenda-row-btn \.super-agenda-chip \+ \.super-agenda-chip::before \{ content: '·';/);
     expect(src).toMatch(/\.super-agenda-meta:not\(:empty\) \+ \.agenda-time::before \{ content: '·';/);
+  });
+});
+
+describe('Today: one row per piece of work (owner 25 Nov, option A)', () => {
+  const line = (key: string, f?: string, live = true, over: Record<string, unknown> = {}) => ({ key, kind: 'line', group: 'super', at: 1, live, row: { key, text: key, section: 'now', for: f, ...over } }) as never;
+  const groups = (over: Record<string, unknown[]>) => ({ earlier: [], waiting: [], super: [], later: [], mine: [], done: [], ...over }) as never;
+
+  it('a line that names a running job owns it; the job is bound once', () => {
+    const r = G.bindJobs(groups({ super: [line('a', 'c1')] }), [{ sid: 'c1' }, { sid: 'c9' }]);
+    expect(r.agents.get('a')).toEqual(['c1']);
+    expect([...r.bound]).toEqual(['c1']);
+  });
+  it('jobs on the same task are one piece of work: two agents under one line', () => {
+    const r = G.bindJobs(groups({ super: [line('a', 'c1')] }), [{ sid: 'c1', task: 't' }, { sid: 'c2', task: 't' }, { sid: 'c3', task: 'x' }]);
+    expect(r.agents.get('a')).toEqual(['c1', 'c2']);
+    expect(r.bound.has('c3')).toBe(false);
+  });
+  it('the first line to claim a job keeps it; a line whose job is not running binds nothing', () => {
+    const r = G.bindJobs(groups({ earlier: [line('e', 'c1')], super: [line('s', 'c1'), line('g', 'gone')] }), [{ sid: 'c1' }]);
+    expect(r.agents.get('e')).toEqual(['c1']);
+    expect(r.agents.has('s')).toBe(false);
+    expect(r.agents.has('g')).toBe(false);
+  });
+  it('an archived line (not live) never claims a job', () => {
+    expect(G.bindJobs(groups({ done: [line('d', 'c1', false)] }), [{ sid: 'c1' }]).bound.size).toBe(0);
+  });
+  it('his marks hold (end review r1): a Done, Waiting, his own or hand-moved line keeps its job out', () => {
+    const jobs = [{ sid: 'c1' }, { sid: 'c2' }, { sid: 'c3' }, { sid: 'c4' }];
+    const r = G.bindJobs(groups({
+      done: [line('d', 'c1', true, { section: 'done' })],
+      waiting: [line('w', 'c2', true, { section: 'waiting' })],
+      mine: [line('m', 'c3', true, { author: 'owner' })],
+      super: [line('h', 'c4', true, { byOwner: true })],
+    }), jobs);
+    expect(r.bound.size).toBe(0);
+  });
+  it('a hand-moved Now line with a running job still draws in the column (end review r2)', () => {
+    // The column reads the real clock: the line is born today so it sits under Up next.
+    const t0 = Date.now();
+    const state = { queue: [], owed: [], pad: [{ id: 'h', section: 'now', text: 'Hand moved line', at: t0 - 1000, for: 'c1', by: 'owner' }], children: {} };
+    const job = { sid: 'c1', title: 'job c1', startedAt: t0 - 60_000, brief: 'b' };
+    const html = renderToStaticMarkup(createElement(SuperAgenda as never, { state, look, size: 'column', working: { jobs: [job], canOpen: () => false, onOpen: () => {} } } as never));
+    // Up next starts closed: its count says the line is there; the job keeps its own Working row.
+    expect(html).toMatch(/data-testid="super-agenda-count-super">1</);
+    expect(html).toContain('job c1');
+  });
+  it('the notepad carries a hand move', () => {
+    const g = G.todayGroups({ notepad: superNotepad({ queue: [], pad: [{ id: 'x', section: 'now', text: 'x', at: NOW - 1000, for: 'c1', by: 'owner' }], owed: [] } as never, look, NOW), unanswered: [], pad: [], now: NOW });
+    expect(g.super[0]?.row?.byOwner).toBe(true);
+    expect(G.claimsJob(g.super[0]!)).toBe(false);
+  });
+});
+
+describe('Today: a job waiting on him is ONE row he can answer (field 2026-11-26, hayalet soru)', () => {
+  const CMD = 'cd /Users/sam/acme && git fetch origin 2>&1 | tail -2; git log --oneline -3';
+  const t0 = Date.now();
+  const refusal = { id: 'r1', sessionId: 'c1', kind: 'owner', state: 'escalated', createdAt: t0 - 5000, ownerText: `Bash: ${CMD}`,
+    wait: { kind: 'refusal', id: 'w1', refusal: { tool: 'Bash', input: CMD, whole: true, source: 'safety' } }, offer: { sizes: [], rewrite: true } };
+  const lineFor = { id: 'n1', section: 'now', text: 'Staging: mail only + password gate', at: t0 - 60_000, bornAt: t0 - 60_000, for: 'c1' };
+  const job = (asking: boolean) => ({ sid: 'c1', title: 'Staging checks', startedAt: t0 - 60_000, brief: 'b', asking });
+  const draw = (state: Record<string, unknown>, asking = true) => renderToStaticMarkup(createElement(SuperAgenda as never, {
+    state: { owed: [], children: {}, ...state }, look, size: 'column', canShowChild: () => false, onShowChild: () => {}, onShowQuestion: () => {},
+    working: { jobs: [job(asking)], canOpen: () => false, onOpen: () => {} },
+  } as never));
+
+  it('jobAskRows: an asking job answers through its first Waiting question row; a job not asking has none', () => {
+    const w = [{ key: 'q:r1', kind: 'question', group: 'waiting', at: 1, live: false, row: { key: 'q:r1', sid: 'c1', item: 'r1', section: 'waiting', text: 'x' } },
+      { key: 'q:r2', kind: 'question', group: 'waiting', at: 2, live: false, row: { key: 'q:r2', sid: 'c1', item: 'r2', section: 'waiting', text: 'x' } }] as never;
+    expect(G.jobAskRows(w, [{ sid: 'c1', asking: true }]).get('c1')?.key).toBe('q:r1');
+    expect(G.jobAskRows(w, [{ sid: 'c1', asking: false }]).size).toBe(0);
+  });
+  it('a job its line names: one Waiting row (the line), its words plain, never the raw command', () => {
+    const html = draw({ queue: [refusal], pad: [lineFor] });
+    expect(html).toMatch(/data-testid="super-agenda-count-waiting">1</);
+    expect(html).toContain('Staging: mail only + password gate');
+    expect(html).toContain('The safety check stopped a command');
+    expect(html).not.toContain('git fetch origin');
+    expect(html).not.toContain('super-agenda-count-working');
+  });
+  it('a job no line names: its question row alone, in plain words; no second row under Working', () => {
+    const html = draw({ queue: [refusal], pad: [] });
+    expect(html).toMatch(/data-testid="super-agenda-count-waiting">1</);
+    expect(html).toContain('The safety check stopped a command');
+    expect(html).not.toContain('git fetch origin');
+    expect(html).not.toContain('super-agenda-count-working');
+  });
+  it('a refusal the safety check did NOT make reads only "stopped": an Allow may lift it (end review r1)', () => {
+    const classifier = { ...refusal, wait: { ...refusal.wait, refusal: { ...refusal.wait.refusal, source: 'classifier' } }, offer: { sizes: ['once'] } };
+    for (const pad of [[lineFor], []]) {
+      const html = draw({ queue: [classifier], pad });
+      expect(html).toContain('A command was stopped: your answer is needed');
+      expect(html).not.toContain('safety check');
+      expect(html).not.toContain('git fetch origin');
+    }
+  });
+  it('jobAskRows never picks a queued row (a question still with the Super)', () => {
+    const w = [{ key: 'q:z', kind: 'question', group: 'waiting', at: 3, live: false, row: { key: 'q:z', sid: 'c1', item: 'z', section: 'waiting', text: 'x', chip: 'queued' } }] as never;
+    expect(G.jobAskRows(w, [{ sid: 'c1', asking: true }]).size).toBe(0);
+  });
+  it('the band shows the item pressed on its Today row while it waits on him, else its own head', async () => {
+    const { bandHeadFor } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
+    const perm = { id: 'p1', sessionId: 'c2', kind: 'permission', state: 'pending', createdAt: t0 - 9000 };
+    const state = { queue: [perm, refusal] } as never;
+    expect(bandHeadFor(state, null)?.id).toBe('p1');
+    expect(bandHeadFor(state, 'r1')?.id).toBe('r1');
+    expect(bandHeadFor({ queue: [perm, { ...refusal, state: 'done' }] } as never, 'r1')?.id).toBe('p1');
+  });
+});
+
+describe('Later and the order of Waiting on you (bekleyen-sonra C6, D1, D3, D4, D10)', () => {
+  const q = (key: string, over: Record<string, unknown> = {}) => ({ key, text: key, at: at(12), section: 'waiting', ...over });
+  const pad0 = (waiting: Record<string, unknown>[], now: Record<string, unknown>[] = []) => ({ waiting, now }) as never;
+  const base = (extra: Record<string, unknown>) => G.todayGroups({ notepad: pad0([]), unanswered: [], pad: [], now: NOW, ...extra } as never);
+
+  it('D1: a question that holds a live job comes first, whatever its age; a queued one waits below', () => {
+    const g = base({ notepad: pad0([
+      q('n:n1', { note: 'a line', at: at(14) }),
+      q('q:old', { at: at(8), sid: 'c1' }),
+      q('q:queued', { at: at(14, 30), chip: 'queued' }),
+    ]) });
+    expect(keys(g.waiting)).toEqual(['q:old', 'q:queued', 'n:n1']);
+    expect(g.waiting[0].tier).toBe(1);
+    expect(g.waiting.find((e) => e.key === 'q:queued')?.tier).toBe(2);
+  });
+
+  it('D1: a waiting line whose job asks him now is tier 1', () => {
+    const g = base({ notepad: pad0([q('n:n2', { note: 'x', for: 'c7', at: at(9) }), q('n:n3', { note: 'y', at: at(14) })]), askingSids: new Set(['c7']) });
+    expect(keys(g.waiting)).toEqual(['n:n2', 'n:n3']);
+  });
+
+  it('C6: a row with laterUntil, or a key in the pushed map, sits in Later, soonest back first', () => {
+    const g = base({
+      notepad: pad0([q('q:a', { laterUntil: at(21) }), q('q:b'), q('n:n7', { note: 'x' })]),
+      later: new Map([['n:n7', at(18)]]),
+    });
+    expect(keys(g.later)).toEqual(['n:n7', 'q:a']);
+    expect(g.later.every((e) => e.group === 'later')).toBe(true);
+    expect(keys(g.waiting)).toEqual(['q:b']);
+    // Later rows never count toward the day's total.
+    expect(G.agendaProgress(g).total).toBe(1);
+  });
+
+  it('D3: a member\'s own question never goes to Later and offers no Later button', () => {
+    const g = base({ notepad: pad0([q('q:m', { member: 'turing', laterUntil: at(21) })]) });
+    expect(g.later).toEqual([]);
+    expect(keys(g.waiting)).toEqual(['q:m']);
+    expect(G.rowActions(g.waiting[0], { later: true }).hover).not.toContain('later');
+  });
+
+  it('an approval or a system row offers no Later: its key is not a record row (end review r1)', () => {
+    const g = base({
+      approvals: [{ key: 'agent:turing', kind: 'agent', slug: 'turing', title: 'Turing', changed: false }],
+      taskRows: [{ id: 'inb_0123456789ab', kind: 'task-review', ref: 'a', agent: null, title: 'Review', actions: [], createdAt: new Date(at(7)).toISOString() }],
+    });
+    for (const e of g.waiting) expect(G.rowActions(e, { later: true }).hover).not.toContain('later');
+  });
+
+  it('rowActions: Later only on main\'s own Today; Bring back now on a Later row', () => {
+    const g = base({ notepad: pad0([q('q:a'), q('q:b', { laterUntil: at(21) })]) });
+    const w = g.waiting[0];
+    expect(G.rowActions(w, { later: true }).hover).toContain('later');
+    expect(G.rowActions(w, { later: false }).hover).not.toContain('later');
+    expect(G.rowActions(w, {}).hover).not.toContain('later');
+    expect(G.rowActions(w, { later: true, readOnly: true }).hover).not.toContain('later');
+    // Owner 27 Nov: a Later row keeps ↩ beside Bring back (a question: no ⋯, it has no detail).
+    expect(G.rowActions(g.later[0], { later: true }).hover).toEqual(['bringBack', 'ask']);
+    expect(G.rowActions(g.later[0], { later: true, size: 'column' }).hover).toEqual(['bringBack', 'ask']);
+    expect(G.rowActions(g.later[0], { later: true, readOnly: true }).hover).not.toContain('bringBack');
+  });
+
+  it('D10: a job asking him whose question has its own row is drawn only as that row', () => {
+    const g = base({ notepad: pad0([q('q:a', { sid: 'c1' }), q('q:b', { sid: 'c2', laterUntil: at(21) })]) });
+    const covered = G.askingCovered(g, [{ sid: 'c1', asking: true }, { sid: 'c2', asking: true }, { sid: 'c3', asking: true }, { sid: 'c1x' }]);
+    expect([...covered].sort()).toEqual(['c1', 'c2']);
+    // Not asking: still its own Working row.
+    expect(G.askingCovered(g, [{ sid: 'c1' }]).size).toBe(0);
+  });
+
+  it('a stale Super line sinks to the bottom of Super is on it', () => {
+    const g = base({ notepad: pad0([], [
+      { key: 'n:s1', text: 'old', note: 'x', section: 'now', at: at(14), stale: true },
+      { key: 'n:s2', text: 'fresh', note: 'x', section: 'now', at: at(10) },
+    ]) });
+    expect(keys(g.super)).toEqual(['n:s2', 'n:s1']);
+  });
+
+  it('a member job that finished today is a Done today row; yesterday\'s or a running one is not', () => {
+    const row = (id: string, status: string, endedAt?: number) => ({ id, status, lastLine: '', member: 'turing', brief: 'b', startedAt: at(8), endedAt, card: `card-${id}` });
+    const g = base({ teamToday: [row('j1', 'done', at(13)), row('j2', 'failed', at(12)), row('j3', 'done', at(18, 0, 13)), row('j4', 'running')] });
+    expect(keys(g.done)).toEqual(['team:j1', 'team:j2']);
+    expect(g.done[0].kind).toBe('team');
+    expect(g.done[0].team?.card).toBe('card-j1');
+  });
+
+  it('drawn: Later is a closed section on the Mac with the row\'s way back; the phone leaves it out', () => {
+    const later = [{ key: 'q:q1', until: at(21), at: 0 }];
+    const props = {
+      state: { queue: queue as never, pad, owed: owed as never, later: later as never }, look, size: 'large' as const,
+      canShowChild: () => false, onShowChild: () => {}, onShowQuestion: () => {}, onWriteAbout: () => {},
+    };
+    const mac = renderToStaticMarkup(createElement(SuperAgenda, { ...props, onLater: async () => {} } as never));
+    expect(mac).toMatch(/<details[^>]*data-testid="super-agenda-section-later"/);
+    expect(mac).toContain('data-testid="today-later-when"');
+    const phone = renderToStaticMarkup(createElement(SuperAgenda, { ...props, readOnly: true } as never));
+    expect(phone).not.toContain('super-agenda-section-later');
+    expect(phone).not.toContain('Ship it?');
+  });
+
+  it('D4: Later\'s times in local time; a past option is not offered; next week is Monday 09:00', () => {
+    const wed15 = new Date(2026, 10, 25, 15, 0).getTime(); // Wednesday
+    const o = G.laterOptions(wed15);
+    expect(o.map((x) => x.id)).toEqual(['hour', 'evening', 'morning', 'week']);
+    expect(o[0].until).toBe(wed15 + 3_600_000);
+    expect(o[1].until).toBe(new Date(2026, 10, 25, 21, 0).getTime());
+    expect(o[2].until).toBe(new Date(2026, 10, 26, 9, 0).getTime());
+    expect(o[3].until).toBe(new Date(2026, 10, 30, 9, 0).getTime());
+    // At 22:00 "this evening" has passed.
+    expect(G.laterOptions(new Date(2026, 10, 25, 22, 0).getTime()).map((x) => x.id)).toEqual(['hour', 'morning', 'week']);
+    // On a Monday, next week is the Monday after.
+    const mon = new Date(2026, 10, 30, 8, 0).getTime();
+    expect(G.laterOptions(mon).find((x) => x.id === 'week')?.until).toBe(new Date(2026, 11, 7, 9, 0).getTime());
   });
 });

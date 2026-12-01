@@ -1,6 +1,8 @@
 import { describe, it, expect, expectTypeOf } from 'vitest';
 import * as lib from '../../src/lib/whiteboards/widgets.js';
 import * as dash from '../../dashboard/src/lib/whiteboardWidgets.js';
+import * as libDesign from '../../src/lib/whiteboards/design.js';
+import * as dashDesign from '../../dashboard/src/lib/whiteboardDesign.js';
 
 /**
  * Mirror-with-drift test: `src/lib/whiteboards/widgets.ts` (CLI/server) and
@@ -11,7 +13,7 @@ import * as dash from '../../dashboard/src/lib/whiteboardWidgets.js';
 describe('whiteboard widget contract mirror', () => {
   it('WIDGET_KINDS match, in order', () => {
     expect([...dash.WIDGET_KINDS]).toEqual([...lib.WIDGET_KINDS]);
-    expect([...lib.WIDGET_KINDS]).toEqual(['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent']);
+    expect([...lib.WIDGET_KINDS]).toEqual(['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent', 'board']);
   });
 
   it('WIDGET_LINK_PREFIX matches', () => {
@@ -69,7 +71,7 @@ describe('whiteboard widget contract mirror', () => {
 
   it('per-kind default sizes match', () => {
     expect(dash.DEFAULT_WIDGET_SIZES).toEqual(lib.DEFAULT_WIDGET_SIZES);
-    expect(lib.DEFAULT_WIDGET_SIZES).toEqual({ insight: 'm', knowledge: 's', task: 's', todo: 'm', note: 'm', html: 'l', web: 'l', wiki: 'l', 'lab-card': 'xl', agent: 'l' });
+    expect(lib.DEFAULT_WIDGET_SIZES).toEqual({ insight: 'm', knowledge: 's', task: 's', todo: 'm', note: 'm', html: 'l', web: 'l', wiki: 'l', 'lab-card': 'xl', agent: 'l', board: 'm' });
   });
 
   it('per-kind default boxes match: the agent card comes in three rows tall', () => {
@@ -77,5 +79,21 @@ describe('whiteboard widget contract mirror', () => {
     expect(lib.DEFAULT_WIDGET_BOXES).toEqual({ agent: [376, 572] });
     // Three cells and two gaps: it sits on the grid like a preset does.
     expect(572).toBe(3 * lib.WIDGET_GRID.cell + 2 * lib.WIDGET_GRID.gap);
+  });
+
+  it('design mode: the payload fields and the design contract are the same both ways (C1)', () => {
+    expectTypeOf<dash.WidgetPayload['theme']>().toEqualTypeOf<lib.WidgetPayload['theme']>();
+    expectTypeOf<dash.WidgetPayload['master']>().toEqualTypeOf<lib.WidgetPayload['master']>();
+    expectTypeOf<dash.WidgetPayload['use']>().toEqualTypeOf<lib.WidgetPayload['use']>();
+    expect(dashDesign.DESIGN_HEAD_H).toBe(libDesign.DESIGN_HEAD_H);
+    expect([...dashDesign.DESIGN_STATES]).toEqual([...libDesign.DESIGN_STATES]);
+    const cases: Record<string, unknown>[] = [
+      { kind: 'html', html: '', theme: { name: 'light', tokens: { primary: '#05f' } } },
+      { kind: 'html', html: '', theme: { name: 'light', tokens: { primary: 'url(x)' } } },
+      { kind: 'html', html: '', master: { name: 'button', level: 'atom', states: ['hover'] } },
+      { kind: 'note', markdown: '', use: { master: 'x' } },
+      { kind: 'html', use: { master: 'x', state: ['bogus'] } },
+    ];
+    for (const c of cases) expect(dashDesign.designFieldsProblem(c)).toBe(libDesign.designFieldsProblem(c));
   });
 });

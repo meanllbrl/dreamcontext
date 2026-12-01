@@ -20,6 +20,13 @@
    Team's composer); scripts/verify/super-dock.mjs measures both boxes, so a page that grows its
    control fails there, not silently. */
 .super-dock[data-lift='team'] { --super-dock-lift: calc(var(--space-28) + var(--space-4)); }
+/* A ready whiteboard: the pill rises clear of the board's writing field by the field's measured
+   box (AgentSurface sets --super-dock-board-lift from superPageBridge's field box); the window is
+   fixed on its own and keeps --super-dock-lift 0. */
+.super-dock[data-lift='board'] { bottom: calc(var(--space-5) + var(--dc-bottom-strip, 0px) + var(--super-dock-board-lift, 0px)); }
+/* The board box's mode menu is open (BoardSuperField ModePick): the pill steps aside so the menu's
+   AI Team rows are never under it on a phone; an open window stays. */
+:root[data-board-menu='open'] .super-dock[data-lift='board']:not(:has(> .super-dock-window)) { visibility: hidden; }
 
 /* The pill: the stage's Others pill at its own size, the dreamcontext logo where Others has its sheets
    (the same mark and name as the Super header, owner 2026-10-25). */
@@ -64,6 +71,21 @@
   isolation: isolate;
 }
 .super-dock-actions { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); }
+/* A member in the window (plan tahta-uye-sohbet M2): its face, name and field; "◆ Super" back. */
+.super-dock-member { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; flex: 0 1 auto; }
+.super-dock-member > :first-child { flex: none; }
+.super-dock-member-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.super-dock-member-name { font-weight: 700; color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.super-dock-member-sub { font-size: var(--font-size-xs); color: var(--color-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.super-dock-switch {
+  position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 var(--space-2); border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--color-border); background: var(--color-surface, transparent);
+  color: var(--color-text); font-size: var(--font-size-xs); font-weight: 600; cursor: pointer;
+}
+.super-dock-switch:hover { background: var(--color-accent-soft); }
+.super-dock-switch:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.super-dock-switch-dot { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); }
 /* Sessions that ask but are not the Super's: today's dock tiles, one row each. */
 .super-dock-rows { flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3) 0; }
 .super-dock-rows .agent-dock-chip { width: 100%; pointer-events: auto; }

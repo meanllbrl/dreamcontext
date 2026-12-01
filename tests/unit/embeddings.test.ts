@@ -10,6 +10,7 @@ import {
 } from '../../src/lib/embeddings/store.js';
 import { rrfFuse, relativeFuse, denseRank, hybridSearch, ADAPTIVE_RAW_CUTOFF } from '../../src/lib/embeddings/hybrid.js';
 import { buildFields, type CorpusDoc } from '../../src/lib/recall.js';
+import { rewriteE5 } from './_shard-fixture.js';
 
 // The embedder is mocked module-wide: unit tests must never load the ONNX
 // model. Individual tests steer behaviour via these fns.
@@ -152,13 +153,7 @@ describe('embeddings store (incremental refresh)', () => {
 
     // Stale cache from a PRIOR model: the file still exists, but it is NOT usable
     // (hybridReady must fall back to BM25 instead of forcing a full inline re-index).
-    const cachePath = join(root, '.embeddings', 'cache.json');
-    const parsed = JSON.parse(readFileSync(cachePath, 'utf-8'));
-    parsed.model = 'OLD/stale-model';
-    writeFileSync(cachePath, JSON.stringify(parsed));
-    // Bump mtime so the mtime-keyed usability memo re-evaluates.
-    const now = Date.now() / 1000 + 5;
-    utimesSync(cachePath, now, now);
+    rewriteE5(root, () => false, (m) => { (m.meta as { model: string }).model = 'OLD/stale-model'; });
     expect(embeddingCacheExists(root)).toBe(true);   // still on disk
     expect(embeddingCacheUsable(root)).toBe(false);  // but not usable → BM25 fallback
   });
@@ -406,14 +401,6 @@ describe('embeddingCacheCoversType (task-corpus warmth gate)', () => {
     return makeDoc({ slug, path, body: TASK_BODY });
   }
 
-  const cacheFile = () => join(root, '.embeddings', 'cache.json');
-
-  /** Bump the cache mtime so the mtime-keyed memo re-evaluates. */
-  function touchCache(): void {
-    const now = Date.now() / 1000 + 5;
-    utimesSync(cacheFile(), now, now);
-  }
-
   it('exposes the tuned coverage bar', () => {
     expect(TYPE_COVERAGE_MIN).toBe(0.8);
   });
@@ -490,11 +477,11 @@ describe('embeddingCacheCoversType (task-corpus warmth gate)', () => {
     await refreshEmbeddings(root, tasks, fakeEmbed);
     expect(embeddingCacheCoversType(root, 'task')).toBe(true);
 
-    const cache = JSON.parse(readFileSync(cacheFile(), 'utf-8'));
-    const victim = cache.docs['task/t0'].hashes[0];
-    delete cache.vectors[victim];
-    writeFileSync(cacheFile(), JSON.stringify(cache));
-    touchCache();
+    rewriteE5(root, (entries) => {
+      const rec = entries.find(([k]) => k === 'task/t0')?.[1];
+      if (rec) rec.v[0] = -1;
+      return !!rec;
+    });
 
     expect(embeddingCacheCoversType(root, 'task')).toBe(false); // 2 of 3 < ceil(2.4)
   });
@@ -504,10 +491,12 @@ describe('embeddingCacheCoversType (task-corpus warmth gate)', () => {
     await refreshEmbeddings(root, tasks, fakeEmbed);
     expect(embeddingCacheCoversType(root, 'task')).toBe(true);   // memo now holds 10
 
-    const cache = JSON.parse(readFileSync(cacheFile(), 'utf-8'));
-    cache.docs = { 'knowledge/k': cache.docs['task/t0'] };
-    writeFileSync(cacheFile(), JSON.stringify(cache));
-    touchCache();
+    // Every task record gone, one knowledge record left (another writer's new manifest).
+    rewriteE5(root, (entries) => {
+      const had = entries.length > 0;
+      entries.splice(0, entries.length);
+      return had;
+    });
 
     expect(embeddingCacheCoversType(root, 'task')).toBe(false);
   });
@@ -516,10 +505,7 @@ describe('embeddingCacheCoversType (task-corpus warmth gate)', () => {
     const tasks = [taskDoc('t0'), taskDoc('t1'), taskDoc('t2')];
     await refreshEmbeddings(root, tasks, fakeEmbed);
 
-    const cache = JSON.parse(readFileSync(cacheFile(), 'utf-8'));
-    cache.model = 'OLD/stale-model';
-    writeFileSync(cacheFile(), JSON.stringify(cache));
-    touchCache();
+    rewriteE5(root, () => false, (m) => { (m.meta as { model: string }).model = 'OLD/stale-model'; });
 
     expect(embeddingCacheUsable(root)).toBe(false);
     expect(embeddingCacheCoversType(root, 'task')).toBe(false);

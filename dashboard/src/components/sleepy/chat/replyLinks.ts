@@ -35,7 +35,7 @@
  * Runs ONCE per render over the whole conversation (`[...history, ...items]`), so a window cut,
  * the history divider or a notice never changes the answer; the render only looks it up.
  */
-import { msgRef, partRefs } from '../../../lib/superTypes';
+import { msgRef, partRefs, splitPageContext } from '../../../lib/superTypes';
 
 /**
  * A user item's reference: a Telegram turn carries the ref the hub drew (plan B1/C1), every other
@@ -232,7 +232,7 @@ export interface ReplyHead {
  *  (a stacked part shares the words of the part it is stacked on). */
 export function messagePart(it: ChatItem | undefined, part: number): { about: MessageAbout; words: string } | null {
   if (!it || it.kind !== 'user') return null;
-  const parts = splitAboutParts(it.text).parts;
+  const parts = splitAboutParts(splitPageContext(it.text).text).parts;
   if (parts.length < 2 || part < 1 || part > parts.length) return null;
   let words = '';
   for (let j = part - 1; j < parts.length && !words; j += 1) words = parts[j].words;
@@ -264,7 +264,7 @@ export function sectionHeads(
         quotes: [clipWords(words, 80)], targetId: s.targets[0], parts: s.parts, partAbouts: ps.map((p) => p.about),
       }];
     }
-    const about = s.targets.length === 1 && first?.kind === 'user' ? splitAbout(first.text).about : null;
+    const about = s.targets.length === 1 && first?.kind === 'user' ? splitAbout(splitPageContext(first.text).text).about : null;
     const agenda = about && (about.kind === 'note' || about.kind === 'item') ? about : null;
     const many = s.targets.length > 1;
     return [{

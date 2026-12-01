@@ -21,6 +21,9 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  /* Chat reading column: the one centred measure the transcript, its cards and the composer share
+     (Claude Code's is ~800px; owner 2026-11-26: the full-width lines were tiring to read). */
+  --chat-column: 800px;
   --space-7: 28px;
   --space-8: 32px;
   --space-10: 40px;
@@ -199,6 +202,12 @@
      the accent, because ink sits on the dark canvas). Non-text fills (dots, bars, tracks) keep
      `--color-accent`; tests/unit/accent-strong.test.ts holds the line. */
   --color-accent-strong: #6647f0;
+  /* The error as a FILL that carries text (a Delete button): white on #c62828 is 5.6:1. Like
+     --color-accent-strong it is not overridden in dark: #ff5a5f under white is 3.05:1. */
+  --color-error-strong: #c62828;
+  /* The success as a FILL that carries text (an answered comment's pin number): white on it is
+     about 5.4:1. Not overridden in dark, like the two above. */
+  --color-success-strong: hsl(142 71% 28%);
   --gradient-brand-strong: linear-gradient(135deg, #5535e0, var(--color-accent-strong));
 
   /* ─── Categorical chart scale (lab charts read these directly from SVG) ───

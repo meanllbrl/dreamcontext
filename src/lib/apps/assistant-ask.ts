@@ -116,7 +116,7 @@ export function startOwnAsk(rec: AppRecord, text: string, opts: { home?: string;
   // Safety net for a child that never reports: the key still dies.
   expireLater(id, job);
   const exec = opts.exec ?? executeClaudeDetached;
-  void exec(appAskArgs(prompt, rec.root, home), { cwd: rec.root, timeoutMs: ASK_TIMEOUT_MS, env: accountEnvFor(dir) })
+  void exec(appAskArgs(prompt, rec.root, home), { cwd: rec.root, timeoutMs: ASK_TIMEOUT_MS, env: accountEnvFor(dir), guard: 'flag' })
     .then((r: ClaudeExecution) => {
       const answer = askAnswer(r);
       settle(id, job, answer === null

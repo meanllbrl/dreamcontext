@@ -1,0 +1,65 @@
+/* The Super panel's Browser tab (task super-sag-panel, UX 6-9): an address row over the live
+   picture of the panel's Chrome. Tokens only, 4 px grid, no colour of its own. */
+.panel-browser { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: var(--color-bg); color: var(--color-text); }
+
+.panel-browser-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 var(--space-2); border-bottom: 1px solid var(--color-border); }
+.panel-browser-btn { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-lg); line-height: 1; cursor: pointer; }
+.panel-browser-btn:hover:not(:disabled) { background: var(--color-bg-tertiary); color: var(--color-text); }
+.panel-browser-btn:disabled { color: var(--color-text-tertiary); cursor: default; opacity: 0.6; }
+.panel-browser-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.panel-browser-address { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-bg-secondary); color: var(--color-text); font: inherit; font-size: var(--font-size-sm); outline: none; }
+.panel-browser-address::placeholder { color: var(--color-text-tertiary); }
+.panel-browser-address:focus, .panel-browser-address:focus-visible { border-color: var(--color-border-focus); box-shadow: 0 0 0 1px var(--color-border-focus); }
+
+.panel-browser-refused { flex: none; padding: var(--space-2) var(--space-4); font-size: var(--font-size-xs); color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); }
+
+.panel-browser-view { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; outline: none; }
+.panel-browser-view:focus-visible { box-shadow: inset 0 0 0 2px var(--color-border-focus); }
+.panel-browser-picture { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; cursor: default; }
+/* No picture until the painter has decoded one (framePainter.ts): never the alt text or a broken box. */
+.panel-browser-picture:not([src]) { visibility: hidden; }
+
+.panel-browser-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-5); text-align: center; font-size: var(--font-size-sm); color: var(--color-text-tertiary); }
+.panel-browser-empty p { margin: 0; max-width: 320px; }
+.panel-browser-reopen { height: 28px; padding: 0 var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-bg-secondary); color: var(--color-text); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+.panel-browser-reopen:hover { border-color: var(--color-border-hover); }
+.panel-browser-reopen:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
+.panel-browser-acting { flex: none; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--color-border); font-size: var(--font-size-xs); color: var(--color-text-secondary); background: var(--color-bg-secondary); }
+
+.panel-browser--note { align-items: center; justify-content: center; padding: var(--space-5); text-align: center; font-size: var(--font-size-sm); color: var(--color-text-tertiary); }
+.panel-browser--note p { margin: 0; max-width: 320px; }
+
+/* Tabs (owner 2026-11-27: "multi tab"): a browser's own strip over the toolbar. The shown tab
+   joins the toolbar's background; the others sit on the strip's. */
+.panel-browser-tabs { flex: none; display: flex; align-items: flex-end; gap: 2px; height: 34px; padding: 4px var(--space-2) 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; background: var(--color-bg-secondary); border-bottom: 1px solid var(--color-border); }
+.panel-browser-tabs::-webkit-scrollbar { display: none; }
+.panel-browser-tab { flex: 0 1 180px; min-width: 72px; height: 30px; display: flex; align-items: center; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--color-text-secondary); }
+.panel-browser-tab:hover { background: var(--color-bg-tertiary); }
+.panel-browser-tab.is-on { background: var(--color-bg); color: var(--color-text); margin-bottom: -1px; height: 31px; border: 1px solid var(--color-border); border-bottom-color: var(--color-bg); }
+.panel-browser-tab-pick { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 0 0 var(--space-3); border: 0; background: transparent; color: inherit; font: inherit; font-size: var(--font-size-xs); text-align: left; cursor: pointer; }
+.panel-browser-tab-name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.panel-browser-tab-close { flex: none; width: 20px; height: 20px; margin-right: 4px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-tertiary); font: inherit; font-size: var(--font-size-md); line-height: 1; cursor: pointer; }
+.panel-browser-tab-close:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.panel-browser-tab-add { flex: none; width: 28px; height: 28px; margin-bottom: 1px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-lg); line-height: 1; cursor: pointer; }
+.panel-browser-tab-add:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.panel-browser-tab-pick:focus-visible, .panel-browser-tab-close:focus-visible, .panel-browser-tab-add:focus-visible, .panel-browser-fluid:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+
+/* The fluid switch: a small labelled toggle at the toolbar's end (a familiar switch, off by default). */
+.panel-browser-fluid { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
+.panel-browser-fluid:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.panel-browser-fluid-track { position: relative; width: 24px; height: 14px; border-radius: var(--radius-full); background: var(--color-border); transition: background-color 120ms ease; }
+.panel-browser-fluid-knob { position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--color-bg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); transition: transform 120ms ease; }
+.panel-browser-fluid.is-on { color: var(--color-text); }
+.panel-browser-fluid.is-on .panel-browser-fluid-track { background: var(--color-accent, var(--color-text)); }
+.panel-browser-fluid.is-on .panel-browser-fluid-knob { transform: translateX(10px); }
+@media (prefers-reduced-motion: reduce) { .panel-browser-fluid-track, .panel-browser-fluid-knob { transition: none; } }
+
+/* Inspect ("Pick element"): the web card's toggle (a text button, pressed while on); over the page
+   a crosshair, the outline itself is drawn in the page by the shared inspect core. */
+.panel-browser-inspect { flex: none; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-full); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-xs); white-space: nowrap; cursor: pointer; }
+.panel-browser-inspect:hover:not(:disabled) { background: var(--color-bg-tertiary); color: var(--color-text); }
+.panel-browser-inspect[aria-pressed='true'] { background: var(--color-bg-tertiary); color: var(--color-text); }
+.panel-browser-inspect:disabled { color: var(--color-text-tertiary); cursor: default; opacity: 0.6; }
+.panel-browser-inspect:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.panel-browser[data-inspect] .panel-browser-picture { cursor: crosshair; }

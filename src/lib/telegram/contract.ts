@@ -22,15 +22,16 @@ export const TG_CALLBACK_DATA_MAX_BYTES = 64;
 export const TG_START_PAYLOAD_MAX = 64;
 /** What a bot may download through `getFile`. */
 export const TG_DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024;
-/** What a bot may upload in one request. */
-export const TG_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+/** The ONE limit for anything we send to Telegram (a file, a video, all files of one request): 49 MB, just under the Bot API's 50 MB so the multipart envelope still fits. Video briefs and skills quote this same number. */
+export const TG_UPLOAD_MAX_BYTES = 49 * 1024 * 1024;
 /** Long-poll wait, seconds. */
 export const TG_LONG_POLL_TIMEOUT_S = 50;
 /** A poll gap longer than this (wall clock vs monotonic) means the Mac slept: drain, never process (H10, I5). */
 export const TG_WAKE_GAP_MS = 2 * TG_LONG_POLL_TIMEOUT_S * 1000;
 /** Updates the hub asks for. The manager adds `managed_bot` (X2). `message_reaction` must be
- *  named explicitly or Telegram never sends it (owner 2026-11-09: a reaction is a note). */
-export const TG_ALLOWED_UPDATES = ['message', 'callback_query', 'message_reaction'] as const;
+ *  named explicitly or Telegram never sends it (owner 2026-11-09: a reaction is a note).
+ *  `my_chat_member`: the bot was added to, left or kicked from a group (tg-grup D3). */
+export const TG_ALLOWED_UPDATES = ['message', 'callback_query', 'message_reaction', 'my_chat_member'] as const;
 export const TG_MANAGER_ALLOWED_UPDATES = ['managed_bot', 'message'] as const;
 
 // ─── Identity, scope, target, token ─────────────────────────────────────────
@@ -63,9 +64,20 @@ export interface BotBinding {
   /** Created through the manager (X3); `managerBotId` names it. */
   managed?: boolean;
   managerBotId?: number;
+  /** The Telegram groups the owner permitted this bot in (tg-grup C2): written only by the hub,
+   *  after the Mac's native confirm or an unbind path. Absent = none (a file from before is valid). */
+  groups?: BoundGroup[];
   /** sha256 over the canonical binding without this field (config.ts `bindingHashOf`).
    *  A file whose hash does not match was not written by the hub: the binding is disabled. */
   bindingHash: string;
+}
+
+/** One permitted group (tg-grup C2): a negative safe integer id, unique in its binding; the title
+ *  through `cleanLabel`. */
+export interface BoundGroup {
+  chatId: number;
+  title: string;
+  boundAt: string;
 }
 
 /** The manager binding (`~/.dreamcontext/telegram/manager/bot.json`): its paired user is the OWNER
@@ -79,7 +91,9 @@ export interface JournalEntry {
   /** The Telegram ref the update was injected under, once known. */
   ref?: string;
   chatRegistryId?: string;
-  kind: 'text' | 'media' | 'callback' | 'command';
+  kind: 'text' | 'media' | 'callback' | 'command' | 'rate-note';
+  /** A `rate-note`: the Telegram request its reply answers (W3 E7). */
+  askId?: string;
   /** The turn reached a live child (`takeTelegramRef` honoured it). */
   written: boolean;
   /** Epoch ms of acceptance. */
@@ -173,6 +187,9 @@ export interface PairingStart {
   deepLink: string;
   botUsername: string;
   expiresAt: number;
+  /** Manager pairings only (guide step 3): what getMe said about Bot Management Mode at paste.
+   *  `null` when Telegram did not say. A hint for the screen; it gates nothing. */
+  canManageBots?: boolean | null;
 }
 
 /** `GET /api/telegram` row: status only, never a token or payload (plan "Binding routes"). */
@@ -187,6 +204,32 @@ export interface TelegramStatusRow {
   disabledReason?: 'tamper' | 'conflict' | 'unauthorized';
   /** Telegram refused the member's name/short line (`name`) or its photo (`photo`); the bot works. */
   identityIssue?: 'name' | 'photo';
+  /** The groups this bot is permitted in (tg-grup): titles and dates only, never a message. */
+  groups?: { chatId: number; title: string; boundAt: string }[];
+  /** A `/bagla` the owner wrote in a group, waiting for the Mac's native confirm (its id is what the
+   *  shell confirms, `confirm_telegram_group`). */
+  groupAsks?: { id: string; title: string }[];
+  /** Telegram has not answered this bot's poll since then (ISO; slow link, VPN, no network). The
+   *  loop keeps retrying; what was sent meanwhile is delivered once it reconnects. */
+  unreachableSince?: string;
+  /** The manager row only: BotFather's Bot Management Mode reads OFF (getMe `can_manage_bots: false`).
+   *  Absent when on or unknown; re-read in the background while it is off (guide mode wait). */
+  managementOff?: true;
+  /** A bot the manager just created that has not been opened yet: it cannot write first until the
+   *  owner presses Start in it (guide step 6). Hub memory only. */
+  awaitingStart?: true;
+}
+
+/** What `GET /api/telegram-group/<id>` returns to Rust for a group bind (tg-grup D3). Never a token. */
+export interface GroupBindPreview {
+  projectName: string;
+  target: TelegramTarget;
+  /** The member's public title, the Super's `Super`. */
+  targetLabel: string;
+  botUsername: string;
+  botId: number;
+  chatId: number;
+  title: string;
 }
 
 // ─── The hub API (W2 lane A implements it, W3 consumes it through routes) ────
@@ -252,8 +295,10 @@ export interface PendingTelegramRef {
   /** `run-report` clears exactly its cardRef's wait; `text` clears no run/secret wait (J1).
    *  `schedule` (super-rutin C5): a job the owner scheduled for his Super, answered on Telegram
    *  like his text, clearing no wait and moving no presence. */
-  kind: 'text' | 'run-report' | 'schedule';
+  kind: 'text' | 'run-report' | 'schedule' | 'room-request';
   cardRef?: string;
+  /** `room-request` (tg-grup C5): the group request the owner approved; it clears no wait. */
+  requestId?: string;
 }
 
 /**
@@ -276,10 +321,12 @@ export interface PendingTelegramRefStore {
 export type TelegramRefDropped = (chatRegistryId: string, ref: string, written: boolean) => void;
 
 /** Who wrote an injected turn (I4, J1). Read by `writeOwnerTurn` from the HONOURED entry only. */
-export type InjectedSource = 'telegram-text' | 'run-report' | 'schedule';
-/** A source whose answer goes back to Telegram and that answers no wait on the Mac. */
+export type InjectedSource = 'telegram-text' | 'run-report' | 'schedule' | 'room-request';
+/** A source whose answer goes back to Telegram and that answers no wait on the Mac. A
+ *  `room-request` (a group member's request the owner approved, tg-grup C5) answers him in his
+ *  private chat like a schedule; only `super room say` reaches the group. */
 export function telegramSideSource(source: InjectedSource | string | undefined): boolean {
-  return source === 'telegram-text' || source === 'schedule';
+  return source === 'telegram-text' || source === 'schedule' || source === 'room-request';
 }
 
 /**
@@ -477,6 +524,26 @@ export interface ApprovalReviewMessage {
 
 /** `a:<random 64-bit hex id>:<idx>`. */
 export const CALLBACK_DATA_RE = /^a:([0-9a-f]{16}):(\d{1,2})$/;
+
+// ─── Rating stars (plan uye-karnesi W3 C11) ─────────────────────────────────
+
+/** `s:<askId>:<1-5>` a star, `s:<askId>:n` "Not ekle". Disjoint from `CALLBACK_DATA_RE`. */
+export const RATE_CALLBACK_RE = /^s:([0-9a-f]{16}):([1-5]|n)$/;
+
+/** The line the result's body ends with when it carries the stars. */
+export const RATE_PROMPT_LINE = '_Bu işi puanla:_';
+
+export type InlineButton = { text: string; callback_data: string };
+
+/** The stars under a result: five grey buttons while unrated; once rated, the chosen count filled
+ *  (still tappable to change it) and a "Not ekle" row. */
+export function rateKeyboard(askId: string, stars: number | null): InlineButton[][] {
+  if (stars === null) return [[1, 2, 3, 4, 5].map((n) => ({ text: `${n} ★`, callback_data: `s:${askId}:${n}` }))];
+  return [
+    [1, 2, 3, 4, 5].map((n) => ({ text: n <= stars ? '★' : '☆', callback_data: `s:${askId}:${n}` })),
+    [{ text: '📝 Not ekle', callback_data: `s:${askId}:n` }],
+  ];
+}
 /** The hub's in-memory record behind one button set: a tap is accepted only when every field
  *  still matches. Dies with the server (a tap after a restart: "Bu soru artık geçerli değil"). */
 export interface ButtonRecord {
@@ -488,7 +555,7 @@ export interface ButtonRecord {
   textHash: string;
   /** `owner-card`: a CHILD's owner card (sahip-karti-yerinde K7, D3): Remind and Not needed only,
    *  never Run. */
-  kind: 'permission' | 'question' | 'approval' | 'run' | 'secret' | 'handsfree' | 'agenda' | 'confirm' | 'owner-card' | 'voice-retry';
+  kind: 'permission' | 'question' | 'approval' | 'run' | 'secret' | 'handsfree' | 'agenda' | 'confirm' | 'owner-card' | 'voice-retry' | 'room-request';
   requestId?: string;
   sessionId?: string;
   cardRef?: string;
@@ -620,7 +687,9 @@ export function isTunnelHost(hostname: string): boolean {
 
 // ─── A child's owner card on Telegram (sahip-karti-yerinde K7, D3) ─────────────────────────────
 
-/** The two buttons a child's card gets on Telegram: never Run (the Mac's terminal runs it). */
+/** The buttons a child's card gets on Telegram: ▶ Çalıştır on a run card it can show whole
+ *  (run-kart-telefon), then Remind and Not needed. */
+export const OWNER_CARD_RUN_LABEL = '▶ Çalıştır';
 export const OWNER_CARD_REMIND_LABEL = "Mac'e dönünce hatırlat";
 export const OWNER_CARD_NOT_NEEDED_LABEL = 'Gerek yok';
 /** What a tap answers. */

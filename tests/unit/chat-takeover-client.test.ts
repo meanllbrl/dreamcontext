@@ -123,6 +123,37 @@ describe('chat client takeover (AC8)', () => {
     expect(FakeWebSocket.all).toHaveLength(1);
     s.dispose();
   });
+
+  it('on the Mac phone surface a 4411 (Return, the auto-close) reloads into the off page, never the login page, and stops reconnecting', async () => {
+    const { setPhoneSurfaceForTests } = await import('../../dashboard/src/lib/phoneSurface');
+    const { MAC_CLOSE_MODE_ENDED } = await import('../../dashboard/src/components/handsfree/macContract');
+    setPhoneSurfaceForTests('mac');
+    const reload = vi.fn();
+    vi.stubGlobal('location', { protocol: 'https:', host: 'quiet-lake-1234.trycloudflare.com', assign, reload });
+    const s = await open(true, 'passive');
+    FakeWebSocket.all[0].open();
+    FakeWebSocket.all[0].drop(MAC_CLOSE_MODE_ENDED);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(assign).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeWebSocket.all).toHaveLength(1);
+    s.dispose();
+  });
+
+  it('on the Mac phone surface a 4410 (a Super mirror ended: decide again) reconnects, it does not reload', async () => {
+    const { setPhoneSurfaceForTests } = await import('../../dashboard/src/lib/phoneSurface');
+    setPhoneSurfaceForTests('mac');
+    const reload = vi.fn();
+    vi.stubGlobal('location', { protocol: 'https:', host: 'quiet-lake-1234.trycloudflare.com', assign, reload });
+    const s = await open(true, 'passive');
+    FakeWebSocket.all[0].open();
+    FakeWebSocket.all[0].drop(4410);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(FakeWebSocket.all.length).toBeGreaterThan(1);
+    s.dispose();
+  });
 });
 
 describe('the backoff climbs through an open-then-drop loop (2026-10-23)', () => {

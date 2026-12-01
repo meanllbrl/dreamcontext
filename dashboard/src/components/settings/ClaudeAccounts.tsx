@@ -12,6 +12,7 @@ import {
 } from '../../hooks/useAgentCapabilities';
 import { SettingRow, Toggle } from './SettingRow';
 import { AccountSwitchPolicy, DEFAULT_WEIGHTS } from './AccountSwitchPolicy';
+import { AccountModelsLine } from './AccountModelsLine';
 import './ClaudeAccounts.css';
 
 /**
@@ -613,6 +614,7 @@ export function ClaudeAccounts({ policy = true }: { policy?: boolean } = {}) {
                         </>
                       );
                     })()}
+                    {!blank && <AccountModelsLine tool="claude" accountId={a.id} />}
                   </div>
 
                   <div className="dc-acct-side">

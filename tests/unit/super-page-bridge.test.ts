@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  SUPER_PAGE_SEND_EVENT, WORK_GRACE_MS, WORK_MAX_MS, answerPageSend, publishFieldMounted, publishSuperPresence,
-  readFieldMounted, readSuperPresence, sendFromPage, startTrack, workGoing, type SuperPageSendDetail, type SuperPresence,
+  SUPER_PAGE_SEND_EVENT, WORK_GRACE_MS, WORK_MAX_MS, answerPageSend, publishFieldBox, publishSuperPresence,
+  readFieldBox, readSuperPresence, sendFromPage, startTrack, workGoing, type SuperPageSendDetail, type SuperPresence,
 } from '../../dashboard/src/lib/superPageBridge.js';
 import { sendToSuper } from '../../dashboard/src/components/sleepy/super/superQuestions.js';
 import { msgRef as clientRef } from '../../dashboard/src/lib/superTypes.js';
@@ -93,14 +93,14 @@ describe('the send and its ACK', () => {
 
   it('AgentSurface answers on its bus with sendToSuper, and ChatSession.send says whether it wrote', () => {
     const src = read('dashboard/src/components/sleepy/AgentSurface.tsx');
-    expect(src).toMatch(/useInstanceEvent<SuperPageSendDetail>\(SUPER_PAGE_SEND_EVENT, \(detail\) => \{\s*answerPageSend\(detail, \{ on: dockOn, session: superChatSession, write: \(text\) => sendToSuper\(superChatSession, text\) \}\);/);
+    expect(src).toMatch(/useInstanceEvent<SuperPageSendDetail>\(SUPER_PAGE_SEND_EVENT, \(detail\) => \{\s*answerPageSend\(detail, \{ on: mainDockOn, session: mainChatSession, write: \(text\) => sendToSuper\(mainChatSession, text\) \}\);/);
     expect(read('dashboard/src/components/sleepy/chatSession.ts')).toMatch(/send: \(text: string\) => boolean;/);
   });
 
   it('the field\'s ref is the server\'s turn ref for the exact text sent', () => {
     const text = '3 sunuma düşür\n\n[On page whiteboards board=launch-plan sel=9 box=120,-40,860,410 ids=rect-a,txt_b]';
     expect(clientRef(text)).toBe(serverRef(text));
-    expect(read('src/server/routes/agent-chat.ts')).toMatch(/noteSuperOwnerMsg\(chatRegistryId, text\.startsWith\('\/'\) \|\| serverWritten \? null : tgRef \?\? msgRef\(text\)\)/);
+    expect(read('src/server/routes/agent-chat.ts')).toMatch(/const own = text\.startsWith\('\/'\) \|\| serverWritten \? null : tgRef \?\? msgRef\(text\);\s*noteSuperOwnerMsg\(chatRegistryId, own,/);
   });
 });
 
@@ -120,14 +120,22 @@ describe('presence', () => {
     expect(readSuperPresence(bus)).toBeNull();
   });
 
-  it('the field is mounted per bus', () => {
+  // Intent changed (task tahtada-ajanla-calisma, C2): the field publishes its painted box, not a
+  // flag that hid the corner pill.
+  it('the field box is per bus, kept as the same object while it does not move, null when gone', () => {
     const a = new EventTarget();
     const b = new EventTarget();
-    publishFieldMounted(a, true);
-    expect(readFieldMounted(a)).toBe(true);
-    expect(readFieldMounted(b)).toBe(false);
-    publishFieldMounted(a, false);
-    expect(readFieldMounted(a)).toBe(false);
+    publishFieldBox(a, { left: 10, right: 400, top: 700 });
+    const first = readFieldBox(a);
+    expect(first).toEqual({ left: 10, right: 400, top: 700 });
+    expect(readFieldBox(b)).toBeNull();
+    publishFieldBox(a, { left: 10, right: 400, top: 700 });
+    expect(readFieldBox(a)).toBe(first);
+    publishFieldBox(a, { left: 10, right: 420, top: 700 });
+    expect(readFieldBox(a)).not.toBe(first);
+    expect(readFieldBox(a)?.right).toBe(420);
+    publishFieldBox(a, null);
+    expect(readFieldBox(a)).toBeNull();
   });
 });
 

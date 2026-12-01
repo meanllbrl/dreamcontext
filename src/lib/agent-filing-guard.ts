@@ -2,6 +2,7 @@ import { quoteTooThin } from './filing-basis.js';
 import { spawnMarkerFromEnv } from './session-origin.js';
 import { inAgentSession } from './session-id.js';
 import { createNeedsOwner, insideAgentRun } from './automations/types.js';
+import type { ToolId } from './agent-runtime/contract.js';
 
 /**
  * agent-filing-guard — what an AWAKE agent may file with `tasks create` (audit TK-1, TK-2).
@@ -27,7 +28,8 @@ import { createNeedsOwner, insideAgentRun } from './automations/types.js';
  * does not touch.
  */
 
-export type AgentSessionKind = 'claude' | 'codex' | 'brain-mcp' | 'spawned';
+/** The tool whose own shell env marks the session (its registry id), or one of the two non-tool kinds. */
+export type AgentSessionKind = ToolId | 'brain-mcp' | 'spawned';
 
 /**
  * Is this CLI call running inside an agent's session? Claude Code sets `CLAUDECODE` and

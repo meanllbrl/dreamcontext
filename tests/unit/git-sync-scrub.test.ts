@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { scrubContent, summarizeScrub } from '../../src/lib/git-sync/scrub.js';
+import { escalatesUnderStrict, scrubContent, summarizeScrub } from '../../src/lib/git-sync/scrub.js';
 
 describe('git-sync/scrub — scrubContent', () => {
   it('clean content has no hits', () => {
@@ -94,5 +94,17 @@ describe('git-sync/scrub — scrubContent', () => {
     const { blocks, warns } = summarizeScrub(hits);
     expect(blocks.length).toBe(1);
     expect(warns.length).toBe(1);
+  });
+});
+
+describe('git-sync/scrub — what --strict escalates', () => {
+  it('a home-folder path stays a warning under --strict; a secret-looking assignment does not', () => {
+    const hits = scrubContent('knowledge/x.md', 'See /Users/someone/projects/app/ and C:\\Users\\someone\\x\\\napi_key = "abcdefghijklmnop"');
+    const rules = hits.map((h) => `${h.rule}:${escalatesUnderStrict(h)}`).sort();
+    expect(rules).toEqual(['generic-secret-assignment:true', 'home-path:false', 'windows-home-path:false']);
+  });
+
+  it('a BLOCK hit is never a "warn to escalate" (it stops on its own)', () => {
+    expect(escalatesUnderStrict({ rule: 'github-pat', severity: 'block' })).toBe(false);
   });
 });

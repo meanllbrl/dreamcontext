@@ -36,13 +36,17 @@ export interface ResumeAtReset {
   arm: (until: number, fire: () => void) => boolean;
   cancel: () => void;
   armed: () => boolean;
+  /** When the armed timer fires (epoch ms), or null when nothing is armed. */
+  firesAt: () => number | null;
 }
 
 export function createResumeAtReset(deps: ResumeAtResetDeps): ResumeAtReset {
   let handle: unknown = null;
+  let at: number | null = null;
   const cancel = (): void => {
     if (handle !== null) deps.clearTimer(handle);
     handle = null;
+    at = null;
   };
   return {
     arm(until, fire) {
@@ -50,8 +54,10 @@ export function createResumeAtReset(deps: ResumeAtResetDeps): ResumeAtReset {
       if (!Number.isFinite(until) || until <= 0) return false;
       const seq = deps.ownerSeq();
       const delay = Math.max(0, until + RESUME_GRACE_MS - deps.now());
+      at = deps.now() + delay;
       handle = deps.setTimer(() => {
         handle = null;
+        at = null;
         if (!deps.alive() || !deps.idle() || deps.ownerSeq() !== seq) return;
         fire();
       }, delay);
@@ -59,5 +65,32 @@ export function createResumeAtReset(deps: ResumeAtResetDeps): ResumeAtReset {
     },
     cancel,
     armed: () => handle !== null,
+    firesAt: () => at,
   };
+}
+
+/**
+ * Does a pane go on by itself at the reset? A Super Agent and its children always do (owner
+ * rule, 2026-11-27: a usage limit never makes work wait; nativeminds' Super sat stopped past its
+ * 17:10 reset until he typed): they work while he is away, which is the whole point of them. A
+ * chat he drives follows its tool's "When every account is out" rule (`stop` by default).
+ */
+export function continuesAtReset(pane: { superWork: boolean; rule: 'stop' | 'continue' | undefined }): boolean {
+  return pane.superWork || pane.rule === 'continue';
+}
+
+/*
+ * No process is held alive for its resume: a Super or child whose pane ends (a windowless one
+ * reaped when quiet, an app restart) keeps its resume on disk (resume-record.ts), and the server's
+ * waker (server/resume-waker.ts) starts it again at the reset, a weekly wall days away included.
+ */
+
+/**
+ * Arm on a refusal's reset? Only a reset the API stated, except for Super work, which arms on an
+ * estimated one too: at the fire the account is decided again (a wall the records still hold
+ * re-arms and sends nothing). Each guess costs at most one refused turn, which records the wall
+ * again and re-arms, so a wall known only by guess is tried about every 20 minutes until it opens.
+ */
+export function armsOnRefusal(refusal: { estimated?: boolean }, superWork: boolean): boolean {
+  return !refusal.estimated || superWork;
 }

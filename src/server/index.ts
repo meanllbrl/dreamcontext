@@ -1,4 +1,5 @@
-import { handleAgentTools } from './routes/agent-tools.js';
+import { handleAgentModelCatalog, handleAgentTools } from './routes/agent-tools.js';
+import { handleAgentRuntimeTools } from './routes/agent-runtime.js';
 import { ensureAppCliOnShellPath } from '../lib/app-cli-path.js';
 import { handleAgentToolHandoff } from './routes/agent-tool-handoff.js';
 import {
@@ -12,14 +13,18 @@ import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exec } from 'node:child_process';
-import { Router } from './router.js';
+import { Router, type RouteHandler } from './router.js';
+import { refreshAll, type CatalogTool } from '../lib/model-catalog.js';
 import { handleCors, isCrossSiteWrite, isOwnerCardWrite, refuseForeignFrame, sendError, macPhoneGate, macUpgradeRefusal, rejectMacUpgrade } from './middleware.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
 import { checkNetworkAuth, generateNetworkToken } from './network-auth.js';
 import { remoteAccessEnabled } from './remote-access.js';
 import { isDesktop } from './desktop.js';
+import { wireSuperWake } from './headless-super.js';
 import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
+import { globalTeamContextRoot, isGlobalTeamVault } from '../lib/global-team/home.js';
+import { globalHomeIsReady, globalTeamRequestRefusal, handleGlobalTeamOpen } from './routes/global-team.js';
 import { declineAllProposals } from '../lib/assistant/proposals.js';
 import {
   handleAssistantStatus, handleAssistantRollup, handleAssistantGlance, handleAssistantOwnerAnswer, handleAssistantDelegationDismiss, handleAssistantCreate, handleAssistantProfileGet, handleAssistantProfileSet,
@@ -36,13 +41,19 @@ import { notchCovers } from '../lib/notch-state.js';
 import { recordNotification } from '../lib/notification-log.js';
 import { noteServerStopping, startSuperInbox } from '../lib/super/inbox.js';
 import { startSuperSchedule } from './super-schedule.js';
+import { startResumeWaker } from './resume-waker.js';
 import { parkedSince } from './chat-park.js';
 import { armSuperOutbox } from '../lib/super/outbox.js';
 import { handleWindowCommand } from './routes/window-control.js';
+import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from './routes/panel.js';
 import { setWindowControlBase } from '../lib/window-control.js';
-import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer } from './routes/super.js';
+import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperBrowser, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
+import { closeAllPanelBrowsers, startPanelEndpoint, stopPanelEndpoint } from './panel-browser.js';
 import { serveStatic } from './static.js';
 import { handleHealthGet } from './routes/health.js';
+import { setModelHost } from '../lib/embeddings/embedder.js';
+import { startMemoClock } from '../lib/memo-clock.js';
+import { recallWorkerHost, recallWorkerModelError, shutdownRecallWorker } from './recall-worker/client.js';
 import { handleTasksList, handleTasksCreate, handleTasksGet, handleTasksReadiness, handleTasksObjection, handleTasksFilingApproval, handleTasksUpdate, handleTasksChangelog, handleTasksAssignAgent, handleTasksAgentAction, handleTasksInsert, handleTasksSyncStatus, handleTasksSync, handleTasksSyncJobStart, handleTasksSyncJobStatus, handleTasksSyncTest, handleTasksDelete, handleTasksMembers, handleTasksContainers, handleTasksProvision, handleTasksTokenStatus, handleTasksSetToken, handleTaskOverrides, handleTaskOverrideDocGet, handleTaskOverrideDocSave, handleTaskOverrideAddField, handleTaskOverrideRemoveField, handleTaskOverrideAddStatus, handleTaskOverrideRemoveStatus } from './routes/tasks.js';
 import { handleTaskAssetsList, handleTaskAssetRaw, handleTaskAssetUpload } from './routes/task-assets.js';
 import { handleSleepEvalLabelsGet, handleSleepEvalLabelsPost } from './routes/sleep-eval.js';
@@ -56,7 +67,11 @@ import {
   handlePersonGet,
   handlePersonUpdate,
 } from './routes/core.js';
-import { handleKnowledgeList, handleKnowledgeGet, handleKnowledgeUpdate, handleKnowledgeAssets } from './routes/knowledge.js';
+import {
+  handleKnowledgeList, handleKnowledgeGet, handleKnowledgeUpdate, handleKnowledgeAssets, handleKnowledgeCreate,
+  handleKnowledgeTrashList, handleKnowledgeTrashRestore, handleKnowledgeBacklinks, handleKnowledgeBodyPut,
+  handleKnowledgeMove, handleKnowledgeDelete,
+} from './routes/knowledge.js';
 import { handleChangelogGet, handleReleasesGet, handleUnreleasedGet, handleReleaseGet, handleReleasesCreate, handleReleasesUpdate, handleReleasesDelete, handleActiveVersionGet, handleActiveVersionSet } from './routes/changelog.js';
 import { handleGraphGet, handleGraphContentGet } from './routes/graph.js';
 import { handleCouncilList, handleCouncilGet, handleCouncilResearchGet } from './routes/council.js';
@@ -99,7 +114,8 @@ import {
   handleLauncherUiGet,
   handleLauncherUiSet,
 } from './routes/launcher.js';
-import { handleBrainSettingsGet, handleBrainSettingsPut, handleRoadmapPrefsGet, handleRoadmapPrefsPut, handleLabPrefsGet, handleLabPrefsPut, handleWhiteboardPrefsGet, handleWhiteboardPrefsPut } from './routes/ui-settings.js';
+import { handleBoardChatDelete, handleBoardChatPut, handleBoardChatsGet } from './routes/board-chats.js';
+import { handleBrainSettingsGet, handleBrainSettingsPut, handleRoadmapPrefsGet, handleRoadmapPrefsPut, handleLabPrefsGet, handleLabPrefsPut, handleWhiteboardPrefsGet, handleWhiteboardPrefsPut, handleTeamDraftGet, handleTeamDraftPut } from './routes/ui-settings.js';
 import {
   handleObjectivesList,
   handleObjectivesCreate,
@@ -178,7 +194,11 @@ import {
   handleAutomationsPhotoUpload,
   handleAutomationsSay,
 } from './routes/automations.js';
-import { handleLearnedDrop, handleLearnedGet, handleLearnedKeep, handleLearnedUndo } from './routes/learned.js';
+import {
+  handleScorecardCheck, handleScorecardCriteria, handleScorecardDraft, handleScorecardFresh, handleScorecardGet, handleScorecardGoal,
+  handleScorecardLessonUndo, handleScorecardLessonUse, handleScorecardMove, handleScorecardRate, handleScorecardVerdict,
+} from './routes/agent-scorecard.js';
+import { handleLearnedDrop, handleLearnedEdit, handleLearnedGet, handleLearnedKeep, handleLearnedUndo, handleMemberRules } from './routes/learned.js';
 import {
   handleAgentsList,
   handleAgentsShow,
@@ -193,8 +213,10 @@ import {
   handleAgentsBoardScope,
   handleAgentsSetEnabled,
   handleAgentsPlace,
+  handleAgentsSummary,
   handleAgentsPhotoGet, handleAgentsStage, handleAgentsHistory,
   handleAgentsPhotoUpload,
+  handleAgentsPhotoRemove,
 } from './routes/agents.js';
 import { handleAgentPermissions, handleAgentPermissionRemove } from './routes/grants.js';
 import {
@@ -226,13 +248,19 @@ import {
   handleWhiteboardPut, handleWhiteboardDelete, handleWhiteboardDefault, handleWhiteboardRename,
   handleWhiteboardPages, handleWhiteboardTrashList, handleWhiteboardRestore,
   handleWhiteboardFilePost, handleWhiteboardFileGet, handleWhiteboardGroupRename,
-  handleWhiteboardGroupOrderGet, handleWhiteboardGroupOrderPut,
+  handleWhiteboardGroupOrderGet, handleWhiteboardGroupOrderPut, handleWhiteboardEmptyFolders,
   handleQuickEditStatus, handleQuickEditStart, handleQuickEditLast, handleQuickEditJob, handleQuickEditStop, handleQuickEditUndo,
+  handleWhiteboardCommentsList,
+  handleWhiteboardCommentAdd,
+  handleWhiteboardCommentAction,
+  handleWhiteboardGuestChanges,
+  handleWhiteboardGuestUndo,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
 import {
   handleAgentCapabilities,
   handleOpenTerminal,
+  handleOpenFullDiskAccess,
   handleAgentInstall,
   handleAgentInstallStatus,
   handleAgentPromptToken,
@@ -243,7 +271,7 @@ import {
   handleAgentCouncilLive,
   attachAgentTerminal,
 } from './routes/agent-terminal.js';
-import { handleOnboardingFix, handleOnboardingFixCancel, handleOnboardingReadiness } from './routes/onboarding.js';
+import { handleOnboardingAgents, handleOnboardingFix, handleOnboardingGithubProbe, handleOnboardingFixCancel, handleOnboardingReadiness } from './routes/onboarding.js';
 import { handleAgentStats, handleAgentStatsPrice } from './routes/agent-stats.js';
 import { handleAgentUsageLimits } from './routes/agent-usage.js';
 import { claimOwnedPort } from './owned-ports.js';
@@ -285,6 +313,7 @@ import {
   handleVoiceRetranscribe,
   handleDictationStatus, handleDictationInstall,
 } from './routes/agent-voice.js';
+import { handleVoiceSummary } from './routes/voice-summary.js';
 import { pruneTakes } from '../lib/voice/voiceLog.js';
 import { handleAgentDownload } from './routes/agent-download.js';
 import { handleAgentSessionsGet, handleAgentSessionsPut, handleAgentWindowOrderPut } from './routes/agent-sessions.js';
@@ -295,6 +324,7 @@ import { handleFederationInboxGet, handleFederationSyncPost } from './routes/fed
 import { handleVersionCheckGet } from './routes/version-check.js';
 import { handleTaxonomyGet } from './routes/taxonomy.js';
 import { handleRecallGet, handleRecallPromptPost, handleRecallHaikuGet } from './routes/recall.js';
+import { handleAgentWorkSelect } from './routes/agent-work.js';
 import { recallCloudRoutes } from './routes/recall-cloud.js';
 import { recallOptionsRoutes } from './routes/recall-options.js';
 import {
@@ -349,6 +379,8 @@ import { closeMcpClients } from '../lib/apps/mcp-bridge.js';
 import { readLauncherTheme } from './routes/launcher.js';
 import { startParentDeathWatch, startVersionDriftWatch, startUpgradeReadyWatch, registerShutdownHandler, killTrackedChildren, publishDesktopServer } from './lifecycle.js';
 import { startOrphanSweep } from './orphan-sweep.js';
+import { sweepEnded } from '../lib/super/worktree-sweep.js';
+import { superWorktreeRoot } from '../lib/super/store.js';
 import { startTaskJobLoop } from './task-job-loop.js';
 import { startClaudeUpdateJob } from './claude-update-job.js';
 import { readyVersionOnDisk, startSelfUpdateJob } from './self-update-job.js';
@@ -357,6 +389,11 @@ import { warmLoginPath } from '../lib/tool-finder.js';
 import { startProjectCatchUpJob } from './project-catch-up-job.js';
 import { startBrainAutoSyncJob } from './brain-auto-sync-job.js';
 import { configureMacListener, macSession, registerHandsfreeMacRoutes, writeMacServerHint } from './routes/handsfree-mac.js';
+import { registerShareRoutes } from './routes/shares.js';
+import { registerShareEdgeRoutes } from './routes/shares-edge.js';
+import { edgeCopies } from '../lib/shares/edge/publish.js';
+import { closeAllShares, sweepShareDirs } from './shares/registry.js';
+import { sweepLaunchSettings } from '../lib/claude-launch.js';
 import { setThermalSource } from '../lib/voice/whisperPressure.js';
 import { authFor, handleHandsfreeLogin, handleHandsfreeLogout } from './handsfree-auth.js';
 import { handleHandsfreePhone, handlePhonePages } from './handsfree-login.js';
@@ -397,6 +434,10 @@ export function buildRouter(): Router {
   router.get('/api/handsfree/phone', handleHandsfreePhone);
   // Mac mode (hands-free from this laptop through a tunnel): the main listener's panel routes.
   registerHandsfreeMacRoutes(router);
+  // Live links: one app or one board over its own quick tunnel (src/server/routes/shares.ts).
+  registerShareRoutes(router);
+  // The board copy on the owner's Cloudflare account (plan tahta-uyku-kopya C1-WIRE).
+  registerShareEdgeRoutes(router);
   // Telegram bindings (W2): page-called under /api/telegram, Rust-called under their own prefixes.
   registerTelegramRoutes(router);
   // Version-skew heal: ensure-dashboard shuts a stale server down through this.
@@ -482,8 +523,18 @@ export function buildRouter(): Router {
   // catch-all `*slug` GET so it isn't shadowed (distinct `knowledge-assets`
   // prefix, but keep it explicit).
   router.get('/api/knowledge-assets/*slug', handleKnowledgeAssets);
+  // Notebook writes (C3-C6, C10). The trash and backlinks routes are registered BEFORE the
+  // catch-all `*slug` routes: first match wins (a root page named `trash` is reserved, and a
+  // slug ending in `/backlinks` is shadowed by the backlinks route).
+  router.post('/api/knowledge', handleKnowledgeCreate);
+  router.get('/api/knowledge/trash', handleKnowledgeTrashList);
+  router.post('/api/knowledge/trash/:id/restore', handleKnowledgeTrashRestore);
+  router.get('/api/knowledge/*slug/backlinks', handleKnowledgeBacklinks);
+  router.put('/api/knowledge/*slug/body', handleKnowledgeBodyPut);
+  router.post('/api/knowledge/*slug/move', handleKnowledgeMove);
   router.get('/api/knowledge/*slug', handleKnowledgeGet);
   router.patch('/api/knowledge/*slug', handleKnowledgeUpdate);
+  router.delete('/api/knowledge/*slug', handleKnowledgeDelete);
 
   // Recall — local BM25 search across the brain (powers the Sleepy view).
   // The /haiku variant adds intent-aware, LLM-filtered recall for Ask mode.
@@ -675,6 +726,10 @@ export function buildRouter(): Router {
   router.post('/api/assistant/ui/:verb', handleAssistantUi);
   // A project chat's agent drives its own window (dreamcontext window …); token-gated per chat.
   router.post('/api/window/:verb', handleWindowCommand);
+  // A normal chat's right panel (dreamcontext present): token-gated per chat; the window's doors.
+  router.post('/api/panel/v/:verb', handlePanelVerb);
+  router.get('/api/chat-panel/state', handleChatPanelState);
+  router.post('/api/chat-panel/browser', handleChatPanelBrowser);
   // The project's Super Agent (Chat hand-over). Its own verbs are token-gated to the vault's
   // recorded super session; the owner's routes answer only this machine's desktop window.
   router.post('/api/super/v/:verb', handleSuperVerb);
@@ -682,6 +737,8 @@ export function buildRouter(): Router {
   // The owner answers one item in place from his bar or the Super chat card (uye-bildirim K5, G4).
   router.post('/api/super/owner-answer', handleSuperOwnerAnswer);
   router.post('/api/super/enable', handleSuperEnable);
+  router.get('/api/super/first-read', handleSuperFirstReadGet);
+  router.post('/api/super/first-read', handleSuperFirstReadPost);
   router.post('/api/super/disable', handleSuperDisable);
   router.post('/api/super/layout', handleSuperLayout);
   router.post('/api/super/activity', handleSuperActivity);
@@ -692,11 +749,15 @@ export function buildRouter(): Router {
   router.post('/api/super/owed/drop', handleSuperOwedDrop);
   router.post('/api/super/pad', handleSuperPad);
   router.post('/api/super/pad/add', handleSuperPadAdd);
+  router.post('/api/super/later', handleSuperLater);
+  router.post('/api/super/browser', handleSuperBrowser);
   router.post('/api/super/pad/remove', handleSuperPadRemove);
   router.get('/api/super/agenda-day', handleSuperAgendaDay);
   router.get('/api/super/agenda-days', handleSuperAgendaDays);
   router.post('/api/super/open', handleSuperOpen);
   router.post('/api/super/member', handleSuperMember);
+  // The Global team's home: prepared (and repaired) on every open from the side menu.
+  router.post('/api/global-team/open', handleGlobalTeamOpen);
   router.post('/api/assistant/look', handleAssistantLook);
   router.post('/api/assistant/apps', handleAssistantApps);
   router.post('/api/assistant/app-open', handleAssistantAppOpen);
@@ -751,6 +812,10 @@ export function buildRouter(): Router {
   router.get('/api/agent/model-config', handleAgentModelConfig);
   // The tools a chat can run on (Track T): read from disk, agnostic like model-config.
   router.get('/api/agent/tools', handleAgentTools);
+  // Each tool's models per account (Settings > Models): agnostic like model-config.
+  router.get('/api/agent/model-catalog', handleAgentModelCatalog);
+  // Every registered adapter as data (plan gemini-esitlik C5): tools, capabilities, accounts, models.
+  router.get('/api/agent-runtime/tools', handleAgentRuntimeTools);
   router.post('/api/agent/tool-handoff', handleAgentToolHandoff);
   // The account's 5-hour + weekly caps, from Claude Code's own cache. Vault-agnostic for
   // the same reason model-config is: it reads the user's install, not a project.
@@ -760,13 +825,13 @@ export function buildRouter(): Router {
   // Multi-account. Vault-agnostic for the same reason usage-limits is: these read and write
   // the user's Claude installs, not any project's brain.
   router.get('/api/agent/accounts', handleAgentAccountsList);
-  router.post('/api/agent/accounts/adopt', handleAgentAccountsAdopt);
-  router.post('/api/agent/accounts/login', handleAgentAccountsLogin);
-  router.post('/api/agent/accounts/relogin', handleAgentAccountsRelogin);
+  router.post('/api/agent/accounts/adopt', withModelRefresh('claude', handleAgentAccountsAdopt));
+  router.post('/api/agent/accounts/login', withModelRefresh('claude', handleAgentAccountsLogin));
+  router.post('/api/agent/accounts/relogin', withModelRefresh('claude', handleAgentAccountsRelogin));
   router.post('/api/agent/accounts/preferred', handleAgentAccountsPreferred);
   router.post('/api/agent/accounts/reorder', handleAgentAccountsReorder);
   router.post('/api/agent/accounts/refresh', handleAgentAccountsRefresh);
-  router.post('/api/agent/accounts/remove', handleAgentAccountsRemove);
+  router.post('/api/agent/accounts/remove', withModelRefresh('claude', handleAgentAccountsRemove));
   router.post('/api/agent/accounts/auto-switch', handleAgentAccountsAutoSwitch);
   router.post('/api/agent/accounts/switch-policy', handleAgentAccountsSwitchPolicy);
   router.post('/api/agent/accounts/owner-only', handleAgentAccountsOwnerOnly);
@@ -775,14 +840,14 @@ export function buildRouter(): Router {
   router.post('/api/agent/accounts/rules', handleAgentAccountsRulesSet);
   // Per-tool accounts (Track T W2): Codex's, each route with its Claude twin's guard.
   router.get('/api/agent/accounts/codex', handleCodexAccountsList);
-  router.post('/api/agent/accounts/codex/login', handleCodexAccountsLogin);
-  router.post('/api/agent/accounts/codex/adopt', handleCodexAccountsAdopt);
-  router.post('/api/agent/accounts/codex/remove', handleCodexAccountsRemove);
+  router.post('/api/agent/accounts/codex/login', withModelRefresh('codex', handleCodexAccountsLogin));
+  router.post('/api/agent/accounts/codex/adopt', withModelRefresh('codex', handleCodexAccountsAdopt));
+  router.post('/api/agent/accounts/codex/remove', withModelRefresh('codex', handleCodexAccountsRemove));
   router.post('/api/agent/accounts/codex/reorder', handleCodexAccountsReorder);
   router.post('/api/agent/accounts/codex/refresh', handleCodexAccountsRefresh);
   router.get('/api/agent/accounts/antigravity', instanceAccountsList('antigravity'));
-  router.post('/api/agent/accounts/antigravity/login', instanceAccountsLogin('antigravity'));
-  router.post('/api/agent/accounts/antigravity/remove', instanceAccountsRemove('antigravity'));
+  router.post('/api/agent/accounts/antigravity/login', withModelRefresh('antigravity', instanceAccountsLogin('antigravity')));
+  router.post('/api/agent/accounts/antigravity/remove', withModelRefresh('antigravity', instanceAccountsRemove('antigravity')));
   router.post('/api/agent/accounts/antigravity/reorder', instanceAccountsReorder('antigravity'));
   router.post('/api/agent/accounts/antigravity/refresh', instanceAccountsRefresh('antigravity'));
   // Settings → MCP (task mcp-management): every server × every Claude account, the probes that
@@ -856,6 +921,7 @@ export function buildRouter(): Router {
   router.get('/api/agent/task-progress', handleAgentTaskProgress);
   router.get('/api/agent/session-facts', handleAgentSessionFacts);
   router.post('/api/agent/open-terminal', handleOpenTerminal);
+  router.post('/api/agent/open-full-disk-access', handleOpenFullDiskAccess);
   // In-app prerequisite installer (Claude CLI / node-pty) — vault-agnostic.
   router.post('/api/agent/install', handleAgentInstall);
   router.get('/api/agent/install/status', handleAgentInstallStatus);
@@ -864,6 +930,8 @@ export function buildRouter(): Router {
   router.get('/api/onboarding/readiness', handleOnboardingReadiness);
   router.post('/api/onboarding/fix', handleOnboardingFix);
   router.post('/api/onboarding/fix/cancel', handleOnboardingFixCancel);
+  router.post('/api/onboarding/agents', handleOnboardingAgents);
+  router.get('/api/onboarding/github-probe', handleOnboardingGithubProbe);
   // Hand off an initial prompt of ANY size to a terminal session about to be opened: POST the
   // text, get a token, put the token (not the text) in the WS upgrade URL. Names its own vault
   // in the body and validates it there, so it is vault-agnostic at the router level.
@@ -904,6 +972,8 @@ export function buildRouter(): Router {
   // preferences belong to the MACHINE, not to any one project.
   router.post('/api/agent/voice/stt', handleVoiceStt);
   router.post('/api/agent/voice/tts', handleVoiceTts);
+  // A `dream-voice` card's play button: the whole summary as one WAV, the same speech Telegram gets.
+  router.post('/api/agent/voice/summary', handleVoiceSummary);
   router.post('/api/agent/voice/warm', handleVoiceWarm);
   // A chat's agent retranscribes a take it received (`dreamcontext voice retry`). Vault-
   // agnostic: the vault is the one the caller's window token names, never a `?vault=`.
@@ -970,6 +1040,12 @@ export function buildRouter(): Router {
   // per-machine, persisted for the same reason.
   router.get('/api/whiteboard-prefs', handleWhiteboardPrefsGet);
   router.put('/api/whiteboard-prefs', handleWhiteboardPrefsPut);
+  router.get('/api/team-draft', handleTeamDraftGet);
+  router.put('/api/team-draft', handleTeamDraftPut);
+  // This Mac's board chats (whiteboard quick edit cards, C5).
+  router.get('/api/board-chats', handleBoardChatsGet);
+  router.put('/api/board-chats/:id', handleBoardChatPut);
+  router.delete('/api/board-chats/:id', handleBoardChatDelete);
 
   // Roadmap computed model (progress, forecast, member tasks, warnings).
   router.get('/api/roadmap', handleRoadmapModel);
@@ -1030,6 +1106,8 @@ export function buildRouter(): Router {
   router.get('/api/agents', handleAgentsList);
   router.post('/api/agents', handleAgentsCreate);
   // Agent sync (B1): literal segments BEFORE `/:slug`, which would otherwise capture them.
+  // A member's past work (uye-gecmis-is C3): its hook asks this server's warm index (loopback only).
+  router.post('/api/agents/work/select', handleAgentWorkSelect);
   router.get('/api/agents/sync', handleAgentSyncState);
   router.post('/api/agents/sync/confirm', handleAgentSyncConfirm);
   router.get('/api/agents/inbox', handleAgentsInbox);
@@ -1046,12 +1124,26 @@ export function buildRouter(): Router {
   // The Ekip list's on/off switch (plan-r10 1d): owner page only, never re-approves.
   router.post('/api/agents/:slug/enabled', handleAgentsSetEnabled);
   router.post('/api/agents/:slug/place', handleAgentsPlace);
+  router.post('/api/agents/:slug/summary', handleAgentsSummary);
   router.get('/api/agents/:slug/photo', handleAgentsPhotoGet);
   router.get('/api/agents/:slug/stage', handleAgentsStage);
   router.get('/api/agents/:slug/history', handleAgentsHistory);
+  // The member scorecard (plan uye-karnesi C5).
+  router.get('/api/agents/:slug/scorecard', handleScorecardGet);
+  router.post('/api/agents/:slug/scorecard/rate', handleScorecardRate);
+  router.post('/api/agents/:slug/scorecard/move', handleScorecardMove);
+  router.post('/api/agents/:slug/scorecard/criteria', handleScorecardCriteria);
+  router.post('/api/agents/:slug/scorecard/verdict', handleScorecardVerdict);
+  router.post('/api/agents/:slug/scorecard/lessons/:id/undo', handleScorecardLessonUndo);
+  router.post('/api/agents/:slug/scorecard/lessons/:id/use', handleScorecardLessonUse);
+  router.post('/api/agents/:slug/scorecard/goal', handleScorecardGoal);
+  router.post('/api/agents/:slug/scorecard/check', handleScorecardCheck);
+  router.post('/api/agents/:slug/scorecard/draft', handleScorecardDraft);
+  router.post('/api/agents/:slug/scorecard/fresh', handleScorecardFresh);
   router.get('/api/agents/:slug/amendments', handleAgentsAmendments);
   router.post('/api/agents/:slug/amendments/:id/revert', handleAgentsAmendmentRevert);
   router.post('/api/agents/:slug/photo', handleAgentsPhotoUpload);
+  router.post('/api/agents/:slug/photo/remove', handleAgentsPhotoRemove);
   router.get('/api/automations', handleAutomationsList);
   // Create is a POST on the COLLECTION, so it shares no shape with any `/:slug`
   // route and needs no ordering care. Unlike `run`/`approve` a prompt DOES
@@ -1111,6 +1203,8 @@ export function buildRouter(): Router {
   router.post('/api/learned/:id/undo', handleLearnedUndo);
   router.post('/api/learned/:id/keep', handleLearnedKeep);
   router.post('/api/learned/:id/drop', handleLearnedDrop);
+  router.post('/api/learned/:id/edit', handleLearnedEdit);
+  router.get('/api/agents/:slug/rules', handleMemberRules);
   router.post('/api/automations/:slug/enable', handleAutomationsEnable);
   router.post('/api/automations/:slug/disable', handleAutomationsDisable);
   // Distinct segment-count SHAPES from the bare `/:slug` routes above (see the
@@ -1174,12 +1268,18 @@ export function buildRouter(): Router {
   router.post('/api/whiteboards/groups/rename', handleWhiteboardGroupRename);
   router.get('/api/whiteboards/groups/order', handleWhiteboardGroupOrderGet);
   router.put('/api/whiteboards/groups/order', handleWhiteboardGroupOrderPut);
+  router.post('/api/whiteboards/groups/empty', handleWhiteboardEmptyFolders);
   router.get('/api/whiteboards/:slug/rev', handleWhiteboardRev);
+  router.get('/api/whiteboards/:slug/comments', handleWhiteboardCommentsList);
+  router.post('/api/whiteboards/:slug/comments', handleWhiteboardCommentAdd);
+  router.post('/api/whiteboards/:slug/comments/:id', handleWhiteboardCommentAction);
   router.post('/api/whiteboards/:slug/quick-edit', handleQuickEditStart);
   router.get('/api/whiteboards/:slug/quick-edit/last', handleQuickEditLast);
   router.get('/api/whiteboards/:slug/quick-edit/:job', handleQuickEditJob);
   router.post('/api/whiteboards/:slug/quick-edit/:job/stop', handleQuickEditStop);
   router.post('/api/whiteboards/:slug/quick-edit/:edit/undo', handleQuickEditUndo);
+  router.get('/api/whiteboards/:slug/guest-changes', handleWhiteboardGuestChanges);
+  router.post('/api/whiteboards/:slug/guest-undo', handleWhiteboardGuestUndo);
   router.post('/api/whiteboards/:slug/files/:id', handleWhiteboardFilePost);
   router.get('/api/whiteboards/:slug/files/:id', handleWhiteboardFileGet);
   router.get('/api/whiteboards/:slug', handleWhiteboardGet);
@@ -1218,7 +1318,21 @@ export function buildRouter(): Router {
  * `/api/super/v` (the Super Agent's verbs) is here for the same reason; the owner's
  * `/api/super/*` routes are not — the window names its vault.
  */
-const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-manager', '/api/mac-owner'];
+const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team'];
+
+/**
+ * D4: adding, signing in or removing an account re-asks that tool's model lists right after the
+ * handler answered (forced, in the background), so the pickers follow the new account at once.
+ */
+function withModelRefresh(tool: CatalogTool, handler: RouteHandler): RouteHandler {
+  return async (req, res, params, contextRoot) => {
+    try { await handler(req, res, params, contextRoot); } finally {
+      // Only an account change the handler accepted re-asks the lists: a refused request
+      // (its guard answered 4xx) changes no account and may not force probes past RETRY_MS.
+      if (res.statusCode < 400) refreshAll([tool]).catch(() => { /* the earlier lists stand */ });
+    }
+  };
+}
 
 export function isVaultAgnostic(pathname: string): boolean {
   return VAULT_AGNOSTIC_PREFIXES.some(
@@ -1239,7 +1353,13 @@ export function apiVaultGate(req: IncomingMessage, pathname: string, pinnedRoot:
   if (isPhoneSocket(req)) return phoneVaultGate(req, pathname);
   const hv = resolveRequestVault(req);
   if (hv === 'INVALID') return { ok: false, status: 400, error: 'invalid_vault', message: 'Unknown or invalid vault.' };
-  if (hv === 'FORBIDDEN') return { ok: false, status: 403, error: 'assistant_local_only', message: 'The dreamcontext Assistant is only reachable from this machine\'s desktop app.' };
+  if (hv === 'FORBIDDEN') return { ok: false, status: 403, error: 'assistant_local_only', message: 'This is only reachable from this machine\'s desktop app.' };
+  // G3 (plan ekip-penceresi-v2 C5): on the Global team's home a GET is served against the home's
+  // own brain (it writes only under the home's root), any other method only from its write list.
+  if (hv && isGlobalTeamVault(requestedVaultName(req)) && !isVaultAgnostic(pathname)) {
+    const refused = globalTeamRequestRefusal(req.method, pathname);
+    if (refused) return { ok: false, ...refused };
+  }
   const root = hv ?? pinnedRoot;
   if (!isVaultAgnostic(pathname) && root == null) {
     return {
@@ -1328,6 +1448,12 @@ export function resolveRequestVault(req: IncomingMessage): string | null | 'INVA
     // Desktop + loopback only (a phone socket is never loopback).
     if (!isLoopback(req) || !isDesktop()) return 'FORBIDDEN';
     return assistantExists() ? assistantContextRoot() : 'INVALID';
+  }
+  // The Global team's home (plan ekip-penceresi-v2 C5): the same reserved-vault rule, and it is
+  // present only while READY (G4): a half-made or out-of-date home is INVALID until reopened.
+  if (isGlobalTeamVault(h)) {
+    if (isPhoneSocket(req) || !isLoopback(req) || !isDesktop()) return 'FORBIDDEN';
+    return globalHomeIsReady() ? globalTeamContextRoot() : 'INVALID';
   }
   // Reject anything path-shaped or containing null bytes / dots.
   if (/[/\\:.\x00]/.test(h)) return 'INVALID';
@@ -1699,6 +1825,23 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // open across the relaunch (K2, kart-alta-yapisma-2).
         noteServerStopping();
         console.log('\n  Shutting down...');
+        // Reap spawned children (chat `claude` groups, agent-terminal PTYs) FIRST and
+        // synchronously. Each chat child is its own process group, so the desktop shell's
+        // signal to this server's group never reaches it, and the shell SIGKILLs this server
+        // 1.5 s after its SIGTERM: anything left for after an await below (the Mac-mode stop
+        // can take seconds) was skipped, and the children lived on under launchd, writing
+        // beside the next server's resumed copy. A SIGKILL from the parent still skips this;
+        // `reapOrphanCopies` (orphan-chats.ts) ends such a leftover before its conversation
+        // is resumed.
+        killTrackedChildren();
+        // The recall worker goes too (its `disconnect` and the shell's group signal back this up).
+        shutdownRecallWorker();
+        // The Super panel's Chrome: its own process group only (C2).
+        closeAllPanelBrowsers();
+        stopPanelEndpoint();
+        // Live links first (before the app runtimes and gateways they hold): every share's
+        // cloudflared is killed (SIGKILL after 3 s), awaited below inside the 5 s exit.
+        const sharesDone = closeAllShares('shutdown').catch(() => undefined);
         unpublishDesktopServer();
         stopAppsSweeper();
         stopAllRuntimes();
@@ -1714,10 +1857,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // Mac mode: a graceful shutdown is a Return — the tunnel closes, phones are signed out,
         // sleep and Low Power Mode are restored. Bounded by the 5 s exit below.
         const macDone = isDesktop() && macSession().isOn() ? macSession().stop({ shutdown: true }).catch(() => undefined) : Promise.resolve();
-        void macDone.finally(() => {
-          // Reap spawned children (agent-terminal PTYs, etc.) so they don't orphan
-          // when this server exits — SIGKILL from the parent would skip this, but a
-          // graceful SIGTERM or the parent-death watchdog both route through here.
+        void Promise.all([macDone, sharesDone]).finally(() => {
+          // A child tracked while the Mac-mode stop ran is reaped too (no-op otherwise).
           killTrackedChildren();
           // Nothing the owner has not approved is sent: pending Assistant proposals are declined.
           declineAllProposals();
@@ -1751,6 +1892,12 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       // self-update moves, so a global strictly newer than this process is an upgrade too.
       startUpgradeReadyWatch(dreamcontextVersion(), () => readyVersionOnDisk());
       startOrphanSweep();
+      // Live links are memory-only: what a dead server left in ~/.dreamcontext/shares goes.
+      try { sweepShareDirs(); } catch { /* best-effort */ }
+      // The edge copies a dead server of this install left on Cloudflare (D5, D15): records first.
+      void edgeCopies.reconcile().catch(() => undefined);
+      // The launcher's settings files unused for 30 days (plan tahta-uyku-kopya D12).
+      try { sweepLaunchSettings(); } catch { /* best-effort */ }
       // Voice takes older than 24 h (or past 200 MB) go now, not at the next take.
       pruneTakes();
       // The retired per-routine Telegram channel's token files: deleted once, here.
@@ -1792,13 +1939,31 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     // any chat can register (plan-r7 D16): a handed-over child's first question is already
     // kept out of the notch, and children the window restores get their re-adoption grace.
     // A parked child is not coming back on its own: it gets no re-adoption grace.
+    // A stopped Super holding team mail is started by the server with no window (owner
+    // 2026-11-22): the desktop server only, the same server the Telegram wake runs in.
+    // Wired before the inbox boots, so team mail held from before a restart is woken by its first pump.
+    wireSuperWake({ wake: isDesktop() });
+    // Recall's models, sharp and the warm recall data run in the recall worker, which exits when
+    // idle (plan hafiza-sureci C6); the server's own recall memos go on one release clock (C5).
+    setModelHost(recallWorkerHost, recallWorkerModelError);
+    startMemoClock();
+    // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
+    void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
     void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null })
       .catch((err) => console.warn(`[super] boot failed: ${(err as Error).message}`))
       // Queued super sends a relaunch must not lose (lib/super/outbox.ts).
       .then(() => {
         armSuperOutbox(); armSuperSuccession();
+        // D14: one ended-child janitor round per vault at start (then hourly from the tidy clock),
+        // one vault after another, never awaited: removes ended children's clean worktrees, keeps
+        // every branch, gives back what is home.
+        void (async () => {
+          for (const v of listVaults()) await sweepEnded({ root: superWorktreeRoot(), contextRoot: join(v.path, '_dream_context'), trigger: 'start' });
+        })().catch((err) => console.warn(`[super] start-up worktree janitor failed: ${(err as Error).message}`));
         // The Super automations' fires (super-rutin): the desktop server only, one deliverer per Mac.
         if (isDesktop()) startSuperSchedule({ log: (l) => console.warn(l) });
+        // Limit-stopped Super work goes on at its reset, after a restart too (resume-waker.ts).
+        if (isDesktop()) startResumeWaker({ log: (l) => console.warn(l) });
       })
       .finally(() => server.listen(port, host, onListening));
   });

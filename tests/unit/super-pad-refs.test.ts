@@ -103,19 +103,33 @@ describe('the arrival of his message is kept beside its ref', () => {
 });
 
 describe('note add links his message', () => {
-  it('a new line in his turn carries { ref, at }; the same line in a later turn with the same words gets a second pair', async () => {
+  it('ajanda-baglar: a line added in his turn takes NO message by itself; --origin names it, the same line in a later turn adds a second pair', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    // Field 2026-11-26: lines added while answering an unrelated message (yz1zil) took it.
+    ownerWrites('how does the agenda filter work?');
+    expect((await verb('note-add', { section: 'now', text: 'Members get their own browser' })).status).toBe(200);
+    expect((await lineByText('Members get their own browser'))?.refs).toBeUndefined();
     const at1 = ownerWrites('evet');
-    expect((await verb('note-add', { section: 'now', text: 'Orbit inbox is being answered' })).status).toBe(200);
+    expect((await verb('note-add', { section: 'now', text: 'Orbit inbox is being answered', origin: msgRef('evet') })).status).toBe(200);
     expect((await lineByText('Orbit inbox is being answered'))?.refs).toEqual([{ ref: msgRef('evet'), at: at1 }]);
     // The same command retried: no second pair.
-    await verb('note-add', { section: 'now', text: 'Orbit inbox is being answered' });
+    await verb('note-add', { section: 'now', text: 'Orbit inbox is being answered', origin: msgRef('evet') });
     expect((await lineByText('Orbit inbox is being answered'))?.refs).toHaveLength(1);
     // A later turn with the very same words: a second pair (two "evet" are two messages).
     vi.setSystemTime(1_060_000);
     const at2 = ownerWrites('evet');
-    await verb('note-add', { section: 'now', text: 'Orbit inbox is being answered' });
+    await verb('note-add', { section: 'now', text: 'Orbit inbox is being answered', origin: msgRef('evet') });
     expect((await lineByText('Orbit inbox is being answered'))?.refs).toEqual([{ ref: msgRef('evet'), at: at1 }, { ref: msgRef('evet'), at: at2 }]);
+  });
+
+  it('ajanda-baglar: a --for line takes its job\'s message, never the turn\'s', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 3_000_000 });
+    const at1 = ownerWrites(ASK);
+    expect((await verb('delegate', { model: 'sonnet', prompt: 'Answer the Orbit inbox', brief: 'Orbit inbox', mode: 'basic', note: 'Orbit inbox job' })).status).toBe(200);
+    vi.setSystemTime(3_200_000);
+    ownerWrites('something else entirely');
+    expect((await verb('note-add', { section: 'now', text: 'Orbit inbox: second part', for: CHILD })).status).toBe(200);
+    expect((await lineByText('Orbit inbox: second part'))?.refs).toEqual([{ ref: msgRef(ASK), at: at1 }]);
   });
 
   it('an event turn links nothing; --origin names his message (the open debt\'s time), a malformed one is refused', async () => {
@@ -141,7 +155,7 @@ describe('delegate --note and send link his message', () => {
   it('delegate in his turn starts the line\'s thread; a later send to that job adds the new message', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 2_000_000 });
     const at1 = ownerWrites(ASK);
-    expect((await verb('delegate', { prompt: 'Answer the Orbit inbox', brief: 'Orbit inbox', mode: 'basic', note: 'Orbit inbox job' })).status).toBe(200);
+    expect((await verb('delegate', { model: 'sonnet', prompt: 'Answer the Orbit inbox', brief: 'Orbit inbox', mode: 'basic', note: 'Orbit inbox job' })).status).toBe(200);
     expect((await lineByText('Orbit inbox job'))).toMatchObject({ for: CHILD, refs: [{ ref: msgRef(ASK), at: at1 }] });
 
     registerChat({ sessionId: CHILD, conversationId: null, vault: 'acme', mode: 'basic' });
@@ -155,6 +169,20 @@ describe('delegate --note and send link his message', () => {
     markSuperEventTurn(SUPER, true);
     await verb('send', { child: CHILD, text: 'and the rest' });
     expect((await lineByText('Orbit inbox job'))?.refs).toHaveLength(2);
+  });
+
+  it('ajanda-baglar: a job of his gets its line without --note (its brief); none from an event turn', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 4_000_000 });
+    const at1 = ownerWrites(ASK);
+    expect((await verb('delegate', { model: 'sonnet', prompt: 'Answer the Orbit inbox', brief: 'Orbit inbox', mode: 'basic' })).status).toBe(200);
+    expect(await lineByText('Orbit inbox')).toMatchObject({ section: 'now', for: CHILD, refs: [{ ref: msgRef(ASK), at: at1 }] });
+  });
+
+  it('ajanda-baglar: a delegate from an event turn without --origin opens no line', async () => {
+    ownerWrites(ASK);
+    markSuperEventTurn(SUPER, true);
+    expect((await verb('delegate', { model: 'sonnet', prompt: 'Tidy the Orbit labels', brief: 'Orbit labels', mode: 'basic' })).status).toBe(200);
+    expect(await lineByText('Orbit labels')).toBeUndefined();
   });
 });
 
@@ -213,5 +241,33 @@ describe('the phone digest carries what the thread key reads', () => {
     expect(back.pad[0].refs).toEqual(d.pad[0].refs);
     expect(back.owed?.[0].child).toBe(CHILD);
     expect(back.waiting.find((w) => w.id === 'q2')?.hasCard).toBe(true);
+  });
+});
+
+describe('note unlink (ajanda-baglar)', () => {
+  it('takes every pair of the named refs off one line, reports refs it did not hold, leaves other lines', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 5_000_000 });
+    const a = ownerWrites('first message about orbit');
+    const b = ownerWrites('unrelated message');
+    await verb('note-add', { section: 'now', text: 'Orbit line', origin: msgRef('first message about orbit') });
+    await verb('note-add', { section: 'now', text: 'Other line', origin: msgRef('unrelated message') });
+    const id = (await lineByText('Orbit line'))!.id;
+    await verb('note-link', { id, refs: [msgRef('unrelated message')] });
+    expect((await lineByText('Orbit line'))?.refs).toEqual([{ ref: msgRef('first message about orbit'), at: a }, { ref: msgRef('unrelated message'), at: b }]);
+    const r = await verb('note-unlink', { id, refs: [msgRef('unrelated message'), 'zzzzzz'] });
+    expect(r.status).toBe(200);
+    expect(r.json.result ?? r.json).toMatchObject({ notLinked: ['zzzzzz'] });
+    expect((await lineByText('Orbit line'))?.refs).toEqual([{ ref: msgRef('first message about orbit'), at: a }]);
+    expect((await lineByText('Other line'))?.refs).toEqual([{ ref: msgRef('unrelated message'), at: b }]);
+    // The last pair off: no refs left at all.
+    await verb('note-unlink', { id, refs: [msgRef('first message about orbit')] });
+    expect((await lineByText('Orbit line'))?.refs).toBeUndefined();
+  });
+
+  it('refuses a malformed ref and an unknown line', async () => {
+    await verb('note-add', { section: 'now', text: 'Orbit line' });
+    const id = (await lineByText('Orbit line'))!.id;
+    expect((await verb('note-unlink', { id, refs: ['NOT A REF'] })).status).toBe(400);
+    expect((await verb('note-unlink', { id: 'n999', refs: ['abcdef'] })).status).toBe(404);
   });
 });

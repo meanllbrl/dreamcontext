@@ -1,7 +1,7 @@
 {
   "name": "dreamcontext",
-  "version": "0.41.22",
-  "description": "dreamcontext — the persistent brain for your AI agents. Remembers what you built, knows how your project works.",
+  "version": "0.41.25",
+  "description": "Agents that see the big picture. The agentic OS for your projects.",
   "type": "module",
   "bin": {
     "dreamcontext": "./dist/index.js"
@@ -29,11 +29,13 @@
     "NOTICE",
     "install.sh",
     "install.ps1",
+    "scripts/postinstall-pty.mjs",
     "npm-shrinkwrap.json"
   ],
   "scripts": {
+    "postinstall": "node scripts/postinstall-pty.mjs",
     "build:dashboard": "cd dashboard && npm run build && cd .. && node scripts/sync-dashboard-dist.mjs",
-    "build:cli": "tsup",
+    "build:cli": "tsup && node scripts/build-edge-copy.mjs",
     "build": "npm run build:dashboard && npm run build:cli",
     "dev": "tsup --watch",
     "dev:dashboard": "cd dashboard && npm run dev",
@@ -41,6 +43,7 @@
     "test:t3": "vitest run -c vitest.t3.config.ts",
     "test:e2e": "playwright test",
     "verify:look": "node scripts/verify/look.mjs",
+    "verify:shares": "node scripts/verify/shares.mjs",
     "verify:people": "node scripts/verify/people-first.mjs",
     "verify:chat-steer": "node scripts/verify/chat-steer.mjs",
     "verify:tool-codex-chat": "node scripts/verify/tool-codex-chat.mjs",
@@ -69,11 +72,13 @@
     "verify:file-preview": "node scripts/verify/chat-file-preview.mjs",
     "verify:claude-auth-switch": "node scripts/verify/claude-auth-switch.mjs",
     "diagrams": "node scripts/diagrams/build-all.mjs",
-    "prepublishOnly": "npm run build",
+    "prepublishOnly": "node scripts/check-migration-decision.mjs --release && npm run build && node scripts/check-memory-gate.mjs",
+    "memory:gate": "node scripts/check-memory-gate.mjs",
     "prepack": "node scripts/shrinkwrap.mjs write",
     "postpack": "node scripts/shrinkwrap.mjs remove",
     "verify:chat-toolrows": "node scripts/verify/chat-toolrows.mjs",
     "verify:chat-browser-live": "node scripts/verify/chat-browser-live.mjs",
+    "verify:browser-profiles": "node scripts/verify/browser-profiles.mjs",
     "verify:chat-subagent-report": "node scripts/verify/chat-subagent-report.mjs",
     "verify:chat-quest": "node scripts/verify/chat-quest.mjs",
     "verify:chat-teammates": "node scripts/verify/chat-teammates.mjs",
@@ -86,8 +91,10 @@
     "verify:handsfree-brand": "node scripts/verify/handsfree-brand.mjs",
     "verify:chat-html": "node scripts/verify/chat-html.mjs",
     "verify:idle-load": "node scripts/verify/idle-load.mjs",
+    "verify:live-data-load": "node scripts/verify/live-data-load.mjs",
     "verify:super-jank": "node scripts/verify/super-jank.mjs",
     "verify:hook-cost": "node scripts/verify/hook-cost.mjs",
+    "verify:big-json-load": "node scripts/verify/big-json-load.mjs",
     "verify:dream-actions": "node scripts/verify/dream-actions.mjs",
     "verify:chat-shelf-ui": "node scripts/verify/chat-shelf-ui.mjs",
     "verify:chat-composer": "node scripts/verify/chat-composer-ui.mjs",
@@ -105,8 +112,6 @@
     "verify:funnel-explorer": "node scripts/verify/funnel-explorer.mjs",
     "verify:funnel-step-dims": "node scripts/verify/funnel-step-dims.mjs",
     "verify:whiteboard": "node scripts/verify/whiteboard.mjs",
-    "verify:whiteboard-agent": "node scripts/verify/whiteboard-agent.mjs",
-    "verify:whiteboard-agent-panel": "node scripts/verify/whiteboard-agent-panel.mjs",
     "verify:whiteboard-polish": "node scripts/verify/whiteboard-polish.mjs",
     "verify:project-tabs": "node scripts/verify/project-tabs.mjs",
     "verify:project-chip-status": "node scripts/verify/project-chip-status.mjs",
@@ -132,7 +137,8 @@
     "verify:pane-widen": "node scripts/verify/pane-focus-widen.mjs",
     "verify:chat-smooth": "node scripts/verify/chat-smooth.mjs",
     "verify:mobile-chat": "node scripts/verify/mobile-chat.mjs",
-    "verify:sleep-debt": "vitest run --config eval/sleep-debt/vitest.config.ts"
+    "verify:sleep-debt": "vitest run --config eval/sleep-debt/vitest.config.ts",
+    "install:cut": "node scripts/install-cut.mjs"
   },
   "keywords": [
     "ai",

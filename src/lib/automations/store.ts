@@ -1,5 +1,6 @@
 import { isCodexAccountId } from '../t3-bridge/accounts.js';
 import { isInstanceAccountId } from '../instance-accounts.js';
+import { getAdapter } from '../agent-runtime/index.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { withFileLockSync } from '../file-lock.js';
@@ -16,6 +17,7 @@ import {
   classifyAutomationSlot,
   isSafeAutomationSlug,
   parseManifestFrontmatter,
+  readManifestCached,
   slotFromFrontmatter,
 } from '../agents/slot.js';
 import { assertOwned, currentLogin, parseOwner } from '../agents/owner.js';
@@ -36,6 +38,7 @@ import {
 } from '../agents/store.js';
 import { approveAutomation, approvePair, checkApproval, ConditionNeedsWitness, type ApprovalConsent, type ConditionWitness } from './registry.js';
 import { CONDITION_ERROR_PREFIX, CONDITION_HEADING, conditionInvalidReason, normalizeCondition } from './condition.js';
+import { readFileCachedSync } from '../live-data/file-cache.js';
 import {
   AutomationError,
   AUTOMATIONS_GITIGNORE_ENTRIES,
@@ -62,11 +65,8 @@ import {
   negationIsEffective,
   PATTERN_HEADING,
   SOUL_HEADING,
-  PATTERN_LESSON_LIMIT,
-  PATTERN_LESSON_MAX_CHARS,
   PATTERN_LESSONS_HEADING,
   PATTERN_PLAYBOOK_MAX_CHARS,
-  PATTERN_SECTION_MAX_CHARS,
   REVIEW_MODES,
   AUTOMATION_REPLIES,
   storedReply,
@@ -213,16 +213,23 @@ export function strOrNull(v: unknown): string | null {
  *  direction is "omit `--effort` and let `claude` pick its own default",
  *  never "guess a level"; strict rejection of a bad value lives only in
  *  `validateAutomationForWrite`, the write-time path. */
-/** `tool` / `account` from a file: anything but a real Codex or Antigravity choice reads as Claude. */
+/**
+ * `tool` / `account` from a file (plan gemini-esitlik D2, criterion 3): any registered tool other
+ * than Claude's own launch site, by its id or a stored id, kept in its STORED form (the adapter's
+ * first stored id, else its id: Gemini stays `antigravity`, so its approval hash is unchanged).
+ * Anything else, Claude included, reads as Claude (no field).
+ */
 export function toolFieldsOf(data: Record<string, unknown>): { tool?: RunTool; account?: string } {
-  if (data.tool !== 'codex' && data.tool !== 'antigravity') return {};
-  const account = typeof data.account === 'string' && runAccountIdOk(data.tool, data.account) ? data.account : '';
-  return { tool: data.tool, ...(account ? { account } : {}) };
+  const adapter = typeof data.tool === 'string' && data.tool ? getAdapter(data.tool) : null;
+  if (!adapter || adapter.surfaceArgv) return {};
+  const tool: RunTool = adapter.storedIds[0] ?? adapter.id;
+  const account = typeof data.account === 'string' && runAccountIdOk(tool, data.account) ? data.account : '';
+  return { tool, ...(account ? { account } : {}) };
 }
 
 /** An account id `tool` could hold (its first account is never pinned by id). */
 export function runAccountIdOk(tool: RunTool, id: string): boolean {
-  return tool === 'codex' ? isCodexAccountId(id) : isInstanceAccountId(id);
+  return getAdapter(tool)?.id === getAdapter('codex')?.id ? isCodexAccountId(id) : isInstanceAccountId(id);
 }
 
 export function parseEffort(v: unknown): EffortLevel | null {
@@ -711,7 +718,8 @@ export type ManifestParts =
 
 export function readManifestParts(filePath: string): ManifestParts {
   assertRegularFile(filePath);
-  const { data, content } = parseManifestFrontmatter(readFileSync(filePath, 'utf-8'));
+  // Parsed again only when the file changed; `data` is this call's own copy (C8).
+  const { data, content } = readManifestCached(filePath);
   const key = agentKeyOf(data);
   if (key.kind === 'invalid') {
     throw new AutomationError(`${basename(filePath)} names an agent that is not a valid agent slug.`);
@@ -957,18 +965,26 @@ export function parsePattern(section: string): AutomationPattern {
   return { playbook: playbookLines.join('\n').trim(), lessons };
 }
 
-/** Render a pattern back to its `## Pattern` section body (heading excluded).
- *  Enforces every cap at the point of WRITE, so an over-long pattern can never
- *  reach the file, whatever the caller passed. */
+/** Render a pattern back to its `## Pattern` section body (heading excluded). Every lesson is
+ *  kept whole (D6): only the playbook prose has a ceiling; the prompt's VIEW is bounded instead. */
 export function renderPattern(p: AutomationPattern): string {
   const playbook = truncateChars(p.playbook, PATTERN_PLAYBOOK_MAX_CHARS);
-  const lessons = p.lessons
-    .slice(0, PATTERN_LESSON_LIMIT)
-    .map((l) => `- **[${l.date}]** ${truncateChars(oneLine(l.text), PATTERN_LESSON_MAX_CHARS)}`);
+  const lessons = p.lessons.map((l) => `- **[${l.date}]** ${oneLine(l.text)}`);
   const parts: string[] = [];
   if (playbook) parts.push(playbook);
   if (lessons.length > 0) parts.push(PATTERN_LESSONS_HEADING, ...lessons);
-  return truncateChars(parts.join('\n\n'), PATTERN_SECTION_MAX_CHARS);
+  return parts.join('\n\n');
+}
+
+// ─── Lessons (D6: never a cap, never a merge) ───────────────────────────────────
+
+/**
+ * Add a lesson newest-first, always as its own line (owner 2026-11-21, "Birleştirmeyi çıkar"): an
+ * old lesson never swallows a new one, since a lesson that takes a word back would otherwise lose
+ * to the one it reverses. Nothing is dropped and there is no count cap. Pure.
+ */
+export function addLesson(lessons: readonly PatternLesson[], lesson: PatternLesson): PatternLesson[] {
+  return [{ date: lesson.date, text: oneLine(lesson.text) }, ...lessons];
 }
 
 /** The automation's pattern, already parsed. Empty when it has never learned. */
@@ -1040,7 +1056,7 @@ export function writeLessonToFile(path: string, currentPattern: string, input: R
   const next: AutomationPattern = {
     playbook: playbook === undefined ? current.playbook : playbook,
     lessons: lesson
-      ? [{ date: localDateStamp(input.now ?? new Date()), text: lesson }, ...current.lessons]
+      ? addLesson(current.lessons, { date: localDateStamp(input.now ?? new Date()), text: lesson })
       : current.lessons,
   };
 
@@ -1230,6 +1246,24 @@ export function readAutomationCache(contextRoot: string, slug: string): Automati
   }
 }
 
+/**
+ * {@link readAutomationCache} for a reader that never changes what it gets (the feed, C8): parsed
+ * again only when the file changed, and SHARED between callers (frozen under the suite).
+ */
+export function readAutomationCacheShared(contextRoot: string, slug: string): Readonly<AutomationCache> | null {
+  const path = automationCachePath(contextRoot, slug);
+  try {
+    return readFileCachedSync(path, 'automation-cache', (text): AutomationCache | null => {
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch { return null; }
+      return parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) ? null : parsed as AutomationCache;
+    });
+  } catch {
+    // Missing, a link, unreadable: no cache, as the plain read says.
+    return null;
+  }
+}
+
 export function writeAutomationCache(contextRoot: string, slug: string, c: AutomationCache): void {
   const path = automationCachePath(contextRoot, slug);
   mkdirSync(dirname(path), { recursive: true });
@@ -1338,6 +1372,8 @@ function recordRunUnlocked(
     history,
     ...(existing?.pausedAt ? { pausedAt: existing.pausedAt } : {}),
     ...(existing?.liveFrom ? { liveFrom: existing.liveFrom } : {}),
+    ...(typeof existing?.runsDone === 'number' ? { runsDone: existing.runsDone } : {}),
+    ...(existing?.retiredAt ? { retiredAt: existing.retiredAt } : {}),
   };
   writeAutomationCache(contextRoot, slug, cache);
   return cache;

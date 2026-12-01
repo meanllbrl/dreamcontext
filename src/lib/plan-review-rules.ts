@@ -17,6 +17,8 @@
  *                         asks them as an owner card; a Super Agent never answers it.
  */
 
+import { PRODUCT_NATURE_GATE } from './code-review-rules.js';
+
 export const PLAN_REVIEW_RULES = `## Plan review rules
 
 - Review the WHOLE plan snapshot the packet names, not only its Changes. Verify each claim
@@ -44,7 +46,9 @@ export const PLAN_REVIEW_RULES = `## Plan review rules
 - After a split, each moved id of yours is owed: \`closed: <id> | cut\` when the plan no longer
   carries that part, else re-state it. An id closed \`cut\` whose problem comes back is \`new\`.
 - The pragmatist never blocks: after \`PROPOSALS\`, one line each
-  \`- cut|defer|premise: <what> | <why> | <what it removes>\`. They go to the owner.`;
+  \`- cut|defer|premise: <what> | <why> | <what it removes>\`. They go to the owner.
+
+${PRODUCT_NATURE_GATE}`;
 
 export const PLAN_REVISION_RECIPE = `## Revise by class, not by finding
 

@@ -57,15 +57,6 @@
 .chat-dreamcard[data-status='error'] { border-color: var(--color-error); }
 .chat-dreamcard[data-status='error']::before { background: var(--color-error); }
 
-/* Inside a run card the frame is stripped from every `.chat-toolcard` — but a dreamcontext
-   row must stay recognisable there too (that is the whole point of the mark), so the tint and
-   the edge survive with the box gone. Reachable in the sub-agent drill-in transcript; the main
-   transcript gives these rows their own position instead (see `isPlainToolCard`). */
-.chat-toolrun .chat-dreamcard {
-  background: color-mix(in srgb, var(--color-accent) 6%, transparent);
-}
-.chat-toolrun .chat-dreamcard::before { opacity: 0.7; }
-
 /* The CLI's own sentence when it is a failure or a warning — the one case where the outcome
    text outranks everything else the row could say. */
 .chat-dreamcard-note[data-tone='error'] { color: var(--color-error); }

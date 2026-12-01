@@ -153,10 +153,35 @@ export function developHandoffGaps(
 export type OutcomeScope = 'none' | 'ux' | 'ui';
 
 // A label may be bold either way (`**Label**:` or `**Label:**`), and a value may be backticked.
-const label = (name: string) => `^[-*\\s]*(?:\\*\\*)?${name}(?:\\*\\*)?\\s*:(?:\\*\\*)?\\s*`;
+const label = (name: string) => `^[-*\\s\`]*(?:\\*\\*)?${name}(?:\\*\\*)?\\s*:(?:\\*\\*)?\\s*`;
+/**
+ * The three record fields may share one line (the Plan-mode brief shows them together:
+ * \`UX/UI change: ui\`, \`Owner-approved outcome: …\`, \`Approved drawing: …\`), so a line is
+ * cut before each label that follows a field separator (`. `, `, `, `; `, a backtick), and every
+ * piece is read as its own line. Prose that only mentions a label mid-sentence is no record.
+ */
+const FIELD_START_RE = /(?<=^|[,;.|(]\s+|`)(?=(?:\*\*)?(?:UX\/UI change|Owner-approved outcome|Approved drawing)(?:\*\*)?\s*:)/gi;
+/** A piece's trailing joiner to the next field: `, UI:`, `;`, a closing backtick. */
+const TRAIL_RE = /(?:[\s,;|`]|[,;.]\s*UI\s*:)+$/i;
+function fieldLines(lines: string[]): string[] {
+  return lines.flatMap((l) => l.split(FIELD_START_RE).map((p) => p.trim().replace(TRAIL_RE, '')).filter(Boolean));
+}
 const SCOPE_RE = new RegExp(`${label('UX\\/UI change')}(.*)$`, 'i');
 const APPROVED_RE = new RegExp(`${label('Owner-approved outcome')}(.*)$`, 'i');
 const DRAWING_RE = new RegExp(`${label('Approved drawing')}\`?([^\`\\s]+)\`?`, 'i');
+/** The drawing's path on a line, without the sentence punctuation that follows it in prose
+ *  (`a1.html, a2.html` or `a1.html (shots: …)`): a path never ends in `,;:.)]`. */
+function drawingOf(line: string): string {
+  return (DRAWING_RE.exec(line)?.[1] ?? '').replace(/[,;:.)\]]+$/, '');
+}
+/**
+ * The owner-approval record lines a plan text carries (each field on its own line, as the gate
+ * reads them): `plan link` copies them into the task, so the record the plan holds is the one
+ * `tasks ready` finds.
+ */
+export function approvalRecordLines(text: string | null | undefined): string[] {
+  return fieldLines(realLines(text).map(scan)).filter((l) => SCOPE_RE.test(l) || APPROVED_RE.test(l) || DRAWING_RE.test(l));
+}
 /** A file a screen is made of: a component, a stylesheet, a page. */
 const UI_FILE_RE = /[\w.@/-]+\.(?:tsx|jsx|vue|svelte|css|scss|html)\b/;
 const MIN_OUTCOME_CHARS = 20;
@@ -185,7 +210,7 @@ function declaredScope(value: string): OutcomeScope | null {
 
 /** What the plan says about its UX/UI scope: declared, or read off its file paths. */
 export function outcomeScope(technicalDetails: string | null | undefined): { scope: OutcomeScope; declared: boolean; uiFile?: string } {
-  const lines = realLines(technicalDetails).map(scan);
+  const lines = fieldLines(realLines(technicalDetails).map(scan));
   for (let i = lines.length - 1; i >= 0; i--) {
     const m = SCOPE_RE.exec(lines[i]);
     const scope = m ? declaredScope(m[1]) : null;
@@ -210,7 +235,7 @@ export function outcomeApprovalGaps(
 ): HandoffGap[] {
   const { scope, declared, uiFile } = outcomeScope(task.technical_details);
   if (scope === 'none') return [];
-  const lines = realLines(task.technical_details);
+  const lines = fieldLines(realLines(task.technical_details).map(scan));
   const why = declared ? `the plan declares "UX/UI change: ${scope}"` : `the plan changes a UI file (${uiFile})`;
   const gaps: HandoffGap[] = [];
   const approved = lines.map((l) => APPROVED_RE.exec(l)?.[1]?.trim() ?? '').filter(Boolean).pop() ?? '';
@@ -222,7 +247,7 @@ export function outcomeApprovalGaps(
     });
   }
   if (scope === 'ui') {
-    const drawing = lines.map((l) => DRAWING_RE.exec(l)?.[1] ?? '').filter(Boolean).pop() ?? '';
+    const drawing = lines.map(drawingOf).filter(Boolean).pop() ?? '';
     if (!drawing) {
       gaps.push({
         field: 'technical_details',

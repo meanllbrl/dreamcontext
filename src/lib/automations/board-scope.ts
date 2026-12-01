@@ -135,12 +135,18 @@ export const BOARD_AGENT_READ_VERBS = [
   'lab show',
   'whiteboard list',
   'whiteboard show',
+  // What the owner pointed at (ids, a box, an area): read-only, records no `show`.
+  'whiteboard focus',
   // Read-only: a free spot for --size; the write itself re-checks under the board lock.
   'whiteboard place',
   // The drawing kit's reference: how a skill-less agent learns `draw --spec`.
   'whiteboard kit',
   'whiteboard nav list',
   'whiteboard group list',
+  // Design mode (D19): reads on any board; `pick` writes its crop only inside scratch/output, like `render`.
+  'whiteboard design list',
+  'whiteboard design show',
+  'whiteboard design pick',
   'automations list',
   'automations show',
   'automations thread',
@@ -163,12 +169,20 @@ export const BOARD_AGENT_BOARD_VERBS = [
   'whiteboard draw',
   // Writes a PNG, and the CLI keeps `--out` inside the scratch or output folder.
   'whiteboard render',
+  // A screen mockup: its sources pass the --file scope check, it writes only under the board's mockups folder.
+  'whiteboard mockup',
   'whiteboard nav add',
   'whiteboard nav remove',
   'whiteboard nav move',
   // Its own board's explorer group; `group rename` (every board) is not a scoped verb.
   'whiteboard group set',
   'whiteboard group clear',
+  // Design mode (D19): the design write verbs, the same scope asserts as `add`.
+  'whiteboard design init',
+  'whiteboard design theme',
+  'whiteboard design token',
+  'whiteboard design master',
+  'whiteboard design use',
 ] as const;
 
 /** Verbs that act as the agent itself; its own slug is part of each rule. */

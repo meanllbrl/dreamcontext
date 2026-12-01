@@ -1,5 +1,7 @@
 import { buildAppLink } from '../app-link.js';
-import type { SuperQueueItem, SuperState } from './types.js';
+import { isSafetyRefusal, type SuperQueueItem, type SuperState } from './types.js';
+import { laterKeys } from './later.js';
+import { shownQuestion } from './question-text.js';
 import { getChat, pendingRequest } from '../assistant/chat-registry.js';
 
 /**
@@ -186,7 +188,14 @@ function bodyOf(item: SuperQueueItem): string {
   // A refused call: the tool's NAME only, like a permission (the push rule), never its command.
   if (item.kind === 'owner' && item.wait?.kind === 'refusal') {
     const tool = item.wait.refusal?.tool ?? item.wait.key ?? '';
-    return clip(`A job was refused ${/^[A-Za-z0-9_.:-]{1,80}$/.test(tool) ? tool : 'a tool'} and waits for you. Allow it once or say it is not needed.`);
+    // The answers the card really offers (field 2026-11-26), read from the refusal fact the record
+    // keeps (a sanitized record drops an empty offer): a safety check no Allow lifts asks for a
+    // rewrite; a cut command or one a settings rule forbids has no Allow (allowRefusal refuses it).
+    const r = item.wait.refusal;
+    const ask = isSafetyRefusal(r) || item.offer?.rewrite ? 'Ask it to rewrite it safely or say it is not needed.'
+      : !r || !r.whole || r.source === 'rule' ? 'Open it, or say it is not needed.'
+      : 'Allow it once or say it is not needed.';
+    return clip(`A job was refused ${/^[A-Za-z0-9_.:-]{1,80}$/.test(tool) ? tool : 'a tool'} and waits for you. ${ask}`);
   }
   if (item.kind === 'owner' && item.wait?.kind === 'stalled') return clip(`A member stopped without finishing or asking: ${item.ownerText ?? ''}`);
   if (item.kind === 'owner') return clip(`A job needs you: ${item.ownerText ?? 'something only you can do'}`);
@@ -196,7 +205,7 @@ function bodyOf(item: SuperQueueItem): string {
     const tool = pendingRequest(getChat(item.sessionId), item.requestId)?.toolName ?? '';
     return clip(`A job asks to use ${/^[A-Za-z0-9_.:-]{1,80}$/.test(tool) ? tool : 'a tool'}. Allow or deny it on your phone or the Mac.`);
   }
-  return clip(item.ownerText ?? '') || 'A question is waiting for your answer.';
+  return clip(shownQuestion(item.ownerText)) || 'A question is waiting for your answer.';
 }
 
 function noteFor(item: SuperQueueItem, shown: boolean, ahead: number, via: OwnerChannel[], reached: boolean, why?: string): string {
@@ -217,8 +226,10 @@ function noteFor(item: SuperQueueItem, shown: boolean, ahead: number, via: Owner
 
 /** How many owner items come before a question at the head: every open permission, then the
  *  older questions (`superQueueHead`'s order). */
-function aheadOf(state: Pick<SuperState, 'queue'>, item: SuperQueueItem): number {
-  return state.queue.filter((q) => q.id !== item.id
+function aheadOf(state: Pick<SuperState, 'queue' | 'later' | 'member'>, item: SuperQueueItem): number {
+  // A row he put in Later is not ahead of anything (task bekleyen-sonra C5).
+  const later = laterKeys(state);
+  return state.queue.filter((q) => q.id !== item.id && !later.has(`q:${q.id}`)
     && ((q.kind === 'permission' && q.state !== 'done' && !q.toSuper) || (announces(q) && q.createdAt < item.createdAt))).length;
 }
 
@@ -230,7 +241,7 @@ function aheadOf(state: Pick<SuperState, 'queue'>, item: SuperQueueItem): number
  * was answered. Called from every record write (`afterSuperWrite`); `vaultOf` is read only past
  * the cheap guards.
  */
-export function announceOwnerHead(vaultOf: () => string, state: Pick<SuperState, 'enabled' | 'session' | 'queue'> & { children?: SuperState['children'] }, head: SuperQueueItem | null, memberTitle?: string): void {
+export function announceOwnerHead(vaultOf: () => string, state: Pick<SuperState, 'enabled' | 'session' | 'queue'> & Partial<Pick<SuperState, 'later' | 'member'>> & { children?: SuperState['children'] }, head: SuperQueueItem | null, memberTitle?: string): void {
   // A member's child doing main Super's work never asks the owner (plan-r10 1).
   if (head && memberTitle !== undefined) {
     const ch = state.children && Object.prototype.hasOwnProperty.call(state.children, head.sessionId) ? state.children[head.sessionId] : undefined;
@@ -244,7 +255,8 @@ export function announceOwnerHead(vaultOf: () => string, state: Pick<SuperState,
   const session = state.session;
   // A held head (K9) rings later, when its hold ends: nothing is remembered for it yet.
   if (announces(head) && !announced.has(head.id) && !ringHeld(head.id)) announceHead(v(), session, state, head, memberTitle);
-  if (memberTitle === undefined) offerOpenItems(v, session, state.queue);
+  // A row he put in Later reaches Telegram only when it returns (C11).
+  if (memberTitle === undefined) offerOpenItems(v, session, state.queue, false, laterKeys(state));
 }
 
 function announceHead(vault: string, session: string, state: { children?: SuperState['children'] }, head: SuperQueueItem, memberTitle?: string): void {
@@ -294,11 +306,13 @@ export const TG_TRIES = 3;
 /** The wait after a refusal: Telegram's `retry_after` when it gives one, else 15 s doubling. */
 export const TG_BACKOFF_MS = 15_000;
 
-function offerOpenItems(v: () => string, session: string, queue: readonly SuperQueueItem[], reachable = false): void {
+function offerOpenItems(v: () => string, session: string, queue: readonly SuperQueueItem[], reachable = false, later: ReadonlySet<string> = new Set()): void {
   const now = Date.now();
   for (const q of queue) {
     // A child's permission has its own Telegram card (İzin ver / Reddet), never this one.
     if (!announces(q) || q.kind === 'permission') continue;
+    // In Later (C11): nothing is recorded, so it is offered as new when it returns.
+    if (later.has(`q:${q.id}`)) continue;
     // Held for the Super Agent's turn (K9): offered when the hold ends.
     if (ringHeld(q.id, now)) continue;
     const t = tgItems.get(q.id);
@@ -364,10 +378,10 @@ function closeTelegramItems(v: () => string, queue: readonly SuperQueueItem[]): 
 
 /** He turned away (a Telegram message, a hands-free start): every open item of this main Super
  *  that Telegram does not carry yet is offered now (the same path a record write takes). */
-export function offerOwnerItemsToTelegram(vault: string, state: Pick<SuperState, 'enabled' | 'session' | 'queue'>): void {
+export function offerOwnerItemsToTelegram(vault: string, state: Pick<SuperState, 'enabled' | 'session' | 'queue'> & Partial<Pick<SuperState, 'later' | 'member'>>): void {
   const v = (): string => vault;
   if (tgItems.size) closeTelegramItems(v, state.queue);
-  if (state.enabled && state.session) offerOpenItems(v, state.session, state.queue, true);
+  if (state.enabled && state.session) offerOpenItems(v, state.session, state.queue, true, laterKeys(state));
 }
 
 const TG_WHY: Record<Exclude<TelegramReach, 'sent'>, string> = {
@@ -393,7 +407,7 @@ export function seedOwnerHead(head: SuperQueueItem | null): void {
 
 /** What reached the owner of `itemId` (after the write that put it on the queue): the head's
  *  channels, plus its Telegram copy as it stands NOW (a send that failed is not a reach). */
-export function ownerQuestionReach(state: Pick<SuperState, 'queue'>, itemId: string): OwnerQuestionReach {
+export function ownerQuestionReach(state: Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later' | 'member'>>, itemId: string): OwnerQuestionReach {
   const item = state.queue.find((q) => q.id === itemId);
   const known = announced.get(itemId);
   if (!item) return { shown: false, ahead: 0, via: [], reached: false, note: 'That item is no longer on the queue.', why: 'it is no longer on the queue' };

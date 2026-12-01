@@ -17,8 +17,10 @@ import './widgets.css';
  * (its `activeEmbeddable.state === 'hover'`); `WhiteboardCanvas.css` restyles it with tokens.
  * The card itself carries no hint, so a board of widgets reads as content, not instructions.
  */
-export function WidgetFrame({ kind, label: explicitLabel, title, active, size, actions, meta, children }: {
+export function WidgetFrame({ kind, variant, label: explicitLabel, title, active, size, actions, meta, children }: {
   kind: WidgetKind | 'unknown';
+  /** A design card (C7): no border, a fixed DESIGN_HEAD_H header, a zero-padding body. */
+  variant?: 'design';
   /** The header label when the kind alone would mislabel the card: a page card over a PDF
    *  says "PDF", not "Knowledge". Shown as given. */
   label?: string;
@@ -38,7 +40,7 @@ export function WidgetFrame({ kind, label: explicitLabel, title, active, size, a
   const showLabel = !showTitle || !!explicitLabel;
   return (
     <div
-      className={`wb-widget wb-widget--${kind} wb-widget--size-${size ?? 'm'}${active ? ' is-active' : ''}`}
+      className={`wb-widget wb-widget--${kind} wb-widget--size-${size ?? 'm'}${variant ? ` wb-widget--${variant}` : ''}${active ? ' is-active' : ''}`}
       data-widget-kind={kind}
       data-widget-size={size ?? 'm'}
     >
@@ -65,6 +67,7 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
   web: 'Web',
   wiki: 'Wiki',
   'lab-card': 'Lab card',
+  board: 'Board',
   unknown: 'Widget',
 };
 

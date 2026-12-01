@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { EmbedModelStatus, EmbedModelFileProgress } from './embedder.js';
+import { modelHost, modelHostViolation, type EmbedModelStatus, type EmbedModelFileProgress } from './embedder.js';
+import { LEAN_SESSION_OPTIONS } from './lean-model.js';
 
 /**
  * voyage-4-nano: the LOCAL query encoder of the `cloud-index` tier. Documents are embedded in the
@@ -62,6 +63,8 @@ export function poolAndNormalize(
 /** One forward pass: the hidden states of a single prompt, its attention mask and the shape. */
 export interface NanoRunner {
   run(prompt: string): Promise<{ hidden: ArrayLike<number>; mask: ArrayLike<number | bigint>; tokens: number; width: number }>;
+  /** Free the model's memory (idle release); optional for injected runners. */
+  dispose?(): unknown;
 }
 export type NanoLoader = (opts: { home: string; allowRemote: boolean; onProgress: (p: TfProgress) => void }) => Promise<NanoRunner>;
 interface TfProgress { status: string; file?: string; progress?: number; loaded?: number; total?: number }
@@ -75,17 +78,21 @@ export function setNanoLoader(loader: NanoLoader | null): void {
 }
 
 const defaultLoader: NanoLoader = async ({ home, allowRemote, onProgress }) => {
+  if (modelHost() !== null) throw modelHostViolation();
   const tf = await import('@huggingface/transformers');
   tf.env.cacheDir = join(home, '.dreamcontext', 'models');
   tf.env.allowRemoteModels = allowRemote;
   const tokenizer = await tf.AutoTokenizer.from_pretrained(NANO_MODEL, { progress_callback: onProgress });
-  const model = await tf.AutoModel.from_pretrained(NANO_MODEL, { dtype: NANO_DTYPE, progress_callback: onProgress });
+  const model = await tf.AutoModel.from_pretrained(NANO_MODEL, { dtype: NANO_DTYPE, progress_callback: onProgress, session_options: LEAN_SESSION_OPTIONS });
   return {
     async run(prompt: string) {
       const inputs = tokenizer([prompt], { padding: true, truncation: true, max_length: MAX_QUERY_TOKENS });
       const out = await model(inputs);
       const [, tokens, width] = out.last_hidden_state.dims as number[];
       return { hidden: out.last_hidden_state.data as Float32Array, mask: inputs.attention_mask.data as BigInt64Array, tokens, width };
+    },
+    dispose() {
+      return (model as unknown as { dispose?: () => unknown }).dispose?.();
     },
   };
 };
@@ -114,6 +121,7 @@ function recordProgress(p: TfProgress): void {
 }
 
 function loadRunner(home: string, allowRemote: boolean): Promise<NanoRunner | null> {
+  if (modelHost() !== null) throw modelHostViolation();
   if (runnerPromise === null) {
     status.state = 'downloading';
     runnerPromise = (async () => {
@@ -173,6 +181,8 @@ export function startNanoDownload(home: string = homedir()): EmbedModelStatus {
 export async function nanoEmbedQuery(text: string, opts: { home?: string } = {}): Promise<Float32Array | null> {
   const home = opts.home ?? homedir();
   if (!isNanoDownloaded(home)) return null;
+  const host = modelHost();
+  if (host !== null) return host.nanoEmbedQuery(text, opts.home);
   const runner = await loadRunner(home, false);
   if (runner === null) return null;
   const { hidden, mask, tokens, width } = await runner.run(VOYAGE_QUERY_PROMPT + text);

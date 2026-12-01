@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { catalogEntryFor, readCatalog, removeCatalogEntry, upsertCatalogEntry, CATALOG_FILE } from '../../src/lib/apps/catalog.js';
 import { parseManifest } from '../../src/lib/apps/manifest.js';
 import { registerApp } from '../../src/lib/apps/registry.js';
-import { projectAppTools } from '../../src/lib/apps/tools.js';
+import { macAppTools } from '../../src/lib/apps/tools.js';
 import { sharedWithMe, writeSharedSnapshot } from '../../src/lib/apps/share/shared.js';
 
 /**
@@ -84,7 +84,7 @@ describe('the catalog', () => {
   it('removed only by the verb; an app missing elsewhere never deletes its entry', () => {
     upsertCatalogEntry(ctx, catalogEntryFor(manifest(), { repo: 'acme/crm', visibility: 'private', publishedBy: null }));
     // Not installed here, not anywhere: still listed.
-    expect(projectAppTools(home, project, ctx).notInstalled.map((a) => a.slug)).toEqual(['crm']);
+    expect(macAppTools(home, ctx).notInstalled.map((a) => a.slug)).toEqual(['crm']);
     expect(removeCatalogEntry(ctx, 'nope')).toBe(false);
     expect(removeCatalogEntry(ctx, 'crm')).toBe(true);
     expect(readCatalog(ctx)).toEqual([]);
@@ -105,12 +105,12 @@ describe('the catalog', () => {
 describe('K1: the tool list comes from THIS Mac', () => {
   it('a catalog entry is never "installed"; an installed slug wins over its entry', () => {
     upsertCatalogEntry(ctx, catalogEntryFor(manifest(), { repo: 'acme/crm', visibility: 'private', publishedBy: null }));
-    expect(projectAppTools(home, project, ctx).installed).toEqual([]);
+    expect(macAppTools(home, ctx).installed).toEqual([]);
     const root = join(`${project}-apps`, 'crm');
     mkdirSync(root, { recursive: true });
     writeFileSync(join(root, 'dreamcontext-app.json'), JSON.stringify({ slug: 'crm', name: 'CRM here', backend: { command: 'node s.mjs', health: '/health' }, actions: [{ id: 'list', title: 'List', method: 'GET', path: '/l' }] }));
     registerApp(home, { projectRoot: project, vault: 'v', slug: 'crm', name: 'CRM here', root });
-    const t = projectAppTools(home, project, ctx);
+    const t = macAppTools(home, ctx);
     expect(t.installed.map((a) => `${a.slug}:${a.tools.map((x) => x.id).join(',')}`)).toEqual(['crm:list']);
     expect(t.notInstalled).toEqual([]);
   });

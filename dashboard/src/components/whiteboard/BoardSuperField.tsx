@@ -1,608 +1,644 @@
 /**
- * The board's writing field (owner 2026-11-11, plan K3/K5, criteria 4-12): at the bottom centre
- * of a ready board, it takes a change in plain words and hands it to this project's ONE Super
- * chat, naming the board and, as its own chip, the current selection. While the work that
- * message started runs, a pill above the field says so and the page outlines the sent area.
+ * The board's composer (whiteboard Tur 3, owner 2026-11-24: "composer'ı bizim chat'lerde bulunan
+ * composer'ı kullanmalısın, sadece override edip bir iki şeyi düzenle ... ben her element
+ * seçtiğimde o chip düşmeli"). The Chat's own `<Composer>` floats at the bottom of a ready board,
+ * overridden in two places: its leading trigger picks Quick or Super, and in Quick its model
+ * trigger is the quick edit's own model pick. What the owner picks on the canvas drops a chip into
+ * the words (an About ref, coloured by its order); the canvas draws no mark of its own for it.
  *
- * Two modes in the one field (task tahta-hizli-duzenle, plan r4 Decisions 1, 2): "Hızlı
- * düzenle" (default) sends the words to the board's quick edit, a server job that draws in a few
- * seconds with one click back; "Super'e sor" hands them to the Super as before. The field shows
- * whatever Super's state: with Super off its segment is disabled and says why. An empty region
- * the owner dragged out rides both modes.
+ * Two deliveries (task tahtada-ajanla-calisma): Quick opens a small chat card at the spot it was
+ * sent (BoardChats.tsx), pinned there until its tick; Super hands the message to this project's
+ * Super chat and opens the Super's own window. The box is never busy: the board's runner
+ * (useBoardChatRunner.ts) holds the one-message slot, and a message written while one runs waits
+ * in the box's own queue row.
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { BrandMark } from '../brand/BrandMark';
-import { msgRef } from '../../lib/superTypes';
+import { publishFieldBox, useSuperPresence } from '../../lib/superPageBridge';
+import { selectionUnitIds, type DropElement, type SelectionRef } from './agentDrop';
+import { composeFieldMessage, fieldLayout, selectionSendable, type CanvasBox } from './superFieldLogic';
 import {
-  openSuperFromPage, publishFieldMounted, sendFromPage, startTrack, useSuperPresence, workGoing,
-  type SuperPageRefusal, type WorkTrack,
-} from '../../lib/superPageBridge';
-import type { SelectionRef } from './agentDrop';
-import {
-  composeFieldMessage, fieldKeyAction, fieldLayout, selectionChipText, selectionSendable, settleSave,
-  type CanvasBox, type SaveKind,
-} from './superFieldLogic';
-import {
-  QUICK_SCOPE_MAX, addedIds, areaOf, effectiveMode, lineOfJob, quickReady, readFieldMode, readQuickModel, regionChipText, startRefusalKey, undoRefusalKey, writeFieldMode,
-  writeQuickModel, type FieldMode, type QuickJobView, type QuickLine, type QuickModel, type QuickTool, type Region,
+  effectiveMode, quickReady, readFieldMember, readFieldMode, readQuickModel, writeFieldMember, writeFieldMode,
+  writeQuickModel, type FieldMode, type QuickModel, type QuickTool, type Region,
 } from './quickEditLogic';
+import { memberPickState, memberRows, type MemberRow } from './boardMembers';
+import { useAgents } from '../../hooks/useAgents';
+import { AgentAvatar } from '../agents/AgentAvatar';
+import { requestOpenAgents } from '../../lib/openAgents';
+import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 import { ModelChip } from '../settings/window/ModelChip';
 import { useAgentTools } from '../../hooks/useAgentCapabilities';
-import { useQuickEdit } from '../../hooks/useQuickEdit';
-import type { WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
-import { useVaultId } from '../../context/VaultContext';
-import { uploadAgentFile } from '../../lib/agentDrop';
-import { agentFileUrl } from '../../api/client';
-import {
-  pendingUploads, readScratch, removeAttachment, stageUpload, subscribeScratch, type Attachment,
-} from '../sleepy/chat/composerScratch';
-import { GLYPH_IMAGE } from '../sleepy/chat/composerRefs';
-import { PictureChip } from '../sleepy/chat/ComposerRefLayer';
-import { chipThumbFor } from '../sleepy/chat/picturePeekBox';
-import { BOARD_ATTACH_MAX, boardAttachConv, dropCarried, fieldAttachments, quickAttachmentPaths, superMessageWith } from './boardAttachments';
+import type { WhiteboardCanvasApi } from './WhiteboardCanvas';
+import { dropRefs, insertRef, nextAttachmentId, readScratch, restoreRefs, subscribeScratch, type Attachment } from '../sleepy/chat/composerScratch';
+import { parseRefTokens, refToken, refTokenId } from '../sleepy/chat/composerRefs';
+import type { ComposerHost, ComposerHostModel } from '../sleepy/chat/composerHost';
+import { Composer } from '../sleepy/chat/Composer';
+import { QueuedRow } from '../sleepy/chat/QueuedMessages';
+import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
+import { boardAttachConv, fieldAttachments } from './boardAttachments';
+import { PICK_TOOLS, chipFor, chipOrder, chippedIds, elementIdOf, elementIdsOf, elementRefText, foldInnerText, groupRefText, newlySelected, resolvePick, swapToken, travelled, uncommentedLastChip, type ChipElement, type PickKind } from './boardComposerLogic';
+import { askLabel, itemBlocked } from './boardChatsLogic';
+import type { BoardChatRunner } from './useBoardChatRunner';
 import '../sleepy/chat/composer.css';
+import '../sleepy/chat/cards.css';
 import './BoardSuperField.css';
 
-/** The marks hold this long after the work last read as going (a turn ending, a child starting). */
-const WORK_HYSTERESIS_MS = 3000;
+export type { FieldWork } from './useBoardChatRunner';
+
 /** The gap kept between the field's top and Excalidraw's "Scroll back to content" button. */
 const SCROLL_BACK_GAP_PX = 8;
+/** After a send, the chips the composer takes off are not the owner unselecting their elements. */
+const SENT_QUIET_MS = 600;
+/** A selection that holds still this long (pointer up) drops its chip. */
+const SELECTION_SETTLE_MS = 220;
 
-export interface FieldWork {
-  box: [number, number, number, number];
-}
-
-/** What a quick edit asked, kept so "Super'e sor" can send the same words and area. */
-interface LastAsk { words: string; sel: SelectionRef | null; area: Region | null; atts: Attachment[] }
+/** The empty board's start buttons: words and a mode put in the box (`n` changes per press). */
+export interface FieldSeed { n: number; mode: FieldMode; text: string }
 
 const storage = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
 
-export function BoardSuperField({ bus, board, boardName, selection, onClearSelection, saveKind, flush, onWork, canvas, region, onClearRegion, canvasApi, onQuickBox }: {
+/** Shown in a queued row: each element block as its label, the words as written. */
+const heldDisplay = askLabel;
+
+export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner, chatConv, ownWindow = false }: {
   bus: EventTarget;
+  /** The board runs in its own window (PresentWindow): members are reached from the main window only. */
+  ownWindow?: boolean;
   /** The canvas's measured box (the page measures it once for its controls and this field). */
   canvas: CanvasBox | null;
   board: string;
-  boardName: string;
   /** The canvas's live selection (null: nothing selected). */
   selection: SelectionRef | null;
-  onClearSelection: () => void;
-  saveKind: SaveKind;
-  flush: () => void;
-  /** The area to outline while this field's message is being worked on (null: none). */
-  onWork: (work: FieldWork | null) => void;
+  /** Moves on every scene change: a chip of a deleted shape leaves the box. */
+  sceneTick?: number;
   /** The empty region the owner dragged out (null: none). */
   region: Region | null;
-  onClearRegion: () => void;
   /** The canvas's handle: the quick edit's scope, applying its result, selecting what it added. */
   canvasApi: () => WhiteboardCanvasApi | null;
-  /** The box a quick edit is drawing in (it glows), or null. */
-  onQuickBox: (box: Region | null) => void;
+  /** Words and a mode the page puts in the box (the empty board's "Draw a flow", "Ask Super"). */
+  seed?: FieldSeed | null;
+  /** The board's runner: its slot, queue, Super track and cards (C7). */
+  runner: BoardChatRunner;
+  /** Set in a chat's right panel (task tahta-sag-panel): no box is drawn, the chat's own composer
+   *  sits beside the board, and a pick drops its chip in that composer (its scratch id; null: no
+   *  chat to drop it in). Left out on the Whiteboard page. */
+  chatConv?: string | null;
 }) {
   const { t } = useI18n();
   const presence = useSuperPresence(bus);
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
-  const [track, setTrack] = useState<(WorkTrack & { box: FieldWork['box'] | null }) | null>(null);
-  const [working, setWorking] = useState(false);
-  const sendingRef = useRef(false);
-  const saveRef = useRef(saveKind);
-  saveRef.current = saveKind;
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const presenceRef = useRef(presence);
-  presenceRef.current = presence;
-  const onWorkRef = useRef(onWork);
-  onWorkRef.current = onWork;
-  const onQuickBoxRef = useRef(onQuickBox);
-  onQuickBoxRef.current = onQuickBox;
+  const note = runner.note;
+  const inChat = chatConv !== undefined;
+  const conv = inChat ? chatConv ?? '' : boardAttachConv(board);
 
-  // ── pictures and files: dropped or pasted, staged in the Chat composer's own store ──
-  const { vault } = useVaultId();
-  const conv = boardAttachConv(board);
-  const [atts, setAtts] = useState<Attachment[]>(() => fieldAttachments(readScratch(conv).attachments));
-  useEffect(() => {
-    setAtts(fieldAttachments(readScratch(conv).attachments));
-    return subscribeScratch(conv, (s) => setAtts(fieldAttachments(s.attachments)));
-  }, [conv]);
-  const [dropping, setDropping] = useState(false);
-  const stageFiles = (files: readonly File[]) => {
-    const room = BOARD_ATTACH_MAX - fieldAttachments(readScratch(conv).attachments).length;
-    if (files.length > room) setNote({ text: t('whiteboard.quick.attachMax').replace('{n}', String(BOARD_ATTACH_MAX)), bad: true });
-    for (const f of files.slice(0, Math.max(0, room))) stageUpload(conv, f, (x) => uploadAgentFile(vault, x, x.name || 'Pasted image'));
-  };
-  const hasFiles = (dt: DataTransfer | null) => !!dt && Array.from(dt.types ?? []).includes('Files');
-  /** Every upload this field started has settled: what is sent is a path, never a chip in flight. */
-  const settledAtts = async (): Promise<Attachment[]> => {
-    await Promise.all(pendingUploads(conv));
-    return fieldAttachments(readScratch(conv).attachments);
-  };
+  // ── the Chat composer's host: a draft of its own, every send through `deliver` ──
+  const draftRef = useRef('');
+  const epochRef = useRef(0);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const focusRef = useRef<HTMLElement | null>(null);
+  const deliverRef = useRef<(message: string) => boolean>(() => false);
+  const giveBackRef = useRef<(text: string) => void>(() => undefined);
+  /** Replace the draft wholesale: the composer adopts it (and reads its chips back). */
+  const setDraftExternal = useCallback((text: string) => {
+    draftRef.current = text;
+    epochRef.current += 1;
+    rerender();
+  }, []);
+  const host = useMemo<ComposerHost>(() => ({
+    claudeId: '',
+    scratchId: conv,
+    getModel: (): ComposerHostModel => ({ draft: draftRef.current, draftEpoch: epochRef.current, history: [], items: [], context: null }),
+    syncDraft: (text) => { draftRef.current = text; },
+    setFocusTarget: (el) => { focusRef.current = el; },
+    send: (text) => deliverRef.current(text),
+    steer: () => false,
+    // The box's own queue: a refusal gives the words back (the composer has already let go).
+    enqueue: (text) => { if (!deliverRef.current(text)) giveBackRef.current(text); },
+    interrupt: () => undefined,
+  }), [conv]);
+  // A new board starts an empty box (its chips are under its own conversation id).
+  useEffect(() => { draftRef.current = ''; epochRef.current += 1; rerender(); }, [conv]);
 
   // ── the mode and the quick edit ──
-  const quick = useQuickEdit(board);
+  const quick = runner.quick;
   const superOn = !!presence?.on;
   // The model the quick edit runs on: one pick for this Mac, every board (Sonnet until changed).
   const [qModel, setQModel] = useState<QuickModel>(() => readQuickModel(storage()));
   const pickModel = (tool: QuickTool, model: string) => { const next = { tool, model }; setQModel(next); writeQuickModel(storage(), next); };
-  // The mode (and so the chip) needs ANY ready tool; a Claude pick with Claude signed out is
-  // refused at send with "pick another model" (review r1), never by hiding the way to pick one.
+  // The mode needs ANY ready tool; a Claude pick with Claude signed out is refused at send with
+  // "pick another model" (review r1), never by hiding the way to pick one.
   const agentTools = useAgentTools().data;
   const quickOk = quickReady(quick.status?.ok !== false, agentTools);
   const [picked, setPicked] = useState<FieldMode>(() => readFieldMode(storage()));
-  const mode = effectiveMode(picked, superOn, quickOk);
+  // The AI Team members (plan tahta-uye-sohbet M4): offered where this window answers member
+  // sends (`membersOn`); the roster unanswered reads as loading and keeps the pick (Decision 11).
+  const membersOn = !!presence?.membersOn;
+  const roster = useAgents().data;
+  const rows = useMemo(() => (roster ? memberRows(roster) : undefined), [roster]);
+  const [pickedMember, setPickedMember] = useState<string | null>(() => readFieldMember(storage()));
+  const memberRow = pickedMember ? rows?.find((r) => r.slug === pickedMember) ?? null : null;
+  const mode = effectiveMode(picked, superOn, quickOk, picked === 'member' ? { on: membersOn, state: memberPickState(rows, pickedMember) } : null);
+  const memberName = memberRow?.title || pickedMember || '';
   const pick = (m: FieldMode) => { setPicked(m); writeFieldMode(storage(), m); };
-  /** Jobs this field started that have not ended (one runs, one may wait on the server). */
-  const [runs, setRuns] = useState<{ job: string; startedAt: number }[]>([]);
-  const runsRef = useRef(runs);
-  runsRef.current = runs;
-  const [line, setLine] = useState<QuickLine | null>(null);
-  const [lastAsk, setLastAsk] = useState<LastAsk | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  const followers = useRef<{ stopped: boolean }[]>([]);
-  useEffect(() => () => { followers.current.forEach((f) => { f.stopped = true; }); onQuickBoxRef.current(null); }, []);
-  // The running box goes when the last run ends (not at mount: nothing ran yet).
-  const hadRuns = useRef(false);
+  const pickMember = (slug: string) => {
+    setPickedMember(slug);
+    writeFieldMember(storage(), slug);
+    pick('member');
+  };
   useEffect(() => {
-    if (runs.length > 0) { hadRuns.current = true; return; }
-    if (hadRuns.current) { hadRuns.current = false; onQuickBoxRef.current(null); }
-  }, [runs.length]);
-  // "Çiziyor · N sn": a second's tick only while something runs.
-  useEffect(() => {
-    if (runs.length === 0) return undefined;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [runs.length]);
-  // "Geri al" survives a reload: the board's latest edit not yet undone.
-  useEffect(() => {
-    let live = true;
-    void quick.last().then((edit) => {
-      if (live && edit) setLine((cur) => cur ?? { kind: 'done', reply: edit.reply, editId: edit.id, skipped: 0, dropped: 0 });
-    });
-    return () => { live = false; };
-  }, [board]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Where the field sits: one rule for every canvas width, with the dock window open or not
-  // (measured, not a viewport breakpoint: the list and the agents panel change the canvas).
+    if (!seed) return;
+    pick(seed.mode);
+    setDraftExternal(seed.text);
+    requestAnimationFrame(() => focusRef.current?.focus());
+  }, [seed?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Where the box sits: one rule for every canvas width, with the dock window open or not.
   const layout = fieldLayout(canvas, !!presence?.dockOpen);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  // Excalidraw's "Scroll back to content" button sits bottom-centre too: the canvas lifts it
-  // above the field (`--bsf-clear`, read by BoardSuperField.css), whatever the field's height.
+  // Excalidraw's "Scroll back to content" button sits bottom-centre too: lifted above the box.
   useEffect(() => {
     const wrap = wrapRef.current;
-    const host = wrap?.parentElement;
-    if (!wrap || !host) return undefined;
+    const hostEl = wrap?.parentElement;
+    if (!wrap || !hostEl) return undefined;
     const read = () => {
-      const clear = layout.covered ? 0 : host.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top + SCROLL_BACK_GAP_PX;
-      if (clear > 0) host.style.setProperty('--bsf-clear', `${Math.round(clear)}px`);
-      else host.style.removeProperty('--bsf-clear');
+      const clear = layout.covered ? 0 : hostEl.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top + SCROLL_BACK_GAP_PX;
+      if (clear > 0) hostEl.style.setProperty('--bsf-clear', `${Math.round(clear)}px`);
+      else hostEl.style.removeProperty('--bsf-clear');
     };
     read();
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
     ro?.observe(wrap);
-    ro?.observe(host);
-    return () => { ro?.disconnect(); host.style.removeProperty('--bsf-clear'); };
+    ro?.observe(hostEl);
+    return () => { ro?.disconnect(); hostEl.style.removeProperty('--bsf-clear'); };
   }, [layout.covered, layout.bottom, layout.width]);
 
-  // The corner pill steps aside while the field is on screen.
+  // The corner pill keeps clear of the box: its painted box, published on every move (C2/C3).
   useEffect(() => {
-    publishFieldMounted(bus, true);
-    return () => publishFieldMounted(bus, false);
-  }, [bus]);
-
-  // "Working": re-read every second, held a moment past the last going read (plan Decision 8).
-  useEffect(() => {
-    if (!track) { setWorking(false); onWorkRef.current(null); return undefined; }
-    let lastGoing = Date.now();
-    let reported: boolean | null = null;
-    const tick = () => {
-      const now = Date.now();
-      if (workGoing(track, presenceRef.current, now)) lastGoing = now;
-      const shown = now - lastGoing < WORK_HYSTERESIS_MS;
-      setWorking(shown);
-      // Told only on a change: the page re-renders the canvas wrapper for each new box.
-      if (reported !== shown) { reported = shown; onWorkRef.current(shown && track.box ? { box: track.box } : null); }
-      if (!shown) setTrack(null);
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const read = () => {
+      const r = wrap.getBoundingClientRect();
+      // Stepped aside (covered: display none) the box has no place: a zero rect read as "top 0"
+      // made the board's cards think the whole canvas was under the box (390, Super window open).
+      if (layout.covered || (r.width === 0 && r.height === 0)) { publishFieldBox(bus, null); return; }
+      publishFieldBox(bus, { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top) });
     };
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [track]);
-  useEffect(() => () => onWorkRef.current(null), []);
+    read();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+    ro?.observe(wrap);
+    window.addEventListener('resize', read);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', read); };
+  }, [bus, layout.left, layout.bottom, layout.width, layout.covered]);
+  // In a chat's panel the box is not drawn, so it never published a place to take back (the
+  // page's box, open in the same window, keeps its own).
+  useEffect(() => () => { if (!inChat) publishFieldBox(bus, null); }, [bus]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const refusal = (reason: SuperPageRefusal) => t(`whiteboard.field.${reason}`);
+  /** A send refused after the box let go: the words come back, never lost. Deferred, so the
+   *  composer's own clear after a send lands first; words the owner typed meanwhile stay, the
+   *  returned ones after them. */
+  const restore = (text: string) => {
+    window.setTimeout(() => {
+      const cur = draftRef.current;
+      setDraftExternal(cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${text}` : text);
+    }, 0);
+  };
+  giveBackRef.current = restore;
 
-  const sendSuper = useCallback(async (ask?: LastAsk) => {
-    if (sendingRef.current) return;
-    // Board, selection and region are read at Enter time (or are the quick edit's, re-asked).
-    const sent = ask ? ask.words : draft;
-    const sel = ask ? ask.sel : selection;
-    const area = ask ? ask.area : region;
-    if (!composeFieldMessage(sent, board, sel, area)) return;
-    const box = area ?? (sel && selectionSendable(sel) ? sel.box : null);
-    sendingRef.current = true;
-    setSending(true);
-    setNote(null);
-    try {
-      const saved = await settleSave(() => saveRef.current, flush);
-      if (saved === 'deleted') { setNote({ text: t('whiteboard.field.deleted'), bad: true }); return; }
-      // The pictures and files go as a Chat message carries them, between the words and the page line.
-      const carried = ask ? ask.atts : await settledAtts();
-      const text = composeFieldMessage(superMessageWith(sent, carried), board, sel, area);
-      if (!text) return;
-      const res = sendFromPage(bus, text);
-      if (!res.accepted) { setNote({ text: refusal(res.reason), bad: true }); return; }
-      // The field is read-only while a send settles, so the draft is still exactly what went.
-      if (!ask) { setDraft((cur) => (cur === sent ? '' : cur)); dropCarried(conv, carried); }
-      else setLine(null);
-      if (saved === 'unsaved') setNote({ text: t('whiteboard.field.unsaved'), bad: false });
-      setTrack({ ...startTrack(msgRef(text), presenceRef.current, Date.now()), box });
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
+  // ── element chips: what the owner PICKS drops a chip (owner 27 Nov: "sadece seçtiklerim
+  //    composer'a düşmeli"), never what Excalidraw selects by itself after a draw, a paste or the
+  //    agent's drawing (`resolvePick`): a pick is read when his gesture ENDS (a click, a box,
+  //    select-all), never from a selection change. A chip he wrote words after stays when the selection moves on
+  //    (owner 26 Nov: "ikinci görseli seçtim birinci gitti"); the last chip with no words after it
+  //    is REPLACED by the next pick, so the box never fills up (owner 27 Nov). ──
+  const prevSel = useRef<string[]>([]);
+  /** The selected elements the owner picked (a subset of `prevSel`). */
+  const pickedSel = useRef<string[]>([]);
+  /** His press: made with a pick tool, where, the elements the scene held and the selection then
+   *  (`resolvePick`). */
+  const press = useRef<{ ok: boolean; ids: ReadonlySet<string>; sel: string[]; x: number; y: number }>({ ok: false, ids: new Set(), sel: [], x: 0, y: 0 });
+  const quietUntil = useRef(0);
+  // A box drag grows the selection step by step while the pointer is still down: the elements it
+  // adds wait here until the selection holds still and the pointer is up, then drop as ONE chip
+  // (owner 27 Nov: a big selection filled the box with a chip per shape). One element, one chip.
+  const pendingAdded = useRef<string[]>([]);
+  const settleTimer = useRef<number | null>(null);
+  const pointerIsDown = useRef(false);
+  const flushPending = useRef<() => void>(() => undefined);
+  flushPending.current = () => {
+    settleTimer.current = null;
+    if (pointerIsDown.current) { settleTimer.current = window.setTimeout(() => flushPending.current(), SELECTION_SETTLE_MS); return; }
+    const live = new Set(pickedSel.current);
+    const added = pendingAdded.current.filter((id) => live.has(id));
+    pendingAdded.current = [];
+    if (!added.length) return;
+    const staged = readScratch(conv).attachments;
+    // The last chip with no words after it gives way: the new chip names his whole live pick
+    // (a shift-click grows it), less what a chip he wrote about already names.
+    const old = uncommentedLastChip(draftRef.current, staged, board);
+    const kept = chippedIds(staged.filter((a) => a !== old), board);
+    const ids = (old ? pickedSel.current : added).filter((id) => !kept.includes(id));
+    if (!ids.length) return;
+    const els = (canvasApi()?.getElements() ?? []) as unknown as readonly ChipElement[];
+    // A drawn step is its shape plus the words lying inside it: one thing to look at.
+    const shownIds = foldInnerText(ids, els);
+    const chips = ids.map((id) => chipFor(id, els)).filter((c): c is NonNullable<typeof c> => !!c);
+    if (chips.length >= 2) {
+      // Every id rides the block (a free text inside a shape stays in the send's scope); a lone
+      // drawn step is named by its words, several by their count.
+      const lone = shownIds.length === 1 ? chips.find((c) => c.id === shownIds[0]) : undefined;
+      const name = lone ? lone.label : t('whiteboard.field.groupChip').replace('{n}', String(shownIds.length));
+      placeChip({ id: nextAttachmentId(), kind: 'about', name, text: groupRefText(board, chips, name) }, old);
+    } else if (chips.length === 1) {
+      placeChip({ id: nextAttachmentId(), kind: 'about', name: chips[0].label, text: elementRefText(board, chips[0]) }, old);
     }
-  }, [draft, board, selection, region, flush, bus, t, conv]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** The quick edit: save first (the identities it sends must be on disk), start, follow, apply. */
-  const sendQuick = useCallback(async () => {
-    if (sendingRef.current) return;
-    const words = draft.trim();
-    if (!words) return;
-    sendingRef.current = true;
-    setSending(true);
-    setNote(null);
-    let job: string | null = null;
-    const area = region;
-    const sel = selection;
-    const box: Region | null = area ?? (sel ? sel.box : null);
-    try {
-      const saved = await settleSave(() => saveRef.current, flush);
-      if (saved === 'deleted') { setNote({ text: t('whiteboard.field.deleted'), bad: true }); return; }
-      const scope = canvasApi()?.quickScope() ?? null;
-      if (scope && scope.ids.length > QUICK_SCOPE_MAX) { setNote({ text: t('whiteboard.quick.tooBig'), bad: true }); return; }
-      const carried = await settledAtts();
-      const r = await quick.start({ text: words, scope, area: areaOf(area), attachments: quickAttachmentPaths(carried), tool: qModel.tool, model: qModel.model });
-      if (!r.ok) {
-        // Refused in band: nothing started, the words stay in the field.
-        setNote({ text: t(startRefusalKey(r.status, r.code)), bad: true });
-        if (r.code === 'no_claude') void quick.refreshStatus();
-        return;
-      }
-      job = r.job;
-      setDraft((cur) => (cur.trim() === words ? '' : cur));
-      setLastAsk({ words, sel, area, atts: carried });
-      dropCarried(conv, carried);
-      setLine(null);
-      setRuns((cur) => [...cur, { job: r.job, startedAt: Date.now() }]);
-      onQuickBoxRef.current(box);
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
-    if (!job) return;
-    const before = canvasApi()?.sceneIds() ?? new Set<string>();
-    const signal = { stopped: false };
-    followers.current.push(signal);
-    const view = await quick.follow(job, () => {}, signal);
-    followers.current = followers.current.filter((f) => f !== signal);
-    if (signal.stopped) return;
-    // Functional: two followers can end before a render (review r1), and a stale list would bring one back.
-    // The box clears in an effect when the last run ends: an updater runs during render, never a parent's setter.
-    setRuns((cur) => cur.filter((x) => x.job !== job));
-    if (!view) { setLine({ kind: 'failed', text: t('whiteboard.quick.failed') }); return; }
-    landJob(view, before);
-  }, [draft, region, selection, flush, canvasApi, quick, t, conv]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** A finished job lands at once (Decision 6): its elements into the scene, what it added
-   *  selected (Decision 8), the region cleared when the edit wrote something. */
-  const landJob = (view: QuickJobView, before: Set<string>) => {
+  };
+  /** A new chip: in the replaced chip's place (staged first, so its elements never read as taken
+   *  off the box and unselected), else at the caret. */
+  const placeChip = (att: Attachment, old: Attachment | null) => {
+    const swapped = old ? swapToken(draftRef.current, refTokenId(old), refToken(att)) : null;
+    if (!old || swapped === null) { insertRef(conv, att); return; }
+    restoreRefs(conv, [att]);
+    setDraftExternal(swapped);
+    dropRefs(conv, [old.id]);
+  };
+  /** His gesture ended: what it picked, read from the selection it left. A click on a lone element
+   *  he had already chipped flashes that chip. */
+  const endPick = (kind: PickKind, hitId: string | null, existed: ReadonlySet<string>, before: string[]) => {
     const api = canvasApi();
-    const written = view.elements ?? [];
-    if (view.state === 'done' && written.length > 0 && api) {
-      api.applyRemoteElements(written);
-      const added = addedIds(written, before);
-      if (added.length) api.selectIds(added);
-      onClearRegion();
+    if (!api || !conv) return;
+    const selected = api.selectedUnits();
+    const hit = hitId ? selectionUnitIds(api.getElements() as unknown as readonly DropElement[], [hitId])[0] ?? null : null;
+    const next = resolvePick(kind, selected, pickedSel.current, existed, before);
+    const added = newlySelected(pickedSel.current, next);
+    pickedSel.current = next;
+    if (!added.length) {
+      const chip = kind === 'click' && hit && next.includes(hit) ? readScratch(conv).attachments.find((a) => elementIdOf(a, board) === hit) : undefined;
+      if (chip) insertRef(conv, { ...chip, id: nextAttachmentId() });
+      return;
     }
-    setLine(lineOfJob(view, t));
+    for (const id of added) if (!pendingAdded.current.includes(id)) pendingAdded.current.push(id);
+    if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
+    settleTimer.current = window.setTimeout(() => flushPending.current(), SELECTION_SETTLE_MS);
   };
-
-  const stopAll = useCallback(async () => {
-    for (const r of runsRef.current) void quick.stop(r.job);
-  }, [quick]);
-
-  const undo = useCallback(async (editId: string) => {
-    const r = await quick.undo(editId);
-    if (!r.ok) { setNote({ text: t(undoRefusalKey(r.code)), bad: true }); return; }
-    if (r.elements.length) canvasApi()?.applyRemoteElements(r.elements);
-    setLine({ kind: 'undone', skipped: r.skipped.length });
-  }, [quick, canvasApi, t]);
-
-  const send = () => (mode === 'quick' ? sendQuick() : sendSuper());
-
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    // Keys typed here are the field's: Excalidraw's shortcuts never see them.
-    e.stopPropagation();
-    const action = fieldKeyAction({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode });
-    if (action === 'send') { e.preventDefault(); if (canSend) void send(); }
-    else if (action === 'blur') { e.preventDefault(); e.currentTarget.blur(); }
-  };
-
-  // Grow with the text, up to a few lines.
+  const endPickRef = useRef(endPick);
+  endPickRef.current = endPick;
   useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  }, [draft]);
+    prevSel.current = [];
+    pickedSel.current = [];
+    pendingAdded.current = [];
+    press.current = { ok: false, ids: new Set(), sel: [], x: 0, y: 0 };
+    // The reads scheduled after a release: cleared with the box (a board change), never run on
+    // the next board's picks.
+    const timers = new Set<number>();
+    const later = (fn: () => void) => { const id = window.setTimeout(() => { timers.delete(id); fn(); }, 0); timers.add(id); };
+    // Excalidraw's own pointer-up, which knows what the press hit, whether it dragged, resized or
+    // drew a box. Subscribed on the first press (the canvas may mount after this box).
+    let hooked: unknown = null;
+    let unhook: (() => void) | null = null;
+    const hook = () => {
+      const ex = canvasApi()?.excalidraw;
+      if (!ex || ex === hooked) return;
+      unhook?.();
+      hooked = ex;
+      unhook = ex.onPointerUp((_tool, st, event) => {
+        if (!press.current.ok || event.button !== 0 || st.resize.handleType) return;
+        const box = st.boxSelection.hasOccurred;
+        // Moving a shape is not picking it; a click's jitter is still a click (review r2).
+        if (!box && travelled(press.current, { x: event.clientX, y: event.clientY })) return;
+        const kind: PickKind = event.shiftKey ? 'shift' : 'click';
+        const hitId = st.hit.element?.id ?? null;
+        const { ids: existed, sel: before } = press.current;
+        // Read once Excalidraw has applied the selection this release leaves.
+        later(() => endPickRef.current(kind, hitId, existed, before));
+      });
+    };
+    // Captured on the window, so they run before Excalidraw's own handlers: the tool and the
+    // scene as they were when he pressed, before a drawing tool makes its new shape.
+    const down = (e: PointerEvent) => {
+      pointerIsDown.current = true;
+      hook();
+      const api = canvasApi();
+      const tool = api?.excalidraw.getAppState().activeTool.type ?? '';
+      press.current = PICK_TOOLS.has(tool) && api
+        ? { ok: true, ids: api.sceneIds(), sel: api.selectedUnits(), x: e.clientX, y: e.clientY }
+        : { ok: false, ids: new Set(), sel: [], x: 0, y: 0 };
+    };
+    const up = () => { pointerIsDown.current = false; };
+    const key = (e: KeyboardEvent) => {
+      // Select-all on the canvas is a pick: only with the canvas focused, never in a text field or
+      // a text being edited.
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'a') return;
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest?.('.excalidraw') || target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      const api = canvasApi();
+      if (!api || api.excalidraw.getAppState().editingTextElement) return;
+      const existed = api.sceneIds();
+      later(() => endPickRef.current('all', null, existed, []));
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      unhook?.();
+      timers.forEach((id) => window.clearTimeout(id));
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
+      settleTimer.current = null;
+    };
+  }, [conv]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // The whole selection, never the wire's capped list. A selection change itself picks nothing
+    // (`endPick` does); what he picked and no longer has selected stops being picked.
+    const next = canvasApi()?.selectedUnits() ?? selection?.ids ?? [];
+    prevSel.current = next;
+    pickedSel.current = pickedSel.current.filter((id) => next.includes(id));
+  }, [selection, conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const mark = presence?.mark ?? null;
-  const markState = mark?.asking ? 'asking' : mark?.dots.some((d) => d.status === 'working') ? 'working' : mark?.news ? 'news' : 'idle';
-  // Quick mode sends any live selection (its scope is not the Super wire's 12-id one).
-  const showSel = !!selection && (mode === 'quick' ? selection.n > 0 : selectionSendable(selection));
-  const typed = draft.trim().length > 0;
-  const modeUsable = mode === 'quick' ? quickOk : superOn;
-  const canSend = typed && !sending && modeUsable;
-  const running = runs.length > 0;
-  const runSeconds = running ? Math.max(0, Math.floor((now - runs[0].startedAt) / 1000)) : 0;
+  // A shape deleted from the board leaves the box too: its chip (and token) goes at once, whatever
+  // the selection did (a chip outlives its selection, so the selection alone never clears it).
+  useEffect(() => {
+    const els = canvasApi()?.getElements();
+    if (!els) return;
+    const deleted = new Set(els.filter((e) => e.isDeleted).map((e) => e.id));
+    if (!deleted.size) return;
+    const dead = readScratch(conv).attachments.filter((a) => {
+      const ids = elementIdsOf(a, board);
+      return ids.length > 0 && ids.every((id) => deleted.has(id));
+    });
+    if (!dead.length) return;
+    let text = draftRef.current;
+    for (const a of dead) {
+      const span = parseRefTokens(text).find((tk) => tk.id === refTokenId(a));
+      if (span) text = text.slice(0, span.start) + text.slice(span.end);
+    }
+    if (text !== draftRef.current) setDraftExternal(text);
+    dropRefs(conv, dead.map((a) => a.id));
+  }, [sceneTick, conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A chip the owner took off (its ✕, or deleted in the text) unselects its elements. The canvas
+  // draws no mark of its own for a chip: Excalidraw's selection is the only "selected" look.
+  useEffect(() => {
+    const read = () => chipOrder(draftRef.current, readScratch(conv).attachments, board).flatMap((x) => x.ids);
+    let last = read();
+    return subscribeScratch(conv, () => {
+      const now = read();
+      const gone = last.filter((id) => !now.includes(id));
+      last = now;
+      if (!gone.length || Date.now() < quietUntil.current) return;
+      const sel = prevSel.current.filter((id) => !gone.includes(id));
+      if (sel.length === prevSel.current.length) return;
+      prevSel.current = sel;
+      pickedSel.current = pickedSel.current.filter((id) => !gone.includes(id));
+      canvasApi()?.selectIds(sel);
+    });
+  }, [conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // ── the deliveries: the board's runner (useBoardChatRunner) holds the slot, the queue, the
+  //    Super's track and the cards' turns; this box builds the message and hands it over ──
+  // What the box sends: read now (the selection, the area, the files), run now or held.
+  deliverRef.current = (message: string): boolean => {
+    const usable = mode === 'quick' ? quickOk : mode === 'member' ? membersOn && !!pickedMember : superOn;
+    if (!usable) {
+      const off = mode === 'quick' ? 'whiteboard.quick.noClaude' : mode === 'member' ? (ownWindow ? 'board.members.ownWindow' : 'board.members.needSuper') : 'whiteboard.quick.superOff';
+      runner.setNote({ text: t(off), bad: true });
+      return false;
+    }
+    // What the send is about: every chipped element (a chip outlives the selection) and his picks
+    // still selected, built in one place by the canvas (`sendTargets`).
+    const staged = readScratch(conv).attachments;
+    const targets = canvasApi()?.sendTargets(chippedIds(staged, board), pickedSel.current) ?? null;
+    const sel = targets ? targets.sel : selection;
+    const area = region;
+    const box: Region | null = area ?? (sel && (mode === 'quick' || selectionSendable(sel)) ? sel.box : null);
+    quietUntil.current = Date.now() + SENT_QUIET_MS;
+    if ((mode === 'super' || mode === 'member') && !composeFieldMessage(message, board, sel, area)) return false;
+    return runner.submit({
+      text: message, mode, area, box, sel,
+      ...(mode === 'member' && pickedMember ? { member: pickedMember, memberName } : {}),
+      scope: mode === 'quick' ? targets?.scope ?? null : null,
+      atts: fieldAttachments(staged),
+      model: qModel,
+    });
+  };
+  // A refusal after the box let go gives the words back here.
+  useEffect(() => { runner.registerGiveBack(restore); }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const held = runner.held;
   const offReason = !quickOk && !superOn ? t('whiteboard.quick.noClaude') : null;
 
+  const lead = (
+    <ModePick
+      mode={mode} quickOk={quickOk} superOn={superOn} onPick={pick} t={t}
+      members={rows} membersOn={membersOn} ownWindow={ownWindow} member={mode === 'member' ? memberRow : null}
+      memberSlug={mode === 'member' ? pickedMember : null}
+      onPickMember={pickMember}
+      onOpenMember={(slug) => requestOpenAgents({ slug })}
+    />
+  );
+  const modelSlot = mode === 'quick' ? (
+    <ModelChip
+      value={{ tool: qModel.tool, model: qModel.model, effort: '' }}
+      fallback={qModel.model ? undefined : { model: '', effort: '', text: t('whiteboard.quick.toolDefault') }}
+      target={{ efforts: [] }}
+      onPick={(tool, model) => pickModel(tool, model)}
+      onEffort={() => undefined}
+      surface="board-quick"
+      className="bsf-model"
+      label={t('whiteboard.quick.model')}
+      testId="board-quick-model"
+    />
+  ) : null;
+
+  if (inChat) return null;
   return (
     <div
       ref={wrapRef}
-      className="bsf-wrap"
+      className="bsf-wrap chat-pane"
+      data-testid="board-composer"
       data-narrow={layout.narrow ? 'true' : undefined}
       data-covered={layout.covered ? 'true' : undefined}
+      data-mode={mode}
       style={{ left: layout.left, bottom: layout.bottom, width: layout.width }}
+      // Keys typed in the box are the box's: Excalidraw's shortcuts never see them.
+      onKeyDown={(e) => e.stopPropagation()}
+      onKeyUp={(e) => e.stopPropagation()}
+      // A file dropped on the box is attached to the request, never placed on the canvas.
+      onDrop={(e) => e.stopPropagation()}
+      onPaste={(e) => e.stopPropagation()}
     >
-      {working && (
-        <div className="bsf-working" role="status" data-testid="board-super-working">
-          <span className="bsf-working-dots" aria-hidden><i /><i /><i /></span>
-          <span>{t('whiteboard.field.working')}</span>
-          <span aria-hidden>·</span>
-          <button type="button" className="bsf-link" onClick={() => openSuperFromPage(bus)}>{t('whiteboard.field.openChat')}</button>
-        </div>
-      )}
-      <div
-        className="bsf"
-        data-testid="board-super-field"
-        data-dropping={dropping ? 'true' : undefined}
-        // A file dropped here is the field's, never the canvas's (which would place it as an image).
-        onDragOver={(e) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; setDropping(true); }}
-        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }}
-        onDrop={(e) => {
-          if (!hasFiles(e.dataTransfer)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          setDropping(false);
-          stageFiles(Array.from(e.dataTransfer.files));
-        }}
-      >
-        {atts.length > 0 && (
-          <div className="bsf-atts" data-testid="board-field-attachments">
-            {atts.map((a) => {
-              const thumb = a.path ? chipThumbFor(a.path) : null;
-              const img = a.url ?? (a.path && thumb?.picture ? agentFileUrl(vault, a.path, { raw: true }) : undefined);
+      {held.length > 0 && (
+        <div className="chat-queue bsf-queue" data-testid="board-queue">
+          <div className="chat-queue-head">
+            <span className="chat-queue-glyph" aria-hidden>◷</span>
+            <span className="chat-queue-title">
+              {held.length === 1 ? t('whiteboard.queue.heldOne') : t('whiteboard.queue.held').replace('{n}', String(held.length))}
+              <span className="chat-queue-when"> · {t('whiteboard.queue.when')}</span>
+            </span>
+            <button type="button" className="chat-queue-btn" onClick={runner.clearHeld}>{t('whiteboard.queue.clear')}</button>
+          </div>
+          <ul className="chat-queue-rows">
+            {held.map((h, i) => {
+              const blocked = itemBlocked(h, runner.cards) === 'running';
               return (
-                <span className="bsf-att" key={a.id} data-testid="board-field-attachment" data-state={a.failed ? 'failed' : a.uploading ? 'uploading' : 'ready'}>
-                  <PictureChip
-                    sent
-                    img={img}
-                    icon={img ? undefined : '📄'}
-                    lead={GLYPH_IMAGE}
-                    rest={`\u00A0${a.name}`}
-                    state={a.failed ? 'failed' : a.uploading ? 'uploading' : 'ready'}
-                    title={a.failed ? `${a.name} · ${t('whiteboard.quick.attachFailed')}` : a.name}
-                    testId="board-field-attachment-chip"
-                  />
-                  <button type="button" className="bsf-chip-x" aria-label={`${t('whiteboard.quick.attachRemove')} ${a.name}`} title={t('whiteboard.quick.attachRemove')} onClick={() => removeAttachment(conv, a.id)}>×</button>
-                </span>
+                <QueuedRow
+                  key={h.id}
+                  index={i}
+                  text={h.text}
+                  display={h.memberName ? `${h.memberName} · ${heldDisplay(h.text)}` : heldDisplay(h.text)}
+                  superSid={null}
+                  sendNowTitle={blocked ? t('whiteboard.chat.stillRunning') : null}
+                  onSendNow={() => runner.sendNow(h.id)}
+                  onSave={(next) => runner.editHeld(h.id, next)}
+                  onRemove={() => runner.removeHeld(h.id)}
+                />
               );
             })}
-          </div>
-        )}
-        <div className="bsf-chips">
-          {region && (
-            <span className="bsf-chip bsf-chip--sel" data-testid="board-quick-region-chip">
-              <SelGlyph />
-              <span className="bsf-chip-text">{regionChipText(region, t)}</span>
-              <button type="button" className="bsf-chip-x" aria-label={t('whiteboard.quick.clearRegion')} title={t('whiteboard.quick.clearRegion')} onClick={onClearRegion}>×</button>
-            </span>
-          )}
-          {showSel && (
-            <span className="bsf-chip bsf-chip--sel" data-testid="board-super-sel">
-              <SelGlyph />
-              <span className="bsf-chip-text">{selectionChipText(selection, t)}</span>
-              <button type="button" className="bsf-chip-x" aria-label={t('whiteboard.field.clearSel')} title={t('whiteboard.field.clearSel')} onClick={onClearSelection}>×</button>
-            </span>
-          )}
-          <span className="bsf-chip" title={boardName}>
-            <BoardGlyph />
-            <span className="bsf-chip-text">{boardName}</span>
-          </span>
-          <span className="bsf-chips-spacer" />
-          {mode === 'quick' && (
-            <ModelChip
-              value={{ tool: qModel.tool, model: qModel.model, effort: '' }}
-              fallback={qModel.model ? undefined : { model: '', effort: '', text: t('whiteboard.quick.toolDefault') }}
-              target={{ efforts: [] }}
-              onPick={(tool, model) => pickModel(tool, model)}
-              onEffort={() => undefined}
-              withAntigravity
-              className="bsf-model"
-              label={t('whiteboard.quick.model')}
-              testId="board-quick-model"
-            />
-          )}
-          <span className="bsf-modes" role="group" aria-label={t('whiteboard.quick.modes')} data-testid="board-field-modes">
-            <button
-              type="button"
-              className="bsf-mode"
-              aria-pressed={mode === 'quick'}
-              disabled={!quickOk}
-              title={!quickOk ? t('whiteboard.quick.noClaude') : t('whiteboard.quick.modeQuick')}
-              onClick={() => pick('quick')}
-              data-testid="board-mode-quick"
-            >
-              <BoltGlyph />{t('whiteboard.quick.modeQuick')}
-            </button>
-            <button
-              type="button"
-              className="bsf-mode"
-              aria-pressed={mode === 'super'}
-              disabled={!superOn}
-              title={superOn ? t('whiteboard.quick.modeSuper') : t('whiteboard.quick.superOff')}
-              onClick={() => pick('super')}
-              data-testid="board-mode-super"
-            >
-              <GemGlyph />{superOn ? t('whiteboard.quick.modeSuper') : `${t('whiteboard.quick.modeSuper')} · ${t('whiteboard.quick.superOff')}`}
-            </button>
-          </span>
+          </ul>
         </div>
-        <div className="bsf-row">
-          {/* The mark opens the Super's window: with Super off there is nothing to open, so it is
-              not drawn (review r1); the mode switch says "Super kapalı". */}
-          {superOn && <button
-            type="button"
-            className="bsf-mark"
-            data-testid="board-super-mark"
-            data-state={markState}
-            aria-label={t('whiteboard.field.mark')}
-            title={t('whiteboard.field.mark')}
-            onClick={() => openSuperFromPage(bus)}
-          >
-            <BrandMark size={18} title="" />
-            {markState === 'asking' && <span className="bsf-mark-q" aria-hidden>?</span>}
-            {(markState === 'working' || markState === 'news') && <span className="bsf-mark-dot" aria-hidden />}
-          </button>}
-          <textarea
-            ref={inputRef}
-            className="bsf-input"
-            rows={1}
-            value={draft}
-            placeholder={mode === 'quick' ? t('whiteboard.quick.placeholder') : t('whiteboard.field.placeholder')}
-            aria-label={mode === 'quick' ? t('whiteboard.quick.label') : t('whiteboard.field.label')}
-            readOnly={sending}
-            onChange={(e) => { setDraft(e.target.value); if (note) setNote(null); }}
-            onKeyDown={onKeyDown}
-            onKeyUp={(e) => e.stopPropagation()}
-            onPaste={(e) => {
-              // Keys and pastes here are the field's: the canvas never takes a picture pasted into it.
-              e.stopPropagation();
-              const files = Array.from(e.clipboardData?.items ?? []).filter((it) => it.kind === 'file').map((it) => it.getAsFile()).filter((f): f is File => !!f);
-              if (!files.length) return;
-              e.preventDefault();
-              stageFiles(files);
-            }}
-          />
-          {running && !typed ? (
-            <button type="button" className="bsf-btn" onClick={() => void stopAll()} data-testid="board-quick-stop">{t('whiteboard.quick.stop')}</button>
-          ) : (
-            <button
-              type="button"
-              className="bsf-send"
-              data-ready={canSend ? 'true' : undefined}
-              disabled={!canSend}
-              aria-label={t('whiteboard.field.send')}
-              title={t('whiteboard.field.send')}
-              onClick={() => void send()}
-            >
-              <SendGlyph />
-            </button>
-          )}
+      )}
+      {(note || offReason) && (
+        <div className="bsf-strip" data-testid="board-composer-strip">
+          {offReason && <p className="bsf-note bsf-note--bad" role="status" data-testid="board-quick-off">{offReason}</p>}
+          {note && <p className={note.bad ? 'bsf-note bsf-note--bad' : 'bsf-note'} role={note.bad ? 'alert' : 'status'}>{note.text}</p>}
         </div>
-        {running && (
-          <div className="bsf-line" role="status" data-testid="board-quick-running">
-            <span className="bsf-working-dots" aria-hidden><i /><i /><i /></span>
-            <span className="bsf-line-text">
-              <span className="bsf-line-strong">{t('whiteboard.quick.running')}</span>
-              {' · '}{t('whiteboard.quick.seconds').replace('{n}', String(runSeconds))}
-              {runs.length > 1 && <>{' · '}{t('whiteboard.quick.queued').replace('{n}', String(runs.length - 1))}</>}
-            </span>
-            {typed && <button type="button" className="bsf-btn" onClick={() => void stopAll()} data-testid="board-quick-stop">{t('whiteboard.quick.stop')}</button>}
-          </div>
-        )}
-        {!running && line && (
-          <QuickLineView
-            line={line}
-            t={t}
-            superOn={superOn}
-            onUndo={(id) => void undo(id)}
-            onAskSuper={lastAsk ? () => void sendSuper(lastAsk) : null}
-          />
-        )}
-        {offReason && <p className="bsf-note bsf-note--bad" role="status" data-testid="board-quick-off">{offReason}</p>}
-        {note && <p className={note.bad ? 'bsf-note bsf-note--bad' : 'bsf-note'} role={note.bad ? 'alert' : 'status'}>{note.text}</p>}
+      )}
+      <div className="bsf-box">
+        <Composer
+          session={host}
+          model=""
+          effort=""
+          modelConfig={FALLBACK_MODEL_CONFIG}
+          onModelChange={() => {}}
+          onEffortChange={() => {}}
+          showModel={false}
+          busy={false}
+          connected
+          leadSlot={lead}
+          quietRefs
+          modelSlot={modelSlot}
+          idlePlaceholder={mode === 'quick' ? t('whiteboard.quick.placeholder') : mode === 'member' ? t('board.members.placeholder').replace('{name}', memberName) : t('whiteboard.field.placeholder')}
+          quote={null}
+          onClearQuote={() => {}}
+          // No `@` here: the board's box talks to the board, not to other projects.
+          mentions={[]}
+          onSignIn={() => {}}
+        />
       </div>
     </div>
   );
 }
 
-/** The quick edit's last line: what it did and Geri al, or why it wrote nothing and Super'e sor. */
-function QuickLineView({ line, t, superOn, onUndo, onAskSuper }: {
-  line: QuickLine;
-  t: (key: string) => string;
-  superOn: boolean;
-  onUndo: (editId: string) => void;
-  onAskSuper: (() => void) | null;
+/** The leading trigger, in the Chat's mode-trigger dress: Quick, Super or an AI Team member
+ *  (plan tahta-uye-sohbet M4), with a small menu. */
+function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWindow, member, memberSlug, onPickMember, onOpenMember }: {
+  mode: FieldMode; quickOk: boolean; superOn: boolean; onPick: (m: FieldMode) => void; t: (key: string) => string;
+  /** The roster's rows; undefined while it loads. */
+  members: readonly MemberRow[] | undefined;
+  membersOn: boolean;
+  ownWindow: boolean;
+  /** The picked member's row while the box runs in member mode. */
+  member: MemberRow | null;
+  memberSlug: string | null;
+  onPickMember: (slug: string) => void;
+  onOpenMember: (slug: string) => void;
 }) {
-  const skippedText = (n: number) => (n === 1 ? t('whiteboard.quick.skippedOne') : t('whiteboard.quick.skipped').replace('{n}', String(n)));
-  const ask = onAskSuper && (
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    // The open menu reaches the window's corner on a phone (the AI Team rows): the Super's corner
+    // pill (an app layer above the board) steps aside while it is open (SuperDock.css).
+    const root = document.documentElement;
+    root.dataset.boardMenu = 'open';
+    const off = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('pointerdown', off, true);
+    window.addEventListener('keydown', esc);
+    return () => { delete root.dataset.boardMenu; window.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', esc); };
+  }, [open]);
+  const item = (m: FieldMode, label: string, hint: string, ok: boolean, off: string) => (
     <button
       type="button"
-      className="bsf-btn bsf-btn--accent"
-      disabled={!superOn}
-      title={superOn ? undefined : t('whiteboard.quick.superOff')}
-      onClick={onAskSuper}
-      data-testid="board-quick-ask-super"
+      role="menuitemradio"
+      aria-checked={mode === m}
+      className="bsf-modemenu-item"
+      disabled={!ok}
+      title={ok ? undefined : off}
+      data-testid={`board-mode-${m}`}
+      onClick={() => { onPick(m); setOpen(false); }}
     >
-      {t('whiteboard.quick.askSuper')}
+      <span className="bsf-modemenu-label">{m === 'quick' ? <BoltGlyph /> : <GemGlyph />}{label}</span>
+      <span className="bsf-modemenu-hint">{ok ? hint : off}</span>
     </button>
   );
-  if (line.kind === 'done') {
-    return (
-      <div className="bsf-line" role="status" data-testid="board-quick-done">
-        <span className="bsf-line-ok" aria-hidden>✓</span>
-        <span className="bsf-line-text">
-          {line.reply}
-          {line.skipped > 0 && <>{' '}{skippedText(line.skipped)}</>}
-          {line.dropped > 0 && <>{' '}{t('whiteboard.quick.dropped').replace('{n}', String(line.dropped))}</>}
+  return (
+    <span className="bsf-modepick" ref={ref} data-testid="board-field-modes">
+      <button
+        type="button"
+        className="chat-cmp-modeltrigger chat-cmp-modetrigger bsf-modetrigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t('whiteboard.quick.modes')}
+        data-testid="board-mode-trigger"
+        onClick={() => setOpen((o) => !o)}
+      >
+        {mode === 'member' && memberSlug ? (
+          <>
+            <AgentAvatar of="agent" slug={memberSlug} title={member?.title || memberSlug} hasPhoto={!!member?.hasPhoto} size={18} face={(member?.face ?? null) as AgentFace | null} />
+            <span className="bsf-modetrigger-name" data-testid="board-mode-member-name">{member?.title || memberSlug}</span>
+          </>
+        ) : mode === 'quick' ? t('whiteboard.quick.modeQuickShort') : t('whiteboard.quick.modeSuperShort')}
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m4 6 4 4 4-4" /></svg>
+      </button>
+      {open && (
+        <span className="bsf-modemenu" role="menu">
+          {item('quick', t('whiteboard.quick.modeQuick'), t('whiteboard.quick.modeQuickHint'), quickOk, t('whiteboard.quick.noClaude'))}
+          {item('super', t('whiteboard.quick.modeSuper'), t('whiteboard.quick.modeSuperHint'), superOn, t('whiteboard.quick.superOff'))}
+          {(membersOn ? (members?.length ?? 0) > 0 : true) && (
+            <span className="bsf-modemenu-team" role="group" aria-label={t('board.members.team')} data-testid="board-mode-members">
+              <span className="bsf-modemenu-teamhead" aria-hidden="true">{t('board.members.team')}</span>
+              {!membersOn ? (
+                <span className="bsf-modemenu-off" role="menuitem" aria-disabled="true" data-testid="board-mode-members-off">
+                  {t(ownWindow ? 'board.members.ownWindow' : 'board.members.needSuper')}
+                </span>
+              ) : (members ?? []).map((row) => {
+                const ready = row.state === 'ready';
+                const checked = mode === 'member' && memberSlug === row.slug;
+                return (
+                  <button
+                    key={row.slug}
+                    type="button"
+                    role={ready ? 'menuitemradio' : 'menuitem'}
+                    aria-checked={ready ? checked : undefined}
+                    className="bsf-modemenu-item bsf-modemenu-member"
+                    data-testid={`board-mode-member-${row.slug}`}
+                    data-state={row.state}
+                    onClick={() => {
+                      setOpen(false);
+                      // Off or waiting for its card: its own stage, where it is turned on or approved.
+                      if (ready) onPickMember(row.slug); else onOpenMember(row.slug);
+                    }}
+                  >
+                    <AgentAvatar of="agent" slug={row.slug} title={row.title} hasPhoto={row.hasPhoto} size={22} face={(row.face ?? null) as AgentFace | null} />
+                    <span className="bsf-modemenu-membertext">
+                      <span className="bsf-modemenu-label">
+                        <span className="bsf-modemenu-membername">{row.title}</span>
+                        {row.scope === 'global' && <span className="bsf-modemenu-global">{t('board.members.allProjects')}</span>}
+                        {!ready && <span className="bsf-modemenu-state">{t(row.state === 'off' ? 'board.members.off' : 'board.members.waiting')}</span>}
+                      </span>
+                      {row.field && <span className="bsf-modemenu-hint">{row.field}</span>}
+                    </span>
+                  </button>
+                );
+              })}
+            </span>
+          )}
         </span>
-        {line.editId && <button type="button" className="bsf-btn" onClick={() => onUndo(line.editId as string)} data-testid="board-quick-undo">{t('whiteboard.quick.undo')}</button>}
-      </div>
-    );
-  }
-  if (line.kind === 'notBoard' || line.kind === 'outOfScope' || line.kind === 'nothing') {
-    const id = line.kind === 'notBoard' ? 'board-quick-notboard' : line.kind === 'outOfScope' ? 'board-quick-outofscope' : 'board-quick-nothing';
-    return (
-      <div className="bsf-line" role="status" data-testid={id}>
-        <span className="bsf-line-text">{line.reply}</span>
-        {ask}
-      </div>
-    );
-  }
-  if (line.kind === 'undone') {
-    return (
-      <div className="bsf-line" role="status" data-testid="board-quick-undone">
-        <span className="bsf-line-ok" aria-hidden>✓</span>
-        <span className="bsf-line-text">
-          {t('whiteboard.quick.undone')}
-          {line.skipped > 0 && <>{' '}{skippedText(line.skipped)}</>}
-        </span>
-      </div>
-    );
-  }
-  if (line.kind === 'stopped') {
-    return <div className="bsf-line" role="status" data-testid="board-quick-stopped"><span className="bsf-line-text">{t('whiteboard.quick.stopped')}</span></div>;
-  }
-  if (line.kind === 'failed') {
-    return (
-      <div className="bsf-line bsf-line--bad" role="alert" data-testid="board-quick-failed">
-        <span className="bsf-line-text">{line.text}</span>
-        {ask}
-      </div>
-    );
-  }
-  return null;
+      )}
+    </span>
+  );
 }
 
 function BoltGlyph() {
@@ -617,31 +653,6 @@ function GemGlyph() {
   return (
     <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
       <path d="M8 1.5 13 6.5 8 14.5 3 6.5Z" />
-    </svg>
-  );
-}
-
-function SelGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeDasharray="2.2 2" aria-hidden>
-      <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-    </svg>
-  );
-}
-
-function BoardGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-      <path d="M2.5 6.5h11M6.5 6.5v7" />
-    </svg>
-  );
-}
-
-function SendGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
     </svg>
   );
 }

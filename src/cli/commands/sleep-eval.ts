@@ -40,15 +40,17 @@ function cliRepoSha(): string | null {
   }
 }
 
+/** The candidate extraction's argv: no tools, no settings sources, no MCP (kind scoped). */
+export function sleepEvalCandidateArgs(prompt: string): string[] {
+  return ['-p', prompt, '--model', CANDIDATE_MODEL, '--output-format', 'json', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--tools', ''];
+}
+
 /** One prompt through claude -p with no tools and no project settings: a pure text answer. */
 function candidateRunner(contextRoot: string) {
   const cwd = join(sleepEvalRoot(contextRoot), 'cwd');
   mkdirSync(cwd, { recursive: true });
   return async (prompt: string): Promise<string> => {
-    const exec = await executeClaudeDetached(
-      ['-p', prompt, '--model', CANDIDATE_MODEL, '--output-format', 'json', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--tools', ''],
-      { cwd, timeoutMs: CANDIDATE_TIMEOUT_MS },
-    );
+    const exec = await executeClaudeDetached(sleepEvalCandidateArgs(prompt), { cwd, timeoutMs: CANDIDATE_TIMEOUT_MS, guard: 'scoped' });
     const result = exec.result as { result?: unknown } | null;
     if (!exec.spawned || exec.exitCode !== 0 || typeof result?.result !== 'string') {
       throw new Error(`candidate extraction failed (exit ${exec.exitCode}): ${exec.stderrTail.slice(-300)}`);

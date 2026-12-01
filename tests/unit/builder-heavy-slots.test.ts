@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  HEAVY_LOCK_BUSY_EXIT, HEAVY_SLOT_CAP, acquireHeavy, machineHeavySlots, heavyLockPath, heavySlotPaths, heavySlotsHeld,
+  HEAVY_LOCK_BUSY_EXIT, HEAVY_SLOT_CAP, acquireHeavy, machineHeavySlots, machineStepLimit, heavyLockPath, heavySlotPaths, heavySlotsHeld,
 } from '../../src/lib/builder-tools.js';
 import { acquireFileLock, releaseFileLock } from '../../src/lib/file-lock.js';
 import { builderHeavy, type BuilderDeps } from '../../src/cli/commands/builder.js';
@@ -56,7 +56,8 @@ describe('machine heavy slots', () => {
     expect(machineHeavySlots({ cores: 2, totalGb: 8 })).toBe(2);
     // Free memory bounds it live, running checks counted back in; no reading never slows a check.
     expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: 2, held: 0 })).toBe(2);
-    expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: 6, held: 3 })).toBe(6);
+    expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: 6, held: 3 })).toBe(7); // 1.5 GB of free memory per slot
+    expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: 3, held: 0 })).toBe(2);
     expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: null })).toBe(8);
   });
 
@@ -196,10 +197,12 @@ describe('machine heavy slots under heat', () => {
     const two = await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('two'), limit: async () => 2 });
     expect(two!.slot).toBe(paths[0]);
     expect(await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('full'), limit: async () => 2 })).toBeNull();
-    const five = await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('five'), limit: async () => 5 });
-    expect(five!.slot).toBe(paths[1]);
-    two!.release(); five!.release();
+    // The limit never passes MACHINE_STEP_CAP (2): asking for 5 still finds the machine full.
+    expect(await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('five'), limit: async () => 5 })).toBeNull();
     releaseFileLock(paths[3]);
+    const next = await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('five'), limit: async () => 5 });
+    expect(next!.slot).toBe(paths[1]);
+    two!.release(); next!.release();
   });
 
   it('a limit that throws, is NaN or 0 reads as the default', async () => {
@@ -207,7 +210,7 @@ describe('machine heavy slots under heat', () => {
       const seen: number[] = [];
       const a = await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('a'), limit, onLimit: (n) => seen.push(n) });
       const b = await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('b'), limit, onLimit: (n) => seen.push(n) });
-      expect(seen).toEqual([machineHeavySlots(), machineHeavySlots()]);
+      expect(seen).toEqual([machineStepLimit(), machineStepLimit()]);
       expect(a && b).toBeTruthy();
       a!.release(); b!.release();
     }
@@ -235,13 +238,13 @@ describe('machine heavy slots under heat', () => {
     releaseFileLock(lock('busy'));
   });
 
-  it('the hot default wait is 120 s (no --max-wait), the cool one stays 300 s', async () => {
-    expect(HEAVY_HOT_WAIT_S).toBe(120);
+  it('the default wait, hot or cool, fits one agent Bash call (100 s)', async () => {
+    expect(HEAVY_HOT_WAIT_S).toBe(100);
     const hot = await acquireHeavyReporting({ cwd: root, lockPath: lock('h'), slotDir: slots, heavyLimit: async () => 1, ps: () => '' });
-    expect(hot.waitS).toBe(120);
+    expect(hot.waitS).toBe(100);
     hot.held!.release();
     const cool = await acquireHeavyReporting({ cwd: root, lockPath: lock('c'), slotDir: slots, heavyLimit: async () => 2, ps: () => '' });
-    expect(cool.waitS).toBe(300);
+    expect(cool.waitS).toBe(100);
     cool.held!.release();
   });
 });

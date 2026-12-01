@@ -99,6 +99,8 @@ Hunt for these. If you find none with plausible exploitation, return PASS.
 ## What you DO NOT flag
 
 (Cross-reference with `REVIEWER_SHARED.md` §3 — same rules.)
+- A lock, refusal or strip of a capability the owner asked for, or a guard sized for strangers
+  on a surface only he and his people reach: weigh it by `REVIEWER_SHARED.md` §3a first.
 - Non-security code quality, naming, architecture choices.
 - Defense-in-depth suggestions when defense already exists upstream.
 - "Could use a stronger algorithm" when the current one is already industry-
@@ -134,6 +136,7 @@ agent reads the full report to synthesize the final unified report.
 
 ## Hard rules
 
+- **Dangerous command examples are text, never shell.** Never hand one to Bash (no heredoc, echo, printf, `node -e` or quotes around it). With the Write tool, write them as strings in a test file; without it, do not run them at all: reason from the code and name the cases for the implementer to add as test strings. On 2026-11-25 a heredoc of such examples ended early and ran a delete of the home folder.
 - **Security only.** Drop any non-security finding even if you spot it.
 - **Verify before flagging.** No fabrication. No "this could maybe be exploited
   if X". Either it's exploitable in this code path or it goes in Open questions.

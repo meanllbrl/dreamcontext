@@ -17,7 +17,7 @@ import { BASE_MODEL_OPTIONS, modelAlias } from '../../src/lib/model-list.js';
 import { KNOWN_SLEEP_MODELS } from '../../src/lib/setup-config.js';
 import { priceForModel, contextLimitFor } from '../../src/server/routes/agent-terminal.js';
 import {
-  FALLBACK_MODEL_CONFIG, MODEL_INSIGHTS, modelFamily,
+  FALLBACK_MODEL_CONFIG, MODEL_INSIGHTS, modelFamily, servedModelChoices,
   SMALL_WINDOW_MODEL as DASHBOARD_SMALL_WINDOW_MODEL,
 } from '../../dashboard/src/lib/agentComposer.js';
 
@@ -84,6 +84,28 @@ describe('model-facts — the single source', () => {
     expect(mirrorDrift(clone({ note: 'changed' }, 'opus')).join()).toContain('MODEL_INSIGHTS.opus');
     expect(mirrorDrift(clone({ alias: 'zeta' as never }, 'haiku')).length).toBeGreaterThan(0);
     expect(mirrorDrift(clone({ sleepOption: false }, 'sonnet')).join()).toContain('SLEEP_MODEL_OPTIONS');
+  });
+});
+
+describe('the served list wins; a constant is only first paint (model-listesi-abonelik D11)', () => {
+  it('servedModelChoices offers what the tool named, keeps a saved value, and falls back only before it arrives', () => {
+    const served = { ...FALLBACK_MODEL_CONFIG, models: [{ id: 'opus', label: 'Opus 5.6', resolvedId: 'claude-opus-5-6' }, { id: 'sonnet', label: 'Sonnet 5.5', resolvedId: 'claude-sonnet-5-5' }] };
+    expect(servedModelChoices(served, ['opus', 'sonnet', 'fable', 'haiku'])).toEqual(['opus', 'sonnet']);
+    // D9: a saved model the list no longer offers stays and is shown by name.
+    expect(servedModelChoices(served, ['opus'], 'fable')).toEqual(['opus', 'sonnet', 'fable']);
+    expect(servedModelChoices(FALLBACK_MODEL_CONFIG, ['opus', 'haiku'])).toEqual(['opus', 'haiku']);
+    expect(servedModelChoices(undefined, ['opus'], 'opus')).toEqual(['opus']);
+    // The sleep picker takes the exact ids the aliases run today.
+    expect(servedModelChoices(served, ['claude-opus-5-5'], '', (m) => m.resolvedId ?? null)).toEqual(['claude-opus-5-6', 'claude-sonnet-5-5']);
+  });
+
+  it('every settings picker reads the served list, never its constant alone', () => {
+    for (const rel of [
+      'dashboard/src/components/agents/AutomationDialog.tsx',
+      'dashboard/src/components/agents/identityFields.tsx',
+      'dashboard/src/components/settings/SleepSettings.tsx',
+      'dashboard/src/pages/SettingsPage.tsx',
+    ]) expect(read(rel), rel).toMatch(/servedModelChoices\(/);
   });
 });
 

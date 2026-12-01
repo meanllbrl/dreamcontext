@@ -530,7 +530,8 @@ function checkStatusSet(root: string, statuses: readonly StatusDef[]): CheckResu
   try { cfg = readSetupConfig(dirname(root)); } catch { /* no config — local backend */ }
   if (cfg?.taskBackend === 'clickup' && hasCustomStatuses(statuses)) {
     let listStatuses: string[] = [];
-    try { listStatuses = new SyncLedger(root).readListStatuses(); } catch { /* no ledger yet */ }
+    // The lenient status view: a diagnosis never moves or waits on a ledger file.
+    try { listStatuses = [...(new SyncLedger(root).peekSyncStatus().listStatuses ?? [])]; } catch { /* no ledger yet */ }
     if (listStatuses.length > 0) {
       // A declared status falls back to its PARENT's status, so it always lands.
       // Only a list missing even the parent's spellings is genuinely unmappable.
@@ -1168,6 +1169,7 @@ const NEVER_EVICT_SECTIONS: Record<NeverEvictSectionId, true> = {
   person: true,
   'task-override': true,
   'product-and-nudge': true,
+  'migration-waiting': true,
   awareness: true,
   marketing: true,
   'peer-mail': true,
@@ -1523,7 +1525,7 @@ export function checkTaskSyncQueue(root: string, now: number = Date.now()): Chec
   const NAME = 'Task sync queue';
   let ops: Array<{ slug?: string; ts?: number }>;
   try {
-    ops = new SyncLedger(root).readQueue();
+    ops = [...new SyncLedger(root).peekQueue()];
   } catch {
     return [];
   }

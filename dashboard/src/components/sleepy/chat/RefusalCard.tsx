@@ -4,7 +4,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { ToolBadge } from './atoms';
 import { CardHeader } from './molecules';
 import {
-  allowAnswer, allowedWaiting, callOf, declineAnswer, grantChoices, refusalItemsOf, rewriteAnswer, useOwnerAnswer, useSessionGrantItems, visibleText,
+  allowAnswer, allowedLineKey, allowedWaiting, callOf, declineAnswer, grantChoices, refusalItemsOf, rewriteAnswer, useOwnerAnswer, useSessionGrantItems, visibleText,
   type GrantChoices, type ShownCall, noAllowReasonKey } from '../super/ownerAnswer';
 
 /**
@@ -121,14 +121,18 @@ export function RefusalCard({ record, item, who, memberName, via = 'member-chat'
   const answer = useOwnerAnswer(record, item, via);
   const call = callOf(item);
   const choices = grantChoices(item, call, record);
+  // Allowed: by the record (any surface's Allow), or by this card's own press that landed before
+  // the record's mark arrives. Never the spent Allow again, locked (field 2026-11-26).
+  const pressed = answer.note === 'owner.answer.allowedRunning' || answer.note === 'owner.answer.allowedWaiting' ? answer.note : null;
+  const allowedLine = allowedWaiting(item) ? allowedLineKey(item) : pressed;
   return (
     <div className="chat-permcard" data-testid="refusal-card" data-item={item.id}>
       <CardHeader glyph="⛔" title={t('owner.answer.refusedTitle')} aside={call ? <ToolBadge name={call.tool} /> : undefined} />
-      {allowedWaiting(item) ? (
-        // Already allowed, waiting for its chat to open: the line and Open, never a second Allow.
+      {allowedLine ? (
+        // Already allowed (running now, or waiting for its chat): the line and Open, never a second Allow.
         <div className="chat-permcard-body">
           {call && <pre className="chat-permcard-raw" data-testid="grant-command">{visibleText(call.input, true)}</pre>}
-          <p className="chat-permcard-why" data-testid="grant-allowed">{t('owner.answer.allowedWaiting')}</p>
+          <p className="chat-permcard-why" data-testid="grant-allowed">{t(allowedLine)}</p>
           {onOpen && (
             <div className="chat-permcard-actions">
               <button type="button" className="chat-btn pill primary" data-testid="grant-open" onClick={onOpen}>{t('owner.answer.open')}</button>
@@ -157,7 +161,7 @@ export function RefusalCard({ record, item, who, memberName, via = 'member-chat'
           )}
         </div>
       )}
-      {answer.note && <p className="chat-permcard-explainer" data-testid="grant-note" style={{ padding: '0 var(--space-4) var(--space-4)' }}>{t(answer.note)}</p>}
+      {answer.note && !allowedLine && <p className="chat-permcard-explainer" data-testid="grant-note" style={{ padding: '0 var(--space-4) var(--space-4)' }}>{t(answer.note)}</p>}
     </div>
   );
 }

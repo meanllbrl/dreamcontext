@@ -1,4 +1,5 @@
 import { OpenInMainApp, useEmbed } from '../../embed/embedMode';
+import { Orb } from '../../core/Orb';
 import { useCallback } from 'react';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { useOwnerCardT } from '../../../context/I18nContext';
@@ -18,6 +19,7 @@ import { AppRequestCard } from './AppRequestCard';
 import { LearnedCard } from './LearnedCard';
 import { HtmlView, HtmlPending } from './HtmlView';
 import { InsightView } from './InsightView';
+import { VoiceCard } from './VoiceCard';
 import './ChatViews.css';
 
 /**
@@ -71,6 +73,8 @@ export function ChatBlockSegment({ segment, conversationId, session, report, pla
   switch (segment.kind) {
     case 'html':
       return <HtmlView html={segment.html} />;
+    case 'voice':
+      return <VoiceCard title={segment.title} text={segment.text} />;
     case 'view': {
       const sink = session ? (text: string) => postToSession(session, text) : report;
       return conversationId || sink
@@ -177,14 +181,12 @@ function ChatViewItem({ view, conversationId, report, session, placeKey }: {
 /** A still-open `dream-view` fence — its JSON payload has nothing legible to show
  *  mid-stream, so this stands in for it rather than showing nothing. (A `dream-html` gets
  *  `HtmlPending` instead, which can read the titles already written into its markup.) Same
- *  dots-and-pill shape as `WorkingIndicator`'s `.chat-working` (`overlays.css`), duplicated
+ *  orb-and-pill shape as `WorkingIndicator`'s `.chat-working` (`overlays.css`), duplicated
  *  locally so this file has no cross-file class dependency. */
 function PendingViewPill() {
   return (
     <div className="chat-view-pending" role="status" aria-live="polite">
-      <span className="chat-view-pending-dots" aria-hidden>
-        <span /><span /><span />
-      </span>
+      <Orb className="chat-view-pending-orb" />
       <span>Building a view…</span>
     </div>
   );

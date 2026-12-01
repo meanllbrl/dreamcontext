@@ -76,6 +76,7 @@ describe('the wave 4 fallback strings now have keys', () => {
   it('the English is the text the call site already falls back to', () => {
     const sites = [
       'dashboard/src/components/agents/AgentIdentityDialog.tsx',
+      'dashboard/src/components/agents/identityFields.tsx',
       'dashboard/src/components/agents/AgentProfilePanel.tsx',
       'dashboard/src/components/agents/AutomationDialog.tsx',
       'dashboard/src/pages/AiTeamPage.tsx',
@@ -102,6 +103,7 @@ describe('the wave 4 fallback strings now have keys', () => {
   it('no agent, automation or task call site still reads a key the strings file lacks', () => {
     const files = [
       'dashboard/src/components/agents/AgentIdentityDialog.tsx',
+      'dashboard/src/components/agents/identityFields.tsx',
       'dashboard/src/components/agents/AgentProfilePanel.tsx',
       'dashboard/src/components/agents/AutomationDialog.tsx',
       'dashboard/src/components/tasks/AssignToAgentComposer.tsx',
@@ -175,9 +177,16 @@ describe('New agent on a board presets that board as home', () => {
     // The alias page hands the board on with the create flow only; the modal presets it.
     const page = code(read('dashboard/src/pages/AiTeamPage.tsx'));
     expect(page).toMatch(/agentsFocus\.create && agentsFocus\.whiteboard \? \{ whiteboard: agentsFocus\.whiteboard \} : \{\}/);
+    // The Team window (plan ai-team-alt-ekranlar, Decision 13): the create request's board rides
+    // into the new-member draft and on to create.
     const modal = code(read('dashboard/src/components/aiteam/ManageMembersModal.tsx'));
-    expect(modal).toMatch(/focus\.create \? \{ start: 'blank', \.\.\.\(focus\.whiteboard \? \{ whiteboard: focus\.whiteboard \} : \{\}\) \}/);
-    expect(modal).toMatch(/whiteboard=\{creating\.whiteboard\}/);
+    expect(modal).toMatch(/newSeed\(focus\.global === true, focus\.whiteboard\)/);
+    expect(modal).toMatch(/whiteboard=\{slot\.whiteboard \?\? focus\.whiteboard\}/);
+    const model = code(read('dashboard/src/components/aiteam/teamWindowModel.ts'));
+    expect(model).toMatch(/\.\.\.\(detail\.whiteboard \? \{ whiteboard: detail\.whiteboard \} : \{\}\)/);
+    const newPage = code(read('dashboard/src/components/aiteam/NewMemberPage.tsx'));
+    expect(newPage).toMatch(/whiteboard: whiteboard \?\? ''/);
+    expect(newPage).toMatch(/create\.mutateAsync\(\{ \.\.\.draft, whiteboard: wb \|\| null \}\)/);
   });
 
   it('the dialog starts a new agent on that board, and a plain create stays blank', async () => {

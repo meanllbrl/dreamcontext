@@ -5,6 +5,7 @@ import { listMemberSupers, readSuperState, superIdOfMember, type SanitizeOpts } 
 import type { SuperMemberSummary, SuperState } from './types.js';
 import { isMainWork, memberTurnOrigin } from './inbox.js';
 import { readReadMarks, unseenReplies, type SuperReadMarks } from './read-marks.js';
+import { clipLine, firstLineOf } from './last-line.js';
 
 /**
  * The Ekip row's facts (plan-r10 1 "Who sees a member's work", 1f; `summary=1` `members`): one
@@ -44,7 +45,11 @@ export function summarizeMember(
   marks: SuperReadMarks | null = null,
   ownTurn: (sid: string) => boolean = ownerTurnRuns,
 ): SuperMemberSummary {
-  const base: SuperMemberSummary = { slug, global: facts.global, enabled: facts.enabled, ownerWorking: 0, asking: false, approval: facts.approval, unread: 0, superOnly: false, lastAt: 0, pending: 0 };
+  const stored = marks?.lastLine?.text ? clipLine(marks.lastLine.text) : null;
+  const base: SuperMemberSummary = {
+    slug, global: facts.global, enabled: facts.enabled, ownerWorking: 0, asking: false, approval: facts.approval, unread: 0, superOnly: false, lastAt: 0, pending: 0,
+    ...(stored ? { lastLine: stored } : {}),
+  };
   if (!s) return base;
   // What waits for the member's Super to be attached (plan-r10 1): main's requests and replies
   // the pump has not carried yet. A spawn signal for the window, never part of the owner's count.
@@ -59,8 +64,12 @@ export function summarizeMember(
   // A refused call or a stall is his whoever's job it was (uye-bildirim K2, K6): only he can allow
   // it or say it is not needed, so a job main gave counts too.
   const ownerOnly = (q: SuperState['queue'][number]) => q.kind === 'owner' && (q.wait?.kind === 'refusal' || q.wait?.kind === 'stalled');
-  const asking = s.queue.some((q) => q.state !== 'done' && (ownerPermission(q) || ownerOnly(q) || (!isMain(q.workOrigin) && !isMain(childOrigin(q.sessionId))
-    && (q.kind === 'permission' || q.kind === 'owner' || q.state === 'escalated' || (q.kind === 'question' && q.direct === true)))));
+  const askingOf = (q: SuperState['queue'][number]) => q.state !== 'done' && (ownerPermission(q) || ownerOnly(q) || (!isMain(q.workOrigin) && !isMain(childOrigin(q.sessionId))
+    && (q.kind === 'permission' || q.kind === 'owner' || q.state === 'escalated' || (q.kind === 'question' && q.direct === true))));
+  const asking = s.queue.some(askingOf);
+  // An open owner-facing question's first line wins over the stored reply line (C8), as the
+  // phone's live line does. A permission has no owner text: the reply line stays.
+  const askLine = firstLineOf(s.queue.find((q) => askingOf(q) && q.ownerText)?.ownerText);
   // Unread = the member's replies he has not seen, the one rule its stage clears (`seen`). A
   // finished child is no message of its own: the member's turn that reports it is the reply. It
   // used to count by its `seenAt`, which nothing has written since the window dropped the agenda's
@@ -82,6 +91,7 @@ export function summarizeMember(
     superOnly: mainOpen && ownerWorking === 0 && !asking,
     lastAt: times.length ? Math.max(0, ...times) : 0,
     pending,
+    ...(askLine ? { lastLine: askLine } : {}),
   };
 }
 

@@ -33,6 +33,7 @@ import {
 } from '../../lib/auto-sleep.js';
 import { runAutoSleep, cancelAutoSleep } from '../../lib/auto-sleep-runner.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
+import { isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import { acquireFileLock, releaseFileLock } from '../../lib/file-lock.js';
 import { withSleepStateLock } from '../../lib/sleep-state-lock.js';
 import { runBrainSync } from '../../lib/git-sync/sync-engine.js';
@@ -44,7 +45,7 @@ import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
 import { embeddingCacheUsable } from '../../lib/embeddings/store.js';
 import { recallCloudStatus } from '../../lib/recall-cloud-config.js';
 import { spawnCloudIndexRefresh } from '../../lib/recall-cloud-index-spawn.js';
-import { findClaudeBin } from '../../lib/claude-path.js';
+import { claudeInstalled } from '../../lib/claude-launch.js';
 import { envTextTool } from '../../lib/tool-text.js';
 import { agentSessionOf } from '../../lib/agent-filing-guard.js';
 import { registerRecallCloudCommands } from './recall-cloud.js';
@@ -676,7 +677,9 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
   try {
     const cfg = readSetupConfig(dirname(root));
     if (!cfg?.brainRepo?.autoSync) return;
-    const result = await runBrainSync({ cwd: root, mode: 'auto' });
+    // The background child: nobody is there to run /dream-sync, so a note a teammate also changed
+    // is merged here and one that cannot be is backed out, never left open (owner, 2026-11-25).
+    const result = await runBrainSync({ cwd: root, mode: 'auto', headless: true, autoResolve: true });
     renderBrainSyncResult(result);
     if (result.action === 'awaiting-agent' || result.action === 'already-awaiting-agent') {
       warn('Brain sync paused on a team merge — run /dream-sync to reconcile (it will resume or continue as needed).');
@@ -806,6 +809,15 @@ export function registerSleepCommand(program: Command): void {
     .option('--json', 'Emit as JSON (suppresses the human-readable lines below)')
     .action(async (opts: { deep?: boolean; force?: boolean; json?: boolean }) => {
       const root = ensureContextRoot();
+      // Sleep is the Super's (or the owner's) job: a child the Super delegated is refused, kindly.
+      if (isDelegatedSuperChild(root, [process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID])) {
+        error(
+          'This session is a Super Agent child: sleep is not its job.',
+          'The Super Agent (or the owner) consolidates the brain. Do the brief you were given and report in your last reply; do not run `sleep start`.',
+        );
+        process.exitCode = 1;
+        return;
+      }
       // --json mirrors the `automations tick --json` convention elsewhere in
       // this CLI: suppress the human-readable success/info/warn lines below and
       // emit exactly one JSON object at the end, so a script parsing stdout
@@ -908,11 +920,12 @@ export function registerSleepCommand(program: Command): void {
           state.pendingMigrationNotices = codeNotices;
         }
 
-        // Surface pending agent task instructions
-        for (const pat of migResult.pendingAgentTasks) {
+        // Due agent work runs in its OWN session (the Super's migration child),
+        // never inside the sleep flow: one pointer line, no specialist dispatched.
+        if (migResult.pendingAgentTasks.length > 0) {
+          const titles = migResult.pendingAgentTasks.map((p) => p.agentTask.title).join('; ');
           say.info(
-            `Migration ${pat.version} has a pending agent task (${pat.agentTask.id}). ` +
-            `Run \`dreamcontext migrations pending\` for instructions.`,
+            `Migration work is waiting: ${titles}. It runs in its own session (dreamcontext migrations pending).`,
           );
         }
 
@@ -995,6 +1008,14 @@ export function registerSleepCommand(program: Command): void {
         } catch { appFindings = []; }
         if (appFindings.length) {
           say.info(`App findings waiting: app_findings=${appFindings.map((a) => a.slug).join(',')} (${appFindings.map((a) => `${a.slug}: ${a.count}`).join(', ')}). Fire sleep-product.`);
+        }
+
+        // Pictures (task hafiza-resimleri…): the cycle's transcripts are read in the background
+        // (`media scan`): every picture recorded, new ones described once, the owner's explicit
+        // approvals the agent missed applied. Deterministic, no specialist; never blocks the cycle.
+        if (state.sessions.some((s) => s.transcript_path)) {
+          const { spawnMediaCommand } = await import('../../lib/media/caption.js');
+          if (spawnMediaCommand(root, ['scan'])) say.info('Pictures: this cycle\'s sessions are being scanned in the background (`dreamcontext media list` shows the records).');
         }
 
         // The task-filing rules learned from the owner's objections, and the objections no
@@ -1613,7 +1634,7 @@ export function registerSleepCommand(program: Command): void {
         const mode = resolveRecallMode(root);
         const judged = (mode === 'haiku' || mode === 'hybrid') && process.env.DREAMCONTEXT_RECALL_JUDGE !== 'off'
           && envTextTool() === null && agentSessionOf(process.env) !== 'codex' && agentSessionOf(process.env) !== 'brain-mcp'
-          && findClaudeBin() !== null;
+          && claudeInstalled();
         if (judged) {
           const { writeWhenLines } = await import('../../lib/when-lines.js');
           const w = await writeWhenLines(root);
@@ -1825,7 +1846,7 @@ export function registerSleepCommand(program: Command): void {
       console.log(chalk.dim('  What you just approved: the specialist model/effort map, the per-cycle task cap,'));
       console.log(chalk.dim('  the trigger, and the current contents of the sleep agent files.'));
       console.log(chalk.dim('  If any of those change, auto sleep PAUSES and asks you to re-approve.'));
-      console.log(chalk.dim(`  With defaults this runs at most ~3 cycles on the busiest day; each runs up to five specialists.`));
+      console.log(chalk.dim(`  With defaults this runs at most ~3 cycles on the busiest day; each runs up to four specialists.`));
       console.log(chalk.dim('  This setting is machine-local — it never rides to teammates.'));
     });
 
@@ -1923,10 +1944,14 @@ export function registerSleepCommand(program: Command): void {
   sleep
     .command('auto-run', { hidden: true })
     .description('INTERNAL: run one background consolidation now (spawned detached by the Stop hook)')
-    .option('--tool <tool>', 'codex or antigravity: run the cycle on that tool (docs/tool-parity.md)')
+    .option('--tool <tool>', 'a registered tool (gemini, codex; antigravity is an alias of gemini): run the cycle on that tool (docs/tool-parity.md)')
     .action(async (o: { tool?: string }) => {
       const root = ensureContextRoot();
-      const res = await runAutoSleep(root, o.tool === 'codex' || o.tool === 'antigravity' ? { tool: o.tool } : {});
+      // Any registered id or stored id goes through (plan gemini-esitlik D2); an unknown one is
+      // passed as it is, so the runner refuses it with the reason instead of running Claude.
+      const { resolveToolId } = await import('../../lib/agent-runtime/index.js');
+      const tool = o.tool ? resolveToolId(o.tool) ?? o.tool : null;
+      const res = await runAutoSleep(root, tool ? { tool } : {});
       if (!res.started) process.exitCode = 1;
     });
 }
@@ -1947,6 +1972,31 @@ export function resolveRecallMode(root: string): RecallMode {
   const env = process.env.DREAMCONTEXT_RECALL_MODE;
   if (env && (RECALL_MODES as readonly string[]).includes(env)) return env as RecallMode;
   return readSleepState(root).recall_mode ?? 'haiku';
+}
+
+/** Whether the question field is on when a vault sets nothing (off until the exam shows a gain). */
+export const RECALL_QUESTIONS_DEFAULT = false;
+
+/**
+ * Whether judged recall's keyword search also matches each file's "needed when" lines (the question
+ * field). `DREAMCONTEXT_RECALL_QUESTIONS=1|0` wins, else the vault's `.sleep.json` `recall_questions`,
+ * else {@link RECALL_QUESTIONS_DEFAULT}.
+ */
+export function recallQuestionsOn(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = env.DREAMCONTEXT_RECALL_QUESTIONS;
+  if (v === '1' || v === 'on') return true;
+  if (v === '0' || v === 'off') return false;
+  try {
+    const s = readSleepState(root).recall_questions;
+    if (typeof s === 'boolean') return s;
+  } catch { /* unreadable state: the default */ }
+  return RECALL_QUESTIONS_DEFAULT;
+}
+
+/** The question field's weight: `DREAMCONTEXT_RECALL_QUESTIONS_WEIGHT` when a number in (0, 10], else QUESTION_WEIGHT. */
+export function recallQuestionsWeight(env: NodeJS.ProcessEnv = process.env, fallback: number): number {
+  const n = Number(env.DREAMCONTEXT_RECALL_QUESTIONS_WEIGHT);
+  return Number.isFinite(n) && n > 0 && n <= 10 ? n : fallback;
 }
 
 export function registerRecallCommand(program: Command): void {
@@ -2019,6 +2069,33 @@ export function registerRecallCommand(program: Command): void {
       state.recall_mode = 'hybrid';
       writeSleepState(root, state);
       success('Recall mode set to hybrid — BM25 + dense RRF fusion (experimental; falls back to BM25 if the embedding model is unavailable)');
+    });
+
+  recall
+    .command('questions [action]')
+    .description('The question field: judged recall also searches each file\'s "needed when" lines (on | off | fill | status; default status)')
+    .action(async (action?: string) => {
+      const root = ensureContextRoot();
+      const a = action ?? 'status';
+      if (a === 'on' || a === 'off') {
+        const state = readSleepState(root);
+        state.recall_questions = a === 'on';
+        writeSleepState(root, state);
+        success(`Recall question field ${a}`);
+        return;
+      }
+      const { readWhenLines, vaultIdOf, pendingDocs, runWhenLinesWriter } = await import('../../lib/when-lines.js');
+      const { buildCorpusCached } = await import('../../lib/recall-corpus-cache.js');
+      if (a === 'fill') {
+        const r = await runWhenLinesWriter(root, { log: (l) => info(l) });
+        if (r.stopped === 'locked') warn('Another writer is running for this vault.');
+        if (r.stopped === 'daily_cap') warn('Stopped at the daily spend ceiling; run it again tomorrow.');
+        return;
+      }
+      if (a !== 'status') { warn(`Unknown action: ${a} (on | off | fill | status)`); process.exitCode = 1; return; }
+      const pending = pendingDocs(buildCorpusCached(root), readWhenLines(vaultIdOf(root))).length;
+      console.log(header('Recall question field'));
+      console.log(`  ${recallQuestionsOn(root) ? chalk.green('on') : chalk.dim('off')}; ${pending} file(s) without lines for their current version (\`dreamcontext recall questions fill\`)`);
     });
 
   registerRecallCloudCommands(recall, {

@@ -54,7 +54,7 @@ beforeEach(async () => {
   reg._resetChatRegistry(); resetWindowControl(); _resetTelegramAsks(); _resetOwnerQuestions();
   tg = new FakeTelegram(); tg.addBot(TOKEN, 'acme_super_bot');
   handsfreeOn = true;
-  hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: vault, contextRoot: root }], injectorWaitMs: 300, handsfree: { streamsTo: () => false, isOn: () => handsfreeOn } });
+  hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: vault, contextRoot: root }], injectorWaitMs: 300, handsfree: { streamsTo: () => false, isOn: () => handsfreeOn } });
   unwire = wireTelegramAsks(hub);
   await hub.start();
   const start = await hub.beginPairing({ scope: scopeOfContextRoot(root), target: 'super', token: TOKEN, projectName: vault, contextRoot: root });
@@ -124,9 +124,10 @@ describe('a Telegram turn that only asked (owner report 2026-11-09)', () => {
     await new Promise((r) => setTimeout(r, 150));
     expect(tg.delivered.some((t) => t.includes('üç seçenek çizdim'))).toBe(true);
     expect(tg.delivered.some((t) => t.includes('seçimini bekliyorum'))).toBe(false);
-    // The order on his phone: the line, then the card, nothing after it.
-    const lineAt = tg.calls.findIndex((c) => String(c.params.text ?? '').includes('üç seçenek'));
-    expect(lineAt).toBeLessThan(tg.calls.indexOf(buttonMsg('Büyük rakam')));
+    // On his phone the line is the card's finding, inside its one message (owner 2026-11-25:
+    // "sorunun bilgisi yukarıda kalıyor"), never a bubble above it; nothing after it.
+    expect(tg.delivered.filter((t) => t.includes('üç seçenek çizdim'))).toHaveLength(1);
+    expect(String(buttonMsg('Büyük rakam').params.text)).toContain('üç seçenek çizdim');
     // His next message opens a new turn: its short answer goes.
     tg.push(TOKEN, textUpdate(OWNER, 'bir de kitap detayı?'));
     await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });

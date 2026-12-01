@@ -19,7 +19,7 @@ import {
   INSTANCE_PRIMARY_ID, InstanceAccountError, getInstanceAccount, instanceLimitsFor, listInstanceAccounts, newInstanceAccountId,
   noteInstanceAccount, readInstanceUsage, removeInstanceAccount, reorderInstanceAccounts, type InstanceTool,
 } from '../../lib/instance-accounts.js';
-import { instanceSpawnAccount, probeInstanceReading } from '../../lib/tool-switch.js';
+import { instanceSpawnAccount, probeInstanceReading, type AccountTool } from '../../lib/tool-switch.js';
 import type { UsageLimitWire } from '../../lib/claude-usage.js';
 
 /**
@@ -59,7 +59,7 @@ function sendAccountError(res: ServerResponse, err: unknown): void {
 /** One Codex account as Settings and the composer chip draw it. Built field by field. */
 export interface ToolAccountWire {
   id: string;
-  tool: 'codex' | InstanceTool;
+  tool: AccountTool;
   email: string;
   planType: string;
   isPrimary: boolean;

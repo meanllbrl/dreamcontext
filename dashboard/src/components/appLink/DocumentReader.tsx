@@ -119,6 +119,10 @@ export interface DocumentReaderProps {
   desktop?: boolean;
   /** A web page reports its own width (lib/pageFit.ts): the host's card takes it. */
   onPageFit?: (width: number) => void;
+  /** A picture drawn small (a stage tile, a filmstrip slot, a floating card): the longest side in
+   *  image pixels it needs, so the server sends a downscaled copy (`agentFileUrl`'s `thumb`).
+   *  A host that zooms or goes full screen leaves it out and gets the original. */
+  thumb?: number;
 }
 
 const CONTEXT_PREFIX = '_dream_context/';
@@ -158,7 +162,7 @@ function useText(): (key: string, fallback: string) => string {
 
 export function DocumentReader({
   path, onOpen, onClose, embedded = false, onWikilink, vaultReads = false, hostFileActions = false,
-  variant = 'default', allowAbsolute = false, zoomBridge = false, fill = false, desktop = false, onPageFit,
+  variant = 'default', allowAbsolute = false, zoomBridge = false, fill = false, desktop = false, onPageFit, thumb,
 }: DocumentReaderProps) {
   const api = useApi();
   const { vault } = useVault();
@@ -227,7 +231,7 @@ export function DocumentReader({
           </button>
         </p>
       )}
-      {media ? <ViewerMedia key={path} path={path} kind={media} vaultReads={vaultReads} />
+      {media ? <ViewerMedia key={path} path={path} kind={media} vaultReads={vaultReads} thumb={media === 'image' ? thumb : undefined} />
         : kind === 'html' ? (
           <HtmlPage key={path} path={path} embedded={embedded} vaultReads={vaultReads} fileActions={embedded && !hostFileActions} zoomBridge={zoomBridge} fill={fill} desktop={desktop} onPageFit={onPageFit} />
         ) : (
@@ -238,7 +242,7 @@ export function DocumentReader({
 }
 
 /** A picture, clip or recording opened on its own. */
-function ViewerMedia({ path, kind, vaultReads }: { path: string; kind: 'image' | 'video' | 'audio'; vaultReads: boolean }) {
+function ViewerMedia({ path, kind, vaultReads, thumb }: { path: string; kind: 'image' | 'video' | 'audio'; vaultReads: boolean; thumb?: number }) {
   const { vault } = useVault();
   const [failed, setFailed] = useState(false);
   // Consent changes what the server answers, so a granted file is requested again.
@@ -246,7 +250,7 @@ function ViewerMedia({ path, kind, vaultReads }: { path: string; kind: 'image' |
   // The vault route serves raster pictures and clips, never an SVG (see graph.ts), so an SVG
   // keeps the file route.
   const inVault = path.toLowerCase().endsWith('.svg') ? null : vaultPath(path, vaultReads);
-  const base = inVault ? graphContentUrl(vault, inVault, { raw: true }) : agentFileUrl(vault, path, { raw: true });
+  const base = inVault ? graphContentUrl(vault, inVault, { raw: true }) : agentFileUrl(vault, path, { raw: true, thumb });
   const src = reload ? `${base}&reload=${reload}` : base;
   if (failed) {
     return <FileUnavailable src={src} kind={kind} onGranted={() => { setFailed(false); setReload((n) => n + 1); }} />;

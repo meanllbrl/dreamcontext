@@ -1,3 +1,4 @@
+import { DESIGN_KIND, DESIGN_KIND_KEY, isDesignBoard } from './design.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -8,17 +9,18 @@ import { slugify } from '../id.js';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
 import { safeChildPath } from '../../server/safe-path.js';
 import { emptyWhiteboard, parseWhiteboard, serializeWhiteboard, sortElements, type Whiteboard } from './format.js';
-import { stripTombstones } from './merge.js';
-import { FOLDER_DEPTH, FOLDER_SEP, foldGroup, folderParts, isValidWhiteboardSlug, parseGroupInput, readGroup, topFolder, validateElement } from './validate.js';
+import { expireLedger, hasPrunable, pruneTombstones, stripTombstones, unionLedgers } from './merge.js';
+import { FOLDER_SEP, GROUP_PATH_MAX, foldGroup, folderParts, groupLength, isValidWhiteboardSlug, parentFolder, parseGroupInput, readGroup, validateElement } from './validate.js';
 import {
   WhiteboardConflictError,
   WhiteboardCorruptError,
   WhiteboardLockError,
   WhiteboardNotFoundError,
+  WhiteboardTooLargeError,
   WhiteboardValidationError,
 } from './errors.js';
 import type { WhiteboardElement } from './widgets.js';
-import { renameInGroupOrder } from './group-order.js';
+import { readGroupsFile, renameInGroupOrder } from './group-order.js';
 import { realPath } from '../real-path.js';
 
 /**
@@ -151,6 +153,11 @@ export function whiteboardRev(root: string, slug: string): string {
   return rev;
 }
 
+/** The board file's size in bytes (what a git push carries; GitHub's file limit applies to it). */
+export function whiteboardBytes(root: string, slug: string): number {
+  return statSync(resolveWhiteboardPath(root, slug).file).size;
+}
+
 // ─── fractional indices ───────────────────────────────────────────────────
 
 /**
@@ -188,6 +195,8 @@ export interface WhiteboardSummary {
   isDefault?: true;
   /** The explorer group the board sits in (frontmatter `group`, read with `readGroup`). */
   group?: string;
+  /** `design` on a design board (frontmatter `kind: design`, C11); absent on a plain board. */
+  kind?: 'design';
 }
 
 export interface ReadWhiteboard {
@@ -272,6 +281,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
         description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
         elements: board.elements.filter((e) => e.isDeleted !== true).length,
         ...(readGroup(board.frontmatter.group) ? { group: readGroup(board.frontmatter.group) as string } : {}),
+        ...(isDesignBoard(board.frontmatter) ? { kind: 'design' as const } : {}),
       };
     } catch (err) {
       summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message };
@@ -289,7 +299,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
 }
 
 /** What a list row reads out of the board's bytes; the rest comes from the folder and a stat. */
-type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group'>;
+type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group' | 'kind'>;
 
 /**
  * A board's list row, cached by mtime + size like {@link whiteboardRev}: the dashboard re-pulls
@@ -313,7 +323,7 @@ export function createWhiteboard(
   root: string,
   name: string,
   description = '',
-  opts: { group?: string | null; by?: GroupAuthor } = {},
+  opts: { group?: string | null; by?: GroupAuthor; design?: boolean } = {},
 ): { slug: string; path: string } {
   const display = name.trim();
   if (!display) throw new WhiteboardValidationError('a whiteboard needs a name');
@@ -338,6 +348,7 @@ export function createWhiteboard(
     const file = join(dir, `${slug}${BOARD_SUFFIX}`);
     const board = emptyWhiteboard(display, description);
     if (group) board.frontmatter = { ...board.frontmatter, group, [GROUP_BY_KEY]: opts.by ?? 'owner' };
+    if (opts.design) board.frontmatter = { ...board.frontmatter, [DESIGN_KIND_KEY]: DESIGN_KIND };
     writeFileSync(file, serializeWhiteboard(board), { encoding: 'utf-8', flag: 'wx' });
     return { slug, path: file };
   }
@@ -405,6 +416,21 @@ export interface MutateOptions {
    * record is appended only for a write that landed and no other write can slip between them.
    */
   onCommitted?: (result: MutateResult) => void;
+  /**
+   * Refuse (413, nothing written) a write that GROWS the board past this many bytes by more than
+   * `growSlack` (default 0). A write that keeps or shrinks the size, or barely grows a board
+   * already over it (a moved shape's longer number), still lands: a big board stays editable.
+   */
+  maxBytes?: number;
+  growSlack?: number;
+  /**
+   * Runs inside the board's lock after the new bytes are built and checked, BEFORE the rename,
+   * only when something changes. A throw here writes nothing (the guest-change record is written
+   * here first, so a board change without its undo record never lands).
+   */
+  beforeRename?: (next: Whiteboard, out: string) => void;
+  /** The clock tombstones are aged by (tests). */
+  now?: number;
 }
 
 export interface MutateResult {
@@ -414,11 +440,74 @@ export interface MutateResult {
   before: string;
   /** False when the serialized result equalled the bytes on disk and nothing was written. */
   changed: boolean;
+  /** How many old tombstones this write dropped from the file (merge.ts `pruneTombstones`). */
+  purged: number;
 }
 
 /** An element's identity, `version:versionNonce`: the one test of "touched" (merge, quick edit, undo). */
 export function identityKey(el: WhiteboardElement): string {
   return `${el.version}:${typeof el.versionNonce === 'number' ? el.versionNonce : 0}`;
+}
+
+/**
+ * Tombstones do not pile up forever (a large real board was 8796 of 9650 elements): every write
+ * drops the day-old ones it did not itself touch ({@link pruneTombstones}) and records each id and
+ * version in the board's purge ledger, so a stale copy of one is refused by the merge instead of
+ * coming back; ledger entries leave after a week. A deletion an Undo can still take back (a quick
+ * edit or a guest round not undone) keeps its tombstone: the undo restores over it.
+ * Returns how many tombstones left.
+ */
+function purgeOldTombstones(root: string, slug: string, board: Whiteboard, now: number, before: ReadonlyMap<string, string>): number {
+  let dropped = 0;
+  let ledger = board.purged ?? {};
+  if (hasPrunable(board.elements, { now, before })) {
+    const pruned = pruneTombstones(board.elements, { now, before, keep: undoPins(root, slug) });
+    if (pruned.dropped) {
+      board.elements = pruned.elements;
+      ledger = unionLedgers(ledger, pruned.purged);
+      dropped = pruned.dropped;
+    }
+  }
+  ledger = expireLedger(ledger, now);
+  if (Object.keys(ledger).length) board.purged = ledger;
+  else delete board.purged;
+  return dropped;
+}
+
+/**
+ * Every element an Undo still on offer would put back (`changed` of a quick edit or guest round
+ * not undone). Read raw here, not through quick-edit.ts or guest-journal.ts (they import this
+ * file); an unreadable record pins nothing, and a superset only keeps a tombstone longer.
+ */
+function undoPins(root: string, slug: string): Set<string> {
+  const pins = new Set<string>();
+  const add = (rec: unknown, open: (r: Record<string, unknown>) => boolean) => {
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
+    const r = rec as Record<string, unknown>;
+    if (!open(r) || !Array.isArray(r.changed)) return;
+    for (const id of r.changed) if (typeof id === 'string') pins.add(id);
+  };
+  try {
+    const file = quickJournalPath(root, slug);
+    if (existsSync(file)) {
+      for (const line of readFileSync(file, 'utf-8').split('\n')) {
+        if (!line.trim()) continue;
+        try { add(JSON.parse(line), (r) => r.undone !== true); } catch { /* skipped */ }
+      }
+    }
+  } catch { /* a refused journal path pins nothing */ }
+  try {
+    const dir = guestJournalDir(root);
+    if (existsSync(dir)) {
+      for (const name of readdirSync(dir)) {
+        if (!name.startsWith(`${slug}.`) || !name.endsWith('.json')) continue;
+        const m = /^([A-Za-z0-9]{12})\.(\d{1,7})$/.exec(name.slice(slug.length + 1, -'.json'.length));
+        if (!m) continue;
+        try { add(JSON.parse(readFileSync(guestRecordPath(root, slug, m[1], Number(m[2])), 'utf-8')), (r) => r.undoneAt === null || r.undoneAt === undefined); } catch { /* skipped */ }
+      }
+    }
+  } catch { /* a refused records folder pins nothing */ }
+  return pins;
 }
 
 /**
@@ -455,31 +544,24 @@ export async function mutateWhiteboard(
       if (before.get(el.id) !== identityKey(el)) validateElement(el, { selfOrigin: opts.selfOrigin });
     }
     next.elements = stripTombstones(next.elements);
+    const purged = purgeOldTombstones(root, slug, next, opts.now ?? Date.now(), before);
 
+    // serializeWhiteboard proves by round trip that the bytes read back as exactly this board
+    // (G11: a label holding its own `## Drawing` + json fence is refused there, for every writer).
     const out = serializeWhiteboard(next);
     const beforeRev = sha1(raw);
     if (out === raw) {
-      const same: MutateResult = { board: current, rev: beforeRev, before: beforeRev, changed: false };
+      const same: MutateResult = { board: current, rev: beforeRev, before: beforeRev, changed: false, purged: 0 };
       opts.onCommitted?.(same);
       return same;
     }
-    // Guard against ever writing something this module cannot read back — or reads back as a
-    // different board: a text label holding its own `## Drawing` + json fence is found ahead of
-    // the real block (format.ts), so the parsed-back elements must be the ones being written.
-    let readBack: Whiteboard;
-    try {
-      readBack = parseWhiteboard(out);
-    } catch (err) {
-      throw new WhiteboardCorruptError(`refusing to write a board that would not parse: ${(err as Error).message}`);
+    if (opts.maxBytes !== undefined) {
+      const outBytes = Buffer.byteLength(out, 'utf-8');
+      if (outBytes > opts.maxBytes && outBytes - Buffer.byteLength(raw, 'utf-8') > (opts.growSlack ?? 0)) {
+        throw new WhiteboardTooLargeError(`the board would be ${outBytes} bytes (max ${opts.maxBytes})`);
+      }
     }
-    const written = sortElements(next.elements).map((e) => e.id);
-    const parsedIds = readBack.elements.map((e) => e.id);
-    if (parsedIds.length !== written.length || parsedIds.some((id, i) => id !== written[i])) {
-      throw new WhiteboardCorruptError(
-        `refusing to write a board that reads back as ${parsedIds.length} element(s) instead of ${written.length}; `
-        + 'a text label probably contains a "## Drawing" heading and a json fence',
-      );
-    }
+    opts.beforeRename?.(next, out);
     const tmp = join(dir, `.${slug}${BOARD_SUFFIX}.${process.pid}.${Date.now()}.tmp`);
     try {
       writeFileSync(tmp, out, 'utf-8');
@@ -488,7 +570,7 @@ export async function mutateWhiteboard(
       rmSync(tmp, { force: true });
       throw err;
     }
-    const done: MutateResult = { board: parseWhiteboard(out), rev: sha1(out), before: beforeRev, changed: true };
+    const done: MutateResult = { board: parseWhiteboard(out), rev: sha1(out), before: beforeRev, changed: true, purged };
     opts.onCommitted?.(done);
     return done;
   } finally {
@@ -551,20 +633,20 @@ function pickSpelling(votes: Map<string, number>): string | null {
  * `ignore` (a folder being renamed away) never votes either.
  */
 export function adoptGroupSpelling(root: string, name: string, skip: string | null, ignore?: (b: WhiteboardSummary) => boolean): string {
-  const [top, sub] = folderParts(name);
-  const topKey = foldGroup(top);
-  const subKey = sub === undefined ? null : foldGroup(sub);
-  const topVotes = new Map<string, number>();
-  const subVotes = new Map<string, number>();
+  // Level by level, at any depth: level i takes the spelling most boards whose path matches the
+  // name's first i+1 parts (by fold) carry; a level no board has keeps the spelling given.
+  const parts = folderParts(name);
+  const keys = parts.map(foldGroup);
+  const votes = parts.map(() => new Map<string, number>());
   for (const b of listWhiteboards(root)) {
     if (b.slug === skip || !b.group || ignore?.(b)) continue;
-    const [bTop, bSub] = folderParts(b.group);
-    if (foldGroup(bTop) !== topKey) continue;
-    topVotes.set(bTop, (topVotes.get(bTop) ?? 0) + 1);
-    if (subKey !== null && bSub !== undefined && foldGroup(bSub) === subKey) subVotes.set(bSub, (subVotes.get(bSub) ?? 0) + 1);
+    const bParts = folderParts(b.group);
+    for (let i = 0; i < parts.length && i < bParts.length; i += 1) {
+      if (foldGroup(bParts[i]) !== keys[i]) break;
+      votes[i].set(bParts[i], (votes[i].get(bParts[i]) ?? 0) + 1);
+    }
   }
-  const t = pickSpelling(topVotes) ?? top;
-  return sub === undefined ? t : `${t}${FOLDER_SEP}${pickSpelling(subVotes) ?? sub}`;
+  return parts.map((p, i) => pickSpelling(votes[i]) ?? p).join(FOLDER_SEP);
 }
 
 export interface SetGroupOptions {
@@ -639,14 +721,14 @@ function inFolder(group: string, key: string): boolean {
 }
 
 /**
- * Rename a folder, or move it (owner, 2026-11-13: folders two levels deep). Every board in the
- * folder AND in its sub-folders moves with it: "Pazarlama" -> "Marketing" takes
- * "Pazarlama/Reklamlar" to "Marketing/Reklamlar". `to` may name a top folder or a sub-folder
- * ("Pazarlama/Reklamlar" -> "Ürün" makes it a top folder; "Funnel" -> "Pazarlama/Funnel" makes it
- * a sub-folder). `to: null` deletes the folder and nothing else: its own boards come out one
- * level (a sub-folder's into its parent, a top folder's to no folder) and a top folder's
- * sub-folders become top folders. A move that would make a third level is refused before any
- * board is touched.
+ * Rename a folder, or move it into any other folder (folders nest as deep as the owner likes).
+ * Every board in the folder AND in its sub-folders moves with it: "Pazarlama" -> "Marketing"
+ * takes "Pazarlama/Reklamlar" to "Marketing/Reklamlar". `to` may name a top folder or a folder
+ * at any depth ("Pazarlama/Reklamlar" -> "Ürün" makes it a top folder; "Funnel" ->
+ * "Pazarlama/Funnel" puts it inside). `to: null` deletes the folder and nothing else: its
+ * contents come out one level, into the folder it sat in (a top folder's boards to no folder,
+ * its sub-folders become top folders). A move into itself, or one that would make any path
+ * longer than {@link GROUP_PATH_MAX}, is refused before any board is touched.
  *
  * The new name is resolved ONCE, before any board is touched: a case-, accent- or ı-only change
  * ("Satis" -> "Satış") is taken as typed, and only a name that folds to a DIFFERENT existing
@@ -667,20 +749,25 @@ export async function renameWhiteboardGroup(
   const key = foldGroup(source);
   const boards = listWhiteboards(root).filter((b) => b.group && inFolder(b.group, key));
   const sourceDepth = folderParts(source).length;
-  const hasSubs = boards.some((b) => folderParts(b.group as string).length > sourceDepth);
-  if (asked !== null && folderParts(asked).length + (hasSubs ? 1 : 0) > FOLDER_DEPTH) {
-    throw new WhiteboardValidationError(`'${source}' has sub-folders, so it cannot go inside another folder (folders are two levels deep)`);
-  }
   if (asked !== null && inFolder(asked, key) && foldGroup(asked) !== key) {
     throw new WhiteboardValidationError(`'${source}' cannot go inside itself`);
+  }
+  if (asked !== null) {
+    // Every path under the folder moves with it: its boards' and its empty folders' alike.
+    const below = [...boards.map((b) => b.group as string), ...readGroupsFile(root).empty.filter((g) => inFolder(g, key))];
+    const longest = Math.max(0, ...below.map((g) => groupLength(folderParts(g).slice(sourceDepth).join(FOLDER_SEP))));
+    if (groupLength(asked) + (longest > 0 ? longest + 1 : 0) > GROUP_PATH_MAX) {
+      throw new WhiteboardValidationError(`moving '${source}' there would make a folder path longer than ${GROUP_PATH_MAX} characters`);
+    }
   }
   // The new spelling, against folders other than the one being renamed (a case-only change is taken as typed).
   const target = asked !== null && foldGroup(asked) !== key
     ? adoptGroupSpelling(root, asked, null, (b) => !!b.group && inFolder(b.group, key))
     : asked;
-  // The parent a deleted sub-folder's own boards fall into, in the spelling the boards under it
-  // carry (the sub-folder's own boards vote too: they carry the parent's spelling).
-  const parent = sourceDepth > 1 ? adoptGroupSpelling(root, topFolder(source), null) : null;
+  // The folder a deleted folder's contents fall into, in the spelling the boards under it carry
+  // (the deleted folder's own boards vote too: they carry the parent's spelling).
+  const up = parentFolder(source);
+  const parent = up !== null ? adoptGroupSpelling(root, up, null) : null;
   const moved: string[] = [];
   const skipped: string[] = [];
   const failed: { slug: string; reason: string }[] = [];
@@ -689,9 +776,9 @@ export async function renameWhiteboardGroup(
     const rest = folderParts(current).slice(sourceDepth);
     const next = target !== null
       ? [...folderParts(target), ...rest].join(FOLDER_SEP)
-      : rest.length > 0 ? rest.join(FOLDER_SEP) : parent;
+      : rest.length > 0 ? [...(parent !== null ? folderParts(parent) : []), ...rest].join(FOLDER_SEP) : parent;
     try {
-      // A sub-folder lifted to the top (a deleted parent) adopts an existing top folder's spelling.
+      // A sub-folder lifted one level (a deleted parent) adopts an existing folder's spelling there.
       const write = target === null && rest.length > 0 && next !== null ? adoptGroupSpelling(root, next, b.slug, (x) => !!x.group && inFolder(x.group, key)) : next;
       await setWhiteboardGroup(root, b.slug, write, { by: opts.by, force: opts.force, expect: current, adopt: false });
       moved.push(b.slug);
@@ -700,9 +787,10 @@ export async function renameWhiteboardGroup(
       failed.push({ slug: b.slug, reason: err instanceof WhiteboardConflictError ? err.code : (err as Error).message });
     }
   }
-  // The folder keeps its place in the explorer under its new name (a delete drops it).
-  // Best-effort: the boards moved, a busy order file must not turn that into an error.
-  if (moved.length > 0 && failed.length === 0) {
+  // The folder keeps its place in the explorer under its new name (a delete drops it), and its
+  // empty sub-folders move with it. Best-effort: the boards moved, a busy order file must not
+  // turn that into an error.
+  if (failed.length === 0) {
     try { await renameInGroupOrder(root, source, target); } catch { /* order is a preference */ }
   }
   return { from: source, to: target, moved, skipped, failed };
@@ -743,7 +831,7 @@ function ensureTrashDir(root: string): string {
   return trash;
 }
 
-async function withBoardLock<T>(root: string, slug: string, fn: () => T): Promise<T> {
+export async function withBoardLock<T>(root: string, slug: string, fn: () => T): Promise<T> {
   const base = ensureWhiteboardsDir(root);
   const lockPath = join(base, '.locks', `${slug}.lock`);
   const held = await acquireFileLockWithin(lockPath, { waitMs: LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });
@@ -770,6 +858,7 @@ export async function trashWhiteboard(root: string, slug: string): Promise<{ id:
     renameSync(dir, join(trash, id));
     // A board made again under this slug starts with no quick-edit history.
     dropQuickJournal(root, slug);
+    dropGuestJournal(root, slug);
     return { id };
   });
 }
@@ -821,6 +910,9 @@ export function listTrashedWhiteboards(root: string): TrashedWhiteboard[] {
   return out.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
 }
 
+/** The comments file beside a board (comments.ts COMMENTS_SUFFIX; a test pins them equal). */
+export const COMMENTS_FILE_SUFFIX = '.comments.json';
+
 /**
  * Bring a trashed board back. It returns under its old slug when that is free; a board made
  * since under the same slug keeps it, and the restored one takes `<slug>-2`, `-3`….
@@ -840,7 +932,15 @@ export async function restoreWhiteboard(root: string, id: string): Promise<{ slu
       if (!entry) throw new WhiteboardNotFoundError(`nothing in the trash named '${id}'`);
       const dir = join(base, slug);
       renameSync(entry.dir, dir);
-      if (slug !== entry.slug) renameSync(join(dir, `${entry.slug}${BOARD_SUFFIX}`), join(dir, `${slug}${BOARD_SUFFIX}`));
+      if (slug !== entry.slug) {
+        renameSync(join(dir, `${entry.slug}${BOARD_SUFFIX}`), join(dir, `${slug}${BOARD_SUFFIX}`));
+        // Every file named for the board follows it (its comments, W3): a plain file only,
+        // never a link. The comments file name is spelled here so store.ts imports no comments code.
+        const oldComments = join(dir, `${entry.slug}${COMMENTS_FILE_SUFFIX}`);
+        if (existsSync(oldComments) && !isSymlink(oldComments) && lstatSync(oldComments).isFile()) {
+          renameSync(oldComments, join(dir, `${slug}${COMMENTS_FILE_SUFFIX}`));
+        }
+      }
       return true;
     });
     if (done) return { slug };
@@ -890,5 +990,71 @@ export function quickJournalPath(root: string, slug: string, opts: { create?: bo
 export function dropQuickJournal(root: string, slug: string): void {
   try {
     rmSync(quickJournalPath(root, slug), { force: true });
+  } catch { /* nothing to drop, or a path we refuse to touch */ }
+}
+
+// ─── the guest-change records (wb-paylasim-yetki D5) ─────────────────────
+
+/** A share id (registry.ts: 12 characters of [A-Za-z0-9]). */
+export const GUEST_SHARE_ID_RE = /^[A-Za-z0-9]{12}$/;
+
+/**
+ * The folder of a board's guest-change records, `whiteboards/.locks/guest/` (gitignored with every
+ * `.locks/`, and carrying its own `*` .gitignore). Lives here, beside the quick journal, so
+ * `trashWhiteboard` can drop a board's records without importing guest-journal.ts. Every hop is
+ * lstat-checked and the realpath must stay inside `whiteboards/`: a symlink is refused.
+ */
+export function guestJournalDir(root: string, opts: { create?: boolean } = {}): string {
+  const base = opts.create ? ensureWhiteboardsDir(root) : whiteboardsDir(root);
+  const locks = join(base, '.locks');
+  const guest = join(locks, 'guest');
+  const refuse = (what: string) => new WhiteboardValidationError(`whiteboards/${what} is not a plain folder or file; refusing the guest-change records`);
+  for (const [p, what] of [[base, ''], [locks, '.locks'], [guest, '.locks/guest']] as const) {
+    if (isSymlink(p)) throw refuse(what);
+    if (existsSync(p)) {
+      if (!lstatSync(p).isDirectory()) throw refuse(what);
+    } else if (opts.create) {
+      mkdirSync(p);
+    }
+  }
+  if (opts.create) {
+    const ignore = join(guest, '.gitignore');
+    if (isSymlink(ignore)) throw refuse('.locks/guest/.gitignore');
+    if (!existsSync(ignore)) writeFileSync(ignore, '*\n', 'utf-8');
+  }
+  if (existsSync(guest)) {
+    const realBase = realPath(base);
+    if (!realPath(guest).startsWith(realBase + sep)) throw refuse('.locks/guest');
+  }
+  return guest;
+}
+
+/** One record's file: `<slug>.<share>.<round>.json`, checked like the folder. */
+export function guestRecordPath(root: string, slug: string, share: string, round: number, opts: { create?: boolean } = {}): string {
+  if (!isValidWhiteboardSlug(slug)) throw new WhiteboardNotFoundError(`invalid whiteboard slug '${slug}'`);
+  if (!GUEST_SHARE_ID_RE.test(share) || !Number.isInteger(round) || round < 1 || round > 1_000_000) {
+    throw new WhiteboardValidationError('not a guest-change record');
+  }
+  const dir = guestJournalDir(root, opts);
+  const name = `${slug}.${share}.${round}.json`;
+  const file = safeChildPath(dir, name);
+  if (!file || isSymlink(file) || (existsSync(file) && !lstatSync(file).isFile())) {
+    throw new WhiteboardValidationError(`whiteboards/.locks/guest/${name} is not a plain file; refusing it`);
+  }
+  return file;
+}
+
+/** Drop every guest-change record of a board (it was deleted). Never throws. */
+export function dropGuestJournal(root: string, slug: string): void {
+  try {
+    const dir = guestJournalDir(root);
+    if (!existsSync(dir)) return;
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith(`${slug}.`) || !name.endsWith('.json')) continue;
+      const rest = name.slice(slug.length + 1, -'.json'.length);
+      if (!/^[A-Za-z0-9]{12}\.\d{1,7}$/.test(rest)) continue;
+      const file = join(dir, name);
+      if (!isSymlink(file)) rmSync(file, { force: true });
+    }
   } catch { /* nothing to drop, or a path we refuse to touch */ }
 }

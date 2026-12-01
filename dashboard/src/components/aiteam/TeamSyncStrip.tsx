@@ -19,15 +19,22 @@ import { tr } from '../../lib/assignToAgent';
  *
  * Folded to one line by default: the notice is a decision, not an alarm.
  */
-export function TeamSyncStrip({ onToast }: { onToast: (msg: string) => void }) {
+export function TeamSyncStrip({ onToast, needsOnly = false, initiallyOpen = false }: {
+  onToast: (msg: string) => void;
+  /** The Team list's foot (plan ekip-penceresi-v2, Decision 2): only rows that wait on his
+   *  action; the migration notice lives behind the list's ⋯ menu ("Brain sync"). */
+  needsOnly?: boolean;
+  /** Opened from the ⋯ menu: the notice starts unfolded. */
+  initiallyOpen?: boolean;
+}) {
   const { t } = useI18n();
   const sync = useAgentSync().data;
   const rows = useOwnerInbox().data ?? [];
   const confirm = useConfirmAgentSync();
   const answer = useAnswerInbox();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const { bus } = useVault();
-  const notice = sync && !sync.active;
+  const notice = !needsOnly && sync && !sync.active;
   if (!notice && rows.length === 0) return null;
 
   const act = (row: OwnerInboxRow, action: OwnerInboxRow['actions'][number]) =>

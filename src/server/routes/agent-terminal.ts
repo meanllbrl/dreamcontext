@@ -19,10 +19,12 @@ import { existsSync, mkdirSync, readdirSync, statSync, lstatSync, chmodSync, rea
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { sendJson, sendError } from '../middleware.js';
+import { hasFullDiskAccess, openFullDiskAccessPane } from '../../lib/full-disk-access.js';
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import { cutProcessGroups, pathUnderAny } from '../../lib/automations/runner.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
-import { LEGACY_MODEL_OPTIONS, modelOptionsFrom, modelPickerId } from '../../lib/model-list.js';
+import { modelOptionsFrom, modelPickerId, modelPickerIdIn, type PickerRow } from '../../lib/model-list.js';
+import { allEntries, isCatalogAccount, kickStale, modelsFor, type CatalogEntry } from '../../lib/model-catalog.js';
 import { priceForModelId, SMALL_WINDOW_MODEL, type TokenPrice } from '../../lib/model-facts.js';
 import { foldJsonl } from '../../lib/jsonl-fold.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
@@ -36,7 +38,8 @@ import { trackChild } from '../lifecycle.js';
 import { handleMacCardUpgrade } from './run-terminal.js';
 import { registerParkable, parkFocusGraceMs, PARK_ANSWER_MS, type ParkOutcome } from '../chat-park.js';
 import { resolveAgentSession } from '../../lib/agent-session-map.js';
-import { claudeAwarePath, claudeDirectCommand, findClaudeBin, whichOnPathWin32 } from '../../lib/claude-path.js';
+import { claudeAwarePath, whichOnPathWin32 } from '../../lib/claude-path.js';
+import { claudeBinForDisplay, claudeCommand, claudeInstalled, claudeShellLine, LAUNCH_SETTINGS_ENV, settingsByEnvRef, shellWord } from '../../lib/claude-launch.js';
 import type { FixOutcome } from '../../lib/onboarding/fixes.js';
 import { detectLinuxPackageManager, manualCommand } from '../../lib/onboarding/platform.js';
 import type { FixId } from '../../lib/onboarding/types.js';
@@ -261,7 +264,7 @@ function detectOnPath(cmd: 'claude' | 'npm', timeoutMs = 8000): Promise<boolean>
 function detectOnPathUncached(cmd: 'claude' | 'npm', timeoutMs: number): Promise<boolean> {
   // Windows has no login shell to ask: look for the binary directly (claude.exe / npm.cmd).
   if (process.platform === 'win32') {
-    return Promise.resolve(cmd === 'claude' ? findClaudeBin() !== null : whichOnPathWin32(['npm.cmd', 'npm.exe']) !== null);
+    return Promise.resolve(cmd === 'claude' ? claudeInstalled() : whichOnPathWin32(['npm.cmd', 'npm.exe']) !== null);
   }
   return new Promise((resolve) => {
     const shell = process.env.SHELL || '/bin/zsh';
@@ -310,7 +313,7 @@ export async function handleAgentCapabilities(
   // state (on disk, invisible to the shell) — the System doctor offers the one-click
   // echo for it, because the surfaces we DON'T control the env of (the user's own
   // terminal, "Open in Terminal") still need the rc line.
-  const claudeBin = desktop && !claudeOnPath ? findClaudeBin() : null;
+  const claudeBin = desktop && !claudeOnPath ? claudeBinForDisplay() : null;
   const claudeCli = claudeOnPath || claudeBin !== null;
   // Installed is not the same as usable: an unauthenticated CLI answers every
   // headless turn with `authentication_failed` and names a remedy (`/login`) that
@@ -354,12 +357,43 @@ export async function handleAgentCapabilities(
     // Can a take be transcribed (the chosen engine is ready)? A boolean only, never a path: the
     // hands-free phone reads it to draw its hold-to-talk mic (its takes are transcribed here).
     dictation: desktop && dictationState().installed,
+    // Full Disk Access for the app (full-disk-access.ts): the only grant macOS keeps for its
+    // children's reads of other apps' data. Desktop on macOS only; null = cannot tell.
+    ...(desktop && process.platform === 'darwin' ? { fullDiskAccess: hasFullDiskAccess(homedir()) } : {}),
   });
+}
+
+/**
+ * POST /api/agent/open-full-disk-access: opens System Settings › Privacy & Security › Full Disk
+ * Access, where the owner turns the app on once. The app never changes the setting itself.
+ */
+export async function handleOpenFullDiskAccess(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  // The owner's own window on this Mac only: a paired phone or a peer past the network gate never opens Settings here.
+  if (!requireLocalDesktop(req, res)) return;
+  if (process.platform !== 'darwin') { sendError(res, 501, 'unsupported_platform', 'Full Disk Access is a macOS setting.'); return; }
+  const opened = await openFullDiskAccessPane();
+  if (opened) sendJson(res, 200, { opened: true });
+  else sendError(res, 500, 'open_failed', 'System Settings did not open.');
 }
 
 // ─── Open in external Terminal (macOS) ────────────────────────────────────────
 
 /** Escape a string for inclusion inside an AppleScript double-quoted literal. */
+/**
+ * "Terminal'de aç"'s line: `cd '<cwd>' && [export PATH=…] && exec claude --settings <path> <flags>`.
+ * Built from the launcher (plan D12: kind flag), so the owner's Terminal session carries the
+ * share-edge deny entries too. The settings file outlives this request: Terminal starts Claude
+ * after `osascript` has exited (the launcher never deletes a file in use).
+ */
+export function openTerminalLine(cwd: string, flags: string, claudeBin: string | null, home?: string): string {
+  const claudeDir = claudeBin ? dirname(claudeBin) : null;
+  const pathPrefix = claudeDir && !(process.env.PATH ?? '').split(':').includes(claudeDir)
+    ? `export PATH="$PATH":'${claudeDir.replace(/'/g, `'\\''`)}' && `
+    : '';
+  const cmd = claudeCommand('flag', flags.trim().split(/\s+/).filter(Boolean), { bin: 'word', home });
+  return `cd '${cwd.replace(/'/g, `'\\''`)}' && ${pathPrefix}exec ${[cmd.file, ...cmd.argv].map(shellWord).join(' ')}`;
+}
+
 function escapeForAppleScript(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
@@ -407,12 +441,13 @@ export async function handleOpenTerminal(
   // on PATH, and APPENDED, so a `claude` the user's rc resolves is never redirected.
   // `"$PATH":'<dir>'` — the expansion stays double-quoted (a PATH with spaces can't
   // word-split) while the literal directory stays single-quoted (no re-expansion).
-  const claudeBin = findClaudeBin();
-  const claudeDir = claudeBin ? dirname(claudeBin) : null;
-  const pathPrefix = claudeDir && !(process.env.PATH ?? '').split(':').includes(claudeDir)
-    ? `export PATH="$PATH":'${claudeDir.replace(/'/g, `'\\''`)}' && `
-    : '';
-  const shellCmd = `cd '${cwd.replace(/'/g, `'\\''`)}' && ${pathPrefix}exec claude${flag}`;
+  let shellCmd: string;
+  try {
+    shellCmd = openTerminalLine(cwd, flag, claudeBinForDisplay());
+  } catch (err) {
+    sendError(res, 500, 'spawn_failed', err instanceof Error ? err.message : 'Could not open Terminal.');
+    return;
+  }
   const appleScript = `tell application "Terminal"\n  activate\n  do script "${escapeForAppleScript(shellCmd)}"\nend tell`;
 
   try {
@@ -844,10 +879,11 @@ function parseEffortsFromCli(): Promise<string[]> {
     let out = '';
     let settled = false;
     const done = (v: string[]) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
-    const direct = process.platform === 'win32' ? claudeDirectCommand(['--help']) : null;
+    // Kind none (plan D12): `--help` takes no model turn.
+    const direct = process.platform === 'win32' ? claudeCommand('none', ['--help'], { bin: 'direct' }) : null;
     const child = direct
       ? spawn(direct.file, direct.args, { stdio: ['ignore', 'pipe', 'ignore'] })
-      : spawn(shell, ['-ilc', 'claude --help'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      : spawn(shell, ['-ilc', claudeShellLine('none', ['--help']).line], { stdio: ['ignore', 'pipe', 'ignore'] });
     const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } done([...EFFORT_LEVELS]); }, 8000);
     child.stdout?.on('data', (c: Buffer) => { out += c.toString('utf-8'); });
     child.on('error', () => done([...EFFORT_LEVELS]));
@@ -859,59 +895,85 @@ function parseEffortsFromCli(): Promise<string[]> {
   });
 }
 
-interface ModelOpt { id: string; label: string; }
-/** A model option as the CLIENT receives it: the static option plus its public input rate,
- *  so the composer's model menu can print "$5/M in" without shipping a SECOND price table
- *  that would drift from the one the cost readout already uses (`priceForModel` below, which reads `model-facts.ts`).
- *  Widened here rather than on `ModelOpt` so `buildStaticModelConfig` — which knows nothing
- *  about pricing and is cached for the server's lifetime — stays untouched. */
+interface ModelOpt { id: string; label: string; resolvedId?: string | null }
+/** A model option as the CLIENT receives it: the catalog row plus its public input rate, so the
+ *  composer's model menu can print "$5/M in" without shipping a SECOND price table that would
+ *  drift from the one the cost readout already uses (`priceForModel`, which reads `model-facts.ts`). */
 interface PricedModelOpt extends ModelOpt { priceIn: number }
-interface ModelConfig { models: PricedModelOpt[]; legacyModels: PricedModelOpt[]; efforts: string[]; defaultModel: string; defaultEffort: string; }
+interface ModelConfig {
+  models: PricedModelOpt[];
+  legacyModels: PricedModelOpt[];
+  efforts: string[];
+  defaultModel: string;
+  defaultEffort: string;
+  /** C4: the account this list is of ('' = the account new chats start on). */
+  account: string;
+  /** When the tool last named this list (ms); null = an offline list. */
+  asOf: number | null;
+  source: CatalogEntry['source'];
+  /** Each model's own effort levels, as the tool lists them (D10); absent = the global list. */
+  modelEfforts: Record<string, string[]>;
+}
 
-// Only the STATIC parts are cached for the server's lifetime: the model list (from the CLI's
-// `.claude.json` cache) and the effort levels (parsed from `claude --help`, an expensive spawn).
-// These change only across CLI versions. The DEFAULTS (which model/effort the user is currently
-// on) are read LIVE on every request — a `/model` or `/effort` switch persists to
-// `~/.claude/settings.json`, and we must reflect it without a server restart. Caching the
-// defaults was the bug behind the composer being frozen at opus/high.
-interface StaticModelConfig { models: ModelOpt[]; efforts: string[]; }
-let staticModelConfigCache: StaticModelConfig | null = null;
+// The effort levels parsed from `claude --help` (an expensive spawn) are only the floor, for a
+// model the tool lists no levels for: cached for the server's lifetime (they change only across
+// CLI versions). The model ROWS come from the catalog on every request (`model-catalog.ts`: the
+// account's own Claude Code `initialize` answer, refreshed in the background), and the DEFAULTS
+// are read live: a `/model` or `/effort` switch persists to `~/.claude/settings.json`.
+let effortsCache: string[] | null = null;
+
+/** The picker id of a reported model. A transcript does not say which account ran it, so the
+ *  start account's list decides; another account's list only for an id the start account does
+ *  not name at all (`modelPickerIdIn`). Once `claude-opus-5-6` is current, a chat still on an
+ *  older exact id keeps its own Legacy row, whatever another account's alias resolves to. */
+function pickerIdOf(full: string): string {
+  let lists: PickerRow[][];
+  try { lists = [modelsFor('claude').models, ...allEntries('claude').map((e) => e.models)]; } catch { return modelPickerId(full); }
+  return modelPickerIdIn(full, lists);
+}
 
 /** Read a JSON file in the user's HOME. */
 async function readHomeJson(path: string): Promise<Record<string, unknown> | null> {
   return readJsonSafe(path);
 }
 
-async function buildStaticModelConfig(): Promise<StaticModelConfig> {
-  if (staticModelConfigCache) return staticModelConfigCache;
-  // The base aliases plus the extras the CLI has cached (e.g. Fable): ONE list, shared with
-  // the AI Team's temporary-model check (`agentModelChoices`).
-  const models: ModelOpt[] = modelOptionsFrom(await readHomeJson(join(homedir(), '.claude.json')));
-  const efforts = await parseEffortsFromCli();
-  staticModelConfigCache = { models, efforts };
-  return staticModelConfigCache;
-}
-
-async function buildModelConfig(): Promise<ModelConfig> {
-  const { models, efforts } = await buildStaticModelConfig();
+async function buildModelConfig(account: string): Promise<ModelConfig> {
+  const entry = modelsFor('claude', account || null);
+  effortsCache ??= await parseEffortsFromCli();
+  const efforts = effortsCache;
   // Read the user's CURRENT Claude Code defaults live (never cached).
   const settings = await readHomeJson(join(homedir(), '.claude', 'settings.json')) ?? {};
   const defaultEffort = typeof settings.effortLevel === 'string' && efforts.includes(settings.effortLevel)
     ? settings.effortLevel
     : (efforts.includes('high') ? 'high' : efforts[0] ?? 'high');
-  const defaultModel = modelPickerId(String(settings.model ?? 'opus')) || 'opus';
-  // Priced HERE, not in the cached static build: `priceForModel` is the same function the
-  // per-session cost estimate runs on, so the menu's "$5/M in" and the toolbar's "$12.12"
-  // can never disagree about what a model costs.
-  const priced: PricedModelOpt[] = models.map((m) => ({ ...m, priceIn: priceForModel(m.id).in }));
-  const legacyModels = LEGACY_MODEL_OPTIONS.map((m) => ({ ...m, priceIn: priceForModel(m.id).in }));
-  return { models: priced, legacyModels, efforts, defaultModel, defaultEffort };
+  const defaultModel = modelPickerId(String(settings.model ?? 'opus'), entry.models) || 'opus';
+  // Priced HERE: `priceForModel` is the same function the per-session cost estimate runs on, so
+  // the menu's "$5/M in" and the toolbar's "$12.12" can never disagree about what a model costs.
+  const price = (m: { id: string; resolvedId: string | null }): number => priceForModel(m.resolvedId ?? m.id).in;
+  const current = new Set(modelOptionsFrom(entry.models).map((m) => m.id));
+  const models: PricedModelOpt[] = entry.models
+    .filter((m) => current.has(m.id))
+    .map((m) => ({ id: m.id, label: m.label, resolvedId: m.resolvedId, priceIn: price(m) }));
+  const legacyModels: PricedModelOpt[] = entry.models
+    .filter((m) => m.legacy)
+    .map((m) => ({ id: m.id, label: m.label, resolvedId: m.resolvedId, priceIn: price(m) }));
+  const modelEfforts: Record<string, string[]> = {};
+  for (const m of entry.models) if (m.efforts.length) modelEfforts[m.id] = [...m.efforts];
+  return {
+    models, legacyModels, efforts, defaultModel, defaultEffort,
+    account, asOf: entry.source === 'tool' ? entry.checkedAt : null, source: entry.source, modelEfforts,
+  };
 }
 
-/** GET /api/agent/model-config — the model/effort options + the user's CLI defaults. */
+/** GET /api/agent/model-config[?account=<id>] — the model/effort options of one Claude account
+ *  (none = the start account) + the user's CLI defaults. An unknown account is a 400. */
 export async function handleAgentModelConfig(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!servesAgentReads(req)) { sendError(res, 403, 'desktop_only', 'Agent model config is desktop-only.'); return; }
-  sendJson(res, 200, await buildModelConfig());
+  const url = new URL(req.url || '/', `http://${req.headers.host ?? 'localhost'}`);
+  const account = url.searchParams.get('account') ?? '';
+  if (account && !isCatalogAccount('claude', account)) { sendError(res, 400, 'unknown_account', 'No such Claude account.'); return; }
+  kickStale(['claude']);
+  sendJson(res, 200, await buildModelConfig(account));
 }
 
 /**
@@ -921,7 +983,7 @@ export async function handleAgentModelConfig(req: IncomingMessage, res: ServerRe
  * and an appended turn costs only its own bytes.
  */
 async function transcriptFoldFor(contextRoot: string | null, id: string, req?: IncomingMessage): Promise<TranscriptFold | null | typeof REFUSED> {
-  const path = liveTranscriptPath(contextRoot, id);
+  const path = liveTranscriptPath(contextRoot, id, undefined, 'display');
   if (!path) return null;
   // AC16: a phone reads only the chosen projects' conversations.
   if (req && phoneTranscriptRefused(req, contextRoot, path)) return REFUSED;
@@ -941,7 +1003,7 @@ export function latestTranscriptModel(raw: string): string | null {
     // `<synthetic>` marks a locally-generated reply (a `/effort` echo, a "Please run /login"
     // notice) — no model ran it, and reporting it made the composer's picker read
     // "<synthetic>" instead of the model the session is actually on.
-    if (typeof model === 'string' && model && model !== '<synthetic>') return modelPickerId(model);
+    if (typeof model === 'string' && model && model !== '<synthetic>') return pickerIdOf(model);
   }
   return null;
 }
@@ -968,7 +1030,7 @@ export async function handleAgentSessionModel(
   // immediately instead of reading as the CLI default until the first flush.
   const folded = await transcriptFoldFor(contextRoot, id, req);
   if (folded === REFUSED) { sendJson(res, 200, { model: null }); return; }
-  const fromTranscript = folded !== null && folded.latestModel !== null ? modelPickerId(folded.latestModel) : null;
+  const fromTranscript = folded !== null && folded.latestModel !== null ? pickerIdOf(folded.latestModel) : null;
   sendJson(res, 200, { model: fromTranscript ?? liveSpawnModels.get(id) ?? null });
 }
 
@@ -1095,7 +1157,9 @@ function foldTranscriptRow(s: TranscriptFold, row: unknown): void {
   const obj = row as { isSidechain?: unknown; message?: { id?: unknown; usage?: Record<string, unknown>; model?: unknown } } | null;
   const m = obj?.message;
   const seen = m?.model;
-  if (typeof seen === 'string' && seen && seen !== '<synthetic>') s.latestModel = seen;
+  if (typeof seen === 'string' && seen && seen !== '<synthetic>') {
+    s.latestModel = seen;
+  }
   const u = m?.usage;
   if (!u || typeof u !== 'object') return;
   s.rev += 1;
@@ -1145,7 +1209,7 @@ export async function foldedSessionStats(path: string): Promise<SessionStats> {
 export async function foldedTranscriptModel(path: string): Promise<string | null> {
   try {
     const s = await foldJsonl(path, 'transcript', newTranscriptFold, foldTranscriptRow);
-    return s.latestModel !== null ? modelPickerId(s.latestModel) : null;
+    return s.latestModel !== null ? pickerIdOf(s.latestModel) : null;
   } catch { return null; }
 }
 
@@ -1192,9 +1256,22 @@ const liveSpawnModels = new Map<string, string>();
  * store files are env references (`$DREAMCONTEXT_MCP_CFG_n`), double-quoted, so a HOME with a
  * space or `$(` never reaches the shell as text.
  */
-export function agentExecLine(flags: string, promptArg: string, mcpRefs: readonly string[]): string {
+export function agentExecLine(flags: string, promptArg: string, mcpRefs: readonly string[], home?: string): string {
+  return agentExecCommand(flags, promptArg, mcpRefs, home).line;
+}
+
+/**
+ * {@link agentExecLine} and the env its line needs. Kind flag (plan D12): the launcher's
+ * `--settings` goes first, before the flags, the prompt reference and the variadic
+ * `--mcp-config`, and it rides by env reference (`"$DREAMCONTEXT_LAUNCH_SETTINGS"`) like the
+ * stores, so HOME's text never enters the `-c` string. The flags are sanitized tokens.
+ */
+export function agentExecCommand(flags: string, promptArg: string, mcpRefs: readonly string[], home?: string): { line: string; env: Record<string, string> } {
   const mcp = mcpRefs.length ? ` --mcp-config ${mcpRefs.map((r) => `"${r}"`).join(' ')}` : '';
-  return `exec claude${flags}${promptArg}${mcp}`;
+  const cmd = claudeCommand('flag', flags.trim().split(/\s+/).filter(Boolean), { bin: 'word', home });
+  const byRef = settingsByEnvRef(cmd);
+  const settings = cmd.settingsPath ? ` --settings "$${LAUNCH_SETTINGS_ENV}"` : '';
+  return { line: `exec ${cmd.file}${settings}${flags}${promptArg}${mcp}`, env: byRef.env };
 }
 
 /**
@@ -1393,13 +1470,20 @@ export function startPtySession(
   const codexResume = opts.codex
     ? bridgeResumeTarget({ tool: 'codex', mapped: mappedId, resumeId, projectRoot, held: new Set() })
     : '';
-  const shellArgs = kind === 'shell'
+  // The launcher's settings path rides in this env (agentExecCommand), set when the args are built.
+  let launchEnv: Record<string, string> = {};
+  const agentLine = (): string => {
+    const c = agentExecCommand(`${idArg}${modelFlag}${effortFlag}${flag}`, promptArg, storeMcp.refs);
+    launchEnv = c.env;
+    return c.line;
+  };
+  const buildShellArgs = (): string[] => kind === 'shell'
     ? ['-il']
     : kind === 'exec'
       ? execShellArgs(shell, execCommand)
       : opts.codex
         ? ['-ilc', codexExecLine({ model, effort, resume: codexResume, signedInFile: !!codexEnv?.pre.length, promptArg, bin: codexCommand() }), ...(promptArg ? [submitPrompt] : [])]
-        : ['-ilc', agentExecLine(`${idArg}${modelFlag}${effortFlag}${flag}`, promptArg, storeMcp.refs), ...(promptArg ? [submitPrompt] : [])];
+        : ['-ilc', agentLine(), ...(promptArg ? [submitPrompt] : [])];
   // An agent PTY exports its tab's STABLE roster id so the SessionStart hook (which
   // inherits this env through `claude`) can record roster id → live conversation id
   // on every rotation — the other half of the resume-staleness fix above. ONLY when
@@ -1413,6 +1497,8 @@ export function startPtySession(
   const tabEnv = kind === 'agent' && pinId && idArg ? tabSessionEnv(pinId) : {};
   let term: PtyLike;
   try {
+    // Inside the try: the launcher throws when its guard or settings file does not hold.
+    const shellArgs = buildShellArgs();
     term = pty.spawn(shell, shellArgs, {
       name: 'xterm-color',
       cols: 80,
@@ -1423,7 +1509,7 @@ export function startPtySession(
       // `export PATH` echo never reached the user's rc. Appended, never prepended —
       // a `claude` the rc already resolves keeps winning.
       // On the app's own Node the launcher folder rides too (hooks, and `dreamcontext` typed here).
-      env: { ...process.env, PATH: appRuntimePath(opts.codex ? codexAwarePath(claudeAwarePath()) : claudeAwarePath()), TERM: 'xterm-256color', COLORFGBG: colorfgbg, ...tabEnv, ...deferredEnv, ...statusEnv, ...storeMcp.env, ...(codexEnv?.env ?? {}) } as Record<string, string>,
+      env: { ...process.env, PATH: appRuntimePath(opts.codex ? codexAwarePath(claudeAwarePath()) : claudeAwarePath()), TERM: 'xterm-256color', COLORFGBG: colorfgbg, ...tabEnv, ...deferredEnv, ...statusEnv, ...storeMcp.env, ...launchEnv, ...(codexEnv?.env ?? {}) } as Record<string, string>,
     }) as unknown as PtyLike;
   } catch (err) {
     // pty.spawn can throw synchronously (documented posix_spawnp failure when the

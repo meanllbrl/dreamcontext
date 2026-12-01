@@ -13,12 +13,15 @@
  */
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { codexRunArgs } from '../t3-bridge/headless-envelope.js';
+import { capability, capRuns, codexRunArgs, defaultToolId, getAdapter, resolveToolId, type HeadlessTool, type ToolId } from '../agent-runtime/index.js';
 import { QUICK_EDIT_SCHEMA, QUICK_MEMORY_RULES, QUICK_MEMORY_RULES_NO_SEARCH, QUICK_MODEL } from './quick-edit.js';
 import type { QuickAttachment } from './quick-attachments.js';
 
-export type QuickTool = 'claude' | 'codex' | 'antigravity';
-export const QUICK_TOOLS: readonly QuickTool[] = ['claude', 'codex', 'antigravity'];
+/** A tool a quick edit runs on, by registry id for Claude and by stored id otherwise (plan gemini-esitlik D2). */
+export type QuickTool = ToolId;
+
+/** The default tool (Claude) runs a quick edit itself (`claude -p`); every other tool through `t3-run`. */
+export const onDefaultTool = (p: { tool: QuickTool }): boolean => resolveToolId(p.tool) === defaultToolId();
 
 export interface QuickPick { tool: QuickTool; model: string }
 
@@ -34,19 +37,21 @@ const CLAUDE_MODEL = /^(?:sonnet|haiku|opus|fable|claude-[a-z0-9.-]+)(?:\[1m\])?
  * A Claude name never reaches another vendor, and another vendor's name never reaches Claude.
  */
 export function readQuickPick(tool: unknown, model: unknown): QuickPick | null {
-  const t = tool === undefined || tool === null || tool === '' ? 'claude' : tool;
-  if (typeof t !== 'string' || !(QUICK_TOOLS as readonly string[]).includes(t)) return null;
+  const t = tool === undefined || tool === null || tool === '' ? defaultToolId() : tool;
+  const adapter = typeof t === 'string' ? getAdapter(t) : null;
+  if (!adapter || !capRuns(capability(adapter.id, 'board-quick'))) return null;
   const m = model === undefined || model === null ? '' : model;
   if (typeof m !== 'string') return null;
   if (m && !SAFE_MODEL.test(m)) return null;
-  if (t === 'claude') return m && !CLAUDE_MODEL.test(m) ? null : { tool: 'claude', model: m || QUICK_MODEL };
+  if (adapter.id === defaultToolId()) return m && !CLAUDE_MODEL.test(m) ? null : { tool: adapter.id, model: m || QUICK_MODEL };
   if (m && CLAUDE_MODEL.test(m)) return null;
-  return { tool: t as QuickTool, model: m };
+  // Kept as its stored id, so the journal's labels (`antigravity`, `codex:gpt-5.5`) stay as they were.
+  return { tool: adapter.storedIds[0] ?? adapter.id, model: m };
 }
 
 /** What the journal records as the model: `sonnet`, `codex:gpt-5.5`, `antigravity` (its default). */
 export function pickLabel(p: QuickPick): string {
-  return p.tool === 'claude' ? p.model : p.model ? `${p.tool}:${p.model}` : p.tool;
+  return onDefaultTool(p) ? p.model : p.model ? `${p.tool}:${p.model}` : p.tool;
 }
 
 /**
@@ -90,7 +95,8 @@ export function quickToolArgs(p: QuickPick, promptFile: string): string[] {
     surface: 'board-quick',
     prompt: '',
     promptFile,
-    ...(p.tool === 'antigravity' ? { tool: 'antigravity' as const } : {}),
+    // Absent = Codex (`codexRunArgs`); any other tool rides by its stored id.
+    ...(resolveToolId(p.tool) === resolveToolId('codex') ? {} : { tool: p.tool as HeadlessTool }),
     model: p.model || null,
   });
 }

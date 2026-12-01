@@ -19,11 +19,11 @@ import { join } from 'node:path';
 import { codexChildEnv, codexCommand } from '../codex-bin.js';
 import { BridgeOpenTimeout, BridgeSession, toolLabel, type BridgeSessionOptions } from './session.js';
 import { syncAntigravitySkills } from '../antigravity-skills.js';
-import { syncAntigravityRoles } from '../antigravity-roles.js';
+import { syncAntigravityRoles } from '../agent-runtime/adapters/gemini/roles.js';
 import { findPackageDir } from '../catalog.js';
 import { codexRoleArgs, prepareCodexKit, type CodexKit, type CodexKitOptions } from '../codex-skills.js';
 import { toolNote, toolText } from '../tool-text.js';
-import { GATE_BEAT_ENV, syncAntigravityGate } from '../antigravity-gate.js';
+import { GATE_BEAT_ENV, syncAntigravityGate } from '../agent-runtime/adapters/gemini/gate.js';
 import { checkAcpServers } from '../antigravity-mcp.js';
 import { INSTANCE_PRIMARY_ID, isInstanceAccountId, isInstanceTool } from '../instance-accounts.js';
 import { carriedText, recordThreadTurn } from './instance-threads.js';
@@ -38,8 +38,155 @@ import { isInjectedUserText } from './codex-history.js';
 import { isCardFeedbackText } from '../chat-view-spec.js';
 import { expandSlash, slashCommandNames } from './slash.js';
 import { codexStorePlan, planLaunchArgs } from '../codex-mcp.js';
+import { SURFACE_ENV, capacityStep, capacityUntil, defaultSentId, getAdapter, markCapacity, shortPolicy, type FallbackFrame, type ModelInfo, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export type AppContext = { key: string; text: string };
+
+/** How many times one owner turn climbs the capacity ladder before it stops (D6). */
+export const CHAT_LADDER_MAX = 6;
+
+/**
+ * One owner turn's ladder bookkeeping in a chat (D6; end review r1+r2, class fallback-outlives-its-turn).
+ *
+ * A rung the ladder took answers for as long as the grey line and the picker say, never longer:
+ *  - When the ladder first moves off the owner's choice, that choice is remembered, `''` (the
+ *    account's default, a pane started with no `--model`) included, with the id that was refused.
+ *  - At each later owner turn the choice comes back only once the refused id's capacity mark (the
+ *    one the picker reads, 15 minutes) has expired: while it is live the chat stays on the fallback
+ *    (the footer "… 15 dakika sonra yeniden denenir" is then exactly true, and no turn pays a known
+ *    refusal again); the check repeats at every owner turn until it restores.
+ *  - The owner's own `set_model` always wins and drops the pending restore.
+ *  - A turn the owner stopped is never sent again on another rung, and an attempt that belongs to
+ *    an earlier turn (it was waiting on the model list when the owner sent a new message) is dropped.
+ */
+export class ChatLadderTurn<P = unknown> {
+  /** The owner's words of this turn, sent again on the next rung; null = nothing to repeat. */
+  prompt: P | null = null;
+  /** The tools this turn ran (a refused turn that ran one is never retried). */
+  tools: string[] = [];
+  /** The exact ids tried in this turn. */
+  tried = new Set<string>();
+  rungs = 0;
+  /** Bumped at every owner turn: a ladder attempt carries the turn it belongs to. */
+  turn = 0;
+  /** The owner's choice the ladder moved off (`''` = the account default) and the id refused; null = none pending. */
+  private pending: { choice: string; refused: string } | null = null;
+  private stopped = false;
+
+  /** `isMarked(model)`: a live capacity mark for that exact id on this account (injectable: tests pass a clock). */
+  constructor(private readonly isMarked: (model: string) => boolean = () => false) {}
+
+  /**
+   * A new owner turn: its bookkeeping starts over. Returns the owner's choice to set back before
+   * the turn is sent (`{ model: '' }` = the account default), or null: nothing moved, or the
+   * refused id's mark is still live (then it stays pending and is asked again next turn).
+   */
+  beginOwnerTurn(prompt: P): { model: string } | null {
+    this.turn += 1;
+    this.stopped = false;
+    this.prompt = prompt;
+    this.tools = [];
+    this.tried = new Set();
+    this.rungs = 0;
+    if (!this.pending) return null;
+    if (this.pending.refused && this.isMarked(this.pending.refused)) return null;
+    const back = { model: this.pending.choice };
+    this.pending = null;
+    return back;
+  }
+
+  /** The owner picked a model himself: his pick stands, nothing is set back. */
+  ownerSetModel(): void { this.pending = null; }
+
+  /** The owner pressed Stop in this turn. */
+  ownerStopped(): void { this.stopped = true; }
+
+  /** May this turn's capacity result go again on another rung? Never after a Stop, never an aborted end. */
+  mayRetry(frame: { terminal_reason?: unknown }): boolean {
+    return !this.stopped && frame.terminal_reason !== 'aborted';
+  }
+
+  /** Is an attempt started in `turn` still this turn's (no owner message came since)? */
+  current(turn: number): boolean { return turn === this.turn; }
+
+  /**
+   * The ladder moves the session off `current` (the model in force, `''` = the account default,
+   * refused as `refused`) to `next`. The first move away from the owner's choice is the one
+   * remembered; later rungs, in this turn or while the restore waits, never overwrite it.
+   */
+  moved(current: string, next: string, refused: string = current): void {
+    if (!this.pending) this.pending = { choice: current, refused };
+    this.rungs += 1;
+    this.tried.add(next);
+    this.tools = [];
+  }
+}
+
+/**
+ * One capacity refusal in a chat (D6, C5): the next rung on the same account, as the exact model id
+ * to send, and the frame the pane draws as the grey line. The refused id is matched against the
+ * account's models (a model alone, or a model at one of its efforts). A turn that ran a tool, a
+ * model not in the list, or no rung left: `next` null, the frame's `to` null (stopped). Never
+ * another account (S5), never a rung already tried in this turn.
+ */
+export function chatCapacityStep(i: {
+  tool: string; account: string; refused: string; models: ModelInfo[]; familyOrder: string[];
+  ranTools: readonly string[]; tried?: ReadonlySet<string>; home?: string;
+}): { next: string | null; frame: FallbackFrame } {
+  let model = i.refused;
+  let effort: string | null = null;
+  for (const m of i.models) {
+    if (m.id === i.refused) { model = m.id; effort = null; break; }
+    const e = m.efforts.find((x) => defaultSentId(m.id, x.id) === i.refused);
+    if (e) { model = m.id; effort = e.id; break; }
+  }
+  const tried = i.tried ?? new Set<string>();
+  // A rung this turn already tried counts as marked, whether or not its mark reached the file.
+  const models = i.models.map((m) => ({ ...m, efforts: m.efforts.map((e) => (tried.has(defaultSentId(m.id, e.id)) ? { ...e, capacityUntil: Number.MAX_SAFE_INTEGER } : e)) }));
+  const step = capacityStep({ tool: i.tool, account: i.account, model, effort, models, familyOrder: i.familyOrder, ranTools: i.ranTools, ...(i.home ? { home: i.home } : {}) });
+  const next = step.next ? defaultSentId(step.next.model, step.next.effort) : null;
+  if (next && tried.has(next)) return { next: null, frame: { ...step.frame, to: null } };
+  return { next, frame: step.frame };
+}
+
+/** The ack of a live mode switch on a tool whose policy rides its process env (D10). */
+export const MODE_SWITCH_REOPENS = 'The permission mode changes on a fresh process: this conversation reopens with the new mode.';
+
+/** S1's one degraded start: an interactive Bypass whose gate hook could not be set up. */
+export const GEMINI_GATE_LOSS_NOTICE = "Gemini'nin kapısı kurulamadı: okumalar ve web serbest, her düzenleme ve komut sana sorulur.";
+
+/**
+ * S1 (plan gemini-esitlik C4): a start whose gate hook could not be set up is refused, whatever its
+ * run kind. The one exception is an interactive run whose policy is Table A's Bypass row with
+ * nothing taken away (`fullBypass`): it starts at `default`, every edit and command a card, with
+ * the notice. An unattended run is always refused: nobody would answer the cards.
+ */
+export function gateStartRule(o: {
+  gate: { ok: true } | { ok: false; reason: string } | null;
+  policy: SurfacePolicy;
+  fullBypass: boolean;
+  unattended?: boolean;
+  label: string;
+}): { refuse: string } | { degrade: boolean; notice: string | null } {
+  if (!o.gate || o.gate.ok) return { degrade: false, notice: null };
+  if (!o.unattended && o.policy.run === 'interactive' && o.fullBypass) return { degrade: true, notice: GEMINI_GATE_LOSS_NOTICE };
+  return { refuse: `${o.label} did not start: its write gate could not be set up (${o.gate.reason}).` };
+}
+
+/**
+ * The surface policy a bridge start runs under (D18): the one `t3-chat` or `t3-run` computed from
+ * the start's spec. A start that names none (an older server's line) is `SHORT_READ_POLICY`,
+ * narrowest: the bridge never derives a policy itself.
+ */
+export function bridgePolicy(args: Pick<StdioArgs, 'surface' | 'mode' | 'cwd'>): SurfacePolicy {
+  return args.surface ?? shortPolicy('chat');
+}
+
+/**
+ * Whether a Gemini start offers MCP servers (the brain, the owner's stores, a child's lean set):
+ * only when its policy has `mcp: true` (D18).
+ */
+export const instanceOffersMcp = (_args: Pick<StdioArgs, 'surface'>, policy: SurfacePolicy): boolean => policy.mcp;
 
 export interface StdioArgs {
   readonly tool: BridgeSessionOptions['tool'];
@@ -64,6 +211,11 @@ export interface StdioArgs {
   readonly storeMcp?: boolean;
   /** Nobody is watching (a Super child on a tool with no sandbox): no card, and no gate no run. */
   readonly unattended?: boolean;
+  /**
+   * The surface policy core computed for this start (D18). It reaches the agent's gate as
+   * `DREAMCONTEXT_SURFACE`, always overwriting an inherited value. Absent = {@link bridgePolicy}.
+   */
+  readonly surface?: SurfacePolicy;
 }
 
 export interface StdioDeps {
@@ -209,7 +361,16 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   };
   /** The last words the pane was shown in this turn: a failure already said there is not repeated. */
   let shownText = '';
+  /** The model the session runs on now (`set_model` moves it), for a capacity mark. */
+  let currentModel = args.model;
   const emit = (frame: WireFrame): void => {
+    // No server capacity for the model (to-wire.ts `dc_capacity`): it is marked for 15 minutes on
+    // this account (C5), keyed by the exact id the server named, else the one sent.
+    if (frame.type === 'result' && !frame.parent_tool_use_id && frame.dc_capacity && typeof frame.dc_capacity === 'object') {
+      const named = (frame.dc_capacity as { model?: unknown }).model;
+      const model = typeof named === 'string' && named ? named : currentModel;
+      if (model) markCapacity('gemini', instanceAccount ?? INSTANCE_PRIMARY_ID, model, { home });
+    }
     const notice = failureNotice(frame, toolLabel(args.tool), shownText);
     if (notice) emit(notice);
     trace('out', frame);
@@ -284,7 +445,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const instanceAccount = isInstanceTool(args.tool) && args.account && isInstanceAccountId(args.account) ? args.account : null;
   // The skills go in the account's profile as a chat opens, so no project and no sign-in owes a step.
   const skills = isInstanceTool(args.tool) ? syncAntigravitySkills(instanceAccount ?? INSTANCE_PRIMARY_ID, { home }) : null;
-  // Lane 2 seam: Claude's roles as the account's sub-agents (antigravity-roles.ts), same moment.
+  // Lane 2 seam: Claude's roles as the account's sub-agents (adapters/gemini/roles.ts), same moment.
   if (isInstanceTool(args.tool)) syncAntigravityRoles(instanceAccount ?? INSTANCE_PRIMARY_ID, { home });
   // Codex: our skills, the project's and the owner's Claude skills, and Claude's agents as roles,
   // all under ~/.dreamcontext/codex, pointed at for this app-server only (codex-skills.ts).
@@ -293,22 +454,31 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const codexKit = args.tool === 'codex' && kitOf ? kitOf({ home, cwd: args.cwd }) : null;
   const toolSkills = skills ?? codexKit?.skills ?? null;
   let skillsLoss = toolSkills && !toolSkills.ok ? `${toolLabel(args.tool)} is running without dreamcontext's skills: ${toolSkills.reason}.` : null;
-  // The gate hook, the same way: per account profile, as a chat opens (antigravity-gate.ts).
+  // The gate hook, the same way: per account profile, as a chat opens (adapters/gemini/gate.ts).
   const gate = isInstanceTool(args.tool) ? syncAntigravityGate(instanceAccount ?? INSTANCE_PRIMARY_ID, { node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '', home }) : null;
-  if (gate && !gate.ok && args.unattended) {
-    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: `${toolLabel(args.tool)} did not start: its write gate could not be set up (${gate.reason}).`, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
+  // The surface policy (D18): what the caller computed, else the chat row of this mode.
+  const policy = bridgePolicy(args);
+  const mapped = isInstanceTool(args.tool) ? getAdapter(args.tool)?.permissions.map(policy) : undefined;
+  const rule = gateStartRule({ gate, policy, fullBypass: !!mapped && 'mode' in mapped && mapped.mode === 'bypassPermissions', unattended: args.unattended, label: toolLabel(args.tool) });
+  if ('refuse' in rule) {
+    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: rule.refuse, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
     rmSync(privateTmp, { recursive: true, force: true });
     return 1;
   }
-  // No gate, no Bypass: the owner's card stands in, and the owner hears why.
-  const gateLoss = gate && !gate.ok ? `${toolLabel(args.tool)} is running without its write gate (${gate.reason}), so every action asks you, Bypass included.` : null;
+  // No gate, no Bypass: the owner's card stands in, and the owner hears why (S1's one exception).
+  const gateLoss = rule.degrade ? rule.notice : null;
   const startMode = gateLoss ? 'default' : args.mode;
   let gateNotice = gateLoss;
   const gateBeat = args.unattended ? join(privateTmp, 'gate-beat') : '';
   if (gateBeat) deps.env[GATE_BEAT_ENV] = gateBeat;
+  // The agent and its gate hook inherit the policy; an inherited value is always overwritten, so
+  // a `dreamcontext ask` started from a chat runs under its own policy, never the chat's.
+  const surfaceJson = JSON.stringify(policy);
+  deps.env[SURFACE_ENV] = surfaceJson;
+  const offersMcp = !isInstanceTool(args.tool) || instanceOffersMcp(args, policy);
   // The agent inherits this: the hook knows it is one of ours, and keeps the heavy-step limit.
   if (isInstanceTool(args.tool)) deps.env.DREAMCONTEXT_CONTEXT_BY = 'bridge';
-  const brainServer = isInstanceTool(args.tool) && deps.brain
+  const brainServer = isInstanceTool(args.tool) && deps.brain && offersMcp
     ? acpBrainMcpServer({ node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '', root: args.cwd, tabSession: deps.env.DREAMCONTEXT_TAB_SESSION, marks: deps.env })
     : null;
   const storePlan = args.storeMcp && args.tool === 'codex' && !args.strictMcp
@@ -317,7 +487,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const mcpNode = process.execPath;
   const mcpCli = deps.env.DREAMCONTEXT_CLI || process.argv[1] || '';
   // The owner's servers ride `session/new` as the brain does; a child gets its lean subset only.
-  const askedServers = !isInstanceTool(args.tool) ? [] : [
+  const askedServers = !isInstanceTool(args.tool) || !offersMcp ? [] : [
     ...(args.storeMcp && !args.strictMcp ? acpStoreServers(codexStorePlan({ home, projectRoot: args.cwd, node: mcpNode, cli: mcpCli, listed: [] }).routes, { node: mcpNode, cli: mcpCli }) : []),
     ...(args.mcpConfig ? acpLeanMcpServers(args.mcpConfig, { node: mcpNode, cli: mcpCli }) : []),
   ];
@@ -367,6 +537,84 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       args.mcpConfig ? codexLeanMcpArgs(args.mcpConfig, { node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '' }) : '',
       storePlan ? planLaunchArgs(storePlan) : '',
     ].filter(Boolean).join(' ');
+  /**
+   * The capacity ladder in a chat (plan gemini-esitlik D6, C5, criterion 16): a turn the tool
+   * refused for lack of server capacity (to-wire.ts `dc_capacity`) that ran no tool goes again,
+   * the same words in the same conversation, on the next rung of the same account; the pane gets
+   * the grey line as the C5 frame. A refusal after a tool ran, or with no rung left, ends the turn
+   * with the frame's `to: null` (and its `ranTools`). Never another account.
+   */
+  // The refused id's capacity mark decides when the owner's choice comes back (the same mark the picker reads).
+  const ladder = new ChatLadderTurn<{ text: string; context: AppContext[] }>((model) => {
+    const id = getAdapter(args.tool)?.id;
+    return !!id && capacityUntil(id, instanceAccount ?? INSTANCE_PRIMARY_ID, model, { home }) !== null;
+  });
+  const ladderTakes = (frame: WireFrame): boolean => {
+    if (frame.type === 'assistant' && !frame.parent_tool_use_id) {
+      const content = (frame.message as { content?: unknown } | undefined)?.content;
+      if (Array.isArray(content)) for (const b of content as Array<Record<string, unknown>>) if (b?.type === 'tool_use' && typeof b.name === 'string') ladder.tools.push(b.name);
+      return false;
+    }
+    if (!isInstanceTool(args.tool) || frame.type !== 'result' || frame.parent_tool_use_id || frame.dc_synthetic || !frame.dc_capacity || typeof frame.dc_capacity !== 'object') return false;
+    // A turn the owner stopped ends as it ended: never sent again on another rung.
+    if (!ladder.mayRetry(frame)) return false;
+    const adapter = getAdapter(args.tool);
+    if (!adapter) return false;
+    const named = (frame.dc_capacity as { model?: unknown }).model;
+    const refused = typeof named === 'string' && named ? named : currentModel;
+    const account = instanceAccount ?? INSTANCE_PRIMARY_ID;
+    const ranTools = [...new Set(ladder.tools)];
+    const prompt = ladder.prompt;
+    ladder.tried.add(refused);
+    // A turn that ran a tool, or one we cannot repeat, stops here: the frame says so, then the result.
+    if (!prompt || ranTools.length || ladder.rungs >= CHAT_LADDER_MAX) {
+      emit(chatCapacityStep({ tool: adapter.id, account, refused, models: [], familyOrder: adapter.familyOrder, ranTools, tried: ladder.tried, home }).frame as unknown as WireFrame);
+      return false;
+    }
+    if (refused) markCapacity(adapter.id, account, refused, { home });
+    const attemptTurn = ladder.turn;
+    void (async () => {
+      const models = await adapter.models(account).catch(() => [] as ModelInfo[]);
+      // The owner sent a new message while the rungs were read: this attempt is the old turn's and
+      // is dropped (no move, no send), so the old words never run behind the new turn.
+      if (!ladder.current(attemptTurn)) return;
+      // A Stop that came while the rungs were read: the turn ends as it is.
+      if (!ladder.mayRetry(frame)) { onSessionFrame(frame, true); return; }
+      const step = chatCapacityStep({ tool: adapter.id, account, refused, models, familyOrder: adapter.familyOrder, ranTools, tried: ladder.tried, home });
+      emit(step.frame as unknown as WireFrame);
+      if (!step.next) { onSessionFrame(frame, true); return; }
+      ladder.moved(currentModel, step.next, refused);
+      session.setModel(step.next);
+      currentModel = step.next;
+      chain = chain.then(() => session.send(prompt.text, prompt.context)).catch((err) => {
+        emit({ type: 'system', subtype: 'bridge_error', message: String(err).slice(0, 400), dc_tool: args.tool });
+        onSessionFrame(frame, true);
+      });
+    })();
+    return true;
+  };
+  /** Every frame the session emits, in order (the ladder may hold a capacity result back). */
+  function onSessionFrame(frame: WireFrame, skipLadder = false): void {
+    if (!skipLadder && ladderTakes(frame)) return;
+    emit(frame);
+    noteEdit(frame);
+    if (keepsThread && frame.type === 'assistant' && (frame.message as { model?: unknown } | undefined)?.model !== '<synthetic>') {
+      const content = (frame.message as { content?: unknown } | undefined)?.content;
+      const said = Array.isArray(content) ? content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('') : '';
+      recordThreadTurn(session?.nativeThreadId ?? '', args.cwd, 'assistant', said, home, args.account);
+    }
+    // A refused or failed turn may never have put the snapshot in the thread: the next one carries it.
+    if (frame.type === 'result' && frame.is_error) brainSent = false;
+    // A synthetic result (the /clear or /effort answer) is not a turn Codex ran: it records nothing.
+    if (frame.type === 'result' && !frame.dc_synthetic) owe(deps.onResult?.(session, frame));
+    // A local answer held behind a running turn goes out after that turn's own result.
+    if (frame.type === 'result' && !frame.dc_synthetic && heldAnswers.length) for (const f of heldAnswers.splice(0)) emit(f);
+    // Messages that waited for this turn go in now, as one turn, the way a steer joins one.
+    if (frame.type === 'result' && !frame.dc_synthetic && heldMessages.length) {
+      const text = heldMessages.splice(0).join('\n\n');
+      setImmediate(() => { chain = chain.then(() => handle({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })).catch(() => undefined); });
+    }
+  }
   // Before the open: a pane closed during a stuck start must still end the agent T3 started.
   const opening = new AbortController();
   let opened = false;
@@ -394,12 +642,20 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       ...(instanceServers.length ? { mcpServers: instanceServers } : {}),
       ...(deps.openLimitMs ? { openLimitMs: deps.openLimitMs } : {}),
       ...(gateBeat ? { gateBeat } : {}),
+      // D10: the agent asks the bridge for every edit and command, answered under the policy. A
+      // degraded start (S1) has none: every ask is the owner's card, as the notice says.
+      ...(isInstanceTool(args.tool) && !gateLoss && args.surface ? { surface: policy } : {}),
       // The account's live windows, for the server's switch and the Settings bars (never a secret).
       onUsageLimits: (u) => emit({ type: 'system', subtype: 'dc_usage', dc_tool: args.tool, windows: u.windows, checked_at: u.checkedAt }),
       // DREAMCONTEXT_CONTEXT_BY: the bridge injects the brain, so a project's opt-in `.codex/hooks.json`
       // stays quiet in this session (its `.env` gate still runs; hook.ts beginCodexHookFormat).
       // DREAMCONTEXT_AGENT_TOOL: a dreamcontext command the agent runs prints in its words (tool-text.ts).
-      env: { ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}) },
+      // S2 (plan gemini-esitlik D11): the window's key rides this env and nothing else. The chat
+      // server put DREAMCONTEXT_WINDOW_TOKEN and DREAMCONTEXT_WINDOW_URL in this bridge's own env
+      // (agent-chat.ts `mintWindowToken`); they pass on to the agent and so to its shell, where
+      // `dreamcontext super <verb>` sends the token as a header. Never argv. A headless run
+      // (`t3-run`) strips both before it starts (gemini adapter `runGeminiHeadless`).
+      env: { ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson },
       stateRoot: join(home, '.dreamcontext', 't3'),
       extraRoots: args.extraRoots ?? [],
       privateTmp,
@@ -415,26 +671,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       onSidechain: (taskId, frame) => { if (session) appendSubagentStep(home, session.nativeThreadId, args.cwd, taskId, frame); },
       // Codex announces a compaction as it starts: the PreCompact hook digests the thread first.
       onCompacting: () => { if (session) deps.brain?.compacting?.(session.nativeThreadId, deps.transcriptFor?.(session.nativeThreadId) ?? null); },
-      emit: (frame) => {
-        emit(frame);
-        noteEdit(frame);
-        if (keepsThread && frame.type === 'assistant' && (frame.message as { model?: unknown } | undefined)?.model !== '<synthetic>') {
-          const content = (frame.message as { content?: unknown } | undefined)?.content;
-          const said = Array.isArray(content) ? content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('') : '';
-          recordThreadTurn(session?.nativeThreadId ?? '', args.cwd, 'assistant', said, home, args.account);
-        }
-        // A refused or failed turn may never have put the snapshot in the thread: the next one carries it.
-        if (frame.type === 'result' && frame.is_error) brainSent = false;
-        // A synthetic result (the /clear or /effort answer) is not a turn Codex ran: it records nothing.
-        if (frame.type === 'result' && !frame.dc_synthetic) owe(deps.onResult?.(session, frame));
-        // A local answer held behind a running turn goes out after that turn's own result.
-        if (frame.type === 'result' && !frame.dc_synthetic && heldAnswers.length) for (const f of heldAnswers.splice(0)) emit(f);
-        // Messages that waited for this turn go in now, as one turn, the way a steer joins one.
-        if (frame.type === 'result' && !frame.dc_synthetic && heldMessages.length) {
-          const text = heldMessages.splice(0).join('\n\n');
-          setImmediate(() => { chain = chain.then(() => handle({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })).catch(() => undefined); });
-        }
-      },
+      emit: (frame) => { onSessionFrame(frame); },
     });
   } catch (err) {
     // A timeout measured nothing about the sign-in: its text must not read as a refusal from the tool.
@@ -595,6 +832,16 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // A hidden turn the server wrote (a skipped card told back, card-feedback.ts) is no owner text.
       if (keepsThread && !isInjectedUserText(text)) recordThreadTurn(session.nativeThreadId, args.cwd, 'user', text, home, args.account);
       const context = session.busy || nativeCommand ? [] : [...titler.nudge(), ...pending.splice(0), ...onceAThread(brain)];
+      // A new owner turn (never a steer into a running one) is what the ladder repeats on capacity.
+      // A rung a capacity refusal took stays only while the refused model's 15-minute mark is live
+      // (the picker's footer says so); once it has expired this turn goes on the owner's own choice
+      // again, so its `system/init` names it (D6).
+      if (!session.busy) {
+        const back = ladder.beginOwnerTurn({ text: expanded ?? text, context });
+        // `back.model` may be '' (the account default): set exactly that; the session reads '' as
+        // its default model, as it did at start (session.ts `modelSelection`).
+        if (back && back.model !== currentModel) { session.setModel(back.model); currentModel = back.model; }
+      }
       await session.send(expanded ?? text, args.tool === 'codex' ? fitCodexContext(context) : context);
       return;
     }
@@ -619,6 +866,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           // Always acked, and within a second: the server's watchdog kills a child whose Stop is
           // not answered in 5 s, and an ACP agent's cancel can take 15 s to come back. The turn's
           // end still follows: the agent's own, or the bridge's after STOP_CONFIRM_MS.
+          ladder.ownerStopped();
           const stopping = session.interrupt().then(() => undefined, (err: unknown) => String(err).slice(0, 200));
           const early = await Promise.race([stopping, new Promise<'pending'>((r) => { setTimeout(() => r('pending'), ACK_STOP_MS).unref(); })]);
           // A late refusal is not the owner's news: the turn ends either way (the agent's own end,
@@ -627,7 +875,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           return;
         }
         case 'set_model':
-          if (typeof req.model === 'string' && req.model) session.setModel(req.model);
+          // The owner's pick always wins over a model the ladder put in: nothing is set back.
+          if (typeof req.model === 'string' && req.model) { session.setModel(req.model); currentModel = req.model; ladder.ownerSetModel(); }
           ack(frame.request_id);
           return;
         case 'stop_task': {
@@ -637,6 +886,13 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           return;
         }
         case 'set_permission_mode':
+          // D10: the policy lives in this process's env (the agent's gate reads it), so a switch on
+          // a tool that takes it is refused here: the pane's fallback reopens the same conversation
+          // (`session/load`) on a fresh process that carries the new policy.
+          if (isInstanceTool(args.tool) && args.surface) {
+            ack(frame.request_id, MODE_SWITCH_REOPENS);
+            return;
+          }
           // No gate: Bypass stays off, whatever the composer sends.
           if (typeof req.mode === 'string' && !gateLoss) session.setMode(req.mode);
           ack(frame.request_id);

@@ -6,6 +6,8 @@
  *
  * The member reaches the runner only because the assignment's tool check is handed an envelope
  * with a mode (as a member assigned before this check would): the run itself must still refuse.
+ * The tool is Codex, whose `task-step` cell is `no`; Gemini's cell runs since plan gemini-esitlik
+ * criterion 13, so a Gemini task step is no longer refused here.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -35,7 +37,7 @@ function onTool(slug: string, tool: 'codex' | 'antigravity'): void {
 describe('the runner\'s tool refusal on a task step', () => {
   it('ends blocked with the envelope\'s reason; one host, no requeue, no third drain', async () => {
     makeAgent(f, 'coder');
-    onTool('coder', 'antigravity');
+    onTool('coder', 'codex');
     writeTask(f, 'fix', { id: 'task_fix' });
     const prep = prepareAssignment(f.contextRoot, 'fix', 'coder', { home: f.home, source: 'dashboard', toolCheck: () => null });
     if (!prep.ok) throw new Error(prep.message);
@@ -59,7 +61,8 @@ describe('the runner\'s tool refusal on a task step', () => {
     expect(spawn.calls).toHaveLength(0);
     const d = taskData(f, 'fix');
     expect(d.agent_state).toBe('blocked');
-    expect(String(d.agent_blocked)).toContain(envelopeRefusal('task-step', 'antigravity').slice(0, 40));
+    expect(envelopeRefusal('task-step', 'codex').length).toBeGreaterThan(0);
+    expect(String(d.agent_blocked)).toContain(envelopeRefusal('task-step', 'codex').slice(0, 40));
     startDueTaskJobs(f.contextRoot, deps);
     expect(hosts).toHaveLength(1);
   });

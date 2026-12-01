@@ -30,7 +30,7 @@ import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState, superKey, withSuperState } from '../../src/lib/super/store.js';
-import { MAX_QUEUE, emptySuperState, trimTeamJobs, type SuperQueueItem, type SuperState } from '../../src/lib/super/types.js';
+import { MAX_QUEUE, MAX_REQUEST_TEXT, emptySuperState, trimTeamJobs, type SuperQueueItem, type SuperState } from '../../src/lib/super/types.js';
 import {
   REQUEST_FROM, REQUEST_QUIET_MS, REQUEST_UNSTARTED_MS, TEAM_LINE, _resetSuperInbox, _superInboxDrained, attachSuperInbox, bootRequests, checkQuietRequests, isRequestQuestion, nextBatch,
   noteOwnerActivity, ownerQuestionOpen, setMemberGateForTest, superBatchText, superQueueHead, superOwnerSpoke, superTurnEnded, superTurnOrigin, superView, wireSuperInbox, writeSuper,
@@ -151,6 +151,18 @@ describe('team ask is a request in the member\'s own Super', () => {
     expect(full.status).toBe(429);
     expect(full.json.error).toBe('member_queue_full');
     expect((await rota()).queue.filter((q) => q.kind === 'request')).toHaveLength(20);
+  });
+
+  it('a job longer than the member queue keeps is refused whole, never cut; one at the line lands whole', async () => {
+    const long = `${'iş tanımı '.repeat(3_000)}SON`;
+    const r = await verb(tokenFor(MAIN), 'team-ask', { member: 'rota', text: long });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toBe('text_too_long');
+    expect(String(r.json.message)).toContain('nothing was sent');
+    expect((await readSuperState(root, 'm:rota').catch(() => ({ queue: [] }))).queue).toEqual([]);
+    const fits = `${'x'.repeat(MAX_REQUEST_TEXT - 3)}SON`;
+    await askRota(fits);
+    expect((await rota()).queue.find((q) => q.kind === 'request')?.text).toBe(fits);
   });
 
   it('asking the same member again follows up on its ONE card', async () => {
@@ -625,7 +637,7 @@ describe('window, sessions, summary', () => {
 
   it('a member\'s delegate on Antigravity is refused 409 before anything starts (Rota is balanced)', async () => {
     const { session } = await askRota();
-    const r = await verb(tokenFor(session, 'm:rota'), 'delegate', { prompt: 'do it', brief: 'x', tool: 'antigravity' });
+    const r = await verb(tokenFor(session, 'm:rota'), 'delegate', { model: 'sonnet', prompt: 'do it', brief: 'x', tool: 'antigravity' });
     expect(r.status).toBe(409);
     expect(r.json.error).toBe('tool_too_wide');
   });
@@ -787,8 +799,8 @@ describe('end review (Wave 2)', () => {
       });
       return minted.token;
     };
-    await verb(tok(session, 'm:rota'), 'delegate', { prompt: 'do it', brief: 'x' });
-    await verb(tok(MAIN), 'delegate', { prompt: 'do it', brief: 'x' });
+    await verb(tok(session, 'm:rota'), 'delegate', { model: 'sonnet', prompt: 'do it', brief: 'x' });
+    await verb(tok(MAIN), 'delegate', { model: 'sonnet', prompt: 'do it', brief: 'x' });
     const [memberFrame, mainFrame] = frames.filter((f) => f.verb === 'delegate');
     expect((memberFrame.args as Record<string, unknown>).crewTicket).toMatch(/^[0-9a-f]{36}$/);
     expect(Object.keys(mainFrame.args as Record<string, unknown>)).not.toContain('crewTicket');
@@ -810,7 +822,7 @@ describe('surum-0402 review (Wave 2 re-check)', () => {
     expect(memberCrewPermissionMode(root, ['rota'], true)).toBe('auto');
     await writeSuper(root, 'm:pera', (s) => { s.session = 'sess-pera-1'; s.enabled = true; });
     const tok = tokenFor('sess-pera-1', 'm:pera');
-    const d = await verb(tok, 'delegate', { prompt: 'do it', brief: 'x' });
+    const d = await verb(tok, 'delegate', { model: 'sonnet', prompt: 'do it', brief: 'x' });
     expect(d.status, JSON.stringify(d.json)).toBe(409);
     expect(d.json.error).toBe('member_not_ready');
     const r = await verb(tok, 'resume', { child: 'kid-none' });
@@ -842,7 +854,7 @@ describe('review 2026-11-02: no window, a member\'s question to main, an off mem
     // After: one line, naming why and when it starts.
     checkQuietRequests(memberKey(), await rota(), born.createdAt + REQUEST_UNSTARTED_MS + 1);
     await vi.waitFor(async () => expect(await unstartedLines(job)).toHaveLength(1), W);
-    expect((await unstartedLines(job))[0].text).toBe('Rota has not started this job: no window is open to start its Super; it starts when the app shows the project.');
+    expect((await unstartedLines(job))[0].text).toBe('Rota has not started this job yet: its Super has not come up yet. It stays in its queue.');
     // Once per request, and the request stays pending and open; main's job stays open.
     checkQuietRequests(memberKey(), await rota(), born.createdAt + 3 * REQUEST_UNSTARTED_MS);
     await _superInboxDrained();

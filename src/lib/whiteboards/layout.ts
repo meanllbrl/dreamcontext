@@ -146,6 +146,28 @@ export function assertFree(
   throw new WhiteboardOverlapError({ slug: ctx.slug, what: ctx.what, box, occupants, elements, hint });
 }
 
+/**
+ * Refuse an in-place change (a picture swap, a section redraw) that GROWS over a neighbour: the
+ * live elements `box` covers, leaving out the ones being replaced (`replaced`) and the ones the
+ * old box already covered (`oldBox`; what overlapped before is not this write's doing).
+ */
+export function assertGrowthFree(
+  elements: readonly WhiteboardElement[],
+  oldBox: BBox | null,
+  box: BBox,
+  replaced: ReadonlySet<string>,
+  ctx: { slug: string; what: string },
+): void {
+  const before = new Set(oldBox ? occupantsOf(elements, oldBox).map((o) => o.id) : []);
+  const occupants = occupantsOf(elements, box).filter((o) => !replaced.has(o.id) && !before.has(o.id));
+  if (occupants.length === 0) return;
+  const hint = [
+    '  The new content is bigger than the old and would cover these neighbours.',
+    '  Make it smaller, move the neighbours first (update <id> --at x,y), or pass --allow-overlap to write it anyway.',
+  ].join('\n');
+  throw new WhiteboardOverlapError({ slug: ctx.slug, what: ctx.what, box, occupants, elements, hint });
+}
+
 // ─── free slots ───────────────────────────────────────────────────────────
 
 /** Relative placement: under or beside a tagged group, optionally lined up with another. */

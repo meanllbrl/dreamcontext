@@ -16,8 +16,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The memory gate's release check (plan hafiza-en-iyi C8): a pull request into main or beta must
+  # carry eval/memory-gate/RECEIPT.json for exactly the memory code it holds. Plain node over the
+  # repo: no install, no secret, no input. In CI the public receipt is the only proof (it can be
+  # written by hand); the private receipt checked by prepublishOnly on the owner's Mac is the real
+  # gate (eval/memory-gate/README.md).
+  memory-gate:
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'beta')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16'
+
+      - name: Memory gate (receipt matches this tree's memory code)
+        run: node scripts/check-memory-gate.mjs
+
   test:
-    runs-on: ubuntu-latest
+    # Pinned, not `ubuntu-latest`: GitHub moved that label to Ubuntu 26.04 (Nov 2026), where
+    # `playwright install` refuses chromium-headless-shell ("does not support chromium-headless-shell
+    # on ubuntu26.04-x64") and the whole job died at that step, unrelated to the code. 24.04 is a
+    # platform Playwright supports. Move off it only when the Playwright pinned in package-lock
+    # lists the newer Ubuntu.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -83,15 +109,30 @@ jobs:
         run: npm test -- run
       - name: T3 provider layer tests (vendored adapters, vitest.t3.config.ts)
         run: npm run test:t3
+      # The dreamcontext.app edge Worker (services/edge, never shipped in the npm package): its own
+      # package, its Workers-runtime tests (workerd + a fake Cloudflare API) and its Node tests.
+      - name: Edge service tests (services/edge)
+        working-directory: services/edge
+        run: npm ci --legacy-peer-deps && npm test
 
   # The same gate on Windows (the desktop app and install.ps1 ship there since PR #437), plus a
   # type-check and the full build (dashboard, then CLI) that the Linux job leaves to the release.
   # BLOCKING like `test`: a test that cannot pass on Windows is listed with its reason in
   # tests/windows-skip.ts (vitest.config.ts excludes those on win32 only), never waved through by
   # making this job optional.
+  #
+  # SHARDED. One job ran the whole suite (~2100 files) at 2 forks and was cancelled at the 30
+  # minute limit with only ~310 files finished (Windows spawns every node.exe several times slower:
+  # single files such as apps-data-exchange-git take 10 minutes), so the timeout was a throughput
+  # problem, not a hang. Eight shards, each with its own runner and its own 30 minutes.
   test-windows:
+    name: test-windows (${{ matrix.shard }}/8)
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       # Before the checkout: keep LF endings (tests read fixtures and scripts byte-for-byte and
       # their line regexes do not expect `\r`), allow long paths for node_modules, and give the
@@ -123,6 +164,7 @@ jobs:
         run: npx playwright install --only-shell chromium
 
       - name: Type-check the CLI
+        if: matrix.shard == 1
         run: npx tsc --noEmit -p .
 
       # Dashboard first, then the CLI that bundles it (the build-and-propagate order).
@@ -137,4 +179,6 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: npm test -- run
+          SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: npm test -- run --shard=$SHARD/8

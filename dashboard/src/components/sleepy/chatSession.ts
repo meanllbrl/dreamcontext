@@ -1,3 +1,4 @@
+import { chatModelSource } from '../../lib/agentSettings';
 import { ApiClient } from '../../api/client';
 import { SpeechQueue, type SpokenChunk, type StopReason } from '../../lib/voice/speechQueue';
 import { turnTrace } from '../../lib/voice/turnTrace';
@@ -12,19 +13,21 @@ import { appChatParam } from '../../lib/chatAppBinding';
 import { chatToolFor, chatToolParam, type ChatTool } from '../../lib/chatToolBinding';
 import { raiseAskAttention } from '../../lib/attention';
 import {
-  parseChatLine, buildQuestionAnswer, isUrgentChatEvent, settledToolUseIds, parseTelegramClaim, TG_REF_SHAPE, TG_SENTINEL_CHAR,
-  type ChatEvent, type QuestionSpec, type ClientControl, type HandoffProgress,
+  parseChatLine, BROWSER_FRAME_PREFIX, buildQuestionAnswer, isUrgentChatEvent, settledToolUseIds, parseTelegramClaim, TG_REF_SHAPE, TG_SENTINEL_CHAR,
+  type ChatEvent, type QuestionSpec, type ClientControl, type HandoffProgress, type FallbackWire,
 } from '../../lib/chatProtocol';
 import { isHubVerb, planHubAnswer, runHtmlSnapshot, runHubHandover, runHubRenderCard } from '../../lib/hubCommands';
 import { applyCardsFrame } from '../../lib/cardRecords';
 import { postToSession } from './chat/postToSession';
 import type { TermStatus } from './agentSession';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
-import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
+import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
-import { dropBrowserLive, pushBrowserFrame } from './chat/browserLiveStore';
+import { dropBrowserLive, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
+import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
+import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
 import { leanMcpParam, superEventText } from './super/superHandover';
 import { createChildAlarmGate } from './super/childAlarm';
@@ -158,6 +161,8 @@ export interface ChatToolItem {
   startedAt: number;
   endedAt?: number;
   result?: unknown;
+  /** An Agent call whose sub-agent drove this chat's browser: its card hosts the live view. */
+  browses?: boolean;
 }
 /** One ordered item in the transcript: a user message, an assistant text/thinking block
  *  (streamed in place as deltas arrive), or a tool call card (opened by block-start/
@@ -365,7 +370,7 @@ export interface ConversationModel {
    *  (the augmented init) and again after every toggle, so the switch is always showing
    *  server truth rather than an optimistic click — unlike `effort`, this one IS queryable,
    *  because it lives in a file the server owns. Absent until the first frame lands. */
-  contextHandoff?: { enabled: boolean; nudgeAt: number; hardAt: number; remindEvery: number };
+  contextHandoff?: { enabled: boolean; nudgeAt: number; hardAt: number; remindEvery: number; chosen?: boolean };
   /** Composer draft text — `sendText` appends to it (skill-chip / file-path inserts); the
    *  composer itself owns clearing it on submit by calling `send()` then setting it back to
    *  '' is the CALLER's job (see `send`'s own draft-clear below) — ChatPane reads this to
@@ -446,7 +451,7 @@ export interface ConversationModel {
   accountSwitch?: {
     switched: boolean;
     reason: 'limit_near' | 'limit_hit' | 'limit_known' | 'needs_relogin' | 'all_exhausted' | 'come_home'
-      | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'resumed_at_reset';
+      | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'resumed_at_reset' | 'all_near';
     accountId: string;
     fromAccountId?: string;
     email?: string;
@@ -459,7 +464,7 @@ export interface ConversationModel {
     earliestResetAt?: number;
     /** The winner is signed in but publishes no usage numbers — the banner says so. */
     unmeasured?: boolean;
-    rejected?: Array<{ id: string; why: string }>;
+    rejected?: Array<{ id: string; why: string; until?: number }>;
     pendingText?: string;
     /** Every held owner message, oldest first — see the protocol event. */
     pendingTexts?: string[];
@@ -487,6 +492,12 @@ export interface ConversationModel {
    * closed and a genuinely different one (another account, another reason) still shows.
    */
   accountSwitchDismissed?: string;
+  /**
+   * Each time a turn moved to another model (no capacity) or another account (a limit), or the
+   * move stopped (plan gemini-esitlik C5, D6), with where it happened (`items.length` when its
+   * frame arrived). Drawn as one grey line in place, never a card: the answer under it is the news.
+   */
+  fallbacks?: Array<{ at: number; frame: FallbackWire }>;
   /**
    * The account this process REALLY runs on, as the server spawned it. A session that asked
    * for none (`accountId === ''`) does not necessarily get the preferred one: the default
@@ -606,6 +617,12 @@ export interface ChatSession {
   dismissBranchNotice: () => void;
   /** Take down the handoff card once it has finished. */
   dismissHandoff: () => void;
+  /** The conversations this one took over by handoffs, back to the one holding `since` (epoch
+   *  ms), as chat items, oldest first; never this one's own. An agenda line's filter reads them
+   *  when its messages predate this conversation (ajanda-baglar). With `before` (the oldest time
+   *  the pane holds), this conversation's own words said before it come first. Words only; empty
+   *  when there are none, null when the read failed (so it is asked again). */
+  loadEarlier?: (since: number, before?: number) => Promise<ChatItem[] | null>;
   /** Take down the account-switch notice. Dismissable for the same reason the branch notice
    *  is: it reports a one-time event, and once read it is history. */
   dismissAccountSwitch: () => void;
@@ -879,6 +896,11 @@ export interface ChatSession {
  * says what the card says. Multi-question asks name only the first: the banner exists to
  * get you back to the app, not to reproduce the card.
  */
+/** A tool call's input as an object (a browser step's `element`, `text`, `url`), else none. */
+function isPlainInput(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
 function askSummary(entry: PendingQuestion | PendingPlan): string {
   if (entry.kind === 'plan') return 'A plan is waiting for your approval.';
   const question = entry.questions[0]?.question ?? '';
@@ -1081,6 +1103,55 @@ let chatSessionSeq = 0;
  * the vault also names this session's alarm source, which is what lets a background project's
  * chip raise the user (see `pushAsk` below). Empty string = no project pinned.
  */
+/**
+ * The owner's model picks, per conversation (plan eco-plus D3, `chatModelSource` in agentSettings):
+ * written ONLY by a real pick event ({@link noteChatModelPick}), never inferred from a spawn's
+ * arguments. Every spawn of a conversation with no pick here tags its URL `modelSource=saved`, so
+ * the server's Eco Plus lowers it; a picked one sends no tag (`pick`). Kept in localStorage so a
+ * pick, an escalated `--model opus` child among them, survives the app's relaunch and restore.
+ */
+const MODEL_PICKS_KEY = 'dc.chatModelPicks.v1';
+const MAX_MODEL_PICKS = 400;
+let modelPicks: Map<string, string> | null = null;
+function picks(): Map<string, string> {
+  if (modelPicks) return modelPicks;
+  modelPicks = new Map();
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(MODEL_PICKS_KEY) ?? '[]') as unknown;
+    if (Array.isArray(raw)) for (const e of raw) if (Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string') modelPicks.set(e[0], e[1]);
+  } catch { /* unreadable = no picks: Eco Plus applies, the safe saving default */ }
+  return modelPicks;
+}
+/** A real pick event: the model picker, a composer model changed on purpose, an explicit `--model`. */
+export function noteChatModelPick(claudeId: string, model: string): void {
+  if (!claudeId || !model) return;
+  const m = picks();
+  m.delete(claudeId);
+  m.set(claudeId, model);
+  // Oldest first: a long-lived window never grows this without bound.
+  while (m.size > MAX_MODEL_PICKS) m.delete(m.keys().next().value as string);
+  try { globalThis.localStorage?.setItem(MODEL_PICKS_KEY, JSON.stringify([...m])); } catch { /* in memory still holds it */ }
+}
+/**
+ * A new conversation that carries another one's model (an agent switch, the Develop hand-off) carries
+ * its pick RECORD with it: an event copied, not inferred. No record on the old one = none on the new.
+ */
+export function carryChatModelPick(from: string, to: string): void {
+  const m = picks().get(from);
+  if (m) noteChatModelPick(to, m);
+}
+export function chatModelPicked(claudeId: string): boolean {
+  return picks().has(claudeId);
+}
+/** Test seam: forget every pick (and the in-memory copy of the stored ones). */
+export function resetChatModelPicks(): void {
+  modelPicks = null;
+}
+export function chatModelSourceParam(claudeId: string): string {
+  const s = chatModelSource(chatModelPicked(claudeId));
+  return s === 'pick' ? '' : `&modelSource=${s}`;
+}
+
 export function createChatSession(
   vault: string,
   bypass: boolean,
@@ -1125,7 +1196,7 @@ export function createChatSession(
   const firstReattach = resume ? reattach : '';
   const idParam = (resume ? `&resume=${encodeURIComponent(claudeId)}` : `&sessionId=${encodeURIComponent(claudeId)}`)
     + (firstReattach ? `&reattach=${firstReattach}` : '');
-  const modelParam = model ? `&model=${encodeURIComponent(model)}` : '';
+  const modelParam = (model ? `&model=${encodeURIComponent(model)}` : '') + chatModelSourceParam(claudeId);
   const effortParam = effort ? `&effort=${encodeURIComponent(effort)}` : '';
   // Omitted for `basic`, not sent as `&mode=basic`: the server's `sanitizeChatMode` already
   // resolves an absent param to the same value, so the default costs no bytes and every
@@ -1486,6 +1557,7 @@ export function createChatSession(
     rewind,
     retry,
     alwaysAllow,
+    loadEarlier,
     clearAttention,
     setAgentsWorking,
     setFocusTarget: (el) => { focusTarget = el; },
@@ -1751,13 +1823,28 @@ export function createChatSession(
       case 'assistant-tool-use': {
         session.busy = true;
         if (!ev.parentToolUseId) turnTrace.toolUse(vault);
+        // Its browser steps, a sub-agent's too (one browser per process), feed the browser card's
+        // action line and "Son adımlar" (browserLiveStore's activity), never the transcript.
+        if (isBrowserTool(ev.name)) pushBrowserAction(session.id, { id: ev.toolUseId, tool: ev.name, input: isPlainInput(ev.input) ? ev.input : {}, at: Date.now() });
         // A SUB-AGENT's own tool call. The CLI streams these to the parent (spike-verified),
         // but they are the sub-agent's work, not this conversation's: the run is already
         // represented by ONE `SubAgentCard` row whose live `activity` says what it is doing,
         // and its step-by-step is what drilling in shows. Rendering them here put three
         // parallel agents' Reads and Bashes into the main transcript with nothing marking
         // whose they were — the isolation the user dispatched them for, undone in the UI.
-        if (ev.parentToolUseId) return;
+        if (ev.parentToolUseId) {
+          // ...except that a sub-agent's BROWSER call drives this chat's own browser (one MCP
+          // server per process), which the owner must be able to watch: its Agent call is
+          // marked, and that card hosts the live view (`lastBrowserToolId`).
+          const parentPos = isBrowserTool(ev.name) ? toolCardPos.get(ev.parentToolUseId) : undefined;
+          const parent = parentPos !== undefined ? conv.items[parentPos] : undefined;
+          if (parentPos !== undefined && parent && parent.kind === 'tool' && !parent.browses) {
+            const items = conv.items.slice();
+            items[parentPos] = { ...parent, browses: true };
+            conv = { ...conv, items };
+          }
+          return;
+        }
         const existingPos = toolCardPos.get(ev.toolUseId);
         if (existingPos !== undefined) {
           const items = conv.items.slice();
@@ -2051,6 +2138,15 @@ export function createChatSession(
         session.asking = conv.pending.length > 0;
         return;
       }
+      case 'open-requests': {
+        // The server's truth: a card for a request settled anywhere but here (the server's own
+        // answer while this window slept, another socket, a turn end) is dead.
+        const pending = conv.pending.filter((p) => ev.requestIds.includes(p.requestId));
+        if (pending.length === conv.pending.length) return;
+        conv = { ...conv, pending };
+        session.asking = conv.pending.length > 0;
+        return;
+      }
       case 'tool-uses-settled': {
         dropSettledPermissions(ev.toolUseIds);
         return;
@@ -2284,6 +2380,15 @@ export function createChatSession(
         conv = { ...conv, items };
         return;
       }
+      case 'fallback': {
+        const prior = conv.fallbacks ?? [];
+        const at = conv.items.length;
+        // A reattach can replay the frame: the same step at the same place is drawn once.
+        const key = JSON.stringify(ev.frame);
+        if (prior.some((f) => f.at === at && JSON.stringify(f.frame) === key)) return;
+        conv = { ...conv, fallbacks: [...prior, { at, frame: ev.frame }] };
+        return;
+      }
       case 'ignored':
       default:
         return;
@@ -2393,8 +2498,15 @@ export function createChatSession(
       applyAndNotify(() => { session.handedOver = true; session.status = 'closed'; clearResubmit(); });
       return;
     }
+    if (code === MAC_CLOSE_MODE_ENDED && isMacPhoneSurface()) {
+      // Hands-free ended (Return, the auto-close): a kept phone stays paired. A reload lets the
+      // service worker show the off page (write to the Mac, Uyandır), never the login page.
+      try { location.reload(); } catch { /* not a browser */ }
+      applyAndNotify(() => { session.status = 'closed'; clearResubmit(); });
+      return;
+    }
     if (code === MAC_CLOSE_SIGNED_OUT && isMacPhoneSurface()) {
-      // The phone was signed out (Return, "Hepsini çıkar", a new password): to the login page.
+      // The phone was signed out ("Hepsini çıkar", a new password, a session device): to the login page.
       try { location.assign('/login?revoked=1'); } catch { /* not a browser */ }
       applyAndNotify(() => { session.status = 'closed'; clearResubmit(); });
       return;
@@ -2508,9 +2620,31 @@ export function createChatSession(
     // state's own banner is the answer, not a reconnect.
   }
 
+  /**
+   * A live browser frame, taken: it goes to its view's store (never the transcript) and the
+   * server hears it was taken, so it sends the next one only now (browser-mirror frameAck). One
+   * frame in flight: a busy window drops stale pictures at the server instead of piling them up
+   * in this socket ahead of its input answers and the chat (task tarayici-smooth-kasma).
+   */
+  function onBrowserFrame(ev: Extract<ChatEvent, { kind: 'browser-frame' }>): void {
+    const panel = ev.source === 'panel';
+    if (!panel) pushBrowserFrame(session.id, ev.frame);
+    else if (mode === 'super') pushBrowserFrame(panelLiveKey(vault), ev.frame);
+    if (ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: 'frame_ack', ...(panel ? { source: 'panel' } : {}) })); } catch { /* the server's wait runs out */ }
+    }
+  }
+
   function onSocketMessage(e: MessageEvent): void {
     const raw = typeof e.data === 'string' ? e.data : '';
     if (!raw) return;
+    // The biggest and most frequent message (a base64 picture, up to 30 a second): straight to
+    // the parser, past the substring scans below, each of which would read the whole picture.
+    if (raw.startsWith(BROWSER_FRAME_PREFIX)) {
+      const ev = parseChatLine(raw);
+      if (ev?.kind === 'browser-frame') onBrowserFrame(ev);
+      return;
+    }
     // The chat's MCP status and sign-ins (task mcp-management): session state, never transcript.
     if (raw.includes('"subtype":"mcp_')) {
       if (applyMcpFrame(raw)) return;
@@ -2535,10 +2669,23 @@ export function createChatSession(
         if (f.type === '_meta' && f.subtype === 'cards' && applyCardsFrame(f.session, f.cards)) return;
       } catch { /* not ours */ }
     }
+    // This chat's right panel (task normal-sohbet-super-in-sag-panelini-paylasir, C5): what its
+    // agent presented. Kept out of the conversation model, like the browser's frames.
+    if (raw.includes('"subtype":"chat_panel"')) {
+      try {
+        const f = JSON.parse(raw) as { type?: unknown; subtype?: unknown; stage?: unknown };
+        if (f.type === '_meta' && f.subtype === 'chat_panel' && applyChatPanel(session.claudeId, f.stage)) return;
+      } catch { /* not ours */ }
+    }
     // The server's answer to a reattach — not a protocol event, so it never reaches the parser.
     if (raw.includes('"reattached"') || raw.includes('"turn_state"')) {
       const frame = readReattachedFrame(raw);
-      if (frame) { applyReattached(frame.busy, frame.watchOnly); return; }
+      if (frame) {
+        applyReattached(frame.busy, frame.watchOnly);
+        // Panel pushes sent while this socket was down are lost: its panel reads the stage again.
+        if (frame.adopted && raw.includes('"reattached"')) noteChatPanelReattach(session.claudeId);
+        return;
+      }
     }
     // A refusal before any spawn (an unknown account, a conversation held elsewhere) arrives as
     // `dc_meta`, which the parser does not read — but it, too, makes the close an end.
@@ -2600,8 +2747,12 @@ export function createChatSession(
     }
     // Nor is a browser frame: it feeds the small live window in the browser step and nothing else,
     // so six frames a second never re-render the transcript (chat/browserLiveStore.ts).
-    if (ev.kind === 'browser-frame') { pushBrowserFrame(session.id, ev.frame); return; }
+    // The Super panel's browser is the window's, not this session's: its own key (super-sag-panel C7).
+    if (ev.kind === 'browser-frame') { onBrowserFrame(ev); return; }
+    if (ev.kind === 'panel-browser-state') { if (mode === 'super') { setPanelBrowser(vault, ev.state); panelHeld = true; } return; }
     if (ev.kind === 'browser-closed') { dropBrowserLive(session.id); return; }
+    // Where the agent clicked or typed: the cursor on its browser card, beside the frames.
+    if (ev.kind === 'browser-pointer') { pushBrowserPointer(session.id, ev.pointer); return; }
     // The agenda (phone mirror only: a desktop session reads the record itself and drops it).
     if (ev.kind === 'super-digest') {
       if (!superMirror) return;
@@ -2630,7 +2781,8 @@ export function createChatSession(
     if (ev.kind === 'question') recordPhoneEvent('ask', claudeId, { requestId: ev.requestId });
     // A `result` after an answer means the answer was taken: a lost one is re-sent by the
     // server on reattach BEFORE any `result`. So the picks of a question no longer open go.
-    if (ev.kind === 'result') dropSettledSurveyDrafts(claudeId, conv.pending.map((p) => p.requestId));
+    // So do the picks of a card the server or the CLI closed (settled elsewhere, cancelled).
+    if (ev.kind === 'result' || ev.kind === 'open-requests' || ev.kind === 'request-cancelled') dropSettledSurveyDrafts(claudeId, conv.pending.map((p) => p.requestId));
     // Outside the reducer on purpose: draining the queue SENDS a frame and appends an item,
     // which is a second mutation with its own notify — not something a reducer arm may do
     // mid-event. Cheap on every frame (four flag reads and an array length).
@@ -3144,6 +3296,8 @@ export function createChatSession(
   let superHandler: SuperCommandHandler | null = null;
   let superEventSeq = 0;
   const superListeners = new Set<(signal: SuperSignal) => void>();
+  /** This Super session reported the panel browser: its teardown clears the window's copy. */
+  let panelHeld = false;
   let superDigest: SuperDigestWire | null = null;
   const digestListeners = new Set<(digest: SuperDigestWire | null) => void>();
   function onSuperDigest(fn: (digest: SuperDigestWire | null) => void): () => void {
@@ -3223,6 +3377,8 @@ export function createChatSession(
     const requestId = `sm-${id}-${++ctrlSeq}`;
     // Registered before the send, for the same reason as `setPermissionMode` above.
     pendingModels.set(requestId, model);
+    // A live pick IS a pick event: every later respawn of this conversation keeps it (Eco Plus never lowers it).
+    noteChatModelPick(claudeId, model);
     if (!sendControl({ type: 'setModel', requestId, model })) pendingModels.delete(requestId);
   }
 
@@ -3401,6 +3557,16 @@ export function createChatSession(
     } catch { return []; }
   }
 
+  async function loadEarlier(since: number, before?: number): Promise<ChatItem[] | null> {
+    if (!Number.isFinite(since) || since <= 0) return [];
+    const upTo = before !== undefined && Number.isFinite(before) && before > 0 ? `&before=${Math.floor(before)}` : '';
+    try {
+      const r = await api.get<{ items: HistoryEntry[] }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}&earlier=${Math.floor(since)}${upTo}`);
+      if (!Array.isArray(r?.items)) return null;
+      return r.items.map(toChatItem).filter((x): x is ChatItem => !!x);
+    } catch { return null; }
+  }
+
   function toChatItem(h: HistoryEntry): ChatItem | null {
     const it = historyChatItem(h, `hist-${++itemSeq}`);
     if (!it || it.kind !== 'text') return it;
@@ -3532,6 +3698,7 @@ export function createChatSession(
     speech?.dispose();
     unlendCue?.();
     dropBrowserLive(session.id);
+    if (panelHeld) clearPanelBrowser(vault);
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     clearConnectTimer();
     clearStableTimer();

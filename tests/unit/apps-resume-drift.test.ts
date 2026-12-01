@@ -13,11 +13,17 @@ const GUARDED: Record<string, RegExp> = {
   'src/lib/builder-spawn.ts': /assertNotAppChat/,
   'src/lib/automations/verdict.ts': /assertNotAppChat/,
   'src/lib/automations/runner.ts': /assertNotAppChat/,
+  'src/server/telegram/room-agent.ts': /appChatRefusal/,
+  'src/lib/agent-runtime/adapters/claude/spawn.ts': /assertNotAppChat/,
+  'src/lib/agent-runtime/adapters/claude/surface-argv.ts': /assertNotAppChat\(session\)/,
 };
-/** Their ids are tool threads, or the flag is another program's. */
+/** Their ids are tool threads, the flag is another program's, or (claude-launch) the file only names it to refuse it. */
 const NOT_A_CLAUDE_RESUME = new Set([
-  'src/cli/commands/tasks.ts', 'src/cli/commands/brain.ts', 'src/cli/commands/t3-chat.ts', 'src/lib/task-objection.ts',
+  'src/lib/claude-launch.ts',
+  'src/server/orphan-chats.ts', 'src/cli/commands/tasks.ts', 'src/cli/commands/brain.ts', 'src/cli/commands/t3-chat.ts', 'src/lib/task-objection.ts',
   'src/lib/t3-bridge/spawn.ts', 'src/lib/t3-bridge/headless-envelope.ts',
+  // The argv vocabulary C7 reads (a list of flag names), never a resume.
+  'src/lib/agent-runtime/core/surface-policy.ts',
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { asCatalogTool, effortsAnyAccount, EFFORT_RE } from '../../lib/model-catalog.js';
 import { sendJson, sendError } from '../middleware.js';
 import { isAgentHost, isDesktop } from '../desktop.js';
 import { listVaults } from '../../lib/vaults.js';
@@ -10,7 +11,8 @@ import { UUID_RE } from '../../lib/agent-session-map.js';
 import { findTranscriptBySessionId } from '../../lib/transcript-locate.js';
 import { CHAT_MODES, DEFAULT_CHAT_MODE, type ChatMode } from '../chat-modes.js';
 import { assistantExists, assistantProjectRoot, isAssistantVault } from '../../lib/assistant/home.js';
-import { isMacExposed, isPhoneSocket } from '../phone-origin.js';
+import { globalTeamContextRoot, globalTeamProjectRoot, isGlobalTeamVault } from '../../lib/global-team/home.js';
+import { isMacExposed, isPhoneSocket, isTunnelSocket } from '../phone-origin.js';
 import { isSameOriginAsHost } from '../remote-access.js';
 
 /**
@@ -29,7 +31,7 @@ import { isSameOriginAsHost } from '../remote-access.js';
  *  `claude`-spawning upgrade/route enforces alongside the desktop check. A Mac-mode PHONE
  *  socket is never loopback, although cloudflared dials it from 127.0.0.1 (phone-origin.ts). */
 export function isLoopback(req: IncomingMessage): boolean {
-  if (isPhoneSocket(req)) return false;
+  if (isTunnelSocket(req)) return false;
   const remote = req.socket?.remoteAddress || '';
   return remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
 }
@@ -161,9 +163,14 @@ export function projectRootOf(contextRoot: string): string {
  */
 export function resolveVaultProjectRoot(
   name: string | null,
-  opts: { allowAssistant?: boolean } = {},
+  opts: { allowAssistant?: boolean; allowGlobal?: boolean } = {},
 ): string | null {
   if (!name) return null;
+  // The Global team's home (plan ekip-penceresi-v2 C5): only for a caller that has already proven
+  // loopback + desktop + this origin AND that the home is ready (the chat upgrade does).
+  if (isGlobalTeamVault(name)) {
+    return opts.allowGlobal && existsSync(globalTeamContextRoot()) ? globalTeamProjectRoot() : null;
+  }
   // The Assistant's HIDDEN vault is reachable only when the caller has already proven the
   // request is loopback + desktop (the chat upgrade does, BEFORE its tailnet OR). Every other
   // caller — the terminal among them — gets null for it, exactly like an unknown name.
@@ -204,10 +211,20 @@ export function sanitizeAccountId(v: string | null): string {
 }
 
 /** Effort-level gate. `claude --effort` accepts exactly this documented set; anything else
- *  (including empty) → '' (no flag), so the value is safe to interpolate unquoted. */
+ *  (including empty) → '' (no flag), so the value is safe to interpolate unquoted.
+ *
+ *  D10: with the tool and model given, a level the tool itself lists for that model in the
+ *  catalog (`model-catalog.ts`, any signed-in account) passes too, when it is a plain word
+ *  ({@link EFFORT_RE}): Codex's `ultra` reaches the run. A saved level the model no longer lists
+ *  but that is in the set still passes (the menu just stops offering it). */
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
-export function sanitizeEffort(v: string | null): string {
-  return v && EFFORT_LEVELS.includes(v) ? v : '';
+export function sanitizeEffort(v: string | null, of?: { tool: string | null | undefined; model: string | null | undefined }): string {
+  if (!v) return '';
+  if (EFFORT_LEVELS.includes(v)) return v;
+  if (!of || !of.model || !EFFORT_RE.test(v)) return '';
+  const tool = asCatalogTool(of.tool || 'claude');
+  if (!tool) return '';
+  try { return effortsAnyAccount(tool, of.model).includes(v) ? v : ''; } catch { return ''; }
 }
 
 /**
@@ -233,10 +250,14 @@ export function sanitizeChatMode(v: string | null, vault?: string | null): ChatM
   return (CHAT_MODES as readonly string[]).includes(v) ? (v as ChatMode) : DEFAULT_CHAT_MODE;
 }
 
-/** Cap on a stored prompt, in CHARACTERS. Applies to the POST body path too: the token
- *  removes the *transport* limit, not the sanity limit. Claude's own readline is the real
- *  consumer and this is already far more than a useful first message. */
-export const MAX_PROMPT_CHARS = 8000;
+/** Ceiling on an opening prompt, in CHARACTERS. It is a REFUSAL line, never a slice: a prompt
+ *  over it is refused out loud at mint (`prompt_too_large`), because a child that silently
+ *  gets the head of its brief is worse than one that does not start. It used to be 8000 and
+ *  sliced, so a long brief or owner message quietly lost its end. Neither transport needs a
+ *  lower one: the Chat path writes the text as one stdin JSON frame (no limit), the terminal
+ *  path passes it as one argv element (macOS ARG_MAX is 1 MB; 100k chars of UTF-8 is at most
+ *  ~300 KB, and the inline URL path stays under its own 6000-byte client cap). */
+export const MAX_PROMPT_CHARS = 100_000;
 
 /**
  * Sanitize an auto-submit initial prompt. It is NEVER interpolated into the shell command
@@ -245,7 +266,9 @@ export const MAX_PROMPT_CHARS = 8000;
  * shell metacharacters can't inject. We only guard against runaway size and strip control
  * chars (a NUL truncates a C arg; a CR/LF passed to Claude's readline as one arg would submit
  * a partial line). Kept as a single logical line: collapse any newlines/tabs to spaces (a bare
- * strip would FUSE the words around a tab), drop other control bytes, cap length.
+ * strip would FUSE the words around a tab), drop other control bytes. It never shortens the
+ * text: the size gate is {@link mintPrompt}'s refusal (the inline `?prompt=` path is already
+ * bounded by the request line, far under {@link MAX_PROMPT_CHARS}).
  */
 export function sanitizePrompt(v: string | null): string {
   if (!v) return '';
@@ -253,7 +276,6 @@ export function sanitizePrompt(v: string | null): string {
     .replace(/[\r\n\t]+/g, ' ')
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x1f\x7f]/g, '')
-    .slice(0, MAX_PROMPT_CHARS)
     .trim();
 }
 
@@ -382,7 +404,7 @@ export async function handleAgentPromptToken(
       bytes += (c as Buffer).length;
       // Reject a runaway body up front rather than buffering it — the useful ceiling is
       // MAX_PROMPT_CHARS, and 4 bytes/char covers the worst-case UTF-8 + JSON escaping.
-      if (bytes > MAX_PROMPT_CHARS * 4) { sendError(res, 413, 'prompt_too_large', 'Prompt is too large.'); return; }
+      if (bytes > MAX_PROMPT_CHARS * 4) { sendError(res, 413, 'prompt_too_large', `The opening message is over ${MAX_PROMPT_CHARS} characters. Nothing was sent: shorten it, or put the long part in a file and name its path.`); return; }
       chunks.push(c as Buffer);
     }
     if (chunks.length) body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as typeof body;
@@ -407,16 +429,31 @@ export async function handleAgentPromptToken(
     sendError(res, 400, 'unknown_vault', 'Unknown vault.');
     return;
   }
-  const clean = sanitizePrompt(typeof prompt === 'string' ? prompt : null);
-  if (!clean) {
-    sendError(res, 400, 'empty_prompt', 'Prompt is empty after sanitization.');
+  const minted = mintPrompt(vault, typeof prompt === 'string' ? prompt : null);
+  if ('error' in minted) {
+    if (minted.error === 'prompt_too_large') {
+      sendError(res, 413, 'prompt_too_large', `The opening message is ${minted.chars} characters; at most ${MAX_PROMPT_CHARS} reach a new chat. Nothing was sent: shorten it, or put the long part in a file and name its path.`);
+    } else {
+      sendError(res, 400, 'empty_prompt', 'Prompt is empty after sanitization.');
+    }
     return;
   }
+  sendJson(res, 200, { ok: true, token: minted.token, expiresInMs: PROMPT_TOKEN_TTL_MS });
+}
 
+/**
+ * Store a sanitized opening prompt under a fresh single-use token (the half of
+ * {@link handleAgentPromptToken} past its host and vault gates). The WHOLE text is kept or
+ * nothing is: over {@link MAX_PROMPT_CHARS} is `prompt_too_large`, never a shortened copy.
+ */
+export function mintPrompt(vault: string, raw: string | null): { token: string } | { error: 'empty_prompt' | 'prompt_too_large'; chars: number } {
+  const clean = sanitizePrompt(raw);
+  if (!clean) return { error: 'empty_prompt', chars: 0 };
+  if (clean.length > MAX_PROMPT_CHARS) return { error: 'prompt_too_large', chars: clean.length };
   prunePromptTokens();
   const token = randomUUID();
   promptTokens.set(token, { prompt: clean, vault, expiresAt: Date.now() + PROMPT_TOKEN_TTL_MS });
-  sendJson(res, 200, { ok: true, token, expiresInMs: PROMPT_TOKEN_TTL_MS });
+  return { token };
 }
 
 /**

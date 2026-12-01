@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createResumeAtReset, RESUME_GRACE_MS, RESET_CONTINUE_TEXT, type ResumeAtResetDeps } from '../../src/lib/resume-at-reset.js';
+import { armsOnRefusal, continuesAtReset, createResumeAtReset, RESUME_GRACE_MS, RESET_CONTINUE_TEXT, type ResumeAtResetDeps } from '../../src/lib/resume-at-reset.js';
 
 function rig(over: Partial<ResumeAtResetDeps> = {}) {
   const timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
@@ -94,20 +94,26 @@ describe('the route arms it only under Continue, and cancels it', () => {
   const route = readFileSync(join(__dirname, '..', '..', 'src', 'server', 'routes', 'agent-chat.ts'), 'utf-8');
   it('reads the tool\'s own rule; Stop arms nothing', () => {
     // d627ba32 (Antigravity): rules come from rulesOfTool, which has no rule for a third tool, so it never continues.
-    expect(route).toMatch(/const rulesOfTool = \(tool: string\) => \(tool === 'codex' \? codexRules\(\) : tool === 'claude' \? claudeRules\(\) : null\);/);
-    expect(route).toMatch(/if \(rulesOfTool\(tool\)\?\.onExhausted !== 'continue'\) return;/);
+    // gemini-esitlik W2: the tool test reads the registry (Codex = the sandboxed account tool, Claude = the
+    // adapter with Claude's launch argv); Gemini is an instance tool with no surfaceArgv, so it still gets null.
+    expect(route).toMatch(/const rulesOfTool = \(tool: string\) => \(sandboxedBridgeTool\(tool\) \? codexRules\(\) : claudeEngineTool\(tool\) \? claudeRules\(\) : null\);/);
+    expect(route).toMatch(/export function sandboxedBridgeTool\(tool: string \| null \| undefined\): boolean \{\s*return isAccountTool\(tool\) && !isInstanceTool\(tool\);/);
+    expect(route).toMatch(/export function claudeEngineTool\(tool: string \| null \| undefined\): boolean \{\s*return !!tool && !!getAdapter\(tool\)\?\.surfaceArgv;/);
+    expect(route).toMatch(/const continues = \(tool: string\): boolean => continuesAtReset\(\{ superWork: superWork\(\), rule: rulesOfTool\(tool\)\?\.onExhausted \}\);/);
+    expect(route).toMatch(/if \(until === undefined\) return;\s*if \(!continues\(tool\)\) return;/);
     expect(route).toMatch(/if \(choice\.accountId === null\) armResumeAtReset\(choice\.earliestResetAt, activeAccountId, 'claude'\);/);
     expect(route).toMatch(/if \(!choice\.target\) armResumeAtReset\(choice\.earliestResetAt, toolAccountId, accounts\.tool\);/);
   });
   it('an owner turn and the pane ending cancel it', () => {
-    const at = route.indexOf('const writeOwnerTurn = (raw: string, source: OwnerTurnSource): void => {');
-    expect(route.slice(at, at + 1800)).toMatch(/ownerSeq \+= 1;\s*resumeAtReset\.cancel\(\);/);
-    expect(route.match(/resumeAtReset\.cancel\(\);\n    stopPing\(\);/g)?.length).toBe(2);
+    const at = route.indexOf('const writeOwnerTurn = (raw: string, source: OwnerTurnSource, opts:');
+    expect(route.slice(at, at + 4500)).toMatch(/ownerSeq \+= 1;\s*ownerCancelsResume\(\);/);
+    expect(route).toMatch(/const ownerCancelsResume = \(\): void => \{\s*resumeAtReset\.cancel\(\);/);
+    expect(route.match(/resumeAtReset\.cancel\(\);\n(    unregisterResumePane\(\);\n)?    stopPing\(\);/g)?.length).toBe(2);
   });
   it('the rule is read again when it fires: a switch to Stop since arming sends nothing', () => {
     const at = route.indexOf('resumeAtReset.arm(until, () => {');
     expect(at).toBeGreaterThan(0);
-    expect(route.slice(at, at + 400)).toMatch(/onExhausted !== 'continue'\) return;/);
+    expect(route.slice(at, at + 400)).toMatch(/if \(!continues\(tool\)\) return;/);
   });
   it('fires through the switch gate, and a wall still up (re-armed) sends nothing', () => {
     const at = route.indexOf('resumeAtReset.arm(until, () => {');
@@ -120,14 +126,14 @@ describe('the route arms it only under Continue, and cancels it', () => {
     expect(route.slice(at, at + 1400)).toMatch(/if \(ownerSeq !== seq\) \{ if \(held\) dropHeldContinue\(\); return; \}/);
     expect(route).toMatch(/const at = heldTexts\.indexOf\(RESET_CONTINUE_TEXT\);\s*if \(at >= 0\) heldTexts\.splice\(at, 1\);/);
     const user = route.indexOf("const fromMirror = typeof raw !== 'string' && mirrorFrames.has(raw);");
-    expect(route.slice(user - 400, user)).toMatch(/resumeAtReset\.cancel\(\);\s*dropHeldContinue\(\);\s*$/);
+    expect(route.slice(user - 400, user)).toMatch(/ownerCancelsResume\(\);\s*dropHeldContinue\(\);\s*$/);
   });
   it('an owner message counts the moment it arrives, before the gate', () => {
     const at = route.indexOf("const fromMirror = typeof raw !== 'string' && mirrorFrames.has(raw);");
-    expect(route.slice(at - 300, at)).toMatch(/ownerSeq \+= 1;\s*resumeAtReset\.cancel\(\);\s*dropHeldContinue\(\);\s*$/);
+    expect(route.slice(at - 300, at)).toMatch(/ownerSeq \+= 1;\s*ownerCancelsResume\(\);\s*dropHeldContinue\(\);\s*$/);
   });
-  it('one account, or switching off: it still arms, on a reset the API stated only', () => {
-    expect(route).toMatch(/if \(!recorded\.estimated\) armResumeAtReset\(recorded\.until, accountId, tool\);/);
+  it('one account, or switching off: it still arms, on a reset the API stated (Super work: any)', () => {
+    expect(route).toMatch(/if \(armsOnRefusal\(recorded, superWork\(\)\)\) armResumeAtReset\(recorded\.until, accountId, tool, recorded\.estimated === true\);/);
     expect(route).toMatch(/if \(listClaudeAccounts\(\)\.length < 2\) \{ armOnRefusal\(recorded, activeAccountId, 'claude'\); return; \}/);
     // d627ba32: the Codex path became the per-tool `accounts` adapter (Codex and Antigravity).
     expect(route).toMatch(/if \(accounts\.list\(\)\.length < 2\) \{ armOnRefusal\(recorded, toolAccountId, accounts\.tool\); return; \}/);
@@ -137,5 +143,51 @@ describe('the route arms it only under Continue, and cancels it', () => {
     expect(route).toMatch(/reason: 'resumed_at_reset'/);
     const proto = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'lib', 'chatProtocol.ts'), 'utf-8');
     expect(proto).toMatch(/\|\| reason === 'resumed_at_reset'/);
+  });
+});
+
+describe('a Super Agent and its children always go on at the reset (owner 2026-11-27)', () => {
+  it('Super work continues under Stop and with no rule; a chat he drives follows its rule', () => {
+    expect(continuesAtReset({ superWork: true, rule: 'stop' })).toBe(true);
+    expect(continuesAtReset({ superWork: true, rule: undefined })).toBe(true);
+    expect(continuesAtReset({ superWork: false, rule: 'stop' })).toBe(false);
+    expect(continuesAtReset({ superWork: false, rule: undefined })).toBe(false);
+    expect(continuesAtReset({ superWork: false, rule: 'continue' })).toBe(true);
+  });
+  it('arms on a stated reset always, on an estimated one only for Super work', () => {
+    expect(armsOnRefusal({}, false)).toBe(true);
+    expect(armsOnRefusal({ estimated: false }, false)).toBe(true);
+    expect(armsOnRefusal({ estimated: true }, false)).toBe(false);
+    expect(armsOnRefusal({ estimated: true }, true)).toBe(true);
+  });
+});
+
+describe('a Super or child with no window still resumes (review r1, reset-resume-needs-an-attached-window)', () => {
+  const route = readFileSync(join(__dirname, '..', '..', 'src', 'server', 'routes', 'agent-chat.ts'), 'utf-8');
+  it('says when the armed timer fires, and forgets it on cancel', () => {
+    const r = rig();
+    expect(r.r.firesAt()).toBeNull();
+    r.r.arm(r.state.now + 5 * 60_000, () => {});
+    expect(r.r.firesAt()).toBe(r.state.now + 5 * 60_000 + RESUME_GRACE_MS);
+    r.r.cancel();
+    expect(r.r.firesAt()).toBeNull();
+  });
+  it('a detached Super or child counts as alive for the fire; a chat he drives does not', () => {
+    expect(route).toMatch(/alive: \(\) => alive && \(!detached \|\| isSuper \|\| superChildPane\) && !stdinEnding\(\),/);
+  });
+  it('the idle reap holds no process for a resume: the record on disk wakes it again', () => {
+    expect(route).toMatch(/if \(quiet\(\)\) serverDrain\('detached-idle'\); else armDetachReap\(\);/);
+    expect(route).not.toMatch(/holdsForResume/);
+  });
+  it('Super work writes its arm to disk, re-arms from it at the start, and the owner and the continue drop it', () => {
+    expect(route).toMatch(/const resumeSession = \(\): string => \(superWork\(\) && !card && !app \? pinId : ''\);/
+    );
+    // His own chat (adopted, or a child he reopened) is no Super work: his Stop rule holds.
+    expect(route).toMatch(/const superWork = \(\): boolean => isSuper \|\| \(superChildPane && delegatedChildMcp\(pinId\) !== null\);/);
+    expect(route).toMatch(/if \(armed && sid\) \{\s*saveResumeRecord\(/);
+    expect(route).toMatch(/registerResumePane\(resumeSession\(\), rearmFromRecord\)[^\n]*\n\s*rearmFromRecord\(\);/);
+    expect(route).toMatch(/const resumed = \(\) => \{\s*\/\/[^\n]*\n\s*if \(resumeSession\(\)\) dropResumeRecord\(resumeSession\(\)\);/);
+    // Both owner paths (his socket, his Telegram text) drop it.
+    expect(route.match(/ownerSeq \+= 1;\s*ownerCancelsResume\(\);/g)?.length).toBe(2);
   });
 });

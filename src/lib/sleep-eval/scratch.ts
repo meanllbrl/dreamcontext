@@ -4,6 +4,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -242,11 +243,21 @@ export function prepareScratch(contextRoot: string, round: FixtureRound, dir: st
   }, null, 2) + '\n');
 
   // The embedding cache is content-addressed: copying it means only changed chunks re-embed.
+  // Both layouts: the shard store `.embeddings/e5/` (its own level, plain files only) and the old cache.json.
   const cache = join(srcCtx, '.embeddings', 'cache.json');
-  if (existsSync(cache)) {
+  const store = join(srcCtx, '.embeddings', 'e5');
+  if (existsSync(cache) || existsSync(store)) {
     mkdirSync(join(ctx, '.embeddings'), { recursive: true });
-    copyFileSync(cache, join(ctx, '.embeddings', 'cache.json'));
+    if (existsSync(cache)) copyFileSync(cache, join(ctx, '.embeddings', 'cache.json'));
     writeFileSync(join(ctx, '.embeddings', '.gitignore'), '*\n');
+    try {
+      if (lstatSync(store).isDirectory()) {
+        mkdirSync(join(ctx, '.embeddings', 'e5'), { recursive: true });
+        for (const name of readdirSync(store)) {
+          if (lstatSync(join(store, name)).isFile()) copyFileSync(join(store, name), join(ctx, '.embeddings', 'e5', name));
+        }
+      }
+    } catch { /* no store: the old file (if any) is imported by the first refresh */ }
   }
 
   // The specialist exactly as this brain installed it, its skills, and no hooks.

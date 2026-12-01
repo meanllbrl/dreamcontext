@@ -1,4 +1,4 @@
-import { planSection } from './plan-ledger.js';
+import { planSection, waveMapSection } from './plan-ledger.js';
 
 /**
  * Wave-map lint: the one mechanical check a plan review keeps finding by hand. A plan's
@@ -26,34 +26,41 @@ function same(a: string, b: string): boolean {
   return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 }
 
-interface Wave { name: string; lanes: Map<string, string[]> }
+/** A wave's lanes and their files; `loose` = files the wave names outside any lane mark (owned, never a clash). */
+interface Wave { name: string; lanes: Map<string, string[]>; loose: string[] }
 
+const waveLabel = (row: string): RegExpExecArray | null =>
+  /^\|?\s*[*_]*\s*(W\d+)\b/i.exec(row) ?? /^[-*#\s]*[*_]*\s*(W\d+)\b/i.exec(row);
+
+/**
+ * A wave is its label line AND every line under it up to the next wave label: a map written
+ * as `**W1 …**` with `- Files:` bullets beneath names its files on those lines, not on the label.
+ */
 function parseWaves(map: string): Wave[] {
-  const waves: Wave[] = [];
+  const blocks: Array<{ name: string; text: string }> = [];
   for (const raw of map.split('\n')) {
     const row = raw.trim();
-    const label = /^\|?\s*[*_]*\s*(W\d+)\b/i.exec(row) ?? /^[-*#\s]*[*_]*\s*(W\d+)\b/i.exec(row);
-    if (!label) continue;
-    const name = label[1].toUpperCase();
-    const lanes = new Map<string, string[]>();
-    const marks = [...row.matchAll(LANE_RE)];
-    if (marks.length === 0) {
-      lanes.set('L1', backticked(row));
-    } else {
-      marks.forEach((m, i) => {
-        const end = i + 1 < marks.length ? marks[i + 1].index! : row.length;
-        const files = backticked(row.slice(m.index! + m[0].length, end));
-        lanes.set(m[1].toUpperCase(), [...(lanes.get(m[1].toUpperCase()) ?? []), ...files]);
-      });
-    }
-    waves.push({ name, lanes });
+    const label = waveLabel(row);
+    if (label) blocks.push({ name: label[1].toUpperCase(), text: row });
+    else if (blocks.length > 0 && row) blocks[blocks.length - 1].text += `\n${row}`;
   }
-  return waves;
+  return blocks.map(({ name, text }) => {
+    const lanes = new Map<string, string[]>();
+    const marks = [...text.matchAll(LANE_RE)];
+    if (marks.length === 0) return { name, lanes: new Map([['L1', backticked(text)]]), loose: [] };
+    const loose = backticked(text.slice(0, marks[0].index!));
+    marks.forEach((m, i) => {
+      const end = i + 1 < marks.length ? marks[i + 1].index! : text.length;
+      const files = backticked(text.slice(m.index! + m[0].length, end));
+      lanes.set(m[1].toUpperCase(), [...(lanes.get(m[1].toUpperCase()) ?? []), ...files]);
+    });
+    return { name, lanes, loose };
+  });
 }
 
 /** Lint lines for a plan.md; an empty array means nothing to say (including "no wave map to read"). */
 export function lintWaveMap(planText: string): string[] {
-  const map = planSection(planText, 'Wave map');
+  const map = waveMapSection(planText);
   if (!map) return [];
   const waves = parseWaves(map);
   if (waves.length === 0) return [];
@@ -75,7 +82,7 @@ export function lintWaveMap(planText: string): string[] {
     }
   }
 
-  const owned = waves.flatMap((w) => [...w.lanes.values()].flat());
+  const owned = waves.flatMap((w) => [...[...w.lanes.values()].flat(), ...w.loose]);
   const named = new Set<string>();
   for (const title of ['Contracts', 'Acceptance criteria', 'Criteria']) {
     const sect = planSection(planText, title);

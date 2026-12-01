@@ -2,7 +2,7 @@ import { ownerAskedRun } from '../notch-importance.js';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, isAbsolute, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { listAutomations, readAutomationCache, resolveMemberPhoto } from './store.js';
+import { listAutomations, readAutomationCache, readAutomationCacheShared, resolveMemberPhoto } from './store.js';
 import { extractNotificationSummary } from './runner.js';
 import { ownerQuietReader, superJobReader } from './super-quiet.js';
 import { allPendingQuestions } from './hitl.js';
@@ -693,7 +693,7 @@ export function buildFeed(
       .filter((d) => d !== '' && d < cutoffDay)
       .sort();
     const fromDay = openDays[0] ?? cutoffDay;
-    let all = readThread(contextRoot, manifest.slug, { fromDay });
+    let all = readThread(contextRoot, manifest.slug, { fromDay, shared: true });
     // The window is `runInUnreadWindow`'s, the pane's own: a run whose last activity is inside
     // counts WHOLE. An old run answered today has its first entries in a day file this read
     // skipped; only then, read the OLDER days alone, back to a day before its fire day (a synced
@@ -709,7 +709,7 @@ export function buildFeed(
       else if (reachBack !== null && fire < reachBack) reachBack = fire;
     }
     if (reachBack !== fromDay) {
-      const older = readThread(contextRoot, manifest.slug, { beforeDay: fromDay, ...(reachBack === null ? {} : { fromDay: reachBack }) });
+      const older = readThread(contextRoot, manifest.slug, { beforeDay: fromDay, shared: true, ...(reachBack === null ? {} : { fromDay: reachBack }) });
       const seen = new Set(all.map((e) => e.id));
       all = [...older.filter((e) => !seen.has(e.id)), ...all].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     }
@@ -717,7 +717,7 @@ export function buildFeed(
     if (entries.length === 0) continue;
 
     const watermark = threadReadWatermark(contextRoot, manifest.slug, home);
-    const cache = readAutomationCache(contextRoot, manifest.slug);
+    const cache = readAutomationCacheShared(contextRoot, manifest.slug);
     const runsByFire = new Map((cache?.history ?? []).map((e) => [e.firedAt, e]));
 
     const byRun = groupByRun(entries);

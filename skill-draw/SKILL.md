@@ -9,57 +9,55 @@ description: >-
 
 # draw
 
-One skill for every drawing that is kept: an Excalidraw file and a dreamcontext whiteboard. One
-engine draws both (`scripts/build_excalidraw.js`, ~45 builders: you pass data, it emits a valid
-board and audits it). This page routes you; the references hold the depth.
+One engine (`scripts/build_excalidraw.js`, ~45 builders) draws Excalidraw files and whiteboards:
+you pass data, it emits a valid board and audits it. This page routes; the references hold depth.
 
 ## 1. Which part
 
-| You are drawing | Do this |
-|---|---|
-| **On a whiteboard**: a board under `_dream_context/whiteboards/`, or any `dreamcontext whiteboard` command | Run `dreamcontext whiteboard kit` (the types, their fields, what goes where, a worked spec). Then [references/whiteboards.md](references/whiteboards.md) for widgets, placement, recipes and agent cards. |
-| **A standalone file**: an `.excalidraw.md`, an Obsidian board, a knowledge diagram, a wireframe or mockup file | [references/excalidraw.md](references/excalidraw.md) (builders, spec schema, layout, charts, devices, knowledge conventions); [references/format.md](references/format.md) for the file anatomy. |
-| **In the dreamcontext Chat view, a drawing that is only part of your answer** ("sync akışını çiz") | Draw it in the reply as a `dream-html` `dc-graph`: [references/chat-html.md](references/chat-html.md) (when a block earns its place, the graph grammar, the `dc-` kit). Nothing to build or render. It becomes a kept drawing (the rows above) when it must be kept: a whiteboard, an Excalidraw file, a knowledge diagram, or "kaydet / save / keep". |
+- **A whiteboard** (`_dream_context/whiteboards/`, any `dreamcontext whiteboard` command): the loop
+  below; `dreamcontext whiteboard kit` for the types; `kit --topic <name>` for one section of
+  [references/whiteboards.md](references/whiteboards.md) (placing, widgets, agent cards, recipes).
+- **A standalone file** (`.excalidraw.md`, Obsidian, a knowledge diagram, a wireframe):
+  [references/excalidraw.md](references/excalidraw.md); [references/format.md](references/format.md).
+- **A drawing that is only part of a Chat answer** ("sync akışını çiz"): a `dream-html` `dc-graph` in
+  the reply, [references/chat-html.md](references/chat-html.md). Kept ("kaydet", a board) = above.
 
-On a whiteboard the mix is the point: an explanation is a drawing from the kit; **a number (MRR,
-revenue, signups, a trend, a split) is a live `insight` widget** (`dreamcontext whiteboard add
-<board> insight --ref <slug>`), never a `kpi`/chart drawn from today's values; a note is a caption.
+A number (MRR, signups, a trend) is a live `insight` widget (`whiteboard add <board> insight --ref
+<slug>`), never a chart of today's values; a note is a caption.
 
-## 2. Five design rules (the references explain each)
+## 2. The board loop (read a piece, never the whole board)
+
+1. `whiteboard show <board>`: a small board whole, a big one as an outline of sections.
+2. `show <board> --section <id>` for the part you work on; the owner's selection comes as a board
+   reference, or `whiteboard focus <board> --ids <a,b>`. `--all` only when you truly need everything.
+3. Write: `draw --spec` (`--replace <section>` redraws it in place), `add`, `update <id>`
+   (`--image new.png` swaps a picture).
+4. Screens: `whiteboard mockup <board> a.html b.html --section <tag>` shoots and places them and
+   prints each PNG path. Changed one: `mockup <board> a.html --replace <id>`, or `--refresh <id>` after
+   editing its stored copy. A board agent edits a screen in its scratch folder, then `--replace`.
+5. Look: `whiteboard render <board> --section <id> --out look.png`, READ it, fix, redraw.
+
+A design board (themes, masters, copies): `skill-design/design-board.md` and
+`kit --topic design-mode`; its cards change only through `whiteboard design`.
+
+## 3. Five design rules
 
 1. Use a builder; never hand-roll rectangles and text when one fits.
 2. Visual first: a flow, a funnel, a device, a chart before a sentence.
-3. Text keeps a readable measure: every text block has a width.
-4. Write for a glance: lead with the conclusion, blocks under ~4 lines.
-5. No overlap: flow the layout with `stack` / `row` / `panel`, never hand-place.
+3. Text for a glance: a width on every block, the conclusion first, under ~4 lines.
+4. No overlap: flow with `stack` / `row` / `panel`, never hand-place.
+5. A product screen is never kit boxes: HTML in the product's own styles and copy, placed with
+   `whiteboard mockup` (never a browser script of your own). Kit `device`s only for a wireframe.
 
-## 3. Never
+## 4. Never
 
 - Never hand-write Excalidraw scene JSON: write a spec and run the builder.
-- Never write a whiteboard file directly: `dreamcontext whiteboard draw <board> --spec spec.json`
-  (or `--file` a built `.excalidraw.md`), `whiteboard add` for widgets.
-
-## 4. Verify
-
-Look at what you drew with `dreamcontext whiteboard render <board> --out look.png` (a board) or
-`dreamcontext whiteboard render --file x.excalidraw.md --out look.png` (a file), then READ the PNG.
-Never open a browser to check a drawing. Fix the spec when the build audit reports overlaps,
-buried labels, long lines or walls of text, and redraw.
-
-`render` is a LAYOUT CHECK for your own eyes (pictures are empty crossed boxes, widgets only
-titles), never the board as it looks. To show the owner a board (Telegram, a card, a report),
-`dreamcontext whiteboard export <board> --split tags --out <folder>` draws it with the app's own
-renderer (fonts, pictures, widgets) in a headless browser, one whole picture per section; send those.
+- Never write a whiteboard file directly: `whiteboard draw <board> --spec spec.json` (or `--file`).
+- Never open a browser to check a drawing. `render` is a layout check (pictures are crossed boxes);
+  to show the owner a board, `whiteboard export <board> --split tags --out <folder>`.
 
 ## 5. Where the builder is
 
-`scripts/build_excalidraw.js` in this skill's folder: in a Claude project
-`.claude/skills/draw/scripts/build_excalidraw.js`.
-
-```bash
-node .claude/skills/draw/scripts/build_excalidraw.js spec.json --out boards/x.excalidraw.md
-```
-
-From a pipeline: `require('<project>/.claude/skills/draw/scripts/build_excalidraw.js')` and the
-libs in `scripts/lib/` (`style.js`, `charts.js`, `wireframe.js`, `typography.js`). A whiteboard
-needs neither: `dreamcontext whiteboard draw --spec` runs the same builder for you.
+`.claude/skills/draw/scripts/build_excalidraw.js` (libs in `scripts/lib/`):
+`node .claude/skills/draw/scripts/build_excalidraw.js spec.json --out boards/x.excalidraw.md`.
+A whiteboard needs neither: `whiteboard draw --spec` runs the same builder.

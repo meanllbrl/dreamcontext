@@ -33,7 +33,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 12px 12px;
+  padding: 8px max(12px, calc((100% - var(--chat-column)) / 2)) 12px;
   border-top: 1px solid var(--color-border);
   background: var(--color-bg);
   /* Its OWN size container, not the pane's `agentpane`: this composer is portaled into a
@@ -622,7 +622,7 @@
 .chat-cmp-ref-pop[data-slot="5"] { --ref-slot: var(--ref-slot-5); }
 .chat-cmp-ref-pop-source { color: var(--color-text-secondary); display: flex; gap: var(--space-1); align-items: baseline; }
 .chat-cmp-ref-pop-glyph { color: var(--ref-slot); }
-.chat-cmp-ref-pop-text { color: var(--color-text); overflow-wrap: anywhere; }
+.chat-cmp-ref-pop-text { color: var(--color-text); overflow-wrap: anywhere; white-space: pre-line; max-height: 40vh; overflow-y: auto; }
 .chat-cmp-ref-pop-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
 .chat-cmp-ref-pop-btn {
   padding: var(--space-1) var(--space-2);
@@ -1035,8 +1035,21 @@
   color: var(--color-text-tertiary);
   white-space: nowrap;
 }
+/* Eco Plus (Settings → Chat → Tasarruf modu): a small tag after the model, tinted, never a fill.
+   Ink, not --color-accent-text: that one is white, for text on a solid accent fill. The text is the
+   secondary ink (about 7:1 on the tint in both themes) at the effort word's size. */
+.chat-cmp-modeltrigger-tag {
+  font-size: 11.5px;
+  line-height: 15px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--color-text-secondary);
+  background: var(--color-accent-soft);
+  white-space: nowrap;
+}
 
-/* The MODE trigger: its name and the version of its brief, as plain text (owner 2026-10-30: no
+
+/* The MODE trigger: its name only (owner 2026-11-29: "Basic 1.0 · bypass" was too long), as plain text (owner 2026-10-30: no
    face on a calm text button). It is the control that decides how the agent works (owner,
    2026-10-12: "I want people to click it once"). It carries no border or ring in any state;
    keyboard focus is a background tint, never an outline. */
@@ -1050,18 +1063,13 @@
   background: var(--color-bg-tertiary);
   color: var(--color-text);
 }
-.chat-cmp-modetrigger-version {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--color-text-tertiary);
-  white-space: nowrap;
-}
-/* Version and permission are both small mono readouts; side by side "1.0 auto" read as one
-   token. A dot keeps them two facts, drawn by CSS so the permission word itself stays bare. */
-.chat-cmp-modetrigger-version + .chat-cmp-modeltrigger-effort::before {
-  content: '·';
-  margin-right: 5px;
-  color: var(--color-text-tertiary);
+/* The bypass mark: this session runs with every permission auto-approved. Warning INK (AA on
+   the light card; the dark theme maps it to the warning colour itself). Never hidden by a
+   container query: it is a security indicator, and the chip is one word wide already. */
+.chat-cmp-modetrigger-bypass {
+  flex: none;
+  margin-right: -2px;
+  color: var(--color-warning-ink);
 }
 
 /* Attach — the row's only icon-only control, so it needs no label to avoid reading as a
@@ -1312,12 +1320,19 @@
   gap: 2px;
   margin: 0 -6px;
 }
-.chat-cmp-picklist.is-agents {
-  max-height: 168px;   /* four and a half rows: a fifth that is cut says "scroll" */
-  overflow-y: auto;
+/* The mode menu's list scrolls on a short window while the Bypass switch stays pinned under
+   it. The list's bleed moves to this wrapper (the usage menu's trick): negative margin, no
+   horizontal padding, so rows keep their width, the row tint is not clipped and no horizontal
+   scrollbar appears; 2px vertically so the top and bottom focus rings are not cut. */
+.chat-cmp-modemenu-scroll {
+  flex: 0 1 auto;
+  margin: -2px -6px;
+  padding: 2px 0;
+  overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--color-border-hover) transparent;
 }
+.chat-cmp-modemenu-scroll > .chat-cmp-picklist { margin: 0; }
 .chat-cmp-pickrow {
   display: flex;
   flex: none;
@@ -1344,7 +1359,8 @@
   background: var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 12%, transparent));
   color: var(--color-text);
 }
-.chat-cmp-pickrow.is-mode.is-active { align-items: flex-start; padding-top: 7px; padding-bottom: 8px; }
+/* Every mode row carries its one line now, so every row is two lines, top-aligned. */
+.chat-cmp-pickrow.is-mode { align-items: flex-start; padding-top: 7px; padding-bottom: 8px; }
 
 /* The mode's own face at row size. The box is fixed so a scene hanging below the face's
    layout box never shifts the name; it sleeps until the row is hovered or chosen, so a list
@@ -1398,6 +1414,8 @@
   text-wrap: pretty;
 }
 .chat-cmp-pickrow-check { flex: none; align-self: center; color: var(--color-accent); }
+/* A fixed 16px slot, so names and lines do not shift when the check moves to another row. */
+.chat-cmp-pickrow-checkslot { display: flex; flex: none; align-self: center; width: 16px; height: 16px; }
 @media (prefers-reduced-motion: reduce) {
   .chat-cmp-pickrow { transition: none; }
 }
@@ -1555,62 +1573,40 @@
 .chat-cmp-disclosure:hover { color: var(--color-text-secondary); }
 .chat-cmp-disclosure-caret { font-size: 9px; opacity: 0.55; }
 
-/* ── Permission segment (inside the mode menu) ─────────────────────────────────────── */
+/* ── Bypass switch (inside the mode menu) ──────────────────────────────────────────── */
 
-.chat-cmp-permrow {
+/* Pinned under the scrolling mode list: never cut by a short window. */
+.chat-cmp-bypass {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-cmp-bypassrow {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.chat-cmp-segment {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-tertiary);
-}
-.chat-cmp-segment-opt {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 10px;
+  gap: 6px;
+  width: calc(100% + 12px);
+  min-height: 32px;
+  margin: 0 -6px;
+  padding: 4px 6px;
   border: none;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast);
-}
-.chat-cmp-segment-opt:hover { color: var(--color-text-secondary); }
-.chat-cmp-segment-opt.is-active {
-  background: var(--color-bg-elevated, var(--color-bg-secondary));
   color: var(--color-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast);
 }
-/* Each mode keeps its identity colour when selected — you should be able to read "the amber
-   one is the dangerous one" before reading a word. `aria-checked` names it for assistive
-   tech, so this never carries the state alone. */
-.chat-cmp-segment-opt.is-auto.is-active { color: var(--color-accent); }
-.chat-cmp-segment-opt.is-bypass.is-active { color: var(--color-warning); }
-
-/* An agent's face in the mode menu's Agents list: every face the same 24px circle. */
-.chat-cmp-agentface {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  overflow: hidden;
-  border-radius: var(--radius-full);
-  box-shadow: inset 0 0 0 1px var(--color-border);
-}
-.chat-cmp-agentface.is-claude { background: var(--color-bg-tertiary); box-shadow: none; }
-.chat-cmp-agentface .agent-av { border-radius: var(--radius-full); }
+.chat-cmp-bypassrow:hover { background: var(--color-bg-tertiary); }
+.chat-cmp-bypassrow:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.chat-cmp-bypassrow-bolt { flex: none; color: var(--color-warning-ink); }
+.chat-cmp-bypassrow-label { flex: 1; min-width: 0; }
+.chat-cmp-bypassrow-switch.is-on { background: var(--color-warning-ink); }
+.chat-cmp-bypassnote { display: flex; flex-direction: column; gap: 2px; }
 
 .chat-cmp-permnote {
   margin: 0;
@@ -2129,10 +2125,9 @@
    menu one click away), and only at the very end does the model name truncate. Nothing that
    is an ACTION is ever dropped: Attach, `/compact` and Send survive every width. */
 
-/* 1. The permission word is the first qualifier to go: the mode name is what you are
-      choosing between, and the permission has its own segment one click away. */
+/* 1. A member's autonomy label is the first qualifier to go. The bypass bolt is never hidden:
+      it is a security indicator (the mode chip is one word wide already). */
 @container chatcmp (max-width: 560px) {
-  .chat-cmp-perm-wrap .chat-cmp-modeltrigger-effort,
   .chat-cmp-perm-wrap .aiteam-autonomy { display: none; }
 }
 
@@ -2163,6 +2158,8 @@
   .chat-cmp-toolbar { gap: 2px; padding: 6px 6px; }
   .chat-cmp-modeltrigger { padding: 0 5px; gap: 4px; }
   .chat-cmp-right .chat-cmp-modeltrigger-effort { display: none; }
+  /* The Eco Plus tag goes with it: the model menu still says why the model is Sonnet. */
+  .chat-cmp-right .chat-cmp-modeltrigger-tag { display: none; }
   .chat-cmp-modeltrigger-model { max-width: 62px; }
   .chat-cmp-right { gap: 3px; }
 }

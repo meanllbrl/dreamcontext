@@ -150,6 +150,17 @@ pub(crate) fn abort(app: &AppHandle) {
     }
 }
 
+/// The server is slower than usual but alive (a busy Mac): the page says it is still starting,
+/// so a long wait never looks like a frozen screen. No splash (a notch launch, the setup
+/// screen): nothing to say. A long wait must not pin a card over every other window either,
+/// so it stops floating on top; the handoff puts it back on top for its fade.
+pub(crate) fn still_starting(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(LABEL) {
+        let _ = w.set_always_on_top(false);
+        let _ = w.eval("window.__dcSplashSlow && window.__dcSplashSlow()");
+    }
+}
+
 /// The page reports its clip ended or was skipped.
 #[tauri::command]
 pub(crate) fn splash_done(app: AppHandle) {
@@ -183,6 +194,10 @@ fn turn(app: &AppHandle, set: impl FnOnce(&mut Keys)) {
         k.finished = true;
         k.successor.unwrap_or("main")
     };
+    // Back on top (a slow boot lowered it), so the handoff stays a dissolve.
+    if let Some(splash) = app.get_webview_window(LABEL) {
+        let _ = splash.set_always_on_top(true);
+    }
     // The successor first, so the app is never windowless between the two.
     if let Some(next) = app.get_webview_window(successor) {
         let _ = next.show();

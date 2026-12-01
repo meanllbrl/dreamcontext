@@ -145,6 +145,54 @@ export function placeNewWidget(at: { x: number; y: number }, size: WidgetSize | 
 }
 
 /**
+ * A new card never covers another or lands hidden (whiteboard Tur 2 §R3): the box as placed
+ * when nothing is under it and it is on screen, else the nearest spot on the grid, ring by ring around it, where it touches no
+ * live element (the grid's own gap kept, so a card may sit in the very next cell). `others`
+ * are scene boxes. A crowded board keeps searching
+ * outward until it finds room; a spot always exists past the last element.
+ */
+export function freeSpot(
+  box: WidgetGeometry,
+  others: readonly { x: number; y: number; width: number; height: number }[],
+  view?: { x: number; y: number; width: number; height: number },
+): WidgetGeometry {
+  // The grid's gap: two cards in neighbouring cells are apart, never 'touching'.
+  const GAP = WIDGET_GRID.gap;
+  const hits = (x: number, y: number) => others.some((o) => x < o.x + o.width + GAP && o.x < x + box.width + GAP
+    && y < o.y + o.height + GAP && o.y < y + box.height + GAP);
+  // On screen first: a spot the owner can see (clear of the top strip and the writing box).
+  const seen = (x: number, y: number) => !view || (x >= view.x && y >= view.y && x + box.width <= view.x + view.width && y + box.height <= view.y + view.height);
+  if (!hits(box.x, box.y) && seen(box.x, box.y)) return box;
+  const step = GRID_PITCH;
+  // Past the farthest element there is always room: the rings never need to go further.
+  const far = others.reduce((m, o) => Math.max(m, Math.abs(o.x - box.x) + o.width, Math.abs(o.y - box.y) + o.height), 0);
+  const rings = Math.ceil((far + box.width + box.height) / step) + 1;
+  // A free place off screen is kept only when the screen has none (or the card is bigger than it).
+  let fallback: { x: number; y: number } | null = hits(box.x, box.y) ? null : box;
+  // Past this ring no spot can be on screen: a card that cannot fit the view takes the first free one.
+  const fits = !view || (box.width <= view.width && box.height <= view.height);
+  if (!fits && fallback) return box;
+  const lastSeenRing = view && fits ? Math.ceil((view.width + view.height + Math.abs(view.x - box.x) + Math.abs(view.y - box.y)) / step) + 1 : rings;
+  for (let r = 1; r <= rings; r++) {
+    if (fallback && r > lastSeenRing) break;
+    const ring: { x: number; y: number; d: number }[] = [];
+    for (let i = -r; i <= r; i++) {
+      for (const [dx, dy] of [[i, -r], [i, r], [-r, i], [r, i]] as const) {
+        ring.push({ x: box.x + dx * step, y: box.y + dy * step, d: Math.hypot(dx, dy) });
+      }
+    }
+    ring.sort((a, b) => a.d - b.d);
+    for (const p of ring) {
+      if (hits(p.x, p.y)) continue;
+      if (seen(p.x, p.y)) return { ...box, x: p.x, y: p.y };
+      if (!fits) return { ...box, x: p.x, y: p.y };
+      fallback ??= p;
+    }
+  }
+  return fallback ? { ...box, x: fallback.x, y: fallback.y } : { ...box, x: box.x + rings * step };
+}
+
+/**
  * How many todo rows an INACTIVE widget of `size` shows before it says "+N more". Derived from
  * the box height (the preset's when none is given), not measured, so the cut is the same on
  * every machine and every zoom: the body is the box minus the header and padding, a row is

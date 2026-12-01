@@ -1,9 +1,10 @@
-import { useContext, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { QueryClientContext, type QueryClient } from '@tanstack/react-query';
 import { agentPhotoUrl, automationPhotoUrl } from '../../api/client';
 import { useVault } from '../../context/VaultContext';
 import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 import { AgentFigure } from './AgentFigure';
+import { usePhotoEpoch } from './photoEpoch';
 import './AgentAvatar.css';
 
 /**
@@ -35,7 +36,10 @@ export function initialsFor(title: string): string {
  * face is the worst possible way to find that out.
  *
  * `version` busts the browser cache. A photo is replaced in place at a stable
- * URL, so without it an owner uploads a new picture and keeps seeing the old.
+ * URL, so without it an owner uploads a new picture and keeps seeing the old. Leave it out
+ * unless the photo itself changed: every distinct value is a separate download of the file, so a
+ * per-message value (a run id) re-fetched the same face for every message. Without one the face
+ * reads the window's upload epoch (`photoEpoch.ts`).
  *
  * `of` says which route the slug names: `'automation'` (the default, every existing caller) reads
  * `/api/automations/:slug/photo`, `'agent'` reads `/api/agents/:slug/photo`. An agent you only
@@ -74,6 +78,12 @@ export function AgentAvatar({
   const ctx = useVault();
   const vault = vaultOverride ?? ctx.vault;
   const [failed, setFailed] = useState(false);
+  // A new or restored photo gets a fresh try: a face that failed once must not stay on its figure.
+  const [seen, setSeen] = useState(hasPhoto);
+  if (seen !== hasPhoto) { setSeen(hasPhoto); setFailed(false); }
+  // No version of its own: the window's upload epoch (0 = the bare URL, shared by every face).
+  const epoch = usePhotoEpoch();
+  const v = version ?? (epoch || undefined);
   // The stamped face, when the caller did not pass one: read from the agents/automations lists
   // already in the query cache (no fetch of its own; outside a query client, the bare hash).
   const qc = useContext(QueryClientContext);
@@ -85,7 +95,19 @@ export function AgentAvatar({
     fontSize: Math.max(10, Math.round(size * 0.38)),
   };
 
-  if (!hasPhoto || failed) {
+  const src = hasPhoto && !failed ? (of === 'agent' ? agentPhotoUrl(vault, slug, v) : automationPhotoUrl(vault, slug, v)) : null;
+  // A photo still on its way shows the figure, never a blank grey square (owner 2026-11-29: a
+  // member's photo that did not arrive looked like a page stuck loading). One already in the
+  // browser's cache is marked before the first paint, so a known face never flashes its figure.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    const img = imgRef.current;
+    if (src && img?.complete && img.naturalWidth > 0) setLoadedSrc(src);
+  }, [src]);
+  const loaded = src !== null && loadedSrc === src;
+
+  if (!src) {
     // Decoration: the agent's name is always written beside its face.
     return (
       <span className="agent-av agent-av--figure" style={style} aria-hidden="true">
@@ -94,10 +116,13 @@ export function AgentAvatar({
     );
   }
   return (
-    <span className="agent-av" style={style}>
+    <span className={loaded ? 'agent-av' : 'agent-av agent-av--figure agent-av--loading'} style={style} data-photo={loaded ? 'shown' : 'loading'}>
+      {!loaded && <AgentFigure slug={slug} face={stamped} size={size} />}
       <img
-        src={of === 'agent' ? agentPhotoUrl(vault, slug, version) : automationPhotoUrl(vault, slug, version)}
+        ref={imgRef}
+        src={src}
         alt=""
+        onLoad={() => setLoadedSrc(src)}
         onError={() => setFailed(true)}
       />
     </span>

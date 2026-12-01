@@ -7,6 +7,7 @@ import { parseClaudeJson } from '../../../src/lib/automations/runner.js';
 import { estimateGptCostUsd } from '../../../src/lib/model-facts.js';
 import { readOnlyAllows, runT3Headless } from '../../../src/lib/t3-bridge/run.js';
 import { loadFixture, policyFor, replayFactory } from './replay-harness.js';
+import geminiCapabilities from '../../../src/lib/agent-runtime/adapters/gemini/capabilities.json' with { type: 'json' };
 
 const home = () => mkdtempSync(join(tmpdir(), 'dc-headless-'));
 
@@ -53,12 +54,24 @@ describe('headless Codex run', () => {
   });
 
   it('refuses a surface Antigravity cannot hold, naming its own limit, before the agent starts', async () => {
+    // `peer` is a surface the Gemini adapter declares `no` (board-agent, task-step and builder run
+    // there since W2); the refusal is that cell's own reason, and no agent process is started.
+    const cell = (geminiCapabilities as { surfaces: Record<string, { state: string; why?: string }> }).surfaces.peer!;
+    expect(cell.state).toBe('no');
     const lines: string[] = [];
-    const code = await runT3Headless({ cwd: '/tmp', prompt: 'x', surface: 'board-agent', tool: 'antigravity' }, { write: (l) => lines.push(l), env: {}, brain: null });
+    let started = false;
+    const code = await runT3Headless({ cwd: '/tmp', prompt: 'x', surface: 'peer', tool: 'antigravity' }, {
+      write: (l) => lines.push(l), env: {}, brain: null,
+      clientFactory: (() => { started = true; throw new Error('the agent must not start'); }) as never,
+    });
     expect(code).toBe(1);
-    const doc = JSON.parse(lines[0]!) as { result: string; dc_tool: string };
+    expect(started).toBe(false);
+    expect(lines).toHaveLength(1);
+    const doc = JSON.parse(lines[0]!) as { result: string; dc_tool: string; is_error: boolean };
     expect(doc.dc_tool).toBe('antigravity');
-    expect(doc.result).toContain('reads files without asking');
+    expect(doc.is_error).toBe(true);
+    expect(doc.result).toContain(cell.why!);
+    expect(doc.result).not.toMatch(/did not start/);
   });
 
   it('a read-only Antigravity run allows reads and plain read commands, never an edit', () => {

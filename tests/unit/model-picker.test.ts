@@ -39,6 +39,18 @@ describe('r29 model picker data', () => {
     expect(s.efforts).toEqual(['low', 'high', 'max']);
   });
 
+  it('D10: each model offers its own levels: ultra only on the Codex model that lists it, no xhigh on Opus 4.6', () => {
+    const s = codexState(codex({ models: [
+      { id: 'gpt-5.6-terra', label: 'GPT-5.6-Terra', efforts: ['high', 'ultra'] },
+      { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', efforts: ['low', 'high'] },
+    ] }));
+    expect(effortsFor(s, 'gpt-5.6-terra')).toEqual(['high', 'ultra']);
+    expect(effortsFor(s, 'gpt-5.6-luna')).toEqual(['low', 'high']);
+    const c = claudeState({ ...CONFIG, models: [{ id: 'opus', label: 'Opus 5.6' }], legacyModels: [{ id: 'claude-opus-4-6', label: 'Opus 4.6' }], modelEfforts: { opus: ['low', 'high', 'xhigh'], 'claude-opus-4-6': ['low', 'high', 'max'] } });
+    expect(effortsFor(c, 'opus')).toEqual(['low', 'high', 'xhigh']);
+    expect(effortsFor(c, 'claude-opus-4-6')).not.toContain('xhigh');
+  });
+
   it('keeps a list with no version all current', () => {
     expect(splitByVersion([{ id: 'alpha', label: 'Alpha' }], 'codex')).toEqual({ current: [{ tool: 'codex', id: 'alpha', label: 'Alpha' }], legacy: [] });
   });
@@ -58,7 +70,7 @@ describe('r29 model picker data', () => {
     expect(searchModels(tools, '   ')).toEqual([]);
   });
 
-  const real = { ...CONFIG, models: modelOptionsFrom(null), legacyModels: LEGACY_MODEL_OPTIONS.map((m) => ({ ...m })) } as ModelConfig;
+  const real = { ...CONFIG, models: modelOptionsFrom([]), legacyModels: LEGACY_MODEL_OPTIONS.map((m) => ({ ...m })) } as ModelConfig;
 
   it('Fable and Haiku are not legacy: current families carry their version, most capable first', () => {
     const s = claudeState(real);

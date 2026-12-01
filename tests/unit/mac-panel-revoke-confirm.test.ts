@@ -9,7 +9,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..', 'dashboard', 'src');
-const PANEL = readFileSync(join(ROOT, 'components', 'handsfree', 'MacPanel.tsx'), 'utf-8');
+// The device list moved out of the panel into MacDevices.tsx (D20); the rule follows it.
+const PANEL = readFileSync(join(ROOT, 'components', 'handsfree', 'MacDevices.tsx'), 'utf-8');
 const I18N = readFileSync(join(ROOT, 'context', 'I18nContext.tsx'), 'utf-8');
 
 function revokeAllBody(): string {

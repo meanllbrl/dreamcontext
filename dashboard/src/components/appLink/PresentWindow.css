@@ -1,0 +1,27 @@
+/* A presentation tab in its own window (PresentWindow.tsx). Tokens only; 4 px grid. */
+.present-window-bar { gap: var(--space-2); }
+.present-window-pos { font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; color: var(--color-text-secondary); white-space: nowrap; }
+.present-window-btn {
+  width: 28px; height: 28px; display: inline-grid; place-items: center; border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-bg); color: var(--color-text-secondary); cursor: pointer; padding: 0; font: inherit; font-size: 16px; line-height: 1;
+}
+.present-window-btn:hover { color: var(--color-text); }
+.present-window .present-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-md); background: var(--color-bg-tertiary); }
+.present-window .present-seg button {
+  border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); color: var(--color-text-secondary);
+  padding: 2px 10px; border-radius: var(--radius-sm); cursor: pointer;
+}
+.present-window .present-seg button[aria-pressed='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); }
+.present-window-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr; gap: var(--space-4); padding: var(--space-4); }
+.present-window-body[data-pair='true'] { grid-template-columns: 1fr 1fr; }
+.present-window-slide { min-width: 0; min-height: 0; overflow: auto; border-radius: var(--radius-md); background: var(--color-bg-secondary); }
+/* A whiteboard fills the window, edge to edge, as on the Whiteboard page. */
+.present-window-body[data-board='true'] { padding: 0; gap: 1px; background: var(--color-border); }
+.present-window-slide--board { overflow: hidden; border-radius: 0; background: var(--color-bg); display: flex; flex-direction: column; }
+.present-window-slide--board > .wbp-editor { flex: 1 1 auto; }
+.present-window-strip { flex: 0 0 auto; display: flex; gap: var(--space-2); justify-content: center; padding: var(--space-3); border-top: 1px solid var(--color-border); overflow-x: auto; }
+.present-window-strip button {
+  border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); color: var(--color-text-secondary);
+  padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap;
+}
+.present-window-strip button[aria-selected='true'] { color: var(--color-text); font-weight: var(--font-weight-semibold); background: var(--color-bg-tertiary); }

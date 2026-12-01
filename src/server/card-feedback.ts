@@ -22,7 +22,7 @@
 import { CARD_FEEDBACK_TAG, MAX_VIEWS_PER_MESSAGE, isCardFeedbackText, parseViewBlock } from '../lib/chat-view-spec.js';
 import { ownerTextFeedback } from '../lib/super/owner-text-gate.js';
 import { undeliveredNote } from '../lib/super/undelivered.js';
-import { splitReplySections } from '../lib/telegram/format.js';
+import { markedOnly, splitReplySections } from '../lib/telegram/format.js';
 import type { OwnerLanguage } from '../lib/super/owner-language.js';
 
 export { CARD_FEEDBACK_TAG };
@@ -84,6 +84,11 @@ export interface SuperTurnGate {
   isOwnerProse(text: string): boolean;
   /** What of its answers did not reach him (undelivered.ts), taken. */
   undelivered(): string[];
+  /** The running turn is folded right now (inbox.ts `superTurnQuiet`), read as each text comes. */
+  quiet?(): boolean;
+  /** The running turn is a recap (inbox.ts `superTurnMark`): only its `re:` sections reach the
+   *  phone (hub.ts), so only those are judged. */
+  recap?(): boolean;
 }
 
 /** What the chat route knows at a main `result`, for `endedClean`. */
@@ -122,6 +127,10 @@ export function endedClean(t: TurnEnd): boolean {
  */
 export class CardFeedbackTracker {
   private words: string[] = [];
+  /** Per word: written while the turn was folded (its non-prose never reached the phone). */
+  private quiet: boolean[] = [];
+  /** Per word: written in a recap turn (only its marked sections ever reach the phone). */
+  private recap: boolean[] = [];
   private answeringFeedback = false;
 
   /** `gate`: a Super chat's owner-text checks (none for any other chat). */
@@ -136,6 +145,8 @@ export class CardFeedbackTracker {
     for (const b of message.content) {
       if (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string') {
         this.words.push((b as { text: string }).text);
+        this.quiet.push(!!this.gate?.quiet?.());
+        this.recap.push(!!this.gate?.recap?.());
       }
     }
   }
@@ -149,7 +160,11 @@ export class CardFeedbackTracker {
    */
   atResult(ok: boolean): string | null {
     const texts = this.words;
+    const quiet = this.quiet;
+    const recap = this.recap;
     this.words = [];
+    this.quiet = [];
+    this.recap = [];
     const wasFeedback = this.answeringFeedback;
     this.answeringFeedback = false;
     if (!ok) return null;
@@ -159,10 +174,13 @@ export class CardFeedbackTracker {
       if (text) this.answeringFeedback = true;
       return text;
     }
-    const gate = this.gate ? ownerTextFeedback(texts, {
+    // What of each text the phone could get: a recap's owed sections only (hub.ts), never its retelling.
+    const facing = texts.map((t, i) => (recap[i] ? markedOnly(t) : t));
+    const gate = this.gate ? ownerTextFeedback(facing, {
       lang: this.gate.lang(),
       isOwnerProse: (t) => this.gate!.isOwnerProse(t),
       sections: (t) => splitReplySections(t).map((s) => s.text),
+      quiet,
     }) : null;
     const text = feedbackTurn([cardFeedback(texts.join('\n\n')), gate, lost]);
     if (text) this.answeringFeedback = true;

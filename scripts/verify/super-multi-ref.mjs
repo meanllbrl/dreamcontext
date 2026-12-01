@@ -280,7 +280,18 @@ async function backToStage(page) {
 
 const record = () => { try { return JSON.parse(readFileSync(RECORD, 'utf-8')); } catch { return {}; } };
 const agendaRow = (page, text) => page.locator('[data-testid="super-agenda-row"]').filter({ hasText: text }).first();
+// The Today column starts "Up next", Later, Done today and From earlier days closed (the lines the
+// Super noted are Up next): open every closed section before a row is read.
+async function openSections(page) {
+  for (let i = 0; i < 6; i++) {
+    const closed = page.locator('.today-col [data-testid^="super-agenda-section-"][data-closed="true"] .today-sec-h').first();
+    if (!(await closed.count())) return;
+    await closed.click();
+    await page.waitForTimeout(150);
+  }
+}
 async function aboutRow(page, text) {
+  await openSections(page);
   const row = agendaRow(page, text);
   await row.hover().catch(() => {});
   await row.locator('[data-testid="super-agenda-about"]').click();
@@ -332,7 +343,7 @@ async function main() {
     await motionIdle(page);
     ok('the super took over and wrote twelve agenda lines', await until(page, async () => turnEnds() >= 1 && (record().pad ?? []).length === NOTES.length && (await centreInput(page).count()) === 1, 90000), JSON.stringify(record().pad ?? null));
     await page.evaluate(async () => fetch('/api/super/layout', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dreamcontext-Vault': 'orbit' }, body: JSON.stringify({ view: { mode: 'float' } }) }));
-    ok('the agenda shows the lines, each with its ↩', await until(page, async () => (await page.locator('[data-testid="super-agenda-about"]').count()) >= NOTES.length, 20000));
+    ok('the agenda shows the lines, each with its ↩', await until(page, async () => { await openSections(page); return (await page.locator('[data-testid="super-agenda-about"]').count()) >= NOTES.length; }, 20000));
     await motionIdle(page);
     ok('the super answered once (a message to reply to)', await sendAndWait(page, 'HAZIR mısın?'));
     await page.waitForTimeout(600);
@@ -656,7 +667,9 @@ async function main() {
     await page.waitForTimeout(400);
     await shot(page, '13-390-dark.png');
 
-    const errs = errors.filter((e) => !/favicon|WebSocket|ERR_CONNECTION_REFUSED/i.test(e));
+    // The Super stage's first-read offer is owner-key only: a plain browser gets a 403 on every stage
+    // (lib/super-scratch.mjs watchPage allows it too).
+    const errs = errors.filter((e) => !/favicon|WebSocket|ERR_CONNECTION_REFUSED|status of 403 \(Forbidden\)/i.test(e));
     ok('no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
   } catch (e) {
     ok('the run completed', false, String(e?.stack || e).slice(0, 1200));

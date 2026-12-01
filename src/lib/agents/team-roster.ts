@@ -10,9 +10,11 @@ import { approvedTarget, checkApproval, type ApprovalVerdict, type PendingApprov
 import { chatSubagents, type ChatSubagents } from '../automations/chat-subagents.js';
 import type { AutomationManifest } from '../automations/types.js';
 import { wrapUntrusted } from '../assistant/autonomy.js';
-import { bm25Search, RECALL_STRONG_SCORE, type RecallHit } from '../recall.js';
+import { bm25Search, RECALL_STRONG_SCORE, type CorpusDoc, type RecallHit } from '../recall.js';
 import { buildCorpusCached } from '../recall-corpus-cache.js';
+import { readVaultHeadSafe } from '../vault-read.js';
 import { SUPER_EVENT_PREFIXES, aboutHeads } from '../super/types.js';
+import { isCardFeedbackText } from '../chat-view-spec.js';
 
 /**
  * THE PROJECT'S AI TEAM, AS THE SUPER AGENT AND THE CHATS SEE IT (task super-agent-isi-bolerken-
@@ -284,12 +286,47 @@ export function stripSuperTeamBlocks(prompt: string): string {
  */
 export const TEAM_FIT_MIN_SCORE = 2.5;
 /** A query's share of a long prompt. */
-const FIT_QUERY_CHARS = 2_000;
+export const FIT_QUERY_CHARS = 2_000;
+
+/** One AI Team match: what the member line reads of an `agent` or `insight` hit (no body). */
+export interface TeamHit {
+  type: string;
+  slug: string;
+  title: string;
+  score: number;
+}
+
+/** The AI Team line's search text for a prompt: the owner's own words, cut; null when under 3 characters. */
+export function teamFitQuery(prompt: string): string | null {
+  const words = ownerWords(prompt);
+  if (!words || words.length < 3) return null;
+  return words.slice(0, FIT_QUERY_CHARS);
+}
+
+/** The member line's hits for `query`: the corpus top 10, `agent` and `insight` only (the line reads nothing else). */
+export function teamHitsOf(query: string, corpus: CorpusDoc[], now?: Date): TeamHit[] {
+  return bm25Search(query.slice(0, FIT_QUERY_CHARS), corpus, 10, { ...(now ? { now } : {}), snippets: false })
+    .filter((h) => h.doc.type === 'agent' || h.doc.type === 'insight')
+    .map((h) => ({ type: h.doc.type, slug: h.doc.slug, title: h.doc.title, score: h.score }));
+}
+
+/** Team hits that came over the wire; null when malformed. */
+export function teamHitsFromWire(raw: unknown): TeamHit[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: TeamHit[] = [];
+  for (const h of raw) {
+    if (!h || typeof h !== 'object') return null;
+    const { type, slug, title, score } = h as Record<string, unknown>;
+    if (typeof type !== 'string' || typeof slug !== 'string' || typeof title !== 'string' || typeof score !== 'number') return null;
+    out.push({ type, slug, title, score });
+  }
+  return out;
+}
 
 /** The top `agent` hit for `text` over the project's full local corpus (no federation: an
  *  agent-only corpus of four docs flattens IDF), when it is strong enough. */
 function topAgentHit(contextRoot: string, text: string): RecallHit | null {
-  const hits = bm25Search(text.slice(0, FIT_QUERY_CHARS), buildCorpusCached(contextRoot), 10);
+  const hits = bm25Search(text.slice(0, FIT_QUERY_CHARS), buildCorpusCached(contextRoot), 10, { snippets: false });
   const hit = hits.find((h) => h.doc.type === 'agent');
   return hit && hit.score >= TEAM_FIT_MIN_SCORE ? hit : null;
 }
@@ -327,8 +364,84 @@ export function teamRouteOf(raw: string | undefined): TeamRoute | null {
  *  (context-watch.ts `handoffContinuePrompt`): server-written, never the owner's words. */
 export const HANDOFF_TURN_PREFIX = 'Handoff: ';
 
-export function ownerWords(prompt: string): string | null {
+/** The opening every relaunch message of the server shares (super/outbox.ts `RESUME_TEXT`,
+ *  `REASK_TEXT`, `FIRST_PROMPT_LEAD`; a drift test pins it). Mirrored here so the prompt hook does
+ *  not load the outbox's window and chat modules. */
+export const RELAUNCH_PREFIX = '[dreamcontext] The app was restarted';
+/** The line put before a lost first job after a relaunch (outbox.ts `FIRST_PROMPT_LEAD`): the job
+ *  that follows it is the turn's text. */
+export const RELAUNCH_FIRST_LEAD = '[dreamcontext] The app was restarted just after this job was given to you, before it reached you, so nothing of it has run yet. Here it is now:\n\n';
+/** A card answer's head (super/answer.ts `superAnswerText`, `superUnclearText`, `superAlreadyText`). */
+const CARD_ANSWER_HEAD_RE = /^\[super answer\] item=[A-Za-z0-9_-]{1,64}( unclear| already)?(?=\s|$)/;
+/** One `"<question>"="<pick>"` pair of a card answer, with the note he typed after it. */
+const CARD_PAIR_RE = /("(?:[^"\\\n]|\\.)*")=("(?:[^"\\\n]|\\.)*")(?: notes: ("(?:[^"\\\n]|\\.)*"))?/g;
+/** What he typed on an "Unclear? Ask again" tap (super/answer.ts `unclearMessage`). */
+const CARD_UNCLEAR_SAID_RE = / They wrote: "([^\n]*?)"\. Ask again/;
+
+/** A card answer read as a turn: what he typed, and what the card asked and he picked. */
+export interface CardAnswer {
+  /** The notes he typed (and the words of an "Unclear" tap), one per line; '' when he only tapped. */
+  words: string;
+  /** Each question with its pick (`question → pick`), one per line; '' when there is none. */
+  about: string;
+}
+
+/**
+ * A tapped card answer (`[super answer] item=<id>`, the Super's own `super ask` answered on the Mac,
+ * the phone or Telegram) as a turn, or null for any other prompt. The whole turn used to read as
+ * server text (the `[super ` cut), so a card answer got no recall, no patterns and no skill line.
+ * The note he typed is his words; the question and the option he picked are what the turn is about
+ * (an option label is the asking agent's text, so it reaches the judge fenced, never as his words).
+ * A child's escalated question names no question (`"answer"="<pick>"`): its pick alone is the about.
+ */
+export function cardAnswer(prompt: string): CardAnswer | null {
+  if (typeof prompt !== 'string') return null;
+  const head = CARD_ANSWER_HEAD_RE.exec(prompt);
+  if (!head) return null;
+  // Every string in the answer is JSON-escaped, so it holds no newline of its own; the blocks the
+  // server adds after it (`<owner-msg>`, `<owner-language>`) start a line with `<`.
+  const rest = prompt.slice(head[0].length);
+  const cut = /\n\s*</.exec(rest);
+  const body = cut ? rest.slice(0, cut.index) : rest;
+  const words: string[] = [];
+  const about: string[] = [];
+  const said = (raw: string | undefined): string => {
+    if (!raw) return '';
+    try { const v: unknown = JSON.parse(raw); return typeof v === 'string' ? v.trim() : ''; } catch { return ''; }
+  };
+  if (head[1] === ' unclear') {
+    const m = CARD_UNCLEAR_SAID_RE.exec(body);
+    if (m?.[1].trim()) words.push(m[1].trim());
+  } else if (!head[1]) {
+    for (const m of body.matchAll(CARD_PAIR_RE)) {
+      const q = said(m[1]);
+      const pick = said(m[2]);
+      const note = said(m[3]);
+      const picked = pick && pick !== '(no answer)' ? pick : '';
+      if (q && q !== 'answer') about.push(picked ? `${q} → ${picked}` : q);
+      else if (picked) about.push(picked);
+      if (note) words.push(note);
+    }
+  }
+  return { words: words.join('\n'), about: about.join('\n') };
+}
+
+/** The owner's part of a prompt (before the first server-written block), or null for a server-written turn. */
+function ownerPart(prompt: string): string | null {
   if (SUPER_EVENT_PREFIXES.some((p) => prompt.startsWith(p)) || prompt.startsWith(HANDOFF_TURN_PREFIX)) return null;
+  // A relaunch's continue or re-ask turn is the server's fixed text, the same on every restart:
+  // searching on it ran a judged recall p50 ~18 s on each resumed child and picked on the wording.
+  // A lost first job keeps its job text, without the lead.
+  if (prompt.startsWith(RELAUNCH_FIRST_LEAD)) prompt = prompt.slice(RELAUNCH_FIRST_LEAD.length);
+  else if (prompt.startsWith(RELAUNCH_PREFIX)) return null;
+  // The server's hidden card-feedback turn (a skipped card, the owner-text gate's "say it again in his
+  // language") holds none of his words. Its inner `<owner-text-gate>` line used to be cut as a server
+  // block, leaving the bare `<dreamcontext-card-feedback>` tag as the recall query: a full judged
+  // recall (p50 ~11 s) on a tag.
+  if (isCardFeedbackText(prompt)) return null;
+  // A card answer: the notes he typed are his part; the rest of its text is the server's.
+  const card = cardAnswer(prompt);
+  if (card) return card.words;
   let text = prompt;
   const cut = /(^|\n)(<super-|<owner-|\[super )/.exec(text);
   if (cut) text = text.slice(0, cut.index);
@@ -337,16 +450,98 @@ export function ownerWords(prompt: string): string | null {
     const at = text.indexOf('<owner-msg');
     if (at >= 0) text = text.slice(0, at);
   }
+  return text;
+}
+
+export function ownerWords(prompt: string): string | null {
+  let text = ownerPart(prompt);
+  if (text === null) return null;
   const heads = aboutHeads(text);
   for (const h of [...heads].reverse()) text = text.slice(0, h.at) + text.slice(h.end);
   return text.trim();
+}
+
+/**
+ * What the owner's turn POINTS AT, from its reference headers (`aboutHeads`): an agenda line's
+ * `line:`, a replied message's or a card's `quote:`, a task header's slug as words. Null when there
+ * is none or the turn is server-written. The subject of the turn, for recall only (2026-11-20: a short
+ * "is this tested, shall we move to the video" under an agenda line recalled nothing once the line
+ * was cut). It is what the page showed him, never his instruction: {@link ownerWords} still
+ * leaves it out, and the recall judge reads it fenced as data (`<about>`, recall-judge.ts).
+ */
+export function promptAbout(prompt: string): string | null {
+  const card = cardAnswer(prompt);
+  if (card) return card.about || null;
+  const part = ownerPart(prompt);
+  if (part === null) return null;
+  // A header inside a block a machine wrote (a task notification's result) is not one he pointed at.
+  const text = part.replace(MACHINE_BLOCK_RE, '');
+  const subjects: string[] = [];
+  const heads = aboutHeads(text);
+  heads.forEach((h, i) => {
+    const block = text.slice(h.at, h.end);
+    if (h.kind === 'task') { subjects.push(h.id.replace(/-/g, ' ')); return; }
+    const m = /\n(?:line|quote): ([^\n]*)/.exec(block);
+    if (!m) {
+      // An agenda item with no `line:` (a Telegram reply to it): its subject is the message quoted
+      // under the header (`Yanıtlanan mesaj: "…"`, `> …`), up to the next reference.
+      const quoted = quotedUnder(text.slice(h.end, heads[i + 1]?.at ?? text.length));
+      if (quoted) subjects.push(trimQuote(quoted));
+      return;
+    }
+    try {
+      const v: unknown = JSON.parse(m[1]);
+      if (typeof v === 'string' && v.trim()) subjects.push(h.kind === 'reply' ? trimQuote(v.trim()) : v.trim());
+    } catch { /* aboutHeads already checked the JSON; a bad one is skipped */ }
+  });
+  return subjects.length ? subjects.join('\n') : null;
+}
+
+/** A labelled quoted message (Telegram inbound: `Yanıtlanan mesaj: "…"`, `Alıntı: "…"`), its JSON string. */
+const QUOTED_DATA_RE = /(?:^|\n)(?:Yanıtlanan mesaj|Alıntı|İletilen mesaj[^:\n]{0,60}|Replied message|Quote|quote): ("(?:[^"\\\n]|\\.)*")/;
+
+/** The message quoted in a stretch of text: a labelled quote, else its `> ` lines; null when none. */
+function quotedUnder(text: string): string | null {
+  const m = QUOTED_DATA_RE.exec(text);
+  if (m) {
+    try {
+      const v: unknown = JSON.parse(m[1]);
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    } catch { /* not a JSON string: read as plain text below */ }
+  }
+  const lines = text.split('\n').filter((l) => /^\s*>\s?/.test(l)).map((l) => l.replace(/^\s*>\s?/, '').trim()).filter(Boolean);
+  return lines.length ? lines.join(' ') : null;
+}
+
+/** A long quote keeps this much of its start in the recall search (with {@link trimQuote}'s titles). */
+export const RECALL_QUOTE_HEAD_CHARS = 300;
+
+/**
+ * A long quoted message trimmed for the recall search: its first {@link RECALL_QUOTE_HEAD_CHARS}
+ * characters (cut at a word) and, from the rest, every title it names (a `**bold**` heading, a
+ * `` `task-or-feature-slug` ``), so a long Super message does not drown his few words (774-turn
+ * replay, 2026-11-20: long replies recalled 39 → 36 with the whole quote in the search).
+ */
+export function trimQuote(quote: string): string {
+  const flat = quote.replace(/\s+/g, ' ').trim();
+  if (flat.length <= RECALL_QUOTE_HEAD_CHARS) return flat;
+  const cut = flat.lastIndexOf(' ', RECALL_QUOTE_HEAD_CHARS);
+  const head = flat.slice(0, cut > RECALL_QUOTE_HEAD_CHARS / 2 ? cut : RECALL_QUOTE_HEAD_CHARS);
+  const rest = flat.slice(head.length);
+  const named: string[] = [];
+  for (const m of rest.matchAll(/\*\*([^*]{2,80})\*\*|`([a-z0-9]+(?:-[a-z0-9]+)+)`/g)) {
+    const t = (m[1] ?? m[2]).trim();
+    if (t && !named.includes(t) && !head.includes(t)) named.push(t);
+    if (named.length >= 8) break;
+  }
+  return named.length ? `${head} ${named.join(' ')}` : head;
 }
 
 /** A recall, pattern or offer needs at least this much of the owner's text to search on. */
 export const RECALL_QUERY_MIN_CHARS = 8;
 
 /** Lines the server writes into a child's first message (super.ts DEV_SERVER_LINE, worktreePreamble, outwardLine). */
-const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` pin\) so the owner sees the site\.|You work in your own git worktree: [^\n]{0,600}?(?:Never push and never merge into another branch\.|Never merge into another branch; push only as the next line says\.)|The server checked that ref [0-9a-z]{6} is the owner's own message; the Super passed on this outward step[^\n]{0,1800}?say so in your report\./g;
+const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` pin\) so the owner sees the site\.|You work in your own git worktree: [^\n]{0,600}?(?:Never push and never merge into another branch\.|Never merge into another branch; push only as the next line says\.|Never merge locally; merge only as the next line says\.)|The server checked that (?:ref [0-9a-z]{6} is the owner's own message; the Super|rule [a-z0-9]{4,24} is his active standing rule; staging only, never production, release, publish or merge\. The Super) passed on this outward step[^\n]{0,1800}?say so in your report\.|The standing rule this step came from is no longer active: do not run it; ask the Super\.|This project delivers on board [a-z0-9-]{1,80}: a job that deploys ends with [^\n]{0,400}?`Board: not updated \(<why>\)`\.|Reference pictures from his messages \(match them exactly unless his words say otherwise\):[^\n]*|End with result screenshots at the reference's width, `result-<n>\.png` beside `ref\/`, and list the pairs in your report\.|^\d+ pictures? (?:was|were) no longer there\.$/gm;
 /**
  * Blocks a harness or the app writes into a turn: a finished background task, a dictation tag, and
  * a sub-agent's or teammate's message (`<agent-message>`, its lead line and the harness note after
@@ -354,6 +549,15 @@ const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` 
  * p50 5 s, p90 35 s, and some hit the hook's 120 s cutoff with nothing delivered.
  */
 const MACHINE_BLOCK_RE = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*/g;
+/**
+ * The labels Telegram's inbound text gives the message he replied to or quoted (telegram/inbound.ts
+ * `inboundTurnText`, MIRRORED there, drift test in prompt-hook-diet.test.ts). That text is the
+ * Super's own earlier message, as JSON-quoted data: searching on it sent recall after the reply's
+ * subject instead of his words (a two-word "yes, go" searched on ~500 chars of the Super's report).
+ * A forwarded message and a caption stay: those are what he brings.
+ */
+export const TELEGRAM_QUOTED_LABELS = ['Yanıtlanan mesaj', 'Alıntı', 'Başka sohbetten yanıt'] as const;
+const TELEGRAM_QUOTED_RE = new RegExp(`(^|\\n)(?:${TELEGRAM_QUOTED_LABELS.join('|')}): "(?:[^"\\\\\\n]|\\\\.)*"`, 'g');
 /** The dock's page header (`[On page tasks view="…"]`): where he stood, not what he asked. */
 const PAGE_HEADER_RE = /\[On page [^\]\n]*\]/g;
 /** An absolute or home path: a file name the turn carries, not a word he searched for. */
@@ -369,7 +573,7 @@ const ABS_PATH_RE = /(^|[\s(`'"[])~?\/(?:[^\s/`'")\]]+\/)*[^\s`'")\]]*/g;
 export function promptOwnerText(prompt: string): string | null {
   const words = ownerWords(prompt);
   if (words === null) return null;
-  const text = words.replace(MACHINE_BLOCK_RE, ' ').replace(SERVER_LINE_RE, '').replace(PAGE_HEADER_RE, ' ').trim();
+  const text = words.replace(MACHINE_BLOCK_RE, ' ').replace(SERVER_LINE_RE, '').replace(PAGE_HEADER_RE, ' ').replace(TELEGRAM_QUOTED_RE, '$1').trim();
   return text.length > 0 ? text : null;
 }
 
@@ -382,8 +586,81 @@ export function promptOwnerText(prompt: string): string | null {
 export function recallQuery(prompt: string): string | null {
   const text = promptOwnerText(prompt);
   if (text === null) return null;
-  const q = text.replace(ABS_PATH_RE, '$1 ').replace(/\s+/g, ' ').trim();
+  const q = fold(text);
   return q.length >= RECALL_QUERY_MIN_CHARS ? q : null;
+}
+
+/** Paths out, whitespace folded: the form every recall query takes. */
+function fold(text: string): string {
+  return text.replace(ABS_PATH_RE, '$1 ').replace(/\s+/g, ' ').trim();
+}
+
+/** At most this much of what a turn points at joins its recall search (a bound on bytes, not on references). */
+export const RECALL_ABOUT_MAX_CHARS = 1500;
+
+/** One turn as memory recall reads it (the prompt hook, `judgedPromptRecall`). */
+export interface RecallTurn {
+  /** His own words, folded ('' when he wrote none beside a reference). The judge's `<turn>`. */
+  words: string;
+  /** What the turn points at ({@link promptAbout}, folded and bounded), or null. The judge's `<about>`. */
+  about: string | null;
+  /** What the local search runs on: his words first (a dense query keeps its start), then the about-text. */
+  search: string;
+}
+
+/**
+ * The recall side of a turn: {@link recallQuery}'s words plus the subject the turn points at. Null when
+ * the two together are under {@link RECALL_QUERY_MIN_CHARS} or the turn has nothing of his. A short
+ * "bu ne" under an agenda line still recalls on that line; patterns, offers and the team line keep
+ * reading {@link recallQuery}, his words alone.
+ */
+export function recallTurn(prompt: string, o: { root?: string } = {}): RecallTurn | null {
+  const text = promptOwnerText(prompt);
+  let words = text === null ? '' : fold(text);
+  let rawAbout = promptAbout(prompt);
+  // A turn that hands over a brief file ("Read and follow …/brief.md"): its subject is in the file,
+  // so the file's head is what the turn is about, and its path leaves his words.
+  if (rawAbout === null && text !== null && o.root) {
+    const brief = pointedBrief(text, o.root);
+    if (brief) {
+      rawAbout = brief.head;
+      words = fold(text.split(brief.written).join(' '));
+    }
+  }
+  const aboutFull = rawAbout === null ? '' : fold(rawAbout);
+  const about = aboutFull ? aboutFull.slice(0, RECALL_ABOUT_MAX_CHARS) : null;
+  const search = about ? (words ? `${words}\n${about}` : about) : words;
+  if (search.length < RECALL_QUERY_MIN_CHARS) return null;
+  return { words, about, search };
+}
+
+/** At most this many bytes of a brief file are read: its head is all a recall search takes. */
+export const POINTED_BRIEF_MAX_BYTES = 8 * 1024;
+/** A markdown path in a turn (the characters a path in a sentence can hold). */
+const MD_PATH_RE = /[^\s`'"()[\]<>«»]+\.md(?![\w-])/g;
+
+/**
+ * The brief file a turn hands over to read, when it names one inside this vault: a `.md` whose name
+ * holds "brief", or any `.md` under `tmp/super-prompts/` (a Super child's first message). Read through
+ * {@link readVaultHeadSafe} (no symlink, realpath inside `root`, at most {@link POINTED_BRIEF_MAX_BYTES}).
+ * The path is taken from its `_dream_context/` segment on, so a copy of the brain (a worktree, a clone)
+ * reads its own file, never another folder's. Null when none is named or none is readable.
+ */
+export function pointedBrief(text: string, root: string): { written: string; rel: string; head: string } | null {
+  for (const m of text.matchAll(MD_PATH_RE)) {
+    const written = m[0];
+    const path = written.replace(/\\/g, '/');
+    const base = path.slice(path.lastIndexOf('/') + 1);
+    if (!/brief/i.test(base) && !/(?:^|\/)tmp\/super-prompts\//.test(path)) continue;
+    const at = path.lastIndexOf('_dream_context/');
+    const rel = at >= 0 ? path.slice(at + '_dream_context/'.length) : (/^(?:\/|~)/.test(path) ? null : path.replace(/^\.\//, ''));
+    if (!rel) continue;
+    const raw = readVaultHeadSafe(root, rel, POINTED_BRIEF_MAX_BYTES);
+    if (raw === null) continue;
+    const head = raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim();
+    if (head) return { written, rel, head };
+  }
+  return null;
 }
 
 /** A title in a directive line: one line, no control characters, at most 60 characters. */
@@ -398,16 +675,17 @@ function safeTitle(t: string): string {
  * `memberCallState`; `offer`: the roster's identity approval, the door that chat has — and an
  * insight hit such a member watches. Never the chat's own agent (`exclude`). [] for anything else.
  */
-export function teamPromptDirectives(i: { prompt: string; contextRoot: string; route: TeamRoute; exclude?: string; home?: string }): string[] {
-  const words = ownerWords(i.prompt);
-  if (!words || words.length < 3) return [];
-  const hits = bm25Search(words.slice(0, FIT_QUERY_CHARS), buildCorpusCached(i.contextRoot), 10);
-  const agentHit = hits.find((h) => h.doc.type === 'agent' && h.score >= TEAM_FIT_MIN_SCORE && h.doc.slug !== i.exclude);
-  const insightHits = hits.filter((h) => h.doc.type === 'insight' && h.score >= RECALL_STRONG_SCORE);
+export function teamPromptDirectives(i: { prompt: string; contextRoot: string; route: TeamRoute; exclude?: string; home?: string; hits?: readonly TeamHit[] }): string[] {
+  const query = teamFitQuery(i.prompt);
+  if (query === null) return [];
+  // The dashboard server's match of this same query (the hook's warm path), else our own search.
+  const hits = i.hits ?? teamHitsOf(query, buildCorpusCached(i.contextRoot));
+  const agentHit = hits.find((h) => h.type === 'agent' && h.score >= TEAM_FIT_MIN_SCORE && h.slug !== i.exclude);
+  const insightHits = hits.filter((h) => h.type === 'insight' && h.score >= RECALL_STRONG_SCORE);
   if (!agentHit && insightHits.length === 0) return [];
   const callable = callableMembers(i.contextRoot, i.route, i.exclude, i.home);
   const lines: string[] = [];
-  const member = agentHit ? callable.find((m) => m.slug === agentHit.doc.slug) : undefined;
+  const member = agentHit ? callable.find((m) => m.slug === agentHit.slug) : undefined;
   if (member) {
     const how = i.route === 'super'
       ? `a small read of one source changing nothing is yours (or \`--light\`); a diagnosis, draft, send or several sources: \`dreamcontext super team ask ${member.slug} "<the job>"\`, not a child.`
@@ -415,8 +693,8 @@ export function teamPromptDirectives(i: { prompt: string; contextRoot: string; r
     lines.push(`→ AI TEAM MEMBER \`${member.slug}\` (${safeTitle(member.title)}): this is its field: ${how}`);
   }
   for (const h of insightHits) {
-    const w = callable.find((m) => m.watches.includes(h.doc.slug));
-    if (w) lines.push(`→ ${safeTitle(w.title)} (AI Team) watches this metric (\`${h.doc.slug}\`).`);
+    const w = callable.find((m) => m.watches.includes(h.slug));
+    if (w) lines.push(`→ ${safeTitle(w.title)} (AI Team) watches this metric (\`${h.slug}\`).`);
   }
   return lines;
 }

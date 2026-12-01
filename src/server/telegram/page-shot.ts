@@ -19,7 +19,10 @@ import { SANDBOX_CSP, buildChatSrcdocServer } from '../../lib/telegram/chat-kit.
 import { chatHtmlTokens } from '../../lib/telegram/kit-tokens.js';
 import { authoredSecretHit } from '../../lib/telegram/render.js';
 import { DRAWING_RENDER_WIDTH_PX, SERVER_RENDER_WIDTH_PX } from '../../lib/telegram/contract.js';
-import { findChromium, runChromium } from './page-pdf.js';
+import { findChromium, runChromium, shotArgs } from '../../lib/chromium-shot.js';
+import { servePage } from './page-pdf.js';
+
+export { shotArgs };
 
 export const SHOT_TIMEOUT_MS = 20_000;
 /** A drawing taller than this is cut at the bottom; this tall it already goes as a document
@@ -79,21 +82,6 @@ function serve(page: string): Promise<{ url: string; height: () => number | null
   });
 }
 
-/** The page-PDF flags minus printing: no network, throwaway profile, the one loopback port. */
-export function shotArgs(dir: string, pageUrl: string, width: number, height: number, out: string | null): string[] {
-  const port = new URL(pageUrl).port;
-  return [
-    '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-    '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-default-apps',
-    '--mute-audio', '--hide-scrollbars', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', `--user-data-dir=${join(dir, 'profile')}`,
-    '--proxy-server=http://127.0.0.1:9', `--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-    '--run-all-compositor-stages-before-draw', '--virtual-time-budget=3000', '--force-device-scale-factor=2',
-    `--window-size=${width},${height}`,
-    ...(out ? [`--screenshot=${out}`] : ['--dump-dom']),
-    pageUrl,
-  ];
-}
-
 /**
  * One preview → PNG. With `wide` (wider than `width`): the page is measured at `width` first, and
  * when any of its content overflows there (it would be cut off) it is drawn at `wide` instead, so
@@ -149,3 +137,69 @@ export function makePreviewShooter(opts: { chromium?: () => string | null; shoot
 }
 
 export const shootPreviewPng: PreviewShooter = makePreviewShooter();
+
+// ─── A report's first-screen picture (rich-asks D8b) ───────────────────────
+
+/** A report PDF's thumbnail: its first screen, this many CSS px square at 1x (Telegram draws a
+ *  document's thumbnail at most 320 px a side, JPEG, at most 200 KB). */
+export const THUMB_PX = 320;
+export const THUMB_MAX_BYTES = 200 * 1024;
+
+/** A JPEG's pixel size from its frame header, or null when it is not one. */
+export function jpegSize(b: Buffer): { width: number; height: number } | null {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return null;
+  let i = 2;
+  while (i + 9 < b.length) {
+    if (b[i] !== 0xff) return null;
+    const m = b[i + 1];
+    const len = b.readUInt16BE(i + 2);
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
+    i += 2 + len;
+  }
+  return null;
+}
+
+/** Kept only when it is a JPEG within Telegram's thumbnail bounds; else dropped. */
+export function thumbOk(b: Buffer | null | undefined): b is Buffer {
+  if (!b || b.length > THUMB_MAX_BYTES) return false;
+  const s = jpegSize(b);
+  return !!s && s.width > 0 && s.height > 0 && s.width <= THUMB_PX && s.height <= THUMB_PX;
+}
+
+export type PageThumber = (page: string) => Promise<Buffer | null>;
+
+/** A ready page (the very page the report PDF is printed from) → its first screen as JPEG:
+ *  Chromium at device scale 1 in a fixed 320×320 window, the page-PDF sandbox. Null on any failure. */
+export async function shootThumbnail(bin: string, page: string, timeoutMs = SHOT_TIMEOUT_MS): Promise<Buffer | null> {
+  if (!page.trim() || authoredSecretHit(page)) return null;
+  const dir = mkdtempSync(join(tmpdir(), 'dc-page-thumb-'));
+  let served: { url: string; close: () => void } | null = null;
+  try {
+    served = await servePage(page);
+    const out = join(dir, 'thumb.jpg');
+    if (!(await runChromium(bin, shotArgs(dir, served.url, THUMB_PX, THUMB_PX, out, 1), timeoutMs))) return null;
+    const jpg = readFileSync(out);
+    return thumbOk(jpg) ? jpg : null;
+  } catch {
+    return null;
+  } finally {
+    served?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** One page → thumbnail, serialised with the drawings (one Chromium at a time). */
+export function makePageThumber(opts: { chromium?: () => string | null; shoot?: (bin: string, page: string) => Promise<Buffer | null> } = {}): PageThumber {
+  const shoot = opts.shoot ?? ((bin: string, page: string) => shootThumbnail(bin, page));
+  return (page) => {
+    const job = queue.then(async () => {
+      const bin = (opts.chromium ?? findChromium)();
+      const b = bin ? await shoot(bin, page) : null;
+      return thumbOk(b) ? b : null;
+    });
+    queue = job.catch(() => null);
+    return job.catch(() => null);
+  };
+}
+
+export const pageThumbJpeg: PageThumber = makePageThumber();

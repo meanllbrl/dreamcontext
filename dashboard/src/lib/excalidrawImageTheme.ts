@@ -11,7 +11,7 @@
  *
  * Fix, only in an engine without `context.filter`: own that one filter value. When Excalidraw
  * sets its image pre-inversion filter, the picture is drawn from a COPY of its source whose
- * pixels were rewritten once with the exact inverse of the canvas's dark-mode CSS filter, in
+ * pixels were rewritten once to counter the canvas's dark-mode CSS filter (see the limit below), in
  * plain JS. The map is per channel and linear, so compensating the source and then scaling it
  * shows the same pixels as scaling and then compensating. An engine that has `context.filter`
  * (Chromium) keeps Excalidraw's own GPU path untouched: it is already right to the eye and far
@@ -24,62 +24,52 @@
  * 16.7 MP on the main thread: a 250-320 ms freeze per pinch on a picture. The copy costs the
  * source's size once (a preview, or a full picture while it is held) and then nothing per zoom.
  *
- * The limit, stated: the canvas filter can only output 7 %–93 % of each channel, so in dark
- * mode a picture's pure white shows as #ededed and pure black as #121212 (the canvas's own
- * white and black do the same); every mid-tone is exact. Transparent pixels stay transparent:
- * a picture's own see-through corners and backgrounds show the board behind them, as in light.
- * Every other filter value, and every other canvas in the app, is passed through untouched.
+ * The limit, and WHY the map is linear (2026-11-26, owner: a calendar screenshot lost every
+ * pale fill in dark mode): the canvas filter can only output 7 %–93 % of each channel. The first
+ * versions solved for the EXACT original and clamped what fell outside, so every channel above
+ * 93 % (237) landed on the same value: white, cream cards, a tinted "today" column and pale
+ * green events all became one grey, and a UI screenshot keeps most of its fills in exactly that
+ * band. No compensation can show those values, so the map is now injective instead: the picture
+ * is pre-inverted with the plain `invert(100%) hue-rotate(180deg)` (hue-rotate 180° is its own
+ * inverse), and the canvas's invert(93%) then shows `7 % + 86 % × original` per channel. Every
+ * colour of the picture stays distinct and keeps its hue, at 86 % contrast; white shows as
+ * #ededed and black as #121212, exactly the canvas's own white and black. Only a very saturated
+ * colour whose hue-rotated value leaves 0..255 is clamped (the same limit Chromium's
+ * GPU path has). Transparent pixels stay transparent: a picture's own see-through corners and
+ * backgrounds show the board behind them, as in light. Every other filter value, and every
+ * other canvas in the app, is passed through untouched.
  */
 
 /** The value Excalidraw 0.18 assigns before drawing a raster image in dark mode. */
 export const EXCALIDRAW_IMAGE_FILTER = 'invert(100%) hue-rotate(180deg) saturate(1.25)';
 
-/** `invert(93%)`, the first half of Excalidraw's dark-mode canvas filter (THEME_FILTER). */
-const INVERT_AMOUNT = 0.93;
-
-/** `hue-rotate(180deg)` as the Filter Effects spec defines it (cos = -1, sin = 0). */
+/**
+ * `hue-rotate(180deg)` as the Filter Effects spec defines it (cos = -1, sin = 0). It equals
+ * 2·L - I, L the luminance projection, so it is its own inverse.
+ */
 const HUE_ROTATE_180: readonly (readonly number[])[] = [
   [0.213 - 0.787, 0.715 + 0.715, 0.072 + 0.072],
   [0.213 + 0.213, 0.715 - 0.285, 0.072 + 0.072],
   [0.213 + 0.213, 0.715 + 0.715, 0.072 - 0.928],
 ];
 
-function invert3(m: readonly (readonly number[])[]): number[][] {
-  const [a, b, c] = m[0];
-  const [d, e, f] = m[1];
-  const [g, h, i] = m[2];
-  const A = e * i - f * h;
-  const B = -(d * i - f * g);
-  const C = d * h - e * g;
-  const det = a * A + b * B + c * C;
-  return [
-    [A / det, -(b * i - c * h) / det, (b * f - c * e) / det],
-    [B / det, (a * i - c * g) / det, -(a * f - c * d) / det],
-    [C / det, -(a * h - b * g) / det, (a * e - b * d) / det],
-  ];
-}
-
 /**
- * The canvas shows `hueRotate(invert93(p))`, with invert93(p) = 0.93 - 0.86·p. For an original
- * colour o we want p with that equal to o: q = hueRotate⁻¹(o), p = (0.93 - q) / 0.86.
- * Folded into one affine map per channel: p = OFFSET - Σ K[c][j]·o[j] (0..255 space).
+ * Rewrite RGBA pixels in place so the dark-mode canvas filter shows every colour of the picture
+ * distinct and in its own hue: p = 255 - hueRotate180(o). The canvas's `invert(93%)
+ * hue-rotate(180deg)` then shows 7 % + 86 % × o per channel (see the header: never an exact
+ * inverse that clamps the pale band into one grey).
  */
-const SPAN = 2 * INVERT_AMOUNT - 1; // 0.86
-const K = invert3(HUE_ROTATE_180).map((row) => row.map((v) => v / SPAN));
-const OFFSET = (INVERT_AMOUNT / SPAN) * 255;
-
-/** Rewrite RGBA pixels in place so the dark-mode canvas filter shows them as they were. */
 export function compensateForDarkCanvas(data: Uint8ClampedArray): void {
-  const [k0, k1, k2] = K;
+  const [h0, h1, h2] = HUE_ROTATE_180;
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
     const r = data[i];
     const g = data[i + 1];
     const b = data[i + 2];
     // Uint8ClampedArray rounds and clamps on write.
-    data[i] = OFFSET - (k0[0] * r + k0[1] * g + k0[2] * b);
-    data[i + 1] = OFFSET - (k1[0] * r + k1[1] * g + k1[2] * b);
-    data[i + 2] = OFFSET - (k2[0] * r + k2[1] * g + k2[2] * b);
+    data[i] = 255 - (h0[0] * r + h0[1] * g + h0[2] * b);
+    data[i + 1] = 255 - (h1[0] * r + h1[1] * g + h1[2] * b);
+    data[i + 2] = 255 - (h2[0] * r + h2[1] * g + h2[2] * b);
   }
 }
 

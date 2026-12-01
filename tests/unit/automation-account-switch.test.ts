@@ -12,13 +12,12 @@ import { sandboxDirFor, setAutoSwitchEnabled, setSwitchPolicy, upsertClaudeAccou
 import { readAccountRejections, recordAccountRejection } from '../../src/lib/claude-limit-rejections.js';
 import type { ProbeOutcome } from '../../src/lib/claude-usage-probe.js';
 import type { UsageLimitsResponse } from '../../src/lib/claude-usage.js';
+import { claudeArgs } from '../helpers/launch-argv.js';
 
 // The spawn takes the direct path when a `claude` is installed; a CI runner has none, and the
 // `$SHELL -ilc` fallback would put its own words at the head of the argv these tests read.
-vi.mock('../../src/lib/claude-path.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/lib/claude-path.js')>()),
-  findClaudeBin: () => '/fake/bin/claude',
-}));
+vi.mock('../../src/lib/claude-launch.js', async (importOriginal) =>
+  (await import('../helpers/launch-argv.js')).pinClaudeBin(await importOriginal(), '/fake/bin/claude'));
 
 
 /**
@@ -286,7 +285,7 @@ describe('a run the API refuses moves to the next account', () => {
       probeUsage: async () => limits(10),
     });
     expect(outcome.status).toBe('ok');
-    expect(calls[1].args.slice(0, 2)).toEqual(['--resume', 'sess_worked']);
+    expect(claudeArgs(calls[1].args).slice(0, 2)).toEqual(['--resume', 'sess_worked']);
   });
 
   it('both accounts get the MCP stores by reference (task mcp-management), #0 included', async () => {
@@ -301,7 +300,12 @@ describe('a run the API refuses moves to the next account', () => {
     });
     expect(outcome.status).toBe('ok');
     // Variadic flag: last in argv, pointing at the computer store (positional argv, no shell).
-    for (const call of calls) expect(call.args.slice(-2)).toEqual(['--mcp-config', join(home, '.dreamcontext', 'mcp.json')]);
+    // The computer store first, then the run's own browser profile (a random temp path).
+    for (const call of calls) {
+      const tail = call.args.slice(-3);
+      expect(tail.slice(0, 2)).toEqual(['--mcp-config', join(home, '.dreamcontext', 'mcp.json')]);
+      expect(tail[2]).toMatch(/dreamcontext-browser[\\/][^\\/]+[\\/]mcp\.json$/);
+    }
     expect(existsSync(join(home, '.dreamcontext', 'claude-accounts', 'mcp-config.json'))).toBe(false);
   });
 

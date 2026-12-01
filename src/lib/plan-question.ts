@@ -47,7 +47,8 @@ export const PLAN_SUMMARY_REFUSAL = [
   'Not shown to the owner: you are planning, and this card asks him to decide without telling him the plan.',
   'He reads it cold (the bar, his phone), without your chat or the plan file, so he cannot judge an option.',
   `Open the FIRST question's description with the problem in one sentence, then ${MIN_PLAN_BULLETS}-6 short "- " bullets of what the plan does (no plan yet: what you are planning and what you know so far);`,
-  'a tool whose question has no description: put those lines above the question. Then ask again with the same options.',
+  'a tool whose question has no description: put those lines above the question.',
+  'Each option\'s description starts with its cost in one short sentence ("Bedeli: ...", "Cost: ..."). Then ask again with the same options.',
 ].join(' ');
 
 /**

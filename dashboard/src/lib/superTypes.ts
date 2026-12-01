@@ -16,7 +16,7 @@ export const SUPER_STATE_VERSION = 1 as const;
 export const CONTAINER_KINDS = ['chat', 'insight', 'task', 'knowledge', 'whiteboard', 'board', 'web', 'image', 'pdf', 'video', 'browser', 'team', 'agenda', 'member'] as const;
 export type ContainerKind = typeof CONTAINER_KINDS[number];
 /** A member stage's own cards (plan r4 K1, MIRROR of src/lib/super/types.ts): the owner's, pinned. */
-export const MEMBER_CARD_REFS = ['routines', 'instructions', 'settings'] as const;
+export const MEMBER_CARD_REFS = ['routines', 'instructions', 'settings', 'scorecard'] as const;
 export type MemberCardRef = typeof MEMBER_CARD_REFS[number];
 
 /** The agenda card's one ref (one agenda per stage) and the size it opens at. */
@@ -74,6 +74,45 @@ export interface SuperContainer {
   forAt?: number;
   /** A picture's width/height, server-read from its file header (absent = unknown). */
   aspect?: number;
+}
+
+/** First-open defaults of a member's cards (MIRROR of src/lib/super/types.ts). */
+export const MEMBER_CARD_DEFAULTS: Readonly<Record<MemberCardRef, { size: ContainerSize; place: ContainerPlace }>> = {
+  routines: { size: 'large', place: 'float' },
+  instructions: { size: 'small', place: 'float' },
+  settings: { size: 'small', place: 'others' },
+  scorecard: { size: 'medium', place: 'float' },
+};
+
+/** Each member card's container id (MIRROR: `containerIdFor('member', ref)` on the server). */
+export const MEMBER_CARD_IDS: Readonly<Record<MemberCardRef, string>> = {
+  routines: 'member-82c37c372770',
+  instructions: 'member-31a808660056',
+  settings: 'member-3cc1d5a427a4',
+  scorecard: 'member-aa68f9a3b402',
+};
+
+/** Top-level floating items (MIRROR of the server's `floatCount`). */
+export function floatCount(state: { containers: readonly SuperContainer[]; groups: readonly SuperGroup[] }): number {
+  const grouped = new Set(state.groups.flatMap((g) => g.cards));
+  return state.containers.filter((c) => c.place === 'float' && !c.min && !grouped.has(c.id)).length
+    + state.groups.filter((g) => g.place === 'float').length;
+}
+
+/** The member cards a stage lacks, at their defaults (MIRROR of the server's `missingMemberCards`):
+ *  drawn by the window, never saved. Present cards are never touched. */
+export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }): SuperContainer[] {
+  const out: SuperContainer[] = [];
+  const have = new Set(state.containers.filter((c) => c.kind === 'member').map((c) => c.ref));
+  let floating = floatCount({ containers: state.containers, groups: state.groups ?? [] });
+  for (const ref of MEMBER_CARD_REFS) {
+    if (have.has(ref)) continue;
+    const d = MEMBER_CARD_DEFAULTS[ref];
+    const place: ContainerPlace = d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
+    if (place === 'float') floating++;
+    out.push({ id: MEMBER_CARD_IDS[ref], kind: 'member', ref, shape: 'square', ...(d.size !== 'small' ? { size: d.size } : {}), place });
+  }
+  return out;
 }
 
 export interface SuperDismissed { kind: ContainerKind; ref: string; until: number }
@@ -348,10 +387,12 @@ export interface SuperChild {
   effort?: string;
   /** The MCP servers it runs with (`delegate --mcp`): a delegated child is LEAN, only these. */
   mcp?: string[];
-  /** The tool it runs on (`delegate --tool`); absent = Claude. */
-  tool?: 'codex' | 'antigravity';
+  /** The tool it runs on (`delegate --tool`), its wire id (`/api/agent-runtime/tools`); absent = the default tool. */
+  tool?: string;
   /** `super end` closed it: no process, tab or card; `super resume` clears it. */
   endedAt?: number;
+  /** The project's first read (plan ilk-acilis C15; MIRROR of src/lib/super/types.ts). */
+  firstRead?: true;
   /** The agenda (server-written): when its job last finished, and what the owner saw. */
   finishedAt?: number;
   seenAt?: number;
@@ -379,8 +420,9 @@ export type StuckReason = typeof STUCK_REASONS[number];
  *  asking (never mirrored, never counted). `routine`: something a routine waits on the owner for,
  *  derived from disk (`routine` its slug, `fact` the fact, drawn by the routine's own title).
  *  An OWN item (`own`) is a question, permission or owner wait of the record's own session
- *  (MIRROR of src/lib/super/types.ts, uye-bildirim K1/K6/K7). */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result'] as const;
+ *  (MIRROR of src/lib/super/types.ts, uye-bildirim K1/K6/K7). `progress`: the server's note that
+ *  the owner waits on jobs he has heard nothing about (super-sessiz-kalmaz), the Super's own. */
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 export const QUEUE_STATES = ['pending', 'delivered', 'escalated', 'done'] as const;
@@ -413,6 +455,8 @@ export interface SuperQueueItem {
   wait?: { kind: OwnerWaitKind; id: string; key?: string; refusal?: RefusalFact };
   /** A team job's ending item: the job's id (its `sessionId` is the super's own). */
   team?: string;
+  /** A team `done` that asks the owner to rate its run (MIRROR of src/lib/super/types.ts `SuperQueueItem.rateRun`). */
+  rateRun?: string;
   /** A child's question shown to the owner from birth: his bar opens the child's chat, where its
    *  own card answers it (MIRROR of src/lib/super/types.ts `SuperQueueItem.direct`). */
   direct?: true;
@@ -435,6 +479,9 @@ export interface SuperQueueItem {
   workOrigin?: SuperWorkOrigin;
   /** A `member` item: the kind of the member's item it mirrors. */
   of?: typeof MEMBER_OFS[number];
+  /** A member's item from the owner's OWN conversation with that member (MIRROR of
+   *  src/lib/super/types.ts `SuperQueueItem.ownerTalk`): never the Super Agent's to carry. */
+  ownerTalk?: true;
   /** An OWN item: the record's own session asks (answered through its own window). */
   own?: true;
   /** A `routine` item's routine slug, its fact on disk, and that it already rang once. */
@@ -613,6 +660,8 @@ export interface SuperMemberSummary {
   /** Main's `request`/`reply` items still waiting for this member's Super to be attached: the
    *  window spawns a cold member's Super when above 0 and no live chat holds it. Not a count. */
   pending: number;
+  /** The Team list row's line: an open question's first line, else the newest reply's last line. */
+  lastLine?: string;
 }
 
 /** A Super verb the window runs, as its frame names it (MIRROR of src/lib/window-control.ts):
@@ -659,6 +708,8 @@ export interface SuperTeamJob {
   light?: true;
   /** The owner asked for it through the super: its result goes to him. */
   awaited?: true;
+  /** Its `done` asked the owner to rate its run (MIRROR of src/lib/super/types.ts `SuperTeamJob.rateAsked`). */
+  rateAsked?: true;
   /** The last ending event already queued for the super. */
   told?: 'done' | 'stuck' | 'question';
   /** Which of its run's questions the `question` was. */
@@ -819,7 +870,15 @@ export interface SuperState {
   owed?: SuperOwed[];
   /** The stage's presentation queue (server types.ts `PresentQueue`). Absent = none. */
   presentQueue?: PresentQueue;
+  /** Rows he put in Later, still in Later by the server clock (server later.ts). Absent = none. */
+  later?: SuperLaterEntry[];
 }
+
+/** One row in Later. MIRRORS `SuperLaterEntry` in src/lib/super/types.ts. */
+export interface SuperLaterEntry { key: string; until: number; at: number }
+
+/** One AI Team job on Today. MIRRORS `TeamTodayRow` in src/lib/super/types.ts. */
+export interface TeamTodayRow { id: string; status: TeamJobStatus; lastLine: string; member: string; brief: string; startedAt: number; endedAt?: number; card: string }
 
 /** One presentation on the stage's queue. MIRRORS `PresentItem` in src/lib/super/types.ts. */
 export interface PresentItem { id: string; cards: string[]; layout?: PresentLayout; layoutBy?: 'owner'; ask?: string; at: number }
@@ -1117,6 +1176,8 @@ export interface SuperStateView extends SuperState {
   /** Each AI Team job on the stage (a `team` card): its status and last line, read now from the
    *  member's thread. Absent when no team card is open. */
   teamLive?: Record<string, { status: TeamJobStatus; lastLine: string; sessionId?: string; resumable?: boolean; prevSessionId?: string }>;
+  /** AI Team jobs on the owner's Today (server team.ts `teamTodayRows`). Absent: none. */
+  teamToday?: TeamTodayRow[];
   /** Queue items whose banner the server posted (lib/super/owner-question.ts): the job bar posts
    *  no second one. Absent: none. */
   bannered?: string[];
@@ -1253,7 +1314,11 @@ function readView(v: unknown, containers: readonly SuperContainer[]): SuperView 
     if (typeof v.card !== 'string' || !ids.has(v.card)) return { mode: 'float' };
     if (v.auto === true) return { mode: 'half', card: v.card, auto: true };
     // The owner's mark: a new presentation of the agent's is told apart from his own (SuperSurface).
-    return v.by === 'owner' ? { mode: 'half', card: v.card, by: 'owner' } : { mode: 'half', card: v.card };
+    // `ownerAt` rides with it: a narrow window's fold is keyed by it (SuperSurface `foldKey`), so
+    // his press of the same card again (a question's read link) opens a sheet he had folded.
+    return v.by === 'owner'
+      ? { mode: 'half', card: v.card, by: 'owner', ...(typeof v.ownerAt === 'number' && Number.isFinite(v.ownerAt) ? { ownerAt: v.ownerAt } : {}) }
+      : { mode: 'half', card: v.card };
   }
   if (v.mode === 'present') {
     // The server resolved it already; the same resolver keeps an older push (no layout) and
@@ -1352,6 +1417,8 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     ...(readPresentQueue(v.presentQueue) ? { presentQueue: readPresentQueue(v.presentQueue) } : {}),
     team,
     ...(teamLive ? { teamLive } : {}),
+    ...(readTeamToday(v.teamToday).length ? { teamToday: readTeamToday(v.teamToday) } : {}),
+    ...(readLater(v.later).length ? { later: readLater(v.later) } : {}),
     ...(Array.isArray(v.bannered) ? { bannered: v.bannered.filter((b): b is string => typeof b === 'string') } : {}),
     // The pane is rotating into a fresh session ("New session"): absent or not `true` = false.
     ...(v.rotating === true ? { rotating: true } : {}),
@@ -1361,10 +1428,26 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
   };
 }
 
+/** The pushed Later list: well-formed entries only. */
+export function readLater(raw: unknown): SuperLaterEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((e): e is SuperLaterEntry => isRecord(e) && typeof e.key === 'string' && e.key.length <= 160
+    && typeof e.until === 'number' && Number.isFinite(e.until) && typeof e.at === 'number' && Number.isFinite(e.at))
+    .slice(0, 200).map((e) => ({ key: e.key, until: e.until, at: e.at }));
+}
+
+/** The pushed Today rows of AI Team jobs: well-formed rows only. */
+export function readTeamToday(raw: unknown): TeamTodayRow[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((r): r is TeamTodayRow => isRecord(r) && typeof r.id === 'string' && oneOf(TEAM_JOB_STATUSES, r.status)
+    && typeof r.lastLine === 'string' && typeof r.member === 'string' && typeof r.brief === 'string' && typeof r.startedAt === 'number' && typeof r.card === 'string')
+    .slice(0, 60).map((r) => ({ id: r.id, status: r.status, lastLine: r.lastLine, member: r.member, brief: r.brief, startedAt: r.startedAt, card: r.card, ...(typeof r.endedAt === 'number' ? { endedAt: r.endedAt } : {}) }));
+}
+
 // ─── The phone's agenda digest (src/lib/super/phone-mirror.ts `superDigest`) ───────────
 
 /** Mirrors `SUPER_DIGEST_FIELDS` in src/lib/super/phone-mirror.ts (super-types-mirror test). */
-export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'key'] as const;
+export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'later', 'key'] as const;
 
 /** What a phone mirror is told of the Super Agent's agenda (a `super_digest` frame): enough to
  *  draw the desktop's `SuperAgenda` and fold the event turns, never the record. */
@@ -1393,6 +1476,9 @@ export interface SuperDigestWire {
   names: Record<string, string>;
   /** The open debts (server owed.ts), read only. Absent in a digest from an older server. */
   owed?: SuperOwed[];
+  /** Rows in Later now (keys and when they return): the phone leaves those pad lines out of
+   *  Waiting. Absent in a digest from an older server. */
+  later?: Array<{ key: string; until: number }>;
   key: string;
 }
 
@@ -1447,6 +1533,7 @@ export function readSuperDigest(v: unknown): SuperDigestWire | null {
     ownerBatches, mainBatches, names,
     // Checked and capped; only open ones travel (the phone draws and never drops them).
     ...(Array.isArray(v.owed) ? { owed: readOwed(v.owed, 40).filter((d) => d.closed === undefined) } : {}),
+    ...(Array.isArray(v.later) ? { later: v.later.filter((e): e is { key: string; until: number } => isRecord(e) && typeof e.key === 'string' && e.key.length <= 160 && typeof e.until === 'number').slice(0, 200).map((e) => ({ key: e.key, until: e.until })) } : {}),
     key: v.key,
   };
 }

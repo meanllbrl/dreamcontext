@@ -1,5 +1,5 @@
 import { activityOf, getChat } from '../assistant/chat-registry.js';
-import { MAX_FLOAT, floatCount, queuedCards, type QueueKind, type SuperContainer, type SuperState } from './types.js';
+import { MAX_FLOAT, floatCount, nextGroupName, queuedCards, type QueueKind, type SuperContainer, type SuperState } from './types.js';
 
 /**
  * A live child is a floating card (task super-canli-kart-sahnede, owner 2026-10-23, said many
@@ -137,4 +137,61 @@ export function floatLiveChildren(s: SuperState, busy: BusyTest = chatIsBusy): {
   if (!floated.length) return { floated, stacked: [] };
   const stacked = stackForLive(s, Math.max(before, MAX_FLOAT), busy);
   return { floated, stacked };
+}
+
+/**
+ * The stage full of live jobs (2026-11-26: 15 floating cards, all live chats but the agenda, so
+ * `super open web <report>` answered 409 and a plan child's question could never reach the
+ * owner). A card the Super must show him never waits on a live job's card: the oldest loose live
+ * chats fold into ONE floating "Running" group, which counts once and stays on the stage (never
+ * Others). Never folded: a card the view shows, the owner placed, sized or holds, one minimised,
+ * one already grouped, or one being opened now. Background work (no open question, not asking,
+ * stuck or waiting on him) folds first, so a job that needs him keeps its own card longest.
+ */
+export const RUNNING_GROUP_PREFIX = 'grp-running-';
+export const RUNNING_GROUP_NAME = 'Running';
+
+const NEEDS_OWNER_ROWS = new Set(['asking', 'stuck', 'waiting']);
+
+/** The server's Running group that floats now, if any. */
+const runningGroup = (s: Pick<SuperState, 'groups'>) =>
+  s.groups.find((g) => g.id.startsWith(RUNNING_GROUP_PREFIX) && g.place === 'float');
+
+/** The live chat cards that may fold, in folding order. Pure but for `busy`. */
+function foldable(s: SuperState, skip: ReadonlySet<string>, busy: BusyTest): SuperContainer[] {
+  const shown = shownIds(s);
+  const grouped = new Set(s.groups.flatMap((g) => g.cards));
+  const open = new Set(s.queue.filter((q) => q.state !== 'done' && OPEN_KINDS.has(q.kind)).map((q) => q.sessionId));
+  const rank = (c: SuperContainer) => (open.has(c.ref) || NEEDS_OWNER_ROWS.has(own(s.children, c.ref)?.row ?? '') ? 1 : 0);
+  return s.containers
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => c.kind === 'chat' && c.place === 'float' && !c.min && !grouped.has(c.id) && !shown.has(c.id)
+      && !skip.has(c.id) && !c.pos && c.sizeBy !== 'owner' && c.heldAt === undefined && childIsLive(s, c.ref, busy))
+    .sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i)
+    .map(({ c }) => c);
+}
+
+/** How many floating items folding live chats could free (joining a floating Running group
+ *  frees one per card; a new group of k frees k - 1). Pure but for `busy`. */
+export function liveFoldRoom(s: SuperState, skip: readonly string[] = [], busy: BusyTest = chatIsBusy): number {
+  const n = foldable(s, new Set(skip), busy).length;
+  return runningGroup(s) ? n : Math.max(0, n - 1);
+}
+
+/** Free `need` floating items by folding live chats into the Running group (all or nothing:
+ *  nothing moves when that much cannot be freed). Mutates; returns the cards folded. */
+export function foldLiveForRoom(s: SuperState, need: number, skip: readonly string[] = [], busy: BusyTest = chatIsBusy, now = Date.now()): string[] {
+  if (need <= 0 || liveFoldRoom(s, skip, busy) < need) return [];
+  const cards = foldable(s, new Set(skip), busy);
+  const g = runningGroup(s);
+  if (g) {
+    const take = cards.slice(0, need).map((c) => c.id);
+    g.cards.push(...take);
+    return take;
+  }
+  const take = cards.slice(0, need + 1).map((c) => c.id);
+  const taken = new Set(s.groups.map((x) => x.name));
+  const name = taken.has(RUNNING_GROUP_NAME) ? nextGroupName(s.groups, RUNNING_GROUP_NAME) : RUNNING_GROUP_NAME;
+  s.groups.push({ id: `${RUNNING_GROUP_PREFIX}${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name, cards: take, place: 'float' });
+  return take;
 }

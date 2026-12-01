@@ -1,6 +1,7 @@
 import { notifyAgentLevel } from '../../lib/agents/level-follow.js';
 import { agentLevelInForce } from '../../lib/whiteboards/card-chat.js';
 import { isCodexAccountId } from '../../lib/t3-bridge/accounts.js';
+import { defaultToolId, getAdapter } from '../../lib/agent-runtime/index.js';
 import { telegramHub } from '../telegram/hub.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -23,6 +24,8 @@ import { agentSyncSwitchOn, createdLocally, loginFromEmail } from '../../lib/age
 import { lastAuthorEmail as gitLastAuthorEmail } from '../../lib/git-sync/git.js';
 import {
   agentUsage,
+  agentUsageScan,
+  type AgentUsageScan,
   createAgent,
   createGlobalAgent,
   getAgent,
@@ -41,6 +44,7 @@ import {
   type AgentPlacementPatch,
 } from '../../lib/agents/types.js';
 import { isSafeAutomationSlug, readManifestFrontmatter } from '../../lib/agents/slot.js';
+import { reservedVaultAtPath } from '../../lib/vaults.js';
 import { cadenceLabel, getRunTarget, listAutomations, parsePattern, resolveMemberPhoto, runChildAlive } from '../../lib/automations/store.js';
 import { readThread } from '../../lib/automations/threads.js';
 import { listInboxRows, type InboxRow } from '../../lib/owner-inbox.js';
@@ -56,6 +60,7 @@ import { isPhoneSocket } from '../phone-origin.js';
 import { findLiveChat } from './agent-chat-live.js';
 import { deleteMember, planMemberDelete } from '../member-delete.js';
 import { roleLineOf, soulExcerpt } from '../../lib/agents/soul.js';
+import { readMemberSummary, setMemberSummary } from '../../lib/agents/member-oneline.js';
 import {
   approvalFields,
   approveAutomation,
@@ -87,6 +92,7 @@ import {
   sendPhotoFile,
   storeAgentPhoto,
 } from './automations.js';
+import { removeAgentPhotoFiles } from '../../lib/agents/photo.js';
 
 /**
  * `/api/agents` — the agents themselves, independent of any schedule.
@@ -111,13 +117,16 @@ export interface AgentSummary {
   title: string;
   hasPhoto: boolean;
   description: string;
+  /** Its one line "what it does" (frontmatter `summary`), null when he never wrote one: the
+   *  member panel's head line, never derived from the prompt. */
+  summary: string | null;
   /** The soul on one line, at most 160 chars; '' when it has none. */
   soulExcerpt: string;
   /** The prompt's first non-empty line, markdown markers stripped, at most 90 chars. */
   roleLine: string;
   model: string | null;
   effort: EffortLevel | null;
-  tool: 'claude' | 'codex' | 'antigravity';
+  tool: string;
   account: string | null;
   whiteboard: string | null;
   /** `scope: board`: limited to its home board by its own file. */
@@ -206,6 +215,7 @@ export function summarizeAgent(
   target: AutomationManifest,
   agent: AgentManifest | null,
   home?: string,
+  scan?: AgentUsageScan,
 ): AgentSummary {
   const projectRoot = dirname(contextRoot);
   const global = target.agentScope === 'global';
@@ -218,13 +228,14 @@ export function summarizeAgent(
   const readOnly = !toRun.approved && toRun.reason === 'not_owner';
   const where = readOnly ? { here: true as const } : placement(contextRoot, target.slug, target.owner ?? null, home);
   const owner = agent?.owner ?? target.owner ?? null;
-  const usage = agentUsage(contextRoot, target.slug);
+  const usage = agentUsage(contextRoot, target.slug, scan);
   const now = new Date();
   return {
     slug: target.slug,
     title: target.agentTitle || target.title,
     hasPhoto: resolveMemberPhoto(contextRoot, target.slug, target.photo, home) !== null,
     description: target.prompt.trim().slice(0, DESCRIPTION_MAX_CHARS),
+    summary: readMemberSummary(agent?.path ?? target.path),
     soulExcerpt: soulExcerpt(target.soul ?? ''),
     roleLine: roleLineOf(target.prompt),
     model: target.model,
@@ -277,7 +288,9 @@ export function summarizeAgent(
 /** Every agent's summary, sorted by slug (the store's order). */
 export function listAgentSummaries(contextRoot: string, home?: string): AgentSummary[] {
   const agents = new Map(listAgents(contextRoot).map((a) => [a.slug, a]));
-  return listAgentTargets(contextRoot).map((t) => summarizeAgent(contextRoot, t, agents.get(t.slug) ?? null, home));
+  // One pass over the boards and tasks for every member, never one per member.
+  const scan = agentUsageScan(contextRoot);
+  return listAgentTargets(contextRoot).map((t) => summarizeAgent(contextRoot, t, agents.get(t.slug) ?? null, home, scan));
 }
 
 function str(v: unknown): string | undefined {
@@ -449,6 +462,8 @@ export async function handleAgentsCreate(
     }
     refuseGlobalName(slug);
     const projectRoot = dirname(contextRoot);
+    // The Global team's hidden home (plan ekip-penceresi-v2, C5) holds global members only.
+    if (body.scope !== 'global' && reservedVaultAtPath(projectRoot)) throw new AutomationError('Only a global member can be made in the Global team.');
     registerProject(projectRoot);
     const input = {
       slug,
@@ -595,8 +610,11 @@ export async function handleAgentsUpdate(
     const effort = readEffort(body.effort);
     if (effort !== undefined) patch.effort = effort;
     if (body.tool !== undefined) {
-      if (body.tool !== null && body.tool !== '' && body.tool !== 'claude' && body.tool !== 'codex' && body.tool !== 'antigravity') throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
-      patch.tool = body.tool === 'codex' || body.tool === 'antigravity' ? body.tool : null;
+      // Any registered tool (plan gemini-esitlik D2); the default one (Claude) is stored as null, every
+      // other one by its stored id (`gemini` as `antigravity`).
+      const adapter = typeof body.tool === 'string' && body.tool ? getAdapter(body.tool) : null;
+      if (body.tool !== null && body.tool !== '' && !adapter) throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
+      patch.tool = adapter && adapter.id !== defaultToolId() ? adapter.storedIds[0] ?? adapter.id : null;
     }
     if (body.account !== undefined) {
       if (body.account !== null && body.account !== '' && !(typeof body.account === 'string' && isCodexAccountId(body.account))) throw new AutomationError('Invalid account.');
@@ -688,6 +706,11 @@ export async function handleAgentsSetEnabled(
         const { stopMemberSuper } = await import('./super.js');
         await stopMemberSuper(contextRoot, params.slug).catch((err: unknown) => console.warn(`[super] ${params.slug}: its Super did not stop: ${(err as Error).message}`));
       }
+      // A global member: off here is off everywhere, its general chat in the Global team too (G5).
+      if (isGlobalHere(contextRoot, params.slug)) {
+        const { stopGlobalMemberEverywhere } = await import('./super.js');
+        await stopGlobalMemberEverywhere(params.slug);
+      }
     }
     sendSummary(res, contextRoot, params.slug);
   } catch (err) {
@@ -747,6 +770,35 @@ export async function handleAgentsPlace(
     sendSummary(res, contextRoot, params.slug);
   } catch (err) {
     sendWriteError(res, err, 'place_failed', 'Failed to place the agent in the team.');
+  }
+}
+
+/**
+ * POST /api/agents/:slug/summary `{ summary: string | null }` — its one line "what it does"
+ * (unhashed, so no re-approval). Owner page only; '' or null removes it. Answers the summary row.
+ */
+export async function handleAgentsSummary(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  if (refuseGlobalOnPhone(req, res, isGlobalHere(contextRoot, params.slug))) return;
+  if (refuseUnlessOwnerPage(req, res, 'changes a member')) return;
+  const body = await parseJsonBody(req);
+  if (!body || !(body.summary === null || typeof body.summary === 'string')) {
+    sendError(res, 400, 'bad_body', 'Expected { summary: string | null }.');
+    return;
+  }
+  if (!isSafeAutomationSlug(params.slug) || !getAgent(contextRoot, params.slug)) {
+    sendError(res, 404, 'not_found', `Agent not found: ${params.slug}`);
+    return;
+  }
+  try {
+    setMemberSummary(contextRoot, params.slug, body.summary as string | null);
+    sendSummary(res, contextRoot, params.slug);
+  } catch (err) {
+    sendWriteError(res, err, 'summary_failed', 'Failed to save the summary.');
   }
 }
 
@@ -922,14 +974,14 @@ export async function handleAgentsAmendmentRevert(
 
 /** GET /api/agents/:slug/photo — through `resolveMemberPhoto` (a global agent's from its home), or 404. */
 export async function handleAgentsPhotoGet(
-  _req: IncomingMessage,
+  req: IncomingMessage,
   res: ServerResponse,
   params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
   try {
     const agent = isSafeAutomationSlug(params.slug) ? getAgent(contextRoot, params.slug) : null;
-    sendPhotoFile(res, agent ? resolveMemberPhoto(contextRoot, agent.slug, agent.photo) : null);
+    sendPhotoFile(res, agent ? resolveMemberPhoto(contextRoot, agent.slug, agent.photo) : null, req);
   } catch {
     sendError(res, 404, 'no_photo', 'This agent has no photo.');
   }
@@ -960,6 +1012,32 @@ export async function handleAgentsPhotoUpload(
     sendSummary(res, contextRoot, slug);
   } catch (err) {
     sendWriteError(res, err, 'photo_failed', 'Failed to save the photo.');
+  }
+}
+
+/** POST /api/agents/:slug/photo/remove — the photo file(s) go, the member falls back to its
+ *  figure. The CLI's `agents edit --photo none`, over HTTP; unhashed like the upload. */
+export async function handleAgentsPhotoRemove(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  if (refuseGlobalOnPhone(req, res, isGlobalHere(contextRoot, params.slug))) return;
+  const slug = params.slug;
+  const agent = isSafeAutomationSlug(slug) ? getAgent(contextRoot, slug) : null;
+  if (!agent) {
+    sendError(res, 404, 'not_found', `Agent not found: ${slug}`);
+    return;
+  }
+  if (refuseNotOwner(res, { slug, owner: agent.owner, title: agent.title })) return;
+  try {
+    updateAgent(contextRoot, slug, { photo: null });
+    removeAgentPhotoFiles(contextRoot, slug);
+    telegramHub()?.refreshIdentity(slug);
+    sendSummary(res, contextRoot, slug);
+  } catch (err) {
+    sendWriteError(res, err, 'photo_failed', 'Failed to remove the photo.');
   }
 }
 

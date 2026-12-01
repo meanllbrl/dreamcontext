@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, onTestFinished } from 'vitest';
 import { mkdirSync, rmSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -984,6 +984,17 @@ describe('GET /api/automations — the pending question', () => {
 // ─── Attention (D7) ────────────────────────────────────────────────────────
 
 describe('GET /api/automations/attention', () => {
+  // The watermark file prunes marks older than its TTL against the wall clock (`ackAttention`
+  // reads Date.now()), so a fixed 2026-08-28 run only stays acked while "now" is near it. Pin the
+  // clock (Date only; timers and I/O stay real) so the test never depends on the calendar.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-28T07:00:00.000Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('returns runs needing a human WITHOUT advancing the watermark', async () => {
     makeAutomation('breaks');
     recordRun(contextRoot, 'breaks', {
@@ -1017,6 +1028,11 @@ describe('GET /api/automations/attention', () => {
   });
 
   it('ack narrows the window, and a bad mark is refused rather than written', async () => {
+    // The mark expires 90 days after its time (WATERMARK_TTL_MS): pin the clock near the run, or
+    // the test rots once the calendar passes 2026-11-26.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-29T00:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
     makeAutomation('breaks');
     recordRun(contextRoot, 'breaks', {
       firedAt: '2026-08-28T06:30:00.000Z',

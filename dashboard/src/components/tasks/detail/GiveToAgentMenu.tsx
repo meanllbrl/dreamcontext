@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Task } from '../../../hooks/useTasks';
 import { useUpdateTask } from '../../../hooks/useTasks';
 import { useAgents, findAgent } from '../../../hooks/useAgents';
-import { useAgentCapabilities, isSleepAgentReady } from '../../../hooks/useAgentCapabilities';
+import { useAgentCapabilities, isSleepAgentReady, useRuntimeTools } from '../../../hooks/useAgentCapabilities';
 import { agentSurfaceSettings, readAgentSettings, AGENT_SETTINGS_EVENT } from '../../../lib/agentSettings';
 import { useI18n } from '../../../context/I18nContext';
 import { offeredAgents, tr } from '../../../lib/assignToAgent';
@@ -12,6 +12,7 @@ import { AssignToAgentComposer, TaskAgentFace } from '../AssignToAgentComposer';
 import { DelegateComposer } from '../DelegateComposer';
 import { taskAgent } from '../boardModel';
 import { taskToolBlocked, waitsOnApprovalCard } from '../../../lib/taskAgentJob';
+import { toolLabel } from '../../../lib/runtimeTools';
 
 /** The in-app agent runtime is ready (desktop, claude CLI, Agents enabled): "New Claude chat" is offered. */
 function useAgentRuntimeReady(): boolean {
@@ -35,6 +36,8 @@ function useAgentRuntimeReady(): boolean {
  */
 export function GiveToAgentMenu({ task, onError }: { task: Task; onError: (msg: string) => void }) {
   const { t } = useI18n();
+  // Each tool's `task-step` capability, as the registry lists it.
+  const runtime = useRuntimeTools().data ?? [];
   const { data: agents } = useAgents();
   const offered = useMemo(() => offeredAgents(agents), [agents]);
   const runtimeReady = useAgentRuntimeReady();
@@ -97,9 +100,9 @@ export function GiveToAgentMenu({ task, onError }: { task: Task; onError: (msg: 
             {offered.map((a) => {
               // A member on a tool a task step cannot run on is shown, disabled, with the reason
               // (the server refuses it as `tool_unsupported`; derived from the envelope's row).
-              const blockedTool = taskToolBlocked(a);
+              const blockedTool = taskToolBlocked(a, runtime);
               const why = blockedTool
-                ? tr(t, 'tasks.assignToolUnsupported', '{tool} members cannot take a task yet: a task step pins a Claude session.', { tool: blockedTool === 'antigravity' ? 'Antigravity' : 'Codex' })
+                ? tr(t, 'tasks.assignToolUnsupported', '{tool} members cannot take a task yet: a task step pins a Claude session.', { tool: toolLabel(blockedTool) })
                 : '';
               return (
                 <button

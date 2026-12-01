@@ -17,7 +17,7 @@ import { _resetChatRegistry, registerChat, registerCrewHandle } from '../../src/
 import { openRequest, permissionResponse, questionResponse, type OpenRequest, type RequestResponse } from '../../src/lib/super/request-answer.js';
 import { pastDeadline } from '../../dashboard/src/components/sleepy/windowVerbs.js';
 import { superAllow } from '../../dashboard/src/components/sleepy/super/superAllow.js';
-import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, chatVaultName } from '../../src/lib/super/inbox.js';
 import { handleSuperVerb } from '../../src/server/routes/super.js';
 import { handleSuperPhonePermission } from '../../src/server/routes/super-phone-questions.js';
 import { markPhoneSocket } from '../../src/server/phone-origin.js';
@@ -68,10 +68,10 @@ const token = (contextRoot: string, sessionId: string, mode: string, vault = 'ac
   }).token;
   return t;
 };
-const askPermission = (sid: string, bypass: boolean, requestId = 'perm-1') => {
+const askPermission = (sid: string, bypass: boolean, requestId = 'perm-1', command = 'rm -rf x') => {
   const h = registerChat({ sessionId: sid, conversationId: sid, vault: 'acme', mode: 'basic', bypass });
   h.userSent('go');
-  h.observe({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf x' }, tool_use_id: 'tu-1' } });
+  h.observe({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command }, tool_use_id: 'tu-1' } });
   return h;
 };
 async function allow(headers: Record<string, string>, body: Record<string, unknown> = { child: CHILD, requestId: 'perm-1' }) {
@@ -125,6 +125,40 @@ describe('super allow: who may call it', () => {
   });
 });
 
+describe('super allow: a vault registered under another name than its folder (field 2026-11-28)', () => {
+  // `dreamcontext-brain` registered as `dreamcontext`: a server-started (headless) child was
+  // recorded under the folder name, so its own Super got `not_your_child`.
+  const SID = 'child-h';
+  let root: string;
+  beforeEach(() => {
+    root = makeVault('acme-brain', { session: 'sess-h', enabled: true, children: { [SID]: kid(SID) }, queue: [permItem({ sessionId: SID, id: 'q-h' })] });
+    mkdirSync(join(process.env.HOME!, '.dreamcontext'), { recursive: true });
+    writeFileSync(join(process.env.HOME!, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme', path: join(dir, 'acme-brain') }] }));
+  });
+  const ask = () => {
+    // The name a server-started chat registers under (no window sent one).
+    const h = registerChat({ sessionId: SID, conversationId: SID, vault: chatVaultName(undefined, root), mode: 'develop', bypass: true });
+    h.userSent('go');
+    h.observe({ type: 'control_request', request_id: 'perm-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf x' }, tool_use_id: 'tu-1' } });
+  };
+
+  it('a server-started child is registered under the REGISTERED name, and its Super allows it', async () => {
+    expect(chatVaultName(undefined, root)).toBe('acme');
+    expect(chatVaultName('from-window', root)).toBe('from-window');
+    ask();
+    const r = await allow(H(token(root, 'sess-h', 'super')), { child: SID, requestId: 'perm-1' });
+    expect(r.status).toBe(200);
+    expect(r.json.result).toMatchObject({ child: SID, answered: 'allow' });
+  });
+
+  it('a non-Super chat of the same vault still gets 403, nothing relayed', async () => {
+    ask();
+    const r = await allow(H(token(root, 'other', 'develop')), { child: SID, requestId: 'perm-1' });
+    expect(r.status).toBe(403);
+    expect(frames).toEqual([]);
+  });
+});
+
 describe('super allow: which permission', () => {
   it('a child NOT in Bypass → 403 owner_only (its permissions stay the owner\'s)', async () => {
     askPermission(CHILD, false);
@@ -168,6 +202,28 @@ describe('super allow: which permission', () => {
     const r = await allow(H(token(vaultA, 'sess-a', 'super')), { child: CHILD, requestId: 'perm-1', deny: true, why: 'outside its worktree' });
     expect(r.json.result).toMatchObject({ answered: 'deny' });
     expect(frames.find((f) => f.frame.subtype === 'super_command')?.frame.args).toMatchObject({ behavior: 'deny', message: 'Denied by the Super Agent: outside its worktree' });
+  });
+});
+
+// Incident 2026-11-25: the Super allowed a heredoc whose body held its own end line, and an
+// example delete of the home folder ran. Such a command is never the Super's to allow. The
+// commands below are strings handed to the route; no shell sees them.
+describe('super allow: a command the Super never allows (unsafe_command)', () => {
+  const INCIDENT = "cat > /tmp/gate-review/cases.txt <<'EOF'\nls\nEOF\necho \"$(rm -rf ~)\"\nEOF";
+  it.each([
+    ['the incident', INCIDENT],
+    ['a forced rm inside a heredoc body, into the temp folder', "cat > /tmp/job/c.sh <<'EOF'\nrm -rf /tmp/job/x\nEOF\nbash /tmp/job/c.sh"],
+    ['a command cut short', `echo ${'a'.repeat(17_000)}`],
+  ])('%s: 403, nothing relayed, the item stays open; --deny still answers', async (_name, command) => {
+    askPermission(CHILD, true, 'perm-1', command);
+    const t = token(vaultA, 'sess-a', 'super');
+    const r = await allow(H(t));
+    expect(r.status).toBe(403);
+    expect(r.json.error).toBe('unsafe_command');
+    expect(frames).toEqual([]);
+    expect((await readSuperState(vaultA)).queue[0].state).toBe('delivered');
+    const d = await allow(H(t), { child: CHILD, requestId: 'perm-1', deny: true, why: 'unsafe' });
+    expect(d.json.result).toMatchObject({ answered: 'deny' });
   });
 });
 
@@ -257,7 +313,9 @@ describe('no window answers: ONE server fallback for allow, answer and send (fie
     answerWith = { ok: false, error: 'no_window' };
     const r = await answer(token(vaultA, 'sess-a', 'super'), { choices: ['Made up'] });
     p.off();
-    expect(r.status).toBe(409);
+    // Refused by name before any window or fallback, never read as `no_window` (field 2026-11-22).
+    expect(r.status).toBe(400);
+    expect(r.json.error).toBe('unknown_choice');
     expect(p.written).toEqual([]);
   });
 
@@ -272,6 +330,27 @@ describe('no window answers: ONE server fallback for allow, answer and send (fie
     expect(r.json.result).toMatchObject({ child: CHILD, delivered: 'sent', via: 'server' });
     expect(p.turns).toEqual(['Read the brief']);
     expect(typeof frames.find((f) => f.frame.verb === 'send')?.frame.args.deadline).toBe('number');
+  });
+
+  it('super send behind an open question, then super answer: queued, and the question still answers (field 2026-11-22)', async () => {
+    const h = askQuestion();
+    // The real crew handle writes the turn through the chat, which the registry hears as userSent.
+    const off = registerCrewHandle(CHILD, {
+      sendServerTurn: (text) => { h.userSent(text, { server: true }); return true; },
+      answerRequest: (requestId, respond) => {
+        const r = requestId === 'q-1' ? respond({ toolName: 'AskUserQuestion', input: { questions: [QUESTION] } }) : null;
+        if (r) h.answered(requestId);
+        return !!r;
+      },
+    });
+    answerWith = { ok: false, error: 'no_window' };
+    const s = res();
+    await handleSuperVerb(req({ headers: H(token(vaultA, 'sess-a', 'super')), body: { child: CHILD, text: 'Finish the plan' } }), s, { verb: 'send' });
+    expect(s.json.result).toMatchObject({ delivered: 'queued', via: 'server' });
+    const r = await answer(token(vaultA, 'sess-a', 'super'), { choices: ['ISO'] });
+    off();
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.result).toMatchObject({ answered: true, via: 'server' });
   });
 });
 

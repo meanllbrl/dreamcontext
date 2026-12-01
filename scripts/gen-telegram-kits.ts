@@ -25,7 +25,7 @@ import {
   CHAT_HTML_KIT_CSS, CHAT_KIT_TOKENS, HEIGHT_BRIDGE, KIT_BEHAVIOUR, REACH_BRIDGE,
 } from '../dashboard/src/components/sleepy/chat/chatHtmlKit';
 import { HTML_HEIGHT_BRIDGE, HTML_KIT_TOKENS, LAB_HTML_KIT_CSS } from '../dashboard/src/components/lab/labHtmlKit';
-import { HOST_STYLE_ATTR, SANDBOX_ALLOW, SANDBOX_CSP, SANDBOX_FONT_CSS, SANDBOX_GRANT } from '../dashboard/src/lib/sandboxHtml';
+import { HOST_STYLE_ATTR, KIT_COPY_PATTERN, SRCDOC_BASE, SANDBOX_ALLOW, SANDBOX_CSP, SANDBOX_FONT_CSS, SANDBOX_GRANT } from '../dashboard/src/lib/sandboxHtml';
 import { SELECTION_BRIDGE } from '../dashboard/src/lib/textSelection';
 import { LINK_GUARD } from '../dashboard/src/lib/htmlLocalAssets';
 import { ZOOM_BRIDGE } from '../dashboard/src/components/layout/frameZoomBridge';
@@ -61,6 +61,8 @@ export function renderChatKit(): string {
 import { SANDBOX_FONT_CSS } from '../sandbox-font.js';
 
 ${constant('SANDBOX_CSP', SANDBOX_CSP, 'The network-less CSP every sandboxed frame starts with.')}
+${constant('SRCDOC_BASE', SRCDOC_BASE, 'The frame\'s own address as its base: a #fragment stays in the document.')}
+${constant('KIT_COPY_SOURCE', KIT_COPY_PATTERN.source, 'The pattern of a kit copy pasted into a page (dropped: the live kit rides).')}
 ${constant('HOST_STYLE_ATTR', HOST_STYLE_ATTR, 'Marks a host-written <style> (pageDefaultCss tells authored styles apart by it).')}
 ${constant('SANDBOX_GRANT', SANDBOX_GRANT, 'The iframe sandbox grant: scripts, never same-origin.')}
 ${constant('SANDBOX_ALLOW', SANDBOX_ALLOW, 'The iframe allow-list: EMPTY (no microphone, camera, geolocation).')}
@@ -88,13 +90,18 @@ function hostRootRule(tokens: Record<string, string>, scheme: 'light' | 'dark'):
   return \`:root { color-scheme: \${scheme}; \${rootVars} }\`;
 }
 
-/** Mirror of the dashboard's \`buildSandboxSrcdoc\`: CSP meta FIRST, font, tokens, kit, override, head script, body. */
+/** A pasted copy of the kit in a page (\`KIT_COPY_PATTERN\` in sandboxHtml.ts). */
+const KIT_COPY_PATTERN = new RegExp(KIT_COPY_SOURCE, 'g');
+
+/** Mirror of the dashboard's \`buildSandboxSrcdoc\`: CSP meta FIRST, base, font, tokens, kit, override, head script, body. */
 export function buildSandboxSrcdocServer(input: ServerSandboxSrcdocInput): string {
-  const { html, css, tokens, scheme = 'light', overrideCss, headScript } = input;
+  const { css, tokens, scheme = 'light', overrideCss, headScript } = input;
+  const html = input.html.includes('chat-html-kit.css') && css.includes('chat-html-kit.css') ? input.html.replace(KIT_COPY_PATTERN, '') : input.html;
   const parts = [
     '<!doctype html><html><head>',
     \`<meta http-equiv="Content-Security-Policy" content="\${SANDBOX_CSP}">\`,
     '<meta charset="utf-8">',
+    SRCDOC_BASE,
     \`<style \${HOST_STYLE_ATTR}>\${SANDBOX_FONT_CSS}</style>\`,
     \`<style \${HOST_STYLE_ATTR}>\${hostRootRule(tokens, scheme)}</style>\`,
     \`<style \${HOST_STYLE_ATTR}>\${css}</style>\`,
@@ -194,7 +201,7 @@ export const LOCAL_ASSET_SOURCES = ['dashboard/src/components/appLink/viewerPath
 /** The two pure modules, as source: the path rules first, then the inliner minus its import of them. */
 export function renderLocalAssets(sources: readonly string[] = LOCAL_ASSET_SOURCES.map((f) => readFileSync(f, 'utf-8'))): string {
   const [paths, assets] = sources;
-  const body = assets.replace(/^import \{ parentDir, resolveDocumentRef \} from '[^']+';\n/m, '');
+  const body = assets.replace(/^import \{ isDocumentRelativeRef, resolveDocumentRef \} from '[^']+';\n/m, '');
   if (body === assets) throw new Error('htmlLocalAssets.ts no longer imports viewerPaths the way this copy expects');
   return `${HEADER(LOCAL_ASSET_SOURCES.join(' + '))}\n${paths.trimEnd()}\n\n${body}`;
 }

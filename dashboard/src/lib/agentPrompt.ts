@@ -28,8 +28,8 @@ import { api } from '../api/client';
  * Not the ceiling on what an agent can be told any more — a prompt over this is routed via
  * {@link mintPromptToken} instead. It is only the point at which inlining stops being safe:
  * 6000 encoded bytes leaves >10 KB of headroom for the rest of the request line, the other
- * headers, and WKWebView's own URL handling. It also stays under the server's own 8000-char
- * `sanitizePrompt` cap, so an inlined prompt is never silently trimmed there either.
+ * headers, and WKWebView's own URL handling. It also stays far under the server's own
+ * `MAX_PROMPT_CHARS` refusal line (100k chars), which never trims a prompt.
  */
 export const MAX_PROMPT_ENCODED = 6000;
 

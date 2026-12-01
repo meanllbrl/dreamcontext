@@ -10,18 +10,25 @@
  * them offers a new chat there. The AI Team's temporary picker keeps `ModelMenu` (it passes a
  * head/foot of its own).
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { useI18n } from '../../../../context/I18nContext';
 import { effortLabel } from '../../../../lib/agentComposer';
+import { capacityFooter, findRuntimeTool, isDefaultTool, knownRuntimeTools, wireIdOf } from '../../../../lib/runtimeTools';
 import type { AccountOption } from '../ComposerMenus';
 import {
-  activeRow, blockerFix, effortsFor, searchModels, shortcutFor,
+  activeRow, blockerFix, effortsFor, searchModels, shortcutFor, variantFor, variantMarked, variantOf,
   type PickerModel, type PickerTool, type PickerToolState,
 } from './pickerModel';
 import { CodexFix } from './CodexFix';
 import './model-picker.css';
 
-export type SettingsTarget = 'models' | 'accounts' | 'accounts-codex' | 'accounts-antigravity';
+/** A Settings tab: Models, the default tool's Accounts, or another tool's (`accounts-<wire id>`). */
+export type SettingsTarget = 'models' | 'accounts' | `accounts-${string}`;
+
+/** The Accounts tab of a tool. */
+export function accountsTarget(tool: PickerTool): SettingsTarget {
+  return isDefaultTool(tool) ? 'accounts' : `accounts-${tool}`;
+}
 
 /**
  * Settings mode (the Settings window's model chip): the pick is a saved default, not this chat's
@@ -48,11 +55,15 @@ export interface ModelPickerProps {
   onCrossTool: (picked: PickerModel) => void;
   /** This chat stays on its tool: why, and the way to a new chat on another one. */
   lock?: { note: string; openLabel: string; onOpen?: (tool: PickerTool) => void };
+  /** Tools this surface cannot run on, with the reason (their capability's `why`): shown in the
+   *  rail, passive, never hidden (D16). The others stay pickable. */
+  unavailable?: Partial<Record<PickerTool, string>>;
   /** This chat's tool's accounts; fewer than one draws no account chip. */
   accounts: AccountOption[];
   activeAccountId: string;
   onAccountChange?: (id: string) => void;
-  autoSwitch?: { enabled: boolean; onToggle: () => void };
+  /** The limit rule this chat's tool follows; `error` = the last change the server refused. */
+  autoSwitch?: { enabled: boolean; onToggle: () => void; error?: string; /** The default tool's name when the switch is its (shared). */ shared?: string };
   /** "New chats: Opus · High": what a new chat starts with. */
   newChatsLine?: string;
   onSetDefault?: () => void;
@@ -60,27 +71,42 @@ export interface ModelPickerProps {
   onOpenSettings: (target: SettingsTarget) => void;
   close: () => void;
   target?: PickerTarget;
+  /** The clock capacity marks are read against (tests). */
+  now?: number;
 }
 
-/** Each tool's mark in the rail, drawn here: the app ships no vendor artwork of its own. */
-export function ToolMark({ tool }: { tool: PickerTool }) {
-  if (tool === 'claude') {
-    return (
-      <svg className="mp-mark mp-mark--claude" viewBox="0 0 24 24" aria-hidden>
-        {[0, 30, 60, 90, 120, 150].map((a) => <line key={a} x1="12" y1="2.5" x2="12" y2="21.5" transform={`rotate(${a} 12 12)`} />)}
-      </svg>
-    );
-  }
-  if (tool === 'antigravity') {
-    return (
-      <svg className="mp-mark" viewBox="0 0 24 24" aria-hidden>
-        <path d="M12 3.5 21 20.5h-4.6L12 12l-4.4 8.5H3z" />
-      </svg>
-    );
-  }
-  return (
+/** The marks the app draws itself (it ships no vendor artwork), keyed by a tool's registry id
+ *  (and the id stored data holds, so a mark is right before the route first answers). */
+const MARKS: Record<string, () => ReactElement> = {
+  claude: () => (
+    <svg className="mp-mark mp-mark--claude" viewBox="0 0 24 24" aria-hidden>
+      {[0, 30, 60, 90, 120, 150].map((a) => <line key={a} x1="12" y1="2.5" x2="12" y2="21.5" transform={`rotate(${a} 12 12)`} />)}
+    </svg>
+  ),
+  gemini: () => (
+    <svg className="mp-mark" viewBox="0 0 24 24" aria-hidden>
+      <path d="M12 3.5 21 20.5h-4.6L12 12l-4.4 8.5H3z" />
+    </svg>
+  ),
+  codex: () => (
     <svg className="mp-mark" viewBox="0 0 24 24" aria-hidden>
       {[0, 60, 120].map((a) => <ellipse key={a} cx="12" cy="12" rx="4.6" ry="9.5" transform={`rotate(${a} 12 12)`} />)}
+    </svg>
+  ),
+};
+MARKS.antigravity = MARKS.gemini!;
+
+/** Each tool's mark in the rail. A stored id finds its tool's mark; a tool with none drawn here
+ *  (a newly registered adapter) gets its label's first letter in a ring. */
+export function ToolMark({ tool }: { tool: PickerTool }) {
+  const rt = findRuntimeTool(tool || null, knownRuntimeTools());
+  const own = MARKS[rt?.id ?? tool] ?? (rt ? MARKS[wireIdOf(rt)] : undefined);
+  if (own) return own();
+  const letter = (rt?.label || tool || '?').charAt(0).toUpperCase();
+  return (
+    <svg className="mp-mark" viewBox="0 0 24 24" aria-hidden>
+      <circle cx="12" cy="12" r="9" fill="none" />
+      <text x="12" y="16" textAnchor="middle" fontSize="11" stroke="none" fill="currentColor">{letter}</text>
     </svg>
   );
 }
@@ -114,8 +140,25 @@ export function ModelPicker(p: ModelPickerProps) {
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { listRef.current?.querySelector('.mp-row.is-active')?.scrollIntoView({ block: 'nearest' }); }, []);
   // Settings mode: a tool this job cannot run on says why; the job may carry its own effort levels.
-  const toolLockedWhy = (t: PickerTool): string | undefined => p.target?.lockedTools?.[t];
+  const toolLockedWhy = (t: PickerTool): string | undefined => p.target?.lockedTools?.[t] ?? p.unavailable?.[t];
   const ownEfforts = p.target?.efforts ?? (own ? effortsFor(own, p.model) : []);
+
+  // A grouped row (one per model, its efforts as chips) sends the id of the chip picked; the chat's
+  // effort is the one its current id carries.
+  const now = p.now ?? Date.now();
+  const runningVariant = running ? variantOf(running, p.model) : null;
+  const curEffort = runningVariant?.effort || p.effort;
+  const noteOf = (m: PickerModel): string | undefined => (m.variants
+    ? (variantMarked(variantFor(m, curEffort, now), now) ? tx('runtime.capacity.note') : undefined)
+    : m.note);
+  const groupedFooter = ((): string | undefined => {
+    for (const m of tool ? [...tool.current, ...tool.legacy] : []) {
+      const v = m.variants ? variantFor(m, curEffort, now) : null;
+      if (v && variantMarked(v, now)) return capacityFooter(m.label, v.until!, tx, now);
+    }
+    return undefined;
+  })();
+  const footer = groupedFooter ?? tool?.footer;
 
   const rows = useMemo<PickerModel[]>(() => {
     if (query.trim()) return searchModels(p.tools, query);
@@ -127,8 +170,9 @@ export function ModelPicker(p: ModelPickerProps) {
   const usable = (m: PickerModel): boolean => !locked(m) && !toolLockedWhy(m.tool) && (p.tools.find((t) => t.tool === m.tool)?.ready ?? false);
   const pick = (m: PickerModel): void => {
     if (!usable(m)) return;
-    if (m.tool === p.currentTool) p.onModelChange(m.id);
-    else p.onCrossTool(m);
+    const id = m.variants ? variantFor(m, curEffort, now)?.id ?? m.id : m.id;
+    if (m.tool === p.currentTool) p.onModelChange(id);
+    else p.onCrossTool({ ...m, id });
     p.close();
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
@@ -151,7 +195,9 @@ export function ModelPicker(p: ModelPickerProps) {
 
   const row = (m: PickerModel, i: number) => {
     const isActive = m === running;
+    // A row has room for one thing at its end: a note ("şu an kapasite yok") takes the shortcut's place.
     const short = shortcutFor(i);
+    const note = noteOf(m);
     return (
       <div key={`${m.tool}:${m.id}`} className={`mp-row${isActive ? ' is-active' : ''}${usable(m) ? '' : ' is-off'}`}>
         <button
@@ -164,8 +210,9 @@ export function ModelPicker(p: ModelPickerProps) {
         >
           {searching && <span className="mp-row-icon"><ToolMark tool={m.tool} /></span>}
           <span className="mp-row-name">{m.label}</span>
+          {note && <span className="mp-row-note" data-testid="model-picker-row-note">{note}</span>}
         </button>
-        {short && <kbd className="mp-kbd" title={tx('chat.modelPicker.shortcut').replace('{key}', short)}>{short}</kbd>}
+        {short && !note && <kbd className="mp-kbd" title={tx('chat.modelPicker.shortcut').replace('{key}', short)}>{short}</kbd>}
         {isActive && <span className="mp-check" aria-hidden>✓</span>}
       </div>
     );
@@ -212,8 +259,8 @@ export function ModelPicker(p: ModelPickerProps) {
             {!searching && tool && !tool.ready && !toolLockedWhy(tool.tool) && (
               <p className="mp-note mp-note--warn" data-testid="model-picker-signin">
                 {blockerLine(tool)}
-                {tool.tool !== 'claude' && blockerFix(tool.blocker, tool.tool) && <CodexFix fix={blockerFix(tool.blocker, tool.tool)!} />}
-                {tool.tool === 'claude' && tool.blocker === 'signed-out' && (
+                {!isDefaultTool(tool.tool) && blockerFix(tool.blocker, tool.tool) && <CodexFix fix={blockerFix(tool.blocker, tool.tool)!} />}
+                {isDefaultTool(tool.tool) && tool.blocker === 'signed-out' && (
                   <> · <button type="button" className="mp-link" onClick={() => { p.onOpenSettings('accounts'); p.close(); }}>Sign in</button></>
                 )}
               </p>
@@ -243,6 +290,27 @@ export function ModelPicker(p: ModelPickerProps) {
             {showLegacyRow && legacyOpen && tool!.legacy.map((m) => row(m, rows.indexOf(m)))}
           </div>
 
+          {!searching && running?.variants && tool?.tool === p.currentTool && (
+            <div className="mp-efforts mp-variants" role="radiogroup" aria-label="Reasoning effort" data-testid="model-picker-variants">
+              {running.variants.map((v) => {
+                const marked = variantMarked(v, now);
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={v.id === p.model}
+                    className={`mp-effort${v.id === p.model ? ' is-on' : ''}${marked ? ' is-marked' : ''}`}
+                    title={marked ? tx('runtime.capacity.note') : undefined}
+                    data-variant={v.id}
+                    onClick={() => p.onModelChange(v.id)}
+                  >
+                    {v.effort}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {panel === 'effort' && ownEfforts.length > 0 && (
             <div className="mp-efforts" role="radiogroup" aria-label="Reasoning effort">
               {ownEfforts.map((lvl) => (
@@ -271,10 +339,11 @@ export function ModelPicker(p: ModelPickerProps) {
                 {p.autoSwitch && (
                   <label className="mp-switch">
                     <input type="checkbox" checked={p.autoSwitch.enabled} onChange={p.autoSwitch.onToggle} />
-                    <span>Auto-switch near a limit</span>
+                    <span>Auto-switch near a limit{p.autoSwitch.shared ? ` ${tx('chat.autoSwitch.sharedNote').replace('{tool}', p.autoSwitch.shared)}` : ''}</span>
                   </label>
                 )}
-                <button type="button" className="mp-link mp-link--quiet" onClick={() => { p.onOpenSettings(p.currentTool === 'codex' ? 'accounts-codex' : p.currentTool === 'antigravity' ? 'accounts-antigravity' : 'accounts'); p.close(); }}>Add ›</button>
+                {p.autoSwitch?.error && <span className="mp-switch-error" role="alert" data-testid="model-picker-autoswitch-error">{p.autoSwitch.error}</span>}
+                <button type="button" className="mp-link mp-link--quiet" onClick={() => { p.onOpenSettings(accountsTarget(p.currentTool)); p.close(); }}>Add ›</button>
               </div>
             </div>
           )}
@@ -295,6 +364,9 @@ export function ModelPicker(p: ModelPickerProps) {
           </div>
         </div>
       </div>
+      {footer && !searching && (
+        <div className="mp-capacity-foot" data-testid="model-picker-capacity-foot">{footer}</div>
+      )}
       {!p.target && (
         <div className="mp-foot">
           <span className="mp-foot-line">

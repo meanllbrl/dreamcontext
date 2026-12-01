@@ -259,7 +259,7 @@
    miss-every-other-tap on glass. */
 .agent-surface[data-mobile] :is(
   .chat-cmp-send, .chat-cmp-mic, .chat-cmp-iconbtn, .chat-cmp-usagebtn,
-  .chat-cmp-modeltrigger, .chat-cmp-compact-btn
+  .chat-cmp-modeltrigger, .chat-cmp-compact-btn, .chat-cmp-bypassrow
 ) {
   min-width: 44px;
   min-height: 44px;
@@ -369,6 +369,7 @@ body[data-phone] .agent-dock { display: none; }
 .mlist-foot-note[data-tone="good"] { background: var(--color-success-subtle); color: var(--color-success); }
 .mlist-foot-note[data-tone="bad"] { background: var(--color-warning-subtle); color: var(--color-warning); }
 /* The reply groups' line (cards.css) sits inside the phone's narrower gutter. */
+.agent-surface[data-mobile] .chat-scroll-inner--reply { padding-left: 0; }
 .agent-surface[data-mobile] .chat-reply-line { left: calc(-1 * var(--space-2)); }
 
 /* Empty, the live region stays in the accessibility tree (only collapsed out of sight): a region

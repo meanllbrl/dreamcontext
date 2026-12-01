@@ -64,9 +64,10 @@ describe('routing (plan-r10 1c, 1d: requestOpenAgents, requestManageMembers)', (
     expect(src).toMatch(/parsed\.page === 'agents'\)\s*\{\s*nav\.navigate\('agents', null\);\s*onAgentsFocus\(parsed\.id \? \{ slug: parsed\.id \} : \{\}\);/);
   });
 
-  it('the open-agents and talk-to-agent bridges act only in the ACTIVE instance', () => {
+  it('the open-agents bridge acts only in the ACTIVE instance (the talk-to-agent bridge is gone, plan D2)', () => {
     const src = code(read(INSTANCE));
-    for (const name of ['OpenAgentsBridge', 'TalkToAgentBridge']) {
+    expect(src).not.toMatch(/TalkToAgentBridge|talkToAgent/);
+    for (const name of ['OpenAgentsBridge']) {
       const at = src.indexOf(`function ${name}`);
       expect(at, name).toBeGreaterThan(-1);
       const body = src.slice(at, src.indexOf('\n}\n', at));
@@ -82,7 +83,7 @@ describe('routing (plan-r10 1c, 1d: requestOpenAgents, requestManageMembers)', (
     const at = src.indexOf('function OpenAgentsBridge');
     const body = src.slice(at, src.indexOf('\n}\n', at));
     expect(body).toMatch(/routeOpenAgents\(readOpenAgentsDetail\(/);
-    expect(body).toMatch(/memberIntent\(route\.slug, title, route\.task\)/);
+    expect(body).toMatch(/memberIntent\(route\.slug, title, route\.task, route\.from\)/);
     expect(body).toMatch(/emitInstance<DrawerIntent>\(bus, DRAWER_INTENT_EVENT, intent\)/);
     expect(body).toMatch(/route\.to === 'manage'\) \{ onManage\(route\.detail\)/);
     expect(body).toMatch(/MANAGE_MEMBERS_EVENT/);
@@ -124,11 +125,11 @@ describe('every W4b string exists in English and Turkish', () => {
   const REQUIRED = [
     'nav.agents',
     'agents.page.title', 'agents.page.empty', 'agents.page.new',
-    'agents.profile.talk', 'agents.profile.talkFailed', 'agents.profile.usage', 'agents.profile.callSettings',
+    'agents.profile.talk', 'agents.profile.usage', 'agents.profile.callSettings',
     'agents.approval.chatOk', 'agents.approval.chatNo', 'agents.approval.runOk', 'agents.approval.runNo',
     'agents.approval.review', 'agents.approval.approve',
     'agents.identity.createTitle', 'agents.identity.create', 'agents.identity.save',
-    'agents.picker.manage',
+    'agents.picker.unapproved',
     'automations.pickAgent', 'automations.job',
     'tasks.assignToAgent', 'tasks.assignDisclosure', 'tasks.approveAndAssign',
   ];

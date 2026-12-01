@@ -13,6 +13,11 @@ vi.mock('../../src/cli/commands/sleep.js', () => ({
   },
 }));
 
+// The writers hold the .sleep.json lock; the state I/O is mocked above, so the lock is too.
+vi.mock('../../src/lib/sleep-state-lock.js', () => ({
+  withSleepStateLock: <T>(_root: string, fn: () => T) => ({ value: fn(), locked: true }),
+}));
+
 const { recordDashboardChange, buildFieldSummary } = await import(
   '../../src/server/change-tracker.js'
 );

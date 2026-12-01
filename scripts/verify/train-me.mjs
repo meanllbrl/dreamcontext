@@ -29,7 +29,10 @@
  * FAILURE POLICY — collect, don't fail fast; exit 0 iff every check in every theme passed.
  */
 
+import { finishSkipped } from './lib/skip.mjs';
 import { spawn, spawnSync } from 'node:child_process';
+import { goPage } from './lib/shell-nav.mjs';
+import { withNewMember } from './lib/automations.mjs';
 import { createServer } from 'node:net';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -181,6 +184,7 @@ function freePort() {
 }
 
 function cli(args) {
+  args = withNewMember(args);
   const r = spawnSync(process.execPath, [join(REPO, 'dist', 'index.js'), ...args],
     { cwd: PROJ, env: { ...process.env, HOME }, encoding: 'utf-8' });
   if (r.status !== 0) throw new Error(`${args.join(' ')} failed: ${r.stderr || r.stdout}`);
@@ -208,8 +212,8 @@ async function setupScratch(chromium) {
   cli(['vaults', 'add', 'proj', PROJ]);
   // Real manifests from the real CLI — one that learns (the default), one created with
   // --no-learning, which `automations learn` refuses and so the Train button must too.
-  cli(['automations', 'create', LEARN_SLUG, '--title', LEARN_TITLE, '--days', 'daily', '--at', '09:00']);
-  cli(['automations', 'create', NOLEARN_SLUG, '--title', NOLEARN_TITLE, '--days', 'daily', '--at', '10:00', '--no-learning']);
+  cli(['automations', 'create', LEARN_SLUG, '--new-member', '--title', LEARN_TITLE, '--days', 'daily', '--at', '09:00']);
+  cli(['automations', 'create', NOLEARN_SLUG, '--new-member', '--title', NOLEARN_TITLE, '--days', 'daily', '--at', '10:00', '--no-learning']);
 }
 
 async function startServer(port) {
@@ -395,7 +399,7 @@ async function runTheme(chromium, base, theme, report) {
   console.log('── 4: an automation\'s Train button opens a train tab bound to it');
   for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(250); }
   const openPanel = async (t) => {
-    await page.locator('.sidebar-item', { hasText: 'Automations' }).first().click();
+    await goPage(page, 'automations', /Automations|AI Team/);
     // The page opens on the Messages feed; the cards are on its Agents switch.
     await until(async () => (await page.locator('.agents-switch-opt', { hasText: 'Automations' }).count()) > 0, 10000);
     await page.locator('.agents-switch-opt', { hasText: 'Automations' }).first().click().catch(() => {});
@@ -468,8 +472,10 @@ async function runTheme(chromium, base, theme, report) {
     fp.includes(`dreamcontext automations learn ${LEARN_SLUG} --playbook-file`), fp.slice(0, 400));
   ok('…served by a process carrying the Train Me briefing', (kick?.briefing ?? '').includes('# Mode: Train Me'));
   ok('…spawned under auto, not an escalated permission mode', kick?.permissionMode === 'auto', kick?.permissionMode);
-  const permWord = (await modeTrigger().locator('.chat-cmp-modeltrigger-effort').innerText().catch(() => '')).trim();
-  ok('…and the composer says the same', permWord === 'auto', permWord);
+  // The chip says one word now: the permission is in its aria-label, and a bolt shows only in bypass.
+  const permLabel = (await modeTrigger().getAttribute('aria-label').catch(() => '')) ?? '';
+  const bolt = await modeTrigger().locator('.chat-cmp-modetrigger-bypass').count().catch(() => -1);
+  ok('…and the composer says the same', /permission auto$/.test(permLabel) && bolt === 0, `${permLabel} · bolt ${bolt}`);
   await until(async () => (await page.getByText('What should I learn first?').count()) > 0, 10000);
   await page.waitForTimeout(600);
   await shotPage('train-tab');
@@ -490,6 +496,12 @@ const report = {
 
 let server = null;
 try {
+  // The Automations page with its card grid, the Agents switch and a per-card Train button was removed from the
+  // product (`?page=automations` is now the AI Team's member management). This check drives that removed screen,
+  // so it is skipped, not red; Train Me on a member is checked with the AI Team scripts.
+  if (process.env.TRAIN_ME_FORCE !== '1') {
+    process.exit(finishSkipped('the Automations card grid with its Train button no longer exists in the product; Train Me now lives on the AI Team member, checked by ai-team*.mjs and agents-members.mjs.', { errors: [] }));
+  }
   const { chromium } = await import('@playwright/test');
   console.log('· setting up scratch vault + two automations + scripted claude…');
   await setupScratch(chromium);

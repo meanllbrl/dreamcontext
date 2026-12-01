@@ -5,7 +5,7 @@ import { readSetupConfig, type SetupConfig } from '../setup-config.js';
 import { LocalTaskBackend } from './local.js';
 import { createClickUpBackend, type ClickUpBackendDeps } from './clickup.js';
 import { createGitHubBackend, type GitHubBackendDeps } from './github.js';
-import { SyncLedger } from './sync-state.js';
+import { SyncLedger, movedCorruptLedgers } from './sync-state.js';
 import type { TaskBackend, TaskSyncStatus } from './types.js';
 
 export * from './types.js';
@@ -66,15 +66,18 @@ export function getTaskSyncStatus(
 ): TaskSyncStatus {
   const cfg = config !== undefined ? config : readSetupConfig(dirname(contextRoot));
   const ledger = new SyncLedger(contextRoot);
-  const state = ledger.readSyncState();
+  // Lenient: a status badge never waits on, moves or throws over a ledger file another process is writing.
+  const state = ledger.peekSyncStatus();
   const conflictsDir = ledger.conflictsDir();
+  const moved = movedCorruptLedgers(contextRoot);
   return {
     backend: cfg?.taskBackend ?? 'local',
     pendingPush: Object.values(state.tasks).filter((t) => t.pendingPush).length,
-    queuedOps: ledger.readQueue().length,
+    queuedOps: ledger.peekQueueLength(),
     conflicts: existsSync(conflictsDir)
       ? readdirSync(conflictsDir).filter((f) => f.endsWith('.md')).length
       : 0,
     watermark: state.watermark,
+    ...(moved.length > 0 ? { movedLedgers: moved } : {}),
   };
 }

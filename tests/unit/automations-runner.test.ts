@@ -1504,7 +1504,7 @@ describe('executeClaudeDetached — win32', () => {
     }) as unknown as SpawnImpl;
     const lines: string[] = [];
     try {
-      const out = await executeClaudeDetached(['-p', 'x'], { cwd: empty, home: empty, timeoutMs: 1_000, spawnImpl, log: (l) => lines.push(l) });
+      const out = await executeClaudeDetached(['-p', 'x', '--tools', ''], { guard: 'scoped', cwd: empty, home: empty, timeoutMs: 1_000, spawnImpl, log: (l) => lines.push(l) });
       // An absolute path, never /bin/zsh and never the bare name (a bare name is looked up in
       // the working folder first on Windows, where a project could plant a claude.exe).
       expect(seen).toEqual([{ file: win32.join(empty, '.local', 'bin', 'claude.exe'), detached: false }]);

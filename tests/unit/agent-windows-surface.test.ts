@@ -124,7 +124,9 @@ describe('new, rename, close', () => {
   });
 
   it('closing the last window empties it with NO fresh tab, through the one tab-close path, with the in-app confirm', () => {
-    const close = SURFACE.slice(SURFACE.indexOf('const closeChatWindow = useCallback('), SURFACE.indexOf('const runDrawerIntentRef'));
+    // Ends where the phone's deliver block starts (it opens a chat, so it holds addSession by design).
+    const closeEnd = SURFACE.indexOf("// ── The phone's off-page text");
+    const close = SURFACE.slice(SURFACE.indexOf('const closeChatWindow = useCallback('), closeEnd > 0 ? closeEnd : SURFACE.indexOf('const runDrawerIntentRef'));
     expect(close).toContain('confirmAction(');
     expect(close).not.toMatch(/window\.confirm|\bconfirm\(/);
     expect(close).toContain("tRef.current('shell.windows.closeRunning.body')");

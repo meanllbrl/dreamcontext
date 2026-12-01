@@ -25,6 +25,8 @@ export type SyncFailureKind =
   | 'network'
   /** Two pushes rejected as non-fast-forward — the remote is still ahead. */
   | 'push-rejected'
+  /** GitHub refused a file over its 100 MB file limit (GH001): saved here, cannot be sent. */
+  | 'too-large'
   /** Histories diverged / another operational error we can't auto-recover. */
   | 'unknown';
 
@@ -107,6 +109,23 @@ function classifyBase(rawMessage: string, repoHint?: string): SyncFailure {
   const m = rawMessage || '';
   const repo = extractRepo(m, repoHint);
   const named = repo ? ` on ${repo}` : '';
+
+  // GitHub's own file limit (GH001): no retry can send it; the file stays saved on this Mac.
+  // The engine's own note (`hostFileSizeNote`) already names the file and the way out (the file
+  // sits in an unpushed commit, so making it smaller alone does not free the push): kept as is.
+  if (/^Push refused by GitHub: .*over 100 MB/.test(m.trim())) {
+    return { kind: 'too-large', recovery: 'manual', repo, message: m.trim() };
+  }
+  if (/GH001|exceeds GitHub's file size limit|Large files detected/i.test(m)) {
+    const file = m.match(/File (\S+) is ([\d.]+ ?[KMG]B)/i);
+    const what = file ? `${file[1].split('/').pop()} is ${file[2]}, which` : 'A file';
+    return {
+      kind: 'too-large',
+      recovery: 'manual',
+      repo,
+      message: `${what} is over GitHub's 100 MB file limit, so this sync could not send anything. It is saved on this Mac; nothing can go until that file leaves the commits not sent yet.`,
+    };
+  }
 
   // Two failed pushes in a row (the engine's C4 loud error) — a transient race; retry.
   if (/non-fast-forward.*twice|rejected.*non-fast-forward|Push rejected \(non-fast-forward\) twice/i.test(m)) {

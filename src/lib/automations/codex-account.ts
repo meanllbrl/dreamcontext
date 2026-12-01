@@ -3,7 +3,7 @@ import { codexRules } from '../account-rules.js';
 import { readToolRejections } from '../account-switch.js';
 import { codexLimitsFor, listCodexAccounts, readCodexUsage } from '../codex-accounts.js';
 import { CODEX_PRIMARY_ID } from '../t3-bridge/accounts.js';
-import { INSTANCE_PRIMARY_ID, instanceLimitsFor, listInstanceAccounts, readInstanceUsage } from '../instance-accounts.js';
+import { INSTANCE_PRIMARY_ID, instanceLimitsFor, isInstanceTool, listInstanceAccounts, readInstanceUsage } from '../instance-accounts.js';
 import type { HeadlessTool } from '../t3-bridge/headless-envelope.js';
 
 /** How long an unattended run waits when no reading says when an account frees up. */
@@ -55,7 +55,8 @@ export function codexRunAccountArg(id: string): string | null {
  * is Codex's (the one switch policy the non-Claude tools share today).
  */
 export function pickToolRunAccount(tool: HeadlessTool, o: Parameters<typeof pickCodexRunAccount>[0]): CodexPick {
-  if (tool === 'codex') return pickCodexRunAccount(o);
+  // A tool with per-account profiles (Gemini's stored `antigravity`) takes its instance accounts; the other is Codex's.
+  if (!isInstanceTool(tool)) return pickCodexRunAccount(o);
   const home = o.home ?? homedir();
   const now = o.now ?? Date.now();
   const threshold = codexRules(home).agentThreshold;
@@ -77,6 +78,6 @@ export function pickToolRunAccount(tool: HeadlessTool, o: Parameters<typeof pick
 
 /** The `--account` a run passes on `tool`: none for its first account. */
 export function toolRunAccountArg(tool: HeadlessTool, id: string): string | null {
-  if (tool === 'codex') return codexRunAccountArg(id);
+  if (!isInstanceTool(tool)) return codexRunAccountArg(id);
   return id && id !== INSTANCE_PRIMARY_ID ? id : null;
 }

@@ -15,8 +15,15 @@ import { hybridPromptRecall, toWirePromptHit } from '../../cli/commands/hook.js'
 import { hybridVaultSearch, toWireQueryHit } from '../../cli/commands/memory.js';
 import { minTier, resolvePromptTier, type RecallTier } from '../../lib/recall-cloud-config.js';
 import { sendJson, sendError, parseJsonBody } from '../middleware.js';
-import { isLoopback } from './agent-spawn-shared.js';
+import { isLoopback, isLoopbackHostHeader } from './agent-spawn-shared.js';
 import { realPath } from '../../lib/real-path.js';
+import { withAppChat } from '../../lib/apps/tools.js';
+import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
+import { judgeShortlist } from '../../lib/recall-judged.js';
+import { teamHitsOf, FIT_QUERY_CHARS } from '../../lib/agents/team-roster.js';
+import { modelHost } from '../../lib/embeddings/embedder.js';
+import { registerMemo, touchMemo } from '../../lib/memo-clock.js';
+import { callRecallWorker, RecallWorkerError } from '../recall-worker/client.js';
 
 
 // Every channel the engine can produce — derived from CORPUS_TYPES, never
@@ -27,8 +34,32 @@ import { realPath } from '../../lib/real-path.js';
 // types" — so asking for objectives specifically returned everything BUT them.
 const ALL_TYPES: CorpusType[] = [...CORPUS_TYPES];
 
+/**
+ * The server runs recall in its worker (plan hafiza-sureci) once the boot installed the model host:
+ * the one switch. Without it (route tests, no server) the routes run in-process as before.
+ */
+function workerOn(): boolean {
+  return modelHost() !== null;
+}
+
+/** The worker deadlines (C2): each under its caller's own budget. */
+const SEARCH_DEADLINE_MS = 8_000;
+const PROMPT_DEADLINE_MS = 5_000;
+
+/**
+ * A worker call that did not answer: its own failure is the route's 500 as before; no worker, an
+ * exit or a deadline is 503 `recall_unavailable`, and the hook recalls itself.
+ */
+function sendWorkerFailure(res: ServerResponse, err: unknown): void {
+  if (err instanceof RecallWorkerError && (err.code === 'op_failed' || err.code === 'bad_args' || err.code === 'unknown_op')) {
+    sendError(res, 500, 'recall_failed', 'Recall failed');
+    return;
+  }
+  sendError(res, 503, 'recall_unavailable', 'The recall worker is not available right now.');
+}
+
 /** Serialize a recall hit to the wire shape the dashboard's `RecallHit` expects. */
-function serializeHit(h: RecallHit) {
+export function serializeHit(h: RecallHit) {
   return {
     type: h.doc.type,
     slug: h.doc.slug,
@@ -71,8 +102,14 @@ function parseLevel(levelParam: string | null): number | null {
 interface CacheEntry { corpus: CorpusDoc[]; builtAt: number }
 const CORPUS_TTL_MS = 8_000;
 const corpusCache = new Map<string, CacheEntry>();
+// The server's copy (the Haiku search's BM25 fallback, a search with the worker down) is released
+// after the quiet window (memo-clock.ts); the worker keeps its own, gone when it exits.
+registerMemo('recall-route-corpus', () => { corpusCache.clear(); });
+/** Test seam: how many corpora the route holds. */
+export function _routeCorpusCacheSize(): number { return corpusCache.size; }
 
-function corpusFor(contextRoot: string, types: CorpusType[], minLevel: number | null): CorpusDoc[] {
+export function corpusFor(contextRoot: string, types: CorpusType[], minLevel: number | null): CorpusDoc[] {
+  touchMemo();
   // minLevel is part of the cache key: a level-scoped corpus is a DIFFERENT
   // corpus, and sharing one entry would serve level-3-only results to an
   // unfiltered search (or vice versa) for up to the TTL.
@@ -125,6 +162,24 @@ export async function handleRecallGet(
 
   const topRaw = Number.parseInt(url.searchParams.get('top') ?? '12', 10);
   const topK = Number.isFinite(topRaw) ? Math.max(1, Math.min(50, topRaw)) : 12;
+
+  if (workerOn()) {
+    const started = Date.now();
+    try {
+      const hits = await callRecallWorker('search', { root: contextRoot, query, types, minLevel, topK, useHybrid }, { deadlineMs: SEARCH_DEADLINE_MS });
+      sendJson(res, 200, { query, mode, tier, tookMs: Date.now() - started, hits });
+      return;
+    } catch {
+      // The worker is down, late or failed: the keyword search here, labelled as what ran.
+      try {
+        const hits = bm25Search(query, corpusFor(contextRoot, types, minLevel), topK);
+        sendJson(res, 200, { query, mode: 'bm25', tier, tookMs: Date.now() - started, hits: hits.map(serializeHit) });
+      } catch (err) {
+        sendError(res, 500, 'recall_failed', 'Recall failed');
+      }
+      return;
+    }
+  }
 
   try {
     const started = Date.now();
@@ -190,8 +245,14 @@ export async function handleRecallPromptPost(
     return;
   }
   const body = await parseJsonBody(req);
+  if (body?.kind === 'shortlist') {
+    await handleShortlist(req, res, body as Record<string, unknown>, contextRoot);
+    return;
+  }
   const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
   const root = typeof body?.root === 'string' ? body.root : '';
+  // The asking chat is an app's own (`app-<slug>`): its app tools stay its own project's (C6).
+  const appChat = typeof body?.appChat === 'string' ? body.appChat : null;
   if (!prompt.trim() || !root || !contextRoot) {
     sendError(res, 400, 'bad_request', 'prompt and root are required');
     return;
@@ -210,17 +271,90 @@ export async function handleRecallPromptPost(
     sendError(res, 409, 'not_ready', 'The recall model or index is not ready here.');
     return;
   }
+  if (workerOn()) {
+    try {
+      if (body?.kind === 'query') {
+        const topRaw = typeof body.topK === 'number' ? body.topK : 10;
+        const topK = Number.isFinite(topRaw) ? Math.max(1, Math.min(50, Math.floor(topRaw))) : 10;
+        const minLevel = body.minLevel === 1 || body.minLevel === 2 || body.minLevel === 3 ? body.minLevel : undefined;
+        sendJson(res, 200, await callRecallWorker('queryRecall', { root: contextRoot, prompt, topK, types: bodyTypes(body.types), minLevel, tier, appChat }, { deadlineMs: PROMPT_DEADLINE_MS }));
+        return;
+      }
+      sendJson(res, 200, await callRecallWorker('promptRecall', { root: contextRoot, prompt, tier, appChat }, { deadlineMs: PROMPT_DEADLINE_MS }));
+    } catch (err) {
+      sendWorkerFailure(res, err);
+    }
+    return;
+  }
   try {
     if (body?.kind === 'query') {
       const topRaw = typeof body.topK === 'number' ? body.topK : 10;
       const topK = Number.isFinite(topRaw) ? Math.max(1, Math.min(50, Math.floor(topRaw))) : 10;
       const minLevel = body.minLevel === 1 || body.minLevel === 2 || body.minLevel === 3 ? body.minLevel : undefined;
-      const r = await hybridVaultSearch(contextRoot, prompt, topK, bodyTypes(body.types), minLevel, tier);
+      const r = await withAppChat(appChat, () => hybridVaultSearch(contextRoot, prompt, topK, bodyTypes(body.types), minLevel, tier));
       sendJson(res, 200, { kind: 'query', corpusSize: r.corpusSize, timing: r.timing, hits: r.hits.map(toWireQueryHit) });
       return;
     }
-    const r = await hybridPromptRecall(prompt, contextRoot, tier);
+    const r = await withAppChat(appChat, () => hybridPromptRecall(prompt, contextRoot, tier));
     sendJson(res, 200, { label: r.label, timing: r.timing, hits: r.hits.map(toWirePromptHit) });
+  } catch (err) {
+    sendError(res, 500, 'recall_failed', err instanceof Error ? err.message : 'Recall failed');
+  }
+}
+
+/** A shortlist search or previous turn longer than this is refused (400): the hook then builds its own list. */
+export const SHORTLIST_MAX_CHARS = 64_000;
+
+/**
+ * POST /api/recall/prompt `{ kind: 'shortlist', search, prev, root, tier, now, teamQuery? }`: the judged recall's
+ * free half (`judgeShortlist`: BM25, e5, the cloud index, each candidate's passage) for the prompt hook, from this
+ * server's warm corpus, vectors and models. The judge itself stays in the hook, on that session's account.
+ * `teamQuery`: the AI Team line's match over the same corpus (`agent` and `insight` hits only, no body).
+ * Gates (after the loopback socket the caller checked): a loopback `Host`, `search` and `root` present (400),
+ * `root` is this server's vault (409 `other_vault`), the tier is one this server may run (409 `not_ready`).
+ * No `hybridReady` gate: BM25 always answers, the dense channels join when they are ready, exactly as in the
+ * hook. Every refusal sends the hook down its own in-process path.
+ */
+async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>, contextRoot: string): Promise<void> {
+  if (!isLoopbackHostHeader(req)) {
+    sendError(res, 403, 'forbidden', 'Only an agent hook on this machine may ask for this.');
+    return;
+  }
+  const search = typeof body.search === 'string' ? body.search : '';
+  const root = typeof body.root === 'string' ? body.root : '';
+  const prev = typeof body.prev === 'string' ? body.prev : null;
+  const now = typeof body.now === 'string' ? new Date(body.now) : null;
+  const teamQuery = typeof body.teamQuery === 'string' && body.teamQuery.trim() ? body.teamQuery.slice(0, FIT_QUERY_CHARS) : null;
+  if (!search.trim() || !root || !contextRoot || now === null || Number.isNaN(now.getTime())
+    || search.length > SHORTLIST_MAX_CHARS || (prev !== null && prev.length > SHORTLIST_MAX_CHARS)) {
+    sendError(res, 400, 'bad_request', 'search, root and a valid now are required');
+    return;
+  }
+  const real = (p: string) => { try { return realPath(p); } catch { return null; } };
+  if (real(root) === null || real(root) !== real(contextRoot)) {
+    sendError(res, 409, 'other_vault', 'This server is not serving that vault.');
+    return;
+  }
+  const tier = servedTier(body.tier, contextRoot);
+  if (tier === null) {
+    sendError(res, 409, 'not_ready', 'This server cannot serve that recall tier.');
+    return;
+  }
+  if (workerOn()) {
+    try {
+      sendJson(res, 200, await callRecallWorker('shortlist', { root: contextRoot, search, prev, tier, now: now.toISOString(), teamQuery }, { deadlineMs: PROMPT_DEADLINE_MS }));
+    } catch (err) {
+      sendWorkerFailure(res, err);
+    }
+    return;
+  }
+  try {
+    const corpus = buildCorpusCached(contextRoot);
+    // The corpus walk and the ranking are each ~100 ms of synchronous work: let the loop answer the UI's polls between them.
+    await new Promise<void>((r) => setImmediate(r));
+    const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now });
+    const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
+    sendJson(res, 200, { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) });
   } catch (err) {
     sendError(res, 500, 'recall_failed', err instanceof Error ? err.message : 'Recall failed');
   }

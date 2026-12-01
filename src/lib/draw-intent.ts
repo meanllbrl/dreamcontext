@@ -12,6 +12,7 @@
  * "the chart colour bug" and a Lab board without a draw verb stay silent.
  */
 import { foldAscii } from './fold-ascii.js';
+import type { ToolId } from './agent-runtime/contract.js';
 
 export type DrawTarget = 'whiteboard' | 'file' | 'any';
 
@@ -106,7 +107,7 @@ export function detectDrawIntent(prompt: string, boardSlugs: readonly string[] =
  * inline `dc-graph` answers a passing sketch there, owner decision 2026-11-08). `tool`: a non-Claude
  * turn, worded without Claude's tool names.
  */
-export function drawDirective(target: DrawTarget, o: { chatView: boolean; tool: 'codex' | 'antigravity' | null }): string {
+export function drawDirective(target: DrawTarget, o: { chatView: boolean; tool: ToolId | null }): string {
   const load = o.tool ? 'open the `draw` skill (its SKILL.md)' : 'load the `draw` skill (Skill tool)';
   if (o.chatView && target === 'any') {
     return `Drawing request: if this drawing is only part of your answer, draw it as a dream-html dc-graph (its grammar: the \`draw\` skill's references/chat-html.md). If it must be kept (a whiteboard, an Excalidraw file, a knowledge diagram), ${load} first.`;

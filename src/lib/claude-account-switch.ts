@@ -203,8 +203,16 @@ export interface ChooseResult {
    * turns "it just failed" into "work resumes at <time>".
    */
   earliestResetAt?: number;
+  /**
+   * When `accountId` is null: the accounts passed over ONLY for the switch line, i.e. past
+   * `threshold` but still under {@link AT_LIMIT_PERCENT}, not refused and not locked. They can
+   * still serve, so "every account is at its limit" is false while this is non-empty (owner,
+   * 2026-11-29: a 97% week drew "All accounts at limit" while work ran on it). `percent` is the
+   * worst live window. Absent when empty.
+   */
+  roomLeft?: Array<{ id: string; percent: number }>;
   /** Every account and why it was or wasn't eligible — what the surface shows the user. */
-  rejected: Array<{ id: string; why: string }>;
+  rejected: Array<{ id: string; why: string; until?: number }>;
 }
 
 /**
@@ -267,14 +275,22 @@ function windows(limits: UsageLimitsResponse, now: number): {
   weekly: WindowReading | null;
   locked: boolean;
   resets: number[];
+  /** When an account AT its limit (a locked window, or one at `AT_LIMIT_PERCENT`) serves again:
+   *  the latest future reset among its binding windows. Absent when nothing binds or no reset
+   *  is known. What a surface prints as "back <time>" for a full account. */
+  until?: number;
 } {
   const sessionLimit = limits.limits.find((l) => l.key === 'session');
   const weeklyLimit = limits.limits.find((l) => l.key === 'weekly');
   const session = readWindow(sessionLimit, SESSION_WINDOW_MS, now);
   const weekly = readWindow(weeklyLimit, WEEKLY_WINDOW_MS, now);
+  const binding = [sessionLimit, weeklyLimit]
+    .filter((l): l is NonNullable<typeof l> => !!l && l.resetsAt > now && (Boolean(l.lockedReason) || l.percent >= AT_LIMIT_PERCENT))
+    .map((l) => l.resetsAt);
   return {
     session,
     weekly,
+    ...(binding.length > 0 ? { until: Math.max(...binding) } : {}),
     locked: Boolean(sessionLimit?.lockedReason || weeklyLimit?.lockedReason),
     // FUTURE resets only. `earliestResetAt` answers "when does work resume", and a reset that
     // has already happened answers it with a time in the past.
@@ -397,8 +413,9 @@ function chooseSequential(readings: AccountReading[], opts: ChooseOptions): Choo
     const i = opts.orderedIds ? opts.orderedIds.indexOf(id) : -1;
     return i < 0 ? Number.MAX_SAFE_INTEGER : i;
   };
-  const rejected: Array<{ id: string; why: string }> = [];
+  const rejected: Array<{ id: string; why: string; until?: number }> = [];
   const resets: number[] = [];
+  const roomLeft: Array<{ id: string; percent: number }> = [];
   const eligible: Array<{ id: string; session: number | null; weekly: number | null }> = [];
 
   for (const reading of readings) {
@@ -409,6 +426,7 @@ function chooseSequential(readings: AccountReading[], opts: ChooseOptions): Choo
       rejected.push({
         id: reading.id,
         why: `the API refused its last turn${what ? ` on the ${what} limit` : ''}`,
+        until: refusal.until,
       });
       continue;
     }
@@ -426,7 +444,7 @@ function chooseSequential(readings: AccountReading[], opts: ChooseOptions): Choo
     const w = windows(reading.limits, now);
     resets.push(...w.resets);
     if (w.locked) {
-      rejected.push({ id: reading.id, why: 'a usage window is already locked' });
+      rejected.push({ id: reading.id, why: 'a usage window is already locked', ...(w.until ? { until: w.until } : {}) });
       continue;
     }
     if (opts.skipProvenFull && provenPastThreshold(reading.limits, opts.threshold, now)) {
@@ -434,7 +452,10 @@ function chooseSequential(readings: AccountReading[], opts: ChooseOptions): Choo
       rejected.push({
         id: reading.id,
         why: `${full === w.session ? 'session' : 'weekly'} usage is at ${Math.round(full?.raw ?? opts.threshold)}%`,
+        ...(w.until ? { until: w.until } : {}),
       });
+      const worst = Math.max(w.session?.raw ?? 0, w.weekly?.raw ?? 0);
+      if (worst < AT_LIMIT_PERCENT) roomLeft.push({ id: reading.id, percent: worst });
       continue;
     }
     // Only MEASURED numbers reach the banner. This mode consults no percentage anyway, so a
@@ -448,7 +469,11 @@ function chooseSequential(readings: AccountReading[], opts: ChooseOptions): Choo
 
   if (eligible.length === 0) {
     const earliest = resets.length > 0 ? Math.min(...resets) : undefined;
-    return { accountId: null, rejected, ...(earliest === undefined ? {} : { earliestResetAt: earliest }) };
+    return {
+      accountId: null, rejected,
+      ...(earliest === undefined ? {} : { earliestResetAt: earliest }),
+      ...(roomLeft.length > 0 ? { roomLeft } : {}),
+    };
   }
 
   // Strictly the user's order — NOT `currentId` first. Staying put is already the answer here
@@ -493,7 +518,7 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
     const i = opts.orderedIds ? opts.orderedIds.indexOf(id) : -1;
     return i < 0 ? readings.length : i;
   };
-  const rejected: Array<{ id: string; why: string }> = [];
+  const rejected: Array<{ id: string; why: string; until?: number }> = [];
   const candidates: Array<{
     id: string;
     /** Only what was MEASURED — a rolled-over window reports nothing. */
@@ -508,6 +533,7 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
   /** Signed in, no numbers. Only ever consulted when `candidates` comes up empty. */
   const lastResort: string[] = [];
   const resets: number[] = [];
+  const roomLeft: Array<{ id: string; percent: number }> = [];
 
   for (const reading of readings) {
     // The API's own refusal outranks everything below it, including a cache that says 0%.
@@ -518,6 +544,7 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
       rejected.push({
         id: reading.id,
         why: `the API refused its last turn${what ? ` on the ${what} limit` : ''}`,
+        until: refusal.until,
       });
       continue;
     }
@@ -538,7 +565,7 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
     const w = windows(reading.limits, now);
     resets.push(...w.resets);
     if (w.locked) {
-      rejected.push({ id: reading.id, why: 'a usage window is already locked' });
+      rejected.push({ id: reading.id, why: 'a usage window is already locked', ...(w.until ? { until: w.until } : {}) });
       continue;
     }
     if (w.session === null && w.weekly === null) {
@@ -552,12 +579,16 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
     // THE GATE IS ON THE RAW PERCENT, never on the discounted one. The discount below says
     // "spending here is cheap"; it must never be able to say "this account can serve", which
     // is a fact about the API's wall and not about our arithmetic.
+    // Past the switch line is NOT at the limit: such an account is remembered in `roomLeft`,
+    // so a caller with nowhere better never reports it as full while it still serves.
+    const pastLine = Math.max(w.session?.raw ?? 0, w.weekly?.raw ?? 0);
+    if (pastLine >= opts.threshold && pastLine < AT_LIMIT_PERCENT) roomLeft.push({ id: reading.id, percent: pastLine });
     if (w.session !== null && w.session.raw >= opts.threshold) {
-      rejected.push({ id: reading.id, why: `session usage is at ${Math.round(w.session.raw)}%` });
+      rejected.push({ id: reading.id, why: `session usage is at ${Math.round(w.session.raw)}%`, ...(w.until ? { until: w.until } : {}) });
       continue;
     }
     if (w.weekly !== null && w.weekly.raw >= opts.threshold) {
-      rejected.push({ id: reading.id, why: `weekly usage is at ${Math.round(w.weekly.raw)}%` });
+      rejected.push({ id: reading.id, why: `weekly usage is at ${Math.round(w.weekly.raw)}%`, ...(w.until ? { until: w.until } : {}) });
       continue;
     }
     // A window is only worth what is still AHEAD of it. A five-hour window 40 minutes from
@@ -605,7 +636,11 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
 
   if (candidates.length === 0) {
     const earliest = resets.length > 0 ? Math.min(...resets) : undefined;
-    return { accountId: null, rejected, ...(earliest === undefined ? {} : { earliestResetAt: earliest }) };
+    return {
+      accountId: null, rejected,
+      ...(earliest === undefined ? {} : { earliestResetAt: earliest }),
+      ...(roomLeft.length > 0 ? { roomLeft } : {}),
+    };
   }
 
   // A last-resort account that lost to a measured one is still worth naming: the user asked
@@ -658,6 +693,49 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
     ...(winner.partial ? { partial: true } : {}),
     score: winner.score,
     rejected,
+  };
+}
+
+/**
+ * THE one definition of "at its limit": a window this full no longer serves. Everything
+ * between {@link SWITCH_THRESHOLD_PERCENT} and this is "nearly full": new work moves off it
+ * when a roomier account exists, but it still serves, and no surface may call it full. A real
+ * refusal (`claude-limit-rejections.ts`) and a `lockedReason` are at the limit whatever the
+ * percent says.
+ */
+export const AT_LIMIT_PERCENT = 100;
+
+/**
+ * Where work goes when no account is under the switch line but some still have room
+ * (`ChooseResult.roomLeft`): the current account when it is one of them (a nearly full account
+ * is no reason to move to another nearly full one), else the least used, then the user's order.
+ * `null` when nothing has room: then, and only then, every account is at its limit.
+ */
+export function pickRoomLeft(
+  result: Pick<ChooseResult, 'roomLeft'>,
+  currentId: string | null | undefined,
+  orderedIds: readonly string[] = [],
+): { id: string; percent: number } | null {
+  const room = result.roomLeft ?? [];
+  if (room.length === 0) return null;
+  const here = room.find((r) => r.id === currentId);
+  if (here) return here;
+  const pos = (id: string) => { const i = orderedIds.indexOf(id); return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
+  return [...room].sort((a, b) => (a.percent - b.percent) || (pos(a.id) - pos(b.id)) || a.id.localeCompare(b.id))[0]!;
+}
+
+/** The windows still open in a reading, as a card's meters (`sessionPercent`, `weeklyPercent`).
+ *  A rolled-over window says nothing about the new one, so it is left out. */
+export function livePercents(
+  limits: UsageLimitsResponse | undefined,
+  now: number = Date.now(),
+): { sessionPercent?: number; weeklyPercent?: number } {
+  const pct = (key: 'session' | 'weekly') => limits?.limits.find((l) => l.key === key && l.resetsAt > now)?.percent;
+  const sessionPercent = pct('session');
+  const weeklyPercent = pct('weekly');
+  return {
+    ...(sessionPercent === undefined ? {} : { sessionPercent }),
+    ...(weeklyPercent === undefined ? {} : { weeklyPercent }),
   };
 }
 

@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import type { AppRecord } from '../registry.js';
-import { getApp } from '../registry.js';
+import { appRef, getApp } from '../registry.js';
 import { cleanText } from '../manifest.js';
 import { parseStoreReadme } from '../store-readme.js';
 import { readCatalog } from '../catalog.js';
@@ -124,7 +124,7 @@ export async function buildPublishPlan(ctx: PlanContext & { host: AppHost }, rec
   lines.push({ label: 'Beyin listesi', value: catalog ? 'Listelenir' : 'Listelenmez' });
 
   const plan: ActionPlan = {
-    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appName: v(rec.name, 80),
+    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appRef: appRef(ctx.home, rec), appName: v(rec.name, 80),
     title: !prev ? (visibility === 'public' ? 'Herkese açık yayınla' : 'Yayınla') : turningPublic ? 'Herkese açık yayınla' : 'Yeni sürümü yayınla',
     lines,
     ...(visibility === 'public' ? { warn: 'Herkese açık yayın geri alınamaz.' } : {}),
@@ -166,7 +166,7 @@ export async function buildUpdatePlan(ctx: PlanContext, rec: AppRecord, input: {
   const facts = (x: NonNullable<ReturnType<typeof localUpdateFacts>>) => JSON.stringify([x.manifestChanges, x.edited?.files ?? [], x.edited?.commits ?? 0, x.wouldLose]);
   const bound = facts(f);
   const plan: ActionPlan = {
-    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appName: v(rec.name, 80),
+    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appRef: appRef(ctx.home, rec), appName: v(rec.name, 80),
     title: 'Güncellemeyi uygula', lines,
     ...(f.manifestChanges.length ? { warn: 'Bu güncelleme app\'in yapabileceklerini değiştiriyor.' } : {}),
     body: { action: 'update', slug: rec.slug, sha: c.sha, how, approveManifest: f.manifestChanges.length > 0, manifestChanges: f.manifestChanges, edited: f.edited?.files ?? [], wouldLose: f.wouldLose },
@@ -241,13 +241,17 @@ export function installLines(pv: Awaited<ReturnType<typeof previewInstall>>, con
   return lines;
 }
 
-/** What stops an invitation install after acceptance for a second, sha-bound card (K2). */
-export function inviteWarnList(pv: Awaited<ReturnType<typeof previewInstall>>): string[] {
+/**
+ * What stops an invitation install after acceptance: only what can never install (a gate block;
+ * the preview already adds a package problem to the gate's blocks). MCP servers and risky actions
+ * no longer stop it for a second card (owner, 2026-11-26, superseding K2 of 13 Nov: "Kalksın,
+ * kullanım anındaki onay yeter"): an installed app needs his per-app approval for each MCP server,
+ * whatever its source, before its first use (mcp-bridge mcpNeedsPin), and a risky action asks
+ * each time.
+ */
+export function inviteBlocks(pv: Awaited<ReturnType<typeof previewInstall>>): string[] {
   const out: string[] = [];
   if (!pv.gate.ok) out.push(`kurulamaz: ${pv.gate.blocks.map((b) => b.label).slice(0, 3).join('; ')}`);
-  if (pv.facts.mcp.length) out.push(`MCP sunucuları: ${pv.facts.mcp.slice(0, 5).join(', ')}`);
-  if (pv.facts.dangerActions) out.push(`${pv.facts.dangerActions} dikkat isteyen işlem`);
-  if (pv.facts.npmProblem) out.push(`paket sorunu: ${pv.facts.npmProblem}`);
   return out;
 }
 
@@ -270,7 +274,7 @@ export async function buildInviteInstallPlan(ctx: InviteContext, inv: MarkedInvi
       ? { key: 'invitedBy', label: 'Davet eden', value: v(inv.inviter, 60) }
       : { key: 'invitedByUnknown', label: 'Davet eden', value: `${v(inv.inviter, 60)} (${UNKNOWN_INVITER_TR})`, tone: 'warn' },
     { key: 'where', label: 'Nerede çalışır', value: 'Senin Mac\'inde, senin izinlerinle', valueKey: 'where.mac' },
-    { key: 'checked', label: 'İçerik', value: 'Onaylarsan daveti kabul edip içeriğine bakar. MCP sunucusu, dikkat isteyen işlem ya da paket sorunu çıkarsa kurmadan durur, ayrı bir kartla sorar.', valueKey: 'checked.after' },
+    { key: 'checked', label: 'İçerik', value: 'Onaylarsan daveti kabul edip kurar. MCP sunucuları ve dikkat isteyen işlemler kullanıldıkları anda yine onayını ister; kurulamayacak bir şey (yasak dosya, paket sorunu) çıkarsa kurmadan durur.', valueKey: 'checked.after' },
   ];
   for (const [k, val] of Object.entries(config)) lines.push({ key: 'setting', label: `Ayar: ${v(k, 40)}`, value: val });
   lines.push({ key: 'repo', label: 'Repo', value: v(inv.fullName), detail: true });
@@ -295,7 +299,7 @@ export function buildLogoPlan(ctx: PlanContext, rec: AppRecord, path: string, op
   const img = readAgentLogoFile(path, roots);
   const sha256 = createHash('sha256').update(img.data).digest('hex');
   const plan: ActionPlan = {
-    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appName: v(rec.name, 80),
+    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appRef: appRef(ctx.home, rec), appName: v(rec.name, 80),
     title: 'Logoyu değiştir',
     lines: [
       { label: 'Dosya', value: v(basename(path), 120) },

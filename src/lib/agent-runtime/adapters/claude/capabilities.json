@@ -1,0 +1,111 @@
+{
+  "capabilities": {
+    "startChat": {
+      "state": "yes"
+    },
+    "runHeadless": {
+      "state": "yes"
+    },
+    "receipt": {
+      "state": "yes"
+    },
+    "fork": {
+      "state": "yes"
+    },
+    "classify": {
+      "state": "yes"
+    },
+    "history": {
+      "state": "yes"
+    },
+    "guards": {
+      "state": "yes"
+    },
+    "permissions": {
+      "state": "yes"
+    },
+    "cards": {
+      "state": "yes"
+    },
+    "subagents": {
+      "state": "yes"
+    },
+    "skills": {
+      "state": "yes"
+    },
+    "context": {
+      "state": "yes"
+    },
+    "text": {
+      "state": "yes"
+    },
+    "usage": {
+      "state": "yes"
+    },
+    "price": {
+      "state": "yes"
+    },
+    "effort": {
+      "state": "yes"
+    },
+    "compact": {
+      "state": "yes"
+    },
+    "superLeader": {
+      "state": "yes"
+    }
+  },
+  "surfaces": {
+    "chat": {
+      "state": "yes"
+    },
+    "super": {
+      "state": "yes"
+    },
+    "card-chat": {
+      "state": "yes"
+    },
+    "automation": {
+      "state": "yes"
+    },
+    "agent": {
+      "state": "yes"
+    },
+    "light": {
+      "state": "yes"
+    },
+    "verdict": {
+      "state": "yes"
+    },
+    "sleep": {
+      "state": "yes"
+    },
+    "super-child": {
+      "state": "yes"
+    },
+    "board-agent": {
+      "state": "yes"
+    },
+    "task-step": {
+      "state": "yes"
+    },
+    "approval-question": {
+      "state": "yes"
+    },
+    "builder": {
+      "state": "yes"
+    },
+    "peer": {
+      "state": "yes"
+    },
+    "ask": {
+      "state": "yes"
+    },
+    "board-quick": {
+      "state": "yes"
+    },
+    "ask-write": {
+      "state": "yes"
+    }
+  }
+}

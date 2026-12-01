@@ -6,6 +6,7 @@ import * as dash from '../../dashboard/src/components/handsfree/macContract.js';
 describe('mac contract mirror', () => {
   it('close codes, reattach values, the probe budget and the routes agree', () => {
     expect(dash.MAC_CLOSE_SIGNED_OUT).toBe(server.MAC_CLOSE_SIGNED_OUT);
+    expect(dash.MAC_CLOSE_MODE_ENDED).toBe(server.MAC_CLOSE_MODE_ENDED);
     expect(dash.MAC_CLOSE_TAKEN_OVER).toBe(server.MAC_CLOSE_TAKEN_OVER);
     expect(dash.MAC_CLOSE_HANDED_OVER).toBe(server.MAC_CLOSE_HANDED_OVER);
     expect(dash.SUPER_STAGE_FRAME).toBe(server.SUPER_STAGE_FRAME);
@@ -31,6 +32,22 @@ describe('mac contract mirror', () => {
     const asDash: dash.MacPhonePayload = wire;
     expect(parsePhonePayload(asDash)).toMatchObject({ bagMode: true, startedAt: '2026-10-24T20:00:00.000Z', thermal: { state: 'serious' } });
     expect(parsePhonePayload({ mode: 'mac', battery: { percent: 80, charging: true }, sleepAllowed: false, thermal: { state: 'fair', slowed: 1 } })).toMatchObject({ bagMode: false, startedAt: null });
+  });
+
+  it('who opened a run and the phone\'s pinned record agree (C5)', () => {
+    expect(dash.MAC_OPENED_BY).toEqual(server.MAC_OPENED_BY);
+    expect(dash.PHONE_DB_NAME).toBe(server.PHONE_DB_NAME);
+    expect(dash.PHONE_DB_STORE).toBe(server.PHONE_DB_STORE);
+    expect(dash.PHONE_DB_KEY).toBe(server.PHONE_DB_KEY);
+    expect(dash.PHONE_DB_VERSION).toBe(server.PHONE_DB_VERSION);
+    expect(dash.PHONE_PENDING_ARM_MS).toBe(server.PHONE_PENDING_ARM_MS);
+    expect(dash.PHONE_PENDING_MAX).toBe(server.PHONE_PENDING_MAX);
+    const rec: server.PhoneRecord = { v: 1, lastChat: { vault: 'a', conversationId: 'b', kind: 'super', title: 't' }, pending: { id: 'p', text: 'x', savedAt: 1, armedAt: 2 } };
+    const asDash: dash.PhoneRecord = rec;
+    expect(asDash.pending?.armedAt).toBe(2);
+    const st = {} as server.MacStatus;
+    const asDashStatus: dash.MacStatus = st;
+    void asDashStatus;
   });
 
   it('the Bag mode default agrees (never chosen = on)', () => {

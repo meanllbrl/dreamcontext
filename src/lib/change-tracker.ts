@@ -1,4 +1,5 @@
 import { readSleepState, writeSleepState } from '../cli/commands/sleep.js';
+import { withSleepStateLock } from './sleep-state-lock.js';
 
 export type FieldValue =
   | string
@@ -99,6 +100,34 @@ function applyNetChangeDetection(changes: DashboardChange[], incoming: Dashboard
   }
 }
 
+/** One editing burst: a page edited again within this window of its last row adds no row. */
+export const EDIT_BURST_MS = 10 * 60 * 1000;
+
+/**
+ * Record a body edit of a knowledge page, coalesced: one row per page per editing burst. When
+ * the page's newest `update` row is younger than {@link EDIT_BURST_MS}, that row's timestamp
+ * moves to now instead of a new row being added (so autosave never floods the change log).
+ */
+export function recordKnowledgeEdit(contextRoot: string, target: string, summary: string, now = Date.now()): void {
+  // The whole read-modify-write under the .sleep.json lock: a Stop hook writing in between
+  // would otherwise be lost (or a half-written file read as defaults and written back).
+  withSleepStateLock(contextRoot, () => {
+  const state = readSleepState(contextRoot);
+  const changes: DashboardChange[] = state.dashboard_changes ?? [];
+  const last = changes.find((c) => c.target === target);
+  if (
+    last && last.entity === 'knowledge' && last.action === 'update' && last.field === 'body'
+    && now - Date.parse(last.timestamp) < EDIT_BURST_MS
+  ) {
+    last.timestamp = new Date(now).toISOString();
+  } else {
+    changes.unshift({ entity: 'knowledge', action: 'update', target, field: 'body', summary, timestamp: new Date(now).toISOString() });
+  }
+  state.dashboard_changes = changes;
+  writeSleepState(contextRoot, state);
+  });
+}
+
 /**
  * Record a dashboard change in .sleep.json for rem-sleep consolidation.
  * Every mutating dashboard API call should use this.
@@ -111,6 +140,7 @@ export function recordDashboardChange(
   contextRoot: string,
   change: Omit<DashboardChange, 'timestamp'>,
 ): void {
+  withSleepStateLock(contextRoot, () => {
   const state = readSleepState(contextRoot);
   const changes: DashboardChange[] = state.dashboard_changes ?? [];
 
@@ -127,4 +157,5 @@ export function recordDashboardChange(
 
   state.dashboard_changes = changes;
   writeSleepState(contextRoot, state);
+  });
 }

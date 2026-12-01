@@ -36,6 +36,9 @@ export function TrashGlyph() {
 export function SidebarGlyph() {
   return <svg {...glyph} className="wbs-glyph"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M6 2.5v11" /></svg>;
 }
+export function GridGlyph() {
+  return <svg {...glyph} className="wbs-glyph"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" /></svg>;
+}
 export function FolderGlyph() {
   return <svg {...glyph} className="wbs-glyph"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 4.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" /></svg>;
 }

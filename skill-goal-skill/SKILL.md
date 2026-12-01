@@ -236,6 +236,15 @@ resume and fork, so every fork reads the planner from the cache. Medium, the own
 medium for no better code. The plan's safety comes from the clean plan reviewers of Phase 2, which
 keep their own effort.
 
+**Eco Plus (this Mac's Tasarruf modu):** the lineage's model is resolved ONCE, at the run's start:
+`dreamcontext eco model builder > "$RUN/builder-model"` (prints `opus`, or `sonnet` under Eco Plus).
+Every spawn line below that says `--model opus` passes the value in `$RUN/builder-model` instead, for
+the whole run, whatever the setting says later (one identity per lineage, so forks keep the cache).
+A run with no `builder-model` file reads as `opus`. The plan reviewers keep their own model. An
+escalated run (its session respawned on Opus: `dreamcontext eco model builder` now prints `opus` while
+the file says `sonnet`) writes `opus` to the file and starts every later builder on it; `dreamcontext
+builder` forks, updates and resumes of a Sonnet lineage switch to Opus by themselves there.
+
 ## Orchestration flow
 
 ```mermaid
@@ -409,7 +418,8 @@ note, a Minor never costs a round.
   task, its findings become criteria, this plan is rewritten and reviewed once more; **Devam**
   unlimited rounds, a recurring class still stops). Record his pick with `plan decide`; never
   proceed past a stop, and an open Critical is never dropped.
-- `done` (both lenses SOLID, nothing open) → Phase 3.
+- `done` (both lenses SOLID, or every open Major owner-accepted; nothing open) → Phase 3. The
+  owner saying "stop reviewing, go to ready" is `plan decide <plan> close`, never one more round.
 - An owner addition is priced first (a new trust boundary or outbound surface): a done plan
   goes to build and the addition gets a new plan; otherwise `plan decide add` (whole rewrite,
   the pragmatist next round, rounds keep counting).
@@ -531,6 +541,11 @@ Wave execution rules (mirrors the dependency map exactly):
   works from source, so a wave gate does not need them. The one exception: a task whose `depends on` cell the
   planner marked with a compiled artifact (`+ build:cli`) gets that build pulled forward
   into the gate of the wave before it.
+- **A wait never outlives one Bash call.** `builder heavy` stands in line for 100 s at most per call
+  (a Bash call is cut at 120 s). If the line is still full it goes on by itself as a detached runner
+  and prints `dreamcontext builder heavy --wait <id>` (exit 78 = not passed yet, never treat it as green): run exactly that line (each call waits up to
+  100 s; repeat it until it prints the exit). Never retry the original command and never wrap it
+  in your own timeout: the place in line is kept and a retry only adds a second waiter.
 - **The full suite is the release cut's, not a goal's.** The full suite runs once per release cut, after its build, started with `builder heavy --detach` and followed with `--wait <id>`; a red full run is never run again: its red files are kept, and `dreamcontext builder test --failed` (no task needed) reruns only them plus the tests related to what changed since. A failing
   gate re-runs only what failed (`--failed`), never the whole chain.
 - **Never twice.** The final gate runs every heavy step the change needs, in dependency

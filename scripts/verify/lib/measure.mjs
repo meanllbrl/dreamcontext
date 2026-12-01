@@ -403,3 +403,36 @@ export async function animationsSettled(page, timeout = 5000) {
     return iterations === Infinity;
   }), null, { timeout }).then(() => true, () => false);
 }
+
+/**
+ * KNOWN PRODUCT FINDING (reported, not fixed here): the chat surface asks `GET /api/super/first-read`
+ * with the owner's key, and a browser that is not the Mac app, or an app's embedded frame, has no key,
+ * so the server answers 403 and the browser prints "Failed to load resource ... 403" once per page.
+ * A check whose subject is something else must not turn red for it, and must still see every OTHER 403.
+ * `const known = knownFirstRead403()`; ask `known.response(r)` for each response (true = swallow it) and
+ * `known.console(text)` for each console error (true = it is that 403's own console line).
+ * Delete this the day the surface stops asking without a key.
+ */
+export function knownFirstRead403() {
+  let pending = 0;
+  return {
+    response(r) {
+      if (r.status() === 403 && /\/api\/super\/first-read(\?|$)/.test(r.url())) { pending += 1; return true; }
+      return false;
+    },
+    console(text) {
+      if (pending > 0 && /status of 403/.test(text)) { pending -= 1; return true; }
+      return false;
+    },
+  };
+}
+
+/**
+ * The one 403 a verify script may ignore: the Super stage's first-read offer is owner-key only, so
+ * a plain browser gets a 403 on exactly /api/super/first-read (lib/super-scratch watchPage allows
+ * it too). Matched on the failing request's URL, never on the message: every other 403 is a failure.
+ */
+export function isFirstRead403(msg) {
+  if (!/status of 403/.test(msg.text())) return false;
+  try { return new URL(msg.location().url).pathname === '/api/super/first-read'; } catch { return false; }
+}

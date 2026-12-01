@@ -1,0 +1,79 @@
+/* A child's live browser, large (plan tarayici-anlasilir B): who and what in the head, the page
+   fitted to the card with the agent's cursor on it, the last steps under it. Tokens only, 4 px
+   grid; the accent is the agent's (its cursor, its verb), green only for "live". */
+.bcard { display: flex; flex-direction: column; gap: var(--space-3); width: 100%; height: 100%; min-height: 0; padding: var(--space-3) var(--space-2) 0; color: var(--color-text); container-type: inline-size; }
+
+.bcard-head { flex: none; display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.bcard-face { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--color-accent-soft); }
+.bcard-initial { font-weight: var(--font-weight-semibold); color: var(--color-accent); }
+.bcard-who { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.bcard-using { font-size: var(--font-size-base); font-weight: var(--font-weight-semibold); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bcard-job { font-size: var(--font-size-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bcard-live { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 var(--space-2); border-radius: var(--radius-full); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); color: var(--color-success-ink); background: var(--color-success-subtle); }
+.bcard-live-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: var(--dc-motion-status-name, bcard-pulse) 1.6s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+.bcard-live[data-idle] { color: var(--color-text-tertiary); background: var(--color-bg-tertiary); }
+.bcard-live[data-idle] .bcard-live-dot { animation: none; }
+@keyframes bcard-pulse { 50% { opacity: 0.35; } }
+.bcard-icon { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+.bcard-icon:hover { color: var(--color-text); border-color: var(--color-border-hover); }
+/* Mode only for now (taking over is its own job): drawn quieter than a live button. */
+.bcard-take { flex: none; height: 32px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); cursor: default; }
+.bcard-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+.bcard-icon:focus-visible, .bcard-take:focus-visible, .bcard-steps-all:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
+/* The action line: what it does now, in words. */
+.bcard-act { flex: none; display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 40px; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); font-size: var(--font-size-md); }
+.bcard-act .bcard-verb-icon { flex: none; color: var(--color-accent); }
+.bcard-act-verb { flex: none; font-weight: var(--font-weight-semibold); color: var(--color-accent); }
+.bcard-act:not([data-now]) .bcard-act-verb, .bcard-act:not([data-now]) .bcard-verb-icon { color: var(--color-text-secondary); }
+.bcard-act-target { flex: 1 1 auto; min-width: 0; font-weight: var(--font-weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bcard-act-quiet { flex: 1 1 auto; color: var(--color-text-tertiary); }
+.bcard-ago { flex: none; margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+
+.bcard-addr { flex: none; display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; height: 32px; padding: 0 var(--space-3); line-height: 30px; border: 1px solid var(--color-border); border-radius: var(--radius-full); font-size: var(--font-size-sm); white-space: nowrap; overflow: hidden; }
+.bcard-addr-title { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-weight: var(--font-weight-medium); }
+.bcard-addr-url { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-tertiary); }
+
+/* The page, fitted: the box keeps the page's own ratio and fills the stage's width or height,
+   whichever comes first (one <img>, no transform, no layout shift on a new frame). */
+/* The stage is as tall as the page at the card's width, and gives way (down to 120 px) when the
+   steps need the room: the steps sit right under the picture, never pushed to the bottom. */
+.bcard-stage { flex: 0 1 calc(100cqw / var(--bcard-ratio, 1.6)); min-height: 120px; display: flex; align-items: flex-start; justify-content: center; container-type: size; }
+.bcard-fit { position: relative; aspect-ratio: var(--bcard-ratio, 1.6); width: min(100cqw, calc(100cqh * var(--bcard-ratio, 1.6))); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; background: var(--color-bg-secondary); }
+.bcard-picture { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.bcard-picture:not([src]) { visibility: hidden; }
+
+/* The agent cursor: drawn over the picture, never taking a click. */
+.bcard-agent { position: absolute; inset: 0; pointer-events: none; }
+.bcard-agent-arrow { position: absolute; display: block; width: 0; height: 0; transition: left 260ms cubic-bezier(.2,.8,.2,1), top 260ms cubic-bezier(.2,.8,.2,1); z-index: 3; }
+.bcard-agent-arrow svg { position: absolute; left: -2px; top: -2px; width: 20px; height: 22px; max-width: none; overflow: visible; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.45)); }
+.bcard-agent-tag { position: absolute; left: 14px; top: 20px; padding: 2px var(--space-2); border-radius: var(--radius-full); background: var(--color-accent-strong); color: var(--color-accent-text); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); white-space: nowrap; box-shadow: 0 2px 6px rgb(0 0 0 / 0.3); }
+.bcard-agent-tag.is-typing { left: auto; top: auto; transform: translate(-50%, -110%); z-index: 3; }
+.bcard-agent-box { position: absolute; border: 2px solid var(--color-accent); border-radius: var(--radius-sm); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 30%, transparent); transition: left 200ms ease, top 200ms ease, width 200ms ease, height 200ms ease; z-index: 1; }
+.bcard-agent-ring { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; border: 2px solid var(--color-accent); background: color-mix(in srgb, var(--color-accent) 22%, transparent); animation: bcard-ring 700ms ease-out forwards; z-index: 2; }
+@keyframes bcard-ring { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.4); opacity: 0; } }
+.bcard-agent-caret { position: absolute; width: 2px; height: 16px; margin: -8px 0 0 -1px; background: var(--color-accent); animation: var(--dc-motion-status-name, bcard-blink) 1s steps(2, start) infinite; animation-play-state: var(--dc-motion-play, running); z-index: 2; }
+@keyframes bcard-blink { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .bcard-agent-arrow, .bcard-agent-box { transition: none; }
+  .bcard-agent-ring, .bcard-agent-caret, .bcard-live-dot { animation: none; }
+}
+
+/* The last steps, newest first. */
+.bcard-steps { flex: 1 1 auto; max-height: none; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.bcard-steps-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 28px; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-secondary); }
+.bcard-steps-all { height: 24px; padding: 0 var(--space-1); border: 0; background: transparent; color: var(--color-accent); font: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
+.bcard-steps-none { margin: 0; padding: var(--space-2) 0 var(--space-3); font-size: var(--font-size-sm); color: var(--color-text-tertiary); }
+.bcard-steps-list { list-style: none; margin: 0; padding: 0 0 var(--space-2); overflow-y: auto; }
+.bcard-step { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; border-bottom: 1px solid var(--color-border); font-size: var(--font-size-md); }
+.bcard-step:last-child { border-bottom: 0; }
+.bcard-step-icon { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); }
+.bcard-step:first-child .bcard-step-icon { color: var(--color-accent); background: var(--color-accent-soft); }
+.bcard-step-text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A narrow card (a phone-wide panel): the head keeps its words, the live chip goes. */
+@container (max-width: 480px) {
+  .bcard-live { display: none; }
+  .bcard-using { font-size: var(--font-size-md); }
+  .bcard-take { padding: 0 var(--space-2); }
+}

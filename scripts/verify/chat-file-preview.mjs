@@ -206,12 +206,12 @@ async function runTheme(chromium, base, theme, report) {
   /** The four Read rows land as one contiguous run, which collapses to a headline the moment
    *  the turn does — so the chips the owner clicked are behind that toggle. Open it once. */
   const openRunCard = async () => {
-    const head = page.locator('.chat-toolrun:visible .chat-m-cardhead-hit').first();
+    const head = page.locator('.super-steps-line:not(.super-steps-line--static):visible').first();
     if (await head.count()) { await head.click({ force: true }); await page.waitForTimeout(400); }
     else {
       report.note(`[debug] no visible run card — surfaces: expanded=${await page.locator('.agent-surface.expanded').count()}`
         + ` pane=${await page.locator('.chat-pane:visible').count()}`
-        + ` toolrun=${await page.locator('.chat-toolrun').count()}`
+        + ` toolrun=${await page.locator('.super-steps').count()}`
         + ` viewer=${await page.locator('.image-viewer').count()}`);
     }
   };

@@ -58,3 +58,59 @@ export const DEVICE_HIDDEN_PAGES: ReadonlySet<Page> = new Set<Page>(['settings',
 export function railPageOf(page: Page): Page {
   return page;
 }
+
+/* ── The local new shell's page tabs (tek-kenar C7): the rail above is the device shells' only. ── */
+
+/** A title-bar tab: Chat, a page, or More ▾. */
+export type TabEntry = 'chat' | Page | 'more';
+
+/** The tabs in the bar, in order, before More. */
+export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'apps', 'knowledge'];
+
+/** More's rows: Roadmap, Hypotheses and Map first (D8c; Knowledge became a tab, knowledge-jakob), then the rail's own More. Settings
+ *  is the sidebar's foot, so it is in neither list. */
+export const TAB_MORE: readonly Page[] = ['roadmap', 'hypotheses', 'brain', ...MORE_PAGES];
+
+/** The tabs that move into More at a narrow window (≤900, a fixed breakpoint). */
+export const TAB_NARROW_TO_MORE: readonly Page[] = ['lab', 'apps'];
+
+/** The tabs that ALSO move into More at a phone-width window (≤480): five text tabs and More are
+ *  about 260 px, wider than a 390 px bar once the project's mark and the right-hand tools are in
+ *  it, so the bar keeps Chat and Tasks and everything else sits one tap away in More. */
+export const TAB_PHONE_TO_MORE: readonly Page[] = ['whiteboards', 'knowledge'];
+
+/** The bar's tabs and More's rows at this width. Every page is reachable exactly once. */
+export function tabsModel(narrow: boolean, phone = false): { tabs: ('chat' | Page)[]; more: Page[] } {
+  if (!narrow) return { tabs: [...TAB_PAGES], more: [...TAB_MORE] };
+  const leaving = phone ? [...TAB_NARROW_TO_MORE, ...TAB_PHONE_TO_MORE] : TAB_NARROW_TO_MORE;
+  const moved = new Set<string>(leaving);
+  return {
+    tabs: TAB_PAGES.filter((p) => !moved.has(p)),
+    more: [...TAB_PAGES.filter((p): p is Page => p !== 'chat' && moved.has(p)), ...TAB_MORE],
+  };
+}
+
+/** The tab lit for what the project shows: Chat while its chat is open, More when the page sits in
+ *  More, else the page's own tab. */
+export function litTab(page: Page, chatOpen: boolean, narrow: boolean, phone = false): TabEntry {
+  if (chatOpen) return 'chat';
+  const { tabs } = tabsModel(narrow, phone);
+  return (tabs as string[]).includes(page) ? page : 'more';
+}
+
+/** ⌘1 … ⌘9 (Ctrl on Windows/Linux) open the Nth tab of the bar, More excluded. Matched on the
+ *  PHYSICAL digit key (`event.code`), so a Turkish layout, where ⌥ rewrites `event.key`, still works.
+ *  Null when the chord is not a tab chord or the bar has no Nth tab. */
+export function tabShortcutTarget(
+  e: { code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean },
+  visible: readonly ('chat' | Page)[],
+): 'chat' | Page | null {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return null;
+  const m = /^Digit([1-9])$/.exec(e.code);
+  return m ? visible[Number(m[1]) - 1] ?? null : null;
+}
+
+/** The hint a tab's tooltip carries: `⌘2` on a Mac, `Ctrl+2` elsewhere. Null past the ninth tab. */
+export function tabShortcutHint(index: number, mac: boolean): string | null {
+  return index >= 0 && index < 9 ? (mac ? `⌘${index + 1}` : `Ctrl+${index + 1}`) : null;
+}

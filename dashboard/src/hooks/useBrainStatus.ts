@@ -35,7 +35,7 @@ export interface BrainStatus {
 
 /** A classified sync failure with a concrete recovery affordance (never a generic "sync failed"). */
 export interface SyncFailure {
-  kind: 'auth' | 'no-token' | 'permission' | 'network' | 'push-rejected' | 'helper' | 'rate_limited' | 'unknown';
+  kind: 'auth' | 'no-token' | 'permission' | 'network' | 'push-rejected' | 'too-large' | 'helper' | 'rate_limited' | 'unknown';
   recovery: 'reconnect-github' | 'check-permissions' | 'wait-online' | 'retry' | 'manual';
   message: string;
   repo?: string;
@@ -100,6 +100,10 @@ export interface BrainSyncResult {
   codeConflicts?: string[];
   /** Set when `action === 'error'` (or a token-shaped no-remote) — the specific, recoverable failure. */
   failure?: SyncFailure;
+  /** The boards travelled beside a team merge that waits for sleep (the board's Sync button). */
+  boards?: { sent: number; received: number; waiting: number; note?: string; error?: string; stopped?: 'secret' | 'no-session' | 'no-git' | 'too-large'; trashed?: number };
+  /** Brain files a waiting team merge left for sleep (/dream-sync), by count. */
+  awaitingSleep?: number;
 }
 
 export interface TeamVaultUpdate {
@@ -137,7 +141,7 @@ export type DevicePollResult =
 
 // ─── Query keys ───────────────────────────────────────────────────────────────
 
-const BRAIN_KEYS = {
+export const BRAIN_KEYS = {
   status: ['brain-status'] as const,
   settings: ['brain-settings'] as const,
   authStatus: ['brain-auth-status'] as const,

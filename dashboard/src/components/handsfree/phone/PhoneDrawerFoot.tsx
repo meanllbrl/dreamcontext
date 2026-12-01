@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { PhoneSheet, PhoneSheetClose } from '../../sleepy/super/PhoneSheet';
+import { InstallApp } from './InstallApp';
 import { PhoneLogSend } from './PhoneLogSend';
 import { usePushOptIn, type PushOptInState } from './PushOptIn';
 
@@ -37,6 +38,7 @@ export function PhoneDrawerFoot() {
       {state === 'quick' && <p className="mchat-push-note mfoot-open" data-testid="push-needs-fixed">{t('handsfree.push.needsFixed')}</p>}
       {state === 'off' && quick && <p className="mchat-push-note mfoot-open" data-testid="push-quick-note">{t('handsfree.push.quickNote')}</p>}
       {push.failed && <p className="mchat-push-note mfoot-open" role="alert">{t('handsfree.push.failed')}</p>}
+      <InstallApp />
       <div className="mfoot-row" data-testid="drawer-foot-row">
         {state === 'off' && (
           <button type="button" className="mchat-push-btn mfoot-enable" onClick={() => void push.turnOn()} disabled={push.busy} data-testid="push-enable">

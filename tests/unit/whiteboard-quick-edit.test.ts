@@ -211,6 +211,29 @@ describe('quick edit: apply (C3)', () => {
     expect(again.added).toHaveLength(1);
   });
 
+  // Review r1 (edge-cases): two Quick jobs run side by side and both place "right of the content"
+  // they read; the second must not land on the first one's drawing.
+  it('an add landing on a drawing made since its job read the board moves to the free side; on a seen one it stays', async () => {
+    const ans: QuickEditAnswer = { reply: '', notBoard: false, add: [{ at: [200, 0], spec: { elements: [{ type: 'ellipse', width: 80, height: 80 }] } }] };
+    // B was drawn by a parallel job after this one read the board (it saw only A).
+    const els = [rect('A', 0, 0), rect('B', 200, 0)];
+    const o = applyQuickEdit({ elements: els }, ans, { scope: [], identities: {}, area: null, built: await buildAdds(ans), seen: new Set(['A']) });
+    const mine = els.find((e) => e.id === o.added[0])!;
+    expect(mine.x).toBeGreaterThanOrEqual(300);
+    // The same board, B seen by the model (it chose to draw there): kept where it was put.
+    const els2 = [rect('A', 0, 0), rect('B', 200, 0)];
+    const o2 = applyQuickEdit({ elements: els2 }, ans, { scope: [], identities: {}, area: null, built: await buildAdds(ans), seen: new Set(['A', 'B']) });
+    expect(els2.find((e) => e.id === o2.added[0])!.x).toBeLessThan(300);
+    // The other landing order (review r2): an AREA request lands second, its drawing fits the area,
+    // but a parallel no-area job drew there meanwhile: it moves too, level with the area.
+    const area = { x: 200, y: 0, w: 120, h: 120 };
+    const els3 = [rect('A', 0, 0), rect('B', 210, 10)];
+    const o3 = applyQuickEdit({ elements: els3 }, ans, { scope: [], identities: {}, area, built: await buildAdds(ans), seen: new Set(['A']) });
+    const m3 = els3.find((e) => e.id === o3.added[0])!;
+    expect(m3.x).toBeGreaterThanOrEqual(310);
+    expect(m3.y).toBe(0);
+  });
+
   it('fitInto never scales text below the kit minimum: a small area is outgrown and it says so', () => {
     const txt = (id: string, y: number) => ({ ...rect(id, 0, y, { width: 300, height: 40 }), type: 'text', text: 'abc', fontSize: 10 });
     const els = [txt('a', 0), txt('b', 600)];
@@ -357,17 +380,11 @@ describe('quick edit: end review r1', () => {
     const budget = Math.max(...sizes) + 100;
     expect(await buildAdds({ ...two, add: [two.add![1]] }, { maxBytes: budget })).toHaveLength(1);
     await expect(buildAdds(two, { maxBytes: budget })).rejects.toThrow(QuickEditRefusal);
-    // A board at its save cap: an add is refused and nothing is written; a recolor still lands.
+    // A board's size never stops an add (the page saves any size): 20 shapes land on it.
     const els = [rect('A'), rect('B', 300)];
-    const cap = Buffer.byteLength(JSON.stringify({ elements: els })) + 50;
     const many: QuickEditAnswer = { reply: '', notBoard: false, add: [{ at: [0, 0], spec: { elements: Array.from({ length: 20 }, (_, i) => ({ type: 'ellipse', x: i * 60, width: 50, height: 50 })) } }] };
     const built = await buildAdds(many);
-    expect(Buffer.byteLength(JSON.stringify(built[0]))).toBeGreaterThan(4096);
-    expect(() => applyQuickEdit({ elements: structuredClone(els) }, many, { scope: [], identities: {}, area: null, built, savableBytes: cap })).toThrow(QuickEditRefusal);
     expect(applyQuickEdit({ elements: structuredClone(els) }, many, { scope: [], identities: {}, area: null, built }).added).toHaveLength(20);
-    const big = structuredClone(els);
-    const recolor = applyQuickEdit({ elements: big }, { reply: '', notBoard: false, update: [{ id: 'A', fill: 'green' }] }, { scope: ['A'], identities: ids(big, ['A']), area: null, savableBytes: 10 });
-    expect(recolor.changed).toEqual(['A']);
   }, 15_000);
 
   it('edge-cases: a queued edit counts a shape an earlier quick edit rewrote as untouched; a hand edit stays skipped', () => {

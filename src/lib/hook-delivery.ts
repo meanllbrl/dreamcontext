@@ -14,7 +14,8 @@
  *
  * Claude only. A Codex hook has its own limit and its own splitter (t3-bridge/context.ts).
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync, readSync } from 'node:fs';
+import { isatty } from 'node:tty';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolveContextRoot } from './context-path.js';
@@ -35,13 +36,54 @@ const PART_FILE_TTL_MS = 60 * 60 * 1000;
  * Print everything, whatever the pipe does. A hook process exits right after this, and stdout on
  * a pipe can be non-blocking, so a plain write can leave the tail behind.
  */
-export function writeStdoutSync(text: string): void {
+export function writeStdoutSync(text: string, write: (buf: Buffer, off: number) => number = (b, o) => writeSync(1, b, o)): void {
   const buf = Buffer.from(text, 'utf-8');
   let off = 0;
-  for (let tries = 0; off < buf.length && tries < 1000; tries++) {
-    try { off += writeSync(1, buf, off); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EAGAIN') return; }
+  // A full pipe is a reader that is behind, not gone: wait for it. Retrying with no pause gave up
+  // within microseconds, so a reader a few ms late (a loaded machine) got a cut or EMPTY turn.
+  // Bounded by time, under the hook's own timeout.
+  const deadline = Date.now() + STDOUT_DRAIN_MS;
+  while (off < buf.length) {
+    try {
+      off += write(buf, off);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EAGAIN' || Date.now() >= deadline) return;
+      Atomics.wait(DRAIN_SLEEP, 0, 0, STDOUT_DRAIN_POLL_MS);
+    }
   }
 }
+/**
+ * A hook's whole input, read to its end; null on a terminal. Never through `process.stdin`: touching it
+ * makes fd 0 non-blocking, and a plain read of a pipe then stops at EAGAIN once the 8 KB the writer got
+ * in first is used up. Measured 20 Nov: every prompt over ~8.6 KB reached the hook as nothing, so the
+ * turn got no memory and no rules, silently. A pipe that is empty for now is waited on, bounded by time.
+ */
+export function readStdinSync(read: (buf: Buffer) => number = (b) => readSync(0, b, 0, b.length, null), tty: () => boolean = () => isatty(0)): string | null {
+  if (tty()) return null;
+  const chunks: Buffer[] = [];
+  const deadline = Date.now() + STDIN_WAIT_MS;
+  for (;;) {
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    let n: number;
+    try {
+      n = read(buf);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'EAGAIN' && Date.now() < deadline) { Atomics.wait(DRAIN_SLEEP, 0, 0, STDOUT_DRAIN_POLL_MS); continue; }
+      if (code === 'EOF' || code === 'EAGAIN') break;
+      throw e;
+    }
+    if (n === 0) break;
+    chunks.push(buf.subarray(0, n));
+  }
+  return Buffer.concat(chunks).toString('utf-8');
+}
+/** How long a hook waits for the rest of its input (Claude Code writes it all at once). */
+export const STDIN_WAIT_MS = 5_000;
+/** How long a hook keeps waiting for a slow reader to take its output. */
+export const STDOUT_DRAIN_MS = 5_000;
+const STDOUT_DRAIN_POLL_MS = 5;
+const DRAIN_SLEEP = new Int32Array(new SharedArrayBuffer(4));
 
 /**
  * The brain a tool hook (Pre/PostToolUse) reads, WITHOUT moving the process: the hook's cwd first,
@@ -224,13 +266,24 @@ export async function takeSessionStartPart(
  * `must` is every rule, reminder and owner-bound line; `gate` the closing "before you act" block;
  * the rest is what a turn can lose first, cheapest loss first: peers, recall, then patterns.
  */
-export type PromptBlockKind = 'must' | 'gate' | 'patterns' | 'recall' | 'peers';
+export type PromptBlockKind = 'must' | 'gate' | 'patterns' | 'recall' | 'peers' | 'pastwork';
 
 export interface PromptBlock {
   kind: PromptBlockKind;
   text: string;
   /** A cheaper complete render of this block (patterns: pointers instead of pasted bodies). */
   compact?: string;
+  /** Called once the turn's output is fitted, only when this block reached it whole (a "shown
+   *  once" marker must never be written for a block the fit dropped). */
+  onShown?: () => void;
+}
+
+/** Run each block's `onShown` whose text is in the fitted output (the one place a block counts as delivered). */
+export function markShownBlocks(input: readonly PromptBlock[], fit: FittedPrompt): void {
+  for (const b of input) {
+    if (!b.onShown || !b.text) continue;
+    if (fit.text.includes(b.text)) { try { b.onShown(); } catch { /* the next turn may deliver it again */ } }
+  }
 }
 
 export interface FittedPrompt {
@@ -272,6 +325,11 @@ export function fitPromptContext(input: readonly PromptBlock[], max: number = HO
   for (const b of blocks) {
     if (b.kind === 'patterns' && b.compact !== undefined) b.text = b.compact;
   }
+  if (joined(blocks).length <= max) return { text: joined(blocks), overflow: null };
+
+  // A member's past work has its own share (uye-gecmis-is C5): it goes before anything else is
+  // clipped, so it never pushes the recall block out. Its lines name `agents history --search`.
+  for (const b of blocks) if (b.kind === 'pastwork') b.text = '';
   if (joined(blocks).length <= max) return { text: joined(blocks), overflow: null };
 
   const clipped = new Set<PromptBlock>();
@@ -372,10 +430,13 @@ function markOnce(file: string, key: string, home: string, dir: string): 'marked
 // The same marker file as firstInSession, so the same reset forgets them: SessionStart fires on
 // startup, resume, clear and compact (Claude Code's `source`), and after a compaction the earlier
 // turns, and the files delivered in them, are no longer in context. `recall:in:<key>` = delivered,
-// `recall:seen:<key>` = shown to the judge and not picked.
+// `recall:seen:<key>` = shown to the judge and not picked, `recall:unjudged:<key>` = printed while
+// no judge decided (late, failed, refused, no model): it is not printed unjudged again, but it stays
+// a candidate for every later judge, which never saw it.
 
 const RECALL_IN = 'recall:in:';
 const RECALL_SEEN = 'recall:seen:';
+const RECALL_UNJUDGED = 'recall:unjudged:';
 /** A runaway session never grows the marker file past this many recall keys (the oldest go). */
 export const SESSION_RECALL_MAX_KEYS = 2000;
 
@@ -386,27 +447,43 @@ function readSeen(file: string): string[] {
   } catch { return []; }
 }
 
-export interface SessionRecall { inContext: Set<string>; passedOver: Set<string> }
+/**
+ * `inContext`: delivered by a judge (never a judge candidate again); `passedOver`: shown to a judge and
+ * not picked; `unjudged`: printed while no judge decided, kept out of the unjudged lines only.
+ */
+export interface SessionRecall { inContext: Set<string>; passedOver: Set<string>; unjudged: Set<string> }
 
-/** The recall files this session's context holds, and those the judge passed over. Empty with no session id. */
+/** The recall files this session's context holds, those the judge passed over, and those printed unjudged. Empty with no session id. */
 export function sessionRecall(sessionId: string, home: string = homedir()): SessionRecall {
-  const out: SessionRecall = { inContext: new Set(), passedOver: new Set() };
+  const out: SessionRecall = { inContext: new Set(), passedOver: new Set(), unjudged: new Set() };
   if (!sessionId.replace(/[^\w-]/g, '')) return out;
   for (const k of readSeen(seenFile(sessionId, home))) {
     if (k.startsWith(RECALL_IN)) out.inContext.add(k.slice(RECALL_IN.length));
     else if (k.startsWith(RECALL_SEEN)) out.passedOver.add(k.slice(RECALL_SEEN.length));
+    else if (k.startsWith(RECALL_UNJUDGED)) out.unjudged.add(k.slice(RECALL_UNJUDGED.length));
   }
-  for (const k of out.inContext) out.passedOver.delete(k);
+  for (const k of out.inContext) { out.passedOver.delete(k); out.unjudged.delete(k); }
   return out;
 }
 
 /** Record a turn's delivery: `delivered` are now in context, `shown` minus them were passed over. Best effort. */
 export function markSessionRecall(sessionId: string, delivered: readonly string[], shown: readonly string[], home: string = homedir()): void {
-  if (!sessionId.replace(/[^\w-]/g, '') || (delivered.length === 0 && shown.length === 0)) return;
+  addRecallMarkers(sessionId, [...delivered.map((k) => RECALL_IN + k), ...shown.filter((k) => !delivered.includes(k)).map((k) => RECALL_SEEN + k)], home);
+}
+
+/**
+ * Record the files a turn printed while no judge decided (late, failed, refused, or no model at all).
+ * They are never marked delivered: a later judge still sees them as candidates. Best effort.
+ */
+export function markSessionUnjudged(sessionId: string, keys: readonly string[], home: string = homedir()): void {
+  addRecallMarkers(sessionId, keys.map((k) => RECALL_UNJUDGED + k), home);
+}
+
+function addRecallMarkers(sessionId: string, add: readonly string[], home: string): void {
+  if (!sessionId.replace(/[^\w-]/g, '') || add.length === 0) return;
   const file = seenFile(sessionId, home);
   const seen = readSeen(file);
   const have = new Set(seen);
-  const add = [...delivered.map((k) => RECALL_IN + k), ...shown.filter((k) => !delivered.includes(k)).map((k) => RECALL_SEEN + k)];
   const next = [...seen, ...add.filter((k) => !have.has(k))];
   // Keep the non-recall markers; cap the recall ones, oldest first out.
   const recallKeys = next.filter((k) => k.startsWith('recall:'));
@@ -447,10 +524,57 @@ export function writePrevOwnerTurn(sessionId: string, text: string, home: string
   } catch { /* the next turn is judged without it */ }
 }
 
+// ─── A member's past work already in this context (uye-gecmis-is D10) ─────
+//
+// The same marker file, under their own prefix: `work:in:<trace id>` = delivered, and
+// `work:since:<ms>` = this context's last reset (SessionStart stamps it), so a job of THIS
+// conversation opened since then is already in context. Every other trace can arrive.
+
+const WORK_IN = 'work:in:';
+const WORK_SINCE = 'work:since:';
+
+export interface SessionWork { ids: string[]; since: number | null }
+
+export function sessionWork(sessionId: string, home: string = homedir()): SessionWork {
+  const out: SessionWork = { ids: [], since: null };
+  if (!sessionId.replace(/[^\w-]/g, '')) return out;
+  for (const k of readSeen(seenFile(sessionId, home))) {
+    if (k.startsWith(WORK_IN)) out.ids.push(k.slice(WORK_IN.length));
+    else if (k.startsWith(WORK_SINCE)) { const n = Number(k.slice(WORK_SINCE.length)); if (Number.isFinite(n)) out.since = n; }
+  }
+  return out;
+}
+
+/** Record the traces this turn delivered. Best effort: a repeat costs tokens, a loss costs the trace. */
+export function markSessionWork(sessionId: string, ids: readonly string[], home: string = homedir()): void {
+  if (!sessionId.replace(/[^\w-]/g, '') || ids.length === 0) return;
+  const file = seenFile(sessionId, home);
+  const seen = readSeen(file);
+  const have = new Set(seen);
+  const next = [...seen, ...ids.map((id) => WORK_IN + id).filter((k) => !have.has(k))];
+  try {
+    mkdirSync(join(home, '.dreamcontext', 'prompt-seen'), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ seen: next }), { encoding: 'utf-8', mode: 0o600 });
+    renameSync(tmp, file);
+  } catch { /* the next turn may deliver it again */ }
+}
+
 /** Forget what this session was shown (SessionStart: startup, resume, clear, compact), and sweep old markers. */
-export function resetSessionOnce(sessionId: string, home: string = homedir()): void {
+export function resetSessionOnce(sessionId: string, home: string = homedir(), resetAt: number = Date.now(), opts: { memberChat?: boolean } = {}): void {
   const dir = join(home, '.dreamcontext', 'prompt-seen');
   try { if (sessionId.replace(/[^\w-]/g, '')) rmSync(seenFile(sessionId, home), { force: true }); } catch { /* best effort */ }
+  // This context's reset, for its past work (D10): always for a member's chat, else only when the
+  // folder already exists (a machine that never delivered anything keeps no marker).
+  try {
+    if (sessionId.replace(/[^\w-]/g, '') && (existsSync(dir) || opts.memberChat === true)) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const file = seenFile(sessionId, home);
+      const tmp = `${file}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ seen: [WORK_SINCE + resetAt] }), { encoding: 'utf-8', mode: 0o600 });
+      renameSync(tmp, file);
+    }
+  } catch { /* the own-conversation filter then holds back every job of this conversation */ }
   const now = Date.now();
   // The act markers (firstActInSession) survive a compaction; only old ones are swept.
   for (const d of [dir, join(home, '.dreamcontext', 'act-seen')]) {

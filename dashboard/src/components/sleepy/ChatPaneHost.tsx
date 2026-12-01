@@ -1,17 +1,19 @@
 import { memo, type ComponentProps, type ReactNode, useCallback, useMemo } from 'react';
 import { ChatPane } from './ChatPane';
-import type { ModelConfig } from '../../lib/agentComposer';
+import { FALLBACK_MODEL_CONFIG, type ModelConfig } from '../../lib/agentComposer';
 import type { AutomationRunRef } from '../../lib/automationRunChat';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ChatSession } from './chatSession';
-import type { ChatAgentPick, ToolPick } from './chat/ComposerMenus';
-import { claudeState, codexState } from './chat/model-picker/pickerModel';
+import type { ToolPick } from './chat/ComposerMenus';
 import type { ChatTool } from '../../lib/chatToolBinding';
 import { useI18n } from '../../context/I18nContext';
-import { codexModelConfig, useAgentTools } from '../../hooks/useAgentCapabilities';
+import { codexModelConfig, useAgentModelConfig, useAgentTools, useRuntimeTools } from '../../hooks/useAgentCapabilities';
+import { usePickerTools } from '../../hooks/usePickerTools';
+import { capOf, isDefaultTool, sameTool } from '../../lib/runtimeTools';
 import type { ChatFeed } from './chat/chatFeed';
 import { chatAgentFor } from '../../lib/chatAgentBinding';
 import { useMemberRunFeed } from './super/useMemberRunFeed';
+import { ChatSidePanel } from './chat/ChatSidePanel';
 
 /**
  * The MEMO BOUNDARY between AgentSurface and a chat transcript.
@@ -55,13 +57,8 @@ export interface ChatSurfaceActions {
    *  this RESPAWNS the session under the new brief (same conversation UUID, transcript kept)
    *  rather than switching anything live — see AgentSurface's `changeChatMode`. */
   changeMode: (sid: string, mode: ChatMode) => void;
-  /** Talk to one of this project's automation agents (null = plain Claude). Opens a NEW
-   *  conversation bound to it — see AgentSurface's `pickChatAgent` for why never a respawn.
-   *  Optional: a host whose agent is fixed (the Assistant's notch, a whiteboard card) has no
-   *  picker, so the menu draws no Agent section there. */
-  pickAgent?: (sid: string, agent: ChatAgentPick | null) => void;
   /** Open a NEW chat on another tool (Track T W1): a conversation lives on one tool, so this
-   *  never moves this one; see AgentSurface's `pickChatTool`. Optional like `pickAgent`. */
+   *  never moves this one; see AgentSurface's `pickChatTool`. Optional: a host with no tool choice omits it. */
   pickTool?: (sid: string, tool: ChatTool, model?: string) => void;
   /** Move a RUNNING conversation to another Claude account. RESPAWNS at the turn boundary —
    *  an account is `CLAUDE_CONFIG_DIR`, read once at spawn, so there is nothing to switch
@@ -80,7 +77,7 @@ export interface ChatSurfaceActions {
 
 function ChatPaneHostInner({
   session, actions, modelConfig, model, effort, mode, automation, permissionMode, canSignInInApp,
-  signInCommand, bare, agentBound, idlePlaceholder, superMember, readOnly, aboveComposer, endSlot, feed, sendVia, quietResume,
+  signInCommand, bare, agentBound, idlePlaceholder, emptyHero, superMember, readOnly, aboveComposer, endSlot, feed, sendVia, quietResume, idleBypass,
 }: {
   session: ChatSession;
   actions: ChatSurfaceActions;
@@ -104,6 +101,7 @@ function ChatPaneHostInner({
   /** See ChatPane's `agentBound`: the full pane, bound to one agent (the AI Team page). */
   agentBound?: boolean;
   idlePlaceholder?: string;
+  emptyHero?: import('./chat/Banners').EmptyHero;
   /** The member a phone mirror shows (ChatPane's `superMember`). */
   superMember?: string;
   /** A handed-over Super Agent's child: the owner looks, never types (ChatPane's `readOnly`).
@@ -116,6 +114,8 @@ function ChatPaneHostInner({
   sendVia?: (message: string) => boolean;
   /** See ChatPane's `quietResume`. */
   quietResume?: boolean;
+  /** See ChatPane's `idleBypass`. A primitive, so the memo boundary holds. */
+  idleBypass?: boolean;
   /** An agent's past sessions above the conversation (the AI Team stage). Its identity changes
    *  only when the feed does (the stage entry's snapshot), so the memo boundary holds. */
   feed?: ChatFeed;
@@ -130,7 +130,6 @@ function ChatPaneHostInner({
     (next: 'auto' | 'bypass') => actions.changePermissionMode(session.id, next), [actions, session],
   );
   const onModeChange = useCallback((next: ChatMode) => actions.changeMode(session.id, next), [actions, session]);
-  const onAgentPick = useCallback((agent: ChatAgentPick | null) => actions.pickAgent?.(session.id, agent), [actions, session]);
   const onHandoffToDevelop = useCallback(
     (taskSlug: string) => actions.handoffToDevelop(session, taskSlug), [actions, session],
   );
@@ -138,25 +137,46 @@ function ChatPaneHostInner({
     (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps', id: string, vault?: string) => actions.openAppPage(page, id, vault), [actions],
   );
   const onSignIn = useCallback(() => actions.signIn(session), [actions, session]);
-  // A Codex chat reads Codex's own models and efforts; a Claude chat is unchanged.
-  const tools = useAgentTools().data;
-  const codexInfo = tools?.find((t) => t.tool === 'codex');
-  const antigravityInfo = tools?.find((t) => t.tool === 'antigravity');
-  const codexConfig = session.tool === 'codex' ? codexModelConfig(codexInfo) : session.tool === 'antigravity' ? codexModelConfig(antigravityInfo) : null;
-  const paneConfig = codexConfig ?? modelConfig;
-  const paneModel = codexConfig && !codexConfig.models.some((m) => m.id === model) ? codexConfig.defaultModel : model;
-  const paneEffort = codexConfig && !codexConfig.efforts.includes(effort) ? codexConfig.defaultEffort : effort;
+  // D6: an open chat shows the list of the account its process runs on (C4 `?account=`); a new
+  // chat ('' account) the list of the account new chats start on. Each tool reads its own list.
+  const account = session.accountId || '';
+  const onOtherTool = !isDefaultTool(session.tool);
+  const tools = useAgentTools(onOtherTool ? account : '').data;
+  const runtime = useRuntimeTools().data;
+  const ownClaude = useAgentModelConfig(!onOtherTool ? account : '').data;
+  // The placeholder (the build list) is not this account's answer: until it lands, keep the surface's own list.
+  const claudeConfig = account && ownClaude && ownClaude !== FALLBACK_MODEL_CONFIG && ownClaude.models.length ? ownClaude : modelConfig;
+  const ownInfo = onOtherTool ? tools?.find((x) => sameTool(x.tool, session.tool)) : undefined;
+  const codexConfig = ownInfo ? codexModelConfig(ownInfo) : null;
+  const paneConfig = codexConfig ?? claudeConfig;
+  // D9: a model or effort the list no longer offers is KEPT and shown by name; the menu simply
+  // does not offer it. Only an empty value falls to the tool's default.
+  const paneModel = codexConfig && !model ? codexConfig.defaultModel : model;
+  const paneEffort = codexConfig && !effort ? codexConfig.defaultEffort : effort;
   const pickTool = actions.pickTool;
-  // The Super Agent is always Claude in the cape, and an agent's chat has no surface that could
-  // move it: both draw the same picker, with the other tools locked.
-  const lockNote = mode === 'super' ? t('chat.modelPicker.lock.super') : agentBound ? t('chat.modelPicker.lock.agent') : '';
+  // An agent's chat has no surface that could move it: its picker draws the other tools locked.
+  // The Super Agent moves to any tool whose `super` surface runs (a new Super chat there, like any
+  // tool switch); a tool whose surface does not run says why in the rail, never hidden (D16).
+  const lockNote = agentBound ? t('chat.modelPicker.lock.agent') : mode === 'super' && !pickTool ? t('chat.modelPicker.lock.super') : '';
   const lockOpen = t('chat.modelPicker.lock.open');
+  const pickerTools = usePickerTools(undefined, { addUnlisted: true, effort, modelConfig: claudeConfig, tools });
+  const unavailable = useMemo<Record<string, string> | undefined>(() => {
+    if (mode !== 'super') return undefined;
+    const out: Record<string, string> = {};
+    for (const x of pickerTools) {
+      if (sameTool(x.tool, session.tool, runtime ?? undefined)) continue;
+      const cap = capOf(x.tool, 'super', runtime ?? undefined);
+      if (cap.state === 'no') out[x.tool] = cap.why || t('chat.modelPicker.lock.super');
+    }
+    return Object.keys(out).length ? out : undefined;
+  }, [mode, pickerTools, session, runtime, t]);
   const toolPick = useMemo<ToolPick | undefined>(() => (pickTool || lockNote ? {
     current: session.tool,
-    tools: [claudeState(modelConfig), ...(codexInfo ? [codexState(codexInfo)] : []), ...(antigravityInfo ? [codexState(antigravityInfo)] : [])],
+    tools: pickerTools,
     onPick: (tool, picked) => pickTool?.(session.id, tool, picked),
     ...(lockNote ? { lock: { note: lockNote, openLabel: lockOpen } } : {}),
-  } : undefined), [pickTool, codexInfo, antigravityInfo, session, modelConfig, lockNote, lockOpen]);
+    ...(unavailable ? { unavailable } : {}),
+  } : undefined), [pickTool, pickerTools, session, lockNote, lockOpen, unavailable]);
 
   const paneProps: ComponentProps<typeof ChatPane> = {
     session,
@@ -171,7 +191,6 @@ function ChatPaneHostInner({
     onPermissionModeChange,
     mode,
     onModeChange,
-    onAgentPick: actions.pickAgent ? onAgentPick : undefined,
     toolPick,
     onHandoffToDevelop,
     onResume,
@@ -183,18 +202,23 @@ function ChatPaneHostInner({
     bare,
     agentBound,
     idlePlaceholder,
+    emptyHero,
     superMember,
     readOnly,
     aboveComposer,
     endSlot,
     sendVia,
     quietResume,
+    idleBypass,
     feed,
   };
   // A member's Super chat (mode super, bound to its member): that member's routine runs, live and
   // past, drawn in its conversation (useMemberRunFeed). Every other chat is exactly as before.
   const runMember = !feed && mode === 'super' ? chatAgentFor(session.claudeId) : '';
-  return runMember ? <MemberRunFeedPane member={runMember} {...paneProps} /> : <ChatPane {...paneProps} />;
+  const pane = runMember ? <MemberRunFeedPane member={runMember} {...paneProps} /> : <ChatPane {...paneProps} />;
+  // A normal chat's right panel (what its agent presented, its live browser). Always the same
+  // wrapper, so turning it on or off never remounts the pane.
+  return <ChatSidePanel session={session} enabled={mode !== 'super' && !bare && !readOnly}>{pane}</ChatSidePanel>;
 }
 
 /** The pane with its member's routine runs as its feed. A session's member never changes, so

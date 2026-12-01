@@ -1,19 +1,22 @@
 import {
   useEffect, useMemo, useRef, useState, useReducer, useCallback, useLayoutEffect,
-  type CSSProperties,
+  type CSSProperties, type ReactNode,
 } from 'react';
+import { shownQuestion } from '../../lib/questionText';
 import { createPortal, flushSync } from 'react-dom';
+import { BrandMark } from '../brand/BrandMark';
+import type { EmptyHero } from './chat/Banners';
 import './AgentTerminal.css';
 // The phone layer (`.agent-surface[data-mobile]`): the chat on a phone, in the new shell's frame.
 import './MobileChat.css';
-import { agentFileUrl, api, RequestError } from '../../api/client';
+import { agentFileUrl, api, RequestError, THUMB_LARGE } from '../../api/client';
 import { useVault, useApi, useInstanceEvent, emitInstance } from '../../context/VaultContext';
 import { uploadAgentFile } from '../../lib/agentDrop';
 import {
   createSession, currentZoom,
   type Capabilities, type Session, type SessionKind,
 } from './agentSession';
-import { FOCUS_FRAME_THROTTLE_MS, bindCrewTicket, createChatSession, type ChatSession, type ParkVerdict, type SuperSignal } from './chatSession';
+import { FOCUS_FRAME_THROTTLE_MS, bindCrewTicket, carryChatModelPick, createChatSession, noteChatModelPick, type ChatSession, type ParkVerdict, type SuperSignal } from './chatSession';
 import { publishSuperEventContext, publishSuperQuestions, publishSuperStage, slotCardItems, slotCardKey } from './super/superJobsStore';
 import { bringPatch, reopenBody, type KnownCard } from '../../lib/turnCards';
 import { usePhoneSuperQuestions } from './super/usePhoneSuperQuestions';
@@ -21,6 +24,7 @@ import { openMemberMirrors, openOwnerQuestions, sendToSuper, trimOwnerAnswers } 
 import { ChatPaneHost, type ChatSurfaceActions } from './ChatPaneHost';
 import { ChildTranscript } from './super/ChildTranscript';
 import { ParkedChat } from './ParkedChat';
+import { ChatLanding, type ChatLandingPick } from './ChatLanding';
 import { TeamJobConversation } from './super/TeamJobConversation';
 import type { TeamCard } from './super/TeamTile';
 import {
@@ -29,6 +33,7 @@ import {
   onAgentSettings, type AgentSettings, agentSurfaceSettings,
   readChatPermissionMode, writeChatPermissionMode,
   CHAT_PERMISSION_MODE_EVENT, type ChatPermissionMode, OPEN_AGENT_SURFACE_EVENT, AGENT_SURFACE_EXPANDED_EVENT,
+  savesDefault,
 } from '../../lib/agentSettings';
 import { deriveSessionStatus, rollupProject, type ProjectRollup, type SessionRow, type SessionStatusInfo } from './agentStatus';
 import { PaneFragment, type PaneActions } from './PaneFragment';
@@ -65,8 +70,9 @@ import { quotePath, FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { CHAT_MODE_ROWS, DEFAULT_CHAT_MODE, type ChatMode } from '../../lib/chatModes';
 import { bindChatAgent, chatAgentFor } from '../../lib/chatAgentBinding';
 import { bindChatTool, chatToolFor, OPEN_TOOL_CHAT_EVENT, type ChatTool, type OpenToolChatDetail } from '../../lib/chatToolBinding';
-import { TALK_TO_AGENT_EVENT, type TalkToAgentDetail } from '../../lib/talkToAgent';
+import { defaultToolId, findRuntimeTool, isDefaultTool, sameTool as sameRuntimeTool, toolLabel } from '../../lib/runtimeTools';
 import { useAgents, findAgent } from '../../hooks/useAgents';
+import { useWhiteboardList } from '../../hooks/useWhiteboards';
 import { preparePrompt, promptFitsInline, developKickoffPrompt, trainKickoffPrompt, initializerKickoffPrompt } from '../../lib/agentPrompt';
 import { agentCanSpawn } from '../../lib/agentReady';
 import {
@@ -77,8 +83,9 @@ import { ReadinessChecklist } from '../../pages/onboarding/ReadinessChecklist';
 import { clearPins } from '../../lib/pinStore';
 import { allDrafts, clearDraft, seedAllDrafts, subscribeAnyDrafts, type SavedDraft } from './chat/composerDrafts';
 import { traceRespawn, traceOrphan, clearOrphan, installRespawnTraceGlobal } from '../../lib/respawnTrace';
-import { addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, settleAttachment, stageUpload, trackUpload } from './chat/composerScratch';
-import { dataUrlBlob, pickBlock, pickChipName, type WebPick } from '../../lib/webPick';
+import { STAGE_UPLOAD_TIMEOUT_MS, addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, stageUpload } from './chat/composerScratch';
+import { stageElementChip } from './chat/elementChip';
+import type { WebPick } from '../../lib/webPick';
 import { deliverToChat, postToSession } from './chat/postToSession';
 import { parseChatActions } from './chat/chatActions';
 import { Glyph, Notice } from './chat/Notice';
@@ -97,18 +104,26 @@ import { PhoneBagNote } from '../handsfree/phone/PhoneBagNote';
 import { MAC_MODE_ENDED_EVENT, type LiveChatWire, type LiveChatsWire, type SuperChatWire, type SuperJobWire } from '../handsfree/macContract';
 import { isSuperMirrorId, rememberSuperMirrorIds } from './superMirrorIds';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
+import { clearPending } from '../handsfree/phone/phoneRecord';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { dropSurveyDraftsFor } from './chat/surveyDrafts';
 import { isLightMode } from '../../lib/lightMode';
 import { onWindowActivity, useWindowActivity } from '../../lib/windowActivity';
 import { MAX_FILMSTRIP, groupPresentCards, readSuperStateView, type MemberCardRef, type PadStatus, type SuperDigestWire, type SuperId, type SuperQueueItem, type SuperStateView } from '../../lib/superTypes';
 import { MAIN_SUPER, dropSuperRecords, readSuperRecord, subscribeSuperRecords, superIdOf, useVaultSuperRecords, writeSuperRecord, type SuperRecordUpdate } from './super/superRecordStore';
-import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, newRoutineCardId, memberSuperId, memberSuperSpawn, openMemberSuper, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
-import { useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
+import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, withMissingMemberCards, newRoutineCardId, memberSuperId, memberSuperSpawn, openMemberSuper, readMemberHeld, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
+import { heldUntilPolled, NO_HELD_IDS, useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
-import { MemberCardBody } from './super/MemberCardBody';
+import { MemberCardBody, memberEditTarget, type MemberEdit } from './super/MemberCardBody';
+import { useMemberEdit } from '../aiteam/member/MemberEditProvider';
+import { MemberLearned } from '../aiteam/member/MemberLearned';
+import { useTeamListInset } from '../aiteam/teamListInset';
+import { MemberProfile, MemberRoutines } from '../aiteam/member/MemberProfile';
+import { GLOBAL_TEAM_VAULT, requestOpenAgents } from '../../lib/openAgents';
+import { memberDrafts, memberKey } from './super/memberDrafts';
+import type { MemberCardVariant } from './super/MemberStage';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { cardTitle } from './super/superTitles';
 import type { SurveyRead } from './chat/SurveyCard';
@@ -133,6 +148,10 @@ import type { HomeRow } from './phoneHome';
 import { arrivalCovers, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
 const NO_JOBS: readonly SuperJobWire[] = [];
+/** The first-read refusals the offer line words (C17); any other reads 'other'. */
+const FIRST_READ_REASONS = new Set(['limited', 'claude_not_ready', 'cap_full', 'super_off', 'in_flight']);
+/** How often a "Reading started" with no child seen yet asks whether the start really opened. */
+const FIRST_READ_RECHECK_MS = 10_000;
 
 /**
  * Per session, the open permission and refusal items its own chat card answers, with the record
@@ -162,8 +181,6 @@ export function sessionGrantViews(
 /** Open items each member has in main's record (its mirrors and its routines), for the side
  *  menu's count. Rides the drawer's surface event beside the documented fields. */
 export type DrawerSurfaceWithWaits = DrawerSurfaceState & { memberWaits?: Record<string, number> };
-/** The new shell opens its first project on Chat once per window (6b), not on every switch. */
-let openedOnRestoreThisWindow = false;
 /** The window was opened to land a link (`&open=`, `openVaultWindow`): its page wins over Chat.
  *  Read from `lib/windowLaunch`, because `App.tsx` takes `&open=` off the URL at load. */
 const openedForLink = wasOpenedForLink;
@@ -175,10 +192,12 @@ function holdSidebarCollapsed(instanceId: string, on: boolean): void {
 }
 import type { PendingQuestion } from './chatSession';
 import { superAllow } from './super/superAllow';
+import { chatRestoreDone, markChatRestoreDone } from '../../lib/chatRestoreOpen';
 import { HandoverButton } from './super/HandoverButton';
-import { SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
+import { DockMemberWho, DockSuperSwitch, SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
 import { SuperDock } from './super/SuperDock';
-import { SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldMounted, type SuperPageSendDetail } from '../../lib/superPageBridge';
+import { SUPER_PAGE_MEMBER_EVENT, SUPER_PAGE_MEMBER_SHOW_EVENT, SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldBox, writeTracked, type MemberSendRefusal, type SuperPageMemberDetail, type SuperPageSendDetail } from '../../lib/superPageBridge';
+import { hostSuperRelay } from '../../lib/superWindowRelay';
 import { chatWindowPanes, pageCorner, sessionHome, superLanding, superOwnedIds, superPaneReattach, superRowMarks, busyChildren } from './super/sessionHome';
 import { JobBar } from './super/JobBar';
 import { ownerRowKind, publishSessionGrantItems, type SessionGrantItems } from './super/ownerAnswer';
@@ -191,16 +210,18 @@ import type { Page } from '../layout/Sidebar';
 import type { TerminalRowItem } from './super/TerminalsRow';
 import {
   actionGeneration, adoptionBody, cardReference, headAlarmOnce, childMarks, DELEGATE_MARK_GRACE_MS, delegateArgs, delegateExpired, delegateMarkUntil, endedChildIds, hasOwnKey,
-  bandCount, bandHead, homedSessions, isSuperSession, markedChildren, withAboutTask, needsOwner, ownerQueueCount, placeDelegatedChild, queueHead, shouldRecap, shownChild, ownerAnswerPicks, superAnswerPicks, superWindowRefusal, terminalTabs,
+  bandCount, bandHead, homedSessions, isSuperSession, markedChildren, withAboutTask, memberOwnTalk, needsOwner, ownerQueueCount, superQueueHead, placeDelegatedChild, queueHead, shouldRecap, shownChild, ownerAnswerPicks, superAnswerPicks, superWindowRefusal, terminalTabs,
   SUPER_CHILD_VERBS, windowTabsFor, type HandoverTab, type SuperCaller, type SuperSendTarget,
   linkOpensSuperStage, superStageOfLink, presenceChatId, leanMcpFor, agendaAboutBlock, agendaRefName, type AgendaRow,
-  freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
-  cardSelectionBlock, selectionQuote, plainJobName,
+  boardPillLift, dockActiveSuper, freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
+  cardSelectionBlock, selectionQuote, plainJobName, unopenedChildren,
 } from './super/superHandover';
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
-import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
+import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, postPanelBrowser, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
+import { panelBrowserWiring } from './super/panelBrowserWiring';
+import { postChatBrowser } from './chat/chatPanelStore';
 import { fetchRemoteStage, postRemoteLayout, remoteLayoutPatch, remoteStageState } from './super/remoteStage';
 import { useRemoteStage } from './super/useRemoteStage';
 import { usePhoneChatNav } from './usePhoneChatNav';
@@ -295,6 +316,13 @@ interface SessionMeta {
 /** A fresh Claude conversation UUID for a new tab. `crypto.randomUUID()` works on the
  *  loopback (secure-context) origin; the manual RFC-4122-shaped fallback only fires if
  *  it's ever unavailable, so a tab always has a resumable id. */
+/** A new conversation id that carries an explicit model pick ('' = none: a plain new id). */
+function pickedClaudeId(model: string): string | undefined {
+  if (!model) return undefined;
+  const id = newClaudeId();
+  noteChatModelPick(id, model);
+  return id;
+}
 function newClaudeId(): string {
   try { return crypto.randomUUID(); } catch { /* fall through */ }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -389,8 +417,8 @@ interface SavedMeta {
   mode?: ChatMode;
   /** The agent this chat tab speaks as. Mirrors the server's `SavedMeta.agent`. */
   agent?: string;
-  /** The tool this chat runs on when it is not Claude. Mirrors the server's `SavedMeta.tool`. */
-  tool?: 'codex' | 'antigravity';
+  /** The tool this chat runs on when it is not the default one (its wire id). Mirrors the server's `SavedMeta.tool`. */
+  tool?: string;
   /** 0-based index of the pane this tab sat in, left to right. Absent on legacy rosters →
    *  pane 0, which is exactly the single-pane restore this surface used to do unconditionally. */
   pane?: number;
@@ -421,6 +449,8 @@ interface SavedSurface {
   drafts?: Record<string, SavedDraft>;
   /** The project's named chat windows (W3, D8); absent from a server before windows. */
   windows?: SavedWindowMeta[];
+  /** Every session a member Super holds, read with the tabs (absent from an older server). */
+  memberHeld?: string[];
 }
 
 /**
@@ -512,6 +542,9 @@ function carryQueueInto(next: ChatSession, held: string[], queued: { texts: stri
 /** How long a chat link waits for the surface's capabilities, settings and saved roster
  *  before acting on what it has, and how often it looks. */
 const LINKED_SESSION_WAIT_MS = 8_000;
+/** How long the phone's delivered text waits for its chat to open and go idle (D19). */
+const DELIVER_WAIT_MS = 90_000;
+const DELIVER_POLL_MS = 500;
 /** On top of that wait, the longest a drawer arrival may stand before the wait gives up. */
 const ARRIVAL_SLACK_MS = 12_000;
 /** How long a fresh chat tries to take the keys while its pane lands (about a second). */
@@ -540,7 +573,7 @@ function tunnelSettings(raw: AgentSettings): AgentSettings {
 /** What owns Esc over a filtered Super chat: a menu, a picker, a viewer, a drag on the stage. */
 const ESC_OWNERS = [
   '.agent-new-menu', '.agent-tab-menu', '.image-viewer', '.pdf-viewer', '.fullscreen-overlay', '.quest-receipt-scrim',
-  '.chat-cmp-ref-pop', '.chat-find', '.mm-scrim', '.ns-team-list', '.aid-scrim', '.app-popup-scrim',
+  '.chat-cmp-ref-pop', '.chat-find', '.tw-window', '.ns-team-list', '.aid-scrim', '.app-popup-scrim',
   '.super-group-panel', '.super-size-menu', '.super-add-menu', '.super-surface[data-presenting]',
   '.super-surface[data-dragging]', '[data-resizing]', '.phone-agenda-layer', '.ns-menu',
   '.super-zoom[data-inspect]', '[data-testid="super-zoom-clear-ask"]', '.cmd-modal', '.agenda-menu', '.agenda-detail--float', '.agenda-pop',
@@ -564,11 +597,17 @@ function threadEscSid(): string | null {
   return null;
 }
 
-export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
+/** The surface's own entrances (AgentTerminal.css): the dock zoom, and the new shell's page-in. */
+const ENTRANCES = new Set(['agent-surface-zoom-in', 'agent-surface-page-in']);
+
+export function AgentSurface({ stageBesideDrawer = false, arrival = null, memberOnly = null }: {
   /** New shell: the drawer click this project lands on, known from its first render. */
   arrival?: PendingDrawerIntent | null;
   /** The new shell's chat drawer stands beside this surface: the Super stage leans right. */
   stageBesideDrawer?: boolean;
+  /** The Global team window (plan ekip-penceresi-v2, C6): members only. No main Super, no plain
+   *  panes; every fall back to them asks the window to land on a member instead (Decision 8). */
+  memberOnly?: { onNoMember(): void } | null;
 } = {}) {
   // Which project this surface belongs to. Every session it spawns, every file it uploads and
   // the checklist bridge it registers are bound to THIS vault — one window holds several live
@@ -586,6 +625,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // pinned to. `/agent/capabilities` and `/agent/session-model` stay on the singleton: they are
   // agnostic (machine-level facts / keyed by claudeId), same answer for every instance.
   const scopedApi = useApi();
+  // The Super panel's browser route (W3): stable, since the Browser tab watches per `call`.
+  const panelBrowserCall = useCallback((b: Record<string, unknown>) => postPanelBrowser(scopedApi, b), [scopedApi]);
   // The whole surface is mounted once (App.tsx) and toggled between a hidden state and
   // a fullscreen overlay by this local flag. Sessions live in the detached-DOM garage
   // either way, so toggling `expanded` NEVER remounts xterm/WebSocket/PTY.
@@ -610,9 +651,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // safety timeout for reduced-motion, where no animation event fires) then hides it.
   const [closing, setClosing] = useState(false);
   const wasExpanded = useRef(false);
+  // Tek-kenar delta 3: a project prepared out of sight collapses without the zoom-out (nobody
+  // would see it, and the gate would wait for it).
+  const activeForMotionRef = useRef(isActive);
+  activeForMotionRef.current = isActive;
   useEffect(() => {
     if (expanded) { setClosing(false); wasExpanded.current = true; return; }
     if (!wasExpanded.current) return;
+    if (!activeForMotionRef.current) { wasExpanded.current = false; setClosing(false); return; }
     setClosing(true);
     const t = window.setTimeout(() => setClosing(false), 400);
     return () => window.clearTimeout(t);
@@ -896,6 +942,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // nothing on desktop, so a reload never paints the old stack before the pill.
   const [superKnown, setSuperKnown] = useState(false);
   const [superDockOpen, setSuperDockOpen] = useState(false);
+  // The member the dock window was opened on from a page (plan tahta-uye-sohbet M2): outside the
+  // Chat screen the active super is main, except this held member while the window is open.
+  const [dockMemberHold, setDockMemberHold] = useState<SuperId | null>(null);
+  const dockMemberHoldRef = useRef<SuperId | null>(dockMemberHold);
+  dockMemberHoldRef.current = dockMemberHold;
   // The dock's slot is a callback ref: a new element re-runs the placement (like superSlotEpoch).
   const [dockSlotEpoch, bumpDockSlot] = useReducer((x: number) => x + 1, 0);
   const dockSlotRef = useRef<HTMLDivElement | null>(null);
@@ -907,6 +958,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const superDockPillRef = useRef<HTMLButtonElement | null>(null);
   // The stage's own "show this child beside the agenda", written by SuperSurface every render.
   const stageShowChild = useRef<StageShowChild | null>(null);
+  // The page (Yön 2) shows a job in its own window-local tab, never through the server's view:
+  // SuperSurface reports the child it shows there (null = none; the whole value null = not the
+  // page), and that child is the one homed in the shown slot; a job tab's (`write`) gets a composer.
+  const [pageShown, setPageShown] = useState<{ cid: string | null; write: boolean } | null>(null);
+  const onPageShown = useCallback((next: { cid: string | null; write: boolean } | null) => {
+    setPageShown((prev) => (prev === null ? next === null : next !== null && prev.cid === next.cid && prev.write === next.write) ? prev : next);
+  }, []);
   // Read by every chat `spawn` creates, so a respawned Super Agent (an account switch, a
   // resume) keeps its wiring: the handlers are refs, rebuilt every render below.
   // `superId`: the super the frame is for (absent = main), on the frame or in its args.
@@ -926,7 +984,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // window holds a member's record only once it opens that member, so the server's list of what
   // every member Super holds joins in: a restored tab of a member's helper is never a chat-window
   // tab (field 2026-11-18, a global member's helper after a reload).
-  const memberHeld = useMemberHeldSessions(scopedApi, vault, !!caps?.desktop && !isMacPhoneSurface());
+  const memberHeldPolled = useMemberHeldSessions(scopedApi, vault, !!caps?.desktop && !isMacPhoneSurface());
+  // The same list as the roster read brought it, set in the batch that restores the tabs: until
+  // the poll first answers (a reopen whose server is still reconnecting) it is the only one there
+  // is, and without it every restored member helper drew in a chat window (field 2026-11-29).
+  const [rosterHeld, setRosterHeld] = useState<readonly string[]>(NO_HELD_IDS);
+  const memberHeld = heldUntilPolled(memberHeldPolled, rosterHeld);
   const superOwned = useMemo(() => {
     const ids = superOwnedIds(null, superDelegated);
     for (const r of vaultSupers) for (const id of superOwnedIds(r.record)) ids.add(id);
@@ -1037,14 +1100,23 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // True once the saved roster has been fetched (or the fetch failed/was empty). Gates
   // the persist effect so a pre-hydrate render can't PUT [] and clobber the saved names.
   const hydratedRef = useRef(false);
-  // Bumped on every saved-draft change, so the roster PUT below (which carries each chat tab's
-  // drafts) re-runs: what is typed in a box has to reach disk without waiting for a tab change.
-  const [draftsRev, setDraftsRev] = useState(0);
+  // The roster PUT below, as the function of the newest render, and its one debounce timer. A
+  // saved-draft change (every keystroke) schedules it through these and never through state:
+  // what is typed has to reach disk without waiting for a tab change, but a key must not
+  // re-render this whole surface to get there (measured: scripts/verify/app-smooth.mjs).
+  const saveRosterRef = useRef<() => void>(() => {});
+  const rosterSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleRosterSave = useCallback(() => {
+    if (!hydratedRef.current) return;
+    if (rosterSaveTimerRef.current !== null) clearTimeout(rosterSaveTimerRef.current);
+    rosterSaveTimerRef.current = setTimeout(() => { rosterSaveTimerRef.current = null; saveRosterRef.current(); }, 400);
+  }, []);
+  useEffect(() => () => { if (rosterSaveTimerRef.current !== null) clearTimeout(rosterSaveTimerRef.current); }, []);
   // True once a roster GET has answered and its drafts are seeded. Until then a PUT OMITS the
   // map, which the server reads as "keep what is stored": a launch whose GET failed must not
   // overwrite the file's drafts with this run's empty store.
   const draftsLoadedRef = useRef(false);
-  useEffect(() => subscribeAnyDrafts(() => setDraftsRev((n) => n + 1)), []);
+  useEffect(() => subscribeAnyDrafts(scheduleRosterSave), [scheduleRosterSave]);
   // The roster generation the last GET answered (`baseGeneration` of every PUT). A PUT based on
   // an older one is refused (409 `roster_stale`) and this surface re-hydrates instead.
   const rosterGenRef = useRef<number | undefined>(undefined);
@@ -1427,6 +1499,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // Gated on `settingsReady` so the restore-past-tabs preference is the real server value:
   // if the user turned "Reopen past tabs" OFF, we mark hydrated and skip the restore
   // entirely (a clean start), while still enabling the persist effect below.
+  // A machine where Chat cannot restore at all (no claude CLI, Terminal chosen without node-pty):
+  // the restore below never runs, so the page held under the window's first Chat
+  // (useCoveredPageHold.ts) is told at once that no Chat comes.
+  useEffect(() => {
+    if (!isActive) return;
+    if (capsError) { markChatRestoreDone(false); return; }
+    if (caps === null || !settingsReady) return;
+    if (!(caps.embeddedTerminal || (caps.claudeCli && agentSettings.chatView))) markChatRestoreDone(false);
+  }, [isActive, caps, capsError, settingsReady, agentSettings.chatView]);
+
   useEffect(() => {
     // Chat needs only the claude CLI, not node-pty (agent-terminal.ts's `embeddedTerminal`
     // gate) — a saved chat tab must still restore on a node-pty-broken machine, so this gate
@@ -1442,6 +1524,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       try {
         const res = await scopedApi.get<SavedSurface>('/agent/sessions');
         if (!cancelled) rosterGenRef.current = generationOf(res);
+        // The phone keeps its own rule (no poll either): a member mirror it opens is its tab.
+        if (!cancelled && !isMacPhoneSurface()) setRosterHeld(readMemberHeld(res));
         // Saved drafts come back REGARDLESS of "Reopen past tabs", like the permission mode: a
         // draft is text the user wrote, keyed by conversation and never by tab, so a chat
         // reopened later from Past chats (or the Super Agent) finds it waiting — and every PUT
@@ -1749,108 +1833,109 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // captured too. `minimized`/`size` are inert defaults kept only for persisted-format
   // compatibility; `pane`/`active`/`activePane` are the live ones that carry the placement.
   // Best-effort: a failed PUT just means this change isn't mirrored.
-  useEffect(() => {
-    if (!hydratedRef.current) return;
+  const saveRoster = () => {
+    if (!hydratedRef.current) return; // a re-hydrate started: never send the stale payload
     const liveChatLaunch = (id: string): ChatLaunch | null => {
       const live = sessions.current.get(id);
       if (!live || live.kind !== 'chat') return null;
       const chat = live as ChatSession;
       return chatLaunch(modelForSession(chat), effortForSession(chat), chat.accountId);
     };
-    const handle = setTimeout(() => {
-      if (!hydratedRef.current) return; // a re-hydrate started: never send the stale payload
-      // The layout, flattened to what survives a relaunch: which pane (by POSITION, since pane
-      // ids are minted per page load and mean nothing tomorrow) and which tab was visible in
-      // it. A session in no pane — minimized — has no placement and defaults to pane 0 on the
-      // way back in, which is where a restored-from-nothing tab has always gone.
-      const paneOf = new Map<string, number>();
-      const activeTabs = new Set<string>();
-      const windowOf = new Map<string, string>();
-      let activePaneIndex = -1;
-      // Sent only once this surface knows the project's windows (the first read seeded them, or
-      // the owner made one): a surface that never read them must not replace the stored names.
-      let windowsOut: SavedWindowMeta[] | undefined;
-      if (windowed) {
-        // Every window's panes, window after window, ONE index across the surface: an app from
-        // before windows still lays each tab out in its own pane (D8).
-        const sp = savePlacement(chatWindows, { panes, activePaneId }, sessionList);
-        sp.placement.forEach((at, sid) => {
-          windowOf.set(sid, at.window);
-          if (at.pane !== undefined) paneOf.set(sid, at.pane);
-          if (at.active) activeTabs.add(sid);
-        });
-        activePaneIndex = sp.activePane ?? -1;
-        if (windowsKnownRef.current) windowsOut = sp.windows;
-      } else {
-        panes.forEach((p, i) => {
-          p.tabs.forEach((t) => paneOf.set(t, i));
-          if (p.active) activeTabs.add(p.active);
-        });
-        activePaneIndex = panes.findIndex((p) => p.id === activePaneId);
-        // Classic hands every tab back to the window it came from, and sends no `windows` at all:
-        // absence keeps the stored list exactly, each window's focused pane included.
-        for (const m of sessionList) windowOf.set(m.id, classicHomeRef.current.get(m.claudeId) ?? chatWindows.list[0]?.id ?? DEFAULT_WINDOW_ID);
-        windowsOut = undefined;
-      }
-      // The window on screen's tabs first: an app from before W3 keeps only the first 20 entries
-      // (its MAX_SESSIONS), so a downgrade past 20 tabs keeps the ones the owner was looking at.
-      const shownFirst = (m: SessionMeta) => (windowOf.get(m.id) === chatWindows.activeId ? 0 : 1);
-      const payload = {
-        // The remembered permission mode rides with the roster: same per-vault, machine-local,
-        // gitignored file, and the same reason for being server-side at all (localStorage dies
-        // with the launch's loopback port). Sent on every roster write, so the value on disk
-        // is always the one this surface is actually running under.
-        chatPermissionMode,
-        // Every conversation's saved drafts, not only the open tabs' (composerDrafts.ts).
-        ...(draftsLoadedRef.current ? { drafts: allDrafts(vault) } : {}),
-        ...(activePaneIndex >= 0 ? { activePane: activePaneIndex } : {}),
-        ...(windowsOut ? { windows: windowsOut } : {}),
-        sessions: [...[...sessionList].sort((a, b) => shownFirst(a) - shownFirst(b))
-          .filter((m) => m.kind !== 'shell')
-          // The Super Agent is never a tab, so it is never saved as one: a relaunch after
-          // take-back shows no super tab, and a reload while handed over rebinds it by id.
-          .filter((m) => !isSuperSession(m, superStateRef.current?.session))
-          .map((m) => ({
-            title: m.title, kind: m.kind, bypass: m.bypass, minimized: false, size: 1, sessionId: m.claudeId,
-            ...(paneOf.has(m.id) ? { pane: paneOf.get(m.id) } : {}),
-            ...(activeTabs.has(m.id) ? { active: true } : {}),
-            ...(windowOf.has(m.id) ? { window: windowOf.get(m.id) } : {}),
-            ...(m.titleByAgent ? { titleByAgent: true } : {}),
-            // Only carried for automation tabs — the server's `coerceMeta` drops it for
-            // every other kind anyway, but there's no reason to send it otherwise.
-            ...(m.kind === 'automation' && m.automation ? { automation: m.automation } : {}),
-            // Same rule for the chat mode: it means nothing on a shell or a terminal agent,
-            // and `coerceMeta` keeps it only alongside `kind: 'chat'`. Basic is the absent
-            // state on BOTH sides, so a plain chat tab's payload is unchanged.
-            ...(m.kind === 'chat' && m.mode && m.mode !== DEFAULT_CHAT_MODE ? { mode: m.mode } : {}),
-            ...(m.kind === 'chat' && m.agent ? { agent: m.agent } : {}),
-            ...(chatToolFor(m.claudeId) ? { tool: chatToolFor(m.claudeId) } : {}),
-            // The model, effort and account it runs on, so a relaunch resumes it on them: a
-            // running chat's own, else (dormant, parked) the ones its Resume will use.
-            // A relaunch-parked Super child has an empty `parked` beside its `launch`: each field
-            // falls back to the launch's, as its Resume does, so a save never erases them.
-            ...savedChatLaunch(m.kind, liveChatLaunch(m.id), dormantLaunch(m.parked, m.launch)),
-          })),
-          ...carriedUnrestored(unrestoredRef.current, new Set(sessionList.map((m) => m.claudeId)))],
-      };
-      // `baseGeneration` = the last GET's; a 409 roster_stale re-hydrates and never re-sends
-      // this body; anything else stays best-effort (rosterRehydrate.ts `putOutcome`).
-      const settle = (o: ReturnType<typeof putOutcome>) => {
-        if (o.kind === 'adopt' && o.generation !== undefined) rosterGenRef.current = o.generation;
-        else if (o.kind === 'rehydrate') rehydrateRoster();
-      };
-      void scopedApi.put<unknown>('/agent/sessions', withBaseGeneration(payload, rosterGenRef.current)).then(
-        (body) => settle(putOutcome({ ok: true, body })),
-        (err: unknown) => settle(putOutcome(err instanceof RequestError ? { ok: false, status: err.status, code: err.code } : { ok: false, status: 0, code: '' })),
-      );
-    }, 400);
-    return () => clearTimeout(handle);
+    // The layout, flattened to what survives a relaunch: which pane (by POSITION, since pane
+    // ids are minted per page load and mean nothing tomorrow) and which tab was visible in
+    // it. A session in no pane — minimized — has no placement and defaults to pane 0 on the
+    // way back in, which is where a restored-from-nothing tab has always gone.
+    const paneOf = new Map<string, number>();
+    const activeTabs = new Set<string>();
+    const windowOf = new Map<string, string>();
+    let activePaneIndex = -1;
+    // Sent only once this surface knows the project's windows (the first read seeded them, or
+    // the owner made one): a surface that never read them must not replace the stored names.
+    let windowsOut: SavedWindowMeta[] | undefined;
+    if (windowed) {
+      // Every window's panes, window after window, ONE index across the surface: an app from
+      // before windows still lays each tab out in its own pane (D8).
+      const sp = savePlacement(chatWindows, { panes, activePaneId }, sessionList);
+      sp.placement.forEach((at, sid) => {
+        windowOf.set(sid, at.window);
+        if (at.pane !== undefined) paneOf.set(sid, at.pane);
+        if (at.active) activeTabs.add(sid);
+      });
+      activePaneIndex = sp.activePane ?? -1;
+      if (windowsKnownRef.current) windowsOut = sp.windows;
+    } else {
+      panes.forEach((p, i) => {
+        p.tabs.forEach((t) => paneOf.set(t, i));
+        if (p.active) activeTabs.add(p.active);
+      });
+      activePaneIndex = panes.findIndex((p) => p.id === activePaneId);
+      // Classic hands every tab back to the window it came from, and sends no `windows` at all:
+      // absence keeps the stored list exactly, each window's focused pane included.
+      for (const m of sessionList) windowOf.set(m.id, classicHomeRef.current.get(m.claudeId) ?? chatWindows.list[0]?.id ?? DEFAULT_WINDOW_ID);
+      windowsOut = undefined;
+    }
+    // The window on screen's tabs first: an app from before W3 keeps only the first 20 entries
+    // (its MAX_SESSIONS), so a downgrade past 20 tabs keeps the ones the owner was looking at.
+    const shownFirst = (m: SessionMeta) => (windowOf.get(m.id) === chatWindows.activeId ? 0 : 1);
+    const payload = {
+      // The remembered permission mode rides with the roster: same per-vault, machine-local,
+      // gitignored file, and the same reason for being server-side at all (localStorage dies
+      // with the launch's loopback port). Sent on every roster write, so the value on disk
+      // is always the one this surface is actually running under.
+      chatPermissionMode,
+      // Every conversation's saved drafts, not only the open tabs' (composerDrafts.ts).
+      ...(draftsLoadedRef.current ? { drafts: allDrafts(vault) } : {}),
+      ...(activePaneIndex >= 0 ? { activePane: activePaneIndex } : {}),
+      ...(windowsOut ? { windows: windowsOut } : {}),
+      sessions: [...[...sessionList].sort((a, b) => shownFirst(a) - shownFirst(b))
+        .filter((m) => m.kind !== 'shell')
+        // The Super Agent is never a tab, so it is never saved as one: a relaunch after
+        // take-back shows no super tab, and a reload while handed over rebinds it by id.
+        .filter((m) => !isSuperSession(m, superStateRef.current?.session))
+        .map((m) => ({
+          title: m.title, kind: m.kind, bypass: m.bypass, minimized: false, size: 1, sessionId: m.claudeId,
+          ...(paneOf.has(m.id) ? { pane: paneOf.get(m.id) } : {}),
+          ...(activeTabs.has(m.id) ? { active: true } : {}),
+          ...(windowOf.has(m.id) ? { window: windowOf.get(m.id) } : {}),
+          ...(m.titleByAgent ? { titleByAgent: true } : {}),
+          // Only carried for automation tabs — the server's `coerceMeta` drops it for
+          // every other kind anyway, but there's no reason to send it otherwise.
+          ...(m.kind === 'automation' && m.automation ? { automation: m.automation } : {}),
+          // Same rule for the chat mode: it means nothing on a shell or a terminal agent,
+          // and `coerceMeta` keeps it only alongside `kind: 'chat'`. Basic is the absent
+          // state on BOTH sides, so a plain chat tab's payload is unchanged.
+          ...(m.kind === 'chat' && m.mode && m.mode !== DEFAULT_CHAT_MODE ? { mode: m.mode } : {}),
+          ...(m.kind === 'chat' && m.agent ? { agent: m.agent } : {}),
+          ...(chatToolFor(m.claudeId) ? { tool: chatToolFor(m.claudeId) } : {}),
+          // The model, effort and account it runs on, so a relaunch resumes it on them: a
+          // running chat's own, else (dormant, parked) the ones its Resume will use.
+          // A relaunch-parked Super child has an empty `parked` beside its `launch`: each field
+          // falls back to the launch's, as its Resume does, so a save never erases them.
+          ...savedChatLaunch(m.kind, liveChatLaunch(m.id), dormantLaunch(m.parked, m.launch)),
+        })),
+        ...carriedUnrestored(unrestoredRef.current, new Set(sessionList.map((m) => m.claudeId)))],
+    };
+    // `baseGeneration` = the last GET's; a 409 roster_stale re-hydrates and never re-sends
+    // this body; anything else stays best-effort (rosterRehydrate.ts `putOutcome`).
+    const settle = (o: ReturnType<typeof putOutcome>) => {
+      if (o.kind === 'adopt' && o.generation !== undefined) rosterGenRef.current = o.generation;
+      else if (o.kind === 'rehydrate') rehydrateRoster();
+    };
+    void scopedApi.put<unknown>('/agent/sessions', withBaseGeneration(payload, rosterGenRef.current)).then(
+      (body) => settle(putOutcome({ ok: true, body })),
+      (err: unknown) => settle(putOutcome(err instanceof RequestError ? { ok: false, status: err.status, code: err.code } : { ok: false, status: 0, code: '' })),
+    );
+  };
+  // Committed renders only: a render React throws away never becomes what the timer sends.
+  useLayoutEffect(() => { saveRosterRef.current = saveRoster; });
+  useEffect(() => {
+    scheduleRosterSave();
     // `panes`/`activePaneId`/`chatPermissionMode` join the roster in the deps because they are
     // now part of what is persisted — a split, a tab drag or a permission change has to reach
     // disk, and the 400ms debounce is what keeps a drag from writing once per frame.
     // `modelForSession`/`effortForSession` too: a model or effort picked on a running chat is
-    // part of what a relaunch resumes it on.
-  }, [sessionList, panes, activePaneId, chatPermissionMode, scopedApi, rehydrateRoster, modelForSession, effortForSession, draftsRev, chatWindows, windowed]);
+    // part of what a relaunch resumes it on. Saved drafts schedule the same save themselves.
+  }, [sessionList, panes, activePaneId, chatPermissionMode, scopedApi, rehydrateRoster, modelForSession, effortForSession, chatWindows, windowed, scheduleRosterSave]);
 
   // ── Session actions ────────────────────────────────────────────────────────
   // claudeId omitted → a fresh conversation (new UUID via `--session-id`); provided with
@@ -1921,6 +2006,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       // The phone's Super conversation is a mirror in an ordinary chat mode: told here, on every
       // spawn of it, that it shows the Super (reply strips, groups, the ↩ chip).
       const mirror = mode !== 'super' && isSuperMirrorId(cid);
+      // Eco Plus: the spawn never decides the model's source. Only a pick event writes one
+      // (`noteChatModelPick`: the picker, a composer model changed on purpose, an explicit
+      // `--model`); every other model this conversation gets is `saved` (agentSettings
+      // `chatModelSource`). The Super is always its saved model, decided on the server.
       const cs = createChatSession(vault ?? '', effectiveBypass, bumpStatus, cid, resume, chatModel, chatEffort, initialPrompt, promptToken, deferPrompt, mode, accountId, origin, null, reattach, lean, mirror);
       cs.applyZoom(currentZoom());
       sessions.current.set(cs.id, cs);
@@ -2014,7 +2103,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     return home ? showWindow(home) : null;
   }, [showWindow]);
 
-  const spawnAndRegister = useCallback((kind: SessionKind, launch?: { bypass: boolean; explicitBypass: true }, forceTool: '' | 'codex' | 'antigravity' = '') => {
+  const spawnAndRegister = useCallback((kind: SessionKind, launch?: { bypass: boolean; explicitBypass: true }, forceTool: ChatTool = '', pick?: ChatLandingPick) => {
     // A new agent inherits the user's CLI defaults (model/effort from ~/.claude/settings.json);
     // the picker then reflects and can change them per agent. Nothing is forced at launch.
     // A new CHAT starts in Basic — there is deliberately no remembered mode default (the mode
@@ -2025,16 +2114,25 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // A plain new chat opens on the default tool when that tool can run. An unknown state (the
     // list not read yet) trusts the setting: the server says why, should it refuse.
     const defaults = agentSettingsRef.current;
-    const codexInfo = agentToolsRef.current?.find((t) => t.tool === 'codex');
-    const onCodex = forceTool === 'codex' || (!launch && kind === 'chat' && defaults.chatDefaultTool === 'codex' && (codexInfo?.ready ?? true));
-    const onAntigravity = forceTool === 'antigravity';
-    const codexId = onCodex || onAntigravity ? newClaudeId() : undefined;
-    if (codexId) bindChatTool(codexId, onAntigravity ? 'antigravity' : 'codex');
+    // The tool: the one the caller forced, else (a plain new chat) the saved default tool.
+    const savedTool = !launch && kind === 'chat' ? defaults.chatDefaultTool : '';
+    const savedInfo = savedTool ? agentToolsRef.current?.find((t) => sameRuntimeTool(t.tool, savedTool)) : undefined;
+    const otherTool = !isDefaultTool(forceTool) ? forceTool
+      : savedTool && (savedInfo?.ready ?? true) ? savedTool : '';
+    const codexId = otherTool ? newClaudeId() : undefined;
+    if (codexId) bindChatTool(codexId, otherTool);
+    // A saved tool's own model and effort ride `codexDefaultModel`/`codexDefaultEffort`; a tool the
+    // setting does not keep starts on its account's own.
+    const own = savesDefault(otherTool) ? { model: defaults.codexDefaultModel, effort: defaults.codexDefaultEffort } : { model: '', effort: '' };
     const s = launch
       ? spawn(launch.bypass, undefined, false, kind, '', '', true, '', false, '', true)
       : codexId
-        ? spawn(bypass, codexId, false, 'chat', '', onAntigravity ? '' : defaults.codexDefaultModel, true, '', false, onAntigravity ? '' : defaults.codexDefaultEffort)
-        : spawn(bypass, undefined, false, kind);
+        // A landing pick's mode carries over; its model and effort are the default tool's, so this tool keeps its own.
+        ? spawn(bypass, codexId, false, 'chat', '', own.model, true, '', false, own.effort, false, pick?.mode ?? DEFAULT_CHAT_MODE)
+        : pick && kind === 'chat'
+          // The Chat page's landing (ChatLanding): what the owner picked before the chat existed.
+          ? spawn(bypass, pickedClaudeId(pick.chosenModel), false, 'chat', '', pick.chosenModel, true, '', false, pick.effort, false, pick.mode, pick.accountId)
+          : spawn(bypass, undefined, false, kind);
     // Gated by its only callers: `addSession` and `addSplitSession` pass admitTab() first.
     setSessionList((prev) => [...prev, {
       id: s.id, title: titleFor(s), kind: s.kind, bypass: s.bypass, claudeId: s.claudeId,
@@ -2045,10 +2143,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
 
   // Add a session as a TAB of the action-focused pane (⌘T / ＋ for an agent, ⌃` / menu for
   // a shell), or as the first pane.
-  const addSession = useCallback((kind: SessionKind = 'agent', launch?: { bypass: boolean; explicitBypass: true }, forceTool: '' | 'codex' | 'antigravity' = ''): string => {
+  const addSession = useCallback((kind: SessionKind = 'agent', launch?: { bypass: boolean; explicitBypass: true }, forceTool: ChatTool = '', pick?: ChatLandingPick): string => {
     if (!admitTab()) return '';
     freshenShownIfEmptyRef.current();
-    const s = spawnAndRegister(kind, launch, forceTool);
+    const s = spawnAndRegister(kind, launch, forceTool, pick);
     if (panes.length === 0) {
       const pid = nextPaneId();
       setPanes([{ id: pid, tabs: [s.id], active: s.id }]);
@@ -2511,63 +2609,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   }, [spawn, modelForSession, effortForSession]);
 
   /**
-   * The composer's agent picker: talk to one of this project's agents (`/api/agents`) in a Chat tab.
-   *
-   * A NEW conversation, never a respawn of this one. An agent is a system prompt, and a resumed
-   * conversation keeps the system prompt it was born with (see `changeChatMode`'s server note),
-   * so "this conversation, now as the Funnel agent" would be a label over plain Claude. So the
-   * pick opens a fresh conversation bound to the agent (`chatAgentBinding.ts`): in THIS tab when
-   * nothing has been said in it yet, beside it in the same pane otherwise, so a conversation
-   * with history is never closed by a menu click. `agent` empty = back to plain Claude, the same
-   * way. Mode, permission, model, effort and account carry over; the draft does when the tab is reused.
-   */
-  const pickChatAgent = useCallback((sid: string, agent: { slug: string; title: string } | null) => {
-    const cs = sessions.current.get(sid);
-    if (!cs || cs.kind !== 'chat') return;
-    const chat = cs as ChatSession;
-    const slug = agent?.slug ?? '';
-    if (chat.agent === slug) return;
-    const fresh = !chat.busy && chat.getModel().items.length === 0;
-    // Not fresh = a NEW tab beside this one.
-    if (!fresh && !admitTab()) return;
-    const carried = fresh ? chat.getModel().draft : '';
-    const claudeId = newClaudeId();
-    bindChatAgent(claudeId, slug);
-    if (fresh) {
-      try { chat.dispose(); } catch { /* best-effort */ }
-      sessions.current.delete(chat.id);
-    }
-    // An agent speaks on Claude: from a Codex pane, Codex's model, effort and account stay behind.
-    const sameTool = !chat.tool;
-    const s = spawn(chat.bypass, claudeId, false, 'chat', '', sameTool ? modelForSession(chat) : '', true, '', false, sameTool ? effortForSession(chat) : '', true, chat.mode, sameTool ? chat.accountId : '') as ChatSession;
-    carryDraftInto(s, carried);
-    // The box moved to the new conversation; its kept copy under the old id would be orphaned.
-    if (carried) clearDraft(vault, chat.claudeId);
-    const meta: SessionMeta = {
-      id: s.id, title: agent ? agent.title : titleFor(s), titleByAgent: true, kind: 'chat', bypass: s.bypass, claudeId,
-      ...(chat.mode !== DEFAULT_CHAT_MODE ? { mode: chat.mode } : {}),
-      ...(slug ? { agent: slug } : {}),
-    };
-    if (fresh) {
-      setSessionList((prev) => prev.map((m) => (m.id === chat.id ? meta : m)));
-      setPanes((prev) => prev.map((p) => ({
-        ...p,
-        tabs: p.tabs.map((t) => (t === chat.id ? s.id : t)),
-        active: p.active === chat.id ? s.id : p.active,
-      })));
-      return;
-    }
-    setSessionList((prev) => [...prev, meta]);
-    setPanes((prev) => prev.map((p) => {
-      const at = p.tabs.indexOf(chat.id);
-      if (at < 0) return p;
-      const tabs = [...p.tabs];
-      tabs.splice(at + 1, 0, s.id);
-      return { ...p, tabs, active: s.id };
-    }));
-  }, [spawn, modelForSession, effortForSession]);
-
-  /**
    * The model picker's cross-tool pick (Track T W4): a NEW conversation on the other tool, in THIS
    * tab when nothing has been said in it yet, beside it otherwise, so the old one keeps running.
    * With history, the owner confirms once that its text goes to the other vendor; the server then
@@ -2584,16 +2625,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     const carried = fresh ? chat.getModel().draft : '';
     const claudeId = newClaudeId();
     if (!fresh) {
-      const name = tool === 'codex' ? 'Codex' : tool === 'antigravity' ? 'Antigravity' : 'Claude';
+      // The tool's own name and vendor, as the registry lists them (`/api/agent-runtime/tools`).
+      const name = toolLabel(tool);
       const ok = await confirmAction({
         title: tRef.current('chat.toolHandoff.title').replace('{tool}', name),
-        body: tRef.current('chat.toolHandoff.body').replace('{tool}', name).replace('{vendor}', tool === 'codex' ? 'OpenAI' : tool === 'antigravity' ? 'Google' : 'Anthropic'),
+        body: tRef.current('chat.toolHandoff.body').replace('{tool}', name).replace('{vendor}', findRuntimeTool(tool || null)?.vendor ?? name),
         confirmLabel: tRef.current('chat.toolHandoff.confirm'),
         cancelLabel: tRef.current('chat.toolHandoff.cancel'),
       });
       if (!ok) return;
       try {
-        await scopedApi.post('/agent/tool-handoff', { from: chat.tool || 'claude', to: tool || 'claude', id: chat.claudeId, pane: claudeId });
+        await scopedApi.post('/agent/tool-handoff', { from: isDefaultTool(chat.tool) ? defaultToolId() : chat.tool, to: isDefaultTool(tool) ? defaultToolId() : tool, id: chat.claudeId, pane: claudeId });
       } catch (err) {
         void confirmAction({ title: tRef.current('chat.toolHandoff.failed'), body: err instanceof Error ? err.message : String(err), confirmLabel: tRef.current('chat.toolHandoff.ok') });
         return;
@@ -2606,6 +2648,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       sessions.current.delete(chat.id);
     }
     // Another tool never inherits this one's effort or account; the model is the owner's pick.
+    noteChatModelPick(claudeId, pickedModel);
     const s = spawn(chat.bypass, claudeId, false, 'chat', '', pickedModel, true, '', false, '', true, chat.mode, '') as ChatSession;
     carryDraftInto(s, carried);
     if (carried) clearDraft(vault, chat.claudeId);
@@ -2776,8 +2819,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
         return;
       }
       // A Codex plan is built on Codex: its model means nothing to Claude.
-      const developId = cs.tool ? newClaudeId() : undefined;
-      if (developId) bindChatTool(developId, cs.tool);
+      const developId = newClaudeId();
+      if (cs.tool) bindChatTool(developId, cs.tool);
+      // The plan's model is the owner's only if the plan conversation's was (its pick record).
+      carryChatModelPick(cs.claudeId, developId);
       const s = spawn(false, developId, false, 'chat', prepared.inline, modelForSession(cs), true, prepared.token, false, effortForSession(cs), true, 'develop');
       const meta: SessionMeta = {
         // Opens under the task's name read as words, and `titleByAgent` lets the Develop agent
@@ -3114,7 +3159,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       return true;
     }
     if (!admitTab()) return false;
-    const s = spawn(detail.bypass, undefined, false, claudeKind, detail.prompt, model, serverCurrent, detail.promptToken, false, '', true);
+    const s = spawn(detail.bypass, pickedClaudeId(model), false, claudeKind, detail.prompt, model, serverCurrent, detail.promptToken, false, '', true);
     setSessionList((prev) => [...prev, { id: s.id, title, kind: s.kind, bypass: s.bypass, claudeId: s.claudeId }]);
     // Seed the picker's readout so a delegated pane names the model it was actually launched
     // on from the first frame, instead of showing the global default until the transcript poll
@@ -3384,8 +3429,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     setSuperDockOpen(false);
     setSuperView('panes');
   });
+  // Which intent is parked: `initializer` starts the initializer chat; `super-landing` (plan
+  // ilk-acilis C8) turns the Super Agent on quietly and shows its stage, sending nothing.
+  const startIntentKindRef = useRef<StartChatIntentDetail['intent']>('initializer');
+  // `handOver` is declared further down; the landing reaches it through this ref.
+  const handOverRef = useRef<(opts?: unknown) => Promise<string | null>>(async () => null);
   useInstanceEvent<StartChatIntentDetail>(START_CHAT_INTENT_EVENT, (detail) => {
-    if (detail?.intent !== 'initializer') return;
+    if (detail?.intent !== 'initializer' && detail?.intent !== 'super-landing') return;
+    startIntentKindRef.current = detail.intent;
     setStartIntentAt(Date.now());
     detail.accepted = true;
   });
@@ -3399,6 +3450,22 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       return () => window.clearTimeout(timer);
     }
     setStartIntentAt(null);
+    if (startIntentKindRef.current === 'super-landing') {
+      // D10: Claude cannot start here, so the project opens on today's panes (no refusal: the
+      // landing itself worked). Otherwise the stage, handed over quietly when not on yet: no
+      // `handover` item is queued, so the Super takes no turn until the owner writes (C8a).
+      if (!canSpawn) return undefined;
+      setExpanded(true);
+      if (superStateRef.current?.enabled) {
+        setActiveSuperId(MAIN_SUPER);
+        setSuperView('super');
+        return undefined;
+      }
+      void handOverRef.current({ adoptNone: true, quiet: true }).then((session) => {
+        if (!session) emitInstance(bus, START_CHAT_REFUSED_EVENT);
+      });
+      return undefined;
+    }
     const detail: DelegateAgentDetail = {
       title: t('onboarding.handoff.tabTitle'),
       prompt: initializerKickoffPrompt(),
@@ -3467,70 +3534,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   useInstanceEvent<TrainChatDetail>(TRAIN_CHAT_EVENT, (detail) => {
     if (detail?.slug && openTrainSession(detail)) detail.accepted = true;
   });
-
-  // ── Talk to an agent (the Agents page's "Talk to it") ─────────────────────────────
-  //
-  // `requestTalkToAgent` rings the window; the visible `ProjectInstance` re-emits it on THIS
-  // bus (`lib/talkToAgent.ts`), so exactly one surface hears it. The act is the composer's
-  // agent pick started from outside the composer: a NEW conversation bound to the agent
-  // (`chatAgentBinding.ts`), never a respawn of one that exists, and never a chat mode (an agent
-  // is who you talk to, the mode is how it works). The server decides approval and briefing
-  // from the slug at spawn (`prepareAgentChat`), exactly as for a pick.
-  //
-  // TAKEN AT ONCE, ACTED ON WHEN READY, like the session link above: the ACK is written in the
-  // listener so the sender stops asking, and the chat opens once caps, settings, the saved
-  // roster and the agent list have loaded (bounded). The one refusal is a surface already known
-  // unable to start Claude here: it leaves `accepted` false, so the sender says so instead of a
-  // silent no-op.
-  const [talkRequest, setTalkRequest] = useState<{ slug: string; since: number } | null>(null);
-  const [talkWaitTick, bumpTalkWait] = useReducer((x: number) => x + 1, 0);
-  const agentRoster = useAgents({ enabled: talkRequest !== null });
-  useInstanceEvent<TalkToAgentDetail>(TALK_TO_AGENT_EVENT, (detail) => {
-    if (!detail || typeof detail.slug !== 'string' || !detail.slug) return;
-    if (caps !== null && settingsReady && !canSpawn) return;
-    setTalkRequest({ slug: detail.slug, since: Date.now() });
-    detail.accepted = true;
-  });
-
-  /** Open a new Chat tab speaking as `slug`, in the focused pane, and show it. */
-  const openAgentChat = useCallback((slug: string, title: string): boolean => {
-    if (!canSpawn) return false;
-    if (!admitTab()) return false;
-    const claudeId = newClaudeId();
-    bindChatAgent(claudeId, slug);
-    const s = spawn(false, claudeId, false, 'chat') as ChatSession;
-    setSessionList((prev) => [...prev, {
-      id: s.id, title, titleByAgent: true, kind: 'chat', bypass: s.bypass, claudeId, agent: slug,
-    }]);
-    if (panes.length === 0) {
-      const pid = nextPaneId();
-      setPanes([{ id: pid, tabs: [s.id], active: s.id }]);
-      setActivePaneId(pid);
-    } else {
-      const apid = panes.some((p) => p.id === activePaneId) ? activePaneId : panes[0].id;
-      setPanes((prev) => prev.map((p) => (p.id === apid ? { ...p, tabs: [...p.tabs, s.id], active: s.id } : p)));
-      setActivePaneId(apid);
-    }
-    setExpanded(true);
-    return true;
-  }, [canSpawn, spawn, panes, activePaneId]);
-
-  useEffect(() => {
-    if (talkRequest === null) return undefined;
-    const loaded = caps !== null && settingsReady;
-    const ready = loaded && hydratedRef.current && !agentRoster.isLoading;
-    if (!ready && !(loaded && !canSpawn) && Date.now() - talkRequest.since < START_INTENT_WAIT_MS) {
-      const timer = window.setTimeout(bumpTalkWait, LINKED_SESSION_POLL_MS);
-      return () => window.clearTimeout(timer);
-    }
-    setTalkRequest(null);
-    // A name the roster does not know still opens: the chat then says why the server refused.
-    const title = findAgent(agentRoster.data, talkRequest.slug)?.title ?? talkRequest.slug;
-    if (!openAgentChat(talkRequest.slug, title)) {
-      console.warn('[talk-to-agent] cannot open a chat with', talkRequest.slug, 'here: the agent surface is unavailable');
-    }
-    return undefined;
-  }, [talkRequest, talkWaitTick, caps, settingsReady, canSpawn, agentRoster.isLoading, agentRoster.data, openAgentChat]);
 
   // ── Checklist submit bridge (T8, plan §1.11/§1.12) ────────────────────────────────
   // The pinned checklist window is a SEPARATE OS window with no WebSocket of its own; its
@@ -3826,7 +3829,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
 
   const changeChatModelFor = useCallback((sid: string, id: string) => {
     if (!id) return;
-    liveChat(sid)?.setModel(id);
+    const live = liveChat(sid);
+    // The picker IS the pick event: a live chat records it in `setModel`, a parked one here, so its
+    // Resume keeps the picked model under Eco Plus.
+    if (live) live.setModel(id);
+    else noteChatModelPick(sessionListRef.current.find((m) => m.id === sid)?.claudeId ?? '', id);
     setSessionModel((prev) => ({ ...prev, [sid]: id }));
   }, [liveChat]);
   const changeChatEffortFor = useCallback((sid: string, level: string) => {
@@ -3909,7 +3916,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       if (!admitTab()) return '';
       const s = o.terminal
         ? spawn(false, undefined, false, 'shell')
-        : spawn(false, undefined, false, 'chat', inline, o.model, true, token, false, o.effort, false, o.mode);
+        : spawn(false, pickedClaudeId(o.model), false, 'chat', inline, o.model, true, token, false, o.effort, false, o.mode);
       setSessionList((prev) => [...prev, {
         id: s.id, title: titleFor(s), kind: s.kind, bypass: s.bypass, claudeId: s.claudeId,
         ...(s.kind === 'chat' ? { mode: o.mode } : {}),
@@ -3956,12 +3963,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       changeChatEffortFor(sid, level);
       return true;
     },
-    send: (sid, text) => {
+    send: (sid, text, lead) => {
       const chat = liveChat(sid);
       if (!chat) return false;
       // Busy: into the running turn (the composer's ⏎); only an open question/permission card
-      // makes it wait (`deliverToChat`).
-      return deliverToChat(chat, text);
+      // makes it wait (`deliverToChat`). A lead line rides only a new turn.
+      return deliverToChat(chat, text, lead);
     },
     close: (sid) => closeSessionById(sid),
     };
@@ -3995,6 +4002,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     ?? (activeSuperId === MAIN_SUPER ? sessionList.find((m) => m.mode === 'super' && !m.agent && !chatAgentFor(m.claudeId)) : undefined);
   const superSid = superMeta?.id ?? null;
   const superChatSession = superSid ? sessions.current.get(superSid) as ChatSession | undefined : undefined;
+  // A member's stage drives its own chat browser from the panel's Browser tab (task uye-kendi-tarayicisi).
+  const memberPinId = memberOf(activeSuperId) ? superChatSession?.claudeId ?? null : null;
+  const memberBrowserCall = useMemo(
+    () => (memberPinId ? (b: Record<string, unknown>) => postChatBrowser(scopedApi, memberPinId, b) : null),
+    [scopedApi, memberPinId],
+  );
   // The record's children plus the ones this window just opened for a `delegate` (D16).
   const marked = childMarks(allSupersView, superDelegated, Date.now()).marked;
   // A member's stage with no record here yet (its birth refused: its approval card, off; or still on
@@ -4009,19 +4022,29 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     if (!base || placeholderPatches.slug !== slug) return base;
     return placeholderPatches.patches.reduce<SuperStateView>((st, patch) => applyLayoutPatch(st, patch), base);
   }, [activeSuperId, vault, memberSaved, placeholderPatches]);
-  const stageView = superState ?? memberPlaceholder;
+  // A member's live record lacking a card a newer build added draws it at its default (C7).
+  const memberStageState = useMemo(() => withMissingMemberCards(superState, memberOf(activeSuperId) !== null), [superState, activeSuperId]);
+  const stageView = memberStageState ?? memberPlaceholder;
   const handedOver = superView === 'super' && !!stageView && !isMobile;
   // The Super dock's ONE gate (plan R1) and whether its window is open now. Never written from
   // here: the view stays as the hand-over and take-back left it (T1).
   // In the new shell the Super Agent stays reachable on every page whichever window Chat last
   // showed: there is no take-back that ends it.
-  // The dock is main's (its head is the Super Agent's): off while a member's stage is the active one,
-  // and leaving the Chat screen gives main back the stage (below), so the dock never holds a member.
-  const dockOn = superDockOn({ handedOver: windowed ? !!superState && !isMobile : handedOver, enabled: activeSuperId === MAIN_SUPER ? superState?.enabled : false, desktop: caps?.desktop, agentsEnabled: agentSettings.enabled });
-  useEffect(() => {
-    if (!expanded && activeSuperIdRef.current !== MAIN_SUPER) setActiveSuperId(MAIN_SUPER);
-  }, [expanded, setActiveSuperId]);
+  // The dock shows the active super: main, or the member a page put there (`dockMemberHold`, plan
+  // tahta-uye-sohbet M2); off while any other member's stage is the active one.
+  const dockOn = superDockOn({ handedOver: windowed ? !!superState && !isMobile : handedOver, enabled: superState?.enabled, desktop: caps?.desktop, agentsEnabled: agentSettings.enabled, active: activeSuperId, hold: dockMemberHold });
+  // Main's own gate, whichever super the dock shows (M3): the pill, the page's Ask Super, the presence.
+  const mainDockOn = superDockOn({ handedOver: windowed ? !!mainSuperState && !isMobile : superView === 'super' && !!mainSuperState && !isMobile, enabled: mainSuperState?.enabled, desktop: caps?.desktop, agentsEnabled: agentSettings.enabled });
+  // This window answers a page's member sends (Decision 8): main handed over here and chats spawn here.
+  const membersOn = mainDockOn && canSpawn && !isMacPhoneSurface();
   const dockOpen = dockOn && superDockOpen && !expanded;
+  // Outside the Chat screen the active super is main, except the held member while the window is
+  // open; the window closing by any path gives main back (superHandover.ts dockActiveSuper).
+  useEffect(() => {
+    const next = dockActiveSuper({ expanded, dockOpen, activeSuperId, dockMemberHold });
+    if (next.dockMemberHold !== dockMemberHold) setDockMemberHold(next.dockMemberHold as SuperId | null);
+    if (next.activeSuperId !== activeSuperId) setActiveSuperId(next.activeSuperId as SuperId);
+  }, [expanded, dockOpen, activeSuperId, dockMemberHold, setActiveSuperId]);
   // Closed whenever the dock is off or the overlay is expanded (the stage centre holds the chat).
   useEffect(() => { if (superDockOpen && (!dockOn || expanded)) setSuperDockOpen(false); }, [superDockOpen, dockOn, expanded]);
   // The page this project shows (lib/pageContext.ts): the dock's page chip and its lift.
@@ -4100,7 +4123,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // side by side, from Others too (the card's own "side by side"). Through a ref: the layout
   // editor is declared further down.
   const superContainers = superState?.containers;
-  const readTitle = (c: Parameters<typeof cardTitle>[0]) => cardTitle(c, { chat: () => '', team: () => undefined, task: () => undefined });
+  const { data: readBoards } = useWhiteboardList();
+  const readTitle = (c: Parameters<typeof cardTitle>[0]) => cardTitle(c, { chat: () => '', team: () => undefined, task: () => undefined, whiteboard: (slug) => readBoards?.find((b) => b.slug === slug)?.name });
   const editLayoutRef = useRef<(patch: LayoutPatch) => void>(() => undefined);
   const readsOf = useCallback((q: SuperQueueItem): SurveyRead[] => (q.read ?? []).flatMap((id) => {
     const c = superContainers?.find((k) => k.id === id);
@@ -4110,7 +4134,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       ? { cards: [{ id, place: 'float' }], view: { mode: 'half', card: id } }
       : { view: { mode: 'half', card: id } });
     return [{ id, title, onOpen }];
-  }), [superContainers]);
+  }), [superContainers, readBoards]);
   const superQuestionKey = openSuperQuestions
     .map((q) => [q.id, q.state, q.requestId ?? '', q.ownerText ?? '', (q.options ?? []).join('\u0002'), q.kind === 'question' ? chatByClaudeId(q.sessionId)?.id ?? '' : '',
       (q.read ?? []).map((id) => { const c = superContainers?.find((k) => k.id === id); return c ? `${id}=${c.place}=${readTitle(c)}` : ''; }).join('\u0002')].join('\u0003'))
@@ -4181,7 +4205,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
         : { group: { id: `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, cards: ids }, view: { mode: 'present', cards: shown } });
       return true;
     };
-    publishSuperStage(superQuestionSid, { now, bring, reopen }, superStageKey);
+    const present = (ids: readonly string[]) => {
+      const shown = ids.filter((id) => containers.some((k) => k.id === id)).slice(0, MAX_FILMSTRIP);
+      if (!shown.length) return;
+      const float = shown.filter((id) => containers.find((k) => k.id === id)?.place === 'others').map((id) => ({ id, place: 'float' as const }));
+      editLayoutRef.current({ ...(float.length ? { cards: float } : {}), view: { mode: 'present', cards: shown } });
+    };
+    publishSuperStage(superQuestionSid, { now, bring, reopen, present }, superStageKey);
   }, [superQuestionSid, superStageKey, superContainers, superGroups]);
   useEffect(() => () => {
     if (publishedStageSid.current) publishSuperStage(publishedStageSid.current, null);
@@ -4195,9 +4225,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // Main's record whichever stage shows: a member's stage never silences main's questions (a member's
   // own owner-facing question is announced by the server with its name, owner-question.ts).
   /** Main's own chat (the active one unless a member's stage shows). */
-  const mainChatSession = activeSuperId === MAIN_SUPER ? superChatSession : (() => {
-    const meta = mainSuperState?.session ? sessionList.find((m) => m.claudeId === mainSuperState.session) : undefined;
-    const live = meta ? sessions.current.get(meta.id) : undefined;
+  const mainSid = activeSuperId === MAIN_SUPER ? superSid
+    : (mainSuperState?.session ? sessionList.find((m) => m.claudeId === mainSuperState.session)?.id ?? null : null);
+  const mainSidRef = useRef(mainSid);
+  mainSidRef.current = mainSid;
+  const mainChatSession = (() => {
+    const live = mainSid ? sessions.current.get(mainSid) : undefined;
     return live && live.kind === 'chat' ? live as ChatSession : undefined;
   })();
   // While a member's stage shows, main's questions stay published for main's own chat (its cards and
@@ -4241,10 +4274,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       source: vault,
       detail: item.kind === 'permission' || (item.kind === 'member' && item.of === 'permission') ? t('super.queue.permissionAlarm')
         : item.kind === 'approval' ? t('super.queue.approval').replace('{name}', item.member ?? '')
-          : (item.ownerText ?? t('super.queue.escalatedAlarm')),
+          : (shownQuestion(item.ownerText) || t('super.queue.escalatedAlarm')),
       sessionId: mainChatSession?.claudeId ?? null,
     });
-    if (mainChatSession && !mainChatSession.attention && fresh.some((q) => q.kind !== 'permission')) {
+    // A member's question from his own talk with it marks the member, never the Super's tab (memberOwnTalk).
+    if (mainChatSession && !mainChatSession.attention && fresh.some((q) => q.kind !== 'permission' && !memberOwnTalk(q))) {
       mainChatSession.attention = true;
       bumpStatus();
     }
@@ -4344,6 +4378,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const memberSpawnRef = useRef<(slug: string) => { model: string; effort: string }>(() => memberSuperSpawn(null));
   const memberRoster = useAgents();
   memberSpawnRef.current = (slug) => memberSuperSpawn(findAgent(memberRoster.data, slug));
+  // The instance's member edit gate (plan ekip-penceresi-v2, Decision 4): every change of the
+  // stage's member passes it, so a switch that would replace a form with unsaved text asks first.
+  const memberEdit = useMemberEdit();
+  const memberEditRef = useRef(memberEdit);
+  memberEditRef.current = memberEdit;
+  // The Team list docked at the chat area's left (plan ekip-penceresi-v2, C2): the surface starts
+  // after it, so the stage measures `content - inset` and never lays out under the list.
+  const teamInset = useTeamListInset(vault ?? '');
   // Each session's own chat card offers the sizes the server computed for it (K4): the record
   // lives here, the card lives in the session's pane, so the items are published by session id.
   // Every super's record counts (main's children ask too); a session whose items closed is
@@ -4546,6 +4588,55 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     }
   }, [allSupersView, sessionList, closeSessionById, focusedSessionId]);
 
+  // ── A child the server started with no window here is adopted (field 2026-11-26) ─────
+  // headless-child.ts starts main's child itself when no window answers; its process runs on a
+  // socket nobody holds, so no window had a tab for it: its card drew the read-only transcript,
+  // its permission row showed no Allow / Deny ("A permission is waiting in that chat") and the
+  // request waited for ever. The Mac window that shows main's record adopts every such child that
+  // really runs on the server (`live-chats`), passively: the server binds its live process and
+  // replays the requests it waits on, so the card and the row answer it. Opened like a
+  // delegate's tab. Only main's: a member's child connects with a crew ticket only its own
+  // delegate mints. A child nothing runs (ended, exited) is never started again from here.
+  // Keyed on each unopened child's row too: a child that was not running at the last check and is
+  // started later (its row moves) is checked again, never left a ghost until a reload.
+  const mainChildrenKey = mainSuperState?.enabled
+    ? unopenedChildren(mainSuperState.children, new Set(sessionList.map((m) => m.claudeId).filter((c): c is string => !!c)), mainSuperState.session)
+      .map((sid) => `${sid}:${hasOwnKey(mainSuperState.children, sid) ? mainSuperState.children[sid].row ?? '' : ''}:${hasOwnKey(mainSuperState.children, sid) ? mainSuperState.children[sid].rowAt ?? '' : ''}`).join(',')
+    : '';
+  useEffect(() => {
+    // Only once the roster is restored: a relaunch reopens its own child tabs (passively) from it,
+    // and an empty roster read before that would adopt them a second time.
+    if (!mainChildrenKey || !rosterKnown || isMacPhoneSurface() || !canSpawn || !vault) return undefined;
+    let gone = false;
+    const ask = () => scopedApi.get<LiveChatsWire>('/agent/live-chats');
+    void ask().catch(() => ask()).then((wire) => {
+      if (gone || !hydratedRef.current) return;
+      const live = new Set((wire?.chats ?? []).map((c) => c.conversationId));
+      const st = vaultSupersRef.current.find((r) => r.superId === MAIN_SUPER)?.record;
+      if (!st?.enabled) return;
+      const open = new Set(sessionListRef.current.map((m) => m.claudeId).filter((c): c is string => !!c));
+      for (const child of unopenedChildren(st.children, open, st.session)) {
+        if (!live.has(child)) continue;
+        if (!admitTab()) return;
+        if (!hasOwnKey(st.children, child)) continue;
+        const c = hasOwnKey(st.children, child) ? st.children[child] : undefined;
+        if (!c) continue;
+        const s = spawn(false, child, true, 'chat', '', c.model ?? '', true, '', false, c.effort ?? '', false, (c.mode as ChatMode | undefined) ?? DEFAULT_CHAT_MODE, '', '', 'passive') as ChatSession;
+        s.setSuperChild(true);
+        sessionListRef.current = [...sessionListRef.current, { id: s.id, title: c.brief || titleFor(s), kind: 'chat', bypass: s.bypass, claudeId: s.claudeId }];
+        setSessionList((prev) => [...prev, {
+          id: s.id, title: c.brief || titleFor(s), kind: 'chat', bypass: s.bypass, claudeId: s.claudeId,
+          ...(c.mode && c.mode !== DEFAULT_CHAT_MODE ? { mode: c.mode as ChatMode } : {}),
+        }]);
+        setPanes((prev) => placeDelegatedChild(prev, activePaneIdRef.current, s.id, nextPaneId).panes);
+      }
+    }).catch((err: unknown) => {
+      // Said, never silent: the next record change checks again.
+      console.warn('[super] could not read the running chats to adopt a child the server started:', err);
+    });
+    return () => { gone = true; };
+  }, [mainChildrenKey, rosterKnown, canSpawn, vault, scopedApi, spawn, admitTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── The owner-activity lease: one POST per 5 s at most, and only while typing ─────────
   useEffect(() => {
     // Only while handed over; the pending trailing post dies with take-back or the unmount.
@@ -4596,13 +4687,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       if (delegateExpired(args)) return { ok: false, error: 'expired' };
       // Follows the vault's permission switch like any chat (decision 13): no explicit bypass.
       if (!admitTab()) return { ok: false, error: 'tabs_full' };
-      const childId = newClaudeId();
+      // The id the server named: if this answer is lost, the server still finds the child by it
+      // and never starts a twin without a window (field 2026-11-25).
+      const childId = d.childId && !chatByClaudeId(d.childId) ? d.childId : newClaudeId();
       leanOpeningRef.current.set(childId, d.mcp);
       if (d.tool) bindChatTool(childId, d.tool);
       // A member Super's child: the server's crew ticket rides on its connection (main's frames
       // carry none, so its child's URL is unchanged).
       bindCrewTicket(childId, args.crewTicket);
-      const s = spawn(false, childId, false, 'chat', prepared.inline, d.model, true, prepared.token, false, d.effort, false, d.mode) as ChatSession;
+      // The project's first read (C15a): the server runs it `auto` whatever the URL says, so its
+      // tab never claims bypass (explicitBypass with bp = false); every other child follows the
+      // vault's switch as before.
+      const firstRead = args.firstRead === true;
+      // An explicit `--model` (an escalated `--model opus` job among them) is a pick: kept under Eco Plus.
+      noteChatModelPick(childId, d.model);
+      const s = spawn(false, childId, false, 'chat', prepared.inline, d.model, true, prepared.token, false, d.effort, firstRead, d.mode) as ChatSession;
       s.setSuperChild(true);
       // …and it STAYS marked until the server's push names it (the mark effect would otherwise
       // unmark it on the next roster change, before the push lands).
@@ -4679,6 +4778,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       const r = delegateArgs({ prompt: '-', mode: args.mode, model: args.model, effort: args.effort, title: args.title });
       if (!r.ok) return r;
       if (!admitTab()) return { ok: false, error: 'tabs_full' };
+      noteChatModelPick(child, r.model);
       const s = spawn(false, child, true, 'chat', '', r.model, true, '', false, r.effort, false, r.mode) as ChatSession;
       s.setSuperChild(true);
       setSessionList((prev) => [...prev, {
@@ -4694,7 +4794,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // ── The layout the owner edits: a drop, Others, side by side, minimize, close (F3, §0 C3) ──
   // Applied at once (optimistic) and kept on top of every push until the server's state
   // carries it, so a push that left before the POST landed never snaps the card back.
-  const editSuperLayout = useCallback((patch: LayoutPatch) => {
+  // Answers a promise settled once the server's answer (or, after a failure, the record read again)
+  // is applied: a closing tab is held only until then (usePageTabs).
+  const editSuperLayout = useCallback((patch: LayoutPatch): Promise<void> | undefined => {
     // The super the gesture was made on: its answer is written there, even after a switch.
     const sid = activeSuperIdRef.current;
     // A refused member's stage has no record to write: its placeholder takes the gesture (G-AC1).
@@ -4711,12 +4813,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // A save that did not land never stays on screen as if it had (end review r8): the patch
     // goes and the record is read again, so the card returns to where the server has it. A
     // server that is down pushes the record itself when the socket comes back.
-    const notSaved = (why: unknown) => {
+    const notSaved = (why: unknown): Promise<void> => {
       settle();
       console.warn('[super] the layout was not saved:', why);
       // A remote screen: re-read the stage; a take-back meanwhile ('off') drops it at once.
-      if (isMacPhoneSurface()) { void fetchRemoteStage(scopedApi, sid).then((st) => { if (st === 'off') dropRemoteStage(); else if (st) setSuperState(withPendingEdits(st)); }); return; }
-      void fetchSuperState(api).then((st) => { if (st) setSuperState(withPendingEdits(st)); });
+      if (isMacPhoneSurface()) return fetchRemoteStage(scopedApi, sid).then((st) => { if (st === 'off') dropRemoteStage(); else if (st) setSuperState(withPendingEdits(st)); }, () => undefined);
+      return fetchSuperState(api).then((st) => { if (st) setSuperState(withPendingEdits(st)); }, () => undefined);
     };
     // A look changes nothing on the stage: its answer (read before the server's lock, every 30 s
     // while a panel is open) must never paint over a newer push.
@@ -4725,14 +4827,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // gesture with nothing left for it (a look) is the screen's own and goes nowhere.
     if (isMacPhoneSurface()) {
       if (!remoteLayoutPatch(patch)) { settle(); return; }
-      void postRemoteLayout(scopedApi, patch, sid).then(
-        (st) => { if (!st) { notSaved('no state in the answer'); return; } settle(); setSuperState(withPendingEdits(st)); },
+      return postRemoteLayout(scopedApi, patch, sid).then(
+        (st) => { if (!st) return notSaved('no state in the answer'); settle(); setSuperState(withPendingEdits(st)); return undefined; },
         notSaved,
       );
-      return;
     }
-    void postSuperLayout(api, patch).then(
-      (st) => { if (!st) { notSaved('no state in the answer'); return; } settle(); if (!lookOnly) setSuperState(withPendingEdits(st)); },
+    return postSuperLayout(api, patch).then(
+      (st) => { if (!st) return notSaved('no state in the answer'); settle(); if (!lookOnly) setSuperState(withPendingEdits(st)); return undefined; },
       notSaved,
     );
   }, [scopedApi, dropRemoteStage, setSuperRecordFor]);
@@ -4806,6 +4907,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     const sid = activeSuperIdRef.current;
     applySuperAnswer(sid, await postSuperPadStatus(scopedApi, id, status, sid));
   }, [scopedApi, applySuperAnswer]);
+  // Later (task bekleyen-sonra C4): main's record only; the answer is the filtered view.
+  const setAgendaLater = useCallback(async (key: string, until: number | null) => {
+    applySuperAnswer(MAIN_SUPER, await postSuperLater(scopedApi, key, until));
+  }, [scopedApi, applySuperAnswer]);
   const addAgendaLine = useCallback(async (text: string) => {
     const sid = activeSuperIdRef.current;
     applySuperAnswer(sid, await postSuperPadAdd(scopedApi, text, sid));
@@ -4853,7 +4958,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     const c = st?.containers.find((x) => x.id === id);
     // `(`, `)` and `'` escaped too: the URL is painted in `url("…")` and a kept draft only takes it
     // without them (a "photo (2).png" keeps its picture).
-    const img = c?.kind === 'image' && c.ref ? agentFileUrl(vault, c.ref, { raw: true }).replace(/[()']/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`) : '';
+    const img = c?.kind === 'image' && c.ref ? agentFileUrl(vault, c.ref, { raw: true, thumb: THUMB_LARGE }).replace(/[()']/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`) : '';
     if (c) return { kind: c.kind, ...(img ? { img } : {}) };
     return st?.groups.some((g) => g.id === id) ? { kind: 'group' } : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the key IS the cards it reads
@@ -4922,20 +5027,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     const convId = cs.scratchId || cs.claudeId;
     if (!convId) return;
     const card = superStateRef.current?.containers.find((c) => c.id === id);
-    const att = nextAttachmentId();
-    const blob = pick.crop ? dataUrlBlob(pick.crop) : null;
-    addAttachments(convId, [{
-      id: att, kind: 'element', name: pickChipName(pick), text: pickBlock(pick, { id, title: card?.title || card?.ref || id }, page),
-      ...(pick.crop ? { url: pick.crop } : {}), ...(blob ? { uploading: true } : {}),
-      // A chip IN the text at the caret, its picture in the chip (owner 2026-10-30: never a
-      // tag above the text), so his words about this element follow it.
-      inline: true, pending: true,
-    }]);
-    if (blob) {
-      const job = uploadAgentFile(vault, blob, `element-${pick.tag}.${blob.type === 'image/jpeg' ? 'jpg' : 'png'}`).then((path) => settleAttachment(convId, att, path));
-      // A send right after the pick waits for the picture (the composer awaits it).
-      trackUpload(convId, job);
-    }
+    stageElementChip(vault, convId, pick, { id, title: card?.title || card?.ref || id }, page);
+  }, [vault]);
+
+  /** Inspect picked an element in the Super panel's Browser tab: the same chip, in the Super's composer. */
+  const pickElementFromBrowser = useCallback((pick: WebPick) => {
+    const cs = superChatRef.current;
+    if (!cs || cs.status === 'closed') return;
+    const convId = cs.scratchId || cs.claudeId;
+    if (!convId) return;
+    stageElementChip(vault, convId, pick, 'browser', pick.href);
+    requestAnimationFrame(() => cs.focus());
   }, [vault]);
 
   /** Comment on words selected on a card (owner 2026-10-31): a chip at the caret, like ↩'s. */
@@ -5010,6 +5112,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const handOver = useCallback(async (opts?: unknown): Promise<string | null> => {
     // Telegram's "Super'i aç" (N5): the same hand-over, adopting none of the open chats.
     const adoptNone = !!opts && typeof opts === 'object' && (opts as { adoptNone?: unknown }).adoptNone === true;
+    // A quiet hand-over queues no turn: the onboarding landing (`super-landing`, C8a) and a sidebar
+    // header press that lands on the Super Agent (wb-sol-panel C6).
+    const quiet = !!opts && typeof opts === 'object' && (opts as { quiet?: unknown }).quiet === true;
     let landed: string | null = null;
     const live = flightRunRef.current;
     if (live?.run.active) { live.run.reverse(); return null; }
@@ -5039,7 +5144,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       });
       // New shell: every session has one home and there is no take-back, so opening the Super
       // Agent takes none of the owner's chats out of their windows.
-      const body = adoptionBody(windowed || adoptNone ? [] : tabs, before?.session);
+      const body = adoptionBody(windowed || adoptNone ? [] : tabs, before?.session, quiet);
       // FIRST rects, in ONE batch, before anything changes.
       const first = new Map<string, { role: FlightRole; rect: Rect }>();
       for (const cid of body.adopt) {
@@ -5100,6 +5205,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     return landed;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopedApi, ensureSuperSession, panes, activePaneId, transportKind, t, instanceId]);
+  handOverRef.current = handOver;
 
   // Telegram's "Super'i aç" reaches this window as `hub_command super_handover` (N5, P4): the
   // same hand-over, adopting nothing; a full tab bar or a flight in progress says why.
@@ -5214,7 +5320,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   }, []);
   // The surface's own zoom-in (AgentTerminal.css) while it runs: the page still shows around it.
   const zoomIn = useCallback(() => hostRef.current?.getAnimations?.()
-    .find((a) => (a as CSSAnimation).animationName === 'agent-surface-zoom-in' && a.playState !== 'finished'), []);
+    .find((a) => ENTRANCES.has((a as CSSAnimation).animationName) && a.playState !== 'finished'), []);
   // Opened while handed over (re-open, or a reload: desktop opens it by itself): cover the page
   // once the zoom lands, never under it. No zoom (reduced motion, already open) = at once.
   useLayoutEffect(() => {
@@ -5509,7 +5615,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     resumeChat: resumeChatSession,
     changePermissionMode: changeChatPermissionMode,
     changeMode: changeChatMode,
-    pickAgent: pickChatAgent,
     pickTool: pickChatTool,
     changeAccount: changeChatAccountFor,
     handoffToDevelop,
@@ -5525,7 +5630,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     resumeChat: (cs) => chatActionsRef.current.resumeChat(cs),
     changePermissionMode: (sid, mode) => chatActionsRef.current.changePermissionMode(sid, mode),
     changeMode: (sid, mode) => chatActionsRef.current.changeMode(sid, mode),
-    pickAgent: (sid, agent) => chatActionsRef.current.pickAgent?.(sid, agent),
     pickTool: (sid, tool, model) => chatActionsRef.current.pickTool?.(sid, tool, model),
     changeAccount: (sid, accountId) => chatActionsRef.current.changeAccount(sid, accountId),
     handoffToDevelop: (cs, taskSlug) => chatActionsRef.current.handoffToDevelop(cs, taskSlug),
@@ -5544,8 +5648,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       changeEffort: (sid, level) => { if (level) setParked(sid, { effort: level }); },
       changeAccount: (sid, accountId) => setParked(sid, { account: accountId }),
       changeMode: (sid, mode) => setParked(sid, {}, { mode: mode === DEFAULT_CHAT_MODE ? undefined : mode }),
-      // A new conversation on another agent or tool needs a live one to start from: wake first.
-      pickAgent: undefined,
+      // A new conversation on another tool needs a live one to start from: wake first.
       pickTool: undefined,
     };
   }, [chatActions]);
@@ -5578,7 +5681,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // and the shown child (the half card, else the first presented chat: plan-r8 F11) are homed,
   // every other session goes to the garage.
   const superShownSid = (() => {
-    const cid = shownChild(superState);
+    const cid = pageShown ? pageShown.cid : shownChild(superState);
     return cid ? sessionList.find((m) => m.claudeId === cid && !m.dormant)?.id ?? null : null;
   })();
   useLayoutEffect(() => {
@@ -5850,12 +5953,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       // <body> and close themselves on it; the member's stage under them stays (end review M6).
       // So does an agent's Edit dialog (the autonomy label's, a member card's): Esc closes it alone,
       // and a waiting app card's pop-up (AppRequestPopup): Esc closes it and decides nothing.
-      if (document.querySelector('.mm-scrim, .ns-team-list, .aid-scrim, .app-popup-scrim')) return;
+      if (document.querySelector('.tw-window, .ns-team-list, .aid-scrim, .app-popup-scrim')) return;
       // An open group (or Others) on the Super Agent's stage owns Esc: it closes the panel and
       // gives focus back to its tile (GroupPanel). Same presence test, same registration order.
       if (document.querySelector('.super-group-panel')) return;
       // A card's size menu owns Esc the same way: it closes the menu (SuperContainer), never the stage.
       if (document.querySelector('.super-size-menu')) return;
+      // A Today row's detail open in its column owns Esc: it closes that detail alone (SuperAgenda).
+      if (document.querySelector('[data-testid="super-agenda-detail"]')) return;
       // The stage's add menu owns Esc too: it closes the menu, never the stage or a presentation.
       if (document.querySelector('.super-add-menu')) return;
       // A presentation on that stage owns Esc: it goes back to the floating stage (SuperSurface),
@@ -5989,8 +6094,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // This instance's Shell only (it emits on the same bus): navigating in the foreground
   // project must not collapse a backgrounded project's overlay out from under it, so that
   // switching back lands on the agent you left open rather than on its page.
-  useInstanceEvent('dreamcontext-navigate', () => {
+  // Unless Chat was opened after that press (`keepChat`, Shell.tsx `NavigateSignal`): the page
+  // lands under it.
+  useInstanceEvent<{ keepChat?: boolean } | undefined>('dreamcontext-navigate', (signal) => {
     navigatedRef.current = true;
+    if (signal?.keepChat) return;
     setExpanded((cur) => (cur ? false : cur));
   });
 
@@ -6080,6 +6188,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     if (wasExpandedForArrival.current && !expanded) setArrived(false);
     wasExpandedForArrival.current = expanded;
   }, [expanded]);
+  // Tek-kenar delta 3: an expand while this project is not on screen (a move prepares it out of
+  // sight) is an arrival: no zoom-in, so it is at rest when the window shows it.
+  useLayoutEffect(() => {
+    if (expanded && !isActive) setArrived(true);
+  }, [expanded, isActive]);
   // The intent can be dropped on its way (a stale queue entry): the wait never outlives its bound.
   useEffect(() => {
     if (!arriving) return undefined;
@@ -6227,11 +6340,68 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     else focusSession(id);
   }, [revealTab, resumeSession, restoreMinimized, focusSession]);
 
+  // ── The phone's off-page text (D19, C5): the `deliver` intent ─────────────────────────
+  // Only this project's surface gets it (the window chrome queued it for the conversation's own
+  // project). The conversation opens the way a drawer row opens it, then the text goes ONCE on
+  // that tab's own socket when it is open and idle. Not found, or still not sendable at the
+  // deadline: the text waits unsent in a composer, never lost and never sent twice.
+  const deliveredRef = useRef(new Set<string>());
+  const [delivery, setDelivery] = useState<(Extract<DrawerIntent, { kind: 'deliver' }> & { since: number }) | null>(null);
+  const [deliveryTick, setDeliveryTick] = useState(0);
+  const draftInNewChat = useCallback((text: string) => {
+    setSuperView('panes');
+    const id = addSession(claudeKind);
+    if (id) sessions.current.get(id)?.sendText(text);
+  }, [addSession, claudeKind]);
+  const openForDelivery = useCallback((d: Extract<DrawerIntent, { kind: 'deliver' }>) => {
+    // No conversation to go to (its project is not on this phone): the composer of the project on screen.
+    if (!d.conversationId) { draftInNewChat(d.text); void clearPending(d.pendingId); setDelivery(null); return; }
+    const existing = sessionListRef.current.find((m) => m.claudeId === d.conversationId && !m.dormant);
+    if (existing) { openChatTab(existing.id); return; }
+    void scopedApi.get<LiveChatsWire>('/agent/live-chats')
+      .then((r): LiveChatsWire | null => r, () => null)
+      .then((r) => {
+        if (d.chatKind === 'super') {
+          const row = r?.supers?.find((s) => s.conversationId === d.conversationId && s.live);
+          if (row) { openSuperOnPhone(row); return; }
+        }
+        const live = r?.chats.find((c) => c.conversationId === d.conversationId);
+        if (live) { adoptLiveChat(live); return; }
+        // A Super's conversation is never resumed as a tab (it would fork it).
+        if (d.chatKind === 'super') { draftInNewChat(d.text); void clearPending(d.pendingId); setDelivery(null); return; }
+        resumePastSession({ id: d.conversationId, title: '', preview: '', updatedAt: 0, startedAt: null, sizeBytes: 0, gitBranch: '' } as unknown as PastSession);
+      });
+  }, [openChatTab, scopedApi, openSuperOnPhone, adoptLiveChat, draftInNewChat, resumePastSession]);
+  useEffect(() => {
+    if (!delivery) return undefined;
+    const meta = sessionList.find((m) => m.claudeId === delivery.conversationId && !m.dormant);
+    const live = meta ? sessions.current.get(meta.id) : undefined;
+    const chat = live?.kind === 'chat' ? live as ChatSession : null;
+    const usable = !!chat && chat.status === 'open' && !chat.takenOver && !chat.handedOver;
+    const done = () => { void clearPending(delivery.pendingId); setDelivery(null); };
+    if (usable && !chat.busy && chat.send(delivery.text)) { done(); return undefined; }
+    if (Date.now() - delivery.since > DELIVER_WAIT_MS) {
+      // A turn still running: handed to it as a steer when it takes one; else into a composer.
+      if (usable && chat.busy && chat.steer(delivery.text)) { done(); return undefined; }
+      if (chat && chat.status !== 'closed') chat.sendText(delivery.text);
+      else draftInNewChat(delivery.text);
+      done();
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDeliveryTick((n) => n + 1), DELIVER_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [delivery, deliveryTick, sessionList, draftInNewChat]);
+
   // ── A member's stage (plan-r10 1): its Super, its one conversation, in this project ──────────
   // The owner verb `member` births the record on this open (or answers it as it stands), then the
   // chat is ensured with that id. A refusal (its approval card, off, gone) is said on the stage.
   const openMemberSeq = useRef(0);
   const openMemberStage = async (slug: string, task?: string) => {
+    // The one stage-member funnel (Decision 4): a switch that replaces another member's open form
+    // asks first; Keep editing leaves the stage where it is. Only then is anything awaited.
+    const edit = memberEditRef.current;
+    const form = edit?.current();
+    if (edit && form && form.target.slug !== slug && !(await edit.guardMember(slug))) return;
     const sid = memberSuperId(slug);
     const seq = ++openMemberSeq.current;
     setActiveSuperId(sid);
@@ -6312,6 +6482,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       // The member's stage: its Super, its one conversation (never the AI Team page, never a peek).
       if (!target) { setExpanded(true); return; }
       void openMemberStage(intent.slug, intent.task);
+    } else if (intent.kind === 'deliver') {
+      // Once per pending text, whatever queued it twice.
+      if (deliveredRef.current.has(intent.pendingId)) { setExpanded(true); return; }
+      deliveredRef.current.add(intent.pendingId);
+      setSuperView('panes');
+      setDelivery({ ...intent, since: Date.now() });
+      openForDelivery(intent);
+      setExpanded(true);
     } else if (intent.kind === 'open-window') {
       if (intent.windowId) showWindow(intent.windowId);
       setSuperView('panes');
@@ -6382,7 +6560,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       arrivalHeldRef.current = true;
       void runSuperRow(plan, {
         showStage: () => setSuperView('super'),
-        handOver: async () => { await handOver(); },
+        handOver: async () => { await handOver(intent.quiet ? { quiet: true } : undefined); },
         spawnChat: () => {
           const id = addSession(SUPER_ROW_SPAWN.kind, { bypass: SUPER_ROW_SPAWN.bypass, explicitBypass: SUPER_ROW_SPAWN.explicitBypass });
           if (!id) throw new Error('40 chats are open in this project');
@@ -6400,12 +6578,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // its last-focused tab, once its tabs are restored. Once per window, never on a later switch.
   const openOnRestoreRef = useRef<() => void>(() => {});
   openOnRestoreRef.current = () => {
-    if (openedOnRestoreThisWindow || readShellModeFrozen() !== 'new') return;
+    // Once per window (lib/chatRestoreOpen.ts), not on every switch.
+    if (chatRestoreDone() || readShellModeFrozen() !== 'new') return;
     // A page the owner (or a link this window was opened for) already went to wins: the chat
     // must not cover it once the restore lands.
-    if (navigatedRef.current || openedForLink()) { openedOnRestoreThisWindow = true; return; }
-    if (!isActive || isMobile || !caps?.desktop || !agentSettings.enabled) return;
-    openedOnRestoreThisWindow = true;
+    if (navigatedRef.current || openedForLink()) { markChatRestoreDone(false); return; }
+    if (!isActive) return;
+    // This runs once, after the restore: a Chat that cannot open now never opens, so the page
+    // held under it (Shell, useCoveredPageHold.ts) is let go at once rather than after its cap.
+    if (isMobile || !caps?.desktop || !agentSettings.enabled) { markChatRestoreDone(false); return; }
+    markChatRestoreDone(true);
     setExpanded(true);
   };
 
@@ -6514,7 +6696,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
         for (const file of files) {
           stageUpload(convId, file, (f) => {
             const job = chain.then(() => uploadAgentFile(vault, f, f.name));
-            chain = job.catch(() => null);
+            // One file whose bytes never come (a screenshot thumbnail the page cannot read) must not
+            // hold the files after it: the next one starts once this one is answered or timed out.
+            chain = Promise.race([job.catch(() => null), new Promise((r) => { setTimeout(r, STAGE_UPLOAD_TIMEOUT_MS); })]);
             return job;
           });
         }
@@ -6835,7 +7019,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const rollup: ProjectRollup = rollupProject(dockRows, { superQueueHead: superHead ? { asker: superHead.sessionId } : false });
   // …and in the folded dock: the Super Agent is no tab, so its question gets a chip of its own
   // (a child's question already has the child's chip). Opening it opens the stage.
-  const superAskRow: SessionRow | null = superHead && !dockRows.some((r) => r.claudeId === superHead.sessionId)
+  // Its head is what waits THROUGH the Super (superQueueHead): a member's question from his own
+  // talk with it opens the member, never a stage with no card for it.
+  const superChipHead = superState?.enabled ? superQueueHead(superState) : null;
+  const superAskRow: SessionRow | null = superChipHead && !dockRows.some((r) => r.claudeId === superChipHead.sessionId)
     ? { id: SUPER_ASK_ROW, title: t('super.centre.name'), kind: 'chat', info: { kind: 'asking', label: 'needs you', mood: 'asking' }, attention: false, mode: 'super', pinned: true }
     : null;
   const dockShown = superAskRow ? [superAskRow, ...dockRows] : dockRows;
@@ -6944,7 +7131,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const windowFactsKey = JSON.stringify([chatWindows.activeId, windowFacts, shownFacts, peekMember, superMarks, arriving, rosterKnown, chatFacts, activeChatId, memberWaits]);
   useEffect(() => {
     emitInstance<DrawerSurfaceWithWaits>(bus, DRAWER_SURFACE_EVENT, {
-      superOn, superSelected: (superSelected || arriving === 'super') && !peekMember,
+      // Unread, the record says nothing yet: the side menu must not call the Super off.
+      ...(superKnown ? { superOn } : {}), superSelected: (superSelected || arriving === 'super') && !peekMember,
       // Before the roster is restored every window reads empty: the drawer must not believe it.
       ...(rosterKnown ? { windows: windowFacts, activeWindowId: chatWindows.activeId, chats: chatFacts } : {}),
       ...(rosterKnown && activeChatId ? { activeChatId } : {}),
@@ -6953,7 +7141,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     });
     // The facts are read through their key: a rebuilt array with the same rows sends nothing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bus, superOn, superSelected, windowFactsKey]);
+  }, [bus, superOn, superKnown, superSelected, windowFactsKey]);
 
   // The door History and links walk through (`resumePastSession`): the new shell's desktop only.
   openInSuperWindowRef.current = (past) => {
@@ -6976,30 +7164,49 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // ── The Super dock's pill, rows and gestures (owner 2026-10-25) ──
   // Sessions that ask but are not the Super's (an unadopted chat, a terminal): they light the
   // pill and show in its window as today's dock tiles (plan S4).
-  const dockAskingRows = dockOn && !windowed ? dockRows.filter((r) => !r.superChild && r.info.kind === 'asking') : [];
+  const dockAskingRows = mainDockOn && !windowed ? dockRows.filter((r) => !r.superChild && r.info.kind === 'asking') : [];
+  // The pill is main's whatever the window shows (plan tahta-uye-sohbet M3).
   const superDockPillModel = superDockPill({
-    on: dockOn,
+    on: mainDockOn,
     known: superKnown,
-    state: superState,
+    state: mainSuperState,
     liveStatus: (sid) => { const cs = chatByClaudeId(sid); return cs ? chatStatus(cs).kind : null; },
     otherAsking: dockAskingRows.length > 0,
-    superAttention: !!superChatSession?.attention,
+    superAttention: !!mainChatSession?.attention,
   });
+  /** The newest request to show a member in the dock; every gesture that asks for main bumps it,
+   *  so a member open still on its way never takes the window back (M2). */
+  const dockShowSeq = useRef(0);
+  /** A gesture that asks for the Super: the window shows main again (Decision 3). Off the Chat screen only. */
+  const dockMainBack = () => {
+    ++dockShowSeq.current;
+    if (expanded) return;
+    if (dockMemberHoldRef.current !== null) setDockMemberHold(null);
+    if (activeSuperIdRef.current !== MAIN_SUPER) setActiveSuperId(MAIN_SUPER);
+  };
   // The page the corner sits on lifts it above the page's own bottom control.
   const dockLift = superDockLift(pageCtx as { page: string; board?: string } | null);
+  // The pill, a page's "show Super" and a drop on the pill open the window on MAIN (Decision 3).
   const openSuperDock = () => {
+    dockMainBack();
     showStageForDockRef.current();
-    if (superState?.enabled && superState.session && !superChatRef.current) {
-      const shown = activeSuperIdRef.current;
-      const rec = readSuperRecord(vault, shown);
-      if (rec?.enabled && rec.session) ensureSuperSession(rec.session, shown);
-    }
-    superChatRef.current?.clearAttention();
+    const rec = readSuperRecord(vault, MAIN_SUPER);
+    if (rec?.enabled && rec.session && !mainChatSession) ensureSuperSession(rec.session, MAIN_SUPER);
+    mainChatSession?.clearAttention();
     setSuperDockOpen(true);
     // The caret in the Composer once the chat has landed in the dock's slot.
     requestAnimationFrame(() => requestAnimationFrame(() => superChatRef.current?.focus()));
   };
+  /** The window on a member whose record and chat this window holds (a page's send, its mark). */
+  const showMemberInDock = (superId: SuperId) => {
+    if (expanded) return;
+    showStageForDockRef.current();
+    setDockMemberHold(superId);
+    setActiveSuperId(superId);
+    setSuperDockOpen(true);
+  };
   const minimizeSuperDock = () => {
+    dockMainBack();
     setSuperDockOpen(false);
     requestAnimationFrame(() => superDockPillRef.current?.focus());
   };
@@ -7039,31 +7246,128 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
 
   // ── A page writes to THIS project's Super (the board writing field, owner 2026-11-11):
   // answered in the same tick, accepted only when the write itself went out (superPageBridge.ts).
+  // Always MAIN's chat, gated by main's own state, whatever the window shows (plan tahta-uye-sohbet
+  // M3); an accepted send shows main in the window again.
   useInstanceEvent<SuperPageSendDetail>(SUPER_PAGE_SEND_EVENT, (detail) => {
-    answerPageSend(detail, { on: dockOn, session: superChatSession, write: (text) => sendToSuper(superChatSession, text) });
+    answerPageSend(detail, { on: mainDockOn, session: mainChatSession, write: (text) => sendToSuper(mainChatSession, text) });
+    // A board comments send asks to leave the window as it is (tahta-yorum-ajana C6).
+    if (detail?.accepted && detail.show !== false) dockMainBack();
   });
-  useInstanceEvent(SUPER_PAGE_OPEN_EVENT, () => { if (dockOn) openSuperDockRef.current(); });
+  useInstanceEvent(SUPER_PAGE_OPEN_EVENT, () => { if (mainDockOn) openSuperDockRef.current(); });
+
+  // ── A page writes to an AI Team member's OWN chat (plan tahta-uye-sohbet M1/M2): its words go
+  // in as his message, exactly as typed on the member's stage. The member's chat is opened (born
+  // if it has none) and shown in the dock window; at most one write, settled exactly once.
+  const membersOnRef = useRef(membersOn);
+  membersOnRef.current = membersOn;
+  /** One open per member in flight: a second send awaits the first's. */
+  const memberOpensRef = useRef<Map<string, Promise<Awaited<ReturnType<typeof openMemberSuper>>>>>(new Map());
+  /** Every pending write's cancel: an unmount or members going off settles them. */
+  const memberWritesRef = useRef<Set<(reason: MemberSendRefusal) => void>>(new Set());
+  useEffect(() => {
+    if (membersOn) return;
+    for (const cancel of [...memberWritesRef.current]) cancel('unavailable');
+  }, [membersOn]);
+  useEffect(() => () => {
+    for (const cancel of [...memberWritesRef.current]) cancel('unavailable');
+  }, []);
+  const answerMemberSendRef = useRef<(detail: SuperPageMemberDetail) => Promise<void>>(async () => {});
+  answerMemberSendRef.current = async (detail) => {
+    const { member: slug, text } = detail;
+    if (!membersOnRef.current || superPaneGoneRef.current) { detail.settle({ accepted: false, reason: 'unavailable' }); return; }
+    const sid = memberSuperId(slug);
+    // The window follows only the newest show request (a later send, or any gesture asking for main).
+    // A board comments send (`show: false`, tahta-yorum-ajana C6) leaves the window alone and
+    // never takes the newest show request from another send.
+    const show = detail.show !== false;
+    const seq = show ? ++dockShowSeq.current : -1;
+    let opening = memberOpensRef.current.get(slug);
+    if (!opening) {
+      opening = openMemberSuper(scopedApi, slug).finally(() => memberOpensRef.current.delete(slug));
+      memberOpensRef.current.set(slug, opening);
+    }
+    const r = await opening;
+    if (!membersOnRef.current || superPaneGoneRef.current) { detail.settle({ accepted: false, reason: 'unavailable' }); return; }
+    if (!r.ok) { detail.settle({ accepted: false, reason: memberOpenRefusal(r) ?? 'unreachable' }); return; }
+    const state = r.state ?? await fetchSuperState(scopedApi, sid);
+    if (!state) { detail.settle({ accepted: false, reason: 'unreachable' }); return; }
+    setSuperRecordFor(sid, state);
+    if (r.born) memberFreshRef.current.add(r.session);
+    const cs = ensureSuperSession(r.session, sid);
+    // Already open (a second send, a warm member): the fresh mark was not used.
+    memberFreshRef.current.delete(r.session);
+    if (!cs) { detail.settle({ accepted: false, reason: 'unavailable' }); return; }
+    // The window shows the member: only the newest request, never on the Chat screen; a stale or
+    // skipped show never cancels the write.
+    if (show && seq === dockShowSeq.current) showMemberInDockRef.current(sid);
+    writeTracked(memberWritesRef.current, cs, text, (words) => sendToSuper(cs, words), detail.settle);
+  };
+  useInstanceEvent<SuperPageMemberDetail>(SUPER_PAGE_MEMBER_EVENT, (detail) => {
+    if (!detail || detail.taken || typeof detail.member !== 'string' || typeof detail.text !== 'string') return;
+    detail.taken = true;
+    // Anything thrown on the way still answers (settle runs once): his words come back.
+    void answerMemberSendRef.current(detail).catch(() => detail.settle({ accepted: false, reason: 'unavailable' }));
+  });
+  const showMemberInDockRef = useRef(showMemberInDock);
+  showMemberInDockRef.current = showMemberInDock;
+  // The board's face mark: the member's chat again, when this window holds it live.
+  useInstanceEvent<{ member: string }>(SUPER_PAGE_MEMBER_SHOW_EVENT, (detail) => {
+    if (!membersOn || !detail || typeof detail.member !== 'string') return;
+    const sid = memberSuperId(detail.member);
+    const rec = readSuperRecord(vault, sid);
+    if (!rec?.enabled || !rec.session || !chatByClaudeId(rec.session)) return;
+    ++dockShowSeq.current;
+    showMemberInDock(sid);
+  });
   // What the field reads: the pill's state for its mark, and the Super's turn and jobs for its
-  // "working" marks. Withdrawn when the surface goes.
-  const presenceChildren = superState
-    ? Object.values(superState.children).map((c) => ({
+  // "working" marks: MAIN's (M3); plus each member chat this window holds, for the member marks.
+  // Withdrawn when the surface goes.
+  const presenceChildrenOf = (rec: SuperStateView | null | undefined) => (rec
+    ? Object.values(rec.children).map((c) => ({
       ...(c.origin ? { origin: c.origin } : {}),
       live: !c.endedAt && c.row !== 'done' && c.row !== 'gone' && c.row !== 'stuck',
     }))
-    : [];
+    : []);
+  const presenceMembers: Record<string, { connected: boolean; busy: boolean; children: ReturnType<typeof presenceChildrenOf> }> = {};
+  for (const r of vaultSupers) {
+    const slug = memberOf(r.superId);
+    if (!slug || !r.record?.enabled || !r.record.session) continue;
+    const cs = chatByClaudeId(r.record.session);
+    presenceMembers[slug] = { connected: cs?.status === 'open', busy: !!cs?.busy, children: presenceChildrenOf(r.record) };
+  }
+  const dockMember = dockOpen && activeSuperId !== MAIN_SUPER ? memberOf(activeSuperId) : null;
+  /** The open window shows a member's chat (a drop on it goes there, never to main). */
+  const dockMemberShownRef = useRef(false);
+  dockMemberShownRef.current = dockMember !== null;
   useEffect(() => {
     publishSuperPresence(bus, {
-      on: dockOn && !!superDockPillModel,
-      connected: superChatSession?.status === 'open',
-      busy: !!superChatSession?.busy,
+      on: mainDockOn && !!superDockPillModel,
+      connected: mainChatSession?.status === 'open',
+      busy: !!mainChatSession?.busy,
       mark: superDockPillModel,
       dockOpen,
-      children: presenceChildren,
+      children: presenceChildrenOf(mainSuperState),
+      membersOn,
+      dockMember,
+      members: presenceMembers,
     });
   });
   useEffect(() => () => publishSuperPresence(bus, null), [bus]);
-  // The board writing field carries the pill's job while it is on screen.
-  const fieldMounted = useFieldMounted(bus);
+  // A board in its own window asks this project's Super through the relay (superWindowRelay.ts).
+  useEffect(() => (vault ? hostSuperRelay(bus, vault) : undefined), [bus, vault]);
+  // A ready whiteboard: the corner pill rises clear of the board's writing field (its painted
+  // box, published by the field; task tahtada-ajanla-calisma C3). Re-read on a window resize.
+  const fieldBox = useFieldBox(bus);
+  const [viewportSize, setViewportSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useEffect(() => {
+    const onResize = () => setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  // The pill's own width when drawn, else its widest (the Others pill's max-width).
+  const boardLift = dockLift === 'board'
+    ? boardPillLift(fieldBox, viewportSize, superDockPillRef.current?.getBoundingClientRect().width || 232, 20)
+    : 0;
   const superDropReady = !!started && !!(caps?.embeddedTerminal || (caps?.claudeCli && agentSettings.chatView));
   useEffect(() => {
     if (!dockOn || !superDropReady) return;
@@ -7082,12 +7386,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       if (files.length === 0) return;
       e.preventDefault();
       e.stopPropagation();
-      openSuperDockRef.current();
+      // The files go to the chat the window shows (plan tahta-uye-sohbet, end review r1): a window
+      // open on a member keeps it and takes them there; else the window opens on main and they go
+      // to MAIN's chat, read by main's own id (the active super moves only on the next render).
+      const onMember = dockMemberShownRef.current;
+      if (!onMember) openSuperDockRef.current();
       // The session may still be spawning (a dock opened for the first time): wait for it.
       const t0 = Date.now();
       const deliver = () => {
         if (cancelled) return;
-        const sid = superSidRef.current;
+        const sid = onMember ? superSidRef.current : mainSidRef.current;
         if (sid && sessions.current.get(sid)) { void deliverDrops(files, sid); return; }
         if (Date.now() - t0 < 5000) window.setTimeout(deliver, 50);
       };
@@ -7164,14 +7472,163 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     </div>
   );
   /** A Super chat's composer line: main's as before, a member's "<name> ne yapsın?". */
+  // The main Super stage's empty state (plan ilk-acilis C13, v2-03j): the project's question,
+  // the gem in place of ">_" (owner 2026-11-20), three chips. ONE object per vault and language.
+  // The first-read offer (C17): GET only asks whether it is up; POST goes out ONLY from the
+  // Start reading click (S6), never on mount, reconnect or a timer.
+  const [firstReadPending, setFirstReadPending] = useState(false);
+  const [firstReadOut, setFirstReadOut] = useState(false);
+  const [firstReadRefused, setFirstReadRefused] = useState<string | null>(null);
+  const [firstReadStarted, setFirstReadStarted] = useState(false);
+  // A start shown here belongs to its project: only a project change clears it (a canSpawn
+  // flicker or a new api object must not drop "Reading started" back to the default).
+  useEffect(() => { setFirstReadStarted(false); }, [vault]);
+  useEffect(() => {
+    setFirstReadPending(false); setFirstReadRefused(null);
+    // The Global team's window has no main Super, so no first read to offer (C6).
+    if (!vault || isMobile || !canSpawn || memberOnly !== null) return undefined;
+    let live = true;
+    scopedApi.ownerGet<{ pending?: boolean }>('/super/first-read')
+      .then((r) => { if (live) setFirstReadPending(r?.pending === true); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [vault, isMobile, canSpawn, scopedApi, memberOnly]);
+  const firstReadLive = useMemo(() => Object.values(mainSuperState?.children ?? {}).some((c) =>
+    c.firstRead === true && c.endedAt === undefined && (c.row === 'working' || c.row === 'asking' || c.row === 'waiting')),
+  [mainSuperState?.children]);
+  // Started here and then seen running: once it stops running the line goes back to today's.
+  const firstReadSeenLive = useRef(false);
+  useEffect(() => {
+    if (firstReadLive) firstReadSeenLive.current = true;
+    else if (firstReadSeenLive.current) { firstReadSeenLive.current = false; setFirstReadStarted(false); }
+  }, [firstReadLive]);
+  // "Reading started" with no child seen yet (a start the window answered late): ask again now
+  // and then. No claim and no start in flight means it never opened: the offer comes back.
+  useEffect(() => {
+    if (!vault || !firstReadStarted || firstReadLive || firstReadSeenLive.current) return undefined;
+    let live = true;
+    const timer = setInterval(() => {
+      scopedApi.ownerGet<{ pending?: boolean; starting?: boolean }>('/super/first-read')
+        .then((r) => {
+          if (!live || firstReadSeenLive.current || r?.pending !== true || r.starting === true) return;
+          setFirstReadStarted(false);
+          setFirstReadPending(true);
+        })
+        .catch(() => undefined);
+    }, FIRST_READ_RECHECK_MS);
+    return () => { live = false; clearInterval(timer); };
+  }, [vault, firstReadStarted, firstReadLive, scopedApi]);
+  const startFirstRead = useCallback(async () => {
+    if (firstReadOut) return;
+    setFirstReadOut(true);
+    setFirstReadRefused(null);
+    try {
+      const r = await scopedApi.ownerPost<{ ok?: boolean; error?: string }>('/super/first-read', {});
+      if (r?.ok === false) throw new RequestError('', 409, r.error ?? 'other');
+      setFirstReadPending(false);
+      setFirstReadStarted(true);
+    } catch (e) {
+      const code = e instanceof RequestError ? e.code : '';
+      if (code === 'not_eligible') setFirstReadPending(false);
+      else setFirstReadRefused(FIRST_READ_REASONS.has(code) ? code : 'other');
+    } finally {
+      setFirstReadOut(false);
+    }
+  }, [firstReadOut, scopedApi]);
+  const firstReadSub = useMemo<ReactNode | undefined>(() => {
+    const name = vault ?? '';
+    if (firstReadLive || firstReadStarted) {
+      return <span data-testid="first-read-started">{t('super.firstRead.started')}</span>;
+    }
+    if (!firstReadPending) return undefined;
+    return (
+      <span className="chat-banner-first-read" data-testid="first-read-offer">
+        <span>{t('super.firstRead.offer').replace('{name}', name)}</span>
+        <button type="button" className="chat-banner-chip" data-testid="first-read-start" disabled={firstReadOut} onClick={() => { void startFirstRead(); }}>
+          {t('super.firstRead.start')}
+        </button>
+        {firstReadRefused && <span className="chat-banner-first-read-why" role="status" data-testid="first-read-refused">{t(`super.firstRead.refused.${firstReadRefused}`)}</span>}
+      </span>
+    );
+  }, [t, vault, firstReadLive, firstReadStarted, firstReadPending, firstReadOut, firstReadRefused, startFirstRead]);
+  const superHero = useMemo<EmptyHero>(() => ({
+    title: t('super.empty.title').replace('{name}', vault ?? ''),
+    ...(firstReadSub ? { sub: firstReadSub } : {}),
+    mark: <BrandMark size={76} className="chat-banner-empty-mark" title="" />,
+    chips: [
+      t('super.empty.chip.explain'),
+      t('super.empty.chip.first'),
+      t('super.empty.chip.morning').replace('{name}', vault ?? ''),
+    ],
+  }), [t, vault, firstReadSub]);
+  // The Chat page with no chat open (ChatLanding): the Super welcome's mark, question and chips,
+  // with the old landing's other ways in as one quiet row under them.
+  const [termSetupOpen, setTermSetupOpen] = useState(false);
+  const openExternalRef = useRef(openExternal);
+  openExternalRef.current = openExternal;
+  const landingHero = useMemo<EmptyHero>(() => ({
+    title: superHero.title,
+    mark: superHero.mark,
+    chips: superHero.chips,
+    more: (
+      <>
+        <div className="chat-banner-more-row">
+          {caps?.embeddedTerminal ? (
+            <button type="button" className="chat-banner-more-btn" onClick={() => addSession('shell')}>{t('chat.landing.terminal')}</button>
+          ) : (
+            <button type="button" className="chat-banner-more-btn" aria-expanded={termSetupOpen} onClick={() => setTermSetupOpen((v) => !v)}>{t('chat.landing.setupTerminal')}</button>
+          )}
+          {caps?.openTerminal && (
+            <button type="button" className="chat-banner-more-btn" onClick={() => { void openExternalRef.current(); }}>{t('chat.landing.external')}</button>
+          )}
+          <button type="button" className="chat-banner-more-btn" onClick={openPastChats}>{t('chat.landing.past')}</button>
+        </div>
+        {!caps?.embeddedTerminal && termSetupOpen && <ReadinessChecklist scope="agent" onReady={() => { void refreshCaps(); }} />}
+      </>
+    ),
+  }), [superHero, caps?.embeddedTerminal, caps?.openTerminal, termSetupOpen, t, addSession, openPastChats, refreshCaps]);
+  const startLandingChat = useCallback((message: string, pick: ChatLandingPick): boolean => {
+    const sid = addSession('chat', undefined, '', pick);
+    const cs = sid ? sessions.current.get(sid) : undefined;
+    if (!cs || cs.kind !== 'chat') return false;
+    const chat = cs as ChatSession;
+    // The pickers of a Claude chat read these; a chat on another default tool keeps its own.
+    if (!chat.tool) {
+      setSessionModel((prev) => ({ ...prev, [sid]: pick.model }));
+      setSessionEffort((prev) => ({ ...prev, [sid]: pick.effort }));
+    }
+    chat.enqueue(message, { resubmit: true });
+    return true;
+  }, [addSession]);
+  /** Is this the MAIN project's Super stage on a computer (plan ilk-acilis D9)? Never a member
+   *  stage, a member's mirror or the phone: those keep today's empty state. */
+  const isMainSuperStage = (cs: ChatSession): boolean =>
+    cs.mode === 'super' && !isMobile && !chatAgentFor(cs.claudeId) && !memberMirrorsRef.current.has(cs.claudeId);
   const superPlaceholderFor = (cs: ChatSession): string => {
     const member = chatAgentFor(cs.claudeId) || memberMirrorsRef.current.get(cs.claudeId) || '';
-    if (!member) return t('super.centre.placeholder');
+    if (!member) return isMainSuperStage(cs) ? t('super.empty.placeholder') : t('super.centre.placeholder');
     const name = findAgent(memberRoster.data, member)?.title || member;
     return t('superStage.member.placeholder').replace('{name}', name);
   };
   // ── The member stage's props (plan-r10 1, 1c, 1e, 1f) ──
   const stageMember = memberOf(activeSuperId);
+  // The panel's Browser tab: its route and its Inspect pick, one pair (panelBrowserWiring.ts).
+  const stageBrowser = panelBrowserWiring({
+    phone: isMacPhoneSurface(), desktop: isDesktop(), member: !!stageMember, main: activeSuperId === MAIN_SUPER,
+    memberCall: memberBrowserCall, mainCall: panelBrowserCall, pick: pickElementFromBrowser,
+  });
+  // The panel head's switch turning an off member on opens its chat in place: once per off -> on
+  // flip of the member on screen (a server that still says off leaves the line, never a loop).
+  const stageMemberOn = stageMember ? findAgent(memberRoster.data, stageMember)?.enabled === true : false;
+  const stageMemberOnRef = useRef<{ slug: string | null; on: boolean }>({ slug: null, on: false });
+  useEffect(() => {
+    const was = stageMemberOnRef.current;
+    stageMemberOnRef.current = { slug: stageMember, on: stageMemberOn };
+    if (!stageMember || was.slug !== stageMember || was.on || !stageMemberOn) return;
+    if (memberRefusal?.slug === stageMember && memberRefusal.refusal === 'off') {
+      void openMemberStageRef.current(stageMember, memberTaskRef.current ?? undefined);
+    }
+  }, [stageMember, stageMemberOn, memberRefusal]);
   /** The phone (one chat, no stage) shows the member's own view over its chats while it is up. */
   /** The phone's tab on screen, when it is a member's mirror: that member (its head, its placeholder). */
   const mobileMemberSlug = (() => {
@@ -7193,20 +7650,49 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownParkedTerminals]);
   const stageSummary = stageMember ? memberSummaries.find((m) => m.slug === stageMember) : undefined;
-  const otherProjects = windowChrome.open.filter((p) => !p.cold && p.vault !== vault).map((p) => p.vault);
+  // Leaving a member lets go of what he rated there and of its open dialog (memberDrafts.leave).
+  const leftMemberRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = leftMemberRef.current;
+    leftMemberRef.current = stageMember ? memberKey(vault ?? '', stageMember) : null;
+    if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);
+  }, [stageMember, vault]);
+  // The edit gate knows which member is on screen: a form is "on screen" only while its stage is.
+  const stageShownMember = superView === 'super' && expanded ? stageMember : null;
+  useEffect(() => { memberEdit?.setStage(stageShownMember); }, [memberEdit, stageShownMember]);
+  const memberPlace: 'project' | 'global' = vault === GLOBAL_TEAM_VAULT ? 'global' : 'project';
+  /** A panel Edit (Instructions, its own routine, + New routine) starts in place, through the gate. */
+  const startMemberEdit = (edit: MemberEdit) => { if (memberEdit) void memberEdit.start(memberEditTarget(edit)); };
+  // With the Team list beside the chat, the list lands on the next member (plan ekip-penceresi-v2,
+  // C2); only without it does a deleted member's stage give way to the main Super.
+  const leaveDeletedMember = () => { if (teamInset > 0) return; setActiveSuperId(MAIN_SUPER); setSuperView('super'); };
+  // Members only (the Global team window): the surface stays on the stage, and wherever it would
+  // fall back to the main Super (a deleted member, a collapse, a link) the window lands it on a
+  // member instead. The main Super never draws there (the server refuses it in the home anyway).
+  const noMemberRef = useRef(memberOnly?.onNoMember);
+  noMemberRef.current = memberOnly?.onNoMember;
+  const onlyMembers = memberOnly !== null;
+  useEffect(() => {
+    if (!onlyMembers) return;
+    if (superView !== 'super') setSuperView('super');
+    if (activeSuperId === MAIN_SUPER) noMemberRef.current?.();
+    else if (!expanded) setExpanded(true);
+  }, [onlyMembers, superView, activeSuperId, expanded]);
   const stageMemberInfo = stageMember ? {
+    place: memberPlace,
+    profile: memberEdit ? (
+      <MemberProfile key={stageMember} slug={stageMember} place={memberPlace}
+        onSelect={(slug) => requestOpenAgents({ slug })}
+        onDeleted={leaveDeletedMember} />
+    ) : undefined,
+    routines: memberEdit && memberPlace === 'project' ? <MemberRoutines key={stageMember} slug={stageMember} /> : undefined,
+    learned: memberEdit ? <MemberLearned key={stageMember} slug={stageMember} /> : undefined,
+    working: (stageSummary?.ownerWorking ?? 0) + (stageSummary?.pending ?? 0),
     slug: stageMember,
     vault: vault ?? '',
     task: memberTask,
     onTask: setMemberTask,
     onOpenTask: (task: string) => onOpenAppPage('tasks', task),
-    projects: otherProjects,
-    // A global member's chip: the same member in another open project. The window queues the
-    // member intent for that project and brings it forward (no timer, end review M4).
-    onSwitchProject: (to: string) => {
-      const title = findAgent(memberRoster.data, stageMember)?.title || stageMember;
-      windowChrome.queueDrawerIntent(to, { kind: 'member', slug: stageMember, title, ...(memberTask ? { task: memberTask } : {}) });
-    },
     approval: !!stageSummary?.approval,
     global: !!stageSummary?.global,
     refusal: memberRefusal?.slug === stageMember ? memberRefusal.refusal : null,
@@ -7215,13 +7701,15 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // Its routines' open questions, answered on its stage (the card is chat UI: mounted from here).
     routineQuestions: <MemberRoutineQuestions slug={stageMember} />,
     // Its own stage cards' bodies (plan r4 K2): chat UI too, so handed in from here.
-    card: (ref: MemberCardRef, variant: 'tile' | 'full') => (
-      <MemberCardBody slug={stageMember} cardRef={ref} variant={variant}
+    card: (ref: MemberCardRef, variant: MemberCardVariant, opts?: { onOpen?: (ref: MemberCardRef) => void }) => (
+      <MemberCardBody slug={stageMember} cardRef={ref} variant={variant} vault={vault ?? ''}
+        onOpen={opts?.onOpen} onEdit={startMemberEdit}
+        unapproved={!!stageSummary?.approval || (memberRefusal?.slug === stageMember && memberRefusal.refusal === 'unapproved')}
         enabled={stageSummary?.enabled !== false}
         working={(stageSummary?.ownerWorking ?? 0) > 0 || !!stageSummary?.superOnly || (stageSummary?.pending ?? 0) > 0}
         phone={isMacPhoneSurface()}
         onNewRoutine={(title: string) => newRoutineChip(stageMember, title)}
-        onDeleted={() => { setActiveSuperId(MAIN_SUPER); setSuperView('super'); }} />
+        onDeleted={leaveDeletedMember} />
     ),
   } : undefined;
   let body: React.ReactNode;
@@ -7335,6 +7823,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             key={activeSuperId}
             state={stageView}
             member={stageMemberInfo}
+            // Yön 2 (owner 25 Nov): the Super is a page with Today at its right; a member too, its
+            // panel at the right (plan uye-ekrani-jakob D1). The phone's remote screen keeps the stage.
+            page={!remoteDesktop}
             focusCard={cardFocus}
             onFocusCardDone={() => setCardFocus(null)}
             initialWidth={superWidth || hostRef.current?.clientWidth || 0}
@@ -7365,23 +7856,36 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             onStageReady={onStageReady}
             onAskAbout={askAboutCard}
             onPickElement={pickElementFromCard}
+            chatConv={superConvId}
             onCommentCardText={commentOnCard}
             onWriteAbout={writeAboutRow}
+            onWriteAboutCard={commentOnCard}
             onThread={threadRow}
             onEndChild={endChildFromCard}
             onKeepChild={keepChildRunning}
             onPadStatus={isMacPhoneSurface() ? undefined : setAgendaStatus}
             // His own lines need the shell's key: a browser dashboard has none, so no add box there.
             onPadAdd={isMacPhoneSurface() || !isDesktop() ? undefined : addAgendaLine}
+            // Later is his alone, on main's own page (D3, D7): never a member's stage, never the phone.
+            onLater={isMacPhoneSurface() || !isDesktop() || stageMember || activeSuperId !== MAIN_SUPER ? undefined : setAgendaLater}
             onPadRemove={isMacPhoneSurface() || !isDesktop() ? undefined : removeAgendaLine}
             loadAgendaDay={isMacPhoneSurface() ? undefined : loadAgendaDay}
             loadAgendaDays={isMacPhoneSurface() ? undefined : loadAgendaDays}
+            // The panel browser is the Mac's and main's (D12): never the phone or a browser dashboard.
+            // A member's stage shows the member's OWN browser in the same tab (owner 28 Nov: a team
+            // member is a Super Agent): its chat session's, through that chat's route.
+            // Inspect comes with it on every stage that has one, the member's included.
+            onPanelBrowser={stageBrowser.call}
+            panelBrowserChat={stageMember && memberBrowserCall && superChatSession ? superChatSession.id : undefined}
+            onPickBrowserElement={stageBrowser.pick}
+            superRunning={!!superChatSession}
             onDropOwed={isMacPhoneSurface() ? undefined : dropOwedLine}
             onOpenCard={isMacPhoneSurface() ? undefined : openCardOnStage}
             endPending={endPending}
             endFailed={endFailed}
             queueElsewhere={dockOpen}
             stageShowChild={stageShowChild}
+            onPageShown={onPageShown}
             remote={remoteDesktop ? { touch: remoteTouch } : undefined}
           />
         )}
@@ -7438,6 +7942,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
                     effort={activeMeta.parked.effort || activeMeta.launch?.effort || modelConfig.defaultEffort}
                     mode={activeMeta.mode ?? DEFAULT_CHAT_MODE}
                     permissionMode={chatPermissionMode}
+                    bypass={activeMeta.bypass}
                     canSignInInApp={canSignInInApp}
                     signInCommand={signInCommand}
                     onSend={onParkedSend}
@@ -7471,81 +7976,58 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   } else if (isMobile) {
     body = <div className="agent-term">{phoneEmpty}</div>;
   } else {
-    body = (
-      <Centered>
-        <BotMark />
-        <h2 style={titleStyle}>Chat — real Claude Code</h2>
-        <p style={subStyle}>
-          {chatMode ? (
-            <>
-              A full Claude Code session running right here, scoped to this project, rendered as a
-              <strong> native conversation</strong> — boards, media and diffs appear inline, and its
-              questions become buttons you click. Or a <strong>plain terminal</strong> in the same
-              window when you just need a shell.
-            </>
-          ) : (
-            <>
-              A full interactive Claude Code session running right here, scoped to this project —
-              or a <strong>plain terminal</strong> in the same window when you just need a shell.
-            </>
-          )}
-          {' '}Open as many as you need — each gets its own <strong>renameable</strong> tab, and you
-          can put them <strong>side by side</strong> (⌘D) to watch several at once.
-        </p>
-        <BypassToggle bypass={bypass} setBypass={setBypass} />
-        {(() => {
-          // The AGENT needs BOTH its renderer (node-pty) AND the `claude` binary it spawns.
-          // A plain TERMINAL needs only the renderer — no `claude` — so it can start even
-          // when the CLI is missing. Missing the renderer → show the in-app Setup panel.
-          // Chat needs only the claude CLI + the Settings → Agents screen preference — it can
-          // start on a node-pty-broken machine where neither of the above can.
-          // The Agent screen preference is a SWAP: exactly one Claude start button shows,
-          // matching the chosen surface (chatMode folds in the claudeCli requirement).
-          const agentReady = caps.embeddedTerminal && caps.claudeCli && !chatMode;
-          const terminalReady = caps.embeddedTerminal;
-          const chatReady = chatMode;
-          return (
-            <>
-              <div style={{ display: 'flex', gap: '12px', marginTop: '22px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                {agentReady && (
-                  <button onClick={() => addSession('agent')} style={primaryBtn}>▸ Start agent in app</button>
-                )}
-                {chatReady && (
-                  <button onClick={() => addSession('chat')} style={primaryBtn}>◆ Start chat</button>
-                )}
-                {terminalReady && (
-                  <button onClick={() => addSession('shell')} style={(agentReady || chatReady) ? secondaryBtn : primaryBtn}>&gt;_ Start terminal</button>
-                )}
-                {caps.openTerminal && (
-                  <button onClick={openExternal} style={secondaryBtn}>↗ Open in Terminal</button>
-                )}
-                {/* Past chats belongs HERE too, not only in the header: `started` is
-                    `sessionList.length > 0`, so a launch with no restored tabs shows this
-                    screen and the header's ◷ button does not exist yet — which is exactly
-                    the moment "reopen what I was working on" is the thing you want. Gated
-                    on the CLI alone: resuming spawns `claude --resume`, no node-pty. */}
-                {caps.claudeCli && (
-                  <button onClick={openPastChats} style={secondaryBtn}>◷ Past chats</button>
-                )}
-              </div>
-              {!terminalReady && (
-                <>
-                  {/* Coexistence: on a node-pty-broken machine with Chat ready, don't let the
-                      terminal's install panel read as "the whole surface is unavailable" —
-                      chat is already usable above; the terminal needs one more piece. */}
-                  {chatReady && (
-                    <p style={{ ...subStyle, marginTop: '18px', color: 'var(--color-text-tertiary)' }}>
-                      Chat is ready to use above. The embedded terminal needs one more piece:
-                    </p>
-                  )}
-                  <ReadinessChecklist scope="agent" onReady={() => { void refreshCaps(); }} />
-                </>
-              )}
-            </>
-          );
-        })()}
-      </Centered>
-    );
+    // The AGENT needs BOTH its renderer (node-pty) AND the `claude` binary it spawns.
+    // A plain TERMINAL needs only the renderer — no `claude` — so it can start even
+    // when the CLI is missing. Chat needs only the claude CLI + the Settings → Agents screen
+    // preference — it can start on a node-pty-broken machine where neither of the above can.
+    // The Agent screen preference is a SWAP: exactly one Claude start shows, matching the
+    // chosen surface (chatMode folds in the claudeCli requirement).
+    const agentReady = caps.embeddedTerminal && caps.claudeCli && !chatMode;
+    const terminalReady = caps.embeddedTerminal;
+    if (chatMode) {
+      // The Super Agent's welcome over the real composer (owner 2026-11-24): the owner types and
+      // a chat starts. The terminal, past chats and Open in Terminal stay one quiet click away;
+      // the permission mode is the composer's own control.
+      body = (
+        <div className="agent-term">
+          <ChatLanding
+            hero={landingHero}
+            placeholder={t('super.empty.placeholder')}
+            actions={chatActions}
+            modelConfig={modelConfig}
+            permissionMode={chatPermissionMode}
+            canSignInInApp={canSignInInApp}
+            signInCommand={signInCommand}
+            onStart={startLandingChat}
+          />
+        </div>
+      );
+    } else {
+      body = (
+        <Centered>
+          {landingHero.mark}
+          <h2 style={titleStyle}>{landingHero.title}</h2>
+          <BypassToggle bypass={bypass} setBypass={setBypass} />
+          <div style={{ display: 'flex', gap: '12px', marginTop: '22px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            {agentReady && (
+              <button onClick={() => addSession('agent')} style={primaryBtn}>▸ Start agent in app</button>
+            )}
+            {terminalReady && (
+              <button onClick={() => addSession('shell')} style={agentReady ? secondaryBtn : primaryBtn}>&gt;_ {t('chat.landing.terminal')}</button>
+            )}
+            {caps.openTerminal && (
+              <button onClick={openExternal} style={secondaryBtn}>↗ {t('chat.landing.external')}</button>
+            )}
+            {/* Past chats belongs HERE too: with no tab open the header's ◷ button does not
+                exist yet. Gated on the CLI alone: resuming spawns `claude --resume`. */}
+            {caps.claudeCli && (
+              <button onClick={openPastChats} style={secondaryBtn}>◷ {t('chat.landing.past')}</button>
+            )}
+          </div>
+          {!terminalReady && <ReadinessChecklist scope="agent" onReady={() => { void refreshCaps(); }} />}
+        </Centered>
+      );
+    }
   }
 
   return (
@@ -7558,6 +8040,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
            corner pane's composer can clear its anchor chip (model/effort stay visible). */
         data-dock-floating={caps?.desktop && expanded && minimizedRows.length > 0 ? 'true' : undefined}
         data-arrived={arrived ? 'true' : undefined}
+        /* Tek-kenar C1 delta 2: landing on Chat, the surface is not drawn yet until its roster,
+           settings and Super record are read and the click's wait is over. Never collapsed. */
+        data-loading={expanded && (caps === null || !settingsReady || !rosterKnown || !superKnown || arriving !== null) ? '' : undefined}
         /* The phone layer's switch — every rule in `MobileChat.css` hangs off this one
            attribute, so the desktop layout is untouched at any width. */
         data-mobile={isMobile ? 'true' : undefined}
@@ -7567,7 +8052,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
            and that cap cannot be computed without N. Read by BOTH the pane row and the tab
            strip above it, which is why it lives on their common ancestor: one number, so
            the two can never disagree and drift a divider off its pane edge. */
-        style={{ '--pane-count': shownPanes.length } as CSSProperties}
+        data-team-list={teamInset > 0 ? 'true' : undefined}
+        data-member-only={onlyMembers ? (activeSuperId === MAIN_SUPER ? 'empty' : 'member') : undefined}
+        style={{ '--pane-count': shownPanes.length, ...(teamInset > 0 ? { '--team-list-inset': `${teamInset}px` } : {}) } as CSSProperties}
       >
         {/* Overlay chrome — ONE row: collapse, the session TABS themselves (one group per
             pane; the header IS the tab strip, so there's no separate title row and no
@@ -7760,19 +8247,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
           sessions: a single "Chat" FAB. */}
       {caps?.desktop && agentSettings.enabled && !expanded && superKnown && (
         // Super on: ONE pill (and its window) in place of the stack (owner 2026-10-25, D1).
-        pageCorner({ newShell: windowed, superPill: dockOn && !!superDockPillModel, superDock: dockOn, chips: dockShown.length }) === 'super' && superDockPillModel ? (
+        pageCorner({ newShell: windowed, superPill: mainDockOn && !!superDockPillModel, superDock: mainDockOn, chips: dockShown.length }) === 'super' && superDockPillModel ? (
           <SuperDock
             pill={superDockPillModel}
-            pillHidden={fieldMounted}
             open={dockOpen}
             lift={dockLift}
+            boardLift={boardLift}
             head={(
               <SuperCentreHead
                 chat="column"
+                who={dockMember ? <DockMemberWho slug={dockMember} /> : undefined}
                 pending={!!superState && freshPending(superState)}
                 onNewSession={() => postSuperFresh(forSuper(scopedApi, activeSuperId))}
                 actions={(
                   <span className="super-dock-actions">
+                    {dockMember && <DockSuperSwitch asking={!!superDockPillModel.asking} onPress={() => { dockMainBack(); mainChatSession?.clearAttention(); }} />}
                     <IconButton icon="fullscreen" label={t('super.dock.expand')} testId="super-dock-expand" onClick={expandSuperDock} />
                     <IconButton icon="others" label={t('super.dock.minimize')} testId="super-dock-minimize" onClick={minimizeSuperDock} />
                   </span>
@@ -7809,7 +8298,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             onOpen={openSuperDock}
             onMinimize={minimizeSuperDock}
           />
-        ) : windowed || dockOn ? null :
+        ) : windowed || mainDockOn ? null :
         // `dockRows`, not the roster: a parked Super Agent alone is no session the dock shows
         // (its open question is: `superAskRow`).
         dockShown.length === 0 ? (
@@ -7866,10 +8355,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
           signInCommand={signInCommand}
           // A handed-over Super Agent's child: the owner looks, and writes only to the Super
           // Agent (owner decision 3). Back to a normal composer the moment it is taken back.
-          readOnly={marked.has(cs.claudeId)}
+          // The job the page's tab shows is his to write to (owner 26 Nov: "o session açılmalı").
+          readOnly={marked.has(cs.claudeId) && !(pageShown?.write && pageShown.cid === cs.claudeId)}
           // A member's phone mirror (an ordinary chat mode) asks "<name> ne yapsın?" too; main's
           // mirror and every other chat are unchanged.
           idlePlaceholder={cs.mode === 'super' || memberMirrorsRef.current.has(cs.claudeId) ? superPlaceholderFor(cs) : undefined}
+          // The main Super stage's own empty state (C13): one memoised object, so the memo holds.
+          emptyHero={isMainSuperStage(cs) ? superHero : undefined}
           // A member's phone mirror reads and marks the member's unread, never main's.
           superMember={memberMirrorsRef.current.get(cs.claudeId)}
           aboveComposer={cs.id === mobileActive?.id ? phoneToastEl : undefined}

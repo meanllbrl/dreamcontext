@@ -28,6 +28,7 @@ import {
 import { fanOutDelivered, type NotifyFn } from './task-delivery.js';
 import { approvedRunTarget } from '../automations/approved-run-target.js';
 import { realPath } from '../real-path.js';
+import { awakeStopwatch } from '../automations/awake-timer.js';
 
 /**
  * The task host (AI Team v2 C1-3): the detached `dreamcontext tasks run-job <slug> --run <id>`
@@ -222,6 +223,33 @@ function claimPatch(projectRoot: string, runId: string, patch: Partial<TaskClaim
 }
 
 /**
+ * The stall watcher: `stallMs` of AWAKE time without transcript growth calls `onStall` (it
+ * returns true once it acted; false keeps watching). A Mac asleep for longer than `stallMs` is
+ * not a stalled run: a wall-clock watch killed a healthy step on every long sleep.
+ */
+export function startStallWatch(o: {
+  stallMs: number;
+  pollMs: number;
+  size: () => number | null;
+  onStall: () => boolean;
+  now?: () => number;
+}): () => void {
+  const watch = awakeStopwatch({ tickMs: o.pollMs, now: o.now });
+  let lastSize: number | null | undefined;
+  let quietMs = 0;
+  let acted = false;
+  const timer = setInterval(() => {
+    const step = watch.lap();
+    const size = o.size();
+    if (size !== lastSize) { lastSize = size; quietMs = 0; return; }
+    quietMs += step;
+    if (!acted && quietMs >= o.stallMs) acted = o.onStall();
+  }, o.pollMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
+/**
  * Run one claimed step to its settle. `slug` is how the drain named the task; the run itself
  * follows the task's id, so a rename while it runs still settles on the right file.
  */
@@ -287,24 +315,26 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
     ...(meta.workspace === 'code' ? { [TASK_CONTEXT_ROOT_ENV]: contextRoot, [TASK_WORKTREE_ENV]: ws.cwd } : {}),
   };
 
+  // The step's session: the pinned id, or (D12) the one a tool that cannot pin received.
+  let session = claim.sessionId!;
   // The stall watcher: no transcript growth for STALL_MS stops the run.
   let childPid: number | null = null;
   let stalled = false;
   const stallMs = deps.stallMs ?? STALL_MS;
   const sizeOf = deps.transcriptSize ?? ((sid: string) => defaultTranscriptSize(sid, home));
-  let lastSize: number | null = -1;
-  let lastChange = Date.now();
-  const timer = setInterval(() => {
-    const size = sizeOf(claim.sessionId!);
-    if (size !== lastSize) { lastSize = size; lastChange = Date.now(); return; }
-    if (Date.now() - lastChange >= stallMs && childPid && !stalled) {
+  const stopStallWatch = startStallWatch({
+    stallMs,
+    pollMs: deps.stallPollMs ?? 60_000,
+    size: () => sizeOf(session),
+    onStall: () => {
+      if (!childPid || stalled) return false;
       stalled = true;
       // The host's own stall-stop (C1-8): the one kill a task job makes without a human.
       if (deps.killGroup) deps.killGroup(childPid);
       else try { process.kill(-childPid, 'SIGKILL'); } catch { /* gone */ }
-    }
-  }, deps.stallPollMs ?? 60_000);
-  timer.unref?.();
+      return true;
+    },
+  });
 
   let outcome: RunOutcome;
   try {
@@ -323,6 +353,8 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
         cwd: ws.cwd,
         permissionArgs: levelPermissionArgs(level, claim.step),
         env,
+        // A rework or an answer resumes the session the last step of this role ran in: for a tool
+        // that cannot pin one, the id it received (`onReceipt` below, `taskSessionFor`).
         sessionId: claim.sessionId!,
         resume: claim.resume,
         resumePrompt: claim.resume ? resumePrompt(note, contract) : null,
@@ -332,13 +364,22 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
           claimPatch(projectRoot, runId, { childPid: pid }, home);
           // The session exists from this moment (fresh `--session-id`, or the one resumed): only
           // now may a later step resume it, and only now is the note spent.
-          registerTaskSession(projectRoot, { sessionId: claim.sessionId!, taskId: claim.taskId, role: claim.role, agent: claim.agent }, home);
+          registerTaskSession(projectRoot, { sessionId: session, taskId: claim.taskId, role: claim.role, agent: claim.agent }, home);
           if (note) takeResumeNote(projectRoot, claim.taskId, home);
+        },
+        // D12 (criterion 13): a tool with no pinned id names its session on the first frame. It is
+        // recorded as this role's session, so the next rework or answer resumes it, and the claim
+        // carries it (an answer finds its waiting claim by it).
+        onReceipt: (sid) => {
+          if (sid === session) return;
+          session = sid;
+          claimPatch(projectRoot, runId, { sessionId: sid }, home);
+          registerTaskSession(projectRoot, { sessionId: sid, taskId: claim.taskId, role: claim.role, agent: claim.agent }, home);
         },
       },
     });
   } finally {
-    clearInterval(timer);
+    stopStallWatch();
   }
   const state = settleTaskStep(contextRoot, runId, outcome, { stalled, cwd: ws.cwd }, deps);
   startDueTaskJobs(contextRoot, deps);

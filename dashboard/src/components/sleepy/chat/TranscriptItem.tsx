@@ -3,11 +3,11 @@ import { TelegramTurnCard } from '../../telegram/TelegramTurnCard';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { SelectionItemContext } from './SelectionBar';
-import { agentFileUrl, type ApiClient } from '../../../api/client';
+import { agentFileUrl, THUMB_LARGE, type ApiClient } from '../../../api/client';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import {
   useCopyableCodeBlocks, useInlineMedia, useClickablePaths, estimateTokens,
-  inlineMediaKind, inlineRuns, splitUserBoardRefs, splitUserMediaAndPictures, revealPath,
+  inlineMediaKind, inlineRuns, splitCommentsTag, splitUserBoardRefs, splitUserMediaAndPictures, revealPath,
 } from './chatEntities';
 import { parseChatActions, type ChatAction, type ChatSegment } from './chatActions';
 import type { ReplyHead } from './replyLinks';
@@ -29,6 +29,7 @@ import { useSpokenHighlight } from './useSpokenHighlight';
 import { splitAbout, splitAboutParts, type MessagePart } from '../super/superHandover';
 import { AgendaAboutStrip, PageStrip, RefChip, ReplySectionHead, ReplyStrip } from './AgendaAboutStrip';
 import { TurnCardTiles } from '../super/TurnCardTiles';
+import { ChatReplyRate, RateReplyButton } from '../super/ChatReplyRate';
 import type { TurnCards } from '../../../lib/turnCards';
 import { splitPageContext } from '../../../lib/superTypes';
 import { pageChipName } from '../../../lib/pageContext';
@@ -115,7 +116,7 @@ function UserMediaItem({ path, onOpenFile }: { path: string; onOpenFile?: (path:
   return (
     <img
       className="chat-msg-user-media-el"
-      src={agentFileUrl(vault, path, { raw: true })}
+      src={agentFileUrl(vault, path, { raw: true, thumb: THUMB_LARGE })}
       alt={name}
       title={name}
       loading="lazy"
@@ -143,21 +144,24 @@ function UserMessage({
   const superView = !!session && (session.mode === 'super' || session.superMirror);
   // What was attached is drawn; what was typed stays in the bubble. Copy/quote/rewind all
   // keep `item.text` — the real message, paths and all, is what was sent.
-  const { text, media, refs, about, parts, page } = useMemo(() => {
+  const { text, media, refs, about, parts, page, boardComments } = useMemo(() => {
     // Several references in one message (owner 2026-10-24, the Super view only): his words
     // with each part's chip inline where he put it; the files at the top are the preamble's.
     const multi = superView ? splitAboutParts(splitPageContext(item.text).text) : null;
     if (multi && multi.parts.length >= 2) {
-      const board = splitUserBoardRefs(multi.preamble);
-      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(item.text).page };
+      const tagged = splitCommentsTag(multi.preamble);
+      const board = splitUserBoardRefs(tagged ? tagged.text : multi.preamble);
+      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(item.text).page, boardComments: tagged?.ids.length ?? 0 };
     }
     // A message written about an agenda line, or replying to one message (owner 2026-10-23),
     // opens with its block: drawn as a strip above the bubble, the bubble keeps only his words.
     // One sent from the Super dock ends with the page it was written from (2026-10-25).
     const paged = splitPageContext(item.text);
     const split = splitAbout(paged.text);
-    const board = splitUserBoardRefs(split.text);
-    return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page };
+    // A board's comments sent in one press: a "💬 N comments" chip (tahta-yorum-ajana C4).
+    const tagged = splitCommentsTag(split.text);
+    const board = splitUserBoardRefs(tagged ? tagged.text : split.text);
+    return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged?.ids.length ?? 0 };
   }, [item.text, superView]);
   return (
     <div className="chat-msg-user-row" data-item-id={item.id} tabIndex={-1}>
@@ -176,6 +180,11 @@ function UserMessage({
       {media.length > 0 && (
         <div className="chat-msg-user-media">
           {media.map((p) => <UserMediaItem key={p} path={p} onOpenFile={onOpenFile} />)}
+        </div>
+      )}
+      {boardComments > 0 && (
+        <div className="chat-msg-user-media">
+          <span className="chat-msg-user-ref" data-testid="chat-board-comments">💬 {t(boardComments === 1 ? 'board.comments.chip1' : 'board.comments.chip').replace('{n}', String(boardComments))}</span>
         </div>
       )}
       {refs > 0 && (
@@ -244,6 +253,20 @@ function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: 
         ? <span key={i}>{r.text}</span>
         // eslint-disable-next-line react/no-array-index-key -- runs are positional in one sent text
         : r.kind === 'card' ? <SentCardChip key={i} id={r.id} title={r.title} />
+        : r.kind === 'element' ? (
+          <PictureChip
+            // eslint-disable-next-line react/no-array-index-key -- runs are positional in one sent text
+            key={i}
+            sent
+            peek={!!r.path}
+            img={r.path ? agentFileUrl(vault, r.path, { raw: true }) : undefined}
+            lead="◎"
+            rest={`\u00A0${r.label}`}
+            title={r.label}
+            testId="chat-msg-element"
+            onOpen={r.path && onOpenFile ? () => onOpenFile(r.path as string) : undefined}
+          />
+        )
         : (() => {
           // A picture shows itself (and on hover, larger); a clip or another file its icon and name.
           const thumb = chipThumbFor(r.path);
@@ -253,7 +276,7 @@ function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: 
             key={i}
             sent
             peek={thumb.picture}
-            img={thumb.picture ? agentFileUrl(vault, r.path, { raw: true }) : undefined}
+            img={thumb.picture ? agentFileUrl(vault, r.path, { raw: true, thumb: THUMB_LARGE }) : undefined}
             icon={thumb.picture ? undefined : thumb.icon}
             lead={GLYPH_IMAGE}
             rest={`\u00A0${r.label}`}
@@ -480,6 +503,13 @@ function AssistantMessage({
   readOnly: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [rating, setRating] = useState(false);
+  // An AI Team member's chat (plan serbest-puan): its reply can be rated, the Scorecard's own window.
+  // The member this reply is from: a member's own chat, and its page (a member's Super session,
+  // mode `super` with the member as its agent). The main Super speaks as no agent, and an agent
+  // that is not on this project's AI Team has no Scorecard: no Rate for either (ratableMember).
+  // The roster is read by RateReplyButton, mounted only for an agent's chat.
+  const member = session && session.agent && !session.superMirror ? session.agent : null;
 
   // What the answer asked the view to render (buttons, boards, rendered HTML, insight
   // cards, checklists) versus what it asked it to READ. Re-derived per token while
@@ -606,7 +636,11 @@ function AssistantMessage({
           {session && !session.savedOnly && (
             <IconButton label="Retry — resend the preceding message" onClick={() => setConfirming(true)}>⟳</IconButton>
           )}
+          {member && item.done && session && <RateReplyButton session={session} onRate={() => setRating(true)} />}
         </HoverActions>
+      )}
+      {rating && member && session && (
+        <ChatReplyRate member={member} sessionId={session.claudeId} text={item.text} onClose={() => setRating(false)} />
       )}
       {confirming && session && (
         <ConfirmPrompt
@@ -624,7 +658,7 @@ function AssistantMessage({
 
 // ─── Thinking ───────────────────────────────────────────────────────────────────────
 
-function ThinkingBlock({ item, stretch, replyGroup }: { item: ChatThinkingItem; stretch: StepStretch; replyGroup?: string }) {
+export function ThinkingBlock({ item, stretch, replyGroup }: { item: ChatThinkingItem; stretch: StepStretch; replyGroup?: string }) {
   // Open by default: the reasoning is worth reading in place; a click folds it away.
   const [open, setOpen] = useState(true);
   if (!item.text) return null;

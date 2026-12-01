@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import chalk from 'chalk';
 import { ensureContextRoot } from '../../lib/context-path.js';
@@ -18,6 +19,8 @@ import {
   setWhiteboardGroup,
 } from '../../lib/whiteboards/store.js';
 import { WhiteboardError, WhiteboardValidationError } from '../../lib/whiteboards/errors.js';
+import { addComment, deleteComment, listComments, replyToComment, setCommentResolved, type BoardComment } from '../../lib/whiteboards/comments.js';
+import { commentsForAgent, quotedLines, renderCommentsForAgent } from '../../lib/whiteboards/comments-ask.js';
 import { pageExists, widgetBox, widgetElementAt, widgetPayloadFor, widgetRefExists } from '../../lib/whiteboards/widget-add.js';
 import { AGENT_BOARD_ENV, AGENT_SCRATCH_ENV, AGENT_SELF_ENV } from '../../lib/automations/types.js';
 import { agentsOnElements } from '../../lib/whiteboards/agents.js';
@@ -34,10 +37,12 @@ import {
   isWidgetSize,
   isValidPageRef,
   pageRefKind,
+  elementTag,
   type WidgetSize,
 } from '../../lib/whiteboards/widgets.js';
 import {
   applyUpdate,
+  swapPicture,
   describeElement,
   elementBBox,
   formatBBox,
@@ -52,6 +57,7 @@ import {
 } from '../../lib/whiteboards/ops.js';
 import {
   assertFree,
+  assertGrowthFree,
   GRID_PITCH,
   hasAnchor,
   occupantsOf,
@@ -61,11 +67,35 @@ import {
   WhiteboardOverlapError,
   type Anchor,
 } from '../../lib/whiteboards/layout.js';
-import { foldOwnWrite, noteShow, type SinceLastShow } from '../../lib/whiteboards/seen.js';
+import { foldOwnWrite, noteShow, unseenBySession, type SinceLastShow } from '../../lib/whiteboards/seen.js';
+import { FOCUS_MAX_IDS, focusBlock, focusLines } from '../../lib/whiteboards/focus.js';
+import { MOCKUP_DEFAULT_WIDTH, runMockup, type MockupFile, type MockupPlace } from '../../lib/whiteboards/mockup.js';
 import { contentRegion, fitScale, MAX_SIDE, renderScene } from '../../lib/whiteboards/render.js';
 import { shootBoard } from '../../lib/whiteboards/board-shots.js';
+import { registerDesignCommands } from './whiteboard-design.js';
+import { affectedBy, boardDesignOf, type BoardDesign } from '../../lib/whiteboards/design.js';
+
+/** Who loses a removed master or theme (C8): the instances still rendering it, by id. */
+function designLosses(before: BoardDesign, removed: readonly string[]): string[] {
+  const gone = new Set(removed);
+  const out: string[] = [];
+  for (const [name, m] of before.masters) {
+    if (!gone.has(m.id)) continue;
+    const left = affectedBy(before, { master: name }).filter((id) => !gone.has(id) && before.uses.some((u) => u.id === id));
+    if (left.length) out.push(`master '${name}' removed: ${left.length} instance${left.length === 1 ? '' : 's'} now draw a missing box (${left.slice(0, 6).join(', ')}${left.length > 6 ? ', …' : ''})`);
+  }
+  for (const [name, t] of before.themes) {
+    if (!gone.has(t.id)) continue;
+    const users = before.uses.filter((u) => u.use.theme === name && !gone.has(u.id)).map((u) => u.id);
+    const kids = [...before.themes.values()].filter((o) => o.theme.extends === name && !gone.has(o.id)).map((o) => o.theme.name);
+    if (users.length || kids.length || name === before.defaultTheme) {
+      out.push(`theme '${name}' removed: ${users.length} instance${users.length === 1 ? '' : 's'} fall back to the default theme${kids.length ? `; ${kids.join(', ')} extended it` : ''}${name === before.defaultTheme ? '; it was the default theme' : ''}`);
+    }
+  }
+  return out;
+}
 import { exportShots, SPLIT_MODES, splitBoard, type Section, type SplitMode } from '../../lib/whiteboards/split.js';
-import { auditWarning, buildSpecDrawing, loadBuilder, noteWarning, readKitReference } from '../../lib/whiteboards/spec-draw.js';
+import { auditWarning, buildSpecDrawing, kitTopics, loadBuilder, noteWarning, readKitReference, readKitTopic } from '../../lib/whiteboards/spec-draw.js';
 import type { MutateResult } from '../../lib/whiteboards/store.js';
 import type { WhiteboardElement } from '../../lib/whiteboards/widgets.js';
 import {
@@ -84,6 +114,16 @@ import {
   type WikiNav,
 } from '../../lib/whiteboards/nav.js';
 import { realPath } from '../../lib/real-path.js';
+import {
+  boardSections,
+  mockupOf,
+  outlineLines,
+  resolveSection,
+  sectionText,
+  SHOW_FULL_MAX,
+  type BoardSection,
+  type MockupMeta,
+} from '../../lib/whiteboards/sections.js';
 
 /**
  * `dreamcontext whiteboard` — the agent's hands on a board. Every write goes through
@@ -263,15 +303,29 @@ function run<A extends unknown[]>(fn: (...args: A) => Promise<void> | void): (..
   };
 }
 
-function printView(v: ElementView): void {
-  const what = v.kind ? `${v.kind}${v.ref ? `:${v.ref}` : ''}` : v.type;
+function viewLines(v: ElementView): string[] {
+  const what = v.kind ? `${v.kind}${v.ref ? `:${v.ref}` : ''}${v.design ? ` ${v.design}` : ''}` : v.type;
   const label = v.title ?? v.text ?? v.url ?? '';
   const tag = v.tag ? chalk.cyan(` #${v.tag}`) : '';
   const color = v.color ? chalk.dim(` color:${v.color}`) : '';
-  console.log(`  ${chalk.dim(v.id)}  ${chalk.bold(what)}  ${label.split('\n')[0]}${tag}${color}  ${chalk.dim(`@${formatBBox(v.bbox)}`)}`);
+  const out = [`  ${chalk.dim(v.id)}  ${chalk.bold(what)}  ${label.split('\n')[0]}${tag}${color}  ${chalk.dim(`@${formatBBox(v.bbox)}`)}`];
   if (v.items) {
-    v.items.forEach((it, i) => console.log(`      ${i + 1}. [${it.done ? 'x' : ' '}] ${it.text}  ${chalk.dim(it.id)}`));
+    v.items.forEach((it, i) => out.push(`      ${i + 1}. [${it.done ? 'x' : ' '}] ${it.text}  ${chalk.dim(it.id)}`));
   }
+  return out;
+}
+
+function printView(v: ElementView): void {
+  for (const line of viewLines(v)) console.log(line);
+}
+
+/** One element as `show --section --json` gives it: today's view, plus a picture's file and mockup source. */
+function sectionElementView(el: WhiteboardElement, full: boolean, picturePath: (fileId: string) => string | null): ElementView & { file?: string | null; mockup?: MockupMeta } {
+  const v: ElementView & { file?: string | null; mockup?: MockupMeta } = describeElement(el, full);
+  if (el.type === 'image' && typeof el.fileId === 'string') v.file = picturePath(el.fileId);
+  const m = mockupOf(el);
+  if (m) v.mockup = m;
+  return v;
 }
 
 function countByTag(list: readonly { tag: string | null }[]): Map<string | null, number> {
@@ -305,14 +359,20 @@ function sinceLine(s: SinceLastShow): string {
   return `Changed by someone else since your last show (${s.at.slice(0, 16).replace('T', ' ')} UTC): ${parts}. Re-check free space before you place anything.`;
 }
 
-function printNav(nav: WikiNav): void {
+function navLines(nav: WikiNav): string[] {
+  const out: string[] = [];
   nav.sections.forEach((s, i) => {
-    console.log(`  ${i}. ${chalk.bold(s.title)}  ${chalk.dim(s.id)}`);
+    out.push(`  ${i}. ${chalk.bold(s.title)}  ${chalk.dim(s.id)}`);
     s.pages.forEach((p, j) => {
       const label = p.label ? `  ${p.label}` : '';
-      console.log(`      ${j}. ${p.ref}${chalk.dim(`  ${pageRefKind(p.ref) === 'knowledge' ? 'knowledge' : pageRefKind(p.ref)}`)}${label}`);
+      out.push(`      ${j}. ${p.ref}${chalk.dim(`  ${pageRefKind(p.ref) === 'knowledge' ? 'knowledge' : pageRefKind(p.ref)}`)}${label}`);
     });
   });
+  return out;
+}
+
+function printNav(nav: WikiNav): void {
+  for (const line of navLines(nav)) console.log(line);
 }
 
 function parseIndex(raw: string | undefined, label: string): number | undefined {
@@ -577,15 +637,16 @@ function registerPlaceAndRender(wb: Command): void {
     .description('LAYOUT CHECK, for your own eyes: a board, a tagged group or a region as a PNG, shapes, arrows and text as laid out, widgets as titled cards, pictures as empty crossed boxes. Never show it to the owner as the board: `whiteboard export` draws the real look')
     .requiredOption('--out <file.png>', 'Where to write the PNG')
     .option('--tag <tag>', 'Frame the group with this tag (outlined in red); everything around it is drawn too, so an overlap shows')
+    .option('--section <id>', 'Frame one section (tag:<tag>, #tag or auto:<id>), like --tag')
     .option('--region <x,y,w,h>', 'Draw exactly this board rectangle')
     .option('--band <y0,y1>', 'Draw the board between two y coordinates, full width: walk a tall board in strips')
     .option('--file <path>', 'Render an .excalidraw.md or scene .json instead of a board (e.g. one the `draw` skill just built)')
     .option('--scale <n>', `Output pixels per board unit (default 1, shrunk so the longest side stays within 2000px; at most ${MAX_SIDE}px either way)`)
     .option('--json', 'Machine-readable output')
-    .action(run((slug: string | undefined, opts: { out: string; tag?: string; region?: string; band?: string; file?: string; scale?: string; json?: boolean }) => {
+    .action(run((slug: string | undefined, opts: { out: string; tag?: string; section?: string; region?: string; band?: string; file?: string; scale?: string; json?: boolean }) => {
       if ((slug === undefined) === (opts.file === undefined)) throw new WhiteboardValidationError('name a board <slug> or pass --file <path>, one of the two');
-      if ([opts.tag, opts.region, opts.band].filter((v) => v !== undefined).length > 1) {
-        throw new WhiteboardValidationError('use one of --tag, --region, --band');
+      if ([opts.tag, opts.section, opts.region, opts.band].filter((v) => v !== undefined).length > 1) {
+        throw new WhiteboardValidationError('use one of --tag, --section, --region, --band');
       }
       if (opts.tag !== undefined && !isValidTag(opts.tag)) throw new WhiteboardValidationError(`invalid tag '${opts.tag}'`);
       const out = assertOutInScope(opts.out);
@@ -603,6 +664,18 @@ function registerPlaceAndRender(wb: Command): void {
       let region = contentRegion(live);
       let outline: { box: BBox; label: string } | undefined;
       let foreign: ReturnType<typeof occupantsOf> = [];
+      if (opts.section !== undefined) {
+        // A tag section is today's --tag; an automatic one frames its box.
+        const sec = resolveSection(boardSections(live), opts.section, elements);
+        if (sec.kind === 'tag') opts.tag = sec.tag!;
+        else {
+          const box = sec.bbox;
+          region = { x: box.x - 120, y: box.y - 120, w: box.w + 240, h: box.h + 240 };
+          outline = { box, label: sec.id };
+          const own = new Set(sec.ids);
+          foreign = occupantsOf(live, box).filter((o) => !own.has(o.id));
+        }
+      }
       if (opts.tag !== undefined) {
         const box = tagBBox(live, opts.tag);
         region = { x: box.x - 120, y: box.y - 120, w: box.w + 240, h: box.h + 240 };
@@ -627,7 +700,7 @@ function registerPlaceAndRender(wb: Command): void {
       if (opts.json) {
         console.log(JSON.stringify({
           out, width: r.width, height: r.height, scale: rounded, region, drawn: r.drawn,
-          ...(opts.tag !== undefined ? { tag: opts.tag, overlaps: foreign } : {}),
+          ...(opts.tag !== undefined ? { tag: opts.tag, overlaps: foreign } : outline ? { section: outline.label, overlaps: foreign } : {}),
         }, null, 2));
         return;
       }
@@ -636,7 +709,7 @@ function registerPlaceAndRender(wb: Command): void {
         const counts = new Map<string, number>();
         for (const o of foreign) counts.set(o.tag ? `#${o.tag}` : 'untagged', (counts.get(o.tag ? `#${o.tag}` : 'untagged') ?? 0) + 1);
         const list = [...counts.entries()].map(([t, n]) => `${t} ${n}`).join(', ');
-        console.log(chalk.yellow('⚠') + ` ${foreign.length} element${foreign.length === 1 ? '' : 's'} not tagged ${opts.tag} sit inside its box (${list}); \`--json\` lists them.`);
+        console.log(chalk.yellow('⚠') + ` ${foreign.length} element${foreign.length === 1 ? '' : 's'} ${opts.tag !== undefined ? `not tagged ${opts.tag}` : `not in ${outline?.label}`} sit inside its box (${list}); \`--json\` lists them.`);
       }
       if (scale < 0.75) console.log(chalk.dim(`  Text is small at scale ${rounded}; render a --band or --region to read it.`));
       console.log(chalk.dim(`  This is a layout check (pictures are empty boxes, widgets only titles), never the board as it looks.`));
@@ -740,7 +813,7 @@ export function registerWhiteboardCommand(program: Command): void {
 
   // --- list ---
   wb.command('list', { isDefault: true })
-    .description('List whiteboards, by folder (two levels: "Folder" and "Folder/Sub-folder")')
+    .description('List whiteboards, by folder ("Folder", "Folder/Sub-folder", as deep as folders go)')
     .option('-f, --folder <path>', 'Only the boards in this folder and its sub-folders ("Pazarlama" or "Pazarlama/Reklamlar")')
     .option('--json', 'Machine-readable output')
     .action(run((opts: { folder?: string; json?: boolean }) => {
@@ -783,7 +856,7 @@ export function registerWhiteboardCommand(program: Command): void {
           lastGroup = g;
         }
         const note = b.corrupt ? chalk.red(`  (does not parse: ${b.corrupt})`) : chalk.dim(`  ${b.elements} element${b.elements === 1 ? '' : 's'}`);
-        const mark = b.isDefault ? chalk.cyan('  (default)') : '';
+        const mark = (b.isDefault ? chalk.cyan('  (default)') : '') + (b.kind === 'design' ? chalk.magenta('  [design]') : '');
         console.log(`${sub ? '    ' : '  '}${chalk.bold(b.name)}  ${chalk.dim(b.slug)}${mark}${note}`);
       }
       if (!boards.some((b) => b.isDefault) && opts.folder === undefined) {
@@ -795,15 +868,16 @@ export function registerWhiteboardCommand(program: Command): void {
   wb.command('create <name>')
     .description('Create a whiteboard (the name is kept verbatim; the slug is derived from it)')
     .option('-d, --description <text>', 'One-line description', '')
-    .option('-f, --folder <path>', 'Put it in this folder: "Folder" or "Folder/Sub-folder" (an existing folder\'s spelling wins)')
+    .option('-f, --folder <path>', 'Put it in this folder: "Folder", "Folder/Sub-folder" or deeper (an existing folder\'s spelling wins)')
     .option('-g, --group <name>', 'The same as --folder (the older name)')
+    .option('--design', 'Make it a design board (themes, masters, instances: `whiteboard design init` next)')
     .option('--json', 'Machine-readable output')
-    .action(run((name: string, opts: { description: string; folder?: string; group?: string; json?: boolean }) => {
+    .action(run((name: string, opts: { description: string; folder?: string; group?: string; design?: boolean; json?: boolean }) => {
       if (opts.folder !== undefined && opts.group !== undefined) throw new WhiteboardValidationError('give --folder or --group, not both');
       // A new board is "another board" by definition.
       const home = scopedBoard();
       if (home !== null) throw new WhiteboardValidationError(`this agent acts only on its own board '${home}' and cannot create boards`);
-      const created = createWhiteboard(ensureContextRoot(), name, opts.description, { group: opts.folder ?? opts.group, by: 'agent' });
+      const created = createWhiteboard(ensureContextRoot(), name, opts.description, { group: opts.folder ?? opts.group, by: 'agent', design: opts.design === true });
       if (opts.json) {
         console.log(JSON.stringify(created, null, 2));
         return;
@@ -826,10 +900,108 @@ export function registerWhiteboardCommand(program: Command): void {
       success(`Renamed ${chalk.dim(slug)} → ${chalk.bold(renamed.name)}`);
     }));
 
+  // --- comments ---
+  const comments = wb.command('comments').alias('comment')
+    .description('The comments on a board (pins with a thread, open or resolved), stored beside it in <slug>.comments.json');
+
+  const numbered = (list: BoardComment[]) => list.map((c, i) => ({ n: i + 1, ...c }));
+  // A live-link guest's name is a label, never an identity (wb-paylasim-yetki D2): always "(guest)".
+  const who = (m: { author: string; by: BoardComment['by'] }) => (m.by === 'guest' ? `${chalk.bold(m.author)} ${chalk.dim('(guest)')}` : chalk.bold(m.author));
+  const printComment = (c: BoardComment & { n: number }) => {
+    const state = c.resolvedAt ? chalk.green('resolved') : chalk.yellow('open');
+    const on = c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`;
+    console.log(`  ${chalk.bold(`#${c.n}`)} ${chalk.dim(c.id)} ${state}${chalk.dim(on)}  ${who(c)} ${chalk.dim(c.at)}`);
+    console.log(quotedLines(c.text, '     '));
+    for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${who(r)} ${chalk.dim(r.at)}:\n${quotedLines(r.text, '       ')}`);
+  };
+  /** A comment named by its id or its pin number (#2 or 2). */
+  const commentId = (root: string, slug: string, ref: string): string => {
+    const m = /^#?(\d+)$/.exec(ref);
+    if (!m) return ref;
+    const c = listComments(root, slug)[Number(m[1]) - 1];
+    if (!c) throw new WhiteboardValidationError(`this board has no comment #${m[1]}`);
+    return c.id;
+  };
+
+  comments.command('list <slug>', { isDefault: true })
+    .description('List a board\'s comments, numbered like their pins (open ones; --all adds the resolved)')
+    .option('--all', 'Show resolved comments too')
+    .option('--ids <ids>', 'Only these comments (comma-separated ids, open or resolved), with the rules for answering them')
+    .option('--json', 'Machine-readable output')
+    .action(run((slug: string, opts: { all?: boolean; ids?: string; json?: boolean }) => {
+      assertBoardInScope(slug);
+      if (opts.ids !== undefined) {
+        const ids = opts.ids.split(',').map((s) => s.trim()).filter(Boolean);
+        const list = commentsForAgent(ensureContextRoot(), slug, ids);
+        console.log(opts.json ? JSON.stringify(list, null, 2) : renderCommentsForAgent(list));
+        return;
+      }
+      const rows = numbered(listComments(ensureContextRoot(), slug)).filter((c) => opts.all || !c.resolvedAt);
+      if (opts.json) { console.log(JSON.stringify(rows, null, 2)); return; }
+      if (rows.length === 0) { info(opts.all ? 'No comments on this board.' : 'No open comments on this board.'); return; }
+      for (const c of rows) printComment(c);
+    }));
+
+  comments.command('add <slug> <text>')
+    .description('Leave a comment on an element (--element) or at a place on the board (--x and --y)')
+    .option('-e, --element <id>', 'The element the pin rides on (it follows the element when it moves)')
+    .option('--x <n>', 'Board x of the pin')
+    .option('--y <n>', 'Board y of the pin')
+    .option('--as <name>', 'The name shown on the comment', 'Claude')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (slug: string, text: string, opts: { element?: string; x?: string; y?: string; as: string; json?: boolean }) => {
+      assertBoardInScope(slug);
+      if (!opts.element && (opts.x === undefined || opts.y === undefined)) throw new WhiteboardValidationError('give --element <id>, or --x and --y');
+      const c = await addComment(ensureContextRoot(), slug, {
+        text,
+        elementId: opts.element,
+        x: opts.x === undefined ? undefined : Number(opts.x),
+        y: opts.y === undefined ? undefined : Number(opts.y),
+        author: opts.as,
+        by: 'agent',
+      });
+      if (opts.json) { console.log(JSON.stringify(c, null, 2)); return; }
+      success(`Comment ${chalk.dim(c.id)} left on ${chalk.bold(slug)}`);
+    }));
+
+  comments.command('reply <slug> <comment> <text>')
+    .description('Reply in a comment\'s thread (the comment by id or pin number)')
+    .option('--as <name>', 'The name shown on the reply', 'Claude')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (slug: string, ref: string, text: string, opts: { as: string; json?: boolean }) => {
+      assertBoardInScope(slug);
+      const root = ensureContextRoot();
+      const c = await replyToComment(root, slug, commentId(root, slug, ref), { text, author: opts.as, by: 'agent' });
+      if (opts.json) { console.log(JSON.stringify(c, null, 2)); return; }
+      success(`Replied on ${chalk.dim(c.id)}`);
+    }));
+
+  comments.command('resolve <slug> <comment>')
+    .description('Mark a comment resolved (--reopen brings it back)')
+    .option('--reopen', 'Reopen a resolved comment')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (slug: string, ref: string, opts: { reopen?: boolean; json?: boolean }) => {
+      assertBoardInScope(slug);
+      const root = ensureContextRoot();
+      const c = await setCommentResolved(root, slug, commentId(root, slug, ref), !opts.reopen);
+      if (opts.json) { console.log(JSON.stringify(c, null, 2)); return; }
+      success(`${chalk.dim(c.id)} is ${opts.reopen ? 'open again' : 'resolved'}`);
+    }));
+
+  comments.command('delete <slug> <comment>')
+    .description('Delete a comment and its thread')
+    .action(run(async (slug: string, ref: string) => {
+      assertBoardInScope(slug);
+      const root = ensureContextRoot();
+      const id = commentId(root, slug, ref);
+      await deleteComment(root, slug, id);
+      success(`Deleted ${chalk.dim(id)}`);
+    }));
+
   // --- group ---
   // --- move ---
   wb.command('move <slug>')
-    .description('Move a board into a folder ("Folder" or "Folder/Sub-folder"), or out of every folder with --out. A board the owner placed is refused without --force.')
+    .description('Move a board into a folder ("Folder", "Folder/Sub-folder" or deeper), or out of every folder with --out. A board the owner placed is refused without --force.')
     .option('-f, --folder <path>', 'The folder to move it into')
     .option('--out', 'Take it out of its folder')
     .option('--force', 'Move it even though the owner placed it (only when the owner asked)')
@@ -843,7 +1015,7 @@ export function registerWhiteboardCommand(program: Command): void {
     }));
 
   const group = wb.command('group').alias('folder')
-    .description('The folders boards sit in (frontmatter `group`), two levels deep: "Folder" or "Folder/Sub-folder". `folder` is the same command. A board the owner placed is refused without --force.');
+    .description('The folders boards sit in (frontmatter `group`), a path as deep as you like: "Folder", "Folder/Sub-folder", … `folder` is the same command. A board the owner placed is refused without --force.');
 
   group.command('list', { isDefault: true })
     .description('List the folders (a sub-folder as "Folder/Sub-folder") and how many boards each holds')
@@ -867,7 +1039,7 @@ export function registerWhiteboardCommand(program: Command): void {
     }));
 
   group.command('set <slug> <name>')
-    .description('Put a board in a folder, "Folder" or "Folder/Sub-folder" (an existing folder with the same letters keeps its spelling)')
+    .description('Put a board in a folder, "Folder", "Folder/Sub-folder" or deeper (an existing folder with the same letters keeps its spelling)')
     .option('--force', 'Move it even though the owner placed it (only when the owner asked)')
     .option('--json', 'Machine-readable output')
     .action(run(async (slug: string, name: string, opts: { force?: boolean; json?: boolean }) => {
@@ -918,14 +1090,17 @@ export function registerWhiteboardCommand(program: Command): void {
 
   // --- show ---
   wb.command('show <slug> [id]')
-    .description('Show a board\'s live elements (or one element with --full); the board form opens with each tag\'s count and box, and what changed since this session last ran show')
+    .description(`Show a board: its whole listing when it fits ${SHOW_FULL_MAX / 1024} KB, else an outline of its sections (--section <id> for one, --all for everything); one element with <id>. Opens with what changed since this session last ran show`)
     .option('--json', 'Machine-readable output')
     .option('--full', 'Do not truncate note markdown / html payloads')
-    .action(run((slug: string, id: string | undefined, opts: { json?: boolean; full?: boolean }) => {
+    .option('--all', 'The whole listing, however big the board is')
+    .option('--section <id>', 'Only this section, in full (tag:<tag>, #tag, <tag> or auto:<id>; repeatable)', collect, [])
+    .action(run((slug: string, id: string | undefined, opts: { json?: boolean; full?: boolean; all?: boolean; section: string[] }) => {
       const root = ensureContextRoot();
       const { board, rev } = readWhiteboard(root, slug);
       const live = liveElements(board.elements);
       if (id) {
+        if (opts.all || opts.section.length > 0) throw new WhiteboardValidationError('show <id> takes no --all or --section');
         const el = live.find((e) => e.id === id);
         if (!el) throw new WhiteboardValidationError(`no live element '${id}' on ${slug}`);
         const view = describeElement(el, !!opts.full);
@@ -936,16 +1111,63 @@ export function registerWhiteboardCommand(program: Command): void {
         }
         return;
       }
+      if (opts.all && opts.section.length > 0) throw new WhiteboardValidationError('use --all or --section, not both');
+      const sections = opts.all ? [] : boardSections(live);
+      // Resolved before the show is noted, so a wrong id leaves this session's "last show" alone.
+      const picked = opts.section.map((ref) => resolveSection(sections, ref, board.elements));
       const views = live.map((e) => describeElement(e, !!opts.full));
+      // A master's line carries how many instances render it (C8).
+      if (views.some((v) => v.design?.startsWith('master '))) {
+        const d = boardDesignOf(live);
+        for (const v of views) {
+          const name = v.design?.startsWith('master ') ? /^master (\S+)/.exec(v.design)?.[1] : undefined;
+          if (!name) continue;
+          const uses = affectedBy(d, { master: name }).filter((x) => d.uses.some((u) => u.id === x)).length;
+          v.design = v.design!.replace(/\)$/, `, ${uses} use${uses === 1 ? '' : 's'})`);
+        }
+      }
       const wikis = wikiCards(live).map((el) => ({ ...wikiCardView(el), size: describeElement(el).size }));
       const groups = tagGroups(live);
       const content = unionBBox(live.map(elementBBox));
       const { since, first } = noteShow(root, slug, rev, board.elements);
+      const name = boardName(board, slug);
+      const description = typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '';
+      const header = chalk.bold(name) + chalk.dim(`  (${slug}, ${views.length} element${views.length === 1 ? '' : 's'}${content ? `, content @${formatBBox(content)}` : ''})`);
+      const sinceText = since
+        ? chalk.yellow('⚠') + ' ' + sinceLine(since)
+        : first ? chalk.dim('  First show of this board in this session; the next show says what anyone else changed in between.')
+          : chalk.dim('  Unchanged by anyone else since your last show.');
+      const picturePath = (fileId: string) => boardFileRelPath(root, slug, fileId);
+
+      if (picked.length > 0) {
+        const unique = picked.filter((s, i) => picked.findIndex((p) => p.id === s.id) === i);
+        if (opts.json) {
+          const byId = new Map(live.map((e) => [e.id, e]));
+          console.log(JSON.stringify({
+            slug, name,
+            since: since ? sinceJson(since) : null,
+            firstShow: first,
+            sections: unique.map((s) => ({
+              id: s.id, tag: s.tag, title: s.title, count: s.count, bbox: s.bbox,
+              elements: s.ids.map((eid) => sectionElementView(byId.get(eid)!, !!opts.full, picturePath)),
+            })),
+          }, null, 2));
+          return;
+        }
+        const out = [header, sinceText];
+        for (const s of unique) out.push(...sectionText(slug, s, live, picturePath));
+        out.push(chalk.dim(`  One element whole: show ${slug} <id> --full. Pictures: Read the file path.`));
+        console.log(out.join('\n'));
+        return;
+      }
+
+      // Today's full listing, built whole so its size decides what is printed.
+      let full: string;
       if (opts.json) {
-        console.log(JSON.stringify({
+        full = JSON.stringify({
           slug,
-          name: boardName(board, slug),
-          description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
+          name,
+          description,
           // The board at a glance: what is where, by tag (`tag: null` = untagged).
           summary: { elements: live.length, content, groups },
           // What changed since this session's last `show` (null: nothing did, or first look).
@@ -955,26 +1177,75 @@ export function registerWhiteboardCommand(program: Command): void {
           wikis,
           // Who is on this board: `home` agents act only here, the rest are attached.
           agents: agentsOnElements(root, slug, live),
+        }, null, 2);
+      } else {
+        const out = [header];
+        if (groups.length > 0) {
+          const width = Math.max(...groups.map((g) => (g.tag ? g.tag.length + 1 : 8)));
+          for (const g of groups) {
+            const gname = g.tag ? `#${g.tag}` : 'untagged';
+            out.push(`  ${chalk.cyan(gname.padEnd(width))}  ${String(g.count).padStart(4)} element${g.count === 1 ? ' ' : 's'}  ${chalk.dim(`@${formatBBox(g.bbox)}`)}`);
+          }
+        }
+        out.push(sinceText);
+        for (const v of views) out.push(...viewLines(v));
+        for (const w of wikis) {
+          if (w.sections.length === 0) continue;
+          out.push(chalk.bold(cardName(w)) + chalk.dim(`  ${w.id}`));
+          out.push(...navLines(w));
+        }
+        full = out.join('\n');
+      }
+      if (opts.all || Buffer.byteLength(full) <= SHOW_FULL_MAX) {
+        console.log(full);
+        return;
+      }
+
+      // Too big to list whole: the outline, then the commands for more.
+      const more = `dreamcontext whiteboard show ${slug} --section <id> (repeatable) for sections in full; show ${slug} --all for everything; whiteboard focus ${slug} --ids <a,b> for what the owner pointed at`;
+      const { lines, listed, folded } = outlineLines(sections);
+      if (opts.json) {
+        console.log(JSON.stringify({
+          slug, name, description,
+          summary: { elements: live.length, content },
+          since: since ? sinceJson(since) : null,
+          firstShow: first,
+          outline: true,
+          sections: listed.map((s) => ({ id: s.id, tag: s.tag, title: s.title, count: s.count, pictures: s.pictures, widgets: s.widgets, bbox: s.bbox })),
+          ...(folded.length > 0 ? { folded: { sections: folded.length, elements: folded.reduce((n, s) => n + s.count, 0), ids: folded.map((s) => s.id) } } : {}),
+          more: `show ${slug} --section <id> --json; show ${slug} --all --json`,
         }, null, 2));
         return;
       }
-      console.log(chalk.bold(boardName(board, slug)) + chalk.dim(`  (${slug}, ${views.length} element${views.length === 1 ? '' : 's'}${content ? `, content @${formatBBox(content)}` : ''})`));
-      if (groups.length > 0) {
-        const width = Math.max(...groups.map((g) => (g.tag ? g.tag.length + 1 : 8)));
-        for (const g of groups) {
-          const name = g.tag ? `#${g.tag}` : 'untagged';
-          console.log(`  ${chalk.cyan(name.padEnd(width))}  ${String(g.count).padStart(4)} element${g.count === 1 ? ' ' : 's'}  ${chalk.dim(`@${formatBBox(g.bbox)}`)}`);
-        }
+      const kb = Math.round(Buffer.byteLength(full) / 1024);
+      console.log([
+        header,
+        sinceText,
+        `Outline: ${sections.length} section${sections.length === 1 ? '' : 's'} (the whole listing is ${kb} KB, so it is not printed):`,
+        ...lines,
+        chalk.dim(`  More: ${more}.`),
+      ].join('\n'));
+    }));
+
+  // --- focus ---
+  wb.command('focus <slug>')
+    .description(`What the owner pointed at, and nothing more: each id in full, the section it sits in, what else touches the box or area (at most ${FOCUS_MAX_IDS} ids). Never counts as a show`)
+    .option('--ids <a,b>', 'The selected element ids, comma-separated')
+    .option('--box <x,y,w,h>', 'The selection box')
+    .option('--area <x,y,w,h>', 'An empty area the owner dragged')
+    .option('--json', 'Machine-readable output')
+    .action(run((slug: string, opts: { ids?: string; box?: string; area?: string; json?: boolean }) => {
+      const root = ensureContextRoot();
+      const ids = (opts.ids ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const box = opts.box ? parseQuad(opts.box, '--box') : null;
+      const area = opts.area ? parseQuad(opts.area, '--area') : null;
+      if (ids.length === 0 && !area && !box) throw new WhiteboardValidationError('focus needs --ids, --box or --area');
+      const req = { board: slug, ids, box, area };
+      if (opts.json) {
+        console.log(JSON.stringify({ board: slug, lines: focusLines(root, req) }, null, 2));
+        return;
       }
-      if (since) console.log(chalk.yellow('⚠') + ' ' + sinceLine(since));
-      else if (first) console.log(chalk.dim('  First show of this board in this session; the next show says what anyone else changed in between.'));
-      else console.log(chalk.dim('  Unchanged by anyone else since your last show.'));
-      for (const v of views) printView(v);
-      for (const w of wikis) {
-        if (w.sections.length === 0) continue;
-        console.log(chalk.bold(cardName(w)) + chalk.dim(`  ${w.id}`));
-        printNav(w);
-      }
+      console.log(focusBlock(root, req, randomBytes(8).toString('hex')));
     }));
 
   // --- add ---
@@ -1115,12 +1386,22 @@ export function registerWhiteboardCommand(program: Command): void {
     .option('--at <x,y>', 'Move to x,y')
     .option('--size <s|m|l|xl|w,h>', 'Resize a widget to a grid size, or any element to w,h')
     .option('--color <color>', `Tint a card: ${CARD_COLORS.join(' | ')}, or none to clear it`)
+    .option('--image <file>', 'Swap a picture in place (PNG, JPEG, GIF or WebP): same id, top-left, width and tag; the height follows the new picture\'s shape')
+    .option('--allow-overlap', 'With --image: write it even where the taller picture covers a neighbour')
     .option('--json', 'Machine-readable output')
     .action(run(async (slug: string, id: string, opts: {
       title?: string; text?: string; file?: string; url?: string; ref?: string; item: string[];
-      check: string[]; uncheck: string[]; at?: string; size?: string; color?: string; json?: boolean;
+      check: string[]; uncheck: string[]; at?: string; size?: string; color?: string; image?: string; allowOverlap?: boolean; json?: boolean;
     }) => {
       assertBoardInScope(slug);
+      if (opts.image !== undefined) {
+        const others = [opts.title, opts.text, opts.file, opts.url, opts.ref, opts.at, opts.size, opts.color].some((v) => v !== undefined)
+          || opts.item.length + opts.check.length + opts.uncheck.length > 0;
+        if (others) throw new WhiteboardValidationError('--image swaps a picture and takes no other change; run update again for the rest');
+        await swapImage(slug, id, opts.image, { allowOverlap: opts.allowOverlap, json: opts.json });
+        return;
+      }
+      if (opts.allowOverlap) throw new WhiteboardValidationError('--allow-overlap goes with --image');
       const update = {
         title: opts.title,
         text: readTextOpt(opts),
@@ -1158,6 +1439,42 @@ export function registerWhiteboardCommand(program: Command): void {
       if (view) printView(view);
     }));
 
+  /**
+   * `update <slug> <id> --image <file>`: the picture is checked and stored by content id first
+   * (a refused write leaves at most an unreferenced file), then swapped in one board lock: same
+   * id, top-left, width, tag and mockup source; the height follows the new picture's aspect.
+   */
+  async function swapImage(slug: string, id: string, file: string, opts: { allowOverlap?: boolean; json?: boolean }): Promise<void> {
+    const root = ensureContextRoot();
+    const bytes = readFileSync(assertFileInScope(file, '--image'));
+    const mime = sniffImageType(bytes);
+    if (!mime) throw new WhiteboardValidationError(`'${file}' is not a PNG, JPEG, GIF or WebP picture`);
+    // The element is checked before the picture is stored, so a wrong id leaves no file behind.
+    const current = liveElements(readWhiteboard(root, slug).board.elements).find((e) => e.id === id);
+    if (!current) throw new WhiteboardValidationError(`no live element '${id}' on ${slug}`);
+    if (current.type !== 'image') throw new WhiteboardValidationError(`'${id}' is a ${current.type}, not a picture; --image swaps pictures only`);
+    const fileId = fileIdFor(bytes);
+    writeBoardFile(root, slug, fileId, bytes);
+    let box: BBox | null = null;
+    const res = await mutateWhiteboard(root, slug, (board) => {
+      const i = board.elements.findIndex((e) => e.id === id && e.isDeleted !== true);
+      if (i < 0) throw new WhiteboardValidationError(`no live element '${id}' on ${slug}`);
+      const old = board.elements[i];
+      const next = swapPicture(old, fileId, imageSize(bytes, mime));
+      box = elementBBox(next);
+      if (!opts.allowOverlap) assertGrowthFree(board.elements, elementBBox(old), box, new Set([id]), { slug, what: `swap picture ${id}` });
+      board.elements[i] = next;
+    });
+    noteOwnWrite(root, slug, res, [id]);
+    const rel = boardFileRelPath(root, slug, fileId);
+    if (opts.json) {
+      console.log(JSON.stringify({ id, slug, fileId, file: rel, bbox: box }, null, 2));
+      return;
+    }
+    success(`Swapped picture ${chalk.bold(id)} on ${slug}${box ? ` @${formatBBox(box)}` : ''}`);
+    if (rel) console.log(chalk.dim(`  ${rel}`));
+  }
+
   // --- remove ---
   wb.command('remove <slug> [ids...]')
     .description('Remove elements by id or by --tag; prints the removed group\'s bbox (x,y,w,h)')
@@ -1167,17 +1484,21 @@ export function registerWhiteboardCommand(program: Command): void {
       assertBoardInScope(slug);
       if (ids.length === 0 && opts.tag === undefined) throw new WhiteboardValidationError('name element ids or --tag <tag>');
       let result: ReturnType<typeof removeElements> | null = null;
+      let losers: string[] = [];
       const root = ensureContextRoot();
       const res = await mutateWhiteboard(root, slug, (board) => {
+        const before = boardDesignOf(board.elements);
         result = removeElements(board.elements, { ids, tag: opts.tag });
         board.elements = result.elements;
+        losers = designLosses(before, result.removed);
       });
       const r = result as unknown as ReturnType<typeof removeElements>;
       noteOwnWrite(root, slug, res, r.removed);
       if (opts.json) {
-        console.log(JSON.stringify({ removed: r.removed, bbox: r.bbox }, null, 2));
+        console.log(JSON.stringify({ removed: r.removed, bbox: r.bbox, ...(losers.length ? { designLosses: losers } : {}) }, null, 2));
         return;
       }
+      for (const l of losers) console.log(chalk.yellow('⚠') + ` ${l}`);
       if (r.removed.length === 0) {
         info(`Nothing to remove on ${slug}${opts.tag ? ` tagged '${opts.tag}'` : ''}.`);
         return;
@@ -1186,13 +1507,95 @@ export function registerWhiteboardCommand(program: Command): void {
       if (r.bbox) console.log(`bbox ${formatBBox(r.bbox)}`);
     }));
 
+  // --- mockup ---
+  wb.command('mockup <slug> [sources...]')
+    .description('Draw HTML screens onto a board as pictures in one step (no browser script of your own): stores each source under whiteboards/<slug>/mockups/<section>/, shoots it, places it (or swaps a picture in place with --replace / --refresh) and prints each PNG path to Read')
+    .option('--section <tag>', 'The section (tag) the screens belong to; their stored folder; with --refresh, the section to shoot again')
+    .option('--kit <files...>', 'Shared css/js/svg/png/woff2 files the screens load (stored once under mockups/_kit/; link them as ../_kit/<name>)')
+    .option('--width <px>', `The screen width in CSS px (default: a swapped picture's own width, else ${MOCKUP_DEFAULT_WIDTH})`)
+    .option('--height <px>', 'A fixed height; default: the page\'s own height, at least one screen (844 at phone widths)')
+    .option('--at <x,y>', 'Top-left of the first screen (the rest go to its right)')
+    .option('--below <tag>', 'Place under the group with this tag')
+    .option('--right-of <tag>', 'Place beside the group with this tag')
+    .option('--align-left <tag>', 'Line up with this group\'s left edge')
+    .option('--replace <id>', 'Swap this picture in place with the one source given')
+    .option('--refresh [ids]', 'Shoot the stored sources of these mockup pictures again (comma-separated), or every mockup in --section')
+    .option('--allow-overlap', 'Write even where it covers live elements')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (slug: string, sources: string[], opts: {
+      section?: string; kit?: string[]; width?: string; height?: string; at?: string; below?: string; rightOf?: string; alignLeft?: string;
+      replace?: string; refresh?: string | boolean; allowOverlap?: boolean; json?: boolean;
+    }) => {
+      assertBoardInScope(slug);
+      const root = ensureContextRoot();
+      const num = (raw: string | undefined, flag: string): number | null => {
+        if (raw === undefined) return null;
+        const n = Number(raw);
+        if (!Number.isInteger(n)) throw new WhiteboardValidationError(`${flag} must be a whole number of px (got '${raw}')`);
+        return n;
+      };
+      // Bytes read right after the scope check: the engine never opens a path an agent named.
+      const readAll = (files: string[], flag: string): MockupFile[] => files.map((f) => ({ name: basename(f), bytes: readFileSync(assertFileInScope(f, flag)) }));
+      const anchor = parseAnchor(opts);
+      const at = parseAt(opts.at);
+      let place: MockupPlace;
+      let tag = opts.section;
+      if (opts.refresh !== undefined) {
+        if (opts.replace || at || hasAnchor(anchor)) throw new WhiteboardValidationError('--refresh swaps pictures where they are: no --replace, --at or placement flags');
+        const ids = typeof opts.refresh === 'string' ? opts.refresh.split(',').map((x) => x.trim()).filter(Boolean) : [];
+        if (ids.length === 0 && !opts.section) throw new WhiteboardValidationError('--refresh needs picture ids (--refresh a,b) or --section <id>');
+        place = ids.length > 0 ? { refresh: { ids } } : { refresh: { section: opts.section! } };
+        tag = 'refresh';
+      } else if (opts.replace) {
+        if (at || hasAnchor(anchor)) throw new WhiteboardValidationError('--replace keeps the picture where it is: no --at or placement flags');
+        place = { replaceId: opts.replace };
+        if (!tag) {
+          const el = liveElements(readWhiteboard(root, slug).board.elements).find((e) => e.id === opts.replace);
+          tag = el ? elementTag(el) ?? undefined : undefined;
+          if (!tag) throw new WhiteboardValidationError(`'${opts.replace}' has no tag: name the section its source is stored under (--section <tag>)`);
+        }
+      } else {
+        if (!tag) throw new WhiteboardValidationError('name the section the screens belong to: --section <tag>');
+        place = at ? { at } : { anchor };
+      }
+      const result = await runMockup(root, slug, {
+        sources: readAll(sources, 'source'),
+        kit: readAll(opts.kit ?? [], '--kit'),
+        section: opts.refresh !== undefined ? opts.section ?? null : null,
+        place,
+        // Not given: the picture's recorded width on --replace/--refresh, else the default.
+        width: num(opts.width, '--width'),
+        height: num(opts.height, '--height'),
+        tag: tag!,
+        allowOverlap: !!opts.allowOverlap,
+      });
+      noteOwnWrite(root, slug, result.res, result.touched);
+      if (opts.json) {
+        console.log(JSON.stringify({ slug, pictures: result.pictures, skipped: result.skipped }, null, 2));
+        return;
+      }
+      success(`${opts.refresh !== undefined || opts.replace ? 'Swapped' : 'Placed'} ${result.pictures.length} mockup${result.pictures.length === 1 ? '' : 's'} on ${slug}`);
+      for (const pic of result.pictures) console.log(`  ${pic.id}  ${pic.src}  ->  ${pic.file ?? '(picture not found)'}`);
+      for (const line of result.skipped) console.log(chalk.yellow(`  skipped ${line}`));
+      console.log(chalk.dim('  Read each PNG path to see the screen (render draws pictures as placeholders). Edit a screen: change its file, then mockup <slug> <file> --replace <id>, or --refresh <id> after editing the stored copy.'));
+    }));
+
   registerNavCommands(wb);
 
   // --- kit ---
+  registerDesignCommands(wb, { run, assertBoardInScope, assertFileInScope, assertOutDirInScope, noteOwnWrite });
+
   wb.command('kit')
     .description('How to draw on a whiteboard: the `draw` kit\'s spec types, what goes where, a worked example, for `draw --spec`')
     .option('--json', 'Machine-readable output: the type list and the reference')
-    .action(run(async (opts: { json?: boolean }) => {
+    .option('--topic <name>', 'Only one section of the draw references (whiteboards, excalidraw, whiteboard kit), e.g. placing-without-collisions-and-looking-at-the-result; a wrong name lists them all')
+    .action(run(async (opts: { json?: boolean; topic?: string }) => {
+      if (opts.topic !== undefined) {
+        const text = readKitTopic(opts.topic);
+        if (opts.json) console.log(JSON.stringify({ topic: opts.topic, text, topics: kitTopics().map((t) => t.name) }, null, 2));
+        else console.log(text.trimEnd());
+        return;
+      }
       const reference = readKitReference();
       if (opts.json) {
         console.log(JSON.stringify({ types: loadBuilder().SPEC_TYPES, reference }, null, 2));
@@ -1212,10 +1615,14 @@ export function registerWhiteboardCommand(program: Command): void {
     .option('--align-left <tag>', 'With --below (or alone): line it up with this group\'s left edge instead')
     .option('--allow-overlap', 'Write it even where it covers live elements')
     .option('--tag <tag>', 'Tag every imported element, for `remove --tag`')
+    .option('--replace <section>', 'Redraw one section in place, in one write: its elements go, the drawing lands at its old top-left with its tag (an auto: section needs --tag)')
     .option('--json', 'Machine-readable output')
-    .action(run(async (slug: string, opts: PlaceOpts & { file?: string; spec?: string; tag?: string; json?: boolean }) => {
+    .action(run(async (slug: string, opts: PlaceOpts & { file?: string; spec?: string; tag?: string; replace?: string; json?: boolean }) => {
       assertBoardInScope(slug);
       if (opts.tag !== undefined && !isValidTag(opts.tag)) throw new WhiteboardValidationError(`invalid tag '${opts.tag}'`);
+      if (opts.replace !== undefined && (opts.at !== undefined || hasAnchor(opts))) {
+        throw new WhiteboardValidationError('--replace draws where the section was; it takes no --at / --below / --right-of / --align-left');
+      }
       if ((opts.file === undefined) === (opts.spec === undefined)) {
         throw new WhiteboardValidationError('draw needs exactly one of --spec <spec.json> (`whiteboard kit` lists the types) or --file <x.excalidraw.md>');
       }
@@ -1245,6 +1652,21 @@ export function registerWhiteboardCommand(program: Command): void {
       const size = sourceBBox(source);
       let imported: ReturnType<typeof prepareImport> | null = null;
       const root = ensureContextRoot();
+      // --replace: the section and its tag are checked before any picture is stored, and again under the lock.
+      const replaceTag = (sec: BoardSection): string => {
+        if (sec.kind === 'tag') {
+          if (opts.tag !== undefined && opts.tag !== sec.tag) throw new WhiteboardValidationError(`${sec.id} keeps its tag '${sec.tag}'; leave out --tag or pass --tag ${sec.tag}`);
+          return sec.tag!;
+        }
+        if (opts.tag === undefined) throw new WhiteboardValidationError(`${sec.id} is an automatic section with no tag; give the redrawn part one with --tag <tag>`);
+        return opts.tag;
+      };
+      if (opts.replace !== undefined) {
+        const els = readWhiteboard(root, slug).board.elements;
+        replaceTag(resolveSection(boardSections(els), opts.replace, els));
+      }
+      let replaced: string[] = [];
+      let drawnTag = opts.tag;
       if (fromSpec && fromSpec.pictures.length > 0) {
         // Checked once before the pictures are stored, so a refused --at leaves no file behind; the
         // check that decides runs again under the lock.
@@ -1256,6 +1678,26 @@ export function registerWhiteboardCommand(program: Command): void {
       // A picture already beside this board (one `show` handed out) comes back as it was.
       const hasFile = (fileId: string) => boardFileRelPath(root, slug, fileId) !== null;
       const res = await mutateWhiteboard(root, slug, (board) => {
+        if (opts.replace !== undefined) {
+          // One lock: the section read from this board goes, the drawing takes its old top-left.
+          const sec = resolveSection(boardSections(board.elements), opts.replace, board.elements, { exact: true });
+          // Only what this session was shown goes: never a shape the owner drew after its last show.
+          const unseen = unseenBySession(root, slug, sec.ids, board.elements);
+          const again = `dreamcontext whiteboard show ${slug} --section ${sec.id}`;
+          if (unseen === null) throw new WhiteboardValidationError(`read ${sec.id} before redrawing it (--replace removes only what you were shown): ${again}`);
+          if (unseen.length > 0) {
+            throw new WhiteboardValidationError(`${sec.id} changed since your last show (${unseen.length} element${unseen.length === 1 ? '' : 's'} new or edited: ${unseen.slice(0, 8).join(', ')}${unseen.length > 8 ? ', …' : ''}); nothing was removed. Read it again and redraw from that: ${again}`);
+          }
+          drawnTag = replaceTag(sec);
+          const removal = removeElements(board.elements, { ids: sec.ids });
+          const gone = new Set(removal.removed);
+          replaced = removal.removed;
+          imported = prepareImport(source, removal.elements, { at: { x: sec.bbox.x, y: sec.bbox.y }, tag: drawnTag, hasFile });
+          if (imported.elements.length === 0) throw new WhiteboardValidationError(`the drawing for ${sec.id} is empty; nothing was removed (to delete the section: whiteboard remove ${slug} --tag <tag>)`);
+          if (!opts.allowOverlap && imported.bbox) assertGrowthFree(board.elements, sec.bbox, imported.bbox, gone, { slug, what: `redraw ${sec.id}` });
+          board.elements = [...removal.elements, ...imported.elements];
+          return;
+        }
         // Placed and checked on the board this lock just read, so a section another session
         // drew after your last `show` is seen here, not after the fact.
         const pos = at ?? (hasAnchor(anchor) && size ? placeFree(board.elements, { w: size.w, h: size.h }, anchor) : undefined);
@@ -1264,17 +1706,21 @@ export function registerWhiteboardCommand(program: Command): void {
         board.elements.push(...imported.elements);
       });
       const r = imported as unknown as ReturnType<typeof prepareImport>;
-      noteOwnWrite(root, slug, res, r.elements.map((e) => e.id));
+      noteOwnWrite(root, slug, res, [...r.elements.map((e) => e.id), ...replaced]);
       const warning = fromSpec ? auditWarning(fromSpec.audit) : null;
       if (opts.json) {
         if (warning) console.error(`⚠ ${warning}`);
-        console.log(JSON.stringify({ ids: r.elements.map((e) => e.id), bbox: r.bbox, ...(fromSpec ? { audit: fromSpec.audit } : {}) }, null, 2));
+        console.log(JSON.stringify({
+          ids: r.elements.map((e) => e.id), bbox: r.bbox,
+          ...(opts.replace !== undefined ? { replaced, tag: drawnTag } : {}),
+          ...(fromSpec ? { audit: fromSpec.audit } : {}),
+        }, null, 2));
         return;
       }
-      success(`${fromSpec ? 'Drew' : 'Imported'} ${r.elements.length} element${r.elements.length === 1 ? '' : 's'} onto ${slug}`);
+      success(`${fromSpec ? 'Drew' : 'Imported'} ${r.elements.length} element${r.elements.length === 1 ? '' : 's'} onto ${slug}${opts.replace !== undefined ? ` in place of ${replaced.length} (${opts.replace})` : ''}`);
       if (r.bbox) console.log(`bbox ${formatBBox(r.bbox)}`);
       if (warning) console.log(chalk.yellow('⚠') + ' ' + warning);
-      const look = lookHint(slug, opts.tag, r.bbox);
+      const look = lookHint(slug, drawnTag, r.bbox);
       if (look) console.log(chalk.dim(look));
     }));
 

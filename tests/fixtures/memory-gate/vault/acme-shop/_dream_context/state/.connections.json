@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "connections": [
+    { "vault": "acme-supplier", "direction": "out", "topics": null, "last_synced_at": null, "status": "active" }
+  ]
+}

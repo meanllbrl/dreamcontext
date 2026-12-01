@@ -3,9 +3,10 @@
  * its dark-mode canvas filter for images through `CanvasRenderingContext2D.filter`, which WebKit
  * (the desktop app) does not have, so every screenshot came out inverted. The shim in
  * `dashboard/src/lib/excalidrawImageTheme.ts` takes that one filter value over (only where the
- * engine lacks ctx.filter) and draws the picture from a copy of its SOURCE compensated once with
- * the exact inverse of the canvas filter, in JS (2026-11-12: compensating the drawn pixels cost
- * up to 16.7 MP of JS at every zoom settle, a 250-320 ms freeze per pinch in WKWebView).
+ * engine lacks ctx.filter) and draws the picture from a copy of its SOURCE compensated once in JS
+ * (2026-11-12: compensating the drawn pixels cost up to 16.7 MP of JS at every zoom settle, a
+ * 250-320 ms freeze per pinch in WKWebView). 2026-11-26: the compensation is injective, never an
+ * exact inverse that clamps every pale fill above 93 % into one grey.
  *
  * No DOM here: the canvas filter is modelled as the spec defines it (invert(93%), then
  * hue-rotate(180deg), each channel clamped), and the 2D context is a stand-in that records
@@ -36,17 +37,46 @@ function throughDarkCanvas(rgb: number[], alpha = 255): number[] {
   return darkCanvasShows([px[0], px[1], px[2]]);
 }
 
+/** What the dark canvas can show for an original channel: the 7 %..93 % window, linearly. */
+const squeezed = (c: number) => 0.07 * 255 + 0.86 * c;
+
 describe('compensateForDarkCanvas', () => {
-  it('a mid-tone picture pixel comes out of the dark canvas as it went in', () => {
-    for (const c of [[128, 128, 128], [30, 31, 42], [90, 110, 160], [200, 120, 90], [60, 140, 80], [240, 240, 245].map((v) => v - 20)]) {
+  it('every picture pixel comes out of the dark canvas as 7 % + 86 % of itself, in its own hue', () => {
+    for (const c of [[128, 128, 128], [30, 31, 42], [90, 110, 160], [200, 120, 90], [60, 140, 80], [220, 220, 225]]) {
       const shown = throughDarkCanvas(c);
-      shown.forEach((v, i) => expect(Math.abs(v - c[i])).toBeLessThanOrEqual(1));
+      shown.forEach((v, i) => expect(Math.abs(v - squeezed(c[i]))).toBeLessThanOrEqual(1));
+    }
+  });
+
+  it('pale fills stay apart from white and from each other (2026-11-26: a calendar shot lost them all)', () => {
+    // The owner's screenshot: white page, cream event card, pale green event card, tinted "today" column.
+    const white = throughDarkCanvas([255, 255, 255]);
+    const cream = throughDarkCanvas([252, 243, 233]);
+    const paleGreen = throughDarkCanvas([236, 247, 239]);
+    const today = throughDarkCanvas([253, 248, 242]);
+    const apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+    expect(apart(white, cream)).toBeGreaterThanOrEqual(15);
+    expect(apart(white, paleGreen)).toBeGreaterThanOrEqual(13);
+    expect(apart(cream, paleGreen)).toBeGreaterThanOrEqual(10);
+    expect(apart(white, today)).toBeGreaterThanOrEqual(9);
+    // and each keeps its own tint: cream stays warm (r > b), pale green stays green (g > r, g > b)
+    expect(cream[0]).toBeGreaterThan(cream[2]);
+    expect(paleGreen[1]).toBeGreaterThan(paleGreen[0]);
+    expect(paleGreen[1]).toBeGreaterThan(paleGreen[2]);
+  });
+
+  it('no two distinct greys collapse into one anywhere in 0..255', () => {
+    let last = -1;
+    for (let v = 0; v <= 255; v += 3) {
+      const shown = throughDarkCanvas([v, v, v])[0];
+      expect(shown).toBeGreaterThan(last);
+      last = shown;
     }
   });
 
   it('is NOT the plain inversion: a dark UI screenshot stays dark, a light one stays light', () => {
     expect(throughDarkCanvas([28, 30, 40]).every((v) => v < 60)).toBe(true);
-    expect(throughDarkCanvas([235, 236, 240]).every((v) => v > 220)).toBe(true);
+    expect(throughDarkCanvas([235, 236, 240]).every((v) => v > 210)).toBe(true);
   });
 
   it('pure white and black land on the canvas filter\'s own limits (#ededed / #121212)', () => {
@@ -148,7 +178,7 @@ describe('installImageThemeShim', () => {
     };
     const shownAt = (px: Uint8ClampedArray, i: number) => darkCanvasShows([...px.slice(i * 4, i * 4 + 3)]);
     const near = (px: Uint8ClampedArray, i: number, rgb: number[]) =>
-      shownAt(px, i).forEach((v, c) => expect(Math.abs(v - rgb[c])).toBeLessThanOrEqual(1));
+      shownAt(px, i).forEach((v, c) => expect(Math.abs(v - squeezed(rgb[c]))).toBeLessThanOrEqual(1));
 
     it('Excalidraw\'s image filter makes the drawn pixels compensated, so the dark canvas shows the original', () => {
       const ctx = make();

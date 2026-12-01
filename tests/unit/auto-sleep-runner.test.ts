@@ -59,20 +59,27 @@ describe('runAutoSleep — what it actually spawns', () => {
     expect(opts.cwd).toBe(project);
   });
 
-  it.each(['codex', 'antigravity'] as const)('runs the cycle on %s through t3-run, in that tool\'s words', async (tool) => {
+  // Another tool runs the cycle through its adapter (plan gemini-esitlik D12), never through this
+  // launch site: `tests/unit/auto-sleep-adapter.test.ts` proves the run, this that Claude's spawn is not used.
+  it.each(['codex', 'antigravity', 'gemini'] as const)('a cycle on %s never reaches Claude\'s launch site', async (tool) => {
     const { impl, calls } = fakeExec();
-    const res = await runAutoSleep(ctx, { tool, execImpl: impl, notifyImpl: () => {} });
-    // No Node 22.16 on this machine: refused before anything spawns, and says so.
-    if (!res.started && res.status === 'refused') { expect(res.detail).toContain('Node 22.16'); expect(calls).toHaveLength(0); return; }
-    const { args, opts } = calls[0]!;
-    expect(args[0]).toBe('t3-run');
-    expect(args.slice(0, 3)).toEqual(['t3-run', '--surface', 'sleep']);
-    expect(args.includes('--tool')).toBe(tool === 'antigravity');
-    const prompt = args.find((a: string) => a.startsWith('--prompt='))!;
-    expect(prompt).not.toMatch(/\bAgent tool\b/);
-    if (tool === 'codex') expect(prompt).toContain('spawn_agent');
-    expect(opts.command.prefix).toHaveLength(1);
-    expect(opts.env.DREAMCONTEXT_AUTO_SLEEP).toBe('1');
+    const { setTestAdapters, getAdapter } = await import('../../src/lib/agent-runtime/registry.js');
+    const real = getAdapter(tool)!;
+    const prompts: string[] = [];
+    setTestAdapters(null);
+    // The real adapter's words and cells, with its turn stood in for.
+    const stub = { ...real, id: `${real.id}-stub`, storedIds: [], runHeadless: (req: { prompt: string }) => { prompts.push(req.prompt); return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 's' }), result: Promise.resolve({ ok: true, sessionId: 's', text: 'ok', outcome: { kind: 'success' as const } }) }; } };
+    setTestAdapters([stub as never]);
+    try {
+      await runAutoSleep(ctx, { tool: stub.id, execImpl: impl, notifyImpl: () => {} });
+    } finally {
+      setTestAdapters(null);
+    }
+    expect(calls).toHaveLength(0);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toMatch(/\bAgent tool\b/);
+    if (tool === 'codex') expect(prompts[0]).toContain('spawn_agent');
+    else expect(prompts[0]).toContain('invoke_subagent');
   });
 
   it('denies web and MCP but KEEPS the Agent tool — the fan-out is the flow', () => {

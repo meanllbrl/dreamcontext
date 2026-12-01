@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { CONFLICTS_DIR_REL, PRE_PULL_DIR_PREFIX, TASKS_LOCK_REL, TASKS_MAP_REL, TASKS_QUEUE_REL, TASKS_SYNC_REL } from './paths.js';
 import { TaskBackendError } from './types.js';
 import { splitConflictMarkers } from './conflict-markers.js';
 import { ensureGitignoreEntries } from '../gitignore.js';
 import { foldAscii } from '../fold-ascii.js';
+import { registerMemo, touchMemo } from '../memo-clock.js';
 
 /**
  * Ledger split — issue #11 (backend-neutral names):
@@ -146,19 +147,161 @@ export interface QueueOp {
   remoteId?: string;
 }
 
-function readJson<T>(path: string, fallback: T): T {
-  if (!existsSync(path)) return fallback;
+// ── Ledger I/O (perf sweep K4, contract C5) ──────────────────────────────────
+//
+// The sync state carries every task's merge base (15 MB on a 948-task brain). It used to be rewritten IN
+// PLACE (`writeFileSync`), so a process reading during that write saw torn JSON, the old lenient read took it
+// for an empty ledger, and the next write erased every base. The same lenient read backed the queue, where a
+// torn read dropped a pending delete or push. Now:
+//   - every write goes to a temp file under state/.conflicts/ (outside both git lists) and is renamed over;
+//   - the sync state and the queue have ONE read, strict by default: only a missing file is "empty". A file
+//     that exists and does not parse (0 bytes included: no code path leaves an empty ledger, `reset()` and the
+//     hard refresh delete it) is either being written right now (changed in the last 60 s: wait up to 3 s for
+//     the writer, then throw `corrupt_ledger` and write nothing) or dead (older: moved aside under the sync
+//     lock, then genuinely empty). A value derived from an unreadable file never reaches a write;
+//   - the two status surfaces that never write (`peekSyncStatus`, `peekQueueLength`) stay lenient.
+
+/** A ledger file changed this recently and not parsing is a write in progress. */
+export const LEDGER_TORN_WINDOW_MS = 60_000;
+/** How long a strict read waits for that writer. */
+export const LEDGER_TORN_WAIT_MS = 3_000;
+const LEDGER_TORN_STEP_MS = 100;
+/** Moved-aside corrupt copies kept per ledger file. */
+export const LEDGER_CORRUPT_KEEP = 3;
+/** Temp-file leftovers of a crashed writer older than this are swept on the next write. */
+const LEDGER_TMP_SWEEP_MS = 10 * 60_000;
+const LEDGER_TMP_RE = /^\.\.tasks-[a-z]+\.json\.\d+\.[a-z0-9]+\.tmp$/;
+
+let ledgerWait: (ms: number) => void = (ms) => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/** Tests: replace the strict read's sleep (null restores the real one). */
+export function setLedgerWaitForTests(fn: ((ms: number) => void) | null): void {
+  ledgerWait = fn ?? ((ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); });
+}
+
+interface LedgerRead<T> {
+  value: T;
+  /** The exact text parsed (null: the file is absent). */
+  text: string | null;
+  /** lstat stamp of what was read (null: absent). */
+  stamp: string | null;
+}
+
+function ledgerStamp(path: string): { stamp: string; mtimeMs: number; size: number } | null {
   try {
-    return JSON.parse(readFileSync(path, 'utf-8')) as T;
+    const st = statSync(path);
+    // The whole stamp (inode, size, mtime, ctime): a coarse-clock volume can keep mtime and size
+    // across a rewrite, never the ctime and inode too.
+    return { stamp: `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, mtimeMs: st.mtimeMs, size: st.size };
   } catch {
-    return fallback;
+    return null;
+  }
+}
+
+/** One attempt: parsed, absent, or unparseable (0 bytes and blank text count as unparseable). */
+function readOnce<T>(path: string): { kind: 'ok'; value: T; text: string; stamp: string } | { kind: 'absent' } | { kind: 'bad'; mtimeMs: number; size: number } {
+  const before = ledgerStamp(path);
+  if (before === null) return { kind: 'absent' };
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' };
+    throw err;
+  }
+  try {
+    if (text.trim() === '') throw new Error('empty');
+    const value = JSON.parse(text) as T;
+    const after = ledgerStamp(path);
+    // Renamed over between the stat and the read: our text is one whole file, stamp it as unknown.
+    return { kind: 'ok', value, text, stamp: after && after.stamp === before.stamp ? before.stamp : `?${Date.now()}` };
+  } catch {
+    return { kind: 'bad', mtimeMs: before.mtimeMs, size: before.size };
+  }
+}
+
+export interface LedgerReadContext {
+  /** Hold-or-take the sync lock without waiting; returns a release (no-op when it was already held) or null when busy. */
+  takeLock: () => (() => void) | null;
+  conflictsDir: string;
+}
+
+/**
+ * The one read of the sync state and the queue. `lenient`: today's fallback on anything unreadable (status
+ * surfaces only). `strict`: see the section comment above.
+ */
+function readLedgerJson<T>(path: string, mode: 'strict' | 'lenient', fallback: () => T, ctx: LedgerReadContext): LedgerRead<T> {
+  let r = readOnce<T>(path);
+  if (r.kind === 'ok') return { value: r.value, text: r.text, stamp: r.stamp };
+  if (r.kind === 'absent') return { value: fallback(), text: null, stamp: null };
+  if (mode === 'lenient') return { value: fallback(), text: null, stamp: null };
+  const rel = `state/${basename(path)}`;
+  if (Date.now() - r.mtimeMs < LEDGER_TORN_WINDOW_MS) {
+    for (let waited = 0; waited < LEDGER_TORN_WAIT_MS; waited += LEDGER_TORN_STEP_MS) {
+      ledgerWait(LEDGER_TORN_STEP_MS);
+      r = readOnce<T>(path);
+      if (r.kind === 'ok') return { value: r.value, text: r.text, stamp: r.stamp };
+      if (r.kind === 'absent') return { value: fallback(), text: null, stamp: null };
+    }
+    throw new TaskBackendError('corrupt_ledger', `${rel} is being written by another dreamcontext; try again shortly.`);
+  }
+  // Older than the window: nobody is writing it. Move it aside under the sync lock, then start empty.
+  const release = ctx.takeLock();
+  if (release === null) {
+    throw new TaskBackendError('corrupt_ledger', `${rel} is unreadable and another sync holds the lock; try again shortly.`);
+  }
+  try {
+    const again = readOnce<T>(path);
+    if (again.kind === 'ok') return { value: again.value, text: again.text, stamp: again.stamp };
+    if (again.kind === 'absent') return { value: fallback(), text: null, stamp: null };
+    if (Date.now() - again.mtimeMs < LEDGER_TORN_WINDOW_MS) {
+      throw new TaskBackendError('corrupt_ledger', `${rel} is being written by another dreamcontext; try again shortly.`);
+    }
+    // A 0-byte file has no bytes to keep: it reads as empty and is not moved (the next write replaces it).
+    if (again.size > 0) moveCorrupt(path, ctx.conflictsDir);
+    return { value: fallback(), text: null, stamp: null };
+  } finally {
+    release();
+  }
+}
+
+/** Rename an unreadable ledger file to state/.conflicts/.<name>.corrupt-<time> (bytes kept as they are), newest 3 kept. */
+function moveCorrupt(path: string, conflictsDir: string): void {
+  const name = basename(path);
+  ensurePlainDir(conflictsDir);
+  const target = join(conflictsDir, `.${name}.corrupt-${Date.now()}`);
+  renameSync(path, target);
+  try { chmodSync(target, 0o600); } catch { /* best effort */ }
+  const prefix = `.${name}.corrupt-`;
+  const kept = readdirSync(conflictsDir).filter((f) => f.startsWith(prefix)).sort((a, b) => Number(b.slice(prefix.length)) - Number(a.slice(prefix.length)));
+  for (const old of kept.slice(LEDGER_CORRUPT_KEEP)) {
+    try { rmSync(join(conflictsDir, old), { force: true }); } catch { /* best effort */ }
+  }
+}
+
+/** Ledger files moved aside as unreadable (names under state/.conflicts/), newest first: the status line. */
+export function movedCorruptLedgers(contextRoot: string): string[] {
+  const dir = join(contextRoot, CONFLICTS_DIR_REL);
+  try {
+    return readdirSync(dir).filter((f) => /^\.\.tasks-[a-z]+\.json\.corrupt-\d+$/.test(f)).sort().reverse();
+  } catch {
+    return [];
+  }
+}
+
+function ensurePlainDir(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  const st = lstatSync(dir);
+  if (!st.isDirectory() || st.isSymbolicLink()) {
+    throw new TaskBackendError('corrupt_ledger', `${CONFLICTS_DIR_REL} is not a plain directory; refusing to write the ledger through it.`);
   }
 }
 
 /**
- * Strict read for the COMMITTED id-map only (`readJson` above stays lenient —
- * it backs the gitignored per-machine caches, where falling back to a default
- * on a corrupt read is harmless). The committed map is different: a two-machine
+ * Strict read for the COMMITTED id-map only (the sync state and the queue have
+ * their own strict read above). The committed map is different: a two-machine
  * git conflict on it can leave literal `<<<<<<<` markers in the checked-out
  * bytes, and `JSON.parse` on marker text either throws or — worse — parses far
  * enough to look like a small, "valid" array. Either way, silently returning an
@@ -185,9 +328,41 @@ function readMapStrict(path: string): TaskMapEntry[] {
   return Array.isArray(parsed) ? (parsed as TaskMapEntry[]) : [];
 }
 
-function writeJson(path: string, data: unknown): void {
+/** Serialized exactly as every ledger file is written. */
+function ledgerText(data: unknown): string {
+  return JSON.stringify(data, null, 2) + '\n';
+}
+
+/**
+ * Atomic write of a ledger file (sync state, queue, map): a temp file under state/.conflicts/ opened
+ * exclusive and 0600, then renamed over the target, so a reader sees the old file or the new one, never half.
+ * Never falls back to an in-place write: a symlinked `.conflicts` or a cross-device rename throws.
+ */
+function writeJsonText(path: string, text: string, conflictsDir: string): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(data, null, 2) + '\n', 'utf-8');
+  ensurePlainDir(conflictsDir);
+  const name = basename(path);
+  const tmp = join(conflictsDir, `.${name}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`);
+  try {
+    writeFileSync(tmp, text, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+    renameSync(tmp, path);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* never written */ }
+    throw err;
+  }
+  sweepLedgerTmp(conflictsDir);
+}
+
+/** Crash leftovers: our temp-name pattern, plain files, older than 10 minutes. */
+function sweepLedgerTmp(conflictsDir: string): void {
+  try {
+    const now = Date.now();
+    for (const f of readdirSync(conflictsDir)) {
+      if (!LEDGER_TMP_RE.test(f)) continue;
+      const st = lstatSync(join(conflictsDir, f));
+      if (st.isFile() && now - st.mtimeMs >= LEDGER_TMP_SWEEP_MS) rmSync(join(conflictsDir, f), { force: true });
+    }
+  } catch { /* best effort */ }
 }
 
 export function hashContent(content: string): string {
@@ -257,6 +432,43 @@ export function unionTaskMap(sides: TaskMapEntry[][]): TaskMapEntry[] {
   return resolved.sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
+/** How old a cached member roster may be before a members read refreshes it (behind its answer). */
+export const MEMBERS_LIVE_MS = 5 * 60 * 1000;
+
+/** A member roster refreshed at `last` (null: never) is due for a refresh at `now`. */
+export function membersStale(last: number | null, now: number): boolean {
+  return last === null || now - last >= MEMBERS_LIVE_MS;
+}
+
+/**
+ * {@link SyncLedger.peekSyncState}'s parse, by file, while its lstat stamp holds: the one parse of the sync
+ * state per stamp in a process. `digest` is the sha1 of what that stamp holds, so a write of the same text is
+ * skipped without keeping the text itself (a big vault's ledger is tens of MB). Filled only by a successful
+ * parse or our own write, never by a fallback. The dashboard server releases it after its quiet window
+ * (memo-clock.ts); a fill stamps the clock, a hit does not, so polling an unchanged ledger never holds it open.
+ */
+const syncStateMemo = new Map<string, { stamp: string; state: SyncStateFile; digest: string }>();
+registerMemo('sync-state', () => { syncStateMemo.clear(); });
+
+const textDigest = (text: string): string => createHash('sha1').update(text).digest('hex');
+
+function rememberSyncState(path: string, stamp: string, state: SyncStateFile, text: string): void {
+  syncStateMemo.set(path, { stamp, state, digest: textDigest(text) });
+  touchMemo();
+}
+
+/** The status view of the sync state: lenient, for surfaces that never write (its own type, never a writer's input). */
+export interface SyncStatusView {
+  readonly watermark: number | null;
+  readonly tasks: Readonly<Record<string, Readonly<TaskSyncEntry>>>;
+  readonly listStatuses?: readonly string[];
+}
+
+/** Tests: forget the parsed sync states (a fresh process). */
+export function resetSyncStateMemo(): void {
+  syncStateMemo.clear();
+}
+
 export class SyncLedger {
   constructor(private readonly contextRoot: string) {}
 
@@ -265,6 +477,50 @@ export class SyncLedger {
   private get queuePath(): string { return join(this.contextRoot, TASKS_QUEUE_REL); }
 
   conflictsDir(): string { return join(this.contextRoot, CONFLICTS_DIR_REL); }
+
+  private ledgerCtx(): LedgerReadContext {
+    return { conflictsDir: this.conflictsDir(), takeLock: () => this.takeSyncLockNow() };
+  }
+
+  /** The sync lock without waiting: ours already → a no-op release; free → taken, released after; another holder → null. */
+  private takeSyncLockNow(): (() => void) | null {
+    if (this.holdsSyncLock()) return () => {};
+    if (!this.acquireSyncLock(Date.now(), 3 * 60 * 1000)) return null;
+    return () => this.releaseSyncLock();
+  }
+
+  /** The lock file names this instance (its token). */
+  private holdsSyncLock(): boolean {
+    try {
+      const owner = JSON.parse(readFileSync(this.lockPath, 'utf-8')) as { token?: string };
+      return owner?.token === this.lockToken;
+    } catch {
+      return false;
+    }
+  }
+
+  private writeLedger(path: string, data: unknown): void {
+    writeJsonText(path, ledgerText(data), this.conflictsDir());
+  }
+
+  /** The strict read of the sync state, through the one-parse-per-stamp memo (shared: never mutate). */
+  private syncStateShared(): Readonly<SyncStateFile> {
+    const path = this.syncPath;
+    const st = ledgerStamp(path);
+    if (st === null) {
+      syncStateMemo.delete(path);
+      return { watermark: null, tasks: {} };
+    }
+    const hit = syncStateMemo.get(path);
+    if (hit && hit.stamp === st.stamp) return hit.state;
+    const r = readLedgerJson<SyncStateFile>(path, 'strict', () => ({ watermark: null, tasks: {} }), this.ledgerCtx());
+    if (r.text !== null && r.stamp !== null && !r.stamp.startsWith('?')) {
+      rememberSyncState(path, r.stamp, r.value, r.text);
+    } else {
+      syncStateMemo.delete(path);
+    }
+    return r.value;
+  }
 
   // ── id-map (committed) ──
   /**
@@ -310,11 +566,11 @@ export class SyncLedger {
     const map = this.readMap().filter((e) => e.slug !== entry.slug);
     map.push(entry);
     map.sort((a, b) => a.slug.localeCompare(b.slug));
-    writeJson(this.mapPath, map);
+    this.writeLedger(this.mapPath, map);
   }
 
   removeMapping(slug: string): void {
-    writeJson(this.mapPath, this.readMap().filter((e) => e.slug !== slug));
+    this.writeLedger(this.mapPath, this.readMap().filter((e) => e.slug !== slug));
   }
 
   /**
@@ -336,7 +592,7 @@ export class SyncLedger {
       const next = map.filter((e) => e.slug !== oldSlug && e.slug !== newSlug);
       next.push({ ...entry, slug: newSlug });
       next.sort((a, b) => a.slug.localeCompare(b.slug));
-      writeJson(this.mapPath, next);
+      this.writeLedger(this.mapPath, next);
     }
 
     // Sync state: the renamed task's history (base snapshot/watermark/hash) is
@@ -351,7 +607,7 @@ export class SyncLedger {
     // Write-ahead queue: re-key any pending ops so they replay under the new slug.
     const queue = this.readQueue();
     if (queue.some((q) => q.slug === oldSlug)) {
-      writeJson(this.queuePath, queue.map((q) => (q.slug === oldSlug ? { ...q, slug: newSlug } : q)));
+      this.writeLedger(this.queuePath, queue.map((q) => (q.slug === oldSlug ? { ...q, slug: newSlug } : q)));
     }
   }
 
@@ -392,16 +648,18 @@ export class SyncLedger {
    * semantics as the existing `writeJson`.
    */
   rewriteMap(entries: TaskMapEntry[]): void {
-    writeJson(this.mapPath, [...entries].sort((a, b) => a.slug.localeCompare(b.slug)));
+    this.writeLedger(this.mapPath, [...entries].sort((a, b) => a.slug.localeCompare(b.slug)));
   }
 
   removeTaskSync(slug: string): void {
-    const state = this.readSyncState();
-    delete state.tasks[slug];
-    this.writeSyncState(state);
+    const cur = this.syncStateShared();
+    if (!(slug in cur.tasks)) return; // nothing to remove: no write
+    const tasks = { ...cur.tasks };
+    delete tasks[slug];
+    this.writeSyncStateShared({ ...cur, tasks });
   }
 
-  /** Remote ids with a delete op awaiting replay (pull must not resurrect them). */
+  /** Remote ids with a delete op awaiting replay (pull must not resurrect them). Strict: an unreadable queue throws, never "none". */
   pendingDeleteRemoteIds(): Set<string> {
     return new Set(
       this.readQueue()
@@ -411,27 +669,83 @@ export class SyncLedger {
   }
 
   // ── sync state (gitignored) ──
+  /** A private deep copy of the sync state, to edit and hand to {@link writeSyncState}. Strict read. */
   readSyncState(): SyncStateFile {
-    return readJson<SyncStateFile>(this.syncPath, { watermark: null, tasks: {} });
+    return structuredClone(this.syncStateShared()) as SyncStateFile;
+  }
+
+  /**
+   * The sync state for a READ that never writes it back, parsed once per file stamp. The file
+   * carries every task's merge base (15 MB on a 948-task brain), and the questions asked on
+   * every app open (the member cache, a throttle) parsed it whole each time.
+   * The object is shared: callers must not mutate it ({@link readSyncState} is the copy to edit).
+   * Strict, like every read a write may follow: an unreadable file throws `corrupt_ledger`.
+   */
+  peekSyncState(): Readonly<SyncStateFile> {
+    return this.syncStateShared();
+  }
+
+  /**
+   * The LENIENT status view: an unreadable file reads as today's empty ledger, nothing is moved, no lock is
+   * taken. Only for surfaces that never write (`getTaskSyncStatus`, doctor); its type is not a writer's input.
+   */
+  peekSyncStatus(): SyncStatusView {
+    const path = this.syncPath;
+    const st = ledgerStamp(path);
+    const hit = st ? syncStateMemo.get(path) : undefined;
+    if (st && hit && hit.stamp === st.stamp) return hit.state;
+    const r = readLedgerJson<SyncStateFile>(path, 'lenient', () => ({ watermark: null, tasks: {} }), this.ledgerCtx());
+    if (r.text !== null && r.stamp !== null && !r.stamp.startsWith('?')) rememberSyncState(path, r.stamp, r.value, r.text);
+    return r.value;
+  }
+
+  /** Lenient queue for the status surfaces (an unreadable queue reads as empty, as before; never written back). */
+  peekQueue(): readonly Readonly<QueueOp>[] {
+    const r = readLedgerJson<QueueOp[]>(this.queuePath, 'lenient', () => [], this.ledgerCtx());
+    return Array.isArray(r.value) ? r.value : [];
+  }
+
+  /** {@link peekQueue}'s length. */
+  peekQueueLength(): number {
+    return this.peekQueue().length;
   }
 
   writeSyncState(state: SyncStateFile): void {
-    writeJson(this.syncPath, state);
+    this.writeSyncStateShared(structuredClone(state));
   }
 
+  /**
+   * Write `state` unless it serializes to exactly what this process last read or wrote at the current stamp
+   * (no change, no write). `state` is kept as the memo: the caller must not touch it afterwards.
+   */
+  private writeSyncStateShared(state: SyncStateFile): void {
+    const path = this.syncPath;
+    const text = ledgerText(state);
+    const st = ledgerStamp(path);
+    const hit = syncStateMemo.get(path);
+    if (st && hit && hit.stamp === st.stamp && hit.digest === textDigest(text)) return;
+    syncStateMemo.delete(path);
+    writeJsonText(path, text, this.conflictsDir());
+    const after = ledgerStamp(path);
+    if (after) rememberSyncState(path, after.stamp, state, text);
+  }
+
+  /** One task's entry, a private copy. Every call in a pull loop shares the one parse of the file. */
   taskSync(slug: string): TaskSyncEntry | null {
-    return this.readSyncState().tasks[slug] ?? null;
+    const e = this.syncStateShared().tasks[slug];
+    return e === undefined ? null : structuredClone(e) as TaskSyncEntry;
   }
 
   updateTaskSync(slug: string, patch: Partial<TaskSyncEntry>): void {
-    const state = this.readSyncState();
-    const existing: TaskSyncEntry = state.tasks[slug] ?? { last_synced_at: 0 };
-    state.tasks[slug] = { ...existing, ...patch };
-    this.writeSyncState(state);
+    const cur = this.syncStateShared();
+    const existing: TaskSyncEntry = cur.tasks[slug] ?? { last_synced_at: 0 };
+    // A shallow copy: entries not touched stay shared with the memo, which nobody mutates.
+    const next: SyncStateFile = { ...cur, tasks: { ...cur.tasks, [slug]: structuredClone({ ...existing, ...patch }) } };
+    this.writeSyncStateShared(next);
   }
 
   readMembers(): Record<string, CachedMember> {
-    return this.readSyncState().members ?? {};
+    return { ...(this.peekSyncState().members ?? {}) };
   }
 
   /**
@@ -492,7 +806,7 @@ export class SyncLedger {
 
   /** True while a target switch still needs its stale mappings reconciled. */
   pendingContainerRemap(): boolean {
-    return this.readSyncState().pendingContainerRemap === true;
+    return this.syncStateShared().pendingContainerRemap === true;
   }
 
   /** Clear the remap intent after an authoritative reconciliation pass. */
@@ -528,11 +842,11 @@ export class SyncLedger {
   }
 
   readListStatuses(): string[] {
-    return this.readSyncState().listStatuses ?? [];
+    return [...(this.syncStateShared().listStatuses ?? [])];
   }
 
   readCustomFields<T = Record<string, unknown>>(): T[] {
-    return (this.readSyncState().customFields ?? []) as T[];
+    return structuredClone(this.syncStateShared().customFields ?? []) as T[];
   }
 
   writeCustomFields(fields: Array<Record<string, unknown>>): void {
@@ -554,7 +868,7 @@ export class SyncLedger {
   }
 
   readThrottle(key: 'lastMetaRefreshAt' | 'lastReconcileAt' | 'lastLabelProvisionAt' | 'labelProvisionStatusSet' | 'subIssuesUnavailableAt'): number | null {
-    return this.readSyncState()[key] ?? null;
+    return this.peekSyncState()[key] ?? null;
   }
 
   writeThrottle(key: 'lastMetaRefreshAt' | 'lastReconcileAt' | 'lastLabelProvisionAt' | 'labelProvisionStatusSet' | 'subIssuesUnavailableAt', at: number): void {
@@ -565,7 +879,7 @@ export class SyncLedger {
 
   // ── Image-asset bridge (GitHub task images) ──
   readAssets(): AssetBridgeEntry[] {
-    return this.readSyncState().assets ?? [];
+    return structuredClone(this.syncStateShared().assets ?? []);
   }
 
   /** Bridge entry for a local image destination as authored in a body. */
@@ -594,7 +908,7 @@ export class SyncLedger {
   }
 
   assetsBranchReady(): boolean {
-    return this.readSyncState().assetsBranchReady === true;
+    return this.syncStateShared().assetsBranchReady === true;
   }
 
   markAssetsBranchReady(): void {
@@ -740,8 +1054,11 @@ export class SyncLedger {
   }
 
   // ── write-ahead queue (gitignored) ──
+  /** The write-ahead queue. Strict: an unreadable queue throws `corrupt_ledger` (a torn read must never drop a pending delete or push). */
   readQueue(): QueueOp[] {
-    return readJson<QueueOp[]>(this.queuePath, []);
+    const r = readLedgerJson<QueueOp[]>(this.queuePath, 'strict', () => [], this.ledgerCtx());
+    if (!Array.isArray(r.value)) throw new TaskBackendError('corrupt_ledger', `${TASKS_QUEUE_REL} is not a list.`);
+    return r.value;
   }
 
   enqueue(op: QueueOp): void {
@@ -751,13 +1068,15 @@ export class SyncLedger {
     if (queue.some((q) => q.id === op.id)) return;
     if (queue.some((q) => q.kind === op.kind && q.slug === op.slug)) return;
     queue.push(op);
-    writeJson(this.queuePath, queue);
+    this.writeLedger(this.queuePath, queue);
   }
 
   /** Remove every op for `slug` enqueued at or before `upToTs`. */
   dequeueFor(slug: string, upToTs: number): void {
-    const queue = this.readQueue().filter((q) => !(q.slug === slug && q.ts <= upToTs));
-    writeJson(this.queuePath, queue);
+    const all = this.readQueue();
+    const queue = all.filter((q) => !(q.slug === slug && q.ts <= upToTs));
+    if (queue.length === all.length && existsSync(this.queuePath)) return; // nothing to drop: no write
+    this.writeLedger(this.queuePath, queue);
   }
 
   /**

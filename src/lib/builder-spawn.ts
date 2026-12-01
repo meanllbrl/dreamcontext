@@ -1,3 +1,5 @@
+import { ECO_PLUS_KEEP_ENV, isHeavyModel, resolveSpawnModel } from './eco-plus.js';
+import { appendLowered, ecoPlusInEffect } from './context-watch.js';
 import { assertNotAppChat } from './apps/chat-store.js';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -33,6 +35,32 @@ export const BUILDER_ALLOWED_TOOLS = 'Read Glob Grep Write Edit MultiEdit Bash';
 export const BUILDER_PERMISSION_MODE = 'acceptEdits';
 /** Resolved to a concrete model id on the first call; forks and resumes reuse that id. */
 export const BUILDER_DEFAULT_MODEL = 'opus';
+
+/**
+ * The model a NEW builder lineage (a base, a fresh lane) starts on: the builder default as a saved
+ * setting, lowered once by Eco Plus (plan eco-plus D8). Forks and resumes never call this: they
+ * reuse the identity recorded when their lineage began, whatever the setting says now. Inside a
+ * kept-heavy tree (an escalated job, ECO_PLUS_KEEP_ENV) it stays the default; the builders inherit
+ * the marker through their env.
+ */
+export function builderLineageModel(on: boolean = ecoPlusInEffect()): string {
+  const r = resolveSpawnModel({ model: BUILDER_DEFAULT_MODEL, source: 'saved', tool: 'claude', on });
+  if (r.lowered) appendLowered({ site: 'builder', from: BUILDER_DEFAULT_MODEL, to: r.model });
+  return r.model;
+}
+
+/**
+ * The ONE place a builder's model is read before it runs again (a fork of the base, a base update,
+ * a lane resume), review r2 escalation-not-propagated: inside a kept-heavy tree (an escalated job,
+ * ECO_PLUS_KEEP_ENV) a lineage recorded on a lowered model runs the builder default instead, so the
+ * attempt after an escalation is not written by the same Sonnet builders. The caller records the
+ * answer as the lineage's model. Outside a kept tree the recorded identity is kept (forks keep the
+ * cache).
+ */
+export function builderRunModel(recorded: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (env[ECO_PLUS_KEEP_ENV] !== '1' || isHeavyModel(recorded)) return recorded;
+  return BUILDER_DEFAULT_MODEL;
+}
 export const BUILDER_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type BuilderEffort = typeof BUILDER_EFFORTS[number];
 export const BUILDER_DEFAULT_EFFORT: BuilderEffort = 'medium';
@@ -96,6 +124,22 @@ export function builderEnv(parent: NodeJS.ProcessEnv, cfg: string): NodeJS.Proce
   return env;
 }
 
+/**
+ * The argv after the CLI's path of one detached builder turn on another tool (`builder tool-run`).
+ * `run` is the helper's run id: it rides the command line so {@link sessionAlive} recognises it.
+ */
+export function toolBuilderArgs(o: { slug: string; id: string; tool: string; run: string; promptFile: string; resume?: string | null }): string[] {
+  assertSessionId(o.run);
+  return [
+    'builder', 'tool-run', o.slug, o.id,
+    '--tool', o.tool, '--run', o.run, '--prompt-file', o.promptFile,
+    ...(o.resume ? ['--resume', o.resume] : []),
+  ];
+}
+
+/** Where one round's brief is kept for a `tool-run` helper (the brief never rides argv). */
+export const toolPromptPath = (root: string, slug: string, id: string, round: number) => join(developDir(root, slug), `${id}.r${round}.prompt.md`);
+
 export function rawConfigDir(env: NodeJS.ProcessEnv): string {
   return env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : '-';
 }
@@ -127,6 +171,15 @@ export interface SessionRecord {
   startedAt: string;
   /** The last verdict `wait` handed to the lead, per round, so it is reported once. */
   seen?: { round: number; state: LaneState; detail: string };
+  /**
+   * The registry id of the tool, when the session runs on one that is not Claude's own launch
+   * site (plan gemini-esitlik D12). Absent = Claude, unchanged. Such a session is a detached
+   * `builder tool-run` helper: `sid` is the helper's run id (its argv carries it, so the
+   * liveness check still holds), and the session the adapter received is {@link received}.
+   */
+  tool?: string;
+  /** D12: the session the adapter received, written to the registry at receipt; a resume resumes it. */
+  received?: string;
 }
 
 export interface BaseRecord extends SessionRecord {

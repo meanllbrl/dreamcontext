@@ -95,7 +95,7 @@ One brain-level switch, `agentSync` in `state/.config.json`, sends agents and au
 - **Several machines, one login:** `agents/.active/<slug>.json` names the machine that runs it; only that machine runs it. `dreamcontext agents bring-here <slug>` (or "Bring it here" on the stage) moves it; the other machine stops at its next pull.
 - **Nothing starts from synced fields alone.** A task's `agent:` / `reviewer:` set by a hand edit or a teammate starts nothing: it raises an inbox row ("assigned outside the app: Start / Ignore"). Only an assignment made on this machine starts work (a machine-local ledger, `~/.dreamcontext/local/<project>/`).
 - **The owner inbox** (`dreamcontext agents inbox`, the AI Team list) holds those rows: held secrets, assignments made outside the app, renamed agents, patterns to adopt.
-- **An agent's history** (`dreamcontext agents history <slug> [--search <words>]`): every run and every conversation with the owner is its own fresh Claude session; the AI Team pane shows them as one flow, and a new conversation's briefing carries the recent ones plus the line to search the rest.
+- **An agent's history** (`dreamcontext agents history <slug> [--search <words>]`): every run and every conversation with the owner is its own fresh Claude session; the AI Team pane shows them as one flow, and a new conversation's briefing carries the recent ones plus the line to search the rest. **Past work arrives on its own**: every finished job of a member leaves a trace on this machine, and a member chat turn or a run prompt whose ask matches an earlier job gets a `YOUR PAST WORK` block (a global member's spans every project; a project member's stays in its project). More: `agents history <slug> --search <words> [--all]`, one whole: `agents history show <w_id>`.
 
 ### Sharing an agent
 
@@ -202,7 +202,7 @@ dreamcontext whiteboard create "Günlük"          # once, by hand; the run neve
 A `## Prompt` that works (write it in the user's words; the steps are the contract):
 
 ```
-1. Run `dreamcontext whiteboard show gunluk --json`. For the widget tagged `daily` with kind `todo`,
+1. Run `dreamcontext whiteboard show gunluk --section daily --json` (only that section, however big the board grows). For its widget with kind `todo`,
    note which items are done:true (the user ticked them) and which are not.
 2. Run `dreamcontext whiteboard remove gunluk --tag daily --json` and keep the printed bbox.
 3. Build today's list: yesterday's unticked items first, then today's (active tasks, due dates,
@@ -241,9 +241,9 @@ An agent that only works when talked to needs no automation: `dreamcontext agent
 
 Card, sizes, drag-to-ask and the full allowlist → [whiteboards.md](../../draw/references/whiteboards.md) § Agent cards.
 
-### Talking to an agent in a Chat tab
+### Talking to an agent
 
-The Chat composer's mode menu lists every agent under **Agents**, below the modes (with a **Claude** row first while an agent holds the chat, the way back). Picking one opens a **new conversation with that agent** (in the same tab when nothing has been said in it yet, beside it otherwise): it speaks under its approved prompt, with its pattern as notes and its learning directive, so a correction made there becomes a lesson. Like a card, the conversation is **not its thread**: nothing reaches the channel or a run. The tab stays an ordinary Chat tab otherwise (its mode, permission, model and title), and it reopens as that agent after a relaunch. An unapproved agent is listed but cannot be picked; the server checks approval again at every spawn and refuses with a named reason. A board-only agent (`scope: board`) keeps its board scope here too; any home-board agent's board rides along with every message. It is a new conversation, never the current one re-labelled: a resumed conversation keeps the system prompt it was born with.
+A member is talked to on **its own stage** (its one conversation): its row on the AI Team page, the **Talk** button on its profile and the Manage members footer all open it. The stage applies its own rules (enabled, approved to run) and shows a refusal there. A normal Chat tab does not start a conversation with an agent (the composer's mode menu lists only the modes, since 2026-11-29). A Chat tab saved earlier while bound to an agent still reopens and answers as that agent; the server checks approval again at every spawn and refuses with a named reason.
 
 **Any Chat can call them as sub-agents.** Every Chat tab is spawned with an `--agents` definition per **approved** agent (up to 24; an agent's own tab leaves itself out) and a short roster in its briefing, so the owner's Claude knows it can: "ask the funnel agent how signups look" is an Agent-tool dispatch with `subagent_type` set to the slug. The sub-agent works under its approved prompt, pattern and learning directive and returns its answer to the calling chat, which relays it; nothing reaches its channel or its runs. It runs inside that chat, under **that chat's** permissions, not its run's board scope. A scoped home-board agent's own tab gets no roster (its allowlist has no Agent tool). Read at every spawn: an agent created or re-approved meanwhile is callable after the next Resume. Built in `src/lib/automations/chat-subagents.ts`.
 

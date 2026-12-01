@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { getAdapter } from '../../lib/agent-runtime/index.js';
 import chalk from 'chalk';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { VaultError } from '../../lib/vaults.js';
@@ -19,6 +20,7 @@ import {
   resolvePeer,
   selfVaultName,
   sendToPeer,
+  type SendOptions,
   type SendResult,
 } from '../../lib/peer-delivery.js';
 
@@ -84,8 +86,10 @@ function reportSend(result: SendResult, peerName: string): void {
  * `auto` permissions in the PEER's directory, never `bypassPermissions`.
  */
 /** `--tool`: a name we know, else nothing (the tool this runs under decides). */
-function peerTool(t: string | undefined): { tool?: 'claude' | 'codex' | 'antigravity' } {
-  return t === 'claude' || t === 'codex' || t === 'antigravity' ? { tool: t } : {};
+function peerTool(t: string | undefined): Pick<SendOptions, 'tool'> {
+  // The registry answers (D2): `gemini` and the stored `antigravity` are one tool, sent as its stored id.
+  const a = getAdapter(t);
+  return a ? { tool: (a.storedIds[0] ?? a.id) as NonNullable<SendOptions['tool']> } : {};
 }
 
 export function registerPeerCommand(program: Command): void {

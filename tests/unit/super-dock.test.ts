@@ -10,7 +10,8 @@ import { describe, it, expect } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { superDockLift, superDockOn, superDockPill, superSlotFor } from '../../dashboard/src/components/sleepy/super/superHandover.js';
+import { boardPillLift, superDockLift, superDockOn, superDockPill, superSlotFor } from '../../dashboard/src/components/sleepy/super/superHandover.js';
+import { fieldLayout } from '../../dashboard/src/components/whiteboard/superFieldLogic.js';
 import { showQuestionCard } from '../../dashboard/src/components/sleepy/super/JobBar.js';
 import type { SuperQueueItem, SuperStateView } from '../../dashboard/src/lib/superTypes.js';
 
@@ -29,15 +30,49 @@ describe('the gate and the slot', () => {
     expect(superDockOn({ ...on, enabled: undefined })).toBe(false);
   });
 
-  it('lifts only on AI Team; the whiteboard page no longer lifts it (its field carries the pill, 2026-11-11)', () => {
-    expect(superDockLift({ page: 'whiteboards', board: 'launch-plan' })).toBeNull();
+  // Intent changed (task tahtada-ajanla-calisma, C3, criterion 8): a ready whiteboard lifts the
+  // corner pill clear of its writing field again; the pill is drawn there and opens the window.
+  it('lifts on AI Team, and on a ready whiteboard by the field box; never on a board list', () => {
+    expect(superDockLift({ page: 'whiteboards', board: 'launch-plan' })).toBe('board');
     expect(superDockLift({ page: 'whiteboards' })).toBeNull();
-    expect(read('dashboard/src/components/sleepy/super/SuperDock.css')).not.toMatch(/data-lift='board'/);
+    expect(superDockLift({ page: 'whiteboards', board: '' })).toBeNull();
+    const css = read('dashboard/src/components/sleepy/super/SuperDock.css');
+    expect(css).toMatch(/\.super-dock\[data-lift='board'\] \{ bottom: calc\(var\(--space-5\) \+ var\(--dc-bottom-strip, 0px\) \+ var\(--super-dock-board-lift, 0px\)\); \}/);
+    // The window is fixed on its own: the board lift never moves it.
+    expect(css).not.toMatch(/super-dock-window[^{]*\{[^}]*super-dock-board-lift/);
     expect(superDockLift({ page: 'agents' })).toBe('team');
     expect(superDockLift({ page: 'automations' })).toBe('team');
     for (const page of ['tasks', 'lab', 'knowledge']) expect(superDockLift({ page })).toBeNull();
     expect(superDockLift(null)).toBeNull();
-    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/const dockLift = superDockLift\(pageCtx/);
+    const surface = read('dashboard/src/components/sleepy/AgentSurface.tsx');
+    expect(surface).toMatch(/const dockLift = superDockLift\(pageCtx/);
+    expect(surface).toMatch(/const fieldBox = useFieldBox\(bus\);/);
+    expect(surface).toMatch(/boardLift=\{boardLift\}/);
+  });
+
+  it('the board pill never intersects the writing field at 390, 1024, 1280 and 1440 px (criterion 8)', () => {
+    const INSET = 20;
+    const PILL_W = 232; // the Others pill's widest
+    const PILL_H = 44;
+    const FIELD_H = 120;
+    for (const [w, h] of [[390, 844], [1024, 768], [1280, 800], [1440, 900]] as const) {
+      for (const dock of [false, true]) {
+        // The canvas fills the window (the worst case for the right corner).
+        const l = fieldLayout({ width: w, right: w, viewport: w }, dock);
+        if (l.covered) continue;
+        const field = { left: l.left, right: l.left + l.width, top: h - l.bottom - FIELD_H };
+        const lift = boardPillLift(field, { width: w, height: h }, PILL_W, INSET);
+        const pill = { left: w - INSET - PILL_W, right: w - INSET, bottom: h - INSET - lift, top: h - INSET - lift - PILL_H };
+        const apart = pill.right <= field.left || pill.left >= field.right || pill.bottom <= field.top;
+        expect(apart, `${w}x${h} dock=${dock}`).toBe(true);
+        expect(pill.top, `${w}x${h} dock=${dock}: pill stays in view`).toBeGreaterThan(0);
+      }
+    }
+    // A clear column: no lift; no field: no lift.
+    expect(boardPillLift({ left: 100, right: 500, top: 700 }, { width: 1440, height: 900 }, PILL_W, INSET)).toBe(0);
+    expect(boardPillLift(null, { width: 390, height: 844 }, PILL_W, INSET)).toBe(0);
+    // In the pill's column: its bottom sits the gap above the field's top.
+    expect(boardPillLift({ left: 20, right: 370, top: 656 }, { width: 390, height: 844 }, PILL_W, INSET)).toBe(844 - 20 - 656 + 12);
   });
 
   it('homes the Super chat in the dock only while the window is open and the overlay folded', () => {
@@ -73,7 +108,7 @@ describe('the gate and the slot', () => {
     expect(src).toMatch(/tRef\.current\(PAGE_LABEL_KEY\[p as Page\]\)/);
     // Nothing until the record is known; the old stack only when the dock is off.
     expect(src).toMatch(/\{caps\?\.desktop && agentSettings\.enabled && !expanded && superKnown && \(/);
-    expect(src).toMatch(/\) : windowed \|\| dockOn \? null :/);
+    expect(src).toMatch(/\) : windowed \|\| mainDockOn \? null :/);
   });
 });
 
@@ -135,25 +170,30 @@ describe('the pill', () => {
       + '<span class="super-others-dots" aria-hidden="true"><span class="super-others-dot" data-status="asking" data-super-tone="asking"></span></span><span class="super-others-count">1</span></button></div>');
   });
 
-  it('pillHidden skips only the closed pill: the window, its chat slot and the asking rows render as ever', async () => {
+  // Intent changed (task tahtada-ajanla-calisma, criterion 8): nothing hides the pill any more; on a
+  // ready board it is drawn, lifted by the field box, beside the window as ever.
+  it('a ready board draws the pill, lifted by its CSS variable; the window, its slot and the asking rows render as ever', async () => {
     const { createElement } = await import('../../dashboard/node_modules/react/index.js');
     const { renderToStaticMarkup } = await import('../../dashboard/node_modules/react-dom/server.node.js');
     const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
     const { SuperDock } = await import('../../dashboard/src/components/sleepy/super/SuperDock.js');
-    const draw = (open: boolean, pillHidden: boolean) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(SuperDock as never, {
-      pill: { count: 1, dots: [{ id: 'a', status: 'working' }], asking: true, news: false }, pillHidden, open, lift: null,
+    const draw = (open: boolean, lift: 'board' | null) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(SuperDock as never, {
+      pill: { count: 1, dots: [{ id: 'a', status: 'working' }], asking: true, news: false }, open, lift, boardLift: 151.4,
       head: createElement('div', { className: 'head' }), band: null, connecting: false,
       rows: createElement('div', { 'data-testid': 'super-dock-rows' }, 'Other asks'),
       slotRef: () => {}, pillRef: { current: null }, onOpen: () => {}, onMinimize: () => {},
     })));
-    expect(draw(false, false)).toContain('data-testid="super-dock-pill"');
-    expect(draw(false, true)).not.toContain('data-testid="super-dock-pill"');
-    const win = draw(true, true);
+    const board = draw(false, 'board');
+    expect(board).toContain('data-testid="super-dock-pill"');
+    expect(board).toContain('data-lift="board"');
+    expect(board).toContain('--super-dock-board-lift:151px');
+    expect(draw(false, null)).not.toContain('--super-dock-board-lift');
+    const win = draw(true, 'board');
     expect(win).toContain('data-testid="super-dock-window"');
     expect(win).toContain('data-super-slot="dock"');
     expect(win).toContain('data-testid="super-dock-rows"');
-    // AgentSurface hides it only while a page's field is mounted (superPageBridge.ts).
-    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/pillHidden=\{fieldMounted\}/);
+    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).not.toMatch(/pillHidden/);
+    expect(read('dashboard/src/components/sleepy/super/SuperDock.tsx')).not.toMatch(/pillHidden/);
   });
 
   it('re-bounces while asking, at rest in its first 0.6 s, never with reduced motion', () => {
@@ -217,7 +257,7 @@ describe('the question band in the dock', () => {
     const gone = { querySelectorAll: () => [card('q-1', false)] };
     expect(showQuestionCard('q-1', gone as never)).toBe(false);
     // The stage's agenda passes the same root.
-    expect(read('dashboard/src/components/sleepy/super/SuperSurface.tsx')).toMatch(/if \(showQuestionCard\(item, superSession\?\.container\)\) return;/);
+    expect(read('dashboard/src/components/sleepy/super/SuperSurface.tsx')).toMatch(/if \(showQuestionCard\(item, superSession\?\.container\)\) (return;|\{)/);
   });
 });
 
@@ -226,7 +266,9 @@ describe('the wiring', () => {
   it('the stage draws no band while the dock has it, and lends the dock its showChild', () => {
     expect(src).toMatch(/queueElsewhere=\{dockOpen\}\s*stageShowChild=\{stageShowChild\}/);
     const surface = read('dashboard/src/components/sleepy/super/SuperSurface.tsx');
-    expect(surface).toMatch(/\{!props\.queueElsewhere && <JobBar/);
+    // The stage's band, and the page's (Yön 2: in the chat's flow), both give way to the dock.
+    expect(surface).toMatch(/\{!props\.queueElsewhere && (!props\.page && )?<JobBar/);
+    expect(surface).toMatch(/\{props\.page && !props\.queueElsewhere && \(\s*<JobBar/);
     expect(surface).toMatch(/if \(props\.stageShowChild\) props\.stageShowChild\.current = \{ show: showChild, showCard: actions\.onSideBySide, ready: plan\.width > 0 && props\.visible \};/);
   });
 
@@ -239,7 +281,7 @@ describe('the wiring', () => {
 
   it('a row of the window runs today\'s dock-tile handler', () => {
     expect(src).toMatch(/const openDockRow = \(id: string\) => \{ setExpanded\(true\); if \(minimizedIds\.includes\(id\)\) restoreMinimized\(id\); else focusSession\(id\); \};/);
-    expect(src).toMatch(/const dockAskingRows = dockOn && !windowed \? dockRows\.filter\(\(r\) => !r\.superChild && r\.info\.kind === 'asking'\) : \[\];/);
+    expect(src).toMatch(/const dockAskingRows = mainDockOn && !windowed \? dockRows\.filter\(\(r\) => !r\.superChild && r\.info\.kind === 'asking'\) : \[\];/);
   });
 
   it('every new word exists in EN and TR', () => {

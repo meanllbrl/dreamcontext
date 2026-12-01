@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 /**
- * Every chat card and the agent's own tools, on the REAL Claude, Codex and Antigravity.
+ * Every chat card and the agent's own tools, on the REAL Claude, Codex and Gemini (the Antigravity
+ * agent; `antigravity` is still read as `gemini`, the id stored data keeps).
  *
- *   npm run build:cli && dreamcontext builder heavy -- node scripts/verify/tool-cards-real.mjs [claude,codex,antigravity]
+ *   npm run build:cli && dreamcontext builder heavy -- node scripts/verify/tool-cards-real.mjs [claude,codex,gemini]
  *
  * SPENDS REAL TOKENS on the owner's own signed-in accounts: one short chat per tool, six turns.
  * A smoke, not a suite: run it once per change to the briefing, the card rules or the bridge.
  *
  * WHAT IT DRIVES: the same children the chat server starts, fed the same briefing: `claude -p` in
  * stream-json with `--append-system-prompt-file`, and the BUILT `dreamcontext t3-chat --tool <codex|
- * antigravity> --briefing-file` bridge (T3's adapters inside). It needs the real HOME, because a
+ * antigravity> --briefing-file` bridge (Gemini goes in as `antigravity`, the bridge's own id for it, the way
+ * the Gemini adapter starts it) (T3's adapters inside). It needs the real HOME, because a
  * sign-in lives there; the only thing it adds is a scratch project ("Lumen Notes", fictional) in
  * the OS tmp folder, and the tool's own thread files for it. Nothing reads or writes the owner's chats.
  *
@@ -21,8 +23,8 @@
  * turn (card-feedback.ts). This script plays the server's part with the same function when it is
  * built (`--feedback`), so the after-table shows whether the model fixes its card once told.
  *
- * Node 22 or newer runs it (the bridge needs node:sqlite). ANTIGRAVITY_ACCOUNT / CODEX_ACCOUNT pick an
- * account other than the first; <TOOL>_MODEL a model.
+ * Node 22 or newer runs it (the bridge needs node:sqlite). GEMINI_ACCOUNT (or the old ANTIGRAVITY_ACCOUNT) /
+ * CODEX_ACCOUNT pick an account other than the first; <TOOL>_MODEL a model (GEMINI_MODEL, or ANTIGRAVITY_MODEL).
  *
  * Output: a table on stdout and `<OUT>/tool-cards-<tool>.json` (every answer and tool row), OUT =
  * $OUT_DIR or the scratch folder.
@@ -32,8 +34,8 @@
  *
  * The read row counts every file read the chat showed (main agent and sub-agent): how many came back
  * failed, and how many of those carried a refusal about ANOTHER path, or the repair's "result unknown"
- * note in its place. Those are Antigravity failing a sub-agent's open reads with a later step's error:
- * their real result is unknown (most were answered, some really refused; only Antigravity's own
+ * note in its place. Those are Gemini (the Antigravity agent) failing a sub-agent's open reads with a later step's error:
+ * their real result is unknown (most were answered, some really refused; only the agent's own
  * transcript says which), so they count as failed, never as reads that worked.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -45,7 +47,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = join(REPO, 'dist', 'index.js');
 if (!existsSync(CLI)) { console.error('dist/index.js is missing: run npm run build:cli first'); process.exit(2); }
-const TOOLS = (process.argv.find((a) => /^(claude|codex|antigravity)(,|$)/.test(a)) ?? 'claude,codex,antigravity').split(',');
+/** A tool name as the owner types it → the registry id (`antigravity` is the id stored data keeps for Gemini). */
+const registryId = (t) => (t === 'antigravity' ? 'gemini' : t);
+/** The registry id → the bridge's `--tool` (the Gemini adapter starts its bridge as `antigravity`). */
+const bridgeId = (t) => (t === 'gemini' ? 'antigravity' : t);
+/** `<TOOL>_MODEL` / `<TOOL>_ACCOUNT`, Gemini reading the old ANTIGRAVITY_ names too. */
+const toolEnv = (t, key) => process.env[`${t.toUpperCase()}_${key}`] || (t === 'gemini' ? process.env[`ANTIGRAVITY_${key}`] : undefined) || '';
+const TOOLS = [...new Set((process.argv.find((a) => /^(claude|codex|gemini|antigravity)(,|$)/.test(a)) ?? 'claude,codex,gemini').split(',').map(registryId))];
 const FEEDBACK = process.argv.includes('--feedback');
 const TURN_LIMIT_MS = Number(process.env.TURN_LIMIT_MS || 6 * 60_000);
 
@@ -103,10 +111,10 @@ function childFor(tool, PROJ) {
     return spawn('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions',
       '--model', process.env.CLAUDE_MODEL || 'sonnet', '--append-system-prompt-file', BRIEF], { cwd: PROJ, env, stdio: ['pipe', 'pipe', 'pipe'] });
   }
-  return spawn(process.execPath, [CLI, 't3-chat', '--tool', tool, '--mode', 'bypassPermissions', '--briefing-file', BRIEF, '--cwd', PROJ,
-    ...(process.env[`${tool.toUpperCase()}_MODEL`] ? ['--model', process.env[`${tool.toUpperCase()}_MODEL`]] : []),
+  return spawn(process.execPath, [CLI, 't3-chat', '--tool', bridgeId(tool), '--mode', 'bypassPermissions', '--briefing-file', BRIEF, '--cwd', PROJ,
+    ...(toolEnv(tool, 'MODEL') ? ['--model', toolEnv(tool, 'MODEL')] : []),
     // A tool's second account, when its first is out of quota (the owner's own account ids).
-    ...(process.env[`${tool.toUpperCase()}_ACCOUNT`] ? ['--account', process.env[`${tool.toUpperCase()}_ACCOUNT`]] : [])], { cwd: PROJ, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    ...(toolEnv(tool, 'ACCOUNT') ? ['--account', toolEnv(tool, 'ACCOUNT')] : [])], { cwd: PROJ, env, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
 async function runChat(tool) {
@@ -239,7 +247,7 @@ const results = [];
 if (JUDGE) for (const file of JUDGE) {
   const chat = JSON.parse(readFileSync(file, 'utf8'));
   // The saved rows stand (the scratch project is gone); only the read row is worked out again.
-  results.push({ tool: chat.tool, verdict: { ...chat.verdict, rows: { ...chat.verdict.rows, 'file reads: failed': readRow(chat) } } });
+  results.push({ tool: registryId(chat.tool), verdict: { ...chat.verdict, rows: { ...chat.verdict.rows, 'file reads: failed': readRow(chat) } } });
 }
 for (const tool of JUDGE ? [] : TOOLS) {
   process.stderr.write(`${tool}: starting\n`);

@@ -25,7 +25,7 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import {
   POLL_RING_SIZE, TELEGRAM_MANAGER_DIR, TELEGRAM_SCOPE_RE, TELEGRAM_TARGET_RE, TELEGRAM_TOKEN_RE,
-  type BotBinding, type ForwardFile, type JournalEntry, JOURNAL_MSG_MAX_CHARS, type ManagedHistoryFile, type ManagedHistoryRow,
+  type BotBinding, type BoundGroup, type ForwardFile, type JournalEntry, JOURNAL_MSG_MAX_CHARS, type ManagedHistoryFile, type ManagedHistoryRow,
   type PollState, type TelegramScope, type TelegramTarget, type TurnsFile,
 } from './contract.js';
 import { keyPath, realPath } from '../real-path.js';
@@ -191,7 +191,121 @@ function isBinding(v: unknown): v is BotBinding {
     && typeof b.botUsername === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(b.botUsername)
     && typeof b.boundAt === 'string' && typeof b.bindingHash === 'string'
     && (b.managed === undefined || typeof b.managed === 'boolean')
-    && (b.managerBotId === undefined || Number.isSafeInteger(b.managerBotId));
+    && (b.managerBotId === undefined || Number.isSafeInteger(b.managerBotId))
+    && (b.groups === undefined || validGroups(b.groups));
+}
+
+/** A binding's groups (tg-grup C2): negative safe integer ids, unique, a short title, a date. */
+export function validGroups(v: unknown): v is BoundGroup[] {
+  if (!Array.isArray(v)) return false;
+  const seen = new Set<number>();
+  for (const g of v as unknown[]) {
+    if (!g || typeof g !== 'object') return false;
+    const r = g as Record<string, unknown>;
+    if (!Number.isSafeInteger(r.chatId) || (r.chatId as number) >= 0 || seen.has(r.chatId as number)) return false;
+    if (typeof r.title !== 'string' || r.title.length > 64 || typeof r.boundAt !== 'string') return false;
+    seen.add(r.chatId as number);
+  }
+  return true;
+}
+
+// ─── rooms/<chatId>.json (tg-grup C2) ───────────────────────────────────────
+
+/** One group request: the member's words kept only until it closes (C2). */
+export interface RoomRequest {
+  id: string;
+  status: 'open' | 'held' | 'approved' | 'refused' | 'done';
+  /** The Super it goes to on Onayla: `main` or a member's own. */
+  superId: string;
+  authorId: number;
+  authorLabel: string;
+  /** Every stored word of the turn's addressed message(s); '' once closed. */
+  words: string;
+  summary: string;
+  at: number;
+  /** The owner's card for it (his private chat), once sent. */
+  cardMessageId?: number;
+  /** The owner asked it himself in the group: his message was the approval, no card went. */
+  own?: true;
+}
+
+export interface RoomFile {
+  v: 1;
+  chatId: number;
+  /** The room agent's own conversation (`--resume`), the one each run returns. */
+  sessionId: string | null;
+  requests: RoomRequest[];
+  /** The group was told once that the owner's own answers here are seen by everyone in it
+   *  (inceleme kalibrasyonu 2026-11-25: one notice, never a lock on his tools). */
+  ownNoticed?: true;
+}
+
+export const ROOM_REQUEST_ID_RE = /^[a-z0-9]{10}$/;
+
+function roomsDir(scope: TelegramScope, target: TelegramTarget, home: string): string {
+  return join(bindingDir(scope, target, home), 'rooms');
+}
+
+function checkedChat(chatId: number): number {
+  if (!Number.isSafeInteger(chatId) || chatId >= 0) throw new Error('invalid group id');
+  return chatId;
+}
+
+/** `rooms/<chatId>.json` beside `bot.json`. */
+export function roomFile(scope: TelegramScope, target: TelegramTarget, chatId: number, home: string = homedir()): string {
+  return join(roomsDir(scope, target, home), `${checkedChat(chatId)}.json`);
+}
+
+function isRoomFile(v: unknown, chatId: number): v is RoomFile {
+  if (!v || typeof v !== 'object') return false;
+  const r = v as Record<string, unknown>;
+  return r.v === 1 && r.chatId === chatId && (r.sessionId === null || typeof r.sessionId === 'string') && Array.isArray(r.requests)
+    && (r.ownNoticed === undefined || r.ownNoticed === true)
+    && (r.requests as unknown[]).every((q) => {
+      const x = q as Record<string, unknown> | null;
+      return !!x && typeof x.id === 'string' && ROOM_REQUEST_ID_RE.test(x.id)
+        && ['open', 'held', 'approved', 'refused', 'done'].includes(String(x.status))
+        && typeof x.superId === 'string' && Number.isSafeInteger(x.authorId) && typeof x.authorLabel === 'string'
+        && typeof x.words === 'string' && typeof x.summary === 'string' && typeof x.at === 'number'
+        && (x.own === undefined || x.own === true);
+    });
+}
+
+/** The room's record; a fresh one when it is absent or unreadable (a refusal never widens anything:
+ *  it only forgets the room's conversation and its requests). */
+export function readRoom(scope: TelegramScope, target: TelegramTarget, chatId: number, home: string = homedir()): RoomFile {
+  const r = readTelegramJson(roomFile(scope, target, chatId, home), home);
+  if (r.ok && isRoomFile(r.value, chatId)) return r.value;
+  return { v: 1, chatId, sessionId: null, requests: [] };
+}
+
+export function writeRoom(scope: TelegramScope, target: TelegramTarget, room: RoomFile, home: string = homedir()): void {
+  writeTelegramJson(roomFile(scope, target, room.chatId, home), room, home);
+}
+
+/**
+ * The room agent's working folder `rooms/<chatId>/cwd/`: created EMPTY at 0700 and never written by
+ * the hub. Under `dontAsk` the working folder is readable whatever the allow rules say, so an empty
+ * one leaves the allow rules the only way in (quick-memory.ts `quickRunDir`). Its shim folder
+ * `rooms/<chatId>/bin/` sits beside it, never inside.
+ */
+export function roomDirs(scope: TelegramScope, target: TelegramTarget, chatId: number, home: string = homedir()): { cwd: string; bin: string } {
+  const base = join(roomsDir(scope, target, home), String(checkedChat(chatId)));
+  ensureDir(join(base, 'cwd'), home);
+  ensureDir(join(base, 'bin'), home);
+  return { cwd: join(base, 'cwd'), bin: join(base, 'bin') };
+}
+
+/** A group's room goes: its record and its folders. */
+export function removeRoom(scope: TelegramScope, target: TelegramTarget, chatId: number, home: string = homedir()): void {
+  const dir = roomsDir(scope, target, home);
+  for (const p of [join(dir, `${checkedChat(chatId)}.json`), join(dir, String(chatId))]) {
+    try {
+      const st = lstatSync(p);
+      if (st.isSymbolicLink() || st.isFile()) unlinkSync(p);
+      else rmSync(p, { recursive: true, force: true });
+    } catch { /* gone */ }
+  }
 }
 
 export type BindingRead =
@@ -224,6 +338,18 @@ export function writeBinding(scope: TelegramScope, target: TelegramTarget, field
   const binding: BotBinding = { ...unhashed, bindingHash: bindingHashOf(unhashed) };
   writeTelegramJson(join(bindingDir(scope, target, home), 'bot.json'), binding, home);
   return binding;
+}
+/**
+ * A fresh binding for the SAME bot, chat and owner (a pairing anew, a managed bot re-adopted)
+ * keeps the groups he permitted: the bot is still in them and their rooms are still on disk
+ * (tg-grup C2). A different bot, chat or owner keeps none (its folder, rooms included, is gone).
+ */
+export function withKeptGroups<F extends Omit<BotBinding, 'bindingHash' | 'v'>>(scope: TelegramScope, target: TelegramTarget, fields: F, home: string = homedir()): F {
+  const prev = readBinding(scope, target, home);
+  if (!prev.ok || !prev.binding.groups?.length) return fields;
+  const b = prev.binding;
+  if (b.botId !== fields.botId || b.chatId !== fields.chatId || b.userId !== fields.userId) return fields;
+  return { ...fields, groups: b.groups };
 }
 export function writeManagerBinding(fields: Omit<BotBinding, 'bindingHash' | 'v'>, home: string = homedir()): BotBinding {
   if (!isValidToken(fields.token)) throw new Error('invalid telegram token');
@@ -289,7 +415,7 @@ function journalMsgOk(v: unknown): boolean {
 
 function journalOf(v: unknown): JournalEntry[] {
   if (!Array.isArray(v)) return [];
-  const kinds = new Set(['text', 'media', 'callback', 'command']);
+  const kinds = new Set(['text', 'media', 'callback', 'command', 'rate-note']);
   const out: JournalEntry[] = [];
   for (const e of v) {
     if (!e || typeof e !== 'object') continue;
@@ -303,6 +429,7 @@ function journalOf(v: unknown): JournalEntry[] {
       ...(typeof j.ref === 'string' && /^[0-9a-z]{6}$/.test(j.ref) ? { ref: j.ref } : {}),
       ...(typeof j.chatRegistryId === 'string' && j.chatRegistryId.length <= 200 ? { chatRegistryId: j.chatRegistryId } : {}),
       ...(journalMsgOk(j.msg) ? { msg: j.msg as Record<string, unknown> } : {}),
+      ...(j.kind === 'rate-note' && typeof j.askId === 'string' && /^[0-9a-f]{16}$/.test(j.askId) ? { askId: j.askId } : {}),
     });
   }
   return out.slice(-POLL_RING_SIZE);
@@ -347,6 +474,31 @@ export function readTurns(dir: string, home: string = homedir()): TurnsFile {
 }
 export function writeTurns(dir: string, file: TurnsFile, home: string = homedir()): void {
   writeTelegramJson(join(dir, 'turns.json'), { v: 1, turns: file.turns }, home);
+}
+
+/** A bot's quiet-chat state (telegram-sade): its pinned agenda message and the night's results
+ *  waiting for the morning, so a restart neither pins a second agenda nor loses a night result. */
+export interface SadeFile {
+  v: 1;
+  pin?: { messageId: number; html: string };
+  night?: { at: number; md: string }[];
+}
+
+export function readSade(dir: string, home: string = homedir()): SadeFile {
+  const r = readTelegramJson(join(dir, 'sade.json'), home);
+  const v = r.ok && r.value && typeof r.value === 'object' ? (r.value as Record<string, unknown>) : {};
+  const pin = v.pin as { messageId?: unknown; html?: unknown } | undefined;
+  const night = Array.isArray(v.night) ? v.night.filter((e): e is { at: number; md: string } => !!e && typeof e === 'object'
+    && typeof (e as { at?: unknown }).at === 'number' && typeof (e as { md?: unknown }).md === 'string') : [];
+  return {
+    v: 1,
+    ...(pin && Number.isSafeInteger(pin.messageId) && typeof pin.html === 'string' ? { pin: { messageId: pin.messageId as number, html: pin.html } } : {}),
+    ...(night.length ? { night } : {}),
+  };
+}
+
+export function writeSade(dir: string, file: SadeFile, home: string = homedir()): void {
+  writeTelegramJson(join(dir, 'sade.json'), file, home);
 }
 
 export function readForward(dir: string, home: string = homedir()): ForwardFile {

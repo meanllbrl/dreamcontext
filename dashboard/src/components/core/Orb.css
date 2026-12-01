@@ -1,0 +1,39 @@
+/* The orb (Orb.tsx): a 20 px window onto a strip of pre-drawn frames, walked by transform.
+   Frame count and duration are the generated ones (orbStrips.gen.ts; tests/unit/orb-strip.test.ts
+   keeps them equal): N frames, N/15 s, steps(N), so lib/motionClock.ts moves one frame a tick.
+   STATUS motion (it says work is happening): Light mode keeps it, a hidden window pauses it,
+   reduced motion runs it once to its base style, translateX(0): frame 0, a whole orb. */
+
+.dc-orb {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+/* Light ink (--color-success-ink, the working green) by default; the dark ink (--color-success)
+   under exactly the scopes where tokens.css switches to its dark palette. No light scope resets
+   the palette inside a dark one today; one that does needs its own rule here. */
+.dc-orb-strip {
+  display: block;
+  height: 20px;
+  background: url('./orb-comet-light.png') 0 0 / 100% 100% no-repeat;
+  transform: translateX(0);
+  /* 18 frames x 20 px; 18 / 15 s = 1.2 s a turn, one frame a tick. */
+  width: 360px;
+  animation: var(--dc-motion-status-name, dc-orb-walk) 1.2s steps(18) infinite;
+  animation-play-state: var(--dc-motion-play, running);
+}
+
+[data-theme='dark'] .dc-orb-strip,
+.surface-night .dc-orb-strip {
+  background-image: url('./orb-comet-dark.png');
+}
+
+@keyframes dc-orb-walk {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}

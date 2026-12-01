@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react';
+import { shownQuestion } from '../../../lib/questionText';
 import type { SuperAskSpec, SuperQueueItem } from '../../../lib/superTypes';
 import type { QuestionSpec } from '../../../lib/chatProtocol';
 import type { ChatItem, ChatSession, ChatToolItem, PendingQuestion } from '../chatSession';
 import { ALREADY_ANSWERED_MESSAGE } from '../chat/surveyAnswers';
 import { splitShellSegments, tokenizeShell } from '../chat/dreamCommand';
 import { toolResultText } from '../chat/chatEntities';
-import { OPEN_LATCH, latchClick, latchSeen, type AnswerLatch } from './superHandover';
+import { OPEN_LATCH, latchClick, latchSeen, memberOwnTalk, type AnswerLatch } from './superHandover';
 
 /**
  * The Super Agent's question to the owner, asked EXACTLY the way any agent asks (owner
@@ -163,16 +164,17 @@ export function openOwnerQuestions(queue: readonly SuperQueueItem[]): SuperQueue
 }
 
 /** An AI Team member's items waiting on the owner, as main's record mirrors them (`member`, the
- *  server's syncMemberMirrors): the Super chat draws each as a card that opens that member. */
+ *  server's syncMemberMirrors): the Super chat draws each as a card that opens that member. Not a
+ *  question from his own talk with the member (`memberOwnTalk`): the member's own chat asks it. */
 export function openMemberMirrors(queue: readonly SuperQueueItem[]): SuperQueueItem[] {
   return queue
-    .filter((q) => q.kind === 'member' && q.state !== 'done' && !!q.member)
+    .filter((q) => q.kind === 'member' && q.state !== 'done' && !!q.member && !memberOwnTalk(q))
     .sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** What a member's mirrored item says on one line: its own words, or what kind of wait it is. */
 export function memberItemText(item: Pick<SuperQueueItem, 'of' | 'ownerText'>, t: (key: string) => string): string {
-  if (item.ownerText) return item.ownerText;
+  if (item.ownerText) return shownQuestion(item.ownerText);
   return item.of === 'permission' ? t('super.queue.memberPermission') : t('super.queue.memberWaiting');
 }
 

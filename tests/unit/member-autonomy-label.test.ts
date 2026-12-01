@@ -75,15 +75,18 @@ describe('the label shows the member\'s level', () => {
 
 describe('the mode menu', () => {
   const menu = (hidePermission: boolean) => renderToStaticMarkup(createElement(ModeMenu, {
-    mode: 'plain' as never, onModeChange: () => {}, agent: hidePermission ? 'masa' : '', permission: 'auto',
-    onPermissionChange: () => {}, hidePermission, close: () => {},
+    mode: 'basic' as never, onModeChange: () => {}, permission: 'auto',
+    onPermissionChange: () => {}, bypassReloads: true, hidePermission, close: () => {},
   }));
-  it('a plain chat keeps its Permission row', () => {
-    expect(menu(false)).toContain('chat-cmp-permrow');
+  it('a plain chat keeps its Bypass switch and its note', () => {
+    const out = menu(false);
+    expect(out).toContain('Bypass permissions');
+    expect(out).toContain('chat-cmp-permnote');
   });
-  it('a member\'s chat offers no permission control of its own', () => {
+  it('a member\'s chat offers no permission control of its own: no switch, no note', () => {
     const out = menu(true);
-    expect(out).not.toContain('chat-cmp-permrow');
+    expect(out).not.toContain('chat-cmp-bypass');
+    expect(out).not.toContain('menuitemcheckbox');
     expect(out).not.toContain('chat-cmp-permnote');
   });
 });
@@ -95,9 +98,11 @@ describe('the composer wiring', () => {
     expect(composer).toMatch(/<MemberAutonomy slug=\{agent\} variant="composer" \/>/);
     expect(composer).not.toMatch(/MemberAutonomy[^\n]*permissionMode/);
   });
-  it('the permission word stands only when there is no member label, and the menu hides its row for a member', () => {
-    expect(composer).toMatch(/\{!memberLabel && <span className="chat-cmp-modeltrigger-effort">\{permissionMode\}<\/span>\}/);
-    expect(composer).toMatch(/hidePermission=\{!!memberLabel\}/);
+  it('the bypass bolt shows only on a plain chat, and the menu hides its switch for an agent or member chat', () => {
+    const menus = read('dashboard/src/components/sleepy/chat/ComposerMenus.tsx');
+    expect(menus).toMatch(/const bolt = permissionMode === 'bypass' && !agent && !memberLabel;/);
+    expect(menus).not.toMatch(/chat-cmp-modeltrigger-effort">\{permissionMode\}/);
+    expect(composer).toMatch(/hidePermission=\{hidePermission \|\| !!agent\}/);
   });
   it('the label never feeds a permission decision: the chip file reads no permission state', () => {
     const chip = read('dashboard/src/components/aiteam/AutonomyChip.tsx');
@@ -106,15 +111,14 @@ describe('the composer wiring', () => {
 });
 
 describe('the stage head', () => {
-  it('mounts the label for the member, and the narrow head hides it with the model chip', () => {
-    expect(read('dashboard/src/components/sleepy/super/MemberStage.tsx')).toMatch(/<MemberAutonomy slug=\{info\.slug\} variant="head" \/>/);
-    expect(read('dashboard/src/components/sleepy/super/TaskStrip.css')).toMatch(/\.super-member-head \.aiteam-autonomy \{ display: none; \}/);
+  it('carries no autonomy label (owner 2026-11-17): the composer has it', () => {
+    expect(read('dashboard/src/components/sleepy/super/MemberStage.tsx')).not.toContain('MemberAutonomy');
   });
 });
 
 describe('an old member that cannot hold a level', () => {
   it('its Edit dialog still shows the autonomy field, read-only on Balanced, and says why', () => {
-    const dialog = read('dashboard/src/components/agents/AgentIdentityDialog.tsx');
+    const dialog = read('dashboard/src/components/agents/AgentIdentityDialog.tsx') + read('dashboard/src/components/agents/identityFields.tsx');
     expect(dialog).not.toMatch(/editing && !detail\.data\?\.agent\.implicit &&/);
     expect(dialog).toMatch(/disabled=\{!ready \|\| !!detail\.data\?\.agent\.implicit\}/);
     expect(dialog).toMatch(/autonomy: memberLevel\(agent\.autonomy\)/);

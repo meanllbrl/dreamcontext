@@ -1,0 +1,270 @@
+/* The board chats (task tahtada-ajanla-calisma, drawing f2/f3/f5): a small dark island pinned to
+   the spot a Quick request was sent from, in the notch pill's look; pills for the others; the
+   Super's purple dot. Fixed pixel sizes: a card never scales with the board's zoom. */
+.wbc-layer {
+  --wbc-island: #0d0e12;
+  --wbc-island-text: #f5f6fa;
+  --wbc-island-quiet: #9aa0b3;
+  --wbc-island-line: rgba(255, 255, 255, 0.1);
+  --wbc-island-bubble: #2b2a4a;
+  --wbc-island-accent: #9d8cff;
+  position: absolute;
+  inset: 0;
+  z-index: var(--wbp-overlay-z, 2);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.wbc-card,
+.wbc-pill,
+.wbc-done-bar { pointer-events: auto; }
+
+.wbc-card {
+  position: absolute;
+  /* The open card paints over the pills (drawn after it): on a phone it covers their spots,
+     and a pill on top hid its title and took the fold button's click. Above the edge pointers too
+     (z-index 2): at 390 a pointer on the edge sat over the open card's text and field. */
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  max-height: min(60%, 520px);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--wbc-island-line);
+  background: var(--wbc-island);
+  color: var(--wbc-island-text);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.55), 0 4px 8px -4px rgba(0, 0, 0, 0.4);
+  font-size: var(--font-size-sm);
+  animation: wbc-grow 160ms var(--ease-out, ease-out);
+  transform-origin: top left;
+}
+@keyframes wbc-grow { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .wbc-card { animation: none; } }
+
+/* The spot the card grows out of. */
+.wbc-spot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent-strong) 35%, transparent);
+  pointer-events: none;
+}
+
+.wbc-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+}
+.wbc-title { flex: 1; min-width: 0; font-weight: var(--font-weight-semibold, 600); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbc-meta { flex: none; color: var(--wbc-island-quiet); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
+.wbc-bad { color: hsl(0 72% 66%); }
+.wbc-bolt { color: #f5c542; }
+.wbc-ok { color: hsl(142 71% 55%); font-size: var(--font-size-xs); }
+
+.wbc-min,
+.wbc-tick {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--wbc-island-quiet);
+  cursor: pointer;
+  font: inherit;
+}
+.wbc-min:hover { color: var(--wbc-island-text); background: rgba(255, 255, 255, 0.06); }
+.wbc-tick { border-color: color-mix(in srgb, hsl(142 71% 55%) 55%, transparent); color: hsl(142 71% 60%); }
+.wbc-tick:hover { background: color-mix(in srgb, hsl(142 71% 55%) 14%, transparent); }
+.wbc-tick--small { width: 24px; height: 24px; font-size: var(--font-size-xs); border-color: transparent; }
+.wbc-min:focus-visible,
+.wbc-tick:focus-visible,
+.wbc-btn:focus-visible,
+.wbc-pointer:focus-visible,
+.wbc-pill-open:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+.wbc-turns {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-4) var(--space-3);
+}
+.wbc-turn { display: flex; flex-direction: column; gap: var(--space-2); }
+.wbc-ask {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--wbc-island-bubble);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wbc-reply { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.wbc-reply--bad { color: hsl(0 72% 70%); }
+.wbc-meta-line { color: var(--wbc-island-quiet); font-size: var(--font-size-xs); }
+.wbc-line { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.wbc-line--quiet { color: var(--wbc-island-quiet); }
+.wbc-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.wbc-sent { color: var(--wbc-island-quiet); font-size: var(--font-size-xs); }
+.wbc-sent--quiet { font-style: italic; }
+
+.wbc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 28px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--wbc-island-line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--wbc-island-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.wbc-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
+.wbc-btn:disabled { opacity: 0.5; cursor: default; }
+.wbc-gem { color: var(--wbc-island-accent); font-size: 10px; }
+.wbc-stop-glyph { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+
+.wbc-dots { display: inline-flex; gap: 3px; }
+.wbc-dots i { width: 5px; height: 5px; border-radius: var(--radius-full); background: var(--wbc-island-accent); animation: var(--dc-motion-status-name, wbc-dot) 1s infinite ease-in-out; animation-play-state: var(--dc-motion-play, running); }
+.wbc-dots i:nth-child(2) { animation-delay: 0.15s; }
+.wbc-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes wbc-dot { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .wbc-dots i { animation: none; } }
+
+.wbc-field {
+  /* The Chat's own composer (CardComposer), in the card's dark island: the card sets
+     data-theme="dark", so the composer reads the dark tokens in either app theme. */
+  flex: none;
+  margin: 0 var(--space-2) var(--space-2);
+  min-width: 0;
+}
+/* The global .chat-pane rule fills its positioned parent (absolute, inset 0, its own background):
+   in the card the field stays in the card's flow under the turns (review r1). */
+.wbc-field.chat-pane {
+  position: relative;
+  inset: auto;
+  min-height: 0;
+  background: transparent;
+}
+.wbc-field .chat-cmp { margin: 0; }
+
+/* A card, pill or Waiting pill out of view: a pointer on the view's edge that takes him there. */
+.wbc-pointer {
+  position: absolute;
+  z-index: 2;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--wbc-island-line);
+  background: var(--wbc-island);
+  color: var(--wbc-island-text);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+.wbc-pointer:hover { border-color: color-mix(in srgb, var(--wbc-island-accent) 60%, transparent); }
+.wbc-pointer-arrow { flex: none; display: inline-block; color: var(--wbc-island-accent); font-weight: 600; line-height: 1; }
+
+/* A card folded to its spot, and a Quick message waiting for the slot. */
+.wbc-pill {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 220px;
+  height: 32px;
+  padding: 0 var(--space-1) 0 var(--space-1);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--wbc-island-line);
+  background: var(--wbc-island);
+  color: var(--wbc-island-text);
+  font-size: var(--font-size-sm);
+  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.5);
+}
+.wbc-pill--waiting { padding: 0 var(--space-2) 0 var(--space-3); color: var(--wbc-island-quiet); }
+.wbc-pill-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.wbc-pill-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbc-spin {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-full);
+  border: 2px solid color-mix(in srgb, var(--wbc-island-accent) 30%, transparent);
+  border-top-color: var(--wbc-island-accent);
+  animation: var(--dc-motion-status-name, wbc-spin) 0.9s linear infinite;
+  animation-play-state: var(--dc-motion-play, running);
+}
+.wbc-spin--idle { animation: none; border-color: var(--wbc-island-quiet); border-right-color: transparent; }
+@keyframes wbc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wbc-spin { animation: none; } }
+.wbc-stop-sq { flex: none; width: 10px; height: 10px; margin-left: var(--space-1); border: 0; border-radius: 2px; background: var(--wbc-island-quiet); cursor: pointer; }
+
+/* "{n} chats on this board · {m} done  [Close done]", centred above the board's box. */
+.wbc-done-bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--bsf-clear, 140px) + var(--space-2) + var(--wbc-bar-lift, 0px));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  box-shadow: var(--shadow-lg);
+}
+.wbc-done-bar .wbc-btn { background: transparent; border-color: var(--color-border); color: var(--color-text); }
+.wbc-done-bar--bad { color: var(--color-error-ink); padding-right: var(--space-4); }
+
+/* The Super's spot while its work goes on. */
+.wbc-super-dot {
+  position: absolute;
+  z-index: var(--wbp-overlay-z, 2);
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-strong) 30%, transparent);
+  animation: var(--dc-motion-status-name, wbc-pulse) 1.6s ease-in-out infinite;
+  animation-play-state: var(--dc-motion-play, running);
+}
+@keyframes wbc-pulse { 50% { transform: scale(1.3); } }
+@media (prefers-reduced-motion: reduce) { .wbc-super-dot { animation: none; } }

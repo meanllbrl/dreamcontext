@@ -1,9 +1,12 @@
 import { useEmbed } from '../../embed/embedMode';
+import { Orb } from '../../core/Orb';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { BotMark } from '../AgentSetup';
-import { useClaudeAccounts, useCodexAccounts, type ClaudeAccountWire } from '../../../hooks/useAgentCapabilities';
+import { useClaudeAccounts, useRuntimeTools, type ClaudeAccountWire } from '../../../hooks/useAgentCapabilities';
+import { fallbackLine, type FallbackWire } from '../../../lib/runtimeTools';
+import { useToolRule } from '../../../lib/toolRules';
 import { useApi } from '../../../context/VaultContext';
 import { fmtTokens } from '../../../lib/agentComposer';
 import type { HandoffProgress } from '../../../lib/chatProtocol';
@@ -25,12 +28,35 @@ function reasonSentence(message: string): string {
  * session-ended (12). No "idle" status word anywhere (redesign rule 6).
  */
 
-export function EmptyState() {
+/** What a host puts in a new chat's empty state instead of today's (the main Super stage, C13). */
+export interface EmptyHero {
+  title: string;
+  /** Replaces the sub-line; absent keeps today's. */
+  sub?: ReactNode;
+  /** Short messages, each sent as typed when clicked; drawn only while the chat is empty. */
+  chips?: readonly string[];
+  /** Replaces the ">_" mark. */
+  mark?: ReactNode;
+  /** Quiet secondary ways in, under the chips (the Chat page's landing: terminal, past chats). */
+  more?: ReactNode;
+}
+
+export function EmptyState({ hero, onChip }: { hero?: EmptyHero; onChip?: (text: string) => void } = {}) {
+  const { t } = useI18n();
+  const chips = hero?.chips && onChip ? hero.chips : [];
   return (
-    <div className="chat-banner-empty">
-      <BotMark />
-      <h3 className="chat-banner-empty-title">Say something to start</h3>
-      <p className="chat-banner-empty-sub">Ask a question, hand off a task, or just say hi.</p>
+    <div className={`chat-banner-empty${hero ? ' chat-banner-empty--hero' : ''}`}>
+      {hero?.mark ?? <BotMark />}
+      <h3 className="chat-banner-empty-title" title={hero ? hero.title : undefined}>{hero?.title ?? t('chat.empty.title')}</h3>
+      <div className="chat-banner-empty-sub">{hero?.sub ?? t('chat.empty.sub')}</div>
+      {chips.length > 0 && (
+        <div className="chat-banner-chips" data-testid="chat-empty-chips">
+          {chips.map((c) => (
+            <button key={c} type="button" className="chat-banner-chip" title={c} onClick={() => onChip?.(c)}>{c}</button>
+          ))}
+        </div>
+      )}
+      {hero?.more && <div className="chat-banner-more">{hero.more}</div>}
     </div>
   );
 }
@@ -57,9 +83,7 @@ export function WorkingIndicator({ label, startedAt }: { label: string; startedA
 
   return (
     <div className="chat-working" role="status" aria-live="polite">
-      <span className="chat-working-dots" aria-hidden>
-        <span /><span /><span />
-      </span>
+      <Orb className="chat-working-orb" />
       <span className="chat-working-label">{label}</span>
       {seconds > 0 && <span className="chat-working-elapsed">{seconds}s</span>}
     </div>
@@ -262,8 +286,15 @@ function rejectedState(why: string): { tone?: 'bad' | 'warn'; icon?: ReactNode; 
   return { label: 'usage unknown' };
 }
 
+/** When a full account serves again: the time today, the weekday and time beyond a day. */
+function backAt(ms: number): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return ms - Date.now() > 20 * 3_600_000 ? `${d.toLocaleDateString([], { weekday: 'short' })} ${time}` : time;
+}
+
 function OtherAccounts({ rejected, exclude, accounts }: {
-  rejected: Array<{ id: string; why: string }>;
+  rejected: Array<{ id: string; why: string; until?: number }>;
   exclude: string[];
   accounts: ClaudeAccountWire[];
 }) {
@@ -285,6 +316,7 @@ function OtherAccounts({ rejected, exclude, accounts }: {
             {st.session !== undefined && <UsageMeter label="5h" percent={st.session} />}
             {st.weekly !== undefined && <UsageMeter label="wk" percent={st.weekly} />}
             {st.label && !st.icon && <span>· {st.label}</span>}
+            {r.until !== undefined && r.until > Date.now() && <span>· back {backAt(r.until)}</span>}
           </NoticeChip>
         );
         return canSignIn ? (
@@ -308,7 +340,7 @@ function OtherAccounts({ rejected, exclude, accounts }: {
 type AccountMove = {
   switched: boolean;
   reason: 'limit_near' | 'limit_hit' | 'limit_known' | 'needs_relogin' | 'all_exhausted'
-    | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'come_home' | 'resumed_at_reset';
+    | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'come_home' | 'resumed_at_reset' | 'all_near';
   accountId: string;
   fromAccountId?: string;
   email?: string;
@@ -316,7 +348,7 @@ type AccountMove = {
   weeklyPercent?: number;
   earliestResetAt?: number;
   unmeasured?: boolean;
-  rejected?: Array<{ id: string; why: string }>;
+  rejected?: Array<{ id: string; why: string; until?: number }>;
 };
 
 /** The full sentence for a move — kept as the card's hover `detail`, so the honest long form
@@ -341,6 +373,9 @@ function moveSentence(move: AccountMove, who: string, when: string): string {
       ? `Every account is at its limit. The first one frees up at ${when} — this message went out on the current account, so you will see its own limit error if it lands.`
       : 'Every account is at its limit. This message went out on the current account.';
   }
+  if (move.reason === 'all_near') {
+    return `No account is under 90%, so work stays on ${who}${landed}. It still has room; new work moves as soon as another account opens up.`;
+  }
   if (move.reason === 'stayed_put') return `This account hit its limit and no other account is in better shape${when ? `, so work resumes at ${when}` : ''}.`;
   if (move.reason === 'resumed_at_reset') return 'The usage limit reset, so this chat went on by itself (Settings → Models → Limit rules → Continue at reset).';
   if (move.reason === 'switch_stalled') return 'This chat could not be moved to another account, so your messages went out on this one. Open a new chat to start on another account.';
@@ -363,14 +398,16 @@ function moveSentence(move: AccountMove, who: string, when: string): string {
  *   • needs_relogin — the old account is signed out; offers to sign it back in.
  *   • unmeasured   — a last-resort pick: the destination says "usage unknown", never meters.
  *   • all_exhausted / stayed_put — nowhere to go: WHEN work resumes is the big number.
+ *   • all_near     — nothing under the switch line, but this account still serves: says so.
  *   • switch_stalled — a move was announced and never performed.
  *   • auto_switch_disabled — reporting without acting, plus the switch that would act.
  */
 export function AccountSwitchBanner({ move, onDismiss, tool = '' }: {
   move: AccountMove;
   onDismiss: () => void;
-  /** The pane's tool. A Codex chat's "Turn on auto-switch" is Codex's own rule, never Claude's. */
-  tool?: '' | 'codex';
+  /** The pane's tool wire id ('' = the default tool). Its "Turn on auto-switch" is the rule the
+   *  server applies to that tool (lib/toolRules.ts). */
+  tool?: string;
 }) {
   const accountsQ = useClaudeAccounts(true);
   const accounts = accountsQ.data?.accounts ?? [];
@@ -439,6 +476,39 @@ export function AccountSwitchBanner({ move, onDismiss, tool = '' }: {
     );
   }
 
+  // Nearly full is not full (owner, 2026-11-29): no account is under the switch line, but this
+  // one still serves. The card says where the work runs and how full it is; the other accounts
+  // keep their own state, a full one with the time it comes back.
+  if (move.reason === 'all_near') {
+    return (
+      <Notice
+        tone="warn"
+        icon={<Glyph.clock />}
+        title="Staying on a nearly full account"
+        detail={detail}
+        onDismiss={onDismiss}
+        testId="account-switch"
+      >
+        <div className="chat-notice-move">
+          <div className="chat-notice-node">
+            <AccountAvatar email={to.email} size="lg" />
+            <div>
+              <div className="chat-notice-who">{to.short}</div>
+              <div className="chat-notice-st">still working here</div>
+              {(move.sessionPercent !== undefined || move.weeklyPercent !== undefined) && (
+                <div className="chat-notice-meters">
+                  {move.sessionPercent !== undefined && <UsageMeter label="5h" percent={move.sessionPercent} showValue />}
+                  {move.weeklyPercent !== undefined && <UsageMeter label="wk" percent={move.weeklyPercent} showValue />}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+        <OtherAccounts rejected={rejected} exclude={[move.accountId]} accounts={accounts} />
+      </Notice>
+    );
+  }
+
   if (move.reason === 'all_exhausted' || move.reason === 'stayed_put') {
     return (
       <Notice
@@ -485,43 +555,28 @@ export function AccountSwitchBanner({ move, onDismiss, tool = '' }: {
     );
   }
 
-  return <AutoSwitchOffNotice move={move} detail={detail} when={when} onDismiss={onDismiss} tool={tool} claudeOn={accountsQ.data?.autoSwitch === true} claudeCount={accounts.length} />;
+  return <AutoSwitchOffNotice move={move} detail={detail} when={when} onDismiss={onDismiss} tool={tool} />;
 }
 
 /**
  * auto_switch_disabled: the limit is close (or hit) and the setting is OFF. Reporting without
- * acting is what "off" means, so the card carries the switch that would act: the pane's OWN
- * tool's (account-rules.ts), so a Codex chat never flips Claude's rule.
+ * acting is what "off" means, so the card carries the switch that would act: the rule the server
+ * applies to this pane's tool (lib/toolRules.ts): its own entry when it has one (Codex), else the
+ * default tool's (Gemini today). A Codex chat never flips Claude's rule, and a refused write says so.
  */
-function AutoSwitchOffNotice({ move, detail, when, onDismiss, tool, claudeOn, claudeCount }: {
+function AutoSwitchOffNotice({ move, detail, when, onDismiss, tool }: {
   move: AccountMove;
   detail: string;
   when: string;
   onDismiss: () => void;
-  tool: '' | 'codex';
-  claudeOn: boolean;
-  claudeCount: number;
+  tool: string;
 }) {
-  const api = useApi();
-  const qc = useQueryClient();
-  const codex = tool === 'codex';
-  const codexCount = useCodexAccounts(codex).data?.accounts?.length ?? 0;
-  const rules = useQuery({
-    queryKey: ['agent-account-rules'],
-    queryFn: () => api.get<{ codex: { autoSwitch: boolean } }>('/agent/accounts/rules'),
-    enabled: codex,
-  });
-  const count = codex ? codexCount : claudeCount;
-  const enable = () => {
-    const done = codex
-      ? api.post('/agent/accounts/rules', { tool: 'codex', patch: { autoSwitch: true } })
-      : api.post('/agent/accounts/auto-switch', { enabled: true });
-    void done.finally(() => {
-      void qc.invalidateQueries({ queryKey: [codex ? 'agent-account-rules' : 'agent-claude-accounts'] });
-    });
-  };
-  const autoOn = (codex ? rules.data?.codex.autoSwitch === true : claudeOn) && count > 0;
-  const accounts = { length: count };
+  const { t } = useI18n();
+  const rule = useToolRule(tool);
+  const autoOn = rule.on === true && rule.count > 0;
+  // A pane that follows the default tool's switch says that turning it on reaches those chats too.
+  const onLabel = rule.shared ? t('chat.autoSwitch.onShared').replace('{tool}', rule.shared) : 'auto-switch on';
+  const enable = () => { void rule.set(true); };
   return (
     <Notice
       tone="warn"
@@ -530,14 +585,16 @@ function AutoSwitchOffNotice({ move, detail, when, onDismiss, tool, claudeOn, cl
       title={when ? `At the limit until ${when}` : 'Near the limit'}
       detail={detail}
       meta={move.sessionPercent !== undefined ? <UsageMeter label="5h" percent={move.sessionPercent} showValue /> : undefined}
-      actions={accounts.length > 1 ? (
+      actions={rule.owner.kind !== 'unknown' && rule.count > 1 ? (
         autoOn
-          ? <NoticeChip tone="good"><Glyph.check />auto-switch on</NoticeChip>
-          : <NoticeButton primary onClick={enable}>Turn on auto-switch</NoticeButton>
+          ? <NoticeChip tone="good"><Glyph.check />{onLabel}</NoticeChip>
+          : <NoticeButton primary disabled={rule.busy} onClick={enable}>{rule.error ? 'Try again' : 'Turn on auto-switch'}</NoticeButton>
       ) : undefined}
       onDismiss={onDismiss}
       testId="account-switch"
-    />
+    >
+      {rule.error && <NoticeRow className="chat-notice-error"><span role="alert" data-testid="account-switch-error">{rule.error}</span></NoticeRow>}
+    </Notice>
   );
 }
 
@@ -726,5 +783,27 @@ export function SessionEndedBanner({ onResume }: { onResume: () => void }) {
       meta={<NoticeChip><Glyph.check />saved</NoticeChip>}
       actions={<NoticeButton primary onClick={onResume}>Resume session</NoticeButton>}
     />
+  );
+}
+
+/**
+ * The grey fallback line (plan gemini-esitlik C5, D6; approved drawing 3): where a turn moved to
+ * another model because the vendor had no capacity, or to another account at a limit, or where
+ * that move stopped. One quiet line, never a card: the answer under it is the news. The words come
+ * from the frame when the adapter wrote them, else from the tool's own facts (its name, its
+ * vendor, its models' labels) on `/api/agent-runtime/tools`.
+ */
+export function FallbackLine({ frame, tool }: { frame: FallbackWire; tool: string }) {
+  const { t } = useI18n();
+  const runtime = useRuntimeTools().data;
+  const text = fallbackLine(frame, tool, t, runtime ?? undefined);
+  return (
+    <div className="chat-fallback-line" role="note" data-testid="chat-fallback-line" data-reason={frame.reason}>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3" />
+        <path d="M3.2 2.6v2.6h2.6" />
+      </svg>
+      <span>{text}</span>
+    </div>
   );
 }

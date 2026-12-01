@@ -5,7 +5,7 @@
  *
  * - the label the agent gave (`--title`, `--titles`), wrapper tags taken off;
  * - a chat: its brief (else the tab's title);
- * - a task: the task's own title;
+ * - a task: the task's own title; a whiteboard: its own name (never its folded slug);
  * - a picture or a local page: its file name made readable ("A-agac-listede.png" → "A agac
  *   listede"); an https page: its host and path;
  * - anything else named by a slug: the slug made readable.
@@ -49,6 +49,10 @@ export interface TitleSources {
   team: (ref: string) => string | undefined;
   /** A task's own title, once the task list is read. */
   task: (slug: string) => string | undefined;
+  /** A whiteboard's own display name (its slug is ASCII-folded: "odeme-akisi" for "Ödeme akışı"). */
+  whiteboard?: (slug: string) => string | undefined;
+  /** A child's browser: who uses it ("Claude · tarayıcı"); absent, the session id's start. */
+  browser?: (ref: string) => string | undefined;
 }
 
 export function cardTitle(c: Pick<SuperContainer, 'kind' | 'ref' | 'title'>, from: TitleSources): string {
@@ -58,11 +62,12 @@ export function cardTitle(c: Pick<SuperContainer, 'kind' | 'ref' | 'title'>, fro
   switch (c.kind) {
     case 'team': return from.team(c.ref) ?? c.ref;
     case 'task': return from.task(c.ref) || humanizeWords(c.ref);
+    case 'whiteboard': return from.whiteboard?.(c.ref)?.trim() || humanizeWords(c.ref);
     case 'image':
     case 'pdf':
     case 'video': return humanizeFile(c.ref);
     case 'web': return pageName(c.ref);
-    case 'browser': return c.ref.slice(0, 8);
+    case 'browser': return from.browser?.(c.ref)?.trim() || c.ref.slice(0, 8);
     default: return humanizeWords(c.ref);
   }
 }

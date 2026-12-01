@@ -20,6 +20,16 @@
   display: block;
 }
 
+/* A photo on its way: the figure shows, the photo loads unseen on top and takes over on load. */
+.agent-av--loading {
+  position: relative;
+}
+.agent-av--loading img {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
 /* No photo: the agent's figure, drawn on nothing (it carries its own shape and tone). */
 .agent-av--figure {
   background: transparent;

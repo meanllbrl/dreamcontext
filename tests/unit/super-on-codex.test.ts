@@ -71,7 +71,9 @@ describe('a narrow Codex surface', () => {
     expect(out).not.toContain('mcp_servers.slack');
     expect(out).not.toContain('mcp_servers.dreamcontext');
     expect(out).toContain('web_search');
-    expect(HEADLESS_ENVELOPES['super-child'].strict && HEADLESS_ENVELOPES.sleep.strict && HEADLESS_ENVELOPES.light.strict).toBe(true);
+    expect(HEADLESS_ENVELOPES.sleep.strict && HEADLESS_ENVELOPES.light.strict).toBe(true);
+    // Owner 2026-11-26: a Super child gets the project's MCP set, on Codex too.
+    expect(HEADLESS_ENVELOPES['super-child'].strict).toBeFalsy();
   });
 
   // A plugin's server (the ChatGPT app's cua_repl) is not in config.toml: `enabled=false` alone

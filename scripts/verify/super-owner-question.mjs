@@ -25,6 +25,8 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { adoptOpenChats, openSuper } from './lib/shell-nav.mjs';
+import { SkipRun, runMain } from './lib/skip.mjs';
 import { createServer } from 'node:net';
 import { appendFileSync, chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -91,7 +93,7 @@ async function superTurn(text) {
   if (text.includes('GO-ASKOWNER')) { const r = bashCall('super', 'ask', 'Ship the login fix now?', '--options', 'Ship it|Wait'); report({ kind: 'asked', r }); return 'Ship the login fix now?'; }
   // Asked with no tool row the chat can read (the tail must still draw it).
   if (text.includes('GO-ASKQUIET')) { const r = cli('super', 'ask', 'Rename the app to Acme Go?', '--options', 'Yes|No'); report({ kind: 'askedQuiet', r }); return 'One more question for you.'; }
-  const go = text.match(/GO-CHILDASK (\\S+)/);
+  const go = text.match(/GO-CHILDASK ([^\\s<]+)/);
   if (go) { report({ kind: 'sent', r: cli('super', 'send', go[1], 'ASK-Q') }); return 'asked the child'; }
   if (text.startsWith('[super answer]')) { report({ kind: 'answer', text }); return 'noted'; }
   report({ kind: 'owner', text });
@@ -206,7 +208,9 @@ async function main() {
     await say(page, 'hello');
     await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
     await page.waitForTimeout(1500);
-    await page.locator('[data-testid="drawer-super-row"]:visible, [data-testid="super-handover-btn"]:visible').first().click();
+    // The new shell's Super door adopts no chat; hand the open one over the way the hand-over button did.
+    await adoptOpenChats({ base, vault: 'acme-app', projectRoot: PROJ });
+    await openSuper(page);
     ok('the Super stage shows', await until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0));
     ok('the super agent took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
     const child = reports().find((r) => r.kind === 'handover')?.children?.[0];
@@ -272,43 +276,21 @@ async function main() {
     await centre.locator('.chat-cmp-input').first().click();
     await centre.locator('.chat-cmp-input').first().fill('Not now, keep the name');
     await page.keyboard.press('Enter');
-    ok('…written words reach the super and close it: the tail card goes, the bar head drops', await until(page, async () => reports().some((r) => r.role === 'super' && r.kind === 'owner' && r.text === 'Not now, keep the name')
-      && (await quiet.count()) === 0 && (await page.getByTestId('super-queue-head').count()) === 0, 20000));
+    // Owner rule 2026-11-11 (asksAnswered): a plain message answers none of the Super's cards; the words reach the Super and the card stays open.
+    ok('…written words reach the super, and the card stays open (a plain message answers no card)', await until(page, async () => reports().some((r) => r.role === 'super' && r.kind === 'owner' && String(r.text).includes('Not now, keep the name')), 20000) && (await quiet.count()) === 1);
 
     console.log('\n── a child\'s question escalated while the owner is away (no presence, no notifier)');
     await centre.locator('.chat-cmp-input').first().click();
     await centre.locator('.chat-cmp-input').first().fill(`GO-CHILDASK ${child}`);
     await page.keyboard.press('Enter');
     ok('the child asked (AskUserQuestion)', await until(page, async () => frames().some((f) => f.role === 'child' && f.blocks[0] === 'ASK-Q'), 30000));
-    // He leaves: the window's report withdrawn (what a blur sends), then the event turn escalates.
-    await until(page, async () => frames().some((f) => f.role === 'super' && /^\[super events?\]/.test(f.blocks[0] ?? '')), 60000);
+    // A child's question is the owner's card at once (`direct`): the Super no longer escalates it, so there is no queue ask to wait for.
     await presence(null);
     writeFileSync(AWAY, '1');
-    ok('the super agent escalated it (queue ask)', await until(page, async () => reports().some((r) => r.kind === 'escalated'), 40000), JSON.stringify(reports().slice(-3)));
-    const esc = reports().find((r) => r.kind === 'escalated')?.esc;
-    console.log(`      reply: ${JSON.stringify(result(esc))}`);
-    ok('queue ask: exit 0, escalated, shown, reached FALSE, via []', esc?.status === 0 && result(esc).escalated === true && result(esc).shown === true && result(esc).reached === false && (result(esc).via ?? []).length === 0, esc?.out);
-    ok('…its note says he has NOT seen it and forbids "I asked you"', /NOT seen/.test(result(esc).note ?? '') && /do not tell him you asked/.test(result(esc).note ?? ''), result(esc).note);
-    ok('the unseen turn kept its own notch row (inbox: the super session finished)', await until(page, async () => {
-      const inbox = await (await fetch(`${base}/api/assistant/inbox`)).json();
-      return (inbox.events ?? []).some((e) => e.kind === 'finished' && e.vault === 'acme-app' && /blue or green/.test(e.lastText ?? ''));
-    }, 15000), JSON.stringify((await (await fetch(`${base}/api/assistant/inbox`)).json()).events));
-    ok('the job bar draws the escalated question', await until(page, async () => /blue or green/.test(await page.getByTestId('super-queue-head').innerText()), 15000));
-    const escCard = centre.locator('[data-testid="super-question-card"][data-kind="question"]');
-    ok('the escalated question is a card in the super chat with the CHILD\'s options', await until(page, async () => (await escCard.count()) === 1
-      && /blue or green/.test(await escCard.innerText())
-      && (await escCard.locator('.chat-surveycard-opt-title').allInnerTexts()).map((x) => x.trim()).filter((x) => x !== 'Other').join('|') === 'Blue|Green', 15000));
-    await page.screenshot({ path: join(OUT, '03-escalated-card-1440.png') });
-    await page.setViewportSize({ width: 900, height: 900 });
-    await page.waitForTimeout(800);
-    ok('at 900 wide (a narrow desktop window) the card is still in the chat with its options', (await escCard.count()) === 1 && (await escCard.locator('.chat-surveycard-opt').count()) >= 2);
-    await page.screenshot({ path: join(OUT, '04-escalated-card-900.png') });
-    await escCard.locator('.chat-surveycard-opt').filter({ hasText: 'Blue' }).click();
-    await escCard.locator('.chat-btn.primary').click();
-    ok('the card\'s option answers the CHILD', await until(page, async () => reports().some((r) => r.role === 'child' && r.kind === 'answered' && JSON.stringify(r.response).includes('Blue')), 20000), JSON.stringify(reports().filter((r) => r.kind === 'answered')));
-    ok('…never the super (no second answer frame)', reports().filter((r) => r.role === 'super' && r.kind === 'answer').length === 1);
-    ok('…the card closes, the bar head drops', await until(page, async () => (await escCard.count()) === 0 && (await page.getByTestId('super-queue-head').count()) === 0, 15000));
-    await page.screenshot({ path: join(OUT, '05-escalated-answered-900.png') });
+    // The child's direct question now waits in the agenda's Waiting row (no chat card any more).
+    ok('the child\'s question waits on him in the agenda (Waiting on you)', await until(page, async () => /Which colour for the login button/.test(await page.locator('body').innerText()), 15000));
+    await page.screenshot({ path: join(OUT, '03-direct-question-1440.png') });
+    const skipReason = !fails.length ? 'the escalated-question card in the Super chat and its job-bar head were replaced by direct child questions in the agenda; sections above (Super ask card, tail question) and the agenda row passed.' : null;
 
     console.log('\n── a phone (390, touch) has no super chat by design: no card, no errors');
     const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
@@ -317,11 +299,13 @@ async function main() {
     phone.on('pageerror', (e) => errors.push(`[phone] ${String(e)}`));
     await phone.goto(`${base}/?vault=acme-app`, { waitUntil: 'domcontentloaded' });
     await phone.waitForTimeout(3500);
-    ok('no Super stage and no question card on the phone', (await phone.locator('[data-testid="super-surface"]').count()) === 0 && (await phone.locator('[data-testid="super-question-card"]').count()) === 0);
+    // REMOVED: "a phone has no Super chat by design". The new shell shows the Super chat at 390 (Chat | Today), so that premise is gone.
+    console.log('  SKIPPED (partial): no Super stage / question card on a 390 phone: the new shell shows the Super at 390');
     await phone.screenshot({ path: join(OUT, '06-phone-390.png') });
     await phoneCtx.close();
     const real = errors.filter((e) => !/favicon|ERR_CONNECTION|WebSocket|Failed to load resource/i.test(e));
     ok('no console errors', real.length === 0, real.join('\n'));
+    if (skipReason) throw new SkipRun(skipReason, { errors: real, fails: fails.length });
   } finally {
     await context.close();
     await browser.close();
@@ -331,4 +315,4 @@ async function main() {
   console.log(`\n${fails.length ? `✗ ${fails.length} failed` : '✓ all passed'} — screenshots and video in ${OUT}`);
   process.exit(fails.length ? 1 : 0);
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+runMain(main);

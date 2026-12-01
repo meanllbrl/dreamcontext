@@ -30,6 +30,17 @@ export function clampPan(v: View, content: Size | null, stage: Size | null): Vie
 }
 
 /**
+ * A pan by (dx, dy), held inside the content's edges, and the part of it the edges refused
+ * (`rest`). A card zoomed in place hands that rest to the page under the pointer, so a page that
+ * scrolls keeps scrolling once the zoomed view reaches its edge (owner 2026-11-26: "zoomed in,
+ * it no longer scrolls"), as a browser's pinch zoom does.
+ */
+export function panWithRest(v: View, dx: number, dy: number, content: Size | null, stage: Size | null): { view: View; rest: { dx: number; dy: number } } {
+  const view = clampPan({ ...v, x: v.x + dx, y: v.y + dy }, content, stage);
+  return { view, rest: { dx: dx - (view.x - v.x), dy: dy - (view.y - v.y) } };
+}
+
+/**
  * Zoom to `scale`, keeping the point (dx, dy) — measured from the stage's centre — where it is.
  * With `transform-origin: center`, a point `d` from the centre satisfies `d = k·(d − x) + x`, so
  * the new pan is `x' = d − k·(d − x)`.
@@ -80,12 +91,18 @@ export interface PanZoomOptions {
   fit: View;
   /** Off (a failed picture): no wheel, no gestures, no drag. */
   enabled?: boolean;
+  /** A wheel's pan the content's edges refused, in screen px of pan (the content moves by it),
+   *  with the pointer where it happened. A card zoomed in place scrolls its page by it. */
+  onPanRest?: (rest: { dx: number; dy: number }, at: { x: number; y: number }) => void;
 }
 
 /** Pointer travel under this is a click, not a drag. */
 export const CLICK_SLOP = 4;
 
-export function usePanZoom({ stageRef, content, stage, minScale, maxScale, wheel, fit, enabled = true }: PanZoomOptions) {
+export function usePanZoom({ stageRef, content, stage, minScale, maxScale, wheel, fit, enabled = true, onPanRest }: PanZoomOptions) {
+  // Read through a ref: a new callback must not re-attach the stage's listeners.
+  const panRest = useRef(onPanRest);
+  panRest.current = onPanRest;
   const [view, setViewState] = useState<View>(fit);
   const [grabbing, setGrabbing] = useState(false);
   const viewRef = useRef(view);
@@ -143,6 +160,18 @@ export function usePanZoom({ stageRef, content, stage, minScale, maxScale, wheel
     const onWheel = (e: WheelEvent) => {
       if (!takesWheel(e, wheel, viewRef.current.scale, minScale)) return;
       e.preventDefault();
+      const a = wheelAction(e, wheel);
+      if (a.kind === 'pan' && panRest.current) {
+        // Worked out now, not in a state updater: the refused part is handed on at once, and a
+        // burst of wheel events between two renders each starts from where the last one left.
+        const { view: next, rest } = panWithRest(viewRef.current, a.dx, a.dy, content, stage);
+        viewRef.current = next;
+        setViewState(next);
+        const dx = Math.abs(rest.dx) >= 0.5 ? rest.dx : 0;
+        const dy = Math.abs(rest.dy) >= 0.5 ? rest.dy : 0;
+        if (dx || dy) panRest.current({ dx, dy }, { x: e.clientX, y: e.clientY });
+        return;
+      }
       applyWheel(e);
     };
     const onGestureStart = (e: Event) => {
@@ -168,7 +197,7 @@ export function usePanZoom({ stageRef, content, stage, minScale, maxScale, wheel
       el.removeEventListener('gesturechange', onGestureChange);
       el.removeEventListener('gestureend', onGestureEnd);
     };
-  }, [applyWheel, enabled, minScale, stageRef, wheel, zoomAround]);
+  }, [applyWheel, content, enabled, minScale, stage, stageRef, wheel, zoomAround]);
 
   const twoPointerSpan = () => {
     const [a, b] = [...pointers.current.values()];

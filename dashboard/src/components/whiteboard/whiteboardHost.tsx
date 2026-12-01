@@ -20,6 +20,8 @@ export interface WhiteboardHost {
   /** Move the board's view for a wheel a widget could not use (an HTML block's scroll chain),
    *  pinch zooming around `anchor`, a viewport point. Absent outside a board page. */
   wheelBoard?: (wheel: { dx: number; dy: number; pinch: boolean; shift: boolean }, anchor: { clientX: number; clientY: number }) => void;
+  /** Show another board of this project (a board link card). Absent outside a board page. */
+  openBoard?: (slug: string) => void;
 }
 
 const noop: WhiteboardHost = { commitWidget: () => {}, toast: () => {} };

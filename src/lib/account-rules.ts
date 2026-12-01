@@ -42,7 +42,6 @@ import {
  * `claude-accounts.ts` (no lock).
  */
 
-export type RulesTool = 'claude' | 'codex';
 export type OnExhausted = 'stop' | 'continue';
 
 export const DEFAULT_ON_EXHAUSTED: OnExhausted = 'stop';
@@ -151,10 +150,6 @@ export function codexRules(home: string = homedir()): ToolRules {
     agentThreshold: c.agentThreshold ?? agentThresholdFor(home),
     onExhausted: c.onExhausted ?? DEFAULT_ON_EXHAUSTED,
   };
-}
-
-export function rulesFor(tool: RulesTool, home: string = homedir()): ToolRules {
-  return tool === 'codex' ? codexRules(home) : claudeRules(home);
 }
 
 /**

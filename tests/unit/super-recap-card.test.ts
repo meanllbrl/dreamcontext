@@ -169,7 +169,7 @@ describe('ChatPane draws the recap as a card, open after every reload', () => {
 
   it('the card draws the WHOLE folded turn: segmented into run cards, with its question cards', () => {
     expect(pane).toMatch(/const body = piece\.filter\(\(it\) => ids\.has\(it\.id\)\);/);
-    expect(pane).toMatch(/recapBodies\.set\(k, segmentToolRuns\(body,/);
+    expect(pane).toMatch(/recapBodies\.set\(k, segmentSteps\(body\)/);
     expect(pane).toMatch(/drawn = piece\.filter\(\(it\) => keptIds\.has\(it\.id\) \|\| inCard\.has\(it\.id\)\)/);
     expect(pane).toMatch(/placeQuestionCards\(drawn\)/);
     // One flat keyed list, as in the transcript: a question card that moves keeps its state.

@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claudeAwarePath, findClaudeBin } from './claude-path.js';
+import { claudeAwarePath } from './claude-path.js';
+import { claudeCommand } from './claude-launch.js';
 import { accountEnvFor, assertConfinedConfigDir, isRealHomeConfigDir, listClaudeAccounts } from './claude-accounts.js';
 import { ensureSandbox } from './claude-account-sandbox.js';
 import { claudeAuthStatus, PROBE_TIMEOUT_MS, resetClaudeAuthCache } from './claude-auth.js';
@@ -171,10 +172,13 @@ async function defaultRunProbe(configDir: string, timeoutMs: number, stopWhen?: 
 /** How often a running probe looks at the cache file to see whether its answer has landed. */
 const STOP_POLL_MS = 250;
 
+/** The `/usage` probe's argv (the launcher adds the binary and `--settings`). */
+export function usageProbeArgs(): string[] {
+  return ['-p', '/usage', '--output-format', 'json', '--strict-mcp-config'];
+}
+
 function spawnUsageProbe(configDir: string, timeoutMs: number, stopWhen?: () => boolean, home?: string): Promise<ProbeRun> {
   return new Promise((resolveOut) => {
-    const bin = findClaudeBin();
-    const shell = process.env.SHELL || '/bin/zsh';
     const env = {
       ...process.env,
       PATH: claudeAwarePath(),
@@ -186,11 +190,10 @@ function spawnUsageProbe(configDir: string, timeoutMs: number, stopWhen?: () => 
       // stdout is PIPED now — it is where the answer is. stderr stays ignored: it carries
       // update notices and warnings, never the report.
       // A cwd outside every project, so the probe's own session never lands in one.
-      child = bin
       // `--strict-mcp-config`: no tool server starts for a `/usage` that calls none (measured
-      // 2026-11-03: the full report took 83s without it and 42s with it).
-        ? spawn(bin, ['-p', '/usage', '--output-format', 'json', '--strict-mcp-config'], { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'], env })
-        : spawn(shell, ['-ilc', 'claude -p "/usage" --output-format json --strict-mcp-config'], { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'], env });
+      // 2026-11-03: the full report took 83s without it and 42s with it). Kind flag (plan D12).
+      const cmd = claudeCommand('flag', usageProbeArgs());
+      child = spawn(cmd.file, cmd.args, { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'], env });
     } catch (err) {
       resolveOut({ timedOut: false, error: (err as Error)?.message ?? String(err) });
       return;

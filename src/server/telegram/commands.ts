@@ -12,7 +12,7 @@
  *  - `/gundem` (the main Super's bot only): ONE message; each line waiting on the owner is one button. A tap turns the same
  *    message into that line in full with **Bitti** (the same `padMove` the Mac's Done calls, no
  *    turn), **Yaz** (the owner's next text carries the Mac's `[About agenda line note=…]` block;
- *    5 minutes) and **Gündeme dön**. Running and finished lines are one quiet line.
+ *    5 minutes) and **Gündeme dön**. Running lines are one quiet line; finished lines are never shown.
  *  - Super off → "Bu projede Super kapalı" + **Super'i aç**: the window's own hand-over adopting
  *    nothing (`hub_command super_handover`); no window → the project is opened and the command
  *    sent once a chat of it mounts.
@@ -21,6 +21,11 @@
 import { chatInjector, getChat, listChats } from '../../lib/assistant/chat-registry.js';
 import { appLinkForContextRoot } from '../../lib/app-link.js';
 import { padMove } from '../../lib/super/pad-move.js';
+import { padAwaitsOwner } from '../../lib/super/pad.js';
+import { setLater } from '../../lib/super/later.js';
+import { laterEntries, laterKeyOf, laterKeys } from '../../lib/super/later-keys.js';
+import { shownQuestion } from '../../lib/super/question-text.js';
+import { laterLine } from './sade.js';
 import { teamJobStatus } from '../../lib/super/team.js';
 import type { SuperState } from '../../lib/super/types.js';
 import { type ButtonRecord, type StatusState } from '../../lib/telegram/contract.js';
@@ -43,11 +48,12 @@ export const CMD_LINES = {
   nothingWaiting: 'Seni bekleyen iş yok.',
   waitingCount: (n: number) => `Seni bekleyen ${n} iş`,
   running: (n: number) => `${n} iş sürüyor`,
-  finishedToday: (n: number) => `bugün ${n} iş bitti`,
   justDone: (line: string) => `✓ ${line} bitti`,
   doneBtn: '✓ Bitti',
   writeBtn: '✎ Yaz',
   backBtn: '‹ Gündeme dön',
+  laterBtn: '💤 Yarın 09:00',
+  laterSet: (when: string) => `${when}'a kadar sonraya bırakıldı`,
   writeNext: (line: string) => `Yaz: sonraki mesajın bu satır hakkında olacak (5 dk): «${line}»`,
   superOpened: "Super açıldı; Mac'te açık olan sekmeler buraya devredilmedi.",
   tabCap: "Mac'te sekme sınırı dolu.",
@@ -167,17 +173,21 @@ export function wireCommands(hub: TelegramHub, deps: CommandsDeps = {}): () => v
   }
 
   /** The agenda as the owner reads it: only what waits on HIM is a button (one per line, cut);
-   *  the Super's own Now lines and the finished ones are one quiet line. `justDone` = the line
+   *  the Super's own Now lines are one quiet line; finished (Done) lines are never shown (owner 22 Kas). `justDone` = the line
    *  that was just finished (it replaces the quiet line once). */
   function agendaView(s: SuperState, justDone?: string): { html: string; labels: string[][]; lines: AgendaLine[] } {
     const pad = (s.pad ?? []).filter((p) => p.text.trim());
-    const waiting = pad.filter((p) => p.section === 'waiting');
+    // A line he put in Later is not a button here; one quiet 💤 line counts them (bekleyen-sonra C10).
+    // Later reads the server clock, as every other surface does (D6), never the hub's test clock.
+    const t = Date.now();
+    const later = laterKeys(s, t);
+    const off = laterEntries(s, t).length;
+    const waiting = pad.filter((p) => padAwaitsOwner(p, now()) && !later.has(`n:${p.id}`));
     const shown = waiting.slice(0, AGENDA_MAX);
     const running = pad.filter((p) => p.section === 'now').length;
-    const finished = pad.filter((p) => p.section === 'done').length;
-    const quiet = [running ? CMD_LINES.running(running) : '', finished ? CMD_LINES.finishedToday(finished) : ''].filter(Boolean).join(' · ');
+    const quiet = running ? CMD_LINES.running(running) : '';
     const head = waiting.length ? CMD_LINES.waitingCount(waiting.length) : CMD_LINES.nothingWaiting;
-    const html = [`<b>${escapeHtml(head)}</b>`, justDone ? `<i>${escapeHtml(CMD_LINES.justDone(cleanTitle(justDone, 40)))}</i>` : quiet ? `<i>${escapeHtml(quiet)}</i>` : '']
+    const html = [`<b>${escapeHtml(head)}</b>`, justDone ? `<i>${escapeHtml(CMD_LINES.justDone(cleanTitle(justDone, 40)))}</i>` : quiet ? `<i>${escapeHtml(quiet)}</i>` : '', off ? `<i>${escapeHtml(laterLine(off))}</i>` : '']
       .filter(Boolean).join('\n');
     return {
       html,
@@ -209,6 +219,16 @@ export function wireCommands(hub: TelegramHub, deps: CommandsDeps = {}): () => v
       const row = obj(rec.data?.row) as unknown as AgendaLine | null;
       if (!row) return LINES.stale;
       if (idx === 2) return (await showList(ab, rec.messageId)) ? null : LINES.stale;
+      if (idx === 3) {
+        // 💤 Yarın 09:00 (C10): the time is computed at the press, and the reply names it.
+        const s = await superState(ab);
+        if (!s?.pad?.some((p) => p.id === row.id && p.section === 'waiting')) return LINES.stale;
+        const at = Date.now();
+        const until = tomorrowNine(at);
+        try { await setLater(ab.contextRoot, `n:${row.id}`, until, at); } catch (err) { console.warn(`[telegram] later refused for n:${row.id}: ${(err as Error).message}`); return LINES.stale; }
+        await showList(ab, rec.messageId);
+        return CMD_LINES.laterSet(laterWhen(until, at));
+      }
       if (idx === 0) {
         // The Telegram owner (owner-checked by the hub): his Done rides his next message (owner-marks.ts).
         const r = await padMove(ab.contextRoot, row.id, 'done', 'main', { mark: true });
@@ -225,7 +245,7 @@ export function wireCommands(hub: TelegramHub, deps: CommandsDeps = {}): () => v
     const rows = Array.isArray(rec.data?.lines) ? (rec.data!.lines as AgendaLine[]) : [];
     const row = rows[idx];
     if (!row) return LINES.stale;
-    const ok = await hub.editButtons(ab, rec.messageId, itemHtml(row, now()), [[CMD_LINES.doneBtn, CMD_LINES.writeBtn], [CMD_LINES.backBtn]], { kind: 'agenda', singleUse: false }, { view: 'item', row });
+    const ok = await hub.editButtons(ab, rec.messageId, itemHtml(row, now()), [[CMD_LINES.doneBtn, CMD_LINES.writeBtn], [CMD_LINES.backBtn], [CMD_LINES.laterBtn]], { kind: 'agenda', singleUse: false }, { view: 'item', row });
     return ok ? null : LINES.stale;
   }
 
@@ -288,10 +308,31 @@ export function statusText(s: SuperState, contextRoot: string): string {
     const state: StatusState = st === 'failed' ? 'stuck' : st === 'asking' ? 'asking' : 'running';
     rows.push(statusLineHtml(state, cleanTitle(`${j.member}: ${j.brief || ''}`, 60)));
   }
-  const waiting = s.queue.filter((q) => q.state !== 'done' && ['ask', 'question', 'permission', 'approval', 'owner'].includes(q.kind)).slice(0, 8)
-    .map((q) => `✋ ${escapeHtml(cleanTitle(redactSecrets(q.ownerText ?? q.brief ?? q.kind), 80))}`);
+  // What he put in Later is not "waiting" here; the 💤 line counts it (C10).
+  const later = laterKeys(s);
+  const off = laterEntries(s).length;
+  const waiting = s.queue.filter((q) => q.state !== 'done' && ['ask', 'question', 'permission', 'approval', 'owner'].includes(q.kind) && !later.has(laterKeyOf(q))).slice(0, 8)
+    .map((q) => `✋ ${escapeHtml(cleanTitle(redactSecrets(shownQuestion(q.ownerText) || q.brief || q.kind), 80))}`);
   const out = [`<b>İşler</b>`, ...(rows.length ? rows : ['Çalışan iş yok.'])];
   if (waiting.length) out.push('', '<b>Seni bekleyenler</b>', ...waiting);
+  if (off) out.push('', `<i>${escapeHtml(laterLine(off))}</i>`);
   if (s.pool.length) out.push('', `<b>Sırada</b> (${s.pool.length})`, ...s.pool.slice(0, 5).map((p) => `• ${escapeHtml(cleanTitle(p.title, 80))}`));
   return out.join('\n');
+}
+
+/** Tomorrow 09:00 local time, from the press (C10). */
+export function tomorrowNine(at: number): number {
+  const d = new Date(at);
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d.getTime();
+}
+
+/** The time a Later reply names: "Yarın 09:00" when it is tomorrow, else the date and time. */
+export function laterWhen(until: number, at: number): string {
+  const u = new Date(until);
+  const hm = `${String(u.getHours()).padStart(2, '0')}:${String(u.getMinutes()).padStart(2, '0')}`;
+  const t = new Date(at);
+  t.setDate(t.getDate() + 1);
+  return u.toDateString() === t.toDateString() ? `Yarın ${hm}` : `${u.getDate()}.${u.getMonth() + 1} ${hm}`;
 }

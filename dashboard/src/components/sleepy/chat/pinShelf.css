@@ -20,7 +20,7 @@
   min-width: 0;
   /* Matches `.chat-cmp`'s own horizontal padding (composer.css) so the shell's edges land
      exactly on the composer card's — the seam is only convincing if it is pixel-aligned. */
-  padding: 0 12px;
+  padding: 0 max(12px, calc((100% - var(--chat-column)) / 2));
   background: var(--color-bg);
   font-family: var(--font-family-text);
   /* Its OWN size container, not the pane's: this shelf sits beside the composer, which is

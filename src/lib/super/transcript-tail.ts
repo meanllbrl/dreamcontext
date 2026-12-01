@@ -129,16 +129,21 @@ export async function readLastReply(path: string, maxScan: number = MAX_REPLY_SC
   try {
     const { size } = await fh.stat();
     let pos = size;
-    let carry: Buffer = Buffer.alloc(0);
+    // The newest, still unterminated part of the line being walked, in file order. Every piece is
+    // newer than the chunk being scanned, and none holds a newline: a chunk is scanned once
+    // (plan canli-veri-katmani C7; a 30 MB tool-result line was re-scanned and re-copied per chunk).
+    let pending: Buffer[] = [];
     const parts: string[] = [];
     let id: string | null = null;
     let at: string | null = null;
     let found = false;
     let stopped = false;
     // Returns true when the reply is complete (an older line belongs to another message).
-    const take = (line: string): boolean => {
-      if (!line.trim()) return false;
-      const r = replyBlocks(line);
+    const take = (line: Buffer): boolean => {
+      if (isBlank(line)) return false;
+      // Only an assistant row can be a reply, and its top-level `"type":"assistant"` always shows in
+      // the raw line (inside a JSON string a quote is escaped): no JSON.parse for anything else.
+      const r = mayBeAssistant(line) ? replyBlocks(line.toString('utf-8')) : null;
       if (!found) {
         if (r?.banner) stopped = true;
         if (!r || !r.text) return false;
@@ -150,6 +155,7 @@ export async function readLastReply(path: string, maxScan: number = MAX_REPLY_SC
       at = at ?? r.at;
       return false;
     };
+    const done = (): LastReply => ({ text: parts.join('\n\n'), at, size, scanned: size - pos, ...(stopped ? { stoppedBy: 'banner' as const } : {}) });
     while (pos > 0 && size - pos < maxScan) {
       const len = Math.min(REPLY_CHUNK, pos);
       pos -= len;
@@ -160,20 +166,99 @@ export async function readLastReply(path: string, maxScan: number = MAX_REPLY_SC
         if (bytesRead === 0) break;
         read += bytesRead;
       }
-      carry = Buffer.concat([buf.subarray(0, read), carry]);
-      // Every complete line in the window, newest first; the first (maybe partial) stays.
-      let end = carry.length;
-      for (let i = carry.length - 1; i >= 0; i--) {
-        if (carry[i] !== 0x0a) continue;
-        if (take(carry.subarray(i + 1, end).toString('utf-8'))) return { text: parts.join('\n\n'), at, size, scanned: size - pos, ...(stopped ? { stoppedBy: 'banner' as const } : {}) };
+      // Every complete line in the window, newest first; the first (maybe partial) stays pending.
+      let end = read;
+      for (let i = read - 1; i >= 0; i--) {
+        if (buf[i] !== 0x0a) continue;
+        const line = pending.length ? Buffer.concat([buf.subarray(i + 1, end), ...pending]) : buf.subarray(i + 1, end);
+        pending = [];
+        if (take(line)) return done();
         end = i;
       }
-      carry = carry.subarray(0, end);
+      if (end > 0) pending.unshift(buf.subarray(0, end));
     }
     // The file's first line has no newline before it.
-    if (pos === 0 && carry.length) take(carry.toString('utf-8'));
-    return { text: parts.join('\n\n'), at, size, scanned: size - pos, ...(stopped ? { stoppedBy: 'banner' as const } : {}) };
+    if (pos === 0 && pending.length) take(Buffer.concat(pending));
+    return done();
   } finally {
     await fh.close();
   }
+}
+
+/**
+ * Did the child's last turn END with a reply? The newest main-thread dialogue line of the
+ * transcript (user or assistant; sub-agent, system, attachment and queue lines skipped) is an
+ * assistant line that stopped on `end_turn` and is no usage-limit or API-error banner. Returns
+ * its `timestamp` (epoch ms, NaN when unstamped), or null: a tool call or result, an owner line,
+ * a banner, an unreadable file or a tail with no dialogue in it. Reads the bounded tail only.
+ *
+ * Used at the app's start (field 2026-11-29): a child whose turn ended just before the app went
+ * down is finished, never a job to continue.
+ */
+export async function turnEndedInTranscript(path: string | null): Promise<number | null> {
+  if (!path) return null;
+  let tail: TailRead;
+  try { tail = await readTail(path, MAX_READ_BYTES); } catch { return null; }
+  const lines = tail.text.split('\n');
+  // The window's first line may be cut (truncated): never read it.
+  for (let i = lines.length - 1; i >= (tail.truncated ? 1 : 0); i--) {
+    const line = lines[i]!.trim();
+    if (!line) continue;
+    let obj: Record<string, unknown>;
+    try { obj = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+    if (obj.isSidechain === true || (obj.type !== 'user' && obj.type !== 'assistant')) continue;
+    if (obj.type === 'user') return null;
+    const msg = obj.message as { model?: unknown; stop_reason?: unknown } | undefined;
+    if (obj.isApiErrorMessage === true || msg?.model === '<synthetic>') return null;
+    if (msg?.stop_reason !== 'end_turn') return null;
+    return typeof obj.timestamp === 'string' ? Date.parse(obj.timestamp) : Number.NaN;
+  }
+  return null;
+}
+
+const ASSISTANT = Buffer.from('"assistant"');
+const TYPE_ASSISTANT = /"type"\s*:\s*"assistant"/;
+
+function mayBeAssistant(line: Buffer): boolean {
+  if (line.indexOf(ASSISTANT) === -1) return false;
+  return TYPE_ASSISTANT.test(line.toString('utf-8'));
+}
+
+/** `line.toString().trim() === ''`, without decoding a long line. */
+function isBlank(line: Buffer): boolean {
+  for (let i = 0; i < line.length; i++) {
+    const b = line[i];
+    if (b === 0x20 || b === 0x09 || b === 0x0d || b === 0x0a || b === 0x0b || b === 0x0c) continue;
+    // A non-ASCII byte may be Unicode white space: decide the way trim() does.
+    return b >= 0x80 ? line.toString('utf-8').trim() === '' : false;
+  }
+  return true;
+}
+
+/**
+ * `super read` of a child whose transcript is not a Claude file (a Gemini or Codex child, plan
+ * gemini-esitlik D15): the neutral reader's JSONL (core/history.ts `readSession`, which checks the
+ * id, the path and the project before it reads, and redacts), rendered the way a Claude tail is.
+ * `reply`: the newest main-thread assistant reply, whole; else the dialogue lines of the end, from
+ * the last `bytes` of the transcript (DEFAULT_READ_BYTES unless given), like a Claude tail.
+ */
+export function renderNeutralRead(jsonl: string, o: { reply: boolean; bytes?: number }): { text: string; reply: boolean; stoppedBy?: 'banner' } {
+  if (o.reply) {
+    const lines = jsonl.split('\n');
+    let stopped = false;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!;
+      if (!line.trim()) continue;
+      const r = replyBlocks(line);
+      if (!r) continue;
+      if (r.banner) { stopped = true; continue; }
+      if (r.text) return { text: r.text, reply: true, ...(stopped ? { stoppedBy: 'banner' as const } : {}) };
+    }
+  }
+  const cap = o.bytes && o.bytes > 0 ? o.bytes : DEFAULT_READ_BYTES;
+  const buf = Buffer.from(jsonl, 'utf8');
+  if (buf.length <= cap) return { text: renderTail({ text: jsonl, truncated: false }), reply: false };
+  const text = renderTail({ text: buf.subarray(buf.length - cap).toString('utf8'), truncated: true });
+  // One entry larger than the cap leaves nothing whole to render: say so instead of an empty read.
+  return { text: text || `(the newest transcript entry is larger than the ${cap}-byte read limit; read with a larger --bytes)`, reply: false };
 }

@@ -7,7 +7,7 @@
 import type { MacStatus } from '../../lib/handsfree/mac/contract.js';
 import type { StartedVia } from '../../lib/telegram/contract.js';
 import { setRichAsks } from './asks.js';
-import { onAskButton, onLearnedButton, sendAnswerBlocks } from './blocks.js';
+import { onAskButton, onLearnedButton, sendAnswerBlocks, sendCaptionedAnswer } from './blocks.js';
 import { onAutomationButton } from './automation-approvals.js';
 import { wireCommands, type CommandsDeps } from './commands.js';
 import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
@@ -16,7 +16,8 @@ import { wirePresenter, type PhoneLink, type PresenterDeps } from './present.js'
 import { richQuestionsOf, wireRichAsks } from './rich-asks.js';
 import { insightRenderer } from './insight-render.js';
 import { NextTextCapture } from './capture.js';
-import { shootPreviewPng, type PreviewShooter } from './page-shot.js';
+import type { PagePdfRenderer } from './page-pdf.js';
+import { pageThumbJpeg, shootPreviewPng, type PageThumber, type PreviewShooter } from './page-shot.js';
 
 /** What W5 reads of the live hands-free session (`macSession()`). */
 export interface W5Session {
@@ -30,6 +31,10 @@ export interface W5Deps {
   snapshot?: Snapshotter;
   /** An option drawing without the Mac window (headless Chromium); tests pass a fake. */
   shoot?: PreviewShooter;
+  /** A report page's first-screen thumbnail (rich-asks D8b; tests pass a fake). */
+  thumb?: PageThumber;
+  /** A report page printed to PDF (tests pass a fake; none = headless Chromium). */
+  renderPdf?: PagePdfRenderer;
   session?: () => W5Session | null;
   renderInsight?: PresenterDeps['renderInsight'];
   settleMs?: number;
@@ -60,11 +65,15 @@ export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void 
   // ONE next-text capture per bot for Yaz and Not ekle (capture.ts).
   const capture = new NextTextCapture(() => hub.now());
   const offCommands = wireCommands(hub, { ...deps.commands, capture });
-  const rich = wireRichAsks(hub, { snapshot, capture, shoot: deps.shoot ?? shootPreviewPng });
+  const rich = wireRichAsks(hub, { snapshot, capture, shoot: deps.shoot ?? shootPreviewPng, thumb: deps.thumb ?? pageThumbJpeg, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}) });
   setRichAsks(rich);
 
   const prevExtras = hub.answerExtras;
-  hub.answerExtras = (ab, text, sid) => sendAnswerBlocks(hub, ab, text, sid, { snapshot, tunnelHost });
+  // The project's ignore rule reads the answer's pictures as it reads the stage's.
+  const ignore = deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {};
+  hub.answerExtras = (ab, text, sid) => sendAnswerBlocks(hub, ab, text, sid, { snapshot, tunnelHost, ...ignore });
+  const prevAlbum = hub.answerAlbum;
+  hub.answerAlbum = (ab, text, sid) => sendCaptionedAnswer(hub, ab, text, sid, ignore);
   const prevIntercept = hub.interceptText;
   hub.interceptText = async (ab, msg) => (await rich.takeNote(ab, msg)) || (prevIntercept ? prevIntercept(ab, msg) : false);
   const prevRich = hub.richQuestion;
@@ -88,6 +97,7 @@ export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void 
     offCommands();
     setRichAsks(null);
     hub.answerExtras = prevExtras;
+    hub.answerAlbum = prevAlbum;
     hub.interceptText = prevIntercept;
     hub.richQuestion = prevRich;
     hub.richDrawn = prevDrawn;

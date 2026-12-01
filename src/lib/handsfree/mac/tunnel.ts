@@ -143,6 +143,11 @@ export interface EnsureOptions {
   fetchImpl?: typeof fetch;
   /** The verify/test seam: a 127.0.0.1 http base instead of GitHub. */
   baseOverride?: string;
+  /** This caller stops waiting (a share closed while starting). The download goes on while another
+   *  caller still waits for it. */
+  signal?: AbortSignal;
+  /** The download's own deadline, set by the caller that starts it (a share: 120 s). None = none. */
+  deadlineMs?: number;
 }
 
 /**
@@ -153,6 +158,54 @@ export interface EnsureOptions {
 export async function ensureCloudflared(o: EnsureOptions = {}): Promise<string> {
   const home = o.home ?? homedir();
   const pins = o.pins ?? loadCloudflaredPins();
+  const key = cloudflaredPath(pins.version, home);
+  let flight = inflight.get(key);
+  if (!flight) {
+    const ac = new AbortController();
+    const timer = o.deadlineMs ? setTimeout(() => ac.abort(), o.deadlineMs) : null;
+    timer?.unref?.();
+    const p = ensureCloudflaredOnce({ ...o, home, pins }, ac.signal).finally(() => {
+      if (timer) clearTimeout(timer);
+      if (inflight.get(key) === created) inflight.delete(key);
+    });
+    const created: Flight = { p, waiters: 0, ac };
+    flight = created;
+    inflight.set(key, flight);
+  }
+  return joinFlight(flight, o.signal);
+}
+
+interface Flight { p: Promise<string>; waiters: number; ac: AbortController }
+/** One download per binary path at a time (a share and a Mac-mode start asking at once download
+ *  once). Dropped when it settles, so a failed download is retried by the next caller. */
+const inflight = new Map<string, Flight>();
+
+/** A caller's abort detaches only that caller; the download itself is aborted only when no
+ *  waiter is left (or by its own deadline). */
+function joinFlight(f: Flight, signal: AbortSignal | undefined): Promise<string> {
+  f.waiters++;
+  return new Promise<string>((resolveJoin, reject) => {
+    let left = false;
+    const leave = (): void => {
+      if (left) return;
+      left = true;
+      f.waiters--;
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = (): void => {
+      leave();
+      if (f.waiters <= 0) f.ac.abort();
+      reject(new DownloadError('failed', 'Canceled.'));
+    };
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    f.p.then((v) => { leave(); resolveJoin(v); }, (e) => { leave(); reject(e); });
+  });
+}
+
+async function ensureCloudflaredOnce(o: EnsureOptions & { home: string; pins: CloudflaredPins }, signal: AbortSignal): Promise<string> {
+  const home = o.home;
+  const pins = o.pins;
   const pin = pins.files[platformKey(o.arch)];
   if (!pin) throw new Error(`no cloudflared pin for ${platformKey(o.arch)}`);
   const dir = binDir(home);
@@ -171,7 +224,7 @@ export async function ensureCloudflared(o: EnsureOptions = {}): Promise<string> 
     const archive = join(tmp, pin.asset);
     const base = o.baseOverride ?? pins.base;
     await downloadVerified(new URL(pin.asset, base).toString(), {
-      sha256: pin.sha256, maxBytes: pin.size + 1024 * 1024, dest: archive, fetchImpl: o.fetchImpl,
+      sha256: pin.sha256, maxBytes: pin.size + 1024 * 1024, dest: archive, fetchImpl: o.fetchImpl, signal,
       allowLoopback: !!o.baseOverride && /^http:\/\/127\.0\.0\.1[:/]/.test(o.baseOverride),
     });
     const bytes = readCloudflaredFromTgz(readFileSync(archive));
@@ -275,7 +328,13 @@ const defaultSpawn: SpawnImpl = (file, args, opts) => spawn(file, args, { env: o
 
 export const QUICK_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
 
-export interface RunningTunnel { child: ChildProcess; url: string; mode: 'quick' | 'fixed' }
+/** `lease` = the dreamcontext.app address (D2): a named tunnel the edge lent for this run. */
+export type TunnelMode = 'quick' | 'fixed' | 'lease';
+
+export interface RunningTunnel { child: ChildProcess; url: string; mode: TunnelMode }
+
+/** A lease run's tunnel (lease.ts wrote its credentials and config, 0600, in the Mac store). */
+export interface LeaseTunnelOptions { hostname: string; tunnelId: string; credentialsFile: string; configFile: string }
 
 export interface StartTunnelOptions {
   bin: string;
@@ -284,24 +343,69 @@ export interface StartTunnelOptions {
   home?: string;
   /** Fixed address: the record from setup. Absent = a quick tunnel. */
   fixed?: FixedTunnelRecord | null;
+  /** A dreamcontext.app lease (wins over `fixed` only when `fixed` is absent; the session decides). */
+  lease?: LeaseTunnelOptions | null;
   spawnImpl?: SpawnImpl;
   timeoutMs?: number;
 }
 
 /**
  * Start cloudflared and resolve once its public URL is known (quick: the first trycloudflare URL
- * it prints, within `timeoutMs`; fixed: `https://<hostname>` once a connection registers).
- * Rejects (and kills the child) on timeout or early exit. Never logs a line of its output.
+ * it prints, within `timeoutMs`; fixed and lease: `https://<hostname>` once a connection
+ * registers). Rejects (and kills the child) on timeout or early exit. Never logs a line of its output.
  */
 export function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
+  const fixed = o.fixed ?? null;
+  const lease = fixed ? null : o.lease ?? null;
+  if (!fixed && !lease) return startQuickTunnel({ bin: o.bin, dir: o.macDir, port: o.phonePort, home: o.home, spawnImpl: o.spawnImpl, timeoutMs: o.timeoutMs });
   const home = o.home ?? join(o.macDir, 'cf-home');
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  const timeoutMs = o.timeoutMs ?? 30_000;
-  const fixed = o.fixed ?? null;
-  const args = fixed
-    ? ['tunnel', '--no-autoupdate', '--config', writeFixedConfig(o.macDir, fixed, o.phonePort), 'run', fixed.tunnelId]
-    : ['tunnel', '--no-autoupdate', '--config', writeQuickConfig(o.macDir), '--url', `http://127.0.0.1:${o.phonePort}`];
+  const named = lease ? { hostname: lease.hostname, tunnelId: lease.tunnelId, name: 'lease' } : fixed!;
+  if (lease && (!isValidHostname(lease.hostname) || !/^[0-9a-f-]{36}$/.test(lease.tunnelId))) return Promise.reject(new Error('invalid lease'));
+  const config = lease ? lease.configFile : writeFixedConfig(o.macDir, fixed!, o.phonePort);
+  const args = ['tunnel', '--no-autoupdate', '--config', config, 'run', named.tunnelId];
   const child = (o.spawnImpl ?? defaultSpawn)(o.bin, args, { env: cloudflaredEnv(home), cwd: o.macDir });
+  return awaitTunnelUrl(child, named, o.timeoutMs ?? 30_000, undefined, lease ? 'lease' : 'fixed');
+}
+
+/**
+ * cloudflared's lines when the tunnel it runs no longer exists or its secret is no longer valid
+ * (the edge's cron reaped the lease while the Mac was away): it keeps retrying instead of
+ * exiting, so the supervisor watches for these and restarts with a fresh lease (D2).
+ */
+export const REAPED_TUNNEL_RE = /tunnel not found|Unauthorized: Failed to get tunnel|failed to authenticate|Invalid tunnel secret|tunnel credentials.*invalid/i;
+
+export interface QuickTunnelOptions {
+  bin: string;
+  /** Its own dir (0700): the config and `cf-home` live here, nothing else. */
+  dir: string;
+  /** The ONE local port it points at (127.0.0.1). */
+  port: number;
+  home?: string;
+  spawnImpl?: SpawnImpl;
+  timeoutMs?: number;
+  /** Aborting kills the child and rejects (a share closed while its tunnel starts). */
+  signal?: AbortSignal;
+  /** Called right after the spawn, before any URL: the caller starts its watchdog here. */
+  onSpawn?: (child: ChildProcess) => void;
+}
+
+/**
+ * A quick tunnel (`--url http://127.0.0.1:<port>`) in its own dir: resolves with the first
+ * trycloudflare URL it prints. Mac mode's quick branch and every live-link share use this.
+ */
+export function startQuickTunnel(o: QuickTunnelOptions): Promise<RunningTunnel> {
+  if (!Number.isInteger(o.port) || o.port <= 0 || o.port > 65535) return Promise.reject(new Error('invalid port'));
+  const home = o.home ?? join(o.dir, 'cf-home');
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const args = ['tunnel', '--no-autoupdate', '--config', writeQuickConfig(o.dir), '--url', `http://127.0.0.1:${o.port}`];
+  if (o.signal?.aborted) return Promise.reject(new Error('aborted'));
+  const child = (o.spawnImpl ?? defaultSpawn)(o.bin, args, { env: cloudflaredEnv(home), cwd: o.dir });
+  try { o.onSpawn?.(child); } catch { /* the caller's own bookkeeping */ }
+  return awaitTunnelUrl(child, null, o.timeoutMs ?? 30_000, o.signal);
+}
+
+function awaitTunnelUrl(child: ChildProcess, fixed: FixedTunnelRecord | null, timeoutMs: number, signal?: AbortSignal, namedMode: 'fixed' | 'lease' = 'fixed'): Promise<RunningTunnel> {
   return new Promise<RunningTunnel>((resolveRun, reject) => {
     let settled = false;
     let buf = '';
@@ -309,11 +413,12 @@ export function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       if (err) {
         try { child.kill('SIGTERM'); } catch { /* gone */ }
         reject(err);
       } else {
-        resolveRun({ child, url: url!, mode: fixed ? 'fixed' : 'quick' });
+        resolveRun({ child, url: url!, mode: fixed ? namedMode : 'quick' });
       }
     };
     const onData = (d: Buffer): void => {
@@ -321,6 +426,7 @@ export function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
       buf = (buf + d.toString('utf8')).slice(-16_384);
       if (fixed) {
         if (/Registered tunnel connection/i.test(buf)) done(null, `https://${fixed.hostname}`);
+        else if (namedMode === 'lease' && REAPED_TUNNEL_RE.test(buf)) done(new Error('lease_reaped'));
         return;
       }
       const m = QUICK_URL_RE.exec(buf);
@@ -331,6 +437,8 @@ export function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
     child.once('error', (e) => done(e));
     child.once('exit', (code) => done(new Error(`cloudflared exited early (${code})`)));
     const timer = setTimeout(() => done(new Error('cloudflared did not report a URL in time')), timeoutMs);
+    const onAbort = (): void => done(new Error('aborted'));
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -464,20 +572,31 @@ export const QUICK_PROBE_BUDGET_MS = 85_000;
  * waits {@link QUICK_DNS_GRACE_MS} so it never caches the name's absence). Proves the tunnel reaches THIS listener; the value is
  * public and never authenticates anything.
  */
-export async function probeReachable(url: string, nonce: string, o: { header: string; budgetMs?: number; get?: typeof getWithFreshDns; stepMs?: number; firstAskAfterMs?: number }): Promise<boolean> {
+export async function probeReachable(url: string, nonce: string, o: { header: string; budgetMs?: number; get?: typeof getWithFreshDns; stepMs?: number; firstAskAfterMs?: number; path?: string; signal?: AbortSignal }): Promise<boolean> {
   const get = o.get ?? getWithFreshDns;
   const until = Date.now() + (o.budgetMs ?? 30_000);
+  const path = o.path ?? '/api/health';
   // Asking before the record is published caches the NXDOMAIN for the zone's negative TTL, even
   // at Cloudflare's authoritative edge (see resolveFreshName): wait first, ask once it exists.
-  if (o.firstAskAfterMs) await new Promise((r) => setTimeout(r, o.firstAskAfterMs));
-  while (Date.now() < until) {
+  if (o.firstAskAfterMs) await abortableSleep(o.firstAskAfterMs, o.signal);
+  while (Date.now() < until && !o.signal?.aborted) {
     try {
-      const r = await get(`${url.replace(/\/+$/, '')}/api/health`, o.header);
-      if (r.value === nonce) return true;
+      const r = await get(`${url.replace(/\/+$/, '')}${path}`, o.header);
+      if (r.value === nonce) return !o.signal?.aborted;
     } catch { /* not resolvable yet */ }
-    await new Promise((r) => setTimeout(r, o.stepMs ?? 1000));
+    await abortableSleep(o.stepMs ?? 1000, o.signal);
   }
   return false;
+}
+
+/** setTimeout as a promise that ends early (resolves) when `signal` aborts. */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((r) => {
+    if (signal?.aborted) { r(); return; }
+    const t = setTimeout(done, ms);
+    function done(): void { clearTimeout(t); signal?.removeEventListener('abort', done); r(); }
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
 
 // ─── Watchdog ───────────────────────────────────────────────────────────────
@@ -522,13 +641,29 @@ export interface SupervisorEvents {
  * {@link MAX_RESTARTS} times per {@link RESTART_WINDOW_MS}. It NEVER closes the tunnel on its
  * own for being idle (owner decision) — only `stop` (Return) does.
  */
+export type SupervisorOptions = StartTunnelOptions & {
+  serverPid: number;
+  now?: () => number;
+  startImpl?: typeof startTunnel;
+  watchdogImpl?: typeof startWatchdog;
+  /**
+   * The credentials-refresh seam (lease mode): a reaped lease is replaced ONCE per run by a
+   * fresh one for the same hostname (D2). Returns the new lease, or null when none could be had.
+   */
+  refreshLease?: () => Promise<LeaseTunnelOptions | null>;
+};
+
 export class TunnelSupervisor {
   private current: RunningTunnel | null = null;
   private watchdog: ChildProcess | null = null;
   private stopped = false;
   private restarts: number[] = [];
+  /** The run's options; a re-lease swaps `lease` (every restart reuses the rest). */
+  private opts: SupervisorOptions;
+  private reaped = false;
+  private releasedOnce = false;
 
-  constructor(private readonly opts: StartTunnelOptions & { serverPid: number; now?: () => number; startImpl?: typeof startTunnel; watchdogImpl?: typeof startWatchdog }, private readonly events: SupervisorEvents) {}
+  constructor(opts: SupervisorOptions, private readonly events: SupervisorEvents) { this.opts = { ...opts }; }
 
   get pid(): number | null { return this.current?.child.pid ?? null; }
   get watchdogPid(): number | null { return this.watchdog?.pid ?? null; }
@@ -547,6 +682,17 @@ export class TunnelSupervisor {
       try { this.watchdog?.kill('SIGTERM'); } catch { /* gone */ }
       this.watchdog = (this.opts.watchdogImpl ?? startWatchdog)(this.opts.serverPid, run.child.pid, this.opts.bin);
     }
+    if (run.mode === 'lease') {
+      // cloudflared keeps retrying a deleted tunnel instead of exiting: end it ourselves.
+      let tail = '';
+      const watch = (d: Buffer): void => {
+        if (this.reaped || this.current !== run) return;
+        tail = (tail + d.toString('utf8')).slice(-4096);
+        if (REAPED_TUNNEL_RE.test(tail)) { this.reaped = true; try { run.child.kill('SIGTERM'); } catch { /* gone */ } }
+      };
+      run.child.stdout?.on('data', watch);
+      run.child.stderr?.on('data', watch);
+    }
     run.child.once('exit', () => { if (!this.stopped && this.current === run) void this.restart(); });
   }
 
@@ -556,11 +702,25 @@ export class TunnelSupervisor {
     if (this.restarts.length >= MAX_RESTARTS) { this.current = null; this.events.onGiveUp('restart_budget'); return; }
     this.restarts.push(now);
     try {
+      if (this.reaped) {
+        this.reaped = false;
+        if (this.releasedOnce || !this.opts.refreshLease) { this.current = null; this.events.onGiveUp('lease_reaped'); return; }
+        this.releasedOnce = true;
+        const lease = await this.opts.refreshLease();
+        if (this.stopped) return;
+        if (!lease) { this.current = null; this.events.onGiveUp('lease_reaped'); return; }
+        this.opts = { ...this.opts, lease };
+      }
       const run = await (this.opts.startImpl ?? startTunnel)(this.opts);
       if (this.stopped) { try { run.child.kill('SIGTERM'); } catch { /* gone */ } return; }
       this.attach(run);
       this.events.onUrl(run.url, true);
     } catch (err) {
+      // The restart itself found the tunnel gone: the one re-lease, then the same restart.
+      if ((err as Error).message === 'lease_reaped' && !this.releasedOnce && this.opts.refreshLease && !this.stopped) {
+        this.reaped = true;
+        return this.restart();
+      }
       this.current = null;
       this.events.onGiveUp((err as Error).message);
     }

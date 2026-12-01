@@ -81,3 +81,13 @@
   border: 0;
   box-shadow: none;
 }
+/* The recap card keeps its compact reading size: the 16px answer measure is for the boxless
+   transcript answer, not for this card (reviewer, 2026-11-26). */
+.super-recap-card-body .chat-msg-assistant-body .md-preview .markdown-body {
+  font-size: var(--chat-text, var(--font-size-base));
+  line-height: var(--chat-line-height, 1.5);
+}
+.super-recap-card-body .chat-msg-assistant-body .md-preview .markdown-body :is(p, ul, ol) { margin-bottom: var(--chat-block-gap, var(--space-3)); }
+.super-recap-card-body .chat-msg-assistant-body .md-preview .markdown-body li { line-height: var(--chat-line-height, 1.5); }
+.super-recap-card-body .chat-msg-assistant-body .md-preview .markdown-body > :last-child { margin-bottom: 0; }
+.super-recap-card-body .chat-msg-assistant-body .md-preview .markdown-body :is(ul, ol) { padding-left: 1.4em; }

@@ -4,7 +4,7 @@ import { VaultProvider, emitInstance, useInstanceEvent, useVault } from './conte
 import { ProjectProvider } from './context/ProjectContext';
 import { I18nProvider } from './context/I18nContext';
 import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } from './lib/instanceQueryClient';
-import { Shell, type ShellNavigation } from './components/layout/Shell';
+import { Shell, isShellPage, type ShellNavigation } from './components/layout/Shell';
 import { AgentSurface, PROJECT_ROLLUP_EVENT } from './components/sleepy/AgentSurface';
 import type { ProjectRollup } from './components/sleepy/agentStatus';
 import { TasksPage } from './pages/TasksPage';
@@ -26,14 +26,16 @@ import { InstallFollower } from './components/apps/InstallFollower';
 import { dropBoardAgentScratch } from './components/whiteboard/boardAgentScratch';
 import type { Page } from './components/layout/Sidebar';
 import { parseAppLink } from './lib/appLink';
+import { APP_SHARE_FOCUS_PREFIX } from './lib/openItem';
 import {
   MANAGE_MEMBERS_EVENT, OPEN_AGENTS_EVENT, readManageMembersDetail, readOpenAgentsDetail, routeOpenAgents,
   type AgentsFocus, type ManageMembersDetail, type OpenAgentsDetail,
 } from './lib/openAgents';
 import { ManageMembersModal } from './components/aiteam/ManageMembersModal';
+import { MemberEditProvider } from './components/aiteam/member/MemberEditProvider';
+import { intentCloses, placeKey, type ShownPlace } from './components/aiteam/teamWindowModel';
 import { useAgents } from './hooks/useAgents';
 import { isMacPhoneSurface } from './lib/phoneSurface';
-import { TALK_TO_AGENT_REQUEST_EVENT, forwardTalkToAgent } from './lib/talkToAgent';
 import { OPEN_SESSION_EVENT, type OpenSessionDetail } from './lib/openSession';
 import {
   START_CHAT_INTENT_EVENT, START_CHAT_REFUSED_EVENT, type StartChatIntentDetail,
@@ -49,6 +51,7 @@ import type { DrawerFacts } from './components/layout/newshell/drawerModel';
 import { DRAWER_INTENT_EVENT, DRAWER_PAGE_EVENT, landsOnChat, memberIntent, type DrawerIntent, type PendingDrawerIntent } from './lib/drawerIntents';
 import { TOGGLE_PAGE_DRAWER_EVENT, drawerTogglePanel, readDeviceShell, useIsNewShell } from './lib/uxMode';
 import { AGENT_SURFACE_EXPANDED_EVENT, openAgentSurface } from './lib/agentSettings';
+import type { PrepareReport, PrepareTarget } from './lib/revealGate';
 import './ProjectInstance.css';
 
 /**
@@ -90,7 +93,7 @@ function AgentPageNavBridge({ nav }: { nav: ShellNavigation }) {
     'dreamcontext-agent-open-page',
     (detail) => {
       const page = detail?.page;
-      if (page !== 'tasks' && page !== 'knowledge' && page !== 'core' && page !== 'whiteboards' && page !== 'settings' && page !== 'apps') return;
+      if (page !== 'tasks' && page !== 'knowledge' && page !== 'core' && page !== 'whiteboards' && page !== 'settings' && page !== 'apps' && page !== 'lab') return;
       // A device shell has no Settings (Shell.navigate refuses it too): the agent cannot open them.
       if (page === 'settings' && readDeviceShell()) return;
       nav.navigate(page, typeof detail?.id === 'string' && detail.id ? detail.id : null, 'chat');
@@ -131,7 +134,7 @@ function PageDrawerToggleBridge({ page, nonce, onDrawerToggle, onPageChange }: {
     seen.current = nonce;
     // Every instance hears the window's nonce; only the one on screen acts on it.
     if (!isActive) return;
-    if (drawerTogglePanel({ chatOpen, page }) === 'page') emitInstance(bus, TOGGLE_PAGE_DRAWER_EVENT, null);
+    if (drawerTogglePanel({ chatOpen, page, local: !readDeviceShell() }) === 'page') emitInstance(bus, TOGGLE_PAGE_DRAWER_EVENT, null);
     else onDrawerToggle?.();
   }, [nonce, isActive, chatOpen, page, bus, onDrawerToggle]);
   // A drawer floating over a page goes with that page.
@@ -145,14 +148,18 @@ function PageDrawerToggleBridge({ page, nonce, onDrawerToggle, onPageChange }: {
 }
 
 /**
- * The drawer's page rows (Project Relations, an AI Team member) as a navigation of THIS
- * project's Shell. Navigating collapses the chat, as any rail page does. Renders nothing.
+ * A window move's page landing (the drawer's Project Relations row, the project rail, ← →, ⌘K
+ * across projects) as a navigation of THIS project's Shell, with its item, marked `'landing'` so
+ * the window's recorder tells it from the owner's own navigation. Navigating collapses the chat,
+ * as any rail page does. `'chat'` is the Shell's own (it expands the chat as it stands). A page
+ * this shell cannot show (a device shell's hidden pages) is refused as `navigate` refuses it.
+ * Renders nothing.
  */
 function DrawerPageBridge({ nav }: { nav: ShellNavigation }) {
   useInstanceEvent<{ page?: unknown; id?: unknown }>(DRAWER_PAGE_EVENT, (detail) => {
     const page = detail?.page;
-    if (page !== 'relations') return;
-    nav.navigate(page, typeof detail?.id === 'string' && detail.id ? detail.id : null, 'other');
+    if (!isShellPage(page)) return;
+    nav.navigate(page, typeof detail?.id === 'string' && detail.id ? detail.id : null, 'landing');
   });
   return null;
 }
@@ -188,7 +195,11 @@ function OpenStatsBridge({ nav }: { nav: ShellNavigation }) {
  * instance's bus (`AgentSurface` takes it, the task strip with it); `{create}`, `{whiteboard}` and
  * a bare request open "Üyeleri yönet". `requestManageMembers` opens the modal. Renders nothing.
  */
-function OpenAgentsBridge({ onManage }: { onManage: (detail: ManageMembersDetail) => void }) {
+export function OpenAgentsBridge({ onManage, onTeamListOpen }: {
+  onManage: (detail: ManageMembersDetail) => void;
+  /** The Team list's own press (plan ekip-penceresi-v2, C2): the place change it causes keeps the list. */
+  onTeamListOpen?: () => void;
+}) {
   const { isActive, bus } = useVault();
   const agentsQ = useAgents({ enabled: isActive });
   const agentsRef = useRef(agentsQ.data);
@@ -199,8 +210,9 @@ function OpenAgentsBridge({ onManage }: { onManage: (detail: ManageMembersDetail
       const route = routeOpenAgents(readOpenAgentsDetail((event as CustomEvent<unknown>).detail));
       if (route.to === 'manage') { onManage(route.detail); return; }
       const title = agentsRef.current?.find((a) => a.slug === route.slug)?.title ?? route.slug;
-      const intent = memberIntent(route.slug, title, route.task);
+      const intent = memberIntent(route.slug, title, route.task, route.from);
       if (!intent) return;
+      if (intent.from === 'team-list') onTeamListOpen?.();
       openAgentSurface(bus);
       emitInstance<DrawerIntent>(bus, DRAWER_INTENT_EVENT, intent);
     };
@@ -211,7 +223,7 @@ function OpenAgentsBridge({ onManage }: { onManage: (detail: ManageMembersDetail
       window.removeEventListener(OPEN_AGENTS_EVENT, onOpen);
       window.removeEventListener(MANAGE_MEMBERS_EVENT, onManageEvent);
     };
-  }, [isActive, bus, onManage]);
+  }, [isActive, bus, onManage, onTeamListOpen]);
   return null;
 }
 
@@ -239,33 +251,21 @@ function NavFocusAgentsBridge({
 }
 
 /**
- * The instance hop of `requestTalkToAgent` (`lib/talkToAgent.ts`): heard on the window, answered
- * only by the ACTIVE instance, which re-emits it on its own bus for its `AgentSurface` and hands
- * the surface's ACK back. Renders nothing.
+ * Where an app link landed: `window` (its window came forward), `card` (it belongs on the Apps
+ * page) or `share` (the app window's own Paylaş button: its live-link form opens here).
  */
-function TalkToAgentBridge() {
-  const { isActive, bus } = useVault();
-  useEffect(() => {
-    if (!isActive) return;
-    const listener = (event: Event) => forwardTalkToAgent(bus, (event as CustomEvent<unknown>).detail);
-    window.addEventListener(TALK_TO_AGENT_REQUEST_EVENT, listener);
-    return () => window.removeEventListener(TALK_TO_AGENT_REQUEST_EVENT, listener);
-  }, [isActive, bus]);
-  return null;
-}
-
-/** True when the link did not open a window and belongs on the Apps page. */
-async function followAppLink(vault: string, slug: string, nonce: string | null): Promise<boolean> {
+async function followAppLink(vault: string, slug: string, nonce: string | null): Promise<'window' | 'card' | 'share'> {
   try {
     const r = await fetch(`/api/apps/${encodeURIComponent(slug)}/launch`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-dreamcontext-vault': vault },
       body: JSON.stringify({ link: true, ...(nonce ? { nonce } : {}) }),
     });
-    if (!r.ok) return true;
-    return (await r.json() as { landed?: string }).landed === 'card';
+    if (!r.ok) return 'card';
+    const landed = (await r.json() as { landed?: string }).landed;
+    return landed === 'card' || landed === 'share' ? landed : 'window';
   } catch {
-    return true;
+    return 'card';
   }
 }
 
@@ -407,8 +407,9 @@ function AppLinkBridge({
     } else if (parsed.kind === 'app') {
       // A running app comes forward. A stopped one opens only on a live nonce; otherwise the
       // link lands on the Apps card and the owner presses Launch.
-      void followAppLink(vault, parsed.slug, parsed.nonce).then((onCard) => {
-        if (onCard) nav.navigate('apps', null);
+      void followAppLink(vault, parsed.slug, parsed.nonce).then((landed) => {
+        if (landed === 'card') nav.navigate('apps', null);
+        else if (landed === 'share') nav.navigate('apps', `${APP_SHARE_FOCUS_PREFIX}${parsed.slug}`);
       });
     } else if (parsed.kind === 'session') {
       // ACKed like every bus bridge into the surface: on a window built for this link the surface
@@ -511,7 +512,7 @@ const PageRouter = memo(function PageRouter({
     case 'core':
       return <CorePage focus={focus} />;
     case 'knowledge':
-      return <KnowledgePage focus={focus} />;
+      return <KnowledgePage focus={focus} onNavigate={(page, id) => nav.navigate(page, id ?? null)} />;
     case 'council':
       return <CouncilPage />;
     case 'settings':
@@ -571,16 +572,26 @@ export interface ProjectInstanceProps {
   onDrawerIntentConsumed?: (vault: string, nonce: number) => void;
   /** New shell: "Üyeleri yönet" was asked for this project from the drawer while it was not on
    *  screen (a nonce); the modal opens once this instance is active. */
-  pendingManage?: { nonce: number; create?: boolean } | null;
+  pendingManage?: (ManageMembersDetail & { nonce: number }) | null;
   onManageConsumed?: (vault: string, nonce: number) => void;
+  /** Tek-kenar C2: prepared out of sight for a move to this target (laid out at full size under
+   *  the project on screen, `inert`, not `hidden`); null otherwise. Never `isActive`. */
+  preparing?: PrepareTarget | null;
+  /** While preparing: what it shows, once a frame, for the window's gate. */
+  onPrepared?: (vault: string, report: PrepareReport) => void;
+  /** A Team request for the Global team (plan ekip-penceresi-v2, C6): its own window opens. */
+  onGlobalTeam?: () => void;
 }
 
 export function ProjectInstance({
   vault, instanceId, isActive, sidebarCollapsed, onToggleSidebar, onRollup, pendingLink = null, onLinkConsumed,
   pendingStart = null, onStartConsumed, drawerToggleNonce = 0, onDrawerToggle, onDrawerDismiss,
   drawerVisible = false, onDrawerFacts, pendingDrawerIntent = null, onDrawerIntentConsumed,
-  pendingManage = null, onManageConsumed,
+  pendingManage = null, onManageConsumed, preparing = null, onPrepared, onGlobalTeam,
 }: ProjectInstanceProps) {
+  const globalTeamRef = useRef(onGlobalTeam);
+  globalTeamRef.current = onGlobalTeam;
+  const handlePrepared = useCallback((r: PrepareReport) => onPrepared?.(vault, r), [onPrepared, vault]);
   const newShell = useIsNewShell();
   /*
    * Both of these are per-instance identities that must survive every re-render: a new
@@ -618,15 +629,44 @@ export function ProjectInstance({
   const [manage, setManage] = useState<(ManageMembersDetail & { nonce: number }) | null>(null);
   const openManage = useCallback((detail: ManageMembersDetail) => {
     if (isMacPhoneSurface()) return;
+    // The Global team is its own window now (C6), never a page of a project's list.
+    if (detail.section === 'global' && globalTeamRef.current) { setManage(null); globalTeamRef.current(); return; }
     focusSeq.current += 1;
     setManage({ ...detail, nonce: focusSeq.current });
   }, []);
   const closeManage = useCallback(() => setManage(null), []);
+  // The Team window's navigation closer (plan ai-team-alt-ekranlar, C10, input 1): a change of
+  // the place Shell shows closes it, against the place it was opened on. An open that itself
+  // navigates (a deep link) moves the baseline once, to where it lands.
+  const placeRef = useRef<string | null>(null);
+  const baselineRef = useRef<{ key: string | null; nonce: number; moved: boolean; at: number } | null>(null);
+  const manageNonce = manage?.nonce ?? null;
+  useEffect(() => {
+    baselineRef.current = manageNonce === null ? null : { key: placeRef.current, nonce: manageNonce, moved: false, at: Date.now() };
+  }, [manageNonce]);
+  const onPlace = useCallback((place: ShownPlace) => {
+    const key = placeKey(place);
+    placeRef.current = key;
+    const base = baselineRef.current;
+    if (!base || base.key === key) return;
+    if (!base.moved && Date.now() - base.at < OPEN_NAVIGATES_MS) { baselineRef.current = { ...base, key, moved: true }; return; }
+    setManage(null);
+  }, []);
+  // The list's own member press opens the chat beside it (plan ekip-penceresi-v2, C2): the place
+  // change that causes (a page under the window, the chat expanding) moves the baseline once
+  // instead of closing the list.
+  const onTeamListOpen = useCallback(() => {
+    const base = baselineRef.current;
+    if (base) baselineRef.current = { ...base, moved: false, at: Date.now() };
+  }, []);
+  // Input 3: the project going inactive by any path closes it (the draft store keeps the text).
+  useEffect(() => { if (!isActive) setManage(null); }, [isActive]);
   // The window's queued "Üyeleri yönet" for this project: taken once, when this project is on screen.
   useEffect(() => {
     if (pendingManage === null || !isActive) return;
     onManageConsumed?.(vault, pendingManage.nonce);
-    openManage(pendingManage.create ? { create: true } : {});
+    const { nonce: _nonce, ...detail } = pendingManage;
+    openManage(detail);
   }, [pendingManage, isActive, vault, onManageConsumed, openManage]);
   const consumeLink = useCallback((nonce: number) => onLinkConsumed?.(vault, nonce), [onLinkConsumed, vault]);
   const consumeStart = useCallback((nonce: number) => onStartConsumed?.(vault, nonce), [onStartConsumed, vault]);
@@ -638,9 +678,11 @@ export function ProjectInstance({
   // The window's registry reaches this client on refocus; the cleanup frees it with the tab.
   useEffect(() => registerInstanceClient(queryClient), [queryClient]);
   // Page-data polling follows visibility. Nothing else does — see this file's header.
+  // A preparing instance loads as the active one does (C2): what it lands on must be there.
+  const loading = isActive || preparing !== null;
   useEffect(() => {
-    setInstanceActive(queryClient, isActive);
-  }, [queryClient, isActive]);
+    setInstanceActive(queryClient, loading);
+  }, [queryClient, loading]);
 
   return (
     /*
@@ -652,18 +694,24 @@ export function ProjectInstance({
     <div
       className="project-instance"
       data-instance={instanceId}
+      data-instance-vault={vault}
       data-shell={newShell ? 'new' : undefined}
-      hidden={!isActive}
+      data-active={isActive ? 'true' : undefined}
+      data-preparing={preparing && !isActive ? 'true' : undefined}
+      hidden={!isActive && !preparing}
       inert={!isActive}
     >
       <QueryClientProvider client={queryClient}>
         <VaultProvider vault={vault} instanceId={instanceId} isActive={isActive} bus={bus}>
           <ProjectProvider>
             <I18nProvider>
-              <Shell sidebarCollapsed={sidebarCollapsed} onToggleSidebar={onToggleSidebar}>
+              <Shell sidebarCollapsed={sidebarCollapsed} onToggleSidebar={onToggleSidebar}
+                preparing={isActive ? null : preparing} onPrepared={handlePrepared} onPlace={onPlace}>
                 {(nav) => (
                   <>
-                    {newShell ? (
+                    {/* Under the window's first Chat the page is not built until it can be seen
+                        (Shell, useCoveredPageHold.ts); the bridges below stay. */}
+                    {nav.pageHeld ? null : newShell ? (
                       <NewShellPage nav={nav}>
                         <PageRouter
                           nav={nav}
@@ -683,10 +731,9 @@ export function ProjectInstance({
                       />
                     )}
                     <AgentPageNavBridge nav={nav} />
-                    <OpenAgentsBridge onManage={openManage} />
+                    <OpenAgentsBridge onManage={openManage} onTeamListOpen={onTeamListOpen} />
                     <OpenStatsBridge nav={nav} />
                     <NavFocusAgentsBridge nav={nav} onAgentsFocus={focusAgents} />
-                    <TalkToAgentBridge />
                     <AppLinkBridge
                       nav={nav}
                       link={pendingLink}
@@ -714,15 +761,38 @@ export function ProjectInstance({
               {/* Mounted OUTSIDE Shell, exactly as it was at the app root: the agent floater
                   keeps its PTY/scrollback alive across navigation and collapse/expand, which
                   only holds while it is not remounted by the page switch. */}
-              <AgentSurface stageBesideDrawer={drawerVisible}
-                arrival={newShell && pendingDrawerIntent && landsOnChat(pendingDrawerIntent.intent) ? pendingDrawerIntent : null} />
-              {/* AFTER the surface: an intent rung before it subscribed would be lost. */}
-              {newShell && <DrawerIntentBridge pending={pendingDrawerIntent} onConsumed={onDrawerIntentConsumed} />}
-              {manage && isActive && <ManageMembersModal focus={manage} onClose={closeManage} />}
+              {/* The member edit gate (plan ekip-penceresi-v2, Decision 4): ABOVE both the chat
+                  surface (the member panel's Profile) and the Team window, so a form edits the
+                  same way from every door and a member switch asks before it replaces one. */}
+              <MemberEditProvider>
+                <AgentSurface stageBesideDrawer={drawerVisible}
+                  arrival={newShell && pendingDrawerIntent && landsOnChat(pendingDrawerIntent.intent) ? pendingDrawerIntent : null} />
+                {/* AFTER the surface: an intent rung before it subscribed would be lost. */}
+                {newShell && <DrawerIntentBridge pending={pendingDrawerIntent} onConsumed={onDrawerIntentConsumed} />}
+                {manage && isActive && <ManageMembersModal focus={manage} onClose={closeManage} />}
+                {manage && isActive && <ManageCloser onClose={closeManage} />}
+              </MemberEditProvider>
             </I18nProvider>
           </ProjectProvider>
         </VaultProvider>
       </QueryClientProvider>
     </div>
   );
+}
+
+/** An open request that navigates lands within this long of the open: its first place change
+ *  moves the baseline instead of closing the window it just opened. */
+const OPEN_NAVIGATES_MS = 600;
+
+/**
+ * The Team window's navigation closer, input 2 (C10): on this instance's bus, a landing drawer
+ * intent (DrawerIntentBridge and OpenAgentsBridge's direct emit), any page intent and any History
+ * pick close the window, even onto what is already under it. Rendered inside `VaultProvider`,
+ * where the bus is; only while the window is open.
+ */
+function ManageCloser({ onClose }: { onClose: () => void }) {
+  useInstanceEvent<DrawerIntent>(DRAWER_INTENT_EVENT, (intent) => { if (intentCloses(intent)) onClose(); });
+  useInstanceEvent(DRAWER_PAGE_EVENT, () => onClose());
+  useInstanceEvent(OPEN_SESSION_EVENT, () => onClose());
+  return null;
 }

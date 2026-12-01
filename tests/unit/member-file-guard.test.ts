@@ -4,7 +4,7 @@
  */
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { memberFileRefusal, memberFileWriteTarget } from '../../src/lib/agents/member-file-guard.js';
+import { isHandsfreeStorePath, isOwnerStorePath, memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget } from '../../src/lib/agents/member-file-guard.js';
 
 const HOME = '/Users/robin';
 const BRAIN = '/Users/robin/projects/acme/_dream_context';
@@ -137,5 +137,31 @@ describe('the refusal', () => {
     const text = memberFileRefusal(`${BRAIN}/agents/doctor.md`);
     expect(text).toContain('dreamcontext super team amend');
     expect(text).toContain('AI Team page');
+  });
+});
+
+describe('the hands-free Mac store (D12)', () => {
+  const STORE = `${HOME}/.dreamcontext/handsfree-mac`;
+  it('the whole store folder is an owner store, and only it', () => {
+    for (const f of [STORE, `${STORE}/identity.json`, `${STORE}/edge.json`, `${STORE}/auth.json`, `${STORE}/lease-creds.json`]) {
+      expect(isHandsfreeStorePath(f, HOME), f).toBe(true);
+      expect(isOwnerStorePath(f, HOME), f).toBe(true);
+    }
+    for (const f of [`${HOME}/.dreamcontext/handsfree-mac-old/x`, `${HOME}/.dreamcontext/handsfree`, `${HOME}/projects/handsfree-mac/x`]) {
+      expect(isHandsfreeStorePath(f, HOME), f).toBe(false);
+    }
+  });
+  it('Edit, Write and a shell write there are caught, a tilde path included', () => {
+    expect(ownerStoreWriteTarget('Write', { file_path: `${STORE}/auth.json` }, '/tmp', HOME)).not.toBeNull();
+    expect(ownerStoreWriteTarget('Edit', { file_path: '~/.dreamcontext/handsfree-mac/identity.json' }, '/tmp', HOME)).not.toBeNull();
+    expect(ownerStoreWriteTarget('Bash', { command: `echo x > ${STORE}/edge.json` }, '/tmp', HOME)).not.toBeNull();
+    expect(ownerStoreWriteTarget('Bash', { command: 'echo x > notes.txt' }, '/tmp', HOME)).toBeNull();
+  });
+  it('its own refusal names hands-free, not grants', () => {
+    const text = ownerStoreRefusal(`${STORE}/auth.json`, HOME);
+    expect(text).toContain('hands-free store');
+    expect(text).toContain('dreamcontext handsfree mac');
+    expect(text).not.toContain('permission store');
+    expect(ownerStoreRefusal(`${HOME}/.dreamcontext/grants/rules.json`, HOME)).toContain('permission store');
   });
 });

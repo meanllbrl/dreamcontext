@@ -29,7 +29,7 @@ beforeEach(() => {
   projectRoot = mkdtempSync(join(tmpdir(), 'dc-super-handoff-'));
   contextRoot = join(projectRoot, '_dream_context');
   mkdirSync(join(contextRoot, 'state'), { recursive: true });
-  writeFileSync(join(contextRoot, 'state', '.config.json'), JSON.stringify({ platforms: [], packs: [], multiProduct: false, setupVersion: '1', contextHandoff: { enabled: true, nudgeAt: 3000, remindEvery: 2000 } }));
+  writeFileSync(join(contextRoot, 'state', '.config.json'), JSON.stringify({ platforms: [], packs: [], multiProduct: false, setupVersion: '1', contextHandoff: { enabled: true, nudgeAt: 3000, remindEvery: 2000, child: { nudgeAt: 3000, remindEvery: 2000 } } }));
   superRecord(true);
   // Three open tasks, one of which reads like a coordination list: none of them is the super's.
   task('odev-ver-akisi', 'Ödev Ver akışı', 'in_progress', '2026-10-21');
@@ -143,5 +143,22 @@ describe('the super session\'s handoff nudge', () => {
     expect(superHandoffContext(contextRoot, [SUPER])).toEqual({ children: ['c1', 'c2'] });
     rmSync(join(contextRoot, SUPER_STATE_REL));
     expect(superHandoffContext(contextRoot, [SUPER])).toBeNull();
+  });
+});
+
+describe('isDelegatedSuperChild: sleep is never a delegated child\'s job', () => {
+  it('is true for a live delegated child, false for the super, an ended child, an adopted chat and strangers', () => {
+    writeFileSync(join(contextRoot, SUPER_STATE_REL), JSON.stringify({
+      session: SUPER, enabled: true,
+      children: { c1: { sessionId: 'c1' }, c3: { sessionId: 'c3', endedAt: 5 }, c4: { sessionId: 'c4', adopted: true }, c5: { sessionId: 'c5', sleep: true } },
+    }));
+    expect(handoffTask.isDelegatedSuperChild(contextRoot, [undefined, 'c1'])).toBe(true);
+    // the child the Super opened with `delegate --job sleep` may run sleep start
+    expect(handoffTask.isDelegatedSuperChild(contextRoot, ['c5'])).toBe(false);
+    expect(handoffTask.isDelegatedSuperChild(contextRoot, [SUPER])).toBe(false);
+    expect(handoffTask.isDelegatedSuperChild(contextRoot, ['c3'])).toBe(false);
+    expect(handoffTask.isDelegatedSuperChild(contextRoot, ['c4'])).toBe(false);
+    expect(handoffTask.isDelegatedSuperChild(contextRoot, ['zzz', null])).toBe(false);
+    expect(handoffTask.isDelegatedSuperChild(contextRoot, [])).toBe(false);
   });
 });

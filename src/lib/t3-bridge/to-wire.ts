@@ -16,8 +16,11 @@
 import { createHash } from 'node:crypto';
 import type { ProviderAdapterV2Event } from '@t3tools/provider-core/server/ProviderAdapter';
 import type { OrchestrationV2TurnItem } from '@t3tools/contracts';
+import { GEMINI_CAPACITY_RE, geminiCapacityReply, geminiFailureKind, geminiQuotaReply } from '../agent-runtime/adapters/gemini/outcome.js';
 
-export type WireFrame = Record<string, unknown>;
+/** The neutral turn wire (plan gemini-esitlik D3): named in the contract, re-exported here. */
+export type { WireFrame } from '../agent-runtime/contract.js';
+import type { WireFrame } from '../agent-runtime/contract.js';
 
 type TurnItem = OrchestrationV2TurnItem;
 type ToolCall = { toolUseId: string; name: string; input: Record<string, unknown> };
@@ -42,6 +45,24 @@ export interface ToWireOptions {
 }
 
 /** One sub-agent the tool started, drawn as Claude draws its Agent call (plan: TABLO row 41). */
+/** One entry of the background roster, in the CLI's own shape. */
+interface BackgroundEntry { task_id: string; task_type: string; description: string; persistent?: true }
+
+/** A main-thread tool call as a roster entry: a command is a shell, a sub-agent an agent. */
+function backgroundEntry(item: TurnItem, call: { name: string; input: Record<string, unknown> }, taskId: string): BackgroundEntry {
+  const input = call.input;
+  const description = typeof input.description === 'string' && input.description.trim()
+    ? input.description
+    : typeof input.command === 'string' ? input.command : call.name;
+  return {
+    task_id: taskId,
+    task_type: item.type === 'subagent' ? 'local_agent' : item.type === 'command_execution' ? 'local_bash' : 'local_tool',
+    description: description.slice(0, 300),
+    // Codex's own flag for a watch with no end (CodexAdapterV2 isPersistentCodexDynamicTool).
+    ...(input.persistent === true ? { persistent: true as const } : {}),
+  };
+}
+
 interface SubRun {
   readonly itemId: string;
   readonly toolUseId: string;
@@ -72,28 +93,25 @@ function stepLabel(call: { name: string; input: Record<string, unknown> }): stri
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
-/** Our canonical tool name and input for one T3 tool turn item, or null for a non-tool item. */
-/** T3's ACP adapter has no failure class for these, so Antigravity's own words are read. */
-export function antigravityFailureKind(message: string): 'limit' | 'signed-out' | null {
-  if (/resource.?exhausted|quota|rate.?limit|too many requests|\b429\b/i.test(message)) return 'limit';
-  if (/\bsign(ed)?[ -]?(in(to)?|out)\b|unauthenticated|authentication.?required|re-?authenticate|\b401\b/i.test(message)) return 'signed-out';
-  return null;
+/**
+ * T3's ACP adapter has no failure class for these, so Antigravity's own words are read. The one
+ * classifier is the Gemini adapter's (plan gemini-esitlik D5, `adapters/gemini/outcome.ts`); this
+ * pure module imports it directly, as it imports nothing that does I/O. `capacity` = Google had no
+ * server capacity for the model (never a limit: the account is not blocked).
+ */
+export function antigravityFailureKind(message: string): 'capacity' | 'limit' | 'signed-out' | null {
+  return geminiFailureKind(message);
 }
 
 /**
  * Antigravity answers a turn past its quota with a normal reply, not a failure (real turn,
  * 2 Nov 2026: "Usage Limit Reached\n\nYou have reached your current quota for this period. Your
- * limit will reset in 6 days, 17 hours."). Read as the limit it is, with the reset it names.
- * `null` = not that reply; `{ resetsAtMs: null }` = the limit, reset unknown.
+ * limit will reset in 6 days, 17 hours."). Read as the limit it is, with the reset it names, only
+ * when the whole reply is that (D5). `null` = not that reply; `{ resetsAtMs: null }` = the limit,
+ * reset unknown.
  */
 export function antigravityQuotaReply(text: string, now: number): { resetsAtMs: number | null } | null {
-  const t = text.trim();
-  if (!/^usage limit reached\b/i.test(t) || !/quota/i.test(t) || t.length > 400) return null;
-  const m = /reset in ([^.]+)/i.exec(t);
-  if (!m) return { resetsAtMs: null };
-  const unit = (re: RegExp): number => Number(re.exec(m[1]!)?.[1] ?? 0);
-  const ms = ((unit(/(\d+)\s*day/i) * 24 + unit(/(\d+)\s*hour/i)) * 60 + unit(/(\d+)\s*min/i)) * 60_000;
-  return { resetsAtMs: ms > 0 ? now + ms : null };
+  return geminiQuotaReply(text, now);
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -244,6 +262,13 @@ export class ToWire {
   /** The tool call a native item started (native item id → call): an approval names it. */
   private readonly toolByNative = new Map<string, ToolCall>();
   private readonly closedItems = new Set<string>();
+  /** The chat's own tool calls (never a sub-agent's steps) still open, by turn item id. */
+  private readonly mainOpen = new Map<string, BackgroundEntry>();
+  /** Work a finished turn left running (a Codex background terminal, a sub-agent Antigravity runs
+   *  on): sent as Claude's `system:background_tasks_changed` roster, so the server holds the chat
+   *  as working until it ends, exactly as it does for Claude (owner 2026-11-23: a child whose turn
+   *  ended on "waiting" was reported done while its job still ran). */
+  private readonly background = new Map<string, BackgroundEntry>();
   /** Approval / question cards open on the client, by T3 runtime request id. */
   private readonly openAsks = new Set<string>();
   /**
@@ -379,6 +404,8 @@ export class ToWire {
     if (this.turnOpen) return [];
     this.turnOpen = true;
     this.turnStartedAt = now;
+    // Calls a turn left open that never reached the roster (it was stopped or failed) are not this turn's.
+    this.mainOpen.clear();
     this.nextIndex = 0;
     this.blockIndex.clear();
     this.lastAssistantText = '';
@@ -549,6 +576,7 @@ export class ToWire {
       };
       this.subRuns.set(item.id, run);
       this.nodeByTask.set(run.taskId, String(item.subagentId));
+      this.mainOpen.set(item.id, { task_id: run.taskId, task_type: 'local_agent', description: run.description });
       out.push(...this.announce(run));
       const call = this.toolCalls.get(item.id);
       if (call && item.nativeItemRef?.nativeId) this.toolByNative.set(item.nativeItemRef.nativeId, call);
@@ -596,6 +624,7 @@ export class ToWire {
         parent_tool_use_id: null,
         session_id: this.sessionId,
       });
+      out.push(...this.closedMain(item.id));
     }
     return out;
   }
@@ -682,6 +711,7 @@ export class ToWire {
       open = { toolUseId: `toolu_${item.id}`, ...call };
       this.toolCalls.set(item.id, open);
       if (item.nativeItemRef?.nativeId) this.toolByNative.set(item.nativeItemRef.nativeId, open);
+      if (!TERMINAL_ITEM.has(item.status)) this.mainOpen.set(item.id, backgroundEntry(item, call, open.toolUseId));
       out.push({
         type: 'assistant',
         message: { id: `msg_${item.id}`, role: 'assistant', model: this.opts.model, content: [{ type: 'tool_use', id: open.toolUseId, name: open.name, input: open.input }] },
@@ -698,8 +728,33 @@ export class ToWire {
         parent_tool_use_id: null,
         session_id: this.sessionId,
       });
+      out.push(...this.closedMain(item.id, isError ? 'failed' : 'completed'));
     }
     return out;
+  }
+
+  /** A main-thread call ended: off the open list, and off the roster when a past turn left it
+   *  running (the roster shrinks: the server owes the turn its notification opens). */
+  private closedMain(itemId: string, status?: 'completed' | 'failed'): WireFrame[] {
+    this.mainOpen.delete(itemId);
+    const entry = this.background.get(itemId);
+    if (!entry) return [];
+    this.background.delete(itemId);
+    // A shell's end, as the CLI reports one (a sub-agent's card already sent its own).
+    const note: WireFrame[] = status && entry.task_type !== 'local_agent'
+      ? [{ type: 'system', subtype: 'task_notification', task_id: entry.task_id, status, summary: entry.description.split('\n')[0]!.slice(0, 200), session_id: this.sessionId }]
+      : [];
+    return [...note, this.rosterFrame()];
+  }
+
+  /** The roster as Claude's CLI sends it (`system:background_tasks_changed`); empty is a value. */
+  private rosterFrame(): WireFrame {
+    return { type: 'system', subtype: 'background_tasks_changed', tasks: [...this.background.values()], session_id: this.sessionId };
+  }
+
+  /** What still runs in the background (the roster), for tests and the bridge. */
+  get backgroundCount(): number {
+    return this.background.size;
   }
 
   private streamingText(item: Extract<TurnItem, { type: 'assistant_message' | 'reasoning' }>): WireFrame[] {
@@ -858,17 +913,25 @@ export class ToWire {
     const failure = event.status === 'failed' ? event.failure : null;
     // A usage-limit refusal (T3 `failure.class === 'usage_limit'`): the server's switch reads it
     // like Claude's refusal frame, with the reset T3 knows (plan r5 §4d "Limit detection").
-    const kind = this.opts.tool === 'antigravity' ? antigravityFailureKind(failure?.message ?? '') : null;
-    const quota = ok && this.opts.tool === 'antigravity' ? antigravityQuotaReply(this.lastAssistantText, now) : null;
+    const agy = this.opts.tool === 'antigravity';
+    const kind = agy ? antigravityFailureKind(failure?.message ?? '') : null;
+    const quota = ok && agy ? antigravityQuotaReply(this.lastAssistantText, now) : null;
+    // No server capacity for the model (D5): a reply that IS the sentence, or a failure naming it.
+    // Never a success, never a limit: the stdio bridge marks the model for 15 minutes (C5).
+    const capacity = agy
+      ? (ok ? geminiCapacityReply(this.lastAssistantText, this.opts.model) : kind === 'capacity' ? { model: GEMINI_CAPACITY_RE.exec(failure?.message ?? '')?.[1] || this.opts.model } : null)
+      : null;
     // Codex's own refusal sentence counts too, and names the reset when T3 had no snapshot of it.
     const codexText = this.opts.tool === 'codex' && failure ? failure.message ?? '' : '';
     const limited = failure?.class === 'usage_limit' || kind === 'limit' || !!quota || isCodexLimitText(codexText);
     const snapshotReset = failure?.class === 'usage_limit' && failure.resetAt ? Date.parse(failure.resetAt) : NaN;
     const limitResetMs = Number.isFinite(snapshotReset) ? snapshotReset : quota?.resetsAtMs ?? codexLimitResetMs(codexText, now) ?? NaN;
+    // A Gemini refusal reply is a turn that did no work: never ok (criterion 5).
+    const refusedReply = ok && (!!quota || !!capacity);
     const result: WireFrame = {
       type: 'result',
-      subtype: ok ? 'success' : 'error_during_execution',
-      is_error: !ok,
+      subtype: ok && !refusedReply ? 'success' : 'error_during_execution',
+      is_error: !ok || refusedReply,
       result: ok ? this.lastAssistantText : failure?.message ?? (event.status === 'interrupted' ? 'Interrupted' : event.status),
       ...(event.status === 'interrupted' || event.status === 'cancelled' ? { terminal_reason: 'aborted' } : {}),
       num_turns: 1,
@@ -879,6 +942,7 @@ export class ToWire {
       dc_tool: this.opts.tool,
       ...(this.turnUsage ? { dc_turn_usage: this.turnUsage } : {}),
       ...(limited ? { dc_limit: { resetsAtMs: Number.isFinite(limitResetMs) ? limitResetMs : null } } : {}),
+      ...(capacity ? { dc_capacity: { model: capacity.model } } : {}),
       ...(kind === 'signed-out' ? { dc_signed_out: true } : {}),
     };
     if (holding) {
@@ -887,6 +951,14 @@ export class ToWire {
       return out;
     }
     this.heldResult = null;
+    // A finished turn's calls still open run on past it (a Codex background terminal ends later
+    // and its end opens a new turn; Antigravity runs a sub-agent on): that is the roster, sent
+    // before the result as Claude's CLI does. A stopped or failed turn's calls are cut with it.
+    if (ok && this.mainOpen.size) {
+      for (const [id, entry] of this.mainOpen) this.background.set(id, entry);
+      out.push(this.rosterFrame());
+    }
+    this.mainOpen.clear();
     out.push(result);
     this.turnOpen = false;
     return out;

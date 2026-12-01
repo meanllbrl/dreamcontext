@@ -54,6 +54,8 @@ describe('a Plan chat question carries the plan', () => {
     expect(PLAN_SUMMARY_REFUSAL).toContain("FIRST question's description");
     expect(PLAN_SUMMARY_REFUSAL).toContain('problem in one sentence');
     expect(PLAN_SUMMARY_REFUSAL).toContain('above the question');
+    // The Telegram message opens each option on its cost (telegram-soru-okunur D6).
+    expect(PLAN_SUMMARY_REFUSAL).toContain("Each option's description starts with its cost in one short sentence");
     // It never pointed off itself: the off-card gate alone let it through.
     expect(offCardQuestionFrame(frame(BARE))).toBeNull();
   });
@@ -86,6 +88,7 @@ describe('a Plan chat question carries the plan', () => {
     expect(brief).toContain('**Every card you ask carries the plan**');
     expect(brief).toMatch(/first question's\s+`description` opens with the problem in one sentence/);
     expect(brief).toMatch(/a tool with no description: those lines above the question/);
+    expect(brief).toMatch(/each option's\s+`description` starts with its cost in one short sentence/);
     expect(modeBriefing('develop', { worktreeAllowed: false })).not.toContain('Every card you ask carries the plan');
   });
 });

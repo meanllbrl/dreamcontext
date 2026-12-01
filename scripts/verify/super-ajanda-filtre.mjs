@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { markAnnouncementsSeen, isFirstRead403 } from './lib/measure.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-super-ajanda-filtre-${process.pid}`);
@@ -311,7 +311,17 @@ async function inOthersPile(page, groupId, ids) {
 }
 
 // ─── the flow ───────────────────────────────────────────────────────────────────────────
-const agendaCard = (page) => page.locator('[data-testid="super-container"][data-kind="agenda"]');
+// The agenda is the Today column of the Super page (no stage card since the Today job). Its
+// sections Up next, Later, Done today and From earlier days start closed: open them before a row is read.
+const agendaCard = (page) => page.locator('.today-col');
+async function openSections(page) {
+  for (let i = 0; i < 6; i++) {
+    const closed = agendaCard(page).locator('[data-testid^="super-agenda-section-"][data-closed="true"] .today-sec-h').first();
+    if (!(await closed.count())) return;
+    await closed.click();
+    await page.waitForTimeout(150);
+  }
+}
 // The pad line itself (data-kind note), never the "Your message" row of the turn that noted it.
 const rowWith = (page, text) => agendaCard(page).locator('[data-testid="super-agenda-row"][data-kind="note"]').filter({ hasText: text }).first();
 const chip = (page) => centre(page).locator('[data-testid="super-thread-chip"]');
@@ -338,8 +348,26 @@ async function pressRow(page, text) {
   // Pressed with the focus elsewhere (a real press from the stage); the hover strip sits over the
   // row's right end, so the press lands on the words.
   await page.evaluate(() => document.activeElement?.blur?.());
+  await openSections(page);
   await rowWith(page, text).locator('.super-agenda-name').click({ position: { x: 8, y: 6 } });
   await page.waitForTimeout(700);
+}
+// ajanda-baglar (owner 2026-11-26): a line links ONLY the message it is about, named by --origin,
+// never the turn's message by default. The two messages the lines are about are plain owner messages.
+const ABOUT_A = 'Please turn the Telegram bot replies into rich cards';
+const ABOUT_B = 'Please split the board export for the phone';
+/** The server's message ref (src/lib/super/types.ts msgRef): FNV-1a of the trimmed words. */
+function msgRef(text) {
+  let h = 0x811c9dc5;
+  const t = (text ?? '').trim();
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return (h % 2_176_782_336).toString(36).padStart(6, '0');
+}
+async function noteAbout(page, line, about) {
+  await sayToSuper(page, about);
+  await until(page, async () => reports().some((r) => r.kind === 'owner' && r.text.includes(about)), 30000);
+  await page.waitForTimeout(1200);
+  return superVerb(page, `note add now ${line} --origin ${msgRef(about)}`);
 }
 const LINE_A = 'Telegram bots move to rich cards';
 const LINE_B = 'Board export splits for the phone';
@@ -367,7 +395,8 @@ async function flow(pw, base) {
   const videoT0 = Date.now();
   await markAnnouncementsSeen(context, base).catch(() => {});
   const page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[desk] ${m.text()}`); });
+  // The Super stage's first-read offer is owner-key only: a plain browser gets 403 (lib/super-scratch watchPage allows it too).
+  page.on('console', (m) => { if (m.type() === 'error' && !isFirstRead403(m)) errors.push(`[desk] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[desk] ${e}`));
   await openChat(page, base);
   ok('a chat opens', await until(page, async () => (await page.locator('.chat-cmp-input:visible').count()) > 0));
@@ -381,23 +410,23 @@ async function flow(pw, base) {
   await settle(page);
 
   console.log('\n── lines linked in his turns');
-  const a = await superVerb(page, `note add now ${LINE_A}`);
+  const a = await noteAbout(page, LINE_A, ABOUT_A);
   ok('line A noted in his turn', a.status === 0, a.out);
   await sayToSuper(page, 'LONG');
   await until(page, async () => reports().some((r) => r.kind === 'owner' && r.text === 'LONG'), 30000);
   await page.waitForTimeout(1500);
-  const b = await superVerb(page, `note add now ${LINE_B}`);
+  const b = await noteAbout(page, LINE_B, ABOUT_B);
   ok('line B noted in his turn', b.status === 0, b.out);
-  if (!(record().containers ?? []).some((k) => k.kind === 'agenda')) await owner(page, { agenda: 'open' });
-  ok('the agenda is a card on the stage', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
+  ok('the agenda is the Today column of the page', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
   await settle(page);
-  if ((await agendaCard(page).getAttribute('data-size')) !== 'large') await setSize(page, 'large');
-  ok('line A is on the agenda', await until(page, async () => (await rowWith(page, LINE_A).count()) === 1, 15000));
+  await until(page, async () => (await agendaCard(page).locator('[data-testid^="super-agenda-section-"]').count()) > 0, 15000);
+  await openSections(page);
+  ok('line A is on the agenda', await until(page, async () => { await openSections(page); return (await rowWith(page, LINE_A).count()) === 1; }, 15000));
   // The owner's own line, added with the agenda's +: no turn noted it (the empty state's line).
   // The + box is the Mac shell's (this page is a browser), so the line goes in through the same
   // owner route with the shell's key; the page's own fetch carries the same-origin headers.
   const added = await page.evaluate(async ([text, v, key]) => (await fetch('/api/super/pad/add', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dreamcontext-Vault': v, 'X-Dreamcontext-Owner-Key': key }, body: JSON.stringify({ text }) })).status, [LINE_C, VAULT, KEY]);
-  ok('line C (his own) is on the agenda', added === 200 && await until(page, async () => (await rowWith(page, LINE_C).count()) === 1, 10000), `status ${added}`);
+  ok('line C (his own) is on the agenda', added === 200 && await until(page, async () => { await openSections(page); return (await rowWith(page, LINE_C).count()) === 1; }, 10000), `status ${added}`);
 
   for (const scheme of ['dark', 'light']) {
     console.log(`\n── ${scheme}`);
@@ -420,8 +449,8 @@ async function flow(pw, base) {
     const chipText = await chip(page).innerText();
     ok(`${scheme}: the strip names the line and a count`, chipText.includes(LINE_A) && /\d+\s+(messages|mesaj)/.test(chipText), chipText);
     const filtered = await transcriptText(page);
-    ok(`${scheme}: only the thread is drawn (no long reply, no line B turn)`, !filtered.includes('Line 1 of a long report') && !filtered.includes('note add now Board'), filtered.slice(0, 400));
-    ok(`${scheme}: the thread holds the message that noted it`, filtered.includes(`note add now ${LINE_A}`), filtered.slice(0, 400));
+    ok(`${scheme}: only the thread is drawn (no long reply, no line B turn)`, !filtered.includes('Line 1 of a long report') && !filtered.includes(ABOUT_B), filtered.slice(0, 400));
+    ok(`${scheme}: the thread holds the message the line is about`, filtered.includes(ABOUT_A), filtered.slice(0, 400));
     ok(`${scheme}: the row stays highlighted`, (await rowWith(page, LINE_A).getAttribute('data-thread')) === 'on');
     // Owner 2026-11-17: the strip alone says it; the composer gets no chip of its own.
     ok(`${scheme}: the composer stays empty (no About chip)`, !(await draft(page)).includes('Telegram') && (await centre(page).locator('.chat-cmp-hl-ref').count()) === 0, await draft(page));
@@ -550,16 +579,22 @@ async function flow(pw, base) {
   // The press filters at once; the strip's line name opens the detail, Done is there.
   await pressRow(page, LINE_A);
   ok('the press filters at once', (await chip(page).count()) === 1);
+  // The press already opened the inline detail: close it, so the strip's line name is what opens it again.
+  await page.getByTestId('today-detail').getByTestId('super-agenda-detail-close').click();
+  ok('the detail closes with its ✕ (the filter stays)', await until(page, async () => (await page.getByTestId('today-detail').count()) === 0, 3000) && (await chip(page).count()) === 1);
   await chip(page).getByTestId('super-thread-label').hover();
   await chip(page).getByTestId('super-thread-label').click();
-  ok('the strip\'s line name opens the line\'s detail', await until(page, async () => (await page.getByTestId('super-agenda-detail-float').count()) === 1, 3000));
-  const det = page.getByTestId('super-agenda-detail-float');
+  // The Today column draws a line's detail inline under the row (it opens with the filter), never floating.
+  ok('the line\'s detail is open under its row', await until(page, async () => (await page.getByTestId('today-detail').count()) === 1, 3000));
+  const det = page.getByTestId('today-detail');
   ok('Done is in the detail', (await det.getByTestId('super-agenda-detail-done').count()) === 1);
   await page.waitForTimeout(500);
   await shot(page, 'final-1-detail.png');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   if (await chip(page).count()) await chip(page).getByTestId('super-thread-clear').click();
+  // The inline detail has no Escape of its own: close it so it does not push the rows below.
+  if (await page.getByTestId('today-detail').count()) await page.getByTestId('today-detail').getByTestId('super-agenda-detail-close').click();
   await page.emulateMedia({ colorScheme: 'dark' });
 
   console.log('\n── the row that filters stays selected (owner 2026-11-17), 1440 light, clip');
@@ -689,7 +724,7 @@ async function flow(pw, base) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await page.mouse.move(5, 5);
     await page.waitForTimeout(400);
-    const rows = await rowLayout(page, '[data-testid="super-container"][data-kind="agenda"]');
+    const rows = await rowLayout(page, '.today-col');
     const wide = rows.filter((r) => r.size !== 'small' && r.size !== 'medium');
     ok(`1440 ${scheme}: every row with chips gives the words the whole row, chips below`, wide.length > 0 && wide.every((r) => r.ratio >= 0.9 && r.metaBelow), JSON.stringify(rows));
     const box = await agendaCard(page).boundingBox();
@@ -699,34 +734,14 @@ async function flow(pw, base) {
   }
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
 
-  console.log('\n── sizes');
-  if (await setSize(page, 'medium')) {
-    // Medium shows one group at a time: line A is the Super's, under "On it".
-    await agendaCard(page).getByTestId('super-agenda-filter-onit').click();
-    await pressRow(page, LINE_A);
-    ok('medium: the press filters', (await chip(page).count()) === 1);
-    ok('medium: no floating detail on the press', (await page.getByTestId('super-agenda-detail-float').count()) === 0);
-    await rowWith(page, LINE_A).hover();
-    await page.waitForTimeout(300);
-    ok('medium: the hover holds Ask alone (no Done, no Details)', (await rowWith(page, LINE_A).getByTestId('super-agenda-about').isVisible()) && (await rowWith(page, LINE_A).locator('[data-testid="super-agenda-done"], [data-testid="super-agenda-detail-open"]').count()) === 0);
-    await chip(page).getByTestId('super-thread-label').click();
-    ok('medium: the strip\'s line name opens the detail', await until(page, async () => (await page.getByTestId('super-agenda-detail-float').count()) === 1, 3000));
-    await page.waitForTimeout(400); // the detail's fade-in
-    await shot(page, 'dark-7-medium.png');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
-    if (await chip(page).count()) await chip(page).getByTestId('super-thread-clear').click();
-  } else note('medium size not reachable');
-  // Wide needs a wider window than 1440 (its menu says so).
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.waitForTimeout(1200);
-  if (await setSize(page, 'wide')) {
-    await pressRow(page, LINE_A);
-    ok('wide: the press filters and opens the inline detail', (await chip(page).count()) === 1 && (await agendaCard(page).getByTestId('super-agenda-detail').count()) === 1);
-    await shot(page, 'dark-8-wide.png');
-    await pressRow(page, LINE_A);
-    ok('wide: a second press clears filter and detail', (await chip(page).count()) === 0 && (await agendaCard(page).getByTestId('super-agenda-detail').count()) === 0);
-  } else note('wide size not reachable');
+  console.log('\n── one column size');
+  // The card sizes (medium, wide) are gone with the card: the Today column is one size and draws a
+  // line's detail inline, on with the filter and off with it (the old "wide" behaviour).
+  await pressRow(page, LINE_A);
+  ok('column: the press filters and opens the inline detail', (await chip(page).count()) === 1 && (await agendaCard(page).getByTestId('today-detail').count()) === 1);
+  await shot(page, 'dark-8-column.png');
+  await pressRow(page, LINE_A);
+  ok('column: a second press clears filter and detail', (await chip(page).count()) === 0 && (await agendaCard(page).getByTestId('today-detail').count()) === 0);
 
   console.log('\n── phone 390');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -745,11 +760,12 @@ async function flow(pw, base) {
   } else {
     note('phone: the phone agenda sheet is drawn only on the Mac phone surface; at 390 px in this harness the desktop shell narrows instead');
     // The narrow shell's agenda: its button opens it; the same rows, the same layout.
-    const openAg = page.locator('[data-testid="super-agenda-open"], [data-testid="super-agenda-pill-btn"]').filter({ visible: true });
-    ok('390: the narrow shell offers its agenda', (await openAg.count()) > 0);
+    const openAg = page.locator('.super-page-switch button').filter({ hasText: /Today|Bugün/ });
+    ok('390: the narrow shell offers its agenda (the Today tab)', (await openAg.count()) > 0);
     if (await openAg.count()) {
       await openAg.first().click();
       await page.waitForTimeout(1200);
+      await openSections(page);
       for (const scheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
         await page.waitForTimeout(400);

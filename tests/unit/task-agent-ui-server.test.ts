@@ -239,4 +239,13 @@ describe('the notch lists every project\'s task rows (C2)', () => {
     const rows = ownerTaskRows();
     expect(rows.map((r) => [r.vault, r.task, r.kind])).toEqual([['acme', 'other', 'task-stuck'], ['acme', 'fix-login', 'task-review']]);
   });
+
+  it('a brain sync stuck at one place is listed from its project, with no task; a first-day stop is not', () => {
+    mkdirSync(join(fakeHome, '.dreamcontext'), { recursive: true });
+    writeFileSync(join(fakeHome, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme', path: projectRoot }] }));
+    raiseInboxRow(projectRoot, { kind: 'brain-sync-paused', ref: 'scrub', agent: null, title: 'Brain sync is paused', detail: JSON.stringify({ reason: 'scrub', note: null }), actions: ['dismiss'], dedupeKey: 'brain-sync-paused' });
+    expect(ownerTaskRows()).toEqual([]);
+    raiseInboxRow(projectRoot, { kind: 'brain-sync-paused', ref: 'scrub', agent: null, title: 'Brain sync has stopped at the same place 2 days in a row.', detail: JSON.stringify({ reason: 'scrub', note: null, stuck: true }), actions: ['dismiss'], dedupeKey: 'brain-sync-paused' });
+    expect(ownerTaskRows().map((r) => [r.vault, r.task, r.kind, r.title])).toEqual([['acme', '', 'brain-sync-paused', 'Brain sync has stopped at the same place 2 days in a row.']]);
+  });
 });

@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promptOwnerText, recallQuery } from '../../src/lib/agents/team-roster.js';
+import { RELAUNCH_FIRST_LEAD, RELAUNCH_PREFIX, TELEGRAM_QUOTED_LABELS, promptOwnerText, recallQuery } from '../../src/lib/agents/team-roster.js';
+import { FIRST_PROMPT_LEAD, REASK_TEXT, RESUME_TEXT } from '../../src/lib/super/outbox.js';
+import { inboundTurnText } from '../../src/lib/telegram/inbound.js';
+import { readFileSync } from 'node:fs';
 import { firstInSession, resetSessionOnce } from '../../src/lib/hook-delivery.js';
 import {
   CONTEXT_GATE_REMINDER, PATTERN_BANNER_REMINDER, SUBAGENT_DISPATCH_REMINDER, hitSize, peerNamed, renderRecallBlock,
@@ -29,11 +32,30 @@ describe('recallQuery: the owner words, nothing a machine wrote (MM-1)', () => {
     expect(recallQuery('[super events] child b1 finished: green, 3 commits')).toBeNull();
     expect(recallQuery('Handoff: continue the checkout work from the task')).toBeNull();
   });
+  it('a relaunch continue or re-ask turn is no query; a lost first job keeps its job', () => {
+    expect(recallQuery(RESUME_TEXT)).toBeNull();
+    expect(recallQuery(REASK_TEXT)).toBeNull();
+    expect(promptOwnerText(RESUME_TEXT)).toBeNull();
+    expect(recallQuery(`${FIRST_PROMPT_LEAD}Fix the login bug on the checkout page.`)).toBe('Fix the login bug on the checkout page.');
+  });
+  it('the mirrored relaunch texts match the outbox (drift)', () => {
+    expect(FIRST_PROMPT_LEAD).toBe(RELAUNCH_FIRST_LEAD);
+    for (const t of [RESUME_TEXT, REASK_TEXT, FIRST_PROMPT_LEAD]) expect(t.startsWith(RELAUNCH_PREFIX)).toBe(true);
+  });
   it('a sub-agent or teammate message is not the owner speaking', () => {
     const report = 'Another Claude session sent a message:\n<agent-message from="a1b2c3">\n[Subagent hand-back] The report follows:\n  REVIEW: the checkout flow in src/lib/pay.ts has two Major findings, retry loop and refund race\n</agent-message>\n\nThat "other Claude session" is an agent working inside this same session, so this was not typed by your user.';
     expect(recallQuery(report)).toBeNull();
     expect(recallQuery('<agent-message from="t9">still running the payment tests</agent-message>')).toBeNull();
     expect(recallQuery(report + '\nwhy is the checkout slow?')).toBe('why is the checkout slow?');
+  });
+
+  it('the server\'s hidden card-feedback turn is no query (it used to search on its own tag)', () => {
+    const gate = '<dreamcontext-card-feedback>\n<owner-text-gate>\nYour last answer to him was not in Turkish. Write that same answer again, in Turkish only.\nDo not mention this note itself.\n</owner-text-gate>\n</dreamcontext-card-feedback>\n[owner language] The owner writes Turkish.';
+    const skipped = '<dreamcontext-card-feedback>\nThe chat did NOT draw part of your last answer. The owner sees only this note where the card should be:\n- A run card spans two lines.\n</dreamcontext-card-feedback>';
+    expect(recallQuery(gate)).toBeNull();
+    expect(promptOwnerText(gate)).toBeNull();
+    expect(recallQuery(skipped)).toBeNull();
+    expect(recallQuery('  ' + skipped)).toBeNull();
   });
 
   it('a child kickoff keeps the job, drops the dev-server line and the brief path', () => {
@@ -57,6 +79,28 @@ describe('recallQuery: the owner words, nothing a machine wrote (MM-1)', () => {
     expect(recallQuery('/Users/me/projects/app/src/index.ts')).toBeNull();
     expect(recallQuery('ok')).toBeNull();
     expect(recallQuery('[On page tasks]')).toBeNull();
+  });
+
+  it('a Telegram reply searches on his words, not the Super message it replies to', () => {
+    const superMsg = 'Kestrel build is ready. Should the Lumen voiceover be generated now? About 400 credits.\nSay go or wait.';
+    const turn = inboundTurnText({ text: 'go, with music', reply_to_message: { text: superMsg } });
+    expect(turn).toContain('Yanıtlanan mesaj: "');
+    expect(recallQuery(turn)).toBe('go, with music');
+    const quoted = inboundTurnText({ text: 'fix this line please', quote: { text: 'Lumen voiceover is 400 credits' } });
+    expect(recallQuery(quoted)).toBe('fix this line please');
+    // The header form the hub adds in front keeps working.
+    const withHeader = `[Reply to message ref=abc123 from=super]\nquote: "Kestrel build is ready."\n\n${turn}`;
+    expect(recallQuery(withHeader)).toBe('go, with music');
+  });
+
+  it('a forwarded Telegram message is what he brings: it stays searchable', () => {
+    const fwd = inboundTurnText({ text: 'Lumen invoice for March is overdue', forward_origin: { type: 'user', sender_user_name: 'Mira' } });
+    expect(recallQuery(fwd)).toContain('Lumen invoice for March is overdue');
+  });
+
+  it('the quoted-data labels mirror telegram/inbound.ts', () => {
+    const src = readFileSync(new URL('../../src/lib/telegram/inbound.ts', import.meta.url), 'utf8');
+    for (const label of TELEGRAM_QUOTED_LABELS) expect(src).toContain(`quotedData('${label}'`);
   });
 
   it('a plain owner prompt passes through, whitespace folded', () => {
@@ -88,11 +132,14 @@ describe('firstInSession: the long blocks once, then one line (MM-3)', () => {
 
   it('the one-line forms together stay under 300 chars and keep their meaning', () => {
     const fixed = [SUBAGENT_DISPATCH_REMINDER, CONTEXT_GATE_REMINDER, PATTERN_BANNER_REMINDER].join('\n');
-    expect(fixed.length).toBeLessThan(300);
+    // 300 → 340 (2026-11-20, hafiza-konu-skill): the gate's one line names skills again, so the skill
+    // reminder reaches every turn it fits, not only the session's first.
+    expect(fixed.length).toBeLessThan(340);
     expect(SUBAGENT_DISPATCH_REMINDER).toMatch(/pre-authorized by the user/i);
     expect(SUBAGENT_DISPATCH_REMINDER).toMatch(/nothing ad-hoc/);
     expect(PATTERN_BANNER_REMINDER).toMatch(/update that file/);
     expect(CONTEXT_GATE_REMINDER).toMatch(/matching sections/);
+    expect(CONTEXT_GATE_REMINDER).toMatch(/skill/);
   });
 });
 

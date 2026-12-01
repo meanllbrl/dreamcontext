@@ -4,6 +4,7 @@
  *
  *   ?view=menu-unbound|menu-bound            the Super head ⋯ menu (opened by the script)
  *   ?view=sheet-manager|sheet-nomanager|sheet-connected|bindflow   the bind sheet
+ *   ?view=sheet-real-member &real=1          the guide for member "pusula" against a real server
  *   ?view=member-unbound|member-bound        the member's Telegram section in its profile
  *   ?view=settings-none|settings-ready|settings-alarm   Settings → Telegram (`&browser=1`: a tab)
  *   &real=1 &vault=             no faked routes: /api is proxied to a real server (telegram-manager-real.ts)
@@ -48,6 +49,10 @@ function View() {
         <SuperHeadMenu fresh={{ pending: false, onPress: async () => true }} onTurnOff={() => {}} onAdd={() => {}} />
       </div>
     );
+  }
+  // The guide from a member's profile against the real server (telegram-manager-real.ts).
+  if (view === 'sheet-real-member') {
+    return sheet ? <TelegramBindSheet target="pusula" name="Pusula" onClose={() => setSheet(false)} /> : <p data-testid="sheet-closed">closed</p>;
   }
   if (view.startsWith('sheet-') || view === 'bindflow') {
     return sheet ? <TelegramBindSheet target="super" name={null} onClose={() => setSheet(false)} /> : <p data-testid="sheet-closed">closed</p>;

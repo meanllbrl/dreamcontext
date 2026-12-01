@@ -171,6 +171,8 @@ export interface ModelOption {
   priceIn?: number | null;
   /** This model's own effort levels; absent = the config's list. Empty = it has none. */
   efforts?: string[];
+  /** The exact id an alias row runs today (`opus` -> `claude-opus-5-5`), as the tool said. */
+  resolvedId?: string | null;
 }
 
 export interface ModelConfig {
@@ -185,6 +187,25 @@ export interface ModelConfig {
   defaultEffort: string;
   /** This list is the pane's own tool's (Codex), not Claude's fallback. */
   isToolList?: boolean;
+  /** The account this list is of ('' or absent = the account new chats start on). */
+  account?: string;
+  /** When the tool last named this list (ms); null = offline list. */
+  asOf?: number | null;
+  source?: 'tool' | 'tool-cache' | 'build';
+  /** Each model's own effort levels, as the tool lists them (D10). */
+  modelEfforts?: Record<string, string[]>;
+}
+
+/**
+ * The model choices a settings picker offers (D11): the served list's ids when it has arrived,
+ * else the build's constant (first paint only). A SAVED value the list no longer offers is kept
+ * and shown by name (D9), never dropped.
+ */
+export function servedModelChoices(config: ModelConfig | undefined, fallback: readonly string[], saved = '', pick: (m: ModelOption) => string | null = (m) => m.id): string[] {
+  const served = config && config !== FALLBACK_MODEL_CONFIG ? config.models.map(pick).filter((x): x is string => !!x) : [];
+  const ids = served.length ? [...new Set(served)] : [...fallback];
+  if (saved && !ids.includes(saved)) ids.push(saved);
+  return ids;
 }
 
 /** Used only until the real config arrives (or if the CLI can't be read) — deliberately
@@ -409,9 +430,18 @@ export interface ContextBand {
   frac: number;
 }
 
-export function contextBands(used: number, limit: number): ContextBand[] {
+/** The two edges a pane's `context_handoff` frame carries (a Super child's are 250k / 400k), or
+ *  the mirrored human pair when the frame has not arrived or is malformed. */
+export function bandEdgesOf(state: { nudgeAt?: unknown; hardAt?: unknown } | null | undefined): readonly number[] {
+  const a = state?.nudgeAt;
+  const b = state?.hardAt;
+  if (typeof a === 'number' && typeof b === 'number' && Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > a) return [a, b];
+  return CONTEXT_BAND_EDGES;
+}
+
+export function contextBands(used: number, limit: number, bandEdges: readonly number[] = CONTEXT_BAND_EDGES): ContextBand[] {
   const keys: ContextBandKey[] = ['calm', 'caution', 'danger'];
-  const edges = [0, ...CONTEXT_BAND_EDGES.filter((e) => e < limit), limit];
+  const edges = [0, ...bandEdges.filter((e) => e < limit), limit];
   const out: ContextBand[] = [];
   for (let i = 0; i < edges.length - 1; i++) {
     const from = edges[i];

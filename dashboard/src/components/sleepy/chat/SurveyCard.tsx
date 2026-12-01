@@ -17,9 +17,11 @@ import {
 } from './surveyAnswers';
 import { markSurveyDraftSent, readSurveyDraft, surveyDraftOwner, writeSurveyDraft } from './surveyDrafts';
 import { RECONNECT_CHIP_DELAY_MS } from './reconnectChip';
+import { descriptionHtml } from './surveyDescription';
 import { recordPhoneEvent } from '../../../lib/phoneConnLog';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
 import { useI18n, useOwnerCardT } from '../../../context/I18nContext';
+import { AgentAvatar } from '../../agents/AgentAvatar';
 
 /**
  * AskUserQuestion, state 5 — a card built to be answered COLD.
@@ -82,19 +84,50 @@ export type SurveyHost = Pick<ChatSession, 'answer' | 'answerQuestion'>;
 /** The answered card: what was asked about, and what was chosen (or that it was sent back as
  *  unclear). Also what the Super Agent's chat draws where the owner's answer to its question
  *  sits in the transcript (super/SuperQuestionCard.tsx), so both read the same. */
-export function SurveyReceipt({ title, unclear, already, values }: { title?: string; unclear: boolean; already?: boolean; values: readonly string[] }) {
+export function SurveyReceipt({ title, unclear, already, values, asker }: { title?: string; unclear: boolean; already?: boolean; values: readonly string[]; asker?: SurveyAsker }) {
   const t = useOwnerCardT();
+  const { vault: projectName } = useVaultId();
+  // ONE quiet line, no frame (D9): who asked, what he chose, and what it was about.
+  const who = asker?.name || projectName || '';
+  const said = already
+    ? t('chat.survey.receiptAlready')
+    : unclear
+    ? t('chat.survey.receiptUnclear')
+    : t('chat.survey.receiptChose').replace('{values}', values.join(', ') || '—');
   return (
     <div className="chat-surveycard" data-state="submitted">
-      {title && <div className="chat-surveycard-context"><span className="chat-surveycard-context-label">{t('chat.survey.context')}</span>{title}</div>}
-      <div className="chat-surveycard-receipt">
+      <div className="chat-surveycard-receipt" title={[who, said, title].filter(Boolean).join(' · ')}>
         <span className="chat-surveycard-receipt-check" aria-hidden>{unclear || already ? '↺' : '✓'}</span>
-        <span>{already
-          ? t('chat.survey.receiptAlready')
-          : unclear
-          ? t('chat.survey.receiptUnclear')
-          : t('chat.survey.receiptChose').replace('{values}', values.join(', ') || '—')}</span>
+        {who && <span className="chat-surveycard-receipt-who">{who}</span>}
+        {who && <span className="chat-surveycard-sep" aria-hidden>·</span>}
+        <span className="chat-surveycard-receipt-said">{said}</span>
+        {title && <span className="chat-surveycard-sep" aria-hidden>·</span>}
+        {title && <span className="chat-surveycard-receipt-about">{title}</span>}
       </div>
+    </div>
+  );
+}
+
+/** Who asks, when it is not the project: a team member (MemberAskCard), drawn with its face and
+ *  an Open that brings its thread. */
+export interface SurveyAsker { name: string; slug?: string; hasPhoto?: boolean; onOpen?: () => void }
+
+/** The card's one head line (D3): pink dot · who asks · what about, and for a member its Open. */
+function HeadLine({ who, asker, about, pill }: { who: string; asker?: SurveyAsker; about: string; pill?: React.ReactNode }) {
+  const { t } = useI18n();
+  return (
+    <div className="chat-surveycard-headline">
+      <span className="chat-surveycard-waitdot" aria-hidden />
+      {asker && <AgentAvatar slug={asker.slug ?? ''} title={asker.name} hasPhoto={asker.hasPhoto ?? false} size={18} />}
+      {who && <span className="chat-surveycard-who" data-testid="survey-who">{who}</span>}
+      {who && about && <span className="chat-surveycard-sep" aria-hidden>·</span>}
+      {about && <span className="chat-surveycard-about">{about}</span>}
+      {pill}
+      {asker?.onOpen && (
+        <button type="button" className="chat-surveycard-open" data-testid="super-member-open" disabled={!asker.slug} onClick={asker.onOpen}>
+          {t('owner.answer.open')}
+        </button>
+      )}
     </div>
   );
 }
@@ -103,8 +136,10 @@ export function SurveyReceipt({ title, unclear, already, values }: { title?: str
  *  stage): the card names it in one line, and a click brings it into view. */
 export interface SurveyRead { id: string; title: string; onOpen: () => void }
 
-export function SurveyCard({ item, session, draftKey, connected, reads }: {
+export function SurveyCard({ item, session, draftKey, connected, reads, asker }: {
   item: PendingQuestion;
+  /** A team member asks (MemberAskCard): its face and name replace the project, with its Open. */
+  asker?: SurveyAsker;
   session: SurveyHost & { reconnectSoon?: () => void };
   /** Keep the picks outside the card under this key (a chat pane passes one; hosts that do not
    *  keep today's card-local state). */
@@ -116,6 +151,8 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
   reads?: readonly SurveyRead[];
 }) {
   const { t } = useI18n();
+  // Which project is asking (owner 2026-11-24: a question read as if it came from another project).
+  const { vault: projectName } = useVaultId();
   // An app chat draws no assistant-written HTML (`appChatContext.ts`): the options keep their
   // labels and descriptions, the previews go, and the card says so.
   const htmlOff = useInAppChat();
@@ -165,46 +202,80 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
   const nextGap = firstUnansweredIndex(questions, picks);   // -1 once nothing is left
 
   const pageEls = useRef<Array<HTMLDivElement | null>>([]);
-  const paged = useRef(false);
-  const [viewportH, setViewportH] = useState<number | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  /** The page sliding out, drawn over the viewport only while the height slides (D7). */
+  const [leaving, setLeaving] = useState<{ index: number; dir: 1 | -1 } | null>(null);
+  /** The viewport's height when the page change began. */
+  const fromH = useRef<number | null>(null);
+  /** Ends the running slide at once (a new page change, an unmount). */
+  const endSlide = useRef<(() => void) | null>(null);
 
   /**
-   * The viewport is sized to the ACTIVE page. The track holds every question side by side,
-   * so left alone the card would stand as tall as its TALLEST question and every shorter
-   * page would sit under dead space. Observing the live page keeps the height honest when
-   * the page grows underneath us — a preview frame reporting its height, or a note wrapping
-   * onto a second line.
-   *
-   * No feedback loop: the track is `align-items: flex-start`, so a page's own height never
-   * depends on the height we write onto the viewport.
+   * NO HEIGHT AT REST (D7, owner 2026-11-26: "None of these" was cut off). Only the ACTIVE page
+   * takes layout, so the viewport is as tall as that page by itself, and a page that grows (a
+   * note wrapping, a preview reporting its height, the column reflowing) grows the card. A
+   * measured height lives ONLY while the height slides from the old page's to the new one's,
+   * and every way a slide ends (its transition, a cancelled transition, a fallback timer, a new
+   * page change, an unmount) gives the viewport back to `auto`.
    */
   useLayoutEffect(() => {
-    const el = pageEls.current[current];
-    if (!el) return;
-    // Rounded UP: a fractional page height (a 19.5px line) rounded down clips the last border.
-    const measure = () => setViewportH(Math.ceil(el.getBoundingClientRect().height));
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;    // jsdom / no-RO: height stays auto
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [current, submitted]);
-
-  // Keyboard users must land ON the new question, not keep focus on a Next button that may
-  // have just become disabled. `preventScroll` because this card lives in an auto-scrolling
-  // transcript — focusing must never yank the conversation.
-  useLayoutEffect(() => {
-    if (!paged.current) return;
-    paged.current = false;
-    pageEls.current[current]?.focus({ preventScroll: true });
-  }, [current]);
+    if (!leaving) return undefined;
+    const vp = viewportRef.current;
+    const to = pageEls.current[current];
+    const from = fromH.current;
+    let done = false;
+    let timer = 0;
+    const onEnd = (e: TransitionEvent) => { if (e.target === vp && e.propertyName === 'height') release(); };
+    function release() {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      vp?.removeEventListener('transitionend', onEnd);
+      vp?.removeEventListener('transitioncancel', onEnd);
+      if (vp) { vp.style.height = ''; delete vp.dataset.sliding; }
+      if (endSlide.current === release) endSlide.current = null;
+      setLeaving(null);
+    }
+    endSlide.current = release;
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!vp || !to || from == null || reduce) { release(); return release; }
+    const toH = to.getBoundingClientRect().height;
+    if (Math.abs(toH - from) < 0.5) { release(); return release; }
+    vp.dataset.sliding = '';
+    vp.style.height = `${from}px`;
+    void vp.offsetHeight;   // commit the from-height so the change below transitions
+    vp.style.height = `${toH}px`;
+    vp.addEventListener('transitionend', onEnd);
+    vp.addEventListener('transitioncancel', onEnd);
+    const ms = (parseFloat(getComputedStyle(vp).transitionDuration) || 0) * 1000;
+    timer = window.setTimeout(release, ms + 50);
+    return release;
+  }, [leaving, current]);
+  useEffect(() => () => endSlide.current?.(), []);
 
   const go = (next: number) => {
     const target = Math.max(0, Math.min(total - 1, next));
     if (target === current) return;
-    paged.current = true;
+    endSlide.current?.();
+    fromH.current = viewportRef.current ? viewportRef.current.getBoundingClientRect().height : null;
+    setLeaving({ index: current, dir: target > current ? 1 : -1 });
     setPage(target);
   };
+
+  // Keyboard users must land ON the new question, not keep focus on a Next button that may
+  // have just become disabled (or on the page now sliding out, which is inert). It is in
+  // layout from the first frame of the slide. `preventScroll` because this card lives in an
+  // auto-scrolling transcript — focusing must never yank the conversation.
+  useLayoutEffect(() => {
+    if (!leaving) return;
+    const to = pageEls.current[current];
+    if (!to) return;
+    to.focus({ preventScroll: true });
+    to.dataset.enter = leaving.dir > 0 ? 'next' : 'prev';
+    const clear = () => { delete to.dataset.enter; };
+    to.addEventListener('animationend', clear, { once: true });
+    window.setTimeout(clear, 600);   // an animation that never ran (reduced motion) ends no event
+  }, [leaving, current]);
 
   const waitingLine = (
     <span className="chat-surveycard-waiting" role="status" title={t('chat.survey.waitingDetail')} aria-label={t('chat.survey.waitingDetail')}>
@@ -222,32 +293,39 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
     session.reconnectSoon?.();
   };
 
+  /** Set once an answer was WRITTEN: a second Submit or ⌘↵ in the same tick (before `submitted`
+   *  re-renders the card) sends nothing (C2). A held answer leaves it unset, so Submit stays live. */
+  const sent = useRef(false);
+
   const submit = () => {
-    if (!complete || submitted) return;
+    if (!complete || submitted || sent.current) return;
     if (connected === false) { hold(); return; }
     if (!session.answerQuestion(item.requestId, questions, resolveAnswers(questions, picks), resolveNotes(questions, picks))) { hold(); return; }
     // His answer, on this card, now: the one place a question card says so (lib/ownerAtMac.ts).
     noteOwnerWrote();
+    sent.current = true;
     // Written is not arrived: the picks stay until the turn moves on (surveyDrafts.ts).
     if (draftKey) markSurveyDraftSent(draftKey);
     setSubmitted('answered');
   };
 
   const unclear = () => {
-    if (submitted) return;
+    if (submitted || sent.current) return;
     if (connected === false) { hold(); return; }
     if (!session.answer(item.requestId, { behavior: 'deny', message: unclearMessage(questions, picks) })) { hold(); return; }
     noteOwnerWrote();
+    sent.current = true;
     if (draftKey) markSurveyDraftSent(draftKey);
     setSubmitted('unclear');
   };
 
   /** "Already answered": he said it earlier in the chat; the asker is sent back to his words. */
   const alreadyAnswered = () => {
-    if (submitted) return;
+    if (submitted || sent.current) return;
     if (connected === false) { hold(); return; }
     if (!session.answer(item.requestId, { behavior: 'deny', message: ALREADY_ANSWERED_MESSAGE })) { hold(); return; }
     noteOwnerWrote();
+    sent.current = true;
     if (draftKey) markSurveyDraftSent(draftKey);
     setSubmitted('already');
   };
@@ -272,15 +350,20 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
     if (gap >= 0) go(gap);
   };
 
-  // Keys never fire while the caret is in a text field, where they are ordinary typing.
-  //   ← / →  — page the card, or in the swipe deck: pick the second / first option;
-  //   1-4    — pick that option on the page you are looking at.
+  // The key table (C3). Only a key that started in this card's own DOM counts (not one pressed
+  // inside an open fullscreen preview), and never one inside the more menu.
+  //   ⌘/Ctrl+↵ — anywhere in the card, the text field included: send, or go to what is left;
+  // the rest never fire while the caret is in a text field, where they are ordinary typing:
+  //   ← / →    — page the card, or in the swipe deck: pick the second / first option;
+  //   1-9      — pick that option on the page you are looking at;
+  //   N+1      — (one past the last option) move to the own-answer row, typing nothing.
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!ownEvent(e)) return;
+    if ((e.target as HTMLElement).closest('.chat-surveycard-menu')) return;   // the more menu's own keys
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === 'Enter') { e.preventDefault(); commit(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (!ownEvent(e)) return;   // a key pressed inside an open fullscreen preview
     const tag = (e.target as HTMLElement).tagName;
     if (tag === 'TEXTAREA' || tag === 'INPUT') return;
-    if ((e.target as HTMLElement).closest('.chat-surveycard-menu')) return;   // the more menu's own keys
     const q = questions[current];
     if (swipe && q && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       e.preventDefault();
@@ -290,31 +373,45 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
     if (total > 1 && e.key === 'ArrowRight') { e.preventDefault(); go(current + 1); return; }
     if (total > 1 && e.key === 'ArrowLeft') { e.preventDefault(); go(current - 1); return; }
     const n = Number(e.key);
-    if (!q || (q.kind ?? 'choice') !== 'choice' || !Number.isInteger(n) || n < 1) return;
+    if (!q || (q.kind ?? 'choice') !== 'choice' || !Number.isInteger(n) || n < 1 || n > 9) return;
     if (n <= q.options.length) {
       e.preventDefault();
       setPicks((prev) => togglePick(prev, q, q.options[n - 1].label));
+    } else if (n === q.options.length + 1) {
+      e.preventDefault();
+      pageEls.current[current]?.querySelector<HTMLTextAreaElement>('.chat-surveycard-fieldinput')?.focus({ preventScroll: true });
     }
   };
 
-  if (submitted) return <SurveyReceipt title={item.title} unclear={submitted === 'unclear'} already={submitted === 'already'} values={values} />;
+  // The head line's "what about": the call's title; a lone question's header when it has none.
+  const about = item.title || (total === 1 ? questions[0]?.header ?? '' : '');
+  const who = asker?.name || projectName || '';
+
+  if (submitted) return <SurveyReceipt title={item.title} unclear={submitted === 'unclear'} already={submitted === 'already'} values={values} asker={asker} />;
+
+  // The footer's hint names only a key that works now (C3): before any pick the number keys,
+  // after a pick or a word ⌘↵. Shown on a pointer device while the card has focus (CSS).
+  const cq = questions[current];
+  const cKind = cq?.kind ?? 'choice';
+  const cPick = cq ? pickFor(picks, cq.question) : null;
+  const touched = !!cPick && (cPick.chosen.length > 0 || !!cPick.text.trim() || cKind === 'number');
+  const keysOn = !!cq && cKind === 'choice' && !swipe && !isBoard(cq) && soloPreviewIndex(cq) < 0;
+  const hint = touched
+    ? <span className="chat-surveycard-hint">{complete ? t('chat.survey.hintSubmit') : t('chat.survey.hintContinue')}</span>
+    : keysOn && cq
+    ? <PickHint n={cq.options.length} />
+    : null;
 
   return (
-    <div className={`chat-surveycard${swipe ? ' swipe' : ''}`} onKeyDown={onKeyDown}>
-      {swipe && (
-        <div className="chat-surveycard-head">
-          <span className="chat-surveycard-pill"><span aria-hidden>❓</span> {t('chat.survey.swipe')}</span>
-        </div>
-      )}
+    <div className={`chat-surveycard${swipe ? ' swipe' : ''}`} onKeyDown={onKeyDown} tabIndex={-1}>
+      <HeadLine
+        who={who}
+        asker={asker}
+        about={about}
+        pill={swipe ? <span className="chat-surveycard-pill"><span aria-hidden>❓</span> {t('chat.survey.swipe')}</span> : undefined}
+      />
 
       {previewsOff && <p className="chat-html-off" role="note" data-model-html-off="">{t('appChat.previewsOff')}</p>}
-
-      {item.title && (
-        <div className="chat-surveycard-context">
-          <span className="chat-surveycard-context-label">{t('chat.survey.context')}</span>
-          {item.title}
-        </div>
-      )}
 
       {reads?.map((r) => (
         <button key={r.id} type="button" className="chat-surveycard-read" onClick={r.onOpen} data-card={r.id}>
@@ -324,32 +421,37 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
         </button>
       ))}
 
-      <div
-        className="chat-surveycard-viewport"
-        style={viewportH != null ? { height: viewportH } : undefined}
-      >
-        <div className="chat-surveycard-track" style={{ transform: `translateX(-${current * 100}%)` }}>
+      {/* Only the active page takes layout (D7): an off page is out of flow and hidden; the page
+          sliding out is drawn over the viewport until the height slide ends. */}
+      <div className="chat-surveycard-viewport" ref={viewportRef}>
+        <div className="chat-surveycard-track">
           {questions.map((q, i) => (
             <div
               key={q.question}
               ref={(el) => { pageEls.current[i] = el; }}
               className="chat-surveycard-block chat-surveycard-page"
               tabIndex={-1}
+              data-off={i !== current && leaving?.index !== i ? '' : undefined}
+              data-leave={leaving?.index === i && i !== current ? (leaving.dir > 0 ? 'next' : 'prev') : undefined}
               // An off-screen page still has real controls in it. `inert` is what keeps
               // Tab, the a11y tree and click targets inside the page you can see.
               inert={i !== current}
             >
-              {q.header && <span className="chat-surveycard-helper">{q.header}</span>}
-              <p className="chat-surveycard-title">{q.question}</p>
-              {q.description && <p className="chat-surveycard-desc">{q.description}</p>}
+              {total > 1 && q.header && <span className="chat-surveycard-helper">{q.header}</span>}
+              <p
+                className="chat-surveycard-title"
+                // A text question is answered by typing: a click on it goes to its field.
+                onClick={(q.kind ?? 'choice') === 'text' ? (e) => {
+                  e.currentTarget.parentElement?.querySelector<HTMLTextAreaElement>('.chat-surveycard-fieldinput')?.focus({ preventScroll: true });
+                } : undefined}
+              >{q.question}</p>
+              {q.description && <SurveyDescription text={q.description} />}
               <QuestionBody
                 q={q}
                 picks={picks}
                 swipe={swipe}
                 onPicks={setPicks}
                 onDecide={(label) => decide(q, label)}
-                onCommit={commit}
-                complete={complete}
               />
             </div>
           ))}
@@ -359,24 +461,27 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
       <div className="chat-surveycard-foot">
         {/* One progress signal: the dots (filled = answered, big = here), also the way to jump.
             They hide while the waiting line is drawn beside the buttons, so nothing reflows. */}
-        {total > 1 ? (
-          <div className="chat-surveycard-pager" data-waiting={waiting || undefined}>
-            <div className="chat-surveycard-dots">
-              {questions.map((q, i) => (
-                <button
-                  key={q.question}
-                  type="button"
-                  className={`chat-surveycard-dot${i === current ? ' on' : ''}${isAnswered(q, picks) ? ' done' : ''}`}
-                  aria-label={`${t('chat.survey.questionN').replace('{n}', String(i + 1)).replace('{total}', String(total))}${isAnswered(q, picks) ? ` — ${t('chat.survey.answered')}` : ''}`}
-                  aria-current={i === current || undefined}
-                  onClick={() => go(i)}
-                >
-                  <span className="chat-surveycard-dot-i" aria-hidden />
-                </button>
-              ))}
+        <div className="chat-surveycard-footlead">
+          {total > 1 && (
+            <div className="chat-surveycard-pager" data-waiting={waiting || undefined}>
+              <div className="chat-surveycard-dots">
+                {questions.map((q, i) => (
+                  <button
+                    key={q.question}
+                    type="button"
+                    className={`chat-surveycard-dot${i === current ? ' on' : ''}${isAnswered(q, picks) ? ' done' : ''}`}
+                    aria-label={`${t('chat.survey.questionN').replace('{n}', String(i + 1)).replace('{total}', String(total))}${isAnswered(q, picks) ? ` — ${t('chat.survey.answered')}` : ''}`}
+                    aria-current={i === current || undefined}
+                    onClick={() => go(i)}
+                  >
+                    <span className="chat-surveycard-dot-i" aria-hidden />
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        ) : <span />}
+          )}
+          {!waiting && hint}
+        </div>
 
         <div className="chat-surveycard-actions">
           {waiting && <span className="chat-surveycard-waiting-beside">{waitingLine}</span>}
@@ -453,14 +558,12 @@ function ownEvent(e: React.SyntheticEvent<HTMLElement>): boolean {
   return e.currentTarget.contains(e.target as Node);
 }
 
-function QuestionBody({ q, picks, swipe, onPicks, onDecide, onCommit, complete }: {
+function QuestionBody({ q, picks, swipe, onPicks, onDecide }: {
   q: QuestionSpec;
   picks: SurveyPicks;
   swipe: boolean;
   onPicks: (update: (prev: SurveyPicks) => SurveyPicks) => void;
   onDecide: (label: string) => void;
-  onCommit: () => void;
-  complete: boolean;
 }) {
   const kind = q.kind ?? 'choice';
   const pick = pickFor(picks, q.question);
@@ -488,30 +591,28 @@ function QuestionBody({ q, picks, swipe, onPicks, onDecide, onCommit, complete }
     );
   }
 
-  const field = (
-    <FreeField
-      q={q}
-      value={pick.text}
-      role={kind === 'text' ? 'answer' : textRole(q, picks)}
-      other={!!pick.other}
-      pickedLabel={pick.chosen.join(', ')}
-      onChange={(text) => onPicks((prev) => setText(prev, q, text))}
-      onCommit={onCommit}
-      complete={complete}
-    />
-  );
+  const role = kind === 'text' ? 'answer' : textRole(q, picks);
+  const fieldProps = {
+    q,
+    value: pick.text,
+    role,
+    other: !!pick.other,
+    pickedLabel: pick.chosen.join(', '),
+    onChange: (text: string) => onPicks((prev) => setText(prev, q, text)),
+  } as const;
 
-  if (kind === 'text') return field;
+  if (kind === 'text') return <FreeField {...fieldProps} />;
 
   if (swipe) {
     return (
       <>
         <SwipeFace q={q} chosen={pick.chosen[0]} onDecide={onDecide} />
-        {field}
+        <FreeField {...fieldProps} />
       </>
     );
   }
 
+  // A choice question: the options as rows, and his own answer as the LAST row (D5), one list.
   const rows = (indexes: readonly number[], lettered: boolean) => (
     <OptionRows
       q={q}
@@ -519,6 +620,15 @@ function QuestionBody({ q, picks, swipe, onPicks, onDecide, onCommit, complete }
       lettered={lettered}
       chosen={pick.chosen}
       onToggle={(label) => onPicks((prev) => togglePick(prev, q, label))}
+    />
+  );
+  // The own row's key: one past the last option (it moves the caret there), ✎ once it is a note
+  // on a pick, nothing past 9 or where the options wear letters.
+  const own = (lettered: boolean) => (
+    <FreeField
+      {...fieldProps}
+      row
+      cap={role === 'note' ? '✎' : lettered || q.options.length + 1 > 9 ? '' : String(q.options.length + 1)}
     />
   );
   const plain = q.options.flatMap((o, i) => (o.preview ? [] : [i]));
@@ -542,8 +652,10 @@ function QuestionBody({ q, picks, swipe, onPicks, onDecide, onCommit, complete }
             />
           ) : null))}
         </div>
-        {plain.length > 0 && <div className="chat-surveycard-options">{rows(plain, true)}</div>}
-        {field}
+        <div className="chat-surveycard-options">
+          {plain.length > 0 && rows(plain, true)}
+          {own(true)}
+        </div>
       </>
     );
   }
@@ -556,24 +668,37 @@ function QuestionBody({ q, picks, swipe, onPicks, onDecide, onCommit, complete }
         <SoloPreview letter={optionLetter(solo)} label={o.label} preview={o.preview as string} />
         <div className="chat-surveycard-options">
           {rows(q.options.map((_, i) => i), true)}
+          {own(true)}
         </div>
-        {field}
       </>
     );
   }
 
   return (
-    <>
-      <div className="chat-surveycard-options">
-        {rows(q.options.map((_, i) => i), false)}
-      </div>
-      {field}
-    </>
+    <div className="chat-surveycard-options">
+      {rows(q.options.map((_, i) => i), false)}
+      {own(false)}
+    </div>
   );
 }
 
-/** Options as rows. `lettered`: the card also shows a preview naming options by letter, so each
- *  row wears its letter where the radio mark would be. */
+/** "Pick with 1 2 3, or type": the number keys of this page, in the footer (C3). */
+function PickHint({ n }: { n: number }) {
+  const { t } = useI18n();
+  const [before, after = ''] = t('chat.survey.pickHint').split('{keys}');
+  const keys = Array.from({ length: Math.min(n, 9) }, (_, i) => i + 1);
+  return (
+    <span className="chat-surveycard-hint">
+      {before}
+      {keys.map((k, i) => <span key={k}>{i > 0 ? ' ' : ''}<kbd>{k}</kbd></span>)}
+      {after}
+    </span>
+  );
+}
+
+/** Options as rows, each led by its key-cap: the number that picks it, which is also the mark
+ *  of a pick (D4). `lettered`: the card also shows a preview naming options by letter, so each
+ *  row wears its letter instead. */
 function OptionRows({ q, indexes, lettered, chosen, onToggle }: {
   q: QuestionSpec;
   indexes: readonly number[];
@@ -597,15 +722,12 @@ function OptionRows({ q, indexes, lettered, chosen, onToggle }: {
             {lettered ? (
               <span className="chat-surveycard-tile-letter" aria-hidden>{on ? '✓' : optionLetter(i)}</span>
             ) : (
-              <span className={`chat-surveycard-opt-mark${q.multiSelect ? ' box' : ' radio'}`} aria-hidden>
-                {on ? (q.multiSelect ? '✓' : '●') : ''}
-              </span>
+              <span className={`chat-surveycard-key${q.multiSelect ? ' multi' : ''}`} aria-hidden>{i < 9 ? i + 1 : ''}</span>
             )}
             <span className="chat-surveycard-opt-body">
               <span className="chat-surveycard-opt-title">{o.label}</span>
               {o.description && <span className="chat-surveycard-opt-desc">{o.description}</span>}
             </span>
-            <span className="chat-surveycard-opt-key" aria-hidden>{i + 1}</span>
           </button>
         );
       })}
@@ -661,28 +783,21 @@ function SoloPreview({ letter, label, preview }: { letter: string; label: string
 /**
  * The always-on text field. Its placeholder says what the text will MEAN — a note on the
  * pick, or the answer itself — so the one field never reads as ambiguous. It grows only as
- * the user types past a line; a click never resizes it.
+ * the user types past a line; a click never resizes it. On a choice question it is the LAST
+ * ROW of the options (`row`), led by a key-cap like theirs. ⌘↵ is the card's, not the field's
+ * (one handler, one answer: C2).
  */
-function FreeField({ q, value, role, other, pickedLabel, onChange, onCommit, complete }: {
+function FreeField({ q, value, role, other, pickedLabel, onChange, row = false, cap = '' }: {
   q: QuestionSpec;
   value: string;
   role: 'note' | 'answer';
   other: boolean;
   pickedLabel: string;
   onChange: (text: string) => void;
-  onCommit: () => void;
-  complete: boolean;
+  row?: boolean;
+  cap?: string;
 }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
-  // Auto-grow to the content, from one line. Measured in a layout effect so the new height
-  // lands in the same frame as the keystroke that needed it.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
-
   const { t } = useI18n();
   const placeholder = role === 'note'
     ? t('chat.survey.noteOn').replace('{pick}', pickedLabel)
@@ -692,8 +807,41 @@ function FreeField({ q, value, role, other, pickedLabel, onChange, onCommit, com
         ? (q.multiSelect && pickedLabel ? t('chat.survey.ownNextTo').replace('{pick}', pickedLabel) : t('chat.survey.own'))
         : t('chat.survey.none'));
 
+  // Auto-grow to what it SHOWS, from one line: the text, or while empty the placeholder (a
+  // note's placeholder names the pick and can wrap; owner 2026-11-26, nothing cut off). Measured
+  // in a layout effect so the height lands in the frame that needed it, and again when the
+  // field's width changes (the column reflowing).
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const fit = () => {
+      const empty = el.value === '';
+      if (empty) el.value = el.placeholder;   // measured, then put back in the same frame
+      el.style.height = 'auto';
+      const h = el.scrollHeight;
+      if (empty) el.value = '';
+      el.style.height = `${h}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    let width = el.getBoundingClientRect().width;
+    const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width;
+      if (Math.abs(w - width) < 0.5) return;
+      width = w;
+      fit();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value, placeholder]);
+
   return (
-    <div className="chat-surveycard-field">
+    <div
+      className={`chat-surveycard-field${row ? ' chat-surveycard-own' : ''}`}
+      // A click anywhere on the row (its key-cap, its padding) puts the caret in it.
+      onMouseDown={row ? (e) => { if (e.target !== ref.current) { e.preventDefault(); ref.current?.focus({ preventScroll: true }); } } : undefined}
+    >
+      {row && <span className="chat-surveycard-key own" aria-hidden>{cap}</span>}
       <textarea
         ref={ref}
         className="chat-surveycard-fieldinput"
@@ -702,12 +850,68 @@ function FreeField({ q, value, role, other, pickedLabel, onChange, onCommit, com
         placeholder={placeholder}
         aria-label={(role === 'note' ? t('chat.survey.noteAria') : t('chat.survey.ownAria')).replace('{q}', q.question)}
         onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); onCommit(); }
-        }}
       />
-      {value.trim() && (
-        <span className="chat-surveycard-fieldhint">{complete ? t('chat.survey.hintSubmit') : t('chat.survey.hintContinue')}</span>
+    </div>
+  );
+}
+
+/** A description taller than this many lines folds. */
+const FOLD_OVER_LINES = 4;
+// Folded, it shows three lines (cards.css: max-height 3 x 22px).
+
+/**
+ * The question's "why" as light markdown (paragraphs, real lists, bold, code), folded to three
+ * lines with a "Show more" when it is long (owner 2026-11-26: an unformatted wall under the
+ * question is hard to read). Measured in a layout effect so the fold lands in the frame that
+ * needs it, and again when the card's width changes.
+ */
+function SurveyDescription({ text }: { text: string }) {
+  const { t } = useI18n();
+  const html = useMemo(() => descriptionHtml(text), [text]);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const line = parseFloat(getComputedStyle(el).lineHeight) || 22;
+      // scrollHeight is the full content height, folded or not.
+      setLong(el.scrollHeight > line * FOLD_OVER_LINES + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    let width = el.getBoundingClientRect().width;
+    const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width;
+      if (Math.abs(w - width) < 0.5) return;
+      width = w;
+      measure();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [html]);
+
+  const folded = long && !open;
+  return (
+    <div className="chat-surveycard-descwrap">
+      <div
+        ref={ref}
+        className="chat-surveycard-desc"
+        data-folded={folded ? '' : undefined}
+        // Sanitized by descriptionHtml (light markdown's tags only).
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {long && (
+        <button
+          type="button"
+          className="chat-surveycard-descmore"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? t('chat.survey.showLess') : t('chat.survey.showMore')}
+        </button>
       )}
     </div>
   );

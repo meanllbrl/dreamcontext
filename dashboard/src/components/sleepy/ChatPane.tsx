@@ -1,37 +1,40 @@
 import { appendActionText } from './chat/appendActionText';
+import { shownQuestion } from '../../lib/questionText';
 import { useEmbed } from '../embed/embedMode';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { GoalLivePanel } from './GoalLivePanel';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
+import { readAgentSettings, onAgentSettings } from '../../lib/agentSettings';
+import { shownContextHandoff } from '../../lib/chatProtocol';
 import { useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
 import { CouncilLivePanel } from './CouncilLivePanel';
 import { agentFileUrl } from '../../api/client';
 import { useApi, useVaultId } from '../../context/VaultContext';
-import { useAgentGoalLive, useHeadlessTeammates, useTaskProgress } from '../../hooks/useAgentCapabilities';
+import { useAgentGoalLive, useHeadlessTeammates, useRuntimeTools, useTaskProgress } from '../../hooks/useAgentCapabilities';
+import { busyNote, isDefaultTool, missingTitle, toolLabel } from '../../lib/runtimeTools';
 import { normalizeGoalLive } from '../../lib/goalLive';
 import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import type { ModelConfig } from '../../lib/agentComposer';
 import type { ChatMode } from '../../lib/chatModes';
-import type { ChatAgentPick, ToolPick } from './chat/ComposerMenus';
+import type { ToolPick } from './chat/ComposerMenus';
 import { isJudgeRole } from '../../lib/agentRoles';
 import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
   classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
   nextFirstShown, splitWindow, anchorHoldCorrection, WINDOW_REVEAL_PX, shouldAutoReveal, revealPath,
-  remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem, MIN_TOOL_RUN,
+  remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
   countCards, headForCards, noticeCut, WINDOW_TAIL_CARDS, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
   isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf,
   type SubAgentRun, type ScrollIntent, type RunSegment, type CardWindow,
 } from './chat/chatEntities';
-import { isDreamcontextCommand, teamDoneRepeats, teamDoneText } from './chat/dreamCommand';
+import { teamDoneRepeats, teamDoneText } from './chat/dreamCommand';
 import { isQuestOnlyCommand, stepStretches, type StretchProbe } from './chat/toolAction';
 import { chatLineage, deriveChatQuest, questTaskSlug, partyBatches, type Party } from './chat/questModel';
 import { ChatQuestBar } from './chat/ChatQuestBar';
 import { ItemView } from './chat/TranscriptItem';
 import { feedGroups, feedMarks, feedRunWorking, feedShift, firstKnownTs, inlinePlacement, itemTimeMs, liveDividerShown, splitFeedAt, type ChatFeed, type FeedGroup, type FeedItem } from './chat/chatFeed';
-import { ToolRunCard } from './chat/ToolRunCard';
 import { SurveyCard } from './chat/SurveyCard';
 import { AppChatContext } from './chat/appChatContext';
 import { PermissionCard } from './chat/PermissionCard';
@@ -43,7 +46,9 @@ import { SubAgentCard, SubAgentRail } from './chat/SubAgentCard';
 import { TeamBoard, teamBoardState } from './chat/TeamBoard';
 import { BackgroundShellsTray } from './chat/BackgroundShellsTray';
 import { QueuedMessages } from './chat/QueuedMessages';
-import { BrowserHostProvider, lastBrowserToolId } from './chat/browserHost';
+import { BrowserHostProvider, BrowserSlot, lastBrowserToolId } from './chat/browserHost';
+import { PresentRow } from './chat/PresentRow';
+import { presentRowOf } from '../../lib/presentRow';
 import { PeerSessionHolder } from './chat/PeerSessionCard';
 import { usePeerMentions } from '../../hooks/usePeerMentions';
 import type { PeerMention } from '../../lib/agentComposer';
@@ -65,8 +70,8 @@ import type { ChatAction } from './chat/chatActions';
 import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
-  BranchStartBanner, EmptyState, StreamErrorBanner, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
-  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue,
+  BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
+  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
@@ -87,10 +92,10 @@ import type { SuperId, SuperQueueItem } from '../../lib/superTypes';
 import { parseSuperAnswer, placeQuestionCards, type AskRef } from './super/superQuestions';
 import { MemberWaitCard, SuperAnswerReceipt, SuperQuestionCard, SuperQuestionTail } from './super/SuperQuestionCard';
 import { OwnerCardSlot } from './super/OwnerCardSlot';
-import { anchorOwnerCards, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, tailHolds } from './super/cardPlacement';
+import { anchorOwnerCards, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, tailHolds, unplacedWaitingCards } from './super/cardPlacement';
 import { SuperEventLine } from './super/SuperEventLine';
 import { SuperRecapCard } from './super/SuperRecapCard';
-import { SuperLiveLine, SuperStepsLine } from './super/SuperStepsLine';
+import { SuperLiveLine, SuperStepsLine, type StepLineItem } from './super/SuperStepsLine';
 import { RunLiveLine } from './super/RunLiveLine';
 import { StageMediaStrip } from './super/StageMediaStrip';
 import { useSuperEventContext, useSuperQuestions } from './super/superJobsStore';
@@ -104,7 +109,7 @@ import { answerRowAfter, followStep, ownAnchorIndex, shouldWrite } from './super
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
 import { requestRowDetail } from './super/agendaRowDetail';
-import { lineThread, type ThreadCard } from './super/lineThread';
+import { earlierNeeded, lineThread, type ThreadCard } from './super/lineThread';
 import { SuperThreadChip, SuperThreadEmpty } from './super/SuperThreadChip';
 import { anchorIndex, findAnchorRow, readThreadAnchor } from './super/threadAnchor';
 import { landingFor, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
@@ -114,6 +119,7 @@ import './chat/overlays.css';
 import type {
   ChatSession, ChatItem, ChatUserItem, ChatTextItem, ChatToolItem, PendingPermission, PendingQuestion, PendingPlan,
 } from './chatSession';
+import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
 
 /**
@@ -230,12 +236,14 @@ function primaryToolPath(input: unknown): string | null {
  *  block it opened with), or a question card's answer, clipped to `max` characters. */
 function ownerQuote(it: ChatItem | undefined, max: number): string {
   if (!it || it.kind !== 'user') return '';
-  const answer = parseSuperAnswer(it.text);
+  // The `[On page …]` block is the dock's own mark, never part of his words (owner 2026-10-25).
+  const text = splitPageContext(it.text).text;
+  const answer = parseSuperAnswer(text);
   // A message with several references reads as its words, part by part, never its header text.
-  const multi = answer ? null : splitAboutParts(it.text);
+  const multi = answer ? null : splitAboutParts(text);
   const own = multi && multi.parts.length >= 2
     ? [multi.preamble, ...multi.parts.map((p) => p.words)].filter((w) => w.trim()).join(' · ')
-    : splitAbout(it.text).text;
+    : splitAbout(text).text;
   const words = (answer ? answer.values.join(', ') : own).replace(/\s+/g, ' ').trim();
   const chars = Array.from(words);
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : words;
@@ -685,9 +693,9 @@ interface PdfState { path: string; label?: string }
 export function ChatPane({
   session, modelConfig, model, effort, onModelChange, onEffortChange, onAccountChange,
   taskSlug, onContinueInTerminal,
-  permissionMode, onPermissionModeChange, mode, onModeChange, onAgentPick, toolPick, onHandoffToDevelop,
+  permissionMode, onPermissionModeChange, mode, onModeChange, toolPick, onHandoffToDevelop,
   onResume, automation, onOpenAppPage, onSignIn,
-  canSignInInApp, signInCommand, bare = false, agentBound = false, idlePlaceholder, superMember, readOnly = false, aboveComposer, endSlot, feed, sendVia, quietResume = false,
+  canSignInInApp, signInCommand, bare = false, agentBound = false, idlePlaceholder, emptyHero, superMember, readOnly = false, aboveComposer, endSlot, feed, sendVia, quietResume = false, idleBypass,
 }: {
   session: ChatSession;
   modelConfig: ModelConfig;
@@ -722,9 +730,6 @@ export function ChatPane({
   /** Re-brief it. Respawns the session under the new brief — see AgentSurface's
    *  `changeChatMode`; the composer's mode menu says so before the reconnect happens. */
   onModeChange: (mode: ChatMode) => void;
-  /** The composer's agent picker. Optional: a host that fixes the agent (a whiteboard card)
-   *  or has none to offer omits it, and the menu draws no Agent section. */
-  onAgentPick?: (agent: ChatAgentPick | null) => void;
   /** Claude / Codex in the composer's model menu (Track T W1). */
   toolPick?: ToolPick;
   /** A `develop` action button asked to hand this plan off. Opens a NEW Develop session
@@ -769,6 +774,9 @@ export function ChatPane({
   agentBound?: boolean;
   /** The composer's idle placeholder, when the host names who is listening. */
   idlePlaceholder?: string;
+  /** The empty state's own title, sub-line, chips and mark (the main Super stage, C13); absent:
+   *  today's empty state. */
+  emptyHero?: EmptyHero;
   /** A member's phone mirror (an ordinary chat mode, never bound to the member): whose Super it
    *  shows, so its unread marks are the member's, never main's. */
   superMember?: string;
@@ -785,6 +793,11 @@ export function ChatPane({
   sendVia?: (message: string) => boolean;
   /** Woken from a park: the replayed history carries no "resumed" divider (parking is never shown). */
   quietResume?: boolean;
+  /** A pane with NO process behind it (the chat landing, a parked tab): the permission its
+   *  next start runs under, i.e. exactly what its Bypass switch writes. A transcript stub has no
+   *  CLI report and a fixed `bypass: false`, so without this the switch read off and every click
+   *  sent `bypass`. Absent (a live chat): the session's own report, as before. */
+  idleBypass?: boolean;
   /** An agent's PAST sessions drawn above this conversation (the AI Team stage, chatFeed.ts):
    *  read-only rows at the head of the window. Absent (every Chat tab): exactly as before. */
   feed?: ChatFeed;
@@ -802,6 +815,9 @@ export function ChatPane({
   }, [session]);
   const { vault, bus: projectBus } = useVaultId();
   const api = useApi();
+  // This Mac's Eco mode, live: a pane nobody toggled shows it (shownContextHandoff).
+  const [machineEco, setMachineEco] = useState(() => readAgentSettings().ecoMode);
+  useEffect(() => onAgentSettings((cfg) => setMachineEco(cfg.ecoMode)), []);
 
   const conv = session.getModel();
   // The one step that draws the live browser: the last browser call in the transcript
@@ -1273,17 +1289,39 @@ export function ChatPane({
     for (const q of [...(superQuestionView?.open ?? []), ...(superQuestionView?.cards ?? []), ...(superQuestionView?.members ?? [])]) if (q.sessionId) m.set(q.id, q.sessionId);
     return m;
   }, [superQuestionView]);
+  // ajanda-baglar: a line whose messages were said before a handoff opened this conversation reads
+  // the earlier ones of its chain (`loadEarlier`), only while that filter is on; the full chat
+  // never draws them.
+  const earlierSince = useMemo(() => (threadFilter ? earlierNeeded(questEntries, threadFilter.key) : null), [threadFilter, questEntries]);
+  const [earlier, setEarlier] = useState<{ sid: string; since: number; items: ChatItem[] } | null>(null);
+  useEffect(() => {
+    if (!threadSid || earlierSince === null || !session.loadEarlier) return undefined;
+    if (earlier && earlier.sid === threadSid && earlier.since <= earlierSince) return undefined;
+    let live = true;
+    // The pane holds the newest rows only: the words said before its oldest row come too.
+    const held = questEntries.reduce((m, e) => { const t = (e as { ts?: number }).ts; return typeof t === "number" && t > 0 && t < m ? t : m; }, Infinity);
+    void session.loadEarlier(earlierSince, Number.isFinite(held) ? held : undefined).then((items) => {
+      // A failed read is never kept as "nothing there": the next press asks again.
+      if (live && items) setEarlier({ sid: threadSid, since: earlierSince, items });
+    });
+    return () => { live = false; };
+    // questEntries is read for the held edge only; a new row does not ask again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadSid, earlierSince, session, earlier]);
+  const earlierItems = useMemo(() => (threadFilter && earlier && earlier.sid === threadSid && earlier.items.length ? earlier.items : null), [threadFilter, earlier, threadSid]);
+  const threadEntries = useMemo(() => (earlierItems ? [...earlierItems, ...questEntries] : questEntries), [earlierItems, questEntries]);
+  const threadGroups = useMemo(() => (earlierItems ? replyGroups(threadEntries) : replyMap), [earlierItems, threadEntries, replyMap]);
   const thread = useMemo(() => (threadFilter
-    ? lineThread(questEntries, threadFilter.key, threadAsks, threadSid, {
+    ? lineThread(threadEntries, threadFilter.key, threadAsks, threadSid, {
       cards: [...(superQuestionView?.open ?? []), ...(superQuestionView?.cards ?? [])].map((q) => ({ item: q.id, sessionId: q.sessionId })),
-      ...(replyMap ? { groups: replyMap } : {}),
+      ...(threadGroups ? { groups: threadGroups } : {}),
     })
-    : null), [threadFilter, questEntries, threadAsks, threadSid, superQuestionView, replyMap]);
+    : null), [threadFilter, threadEntries, threadAsks, threadSid, superQuestionView, threadGroups]);
   /** Whether a card is drawn: always, unless a filter is on and the card is not in its thread. */
   const threadShows = useCallback((c: ThreadCard) => !thread || thread.card({ ...c, sessionId: c.sessionId ?? queueSessionOf.get(c.item) }), [thread, queueSessionOf]);
   /** For the question line: an open question whose card the filter hides counts as away. */
   const threadHidesCard = useMemo(() => (thread ? (item: string) => !threadShows({ item }) : null), [thread, threadShows]);
-  const viewHistory = useMemo(() => (thread ? conv.history.filter((it) => thread.entries.has(it.id)) : conv.history), [thread, conv.history]);
+  const viewHistory = useMemo(() => (thread ? [...(earlierItems ?? []), ...conv.history].filter((it) => thread.entries.has(it.id)) : conv.history), [thread, earlierItems, conv.history]);
   const viewItems = useMemo(() => (thread ? conv.items.filter((it) => thread.entries.has(it.id)) : conv.items), [thread, conv.items]);
   // The card doors (showQuestionCard, showOwnerSlot, showMemberCard) ask this before giving up.
   useEffect(() => {
@@ -1371,7 +1409,7 @@ export function ChatPane({
   // (init frame, or a successful mid-session `set_permission_mode`) — NOT the remembered
   // `permissionMode` prop, which is only the default for the NEXT session and would
   // mislabel a session the user switched after it started.
-  const inBypass = conv.permissionMode ? conv.permissionMode === 'bypassPermissions' : session.bypass;
+  const inBypass = conv.permissionMode ? conv.permissionMode === 'bypassPermissions' : (idleBypass ?? session.bypass);
 
   // Tool RUNS (owner report 08-01): a contiguous stretch of tool calls renders as ONE
   // collapsing card instead of N. What may join a run is exactly "what renders as a plain tool
@@ -1380,6 +1418,10 @@ export function ChatPane({
   // rather than disappear into one. Hence this mirrors those branches rather than just testing
   // `kind === 'tool'`.
   const isPlainToolCard = (item: ChatItem): boolean => {
+    // Written thinking between two steps folds into the plain Chat's line and shows among its
+    // rows when opened (owner 2026-11-28); it never forms a line on its own (`weighsNothing`).
+    // The Super view draws no thinking (`rendersNothing`).
+    if (item.kind === 'thinking') return !superView && !!item.text;
     if (item.kind !== 'tool') return false;
     if (suppressedToolUseIds.has(item.toolUseId)) return false;
     // A headless teammate's Bash call keeps its own row, and the first one of a batch is where
@@ -1396,24 +1438,22 @@ export function ChatPane({
     // which would otherwise give it a row of its own. `segmentToolRuns` is told it weighs
     // nothing, so it never lifts two real steps into a run by itself.
     if (isQuestOnlyItem(item)) return true;
-    // A dreamcontext CLI call keeps its own position in the transcript (owner call 08-01:
-    // "break the grouping, let it be its own row"). These are the calls that CHANGE the brain
-    // — a task created, a status moved, knowledge written — and folding them into a collapsed
-    // "12 steps" header hides the one class of row whose object the reader most needs to see.
-    // Everything the run card was built for still holds for the reads and greps around them.
-    //
-    // The Super view is the exception (owner 2026-11-06, draft A): there nearly every step IS a
-    // dreamcontext call, so this rule left a routine turn as seven cards above a two-line
-    // answer. There the whole stretch folds into one quiet line (`SuperStepsLine`) whose chip
-    // opens the same rows; a failed step folds in with the rest (owner 2026-11-14), counted on the chip. Only a member's
+    // A `dreamcontext present` call is its own row in the plain Chat: the files it put on the
+    // right are what the owner looks at.
+    if (!superView && presentRowOf(item)) return false;
+    // Every other step folds into one quiet line (`SuperStepsLine`), in the Super view (owner
+    // 2026-11-06, draft A) and in the plain Chat (owner 2026-11-28, "bu olabilir"), a
+    // dreamcontext call included. The 08-01 rule that gave each dreamcontext call its own row
+    // existed so a write to the brain was never hidden in a fold; the landed chip now names
+    // every write by kind ("Task created · Task status → in_review", `stepChanges`). A failed
+    // step folds in with the rest (owner 2026-11-14), counted on the chip. Only a member's
     // answer to Super (`super team done`, drawn as a quote) keeps its own place.
-    const command = bashCommand(item) ?? undefined;
-    if (superView) return teamDoneText(command) === null;
-    if (isDreamcontextCommand(command)) return false;
-    return true;
+    return teamDoneText(bashCommand(item) ?? undefined) === null;
   };
-  /** In the Super view one step is already a run: the quiet line replaces every step card. */
-  const minToolRun = superView ? 1 : MIN_TOOL_RUN;
+  /** One step is already a line: the quiet line replaces every step card, in every view. */
+  const minToolRun = 1;
+  /** What never makes a line on its own: quest-map bookkeeping, and written thinking. */
+  const weighsNothing = (item: ChatItem): boolean => item.kind === 'thinking' || isQuestOnlyItem(item);
 
   // What renders as NOTHING (owner report 08-02) — the other half of `isPlainToolCard`, and
   // the reason grouping looked broken in the field. A thinking model opens a thinking block
@@ -1448,6 +1488,10 @@ export function ChatPane({
     // that names a detached builder's id) gets its party card THERE: the check above.
     return isQuestOnlyItem(item); // itemNode's quest single
   };
+  /** THE one segmentation every slice goes through (history, live, a recap's body), so the same
+   *  turn folds the same way live and after a reload: a lone thinking block never makes a line. */
+  const segmentSteps = <T extends ChatItem>(piece: readonly T[]): RunSegment<T>[] =>
+    segmentToolRuns(piece, isPlainToolCard, minToolRun, rendersNothing, weighsNothing);
 
   // ── Transcript window: how much of the conversation is actually mounted ─────────────
   //
@@ -1631,8 +1675,8 @@ export function ChatPane({
       if (child.classList.contains('chat-window-more')) continue;
       // Nor the reply lines' layer: it is drawn over the rows, never a row.
       if (child.classList.contains('chat-reply-lines')) continue;
-      const runRows = child.classList.contains('chat-toolrun')
-        ? child.querySelectorAll(':scope > .chat-toolrun-rows > *')
+      const runRows = child.classList.contains('super-steps')
+        ? child.querySelectorAll(':scope > .super-steps-rows > *')
         : null;
       if (runRows && runRows.length) rows.push(...Array.from(runRows));
       else rows.push(child);
@@ -1851,33 +1895,14 @@ export function ChatPane({
       if (it.kind === kind && (it.kind === 'user' ? ownerRefOf(it) : msgRef(it.text)) === ref) { jumpToReplyTarget(it.id); return; }
     }
   };
-  /** One line per answer group, from its strip (or first row) to its last row, measured off
-   *  the mounted rows. DOM only: the layer's children are never React's. Re-run after every
+  /** One line per run of an answer group's CONSECUTIVE rows, measured off the mounted rows: a
+   *  card drawn between two of them ends the line above it (replyLines.ts). Re-run after every
    *  commit and on every height change the ResizeObserver sees. */
   const replyLinesRef = useRef<HTMLDivElement | null>(null);
   const drawReplyLines = useCallback(() => {
     const inner = contentRef.current;
     const layer = replyLinesRef.current;
-    if (!inner || !layer) return;
-    const base = inner.getBoundingClientRect().top;
-    const spans = new Map<string, { top: number; bottom: number; n: number }>();
-    for (const el of Array.from(inner.querySelectorAll<HTMLElement>(':scope > [data-reply-strip], :scope > [data-reply-grp]'))) {
-      const id = el.dataset.replyStrip ?? el.dataset.replyGrp ?? '';
-      const r = el.getBoundingClientRect();
-      if (!id || r.height === 0) continue;
-      const span = spans.get(id);
-      spans.set(id, { top: Math.min(span?.top ?? Infinity, r.top - base), bottom: Math.max(span?.bottom ?? -Infinity, r.bottom - base), n: (span?.n ?? 0) + 1 });
-    }
-    // A line joins the pieces of one answer group. A group that is one piece (a lone answer once
-    // its steps were put away, owner 2026-11-06) joins nothing, so it draws no line.
-    const lines = [...spans.values()].filter((l) => l.n > 1);
-    while (layer.childElementCount > lines.length) layer.lastElementChild?.remove();
-    while (layer.childElementCount < lines.length) layer.appendChild(document.createElement('div')).className = 'chat-reply-line';
-    lines.forEach((l, i) => {
-      const el = layer.children[i] as HTMLElement;
-      el.style.top = `${Math.round(l.top)}px`;
-      el.style.height = `${Math.round(l.bottom - l.top)}px`;
-    });
+    if (inner && layer) paintReplyLines(inner, layer);
   }, []);
   const drawReplyLinesRef = useRef(drawReplyLines);
   useLayoutEffect(() => { if (superView) drawReplyLines(); });
@@ -2214,6 +2239,12 @@ export function ChatPane({
   ), []);
   const handleOpenShell = useCallback((run: SubAgentRun) => setSlideOver({ mode: 'shell', run }), []);
   const handleStopShell = useCallback((run: SubAgentRun) => session.stopTask(run.taskId), [session]);
+  // What this chat's tool cannot do, read from its capabilities (`/api/agent-runtime/tools`,
+  // D16): the control stays, greyed, with "<tool>'de yok: <why>". Null where the tool can.
+  const runtimeTools = useRuntimeTools().data;
+  const stopMissing = useMemo(() => missingTitle(session.tool, 'stopSubagent', t, runtimeTools ?? undefined), [session.tool, t, runtimeTools]);
+  const turnNote = useMemo(() => busyNote(session.tool, t, runtimeTools ?? undefined), [session.tool, t, runtimeTools]);
+  const toolName = toolLabel(isDefaultTool(session.tool, runtimeTools ?? undefined) ? '' : session.tool, runtimeTools ?? undefined);
   /** ↩ on a message. In a Super view it is a reply: a chip AT THE CARET (owner 2026-10-24: a
    *  second ↩ adds one, the same message again flashes the chip it has) whose block names the
    *  message and quotes its first words, never the whole of it (owner 2026-10-23). Anywhere
@@ -2354,26 +2385,36 @@ export function ChatPane({
 
   /** Parties drawn by this pass, so the ones it never reached can trail (see below). */
   const renderedParties = new Set<string>();
+  /** The transcript ids of the Agent calls whose sub-agent drove the browser (`browses`), by call. */
+  const browsingCallIds = new Map<string, string>();
+  for (const it of conv.items) if (it.kind === 'tool' && it.browses) browsingCallIds.set(it.toolUseId, it.id);
   const partyCard = (p: Party): React.ReactNode => {
     renderedParties.add(p.id);
-    return (
+    // A sub-agent of this party drove the chat's browser: the live view sits under its card
+    // (only when it is the newest browser step, `BrowserSlot` decides).
+    const browsing = browsingCallIds.size ? p.runs.map((r) => (r.toolUseId ? browsingCallIds.get(r.toolUseId) : undefined)).filter((id): id is string => !!id) : [];
+    const card = (
       <SubAgentCard
-        key={`subagents-${p.id}`}
         // Live runs only: the card cannot drill into a call rebuilt from the transcript.
         runs={liveRunsOf(p)}
         party={p}
         explain={p.id === firstJudgePartyId}
         peers={peers}
         onDrillIn={handleDrillIn}
-        // One sub-agent stops alone on Claude (`stop_task`). T3's Codex and Antigravity adapters
-        // have no such call, so there Stop ends the whole turn and the row gets no button.
-        onStop={session.tool === 'codex' || session.tool === 'antigravity' ? undefined : handleStopShell}
+        // One sub-agent stops alone where the tool can (`stopSubagent`, Claude's `stop_task`). A
+        // tool that cannot keeps the Stop on screen, greyed, saying why (D16): there Stop ends
+        // the whole turn, so the composer's own Stop is the way.
+        onStop={stopMissing ? undefined : handleStopShell}
+        stopMissing={stopMissing ?? undefined}
         // The rail pins over ONE card: the one its chips summarize.
         rootRef={p === railParty ? setSubAgentCardEl : undefined}
         highlightRunId={jumped?.id ?? null}
         conversationId={session.claudeId}
       />
     );
+    // One wrapper whether or not it browses: the card keeps its element and state (its fold, its
+    // reports) the moment its sub-agent first touches the browser.
+    return <Fragment key={`subagents-${p.id}`}>{card}{browsing.length ? <BrowserSlot ids={browsing} /> : null}</Fragment>;
   };
 
   type Stretch = { stretch: 'lead' | 'follow'; running: boolean } | undefined;
@@ -2437,6 +2478,11 @@ export function ChatPane({
       return <SuperAnswerReceipt key={item.id} text={item.text} itemId={item.id} />;
     }
     if (item.kind === 'text' && doneRepeats.has(item.id)) return null;
+    // `dreamcontext present` in a normal chat: one quiet row, the files themselves on the right.
+    if (!superView && item.kind === 'tool') {
+      const presented = presentRowOf(item);
+      if (presented) return <PresentRow key={item.id} row={presented} session={session.claudeId} />;
+    }
     const shape = shapeOf(item);
     switch (shape.draw) {
       case 'nothing': return null;
@@ -2485,13 +2531,9 @@ export function ChatPane({
   /** What a segment is to the stretch pass: step lines join their speaker's stretch, anything
    *  else the reader can see ends it, and what draws nothing is skipped. Every step in the main
    *  transcript is the lead's; a teammate's own steps live in its drill-in. */
-  const probesOf = (seg: RunSegment<ChatItem>, accruing: boolean): StretchProbe[] => {
-    if (seg.kind === 'run') {
-      // The Super view's quiet line carries no avatar: it ends a stretch like any other block.
-      if (superView) return [{ key: `run:${seg.items[0].id}`, step: false, invisible: false, actor: 'lead', running: false }];
-      const running = accruing || seg.items.some((it) => it.kind === 'tool' && it.status === 'running');
-      return [{ key: `run:${seg.items[0].id}`, step: true, invisible: false, actor: 'lead', running }];
-    }
+  const probesOf = (seg: RunSegment<ChatItem>): StretchProbe[] => {
+    // The quiet steps line carries no avatar: it ends a stretch like any other block.
+    if (seg.kind === 'run') return [{ key: `run:${seg.items[0].id}`, step: false, invisible: false, actor: 'lead', running: false }];
     const item = seg.item;
     const shape = shapeOf(item);
     if (shape.draw !== 'row') {
@@ -2516,30 +2558,16 @@ export function ChatPane({
   // pass). See the helper's own doc for why the accruing tail keys off its head instead.
   const renderSegment = (seg: RunSegment<ChatItem>, accruing: boolean, stretches: Map<string, NonNullable<Stretch>>): React.ReactNode => {
     if (seg.kind === 'single') return itemNode(seg.item, stretches.get(seg.item.id), accruing);
-    if (superView) {
-      return (
-        <SuperStepsLine
-          key={`run-${toolRunKeyItem(seg.items, accruing).id}`}
-          items={seg.items as ChatToolItem[]}
-          stillAccruing={accruing}
-          hidden={hostedRuns.has(runKeyOf(seg.items))}
-          waiting={accruing && waitingOnOwner}
-          startedAt={conv.turnStartedAt}
-          onOpenFile={handleOpenFile}
-          replyGroup={replyMap?.get(seg.items[0].id)?.groupId}
-        />
-      );
-    }
-    const stretch = stretches.get(`run:${seg.items[0].id}`);
+    // The same quiet line in every view; only the Super puts a landed one away behind its answer.
     return (
-      <ToolRunCard
+      <SuperStepsLine
         key={`run-${toolRunKeyItem(seg.items, accruing).id}`}
-        items={seg.items as ChatToolItem[]}
+        items={seg.items as StepLineItem[]}
         stillAccruing={accruing}
+        hidden={hostedRuns.has(runKeyOf(seg.items))}
+        waiting={accruing && waitingOnOwner}
+        startedAt={conv.turnStartedAt}
         onOpenFile={handleOpenFile}
-        actor="lead"
-        stretch={stretch?.stretch}
-        stretchRunning={stretch?.running}
         replyGroup={replyMap?.get(seg.items[0].id)?.groupId}
       />
     );
@@ -2582,7 +2610,7 @@ export function ChatPane({
         const ids = new Set(g.folded);
         for (const id of ids) inCard.add(id);
         const body = piece.filter((it) => ids.has(it.id));
-        recapBodies.set(k, segmentToolRuns(body, isPlainToolCard, minToolRun, rendersNothing, isQuestOnlyItem));
+        recapBodies.set(k, segmentSteps(body));
       }
       kept = folded.kept;
       const keptIds = new Set(kept.map((it) => it.id));
@@ -2597,7 +2625,7 @@ export function ChatPane({
   const liveSlice = viewItems.slice(itemsFrom);
   // The member's closing words that repeat its answer to the Super Agent: drawn once (plan r4 E4).
   doneRepeats = teamDoneRepeats([...historySlice, ...liveSlice] as never);
-  const historySegments = segmentToolRuns(foldSuper(historySlice), isPlainToolCard, minToolRun, rendersNothing, isQuestOnlyItem);
+  const historySegments = segmentSteps(foldSuper(historySlice));
   // The handoff receipt and the account move are drawn WHERE THEY HAPPENED, not docked under
   // the newest message: the turns that followed belong below them (owner, 2026-10-10). The
   // live slice is cut at each one's place and segmented piece by piece, so a tool run never
@@ -2642,9 +2670,18 @@ export function ChatPane({
       notices.push({
         key: 'account-switch',
         cut,
-        node: <AccountSwitchBanner key="notice-account-switch" move={conv.accountSwitch} onDismiss={session.dismissAccountSwitch} tool={session.tool === 'codex' ? 'codex' : ''} />,
+        node: <AccountSwitchBanner key="notice-account-switch" move={conv.accountSwitch} onDismiss={session.dismissAccountSwitch} tool={session.tool} />,
       });
     }
+  }
+  // Where a turn moved to another model or account, or that move stopped (C5, D6): one grey
+  // line each, in place, scrolling away with the turns before it.
+  if (!thread && conv.fallbacks?.length) {
+    conv.fallbacks.forEach((f, i) => {
+      const cut = noticeCut(f.at, itemsFrom, conv.items.length, false);
+      if (cut === null) return;
+      notices.push({ key: `fallback-${i}`, cut, node: <FallbackLine key={`notice-fallback-${i}`} frame={f.frame} tool={session.tool} /> });
+    });
   }
   // The error stays as the record of what broke; once a turn has gone out after it (the retry
   // itself, or anything typed since), Retry would resend into a conversation that moved on.
@@ -2668,11 +2705,11 @@ export function ChatPane({
   const liveSegments: RunSegment<ChatItem>[] = [];
   let pieceFrom = 0;
   for (const n of notices) {
-    liveSegments.push(...segmentToolRuns(foldSuper(liveSlice.slice(pieceFrom, n.cut)), isPlainToolCard, minToolRun, rendersNothing, isQuestOnlyItem));
+    liveSegments.push(...segmentSteps(foldSuper(liveSlice.slice(pieceFrom, n.cut))));
     pieceFrom = Math.max(pieceFrom, n.cut);
     noticesAt.set(liveSegments.length, [...(noticesAt.get(liveSegments.length) ?? []), n]);
   }
-  liveSegments.push(...segmentToolRuns(foldSuper(liveSlice.slice(pieceFrom)), isPlainToolCard, minToolRun, rendersNothing, isQuestOnlyItem));
+  liveSegments.push(...segmentSteps(foldSuper(liveSlice.slice(pieceFrom))));
   const noticeProbes = (i: number): StretchProbe[] => (noticesAt.get(i) ?? [])
     .map((n) => ({ key: `notice:${n.key}`, step: false, invisible: false, actor: 'lead', running: false }));
   // One item asked twice across pieces: only its latest call is live (pieces are placed in
@@ -2727,7 +2764,7 @@ export function ChatPane({
         <OwnerCardSlot
           key={`owner-card-${q.id}`}
           item={q}
-          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || q.ownerText || ''}
+          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || shownQuestion(q.ownerText)}
           paused={tailHolds(q) && !!superQuestionView?.pausedFor?.(q.sessionId)}
           place="history"
         />
@@ -2746,9 +2783,10 @@ export function ChatPane({
     liveTail -= 1;
   }
   const accruingAt = (i: number) => i === liveTail && session.busy;
-  /** The Super view's live steps line is the turn's tail: it already says the turn is running,
-   *  with its clock, so no separate Working pill is drawn under it (owner 2026-11-07). */
-  const superLineLive = superView && liveTail >= 0 && liveSegments[liveTail].kind === 'run' && accruingAt(liveTail);
+  /** The live steps line is the turn's tail: it already says the turn is running, with its
+   *  clock, so no separate Working line is drawn under it (owner 2026-11-07, every view since
+   *  2026-11-28). */
+  const stepsLineLive = liveTail >= 0 && liveSegments[liveTail].kind === 'run' && accruingAt(liveTail);
   // A LANDED turn's steps in the Super view (owner 2026-11-06): once the answer is written the
   // quiet line goes away and only the answer stays, with no way back to the rows (the hover
   // "steps" link was removed, owner 2026-11-08). Only a run whose next visible thing IS that
@@ -2924,9 +2962,9 @@ export function ChatPane({
     return out;
   };
   const stretches = stepStretches([
-    ...historySegments.flatMap((seg) => [...inlineProbesOf(inlineAt.get(seg)), ...stripProbes(seg), ...probesOf(seg, false), ...questionProbes(seg)]),
+    ...historySegments.flatMap((seg) => [...inlineProbesOf(inlineAt.get(seg)), ...stripProbes(seg), ...probesOf(seg), ...questionProbes(seg)]),
     { key: 'history-divider', step: false, invisible: !showsHistory || (!!feed && !interleave), actor: 'lead', running: false },
-    ...liveSegments.flatMap((seg, i) => [...noticeProbes(i), ...inlineProbesOf(inlineAt.get(seg)), ...stripProbes(seg), ...probesOf(seg, accruingAt(i)), ...questionProbes(seg)]),
+    ...liveSegments.flatMap((seg, i) => [...noticeProbes(i), ...inlineProbesOf(inlineAt.get(seg)), ...stripProbes(seg), ...probesOf(seg), ...questionProbes(seg)]),
     ...noticeProbes(liveSegments.length),
     ...inlineProbesOf(inlineTail),
   ]);
@@ -2937,6 +2975,25 @@ export function ChatPane({
     ...noticeNodes(liveSegments.length),
     ...inlineNodesOf(inlineTail),
   ];
+  // A card still waiting on the owner that has NO anchor in what is drawn (it was posted before the
+  // first drawn message: behind "Show earlier messages", or in a chat whose window moved on) is
+  // older than everything on screen, so it is drawn FIRST, in time order, and his later messages
+  // come below it. It used to fall to the chat's tail, so a stack of old waiting cards sat under
+  // every message he wrote (owner 2026-11-24).
+  const headCards: React.ReactNode[] = unplacedWaitingCards({ items: timedItems, questions: timedQuestions, members: timedMembers }, placedCards)
+    .filter((q) => threadShows({ item: q.id, sessionId: q.sessionId }))
+    .map((q) => {
+      placedCards.add(q.id);
+      return (
+        <OwnerCardSlot
+          key={`owner-card-${q.id}`}
+          item={q}
+          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || shownQuestion(q.ownerText)}
+          paused={!!superQuestionView?.pausedFor?.(q.sessionId)}
+          place="history"
+        />
+      );
+    });
   // Only a party still AT WORK trails the transcript: one whose first call is older than the
   // window, or that no call here placed. A running team must never vanish with the call that
   // sent it. A FINISHED party never trails (owner 09-27: a cleared build card docked under the
@@ -2970,6 +3027,8 @@ export function ChatPane({
     && !turnHasVisibleProgress(conv.items, conv.pending.length, !superView);
   const isEmpty = !working
     && conv.history.length === 0 && conv.items.length === 0 && conv.pending.length === 0
+    // A line's filter showing what was said before a handoff is not an empty chat (ajanda-baglar).
+    && viewHistory.length === 0
     && (!feed || (feedLen === 0 && inlineFeed.length === 0 && !feed.loading && !feed.failed));
 
   // ── The feed segment: an agent's past sessions above this conversation (chatFeed.ts) ──
@@ -3373,7 +3432,9 @@ export function ChatPane({
             // box instead. Measured, not theorised: `npm run verify:chat-secret-run` typed
             // into a live `read` and watched the text land in the composer.
             if (!window.getSelection()?.isCollapsed) return;
-            if ((e.target as Element).closest('button, select, textarea, input, a, .chat-runterm')) return;
+            // An OPEN QUESTION CARD is exempt too (soru-karti C3): a click on its text focuses the
+            // card so its number keys pick; handing the caret to the composer would type them there.
+            if ((e.target as Element).closest(CLICK_KEEPS_FOCUS)) return;
             session.focus();
           }}
         >
@@ -3396,7 +3457,15 @@ export function ChatPane({
                 onOpenFile={handleOpenFile}
               />
             )}
-            {isEmpty && !bare && <EmptyState />}
+            {/* A new chat whose first message waits for the socket (the Chat page's landing hands
+                it over as a held row, hidden until it goes): "Starting", never "say something". */}
+            {/* The plain Chat starts with the same quiet line its turn then runs in (2026-11-28),
+                so the first frame of a turn is never a different shape. */}
+            {isEmpty && !bare && (conv.queued.some((q) => q.resubmit)
+              ? (superView
+                ? <WorkingIndicator label={`Starting ${toolName}…`} />
+                : <SuperLiveLine label={t('super.steps.starting').replace('{tool}', toolName)} />)
+              : <EmptyState hero={emptyHero} onChip={readOnly ? undefined : (text) => { session.send(text); }} />)}
             {/* An agenda row with nothing linked to it (D5): said, with the way back. */}
             {thread?.empty && threadSid && <SuperThreadEmpty onBack={() => clearThreadFilter(threadSid, 'user')} />}
             {/* The window's ceiling, made visible and operable. Scrolling to the top does
@@ -3413,6 +3482,7 @@ export function ChatPane({
               </button>
             )}
             {feed && feedNodes}
+            {headCards}
             {showsHistory && (
               <>
                 {historyNodes}
@@ -3455,19 +3525,14 @@ export function ChatPane({
                 is this conversation waiting on right now", and a question the run itself
                 raised belongs in the same spot as one the CLI's own turn raised. */}
             {automation && <AutomationQuestionSlot automation={automation} onPendingChange={setHitlPending} />}
-            {/* The pill keeps its slot for the whole turn (workingPillShown): popping it in
+            {/* No view pops a Working pill any more (Super 2026-11-07, plain Chat 2026-11-28): the
+                live steps line carries the clock, and with no steps line at the tail the same
+                quiet line stands in, one shape, so the first step only changes its words. The
+                plain Chat holds that slot for the whole turn (workingPillShown): popping it in
                 every gap between steps made the pinned transcript jump a row each time. */}
-            {!superView && workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null) && (
-              <WorkingIndicator
-                label={session.opened ? 'Working…' : session.tool === 'codex' ? 'Starting Codex…' : session.tool === 'antigravity' ? 'Starting Antigravity…' : 'Starting Claude…'}
-                startedAt={conv.turnStartedAt}
-              />
-            )}
-            {/* The Super view never pops a Working pill (owner 2026-11-07): the live steps line
-                carries the clock, and with no steps line yet the same quiet line stands in. */}
-            {working && superView && !superLineLive && (
+            {!stepsLineLive && (superView ? working : workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null)) && (
               <SuperLiveLine
-                label={session.opened ? undefined : t('super.steps.starting').replace('{tool}', session.tool === 'codex' ? 'Codex' : session.tool === 'antigravity' ? 'Antigravity' : 'Claude')}
+                label={session.opened ? undefined : t('super.steps.starting').replace('{tool}', toolName)}
                 startedAt={conv.turnStartedAt}
               />
             )}
@@ -3503,6 +3568,11 @@ export function ChatPane({
           onClick={goToLatest}
           onGone={refocusComposer}
         />
+        {/* The open question whose card is out of view: a floating pill over the transcript's
+            bottom, above the jump button, its press goes to the card (SuperQuestionLine.tsx).
+            Inside the transcript so it moves with the jump button and never pushes the composer
+            or its queued tray. It never scrolls by itself. */}
+        {superView && <SuperQuestionLine sessionId={session.claudeId} scrollRef={scrollRef} {...(threadHidesCard ? { hidden: threadHidesCard } : {})} />}
       </div>
       </SelectionScope>
       </BrowserHostProvider>
@@ -3576,11 +3646,9 @@ export function ChatPane({
         {/* A remote screen keeps its composer on a tab the Mac's window holds (hands-free
             sekmeler W2, D3): the first send takes the chat (Composer), the banner says so. */}
         {session.takenOver && <TakenOverBanner onPhone writeTakes onTakeBack={() => void session.takeBack()} />}
-        {/* The open question whose card is out of view: one line on the composer's top edge,
-            its press goes to the card (SuperQuestionLine.tsx). It never scrolls by itself. */}
-        {superView && <SuperQuestionLine sessionId={session.claudeId} scrollRef={scrollRef} {...(threadHidesCard ? { hidden: threadHidesCard } : {})} />}
         <Composer
           session={session}
+          idle={idleBypass !== undefined}
           folded={isPhone && composerFolded}
           onFieldTap={isPhone ? goToLatest : undefined}
           onQueued={onQueued}
@@ -3592,7 +3660,7 @@ export function ChatPane({
           activeAccountId={runningAccountId}
           // An agent's chat follows the default account: no row there could switch it.
           onAccountChange={agentBound ? undefined : onAccountChange}
-          contextHandoff={conv.contextHandoff}
+          contextHandoff={shownContextHandoff(conv.contextHandoff, machineEco)}
           onContextHandoffChange={session.setContextHandoff}
           busy={session.busy}
           connected={session.status === 'open' || (remoteDesktop && session.takenOver)}
@@ -3605,30 +3673,24 @@ export function ChatPane({
           // remembered default is `bypass`, so passing the prop straight through would print
           // "bypass" over a process running `--permission-mode auto`. A security indicator
           // that can disagree with the running process is worse than no indicator, so the
-          // trigger and the mode menu's segment both read the session's own truth.
-          // `onPermissionModeChange` is unchanged and still the PROJECT-wide setter: changing
-          // it pushes `set_permission_mode` into every live chat, whose ack moves
-          // `conv.permissionMode` — so the display follows the write rather than predicting it.
-          //
-          // Which leaves one control READING per-session and WRITING per-project. That
-          // asymmetry is deliberate on both ends — the display must be this session's truth,
-          // and the write must stay project-wide because this segment is the vault default's
-          // ONLY control — so the fix is to NAME both scopes rather than to merge them or to
-          // add a second control (which the menu's no-set-default rule forbids). The remembered
-          // value goes down beside the session's, and the menu's note states the scope.
+          // trigger's bolt and the mode menu's Bypass switch both read the session's own truth.
+          // `onPermissionModeChange` acts on THIS session (AgentSurface's
+          // `changeChatPermissionMode`) and also remembers the choice as the project default
+          // for new chats. The remembered value goes down beside the session's, so the
+          // switch's note can say whether the click changes that default too.
           permissionMode={inBypass ? 'bypass' : 'auto'}
           projectPermissionMode={permissionMode}
           onPermissionModeChange={bare || agentBound ? undefined : onPermissionModeChange}
           mode={mode}
-          // The Super Agent's own chat has no mode menu and no agent picker: only the owner's
+          // The Super Agent's own chat has no mode menu: only the owner's
           // Take it back leaves the mode (plan-r7 D4b). It is always Claude in the cape: the
           // model picker stays, with the other tools locked (ChatPaneHost's `toolPick`).
           onModeChange={bare || agentBound || mode === 'super' ? undefined : onModeChange}
           agent={session.agent}
-          onAgentPick={bare || agentBound || mode === 'super' ? undefined : onAgentPick}
           toolPick={bare ? undefined : toolPick}
           showModel={!bare}
           idlePlaceholder={idlePlaceholder}
+          busyPlaceholder={turnNote ?? undefined}
           sendVia={sendVia}
           // One object, not two cards: whenever the shelf grows a bordered shell above the
           // composer, the composer squares the corners it would otherwise round against it.

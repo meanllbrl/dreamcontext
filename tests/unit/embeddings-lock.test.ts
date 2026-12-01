@@ -20,6 +20,7 @@ import { acquireFileLock, releaseFileLock } from '../../src/lib/file-lock.js';
 import {
   startIndexBuild, ensureIndexBuilt, _resetIndexRuns, INDEX_BUILD_ERROR_COOLDOWN_MS,
 } from '../../src/server/routes/embeddings.js';
+import { readE5 } from './_shard-fixture.js';
 
 let root: string;
 
@@ -31,7 +32,7 @@ function doc(slug: string, body: string): CorpusDoc {
 }
 
 function cacheOnDisk(): { docs: Record<string, unknown>; vectors: Record<string, string> } {
-  return JSON.parse(readFileSync(join(root, '.embeddings', 'cache.json'), 'utf-8'));
+  return readE5(root);
 }
 
 const vec = () => new Float32Array([0.6, 0.8, 0]);
@@ -81,7 +82,7 @@ describe('refreshEmbeddings — per-vault write lock', () => {
       const res = await refreshEmbeddings(root, [a], async (t) => t.map(vec), { additive: true, waitForLock: false });
       expect(Date.now() - t0).toBeLessThan(500);
       expect(res).not.toBeNull(); // it still searches (what it loaded + what it computed)
-      expect(existsSync(join(root, '.embeddings', 'cache.json'))).toBe(false); // nothing persisted
+      expect(existsSync(join(root, '.embeddings', 'e5', 'manifest.json'))).toBe(false); // nothing persisted
     } finally {
       releaseFileLock(lock);
     }
@@ -94,7 +95,7 @@ describe('refreshEmbeddings — per-vault write lock', () => {
     try {
       await expect(refreshEmbeddings(root, [a], async (t) => t.map(vec), { waitForLock: true, lockWaitMs: 80 }))
         .rejects.toBeInstanceOf(EmbeddingLockBusyError);
-      expect(existsSync(join(root, '.embeddings', 'cache.json'))).toBe(false);
+      expect(existsSync(join(root, '.embeddings', 'e5', 'manifest.json'))).toBe(false);
     } finally {
       releaseFileLock(lock);
     }

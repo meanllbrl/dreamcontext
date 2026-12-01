@@ -12,6 +12,7 @@
  * (scripts/verify/fixtures/fake-claude-quick.mjs). Light and dark, 1440 and 390 px; every state
  * screenshotted; collect, don't fail fast: every check prints ✓/✗, exit 0 iff all pass and the
  * page logged no console error.
+ * Intent changed (task tahtada-ajanla-calisma): selectors moved to board-composer and the card; result-line checks moved into wb-board-chat.mjs
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -83,7 +84,7 @@ const cardOf = (s, label) => {
 const labelOf = (s, card) => s.elements.find((e) => e.type === 'text' && (e.containerId === card.id || sameGroup(e, card)));
 /** An empty screen rect (px) inside the canvas, clear of every element and of the field. */
 const emptySpot = async (page, s, w, h) => {
-  const field = await page.locator('[data-testid="board-super-field"]').boundingBox();
+  const field = await page.locator('[data-testid="board-composer"]').boundingBox();
   const boxes = s.elements.map((e) => {
     const a = screen(s, e.x, e.y);
     return { x: a.x - 12, y: a.y - 12, w: e.w * s.zoom + 24, h: e.h * s.zoom + 24 };
@@ -115,30 +116,56 @@ const drag = async (page, r) => {
   await page.mouse.up();
 };
 const clickScene = async (page, s, x, y) => { const p = screen(s, x, y); await page.mouse.click(p.x, p.y); };
-const field = (page) => page.locator('[data-testid="board-super-field"]');
-const ask = async (page, words) => {
-  const input = field(page).locator('.bsf-input');
+const field = (page) => page.locator('[data-testid="board-composer"]');
+/** The open chat card (one per board: the newest request's), where a result now shows. */
+const card = (page) => page.locator('[data-testid="board-chat-card"]').first();
+/** Empty the box the way his hand does (select all, Delete): the chips of an earlier step go, and
+ *  with them their elements' selection. Call it BEFORE selecting what the next step is about. */
+const clearBox = async (page) => {
+  const input = page.locator('[data-testid="board-composer"] textarea').first();
+  if (!(await input.count())) return;
   await input.click();
-  await input.fill(words);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(120);
+};
+/** Type at the end of the draft, as a hand does: fill() would replace the whole draft and wipe
+ *  the chips' tokens in it (a chip whose token goes unselects its element). */
+const typeAtEnd = async (page, input, words) => {
+  await input.evaluate((el) => { el.focus(); const n = el.value.length; el.setSelectionRange(n, n); });
+  await page.keyboard.type(words);
+};
+const ask = async (page, words) => {
+  const input = field(page).locator('textarea').first();
+  await typeAtEnd(page, input, words);
   const t0 = Date.now();
   await input.press('Enter');
   return t0;
 };
-const lineText = (page) => field(page).locator('.bsf-line').innerText().catch(() => '');
+const lineText = (page) => card(page).locator('.wbc-reply').last().innerText().catch(() => '');
 const boardBytes = () => readFileSync(BOARD_FILE, 'utf-8');
 const journal = () => (existsSync(JOURNAL) ? readFileSync(JOURNAL, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-const waitIdle = (page) => until(async () => (await field(page).locator('[data-testid="board-quick-running"]').count()) === 0, 70_000);
-const inside = (e, r) => e.x >= r[0] - 2 && e.y >= r[1] - 2 && e.x + e.w <= r[0] + r[2] + 2 && e.y + e.h <= r[1] + r[3] + 2;
-const regionOf = async (page) => {
-  const t = await field(page).locator('[data-testid="board-quick-region-chip"]').innerText().catch(() => '');
-  return t;
+const waitIdle = (page) => until(async () => (await page.locator('[data-testid="board-chat-card"][data-state="running"], [data-testid="board-chat-pill"][data-state="running"], [data-testid="board-queue"]').count()) === 0, 70_000);
+/** Close every settled card (its tick), so no card covers the next empty spot. */
+const closeCards = async (page) => {
+  await waitIdle(page);
+  for (let i = 0; i < 20; i++) {
+    const tick = page.locator('[data-testid="board-chat-tick"], [data-testid="board-chat-pill-tick"]').first();
+    if (!(await tick.count())) return;
+    await tick.click().catch(() => {});
+    await page.waitForTimeout(150);
+  }
 };
+const inside = (e, r) => e.x >= r[0] - 2 && e.y >= r[1] - 2 && e.x + e.w <= r[0] + r[2] + 2 && e.y + e.h <= r[1] + r[3] + 2;
 
 /** The new shell lands on the chat: reach the Whiteboards page by its rail (or the More menu on a phone), then the board. */
 async function openBoard(page) {
   for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(120); }
+  // The shell's top tabs (ns-tab-*), else its rail, else the More menu.
+  const tab = page.getByTestId('ns-tab-whiteboards').first();
   const rail = page.getByTestId('ns-rail-whiteboards').first();
-  if (await rail.isVisible().catch(() => false)) await rail.click();
+  if (await until(() => tab.isVisible(), 5000)) await tab.click();
+  else if (await rail.isVisible().catch(() => false)) await rail.click();
   else {
     await page.getByTestId('ns-rail-more').first().click();
     await page.getByTestId('ns-more-whiteboards').first().click();
@@ -162,20 +189,25 @@ const shot = async (page, theme, w, name) => {
 
 /** An add in a fresh empty region, timed from Enter to the first new shape on the board. */
 async function timedAdd(page, theme, w, words, { shots = false } = {}) {
+  await closeCards(page);
   let s = await sceneOf(page);
   await page.keyboard.press('Escape');
   const spot = await emptySpot(page, s, Math.min(260, s.width / 3), Math.min(200, s.height / 5));
-  if (!spot) { ok(`${theme}@${w.name}: an empty spot for a region`, false); return null; }
+  if (!spot) {
+    ok(`${theme}@${w.name}: an empty spot for a region`, false, `zoom ${s.zoom}, ${s.elements.length} elements`);
+    await shot(page, theme, w, 'no-spot');
+    return null;
+  }
   await drag(page, spot);
-  const chipped = await until(async () => /(Area|Alan) · \d+×\d+/.test(await regionOf(page)), 3000);
-  ok(`${theme}@${w.name}: a drag over empty canvas leaves a region and its chip`, chipped && (await page.locator('[data-testid="board-region"]').count()) === 1, await regionOf(page));
+  const chipped = await until(async () => (await page.locator('[data-testid="board-region"]').count()) === 1, 3000);
+  ok(`${theme}@${w.name}: a drag over empty canvas leaves a region`, chipped);
   if (shots) await shot(page, theme, w, 'region');
   s = await sceneOf(page);
   const region = [(spot.x - s.left) / s.zoom - s.scrollX, (spot.y - s.top) / s.zoom - s.scrollY, spot.w / s.zoom, spot.h / s.zoom].map(Math.round);
   const before = new Set(s.elements.map((e) => e.id));
   const t0 = await ask(page, words);
   if (shots) {
-    await until(async () => (await field(page).locator('[data-testid="board-quick-running"]').count()) === 1, 3000, 20);
+    await until(async () => (await card(page).getAttribute('data-state').catch(() => null)) === 'running', 3000, 20);
     await shot(page, theme, w, 'running');
   }
   let added = [];
@@ -208,7 +240,7 @@ async function timedAdd(page, theme, w, words, { shots = false } = {}) {
   ok(`${theme}@${w.name}: "${words}" lands with no reload`, landed, `${ms} ms`);
   ok(`${theme}@${w.name}: the added shapes are selected and the region is cleared`, selected && (await page.locator('[data-testid="board-region"]').count()) === 0);
   ok(`${theme}@${w.name}: the drawing lies wholly inside the region (criterion 19)`, within, JSON.stringify(region));
-  ok(`${theme}@${w.name}: the field shows the reply and Geri al`, (await field(page).locator('[data-testid="board-quick-undo"]').count()) === 1, await lineText(page));
+  ok(`${theme}@${w.name}: the card shows the reply and Geri al`, (await card(page).locator('[data-testid="board-quick-undo"]').count()) === 1, await lineText(page));
   if (shots) await shot(page, theme, w, 'done');
   return { kind: 'add in region', words, ms, inside: within, ids: all.map((e) => e.id) };
 }
@@ -216,19 +248,22 @@ async function timedAdd(page, theme, w, words, { shots = false } = {}) {
 // ── screens: the real Sonnet draws a phone and a desktop window mockup from one empty area each ──
 // (a variant of whiteboard-quick-edit.mjs: same scratch vault, fake HOME, real `claude`; light theme.)
 // Screenshots: <shots>/<tag>-<prompt>.png, the board after each prompt, zoomed to the new drawing.
-const PROMPTS = [['iphone', 'bir iphone mockup çiz'], ['masaustu', "bir masaüstü uygulama ekranı mockup'ı çiz"]];
+// "Buraya": the words the stand-in draws on (fake-claude-quick.mjs), and still plain to the real model.
+const PROMPTS = [['iphone', 'Buraya bir iphone mockup çiz'], ['masaustu', "Buraya bir masaüstü uygulama ekranı mockup'ı çiz"]];
 const TAG = process.env.SHOT_TAG || 'sonra';
 await app.look(`/?vault=proj#wb=${SLUG}`, async (page, w) => {
   await openBoard(page);
   for (const [name, words] of PROMPTS) {
     // back to the cards at 100%, so the next prompt finds an empty spot as the owner would
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const root = document.querySelector('.wbp-canvas .excalidraw');
       const key = root && Object.keys(root).find((k) => k.startsWith('__reactFiber$'));
       for (let f = key ? root[key] : null; f; f = f.return) {
         const api = f.stateNode;
         if (api?.scene && api.state?.zoom) {
           api.updateScene({ appState: { zoom: { value: 1 } } });
+          // The zoom lands on a later frame: scrolling in the same breath kept the old zoom (3.9 after the fit below).
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
           const cards = api.scene.getNonDeletedElements().filter((e) => /Seçenek/.test(e.text ?? '') || e.type === 'rectangle' && e.width === 220);
           api.scrollToContent(cards, { fitToViewport: false, animate: false });
           return;

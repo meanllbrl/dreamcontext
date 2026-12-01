@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { sendError, sendJson } from '../middleware.js';
-import { serveMedia } from '../media.js';
+import { serveMedia, fileEtag, REVALIDATE } from '../media.js';
 import { recordDashboardChange } from '../change-tracker.js';
 import { GRAPH_RAW_CONTENT_TYPE } from './graph.js';
 import { sanitizeDropFilename } from '../../lib/filename.js';
@@ -137,7 +137,7 @@ export async function handleTaskAssetRaw(
   if (contentType.startsWith('image/')) {
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   }
-  serveMedia(req, res, target, st.size, contentType);
+  serveMedia(req, res, target, st.size, contentType, REVALIDATE, fileEtag(st));
 }
 
 /** Uploads in flight on this server (all vaults). */

@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import matter from 'gray-matter';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { antigravityProfileDir } from '../../src/lib/antigravity-accounts.js';
-import { ANTIGRAVITY_PLUGIN, antigravityRoleMd, syncAntigravityRoles } from '../../src/lib/antigravity-roles.js';
+import { ANTIGRAVITY_PLUGIN, antigravityRoleMd, syncAntigravityRoles } from '../../src/lib/agent-runtime/adapters/gemini/roles.js';
 import { CLAUDE_ONLY } from '../../src/lib/tool-text.js';
 import { KIT_MAX_AGE_MS, refreshToolKits, toolKitsStampPath } from '../../src/lib/tool-kits-refresh.js';
 
@@ -31,7 +31,9 @@ describe('antigravityRoleMd', () => {
     expect(Object.keys(fm.data).sort()).toEqual(['description', 'name']);
     expect(fm.data.name).toBe('cart-auditor');
     expect(fm.data.description).toBe('The cart-auditor: of a fictional shop.');
-    expect(fm.content).toContain('dreamcontext snapshot');
+    // D13: the per-type briefing a Claude sub-agent of this type gets, never a full snapshot.
+    expect(fm.content).toContain('dreamcontext hook subagent-start --agent-type cart-auditor');
+    expect(fm.content).not.toContain('dreamcontext snapshot');
     expect(fm.content).toContain('dreamcontext-agent-core (/pkg/skill-agent-core/SKILL.md)');
     expect(fm.content).toContain('it never edits a file');
     expect(fm.content).toContain('invoke_subagent with subagent_name reviewer');

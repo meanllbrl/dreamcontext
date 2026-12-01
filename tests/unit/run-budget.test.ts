@@ -72,6 +72,11 @@ describe('classifyHeavy', () => {
     expect(heavyStep('timeout 60 node ./scripts/verify/look.mjs /x')).toEqual({ kind: 'browser', target: 'scripts/verify/look.mjs', scoped: 1 });
   });
 
+  it('a whiteboard mockup shot is no heavy step (it has its own machine lock, mockup.ts)', () => {
+    expect(classifyHeavy('dreamcontext whiteboard mockup board a.html b.html --section x')).toBeNull();
+    expect(directHeavy('dreamcontext whiteboard mockup board --refresh abc')).toBeNull();
+  });
+
   it.each(['git status', 'grep "npm run build" README.md', 'git commit -m "npm run build; node scripts/verify/a.mjs"', 'npm run dev', 'ls scripts/verify'])(
     '%s is no heavy step', (cmd) => expect(classifyHeavy(cmd)).toBeNull());
 

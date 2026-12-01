@@ -352,7 +352,8 @@ export interface RunningAutomation {
   superJob?: true;
 }
 
-/** A task job's row waiting on the owner (M1), across projects: it opens its task. */
+/** A task job's row waiting on the owner (M1), across projects: it opens its task. A stuck brain
+ *  sync (`kind: 'brain-sync-paused'`, `task: ''`) opens its project instead. */
 export interface OwnerTaskRow {
   key: string;
   vault: string;
@@ -433,9 +434,11 @@ export function readInbox(raw: unknown): Inbox {
   const tasks: OwnerTaskRow[] = [];
   for (const r of arr('tasks')) {
     const x = rec(r);
-    if (!x || typeof x.key !== 'string' || typeof x.vault !== 'string' || !TASK_RE.test(str(x.task))) continue;
+    // A stuck brain sync row (kind `brain-sync-paused`) names no task: it opens its project.
+    const syncRow = x?.kind === 'brain-sync-paused';
+    if (!x || typeof x.key !== 'string' || typeof x.vault !== 'string' || (!syncRow && !TASK_RE.test(str(x.task)))) continue;
     tasks.push({
-      key: x.key, vault: x.vault, task: str(x.task), agent: typeof x.agent === 'string' ? x.agent : null, kind: str(x.kind),
+      key: x.key, vault: x.vault, task: syncRow ? '' : str(x.task), agent: typeof x.agent === 'string' ? x.agent : null, kind: str(x.kind),
       title: unwrapUntrusted(x.title) || str(x.task), detail: unwrapUntrusted(x.detail), at: str(x.at),
     });
   }
@@ -470,36 +473,42 @@ export function recentFinishedVault(notices: InboxNotice[], now = Date.now()): s
  * from a chat he is not focused on is on his screen already, beside him: it gets `inApp`, a
  * glance, instead of its full time. The chat he is focused on drops no peek at all.
  */
+const INFO_MS = 4_000;
+const FAIL_MS = 6_000;
+const ASK_MS = 6_000;
 export const PEEK_TTL_MS = {
-  /** A prompt or a finish while the owner is in the app, in a chat he is not focused on. */
-  inApp: 5_000,
-  /** A permission blocks a running turn: the longest look. */
-  permission: 60_000,
-  question: 45_000,
-  /** A hand-off the Assistant ran just ended (its reply is the peek). */
-  handoff: 7_000,
-  /** A chat finished off screen (owner, 2026-10-04: 6.5 s was too short to catch). */
-  finished: 20_000,
-  post: 20_000,
-  /** An account hit its limit / a chat moved accounts: one line, nothing to press. */
-  account: 12_000,
-  /** "<automation> started" is news, not something to act on. */
-  started: 4_500,
+  /** Owner, 2026-11-28: three clocks, here only. Info / finished: 4 s. */
+  info: INFO_MS,
+  /** A stopped run (failed, timed out): 6 s. */
+  fail: FAIL_MS,
+  /** An open question or permission card: 6 s, then the small pill (it stays until answered). */
+  ask: ASK_MS,
+  /** A prompt or a finish while the owner is in the app, in a chat he is not focused on: a glance. */
+  inApp: INFO_MS,
+  handoff: INFO_MS,
+  finished: INFO_MS,
+  /** An automation's reply (a stopped one uses `fail`). */
+  post: INFO_MS,
+  account: INFO_MS,
+  started: INFO_MS,
+  permission: ASK_MS,
+  question: ASK_MS,
 } as const;
 
 /**
  * The TTL of a peek that folds by itself; null for one with no clock (hover, summary, progress).
  * `inApp`: the owner is in the app, so a prompt or a chat's finish is a glance (`PEEK_TTL_MS.inApp`).
  */
-export function peekTtlMs(item: { kind: string; notice?: { kind: string } }, inApp = false): number | null {
+export function peekTtlMs(item: { kind: string; notice?: { kind: string }; post?: { status?: string } }, inApp = false): number | null {
   switch (item.kind) {
-    case 'permission': return inApp ? PEEK_TTL_MS.inApp : PEEK_TTL_MS.permission;
-    case 'question': return inApp ? PEEK_TTL_MS.inApp : PEEK_TTL_MS.question;
+    // An ask keeps its 6 s even while the owner is in the app.
+    case 'permission': return PEEK_TTL_MS.permission;
+    case 'question': return PEEK_TTL_MS.question;
     case 'finished': return PEEK_TTL_MS.handoff;
     case 'notice':
       if (item.notice?.kind === 'account') return PEEK_TTL_MS.account;
       return inApp ? PEEK_TTL_MS.inApp : PEEK_TTL_MS.finished;
-    case 'post': return PEEK_TTL_MS.post;
+    case 'post': return item.post?.status === 'failed' || item.post?.status === 'timeout' ? PEEK_TTL_MS.fail : PEEK_TTL_MS.post;
     case 'started': return PEEK_TTL_MS.started;
     default: return null;
   }

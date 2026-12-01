@@ -3,8 +3,25 @@
  * (and `npm run build`, which has no Tauri runtime) never fails when the desktop
  * APIs are absent. Outside the desktop app these fall back to web behaviour.
  */
+import type { BackgroundThrottlingPolicy } from '@tauri-apps/api/window';
 import { checklistWindowLabel } from './checklistStore';
 import { showWebviewConfirm } from './confirmDialog';
+
+/**
+ * The shell of every window that can hold a project's chats (a project window, the Launcher
+ * rebuilt here), the same as the `main` window lib.rs builds (`launcher_builder`):
+ *  - an overlay title bar, so the app's own header IS the title bar;
+ *  - no OS drag/drop handler (it swallows the webview's HTML5 drag events: Kanban);
+ *  - never suspended while hidden (macOS 14+): the server's chat sockets ask this page to open
+ *    a delegated child, close an ended one, answer a card, and WebKit's default left those
+ *    frames 36 s to 284 s unread in a hidden window (field 2026-11-30, window-open.log).
+ */
+const PROJECT_WINDOW_SHELL = {
+  titleBarStyle: 'overlay',
+  hiddenTitle: true,
+  dragDropEnabled: false,
+  backgroundThrottling: 'disabled' as BackgroundThrottlingPolicy,
+} as const;
 
 /** True only inside the Tauri v2 webview (the desktop shell). */
 export function isDesktop(): boolean {
@@ -511,7 +528,7 @@ export async function openVaultWindow(
   // `start` asks the new window to open a chat with a FIXED intent (the onboarding hand-off).
   // Only this function writes it; the OS link path never does. A `'focused'` answer means an
   // already-open window will not see it, so the caller follows up with `emitStartIntent`.
-  const startParam = opts.start === 'initializer' ? '&start=initializer' : '';
+  const startParam = opts.start && isStartIntent(opts.start) ? `&start=${opts.start}` : '';
   const url = `/?vault=${encodeURIComponent(name)}${openParam}${startParam}`;
   if (isDesktop()) {
     // Use the BUILT-IN WebviewWindow API (governed by the granted
@@ -533,14 +550,7 @@ export async function openVaultWindow(
       url: `${window.location.origin}${url}`,
       title: `dreamcontext — ${name}`,
       ...(at ?? { width: 1280, height: 800 }),
-      // macOS: transparent title bar so our own header IS the title bar and the
-      // traffic-light buttons float over it (matches the launcher window).
-      titleBarStyle: 'overlay',
-      hiddenTitle: true,
-      // Off by default Tauri turns on an OS-level drag/drop handler that
-      // swallows the webview's HTML5 dragover/drop events — which breaks the
-      // Kanban task drag-and-drop. Disable it so DnD works.
-      dragDropEnabled: false,
+      ...PROJECT_WINDOW_SHELL,
     });
     await awaitWindowCreated(win, `vault "${name}"`);
     return 'created';
@@ -549,8 +559,15 @@ export async function openVaultWindow(
   return 'browser';
 }
 
-/** The fixed intents a project window can be asked to start with. Closed on purpose. */
-export type StartIntent = 'initializer';
+/** The fixed intents a project window can be asked to start with. Closed on purpose.
+ *  `super-landing` (plan ilk-acilis C8): onboarding landed this project; turn its Super Agent on
+ *  quietly and show its stage. It carries no fields and starts no agent turn. */
+export type StartIntent = 'initializer' | 'super-landing';
+
+/** The closed set, as a guard for values read off a URL or an event. */
+export function isStartIntent(v: unknown): v is StartIntent {
+  return v === 'initializer' || v === 'super-landing';
+}
 
 /** Tauri event carrying a start intent to a project window that is already open. */
 export const START_INTENT_EVENT = 'dreamcontext-start-intent';
@@ -837,6 +854,55 @@ export async function openViewerWindow(vault: string, projectPath: string): Prom
   window.open(query, '_blank');
 }
 
+/** One picture of a presentation in its own window: a project file is drawn, a web page only named. */
+export interface PresentWindowSlide { id: string; title: string; label: string; path?: string; href?: string }
+export interface PresentWindowPayload { name: string; slides: PresentWindowSlide[]; pair: boolean; at: number }
+
+/** A presentation's own window label: under the narrow `viewer-*` capability (drag, close, focus). */
+export function presentWindowLabel(vault: string, key: string): string {
+  return viewerWindowLabel(vault, `present\n${key}`).replace(/^viewer-/, 'viewer-present-');
+}
+
+/**
+ * A presentation tab taken to its own window (owner 25 Nov: "O tablar window halinde de
+ * olabilmeli"). Read only, like the document viewer: its pictures, ← →, Tek / Yan yana. Returns
+ * how to close it from the main window and calls `onClosed` once when it goes away by itself.
+ */
+export async function openPresentWindow(vault: string, key: string, payload: PresentWindowPayload, onClosed: () => void): Promise<{ close: () => void }> {
+  const query = `/?present=${encodeURIComponent(JSON.stringify(payload))}&vault=${encodeURIComponent(vault)}`;
+  if (isDesktop()) {
+    const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+    const label = presentWindowLabel(vault, key);
+    const existing = await WebviewWindow.getByLabel(label);
+    if (existing) await existing.destroy().catch(() => undefined);
+    const win = new WebviewWindow(label, {
+      url: `${window.location.origin}${query}`,
+      title: payload.name,
+      width: 1100,
+      height: 780,
+      minWidth: 420,
+      minHeight: 320,
+      resizable: true,
+      titleBarStyle: 'overlay',
+      hiddenTitle: true,
+      dragDropEnabled: false,
+    });
+    let done = false;
+    let closing = false;
+    void win.once('tauri://destroyed', () => { if (!done) { done = true; if (!closing) onClosed(); } });
+    await awaitWindowCreated(win, `presentation "${payload.name}"`);
+    return { close: () => { closing = true; void win.destroy().catch(() => undefined); } };
+  }
+  const w = window.open(query, '_blank');
+  // A blocked popup is no window: the tab stays where it is (never closed for him).
+  if (!w) throw new Error('the presentation window was blocked');
+  let closing = false;
+  const timer = window.setInterval(() => {
+    if (!w || w.closed) { window.clearInterval(timer); if (!closing) onClosed(); }
+  }, 1000);
+  return { close: () => { closing = true; window.clearInterval(timer); w?.close(); } };
+}
+
 /** The Notifications window's one label: there is only ever one inbox. */
 export const INBOX_WINDOW_LABEL = 'inbox';
 
@@ -893,9 +959,7 @@ export async function openLauncherHome(): Promise<void> {
       title: 'dreamcontext',
       width: 1280,
       height: 800,
-      titleBarStyle: 'overlay',
-      hiddenTitle: true,
-      dragDropEnabled: false,
+      ...PROJECT_WINDOW_SHELL,
     });
     await awaitWindowCreated(win, 'launcher');
     return;
@@ -969,4 +1033,71 @@ export async function openExternalUrl(url: string): Promise<void> {
     } catch { /* plugin/ACL unavailable — fall through to the web behaviour */ }
   }
   window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+// ─── First-run folder drop (plan ilk-acilis C7) ──────────────────────────────
+
+/** The shell built this window with the OS drop handler on (`?nativeDrop=1`): the app's first
+ *  run only, when the Launcher is onboarding. Read once, on first ask (never at import: a page
+ *  without `location` must still load this module); a reload keeps the same window. */
+let nativeDrop: boolean | null = null;
+
+export function nativeDropWindow(): boolean {
+  if (nativeDrop === null) {
+    const search = typeof window !== 'undefined' ? window.location?.search ?? '' : '';
+    nativeDrop = new URLSearchParams(search).get('nativeDrop') === '1';
+  }
+  return nativeDrop && isDesktop();
+}
+
+export type NativeDropEvent =
+  | { type: 'over'; paths: string[] }
+  | { type: 'drop'; paths: string[] }
+  | { type: 'leave' };
+
+/**
+ * Follow folders dragged onto this window from Finder, with their real paths. Only in the
+ * native-drop window; elsewhere it resolves to a no-op unsubscribe. The caller keeps it only
+ * while the project step is mounted.
+ */
+export async function onNativeDrop(handler: (e: NativeDropEvent) => void): Promise<() => void> {
+  if (!nativeDropWindow()) return () => {};
+  try {
+    const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+    let paths: string[] = [];
+    return await getCurrentWebview().onDragDropEvent((event) => {
+      const p = event.payload as { type: string; paths?: string[] };
+      if (p.type === 'enter' || p.type === 'over') {
+        if (Array.isArray(p.paths) && p.paths.length > 0) paths = p.paths;
+        handler({ type: 'over', paths });
+      } else if (p.type === 'drop') {
+        handler({ type: 'drop', paths: Array.isArray(p.paths) ? p.paths : paths });
+        paths = [];
+      } else {
+        paths = [];
+        handler({ type: 'leave' });
+      }
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * The native-drop window cannot host the project (its drop handler would swallow Kanban drag),
+ * so the first project opens in a fresh window of the same frame, built with the handler off,
+ * and this one closes (C7, option b). Carries the landing intent on its URL.
+ */
+export async function landInFreshWindow(name: string, start?: StartIntent): Promise<void> {
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const win = getCurrentWindow();
+  let at: { x: number; y: number; width: number; height: number } | undefined;
+  try {
+    const scale = await win.scaleFactor();
+    const pos = await win.outerPosition();
+    const size = await win.innerSize();
+    at = { x: pos.x / scale, y: pos.y / scale, width: size.width / scale, height: size.height / scale };
+  } catch { /* default frame */ }
+  await openVaultWindow(name, at, start ? { start } : {});
+  await win.close();
 }

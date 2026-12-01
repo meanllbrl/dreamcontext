@@ -5,9 +5,9 @@ import { MacPanel } from './MacPanel';
 import { HandsfreeMark } from '../brand/HandsfreeMark';
 import '../sleepy/chat/ChatViews.css';
 
-/** The hands-free sheet: Mac mode's panel (setup, start/stop, the phone link, devices) for the
- *  project on screen. */
-export function HandsfreeSheet({ vault, onClose }: { vault: string; onClose: () => void }) {
+/** The hands-free sheet: Mac mode's panel (link a phone, the Mac's state, devices). Every project
+ *  opens on the phone (D18), so it takes no project. */
+export function HandsfreeSheet({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -37,7 +37,7 @@ export function HandsfreeSheet({ vault, onClose }: { vault: string; onClose: () 
           </div>
           <button type="button" className="hf-icon-btn" onClick={onClose} aria-label={t('handsfree.close')}>✕</button>
         </header>
-        <MacPanel vault={vault} onClose={onClose} />
+        <MacPanel />
       </div>
     </div>,
     document.body,

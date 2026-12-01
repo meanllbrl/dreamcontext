@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
-import { readZoomMessage } from '../../layout/frameZoomBridge';
+import { readZoomMessage, scrollMessage } from '../../layout/frameZoomBridge';
 import { gestureScale, usePanZoom, type Size } from '../../layout/usePanZoom';
 import { useWebFrameControl, type WebFrameControl } from '../../../lib/webFrameControl';
 import type { WebDevice } from '../../../lib/webDevice';
@@ -86,7 +86,21 @@ export function ZoomPane({ children, live = false, interactive = true, control, 
 
   // The content is the pane itself, scaled: at the fitted scale it is exactly the card's view.
   const content = useMemo(() => stage, [stage]);
-  const pz = usePanZoom({ stageRef, content, stage, minScale: MIN_SCALE, maxScale: MAX_SCALE, wheel: 'pinch', fit: FIT });
+  // Zoomed, the wheel pans the view; the pan its edges refuse scrolls the project page under the
+  // pointer (owner 2026-11-26: "zoomed in, it no longer scrolls"): the page, not just the part of
+  // it the frame showed at fit, stays reachable, as in a browser's pinch zoom. Only a frame with
+  // the bridge acts on it; a live page from a server has none, so zoomed it still only pans.
+  const onPanRest = useCallback((rest: { dx: number; dy: number }, at: { x: number; y: number }) => {
+    if (live) return;
+    const frame = frameAt(stageRef.current, at.x, at.y);
+    if (!frame?.contentWindow) return;
+    const r = frame.getBoundingClientRect();
+    const k = frame.offsetWidth > 0 ? r.width / frame.offsetWidth : 1;
+    if (!(k > 0)) return;
+    // The view moved by +d to show what is above; the page scrolls the other way, in its own px.
+    frame.contentWindow.postMessage(scrollMessage(-rest.dx / k, -rest.dy / k, (at.x - r.left) / k, (at.y - r.top) / k), '*');
+  }, [live]);
+  const pz = usePanZoom({ stageRef, content, stage, minScale: MIN_SCALE, maxScale: MAX_SCALE, wheel: 'pinch', fit: FIT, onPanRest });
   const { view, setView, zoomAround, applyWheel } = pz;
   const zoomed = view.scale > MIN_SCALE + 1e-3;
   const fit = useCallback(() => setView(FIT), [setView]);
@@ -126,6 +140,10 @@ export function ZoomPane({ children, live = false, interactive = true, control, 
   const gestureStart = useRef(1);
   const viewRef = useRef(view);
   viewRef.current = view;
+  const zoomKey = useCallback((key: 'in' | 'out' | 'fit') => {
+    if (key === 'fit') fit();
+    else zoomAround((s) => (key === 'in' ? s * STEP : s / STEP));
+  }, [fit, zoomAround]);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!interactive) return;
@@ -135,6 +153,7 @@ export function ZoomPane({ children, live = false, interactive = true, control, 
       if (!frame) return;
       const m = readZoomMessage(event.data);
       if (!m || m.kind === 'escape') return;
+      if (m.kind === 'key') { zoomKey(m.key); return; }
       // The frame's own coordinates, on the screen (its box is already scaled).
       const r = frame.getBoundingClientRect();
       const k = frame.offsetWidth > 0 ? r.width / frame.offsetWidth : 1;
@@ -150,7 +169,24 @@ export function ZoomPane({ children, live = false, interactive = true, control, 
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [applyWheel, fit, zoomAround, interactive]);
+  }, [applyWheel, fit, zoomAround, zoomKey, interactive]);
+
+  // cmd/ctrl + `+` `-` `0` with the pointer over this card (focus still in the window; inside
+  // the page its bridge posts them): zoom in, out, and back to fit, as a browser's own keys do.
+  useEffect(() => {
+    if (!interactive) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.defaultPrevented) return;
+      const key = e.key === '=' || e.key === '+' ? 'in' : e.key === '-' || e.key === '_' ? 'out' : e.key === '0' ? 'fit' : null;
+      if (!key || !stageRef.current?.matches(':hover')) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      e.preventDefault();
+      zoomKey(key);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [interactive, zoomKey]);
 
   const percent = Math.round(view.scale * 100);
   const canClear = !!control?.canClear;
@@ -226,4 +262,16 @@ export function ZoomPane({ children, live = false, interactive = true, control, 
       )}
     </div>
   );
+}
+
+/** The frame (a project page's) under a screen point inside the stage: the one whose box holds
+ *  it, else the only one there is. */
+function frameAt(root: HTMLElement | null, x: number, y: number): HTMLIFrameElement | null {
+  if (!root) return null;
+  const frames = [...root.querySelectorAll('iframe')];
+  const hit = frames.find((f) => {
+    const r = f.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  });
+  return hit ?? (frames.length === 1 ? frames[0] : null);
 }

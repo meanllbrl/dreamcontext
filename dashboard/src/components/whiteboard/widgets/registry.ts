@@ -10,6 +10,7 @@ import { WebWidget } from './WebWidget';
 import { WikiWidget } from './WikiWidget';
 import { LabCardWidget } from './LabCardWidget';
 import { AgentWidget } from './AgentWidget';
+import { BoardLinkWidget } from './BoardLinkWidget';
 import type { WidgetProps } from './types';
 
 /** One component per widget kind. `Record` over the kind union, so a new kind in the contract
@@ -25,4 +26,5 @@ export const WIDGET_REGISTRY: Record<WidgetKind, ComponentType<WidgetProps>> = {
   wiki: WikiWidget,
   'lab-card': LabCardWidget,
   agent: AgentWidget,
+  board: BoardLinkWidget,
 };

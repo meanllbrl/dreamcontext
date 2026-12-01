@@ -8,6 +8,8 @@ import {
   TelegramShellError, atName, botLink, rowOf, telegramRoutes, telegramShell, useInvalidateTelegram, useTelegramStatus,
 } from '../../api/telegram';
 import { TelegramBindSheet } from './TelegramBindSheet';
+import { TelegramGroups } from './TelegramGroups';
+import { TelegramReachLine } from './TelegramReachLine';
 import './telegram.css';
 
 /**
@@ -23,7 +25,7 @@ export function TelegramMemberSection({ slug, name }: { slug: string; name: stri
   const { t } = useI18n();
   const api = useApi();
   const routes = telegramRoutes(api);
-  const status = useTelegramStatus();
+  const status = useTelegramStatus({ watch: true });
   const invalidate = useInvalidateTelegram();
   const row = rowOf(status.data, slug);
   const bound = row?.state === 'active';
@@ -86,6 +88,7 @@ export function TelegramMemberSection({ slug, name }: { slug: string; name: stri
             <p className="tg-member-who">
               {atName(row?.botUsername)}{row?.userLabel && <span>{' · '}{t('telegram.member.with').replace('{who}', atName(row.userLabel))}</span>}
             </p>
+            <TelegramReachLine since={row?.unreachableSince} />
             {row?.identityIssue && <p className="agp-muted" data-testid="tg-identity-issue">{t(`telegram.identity.${row.identityIssue}`)}</p>}
             <p className="tg-forward-title">{t('telegram.forward.title')}</p>
             {forward.isLoading ? (
@@ -108,6 +111,7 @@ export function TelegramMemberSection({ slug, name }: { slug: string; name: stri
               </ul>
             )}
             <p className="agp-hint">{t('telegram.forward.always')}</p>
+            {row && <TelegramGroups row={row} />}
             <div className="tg-member-links">
               {link && <button type="button" className="tg-link" onClick={() => void openExternalUrl(link)}>{t('telegram.openInTelegram')}</button>}
               <button type="button" className="tg-link tg-link--danger" onClick={remove} data-testid="tg-member-unbind">

@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { applyLayoutPatch, patchEchoed } from '../../dashboard/src/components/sleepy/super/superLayout.js';
-import { deleteDialog, instructionsParts, memberRoutines, ownAutomation, plainWords } from '../../dashboard/src/components/sleepy/super/MemberCardBody.js';
+import { memberEditTarget, instructionsParts, memberRoutines, ownAutomation, plainWords } from '../../dashboard/src/components/sleepy/super/MemberCardBody.js';
 import { panelCloseOf } from '../../dashboard/src/components/sleepy/super/GroupPanel.js';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../dashboard/src/components/sleepy/super/${rel}`, import.meta.url)), 'utf8');
@@ -35,8 +35,9 @@ describe('member cards in the window', () => {
     const src = read('SuperContainer.tsx');
     // Its red light is drawn off (no onClick), never wired to a close.
     expect(src).toMatch(/const closeLight: Light = c\.kind === 'member' \|\| \(props\.remote && c\.kind !== 'agenda'\)\s*\? \{ label: closeLabel \}/);
-    expect(src).toMatch(/if \(c\.kind === 'member' && !small\) return;/);
-    expect(src).toMatch(/data-inert=\{full \? undefined : 'true'\} data-member-card/);
+    // A medium Scorecard is its live tile (one row high): a click on its background opens it side by side.
+    expect(src).toMatch(/if \(c\.kind === 'member' && !small && !\(c\.ref === 'scorecard' && SIZE_UNITS\[drawnSize\]\.h === 1\)\) return;/);
+    expect(src).toMatch(/data-inert=\{live \? undefined : 'true'\} data-member-card/);
     expect(src).toMatch(/!inFullscreen\(e\.target\) && !onControl\(c, e\.target\)\) props\.onPress/);
     const surface = read('SuperSurface.tsx');
     expect(surface).toMatch(/c\.kind === 'agenda' \|\| c\.kind === 'member'\) continue;/);
@@ -72,56 +73,41 @@ describe('member cards in the window', () => {
     expect(ownAutomation(all, 'ua', false)).toBeNull();
     expect(ownAutomation(all, 'nobody', true)).toBeNull();
     const body = read('MemberCardBody.tsx');
-    expect(body).toMatch(/<WindowLayer>\s*\{\/\*[^]*?\*\/\}\s*<AutomationDialog key=\{own\.slug\} automation=\{own\} noDelete/);
+    // Edit on its own routine opens that row in the Team window (plan ai-team-alt-ekranlar, Decision 11).
+    expect(body).toContain("onEdit({ slug: p.slug, kind: 'own-routine', automation: own.slug })");
     expect(body).toContain('data-testid="member-own-edit"');
   });
 
-  it('the delete dialog is filled from the plan: routines by name, by project for a global member, no undo, a trash copy', () => {
-    const t = (k: string) => ({
-      'superStage.member.cards.deleteTitle': '{name} silinsin mi?',
-      'superStage.member.cards.deleteGoes': 'Uygulamada geri alma yok. Silinenler:',
-      'superStage.member.cards.deleteSelf': 'Üyenin kendisi ve konuşma sahnesi',
-      'superStage.member.cards.deleteRoutines': '{n} rutini: {names}',
-      'superStage.member.cards.deleteApprovals': "Bu Mac'teki onayları",
-      'superStage.member.cards.deleteEveryProject': 'Her projeden çıkar',
-      'superStage.member.cards.deleteStays': 'Kalanlar: ... Bir kopyası çöp klasöründe durur.',
-      'superStage.member.cards.deleteConfirmRoutines': 'Üyeyi ve {n} rutini sil',
-      'superStage.member.cards.deleteConfirm': 'Üyeyi sil',
-      'superStage.member.cards.cancel': 'Vazgeç',
-    } as Record<string, string>)[k] ?? k;
-    const d = deleteDialog({ slug: 'ua', title: 'UA Manager', global: false, blockers: [], routines: [
-      { project: 'tilki', slug: 'a', title: 'Sabah bütçe kontrolü' }, { project: 'tilki', slug: 'b', title: 'Haftalık kreatif raporu' },
-    ] }, t);
-    expect(d.title).toBe('UA Manager silinsin mi?');
-    expect(d.body).toContain('2 rutini: Sabah bütçe kontrolü, Haftalık kreatif raporu');
-    expect(d.body).toContain('Uygulamada geri alma yok');
-    expect(d.body).toContain('çöp klasöründe');
-    expect(d.confirmLabel).toBe('Üyeyi ve 2 rutini sil');
-    expect(d.destructive).toBe(true);
-    const g = deleteDialog({ slug: 'c', title: 'Critic', global: true, blockers: [], routines: [{ project: 'globex', slug: 'w', title: 'Weekly' }] }, t);
-    expect(g.body).toContain('Weekly (globex)');
-    expect(g.body).toContain('Her projeden çıkar');
-    expect(deleteDialog({ slug: 'x', title: 'X', global: false, blockers: [], routines: [] }, t).confirmLabel).toBe('Üyeyi sil');
+  it('every edit button opens in place in the panel, through the edit gate (plan ekip-penceresi-v2, C3)', () => {
+    expect(memberEditTarget({ slug: 'ua', kind: 'instructions' })).toEqual({ slug: 'ua', section: 'instructions' });
+    expect(memberEditTarget({ slug: 'ua', kind: 'own-routine', automation: 'ua' })).toEqual({ slug: 'ua', section: 'routines', routine: 'ua' });
+    expect(memberEditTarget({ slug: 'ua', kind: 'routine' })).toEqual({ slug: 'ua', section: 'routines', routine: 'new' });
+    const surface = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/AgentSurface.tsx', import.meta.url)), 'utf8');
+    expect(surface).toContain('const startMemberEdit = (edit: MemberEdit) => { if (memberEdit) void memberEdit.start(memberEditTarget(edit)); };');
+    expect(surface).not.toContain('requestManageMembers(memberEditRequest');
   });
 
-  it('the body asks in-app, presets a new routine to the member, and its delete is disabled while it works', () => {
+  it('the body asks in-app; its delete is the Team window\'s dialog, over the window, disabled while it works', () => {
     const body = read('MemberCardBody.tsx');
     expect(body).not.toMatch(/window\.confirm\(|[^.\w]confirm\(/);
-    expect(body).toContain('confirmAction(');
-    expect(body).toContain("initial={{ title: '', description: '', mode: 'sched', agent: p.slug }}");
     expect(body).toMatch(/data-testid="member-delete" disabled=\{busy \|\| p\.working\}/);
-    expect(body).toContain("{ withRoutines: true, dryRun: true }");
+    // The window's Goes / Stays / Instead dialog, drawn at the window's level through WindowLayer
+    // (a floating card's clip has contain: strict, and a press inside never arms the card's drag).
+    expect(body).toMatch(/<WindowLayer>\s*<DeleteDialog floating slug=\{p\.slug\}/);
+    expect(body).not.toContain('deleteDialog(');
+    expect(body).not.toContain('MemberEditHost');
     // The member's own unsplit manifest is the member: never a routine row with a Sil.
     expect(body).toContain('memberRoutines((autos.data');
-    // Its dialogs draw at the window's level, never inside the card's strict-contained clip.
-    expect(body).toContain('createPortal(');
-    expect(body).toMatch(/<WindowLayer>\s*<AutomationDialog/);
-    expect(body).toMatch(/<WindowLayer>\s*<AgentIdentityDialog/);
+    const dlg = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/aiteam/member/DeleteDialog.tsx', import.meta.url)), 'utf-8');
+    expect(dlg).toContain('{ withRoutines: true, dryRun: true }');
+    expect(dlg).toContain("className={`tw-scrim2${floating ? ' tw-scrim2--float' : ''}`}");
+    expect(dlg).toContain("import '../ManageMembersModal.css';");
   });
 
   it('"+ New routine" tries the Super chip first and opens the form only when it is refused', () => {
     const body = read('MemberCardBody.tsx');
-    expect(body).toContain("onClick={() => { if (!p.onNewRoutine?.(t('superStage.member.cards.routineNewChip'))) setCreating(true); }}");
+    expect(body).toContain("const pressNew = () => { if (!p.onNewRoutine?.(t('superStage.member.cards.routineNewChip'))) p.onEdit({ slug: p.slug, kind: 'routine' }); };");
+    expect(body.match(/onClick=\{pressNew\}/g)?.length).toBe(2);
     const surface = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/AgentSurface.tsx', import.meta.url)), 'utf8');
     expect(surface).toContain('onNewRoutine={(title: string) => newRoutineChip(stageMember, title)}');
     // The chip is the drop's own: the same attachment `askAboutCard` adds, never a new message shape.
@@ -152,12 +138,14 @@ describe('member cards in the window', () => {
     // A retry restarts the slow-read clock (the query stays pending across a refetch). The hang
     // itself is measured in a real browser by scripts/verify/member-instructions-card.mjs.
     expect(card).toMatch(/\}, \[pending, attempt\]\);/);
-    expect(card).toMatch(/const retry = \(\) => \{ setSlow\(false\); setAttempt\(\(n\) => n \+ 1\); void detail\.refetch\(\); \};/);
+    expect(card).toMatch(/const retryRead = \(\) => \{ setSlow\(false\); setAttempt\(\(n\) => n \+ 1\); void detail\.refetch\(\); \};/);
     // The full card reads the job only from the full record (the roster's description is cut at 600).
     expect(card).toMatch(/const job = detail\.data\?\.prompt\?\.trim\(\) \?\? '';/);
     // Edit is the pencil in the card's top row, the identity dialog as before.
     expect(card).toMatch(/className="mcb-ins-top"[\s\S]*data-testid="member-instructions-edit"[\s\S]*mcb-ins-scroll/);
-    expect(card).toContain('<AgentIdentityDialog slug={p.slug}');
+    // Edit asks the Chat surface, which hosts the identity dialog for the page's life (D8).
+    expect(card).toContain("const edit = () => p.onEdit({ slug: p.slug, kind: 'instructions' });");
+    expect(src).toContain("if (edit.kind === 'instructions') return { slug: edit.slug, section: 'instructions' };");
   });
 });
 

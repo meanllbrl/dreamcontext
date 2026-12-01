@@ -1,0 +1,98 @@
+/**
+ * dc-edge API v1: the one contract between a Mac (dreamcontext CLI/server), the installed phone
+ * app (the offline page's wake) and this Worker.
+ *
+ * Mirrored for the Mac in `src/lib/handsfree/mac/edge-contract.ts`; a drift test
+ * (tests/unit/mac-edge-contract-drift.test.ts) keeps the two equal. Change both or neither.
+ */
+
+export const EDGE_API_VERSION = 1;
+
+/** Every error code the edge answers with (the `error` field of a JSON error body). */
+export const EDGE_ERROR_CODES = [
+  'bad_request',
+  'not_found',
+  'unauthorized',
+  'bad_signature',
+  'replay',
+  'clock_skew',
+  'unknown_slug',
+  'rate_limited',
+  'edge_closed',
+  'edge_full',
+  'banned',
+  'client_too_old',
+  'not_paired',
+  'mac_offline',
+  'no_ack',
+  'cf_error',
+] as const;
+export type EdgeErrorCode = typeof EDGE_ERROR_CODES[number];
+
+/** The Mac's ack to a wake frame (and the browser's `result`). `refused:<code>` carries the Mac's own reason. */
+export const WAKE_RESULTS = ['starting', 'already_on', 'on_quick'] as const;
+export type WakeResult = typeof WAKE_RESULTS[number] | `refused:${string}`;
+
+/** A slug: 10 characters of RFC 4648 base32 lowercase (~50 bits), never reused. */
+export const SLUG_RE = /^[a-z2-7]{10}$/;
+export const SLUG_LENGTH = 10;
+
+/** The signed headers of every Mac call (C1-SIG). */
+export const SIG_HEADERS = { slug: 'x-dc-slug', ts: 'x-dc-ts', nonce: 'x-dc-nonce', sig: 'x-dc-sig', version: 'x-dc-client' } as const;
+
+/** Signed calls and wakes: `ts` (epoch seconds) must be within this of the edge's clock. */
+export const SIG_SKEW_S = 120;
+/** A nonce is remembered this long (the skew window on both sides, plus margin). */
+export const NONCE_TTL_S = 10 * 60;
+export const NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
+export const KID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** Limits (D7, D11). */
+export const LIMITS = {
+  registerPerIpDay: 3,
+  registerGlobalDay: 300,
+  leasesPerSlugDay: 60,
+  liveLeasesPerNet: 3,
+  liveLeasesFull: 180,
+  wakePerIpHour: 30,
+  wakePerSlugMinute: 1,
+  wakePerSlugDay: 40,
+  devicesMaxKeys: 20,
+  ackWaitMs: 5000,
+} as const;
+
+/** The orphan reaper (D2): a lease tunnel with zero connections on two checks this far apart is deleted. */
+export const REAP_ZERO_GAP_S = 14 * 60;
+
+/** The tunnel name of a lease, and the park tunnel's name. */
+export const leaseTunnelName = (slug: string, leaseId: string): string => `dc-${slug}-${leaseId}`;
+export const PARK_TUNNEL_NAME = 'dc-park';
+export const LEASE_TUNNEL_RE = /^dc-([a-z2-7]{10})-([a-z0-9]{16})$/;
+export const LEASE_ID_RE = /^[a-z0-9]{16}$/;
+
+/** The canonical string a Mac signs (Ed25519 over UTF-8). Register signs with slug `-`. */
+export function macSigString(method: string, path: string, slug: string, ts: number | string, nonce: string, bodySha256Hex: string): string {
+  return `dc-edge/v1\n${method.toUpperCase()}\n${path}\n${slug}\n${ts}\n${nonce}\n${bodySha256Hex}`;
+}
+
+/** The standby socket's hello (Ed25519). */
+export function boxHelloString(slug: string, challenge: string, ts: number | string): string {
+  return `dc-box/v1\n${slug}\n${challenge}\n${ts}`;
+}
+
+/** A phone's wake (P-256 ECDSA SHA-256, IEEE P1363 r||s as WebCrypto makes it). */
+export function wakeString(slug: string, kid: string, ts: number | string, nonce: string): string {
+  return `dc-wake/v1\n${slug}\n${kid}\n${ts}\n${nonce}`;
+}
+
+/** The five fields a wake body carries, and no other. */
+export const WAKE_FIELDS = ['slug', 'kid', 'ts', 'nonce', 'sig'] as const;
+
+/** Frames on the standby socket. */
+export type BoxServerFrame =
+  | { type: 'challenge'; n: string }
+  | { type: 'ready' }
+  | { type: 'wake'; slug: string; kid: string; ts: number; nonce: string; sig: string };
+export type BoxMacFrame =
+  | { type: 'hello'; slug: string; ts: number; sig: string }
+  | { type: 'ack'; nonce: string; result: string };

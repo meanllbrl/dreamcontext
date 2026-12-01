@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentProfilePanel } from '../agents/AgentProfilePanel';
 import { findAgent, useAgents } from '../../hooks/useAgents';
+import { requestOpenAgents } from '../../lib/openAgents';
 import { SlotRowEditor } from '../agents/AutomationDialog';
 import { useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
@@ -97,8 +98,16 @@ export function TeamPanel({
           <TeamIcon name="close" size={14} />
         </button>
       </div>
+      {tab === 'profile' && global && (
+        // Edited here, it changes in every project (owner 2026-11-17): said before anything is changed.
+        <div className="aiteam-tip aiteam-tip--global" data-testid="global-profile-note">
+          <TeamIcon name="globe" size={16} />
+          <span>{t('aiteam.panel.globalNote')}</span>
+        </div>
+      )}
       {tab === 'profile' && (
         <AgentProfilePanel slug={slug} onClose={onClose} onEdit={onEdit} onDeleted={onDeleted} onToast={onToast}
+          onTalk={team?.onTalk ?? ((s) => requestOpenAgents({ slug: s }))}
           placement={readOnly || global ? null : <PlaceInTeam slug={slug} onOpen={onSelectAgent} onToast={onToast} />} />
       )}
       {tab === 'team' && team && (

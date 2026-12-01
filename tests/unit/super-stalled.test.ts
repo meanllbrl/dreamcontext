@@ -25,11 +25,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { _resetChatRegistry, registerChat, type ChatEntry, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, getChat, registerChat, type ChatEntry, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import {
-  NUDGE_UNDELIVERED_MS, _resetSuperInbox, _superInboxDrained, notStalledReason, ownerItems, setGrantEnvForTest, setMemberGateForTest, superTurnEnded, wireSuperInbox, writeSuper,
+  NUDGE_UNDELIVERED_MS, _resetSuperInbox, _superInboxDrained, jobOfTurn, notStalledReason, ownerItems, setGrantEnvForTest, setMemberGateForTest, superTurnEnded, wireSuperInbox, writeSuper,
 } from '../../src/lib/super/inbox.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { summarizeMember } from '../../src/lib/super/member-summary.js';
@@ -164,22 +164,16 @@ describe('the nudge, then the owner', () => {
     expect((await rota()).queue.find((q) => q.id === stalled[0].id)?.state).toBe('done');
   });
 
-  it('a turn that ends with a refusal: the refusal item, and no nudge', async () => {
-    const { session, h } = await rotaOnTheJob();
-    h.userSent('go on');
-    h.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_s1', name: 'Bash', input: { command: 'node scripts/report.mjs' } }] } });
-    h.observe({
-      type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_s1', is_error: true, content: 'blocked' }] },
-      tool_result_meta: [{ id: 'toolu_s1', permission_decision: { decision: 'reject', source: 'classifier', reason_type: 'classifier' } }],
+  it('Lina replay (super-sessiz-kalmaz D4): its main: child is done with its chat still open and its result heard: nudged at this turn end', async () => {
+    const { session, request, h } = await rotaOnTheJob();
+    const kid = 'sess-rota-kid-1';
+    registerChat({ sessionId: kid, conversationId: null, vault: 'acme', mode: 'basic' });
+    await writeSuper(root, 'm:rota', (s) => {
+      s.children[kid] = { sessionId: kid, brief: 'deploy', adopted: false, startedAt: Date.now() - 60_000, row: 'done', rowAt: Date.now(), workOrigin: `main:${request}` };
+      s.queue.push({ id: 'q-kid-done-1', sessionId: kid, kind: 'done', state: 'delivered', createdAt: Date.now() });
     });
-    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'The safety check refused it.' }] } });
-    h.observe({ type: 'result', subtype: 'success', is_error: false });
-    superTurnEnded(session);
-    await new Promise((r) => setTimeout(r, 5));
-    await _superInboxDrained();
-    const s = await rota();
-    expect(s.queue.some((q) => q.own && q.wait?.kind === 'refusal')).toBe(true);
-    expect(s.queue.some((q) => q.kind === 'nudge')).toBe(false);
+    await silentTurn(h, session, 'The deploy did not start because of GitHub billing.');
+    expect((await rota()).queue.filter((q) => q.kind === 'nudge')).toHaveLength(1);
   });
 
   it('a nudge undeliverable for two minutes hands the stall to the owner', async () => {
@@ -196,6 +190,92 @@ describe('the nudge, then the owner', () => {
     await _superInboxDrained();
     const s = await rota();
     expect(s.queue.filter((q) => q.own && q.wait?.kind === 'stalled' && q.state !== 'done')).toHaveLength(1);
+  });
+});
+
+describe('a member that handed its answer back is never "left its job open" (uye-yanlis-acik)', () => {
+  const memberToken = (session: string) => mintWindowToken({ send: () => true, vault: 'acme', contextRoot: root, sessionId: session, mode: 'super', superId: 'm:rota' }).token;
+  async function teamDone(session: string, item: string, result: string): Promise<void> {
+    const r = res();
+    await handleSuperVerb(req({ item, result }, { 'x-dreamcontext-window-token': memberToken(session) }), r, { verb: 'team-done' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+  }
+  /** Main's SECOND job to Rota, accepted, while the first is still open. */
+  async function secondJob(): Promise<string> {
+    const r = res();
+    await handleSuperVerb(req({ member: 'rota', text: 'Compare the Brazil campaigns.', brief: 'brazil' }, { 'x-dreamcontext-window-token': tokenFor(MAIN) }), r, { verb: 'team-ask' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const id = (await rota()).queue.filter((q) => q.kind === 'request').map((q) => q.id).find((x) => x !== undefined && x !== firstId) as string;
+    await writeSuper(root, 'm:rota', (s) => { const q = s.queue.find((x) => x.id === id); if (q) { q.state = 'delivered'; q.acceptedAt = Date.now() + 1; } });
+    return id;
+  }
+  let firstId = '';
+  const CAVEAT = 'Best campaign is Brazil 25 Nov.\n\n> **Ayrıntı**\n> Bu okumada Stripe\'taki kol kaydıyla ayrıca karşılaştırma yapmadım, PostHog 24 Kas\'ta NeonBI ile birebir tutuyordu.';
+
+  it('Philip replay: an older job still open, the new one answered with a caveat quote: no nudge, no stall', async () => {
+    const { session, request, h } = await rotaOnTheJob();
+    firstId = request;
+    const second = await secondJob();
+    await teamDone(session, second, 'Brazil 25 Nov wins, LTV4 2.33.');
+    // Twice, as the old check would: first a nudge, then the stall with the caveat line.
+    await silentTurn(h, session, CAVEAT);
+    await writeSuper(root, 'm:rota', (d) => { for (const q of d.queue) if (q.kind === 'nudge') q.state = 'delivered'; });
+    await silentTurn(h, session, CAVEAT);
+    const s = await rota();
+    expect(s.queue.filter((q) => q.own && q.wait?.kind === 'stalled' && q.state !== 'done')).toHaveLength(0);
+    expect(s.queue.some((q) => q.kind === 'nudge')).toBe(false);
+    expect(notStalledReason(s, getChat(session))).toBe('it handed back its answer');
+  });
+
+  it('a turn on the job that truly stopped mid-work still reaches the owner', async () => {
+    const { session, request, h } = await rotaOnTheJob();
+    firstId = request;
+    await silentTurn(h, session, 'I started on the numbers.');
+    await writeSuper(root, 'm:rota', (d) => { for (const q of d.queue) if (q.kind === 'nudge') q.state = 'delivered'; });
+    await silentTurn(h, session, 'Bu okumada Stripe\'ı karşılaştırmadım.');
+    const st = (await rota()).queue.filter((q) => q.own && q.wait?.kind === 'stalled' && q.state !== 'done');
+    expect(st).toHaveLength(1);
+    expect(st[0].wait?.id).toBe(`st-${request}`);
+  });
+
+  it('a stall already raised wrongly (older job, newer one answered before it rose) closes on the next read', async () => {
+    const t = 1_700_000_000_000;
+    const raw = {
+      ...emptySuperState(), enabled: true, session: 'sess-rota-own', member: 'rota',
+      queue: [
+        { id: 'q-old-1', sessionId: 'sess-rota-own', kind: 'request', state: 'delivered', createdAt: t, acceptedAt: t + 10, text: 'old job' },
+        { id: 'q-new-1', sessionId: 'sess-rota-own', kind: 'request', state: 'done', createdAt: t + 100, acceptedAt: t + 110, text: 'new job', result: 'answered' },
+        { id: 'q-st-1', sessionId: 'sess-rota-own', kind: 'owner', own: true, state: 'escalated', createdAt: t + 200, wait: { kind: 'stalled', id: 'st-q-old-1' }, ownerText: '> Bu okumada Stripe…' },
+        // A real stall of the old job, raised BEFORE the newer job came: it stays.
+        { id: 'q-st-2', sessionId: 'sess-rota-own', kind: 'owner', own: true, state: 'escalated', createdAt: t + 50, wait: { kind: 'stalled', id: 'st-q-old-1' }, ownerText: 'stopped' },
+      ],
+    };
+    mkdirSync(join(root, 'state', '.super', 'members'), { recursive: true });
+    writeFileSync(join(root, 'state', '.super', 'members', 'rota.json'), JSON.stringify(raw));
+    resetSuperIndex();
+    const s = await rota();
+    expect(s.queue.find((q) => q.id === 'q-st-1')?.state).toBe('done');
+    expect(s.queue.find((q) => q.id === 'q-st-2')?.state).toBe('escalated');
+  });
+
+  it('review r1: a real stop of the OLDER job after a newer one was handed back is kept (its turn was about that job)', async () => {
+    const t = 1_700_000_000_000;
+    const queue: SuperState['queue'] = [
+      { id: 'q-a-1', sessionId: 'sess-rota-own', kind: 'request', state: 'delivered', createdAt: t, acceptedAt: t + 10, text: 'job A' },
+      { id: 'q-b-1', sessionId: 'sess-rota-own', kind: 'request', state: 'done', createdAt: t + 100, acceptedAt: t + 110, doneAt: t + 150, text: 'job B', result: 'answered' },
+    ];
+    // The turn of a child's result for A (origin main:A) is about A, B's close notwithstanding.
+    expect(jobOfTurn({ queue }, 'main:q-a-1', t + 200)?.id).toBe('q-a-1');
+    expect(jobOfTurn({ queue }, 'main:q-b-1', t + 200)).toBeNull();
+    const raw = {
+      ...emptySuperState(), enabled: true, session: 'sess-rota-own', member: 'rota',
+      queue: [...queue, { id: 'q-st-a', sessionId: 'sess-rota-own', kind: 'owner', own: true, state: 'escalated', createdAt: t + 300, wait: { kind: 'stalled', id: 'st-q-a-1' }, ofTurn: true, ownerText: 'stopped on A' }],
+    };
+    mkdirSync(join(root, 'state', '.super', 'members'), { recursive: true });
+    writeFileSync(join(root, 'state', '.super', 'members', 'rota.json'), JSON.stringify(raw));
+    resetSuperIndex();
+    const s = await rota();
+    expect(s.queue.find((q) => q.id === 'q-st-a')).toMatchObject({ state: 'escalated', ofTurn: true });
   });
 });
 

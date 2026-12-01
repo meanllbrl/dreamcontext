@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","cwd":"/work/fictional-project","session_id":"11111111-2222-4333-8444-555555555555","tools":["Read","Grep","Glob","Bash"],"model":"claude-sonnet-5-5","permissionMode":"auto"}
+{"type":"assistant","message":{"id":"msg_fixture_1","type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[{"type":"text","text":"OK"}],"usage":{"input_tokens":12,"output_tokens":1}},"session_id":"11111111-2222-4333-8444-555555555555"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":1200,"num_turns":1,"result":"OK","session_id":"11111111-2222-4333-8444-555555555555","total_cost_usd":0.0001,"usage":{"input_tokens":12,"output_tokens":1}}

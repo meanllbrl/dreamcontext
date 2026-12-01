@@ -1,12 +1,16 @@
 /**
- * The quick edit's jobs (plan C1, Decision 11), in memory and keyed on (vault, board, id): one
- * runs per board and one more may wait; a third send is refused (`busy`). Machine-wide at most
- * {@link QUICK_MAX_RUNNING} run at once and {@link QUICK_MAX_PER_MINUTE} start a minute (per
- * server process). Every key has a death: a settled job lives {@link QUICK_JOB_TTL_MS}.
+ * The quick edit's jobs (plan C1, Decision 11), in memory and keyed on (vault, board, id). Each
+ * Quick request is its own job (owner 27 Nov: "yeni bir session değil mi her mesaj?"): jobs of
+ * one board run side by side unless they touch the same shapes or overlapping areas
+ * ({@link footprintsMeet}); such a job waits, in arrival order, for the earlier one and says why
+ * (`waiting: 'same'`). Machine-wide at most {@link QUICK_MAX_RUNNING} run at once (a later one
+ * waits, `waiting: 'capacity'`) and {@link QUICK_MAX_PER_MINUTE} start a minute (per server
+ * process). Every key has a death: a settled job lives {@link QUICK_JOB_TTL_MS}.
  *
  * Stop: before the apply starts, the child's process group is killed and the board is never
  * touched; once `applying`, the edit stands (one short locked write) and "Geri al" undoes it.
  */
+import { isDesignBoard } from './design.js';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,21 +20,22 @@ import { executeClaudeDetached, type ClaudeExecution } from '../automations/runn
 import { accountEnvFor, listClaudeAccounts, resolveConfigDir } from '../claude-accounts.js';
 import { ensureSandbox } from '../claude-account-sandbox.js';
 import { chatSpawnAccount, signedOutAccounts } from '../automations/account.js';
-import { claudeAwarePath, findClaudeBin } from '../claude-path.js';
+import { claudeAwarePath } from '../claude-path.js';
+import { claudeInstalled } from '../claude-launch.js';
 import { QUICK_RECALL_SCOPE, QUICK_RECALL_SCOPE_ENV, quickBrainRoot, quickCliShimDir, quickRecallBlock, quickRunDir } from './quick-memory.js';
 import { cliAwarePath } from '../automations/cli-path.js';
 import { killPortable } from '../proc.js';
 import { identityKey, mutateWhiteboard, readWhiteboard } from './store.js';
 import {
   applyQuickEdit, buildAdds, expandScope, scopeTextLimit, parseQuickEditAnswer, quickEditArgs, quickEditInput, quickEditSystemPrompt,
-  quickEditUserMessage, QuickEditRefusal, readJournal, writeJournal, QUICK_MODEL,
+  quickEditUserMessage, QuickEditRefusal, type QuickThreadTurn, readJournal, writeJournal, QUICK_MODEL,
   type QuickArea, type QuickEditAnswer, type QuickJournalRecord, answerDeclines } from './quick-edit.js';
 import type { WhiteboardElement, WidgetKind } from './widgets.js';
 import { prepareQuickWidgets, QuickWidgetRefusal, type Placeable, type PreparedWidget, type WidgetRefusalWhy } from './quick-widgets.js';
 import { quickCatalogText } from './quick-catalog.js';
 import { prepareQuickPictures, QuickAttachmentRefusal, quickTurnLine, readQuickAttachments, type QuickAttachment } from './quick-attachments.js';
 import { WhiteboardValidationError } from './errors.js';
-import { pickLabel, quickToolArgs, quickToolPrompt, type QuickPick } from './quick-edit-tools.js';
+import { onDefaultTool, pickLabel, quickToolArgs, quickToolPrompt, type QuickPick } from './quick-edit-tools.js';
 import { bridgeNode } from '../t3-bridge/node-floor.js';
 import { NO_ENV_GATE } from '../t3-bridge/env-gate.js';
 
@@ -48,6 +53,9 @@ export type QuickFailCode = 'spawn' | 'timeout' | 'limit' | 'unreadable' | 'too_
 export interface QuickJobView {
   state: QuickJobState;
   startedAt: string;
+  /** A queued job's reason: an earlier job of this board touches the same shapes or area
+   *  (`same`), or this Mac already runs its most (`capacity`). */
+  waiting?: 'same' | 'capacity';
   reply?: string;
   notBoard?: boolean;
   outOfScope?: boolean;
@@ -81,6 +89,8 @@ export interface QuickJobRequest {
   /** Which model answers (quick-edit-tools.ts); absent = Claude Sonnet. */
   pick?: QuickPick;
   selfOrigin?: string;
+  /** A board chat's earlier turns (C1), fenced as data in the user message. */
+  thread?: QuickThreadTurn[] | null;
 }
 
 interface Job {
@@ -96,7 +106,48 @@ interface Job {
   /** The board was written: a later failure must not say nothing changed. */
   committed: boolean;
   timer: NodeJS.Timeout | null;
-  queuedAt: number;
+  /** Its place in arrival order (the oldest queued job starts first). */
+  seq: number;
+  /** What it touches, read at its start: the scope's ids (grown) and the boxes of them and its area. */
+  foot: Footprint;
+  /** The ids on the board when it started (what its model was shown), for the apply's
+   *  placement against what parallel jobs drew since. */
+  seen?: Set<string>;
+}
+
+/** What a job touches: element ids, and boxes on the board (its area, its scope's elements). */
+export interface Footprint { ids: string[]; boxes: QuickArea[] }
+
+const boxesMeet = (a: QuickArea, b: QuickArea) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Two jobs meet when they share an element or their boxes overlap. A job that names no
+ *  element and no area (an add on an empty spot) meets nothing. */
+export function footprintsMeet(a: Footprint, b: Footprint): boolean {
+  if (a.ids.some((id) => b.ids.includes(id))) return true;
+  return a.boxes.some((x) => b.boxes.some((y) => boxesMeet(x, y)));
+}
+
+/** The footprint of a request on the board as it is now (unreadable board: its ids and area only). */
+export function footprintOf(root: string, slug: string, req: Pick<QuickJobRequest, 'scope' | 'area'>): Footprint {
+  const ids = req.scope?.ids ?? [];
+  const boxes: QuickArea[] = req.area ? [req.area] : [];
+  if (!ids.length) return { ids: [], boxes };
+  try {
+    const { board } = readWhiteboard(root, slug);
+    const grown = expandScope(board.elements, ids);
+    const byId = new Map(board.elements.map((e) => [e.id, e]));
+    for (const id of grown) {
+      const e = byId.get(id) as { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | undefined;
+      if (!e || typeof e.x !== 'number' || typeof e.y !== 'number') continue;
+      const w = typeof e.width === 'number' ? e.width : 0;
+      const h = typeof e.height === 'number' ? e.height : 0;
+      // Arrows and lines can have negative sizes: their box is normalised.
+      boxes.push({ x: Math.min(e.x, e.x + w), y: Math.min(e.y, e.y + h), w: Math.max(1, Math.abs(w)), h: Math.max(1, Math.abs(h)) });
+    }
+    return { ids: grown, boxes };
+  } catch {
+    return { ids: [...ids], boxes };
+  }
 }
 
 type Exec = typeof executeClaudeDetached;
@@ -121,7 +172,7 @@ export interface QuickDeps {
 }
 
 const jobs = new Map<string, Job>();
-/** Per board: the running job's key, then the waiting one's. */
+/** Per board: every unfinished job's key, in arrival order (running and waiting alike). */
 const lanes = new Map<string, string[]>();
 const starts: number[] = [];
 let deps: QuickDeps = {};
@@ -172,7 +223,7 @@ export function quickEditStatus(home?: string): QuickStatus {
   if (deps.status) return deps.status();
   const no = (): QuickStatus => ({ ok: false, reason: 'no_claude', text: 'Hızlı düzenle Claude ister: bu Mac\'te oturum açılmış bir Claude hesabı yok.' });
   try {
-    if (!findClaudeBin()) return no();
+    if (!claudeInstalled()) return no();
     const accounts = listClaudeAccounts(home);
     if (accounts.length > 0) {
       const out = signedOutAccounts(accounts, home ?? process.env.HOME ?? '', Date.now());
@@ -186,32 +237,68 @@ export function quickEditStatus(home?: string): QuickStatus {
 
 // ─── start / read / stop ──────────────────────────────────────────────────
 
-export type StartRefusal = { status: 409 | 429; error: 'busy' | 'rate'; message: string };
+export type StartRefusal = { status: 429; error: 'rate'; message: string };
 
 export function startQuickEdit(root: string, slug: string, req: QuickJobRequest): { ok: true; job: string } | ({ ok: false } & StartRefusal) {
   const now = (deps.now ?? Date.now)();
   const boardKey = boardKeyOf(root, slug);
-  const lane = lanes.get(boardKey) ?? [];
-  if (lane.length >= 2) return { ok: false, status: 409, error: 'busy', message: 'Bir düzenleme sırada; o bitince tekrar dene.' };
   while (starts.length && now - starts[0] >= 60_000) starts.shift();
   if (starts.length >= QUICK_MAX_PER_MINUTE) return { ok: false, status: 429, error: 'rate', message: `Dakikada en fazla ${QUICK_MAX_PER_MINUTE} hızlı düzenleme.` };
-  if (lane.length === 0 && runningCount() >= QUICK_MAX_RUNNING) {
-    return { ok: false, status: 429, error: 'rate', message: `Bu Mac'te aynı anda en fazla ${QUICK_MAX_RUNNING} hızlı düzenleme.` };
-  }
   starts.push(now);
   const id = randomBytes(16).toString('base64url');
   const key = jobKeyOf(root, slug, id);
   const job: Job = {
-    key, boardKey, root, slug, id, req, child: null, stopRequested: false, committed: false, timer: null, queuedAt: now,
-    view: { state: 'queued', startedAt: new Date(now).toISOString() },
+    key, boardKey, root, slug, id, req, child: null, stopRequested: false, committed: false, timer: null, seq: ++arrivals,
+    view: { state: 'queued', startedAt: new Date(now).toISOString() }, foot: footprintOf(root, slug, req),
   };
   jobs.set(key, job);
+  const lane = lanes.get(boardKey) ?? [];
   lane.push(key);
   lanes.set(boardKey, lane);
   // A safety net: the key dies even if nothing ever settles it.
   expireLater(job, QUICK_JOB_TTL_MS + QUICK_TOOL_TIMEOUT_MS);
-  if (lane.length === 1) void run(job);
+  startReady();
   return { ok: true, job: id };
+}
+
+let arrivals = 0;
+
+/** Why a queued job cannot start yet: an earlier unfinished job of its board meets it, or the
+ *  Mac runs its most. Null: it may start. */
+function waitReason(job: Job): 'same' | 'capacity' | null {
+  for (const key of lanes.get(job.boardKey) ?? []) {
+    if (key === job.key) break;
+    const earlier = jobs.get(key);
+    if (earlier && footprintsMeet(earlier.foot, job.foot)) return 'same';
+  }
+  return runningCount() >= QUICK_MAX_RUNNING ? 'capacity' : null;
+}
+
+let scanning = false;
+let rescan = false;
+
+/** Start every queued job that may start, oldest first; the rest say why they wait. Never
+ *  re-entered: a job that ends synchronously inside `run` (a refused attachment) settles and asks
+ *  for another pass, which runs after this one, on fresh states (review r1: a stale list started
+ *  one job twice). */
+function startReady(): void {
+  if (scanning) { rescan = true; return; }
+  scanning = true;
+  try {
+    do {
+      rescan = false;
+      const queued = [...jobs.values()].filter((j) => j.view.state === 'queued').sort((a, b) => a.seq - b.seq);
+      for (const j of queued) {
+        if (j.view.state !== 'queued' || jobs.get(j.key) !== j) continue;
+        const why = waitReason(j);
+        if (why) { if (j.view.waiting !== why) j.view = { ...j.view, waiting: why }; continue; }
+        // `run` marks it running before its first await, so the next job's count sees it.
+        void run(j);
+      }
+    } while (rescan);
+  } finally {
+    scanning = false;
+  }
 }
 
 function killGroup(pid: number, signal: NodeJS.Signals): void {
@@ -226,7 +313,17 @@ function runningCount(): number {
 
 function expireLater(job: Job, ms = QUICK_JOB_TTL_MS): void {
   if (job.timer) clearTimeout(job.timer);
-  job.timer = setTimeout(() => jobs.delete(job.key), ms);
+  job.timer = setTimeout(() => {
+    jobs.delete(job.key);
+    // A job the safety net drops unsettled leaves its board's lane too, and frees what it held.
+    const lane = lanes.get(job.boardKey);
+    const i = lane ? lane.indexOf(job.key) : -1;
+    if (lane && i >= 0) {
+      lane.splice(i, 1);
+      if (lane.length === 0) lanes.delete(job.boardKey);
+      startReady();
+    }
+  }, ms);
   job.timer.unref?.();
 }
 
@@ -259,10 +356,7 @@ function settle(job: Job, patch: Partial<QuickJobView> & { state: QuickJobState 
   const i = lane.indexOf(job.key);
   if (i >= 0) lane.splice(i, 1);
   if (lane.length === 0) lanes.delete(job.boardKey);
-  else if (i === 0) {
-    const next = jobs.get(lane[0]);
-    if (next && next.view.state === 'queued') void run(next);
-  }
+  startReady();
 }
 
 function failed(job: Job, code: QuickFailCode, error: string): void {
@@ -286,12 +380,18 @@ export function untouchedIdentity(given: string, disk: string, id: string, recor
 }
 
 async function run(job: Job): Promise<void> {
+  // A job starts once, from the queue only.
+  if (job.view.state !== 'queued') return;
   const t0 = (deps.now ?? Date.now)();
-  job.view = { ...job.view, state: 'running', startedAt: new Date(t0).toISOString() };
+  const { waiting: _waited, ...was } = job.view;
+  job.view = { ...was, state: 'running', startedAt: new Date(t0).toISOString() };
+  // Its wait in the queue has no bound now: the safety net counts from its start.
+  expireLater(job, QUICK_JOB_TTL_MS + QUICK_TOOL_TIMEOUT_MS);
   let cwd: string | null = null;
   try {
     // The board as it is now, and the scope grown from it (C3).
     const { board } = readWhiteboard(job.root, job.slug);
+    job.seen = new Set(board.elements.map((e) => e.id));
     const pageIds = job.req.scope?.ids ?? [];
     const scope = expandScope(board.elements, pageIds);
     const identities: Record<string, string> = {};
@@ -320,9 +420,9 @@ async function run(job: Job): Promise<void> {
     // A Claude run may search the brain (its real path in the rules). Null: the folder cannot sit in
     // a permission rule; the run then gets no tools. Codex and Antigravity never search (quick-memory.ts).
     const pick: QuickPick = job.req.pick ?? { tool: 'claude', model: QUICK_MODEL };
-    const onClaude = pick.tool === 'claude';
+    const onClaude = onDefaultTool(pick);
     const brain = !onClaude ? null : deps.brain ? deps.brain(job.root) : quickBrainRoot(job.root);
-    const message = quickEditUserMessage(job.req.text, input, undefined, catalog, memory || undefined, brain ?? undefined);
+    const message = quickEditUserMessage(job.req.text, input, undefined, catalog, memory || undefined, brain ?? undefined, job.req.thread ?? null, isDesignBoard(board.frontmatter));
     // Every run works in an EMPTY folder, never in the brain: under `dontAsk` the working folder is
     // readable whatever the allow rules say (quick-memory.ts `quickRunDir`).
     const runDir = onClaude ? quickRunDir(cwd) : cwd;
@@ -370,6 +470,8 @@ async function run(job: Job): Promise<void> {
       timeoutMs: onClaude ? QUICK_TIMEOUT_MS : QUICK_TOOL_TIMEOUT_MS,
       env,
       ...(command ? { command } : {}),
+      // D12: the brainless edit runs with `--tools ''`; the edit with memory allows Bash (flag).
+      guard: command ? 'not-claude' : brain ? 'flag' : 'scoped',
       ...(stdin !== undefined ? { stdin } : {}),
       onSpawned: (child) => {
         job.child = child;
@@ -433,7 +535,7 @@ async function apply(
   let outcome: ReturnType<typeof applyQuickEdit> | null = null;
   const recordId = randomBytes(16).toString('base64url');
   await mutateWhiteboard(job.root, job.slug, (board) => {
-    outcome = applyQuickEdit(board, answer, { scope, identities, area: job.req.area, built, widgets, pictures, textLimit });
+    outcome = applyQuickEdit(board, answer, { scope, identities, area: job.req.area, built, widgets, pictures, textLimit, seen: job.seen });
   }, {
     selfOrigin: job.req.selfOrigin,
     onCommitted: (res) => {

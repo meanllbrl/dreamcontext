@@ -8,6 +8,8 @@ import { ChatPaneHost, type ChatSurfaceActions } from '../ChatPaneHost';
 import type { HistoryEntry } from '../chatSession';
 import { createTranscriptSession } from '../transcriptSession';
 import { useI18n } from '../../../context/I18nContext';
+import { pollMs } from '../../../lib/windowActivity';
+import { foldHistory, withSince, type HistoryWire } from '../chat/teammates';
 
 const noop = () => { /* a finished child: the pane offers nothing to act on */ };
 const ACTIONS: ChatSurfaceActions = {
@@ -22,14 +24,20 @@ const LIVE_REFRESH_MS = 4_000;
 /** A child's saved transcript, re-read while it runs. One query, whoever reads it. */
 export function useChildHistory(claudeId: string, live: boolean) {
   const api = useApi();
+  // The rev the held items came from, kept WITH them: a poll that names it gets `unchanged` and the
+  // same array back, so the pane does not load again (plan canli-veri-katmani C12).
+  const held = useRef<{ id: string; rev: string | null; items: HistoryEntry[] } | null>(null);
   return useQuery({
     queryKey: ['super-child-transcript', claudeId],
     queryFn: async () => {
-      const r = await api.get<{ items: HistoryEntry[] }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}`);
-      return Array.isArray(r?.items) ? r.items : [];
+      const mine = held.current?.id === claudeId ? held.current : null;
+      const r = await api.get<HistoryWire<HistoryEntry>>(withSince(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}`, mine?.rev ?? null));
+      const next = foldHistory(mine, r);
+      held.current = { id: claudeId, ...next };
+      return next.items;
     },
     staleTime: live ? 0 : 15_000,
-    refetchInterval: live ? LIVE_REFRESH_MS : false,
+    refetchInterval: live ? () => pollMs(LIVE_REFRESH_MS) : false,
   });
 }
 

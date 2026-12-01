@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-  mintWindowToken, sendWindowCommand, deliverWindowResult, channelFor, setWindowControlBase, resetWindowControl,
+  mintWindowToken, sendWindowCommand, sendHubCommand, deliverWindowResult, channelFor, setWindowControlBase, resetWindowControl,
 } from '../../src/lib/window-control.js';
 import { pickWindowArgs } from '../../src/server/routes/window-control.js';
 import { windowEnv, callWindow } from '../../src/cli/commands/window.js';
@@ -56,6 +56,17 @@ describe('window-control relay (one token, one socket)', () => {
       const p = sendWindowCommand(m.token, 'state', {}, { timeoutMs: 50 });
       vi.advanceTimersByTime(60);
       await expect(p).resolves.toEqual({ ok: false, error: 'no_window' });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a hub command that was written and never answered says so (sent), one that never left says not (owner 2026-11-26: an answer the window may hold is never sent twice)', async () => {
+    await expect(sendHubCommand('f'.repeat(48), 'answer_pending', {})).resolves.toEqual({ ok: false, error: 'no_window', sent: false });
+    vi.useFakeTimers();
+    try {
+      const m = mintWindowToken({ send: () => true });
+      const p = sendHubCommand(m.token, 'answer_pending', {}, { timeoutMs: 50 });
+      vi.advanceTimersByTime(60);
+      await expect(p).resolves.toEqual({ ok: false, error: 'no_window', sent: true });
     } finally { vi.useRealTimers(); }
   });
 

@@ -18,20 +18,20 @@ describe('handsfree mac CLI', () => {
     registerHandsfreeMacCommand(hf);
     const mac = hf.commands.find((c) => c.name() === 'mac')!;
     expect(mac.commands.map((c) => c.name()).sort()).toEqual(['devices', 'password', 'setup', 'start', 'status', 'stop', 'tunnel', 'uninstall']);
-    expect(mac.commands.find((c) => c.name() === 'devices')!.commands.map((c) => c.name())).toEqual(['revoke-all']);
+    expect(mac.commands.find((c) => c.name() === 'devices')!.commands.map((c) => c.name())).toEqual(['list', 'revoke', 'revoke-all']);
     expect(mac.commands.find((c) => c.name() === 'tunnel')!.commands.map((c) => c.name()).sort()).toEqual(['fixed', 'quick']);
   });
 
-  it('AC16: start exposes every --project (registered names), else the project it runs in; otherwise a listed error', () => {
+  it('D18: start narrows to the --project names given (registered only); none given = every project', () => {
     home = mkdtempSync(join(tmpdir(), 'mac-cli-'));
     const savedHome = process.env.HOME;
     process.env.HOME = home;
     try {
       for (const n of ['alpha', 'beta']) { mkdirSync(join(home, n, '_dream_context'), { recursive: true }); addVault(n, join(home, n)); }
-      expect(startVaults(['alpha', 'beta', 'alpha'], home)).toEqual(['alpha', 'beta']);
-      expect(() => startVaults(['alpha', 'nope'], home)).toThrow(/Not a registered project: nope\. Registered projects: alpha, beta/);
-      expect(startVaults([], join(home, 'beta'))).toEqual(['beta']);
-      expect(() => startVaults([], home)).toThrow(/--project <name>.*Registered projects: alpha, beta/);
+      expect(startVaults(['alpha', 'beta', 'alpha'])).toEqual(['alpha', 'beta']);
+      expect(() => startVaults(['alpha', 'nope'])).toThrow(/Not a registered project: nope\. Registered projects: alpha, beta/);
+      // No --project: an empty list, which the server reads as every project (D18), wherever it runs.
+      expect(startVaults([])).toEqual([]);
       const hf = new Command('handsfree');
       registerHandsfreeMacCommand(hf);
       const start = hf.commands.find((c) => c.name() === 'mac')!.commands.find((c) => c.name() === 'start')!;

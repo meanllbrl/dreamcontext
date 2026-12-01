@@ -105,10 +105,10 @@ describe('every request state has its own line in the CLI (review r1)', () => {
   });
 
   it('used in part: says what it held back', () => {
-    sayAnswer('r1', { state: 'used', shown: [], stopped: 'MCP servers: posthog' });
+    sayAnswer('r1', { state: 'used', shown: [], stopped: 'kurulamaz: .npmrc' });
     const text = out.join('\n');
-    expect(text).toContain('only in part: MCP servers: posthog');
-    // No second card is promised: the gate block opens none.
-    expect(text).toContain('if none did, tell the owner plainly');
+    expect(text).toContain('only in part: kurulamaz: .npmrc');
+    // No second card is promised: nothing opens one any more.
+    expect(text).toContain('tell the owner plainly that nothing was installed');
   });
 });

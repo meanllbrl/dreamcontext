@@ -21,6 +21,9 @@ export default defineConfig({
       // depend on it — so point the bare specifier at the dashboard's own copy rather than
       // hoisting the package up a level just to make a test resolve.
       marked: fileURLToPath(new URL('./dashboard/node_modules/marked/', import.meta.url)),
+      // tests/unit/orb-strip.test.ts checks the orb strips' loop seams against the library
+      // geometry: a dashboard devDependency, pointed at its `./engine` export target.
+      'thinking-orbs/engine': fileURLToPath(new URL('./dashboard/node_modules/thinking-orbs/dist/engine.es.js', import.meta.url)),
     },
   },
   test: {
@@ -34,7 +37,7 @@ export default defineConfig({
     // its own spawn marker or pane boundary leak into the hook processes the tests launch.
     // windows-home: on win32 only, a HOME a test sets is mirrored into USERPROFILE (what
     // os.homedir() reads there), so the suite's home isolation holds on Windows too.
-    setupFiles: ['tests/setup/isolate-spawn-env.ts', 'tests/setup/windows-home.ts', 'tests/setup/windows-skips.ts'],
+    setupFiles: ['tests/setup/isolate-spawn-env.ts', 'tests/setup/file-cache-freeze.ts', 'tests/setup/frontmatter-cache.ts', 'tests/setup/windows-home.ts', 'tests/setup/windows-skips.ts'],
     // `forks` (process IPC rather than worker threads) and the teardown margin
     // date from the v0.11.0 CI-red episode and are kept because they are cheap
     // and the suite is process-heavy either way.

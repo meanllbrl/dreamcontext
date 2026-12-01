@@ -1,6 +1,7 @@
 import matter from 'gray-matter';
 import { WhiteboardCorruptError } from './errors.js';
 import { widgetPayloadOf, type WhiteboardElement } from './widgets.js';
+import type { PurgeLedger } from './merge.js';
 
 /**
  * The on-disk whiteboard format (D2): an Obsidian Excalidraw board, the same shape the
@@ -19,10 +20,12 @@ import { widgetPayloadOf, type WhiteboardElement } from './widgets.js';
  * object keys sorted recursively, no timestamp in the frontmatter. That is what lets the store
  * skip a write whose bytes would not change.
  *
- * One accepted sharp edge, inherited from the dashboard's parser: labels are written into
- * `## Text Elements` verbatim, and the drawing block is found by the FIRST `## Drawing` +
- * json-fence match. A label that itself contains both a `## Drawing` heading and a json fence
- * false-matches ahead of the real block. No escaping scheme is introduced for it.
+ * Labels are written into `## Text Elements` verbatim, and the drawing block is found by the
+ * FIRST `## Drawing` + json-fence match, so a label holding its own heading and fence would be
+ * read instead of the real block. Labels are checked by round trip (wb-paylasim-yetki G11):
+ * {@link serializeWhiteboard} parses what it built and throws {@link WhiteboardCorruptError}
+ * unless it reads back as exactly the board it was given, so no writer (owner, agent, guest,
+ * git sync) can ever put bytes on disk that read as another board.
  */
 
 export interface Whiteboard {
@@ -33,6 +36,25 @@ export interface Whiteboard {
   files: Record<string, unknown>;
   /** Raw `## Embedded Files` section (header line included), or null. */
   embeddedFiles: string | null;
+  /** The purge ledger (merge.ts): ids of purged tombstones, so a stale copy stays refused.
+   *  Stored in the scene as `dreamcontextPurged`; absent when empty. */
+  purged?: PurgeLedger;
+}
+
+/** The scene key holding the purge ledger (Obsidian and Excalidraw ignore unknown keys). */
+export const PURGED_SCENE_KEY = 'dreamcontextPurged';
+
+/** A ledger read back from the scene: every well-formed entry, a malformed one skipped (never corrupt). */
+function readLedger(raw: unknown): PurgeLedger | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: PurgeLedger = {};
+  let n = 0;
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (id === '__proto__' || !Array.isArray(v) || v.length !== 2 || !v.every((x) => typeof x === 'number' && Number.isFinite(x))) continue;
+    out[id] = [v[0] as number, v[1] as number];
+    n += 1;
+  }
+  return n ? out : undefined;
 }
 
 const PLUGIN_SOURCE = 'https://github.com/zsviczian/obsidian-excalidraw-plugin';
@@ -102,12 +124,14 @@ export function parseWhiteboard(md: string): Whiteboard {
     ? (s.files as Record<string, unknown>)
     : {};
 
+  const purged = readLedger(s[PURGED_SCENE_KEY]);
   return {
     frontmatter: data,
     elements: s.elements as WhiteboardElement[],
     appState,
     files,
     embeddedFiles: findEmbeddedFiles(content, match.index),
+    ...(purged ? { purged } : {}),
   };
 }
 
@@ -149,7 +173,7 @@ export function sortElements(elements: readonly WhiteboardElement[]): Whiteboard
   return [...elements].sort(compareElementOrder);
 }
 
-function sortKeysDeep(v: unknown): unknown {
+export function sortKeysDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortKeysDeep);
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {};
@@ -216,6 +240,7 @@ export function serializeWhiteboard(board: Whiteboard): string {
     elements,
     appState: board.appState ?? DEFAULT_APP_STATE,
     files: board.files ?? {},
+    ...(board.purged && Object.keys(board.purged).length ? { [PURGED_SCENE_KEY]: board.purged } : {}),
   });
 
   const lines: string[] = [];
@@ -232,5 +257,38 @@ export function serializeWhiteboard(board: Whiteboard): string {
   // escape parses back to the same character.
   const json = JSON.stringify(scene, null, '\t').replace(/`/g, '\\u0060');
   const tail = ['%%', '## Drawing', '```json', json, '```', '%%'];
-  return `${head}${tail.join('\n')}\n`;
+  const out = `${head}${tail.join('\n')}\n`;
+  assertReadsBack(out, elements, board);
+  return out;
+}
+
+const canon = (v: unknown): string => JSON.stringify(sortKeysDeep(v));
+
+/**
+ * G11: the bytes must parse back as the board written (elements in order, appState, files and
+ * the embedded-files section), compared as canonical JSON strings built the same way on both
+ * sides, so `-0`, `undefined` keys and backticks never cause a false refusal. Frontmatter is not
+ * compared (no free text reaches it but the validated `guest-text` marks).
+ */
+function assertReadsBack(out: string, elements: readonly WhiteboardElement[], board: Whiteboard): void {
+  const hint = 'a text label probably holds a "## Drawing" heading and a json fence';
+  let back: Whiteboard;
+  try {
+    back = parseWhiteboard(out);
+  } catch (err) {
+    throw new WhiteboardCorruptError(`refusing to write a board that would not parse: ${(err as Error).message} (${hint})`);
+  }
+  let what: string | null = null;
+  if (back.elements.length !== elements.length) {
+    what = `${back.elements.length} element(s) instead of ${elements.length}`;
+  } else {
+    for (let i = 0; i < elements.length; i++) {
+      if (canon(back.elements[i]) !== canon(elements[i])) { what = `element ${String(elements[i].id)} differs`; break; }
+    }
+  }
+  if (!what && canon(back.appState) !== canon(board.appState ?? DEFAULT_APP_STATE)) what = 'the appState differs';
+  if (!what && canon(back.files) !== canon(board.files ?? {})) what = 'the files differ';
+  const embedded = board.embeddedFiles ? (board.embeddedFiles.endsWith('\n') ? board.embeddedFiles : `${board.embeddedFiles}\n`) : null;
+  if (!what && (back.embeddedFiles ?? null) !== embedded) what = 'the embedded files differ';
+  if (what) throw new WhiteboardCorruptError(`refusing to write a board that reads back differently (${what}); ${hint}`);
 }

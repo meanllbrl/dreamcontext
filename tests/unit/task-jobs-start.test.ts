@@ -6,7 +6,7 @@
  * Hosts are never spawned here: `spawnHost` records the claim it would have started, and pids
  * are fake (`isAlive` decides who lives).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { makeFixture, makeAgent, taskData, taskText, writeTask, type Fixture } from '../helpers/task-job-fixture.js';
@@ -20,6 +20,13 @@ import { armStart, readAssignmentLedger } from '../../src/lib/agents/assignment-
 import { listInboxRows } from '../../src/lib/owner-inbox.js';
 import { lockPathFor, writeRunSidecar } from '../../src/lib/automations/store.js';
 import { parseStatusHistory } from '../../src/lib/task-history.js';
+
+// Counts how often the drain lists task heads (plan canli-veri-katmani C6); calls straight through.
+const headReads = vi.hoisted(() => ({ n: 0 }));
+vi.mock('../../src/lib/task-heads.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/lib/task-heads.js')>();
+  return { ...real, readTaskHeads: (root: string) => { headReads.n += 1; return real.readTaskHeads(root); } };
+});
 
 let f: Fixture;
 const T0 = new Date('2026-10-25T09:00:00.000Z');
@@ -149,6 +156,15 @@ describe('the drain: one claim path (C1-3)', () => {
     writeTask(f, 'synced', { id: 'task_s', extra: { agent: 'scout', agent_state: 'queued', agent_step: 'work' } });
     expect(startDueTaskJobs(f.contextRoot, deps())).toEqual([]);
     expect(taskData(f, 'synced').agent_state).toBe('queued');
+  });
+
+  it('with nothing assigned on this machine the drain lists no task heads of its own', () => {
+    makeAgent(f, 'scout');
+    writeTask(f, 'synced', { id: 'task_s', extra: { agent: 'scout', agent_state: 'queued', agent_step: 'work' } });
+    headReads.n = 0;
+    expect(startDueTaskJobs(f.contextRoot, deps())).toEqual([]);
+    // One listing: the outside-assignments scan's (memoised by stamp); none of the drain's own.
+    expect(headReads.n).toBe(1);
   });
 });
 

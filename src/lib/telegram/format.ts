@@ -120,6 +120,12 @@ export function splitReplySections(text: string): ReplySection[] {
   return sections.filter((s, i) => i > 0 || s.text);
 }
 
+/** Only the sections under a reply mark, each rebuilt with its own mark ('' when none): what a
+ *  recap turn may still send, its owed answers, never its retelling (owner 25 Nov). */
+export function markedOnly(text: string): string {
+  return splitReplySections(text).filter((s) => s.refs.length && s.text).map((s) => `<!-- re:${s.refs.join(' ')} -->\n${s.text}`).join('\n\n');
+}
+
 /** Every reply mark line removed (hands-free streaming sends the whole text, B1). */
 export function stripReplyMarks(text: string): string {
   return splitReplySections(text).map((s) => s.text).filter(Boolean).join('\n\n');
@@ -180,10 +186,12 @@ export interface FormatOptions {
    *  insight / agent-thread / automation views) are left out of the text with `'hub'`; with
    *  `'mac'` (the default, e.g. routine forwards) every dream fence is one "Mac'te" line. */
   blocks?: 'mac' | 'hub';
-  /** A long text keeps its first paragraphs open and the rest in an expandable quote. Only a
-   *  routine's forwarded result folds; what a bot's Super writes him (main's or a member's own)
-   *  never does (owner 2026-11-11, 2026-11-14). Off by default. */
-  fold?: boolean;
+  /** A long text keeps its first paragraphs open and the rest in an expandable quote. `true`: a
+   *  routine's forwarded result (`foldLong`, past ~900 visible characters). `'answer'`: what a
+   *  bot's Super writes him (owner 2026-11-21, "Hepsini uygula" on Doc's diagnosis, replacing the
+   *  2026-11-14 "never folds"): the writer's `**Ayrıntı**` quote folds; an unmarked answer folds only its
+   *  extra groups past ~1,200 characters, never the answer or a state line (`foldAnswer`). Off by default. */
+  fold?: boolean | 'answer';
 }
 
 /** The fences the hub sends as their own message in `'hub'` mode (M5). */
@@ -201,14 +209,18 @@ function safeHref(raw: string): string | null {
   } catch { return null; }
 }
 
-/** Inline markdown on ONE line of raw text → HTML. Code spans are protected first. */
-function inline(raw: string): string {
+/** Inline markdown on ONE line of raw text → HTML. Code spans are protected first. Raw text in:
+ *  it escapes itself (ask-format.ts passes markdown here unescaped). */
+export function inline(raw: string): string {
   const codes: string[] = [];
   let s = raw.replace(/`([^`\n]+)`/g, (_m, c: string) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
   const links: string[] = [];
-  s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, label: string, href: string) => {
+  s = s.replace(/\[([^\]\n]+)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\)/g, (m, label: string, angled: string | undefined, plain: string | undefined) => {
+    const href = (angled ?? plain ?? '').trim();
     const safe = safeHref(href);
-    if (!safe) return m;
+    // A local target (a project path, `file:`, an anchor) means nothing on a phone and leaks an
+    // internal path: show the label alone. A scheme link we do not send (mailto:, tel:) stays as written.
+    if (!safe) return /^(?:mailto|tel|tg|sms):/i.test(href) ? m : label;
     links.push(`<a href="${escapeHtml(safe)}">${escapeHtml(label)}</a>`);
     return `\u0001${links.length - 1}\u0001`;
   });
@@ -282,9 +294,12 @@ export function telegramHtmlToPlain(html: string): string {
 
 /** `![alt](src)`, `![alt](<src with spaces>)`, an optional "title". Code spans are matched first
  *  (the first alternative) so a picture written inside backticks stays text. */
-const IMAGE_OR_CODE = /`[^`\n]+`|!\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\)/g;
+const IMAGE_OR_CODE = /`[^`\n]+`|(!?)\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\)/g;
 
-export interface MarkdownImage { alt: string; src: string; web: boolean }
+export interface MarkdownImage { alt: string; src: string; web: boolean; /** A plain `[name](path)` link, not `![alt](path)`. */ link?: boolean }
+
+/** A plain link to a local file that reaches the phone as the file: a picture, a video or a PDF. */
+const SENDABLE_LINK = /\.(png|jpe?g|gif|webp|mp4|m4v|mov|webm|pdf)$/i;
 
 const isWebSrc = (src: string): boolean => /^https?:\/\//i.test(src);
 function localSrc(src: string): string {
@@ -317,10 +332,39 @@ export function markdownImages(md: string): MarkdownImage[] {
   mapProseLines(stripReplyMarks(md), (line) => {
     for (const m of line.matchAll(IMAGE_OR_CODE)) {
       if (m[0].startsWith('`')) continue;
-      const raw = (m[2] ?? m[3] ?? '').trim();
+      const raw = (m[3] ?? m[4] ?? '').trim();
       if (!raw) continue;
       const web = isWebSrc(raw);
-      found.push({ alt: m[1].trim(), src: web ? raw : localSrc(raw), web });
+      const link = m[1] !== '!';
+      // A plain link counts only when it points at a local picture, video or PDF.
+      if (link && (web || !SENDABLE_LINK.test(localSrc(raw)))) continue;
+      found.push({ alt: m[2].trim(), src: web ? raw : localSrc(raw), web, ...(link ? { link: true } : {}) });
+    }
+    return line;
+  });
+  return found;
+}
+
+const FILE_LINK_OR_CODE = /`[^`\n]+`|(^|[^!])\[([^\]\n]+)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\)/g;
+const DOC_FILE = /\.pdf$/i;
+/** A line that is only a local PDF link (in a list item or not): in `'hub'` mode the hub sends the
+ *  file itself, so the line goes. */
+const DOC_LINE = /^\s*(?:[-*+]\s+)?\[[^\]\n]+\]\((?:<[^>\n]+>|[^()\s]+)(?:\s+"[^"\n]*")?\)\s*$/;
+
+/**
+ * The files a text links (`[label](path.pdf)`), local ones only, outside code fences and code
+ * spans, in order. The hub sends each as a document after the text (`blocks.ts`); owner
+ * 2026-11-21: a PDF the Super linked reached his phone as its label, a file he could not open.
+ */
+export function markdownFileLinks(md: string): MarkdownImage[] {
+  const found: MarkdownImage[] = [];
+  mapProseLines(stripReplyMarks(md), (line) => {
+    for (const m of line.matchAll(FILE_LINK_OR_CODE)) {
+      if (m[0].startsWith('`')) continue;
+      const raw = (m[3] ?? m[4] ?? '').trim();
+      if (!raw || isWebSrc(raw) || /^[a-z][a-z0-9+.-]*:/i.test(raw.replace(/^file:\/\//i, ''))) continue;
+      const src = localSrc(raw);
+      if (DOC_FILE.test(src.split(/[?#]/)[0])) found.push({ alt: m[2].trim(), src: src.split(/[?#]/)[0], web: false });
     }
     return line;
   });
@@ -340,11 +384,19 @@ export function imageName(img: Pick<MarkdownImage, 'alt' | 'src'>): string {
 const GONE = '\u0002';
 function picturesOut(md: string, mode: 'mac' | 'hub'): string {
   return mapProseLines(md, (line) => {
+    if (mode === 'hub' && DOC_LINE.test(line) && markdownFileLinks(line).length) return null;
     let touched = false;
-    const next = line.replace(IMAGE_OR_CODE, (m: string, alt: string | undefined, a: string | undefined, b: string | undefined) => {
+    const next = line.replace(IMAGE_OR_CODE, (m: string, bang: string | undefined, alt: string | undefined, a: string | undefined, b: string | undefined) => {
       if (m.startsWith('`')) return m;
       const raw = (a ?? b ?? '').trim();
       if (!raw) return m;
+      if (bang !== '!') {
+        // A plain link to a local picture, video or PDF: in 'hub' mode the hub sends the file, the
+        // text keeps its name (never the raw path). Every other link stays as written.
+        if (mode !== 'hub' || isWebSrc(raw) || !SENDABLE_LINK.test(localSrc(raw))) return m;
+        touched = true;
+        return imageName({ alt: alt ?? '', src: localSrc(raw) }).replace(/[[\]]/g, '');
+      }
       touched = true;
       const name = imageName({ alt: alt ?? '', src: isWebSrc(raw) ? raw : localSrc(raw) });
       if (isWebSrc(raw)) return `[${name.replace(/[[\]]/g, '')}](${raw})`;
@@ -451,7 +503,74 @@ export function markdownToTelegramHtml(md: string, opts: FormatOptions = {}): st
     i++;
   }
   const html = out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  return opts.fold === true ? foldLong(html) : html;
+  return opts.fold === true ? foldLong(html) : opts.fold === 'answer' ? foldAnswer(html) : html;
+}
+
+/** Visible characters an unmarked answer may show before anything folds (owner 2026-11-21,
+ *  "under-information": about a phone screen and a half; the writing rule keeps answers far
+ *  shorter, this is only the net under a reply written the old way). */
+export const ANSWER_FOLD_AT = 1200;
+
+/** Open `<pre>`/`<blockquote>` tags minus closed ones in a piece of converter HTML. */
+function openDepth(b: string): number {
+  return (b.match(/<(?:pre|blockquote)\b/gi)?.length ?? 0) - (b.match(/<\/(?:pre|blockquote)>/gi)?.length ?? 0);
+}
+
+/** A line that says where the work stands (owner 2026-11-21: "under-information"): it never folds.
+ *  Over-keeping is the safe side: a state line folded away is information he lost. */
+const STATE_LINE = /(?:^|[^\p{L}])(?:sürüyor|devam ediyor|henüz|hâlâ|bekliyor|bekleniyor|bekleyen|yapılıyor|yazılıyor|bitince|bitti|bitenler|tamamlandı|yazıldı|geçti|durdu|takıldı|başarısız|çalışıyor|onay(?:ını|ın|ınızı)? bekl|still running|waiting|blocked|pending|not yet)/iu;
+export function isStateLine(html: string): boolean { return STATE_LINE.test(telegramHtmlToPlain(html)); }
+
+/**
+ * An answer on his phone (owner 2026-11-21, "Hepsini uygula", then "sadece son kısımda
+ * under-information mı verecek super diye çekindim"): what he asked is never folded. Only the
+ * writer knows which part that is, so the code folds only what it can trust (nothing is deleted;
+ * a fold is an expandable quote he opens with a tap):
+ *  - a `**Ayrıntı**` quote means the writer marked the extras: nothing else folds;
+ *  - an unmarked answer up to ~1,200 visible characters stays whole;
+ *  - past that, the answer stays open (the first block, any blocks before the first head, and the
+ *    first group after it) and so does every later group with a state line in it (sürüyor, henüz,
+ *    bekliyor, yapılıyor, bitince…), whole; the other groups fold.
+ * A code block or a plain quote cannot sit inside a fold (Telegram nests neither): it stays in
+ * its place.
+ */
+export function foldAnswer(html: string): string {
+  const visible = (h: string): number => telegramHtmlToPlain(h).length;
+  if (visible(html) <= ANSWER_FOLD_AT) return html;
+  // Top-level blocks: a blank line inside a code block or a quote does not end it.
+  const tops: string[] = [];
+  let cur: string[] = [];
+  let depth = 0;
+  for (const b of html.split('\n\n')) {
+    cur.push(b);
+    depth += openDepth(b);
+    if (depth <= 0) { tops.push(cur.join('\n\n')); cur = []; depth = 0; }
+  }
+  if (cur.length) tops.push(cur.join('\n\n'));
+  const nested = (b: string): boolean => /<(?:pre|blockquote)\b/i.test(b);
+  // The writer marked the extras: what stands outside that quote is what he asked.
+  if (tops.some((b) => /^<blockquote expandable>/.test(b))) return html;
+  const isHead = (b: string): boolean => /^<b>(?:(?!<\/b>).)*<\/b>$/.test(b.split('\n')[0]);
+  const heads = tops.map((b, k) => k > 0 && isHead(b));
+  const firstHead = heads.indexOf(true);
+  // The answer: through the end of the first head's group, or the first block after the lead.
+  let answerEnd: number;
+  if (firstHead < 0) answerEnd = Math.min(1, tops.length - 1);
+  else {
+    answerEnd = firstHead;
+    while (answerEnd + 1 < tops.length && !heads[answerEnd + 1]) answerEnd++;
+  }
+  const out = tops.slice(0, answerEnd + 1);
+  let fold: string[] = [];
+  const flush = (): void => { if (fold.length) out.push(`<blockquote expandable>${fold.join('\n\n')}</blockquote>`); fold = []; };
+  for (let k = answerEnd + 1; k < tops.length; k++) {
+    const b = tops[k];
+    // A code block or plain quote stays in place; a block that says where work stands stays whole.
+    if (nested(b) || b.split('\n').some(isStateLine) || (isHead(b) && /^(?:durum|status)(?:[^\p{L}]|$)/iu.test(telegramHtmlToPlain(b.split('\n')[0])))) { flush(); out.push(b); continue; }
+    fold.push(b);
+  }
+  flush();
+  return out.join('\n\n');
 }
 
 /** Visible characters past which a text folds (about one phone screen, 24 lines at 360pt). */
@@ -489,6 +608,19 @@ export function foldLong(html: string): string {
   // Code or a quote behind the fold stays open (Telegram nests neither in a quote).
   if (/<\/?(?:pre|blockquote)\b/i.test(rest) || visible(rest) < 200) return html;
   return `${blocks.slice(0, cut).join('\n\n')}\n\n<blockquote expandable>${rest}</blockquote>`;
+}
+
+/**
+ * Converter HTML made safe to sit INSIDE a quote (Telegram nests no `<pre>` or `<blockquote>` in a
+ * `<blockquote>`, the rule `foldLong` keeps with `opens()`): a code block becomes one `<code>`
+ * line per line, a nested quote its plain lines. Applied before anything is measured or dropped.
+ */
+export function quoteSafe(html: string): string {
+  const lines = (body: string): string => body.split('\n').map((l) => (l.trim() ? `<code>${l}</code>` : '')).filter(Boolean).join('\n');
+  return html
+    .replace(/<pre><code(?:\s+class="[^"]*")?>([\s\S]*?)<\/code><\/pre>/g, (_m, b: string) => lines(b))
+    .replace(/<pre>([\s\S]*?)<\/pre>/g, (_m, b: string) => lines(b))
+    .replace(/<blockquote(?:\s+expandable)?>([\s\S]*?)<\/blockquote>/g, '$1');
 }
 
 /** The whole pipeline for one outbound text: redact, format, split. */

@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import { closeSync, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, sep } from 'node:path';
-import { findTranscriptBySessionId } from './transcript-locate.js';
+import { sep } from 'node:path';
+import { findTranscriptBySessionId, neutralTranscriptRoots } from './transcript-locate.js';
 import { TEAMMATE_SESSION_RE } from './goal-live.js';
 import { realPath } from './real-path.js';
 
@@ -222,20 +222,16 @@ function finishSummary(
 /**
  * The transcript of a registered teammate, read under the vault-content rules even though it
  * is not vault content: the id reaches us through a brain-synced, hand-editable live file, so
- * it is held to a strict UUID BEFORE the filesystem; the file is found by scanning the
- * projects dir (the cwd-slug is claude's business, and a worktree run lives under a different
- * one than the pane's); a symlink is refused (lstat); the real path must sit inside the real
- * projects dir; and only the tail up to {@link TEAMMATE_READ_CAP_BYTES} is read.
+ * it is held to a strict UUID BEFORE the filesystem; the file is found by scanning every neutral
+ * transcript folder (Claude's projects dirs, where the cwd-slug is claude's business and a
+ * worktree run lives under a different one than the pane's, and Gemini's transcripts); a symlink
+ * is refused (lstat); the real path must sit inside one of those folders' real paths; and only
+ * the tail up to {@link TEAMMATE_READ_CAP_BYTES} is read.
  */
 export function readTeammateTranscript(session: string, home: string = homedir()): { raw: string; mtimeMs: number } | null {
-  if (!TEAMMATE_SESSION_RE.test(session)) return null;
-  const path = findTranscriptBySessionId([session], home);
-  if (!path) return null;
+  const real = teammateTranscriptPath(session, home);
+  if (!real) return null;
   try {
-    if (!lstatSync(path).isFile()) return null;
-    const root = realPath(join(home, '.claude', 'projects'));
-    const real = realPath(path);
-    if (!real.startsWith(root + sep)) return null;
     const fd = openSync(real, 'r');
     try {
       const st = fstatSync(fd);
@@ -247,6 +243,25 @@ export function readTeammateTranscript(session: string, home: string = homedir()
       if (start > 0) raw = raw.slice(raw.indexOf('\n') + 1);
       return { raw, mtimeMs: st.mtimeMs };
     } finally { closeSync(fd); }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The real path of `session`'s transcript, under the same gates as {@link readTeammateTranscript}
+ * (a strict UUID, a plain file by `lstat`, its real path inside the real `~/.claude/projects`), or
+ * null. What the teammate-history route folds (plan canli-veri-katmani C4).
+ */
+export function teammateTranscriptPath(session: string, home: string = homedir()): string | null {
+  if (!TEAMMATE_SESSION_RE.test(session)) return null;
+  const path = findTranscriptBySessionId([session], home);
+  if (!path) return null;
+  try {
+    if (!lstatSync(path).isFile()) return null;
+    const real = realPath(path);
+    // Inside one of the neutral transcript folders (Claude's projects, Gemini's transcripts), by real path.
+    return neutralTranscriptRoots(home).some((root) => real.startsWith(root + sep)) ? real : null;
   } catch {
     return null;
   }
@@ -271,9 +286,8 @@ export async function summarizeTeammateFile(
   if (!path) return null;
   try {
     if (!(await lstat(path)).isFile()) return null;
-    const root = await realpath(join(home, '.claude', 'projects'));
     const real = await realpath(path);
-    if (!real.startsWith(root + sep)) return null;
+    if (!neutralTranscriptRoots(home).some((root) => real.startsWith(root + sep))) return null;
     const fh = await open(real, 'r');
     try {
       const st = await fh.stat();

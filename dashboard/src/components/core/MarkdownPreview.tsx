@@ -7,7 +7,7 @@ import { marked } from 'marked';
 import '../../lib/markdownMark';
 import { dropRemoteMedia } from '../lab/blocks/safeMarkdown';
 import { useInAppChat } from '../sleepy/chat/appChatContext';
-import DOMPurify from 'dompurify';
+import { sanitizeHtml } from '../../lib/markdownSanitize';
 import { useTheme } from '../../context/ThemeContext';
 import { useMermaidRender } from '../../lib/mermaidRender';
 import { useCodeHighlight } from '../../lib/codeHighlight';
@@ -25,16 +25,6 @@ marked.setOptions({ gfm: true, breaks: true });
  *  a long document is worth a few dozen entries, not an unbounded map per open message. */
 const HTML_CACHE_MAX = 64;
 
-/**
- * DOMPurify's own default URI rule plus one alternative: a Windows drive path (`C:/…`,
- * `C:\…`). Without it `C:` reads as an unknown scheme and the href/src of every absolute
- * Windows path is dropped, so `[clip](C:/Users/me/out.webm)` lands as dead text that the
- * chat's media and path passes never see. A drive letter can't name a script scheme.
- */
-const SANITIZE_CONFIG = {
-  // eslint-disable-next-line no-useless-escape
-  ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[a-z]:[\\/]|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
-};
 
 interface Props {
   content: string;
@@ -66,7 +56,7 @@ export function MarkdownPreview({ content, frontmatter, onWikilink }: Props) {
     const cache = htmlCache.current;
     const hit = cache.get(block);
     if (hit !== undefined) return hit;
-    const clean = DOMPurify.sanitize(renderMarkdownBlock(block), SANITIZE_CONFIG);
+    const clean = sanitizeHtml(renderMarkdownBlock(block));
     const html = stripRemote ? dropRemoteMedia(clean) : clean;
     if (cache.size >= HTML_CACHE_MAX) cache.delete(cache.keys().next().value as string);
     cache.set(block, html);

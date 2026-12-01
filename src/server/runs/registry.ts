@@ -350,6 +350,20 @@ export async function relayLine(run: Run, line: string, seenSeq: number): Promis
 
 // ─── The real spawner (node-pty) ────────────────────────────────────────────
 
+/**
+ * A `run` card's shell is the OWNER's terminal, whatever process started the server: none of the
+ * variables `inAgentSession` reads (session-id.ts) leaks into it from a server that was itself
+ * started inside an agent session, so the owner's own verbs (`browser login`, `on`, `off`) run
+ * when he presses the card (plan uye-kendi-tarayicisi AC4).
+ */
+export function runCardEnv(base: NodeJS.ProcessEnv, extra: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...base, ...extra })) if (typeof v === 'string') out[k] = v;
+  for (const k of AGENT_SESSION_VARS) delete out[k];
+  return out;
+}
+const AGENT_SESSION_VARS = ['CLAUDE_CODE_SESSION_ID', 'DREAMCONTEXT_AGENT_TOOL', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID'] as const;
+
 /** The server's spawner: the same login-shell argv the Mac card's PTY used (`execShellArgs`). */
 export function nodePtySpawner(load: () => typeof import('node-pty') | null, argv: (shell: string, command: string) => string[], path: () => string): RunSpawner {
   return ({ command, cwd, env }) => {
@@ -361,7 +375,7 @@ export function nodePtySpawner(load: () => typeof import('node-pty') | null, arg
       cols: 80,
       rows: 24,
       cwd,
-      env: { ...process.env, PATH: path(), TERM: 'xterm-256color', ...env } as Record<string, string>,
+      env: runCardEnv(process.env, { PATH: path(), TERM: 'xterm-256color', ...env }),
     }) as unknown as RunPty;
   };
 }

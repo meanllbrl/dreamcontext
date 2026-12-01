@@ -28,11 +28,22 @@ export interface Job {
   slug?: string;
   base?: string;
   task?: string;
-  /** The user's MCP servers this child may use (`--mcp a,b`, orchestration plan r5 D14); a
-   *  delegated child gets ONLY these. Syntax here; existence is the route's (it needs the vault). */
+  /** The user's MCP servers the job depends on (`--mcp a,b`), for the sign-in check. Since owner
+   *  2026-11-26 a delegated child starts with the project's whole set; these never narrow it
+   *  (lean-mcp.ts `childMcpNarrowed`). Syntax here; existence is the route's (it needs the vault). */
   mcp?: string[];
   /** The child runs on this tool (Track T W4). Absent = Claude. */
   tool?: SuperChildTool;
+  /**
+   * `delegate --fast|--full` (plan sirket-yavaslik D3): the lane the server writes into the
+   * worktree's git folder. Only with a worktree; the code still checks the diff (run-lane.ts).
+   */
+  laneIntent?: 'fast' | 'full';
+  /** `delegate --job sleep`: the owner's brain-sleep child, the one delegated child that may run `sleep start`. */
+  sleep?: true;
+  /** The due agent migration task ids (`delegate --migration`): set ONLY by the server, never
+   *  parsed from a verb's body, so `pool add` or a plain `delegate` can never carry it. */
+  migration?: string[];
 }
 
 // eslint-disable-next-line no-control-regex
@@ -72,6 +83,12 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
   if ('error' in mcp) return { error: mcp.error };
   const tool = str(b.tool);
   if (tool && tool !== 'claude' && tool !== 'codex' && tool !== 'antigravity') return { error: 'tool must be claude, codex or antigravity' };
+  const laneIntent = str(b.laneIntent);
+  if (laneIntent && laneIntent !== 'fast' && laneIntent !== 'full') return { error: 'laneIntent must be fast or full' };
+  if (laneIntent && !worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };
+  const jobKind = str(b.job);
+  if (jobKind && jobKind !== 'sleep') return { error: 'job must be sleep' };
+  const sleep = jobKind === 'sleep' || b.sleep === true;
   const brief = oneLine(str(b.brief) ?? '').slice(0, MAX_BRIEF);
   const title = (brief || firstLine(prompt, 60)).slice(0, MAX_TITLE);
   return {
@@ -82,6 +99,8 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
       ...(task ? { task } : {}),
       ...(mcp.names.length ? { mcp: mcp.names } : {}),
       ...(tool === 'codex' || tool === 'antigravity' ? { tool } : {}),
+      ...(laneIntent === 'fast' || laneIntent === 'full' ? { laneIntent } : {}),
+      ...(sleep ? { sleep: true as const } : {}),
     },
   };
 }

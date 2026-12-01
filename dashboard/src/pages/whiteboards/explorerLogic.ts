@@ -5,19 +5,20 @@
  *
  * A board's group is its own frontmatter (`group`, read by the server). Groups are DERIVED from
  * the boards, keyed by {@link fold}, so "Tilki" and "tilki" written by two hands show as one
- * group. An empty group (just made, nothing dropped in yet) lives only in these prefs.
+ * group. An empty group (just made, nothing dropped in yet) lives in `whiteboards/.groups.json`
+ * (`empty`, synced); one made before that lives in these prefs until it is carried over.
  *
- * Groups are FOLDERS, two levels deep (owner, 2026-11-13): a group is "Folder" or
- * "Folder/Sub-folder". A folder holds boards and sub-folders; a sub-folder holds only boards.
+ * Groups are FOLDERS, as deep as the owner likes (whiteboard Tur 2, 24 Kas): a group is
+ * "Folder", "Folder/Sub-folder" and so on. A folder holds boards and folders.
  */
 import { fold, type SwitcherBoard } from './boardSwitcherLogic';
 
-/** Mirrors `GROUP_MAX` / `groupLength` in src/lib/whiteboards/validate.ts (separate build roots). */
+/** Mirrors `GROUP_MAX` / `GROUP_PATH_MAX` / `groupLength` in src/lib/whiteboards/validate.ts (separate build roots). */
 export const GROUP_MAX = 60;
+export const GROUP_PATH_MAX = 240;
 export const groupLength = (s: string): number => [...s].length;
 
 export const FOLDER_SEP = '/';
-export const FOLDER_DEPTH = 2;
 
 /** One folder name (no "/"), the way the server cleans each part of a path, or null. */
 export function validFolderName(raw: string): string | null {
@@ -27,12 +28,18 @@ export function validFolderName(raw: string): string | null {
   return s;
 }
 
-/** A folder path the server will take ("Folder" or "Folder/Sub-folder"), or null. Same rules as `parseGroupInput`. */
+/** A folder path the server will take ("Folder", "Folder/Sub-folder", …), or null. Same rules as `parseGroupInput`. */
 export function validGroupName(raw: string): string | null {
-  const parts = raw.split(FOLDER_SEP);
-  if (parts.length > FOLDER_DEPTH) return null;
-  const clean = parts.map(validFolderName);
-  return clean.some((p) => p === null) ? null : clean.join(FOLDER_SEP);
+  const clean = raw.split(FOLDER_SEP).map(validFolderName);
+  if (clean.some((p) => p === null)) return null;
+  const path = clean.join(FOLDER_SEP);
+  return groupLength(path) > GROUP_PATH_MAX ? null : path;
+}
+
+/** Every folder a path names, top first: "A/B/C" -> "A", "A/B", "A/B/C". */
+export function folderPrefixes(group: string): string[] {
+  const parts = group.split(FOLDER_SEP);
+  return parts.map((_, i) => parts.slice(0, i + 1).join(FOLDER_SEP));
 }
 
 export const folderParts = (group: string): string[] => group.split(FOLDER_SEP);
@@ -45,8 +52,8 @@ export function inFolder(group: string, key: string): boolean {
 
 /**
  * Where a board in `group` lands when the folder `from` is renamed or moved to `to`, or deleted
- * (`to: null`: a sub-folder's boards go into its parent, a folder's out of every folder, and its
- * sub-folders become folders). `undefined` = the board is not in that folder. Mirrors
+ * (`to: null`: everything in it comes out one level, into the folder it sat in; a top folder's
+ * boards out of every folder). `undefined` = the board is not in that folder. Mirrors
  * `renameWhiteboardGroup` in src/lib/whiteboards/store.ts.
  */
 export function movedFolderPath(group: string, from: string, to: string | null): string | null | undefined {
@@ -54,8 +61,24 @@ export function movedFolderPath(group: string, from: string, to: string | null):
   const fromParts = folderParts(from);
   const rest = folderParts(group).slice(fromParts.length);
   if (to !== null) return [to, ...rest].join(FOLDER_SEP);
-  if (rest.length > 0) return rest.join(FOLDER_SEP);
-  return fromParts.length > 1 ? fromParts[0] : null;
+  const up = [...fromParts.slice(0, -1), ...rest];
+  return up.length > 0 ? up.join(FOLDER_SEP) : null;
+}
+
+/**
+ * May the folder `from` go inside `into` (null = the top level)? Not into itself or a folder
+ * inside it, not where it already is, and not so deep that a path passes the length cap.
+ * `longestRest` = the longest path below `from` (its deepest sub-folder, relative), 0 for none.
+ */
+export function canMoveFolder(from: string, into: string | null, longestRest = 0): boolean {
+  const key = fold(from);
+  if (into !== null && inFolder(into, key)) return false;
+  const parts = folderParts(from);
+  const parent = parts.length > 1 ? parts.slice(0, -1).join(FOLDER_SEP) : null;
+  if ((parent === null ? null : fold(parent)) === (into === null ? null : fold(into))) return false;
+  const label = parts[parts.length - 1];
+  const to = into === null ? label : `${into}${FOLDER_SEP}${label}`;
+  return groupLength(to) + (longestRest > 0 ? longestRest + 1 : 0) <= GROUP_PATH_MAX;
 }
 
 export interface ExplorerPrefs {
@@ -141,7 +164,7 @@ export function removeEmptyGroup(prefs: ExplorerPrefs, name: string): ExplorerPr
 export function pruneExplorerPrefs(prefs: ExplorerPrefs, boards: readonly SwitcherBoard[]): ExplorerPrefs {
   const slugs = new Set(boards.map((b) => b.slug));
   // A folder is real when a board sits in it or in one of its sub-folders.
-  const real = new Set(boards.flatMap((b) => (b.group ? [fold(b.group), fold(folderParts(b.group)[0])] : [])));
+  const real = new Set(boards.flatMap((b) => (b.group ? folderPrefixes(b.group).map(fold) : [])));
   const pinned = prefs.pinned.filter((s) => slugs.has(s));
   const recent = prefs.recent.filter((s) => slugs.has(s));
   const emptyGroups = prefs.emptyGroups.filter((g) => !real.has(fold(g)));
@@ -180,13 +203,15 @@ export interface ExplorerGroup<T> {
   parent: string | null;
   /** The boards directly in it. */
   boards: T[];
-  /** Its sub-folders (always empty for a sub-folder: two levels). */
+  /** Its folders, as deep as they go. */
   subs: ExplorerGroup<T>[];
   /** Boards in it and in its sub-folders. */
   total: number;
   collapsed: boolean;
-  /** No board in it or in its sub-folders: it lives only in prefs. */
+  /** No board in it or in its sub-folders: an empty folder (`.groups.json`, or old prefs). */
   empty: boolean;
+  /** How deep it sits: 0 for a top folder. */
+  depth: number;
 }
 
 export interface ExplorerView<T> {
@@ -235,73 +260,67 @@ export function buildExplorer<T extends SwitcherBoard>(
   const shown = boards.filter(hit);
   const bySlug = new Map(boards.map((b) => [b.slug, b]));
 
-  // Spellings: every board votes, not only the search hits, so a search never renames. A top
-  // folder's spelling is voted by every board under it; a sub-folder's by the boards in it.
-  // Maps keyed by fold: a folder named `__proto__` is just a key.
-  const topSpell = new Map<string, string[]>();
-  const subSpell = new Map<string, string[]>();
+  // Spellings: every board votes, not only the search hits, so a search never renames. A
+  // folder's spelling is voted by every board in it or below it. Maps keyed by fold: a folder
+  // named `__proto__` is just a key.
+  const spell = new Map<string, string[]>();
   for (const b of boards) {
     if (!b.group) continue;
-    const [t, sub] = folderParts(b.group);
-    topSpell.set(fold(t), [...(topSpell.get(fold(t)) ?? []), t]);
-    if (sub !== undefined) subSpell.set(fold(b.group), [...(subSpell.get(fold(b.group)) ?? []), sub]);
+    const parts = folderParts(b.group);
+    for (const path of folderPrefixes(b.group)) {
+      const k = fold(path);
+      spell.set(k, [...(spell.get(k) ?? []), parts[path.split(FOLDER_SEP).length - 1]]);
+    }
   }
 
-  const tops = new Map<string, ExplorerGroup<T>>();
-  const topOf = (t: string, empty: boolean): ExplorerGroup<T> => {
-    const key = fold(t);
-    let g = tops.get(key);
-    if (!g) {
-      const name = topSpell.has(key) ? groupSpelling(topSpell.get(key)!) : t;
-      g = { key, name, label: name, parent: null, boards: [], subs: [], total: 0, collapsed: !searching && prefs.collapsed.includes(key), empty };
-      tops.set(key, g);
-    }
-    return g;
-  };
-  const subOf = (top: ExplorerGroup<T>, path: string, sub: string, empty: boolean): ExplorerGroup<T> => {
+  const nodes = new Map<string, ExplorerGroup<T>>();
+  const groups: ExplorerGroup<T>[] = [];
+  /** The folder at `path` (made with its parents when missing). */
+  const nodeOf = (path: string, empty: boolean): ExplorerGroup<T> => {
     const key = fold(path);
-    let g = top.subs.find((x) => x.key === key);
-    if (!g) {
-      const label = subSpell.has(key) ? groupSpelling(subSpell.get(key)!) : sub;
-      g = { key, name: `${top.name}${FOLDER_SEP}${label}`, label, parent: top.key, boards: [], subs: [], total: 0, collapsed: !searching && prefs.collapsed.includes(key), empty };
-      top.subs.push(g);
-    }
+    const have = nodes.get(key);
+    if (have) return have;
+    const parts = folderParts(path);
+    const own = parts[parts.length - 1];
+    const parent = parts.length > 1 ? nodeOf(parts.slice(0, -1).join(FOLDER_SEP), empty) : null;
+    const label = spell.has(key) ? groupSpelling(spell.get(key)!) : own;
+    const g: ExplorerGroup<T> = {
+      key, name: parent ? `${parent.name}${FOLDER_SEP}${label}` : label, label, parent: parent?.key ?? null,
+      boards: [], subs: [], total: 0, collapsed: !searching && prefs.collapsed.includes(key), empty, depth: parts.length - 1,
+    };
+    nodes.set(key, g);
+    (parent ? parent.subs : groups).push(g);
     return g;
   };
 
   const ungrouped: T[] = [];
   for (const b of shown) {
     if (!b.group) { ungrouped.push(b); continue; }
-    const [t, sub] = folderParts(b.group);
-    const top = topOf(t, false);
-    (sub === undefined ? top : subOf(top, b.group, sub, false)).boards.push(b);
+    nodeOf(b.group, false).boards.push(b);
   }
   if (!searching) {
     for (const g of prefs.emptyGroups) {
-      const [t, sub] = folderParts(g);
-      const known = topSpell.has(fold(t)) || tops.has(fold(t));
-      const top = topOf(t, !known);
-      if (sub !== undefined && !subSpell.has(fold(g))) subOf(top, g, sub, true);
+      if (validGroupName(g) === null) continue;
+      nodeOf(g, !spell.has(fold(g)));
     }
   }
-  const groups = [...tops.values()];
-  for (const top of groups) {
-    top.boards.sort(byName);
-    for (const sub of top.subs) { sub.boards.sort(byName); sub.total = sub.boards.length; }
-    sortGroups(top.subs, groupOrder);
-    top.total = top.boards.length + top.subs.reduce((n, x) => n + x.total, 0);
-    if (top.total > 0) top.empty = false;
-  }
-  sortGroups(groups, groupOrder);
+  const settle = (list: ExplorerGroup<T>[]): void => {
+    for (const g of list) {
+      settle(g.subs);
+      g.boards.sort(byName);
+      g.total = g.boards.length + g.subs.reduce((n, x) => n + x.total, 0);
+      if (g.total > 0) g.empty = false;
+    }
+    sortGroups(list, groupOrder);
+  };
+  settle(groups);
   ungrouped.sort(byName);
 
   const pick = (slugs: readonly string[]) => slugs.flatMap((s) => (bySlug.has(s) ? [bySlug.get(s)!] : []));
   const pinned = searching ? [] : pick(prefs.pinned);
   const recent = searching ? [] : pick(prefs.recent).filter((b) => b.slug !== openSlug).slice(0, RECENT_SHOWN);
-  const hits = [
-    ...groups.flatMap((g) => (g.collapsed ? [] : [...g.subs.flatMap((x) => (x.collapsed ? [] : x.boards)), ...g.boards])),
-    ...ungrouped,
-  ];
+  const shownIn = (g: ExplorerGroup<T>): T[] => (g.collapsed ? [] : [...g.subs.flatMap(shownIn), ...g.boards]);
+  const hits = [...groups.flatMap(shownIn), ...ungrouped];
   return { searching, pinned, recent, groups, ungrouped, hits };
 }
 
@@ -311,25 +330,31 @@ export function realGroupNames(boards: readonly SwitcherBoard[]): string[] {
   const vote = (g: string) => m.set(fold(g), [...(m.get(fold(g)) ?? []), g]);
   for (const b of boards) {
     if (!b.group) continue;
-    vote(b.group);
-    // A folder that holds only sub-folders is still a folder.
-    if (folderParts(b.group).length > 1) vote(folderParts(b.group)[0]);
+    // A folder that holds only folders is still a folder.
+    for (const path of folderPrefixes(b.group)) vote(path);
   }
   return [...m.values()].map(groupSpelling).sort((a, b) => a.localeCompare(b, 'tr', { sensitivity: 'base' }));
 }
 
 /**
- * After a move or a delete takes the LAST board out of a group, keep the group as an empty
- * one, so it does not vanish under the owner's hand.
+ * The folder a move or a delete of `movedSlug` would leave with NO board (in it or below it),
+ * in the spelling its boards carry, or null. That folder is kept as an empty one, so it does not
+ * vanish under the owner's hand.
  */
-export function keepGroupIfEmptied(prefs: ExplorerPrefs, boards: readonly SwitcherBoard[], movedSlug: string): ExplorerPrefs {
+export function emptiedFolder(boards: readonly SwitcherBoard[], movedSlug: string): string | null {
   const from = boards.find((b) => b.slug === movedSlug)?.group;
-  if (!from) return prefs;
+  if (!from) return null;
   const key = fold(from);
   // A folder that still has a board in a sub-folder is not empty.
-  const others = boards.some((b) => b.slug !== movedSlug && b.group && inFolder(b.group, key));
-  if (others) return prefs;
-  const spelling = groupSpelling(boards.filter((b) => b.group && fold(b.group) === key).map((b) => b.group!));
+  if (boards.some((b) => b.slug !== movedSlug && b.group && inFolder(b.group, key))) return null;
+  return groupSpelling(boards.filter((b) => b.group && fold(b.group) === key).map((b) => b.group!));
+}
+
+/** {@link emptiedFolder} kept in the prefs (the old, per-machine home of empty folders). */
+export function keepGroupIfEmptied(prefs: ExplorerPrefs, boards: readonly SwitcherBoard[], movedSlug: string): ExplorerPrefs {
+  const spelling = emptiedFolder(boards, movedSlug);
+  if (spelling === null) return prefs;
+  const key = fold(spelling);
   return prefs.emptyGroups.some((g) => fold(g) === key) ? prefs : { ...prefs, emptyGroups: [...prefs.emptyGroups, spelling] };
 }
 
@@ -372,22 +397,25 @@ export function moveGroup(
   return next.map((g) => g.name);
 }
 
+interface OrderNode { key: string; name: string; subs: readonly OrderNode[] }
+
 /**
- * The whole order to store after siblings were rearranged: every top folder, each followed by
- * its sub-folders. `parent` names whose siblings `names` are (null = the top folders).
+ * The whole order to store after siblings were rearranged: every folder, each followed by its
+ * folders, at every depth. `parent` names whose siblings `names` are (null = the top folders).
  */
 export function composeOrder(
-  tops: readonly { key: string; name: string; subs: readonly { name: string }[] }[],
+  tops: readonly OrderNode[],
   parent: string | null,
   names: readonly string[] | null,
 ): string[] | null {
   if (!names) return null;
-  const subsOf = (t: { key: string; subs: readonly { name: string }[] }) => (parent === t.key ? [...names] : t.subs.map((x) => x.name));
-  if (parent === null) {
-    const topByName = new Map(tops.map((t) => [t.name, t]));
-    return names.flatMap((n) => { const t = topByName.get(n); return t ? [n, ...subsOf(t)] : [n]; });
-  }
-  return tops.flatMap((t) => [t.name, ...subsOf(t)]);
+  const walk = (list: readonly OrderNode[], here: string | null): string[] => {
+    const byName = new Map(list.map((t) => [t.name, t]));
+    const seq = here === parent ? names.map((n) => byName.get(n) ?? { key: '', name: n, subs: [] }) : list;
+    // A name the tree no longer has (keyless) has nothing below it: never walked, never a loop.
+    return seq.flatMap((t) => [t.name, ...(t.key ? walk(t.subs, t.key) : [])]);
+  };
+  return walk(tops, null);
 }
 
 /** One step up (`-1`) or down (`1`): the keyboard's way to reorder (the group's ⋯ menu). */

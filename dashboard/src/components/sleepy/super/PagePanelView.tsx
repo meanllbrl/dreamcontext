@@ -1,0 +1,330 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useI18n } from '../../../context/I18nContext';
+import { tr } from '../../../lib/assignToAgent';
+import { PAGE, panelBounds, type PagePanel } from './superPage';
+import { JobRing, type TodayJob } from './TodayJobs';
+import type { PageTabs } from './usePageTabs';
+import type { PageTab } from './presentTabs';
+import { CloseGlyph, DetachGlyph, DetachedLine, StackGlyph, TabMenu, type TabMenuItem } from './PresentTabParts';
+import { dragWidth, stepWidth, type PanelSlot } from './panelWidthStore';
+
+/** What the tab row reads of a tab model: the Super's PageTabs fits, and so does a normal chat's. */
+export type PanelTabsModel = Pick<PageTabs, 'tabs' | 'active' | 'pick' | 'close' | 'reopen' | 'canReopen'>;
+
+/** The shown card's actions at the right of the tab row (C13): its only header. */
+export interface PanelHead {
+  /** A job's chat is read-only here: a small tag says so. */
+  readOnly: boolean;
+  ask: () => void;
+  full?: () => void;
+  menu: TabMenuItem[];
+}
+
+const AskGlyph = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
+  </svg>
+);
+export const GlobeGlyph = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <circle cx="8" cy="8" r="5.75" />
+    <path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75M8 2.25C6.4 3.85 5.6 5.75 5.6 8s.8 4.15 2.4 5.75" />
+  </svg>
+);
+
+/** The Browser tab (UX 6): the panel's own Chrome, opened by the globe or ⇧⌘B. */
+export interface PanelBrowserTab {
+  /** The tab is in the row. */
+  open: boolean;
+  /** The tab is the one shown. */
+  selected: boolean;
+  /** The Super used it while the tab was not shown (C11). */
+  unseen: boolean;
+  /** The page's title, else "New tab". */
+  name: string;
+  /** The globe, or a click on the tab. */
+  onPick: () => void;
+  onClose: () => void;
+  /** Today or a card tab was picked: the Browser tab stops being shown. */
+  onLeave: () => void;
+  /** Its ⋯ (D8): Open in Chrome, Copy link, Reload. */
+  menu: TabMenuItem[];
+  body: ReactNode;
+}
+
+const BROWSER_MENU = '\u0000browser';
+
+const FullGlyph = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+  </svg>
+);
+
+/**
+ * The page's right side (Yön 2): Today's column, or a tab panel when something is open beside the
+ * chat ("Today · <name>", Claude Artifacts). The Today tab keeps the live ring and the pink dot.
+ * The card itself is drawn by the stage loop at the panel's body rect; this draws the tab row,
+ * Today, and the line between chat and panel that he drags (C15). The tab row is the ONE header
+ * (task super-sag-panel): Today's actions while Today is selected, the shown card's otherwise.
+ * In the one-column form (the phone) a "Chat · Today" switch picks the side.
+ *
+ * ONE panel for two surfaces (task normal-sohbet-super-in-sag-panelini-paylasir, plan D1): a
+ * normal chat draws the same component with `noToday` (no Today tab: the agenda stays the
+ * Super's), its own width `slot`, and the shown presentation as `cardBody` (it has no stage loop
+ * drawing cards at the body rect).
+ */
+export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, todayLabel, todayActions, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
+  /** The Browser tab; absent where the panel has no browser (the phone, a browser dashboard). */
+  browser?: PanelBrowserTab;
+  /** A normal chat's panel: no Today tab, and the row's end shows the shown tab's actions. */
+  noToday?: boolean;
+  /** The width slot the divider stores to; absent = Today's or a card's (the Super page). */
+  slot?: PanelSlot;
+  /** The shown card tab's body, drawn by the panel itself (a normal chat). */
+  cardBody?: ReactNode;
+  onDetach?: (tab: PageTab) => void;
+  detached: readonly { key: string; name: string }[];
+  onBringBack: (key: string) => void;
+  panel: PagePanel;
+  jobs: readonly TodayJob[];
+  waiting: number;
+  /** The tab row's model: the Super's usePageTabs, or a normal chat's own (only what the row reads). */
+  tabs: PanelTabsModel;
+  nameOf: (tab: PageTab) => string;
+  side: 'chat' | 'panel';
+  onSide: (side: 'chat' | 'panel') => void;
+  today: ReactNode;
+  /** "Today", or the day shown while he looks at another one (D1). */
+  todayLabel: string;
+  /** Search, another day and + (TodayTabActions), drawn while Today is selected. */
+  todayActions?: ReactNode;
+  /** The shown card's actions, or null (Today, or nothing on record). */
+  head?: PanelHead | null;
+  /** A short note in the panel (a board edited here went from disk). */
+  note?: string | null;
+  /** The page's width (the plan's): the divider's bounds come from it. */
+  pageWidth: number;
+  /** A width dragged or stepped (`commit` = store it), or null = back to the default. */
+  onWant?: (slot: PanelSlot, width: number | null, commit: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const r = panel.rect;
+  const live = jobs.length > 0;
+  const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number }; card?: boolean } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const browserOn = !!browser?.selected;
+  // While the Browser tab is shown no card tab is (its card waits behind its tab).
+  const activeKey = browserOn ? null : tabs.active?.key ?? null;
+  const pick = (key: string) => { browser?.onLeave(); tabs.pick(key); };
+  // The selected tab stays in view: the row scrolls sideways when tabs outgrow it, and a scroll
+  // left over from a tab since closed (or a narrower window) must never cut the one shown.
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const selKey = browserOn ? "b:panel" : activeKey ?? "today";
+  useEffect(() => {
+    const row = tabsRef.current;
+    const el = row?.querySelector<HTMLElement>("[role=tab][aria-selected=true]");
+    if (!row || !el) return;
+    // Only the row scrolls: scrollIntoView would also scroll every clipped ancestor sideways (a
+    // chat's side host mid-slide, its panel still off to the right) and leave the page shifted.
+    // Measured in the row's own frame, so it holds whatever the row's positioning.
+    const cs = getComputedStyle(row);
+    const box = row.getBoundingClientRect();
+    const tab = el.getBoundingClientRect();
+    const end = row.querySelector<HTMLElement>(".super-page-tabs-end")?.offsetWidth ?? 0;
+    const left = tab.left - box.left + row.scrollLeft - (parseFloat(cs.paddingLeft) || 0);
+    const right = tab.right - box.left + row.scrollLeft + end;
+    if (left < row.scrollLeft) row.scrollLeft = Math.max(0, left);
+    else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
+  }, [selKey, r.width]);
+  const tabItems = (key: string): TabMenuItem[] => [
+    { key: 'close', label: t('super.tabs.close'), keys: '⌘W', go: () => tabs.close(key, 'one') },
+    { key: 'others', label: t('super.tabs.closeOthers'), disabled: tabs.tabs.length < 2, go: () => tabs.close(key, 'others') },
+    { key: 'all', label: t('super.tabs.closeAll'), keys: '⌥⌘W', go: () => tabs.close(key, 'all') },
+    { key: 'reopen', label: t('super.tabs.reopen'), keys: '⇧⌘T', sep: true, disabled: !tabs.canReopen, go: () => { tabs.reopen(); } },
+    ...(() => {
+      const tab = tabs.tabs.find((x) => x.key === key);
+      return onDetach && tab?.kind === 'present' ? [{ key: 'detach', label: t('super.tabs.detach'), sep: true, go: () => onDetach(tab) }] : [];
+    })(),
+  ];
+  // The card's own items first (To Others, Open in its page, End session, Open stage), then the tab's.
+  const menuItems = (key: string, card?: boolean): TabMenuItem[] => {
+    const own = card && head ? head.menu : [];
+    const rest = tabItems(key);
+    return own.length ? [...own, { ...rest[0], sep: true }, ...rest.slice(1)] : rest;
+  };
+
+  // The divider (C15, D17): the panel's left border, dragged live, stored on release only.
+  const slot: PanelSlot = slotOverride ?? (panel.open === null ? 'today' : 'card');
+  const [drag, setDrag] = useState<number | null>(null);
+  const dragRef = useRef<{ right: number } | null>(null);
+  const bounds = panelBounds(pageWidth);
+  const showDivider = !panel.switch && r.width > 0 && !!onWant;
+  const onDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !onWant) return;
+    e.preventDefault();
+    const host = (e.currentTarget.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+    dragRef.current = { right: host ? host.left + pageWidth : r.x + r.width };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag(r.width);
+  };
+  const onMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current || !onWant) return;
+    const w = dragWidth(pageWidth, dragRef.current.right, e.clientX);
+    setDrag(w);
+    onWant(slot, w, false);
+  };
+  const onUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current || !onWant) return;
+    const w = dragWidth(pageWidth, dragRef.current.right, e.clientX);
+    dragRef.current = null;
+    setDrag(null);
+    onWant(slot, w, true);
+  };
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!onWant) return;
+    const w = stepWidth(pageWidth, r.width, e.key);
+    if (w === null) return;
+    e.preventDefault();
+    onWant(slot, w, true);
+  };
+
+  // The phone's presentation is a full page with its own ✕ (PresentBar): no panel chrome over it.
+  if (panel.full) return null;
+  const todaySelected = !noToday && !browserOn && activeKey === null;
+  return (
+    <>
+      {panel.switch && (
+        <div className="super-page-switch" role="group" data-testid="super-page-switch" style={{ left: 12, right: 12, top: 8, height: PAGE.SWITCH - 16 }}>
+          <button type="button" aria-pressed={side === 'chat'} onClick={() => onSide('chat')}>{t('super.today.chat')}</button>
+          <button type="button" aria-pressed={side === 'panel'} data-testid="super-page-switch-today" onClick={() => onSide('panel')}>
+            {live && <JobRing />}
+            {todayLabel}
+            {(waiting > 0 || tabs.tabs.some((x) => x.queued || x.unseen)) && <span className="super-page-tab-dot" aria-hidden />}
+          </button>
+        </div>
+      )}
+      {r.width > 0 && (
+        <aside className="super-page-panel" data-testid="super-page-panel" data-page-side="panel" data-phone={panel.switch ? 'true' : undefined} data-dragging={drag !== null ? 'true' : undefined}
+          style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn || (cardBody !== undefined && activeKey) ? r.height : (panel.tabs?.height ?? 0) }}>
+          {panel.tabs && (
+            <div ref={tabsRef} className="super-page-tabs" role="tablist" data-testid="super-page-tabs">
+              {!noToday && (
+              <button type="button" role="tab" className="super-page-tab" aria-selected={todaySelected} data-testid="super-page-tab-today" data-day={todayLabel !== t('super.today.title') ? 'other' : undefined} onClick={() => pick('today')}>
+                {live && <JobRing />}
+                <span className="super-page-tab-name" title={todayLabel}>{todayLabel}</span>
+                {waiting > 0 && <span className="super-page-tab-dot" aria-hidden />}
+              </button>
+              )}
+              {tabs.tabs.map((tab) => {
+                const name = nameOf(tab);
+                return (
+                  <span key={tab.key} className="super-page-tabwrap" role="presentation" data-active={activeKey === tab.key ? 'true' : undefined}
+                    onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ key: tab.key, at: { x: e.clientX, y: e.clientY } }); }}
+                    onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); tabs.close(tab.key, 'one'); } }}>
+                    <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === tab.key} data-testid="super-page-tab"
+                      data-card={tab.cards[0]} data-kind={tab.kind} data-queued={tab.queued ? 'true' : undefined} onClick={() => pick(tab.key)}>
+                      {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-glyph"><StackGlyph /></span>}
+                      <span className="super-page-tab-name" title={name}>{name}</span>
+                      {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-count" data-testid="super-page-tab-count">{tab.cards.length}</span>}
+                      {activeKey === tab.key && head?.readOnly && <span className="super-page-tab-note" data-testid="super-panel-tab-readonly">{t('super.focus.readOnly')}</span>}
+                      {(tab.queued || tab.unseen) && <span className={`super-page-tab-dot${tab.queued ? "" : " super-page-tab-dot--new"}`} data-testid="super-page-tab-dot" aria-hidden />}
+                    </button>
+                    <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${name}`} title={t('super.tabs.close')} data-testid="super-page-tab-close" onClick={() => tabs.close(tab.key, 'one')}>
+                      <CloseGlyph size={14} />
+                    </button>
+                  </span>
+                );
+              })}
+              {browser?.open && (
+                <span className="super-page-tabwrap" role="presentation" data-active={browserOn ? 'true' : undefined}
+                  onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); browser.onClose(); } }}>
+                  <button type="button" role="tab" className="super-page-tab" aria-selected={browserOn} data-testid="super-page-tab-browser" data-kind="browser" onClick={browser.onPick}>
+                    <span className="super-page-tab-glyph"><GlobeGlyph /></span>
+                    <span className="super-page-tab-name" title={browser.name}>{browser.name}</span>
+                    {browser.unseen && !browserOn && <span className="super-page-tab-dot super-page-tab-dot--new" data-testid="super-page-tab-dot" aria-hidden />}
+                  </button>
+                  <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${browser.name}`} title={t('super.tabs.close')} data-testid="super-page-tab-browser-close" onClick={browser.onClose}>
+                    <CloseGlyph size={14} />
+                  </button>
+                </span>
+              )}
+              <span className="super-page-tabs-end">
+                {todaySelected && todayActions}
+                {!todaySelected && head && (
+                  <span className="super-panel-acts" role="group" aria-label={t('super.tabs.menu')}>
+                    <button type="button" className="super-page-tabs-btn" data-testid="super-panel-tab-ask" aria-label={t('super.card.askAbout')} title={t('super.card.askAbout')} onClick={head.ask}>
+                      <AskGlyph />
+                    </button>
+                    {head.full && (
+                      <button type="button" className="super-page-tabs-btn" data-testid="super-panel-tab-full" aria-label={t('super.card.fullscreen')} title={t('super.card.fullscreen')} onClick={head.full}>
+                        <FullGlyph />
+                      </button>
+                    )}
+                  </span>
+                )}
+                {onDetach && !browserOn && tabs.active?.kind === 'present' && (
+                  <button type="button" className="super-page-tabs-btn" data-testid="super-page-tab-detach" aria-label={t('super.tabs.detach')} title={t('super.tabs.detach')}
+                    onClick={() => { if (tabs.active) onDetach(tabs.active); }}>
+                    <DetachGlyph />
+                  </button>
+                )}
+                {browserOn && browser ? (
+                  <button type="button" className="super-page-tabs-btn" data-testid="super-panel-tab-more" aria-label={t('super.tabs.menu')} title={t('super.tabs.menu')} aria-haspopup="menu"
+                    onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ key: BROWSER_MENU, at: { x: b.right - 220, y: b.bottom + 4 } }); }}>
+                    ⋯
+                  </button>
+                ) : !todaySelected && activeKey ? (
+                  <button type="button" className="super-page-tabs-btn" data-testid="super-panel-tab-more" aria-label={t('super.tabs.menu')} title={t('super.tabs.menu')} aria-haspopup="menu"
+                    onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ key: activeKey, at: { x: b.right - 220, y: b.bottom + 4 }, card: true }); }}>
+                    ⋯
+                  </button>
+                ) : tabs.tabs.length > 0 ? (
+                  <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-more" aria-label={t('super.tabs.menu')} title={t('super.tabs.menu')}
+                    onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ key: tabs.tabs[tabs.tabs.length - 1].key, at: { x: b.right - 220, y: b.bottom + 4 } }); }}>
+                    ⋯
+                  </button>
+                ) : null}
+                {browser && (
+                  <>
+                    <span className="super-page-tabs-sep" aria-hidden />
+                    <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-browser" data-on={browserOn ? 'true' : undefined}
+                      aria-label={tr(t, 'super.browser.open', 'Browser')} title={`${tr(t, 'super.browser.open', 'Browser')} (⇧⌘B)`} onClick={browser.onPick}>
+                      <GlobeGlyph />
+                    </button>
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+          {browserOn && browser && <div className="super-page-body" data-testid="super-page-browser-body">{browser.body}</div>}
+          {!browserOn && activeKey && cardBody !== undefined && <div className="super-page-body" data-testid="chat-panel-card-body">{cardBody}</div>}
+          {panel.open === null && !browserOn && (
+            <div className="super-page-body">
+              {detached.map((d) => <DetachedLine key={d.key} name={d.name} onBack={() => onBringBack(d.key)} />)}
+              {today}
+            </div>
+          )}
+          {note && <div className="super-page-note" role="status" data-testid="super-panel-note">{note}</div>}
+        </aside>
+      )}
+      {showDivider && (
+        <div className="super-panel-divider" role="separator" aria-orientation="vertical" tabIndex={0}
+          aria-label={tr(t, 'super.panel.resize', 'Panel width')}
+          aria-valuenow={r.width} aria-valuemin={bounds.min} aria-valuemax={bounds.max}
+          data-testid="super-panel-divider" data-dragging={drag !== null ? 'true' : undefined}
+          title={tr(t, 'super.panel.resizeHint', 'Drag to resize. Double-click for the default.')}
+          style={{ left: r.x - 4, top: r.y, height: r.height }}
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
+          onPointerCancel={() => { dragRef.current = null; setDrag(null); }}
+          onDoubleClick={() => onWant?.(slot, null, true)}
+          onKeyDown={onKey}>
+          {drag !== null && <span className="super-panel-divider-label" data-testid="super-panel-divider-label">{drag} px</span>}
+        </div>
+      )}
+      {drag !== null && <div className="super-panel-shield" aria-hidden />}
+      {menu && <TabMenu at={menu.at} items={menu.key === BROWSER_MENU && browser
+        ? [...browser.menu, { key: 'close', label: t('super.tabs.close'), keys: '⌘W', sep: true, go: browser.onClose }]
+        : menuItems(menu.key, menu.card)} onClose={closeMenu} testId={menu.card || menu.key === BROWSER_MENU ? 'super-panel-tab-menu' : undefined} />}
+    </>
+  );
+}

@@ -87,12 +87,14 @@ afterEach(() => {
 });
 
 describe('the one model list', () => {
-  it('is the base aliases plus the CLI\'s cached extras, deduped by alias', () => {
-    expect(modelOptionsFrom(null).map((m) => m.id)).toEqual(BASE_MODEL_OPTIONS.map((m) => m.id));
-    const withExtras = modelOptionsFrom({
-      additionalModelOptionsCache: [{ value: 'claude-opus-5-5', label: 'Opus 5.5' }, { value: 'kestrel-1', label: 'Kestrel' }],
-    });
-    expect(withExtras.map((m) => m.id)).toEqual(['opus', 'sonnet', 'haiku', 'fable', 'kestrel-1']);
+  it('is the account\'s own current rows (the catalog), the build\'s aliases when it has none', () => {
+    expect(modelOptionsFrom([]).map((m) => m.id)).toEqual(BASE_MODEL_OPTIONS.map((m) => m.id));
+    const rows = [
+      { id: 'opus', label: 'Opus 5.6', legacy: false },
+      { id: 'kestrel-1', label: 'Kestrel', legacy: false },
+      { id: 'claude-opus-5-5', label: 'Opus 5.5', legacy: true },
+    ];
+    expect(modelOptionsFrom(rows).map((m) => m.id)).toEqual(['opus', 'kestrel-1']);
   });
 
   it('agentModelChoices reads the extras from this machine\'s ~/.claude.json', () => {

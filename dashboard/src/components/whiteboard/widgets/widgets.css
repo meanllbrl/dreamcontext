@@ -175,6 +175,40 @@
   border-radius: var(--radius-md);
 }
 
+/* A card whose ref is gone (Tur 2 §R3): calm, with the way on. */
+.wb-missing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  height: 100%;
+  padding: var(--space-1) 0;
+}
+
+.wb-missing-text {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.wb-missing-text code {
+  font-family: var(--font-mono);
+  color: var(--color-text);
+}
+
+.wb-missing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.wb-missing--picking .wb-picker {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
 .wb-widget-notice code {
   font-family: var(--font-mono);
 }
@@ -502,6 +536,69 @@
   transform-origin: 0 0;
 }
 
+/* A design card (C7): the frame owns the whole body, so a comment pin maps back exactly. The
+   header is DESIGN_HEAD_H (28px) and the UX footer DESIGN_FOOT_H (36px) in whiteboardDesign.ts:
+   change them together. No border (it would shift the body by a pixel). */
+.wb-widget.wb-widget--design {
+  border: none;
+}
+
+.wb-widget.wb-widget--design .wb-widget-head {
+  height: 28px;
+  min-height: 0;
+  padding: 0 var(--space-2);
+}
+
+.wb-widget.wb-widget--design .wb-widget-body,
+.wb-widget.wb-widget--design.is-active .wb-widget-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.wb-design-col {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.wb-design-fit {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-design-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.wb-design-ux {
+  flex: none;
+  height: 36px;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: var(--font-size-2xs);
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  border-top: 1px solid var(--color-border);
+  box-sizing: border-box;
+}
+
+.wb-design-problems {
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-2xs);
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+}
+
 .wb-html-body {
   padding: 0;
 }
@@ -604,4 +701,38 @@
 /* A chart insight drawn to the card's height (FilledInsight): the body is not a flex column. */
 .wb-insight-fill {
   height: 100%;
+}
+
+/* A checklist written in place (whiteboard Tur 2 §R3, rapor d4): a grip, the box, the line. */
+.wb-todo-grip {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  height: var(--space-6);
+  color: var(--color-text-tertiary);
+  cursor: grab;
+  opacity: 0;
+}
+.wb-todo-item:hover .wb-todo-grip,
+.wb-todo-item:focus-within .wb-todo-grip { opacity: 1; }
+.wb-todo-item.is-dragging { opacity: 0.4; }
+.wb-todo-item.is-drop { box-shadow: inset 0 2px 0 var(--color-accent-strong); }
+.wb-todo-line {
+  flex: 1;
+  min-width: 0;
+  padding: 2px var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.wb-todo-line:hover { border-color: var(--color-border); }
+.wb-todo-line:focus { border-color: var(--color-accent-strong); outline: none; }
+.wb-todo-item.is-done .wb-todo-line { color: var(--color-text-tertiary); text-decoration: line-through; }
+.wb-todo-hint {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-2xs);
 }

@@ -86,6 +86,7 @@ const { _resetChatRegistry } = await import('../../src/lib/assistant/chat-regist
 type PhoneSuperRecord = import('../../src/lib/super/phone-mirror.js').PhoneSuperRecord;
 const { SUPER_STATE_REL, readSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
 const { emptySuperState } = await import('../../src/lib/super/types.js');
+const { MAC_CLOSE_MODE_ENDED } = await import('../../src/lib/handsfree/mac/contract.js');
 const { _resetSuperInbox, _superInboxFor, isSuperEventTurn, markSuperEventTurn, pushSuperState } = await import('../../src/lib/super/inbox.js');
 const {
   MAX_MIRRORS, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REPLACED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorCarriesLine, mirrorOwnerText, PHONE_JOB_DONE_MS, PHONE_JOBS_MAX, phoneLiveChats, phoneSuperOpen,
@@ -408,7 +409,7 @@ describe('a phone mirror on the live super chat (AC2-AC5)', () => {
     signedIn.add('device-b');
     const b = mirror({ store: 'mac', idHash: 'device-b' });
     releasePhoneSessions();
-    expect(b.close).toHaveBeenCalledWith(MIRROR_CLOSE_REVOKED, expect.any(String));
+    expect(b.close).toHaveBeenCalledWith(MAC_CLOSE_MODE_ENDED, expect.any(String)); // Return: mode ended, never "signed out"
 
     const c = mirror({ store: 'mac', idHash: 'device-b' });
     // A frame from a device signed out meanwhile closes it too, and acts on nothing.
@@ -501,11 +502,11 @@ describe('a mirror\'s lifetime (review r1)', () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../../src/server/routes/agent-chat.ts', import.meta.url), 'utf-8');
     // The mark rides on the frame (it survives the switch gate and a successor's replay) and
-    // `detached` is read when the gate reaches the frame. The owner-frame hold is gone (plan r4
+    // `detached` is read when the gate reaches the frame (a pane no window holds that the server moves to another account by itself is held, limit-mesaji-b). The owner-frame hold is gone (plan r4
     // D4) and must not come back to carry it.
     expect(src).toMatch(/const frame = Buffer\.from\(JSON\.stringify\(json\), 'utf-8'\);\s*mirrorFrames\.add\(frame\);/);
     expect(src).toMatch(/onWsMessage\(serverBuiltFrame\(json, 'phone-mirror'\)\);/);
-    expect(src).toMatch(/const fromMirror = typeof raw !== 'string' && mirrorFrames\.has\(raw\);[\s\S]{0,1500}?switchGate = switchGate\.then\(\(\) => \(fromMirror && detached \? Promise\.resolve\(false\) : maybeSwitchAccount\(text\)\)/);
+    expect(src).toMatch(/switchGate = switchGate\.then\(\(\) => \(o\.fromMirror && detached && !serverMovesSoon\(\) \? Promise\.resolve\(false\)/);
     expect(src).not.toMatch(/mirrorFrameUnheld/);
     expect(src).not.toMatch(/heldOwnerFrames|releaseOneHeldOwnerFrame|stashHeldOwnerTexts|takeHeldOwnerTexts/);
   });

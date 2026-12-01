@@ -1,0 +1,30 @@
+{
+  "capabilities": {
+    "runHeadless": { "state": "yes" },
+    "history": { "state": "yes" },
+    "resume": { "state": "yes" },
+    "fork": { "state": "no", "why": "Echo bir test adaptörü: oturum çatallamaz, taze oturum açar." },
+    "chat": { "state": "no", "why": "Echo bir test adaptörü: startChat üyesi yok." },
+    "superLeader": { "state": "no", "why": "Echo bir test adaptörü: Super lideri olmaz." },
+    "stopSubagent": { "state": "no", "why": "Echo bir test adaptörü: alt ajanı yok." },
+    "effort": { "state": "yes" },
+    "compact": { "state": "no", "why": "Echo bir test adaptörü: sıkıştırma yok." },
+    "price": { "state": "no", "why": "Echo bir test adaptörü: fiyatı yok." }
+  },
+  "surfaces": {
+    "automation": { "state": "yes", "mode": "echo-write" },
+    "agent": { "state": "yes", "mode": "echo-write" },
+    "verdict": { "state": "yes", "mode": "echo-write" },
+    "sleep": { "state": "yes", "mode": "echo-write" },
+    "task-step": { "state": "yes", "mode": "echo-write" },
+    "builder": { "state": "yes", "mode": "echo-write" },
+    "ask": { "state": "yes", "mode": "echo-read" },
+    "light": { "state": "yes", "mode": "echo-read" },
+    "approval-question": { "state": "yes", "mode": "echo-read" },
+    "board-agent": { "state": "no", "why": "Echo bir test adaptörü: pano ajanı yok." },
+    "board-quick": { "state": "no", "why": "Echo bir test adaptörü: pano hızlı düzenlemesi yok." },
+    "super-child": { "state": "no", "why": "Echo bir test adaptörü: Super çocuğu olmaz." },
+    "peer": { "state": "no", "why": "Echo bir test adaptörü: başka projeye yazmaz." },
+    "ask-write": { "state": "no", "why": "Echo bir test adaptörü: yazan ask yok." }
+  }
+}

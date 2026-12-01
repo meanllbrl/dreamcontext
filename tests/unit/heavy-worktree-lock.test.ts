@@ -199,7 +199,8 @@ describe('heavy lock per worktree', () => {
     expect(m.held).not.toBeNull();
     m.held!.release();
     expect(existsSync(join(shared, 'old-gone.json'))).toBe(false);
-    expect(readTickets(shared, Date.now()).map((t) => t.key)).toEqual(['old-dead']);
+    // The dead waiter's ticket is a ghost: not listed (its file waits out the keep so a retry inherits its age).
+    expect(readTickets(shared, Date.now())).toEqual([]);
   });
 });
 

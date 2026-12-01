@@ -41,6 +41,24 @@ should say `PASS` and stop, not invent issues to look thorough.
 If a specialist is unsure whether something is real, it goes in the **Open
 questions** section, not in Findings.
 
+### 3a. The product's nature
+
+<!-- Verbatim copy of PRODUCT_NATURE_GATE (src/lib/code-review-rules.ts); a drift test holds them equal. -->
+**The product's nature (weigh it before any Critical or Major).** It applies only to a finding
+whose fix would lock, remove or narrow a capability the owner asked for (an edit right, a
+share, a tool, a value the user may change later), or would add a guard sized for strangers on
+the open internet (a rate limit, an approval step, a spend cap) to a surface only the owner and
+the people he let in can reach. Every other finding is judged as before. For such a finding ask:
+(1) Is this a risk the product does not own? A tutoring app is not a payment system; a local
+    tool for its owner is not a bank.
+(2) Would a usable default plus one plain warning do?
+A yes to either: the finding is at most Minor, its Suggestion keeps the capability, and it is
+written as its own line `risk: <what could happen> | <the usable default kept>` (under
+Non-blocking, or Minor in a multi-review report); a review loop hands every such line to the owner.
+Never weighed away (stay Critical): a secret or token leaked, code run remotely, data deleted or
+overwritten without the owner's own act, his account or machine reached by someone he did not
+let in, one person's data read by someone they did not let in.
+
 ---
 
 ## 4. Output format (every specialist returns exactly this shape)

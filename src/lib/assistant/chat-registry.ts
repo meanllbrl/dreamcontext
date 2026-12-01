@@ -35,10 +35,12 @@
  */
 
 import { sentOutwards } from '../super/owed.js';
+import { isCliOwnLine, readLimitSignal } from '../claude-limit-signal.js';
 import { closeCardsById, noteAssistantCards } from '../cards/records.js';
 import { answeredBy, isOwnerCardKind, MAX_OWNER_WAITS, ownerCardsIn, refusalsOfCommand, refusalsSettledByRun, refusalWait, refusalWaitId, runReceiptCommand, supersedesCard, takeSuperSend, type OwnerCardKind, type OwnerWait, type OwnerWaitKind } from '../super/owner-wait.js';
 import { imagesInPreviews, NO_VERDICT_RE, SAFETY_CHECK_RE, stripReplyMark, type PreviewImage, type RefusalFact } from '../super/types.js';
 import { canonicalInput } from '../grants/canonical.js';
+import { heredocOnlyWrite, heredocWriteTurnText, inProjectTmp, sameWrittenFile } from '../heredoc-write.js';
 import type { OpenRequest, RequestResponse } from '../super/request-answer.js';
 import {
   parseTelegramPrefix, telegramSideSource, TG_PENDING_REF_TTL_MS,
@@ -164,6 +166,9 @@ export interface ChatEntry {
    *  closing it (`dropOwnerWait`). Only these close an owner item; a wait the registry merely
    *  does not hold (a respawn, a restart) is re-adopted from the record, never inferred answered. */
   ownerAnswered?: string[];
+  /** Calls a built-in safety check stopped that the agent was told to rewrite (refusal wait ids):
+   *  the same call stopped again falls back to the owner's card instead of looping. */
+  safetyRewritten?: string[];
   /** Refusal waits the owner ALLOWED (`kind:id`): his grant waits for exactly that call, so the
    *  child running something else first never closes it (closing would prune his one-shot grant).
    *  Such a wait closes only when its own call runs, or by the turn-end re-offer. */
@@ -172,6 +177,9 @@ export interface ChatEntry {
    *  Allow turn ends without its call, the child moved on, and the item closes instead of being
    *  offered again (a new card for a call nobody will run is the same ghost). */
   ownerAllowedPassed?: string[];
+  /** Refused heredoc writes into the project's tmp the server already sent to the Write tool
+   *  (wait ids): refused again, the call is his card like any refusal (heredoc-write.ts). */
+  heredocRedirected?: string[];
   /** Set when the Assistant started this chat (a delegation). Rides the entry's own lifetime:
    *  a respawn of the same conversation inherits it via {@link isDelegatedConversation}. */
   origin?: 'assistant';
@@ -250,6 +258,10 @@ export function setOutwardSink(fn: OutwardSink | null): OutwardSink | null { con
 const MAX_OUTWARD_OPEN = 64;
 /** Calls already told, per chat (bounded): a frame seen twice counts once. */
 const MAX_OUTWARD_TOLD = 256;
+/** Background shell commands remembered per chat (by tool call, then by roster task id). */
+const MAX_BACKGROUND_COMMANDS = 64;
+/** The CLI's answer to a background shell call names its roster id (`... with ID: bemk19veo.`). */
+const BACKGROUND_ID = /running in background with ID:\s*([\w-]+)/;
 
 const entries = new Map<string, ChatEntry>();
 /** Process-wide turn counter for {@link ChatEntry.lastTurn}. */
@@ -319,6 +331,70 @@ function setOwnerWaits(e: ChatEntry, next: OwnerWait[], changed = false): void {
 export const CARD_OVERFLOW_TEXT = (w: Pick<OwnerWait, 'kind' | 'id'>): string =>
   `[server] Your ${w.kind} card "${w.id}" is not tracked: the owner already has ${MAX_OWNER_WAITS} open cards from you. Wait until one of them is done, then post it again.`;
 
+/** One refused call the agent is told about at its turn's end (never the owner's card). */
+interface RefusedCall { wid: string; tool: string; text: string; boundary: string | null }
+
+/** A system folder (outside the home folder and the temporary folders). */
+const SYSTEM_PATH_RE = /^\/(?:etc|usr|System|Library|bin|sbin|opt|Applications|Volumes|cores|var(?!\/folders\/)|private(?!\/(?:tmp|var\/folders)\/))(?:\/|$)/;
+
+/**
+ * A refused call the CODE knows stays refused: Claude Code's own removal lock (its circuit
+ * breaker) or a file tool writing into a system folder. Everything else is the agent's own call to
+ * judge (owner 2026-11-28, review stop: no word list; a list both missed real removals and stopped
+ * harmless commits): the turn asks it to treat any removal, discard or outward step as staying
+ * refused, in any shape. Null = the agent judges it.
+ */
+export function refusalBoundary(tool: string, input: unknown, _text: string, pd: Record<string, unknown> | null = null): string | null {
+  if (str(pd?.circuit_breaker) || str(pd?.circuitBreaker)) return 'it removes files';
+  if (FILE_WRITERS.has(tool)) {
+    const file = isObj(input) ? str(input.file_path) || str(input.notebook_path) : '';
+    if (file.startsWith('/') && SYSTEM_PATH_RE.test(file)) return 'it writes into a system folder';
+  }
+  return null;
+}
+
+/** The turn a live agent reads when calls it made were refused (a safety check, a rule, auto
+ *  mode's review ...): nobody allows them and no card goes to the owner. */
+export function refusedCallsText(calls: ReadonlyArray<Pick<RefusedCall, 'tool' | 'text' | 'boundary'>>): string {
+  const name = (t: string) => (/^[A-Za-z0-9_.:/-]{1,120}$/.test(t) ? t : 'tool');
+  const hard = calls.filter((c) => c.boundary);
+  const soft = calls.filter((c) => !c.boundary);
+  const lines = [
+    `[dreamcontext server] Not run: ${calls.length === 1 ? `your ${name(calls[0].tool)} call was` : `${calls.length} of your calls were`} refused (a safety check, a settings rule or auto mode's review). Nobody will allow ${calls.length === 1 ? 'it' : 'them'} and the owner gets no card: carry on yourself.`,
+  ];
+  if (soft.length) {
+    lines.push(
+      `First judge ${soft.length > 1 ? 'each' : 'it'} yourself: a call that, in ANY shape (one plain command included), removes or discards anything, sends anything off this Mac (a push, publish, deploy, apply, upload, an email, a sync to a remote), writes into a system folder or runs as the administrator, is NOT rewritten: it stays refused, and you say so in your reply, in one line, with what it was for: whoever leads you (your Super Agent when one started you, else the owner reading this chat) decides what happens next. Never ask anyone to allow it.`,
+      'Work you already did another way in this turn needs nothing more: never run a step twice.',
+      `Otherwise rewrite ${soft.length > 1 ? 'these calls' : 'this call'} in a safer shape and run that, or do the same work another way:`,
+      '- one plain command per call, with absolute paths instead of `cd X && ...`;',
+      '- anything with `$(...)`, `mapfile`, array expansion or a heredoc goes into a script FILE (the Write tool), then run that file;',
+      '- a file is written with the Write or Edit tool, not a shell redirect.',
+      'Never move a removal, a push, publish, deploy or upload, a secret, a file a safety check protects (settings, hooks, shell rc files), or what a settings rule refused into a script or another tool to get past the check: when that is the only way, leave it and say so in your reply.',
+      ...soft.map((c) => `The call was: ${c.text.slice(0, 600)}`),
+    );
+  }
+  if (hard.length) {
+    lines.push(
+      `${hard.length > 1 ? 'These calls stay' : 'This call stays'} refused, by design: do not get around ${hard.length === 1 ? 'it' : 'them'} (no script, no other tool, no other path). Finish what you can without ${hard.length === 1 ? 'it' : 'them'}, then say in your reply, in one line each, what was stopped and what it was for: whoever leads you (your Super Agent when one started you, else the owner reading this chat) decides what happens next. Never ask anyone to allow it.`,
+      ...hard.map((c) => `Stopped because ${c.boundary}: ${c.text.slice(0, 600)}`),
+    );
+  }
+  return lines.join('\n');
+}
+
+/** Tell the live agent about its refused calls (after the frame that ended its turn); `onSent`
+ *  once it went in. Not heard (a draining or handed-off chat): nothing now, and the same call
+ *  refused in a later turn is told then; the refusals are already in its own transcript. */
+function tellRefusedCalls(sessionId: string, calls: readonly RefusedCall[], onSent: () => void): void {
+  const t = setTimeout(() => {
+    let sent = false;
+    try { sent = crewHandles.get(sessionId)?.sendServerTurn(refusedCallsText(calls)) === true; } catch { sent = false; }
+    if (sent) onSent();
+  }, 0);
+  t.unref?.();
+}
+
 /** Tell a crew child its card past the cap is not tracked (after the frame that posted it). */
 function tellCardOverflow(sessionId: string, w: OwnerWait): void {
   const t = setTimeout(() => {
@@ -354,16 +430,39 @@ function pruneOrigins(e: ChatEntry): void {
 export interface OwnerReceiptMark { kind: OwnerCardKind; id: string }
 
 /**
- * A background roster entry that reads as a server or a watch left running (a dev server, a
- * Monitor, a tail, a tunnel): it has no end the child waits for, so it does not hold the row
- * past the quiet bar. Everything else (a script, a test run, a background agent) is a job.
+ * What STARTS a server or a follow that never ends by itself: a dev server, `npm run dev`, a
+ * `tail -f`, a `--watch`, a tunnel. Read against the whole entry text, which is the bare command
+ * when the call had no description, so a word in a flag or a path never counts (field 2026-11-22:
+ * `builder heavy --tail 80 -- node scripts/verify/…` read as a `tail`, the row went done 10 min
+ * into a running browser check, and the owner was told a result that did not exist).
  */
-export function persistentBackground(t: { task_type?: unknown; description?: unknown }): boolean {
+const SERVER_START = /(?:\bdev[- ]?server\b|\b(?:start|run|launch|boot)s?\s+(?:the\s+|a\s+|an\s+)?(?:[\w-]+\s+)?server\b(?!\s+(?:tests?|checks?|build|specs?)\b)|\bserver\.(?:m?js|ts|py)\b|\bhttp[-.]server\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)(?=\s|$|[;&|)])|\bvite\s+(?:dev|preview|--port)\b|\bnext\s+(?:dev|start)\b|\btail\s+-[fF]\b|--watch\b|\bwatch\s+mode\b|\bdaemon\b|\btunnel\b|\bngrok\b|\bkeep[- ]alive\b)/i;
+
+/**
+ * A background roster entry that reads as a server or a follow left running: it has no end the
+ * child waits for, so it does not hold the row past the quiet bar. Everything else is a job the
+ * child waits on: a script, a test run, a background agent, and a Monitor (it ends when its
+ * source does or at its expiry, and a child that arms one ends its turn to wait for its events:
+ * owner 2026-11-23, a child that said "bekliyorum" over a Monitor was reported done). A job holds
+ * the row up to BACKGROUND_JOB_MAX_MS.
+ */
+export function persistentBackground(t: { task_type?: unknown; description?: unknown; persistent?: unknown; command?: unknown }): boolean {
+  if (t.persistent === true) return true;
   const type = typeof t.task_type === 'string' ? t.task_type : '';
+  if (/agent/i.test(type)) return false;
   const desc = typeof t.description === 'string' ? t.description : '';
-  if (/monitor|watch/i.test(type)) return true;
-  return /\b(?:dev[- ]?server|server|serve|serving|watch(?:er|ing)?|monitor(?:ing)?|tail|preview|listen(?:er|ing)?|daemon|tunnel|localhost|port \d+|npm (?:run )?(?:dev|start)|vite|next dev|keep[- ]alive)\b/i.test(desc);
+  // The shell's own command can say "server" where the prose did not (ask the subject): field
+  // 2026-11-29, child 87d96b5e, "Restart the local server for the mockup" over `python3 -m
+  // http.server` held a finished child's row as a job for 3 hours and its `done` never came.
+  // Only the PROGRAM a command segment runs counts, never a path or flag in it (a test file named
+  // `share-tunnel.test.ts` is a job), so a job is never read as a server and told done early.
+  const command = typeof t.command === 'string' ? t.command : '';
+  return SERVER_START.test(desc) || (!!command && SERVER_PROGRAM.test(command));
 }
+
+/** A command segment (start, or after `&&`, `;`, `|`, `nohup`/`exec`, env assignments) whose
+ *  program is a server or a follow. */
+const SERVER_PROGRAM = /(?:^|[;&|(]\s*|\b(?:nohup|exec)\s+)\s*(?:[A-Za-z_][\w]*=\S*\s+)*(?:python3?\s+-m\s+http\.server\b|(?:npx\s+)?(?:http-server|serve|live-server)(?:\s|$)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)(?=\s|$|[;&|)])|(?:npx\s+)?vite(?:\s+(?:dev|preview|serve)\b|\s+--|\s*(?:$|[;&|]))|(?:npx\s+)?next\s+(?:dev|start)\b|tail\s+-[fF]\b|ngrok\b|cloudflared\s+tunnel\b)/;
 
 /** Be told of every {@link ChatChange}. Returns the unsubscribe. A listener that throws is
  *  isolated — it never stops the registry or the other listeners. */
@@ -794,6 +893,51 @@ export function registerChat(init: {
       }
     }
   };
+  /** A background shell's command, so its roster entry is judged by what it runs: tool call id ->
+   *  command from the call, then roster task id -> command from the CLI's answer or `task_started`. */
+  const bgByCall = new Map<string, string>();
+  const bgByTask = new Map<string, string>();
+  const remember = (m: Map<string, string>, k: string, v: string): void => {
+    m.set(k, v);
+    if (m.size > MAX_BACKGROUND_COMMANDS) m.delete(m.keys().next().value as string);
+  };
+  /** The last roster the CLI sent: its jobs are counted again when a command is learned after it
+   *  (the roster level usually arrives before the call's answer that names the task id). */
+  let roster: unknown[] | null = null;
+  const countJobs = (): void => {
+    if (!roster) return;
+    const jobs = roster.filter((t) => {
+      if (!t || typeof t !== 'object') return true;
+      const r = t as Record<string, unknown>;
+      return !persistentBackground({ ...r, command: typeof r.task_id === 'string' ? bgByTask.get(r.task_id) : undefined });
+    }).length;
+    if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
+  };
+  const noteBackgroundCommand = (frame: Record<string, unknown>): void => {
+    if (frame.type === 'system' && frame.subtype === 'task_started') {
+      const cmd = typeof frame.tool_use_id === 'string' ? bgByCall.get(frame.tool_use_id) : undefined;
+      if (cmd && typeof frame.task_id === 'string') { remember(bgByTask, frame.task_id, cmd); countJobs(); }
+      return;
+    }
+    const content = (frame.message as { content?: unknown } | undefined)?.content;
+    if (!Array.isArray(content)) return;
+    for (const b of content) {
+      if (!b || typeof b !== 'object') continue;
+      const blk = b as Record<string, unknown>;
+      const input = blk.input as Record<string, unknown> | undefined;
+      if (frame.type === 'assistant' && blk.type === 'tool_use' && typeof blk.id === 'string'
+        && input && input.run_in_background === true && typeof input.command === 'string') {
+        remember(bgByCall, blk.id, input.command);
+      } else if (frame.type === 'user' && blk.type === 'tool_result' && typeof blk.tool_use_id === 'string') {
+        const cmd = bgByCall.get(blk.tool_use_id);
+        if (!cmd) continue;
+        const raw = blk.content;
+        const text = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
+        const id = BACKGROUND_ID.exec(text)?.[1];
+        if (id) { remember(bgByTask, id, cmd); countJobs(); }
+      }
+    }
+  };
   const alive = () => { e.lastFrameAt = new Date().toISOString(); };
   const syncTools = () => { e.toolsInFlight = openTools.size; };
   const refusals = newTurnRefusals();
@@ -831,14 +975,14 @@ export function registerChat(init: {
       if (frame.type === 'system' && frame.subtype === 'background_tasks_changed') {
         const tasks = Array.isArray(frame.tasks) ? frame.tasks as unknown[] : [];
         const n = tasks.length;
-        const jobs = tasks.filter((t) => !t || typeof t !== 'object' || !persistentBackground(t as Record<string, unknown>)).length;
+        roster = tasks;
         if (n !== (e.backgroundTasks ?? 0) || e.backgroundAt === undefined) {
           const at = new Date().toISOString();
           if (n < (e.backgroundTasks ?? 0)) e.wakeOwedAt = at;
           e.backgroundTasks = n;
           e.backgroundAt = at;
         }
-        if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
+        countJobs();
         return;
       }
       // The CLI took a request back itself: it waits on it no more, whoever still shows it.
@@ -847,6 +991,7 @@ export function registerChat(init: {
         return;
       }
       if (frame.type === 'assistant' || frame.type === 'user') noteOutward(frame);
+      if (frame.type === 'assistant' || frame.type === 'user' || (frame.type === 'system' && frame.subtype === 'task_started')) noteBackgroundCommand(frame);
       const q = readPendingQuestion(frame);
       if (q) {
         const prevRequestId = e.pendingQuestion?.requestId;
@@ -883,6 +1028,14 @@ export function registerChat(init: {
       }
       if (topLevel && (frame.type === 'assistant' || frame.type === 'stream_event') && (e.status === 'idle' || e.status === 'starting')) {
         setStatus(e, 'working');
+      }
+      // Whether the text just written was the turn's last word or a line before a tool call
+      // (telegram-sade: only the turn's answer reaches his phone, as ONE message).
+      // An `assistant` frame says it AFTER its own text went out (below), so the text it carries
+      // is the one a tool call follows.
+      if (topLevel && frame.type === 'stream_event') {
+        const hint = turnHintOf(frame);
+        if (hint) emitTurnHint(e.sessionId, hint);
       }
       if (topLevel && frame.type === 'user') {
         for (const id of blockIds(frame, 'tool_result')) openTools.delete(id);
@@ -925,18 +1078,21 @@ export function registerChat(init: {
             setOwnerWaits(e, [...keep, ...cards], reposted);
           }
           // The whole text, marks included, to whoever routes answers (the Telegram hub, W2).
-          emitAssistantText(e.sessionId, text);
+          const refusal = readLimitSignal(frame);
+          emitAssistantText(e.sessionId, text, { cliOwn: isCliOwnLine(frame), limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
           // The Super's reply mark (`<!-- re:<ref> -->`) is for the window, never a last line.
           e.lastAssistantText.push(cap(stripReplyMark(text)));
           if (e.lastAssistantText.length > TEXT_RING) e.lastAssistantText.splice(0, e.lastAssistantText.length - TEXT_RING);
           e.updatedAt = new Date().toISOString();
         }
+        const hint = turnHintOf(frame);
+        if (hint) emitTurnHint(e.sessionId, hint);
         return;
       }
       if (frame.type === 'result' && topLevel) {
         // The turn's refusals become owner waits once the whole turn is in: a call refused and
         // then run after all was never his to settle.
-        if (e.crew && !isLocalCommandFrame(frame)) settleTurnRefusals(e, refusals, frame);
+        if (e.crew && !isLocalCommandFrame(frame)) settleTurnRefusals(e, refusals, frame, interruptAsked || limitAsked || frame.is_error === true);
         e.pendingQuestion = null;
         delete e.earlierPending;
         openTools.clear();
@@ -984,7 +1140,13 @@ export function registerChat(init: {
         // record, and his run report may be the very first frame (adoptOwnerWait reads these).
         else if (text.trim() && opts?.server !== true) unheard.set(e.sessionId, [...(unheard.get(e.sessionId) ?? []), { text: text.slice(0, UNHEARD_CHARS), at: Date.now() }].slice(-UNHEARD_MAX));
       }
-      setStatus(e, 'working');
+      // A message written while the CLI still holds a request open (the server's own turn when no
+      // window answered `super send`) waits in the CLI behind that request: the chat is still
+      // asking. Field 2026-11-22: flipped to `working`, `super answer` refused the very question
+      // the child sat on as stale, and nothing could unblock it. The request leaves as it always
+      // does (answered, cancelled, its tool_result, the turn's result).
+      if (pendingRequestIds(e).length) setStatus(e, 'asking');
+      else setStatus(e, 'working');
     },
     interrupted() {
       if (dead) return;
@@ -1124,6 +1286,7 @@ export function _resetChatRegistry(): void {
   waitOrigins.clear();
   waitTurns.clear();
   assistantListeners.clear();
+  turnHintListeners.clear();
   userSentListeners.clear();
   injectors.clear();
   injectorListeners.clear();
@@ -1137,17 +1300,50 @@ export function _resetChatRegistry(): void {
 
 // ─── Assistant text, for whoever routes answers (W2) ────────────────────────
 
-const assistantListeners = new Set<(sessionId: string, text: string) => void>();
+/** What the frame itself says about a text, beside its words. `cliOwn`: the CLI wrote it in the
+ *  model's place (`<synthetic>`: a refusal, an API error), never the agent's words; `limit`: it
+ *  is the API's usage-limit refusal (claude-limit-signal.ts), whatever its wording. */
+export interface AssistantTextFacts { cliOwn: boolean; limit: boolean; limitResetsAtMs?: number | null }
+
+const assistantListeners = new Set<(sessionId: string, text: string, facts: AssistantTextFacts) => void>();
 
 /** Be told every top-level assistant text of every chat, whole (reply marks included). */
-export function onChatAssistantText(fn: (sessionId: string, text: string) => void): () => void {
+export function onChatAssistantText(fn: (sessionId: string, text: string, facts: AssistantTextFacts) => void): () => void {
   assistantListeners.add(fn);
   return () => { assistantListeners.delete(fn); };
 }
 
-function emitAssistantText(sessionId: string, text: string): void {
+function emitAssistantText(sessionId: string, text: string, facts: AssistantTextFacts): void {
   for (const fn of [...assistantListeners]) {
-    try { fn(sessionId, text); } catch { /* a listener's failure is its own */ }
+    try { fn(sessionId, text, facts); } catch { /* a listener's failure is its own */ }
+  }
+}
+
+/** What a top-level frame says about the text before it: a tool call follows (`tool`), or the
+ *  model ended its message (`end`). Null = nothing either way. */
+export function turnHintOf(frame: Record<string, unknown>): 'tool' | 'end' | null {
+  if (frame.type === 'assistant') {
+    const content = (frame.message as { content?: unknown } | undefined)?.content;
+    return Array.isArray(content) && content.some((b) => (b as { type?: unknown })?.type === 'tool_use') ? 'tool' : null;
+  }
+  if (frame.type !== 'stream_event') return null;
+  const ev = frame.event as { type?: unknown; content_block?: { type?: unknown }; delta?: { stop_reason?: unknown } } | undefined;
+  if (ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use') return 'tool';
+  if (ev?.type === 'message_delta' && ev.delta?.stop_reason === 'end_turn') return 'end';
+  return null;
+}
+
+const turnHintListeners = new Set<(sessionId: string, hint: 'tool' | 'end') => void>();
+
+/** Be told when a chat's model starts a tool call or ends its message (telegram-sade's one answer). */
+export function onChatTurnHint(fn: (sessionId: string, hint: 'tool' | 'end') => void): () => void {
+  turnHintListeners.add(fn);
+  return () => { turnHintListeners.delete(fn); };
+}
+
+function emitTurnHint(sessionId: string, hint: 'tool' | 'end'): void {
+  for (const fn of [...turnHintListeners]) {
+    try { fn(sessionId, hint); } catch { /* a listener's failure is its own */ }
   }
 }
 
@@ -1186,14 +1382,17 @@ interface TurnRefusals {
   rejected: Map<string, { seq: number; meta: Record<string, unknown>; text?: string }>;
   /** Refusal-wait ids of calls that RAN this turn, and when. */
   ran: Array<{ id: string; seq: number }>;
+  /** Files a file tool (Write, Edit) wrote this turn, and when: a refused heredoc write of the
+   *  same file was made good another way (heredoc-write.ts). */
+  wrote: Array<{ path: string; seq: number }>;
 }
 const MAX_TURN_FACTS = 256;
 
 function newTurnRefusals(): TurnRefusals {
-  return { seq: 0, calls: new Map(), denied: new Map(), rejected: new Map(), ran: [] };
+  return { seq: 0, calls: new Map(), denied: new Map(), rejected: new Map(), ran: [], wrote: [] };
 }
 function resetTurnRefusals(t: TurnRefusals): void {
-  t.seq = 0; t.calls.clear(); t.denied.clear(); t.rejected.clear(); t.ran.length = 0;
+  t.seq = 0; t.calls.clear(); t.denied.clear(); t.rejected.clear(); t.ran.length = 0; t.wrote.length = 0;
 }
 function boundedSet<V>(m: Map<string, V>, k: string, v: V): void {
   m.delete(k);
@@ -1319,6 +1518,11 @@ function noteRefusalFacts(e: ChatEntry, t: TurnRefusals, frame: Record<string, u
     const wid = refusalWaitId(call.tool, canonOf(call.tool, call.input));
     t.ran.push({ id: wid, seq: ++t.seq });
     if (t.ran.length > MAX_TURN_FACTS) t.ran.shift();
+    const written = FILE_WRITERS.has(call.tool) && isObj(call.input) ? str(call.input.file_path) || str(call.input.notebook_path) : '';
+    if (written) {
+      t.wrote.push({ path: written, seq: t.seq });
+      if (t.wrote.length > MAX_TURN_FACTS) t.wrote.shift();
+    }
     // Waits are born only at a turn's `result` (settleTurnRefusals), so every refusal wait held
     // now is from an earlier turn: this call running means the child is no longer stopped on it.
     // One he ALLOWED waits for its own call (his grant is spent only by it, or re-offered).
@@ -1331,9 +1535,48 @@ function noteRefusalFacts(e: ChatEntry, t: TurnRefusals, frame: Record<string, u
   }
 }
 
-/** The turn's `result`: every refusal the owner must settle, and not run later in the turn,
- *  becomes an owner wait (deduped by call, newest kept up to MAX_OWNER_WAITS). */
-function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>): void {
+/** Tools whose `file_path` is a file they wrote. */
+const FILE_WRITERS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+/** The heredoc-only write a refused Bash call was (heredoc-write.ts), or null. */
+function heredocOnlyOf(input: unknown): ReturnType<typeof heredocOnlyWrite> {
+  const command = isObj(input) ? str(input.command) : '';
+  return command.includes('<<') ? heredocOnlyWrite(command) : null;
+}
+
+/** Did a file tool write, after it, every file this refused heredoc-only write was for? */
+function madeGoodByWrite(t: TurnRefusals, input: unknown, after: number): boolean {
+  const w = heredocOnlyOf(input);
+  return !!w && w.targets.every((target) => t.wrote.some((x) => x.seq > after && sameWrittenFile(x.path, target)));
+}
+
+/**
+ * A refused heredoc-only write whose files and folders all sit in the project's own
+ * `_dream_context/tmp/`: told to the live session as a server turn (after the frame that ended its
+ * turn), once per call. False when it is not that shape, was redirected before, or no live process
+ * can hear it: then the general refused-call turn tells it. The caller never asks after a turn he
+ * stopped or a limit ended: a server turn then would start the session against his Stop.
+ */
+function redirectHeredocWrite(e: ChatEntry, input: unknown, wid: string): boolean {
+  const w = heredocOnlyOf(input);
+  if (!w || !w.targets.every(inProjectTmp) || !w.dirs.every(inProjectTmp)) return false;
+  const targets = w.targets;
+  if (e.heredocRedirected?.includes(wid)) return false;
+  const h = crewHandles.get(e.sessionId);
+  if (!h) return false;
+  e.heredocRedirected = [...(e.heredocRedirected ?? []), wid].slice(-MAX_ANSWERED);
+  const text = heredocWriteTurnText(targets);
+  const timer = setTimeout(() => {
+    // Not heard (ending, handed off): nothing more, the refusal is in its own transcript.
+    try { h.sendServerTurn(text); } catch { /* a closed chat hears nothing */ }
+  }, 0);
+  timer.unref?.();
+  return true;
+}
+
+/** The turn's `result`: every refusal the turn ended on goes back to the agent itself as ONE
+ *  server turn (owner 2026-11-28, guvenlik-karti-yok); none ever becomes an owner wait. */
+function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>, stopped = false): void {
   try {
     const backstop = new Map<string, { tool: string; input: unknown }>();
     if (Array.isArray(result.permission_denials)) {
@@ -1344,7 +1587,7 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
     const ids = [...new Set([...t.rejected.keys(), ...t.denied.keys()])];
     const seqOf = (id: string) => Math.min(t.rejected.get(id)?.seq ?? Infinity, t.denied.get(id)?.seq ?? Infinity);
     ids.sort((a, b) => seqOf(a) - seqOf(b));
-    const fresh: OwnerWait[] = [];
+    const fresh: RefusedCall[] = [];
     for (const id of ids) {
       const rej = t.rejected.get(id);
       const ev = t.denied.get(id)?.frame ?? null;
@@ -1363,20 +1606,36 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
       const canon = canonOf(tool, input);
       const wid = refusalWaitId(tool, canon);
       if (t.ran.some((r) => r.id === wid && r.seq > seqOf(id))) continue;
-      if (fresh.some((w) => w.id === wid)) continue;
+      // A heredoc file write the turn then made with a file tool: nothing is left for him, and an
+      // Allow would only write the old text over the new.
+      if (tool === 'Bash' && madeGoodByWrite(t, input, seqOf(id))) continue;
+      if (fresh.some((w) => w.wid === wid)) continue;
       const pd = isObj(rej?.meta.permission_decision) ? rej!.meta.permission_decision as Record<string, unknown> : null;
-      const category = str(pd?.classifier_category) || str(ev?.classifier_category);
-      const reason = str(ev?.message) || rej?.text || '';
-      fresh.push(refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) }));
+      // The raw command (a JSON text would hide a second line's first word behind `\n`).
+      const text = typeof input === 'string' ? input : isObj(input) && typeof input.command === 'string' ? input.command : JSON.stringify(input ?? '');
+      // Owner 2026-11-28 (guvenlik-karti-yok): a refused call is NEVER the owner's card, of any
+      // source or shape. A card he opens finds nothing to answer in the chat; the agent already
+      // holds the refusal and is the one who can act on it. A turn he stopped is left alone.
+      if (stopped) continue;
+      // A heredoc write into the project's tmp that auto mode's review refused: the server sends
+      // the session to the Write tool at once.
+      if (tool === 'Bash' && source === 'classifier' && redirectHeredocWrite(e, input, wid)) continue;
+      const boundary = refusalBoundary(tool, input, text, pd);
+      // Told even when a later call ran (review r1): that call may be the very workaround, and only
+      // the agent can judge whether what was refused must stay refused (no word list, owner
+      // 2026-11-28).
+      fresh.push({ wid, tool, text, boundary });
     }
     if (!fresh.length) return;
-    const ids2 = new Set(fresh.map(waitKey));
-    // Refused again: a new ask, even when he settled the same call before.
-    if (e.ownerAnswered) e.ownerAnswered = e.ownerAnswered.filter((k) => !ids2.has(k));
-    // ... and a new ask is no longer one he allowed (the re-offer gives it a new item).
-    forgetAllowed(e, ids2);
-    const keep = (e.ownerWaits ?? []).filter((w) => !ids2.has(waitKey(w)));
-    setOwnerWaits(e, [...keep, ...fresh]);
+    // Told once per call: the same call refused again is the agent's own choice to repeat, and
+    // its tool_result already says so (no loop of server turns).
+    const told = new Set([...(e.safetyRewritten ?? []), ...(e.heredocRedirected ?? [])]);
+    const tell = fresh.filter((f) => !told.has(f.wid));
+    if (!tell.length || !crewHandles.has(e.sessionId)) return;
+    tellRefusedCalls(e.sessionId, tell, () => {
+      if (entries.get(e.sessionId) !== e) return;
+      e.safetyRewritten = [...(e.safetyRewritten ?? []), ...tell.map((f) => f.wid)].slice(-MAX_ANSWERED);
+    });
   } finally {
     resetTurnRefusals(t);
   }

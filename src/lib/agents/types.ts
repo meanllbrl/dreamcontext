@@ -16,6 +16,7 @@ import {
   type EffortLevel,
   type FlowGraph,
   type ReviewMode,
+  type RunTool,
 } from '../automations/types.js';
 
 export type { AgentAutonomy, ApprovalBinding, ApprovalUse, AutomationSlot, RunKind } from '../automations/types.js';
@@ -106,7 +107,7 @@ export interface AgentManifest {
    *  Hashed only when true. Meaningless without a `whiteboard`, so a write without one drops it. */
   boardOnly?: boolean;
   /** Runs on this tool when it is not Claude (Track T W4). Hashed through the composed target. */
-  tool?: 'codex' | 'antigravity';
+  tool?: RunTool;
   /** The account it is pinned to, unhashed. Absent = chosen per run. */
   account?: string;
   /** Its creator's GitHub login (`owner:`), `machine:<id>` before anyone signed in on that machine,
@@ -155,7 +156,7 @@ export interface AgentInput {
  */
 export type AgentIdentityPatch = Partial<Pick<AgentInput, 'title' | 'prompt' | 'soul' | 'model' | 'effort' | 'learning' | 'whiteboard' | 'boardOnly' | 'photo' | 'autonomy'>> & {
   /** null = back to Claude. Changing it leaves the agent awaiting the owner's approval. */
-  tool?: 'codex' | 'antigravity' | null;
+  tool?: RunTool | null;
   account?: string | null;
 };
 
@@ -177,6 +178,25 @@ export interface AgentPlacementPatch {
  */
 export const AGENTS_GITIGNORE_ENTRIES = ['agents/*.md'];
 export const AGENTS_GITIGNORE_ENTRIES_ROOT = ['_dream_context/agents/*.md'];
+
+/**
+ * A project member's rules (`agents/<slug>.rules.json`, plan global-uye-ogrenme D1): private like
+ * its agent file, in a block of their OWN so the existing agents negations keep their order. A
+ * shared member's rules file is negated by {@link sharedAgentRulesNegations}. The generated view
+ * (`<slug>.rules.md`) stays ignored by `agents/*.md` and is rebuilt from the JSON after a pull.
+ */
+export const AGENT_RULES_GITIGNORE_ENTRIES = ['agents/*.rules.json'];
+export const AGENT_RULES_GITIGNORE_ENTRIES_ROOT = ['_dream_context/agents/*.rules.json'];
+
+/** The negation that shares ONE member's rules file (brain-relative `.gitignore`). */
+export function sharedAgentRulesNegations(slug: string): string[] {
+  return [`!agents/${slug}.rules.json`];
+}
+
+/** The negation that shares ONE member's rules file (project-root `.gitignore`). */
+export function sharedAgentRulesNegationsRoot(slug: string): string[] {
+  return [`!_dream_context/agents/${slug}.rules.json`];
+}
 
 /** The negation that shares ONE agent file (brain-relative `.gitignore`). */
 export function sharedAgentNegations(slug: string): string[] {

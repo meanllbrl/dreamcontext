@@ -129,30 +129,92 @@ describe('the selection chip', () => {
 
 describe('the component wiring', () => {
   const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
+  // Intent changed (task tahtada-ajanla-calisma, C7): the slot, the queue, the Super's track and
+  // the starts moved unchanged from the box into the board's runner hook.
+  const runner = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/useBoardChatRunner.ts', import.meta.url)), 'utf-8');
 
   it('keys typed in the field never reach Excalidraw', () => {
     expect(src).toMatch(/onKeyDown[\s\S]{0,200}e\.stopPropagation\(\)/);
     expect(src).toMatch(/onKeyUp=\{\(e\) => e\.stopPropagation\(\)\}/);
   });
 
-  it('one send in flight: a second Enter before the ACK does nothing', () => {
-    expect(src).toMatch(/if \(sendingRef\.current\) return;/);
+  // Intent changed (owner 27 Nov, "yeni bir session değil mi her mesaj?"): the slot is the Super's
+  // only. A Quick message is its own job and starts at once; the server holds back one that
+  // touches the same shapes or area (quick-edit-jobs.ts).
+  it('the Super keeps one send in flight; a Quick send never waits for the slot', () => {
+    // The in-flight count is synchronous: set in run, read by Enter and by the drain in the same commit.
+    expect(runner).toMatch(/const superFree = \(\) => !busyRef\.current && inFlightRef\.current === 0;/);
+    expect(runner).toMatch(/const wait = !canvasRef\.current \|\| itemBlocked\(h, cardsRef\.current\) \|\| \(h\.mode === 'super' && !superFree\(\)\);/);
+    const runFn = runner.slice(runner.indexOf('const run = (h: Held) =>'), runner.indexOf('const busy = '));
+    // Only the Super's branch counts a flight; a Quick start holds nothing.
+    expect(runFn).toMatch(/if \(h\.mode === 'super'\) \{\s*inFlightRef\.current \+= 1;/);
+    expect(runFn).toMatch(/void startQuick\(h\)\.catch\(\(\) => undefined\);/);
+    expect(runFn.match(/inFlightRef\.current \+= 1/g)?.length).toBe(1);
+    // Super: released when its send is refused; else when its work track ends (once).
+    expect(runFn).toMatch(/void startSuper\(h\)\s*\.then\(\(sent\) => \{ if \(!sent\) release\(\); \}/);
+    expect(runner).toMatch(/if \(!shown\) \{ setTrack\(null\); if \(track\.flight\) \{ track\.flight = false; release\(\); \} \}/);
+    expect(runner).toMatch(/setTrack\(\(cur\) => \{ if \(cur\?\.flight\) \{ cur\.flight = false; release\(\); \} return next; \}\)/);
+    // A running turn found on attach is followed and landed, never counted against the slot.
+    const attach = runner.slice(runner.indexOf('const attach = useCallback'), runner.indexOf('// ── (d)'));
+    expect(attach).not.toMatch(/inFlightRef/);
+    // Held messages drain by drainReady, only while the canvas is held.
+    expect(runner).toMatch(/const \{ start, drop \} = drainReady\(held, superFree\(\), cardsRef\.current\);/);
+    expect(runner).toMatch(/if \(!attached \|\| start\.length === 0\) return;/);
+    expect(runner).toMatch(/\}, \[busy, held, freed, attached, chats\.cards\]\);/);
+    // The box no longer holds a slot of its own and is never busy.
+    expect(src).not.toMatch(/inFlightRef/);
+    expect(src).toMatch(/busy=\{false\}/);
   });
 
-  it('the draft is cleared only after an accepted send', () => {
-    const accepted = src.indexOf("if (!res.accepted)");
-    const cleared = src.indexOf("if (!ask) { setDraft((cur)");
-    expect(accepted).toBeGreaterThan(0);
-    expect(cleared).toBeGreaterThan(accepted);
-    // The quick edit clears it only after the server took the job.
-    const quickTaken = src.indexOf('job = r.job;');
-    expect(src.indexOf("setDraft((cur) => (cur.trim() === words ? '' : cur))")).toBeGreaterThan(quickTaken);
-    expect(quickTaken).toBeGreaterThan(src.indexOf('if (!r.ok) {'));
+  it('the Super send settles the save first: a deleted board refuses, an unsaved one notes it; accepted opens the Super window', () => {
+    const fn = runner.slice(runner.indexOf('const startSuper = async'), runner.indexOf('const startQuick'));
+    expect(fn.indexOf('await settleSave(')).toBeGreaterThan(-1);
+    expect(fn.indexOf('await settleSave(')).toBeLessThan(fn.indexOf('sendFromPageAwait('));
+    expect(fn).toMatch(/saved === 'deleted'\) \{ setNote\(\{ text: t\('whiteboard\.field\.deleted'\), bad: true \}\); restore\(h\); return false; \}/);
+    expect(fn).toMatch(/if \(saved === 'unsaved'\) setNote\(\{ text: t\('whiteboard\.field\.unsaved'\), bad: false \}\);/);
+    // The selection read at Enter rides as its structured tail (every id, its box).
+    expect(fn).toMatch(/composeFieldMessage\(h\.text, board, h\.sel, h\.area\)/);
+    // Criterion 7: the window opens only after the Super took the send, and Ask Super is marked then.
+    const accepted = fn.indexOf('if (!res.accepted)');
+    expect(accepted).toBeGreaterThan(-1);
+    expect(fn.indexOf('openSuperFromPage(bus)')).toBeGreaterThan(accepted);
+    expect(fn.indexOf('markSuperAsked(')).toBeGreaterThan(accepted);
+    // Read at Enter for EVERY mode: a card's "Ask Super" re-sends the turn's selection and box.
+    expect(src).toMatch(/text: message, mode, area, box, sel,/);
+    expect(runner).toMatch(/text: turn\.ask, mode: 'super', area: turn\.area, sel: turn\.sel,[\s\S]{0,140}box: turn\.area \?\? \(turn\.sel && selectionSendable\(turn\.sel\) \? turn\.sel\.box : null\), turnOf: turn\.id/);
   });
 
-  it('it tells the page it is mounted, so the corner pill steps aside', () => {
-    expect(src).toMatch(/publishFieldMounted\(bus, true\)/);
-    expect(src).toMatch(/publishFieldMounted\(bus, false\)/);
+  it('a refused send keeps the words: a sync refusal keeps the draft, a later one gives them back after the composer clears', () => {
+    // The Chat composer clears its draft only when the host's send returns true.
+    const composer = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url)), 'utf-8');
+    expect(composer).toMatch(/else if \(session\.send\(message\) === false\) refused = true;\s*\}\);\s*if \(refused\) return;\s*sent\(\);/);
+    expect(src).toMatch(/send: \(text\) => deliverRef\.current\(text\),/);
+    expect(runner).toMatch(/if \(!res\.accepted\) \{ setNote\(\{ text: refusal\(res\.reason\), bad: true \}\); restore\(h\); return false; \}/);
+    // The quick turn starts after the box let go: every refusal before the job gives the words back.
+    const startQ = runner.indexOf('const startQuick');
+    const taken = runner.indexOf('begun = true;', startQ);
+    const block = runner.slice(startQ, taken);
+    expect(block.match(/restore\(h\)/g)?.length).toBe(3);
+    // A card's words go back into that card's field (its draft, kept in the runner: review r1),
+    // a closed card's are dropped, the box's go into the box.
+    expect(runner).toMatch(/if \(h\.cardId\) \{\s*\/\/[^\n]*\n\s*if \(!cardsRef\.current\.some\(\(c\) => c\.id === h\.cardId\)\) return;[\s\S]{0,200}writeDraft\(h\.cardId,/);
+    expect(runner).toMatch(/else giveBackRef\.current\(h\.text\);/);
+    expect(src).toMatch(/runner\.registerGiveBack\(restore\)/);
+    // Deferred past the composer's clear; words typed meanwhile stay, the returned ones after them.
+    expect(src).toMatch(/const restore = \(text: string\) => \{\s*window\.setTimeout\(\(\) => \{[\s\S]{0,200}setDraftExternal\(cur\.trim\(\) \? `\$\{cur\.replace\(/);
+    // A refused hold (the box's own queue) gives them back too.
+    expect(src).toMatch(/enqueue: \(text\) => \{ if \(!deliverRef\.current\(text\)\) giveBackRef\.current\(text\); \},/);
+  });
+
+  it('it publishes its painted box, so the corner pill keeps clear of it (C2)', () => {
+    expect(src).toMatch(/publishFieldBox\(bus, \{ left: Math\.round\(r\.left\), right: Math\.round\(r\.right\), top: Math\.round\(r\.top\) \}\)/);
+    expect(src).toMatch(/useEffect\(\(\) => \(\) => \{ if \(!inChat\) publishFieldBox\(bus, null\); \}, \[bus\]\);/);
+    expect(src).not.toMatch(/publishFieldMounted/);
+  });
+
+  it('a box stepped aside (covered, display none) publishes no box, never a zero rect at the top', () => {
+    // At 390 with the Super window open a "top 0" box made every board card an edge pointer.
+    expect(src).toMatch(/if \(layout\.covered \|\| \(r\.width === 0 && r\.height === 0\)\) \{ publishFieldBox\(bus, null\); return; \}/);
   });
 });
 
@@ -160,6 +222,7 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
   const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf-8');
   const src = read('dashboard/src/components/whiteboard/BoardSuperField.tsx');
   const css = read('dashboard/src/components/whiteboard/BoardSuperField.css');
+  const canvasSrc = read('dashboard/src/components/whiteboard/WhiteboardCanvas.tsx');
   // Excalidraw's zoom + undo group: bottom-left, 36 px tall at the 20 px inset, ≈ 252 px wide.
   const zoom = { left: 0, right: FIELD_LEFT_RESERVE_PX - 20, top: FIELD_INSET_PX + 36 };
 
@@ -253,10 +316,17 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
     expect(css).toMatch(/\.wbp-canvas \.excalidraw \.scroll-back-to-content \{\s*bottom: var\(--bsf-clear/);
   });
 
-  it('a send settles read-only, so the draft is exactly what went; the track knows a steered turn', () => {
-    expect(src).toMatch(/readOnly=\{sending\}/);
-    expect(src).toMatch(/if \(!ask\) \{ setDraft\(\(cur\) => \(cur === sent \? '' : cur\)\); dropCarried\(conv, carried\); \}/);
-    expect(src).toMatch(/startTrack\(msgRef\(text\), presenceRef\.current/);
+  it('what goes is read at send time (selection, area, files); the track knows a steered turn', () => {
+    expect(src).toMatch(/const staged = readScratch\(conv\)\.attachments;[\s\S]*atts: fieldAttachments\(staged\),/);
+    // The scope and the Super's selection are every chipped element plus the owner's picks still
+    // selected (never a selection he did not make), built by the canvas in one place (never the
+    // field's 12-id SelectionRef.ids).
+    expect(src).toMatch(/const targets = canvasApi\(\)\?\.sendTargets\(chippedIds\(staged, board\), pickedSel\.current\) \?\? null;/);
+    expect(src).toMatch(/scope: mode === 'quick' \? targets\?\.scope \?\? null : null,/);
+    expect(src).not.toMatch(/sendIds\(/);
+    expect(canvasSrc).toMatch(/const ids = sendIds\(chipped, picked\);/);
+    // The Super's track moved with the slot into the board's runner (C7).
+    expect(readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/useBoardChatRunner.ts', import.meta.url)), 'utf-8')).toMatch(/startTrack\(msgRef\(text\), presenceRef\.current/);
   });
 });
 
@@ -279,7 +349,7 @@ describe('the page controls in Excalidraw\'s top row (review r2: one place decid
     expect(hook).toMatch(/for \(const c of Array\.from\(row\.children\)\) ro\.observe\(c\);/);
     expect(hook).toMatch(/new MutationObserver/);
     expect(hook).toMatch(/useEffect\(\(\) => \{ setNeed\(0\); \}, \[locale\]\);/);
-    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/pages/WhiteboardsPage.tsx', import.meta.url)), 'utf-8');
+    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/WhiteboardEditor.tsx', import.meta.url)), 'utf-8');
     expect(page).toMatch(/useTopRowFit\(toggleEl, canvasBox, locale\)/);
     expect(page).toMatch(/topRight=\{controlsAside \? null : controls\}/);
   });
@@ -354,12 +424,15 @@ describe('the mode switch (Decision 1, 2; criteria 1, 17)', () => {
   });
 
   it('the field mounts whatever Super\'s state, and says why a segment is off', () => {
-    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/pages/WhiteboardsPage.tsx', import.meta.url)), 'utf-8');
+    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/WhiteboardEditor.tsx', import.meta.url)), 'utf-8');
     expect(page).not.toMatch(/presence\?\.on && \(\s*<BoardSuperField/);
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
-    expect(src).toMatch(/disabled=\{!superOn\}/);
+    // Ask Super moved from the result strip onto the card: off with the Super, saying why.
+    expect(readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardChats.tsx', import.meta.url)), 'utf-8')).toMatch(/disabled=\{!superOn\} title=\{superOn \? undefined : t\('whiteboard\.quick\.superOff'\)\}/);
     expect(src).toMatch(/t\('whiteboard\.quick\.superOff'\)/);
-    expect(src).toMatch(/disabled=\{!quickOk\}/);
+    // The mode menu: each mode off says why (Quick needs a signed-in model, Super needs the Super).
+    expect(src).toMatch(/item\('quick', [^\n]*quickOk, t\('whiteboard\.quick\.noClaude'\)\)/);
+    expect(src).toMatch(/disabled=\{!ok\}/);
   });
 });
 
@@ -403,7 +476,9 @@ describe('the empty region (Decision 12; criterion 2)', () => {
     expect(splitPageContext(text).page?.area).toEqual([40, -80, 320, 240]);
     expect(composeFieldMessage('buraya elma', 'q3', null, [1, 2, 30, 40])).toBe('buraya elma\n\n[On page whiteboards board=q3 area=1,2,30,40]');
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
-    expect(src).toMatch(/quick\.start\(\{ text: words, scope, area: areaOf\(area\), attachments: quickAttachmentPaths\(carried\), tool: qModel\.tool, model: qModel\.model \}\)/);
+    const runner = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/useBoardChatRunner.ts', import.meta.url)), 'utf-8');
+    expect(runner).toMatch(/startTurn\(vault, board, turnId, \{\s*text: h\.text, scope, area: areaOf\(h\.area\), attachments: quickAttachmentPaths\(h\.atts\), tool: h\.model\.tool, model: h\.model\.model,\s*\.\.\.\(thread\.length \? \{ thread \} : \{\}\),/);
+    expect(runner).toMatch(/composeFieldMessage\(h\.text, board, h\.sel, h\.area\)/);
   });
 
   it('Escape, a shape selection and another board clear it; the canvas never saves it', () => {
@@ -411,7 +486,7 @@ describe('the empty region (Decision 12; criterion 2)', () => {
     expect(canvas).toMatch(/if \(ids\.length && regionRef\.current\) onRegionRef\.current\?\.\(null\);/);
     const outline = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/RegionOutline.tsx', import.meta.url)), 'utf-8');
     expect(outline).toMatch(/if \(e\.key !== 'Escape'\) return;/);
-    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/pages/WhiteboardsPage.tsx', import.meta.url)), 'utf-8');
+    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/WhiteboardEditor.tsx', import.meta.url)), 'utf-8');
     expect(page).toMatch(/useEffect\(\(\) => \{ setRegion\(null\); setQuickBox\(null\); \}, \[slug\]\);/);
   });
 });
@@ -444,7 +519,7 @@ describe('the quick edit scope (C3)', () => {
     expect(quickEditScope(many, many.slice(0, 150).map((e) => e.id))?.ids).toHaveLength(150);
     expect(QUICK_SCOPE_MAX).toBe(150);
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
-    expect(src).toMatch(/if \(scope && scope\.ids\.length > QUICK_SCOPE_MAX\)/);
+    expect(readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/useBoardChatRunner.ts', import.meta.url)), 'utf-8')).toMatch(/if \(scope && scope\.ids\.length > QUICK_SCOPE_MAX\) \{ setNote\(\{ text: t\('whiteboard\.quick\.tooBig'\), bad: true \}\); restore\(h\); refuseTurn\(vault, turnId\); return; \}/);
   });
 });
 
@@ -517,19 +592,25 @@ describe('the quick edit\'s lines (criteria 5, 6, 10, 11)', () => {
   });
 
   it('the result lands at once, without the poll, and its additions are selected', () => {
-    const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
-    expect(src).toMatch(/api\.applyRemoteElements\(written\);\s*const added = addedIds\(written, before\);\s*if \(added\.length\) api\.selectIds\(added\);/);
-    // The save settles before the scope's identities are read.
-    expect(src.indexOf('await settleSave(() => saveRef.current, flush);', src.indexOf('const sendQuick'))).toBeLessThan(src.indexOf('canvasApi()?.quickScope()'));
+    const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/useBoardChatRunner.ts', import.meta.url)), 'utf-8');
+    // Selected only while the owner's selection is still the one he sent with (review r1: jobs run
+    // side by side, he may be composing the next request when one lands).
+    expect(src).toMatch(/api\.applyRemoteElements\(written\);\s*if \(before && selAtSend !== null && selectionKey\(\) === selAtSend\) \{\s*const added = addedIds\(written, before\);\s*if \(added\.length\) api\.selectIds\(added\);/);
+    // The save settles before a follow-up's scope is read from the canvas.
+    const startQ = src.indexOf('const startQuick');
+    expect(src.indexOf('await settleSave(() => saveRef.current, h$.current.flush);', startQ)).toBeGreaterThan(startQ);
+    expect(src.indexOf('await settleSave(() => saveRef.current, h$.current.flush);', startQ)).toBeLessThan(src.indexOf('canvasRef.current?.getElements()', startQ));
   });
 
   it('every string the field shows exists in both languages', () => {
     const i18n = readFileSync(fileURLToPath(new URL('../../dashboard/src/context/I18nContext.tsx', import.meta.url)), 'utf-8');
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8')
-      + readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/quickEditLogic.ts', import.meta.url)), 'utf-8');
-    const keys = new Set([...src.matchAll(/'(whiteboard\.quick\.[A-Za-z]+)'/g)].map((m) => m[1]));
+      + readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/quickEditLogic.ts', import.meta.url)), 'utf-8')
+      // The cards, their runner and store (task tahtada-ajanla-calisma) word theirs the same way.
+      + ['BoardChats.tsx', 'useBoardChatRunner.ts', 'boardChatsStore.ts'].map((f) => readFileSync(fileURLToPath(new URL(`../../dashboard/src/components/whiteboard/${f}`, import.meta.url)), 'utf-8')).join('\n');
+    const keys = new Set([...src.matchAll(/'(whiteboard\.(?:quick|chat)\.[A-Za-z]+)'/g)].map((m) => m[1]));
     expect(keys.size).toBeGreaterThan(15);
     for (const k of keys) expect(i18n.split(`'${k}':`).length - 1, k).toBe(2);
-    expect(i18n).not.toMatch(/'whiteboard\.quick\.[A-Za-z]+': [^\n]*—/);
+    expect(i18n).not.toMatch(/'whiteboard\.(?:quick|chat)\.[A-Za-z]+': [^\n]*—/);
   });
 });

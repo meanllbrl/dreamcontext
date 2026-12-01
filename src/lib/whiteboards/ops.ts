@@ -21,6 +21,7 @@ import {
 } from './widgets.js';
 import { nextIndices } from './store.js';
 import { readWikiSections } from './nav.js';
+import { designRoleOf } from './design.js';
 
 /**
  * Element-level operations behind the `dreamcontext whiteboard` verbs, kept out of the CLI so
@@ -124,6 +125,23 @@ export function tombstone(el: WhiteboardElement, now = Date.now()): WhiteboardEl
   return bumpVersion({ ...el, isDeleted: true }, now);
 }
 
+/**
+ * Swap a picture in place: a new stored `fileId`, the same id, top-left, width and tag (its
+ * `customData` stays as it is); the height follows the new picture's aspect. A crop of the old
+ * picture means nothing for the new one, so it is cleared.
+ */
+export function swapPicture(
+  el: WhiteboardElement,
+  fileId: string,
+  size: { width: number; height: number } | null,
+  now = Date.now(),
+): WhiteboardElement {
+  if (el.type !== 'image') throw new WhiteboardValidationError(`'${el.id}' is a ${el.type}, not a picture; --image swaps pictures only`);
+  const width = num(el.width) || 1;
+  const height = size && size.width > 0 && size.height > 0 ? Math.max(1, Math.round((width * size.height) / size.width)) : num(el.height);
+  return bumpVersion({ ...el, fileId, height, status: 'saved', crop: null }, now);
+}
+
 // ─── show ─────────────────────────────────────────────────────────────────
 
 export const SHOW_TRUNCATE = 500;
@@ -150,6 +168,8 @@ export interface ElementView {
   markdown?: string;
   html?: string;
   truncated?: true;
+  /** A design card's role (C8): `use <master>/<variant> [theme]`, `master <name> (<level>)`, `theme <name> (N tokens)`. */
+  design?: string;
 }
 
 /** What `show` reports for one element. `full` skips the 500-char cut of markdown/html. */
@@ -172,6 +192,10 @@ export function describeElement(el: WhiteboardElement, full = false): ElementVie
     if (dc.items) view.items = dc.items;
     if (dc.kind === 'wiki') view.sections = readWikiSections(dc.sections);
     if (dc.url) view.url = dc.url;
+    const role = designRoleOf(el);
+    if (role === 'theme' && dc.theme) view.design = `theme ${dc.theme.name} (${Object.keys(dc.theme.tokens ?? {}).length} tokens)`;
+    else if (role === 'master' && dc.master) view.design = `master ${dc.master.name} (${dc.master.level ?? 'component'})`;
+    else if (role === 'use' && dc.use) view.design = `use ${dc.use.master}${dc.use.variant ? `/${dc.use.variant}` : ''}${dc.use.theme ? ` [${dc.use.theme}]` : ''}${dc.use.state?.length ? ` {${dc.use.state.join(',')}}` : ''}`;
     for (const key of ['markdown', 'html'] as const) {
       const v = dc[key];
       if (typeof v !== 'string') continue;
@@ -256,7 +280,7 @@ export function applyUpdate(el: WhiteboardElement, u: WidgetUpdate, now = Date.n
       dc.url = u.url;
     }
     if (u.ref !== undefined) {
-      if (!['insight', 'knowledge', 'task', 'lab-card'].includes(dc.kind)) throw new WhiteboardValidationError(`--ref does not apply to ${dc.kind} widgets`);
+      if (!['insight', 'knowledge', 'task', 'lab-card', 'board'].includes(dc.kind)) throw new WhiteboardValidationError(`--ref does not apply to ${dc.kind} widgets`);
       if (!isValidWidgetRef(dc.kind, u.ref)) throw new WhiteboardValidationError(`invalid ${dc.kind} ref '${u.ref}'`);
       dc.ref = u.ref;
       next.link = `dreamcontext://${dc.kind}/${u.ref}`;

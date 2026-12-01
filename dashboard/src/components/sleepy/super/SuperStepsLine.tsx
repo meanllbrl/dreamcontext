@@ -1,18 +1,23 @@
 import { memo, useEffect, useState } from 'react';
 import { summarizeToolRun } from '../chat/chatEntities';
 import { ToolCard } from '../chat/ToolCard';
+import { Orb } from '../../core/Orb';
 import { BrowserSlot } from '../chat/browserHost';
-import { liveLabel, stepFailed, stepPhrase, stepsDuration, turnClock } from './superSteps';
+import { ThinkingBlock } from '../chat/TranscriptItem';
+import { liveLabel, stepChanges, stepFailed, stepPhrase, stepsDuration, turnClock } from './superSteps';
 import { useI18n } from '../../../context/I18nContext';
 import { pollMs } from '../../../lib/windowActivity';
-import type { ChatToolItem } from '../chatSession';
+import type { ChatThinkingItem, ChatToolItem } from '../chatSession';
+
+/** What a line folds: its tool steps, and (plain Chat only) the written thinking between them. */
+export type StepLineItem = ChatToolItem | ChatThinkingItem;
 
 /**
  * The Super Agent's tool steps as ONE quiet line (owner 2026-11-06, draft option A).
  *
  * In the Super view a turn's steps are mostly `dreamcontext` calls, and those break the plain
  * Chat's grouping on purpose, so a routine turn stacked seven cards above a two-line answer.
- * Here the whole stretch is one fixed-height line instead: while it runs, a small ring and the
+ * Here the whole stretch is one fixed-height line instead: while it runs, a small breathing orb and the
  * step in hand in plain words; once it lands, a grey chip ("7 steps · 61 s") that opens the
  * same rows the plain Chat draws, and closes them again.
  *
@@ -22,8 +27,11 @@ import type { ChatToolItem } from '../chatSession';
  * below the transcript; the line only says it is waiting. The line's height never changes while
  * it runs.
  *
- * Once the answer is written the line goes away entirely (owner 2026-11-06, second look): only
- * the answer stays (`hidden`).
+ * In the Super view, once the answer is written the line goes away entirely (owner 2026-11-06,
+ * second look): only the answer stays (`hidden`). The plain Chat uses the same line (owner
+ * 2026-11-28, "bu olabilir") and keeps the landed chip: there the steps are development work
+ * worth opening later. On the chip, what the stretch CHANGED in the brain is named
+ * (`stepChanges`), so a write is never hidden in the fold.
  *
  * While it runs the line also carries the turn's elapsed time at its end, and in the gap between
  * steps it reads "Thinking" (owner 2026-11-07): the separate "Working… 28s" pill that used to pop
@@ -56,7 +64,7 @@ function SuperLiveLineInner({ label, startedAt }: { label?: string; startedAt?: 
   return (
     <div className="super-steps" data-testid="super-live-line" data-live role="status" aria-live="polite" aria-label={text}>
       <span className="super-steps-line super-steps-line--static">
-        <span className="super-steps-ring" aria-hidden />
+        <Orb className="super-steps-orb" />
         <span className="super-steps-now">{text}</span>
         <span className="super-steps-time" aria-hidden>· {turnClock(elapsed, t)}</span>
       </span>
@@ -74,7 +82,7 @@ function SuperStepsLineInner({
   /** Landed and put away behind its answer (ChatPane decides): nothing shows, a failed step
    *  included. There is no way back to the rows (owner 2026-11-08). */
   hidden?: boolean;
-  items: ChatToolItem[];
+  items: StepLineItem[];
   /** The tail of a turn that has not spoken yet (see `toolRunPhase`). */
   stillAccruing: boolean;
   /** A permission card for this turn is waiting on the owner. */
@@ -84,17 +92,22 @@ function SuperStepsLineInner({
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const live = stillAccruing || items.some((i) => i.status === 'running');
-  const steps = items.filter((i) => !stepPhrase(i).quiet);
-  const failed = items.filter(stepFailed);
-  const summary = summarizeToolRun(items);
+  const tools = items.filter((i): i is ChatToolItem => i.kind === 'tool');
+  const live = stillAccruing || tools.some((i) => i.status === 'running');
+  const steps = tools.filter((i) => !stepPhrase(i).quiet);
+  const failed = tools.filter(stepFailed);
+  const summary = summarizeToolRun(tools);
+  const changes = live ? [] : stepChanges(tools);
   // Only the turn's own tail counts: a landed run with an orphaned "running" step never ticks.
   const elapsed = useTurnClock(startedAt, stillAccruing && !hidden);
 
   const count = t(steps.length === 1 ? 'super.steps.one' : 'super.steps.many').replace('{n}', String(steps.length));
   const parts = [count];
   if (!live && summary.durationMs != null) parts.push(stepsDuration(summary.durationMs, t));
-  const label = live ? liveLabel(items, waiting, t) : parts.join(' · ');
+  const label = live ? liveLabel(tools, waiting, t) : parts.join(' · ');
+  const failedText = failed.length
+    ? t(failed.length === 1 ? 'super.steps.failedOne' : 'super.steps.failedMany').replace('{n}', String(failed.length))
+    : '';
 
   // Put away behind its answer: nothing of the line shows, a failed step included. A failure is
   // never its own red row here (owner 2026-11-14); it lives in the fold, counted on the chip.
@@ -113,13 +126,14 @@ function SuperStepsLineInner({
         type="button"
         className="super-steps-line"
         aria-expanded={open}
-        aria-label={live ? `${label} · ${count}` : `${label}${failed.length ? ` · ${t(failed.length === 1 ? 'super.steps.failedOne' : 'super.steps.failedMany').replace('{n}', String(failed.length))}` : ''}`}
+        aria-label={live ? `${label} · ${count}` : [label, ...changes, ...(failedText ? [failedText] : [])].join(' · ')}
         onClick={() => setOpen((o) => !o)}
         data-testid="super-steps-line"
       >
         {live ? (
           <>
-            <span className="super-steps-ring" aria-hidden />
+            {/* Waiting on the owner keeps the still warning ring: the orb says work is moving. */}
+            {waiting ? <span className="super-steps-ring" aria-hidden /> : <Orb className="super-steps-orb" />}
             <span className="super-steps-now">{label}</span>
             <span className="super-steps-count">· {steps.length}</span>
             {stillAccruing && <span className="super-steps-time" aria-hidden>· {turnClock(elapsed, t)}</span>}
@@ -127,11 +141,14 @@ function SuperStepsLineInner({
         ) : (
           <>
             <span className="super-steps-pill-text">{label}</span>
-            {failed.length > 0 && (
-              <span className="super-steps-failed">
-                · {t(failed.length === 1 ? 'super.steps.failedOne' : 'super.steps.failedMany').replace('{n}', String(failed.length))}
+            {/* The brain's changes may be cut short (an ellipsis, the whole list on hover); the
+                count, the time and the failures never are. */}
+            {changes.length > 0 && (
+              <span className="super-steps-changes" title={changes.join(' · ')} data-testid="super-steps-changes">
+                · {changes.join(' · ')}
               </span>
             )}
+            {failedText && <span className="super-steps-failed">· {failedText}</span>}
           </>
         )}
         <span className="super-steps-caret" aria-hidden>{open ? '▾' : '▸'}</span>
@@ -139,7 +156,9 @@ function SuperStepsLineInner({
       {!open && <BrowserSlot ids={items.map((i) => i.id)} />}
       {open ? (
         <div className="super-steps-rows" data-testid="super-steps-rows">
-          {items.map((item) => <ToolCard key={item.id} item={item} onOpenFile={onOpenFile} actor="lead" stretch="follow" />)}
+          {items.map((item) => (item.kind === 'thinking'
+            ? <ThinkingBlock key={item.id} item={item} stretch={{ actor: 'lead', stretch: 'follow' }} />
+            : <ToolCard key={item.id} item={item} onOpenFile={onOpenFile} actor="lead" stretch="follow" />))}
         </div>
       ) : null}
     </div>

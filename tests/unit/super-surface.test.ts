@@ -55,7 +55,10 @@ describe('the Super Agent is never a tab (D9, AC1)', () => {
     // Param 11 (explicitBypass) is false, so `spawn`'s chat arm takes the vault's remembered mode.
     expect(surface).toMatch(/spawn\(false, session, !fresh, 'chat', '', superModel, true, '', false, superEffort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
     // The child's id is minted first so its lean MCP set (orchestration plan r5 D14) is known at the spawn.
-    expect(surface).toMatch(/spawn\(false, childId, false, 'chat', prepared\.inline, d\.model, true, prepared\.token, false, d\.effort, false, d\.mode\)/);
+    // Its children too, except the project's first read (C15a): explicitBypass = firstRead with
+    // bp = false, so that one tab never claims bypass whatever the vault's switch says.
+    expect(surface).toMatch(/spawn\(false, childId, false, 'chat', prepared\.inline, d\.model, true, prepared\.token, false, d\.effort, firstRead, d\.mode\)/);
+    expect(surface).toMatch(/const firstRead = args\.firstRead === true;/);
   });
 
   it('past chats never reopen its conversation as a tab', () => {
@@ -68,7 +71,8 @@ describe('hand over / take back (D5, D9, D17)', () => {
   it('the hand-over posts the adoption body built with the predicate (never the super itself)', () => {
     const hand = surface.slice(surface.indexOf('const handOver = useCallback'), surface.indexOf('const takeBack = useCallback'));
     // Telegram's "Super'i aç" adopts nothing (W5 N5); the Mac button keeps the predicate.
-    expect(hand).toMatch(/const body = adoptionBody\(windowed \|\| adoptNone \? \[\] : tabs, before\?\.session\);/);
+    // The onboarding landing alone passes quiet (C8a: no hand-over turn).
+    expect(hand).toMatch(/const body = adoptionBody\(windowed \|\| adoptNone \? \[\] : tabs, before\?\.session, quiet\);/);
     expect(hand).toMatch(/await enableSuper\(scopedApi, body\)/);
     // First rects in ONE batch BEFORE the request and the DOM switch (D18).
     expect(hand.indexOf('const first = new Map')).toBeLessThan(hand.indexOf('await enableSuper'));
@@ -114,7 +118,8 @@ describe('hand over / take back (D5, D9, D17)', () => {
   it('homing is suspended while handed over: only the centre and the shown child are placed', () => {
     const place = surface.slice(surface.indexOf('const superShownSid = (() =>'), surface.indexOf('// Keep activePaneId pointing at a real pane'));
     // The shown child: the half card, else the first presented chat (plan-r8 F11).
-    expect(place).toMatch(/const cid = shownChild\(superState\);/);
+    // On the page, the child its job tab shows (owner 26 Nov).
+    expect(place).toMatch(/const cid = pageShown \? pageShown\.cid : shownChild\(superState\);/);
     expect(place).toMatch(/homedSessions\(\{ handedOver, superSid, shownSid: superShownSid/);
     expect(place).toMatch(/\} else place\(superSid, 'centre'\);/);
     expect(place).toMatch(/place\(superShownSid, 'shown'\)/);
@@ -247,7 +252,8 @@ describe('quiet children (D16, AC6 client half)', () => {
     expect(effect).toMatch(/const fresh = superOwnerItems\.filter\(\(q\) => headAlarmOnce\(vault, q\)\);\s*if \(!fresh\.length\) return;[\s\S]{0,200}raiseAskAttention\(/);
     expect(effect).toMatch(/sessionId: mainChatSession\?\.claudeId \?\? null,/);
     // Main's chat is the active one while main shows.
-    expect(surface).toMatch(/const mainChatSession = activeSuperId === MAIN_SUPER \? superChatSession : /);
+    expect(surface).toMatch(/const mainSid = activeSuperId === MAIN_SUPER \? superSid\s*:/);
+    expect(surface).toMatch(/const live = mainSid \? sessions\.current\.get\(mainSid\) : undefined;/);
     expect((surface.match(/raiseAskAttention\(/g) ?? []).length).toBe(1);
     // A banner the server posted (owner-question.ts names it in the view) is never posted twice.
     // A member's mirror never: the server bannered the member's own item with its name.
@@ -383,7 +389,7 @@ describe('the window rules (D10, AC12)', () => {
     expect((frame.match(/data-super-slot="[a-z]+" \/>/g) ?? []).length).toBe(1);
     // …rendered only by the ONE card the surface names as the shown slot, and only when large.
     expect(frame).toMatch(/if \(c\.kind === 'chat' && p\.shownSlot\) \{/);
-    expect(src).toMatch(/shownSlot=\{shownCard\?\.id === c\.id\}/);
+    expect(src).toMatch(/shownSlot=\{shownCard\?\.id === c\.id \? \(jobTab \? 'page' : true\) : false\}/);
     expect(src).toMatch(/\['half', 'present', 'sheet'\]\.includes\(plan\.cards\[c\.id\]\?\.where \?\? ''\)/);
   });
 
@@ -442,9 +448,9 @@ describe('the window rules (D10, AC12)', () => {
     expect(edit).toMatch(/postSuperLayout\(api, patch\)/);
     // A save that did not land (refused, or no state answered) drops the patch and re-reads
     // the record: the screen never keeps an edit the server does not have (end review r8).
-    expect(edit).toMatch(/const notSaved = \(why: unknown\) => \{\n\s*settle\(\);/);
-    expect(edit).toMatch(/fetchSuperState\(api\)\.then\(\(st\) => \{ if \(st\) setSuperState\(withPendingEdits\(st\)\); \}\)/);
-    expect(edit).toMatch(/if \(!st\) \{ notSaved\('no state in the answer'\); return; \}/);
+    expect(edit).toMatch(/const notSaved = \(why: unknown\)(?:: Promise<void>)? => \{\n\s*settle\(\);/);
+    expect(edit).toMatch(/fetchSuperState\(api\)\.then\(\(st\) => \{ if \(st\) setSuperState\(withPendingEdits\(st\)\); \}, \(\) => undefined\)/);
+    expect(edit).toMatch(/if \(!st\) return notSaved\('no state in the answer'\);/);
     expect(edit).toMatch(/\n\s*notSaved,\n\s*\);/);
     expect(surface).toMatch(/if \(st\) setSuperState\(withPendingEdits\(st\)\);\n\s*\};/);
     // Each pending edit is read against the push with the earlier ones applied (withPendingPatches,
@@ -465,8 +471,8 @@ describe('the window rules (D10, AC12)', () => {
     expect(stage).toMatch(/if \(drop && h === 'centre'\) actions\.onAskAbout\(id\);\n\s*else if/);
   });
 
-  it('a handed-over child\'s chat is read-only; the Super Agent\'s own has no mode menu', () => {
-    expect(surface).toMatch(/readOnly=\{marked\.has\(cs\.claudeId\)\}/);
+  it('a handed-over child\'s chat is read-only (but the one a page job tab shows); the Super Agent\'s own has no mode menu', () => {
+    expect(surface).toMatch(/readOnly=\{marked\.has\(cs\.claudeId\) && !\(pageShown\?\.write && pageShown\.cid === cs\.claudeId\)\}/);
     const pane = read(`${SLEEPY}/ChatPane.tsx`);
     expect(pane).toMatch(/\) : readOnly === 'silent' \? null : readOnly \? \(\s*<SuperReadOnlyLine finished={readOnly === 'finished'} \/>/);
     expect(pane).toMatch(/onModeChange=\{bare \|\| agentBound \|\| mode === 'super' \? undefined : onModeChange\}/);
@@ -632,8 +638,9 @@ describe('TR + EN for every new string; the button reads the owner\'s words', ()
   it('every Wave 3 key (the member stage\'s and the lanes\' pinned ones) exists in English AND Turkish, Turkish as pinned', () => {
     const pinned: Record<string, string> = {
       'drawer.team.row': 'Ekip', 'drawer.team.superOnly': 'Super için', 'drawer.team.superWorking': 'Super için çalışıyor',
-      'drawer.team.manage': 'Üyeleri yönet', 'drawer.team.global': 'Global ekip', 'drawer.team.globalAll': 'Tüm projeler',
-      'drawer.team.independent': 'Projelerden bağımsız', 'drawer.team.listTitle': '{project} · Ekip', 'drawer.team.approval': 'onay',
+      'drawer.team.manage': 'Üyeleri yönet', 'drawer.team.globalAll': 'Tüm projeler',
+      'drawer.team.newGlobalMember': 'Tüm projelerde çalışan üye', 'aiteam.panel.globalNote': 'Buradaki değişiklik tüm projelerde geçerli.',
+      'drawer.team.listTitle': '{project} · Ekip', 'drawer.team.approval': 'onay',
       'drawer.team.toggle': 'Aç/kapat', 'drawer.team.off': 'Kapalı', 'drawer.team.question': 'Soru: {text}', 'drawer.team.count': '{n} sana dönük',
       'drawer.newChat.claude': 'Claude', 'drawer.newChat.menu': 'Yeni pencere seçenekleri',
       'drawer.member.working': '{n} iş çalışıyor, {q} sırada', 'drawer.member.idle': 'Boşta · {when}',
@@ -644,7 +651,7 @@ describe('TR + EN for every new string; the button reads the owner\'s words', ()
       'superStage.task.open': 'Görevi aç', 'superStage.task.role.doer': 'yapan', 'superStage.task.role.reviewer': 'inceleyici',
       'superStage.task.round': 'tur {n}/{cap}', 'superStage.task.reviewer': 'Gözden geçiren: {name}',
       'superStage.task.waitsOn.reviewer': 'İnceleyici çalışıyor · senden bir şey beklemiyor', 'superStage.task.waitsOn.owner': 'Senin onayında',
-      'superStage.task.waitsOn.stuck': 'Takıldı', 'superStage.task.waitsOn.doer': 'Üye çalışıyor', 'superStage.member.projectChip': 'Projeyi değiştir',
+      'superStage.task.waitsOn.stuck': 'Takıldı', 'superStage.task.waitsOn.doer': 'Üye çalışıyor',
     };
     for (const [k, v] of Object.entries(pinned)) {
       expect(en, `EN ${k}`).toContain(`'${k}':`);

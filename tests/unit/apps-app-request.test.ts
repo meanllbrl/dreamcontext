@@ -13,7 +13,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { addVault } from '../../src/lib/vaults.js';
-import { getApp, registerApp, updateAppShare } from '../../src/lib/apps/registry.js';
+import { appRef, getApp, registerApp, updateAppShare } from '../../src/lib/apps/registry.js';
+import { onAnotherMac } from '../helpers/mac-apps.js';
 import { newConfigId } from '../../src/lib/apps/app-config.js';
 import { appLogoPath } from '../../src/lib/apps/app-logo.js';
 import { LocalHost } from '../../src/lib/apps/share/host.js';
@@ -447,7 +448,7 @@ describe('install and update', () => {
     const inv = await kur.listInvitations();
     await kur.acceptInvitation(inv[0].id);
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: kur });
-    const { rec } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
+    const { rec } = await onAnotherMac(home, pubProject, () => installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false }));
     return rec;
   }
 
@@ -470,17 +471,17 @@ describe('install and update', () => {
     // Another repo with this grant: refused. The right one: installed, once.
     const wrong = await call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/baska-app' }, project: instProject });
     expect(wrong.status).toBe(403);
-    const go = await call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app', previewId: 'forged', sha: 'forged' }, project: instProject });
+    const go = await onAnotherMac(home, pubProject, () => call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app', previewId: 'forged', sha: 'forged' }, project: instProject }));
     expect(go.status).toBe(200);
     expect(go.body.slug).toBe('tahmin');
-    const again = await call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject });
+    const again = await onAnotherMac(home, pubProject, () => call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject }));
     expect(again.body.error).toBe('grant_used');
   });
 
-  it('update: the card shows every permission change; a copy edited after Onayla is stale', async () => {
+  it('update: the card shows every permission it widens; a copy edited after Onayla is stale', async () => {
     const inst = await installed();
     // A new version that changes what the app may do.
-    writeFileSync(join(appRoot, 'dreamcontext-app.json'), JSON.stringify({ slug: 'tahmin', name: 'Tahmin', agent: { own: true }, config: [{ key: 'insight', type: 'insight', label: 'Which insight' }] }, null, 2));
+    writeFileSync(join(appRoot, 'dreamcontext-app.json'), JSON.stringify({ slug: 'tahmin', name: 'Tahmin', agent: { own: true }, mcp: ['posthog'], config: [{ key: 'insight', type: 'insight', label: 'Which insight' }] }, null, 2));
     commitChange('public/app.js', 'export const x = 2;\n', 'v2');
     await publishApp(getApp(home, pubProject, 'tahmin')!, { home, host: host('yayinci'), visibility: 'private', note: 'v2' });
     process.env.DREAMCONTEXT_APPS_LOCAL_LOGIN = 'kurucu';
@@ -489,11 +490,13 @@ describe('install and update', () => {
     expect(r.status).toBe(200);
     const p = card();
     expect(p.verb).toBe('app-update');
-    expect(p.app!.lines.filter((l) => l.label === 'İzin değişikliği').length).toBeGreaterThan(0);
+    expect(p.app!.lines.filter((l) => l.label === 'İzin değişikliği').map((l) => l.value)).toEqual(['mcp: posthog']);
     expect(p.app!.warn).toBeTruthy();
     await decide(p, 'approve');
     const g = (await status(String(r.body.request))).body.grant as { id: string; command: string };
-    expect(g.command).toBe(`dreamcontext apps update ${inst.slug} --apply --grant ${g.id}`);
+    // Publisher and installer share this one HOME, so the slug is held twice: the command names the copy.
+    expect(g.command).toBe(`dreamcontext apps update ${appRef(home, inst)} --apply --grant ${g.id}`);
+    expect(g.command).toContain('--project kurucu');
     // The owner's copy changes after Onayla: nothing runs.
     writeFileSync(join(inst.root, 'public', 'app.js'), 'export const mine = 1;\n');
     const stale = await call(share.handleUpdateApply, { params: { slug: inst.slug }, body: { grant: g.id }, project: instProject });

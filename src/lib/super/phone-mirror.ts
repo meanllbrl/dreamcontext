@@ -29,6 +29,7 @@ import { getAgent } from '../agents/store.js';
 import { getAutomation } from '../automations/store.js';
 import { OWNER_WAIT_KINDS } from './owner-wait.js';
 import { cleanPadRefs } from './pad.js';
+import { shownQuestion } from './question-text.js';
 import { MAX_DIGEST_PAD_REFS } from './types.js';
 
 /** The socket surface a mirror needs (the `ws` package's WebSocket satisfies it). */
@@ -43,7 +44,7 @@ export interface MirrorSocket {
   on(event: 'close' | 'error' | 'pong', fn: () => void): unknown;
 }
 
-/** Closed: the device behind the mirror signed out, or Mac mode returned. */
+/** Closed: the device behind the mirror signed out. (Mac mode's Return closes mirrors 4411, mode ended.) */
 export const MIRROR_CLOSE_REVOKED = 4401;
 /** Closed: the super child this mirror watched ended (a respawn, a take-back). The client
  *  reconnects and lands on the successor, or is refused once the mode is off. */
@@ -409,7 +410,7 @@ function phoneJobs(children: PhoneSuperRecord['children'], live: readonly LiveRo
 // ─── The agenda's digest (task hands-free-telefonda-super-agent-sohbeti-ajandayi…) ──────────
 
 /** The digest's fields, mirrored by `dashboard/src/lib/superTypes.ts` (super-types-mirror test). */
-export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'key'] as const;
+export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'later', 'key'] as const;
 export const DIGEST_MAX_PAD = 40;
 export const DIGEST_MAX_PAD_TEXT = 160;
 export const DIGEST_MAX_WAITING = 40;
@@ -446,6 +447,10 @@ export interface SuperDigestSource {
   children: Readonly<Record<string, { brief: string; startedAt: number; workOrigin?: string }>>;
   /** What the Super still owes him (owed.ts); absent = none. */
   owed?: ReadonlyArray<{ id: string; kind: string; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number; closed?: unknown; child?: string }>;
+  /** Rows he put in Later (later.ts); only main's record holds any. Absent = none. */
+  later?: ReadonlyArray<{ key: string; until: number; at: number }>;
+  /** A member Super's record: never any Later. */
+  member?: string;
 }
 
 /**
@@ -491,6 +496,9 @@ export interface SuperDigest {
   owed: Array<{ id: string; kind: 'msg' | 'result'; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number;
     /** A result's job (ajanda-filtre C5: the owed row's thread). */
     child?: string }>;
+  /** The rows in Later now (task bekleyen-sonra C5): the phone leaves the pad lines among them out
+   *  of Waiting (queue rows are left out here already). Soonest back first. */
+  later: Array<{ key: string; until: number }>;
   /** Changes when (and only when) anything above changes. */
   key: string;
 }
@@ -534,7 +542,11 @@ function digestRefs(raw: unknown): Array<{ ref: string; at: number }> | undefine
 }
 
 /** The digest of `state`. Pure. */
-export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTitles } = {}): SuperDigest {
+export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTitles; now?: number } = {}): SuperDigest {
+  // Later by the server clock (D6): a row he put off is not on the phone's Waiting until it returns.
+  const now = opts.now ?? Date.now();
+  const laterRows = state.member ? [] : (state.later ?? []).filter((e) => e.until > now).sort((a, b) => a.until - b.until).map((e) => ({ key: e.key, until: e.until }));
+  const laterSet = new Set(laterRows.map((e) => e.key));
   const pad = (state.pad ?? []).slice(-DIGEST_MAX_PAD)
     .map((p) => ({
       id: digestText(p.id, 12), section: p.section, text: digestText(p.text, DIGEST_MAX_PAD_TEXT), at: p.at,
@@ -550,6 +562,7 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
   // Main Super's work in a member's Super (`main:*`, plan-r10 1) never waits on the owner.
   const mainWork = (o: string | undefined) => typeof o === 'string' && o.startsWith('main:');
   const owes = (q: SuperDigestSource['queue'][number]) => q.state !== 'done'
+    && !laterSet.has(`q:${q.id}`)
     && !mainWork(q.workOrigin) && !mainWork(Object.prototype.hasOwnProperty.call(state.children, q.sessionId) ? state.children[q.sessionId].workOrigin : undefined)
     // A Bypass child's permission its Super decides first (`toSuper`) waits on nobody's phone.
     && !(q.kind === 'permission' && q.toSuper)
@@ -568,7 +581,7 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
       : routine ? digestText(ownKey(titles.routines, routine), DIGEST_MAX_TITLE) : '';
     return {
       id: q.id, kind: q.kind, state: q.state, createdAt: q.createdAt, sessionId: q.sessionId,
-      text: q.kind === 'permission' || (q.kind === 'member' && q.of === 'permission') ? '' : digestText(q.ownerText, DIGEST_MAX_OWNER_TEXT),
+      text: q.kind === 'permission' || (q.kind === 'member' && q.of === 'permission') ? '' : digestText(shownQuestion(q.ownerText), DIGEST_MAX_OWNER_TEXT),
       // Who waits and on what: the phone names the row by the member, never by a session of this Super.
       ...(q.kind === 'member' && q.member ? { member: digestText(q.member, 64), ...(q.of ? { of: q.of } : {}) } : {}),
       // A refusal and a stall read differently from a sign-in card on the phone.
@@ -598,7 +611,7 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
     ...(d.parked === 'stop' || d.parked === 'limit' ? { parked: d.parked, ...(typeof d.parkedAt === 'number' ? { parkedAt: d.parkedAt } : {}) } : {}),
     ...(typeof d.child === 'string' && d.child ? { child: digestText(d.child, 80) } : {}),
   }));
-  const body = { pad, waiting, ownerBatches, mainBatches, names, owed };
+  const body = { pad, waiting, ownerBatches, mainBatches, names, owed, later: laterRows };
   return { ...body, key: fnv(JSON.stringify(body)) };
 }
 
@@ -640,5 +653,5 @@ export function superDigestFor(contextRoot: string, state: SuperDigestSource, re
 
 /** The `_meta` frame carrying `d` to a phone mirror. */
 export function superDigestFrame(d: SuperDigest): string {
-  return JSON.stringify({ type: '_meta', subtype: 'super_digest', pad: d.pad, waiting: d.waiting, ownerBatches: d.ownerBatches, mainBatches: d.mainBatches, names: d.names, owed: d.owed, key: d.key });
+  return JSON.stringify({ type: '_meta', subtype: 'super_digest', pad: d.pad, waiting: d.waiting, ownerBatches: d.ownerBatches, mainBatches: d.mainBatches, names: d.names, owed: d.owed, later: d.later, key: d.key });
 }

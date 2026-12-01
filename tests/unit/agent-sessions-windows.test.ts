@@ -243,6 +243,25 @@ describe('roster windows: the phone and the drawer', () => {
     expect([...r.body().memberHeld].sort()).toEqual([memberChat, helper, former].sort());
     expect(r.body()).toMatchObject({ tabs: 1, perWindow: [{ id: 'main', tabs: 1 }] });
   });
+
+  // Field 2026-11-29: after a reopen whose server was still reconnecting, the summary poll had no
+  // answer and every member helper restored into a chat window. The roster read itself carries the
+  // held list, so the tabs and the rule that homes them arrive together.
+  it('the full GET carries every session a member Super holds beside the tabs', async () => {
+    const memberChat = uuid(31);
+    const helper = uuid(32);
+    await writeSuper(contextRoot, 'm:ada', (s) => {
+      s.session = memberChat;
+      s.enabled = true;
+      s.children[helper] = { sessionId: helper, brief: 'Helper of ada', adopted: false, startedAt: 1 };
+    });
+    await put({ windows: [{ id: 'main', name: 'Chat' }], sessions: [tab('Mine', { sessionId: uuid(30), window: 'main' }), tab('Helper of ada', { sessionId: helper, window: 'main' })], chatPermissionMode: 'auto' });
+    const r = res();
+    await handleAgentSessionsGet({ url: '/api/agent/sessions' } as IncomingMessage, r.res, {}, contextRoot, home);
+    expect([...r.body().memberHeld].sort()).toEqual([memberChat, helper].sort());
+    // The tab itself is still restored (a view hides it, the roster keeps it running).
+    expect(r.body().sessions.map((m: { title: string }) => m.title)).toEqual(['Mine', 'Helper of ada']);
+  });
 });
 
 describe('roster windows: 40 tabs at their worst still save', () => {

@@ -4,6 +4,7 @@ import { useApi } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { googleAccountLabel, useToolAccounts, type ToolAccountWire } from '../../hooks/useAgentCapabilities';
 import { Bar, ageLabel, fmtLeft, resetLabel } from './ClaudeAccounts';
+import { AccountModelsLine } from './AccountModelsLine';
 import './ClaudeAccounts.css';
 
 /**
@@ -34,7 +35,8 @@ function planLabel(plan: string): string {
   return p.charAt(0).toUpperCase() + p.slice(1);
 }
 
-export function CodexAccounts({ tool = 'codex' }: { tool?: 'codex' | 'antigravity' } = {}) {
+/** Any tool with accounts of its own, by its wire id (`/api/agent-runtime/tools`). */
+export function CodexAccounts({ tool = 'codex' }: { tool?: string } = {}) {
   const api = useApi();
   const qc = useQueryClient();
   const { t: translate } = useI18n();
@@ -160,6 +162,7 @@ export function CodexAccounts({ tool = 'codex' }: { tool?: 'codex' | 'antigravit
                       )}
                     </div>
                     {!signedOut && <p className={`dc-acct-age${age.stale ? ' is-stale' : ''}`}>{refreshing ? t('settings.codexAccounts.reading') : age.text}</p>}
+                    {!signedOut && <AccountModelsLine tool={tool} accountId={a.id} />}
                   </div>
                   <div className="dc-acct-side">
                     <div className="dc-acct-move">

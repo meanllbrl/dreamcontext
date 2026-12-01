@@ -16,7 +16,8 @@ import { resetPhoneMediaRoots } from '../lib/handsfree/mac/phone-media-roots.js'
  * session counts.
  *
  * One chokepoint on purpose: `isLoopback` (agent-spawn-shared.ts), `isLoopbackPeer`
- * (network-auth.ts) and `isAgentRequest` (desktop.ts) all route through {@link isPhoneSocket}.
+ * (network-auth.ts) and `isAgentRequest` (desktop.ts) all route through {@link isPhoneSocket},
+ * and through {@link isShareSocket} for a live-link share listener (never loopback either).
  */
 
 const phoneSockets = new WeakSet<object>();
@@ -30,6 +31,28 @@ export function markPhoneSocket(socket: object): void {
 export function isPhoneSocket(req: { socket?: object | null } | null | undefined): boolean {
   const s = req?.socket;
   return !!s && phoneSockets.has(s);
+}
+
+// ─── Live-link share sockets (shares/listener.ts) ───────────────────────────
+
+const shareSockets = new WeakSet<object>();
+
+/** A live-link share listener's `connection` handler: every socket it accepts is a share socket.
+ *  cloudflared dials it from 127.0.0.1, but its client is whoever holds the link. */
+export function markShareSocket(socket: object): void {
+  shareSockets.add(socket);
+}
+
+/** True when the request (or WS upgrade) arrived on a live-link share listener. */
+export function isShareSocket(req: { socket?: object | null } | null | undefined): boolean {
+  const s = req?.socket;
+  return !!s && shareSockets.has(s);
+}
+
+/** A socket whose 127.0.0.1 peer is a tunnel, never this machine: a phone or a share socket.
+ *  Every loopback trust check refuses it. */
+export function isTunnelSocket(req: { socket?: object | null } | null | undefined): boolean {
+  return isPhoneSocket(req) || isShareSocket(req);
 }
 
 export type RequestSurface = 'desktop' | 'tailnet' | 'mac-phone';
@@ -62,6 +85,26 @@ export function isMacOriginAllowed(req: IncomingMessage): boolean {
   return publicOrigin !== null && typeof origin === 'string' && origin === publicOrigin;
 }
 
+// ─── The host mode (the login page and the manifest branch on it, C5) ─────────
+
+let hostMode: 'quick' | 'fixed' | 'lease' | null = null;
+
+/** Set by the Mac session once its address is known; null at Return. `fixed` (own domain) and
+ *  `lease` (dreamcontext.app) are FIXED hosts: an installable app and a manifest token there;
+ *  a quick host gets neither. */
+export function setMacHostMode(mode: 'quick' | 'fixed' | 'lease' | null): void {
+  hostMode = mode;
+}
+
+export function macHostMode(): 'quick' | 'fixed' | 'lease' | null {
+  return hostMode;
+}
+
+/** The phone is on a host that survives Returns (an own domain or the dreamcontext.app lease). */
+export function macOnFixedHost(): boolean {
+  return hostMode === 'fixed' || hostMode === 'lease';
+}
+
 // ─── The reachability probe's per-start value ───────────────────────────────
 
 let probeNonce: string | null = null;
@@ -75,13 +118,13 @@ export function macProbeNonce(): string | null {
   return probeNonce;
 }
 
-// ─── The exposed projects (chosen at start) ─────────────────────────────────
+// ─── The exposed projects (every registered project at start, D18) ─────────────────────────
 
 let exposedVaults: readonly string[] = [];
 let exposedEpoch = 0;
 
-/** Set per start (Mac session): the registered names of the projects the owner chose. The phone
- *  sees and reaches only these; an empty list (Mac mode off) exposes nothing. */
+/** Set per start (Mac session): the registered names of the exposed projects (every registered
+ *  project whose folder exists, or the CLI's narrowing). The phone sees and reaches only these; an empty list (Mac mode off) exposes nothing. */
 export function setMacExposedVaults(names: readonly string[]): void {
   exposedVaults = Object.freeze([...new Set(names)]);
   // A start re-reads every project's worktrees (one may have been added since the last run).

@@ -145,8 +145,12 @@ sürüm var." and "Güncellemeyi yayınla", which hands you the same job as Shar
   says it, or owner/repo, or the link), one step, no preview first and no trial runs: the card it
   prints goes in your reply, and his one tap installs it right here, even when he already asked for
   it in words (his words never stand in for the tap). An invitation not accepted yet needs nothing
-  else: the same tap accepts it, reads the content, and installs; if the content has an MCP server,
-  a risky action or a package problem, nothing is installed and a second card shows exactly that.
+  else: the same tap accepts it, reads the content, and installs (owner, 2026-11-26: "Kalksın,
+  kullanım anındaki onay yeter"): an MCP server or a risky action opens no second card. Each asks
+  him at use instead: an app installed from someone else reaches none of his MCP servers (store,
+  machine or project) until he approves that server for it on its Apps card ("needs your approval
+  in the notch"), and a risky action asks every time. Only what can never install (a gate block,
+  a package problem) stops it, and nothing is installed then.
   Several apps with that name, or one from an unknown inviter: the command lists them and opens
   nothing; ask him which, or install by owner/repo (the card warns). Already installed: it says so.
   The preview alone (`apps install <name>` with no flag) is for "what is this app?".
@@ -169,8 +173,12 @@ asks how to come in (Merge, Keep my changes aside, Make it my own copy) instead 
 card on the app's page in Apps (the page also checks when it opens). Never pull, fetch, merge or
 copy the original's code yourself, and neither does the app's own assistant: that skips every gate
 below. An update is applied by the owner's click or his Onayla on your `apps update <slug> --ask`
-card; any change to the manifest is a line on that card. Auto-update is off unless he turns it on for that app (never for a
-public app), and applies only to an unchanged copy with an unchanged manifest. "Make it my own
+card; a manifest change that widens what the app may do (a new MCP server, schedule, action that
+changes something or stops needing a card, another assistant driving the chat, backend, shared data
+path or a dropped personal carve-out) is a line on that card and asks
+him again; anything else (a new name, icon, settings template, a removed permission) does not.
+Auto-update is off unless he turns it on for that app (never for a
+public app), and applies only to an unchanged copy whose manifest widens nothing. "Make it my own
 copy" stops updates for good. A copy can be published again only if its licence allows (MIT and
 the like), under the new owner's name, with "Derived from <repo>" in its README.
 

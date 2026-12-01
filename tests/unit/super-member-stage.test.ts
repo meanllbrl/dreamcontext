@@ -18,6 +18,7 @@ import { applyLayoutPatch } from '../../dashboard/src/components/sleepy/super/su
 import { memberHelpersOf, teamChainOf, teamRequestsOf } from '../../dashboard/src/lib/superTypes';
 import { helperMeta, helperStatusKind, shortModel } from '../../dashboard/src/components/sleepy/super/TeamHelpers';
 import { COLD_RETRY_MS, PHONE_MIRROR_WAIT_MS, coldRetryAt, coldWaiting, memberMirrorVerdict, memberPlaceholderState, memberRoutineQuestions, newRoutineCardId, phoneMemberOpen } from '../../dashboard/src/components/sleepy/super/memberStageModel';
+import { heldUntilPolled } from '../../dashboard/src/components/sleepy/super/useMemberSummaries';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', '..', p), 'utf-8');
 const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
@@ -216,17 +217,30 @@ describe("the stage's head is the member's (AC2)", () => {
   const parts = src('dashboard/src/components/sleepy/super/MemberStage.tsx');
   it('the surface names its super; a member passes its own head; main\'s head is unchanged', () => {
     expect(stage).toMatch(/data-super-id=\{member \? `m:\$\{member\.slug\}` : 'main'\}/);
-    expect(stage).toMatch(/who=\{member \? <MemberStageHead info=\{member\} spawn=\{member\.spawn\} \/> : undefined\}/);
+    expect(stage).toContain('who={member ? <MemberStageHead info={member} onName={props.page ? openMemberProfile : undefined} /> : undefined}');
+    // Profile is a row of the member's ⋯ and a press on its name: the panel opens on Profile (plan ekip-penceresi-v2, C4).
+    expect(stage).toContain('onProfile={member ? openMemberProfile : undefined}');
     expect(stage).toMatch(/\{who \?\? \(\s*<>\s*<BrandMark size=\{28\} \/>/);
   });
-  it('name, photo, model, subtitle, Profil, the Claude-only note and the project chip', () => {
+  it('name and photo in the chat head; model and the Claude-only note in the panel head; a global member: its project first and the Global chip, no switcher', () => {
     expect(parts).toContain('data-testid="super-member-name"');
     expect(parts).toMatch(/<AgentAvatar of="agent" slug=\{info\.slug\}/);
-    expect(parts).toMatch(/t\('superStage\.member\.subtitle'\)/);
-    expect(parts).toMatch(/onClick=\{\(\) => requestManageMembers\(\{ slug: info\.slug \}\)\}/);
-    expect(parts).toMatch(/t\('superStage\.member\.claudeOnly'\)/);
-    expect(parts).toContain('data-testid="member-project-chip"');
+    expect(parts).not.toContain('data-testid="super-member-profile"');
+    expect(parts).not.toContain('data-testid="super-member-model"');
+    const panel = src('dashboard/src/components/sleepy/super/MemberPanel.tsx');
+    expect(panel).toMatch(/t\('superStage\.member\.claudeOnly'\)/);
+    // The model lives in Profile's chip now (plan uye-profil A); the head shows name and role.
+    expect(panel).toContain('memberNameParts(agent?.title, info.slug)');
+    expect(parts).toContain('data-testid="super-member-project"');
+    expect(parts).toContain('data-testid="super-member-global"');
+    // The project name comes before the face; no select, no job line in the head.
+    expect(parts.indexOf('data-testid="super-member-project"')).toBeLessThan(parts.indexOf('<AgentAvatar of="agent" slug={info.slug}'));
+    const head = parts.slice(parts.indexOf('export function MemberStageHead'), parts.indexOf('export function MemberApprovalBand'));
+    expect(head).not.toContain('<select');
+    expect(head).not.toContain("superStage.member.subtitle");
+    expect(head).not.toContain('member-project-chip');
     expect(parts).toContain('data-testid="member-agenda-tasks"');
+    expect(src('dashboard/src/components/sleepy/super/MemberPanel.tsx')).toContain('data-testid="member-agenda-tasks"');
   });
   it('the member\'s composer asks "<name> ne yapsın?"', () => {
     expect(surface).toMatch(/idlePlaceholder=\{cs\.mode === 'super' \|\| memberMirrorsRef\.current\.has\(cs\.claudeId\) \? superPlaceholderFor\(cs\) : undefined\}/);
@@ -252,9 +266,12 @@ describe('observed run fixes (super-members.mjs)', () => {
     const v = memberPlaceholderState('acme');
     expect(v).not.toBeNull();
     expect(v).toMatchObject({ vault: 'acme', session: null, enabled: true, queue: [], children: {} });
-    // Its own three cards stand on it (plan r4 G3): an off member is turned on from its stage.
-    expect(v!.containers.map((c) => [c.kind, c.ref, c.place])).toEqual([['member', 'routines', 'float'], ['member', 'instructions', 'float'], ['member', 'settings', 'others']]);
-    expect(surface).toMatch(/const stageView = superState \?\? memberPlaceholder;/);
+    // Its own cards stand on it (plan r4 G3): an off member is turned on from its stage. The
+    // Scorecard (plan uye-karnesi C7) floats medium, after the three.
+    expect(v!.containers.map((c) => [c.kind, c.ref, c.place])).toEqual([['member', 'routines', 'float'], ['member', 'instructions', 'float'], ['member', 'settings', 'others'], ['member', 'scorecard', 'float']]);
+    // A live member record lacking a newer card draws it at its default (plan uye-karnesi C7).
+    expect(surface).toMatch(/const memberStageState = useMemo\(\(\) => withMissingMemberCards\(superState, memberOf\(activeSuperId\) !== null\)/);
+    expect(surface).toMatch(/const stageView = memberStageState \?\? memberPlaceholder;/);
     expect(surface).toMatch(/const handedOver = superView === 'super' && !!stageView && !isMobile;/);
     expect(surface).toMatch(/\{handedOver && stageView && \(\s*<SuperSurface/);
     // The placeholder is a view only: never written to the record store.
@@ -270,10 +287,13 @@ describe('observed run fixes (super-members.mjs)', () => {
         { id: 'w1', kind: 'web', ref: 'https://example.com', shape: 'square', place: 'float' },
       ] as never,
     });
-    expect(saved!.containers.map((c) => [c.ref, c.place])).toEqual([['routines', 'others'], ['settings', 'float']]);
+    // The saved cards where he left them, first and untouched; a card the record lacks (a newer
+    // build's, plan uye-karnesi C7) is drawn after them at its default.
+    expect(saved!.containers.map((c) => [c.ref, c.place])).toEqual([['routines', 'others'], ['settings', 'float'], ['instructions', 'float'], ['scorecard', 'float']]);
     expect(saved!.containers[0]).toMatchObject({ shape: 'tall', size: 'wide' });
+    expect(saved!.containers[1]).toMatchObject({ pos: { x: 0.4, y: 0.2 } });
     // No record (never born): the defaults.
-    expect(memberPlaceholderState('acme', null)!.containers).toHaveLength(3);
+    expect(memberPlaceholderState('acme', null)!.containers).toHaveLength(4);
     // The surface reads the record on an off or unapproved refusal, and only draws it.
     expect(surface).toMatch(/if \(refusal === 'off' \|\| refusal === 'unapproved'\) \{\s*const saved = await fetchSuperState\(scopedApi, sid\);/);
     expect(surface).toMatch(/memberPlaceholderState\(vault \?\? '', memberSaved\?\.slug === slug \? memberSaved\.state : null\)/);
@@ -326,7 +346,14 @@ describe('observed run fixes (super-members.mjs)', () => {
     const css = src('dashboard/src/components/sleepy/super/TaskStrip.css');
     expect(css).toMatch(/\.super-member-head \{[^}]*flex: 1 1 0;[^}]*overflow: hidden;/);
     expect(css).toMatch(/\.super-centre-head:has\(\.super-member-head\) \.super-head-more,\s*\.super-centre-head:has\(\.super-member-head\) \.super-agenda-open \{ flex: none; \}/);
-    expect(css).toMatch(/@container super-centre \(max-width: 559px\) \{[^}]*\.super-member-model \{ display: none; \}/);
+    // The model chip gives way first (719), then the Global chip (559); the project name never.
+    expect(css).toMatch(/@container super-centre \(max-width: 719px\) \{[^}]*\.super-member-note,\s*\.super-member-head \.super-member-model \{ display: none; \}/);
+    expect(css).toMatch(/@container super-centre \(max-width: 559px\) \{[^}]*\.super-member-global:not\(\.super-member-noproject\) \{ display: none; \}/);
+    // "No project" (the Global chat's only project cue) never hides by width: it shrinks.
+    expect(css).toMatch(/\.super-member-head > \.super-member-noproject \{[^}]*display: inline-block;[^}]*text-overflow: ellipsis;/);
+    // The project name never hides (owner 2026-11-17): capped and cut, never display:none.
+    expect(css).toMatch(/\.super-member-head > \.super-member-project \{ flex: 0 1 auto; max-width: 35%;/);
+    expect(css).not.toMatch(/\.super-member-project[^{]*\{[^}]*display: none/);
   });
 
   it('the phone opens a member\'s Super conversation as its mirror, or says why it cannot', async () => {
@@ -361,8 +388,10 @@ describe('end review fixes', () => {
   it('M2: main\'s row, marks, dock and questions stay main\'s while a member\'s stage shows', () => {
     expect(surface).toMatch(/const superOn = !!mainSuperState\?\.enabled;/);
     expect(surface).toMatch(/const superMarks = superRowMarks\(mainSuperState, windowed \? childLiveKind : undefined\);/);
-    expect(surface).toMatch(/const dockOn = superDockOn\(\{[^\n]*enabled: activeSuperId === MAIN_SUPER \? superState\?\.enabled : false,/);
-    expect(surface).toMatch(/if \(!expanded && activeSuperIdRef\.current !== MAIN_SUPER\) setActiveSuperId\(MAIN_SUPER\);/);
+    // The dock shows main or the member a page held there, never another member (tahta-uye-sohbet M2).
+    expect(surface).toMatch(/const dockOn = superDockOn\(\{[^\n]*enabled: superState\?\.enabled,[^\n]*active: activeSuperId, hold: dockMemberHold \}\);/);
+    expect(surface).toMatch(/const next = dockActiveSuper\(\{ expanded, dockOpen, activeSuperId, dockMemberHold \}\);/);
+    expect(surface).toMatch(/if \(next\.activeSuperId !== activeSuperId\) setActiveSuperId\(next\.activeSuperId as SuperId\);/);
     // Main's questions (and so its unread in ChatPane) are put back right after the active super's publish.
     const pub = surface.indexOf('publishSuperQuestions(\n      superQuestionSid,');
     const main = surface.indexOf('publishSuperQuestions(\n      mainQuestionSid,');
@@ -408,8 +437,8 @@ describe('end review fixes', () => {
     expect(src('dashboard/src/components/sleepy/super/useMemberSummaries.ts')).toMatch(/refetchIntervalInBackground: true,/);
   });
 
-  it('M4 (chip): switching project queues the member intent for that vault, no timer', () => {
-    expect(surface).toMatch(/windowChrome\.queueDrawerIntent\(to, \{ kind: 'member', slug: stageMember, title,/);
+  it('the head has no project switch (owner 2026-11-17): another project opens a member from its own Ekip list', () => {
+    expect(surface).not.toMatch(/onSwitchProject|otherProjects/);
     expect(surface).not.toMatch(/setTimeout\(\(\) => requestOpenAgents/);
   });
 
@@ -434,7 +463,7 @@ describe('end review fixes', () => {
   });
 
   it('M6: Esc closes "Üyeleri yönet", the Ekip list or an agent\'s Edit dialog, never the member\'s stage under it', () => {
-    expect(surface).toMatch(/if \(document\.querySelector\('\.mm-scrim, \.ns-team-list, \.aid-scrim, \.app-popup-scrim'\)\) return;/);
+    expect(surface).toMatch(/if \(document\.querySelector\('\.tw-window, \.ns-team-list, \.aid-scrim, \.app-popup-scrim'\)\) return;/);
   });
 });
 
@@ -505,7 +534,7 @@ describe('the phone mirror and the task strip look right (observed run 3)', () =
   });
   it('the task strip takes its own room above the chat: in flow, and the chat is re-pinned when it grows', () => {
     const stage = src('dashboard/src/components/sleepy/super/SuperSurface.tsx');
-    expect(stage).toMatch(/<div className="super-member-top" ref=\{memberTopRef\} data-testid="super-member-top">/);
+    expect(stage).toMatch(/<div className="super-member-top" ref=\{memberTopRef\} data-testid="super-member-top" data-alone=/);
     expect(stage).toMatch(/const ro = new ResizeObserver\(\(\) => \{[\s\S]{0,120}slotsChangedRef\.current\(\);/);
     const css = src('dashboard/src/components/sleepy/super/TaskStrip.css');
     expect(css).toMatch(/\.super-member-top \{[^}]*flex: none;/);
@@ -691,7 +720,22 @@ describe("main's member card shows the member's helpers for ITS job (owner 2026-
 
 describe('a member\'s sessions are never a chat-window tab (field 2026-11-18)', () => {
   it('the window homes every session the server says a member Super holds', () => {
-    expect(surface).toMatch(/const memberHeld = useMemberHeldSessions\(scopedApi, vault,/);
+    expect(surface).toMatch(/const memberHeldPolled = useMemberHeldSessions\(scopedApi, vault,/);
+    expect(surface).toMatch(/const memberHeld = heldUntilPolled\(memberHeldPolled, rosterHeld\);/);
     expect(surface).toMatch(/for \(const id of memberHeld\) ids\.add\(id\);/);
+  });
+
+  // Field 2026-11-29: a reopen restored the tabs while the summary poll had no answer yet (the
+  // server was reconnecting): the roster read's own list homes them until the poll answers.
+  it('the roster read seeds the held list in the same pass that restores the tabs', () => {
+    expect(surface).toMatch(/rosterGenRef\.current = generationOf\(res\);\n(?:\s+\/\/.*\n)*\s+if \(!cancelled && !isMacPhoneSurface\(\)\) setRosterHeld\(readMemberHeld\(res\)\);/);
+  });
+
+  it('the poll wins once it answers; before that the roster\'s list holds', () => {
+    const roster = ['a', 'b'];
+    expect(heldUntilPolled(null, roster)).toBe(roster);
+    const polled = ['c'];
+    expect(heldUntilPolled(polled, roster)).toBe(polled);
+    expect(heldUntilPolled([], roster)).toEqual([]);
   });
 });

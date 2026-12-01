@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { applyClaudeAutoMemory } from '../../src/lib/claude-settings.js';
+import { applyClaudeAutoMemory, applyHandsfreeDenyRules, HANDSFREE_DENY_RULES } from '../../src/lib/claude-settings.js';
 import {
   readSetupConfig,
   updateSetupConfig,
@@ -20,6 +20,36 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(projectRoot, { recursive: true, force: true });
+});
+
+// ─── applyHandsfreeDenyRules (D12) ─────────────────────────────────────────────
+
+describe('applyHandsfreeDenyRules', () => {
+  it('adds Read and Edit deny rules for the store, creating the file', () => {
+    expect(applyHandsfreeDenyRules(projectRoot)).toBe('added');
+    expect(readSettings().permissions.deny).toEqual([...HANDSFREE_DENY_RULES]);
+    expect(HANDSFREE_DENY_RULES).toEqual(['Read(~/.dreamcontext/handsfree-mac/**)', 'Edit(~/.dreamcontext/handsfree-mac/**)']);
+  });
+
+  it('merges: keeps the user\'s own rules and other keys, idempotent', () => {
+    mkdirSync(join(projectRoot, '.claude'), { recursive: true });
+    writeFileSync(settingsPath(), JSON.stringify({ hooks: { X: [] }, permissions: { allow: ['Bash(ls)'], deny: ['Read(./.env)', HANDSFREE_DENY_RULES[0]] } }));
+    expect(applyHandsfreeDenyRules(projectRoot)).toBe('added');
+    const s = readSettings();
+    expect(s.hooks).toEqual({ X: [] });
+    expect(s.permissions.allow).toEqual(['Bash(ls)']);
+    expect(s.permissions.deny).toEqual(['Read(./.env)', HANDSFREE_DENY_RULES[0], HANDSFREE_DENY_RULES[1]]);
+    expect(applyHandsfreeDenyRules(projectRoot)).toBe('unchanged');
+  });
+
+  it('refuses, writing nothing, when the file does not parse or has the wrong shape', () => {
+    mkdirSync(join(projectRoot, '.claude'), { recursive: true });
+    for (const body of ['{ not json', '[]', JSON.stringify({ permissions: [] }), JSON.stringify({ permissions: { deny: 'x' } }), JSON.stringify({ permissions: { deny: [1] } })]) {
+      writeFileSync(settingsPath(), body);
+      expect(applyHandsfreeDenyRules(projectRoot), body).toBe('unparseable');
+      expect(readFileSync(settingsPath(), 'utf-8')).toBe(body);
+    }
+  });
 });
 
 // ─── applyClaudeAutoMemory ─────────────────────────────────────────────────────

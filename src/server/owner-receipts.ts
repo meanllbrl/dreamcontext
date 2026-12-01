@@ -394,7 +394,9 @@ export interface OwnerCardLookup {
   superSession: string;
 }
 export type OwnerCardLookupFn = (postingSession: string, cardRef: string) => OwnerCardLookup | null;
-export type OwnerItemCloser = (lookup: OwnerCardLookup, by: 'not_needed') => Promise<boolean>;
+/** true: closed now. false: the item was already handled (a real "already dealt with"). 'failed': the
+ *  close itself did not work (nothing to close with, the item is gone, the answer was refused). */
+export type OwnerItemCloser = (lookup: OwnerCardLookup, by: 'not_needed') => Promise<boolean | 'failed'>;
 
 let lookup: OwnerCardLookupFn | null = null;
 let itemCloser: OwnerItemCloser | null = null;
@@ -418,11 +420,20 @@ export function registerOwnerItemCloser(fn: OwnerItemCloser): () => void {
   return () => { if (itemCloser === fn) itemCloser = null; };
 }
 
-/** Close the owner item a card stands for (Not needed, an owner-proven action). False when
- *  nothing is registered or it did not close. */
+/** Close the owner item a card stands for (Not needed, an owner-proven action). Three outcomes:
+ *  closed, already handled (the item was closed before), or failed (nothing registered, the closer
+ *  threw or could not close it): a failure is never told as "already dealt with". */
+export async function closeOwnerItemOutcome(l: OwnerCardLookup, by: 'not_needed'): Promise<'closed' | 'already_answered' | 'failed'> {
+  if (!itemCloser) return 'failed';
+  try {
+    const r = await itemCloser(l, by);
+    return r === true ? 'closed' : r === false ? 'already_answered' : 'failed';
+  } catch { return 'failed'; }
+}
+
+/** The same, as one bool for the callers that only need "did it close" (Telegram). */
 export async function closeOwnerItemForCard(l: OwnerCardLookup, by: 'not_needed'): Promise<boolean> {
-  if (!itemCloser) return false;
-  try { return await itemCloser(l, by); } catch { return false; }
+  return (await closeOwnerItemOutcome(l, by)) === 'closed';
 }
 
 /** Tests only: a server restart (a new boot key; full forms and notice memory gone). */

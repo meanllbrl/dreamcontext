@@ -18,6 +18,7 @@ import {
   copyBlobAsImage, printStandalone, measureStandalone,
 } from './htmlExport';
 import { useFrameSelection } from './SelectionBar';
+import { Orb } from '../../core/Orb';
 import './HtmlView.css';
 import { useInAppChat } from './appChatContext';
 import { ModelHtmlOff } from './ModelHtmlOff';
@@ -482,9 +483,7 @@ export function HtmlPending({ partial }: { partial: string }) {
   return (
     <div className="chat-htmlview chat-htmlpending" style={{ minHeight: HTML_PENDING_HEIGHT }}>
       <p className="chat-htmlpending-head">
-        <span className="chat-htmlpending-dots" aria-hidden>
-          <span /><span /><span />
-        </span>
+        <Orb className="chat-htmlpending-orb" />
         {/* The one thing announced, once. The outline below is aria-hidden: it changes every
             few hundred milliseconds, and a live region that re-reads a growing list of
             headings is worse than silence — the finished block announces itself. */}

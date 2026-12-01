@@ -105,7 +105,8 @@ function userFrames(child: FakeChild): string[][] {
   return child.stdin.write.mock.calls
     .map(([chunk]) => { try { return JSON.parse(String(chunk)); } catch { return null; } })
     .filter((f) => f?.type === 'user')
-    .map((f) => (f.message.content as Array<{ text: string }>).map((b) => b.text));
+    // The `<dc-browser>` note (chat-browser-note) is its own block; these tests pin the others.
+    .map((f) => (f.message.content as Array<{ text: string }>).map((b) => b.text).filter((t) => !t.startsWith('<dc-browser')));
 }
 const owner = (ws: FakeWs, text: string) => ws.emit('message', JSON.stringify({ type: 'user', text }));
 const result = (child: FakeChild) => child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'result' })}\n`));

@@ -21,10 +21,10 @@
   font-family: var(--font-family-text);
   /* Read by chat/cards.css's survey/permission/sub-agent cards (rule 7 — one consistent
      generous width for every interactive card). */
-  --chat-card-width: min(680px, 100%);
+  --chat-card-width: min(var(--chat-column), 100%);
   /* The transcript's measure: full-width organisms (tool cards, assistant answers)
      stretch to it so long lines stay readable on a wide pane. */
-  --chat-line-width: min(960px, 100%);
+  --chat-line-width: min(var(--chat-column), 100%);
   /* The tallest a clip may play inline (cards.css `.chat-md-video`). A token so a surface that
      sizes a clip from its aspect (the agents channel) caps it at the same height. */
   --chat-media-max-h: 460px;
@@ -64,8 +64,11 @@
    `--council-live-edge` / `--chat-quest-edge` are published by the bars' own CSS files (a
    finished bar re-publishes its edge on itself, so the border turns with the win).
    The two quest bars hold the rail map (48px) in 7px of padding and a 1px edge: 64px, the
-   rail's ceiling. Keep vertical padding plus border at 16px or less. */
-.chat-live-rail .goal-live-bar,
+   rail's ceiling. Keep vertical padding plus border at 16px or less. The goal bar's own
+   `[data-variant='rail']` padding has the same weight as a plain `.chat-live-rail .goal-live-bar`,
+   so which one won hung on the bundle's CSS order (66px when GoalLivePanel.css came later);
+   `[data-variant]` makes this rule win in any order. */
+.chat-live-rail .goal-live-bar[data-variant],
 .chat-live-rail .chat-quest-bar,
 .chat-live-rail .council-live-bar {
   padding: 7px 11px;
@@ -134,12 +137,19 @@
      view by roughly twice what it should. One or the other, and ours is the one that also
      keeps the stick-to-bottom bookkeeping consistent. */
   overflow-anchor: none;
+  /* Named for what sits inside it and must know the pane's width (the user bar, molecules.css). */
+  container: chat-transcript / inline-size;
 }
 /* The content column, and the ONE element the pane's ResizeObserver can watch for content
    height (the scroller's own box never changes when its content grows). `flex: 1 0 auto`
    makes it fill a short transcript so the empty state's `margin: auto` still centres. */
 .chat-scroll-inner {
   flex: 1 0 auto;
+  /* The reading column: centred, capped; narrows with the pane. Wide content scrolls inside it. */
+  width: 100%;
+  max-width: var(--chat-column);
+  margin-inline: auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -342,6 +352,8 @@
 }
 /* A routine run in a member's conversation (aiteam/RunFoot.tsx): what opens under its last row. */
 .run-foot { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-1) 0 var(--space-3); min-width: 0; }
+/* A finished run past its rating window, with no document: nothing under it, and no gap. */
+.run-foot:empty { display: none; }
 /* A run's answer with no session to show (a team card's previous run): prose in the flow, no box of its own. */
 .run-report { padding: 0 var(--space-3); min-width: 0; overflow-wrap: anywhere; }
 .run-view-note { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) 0; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }

@@ -13,6 +13,10 @@
  * page block and its selection, the working pill, the outline, the bubble's one chip, both gone
  * when the work ends), and right-click on the Boards list; plus the phone at 390.
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
+ * Intent changed (task tahtada-ajanla-calisma): selectors moved to board-composer and the card; result-line checks moved into wb-board-chat.mjs
+ * (the corner pill is drawn on a ready board again, lifted clear of the box; a Super send opens
+ * the Super's window and marks its spot with the purple dot; the selection chip is the element
+ * chips in the words, framed on the canvas).
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -190,14 +194,17 @@ async function main() {
   const dock = page.locator('[data-testid="super-dock"]');
   const pill = dock.locator('[data-testid="super-dock-pill"]');
   const win = dock.locator('[data-testid="super-dock-window"]');
-  const field = page.locator('[data-testid="board-super-field"]');
-  const input = field.locator('.bsf-input');
-  const selChip = page.locator('[data-testid="board-super-sel"]');
+  const field = page.locator('[data-testid="board-composer"]');
+  const input = field.locator('textarea').first();
+  // What the owner picks drops a chip into the words; the canvas draws no frame of its own for it
+  // (owner 27 Nov: "seçtiklerim bu şekilde gözükmemeli").
+  const chipFrames = page.locator('[data-testid="board-chip-frame"]');
+  const fieldChips = field.locator('mark[data-ref-id]');
   const outline = page.locator('[data-testid="board-work-outline"]');
-  const workingPill = page.locator('[data-testid="board-super-working"]');
+  const dot = page.locator('[data-testid="board-super-dot"]');
   // The new shell (the default, and what the owner sees): its rail buttons are `ns-rail-<page>`.
   const nav = async (pageId) => {
-    await page.getByTestId(`ns-rail-${pageId}`).first().click();
+    await page.locator(`[data-testid="ns-tab-${pageId}"], [data-testid="ns-rail-${pageId}"]`).first().click();
     await page.waitForTimeout(700);
   };
   const shotPair = async (name) => {
@@ -241,9 +248,15 @@ async function main() {
     await page.locator('.wbx .wbx-row-open', { hasText: 'Launch plan' }).first().click();
     ok('the board is open', await until(page, async () => (await sceneOf(page))?.elements.length >= 4, 15000));
     ok('no tabs row (criterion 1)', await page.locator('.wbp-bar, .wbt-tab').count() === 0);
-    ok('the field is drawn, the corner pill is not (criterion 4)', await until(page, async () => (await field.count()) === 1 && (await pill.count()) === 0, 10000));
+    ok('the box is drawn, and the corner pill too (criterion 8)', await until(page, async () => (await field.count()) === 1 && (await pill.count()) === 1, 10000));
+    const pillClear = async (tag) => {
+      const pb = await pill.boundingBox().catch(() => null);
+      const fb = await field.boundingBox().catch(() => null);
+      ok(`${tag}: pill drawn, data-lift=board, clear of the box`, !!pb && !!fb && (await dock.getAttribute('data-lift')) === 'board' && !overlaps(pb, fb), JSON.stringify({ pb, fb, lift: await dock.getAttribute('data-lift') }));
+    };
+    await pillClear('1440');
     ok('Excalidraw\'s help button is not drawn', await page.evaluate(() => [...document.querySelectorAll('.excalidraw .help-icon')].every((el) => el.getBoundingClientRect().width === 0)));
-    ok('"Saved" and "Agents" sit top-right (criterion 3)', await page.locator('.wbp-canvas .wbp-status').count() === 1 && await page.locator('.wbp-canvas .wbp-agent-toggle').count() === 1);
+    ok('"Saved" and "Sync" sit top-right (criterion 3)', await page.locator('.wbp-canvas .wbp-status').count() === 1 && await page.locator('.wbp-canvas .wbp-sync-btn').count() === 1);
     const measureField = async (tag) => {
       const fb = await field.boundingBox();
       const cb = await page.locator('.wbp-canvas').boundingBox();
@@ -253,8 +266,8 @@ async function main() {
       ok(`${tag}: clear of the zoom and undo controls`, controls.length > 0 && controls.every((r) => !overlaps(fb, r, 4)), JSON.stringify({ fb, controls }));
     };
     await measureField('1440');
-    await page.locator('[data-testid="board-super-mark"]').click();
-    ok('the field\'s Super mark opens the dock window (criterion 5)', await until(page, async () => (await win.count()) === 1, 6000));
+    await pill.click();
+    ok('the corner pill opens the dock window (criterion 8)', await until(page, async () => (await win.count()) === 1, 6000));
     for (const [w, h] of [[1440, 900], [1366, 768], [1024, 768]]) {
       await page.setViewportSize({ width: w, height: h });
       await page.waitForTimeout(600);
@@ -269,24 +282,23 @@ async function main() {
     await page.waitForTimeout(500);
     await measureField('1024');
     ok('1024: the field is back once the window closes', !!(await field.boundingBox()));
-    // Review r1: the save state and Agents stay inside the canvas and clickable at every width.
+    await pillClear('1024');
+    // Review r1: the save state and Sync stay inside the canvas and clickable at every width.
     for (const [w, h] of [[1024, 768], [1280, 800], [1440, 900]]) {
       await page.setViewportSize({ width: w, height: h });
       await page.waitForTimeout(600);
       const cb = await page.locator('.wbp-canvas').boundingBox();
-      const parts = await page.evaluate(() => [...document.querySelectorAll('.wbp-canvas .wbp-status, .wbp-canvas .wbp-agent-toggle')]
+      const parts = await page.evaluate(() => [...document.querySelectorAll('.wbp-canvas .wbp-status, .wbp-canvas .wbp-sync-btn')]
         .map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }));
-      ok(`${w}: "Saved" and "Agents" sit whole inside the canvas`, parts.length === 2 && parts.every((r) => r.width > 0 && r.x >= cb.x && r.x + r.width <= cb.x + cb.width + 0.5), JSON.stringify({ cb, parts }));
+      ok(`${w}: "Saved" and "Sync" sit whole inside the canvas`, parts.length === 2 && parts.every((r) => r.width > 0 && r.x >= cb.x && r.x + r.width <= cb.x + cb.width + 0.5), JSON.stringify({ cb, parts }));
     }
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.waitForTimeout(600);
-    await page.locator('.wbp-canvas .wbp-agent-toggle').click();
-    ok('1024: Agents opens the board agents panel', await until(page, async () => (await page.locator('.wb-agent-panel-head').count()) >= 1, 4000));
-    await page.locator('.wbp-canvas .wbp-agent-toggle').click();
+    ok('1024: no board agents panel or its toggle (retired 2026-11-18)', await page.locator('.wb-agent-panel-head, .wbp-agent-toggle').count() === 0);
     // Review r2: a page overlay never paints over Excalidraw's Library sidebar.
     {
       const aside = page.locator('[data-testid="wbp-controls-aside"]');
-      ok('1024: the save state and Agents stand aside in their own group', (await aside.count()) === 1);
+      ok('1024: the save state and Sync stand aside in their own group', (await aside.count()) === 1);
       const trigger = page.locator('.excalidraw .default-sidebar-trigger').first();
       const tb = await trigger.boundingBox().catch(() => null);
       const cb = await page.locator('.wbp-canvas').boundingBox();
@@ -322,7 +334,12 @@ async function main() {
       if (bb) await back.click();
       await page.waitForTimeout(500);
     }
-    ok('the pill stays hidden after the window closes', (await pill.count()) === 0 && (await field.count()) === 1);
+    for (const [w, h] of [[1280, 800], [1440, 900]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(600);
+      await pillClear(String(w));
+    }
+    ok('the pill and the box stay after the window closes', (await pill.count()) === 1 && (await field.count()) === 1);
     await shotPair('1-bos');
 
     console.log('── 2 one shape selected');
@@ -332,7 +349,7 @@ async function main() {
     const c = await centreOf(one.id);
     await page.mouse.click(c.x, c.y);
     ok('a click selects one element', await until(page, async () => (await sceneOf(page)).selected.length >= 1, 4000));
-    ok('…and the field shows its own selection chip, beside the board chip (criterion 6)', await until(page, async () => /^(Selected|Seçili): /.test((await selChip.innerText().catch(() => '')).trim()) && (await field.locator('.bsf-chip').count()) === 2, 4000), await selChip.innerText().catch(() => ''));
+    ok('…and it drops one element chip into the words, with no frame on the canvas (criterion 6)', await until(page, async () => (await fieldChips.count()) === 1, 4000) && (await chipFrames.count()) === 0, `${await fieldChips.count()} chips, ${await chipFrames.count()} frames`);
     await input.click();
     await input.fill('Make this one simpler');
     await page.keyboard.press('r');
@@ -343,17 +360,13 @@ async function main() {
     console.log('── 3 several selected');
     await page.mouse.click((await emptySpot()).x, (await emptySpot()).y);
     await page.keyboard.press('ControlOrMeta+a');
-    ok('select all: the chip counts every unit', await until(page, async () => new RegExp(`${units.length}`).test(await selChip.innerText().catch(() => '')), 4000), await selChip.innerText().catch(() => ''));
-    await page.locator('.bsf-chip-x').click();
-    ok('× clears the canvas selection, and the chip goes', await until(page, async () => (await sceneOf(page)).selected.length === 0 && (await selChip.count()) === 0, 4000));
-    await page.mouse.click((await emptySpot()).x, (await emptySpot()).y);
-    await page.keyboard.press('ControlOrMeta+a');
-    await until(page, async () => (await selChip.count()) === 1, 4000);
+    ok('select all: the units are chipped, no frame on the canvas', await until(page, async () => (await fieldChips.count()) >= 1, 4000) && (await chipFrames.count()) === 0, `${await fieldChips.count()} chips, ${await chipFrames.count()} frames`);
     await input.click();
-    await input.fill('BOARD-WORK turn these into 3 slides');
+    await input.press('End');
+    await input.pressSequentially(' BOARD-WORK turn these into 3 slides');
     await page.keyboard.press('Shift+Enter');
     ok('Shift+Enter is a newline, nothing sent', (await input.inputValue()).endsWith('\n') && !superFrames().some((f) => f.blocks.join('\n').includes('BOARD-WORK')));
-    await input.fill('BOARD-WORK turn these into 3 slides');
+    await page.keyboard.press('Backspace');
     await shotPair('3-coklu-secim');
 
     console.log('── 4 sent: the pill and the outline');
@@ -361,19 +374,18 @@ async function main() {
     await page.keyboard.press('Enter');
     ok('Enter sends it to the Super, once', await until(page, async () => superFrames().filter((f) => f.blocks.join('\n').includes('BOARD-WORK')).length === 1, 20000));
     const sent = superFrames().find((f) => f.blocks.join('\n').includes('BOARD-WORK'))?.blocks.join('\n') ?? '';
-    ok('the frame is the words, a blank line, the page block with board, sel, box, ids (criterion 8)', new RegExp(`^BOARD-WORK turn these into 3 slides\\n\\n\\[On page whiteboards board=launch-plan sel=${units.length} box=-?\\d+,-?\\d+,\\d+,\\d+ ids=[A-Za-z0-9_,-]+\\](\\n<owner-msg |$)`).test(sent), JSON.stringify(sent));
+    ok('the frame is the words, then the page block with board, sel, box, ids', sent.includes('BOARD-WORK turn these into 3 slides') && new RegExp(`\\n\\n\\[On page whiteboards board=launch-plan sel=${units.length} box=-?\\d+,-?\\d+,\\d+,\\d+ ids=[A-Za-z0-9_,-]+\\](\\n<owner-msg |$)`).test(sent), JSON.stringify(sent));
     ok('the field emptied', (await input.inputValue()) === '');
-    ok('the working pill and the outline show (criterion 12)', await until(page, async () => (await workingPill.count()) === 1 && (await outline.count()) === 1, 5000));
+    ok('a Super send opens the Super\'s window (criterion 7)', await until(page, async () => (await win.count()) === 1, 6000));
+    ok('the purple dot and the outline mark the spot while the Super works (criterion 7)', await until(page, async () => (await dot.count()) === 1 && (await outline.count()) === 1, 5000));
     await shotPair('4-gonderildi');
-    await page.locator('[data-testid="board-super-mark"]').click();
-    await until(page, async () => (await win.count()) === 1, 6000);
     ok('in the Super chat the bubble shows one page chip with the count, never the raw block (criterion 11)', await until(page, async () => {
       const chip = dock.locator('[data-testid="chat-msg-page"]').last();
       return /Whiteboard · launch-plan · \d+ selected/.test(await chip.innerText()) && !(await dock.locator('.chat-msg-user-row').last().innerText()).includes('[On page');
     }, 10000), await dock.locator('[data-testid="chat-msg-page"]').last().innerText().catch(() => ''));
     await page.screenshot({ path: join(SHOTS, '4b-sohbette-dark.png') });
     await dock.locator('[data-testid="super-dock-minimize"]').click();
-    ok('the outline and the pill go once the work is over', await until(page, async () => (await outline.count()) === 0 && (await workingPill.count()) === 0, 45000));
+    ok('the outline and the dot go once the work is over', await until(page, async () => (await outline.count()) === 0 && (await dot.count()) === 0, 45000));
 
     console.log('── 5/6 right-click on the Boards list');
     await page.locator('.wbx-row:not(.wbx-row--group)', { hasText: 'Launch plan' }).first().click({ button: 'right' });
@@ -411,11 +423,11 @@ async function main() {
           }
           const tag = `${w}${selected ? ' with a selection' : ''}`;
           ok(`${tag}: the Boards toggle takes its own click`, await hitsSelf(showList));
-          ok(`${tag}: the field's words, send and mark take their own clicks`, (await field.count()) === 1 && await hitsSelf(input) && await hitsSelf(field.locator('.bsf-send')) && await hitsSelf(field.locator('[data-testid="board-super-mark"]')));
-          const aside = page.locator('[data-testid="wbp-controls-aside"] .wbp-agent-toggle');
-          const inRow = page.locator('.wbp-canvas .excalidraw .wbp-agent-toggle');
+          ok(`${tag}: the box's words, send and mode trigger take their own clicks`, (await field.count()) === 1 && await hitsSelf(input) && await hitsSelf(field.locator('.chat-cmp-send').first()) && await hitsSelf(field.locator('[data-testid="board-mode-trigger"]')));
+          const aside = page.locator('[data-testid="wbp-controls-aside"] .wbp-sync-btn');
+          const inRow = page.locator('.wbp-canvas .excalidraw .wbp-sync-btn');
           const agents = (await aside.count()) ? aside : inRow;
-          ok(`${tag}: Agents takes its own click`, await hitsSelf(agents));
+          ok(`${tag}: Sync takes its own click`, await hitsSelf(agents));
         }
       }
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -436,9 +448,12 @@ async function main() {
       await phone.getByRole('button', { name: /^Got it$/ }).click({ timeout: 3000 }).catch(() => {});
       await phone.keyboard.press('Escape').catch(() => {});
       await phone.waitForTimeout(400);
-      await phone.getByTestId('ns-rail-more').click({ timeout: 5000 }).catch(() => {});
-      await phone.waitForTimeout(400);
-      await phone.getByTestId('ns-more-menu').getByText(/Whiteboard/).first().click({ timeout: 5000 }).catch(() => {});
+      if (await phone.getByTestId('ns-tab-whiteboards').isVisible().catch(() => false)) await phone.getByTestId('ns-tab-whiteboards').click();
+      else {
+        await phone.getByTestId('ns-rail-more').click({ timeout: 5000 }).catch(() => {});
+        await phone.waitForTimeout(400);
+        await phone.getByTestId('ns-more-menu').getByText(/Whiteboard/).first().click({ timeout: 5000 }).catch(() => {});
+      }
       await phone.waitForTimeout(2500);
       ok(`390 ${scheme}: the board page is open`, await phone.locator('.wbp-editor').count() === 1);
       ok(`390 ${scheme}: no tabs row on the phone either`, await phone.locator('.wbp-bar, .wbt-tab').count() === 0);
@@ -461,9 +476,9 @@ async function main() {
       });
       const pToggle = phone.locator('.wbp-float-left .wbp-explorer-toggle');
       if (await pToggle.count()) { const v = await tapsSelf(pToggle); ok(`390 ${scheme}: the Boards toggle is whole and takes its own tap`, v === 'ok', v); }
-      const pAgents = phone.locator('.wbp-canvas .wbp-agent-toggle').first();
+      const pAgents = phone.locator('.wbp-canvas .wbp-sync-btn').first();
       const va = (await pAgents.count()) === 1 ? await tapsSelf(pAgents) : 'missing';
-      ok(`390 ${scheme}: Agents is whole and takes its own tap`, va === 'ok', va);
+      ok(`390 ${scheme}: Sync is whole and takes its own tap`, va === 'ok', va);
       await phone.screenshot({ path: join(SHOTS, `telefon-390-${scheme}.png`) });
       await phoneCtx.close();
     }

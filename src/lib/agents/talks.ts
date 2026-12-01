@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { resolveAgentSession } from '../agent-session-map.js';
 import { listAgentSessions, type AgentSessionEntry } from '../local-store.js';
-import { isSafeSessionId } from '../transcript-locate.js';
+import { findInProjectsBase, isSafeSessionId } from '../transcript-locate.js';
 import { parseTranscriptHistoryEx } from '../transcript-history.js';
 
 /**
@@ -12,9 +12,9 @@ import { parseTranscriptHistoryEx } from '../transcript-history.js';
  * new session's briefing and `dreamcontext agents history` all read them through here.
  *
  * Costs are what this file is about. A talk's place in the history needs no parse (its start is
- * its index `at`, its last activity the transcript's mtime), and a transcript is found with ONE
- * listing of `~/.claude/projects` per lookup, each project folder re-listed only when its mtime
- * moved. Words are parsed only for the talks a page shows, cached by path + mtime + size.
+ * its index `at`, its last activity the transcript's mtime), and a transcript is found through
+ * `findInProjectsBase` (one listing of `~/.claude/projects` until it changes, a miss rescanned
+ * at most every few seconds). Words are parsed only for the talks a page shows, cached by path + mtime + size.
  */
 
 /** A talk longer than this returns its newest rows and `truncated` (the rest is one click away). */
@@ -22,16 +22,13 @@ export const TALK_MAX_ROWS = 400;
 const ROWS_CACHE_MAX = 32;
 
 /** Counters the tests read (cache hits are what the plan promises). */
-export const talkStats = { projectListings: 0, talkParses: 0 };
+export const talkStats = { talkParses: 0 };
 export function resetTalkStats(): void {
-  talkStats.projectListings = 0;
   talkStats.talkParses = 0;
 }
 
-/** project folder → its `.jsonl` names, re-listed when the folder's mtime moved. */
-const dirCache = new Map<string, { mtimeMs: number; files: Set<string> }>();
 /** `<resolved>|<id>` → the transcript last found for that pair. Kept while the file exists; a miss
- *  is never cached (the dir-mtime listing makes a fresh miss cheap, and only a fresh miss prunes). */
+ *  is never cached here: `findInProjectsBase` throttles a repeated miss. */
 const pathCache = new Map<string, string>();
 const rowsCache = new Map<string, { mtimeMs: number; size: number; rows: TalkRow[]; truncated: boolean }>();
 
@@ -49,39 +46,6 @@ export interface TalkLookup {
 
 export function newTalkLookup(contextRoot: string | null, home: string = homedir()): TalkLookup {
   const base = join(home, '.claude', 'projects');
-  let index: Map<string, string> | null = null;
-  const listing = (): Map<string, string> => {
-    if (index) return index;
-    index = new Map();
-    let dirs: string[] = [];
-    try {
-      if (existsSync(base)) {
-        talkStats.projectListings++;
-        dirs = readdirSync(base);
-      }
-    } catch { dirs = []; }
-    const live = new Set<string>();
-    for (const d of dirs) {
-      const dir = join(base, d);
-      live.add(dir);
-      let mtimeMs: number;
-      try {
-        const st = statSync(dir);
-        if (!st.isDirectory()) continue;
-        mtimeMs = st.mtimeMs;
-      } catch { continue; }
-      let hit = dirCache.get(dir);
-      if (!hit || hit.mtimeMs !== mtimeMs) {
-        let names: string[] = [];
-        try { names = readdirSync(dir).filter((n) => n.endsWith('.jsonl')); } catch { names = []; }
-        hit = { mtimeMs, files: new Set(names) };
-        dirCache.set(dir, hit);
-      }
-      for (const n of hit.files) if (!index.has(n)) index.set(n, join(dir, n));
-    }
-    for (const dir of [...dirCache.keys()]) if (dirname(dir) === base && !live.has(dir)) dirCache.delete(dir);
-    return index;
-  };
   return {
     find(id: string): string | null {
       if (!isSafeSessionId(id)) return null;
@@ -92,11 +56,10 @@ export function newTalkLookup(contextRoot: string | null, home: string = homedir
         if (existsSync(cached)) return cached;
         pathCache.delete(pair);
       }
-      const all = listing();
       for (const cand of [resolved, id]) {
         if (!cand || !isSafeSessionId(cand)) continue;
-        const p = all.get(`${cand}.jsonl`);
-        if (p && existsSync(p)) {
+        const p = findInProjectsBase(base, cand, { mode: 'display' });
+        if (p) {
           if (pathCache.size > 2048) pathCache.clear();
           pathCache.set(pair, p);
           return p;

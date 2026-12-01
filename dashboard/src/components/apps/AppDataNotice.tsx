@@ -1,8 +1,13 @@
 import { useId, useState } from 'react';
-import { useApi, useVault } from '../../context/VaultContext';
+import { AppApiScope, useApi, useVault } from '../../context/VaultContext';
+import type { ReactNode } from 'react';
+
+/** An app of another project acts through its own project (apps-tek-yer D5a). */
+const AppScope = ({ vault, children }: { vault?: string; children: ReactNode }) => (vault ? <AppApiScope vault={vault}>{children}</AppApiScope> : <>{children}</>);
 import { useI18n } from '../../context/I18nContext';
 import { useShareT, useShareN } from './Sheet';
 import { askAgent } from './askAgent';
+import { appWords } from './appWords';
 
 /**
  * The owner's side of an app's team data (app-veri-ortak r6, K9). The hand-made data
@@ -43,7 +48,7 @@ export interface AppDataView {
   pull: 'none' | 'landing' | 'waiting_merge' | 'user_merge' | string;
 }
 
-interface DataApp { slug: string; name: string; origin?: 'own' | 'installed'; data?: AppDataView }
+interface DataApp { slug: string; name: string; origin?: 'own' | 'installed'; data?: AppDataView; hash?: string; vault?: string }
 
 /** A size in the reader's own number format (a Turkish decimal comma). */
 export function formatBytes(n: number, locale: string): string {
@@ -155,11 +160,13 @@ export function AppDataNotices({ apps, onChanged }: { apps: DataApp[]; onChanged
   return (
     <div className="apps-setup">
       {pulls.map((a) => (
-        <div key={`p:${a.slug}`} className="apps-setup__row" role="status">
+        <div key={`p:${a.hash ?? a.slug}`} className="apps-setup__row" role="status">
           <span style={WRAP}><strong>{a.name}</strong> · <PullState pull={a.data!.pull} /></span>
         </div>
       ))}
-      {asks.map((a, i) => <ApprovalNotice key={`n:${a.slug}`} app={a} primary={i === 0} onChanged={onChanged} />)}
+      {asks.map((a, i) => (
+        <AppScope key={`n:${a.hash ?? a.slug}`} vault={a.vault}><ApprovalNotice app={a} primary={i === 0} onChanged={onChanged} /></AppScope>
+      ))}
     </div>
   );
 }
@@ -176,7 +183,7 @@ export function AppDataTileLine({ app, canLaunch }: { app: DataApp; canLaunch: b
     <p className="app-tile__sub">
       {installed ? t('apps.data.undecidedInstalled') : t('apps.data.undecided')}
       {!installed && canLaunch && (
-        <> · <button type="button" className="share-link" onClick={() => askAgent(bus, t('apps.data.askText', { name: app.name }), { fallback: { vault: vault ?? '', title: app.name } })}>{t('apps.data.askAgent')}</button></>
+        <> · <button type="button" className="share-link" onClick={() => askAgent(bus, t('apps.data.askText', { name: app.name, app: appWords(app.slug, app.vault, vault) }), { fallback: { vault: vault ?? '', title: app.name } })}>{t('apps.data.askAgent')}</button></>
       )}
     </p>
   );
@@ -199,7 +206,7 @@ export function AppDataLine({ app, canLaunch, onChanged }: { app: DataApp; canLa
     return (
       <div className="app-card__note app-card__note--warn app-card__mcp">
         <span>{installed ? t('apps.data.undecidedInstalled') : t('apps.data.undecided')}</span>
-        {!installed && canLaunch && <button type="button" className="app-card__stop" onClick={() => askAgent(bus, t('apps.data.askText', { name: app.name }), { fallback: { vault: vault ?? '', title: app.name } })}>{t('apps.data.askAgent')}</button>}
+        {!installed && canLaunch && <button type="button" className="app-card__stop" onClick={() => askAgent(bus, t('apps.data.askText', { name: app.name, app: appWords(app.slug, app.vault, vault) }), { fallback: { vault: vault ?? '', title: app.name } })}>{t('apps.data.askAgent')}</button>}
       </div>
     );
   }

@@ -30,7 +30,7 @@ import { writeProjectPlatformDefaults } from '../../lib/platform-defaults.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { CHECK_COPY, INITIALIZER_KICKOFF_PROMPT } from '../../lib/onboarding/copy.js';
 import { probeFolder } from '../../lib/onboarding/folder.js';
-import { findClaudeBin } from '../../lib/claude-path.js';
+import { claudeInstalled } from '../../lib/claude-launch.js';
 import {
   awaitGitForInit, createTtyDeps, handOffToClaude, runMachinePhase,
   type MachineMode, type MachinePhaseResult, type TtyDeps,
@@ -160,7 +160,7 @@ export function machineMode(opts: SetupOptions, isTTY: boolean): MachineMode {
 
 /** Is Claude usable enough to hand off to? Uses the machine report when there is one. */
 function claudeReady(machine: MachinePhaseResult | null): boolean {
-  if (!machine) return findClaudeBin() !== null;
+  if (!machine) return claudeInstalled();
   const status = (id: string) => machine.report.checks.find((c) => c.id === id)?.status;
   const claude = status('claude');
   const auth = status('claude-auth');

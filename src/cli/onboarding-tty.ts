@@ -15,6 +15,7 @@ import { markFixActive, markFixDone, probeReadiness } from '../lib/onboarding/re
 import { defaultProbeRunner, resolveProbeUrl } from '../lib/onboarding/runner.js';
 import type { CheckScope, FixId, ProbeContext, ReadinessCheck, ReadinessReport } from '../lib/onboarding/types.js';
 import { addVault, listVaults } from '../lib/vaults.js';
+import { claudeCommand } from '../lib/claude-launch.js';
 
 /**
  * The terminal face of the machine-readiness model: `dreamcontext setup` (its machine
@@ -450,6 +451,8 @@ export async function awaitGitForInit(
 
 /** Start Claude in `root` with the initializer kickoff, in this terminal. */
 export async function handOffToClaude(root: string, prompt: string, deps: TtyDeps = createTtyDeps()): Promise<boolean> {
-  const code = await deps.runInteractive(['claude', prompt], { cwd: root, env: deps.interactiveEnv() });
+  // Kind flag (plan D12): the owner's first session carries the share-edge deny entries too.
+  const cmd = claudeCommand('flag', [prompt], { bin: 'word' });
+  const code = await deps.runInteractive([cmd.file, ...cmd.args], { cwd: root, env: deps.interactiveEnv() });
   return code === 0;
 }

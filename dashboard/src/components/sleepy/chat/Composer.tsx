@@ -31,18 +31,19 @@ import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { enterSends } from '../../../lib/enterKey';
 import { PHONE_PHOTOS_PER_MESSAGE, jpegName, photoUploadSignal, preparePhonePhotoQueued, withPhotoUploadSlot } from '../../../lib/phonePhoto';
 import { PHONE_FILE_UPLOAD_TIMEOUT_MS, splitPhonePicks } from '../../../lib/phoneAttach';
-import { googleAccountLabel, useAgentSessionStats, useClaudeAccounts, useToolAccounts, useUsageLimits, usePhoneDictation } from '../../../hooks/useAgentCapabilities';
+import { useAgentSessionStats, useClaudeAccounts, useToolAccounts, useUsageLimits, usePhoneDictation } from '../../../hooks/useAgentCapabilities';
 import {
   effortLabel, effortsForModel, modelLabelFor, quotePath, isSignInCommand, isMcpCommand, contextLimitFor, usageLimits,
-  fmtTokens, CONTEXT_TIGHT_PCT, contextBands,
+  fmtTokens, CONTEXT_TIGHT_PCT, contextBands, bandEdgesOf,
   slashQueryAt, filterSlashCommands, applySlashCommand, type ModelConfig,
   mentionQueryAt, filterPeerMentions, applyPeerMention, addressedPeer,
   type PeerMention,
 } from '../../../lib/agentComposer';
 import { agentFileUrl, peerLogoUrl } from '../../../api/client';
 import { usePeerMentions } from '../../../hooks/usePeerMentions';
-import { chatModeRow, DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
-import { patchAgentSettings, readAgentSettings } from '../../../lib/agentSettings';
+import { DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
+import { chatDefaultPatch, onAgentSettings, patchAgentSettings, readAgentSettings, savedChatDefault, savesDefault } from '../../../lib/agentSettings';
+import { accountChipName, accountChipOrg } from '../../../lib/optionalTools';
 import { useIsNewShell } from '../../../lib/uxMode';
 import { savedDefaultReceipt } from './defaultReceipt';
 import { MemberAutonomy } from '../../aiteam/AutonomyChip';
@@ -55,7 +56,7 @@ import {
   promptHistory, canRecallHistory, stepHistory, NO_HISTORY_NAV, type HistoryNav,
 } from './chatEntities';
 import {
-  addAttachments, armTypedSend, composeOutgoing, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
+  addAttachments, armTypedSend, composeOutgoing, unattachedInText, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
   readScratch, removeAttachment, repend, setQuote, stagePicked, restoreRefs, setAttachmentPreview, settleAttachment, stageRefs, stageUpload, subscribeScratch, trackUpload, wasSent, type Attachment,
 } from './composerScratch';
 import { noteThreadSend, withThreadAbout } from '../super/superThreadFilter';
@@ -69,19 +70,35 @@ import { usePicturePeek } from './PicturePeek';
 import { persistDraft, readDraft, restoreDraftBody, subscribeDraft, type SavedDraft } from './composerDrafts';
 import { Popover } from '../SkillPickerPopover';
 import { ComposerModelPicker } from './model-picker/ComposerModelPicker';
-import { AgentTriggerName, ModeMenu, ModelMenu, UsageMenu, type AccountOption, type ChatAgentPick, type ToolPick } from './ComposerMenus';
+import { Chevron, ModeMenu, ModeTrigger, ModelMenu, UsageMenu, type AccountOption, type ToolPick } from './ComposerMenus';
 import { useAnchoredMenu, MENU_TRIGGER_ATTR } from './useAnchoredMenu';
 import { ConcentricRings } from './UsageRings';
-import type { ComposerHost } from './composerHost';
+import type { ComposerHost, ComposerHostModel } from './composerHost';
 import './composer.css';
 import { useDictationReady } from '../../../lib/voice/useDictationReady';
 import { HushIcon, MicIcon } from './voiceIcons';
 import { MicSplit } from './MicSplit';
+import { takeMode as readTakeMode, setTakeMode, onTakeMode, type TakeMode } from '../../../lib/voice/takeMode';
 import { micVisible, micSetupSteps, micPressAction } from '../../../lib/voice/micMenu';
 import { useMicPermission } from '../../../lib/voice/micPermission';
 import { REPLY_TO_RE } from '../../../lib/superTypes';
 import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
+import { isDefaultTool, toolLabel } from '../../../lib/runtimeTools';
+import { useChatPanelBus } from './ChatSidePanel';
+import { GlobeGlyph } from '../super/PagePanelView';
+import { rememberLastChat } from '../../handsfree/phone/phoneRecord';
+
+const CONVERSATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The phone's last chat (C5): only a real conversation (a UUID; a feed or peer host has none),
+ *  titled by its first message so the off page can name it. Best effort: a failed write is silent. */
+function rememberPhoneChat(vault: string | null, conversationId: string, superView: boolean, model: ComposerHostModel, sentText: string): void {
+  if (!vault || !CONVERSATION_ID_RE.test(conversationId)) return;
+  const first = [...model.history, ...model.items].find((it) => it.kind === 'user' && typeof it.text === 'string' && it.text.trim());
+  const title = (first && 'text' in first && typeof first.text === 'string' ? first.text : sentText).trim().replace(/\s+/g, ' ').slice(0, 80);
+  void rememberLastChat({ vault, conversationId, kind: superView ? 'super' : 'chat', title }).catch(() => {});
+}
 
 /**
  * The redesigned Agent Chat (beta) composer (task T6, plan rev.3) — replaced the inline
@@ -167,15 +184,6 @@ function PlusIcon() {
 
 // The voice line icons (mic, speaker, hush) live in `voiceIcons.tsx`, shared with the mic split.
 
-/** A trigger's small chevron: "tap to change it", quieter than the words beside it. */
-function Chevron() {
-  return (
-    <svg className="chat-cmp-ic chat-cmp-caret" viewBox="0 0 24 24" aria-hidden>
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  );
-}
-
 // ── Memoized pieces: a keystroke re-renders the field row, not the whole card ─────────
 //
 // Every key is a `setDraft`, and the composer is ~2k lines of render: the toolbar, the
@@ -224,52 +232,6 @@ function PageChipName({ name }: { name: string }) {
     </span>
   );
 }
-
-/** The leading mode + permission trigger (the mascot is the costly part of it). */
-const ModeTrigger = memo(function ModeTrigger({ mode, agent, agentName, hasPhoto, permissionMode, memberLabel, open, onToggle }: {
-  mode: ChatMode;
-  agent: string;
-  agentName: string;
-  hasPhoto: boolean;
-  permissionMode: 'auto' | 'bypass';
-  /** A member's chat: its autonomy label (MemberAutonomy) stands where the permission word was,
-   *  because this session's permission is not what the member runs under. */
-  memberLabel?: ReactNode;
-  open: boolean;
-  onToggle: () => void;
-}) {
-  const modeRow = chatModeRow(mode);
-  return (
-    <div className="chat-cmp-perm-wrap">
-      <button
-        type="button"
-        {...{ [MENU_TRIGGER_ATTR]: '' }}
-        className="chat-cmp-modeltrigger chat-cmp-modetrigger"
-        onClick={onToggle}
-        title={`${agent ? `Agent: ${agentName} · ` : ''}Mode: ${modeRow.name} ${modeRow.version}${memberLabel ? '' : ` · Permission: ${permissionMode}`}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        {/* Who you are talking to comes first when the chat is bound to an agent: its face
-            and name. Otherwise the mode's name leads, as plain text (owner 2026-10-30: no
-            glyph on a calm text button). The mode and the version of its brief follow, the
-            way a model picker names a model; for an agent only when the mode is not the
-            default. */}
-        {agent && <AgentTriggerName slug={agent} title={agentName} hasPhoto={hasPhoto} />}
-        {(!agent || mode !== DEFAULT_CHAT_MODE) && (
-          <>
-            <span className="chat-cmp-modeltrigger-model">{agent ? `· ${modeRow.name}` : modeRow.name}</span>
-            <span className="chat-cmp-modetrigger-version">{modeRow.version}</span>
-          </>
-        )}
-        {/* THIS SESSION's permission, handed down already resolved — see the prop's doc. */}
-        {!memberLabel && <span className="chat-cmp-modeltrigger-effort">{permissionMode}</span>}
-        <Chevron />
-      </button>
-      {memberLabel}
-    </div>
-  );
-});
 
 /** The Attach `+` and its menu: files and folders, on the app's frosted glass. */
 const AttachButton = memo(function AttachButton({ onPick }: {
@@ -338,8 +300,10 @@ const PhotoButton = memo(function PhotoButton({ onFiles, label }: { onFiles: (fi
 });
 
 /** The model + effort trigger. */
-const ModelTrigger = memo(function ModelTrigger({ modelLabel, effortValue, disabled, open, onToggle, temporary = false }: {
+const ModelTrigger = memo(function ModelTrigger({ modelLabel, effortValue, disabled, open, onToggle, temporary = false, tag }: {
   modelLabel: string;
+  /** A small tag after the model (Eco Plus: this Mac's saving mode chose Sonnet). */
+  tag?: string;
   effortValue: string;
   disabled: boolean;
   open: boolean;
@@ -361,6 +325,7 @@ const ModelTrigger = memo(function ModelTrigger({ modelLabel, effortValue, disab
       >
         <span className="chat-cmp-modeltrigger-model">{modelLabel}</span>
         {effortValue && <span className="chat-cmp-modeltrigger-effort">{effortLabel(effortValue)}</span>}
+        {tag && <span className="chat-cmp-modeltrigger-tag">{tag}</span>}
         <Chevron />
       </button>
     </div>
@@ -370,17 +335,19 @@ const ModelTrigger = memo(function ModelTrigger({ modelLabel, effortValue, disab
 // The ring geometry and drawing live in UsageRings.tsx, shared with a chat card's rate-limit ring.
 /** The context meter, demoted to a ring — see the call site. `nudgeAt`/`hardAt` are the
  *  handoff thresholds when handoff is ON, else null. */
-const UsageRingButton = memo(function UsageRingButton({ ctx, nudgeAt, hardAt, open, onToggle }: {
+const UsageRingButton = memo(function UsageRingButton({ ctx, nudgeAt, hardAt, edges, open, onToggle }: {
   ctx: { used: number; limit: number; pct: number } | null;
   nudgeAt: number | null;
   hardAt: number | null;
+  /** The pane's band edges ({@link bandEdgesOf}): a Super child's ring splits at its own ladder. */
+  edges: readonly number[];
   open: boolean;
   onToggle: () => void;
 }) {
   // The gauge, as a ring. `ctx.pct` drives an arc over a 6.5px-radius circle; the full
   // reading stays reachable as the button's title (a hover) and as `aria-valuetext` (a
   // screen reader) — demoted, never deleted.
-  const bands = ctx ? contextBands(ctx.used, ctx.limit) : [];
+  const bands = ctx ? contextBands(ctx.used, ctx.limit, edges) : [];
   const isTight = !!ctx && ctx.pct >= CONTEXT_TIGHT_PCT;
   // The handoff threshold. Same guard as the bar's marker: only when handoff is ON and the
   // threshold actually falls INSIDE the window, so the notch can never land on the seam at
@@ -432,19 +399,45 @@ const UsageRingButton = memo(function UsageRingButton({ ctx, nudgeAt, hardAt, op
 /** Instance-bus event: `{text}` seeds an empty, visible composer (see the listener below). */
 export const COMPOSER_PREFILL_EVENT = 'dc-composer-prefill';
 
+/** The globe (plan D4): opens this chat's Browser tab on the right. Only where the panel can host it (a desktop pane wide enough). */
+function ChatBrowserButton() {
+  const { t } = useI18n();
+  const bus = useChatPanelBus();
+  if (!bus?.hostsBrowser) return null;
+  const label = t('super.browser.open');
+  return (
+    <button type="button" className="chat-cmp-iconbtn" data-testid="chat-cmp-browser" onClick={bus.showBrowser} title={`${label} (⇧⌘B)`} aria-label={label}>
+      <GlobeGlyph />
+    </button>
+  );
+}
+
+/** Extra lines the board's writing box opens while a chip is in it (owner 28 Nov: two or three). */
+const CHIP_EXTRA_LINES = 2;
+
 export function Composer({
   session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected,
   quote, onClearQuote, permissionMode = 'auto', projectPermissionMode,
   onPermissionModeChange, onSignIn, mcpPicker, onPeerMessage,
-  mode = DEFAULT_CHAT_MODE, onModeChange, agent = '', onAgentPick, toolPick, onSetModelDefault, shelved = false, checkoutChip,
+  mode = DEFAULT_CHAT_MODE, onModeChange, agent = '', hidePermission = false, idle = false, toolPick, onSetModelDefault, shelved = false, checkoutChip,
   mentions, renderMentionFace, mentionsLabel = 'Connected projects',
-  idlePlaceholder, unavailable, sendVia,
+  idlePlaceholder, busyPlaceholder, unavailable, sendVia,
   showModel = true,
   modelMenu,
   activeAccountId = '', onAccountChange, superView = false, onRefJump,
   contextHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued,
+  leadSlot, modelSlot, quietRefs = false,
 }: {
   session: ComposerHost;
+  /** A surface's own leading control in place of the mode trigger (the whiteboard's Quick /
+   *  Super pick, owner 2026-11-24: "the chat composer, overridden in one or two places"). */
+  leadSlot?: ReactNode;
+  /** A surface's own model control in place of the model + effort trigger (the whiteboard's
+   *  quick edit runs on its own model pick, any tool). */
+  modelSlot?: ReactNode;
+  /** A ref chip staged from outside (a board element selected on the canvas) and a draft the
+   *  host replaced land without moving the keyboard into the box: the canvas keeps its keys. */
+  quietRefs?: boolean;
   /** Phone: the reader has scrolled up, so an empty composer folds to one row. */
   folded?: boolean;
   /** Phone: a tap on the text field, which takes the transcript to its end. A tap and not focus:
@@ -534,8 +527,12 @@ export function Composer({
   onModeChange?: (mode: ChatMode) => void;
   /** The agent this chat speaks as (`''` = Claude), shown on the trigger. */
   agent?: string;
-  /** The mode menu's Agent section. Absent = no section (see ModeMenu). */
-  onAgentPick?: (agent: ChatAgentPick | null) => void;
+  /** No permission switch in the mode menu: a surface whose permission handler does nothing
+   *  (the peer session card). Agent and member chats hide it on their own. */
+  hidePermission?: boolean;
+  /** Nothing runs yet (the landing, a parked tab): a permission change waits for the start,
+   *  so the switch's note never says it reloads a chat. */
+  idle?: boolean;
   /** Claude / Codex in the model menu (Track T W1). Absent = no tool choice on this composer. */
   toolPick?: ToolPick;
   /**
@@ -596,6 +593,9 @@ export function Composer({
    * menu that never opens.
    */
   idlePlaceholder?: string;
+  /** Replaces the BUSY placeholder: a tool that takes no message inside a turn says the message
+   *  waits for the turn's end (D16: "Tur bitince gönderilir (tur içinde mesaj Gemini'de yok)"). */
+  busyPlaceholder?: string;
   /** A host's own delivery: nothing reaches the session. False = refused, the box keeps it all. */
   sendVia?: (message: string) => boolean;
   /**
@@ -709,13 +709,14 @@ export function Composer({
   // replacement paths — the `@` menu, the `/`
   // menu, and a prompt recalled with ↑ (whose caret goes to the end, so it also asks the field
   // to scroll there).
-  const pendingCaret = useRef<{ pos: number; scrollToEnd?: boolean } | null>(null);
+  const pendingCaret = useRef<{ pos: number; scrollToEnd?: boolean; quiet?: boolean } | null>(null);
   useLayoutEffect(() => {
     const want = pendingCaret.current;
     const ta = taRef.current;
     if (!want || !ta) return;
     pendingCaret.current = null;
-    ta.focus();
+    // A quiet insert (a board element's chip) places the caret without taking the keyboard.
+    if (!want.quiet || document.activeElement === ta) ta.focus();
     ta.setSelectionRange(want.pos, want.pos);
     if (want.scrollToEnd) ta.scrollTop = ta.scrollHeight;
   }, [draft]);
@@ -786,8 +787,11 @@ export function Composer({
           // he pasted are never mistaken for a damaged chip).
           const staged = readScratch(convId).attachments;
           if (superView || parseRefTokens(adopted).length > 0 || staged.some((a) => isTokenRef(a) && !a.pending)) {
-            const r = reconcileRefs(adopted, staged);
+            const r = reconcileRefs(adopted, staged, adopted.length, { mint: nextAttachmentId });
             if (r.draft !== adopted) { adopted = r.draft; session.syncDraft(adopted); }
+            // A picture whose chip stayed behind (the text came from another conversation) is a
+            // not-attached chip here, never its name as words.
+            if (r.lost.length) addAttachments(convId, r.lost);
             // An attachment whose chip the new draft lacks (a rewind's prefill) is put back, not lost.
             const pics = r.dropped.filter(isMediaRef).map((a) => a.id);
             if (pics.length) repend(convId, pics);
@@ -802,7 +806,7 @@ export function Composer({
       // exists, and ↓ restoring it would throw the new text away.
       setNavBoth(NO_HISTORY_NAV);
       const ta = taRef.current;
-      if (ta) {
+      if (ta && !quietRefs) {
         ta.focus();
         // The caret follows an external append to the end of the text.
         requestAnimationFrame(() => { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* detached */ } });
@@ -917,7 +921,7 @@ export function Composer({
     session.syncDraft(next);
     setNavBoth(NO_HISTORY_NAV);
     lastCaretRef.current = caret;
-    pendingCaret.current = { pos: caret };
+    pendingCaret.current = { pos: caret, quiet: quietRefs };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to staged refs only; the draft is read live
   }, [attachments, superView]);
 
@@ -1049,8 +1053,9 @@ export function Composer({
       const s0 = ta.selectionStart ?? ta.value.length;
       const s1 = ta.selectionEnd ?? s0;
       const sc = readScratch(convId);
-      const r = sanitizePaste(pasted, { draft: ta.value, selStart: s0, selEnd: s1, staged: sc.attachments, recent: sc.recent ?? [] });
+      const r = sanitizePaste(pasted, { draft: ta.value, selStart: s0, selEnd: s1, staged: sc.attachments, recent: sc.recent ?? [], mint: nextAttachmentId });
       restoreRefs(convId, r.restore);
+      if (r.lost.length) addAttachments(convId, r.lost);
       const joined = ta.value.slice(0, s0) + r.text + ta.value.slice(s1);
       const rec = reconcileRefs(joined, readScratch(convId).attachments, s0 + r.text.length);
       if (rec.dropped.length) dropRefs(convId, rec.dropped.map((a) => a.id));
@@ -1266,6 +1271,10 @@ export function Composer({
    *  folded into one rAF re-run. */
   const frameRef = useRef<{ busy: boolean; again: boolean }>({ busy: false, again: false });
 
+  const quietRefsRef = useRef(quietRefs);
+  quietRefsRef.current = quietRefs;
+  const chipsRef = useRef(false);
+  chipsRef.current = parseRefTokens(draft).length > 0;
   /** The pane whose half-height is the ceiling. `||`, not `??`: a pane parked in the
    *  surface's detached garage measures 0, which is not a ceiling — it is "unknown yet". */
   const paneHeight = () => {
@@ -1312,6 +1321,7 @@ export function Composer({
       chromeHeight: bodyChrome(body, row),
       paneHeight: paneHeight(),
       draggedHeight: draggedRef.current,
+      extraLines: quietRefsRef.current && chipsRef.current ? CHIP_EXTRA_LINES : 0,
     });
     if (next === appliedRef.current) return;
     appliedRef.current = next;
@@ -1352,6 +1362,13 @@ export function Composer({
     }
     prevMeasuredRef.current = { draft, quote, attachments, chips };
     resize();
+    // The board's box opens up for a new chip and rests at the bottom, so the last line and the
+    // caret show (the chip stands above, the words below).
+    // Only while the caret is at the end: editing an earlier line keeps its own view.
+    if (quietRefs && chips && draft.length > prev.draft.length && taRef.current && taRef.current.selectionStart >= draft.length) {
+      const ta = taRef.current;
+      requestAnimationFrame(() => { ta.scrollTop = ta.scrollHeight; });
+    }
   }, [resize, draft, draggedH, quote, attachments]);
 
   // Width changes rewrap the text (so the line COUNT moves without the draft changing) and
@@ -1490,9 +1507,10 @@ export function Composer({
   // rolled over — so an absent cap draws NO bar rather than an empty one.
   // A Codex pane spends a CODEX account (Track T W2): its chip lists Codex accounts and its bars
   // are that account's 5-hour and weekly windows. Claude's two reads are off for it.
-  const isCodex = session.tool === 'codex' || session.tool === 'antigravity';
+  // Any tool but the default one keeps its own accounts (`/api/agent/accounts/<tool>`).
+  const isCodex = !isDefaultTool(session.tool);
   const claudeUsageRes = useUsageLimits(connected && !isCodex, activeAccountId).data ?? null;
-  const codexRes = useToolAccounts(session.tool === 'antigravity' ? 'antigravity' : 'codex', connected && isCodex).data ?? null;
+  const codexRes = useToolAccounts(session.tool ?? '', connected && isCodex).data ?? null;
   const usageRes = useMemo(() => {
     if (!isCodex) return claudeUsageRes;
     // Only THIS pane's account: another account's bars would read as this chat's room.
@@ -1514,8 +1532,8 @@ export function Composer({
     () => (isCodex
       ? (codexRes?.accounts ?? []).map((a) => ({
         id: a.id,
-        email: a.email || (session.tool === 'antigravity' ? googleAccountLabel(a, t) : a.isPrimary ? '~/.codex' : a.id),
-        organizationName: session.tool === 'antigravity' ? 'Google' : a.planType ? `ChatGPT ${a.planType.charAt(0).toUpperCase()}${a.planType.slice(1)}` : 'ChatGPT',
+        email: accountChipName(session.tool, a, t, '~/.codex'),
+        organizationName: accountChipOrg(session.tool, a),
         preferred: a.preferred,
         state: a.state,
         sessionPercent: a.limits.find((l) => l.key === 'session')?.percent ?? null,
@@ -1542,6 +1560,10 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `staleTick` stands in for the clock
     [ctx, usageRes, contextHandoff, staleTick],
   );
+  // The ring's band edges, stable across renders (the memoised ring re-renders only when a rung moves).
+  const bandNudgeAt = contextHandoff?.nudgeAt;
+  const bandHardAt = contextHandoff?.hardAt;
+  const bandEdges = useMemo(() => bandEdgesOf({ nudgeAt: bandNudgeAt, hardAt: bandHardAt }), [bandNudgeAt, bandHardAt]);
 
   const runCompact = () => {
     if (!canCompose) return;
@@ -1659,6 +1681,11 @@ export function Composer({
   const micPermission = useMicPermission(voiceEnabled && isDesktop());
   const micSteps = micSetupSteps({ permission: micPermission, dictationReady, phone: phoneVoice && !isDesktop() });
   const [micMenuOpen, setMicMenuOpen] = useState(false);
+  /** Send a finished take, or paste it into the box (the mic menu's row; shared by every composer). */
+  const [takeModeState, setTakeModeState] = useState<TakeMode>(readTakeMode);
+  const takeModeRef = useRef(takeModeState);
+  takeModeRef.current = takeModeState;
+  useEffect(() => { setTakeModeState(readTakeMode()); return onTakeMode(setTakeModeState); }, []);
   /** Read by the press through a ref: a fresh array each render must not rebuild `startTake`,
    *  which the hotkey listener depends on (a listener rebuilt mid-take would strand the take). */
   const micStepsRef = useRef(micSteps);
@@ -1756,6 +1783,21 @@ export function Composer({
    */
   const onTranscript = useCallback((text: string, take?: string) => {
     const typed = liveRef.current.draft;
+    // PASTE mode (owner, 2026-11-22): the take is inserted at the caret, whatever is in the box
+    // stays, and nothing is sent: the owner fixes the words and sends them.
+    if (takeModeRef.current === 'paste') {
+      const ins = insertTakeAt(typed, lastCaretRef.current, text);
+      setDraft(ins.draft);
+      session.syncDraft(ins.draft);
+      setNavBoth(NO_HISTORY_NAV);
+      lastCaretRef.current = ins.caret;
+      voiceTakeRef.current = !superView && !typed.trim() && take ? { text: ins.draft, ref: take } : null;
+      // Caret after the pasted words, once the new draft is rendered (not on the phone: a focus
+      // there would raise the keyboard under a hands-free take).
+      const ta = taRef.current;
+      if (ta && isDesktop()) requestAnimationFrame(() => { try { ta.focus(); ta.setSelectionRange(ins.caret, ins.caret); } catch { /* detached */ } });
+      return;
+    }
     // Chips in the box (the Super view, plan R2-2): the take is INSERTED at the caret (after a
     // ↩, right after the new chip), never replacing the draft; words typed before the take stay
     // and the auto-send still runs, so "↩, then hold and speak" sends the chip's block with them.
@@ -2016,7 +2058,28 @@ export function Composer({
     });
   }, [voiceEnabled, startTake, endTake]);
 
+  /**
+   * A picture or file in his text that is not attached would go out as nothing (or, once its chip
+   * was lost, as its name: owner report 2026-11-24). Every send press is refused while one is in
+   * the box, with or without words, and he is told why; his words and the chip stay, so he
+   * removes it or adds it again. 'wait': one is still on its way (the send waits for it).
+   */
+  const unattachedGate = (): 'ok' | 'refused' | 'wait' => {
+    const u = unattachedInText(liveRef.current.draft, readScratch(convId).attachments);
+    if (u.lost) {
+      setPickNotice(t(u.lost === 1 ? 'chat.photo.notSentOne' : 'chat.photo.notSentMany').replace('{n}', String(u.lost)));
+      return 'refused';
+    }
+    // Only an upload the send can wait on: a chip marked uploading with no job behind it never loops.
+    return u.waiting && pendingUploads(convId).length > 0 ? 'wait' : 'ok';
+  };
+
   const commit = (mode: SubmitMode) => {
+    // Read before the spoken take and the dictation are consumed: a refused send keeps them.
+    const gate = unattachedGate();
+    if (gate === 'refused') return;
+    // A picture dropped while the send waited for an earlier upload: wait for it too.
+    if (gate === 'wait') { submitRef.current(mode); return; }
     const { draft: text, busy: isBusy, connected: isConnected, quote: liveQuote } = liveRef.current;
     const spoken = spokenRef.current;
     spokenRef.current = false;
@@ -2152,6 +2215,8 @@ export function Composer({
       // composer in the same commit (a parked tab's first message swaps it for the live chat's),
       // and the effect then never runs, so the live composer would restore the sent message.
       persistDraft(vault, convId, { text: left, attachments: readScratch(convId).attachments, quote: readScratch(convId).quote });
+      // The phone remembers the chat it last wrote in (C5): the off page's message goes there.
+      if (phonePhotos && !slash) rememberPhoneChat(vault, session.claudeId, superView, session.getModel(), message);
     };
     // The Composer's own mark (C3, contract D): his own words, without any chip's block, quote or
     // path, beside the message, on all three deliveries below. Never for a host's own routing
@@ -2195,6 +2260,8 @@ export function Composer({
   const submit = (mode: SubmitMode = 'auto') => {
     // A submit refused while an earlier one waits on its upload leaves that one's spoken take armed.
     if (sendingRef.current) return;
+    // A box holding a picture that is not attached says so on every press, even with no words.
+    if (canCompose && unattachedInText(liveRef.current.draft, readScratch(convId).attachments).lost) { unattachedGate(); return; }
     if (!canCompose || !hasSendableContent) { spokenRef.current = false; return; }
     // Nothing in flight — the common case, and it stays synchronous. Every upload (a paste, a
     // drop, a phone photo, a picked element's picture) is tracked per conversation in
@@ -2220,6 +2287,9 @@ export function Composer({
   // works (a disabled textarea drops focus to <body>, killing surface-level chords).
   const disabled = !canCompose;
   const modelLabel = modelLabelFor(modelConfig, model);
+  // This Mac's Eco Plus, live (Settings → Chat → Tasarruf modu): the chip's tag and the menu's line.
+  const [ecoPlus, setEcoPlus] = useState(() => readAgentSettings().ecoPlus);
+  useEffect(() => onAgentSettings((c) => setEcoPlus(c.ecoPlus)), []);
   const effortValue = effort || modelConfig.defaultEffort;
   // The agent this chat speaks as, read live from the agent roster so a rename on the Agents
   // page shows here. Only a bound chat asks for the list; while it loads (or if the agent is
@@ -2251,16 +2321,17 @@ export function Composer({
   const [savedDefault, setSavedDefault] = useState(false);
   const pickRef = useRef({ model, effort: effortValue });
   pickRef.current = { model, effort: effortValue };
+  // "Set as default" is offered where the setting can keep this chat's tool: the default tool, or
+  // a saved tool whose own model list has arrived (a pane still on the fallback list has none).
+  const canSaveDefault = isDefaultTool(session.tool) || (savesDefault(session.tool) && !!modelConfig.isToolList);
   const saveModelDefault = () => {
     if (onSetModelDefault) { onSetModelDefault(); setSavedDefault(true); return; }
     const at = { model, effort: effortValue };
     // The Super Agent keeps its own default (plan r4 D12): "Set as default" there writes it, not the chat's.
     const write = mode === 'super'
       ? patchAgentSettings({ superModel: at.model, superEffort: at.effort, superTool: '' })
-      : session.tool === 'codex'
-        // Codex's pair is its own: Claude's default stays what it was for a Claude chat.
-        ? patchAgentSettings({ chatDefaultTool: 'codex', codexDefaultModel: at.model, codexDefaultEffort: at.effort })
-        : patchAgentSettings({ chatDefaultTool: '', chatDefaultModel: at.model, chatDefaultEffort: at.effort });
+      // A saved tool's pair is its own: the default tool's stays what it was for its chats.
+      : patchAgentSettings(chatDefaultPatch(session.tool, at.model, at.effort));
     void savedDefaultReceipt(write, at, () => pickRef.current).then((show) => { if (show) setSavedDefault(true); });
   };
 
@@ -2272,7 +2343,7 @@ export function Composer({
   // channel has neither: its agents are headless runs, briefed by the delivery path's own
   // prompt. `onModeChange` is the tell, and the peer panel passes an inert one deliberately
   // (see PeerSessionCard) rather than losing the trigger it has always shown.
-  const showMode = !!onModeChange;
+  const showMode = !!onModeChange && !leadSlot;
   // ATTACH — a project to put bytes in. Every attachment reaches the agent as a PATH, and a
   // pasted image's bytes go to `uploadAgentFile(vault, …)` first; with no vault there is
   // nowhere to write them and nothing to name. So this follows the vault, not a flag: every
@@ -2291,7 +2362,6 @@ export function Composer({
   const toggleUsage = useStableHandler(() => menu.toggle('usage'));
   const stableModeChange = useStableHandler((m: ChatMode) => onModeChange?.(m));
   const stablePermissionChange = useStableHandler((m: 'auto' | 'bypass') => onPermissionModeChange?.(m));
-  const stableAgentPick = useStableHandler((a: ChatAgentPick | null) => onAgentPick?.(a));
   const stableModelChange = useStableHandler((id: string) => { onModelChange(id); setSavedDefault(false); });
   const stableEffortChange = useStableHandler((lvl: string) => { onEffortChange(lvl); setSavedDefault(false); });
   const stableSaveDefault = useStableHandler(() => saveModelDefault());
@@ -2299,9 +2369,12 @@ export function Composer({
   const newShell = useIsNewShell();
   const newChatsLine = () => {
     const s = readAgentSettings();
-    const codex = mode !== 'super' && s.chatDefaultTool === 'codex';
-    const [m, e] = mode === 'super' ? [s.superModel, s.superEffort] : codex ? [s.codexDefaultModel, s.codexDefaultEffort] : [s.chatDefaultModel, s.chatDefaultEffort];
-    const value = [codex ? 'Codex' : '', m ? (codex ? m : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), e].filter(Boolean).join(' · ');
+    // Eco Plus (plan eco-plus): the Super and new chats run on Sonnet; a pick here is not silent.
+    if (s.ecoPlus && !session.tool) return t(mode === 'super' ? 'shell.settings.eco.plus.superLive' : 'shell.settings.eco.plus.chat');
+    const saved = savedChatDefault(s);
+    const codex = mode !== 'super' && !!saved.tool;
+    const [m, e] = mode === 'super' ? [s.superModel, s.superEffort] : [saved.model, saved.effort];
+    const value = [codex ? toolLabel(saved.tool) : '', m ? (codex ? m : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), e].filter(Boolean).join(' · ');
     return t('shell.composer.newChats').replace('{value}', value);
   };
   /** Who this box talks to: the agent, else the tool this chat runs on. */
@@ -2309,7 +2382,8 @@ export function Composer({
   // permission control; not-yet-loaded keeps today's trigger rather than guessing a level.
   const memberKnown = !!agentSummary;
   const memberLabel = useMemo(() => (memberKnown ? <MemberAutonomy slug={agent} variant="composer" /> : undefined), [memberKnown, agent]);
-  const speaker = agent ? agentName : session.tool === 'codex' ? 'Codex' : session.tool === 'antigravity' ? 'Antigravity' : 'Claude';
+  // The tool's own name from the registry (`/api/agent-runtime/tools`): "Gemini is working…".
+  const speaker = agent ? agentName : toolLabel(isDefaultTool(session.tool) ? '' : session.tool);
   const stableAccountChange = useStableHandler((id: string) => { onAccountChange?.(id); menu.close(); });
   const stableHandoffChange = useStableHandler((enabled: boolean) => onContextHandoffChange?.(enabled));
   const stablePick = useStableHandler((kind: 'files' | 'folders', close: () => void) => { void pickPaths(kind, close); });
@@ -2393,12 +2467,11 @@ export function Composer({
           <MemoModeMenu
             mode={mode}
             onModeChange={stableModeChange}
-            agent={agent}
-            onAgentPick={onAgentPick ? stableAgentPick : undefined}
             permission={permissionMode}
             projectPermission={projectPermissionMode}
             onPermissionChange={stablePermissionChange}
-            hidePermission={!!memberLabel}
+            bypassReloads={!session.tool && !idle}
+            hidePermission={hidePermission || !!agent}
             close={menu.close}
           />
         </div>
@@ -2417,7 +2490,7 @@ export function Composer({
               onAccountChange={onAccountChange ? stableAccountChange : undefined}
               newChatsLine={newChatsLine()}
               // A Codex pane still on Claude's fallback list has no Codex model to save.
-              onSetDefault={session.tool === 'antigravity' || (session.tool && !modelConfig.isToolList) ? undefined : stableSaveDefault}
+              onSetDefault={canSaveDefault ? stableSaveDefault : undefined}
               savedDefault={savedDefault}
               close={menu.close}
             />
@@ -2428,13 +2501,13 @@ export function Composer({
             onModelChange={stableModelChange}
             onEffortChange={stableEffortChange}
             // A Codex pane still on Claude's fallback list has no Codex model to save.
-            onSetDefault={session.tool === 'antigravity' || (session.tool && !modelConfig.isToolList) ? undefined : stableSaveDefault}
+            onSetDefault={canSaveDefault ? stableSaveDefault : undefined}
             savedDefault={savedDefault}
             close={menu.close}
             head={modelMenu?.head}
             foot={modelMenu?.foot}
             defaultId={modelMenu?.defaultId}
-            defaultLine={newShell && !modelMenu?.foot && !onSetModelDefault ? newChatsLine() : undefined}
+            defaultLine={(ecoPlus && !session.tool) || (newShell && !modelMenu?.foot && !onSetModelDefault) ? newChatsLine() : undefined}
           />}
         </div>
       )}
@@ -2531,6 +2604,7 @@ export function Composer({
                 onRemove={() => removeRef(att.id)}
                 onGoTo={onRefJump}
                 onClose={closeRefPop}
+                {...(isDefaultTool(session.tool) ? {} : { toolName: toolLabel(session.tool) })}
               />
             ) : null;
           })()}
@@ -2560,7 +2634,7 @@ export function Composer({
             // two are saying something more urgent than where to find a feature.
             // Blank while the meter has the slot: two things in one place, one of them a
             // sentence about how to start something that has already started.
-            placeholder={meterPhase ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? `Message ${speaker}…   ·   "/" for skills`}
+            placeholder={meterPhase ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? busyPlaceholder ?? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? `Message ${speaker}…   ·   "/" for skills`}
             value={draft}
             disabled={disabled}
             onChange={(e) => {
@@ -2574,7 +2648,9 @@ export function Composer({
                   // A normal chat reads its chips only while one is staged or in the text.
                   : staged.some((a) => isTokenRef(a) && !a.pending) || parseRefTokens(value).length > 0;
                 if (chips) {
-                  const r = reconcileRefs(value, staged, e.target.selectionStart ?? value.length);
+                  const r = reconcileRefs(value, staged, e.target.selectionStart ?? value.length, { mint: nextAttachmentId, recent: readScratch(convId).recent });
+                  restoreRefs(convId, r.restore);
+                  if (r.lost.length) addAttachments(convId, r.lost);
                   let next = r.draft;
                   const at = r.caret;
                   if (r.dropped.length) {
@@ -2730,6 +2806,7 @@ export function Composer({
             briefed to WORK, and what may it do without asking. Everything after it is about
             composing the message; this is about who you are talking to. Absent on a surface
             with no mode and no permission gate to set — see `showMode`. */}
+        {leadSlot}
         {showMode && (
           <ModeTrigger
             mode={mode}
@@ -2757,6 +2834,7 @@ export function Composer({
             shelf row it stood on alone above the composer is gone. Supplied by the pane. */}
         {checkoutChip}
         {pageChip && <PageChip page={pageChip} convId={convId} />}
+        <ChatBrowserButton />
 
         <div className="chat-cmp-spacer" />
 
@@ -2806,6 +2884,7 @@ export function Composer({
         {hasUsage && (
           <UsageRingButton
             ctx={ctx}
+            edges={bandEdges}
             nudgeAt={contextHandoff?.enabled ? contextHandoff.nudgeAt : null}
             hardAt={contextHandoff?.enabled ? contextHandoff.hardAt : null}
             open={menu.open === 'usage'}
@@ -2828,7 +2907,8 @@ export function Composer({
 
         {/* Model and effort as ONE trigger: they are read together ("Opus, Xhigh") and set
             together, and two adjacent text pills for one decision was half this row's width. */}
-        {showModel && (
+        {modelSlot}
+        {showModel && !modelSlot && (
           <ModelTrigger
             modelLabel={modelLabel}
             // A model with no effort levels (Haiku 4.5) names none.
@@ -2837,6 +2917,7 @@ export function Composer({
             open={menu.open === 'model'}
             onToggle={toggleModel}
             temporary={modelMenu?.temporary}
+            tag={ecoPlus && !session.tool && /sonnet/i.test(model) ? t('shell.settings.eco.plus.tag') : undefined}
           />
         )}
 
@@ -2911,7 +2992,7 @@ export function Composer({
                 disabled={!canCompose || voice.state === 'transcribing'}
                 title={
                   micSteps.length > 0 && voice.state === 'idle' ? t('micmenu.mic.setup')
-                  : voice.state === 'recording' ? `Recording — ${voice.elapsed}s. Let go to send.`
+                  : voice.state === 'recording' ? `${t(takeModeState === 'paste' ? 'voice.rec.paste' : 'voice.rec.send')} ${voice.elapsed}s`
                     : voice.state === 'transcribing' ? 'Transcribing…'
                           : voice.state === 'too-short' ? 'Hold the button while you speak.'
                             : voice.state === 'silent' ? 'Nothing was heard in that take.'
@@ -2932,6 +3013,9 @@ export function Composer({
             )}
             steps={micSteps}
             permission={micPermission}
+            takeMode={takeModeState}
+            takeModeAvailable={isDesktop()}
+            onTakeMode={setTakeMode}
             readAloudAvailable={(mode === 'assistant' || mode === 'super') && !phoneVoice}
             readAloudOn={readAloud}
             readAloudLabel={mode === 'super' ? t('micmenu.replyWhenSpoken') : t('micmenu.readAloud')}

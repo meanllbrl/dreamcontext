@@ -20,12 +20,14 @@ export interface PhoneState {
   bagMode: boolean;
   /** When this run started (ISO), the key the Bag note is dismissed by; null when unknown. */
   startedAt: string | null;
+  /** The run is on an address that never changes (D6): the install offer and the wake key. */
+  fixedHost: boolean;
 }
 
 /** A `GET /api/handsfree/phone` body → the chip's state; null when it is not a Mac payload.
  *  Every field is type-checked: an older server (no `thermal`) reads as not slowing anything. */
 export function parsePhonePayload(body: unknown): PhoneState | null {
-  const b = body as { mode?: string; battery?: { percent?: unknown; charging?: unknown }; sleepAllowed?: unknown; thermal?: { state?: unknown; slowed?: unknown }; bagMode?: unknown; startedAt?: unknown } | null;
+  const b = body as { mode?: string; battery?: { percent?: unknown; charging?: unknown }; sleepAllowed?: unknown; thermal?: { state?: unknown; slowed?: unknown }; bagMode?: unknown; startedAt?: unknown; fixedHost?: unknown } | null;
   if (b?.mode !== 'mac') return null;
   const percent = typeof b.battery?.percent === 'number' ? b.battery.percent : null;
   const ts = b.thermal?.state;
@@ -39,6 +41,7 @@ export function parsePhonePayload(body: unknown): PhoneState | null {
     },
     bagMode: b.bagMode === true,
     startedAt: typeof b.startedAt === 'string' && b.startedAt.length <= 64 ? b.startedAt : null,
+    fixedHost: b.fixedHost === true,
   };
 }
 

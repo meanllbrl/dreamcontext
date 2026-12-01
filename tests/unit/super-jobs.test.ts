@@ -58,7 +58,7 @@ describe('superNotepad: the agenda is the super\'s own notepad', () => {
         { id: 'q-p', sessionId: 'c2', kind: 'permission', state: 'pending', ownerText: 'should never show', createdAt: 2 },
         { id: 'q-w', sessionId: 'c2', kind: 'question', state: 'pending', createdAt: 3 },
       ],
-      pad: [{ id: 'n1', section: 'waiting', text: 'Your pick between the two paywall designs', at: 4 }],
+      pad: [{ id: 'n1', section: 'waiting', text: 'Your pick between the two paywall designs', at: Date.now() }],
     }), look());
     expect(s.waiting.map((r) => [r.item ?? r.note, r.chip ?? null])).toEqual([['q-p', 'permission'], ['q-e', 'question'], ['q-w', 'queued'], ['n1', null]]);
     expect(s.waiting[0].line).toBe('');
@@ -152,9 +152,9 @@ describe('event turns fold into one line', () => {
 
   it('ChatPane folds INSIDE each windowed piece and draws the line for a grouped anchor', () => {
     const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
-    expect(pane).toMatch(/segmentToolRuns\(foldSuper\(historySlice\)/);
-    expect(pane).toMatch(/segmentToolRuns\(foldSuper\(liveSlice\.slice\(pieceFrom, n\.cut\)\)/);
-    expect(pane).toMatch(/segmentToolRuns\(foldSuper\(liveSlice\.slice\(pieceFrom\)\)/);
+    expect(pane).toMatch(/segmentSteps\(foldSuper\(historySlice\)/);
+    expect(pane).toMatch(/segmentSteps\(foldSuper\(liveSlice\.slice\(pieceFrom, n\.cut\)\)/);
+    expect(pane).toMatch(/segmentSteps\(foldSuper\(liveSlice\.slice\(pieceFrom\)\)/);
     expect(pane).toMatch(/<SuperEventLine key=\{item\.id\} group=\{group\}/);
     // The Super's own window and the phone's mirror of it (superView) fold alike.
     expect(pane).toMatch(/useSuperEventContext\(superView \? session\.claudeId : null\)/);
@@ -231,7 +231,9 @@ describe('the bar asks no question at all (owner 2026-11-13: "şu tip soru bile 
     expect(bar).not.toMatch(/askAnswerText|super-ask-option|super-job-option|QuestionHead|super-queue-answer/);
     expect(read(`${SUPER}/JobBar.css`)).not.toMatch(/super-job-option/);
     // The band's head and count skip questions; the stage and the dock band both read them.
-    expect(read(`${SUPER}/SuperSurface.tsx`)).toMatch(/const head = bandHead\(state\);/);
+    // The item he pressed on its Today row comes first, only while it is a band item (bandHeadFor).
+    expect(read(`${SUPER}/SuperSurface.tsx`)).toMatch(/const head = bandHeadFor\(state, bandFocus\);/);
+    expect(read(`${SUPER}/superHandover.ts`)).toMatch(/return f && waitingNow\(state\)\(f\) && bandItem\(f\) \? f : bandHead\(state\);/);
     expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/head=\{bandHead\(superState\)\}\n\s*waiting=\{bandCount\(superState\)\}/);
   });
 });

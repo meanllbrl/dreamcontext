@@ -42,6 +42,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, wr
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { goPage } from './lib/shell-nav.mjs';
+import { withNewMember } from './lib/automations.mjs';
+import { SkipRun, runMain } from './lib/skip.mjs';
 import {
   chromeText, contrast, dashLines, dispatcherState, distIndex, effectiveBg, faceWidths, fillContrast, linePitch, lineTops,
   minGradientContrast, mockDispatcher, movingUnder, overlapArea, rawKeys, rect, resolveColor, scratchDir, setTheme, shotsDir,
@@ -93,6 +96,7 @@ const freePort = () => new Promise((res, rej) => {
 });
 
 function cli(args, opts = {}) {
+  args = withNewMember(args);
   const r = spawnSync(process.execPath, [DIST_INDEX, ...args], {
     cwd: PROJ, env: { ...hostEnv(), HOME }, encoding: 'utf-8',
   });
@@ -281,6 +285,11 @@ function threadEntries(slug) {
 }
 
 async function main() {
+  // The Automations channel (a feed of `.agent-msg` rows, an unread badge on a sidebar row, `.agent-thread-bar`)
+  // was removed from the product: `?page=automations` now opens the AI Team's member management. Everything below
+  // drives that removed screen, so the whole check is skipped; the AI Team conversation is checked by ai-team*.mjs.
+  throw new SkipRun('the Automations channel screen (.agent-msg feed with its sidebar unread badge) no longer exists in the product; its successor, the AI Team conversation, is checked by ai-team*.mjs and agents-members.mjs.', { errors: [] });
+  // eslint-disable-next-line no-unreachable
   console.log('· fixture (isolated HOME, real manifests, real runner, stand-in claude)…');
   seed();
 
@@ -371,7 +380,7 @@ async function main() {
     const badgeInk = badged ? await fillContrast(badge.first()) : null;
     check('[R2-5] the unread badge count reads at >=4.5:1 on its fill in light (was 4.15)', (badgeInk ?? 0) >= 4.5, `contrast=${badgeInk}`);
 
-    await page.locator('.sidebar-item', { hasText: 'Automations' }).first().click();
+    await goPage(page, 'automations', /Automations|AI Team/);
     await page.waitForTimeout(1500);
 
     // ── 2: one message per run ───────────────────────────────────────────
@@ -834,7 +843,7 @@ async function main() {
       await page.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(2000);
       await dismissOverlays();
-      await page.locator('.sidebar-item', { hasText: 'Automations' }).first().click();
+      await goPage(page, 'automations', /Automations|AI Team/);
       await until(async () => (await page.locator('.agent-msg').count()) >= 3, 20000);
     };
     const askRow = (text) => page.locator('.agent-msg--you').filter({ hasText: text }).first();
@@ -1682,4 +1691,4 @@ async function main() {
   process.exit(report.fail === 0 ? 0 : 1);
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+runMain(main);

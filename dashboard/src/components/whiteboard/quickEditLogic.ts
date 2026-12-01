@@ -6,15 +6,22 @@
  * them to the screen.
  */
 
+import { BOOT_DEFAULT_TOOL, isDefaultTool, knownRuntimeTools, wireIdOf } from '../../lib/runtimeTools';
+
 // ── the mode switch (Decision 1: default quick, last pick remembered per machine) ─────────────
 
-export type FieldMode = 'quick' | 'super';
+export type FieldMode = 'quick' | 'super' | 'member';
 export const FIELD_MODE_KEY = 'dreamcontext.whiteboard.fieldMode';
+/** The member picked in 'member' mode (its slug; plan tahta-uye-sohbet Decision 11). */
+export const FIELD_MEMBER_KEY = 'dreamcontext.whiteboard.fieldMember';
 
 type ModeStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 export function readFieldMode(store: ModeStore | null | undefined): FieldMode {
-  try { return store?.getItem(FIELD_MODE_KEY) === 'super' ? 'super' : 'quick'; } catch { return 'quick'; }
+  try {
+    const v = store?.getItem(FIELD_MODE_KEY);
+    return v === 'super' || v === 'member' ? v : 'quick';
+  } catch { return 'quick'; }
 }
 
 export function writeFieldMode(store: ModeStore | null | undefined, mode: FieldMode): void {
@@ -23,18 +30,32 @@ export function writeFieldMode(store: ModeStore | null | undefined, mode: FieldM
 
 // ── the quick edit's model (owner 2026-11-12): one pick per machine, every board ─────────────
 
-export type QuickTool = 'claude' | 'codex' | 'antigravity';
+/** A tool's wire id (`/api/agent-runtime/tools`). */
+export type QuickTool = string;
 export interface QuickModel { tool: QuickTool; model: string }
 export const QUICK_MODEL_KEY = 'dreamcontext.whiteboard.quickModel';
 /** Sonnet, as before the picker: fast and cheap for one drawing. */
-export const DEFAULT_QUICK_MODEL: QuickModel = { tool: 'claude', model: 'sonnet' };
+export const DEFAULT_QUICK_MODEL: QuickModel = { tool: BOOT_DEFAULT_TOOL, model: 'sonnet' };
+/**
+ * The tool ids a remembered pick may hold before the tool list has arrived (D2: stored data keeps
+ * `antigravity` for Gemini). Read once, at mount, so it cannot wait for the route; a tool the list
+ * names is accepted too.
+ */
+export const QUICK_STORED_TOOLS: readonly string[] = [BOOT_DEFAULT_TOOL, 'codex', 'antigravity'];
+const quickToolKnown = (tool: unknown): tool is string =>
+  typeof tool === 'string' && (QUICK_STORED_TOOLS.includes(tool) || !!knownRuntimeTools().find((t) => wireIdOf(t) === tool));
+
+/** A stored pick's tool, or the default tool when it names none this app knows. */
+export function quickToolOf(tool: unknown): QuickTool {
+  return quickToolKnown(tool) ? tool : BOOT_DEFAULT_TOOL;
+}
 
 /** The remembered pick; anything unreadable is Sonnet. An empty model = that tool's default. */
 export function readQuickModel(store: ModeStore | null | undefined): QuickModel {
   try {
     const raw = JSON.parse(store?.getItem(QUICK_MODEL_KEY) ?? 'null') as Partial<QuickModel> | null;
-    if (raw && (raw.tool === 'claude' || raw.tool === 'codex' || raw.tool === 'antigravity') && typeof raw.model === 'string' && raw.model.length <= 64) {
-      if (raw.tool === 'claude' && !raw.model) return DEFAULT_QUICK_MODEL;
+    if (raw && quickToolKnown(raw.tool) && typeof raw.model === 'string' && raw.model.length <= 64) {
+      if (isDefaultTool(raw.tool) && !raw.model) return DEFAULT_QUICK_MODEL;
       return { tool: raw.tool, model: raw.model };
     }
   } catch { /* unreadable: the default */ }
@@ -51,12 +72,33 @@ export function writeQuickModel(store: ModeStore | null | undefined, pick: Quick
  * the mode, and so the model chip, reachable when another tool could do the edit.
  */
 export function quickReady(claudeOk: boolean, tools: ReadonlyArray<{ tool: string; ready: boolean }> | undefined): boolean {
-  return claudeOk || !!tools?.some((t) => (t.tool === 'codex' || t.tool === 'antigravity') && t.ready);
+  return claudeOk || !!tools?.some((t) => !isDefaultTool(t.tool) && t.ready);
 }
 
+export function readFieldMember(store: ModeStore | null | undefined): string | null {
+  try {
+    const v = store?.getItem(FIELD_MEMBER_KEY);
+    return v && /^[a-z0-9][a-z0-9_-]{0,99}$/i.test(v) ? v : null;
+  } catch { return null; }
+}
+
+export function writeFieldMember(store: ModeStore | null | undefined, slug: string): void {
+  try { store?.setItem(FIELD_MEMBER_KEY, slug); } catch { /* private mode: the pick lasts this page */ }
+}
+
+/** The picked member as the box reads it: `loading` while the roster has not answered. */
+export type MemberPickState = 'ready' | 'off' | 'waiting' | 'gone' | 'loading';
+
 /** The mode the field really runs: Super's segment needs Super on; quick needs a ready tool
- *  (quickReady). With neither, the pick stands and the send is disabled with the reason. */
-export function effectiveMode(picked: FieldMode, superOn: boolean, quickOk: boolean): FieldMode {
+ *  (quickReady). With neither, the pick stands and the send is disabled with the reason.
+ *  A member pick (Decision 11) stands while this window can reach member chats (`on`) and the
+ *  member is ready, or the roster is still loading; otherwise the box runs Quick (Super when no
+ *  quick tool is ready). Derived only: the remembered pick is never written back here. */
+export function effectiveMode(picked: FieldMode, superOn: boolean, quickOk: boolean, member: { on: boolean; state: MemberPickState } | null = null): FieldMode {
+  if (picked === 'member') {
+    if (member?.on && (member.state === 'ready' || member.state === 'loading')) return 'member';
+    return !quickOk && superOn ? 'super' : 'quick';
+  }
   if (picked === 'super' && !superOn && quickOk) return 'quick';
   if (picked === 'quick' && !quickOk && superOn) return 'super';
   return picked;
@@ -165,6 +207,8 @@ export type QuickJobState = 'queued' | 'running' | 'applying' | 'done' | 'failed
 export interface QuickJobView {
   state: QuickJobState;
   startedAt: string;
+  /** A queued job's reason (quick-edit-jobs.ts): the same shapes or area are being edited, or this Mac runs its most. */
+  waiting?: 'same' | 'capacity';
   reply?: string;
   notBoard?: boolean;
   outOfScope?: boolean;
@@ -189,7 +233,7 @@ const FAIL_CODES = new Set(['spawn', 'timeout', 'limit', 'unreadable', 'too_big'
 export const failKey = (code: string | undefined): string => (code && FAIL_CODES.has(code) ? `whiteboard.quick.err.${code}` : 'whiteboard.quick.failed');
 
 const WIDGET_WHYS = new Set(['not_found', 'web', 'too_long', 'bad']);
-const WIDGET_KIND_KEYS = new Set(['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent']);
+const WIDGET_KIND_KEYS = new Set(['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent', 'board']);
 
 const FILE_WHYS = new Set(['type', 'too_big', 'gone']);
 

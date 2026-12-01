@@ -13,9 +13,13 @@
 
 // ─── WebSocket close codes ──────────────────────────────────────────────────
 
-/** "Your device was signed out" (revoke-all, logout, password change) or "Mac mode ended"
- *  (Return): the phone stops reconnecting and goes to the login page. */
+/** "Your device was signed out" (revoke-all, logout, password change): the phone stops
+ *  reconnecting and goes to the login page. */
 export const MAC_CLOSE_SIGNED_OUT = 4401;
+/** "Hands-free ended" (Return, the auto-close): the phone stops reconnecting and reloads, so its
+ *  service worker shows the off page. A kept device stays paired; a session device was signed out
+ *  in the same Return and meets the login page once the Mac answers again. */
+export const MAC_CLOSE_MODE_ENDED = 4411;
 /** "Another screen took this chat": the loser stops its reconnect loop and offers "Buraya al". */
 export const MAC_CLOSE_TAKEN_OVER = 4409;
 /** "This chat is a Super Agent child now" (its project is handed over): a remote screen only
@@ -44,8 +48,47 @@ export const HOLDER_PROBE_MS = 3000;
 
 // ─── Status ─────────────────────────────────────────────────────────────────
 
-export type MacTunnelMode = 'quick' | 'fixed';
+/** `fixed` = the owner's own domain ("Gelişmiş"); `lease` = the dreamcontext.app address (D2). */
+export type MacTunnelMode = 'quick' | 'fixed' | 'lease';
 export type MacPhase = 'off' | 'starting' | 'on' | 'stopping';
+
+/** Who opened this run (G12): `phone` only from a wake that passed the Mac's checks, `pairing`
+ *  only from the owner's "Telefonu bağla" tap, everything else `mac`. A `phone` or `pairing` run
+ *  closes by itself when the owner writes on the Mac (C7). */
+export const MAC_OPENED_BY = ['mac', 'phone', 'pairing'] as const;
+export type MacOpenedBy = typeof MAC_OPENED_BY[number];
+
+/** Why a start that should have used the dreamcontext.app address ran on a quick tunnel (D9).
+ *  The values are `FALLBACK_REASONS` (address.ts); the panel shows their one line. */
+export type MacAddressReason =
+  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error';
+
+/** GET /api/handsfree/mac/address. `offer`: no address, no own domain, and the edge's health
+ *  answered within ~3 s (D13): only then does "Telefonu bağla" register. */
+export interface MacAddressInfo { registered: boolean; slug?: string; hostname?: string; offer: boolean; /** No address yet and the edge did not answer its health in ~3 s: the pairing goes on a quick tunnel and says so (D9). */ edgeDown?: boolean }
+
+/** The phone's pinned IndexedDB record (C5): one database and store on the origin. */
+export const PHONE_DB_NAME = 'dreamcontext-handsfree';
+export const PHONE_DB_STORE = 'phone';
+export const PHONE_DB_KEY = 'record';
+export interface PhoneRecord {
+  v: 1;
+  /** The device's wake key (P-256, non-extractable CryptoKeyPair in the browser); `kid` as posted. */
+  wakeKey?: { kid: string; key: unknown };
+  /** The conversation the phone last sent in, with that conversation's own project. */
+  lastChat?: { vault: string; conversationId: string; kind: 'chat' | 'super'; title: string };
+  /** The text the off page saved, sent once the Mac is up (D19). `armedAt` is set only when a
+   *  wake for it answered `starting` or `already_on`: the app delivers only an armed text, and
+   *  only within {@link PHONE_PENDING_ARM_MS}, so a text left after "Mac'e ulaşılamadı" never
+   *  goes to an agent on a later, unrelated open. */
+  pending?: { id: string; text: string; savedAt: number; armedAt?: number };
+}
+/** How long after its wake answered an armed pending text may still be delivered. */
+export const PHONE_PENDING_ARM_MS = 10 * 60 * 1000;
+/** The pending text's ceiling (characters). */
+export const PHONE_PENDING_MAX = 4000;
+/** The IndexedDB version the phone's database opens with (one store, out-of-line key). */
+export const PHONE_DB_VERSION = 1;
 
 export interface MacBattery {
   /** 0-100, null when the machine reports no battery (a desktop Mac). */
@@ -61,8 +104,16 @@ export interface MacStatus {
   supported: boolean;
   phase: MacPhase;
   /** Setup done: the sudoers drop-in is installed and a passphrase verifier exists. */
-  setup: { sudoers: boolean; passphrase: boolean };
+  setup: { sudoers: boolean; passphrase: boolean; passphraseKept: boolean };
   mode: MacTunnelMode;
+  /** Who opened the running run; null while off. */
+  openedBy: MacOpenedBy | null;
+  /** A phone-opened run: the device that woke it. */
+  wokenBy?: { deviceLabel: string };
+  /** This Mac's dreamcontext.app address, when registered. */
+  address: { slug: string; hostname: string } | null;
+  /** The running run fell back to a quick tunnel for this reason (D9); null otherwise. */
+  addressReason: MacAddressReason | null;
   /** The fixed address's hostname when one is set up, else null. */
   fixedHostname: string | null;
   url: string | null;
@@ -89,6 +140,12 @@ export interface MacDevice {
   id: string;
   label: string;
   createdAt: string;
+  /** Paired from an owner-minted QR or passphrase: stays paired across Returns (30 d sliding). */
+  kept: boolean;
+  pairedVia: 'qr' | 'passphrase';
+  lastSeen: string;
+  /** It holds a wake key: it can open hands-free from the phone (D7). */
+  wake: boolean;
 }
 
 /** The phone's own chip: GET /api/handsfree/phone on a phone socket. */
@@ -101,6 +158,9 @@ export interface MacPhonePayload {
   bagMode: boolean;
   /** When this run started (ISO): the phone's note is dismissed per run by it. */
   startedAt: string | null;
+  /** The run is on an address that never changes (dreamcontext.app or an own domain): the phone
+   *  offers the install and makes its wake key only then. Set by the route, absent from an older server. */
+  fixedHost?: boolean;
 }
 
 /** The readings that mean "very hot" (lib/heat.ts): one heavy step machine-wide, the hot chip. */
@@ -163,10 +223,14 @@ export const MAC_ERROR_CODES = [
   'mac_unsupported_platform',
   /** The fixed hostname already has a DNS record; setup again with `overwrite: true` to replace it. */
   'mac_hostname_in_use',
-  /** Start named no project. */
-  'mac_no_project',
   /** Start named a project that is not registered (or whose folder is gone). */
   'mac_unknown_project',
+  /** The edge refused or did not answer a registration (`detail` carries the edge's code). */
+  'mac_register_failed',
+  /** "Adresi bırak": the edge did not confirm the release; nothing local was deleted. */
+  'mac_release_failed',
+  /** A route only the owner's own tap on the Mac page may call (D16). */
+  'owner_page_only',
 ] as const;
 export type MacErrorCode = typeof MAC_ERROR_CODES[number];
 
@@ -256,6 +320,11 @@ export const MAC_ROUTES = {
   password: 'POST /api/handsfree/mac/password',
   devices: 'GET /api/handsfree/mac/devices',
   revokeAll: 'POST /api/handsfree/mac/devices/revoke-all',
+  revokeDevice: 'POST /api/handsfree/mac/devices/:id/revoke',
+  address: 'GET /api/handsfree/mac/address',
+  register: 'POST /api/handsfree/mac/address',
+  release: 'DELETE /api/handsfree/mac/address',
+  prefs: 'POST /api/handsfree/mac/prefs',
   fixedSetup: 'POST /api/handsfree/mac/tunnel/fixed',
   fixedRemove: 'DELETE /api/handsfree/mac/tunnel/fixed',
   uninstall: 'POST /api/handsfree/mac/uninstall',

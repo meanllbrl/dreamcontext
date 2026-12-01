@@ -19,6 +19,8 @@
  * still read as two.
  */
 export const OPEN_AGENTS_EVENT = 'dreamcontext-open-agents';
+/** The hidden machine vault the Global team's general chat runs in (plan ekip-penceresi-v2 C5). */
+export const GLOBAL_TEAM_VAULT = '__global__';
 /** "Üyeleri yönet": the modal, in the active project. Detail: {@link ManageMembersDetail}. */
 export const MANAGE_MEMBERS_EVENT = 'dreamcontext-manage-members';
 
@@ -29,8 +31,12 @@ export interface AgentsFocus {
   /** With `create`: the board the new agent calls home, preset in the create dialog, so "New
    *  agent" on a board makes that board's agent in one step. Ignored without `create`. */
   whiteboard?: string;
+  /** With `create`: "All projects" picked in the create step ("Tüm projelerde çalışan üye"). */
+  global?: boolean;
   /** With `slug`: the task the member's stage opens on (its task strip). */
   task?: string;
+  /** The Team list (or its edit gate) asked: the open keeps the list on screen (C2's closer rule). */
+  from?: 'team-list';
   nonce: number;
 }
 
@@ -42,11 +48,22 @@ export interface ManageMembersDetail {
   slug?: string;
   create?: boolean;
   whiteboard?: string;
+  global?: boolean;
+  /** Which part of the Team window to land on: an editing section (`instructions`, `routines`,
+   *  `model`) starts that edit; `work` (All work) and `global` (the Global team page) are views. */
+  section?: ManageSection;
+  /** With `section: 'routines'`: that routine's row opened in place. */
+  routine?: string;
+  /** With `section: 'routines'`: an empty routine preset to the member. */
+  newRoutine?: true;
 }
+
+export type ManageSection = 'instructions' | 'routines' | 'model' | 'work' | 'global';
+export const MANAGE_SECTIONS: readonly ManageSection[] = ['instructions', 'routines', 'model', 'work', 'global'];
 
 /** The agent slug shape the server accepts (`isSafeAutomationSlug`): lowercase words joined
  *  by single dashes. Anything else is dropped rather than handed to the page. */
-const AGENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const AGENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** The board slug shape the server accepts (`isValidWhiteboardSlug` in `src/lib/whiteboards/validate.ts`). */
 const BOARD_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -61,23 +78,35 @@ export const OPEN_TASK_SLUG = /^[a-z0-9][a-z0-9-]{0,251}$/;
  */
 export function readOpenAgentsDetail(detail: unknown): OpenAgentsDetail {
   if (!detail || typeof detail !== 'object') return {};
-  const { slug, create, whiteboard, task } = detail as { slug?: unknown; create?: unknown; whiteboard?: unknown; task?: unknown };
+  const { slug, create, whiteboard, task, global, from } = detail as { slug?: unknown; create?: unknown; whiteboard?: unknown; task?: unknown; global?: unknown; from?: unknown };
   const out: OpenAgentsDetail = {};
   if (typeof slug === 'string' && slug.length <= 100 && AGENT_SLUG_RE.test(slug)) {
     out.slug = slug;
     if (typeof task === 'string' && OPEN_TASK_SLUG.test(task)) out.task = task;
+    if (from === 'team-list') out.from = 'team-list';
   }
   if (create === true) {
     out.create = true;
     if (typeof whiteboard === 'string' && BOARD_SLUG_RE.test(whiteboard)) out.whiteboard = whiteboard;
+    if (global === true) out.global = true;
   }
   return out;
 }
 
 /** The same rules for "Üyeleri yönet" (no task: the modal has no strip). */
 export function readManageMembersDetail(detail: unknown): ManageMembersDetail {
-  const { task: _task, ...rest } = readOpenAgentsDetail(detail);
-  return rest;
+  const { task: _task, from: _from, ...rest } = readOpenAgentsDetail(detail);
+  const out: ManageMembersDetail = rest;
+  if (!detail || typeof detail !== 'object') return out;
+  const { section, routine, newRoutine } = detail as { section?: unknown; routine?: unknown; newRoutine?: unknown };
+  if (typeof section === 'string' && (MANAGE_SECTIONS as readonly string[]).includes(section)) {
+    out.section = section as ManageSection;
+    if (section === 'routines') {
+      if (typeof routine === 'string' && routine.length <= 100 && AGENT_SLUG_RE.test(routine)) out.routine = routine;
+      else if (newRoutine === true) out.newRoutine = true;
+    }
+  }
+  return out;
 }
 
 /**
@@ -86,15 +115,16 @@ export function readManageMembersDetail(detail: unknown): ManageMembersDetail {
  * bare request opens "Üyeleri yönet".
  */
 export type OpenAgentsRoute =
-  | { to: 'member'; slug: string; task?: string }
+  | { to: 'member'; slug: string; task?: string; from?: 'team-list' }
   | { to: 'manage'; detail: ManageMembersDetail };
 
 export function routeOpenAgents(detail: OpenAgentsDetail): OpenAgentsRoute {
-  if (detail.slug && !detail.create) return { to: 'member', slug: detail.slug, ...(detail.task ? { task: detail.task } : {}) };
+  if (detail.slug && !detail.create) return { to: 'member', slug: detail.slug, ...(detail.task ? { task: detail.task } : {}), ...(detail.from ? { from: detail.from } : {}) };
   const manage: ManageMembersDetail = {};
   if (detail.slug) manage.slug = detail.slug;
   if (detail.create) manage.create = true;
   if (detail.create && detail.whiteboard) manage.whiteboard = detail.whiteboard;
+  if (detail.create && detail.global) manage.global = true;
   return { to: 'manage', detail: manage };
 }
 
@@ -105,8 +135,9 @@ export function requestOpenAgents(focus: Omit<AgentsFocus, 'nonce'>): void {
   window.dispatchEvent(new CustomEvent<OpenAgentsDetail>(OPEN_AGENTS_EVENT, { detail }));
 }
 
-/** Open "Üyeleri yönet" in the active project, on that member's profile when `slug` is given. */
-export function requestManageMembers(detail?: { slug?: string; create?: boolean; whiteboard?: string }): void {
+/** Open the Team window in the active project: on that member when `slug` is given, on a
+ *  section or view with `section` (C1 of plan ai-team-alt-ekranlar). */
+export function requestManageMembers(detail?: ManageMembersDetail): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent<ManageMembersDetail>(MANAGE_MEMBERS_EVENT, { detail: readManageMembersDetail(detail ?? {}) }));
 }

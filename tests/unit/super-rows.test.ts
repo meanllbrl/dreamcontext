@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { STALE_MS, _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, superKey, superRecordPath } from '../../src/lib/super/store.js';
-import { DONE_SETTLE_MS, OWNER_LEASE_MS, READOPT_GRACE_MS, STALE_SWEEP_MS, STOPPED_SETTLE_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
+import { DONE_SETTLE_MS, OWNER_LEASE_MS, READOPT_GRACE_MS, READOPT_RESUME_GRACE_MS, STALE_SWEEP_MS, STOPPED_SETTLE_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import { GONE_DEBOUNCE_MS } from '../../src/lib/assistant/delegations.js';
 import { REASK_TEXT, RESUME_TEXT, readOutbox } from '../../src/lib/super/outbox.js';
 import { superRestoreHold } from '../../src/lib/super/restore.js';
@@ -189,7 +189,7 @@ describe('rows, not turns (AC1)', { timeout: 30_000 }, () => {
 });
 
 describe('only decisions reach the super (AC2)', { timeout: 30_000 }, () => {
-  it('an error turn is stuck/error; an owner Stop and a limit switch are done', async () => {
+  it('an error turn is stuck/error; an owner Stop is done; a limit switch keeps working (its job goes on on the next account)', async () => {
     const { hs } = await boot(['err', 'stop', 'lim']);
     hs[0].observe({ type: 'result', is_error: true });
     hs[1].interrupted();
@@ -201,10 +201,12 @@ describe('only decisions reach the super (AC2)', { timeout: 30_000 }, () => {
     const s = await readSuperState(root);
     expect(s.children.err).toMatchObject({ row: 'stuck', stuckReason: 'error' });
     expect(s.children.stop.row).toBe('done');
-    expect(s.children.lim.row).toBe('done');
+    // Plan gemini-esitlik criterion 7: a limit is never `done` (lastTurnOutcome 'limit').
+    expect(s.children.lim.row).toBe('working');
     expect(await items('stuck')).toHaveLength(1);
     expect((await items('stuck'))[0].sessionId).toBe('err');
-    expect(await items('done')).toHaveLength(2);
+    expect(await items('done')).toHaveLength(1);
+    expect((await items('done'))[0].sessionId).toBe('stop');
   });
 
   it('a stale child is stuck once per episode, the sweep stays armed while it is the only row, and it is working again when it moves', async () => {
@@ -568,13 +570,17 @@ describe('a relaunch brings back no old news (field 2026-10-21)', { timeout: 30_
     makeVault(before);
     await relaunch();
     await advance(READOPT_GRACE_MS + GONE_DEBOUNCE_MS);
+    // The one cut off mid-job (asking: told to ask again) gets the longer grace: a slow tab restore is no
+    // gone, or the Super delegates the job a second time (AC14).
+    expect((await items('gone')).map((q) => q.sessionId)).not.toContain('ask1');
+    await advance(READOPT_RESUME_GRACE_MS - READOPT_GRACE_MS);
     // The two the window was to bring back did not come: that is news, once.
     expect((await items('gone')).map((q) => q.sessionId).sort()).toEqual(['ask1', 'gone1', 'live1', 'own1']);
     _resetSuperInbox();
     _resetChatRegistry();
     resetSuperIndex();
     await relaunch();
-    await advance(READOPT_GRACE_MS + GONE_DEBOUNCE_MS);
+    await advance(READOPT_RESUME_GRACE_MS + GONE_DEBOUNCE_MS);
     const gone = (await items('gone')).map((q) => q.sessionId).sort();
     expect(gone).toEqual(['ask1', 'gone1', 'live1', 'own1']);
   });
@@ -751,6 +757,124 @@ describe('a relaunch brings back no old news (field 2026-10-21)', { timeout: 30_
       expect(s.children.ask.row).toBe('working');
       expect(await items('done', 'ask')).toHaveLength(0);
       expect((await readOutbox(root)).filter((i) => i.child === 'ask').map((i) => i.text)).toEqual([REASK_TEXT]);
+    });
+  });
+
+  // Field 2026-11-29: a child's turn had ended inside its settle window when the app went down.
+  // Its tab did not come back, so the row read `working` and the Super never heard `done`.
+  describe('a child that finished before the restart is done at boot', () => {
+    const transcript = (sid: string, lines: Array<Record<string, unknown>>) => {
+      const d = join(process.env.HOME!, '.claude', 'projects', '-acme');
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, `${sid}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    };
+    const at = (ms: number) => new Date(ms).toISOString();
+    const reply = (ms: number, stop = 'end_turn') => ({ type: 'assistant', timestamp: at(ms), message: { id: `m-${ms}`, role: 'assistant', stop_reason: stop, content: [{ type: 'text', text: 'Kuruldu.' }] } });
+    const toolResult = (ms: number) => ({ type: 'user', timestamp: at(ms), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
+
+    it('a settling child whose transcript ends on its finished reply: done with one done event, no continue turn, even with no tab', async () => {
+      const t = Date.now() - 60_000;
+      transcript('fin-boot', [toolResult(t), reply(t + 1_000), { type: 'system', subtype: 'stop_hook_summary', timestamp: at(t + 1_100) }]);
+      transcript('cut-boot', [reply(t), toolResult(t + 1_000)]);
+      transcript('bg-boot', [reply(t + 1_000)]);
+      makeVault({
+        children: {
+          'fin-boot': kid('fin-boot', { row: 'working', settling: true }),
+          // Its last line is a tool result: the turn did not end there, the boot leaves it.
+          'cut-boot': kid('cut-boot', { row: 'working', settling: true }),
+          // Not settling (its background work ran): a cut, as before, whatever its transcript says.
+          'bg-boot': kid('bg-boot', { row: 'working' }),
+        },
+        containers: ['fin-boot', 'cut-boot', 'bg-boot'].map(card),
+      });
+      const { delivered } = await relaunch();
+      const s = await readSuperState(root);
+      expect(s.children['fin-boot'].row).toBe('done');
+      expect(s.children['fin-boot'].settling).toBeUndefined();
+      expect(s.children['fin-boot'].finishedAt).toBeTypeOf('number');
+      expect(await items('done', 'fin-boot')).toHaveLength(1);
+      expect(await items('restarted', 'fin-boot')).toHaveLength(0);
+      expect(delivered.map((d) => d.text).join('\n')).toMatch(/child=fin-boot event=done/);
+      expect(s.children['cut-boot'].row).toBe('working');
+      expect(s.children['bg-boot'].resuming).toBeTypeOf('number');
+      expect((await readOutbox(root)).filter((i) => i.text === RESUME_TEXT).map((i) => i.child)).toEqual(['bg-boot']);
+      // Its tab never comes back: still one done, and a later gone says only that its chat closed
+      // after that done (never a cut, never a second done).
+      await advance(READOPT_RESUME_GRACE_MS + GONE_DEBOUNCE_MS + STALE_SWEEP_MS, 30_000);
+      expect(await items('done', 'fin-boot')).toHaveLength(1);
+      expect((await items('gone', 'fin-boot')).every((q) => q.afterDone === true && !q.cut)).toBe(true);
+      expect((await readOutbox(root)).some((i) => i.child === 'fin-boot')).toBe(false);
+    });
+
+    it('a child cut by an earlier restart counts only with a reply after that cut', async () => {
+      const cutAt = Date.now() - 30_000;
+      transcript('old-reply', [reply(cutAt - 10_000)]);
+      transcript('new-reply', [reply(cutAt + 10_000)]);
+      makeVault({
+        children: {
+          'old-reply': kid('old-reply', { row: 'working', settling: true, resuming: cutAt }),
+          'new-reply': kid('new-reply', { row: 'working', settling: true, resuming: cutAt }),
+        },
+        containers: ['old-reply', 'new-reply'].map(card),
+      });
+      await relaunch();
+      const s = await readSuperState(root);
+      expect(s.children['new-reply'].row).toBe('done');
+      expect(s.children['new-reply'].resuming).toBeUndefined();
+      expect(s.children['old-reply'].row).toBe('working');
+      expect(await items('done', 'old-reply')).toHaveLength(0);
+    });
+
+    // Review round 1: the boot settle runs the live settle window's gates.
+    it('a finished child whose FAILed review was not re-run after its commits: nudged (kept for its tab), no clean done, no continue turn', async () => {
+      const t = Date.now() - 60_000;
+      const call = (id: string, name: string, input: Record<string, unknown>) => ({ type: 'assistant', timestamp: at(t), message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name, input }] } });
+      const res = (id: string, content: string) => ({ type: 'user', timestamp: at(t), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+      transcript('rev-boot', [
+        call('r1', 'Agent', { subagent_type: 'reviewer', prompt: 'review HEAD' }), res('r1', '## Review: FAIL\n\nNotes.'),
+        call('c1', 'Bash', { command: 'git add -A && git commit -m "fix: x"' }), res('c1', '[super/x 1a2b3c4d] fix: x\n 1 file changed'),
+        reply(t + 1_000),
+      ]);
+      makeVault({ children: { 'rev-boot': kid('rev-boot', { row: 'working', settling: true }) }, containers: [card('rev-boot')] });
+      await relaunch();
+      const s = await readSuperState(root);
+      expect(s.children['rev-boot'].row).toBe('working');
+      expect(s.children['rev-boot'].reviewNudgedAt).toBeTypeOf('number');
+      expect(await items('done', 'rev-boot')).toHaveLength(0);
+      const kept = (await readOutbox(root)).filter((i) => i.child === 'rev-boot').map((i) => i.text);
+      expect(kept).toHaveLength(1);
+      expect(kept[0]).not.toBe(RESUME_TEXT);
+      expect(await items('restarted', 'rev-boot')).toHaveLength(0);
+    });
+
+    it('a member Super\'s settling child that finished is done at its boot too', async () => {
+      transcript('mFin', [reply(Date.now() - 30_000)]);
+      makeVault({});
+      mkdirSync(join(superRecordPath(root, 'm:rota'), '..'), { recursive: true });
+      writeFileSync(superRecordPath(root, 'm:rota'), JSON.stringify({
+        ...emptySuperState(), session: 'sess-rota', enabled: true, member: 'rota',
+        children: { mFin: kid('mFin', { row: 'working', settling: true }) },
+        containers: [card('mFin')],
+      }));
+      createAgent(root, { slug: 'rota', title: 'Rota Planner', prompt: 'Plans routes.' }, { approve: { now: new Date() } });
+      await relaunch();
+      const m = await readSuperState(superKey(root, 'm:rota'));
+      expect(m.children.mFin.row).toBe('done');
+      expect(m.queue.filter((q) => q.sessionId === 'mFin' && q.kind === 'done')).toHaveLength(1);
+      expect(m.queue.filter((q) => q.sessionId === 'mFin' && q.kind === 'restarted')).toHaveLength(0);
+    });
+
+    it('a reply that stopped on anything but end_turn, or a banner, is no finished turn', async () => {
+      const { turnEndedInTranscript } = await import('../../src/lib/super/transcript-tail.js');
+      const d = join(process.env.HOME!, '.claude', 'projects', '-acme');
+      mkdirSync(d, { recursive: true });
+      const file = (name: string, lines: Array<Record<string, unknown>>) => { const p = join(d, `${name}.jsonl`); writeFileSync(p, lines.map((l) => JSON.stringify(l)).join('\n') + '\n'); return p; };
+      expect(await turnEndedInTranscript(file('tt-end', [reply(1_000)]))).toBe(1_000);
+      expect(await turnEndedInTranscript(file('tt-tool', [reply(1_000, 'tool_use')]))).toBeNull();
+      expect(await turnEndedInTranscript(file('tt-banner', [reply(1_000), { type: 'assistant', isApiErrorMessage: true, message: { model: '<synthetic>', stop_reason: 'end_turn', content: [] } }]))).toBeNull();
+      expect(await turnEndedInTranscript(file('tt-side', [reply(1_000), { type: 'user', isSidechain: true, message: { content: 'sub' } }]))).toBe(1_000);
+      expect(await turnEndedInTranscript(join(d, 'missing.jsonl'))).toBeNull();
+      expect(await turnEndedInTranscript(null)).toBeNull();
     });
   });
 });

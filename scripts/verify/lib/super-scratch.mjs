@@ -32,9 +32,12 @@ export function cleanEnv(home, extra = {}) {
 }
 
 /** The real dashboard server from the built dist, its log in `logFile`. */
-export async function startServer({ cli, cwd, home, port, logFile, extraEnv = {} }) {
+export async function startServer({ cli, cwd, home, port, logFile, extraEnv = {}, ownerKey = null }) {
   const PATH = [join(home, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
-  const srv = spawn(process.execPath, [cli, 'dashboard', '--no-open', '-p', String(port)], { cwd, env: { ...cleanEnv(home, extraEnv), PATH }, stdio: ['ignore', 'pipe', 'pipe'] });
+  // ownerKey: the desktop owner key, handed on stdin as the app does (pair with desktopShell(key)).
+  const keyEnv = ownerKey ? { DREAMCONTEXT_OWNER_KEY_STDIN: '1' } : {};
+  const srv = spawn(process.execPath, [cli, 'dashboard', '--no-open', '-p', String(port)], { cwd, env: { ...cleanEnv(home, extraEnv), PATH, ...keyEnv }, stdio: [ownerKey ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+  if (ownerKey) srv.stdin.write(`${ownerKey}\n`);
   const log = createWriteStream(logFile, { flags: 'a' });
   srv.stdout.pipe(log);
   srv.stderr.pipe(log);
@@ -46,6 +49,10 @@ export async function startServer({ cli, cwd, home, port, logFile, extraEnv = {}
   srv.kill();
   throw new Error('dashboard server did not come up');
 }
+
+/** An init script that makes the page the desktop app's main window (isDesktop() true), its owner
+ *  key `key`: what only the app offers (Later, owner-key routes) is drawn. */
+export const desktopShell = (key) => `window.__TAURI_INTERNALS__ = { invoke: async (cmd) => (cmd === 'owner_key' ? ${JSON.stringify(key)} : cmd === 'confirm_dialog' ? true : null), transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };`;
 
 export const readNd = (path) => { try { return readFileSync(path, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 export const readJson = (path, fallback) => { try { return JSON.parse(readFileSync(path, 'utf-8')); } catch { return fallback; } };
@@ -88,7 +95,11 @@ export async function applyTheme(page, theme) {
 export function watchPage(page, name, { expected = [] } = {}) {
   const errors = [];
   const failed = [];
-  const allowed = (s) => expected.some((re) => re.test(s));
+  // The Super stage's first-read offer probe is owner-key only (routes/super.ts
+  // requireFirstReadOwner): a plain browser has no key, so it answers 403 on every stage. Its
+  // console twin carries no URL; the response line below still flags any OTHER 403.
+  const always = [/^403 GET \/api\/super\/first-read$/, /status of 403 \(Forbidden\)/];
+  const allowed = (s) => always.some((re) => re.test(s)) || expected.some((re) => re.test(s));
   page.on('console', (m) => { if (m.type() === 'error' && !allowed(m.text())) errors.push(`${name} console: ${m.text().slice(0, 300)}`); });
   page.on('pageerror', (e) => errors.push(`${name} crash: ${String(e).slice(0, 300)}`));
   page.on('requestfailed', (r) => {

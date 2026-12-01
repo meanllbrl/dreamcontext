@@ -1,35 +1,25 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useAgentModelConfig, useAgentTools } from '../../../hooks/useAgentCapabilities';
-import { FALLBACK_MODEL_CONFIG, effortLabel } from '../../../lib/agentComposer';
+import { runsSurface, usePickerTools } from '../../../hooks/usePickerTools';
+import { useRuntimeTools } from '../../../hooks/useAgentCapabilities';
+import { effortLabel } from '../../../lib/agentComposer';
+import { isDefaultTool, sameTool } from '../../../lib/runtimeTools';
 import { ModelPicker, ToolMark, type PickerTarget, type SettingsTarget } from '../../sleepy/chat/model-picker/ModelPicker';
-import { claudeState, codexState, type PickerTool, type PickerToolState } from '../../sleepy/chat/model-picker/pickerModel';
+import { rowLabelFor, type PickerTool, type PickerToolState } from '../../sleepy/chat/model-picker/pickerModel';
 import './ModelChip.css';
 
-export interface ChipValue {
-  tool: PickerTool;
+export interface ChipValue<T extends string = PickerTool> {
+  tool: T;
   /** '' = the job has no choice of its own (the chip shows `fallback`, dimmed). */
   model: string;
   effort: string;
 }
 
-/** The composer picker's tools, read the same way the chat reads them (ChatPaneHost).
- *  `withAntigravity`: a job Antigravity can run (the whiteboard's quick edit) lists it too. */
-export function usePickerTools(_model?: string, withAntigravity = false): PickerToolState[] {
-  const modelConfig = useAgentModelConfig().data ?? FALLBACK_MODEL_CONFIG;
-  const tools = useAgentTools().data;
-  const codexInfo = tools?.find((t) => t.tool === 'codex');
-  const antigravityInfo = withAntigravity ? tools?.find((t) => t.tool === 'antigravity') : undefined;
-  return useMemo(
-    () => [claudeState(modelConfig), ...(codexInfo ? [codexState(codexInfo)] : []), ...(antigravityInfo ? [codexState(antigravityInfo)] : [])],
-    [modelConfig, codexInfo, antigravityInfo],
-  );
-}
+export { usePickerTools, type PickerToolsOptions } from '../../../hooks/usePickerTools';
 
-function modelLabel(tools: PickerToolState[], tool: PickerTool, id: string): string {
-  const t = tools.find((x) => x.tool === tool);
-  const hit = t && [...t.current, ...t.legacy].find((m) => m.id === id);
-  return hit?.label ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : '');
+function modelLabel(tools: PickerToolState[], tool: string, id: string): string {
+  // A row grouped by model names the effort its id carries ("Gemini 3.8 Flash (high)").
+  return rowLabelFor(tools.find((x) => x.tool === tool), id) ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : '');
 }
 
 /**
@@ -37,14 +27,15 @@ function modelLabel(tools: PickerToolState[], tool: PickerTool, id: string): str
  * composer's own picker behind a chip, in settings mode. A pick writes the job's saved default
  * only; an open chat keeps its model. Esc closes the picker, never the window.
  */
-export function ModelChip({ value, fallback, inherited, target, onPick, onEffort, disabled, why, label, testId, onOpenTab, withAntigravity, className }: {
-  value: ChipValue;
+export function ModelChip<T extends string = PickerTool>({ value, fallback, inherited, target, onPick, onEffort, disabled, why, label, testId, onOpenTab, surface, className, head }: {
+  value: ChipValue<T>;
   /** What runs when `value.model` / `value.effort` is empty. */
   fallback?: { model: string; effort: string; text?: string };
   /** The value is followed from another line (a Sleep helper): drawn lighter. */
   inherited?: boolean;
   target?: PickerTarget;
-  onPick: (tool: PickerTool, model: string) => void;
+  /** The picked tool is one of the chip's own rail, so it is the caller's tool type. */
+  onPick: (tool: T, model: string) => void;
   onEffort: (effort: string) => void;
   /** Passive: the chip cannot open, and the row says why. */
   disabled?: boolean;
@@ -54,16 +45,27 @@ export function ModelChip({ value, fallback, inherited, target, onPick, onEffort
   testId?: string;
   /** A locked tool's "Sign in" goes to that tool's tab. */
   onOpenTab?: (target: SettingsTarget) => void;
-  /** List Antigravity's models too (a job it can run). */
-  withAntigravity?: boolean;
+  /** The job's surface (`chat`, `super`, `board-quick`, ...): besides the default tool, only the
+   *  tools whose capability on it is not `no` are listed. Absent = the default tool only. */
+  surface?: string;
   /** An extra class on the chip (a page's own size). */
   className?: string;
+  /** A line drawn above the picker ("Meta's model · every job and routine runs on it"). */
+  head?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const chipRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<CSSProperties>({ visibility: 'hidden' });
-  const tools = usePickerTools(value.tool === 'claude' ? value.model : '', withAntigravity);
+  // D16: a tool the job names as locked (Sleep, Assistant: "runs on Claude Code only") is shown,
+  // greyed with that reason, never hidden. Only a chip with locked tools reads every tool; any
+  // other chip reads its surface's list alone, as before (one picker-tools read per chip).
+  const lockedIds = Object.keys(target?.lockedTools ?? {});
+  const runtime = useRuntimeTools().data ?? [];
+  const read = usePickerTools(isDefaultTool(value.tool) ? value.model : '', { surface: lockedIds.length ? undefined : surface ?? null });
+  const tools = lockedIds.length
+    ? read.filter((x) => isDefaultTool(x.tool, runtime) || (!!surface && runsSurface(x.tool, surface, runtime)) || lockedIds.some((k) => sameTool(k, x.tool, runtime)))
+    : read;
 
   const shownModel = value.model || fallback?.model || '';
   const shownEffort = value.effort || fallback?.effort || '';
@@ -132,6 +134,7 @@ export function ModelChip({ value, fallback, inherited, target, onPick, onEffort
       </button>
       {open && createPortal(
         <div className="sw-popover" ref={popRef} style={pos} data-testid={testId ? `${testId}-picker` : undefined}>
+          {head && <div className="sw-popover-head">{head}</div>}
           <ModelPicker
             tools={tools}
             currentTool={value.tool}
@@ -139,7 +142,7 @@ export function ModelChip({ value, fallback, inherited, target, onPick, onEffort
             effort={shownEffort}
             onModelChange={(id) => onPick(value.tool, id)}
             onEffortChange={(lvl) => onEffort(lvl)}
-            onCrossTool={(m) => onPick(m.tool, m.id)}
+            onCrossTool={(m) => onPick(m.tool as T, m.id)}
             accounts={[]}
             activeAccountId=""
             onOpenSettings={(t) => { onOpenTab?.(t); }}

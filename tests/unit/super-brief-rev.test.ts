@@ -48,7 +48,9 @@ describe('the briefing carries the jarvis sections and its revision', () => {
       // The owner: xhigh for a truly important plan that must think through edge cases; else what fits.
       expect(t).toContain('`xhigh` only for a critical plan whose risk is edge cases');
       expect(t).toContain('never develop');
-      expect(t).toContain('Develop `medium`; `high` for security, money\n  or data migration');
+      // rev 59 (2026-11-22, iyilesme-360 D19): the high develop row names its --risk.
+      expect(t).toContain('Develop `medium`; security, money or data migration develop `--effort high --risk <kind>`');
+      expect(t).toContain('`--risk contract|money|migration|security`');
       expect(t).toContain('brain chores: `--model sonnet`');
       expect(t).not.toContain('the default is high, medium in basic');
     }
@@ -149,6 +151,13 @@ describe('superBriefState', () => {
     const summary = { type: 'user', isCompactSummary: true, message: { content: [{ type: 'text', text: `summary ${SUPER_BRIEF_MARKER}` }] } };
     expect(superBriefState(j(old, owner('x', SUPER_BRIEF_TEXT), compact, summary), SUPER_BRIEF_REV).due).toBe(true);
   });
+  it('rev 61 (2026-11-29, tahta-parca): a board selection or area is handed on as a `whiteboard focus` first step', () => {
+    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(61);
+    for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
+      expect(t).toContain('`dreamcontext whiteboard focus <board> --ids <ids> --box <box>` as its first step.');
+      expect(t).toContain('first step `whiteboard focus <board> --area <area>`.');
+    }
+  });
   it('rev 53 (2026-11-17): after `super ask`, the answer already given is never re-written', () => {
     expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(53);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) expect(t).toContain('(a late line lands above the card; never re-say your answer in other words)');
@@ -220,6 +229,12 @@ describe('superBriefState', () => {
       expect(t).toContain('never blame his screen.');
       expect(t).toContain('Its card still open (`<super-ask-still-open>`): it stays, never a second one.');
       expect(t).toContain('is still his: ONE reworded card with what was missing, never the same card.');
+    }
+  });
+  it('rev 55 (2026-11-24, izin-takilma): a brief file is written with the Write tool, never a heredoc in Bash', () => {
+    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(55);
+    for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
+      expect(t).toContain('/brief.md`) made with the Write tool, never `cat <<EOF`,');
     }
   });
   it('rev 46 (2026-11-14, sunum-sirasi): a present while he looks at another presentation is queued, never claimed as shown', () => {

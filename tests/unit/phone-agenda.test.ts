@@ -142,7 +142,7 @@ describe('the phone agenda is the desktop notepad', () => {
     expect(phone.done.map((r) => r.note)).toEqual(['n4', 'n2']);
   });
 
-  it('a new day reads the same on the phone: yesterday\'s Done lines, his too, roll off into their day, a linked Waiting line is not stale', () => {
+  it('a new day reads the same on the phone: yesterday\'s Done lines, his too, roll off into their day; a Super Waiting line from yesterday, linked or not, is unconfirmed (owner 26 Nov)', () => {
     const TODAY = new Date(2026, 9, 28, 10, 0).getTime();
     const YESTERDAY = new Date(2026, 9, 27, 15, 0).getTime();
     const rec = record({ pad: [
@@ -156,7 +156,8 @@ describe('the phone agenda is the desktop notepad', () => {
     const desk = superNotepad(rec as never, { live: () => null, titleFor: (c) => rec.containers.find((k) => k.ref === c)?.title ?? rec.children[c]?.brief ?? c, superTitle: 'Claude' }, TODAY);
     expect(phone).toEqual(desk);
     expect(phone.done.map((r) => r.note)).toEqual([]);
-    expect(phone.waiting.filter((r) => r.note).map((r) => [r.note, !!r.stale])).toEqual([['n3', false], ['n4', true]]);
+    expect(phone.waiting.filter((r) => r.note)).toEqual([]);
+    expect(phone.unconfirmed.map((r) => [r.note, !!r.stale])).toEqual([['n3', true], ['n4', true]]);
   });
 
   it('the chip counts what waits on the owner with the pink mark, else what is going on; no digest, no chip', () => {
@@ -249,5 +250,16 @@ describe('a member waiting on the owner reaches the phone (end review r2)', () =
     expect(rows.map((r) => [r.text, r.member, r.chip])).toEqual([['otobot', 'otobot', 'permission'], ['otobot', 'otobot', 'question']]);
     const html = renderToStaticMarkup(createElement(SuperAgenda as never, { state: input.state, look: input.look, variant: 'full', canShowChild: () => false, canOpenMember: false, onShowChild: () => {}, onShowQuestion: () => {}, onWriteAbout: () => {} } as never));
     expect(html).toContain('otobot');
+  });
+});
+
+describe('a stuck brain sync line (2026-11-25)', () => {
+  it('reads the days and the place from the row; a first stop is not stuck', async () => {
+    const { syncStuck } = await import('../../dashboard/src/components/sleepy/super/SuperAgenda.js');
+    const now = Date.parse('2026-11-25T12:00:00Z');
+    expect(syncStuck({ detail: JSON.stringify({ reason: 'scrub', note: null }) }, now)).toBeNull();
+    expect(syncStuck({ detail: 'not json' }, now)).toBeNull();
+    expect(syncStuck({ detail: JSON.stringify({ reason: 'scrub', stuck: true, since: '2026-11-22T11:00:00Z', note: 'Stopped at a.js:3 (jwt).' }) }, now))
+      .toEqual({ days: 4, place: 'Stopped at a.js:3 (jwt).' });
   });
 });

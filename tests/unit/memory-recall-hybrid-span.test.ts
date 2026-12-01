@@ -22,6 +22,8 @@ vi.mock('../../src/lib/embeddings/embedder.js', () => ({
   embedPassages: vi.fn(),
   embedQuery: vi.fn(),
   isEmbedModelDownloaded: vi.fn(() => false),
+  modelHost: vi.fn(() => null),
+  modelHostViolation: vi.fn(() => new Error("model_host_violation")),
 }));
 
 const BASE: SetupConfig = { platforms: [], packs: [], multiProduct: false, setupVersion: '0.7.0', disableNativeMemory: true };

@@ -81,6 +81,22 @@ describe('read and write', () => {
     await expect(readSuperState(root)).rejects.toMatchObject({ reason: 'outside' });
   });
 
+  it('a brain with no state/ (a fresh brain cloned from GitHub) reads empty and a write makes the folder', async () => {
+    rmSync(join(root, 'state'), { recursive: true });
+    expect(await readSuperState(root)).toEqual(emptySuperState());
+    expect(() => statSync(join(root, 'state'))).toThrow();
+    await updateSuperState(root, (s) => { s.session = 'sess-super'; s.enabled = true; });
+    expect(statSync(join(root, 'state')).isDirectory()).toBe(true);
+    expect((await readSuperState(root)).enabled).toBe(true);
+  });
+
+  it('a dangling state/ link is refused, never followed into a new folder', async () => {
+    rmSync(join(root, 'state'), { recursive: true });
+    symlinkSync(join(dir, 'nowhere'), join(root, 'state'));
+    await expect(updateSuperState(root, () => undefined)).rejects.toMatchObject({ reason: 'outside' });
+    expect(() => statSync(join(dir, 'nowhere'))).toThrow();
+  });
+
   it('a garbled file reads as the empty state (never a crash)', async () => {
     writeFileSync(join(root, SUPER_STATE_REL), '{ not json');
     expect(await readSuperState(root)).toEqual(emptySuperState());
@@ -88,17 +104,25 @@ describe('read and write', () => {
 });
 
 describe('hostile fields are dropped (D2)', () => {
-  it('a worktree outside ~/.claude-worktrees, nested, relative or traversing is dropped with its branch', () => {
+  it('a worktree outside ~/.claude-worktrees, nested, relative or traversing is dropped ALONE: the branch stays (K9, kesim-geri-donus C19)', () => {
     const good = join(home, '.claude-worktrees', 'acme-login');
     for (const worktree of ['/etc', join(home, 'projects', 'x'), join(home, '.claude-worktrees'), join(home, '.claude-worktrees', 'a', 'b'),
       'relative/path', join(home, '.claude-worktrees', '..', 'x'), `${good}\u0000`]) {
       const s = sanitizeSuperState(raw({ children: { 'c-1': child('c-1', { worktree, branch: 'super/acme-login' }) } }), { home });
       expect(s.children['c-1'], worktree).toBeDefined();
       expect(s.children['c-1'].worktree, worktree).toBeUndefined();
-      expect(s.children['c-1'].branch, worktree).toBeUndefined();
+      expect(s.children['c-1'].branch, worktree).toBe('super/acme-login');
     }
     const kept = sanitizeSuperState(raw({ children: { 'c-1': child('c-1', { worktree: good, branch: 'super/acme-login' }) } }), { home });
     expect(kept.children['c-1']).toMatchObject({ worktree: good, branch: 'super/acme-login' });
+  });
+
+  it('delegatedBy keeps unique non-empty string keys, at most 8 (C3, iyilesme-360)', () => {
+    const keys = ['pin-super', 'pin-super', '', 7, 'x'.repeat(201), ...Array.from({ length: 10 }, (_, i) => `k${i}`)];
+    const s = sanitizeSuperState(raw({ children: { 'c-1': child('c-1', { delegatedBy: keys }) } }), { home });
+    expect(s.children['c-1'].delegatedBy).toEqual(['pin-super', 'k0', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6']);
+    const none = sanitizeSuperState(raw({ children: { 'c-1': child('c-1', { delegatedBy: 'pin-super' }) } }), { home });
+    expect(none.children['c-1'].delegatedBy).toBeUndefined();
   });
 
   it('a branch outside super/* is dropped with its worktree', () => {
@@ -311,15 +335,16 @@ describe('the in-memory index (D4b, D16, D17)', () => {
       s.children['c-1'] = { sessionId: 'c-1', brief: '', adopted: true, startedAt: 1 };
       s.notes['c-1'] = 'handover';
     });
-    const real = fsp.readFile.bind(fsp);
+    const real = fsp.open.bind(fsp);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     let first = true;
-    const spy = vi.spyOn(fsp, 'readFile').mockImplementation((async (...args: Parameters<typeof fsp.readFile>) => {
-      const text = await real(...args);
-      if (first) { first = false; await gate; } // hold the clear's own locked load
-      return text;
-    }) as typeof fsp.readFile);
+    // Hold the clear's persist (its temp file's open): the record is read through the file cache
+    // now (plan canli-veri-katmani C5), so the window is the write, after the in-memory clear.
+    const spy = vi.spyOn(fsp, 'open').mockImplementation((async (...args: Parameters<typeof fsp.open>) => {
+      if (first && String(args[0]).endsWith('.tmp')) { first = false; await gate; }
+      return real(...args);
+    }) as typeof fsp.open);
     try {
       const clear = clearSuperNote(root, 'c-1', 'handover');
       await new Promise((r) => setTimeout(r, 20));
@@ -443,6 +468,15 @@ describe('uye-bildirim W4: own items, refusals, stalls and routine items survive
     expect(s.queue.map((q) => q.id)).toEqual(['q1', 'q4']);
     expect(s.queue[0].wait).toEqual({ kind: 'refusal', id: 'rf-0123456789abcdef', key: 'Bash', refusal: fact });
     expect(s.queue[1].wait).toEqual({ kind: 'stalled', id: 'st-req-1' });
+  });
+
+  it('a refusal item an older build left open closes on read, with its member mirror (guvenlik-karti-yok)', () => {
+    const s = sanitizeSuperState(raw({ queue: [
+      item({ id: 'q1', kind: 'owner', state: 'pending', wait: { kind: 'refusal', id: 'rf-0123456789abcdef', key: 'Bash', refusal: fact } }),
+      item({ id: 'q2', kind: 'member', member: 'rota', of: 'owner', answers: 'q1', state: 'escalated', wait: { kind: 'refusal', id: 'rf-0123456789abcdef', refusal: fact } }),
+      item({ id: 'q3', kind: 'owner', state: 'pending', wait: { kind: 'run', id: 'gh-login' } }),
+    ] }));
+    expect(s.queue.map((q) => [q.id, q.state])).toEqual([['q1', 'done'], ['q2', 'done'], ['q3', 'pending']]);
   });
 
   it('a refusal fact is capped: an over-long input is cut and never whole; an unknown source reads unknown; a bad sha drops', () => {

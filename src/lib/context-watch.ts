@@ -31,7 +31,7 @@ import { dirname, join } from 'node:path';
 import { ensureGitignoreEntries } from './gitignore.js';
 import { TASK_SLUG_RE } from './task-slug.js';
 import { isSafeSessionId } from './transcript-locate.js';
-import { readSetupConfig, resolveContextHandoff, type ResolvedContextHandoff } from './setup-config.js';
+import { readSetupConfig, resolveChildHandoff, resolveContextHandoff, type ResolvedContextHandoff } from './setup-config.js';
 import { HANDOFF_FIELDS } from './handoff-readiness.js';
 import { childPlaceOf, superChildContext, superHandoffCommand, superHandoffContext, superNudgeLine, type SuperChildContext } from './super/handoff-task.js';
 import { SUPER_HANDOFF_TASK, superHandoffFileOf } from './super/handoff-file.js';
@@ -357,6 +357,9 @@ function k(tokens: number): string {
  * message that repeats twice as often reads as broken rather than as urgent, and the
  * severe band already gets an extra nudge at the crossing (see `shouldNudge`).
  */
+/** The first line of a taskless Super child's hand-back reply (D18): the Super reads it as "start a successor". */
+export const TASKLESS_HANDOFF_MARK = 'HANDOFF:';
+
 export function renderNudge(
   contextTokens: number,
   cfg: ResolvedContextHandoff,
@@ -394,6 +397,17 @@ export function renderNudge(
       : 'It writes all of that into the task as one changelog entry and refuses while any part is missing; a fresh session picks the task up from that entry, with the handoff pinned.';
 
   const childLine = opts.child ? superChildNudgeLine(opts.child, jobRecord) : '';
+  // D18 (iyilesme-360): a taskless child at the hard band hands its job back NOW, in a reply the
+  // Super can hand to a fresh session (`super delegate --succeeds`); measured, "finish small work
+  // here" kept 26 of 34 such children going past 300k. The firm band keeps its text.
+  if (tone === 'severe' && jobRecord) {
+    return [
+      `[context handoff — HAND OFF NOW] This session is carrying ~${k(contextTokens)} context tokens: past ${k(cfg.hardAt)}, the last band of the window. Every turn re-reads all of it, so you are paying roughly 2–3× for work a fresh session would do at full speed.`,
+      '',
+      `End this turn now with your whole state in your reply, its first line \`${TASKLESS_HANDOFF_MARK}\`: what is done with its evidence, the exact next step, the decisions made, the files in flight, and the path of the brief file you were given. A fresh session of you opens in this same pane after this turn, as the same child, with that reply as its state.`,
+      childLine,
+    ].filter((l) => l !== '').join('\n');
+  }
   const lines = tone === 'severe'
     ? [
       `[context handoff — HAND OFF NOW] This session is carrying ~${k(contextTokens)} context tokens: past ${k(cfg.hardAt)}, the last band of the window. Every turn re-reads all of it, so you are paying roughly 2–3× for work a fresh session would do at full speed.`,
@@ -502,6 +516,13 @@ export interface TabHandoffState {
   hardAt: number;
   remindEvery: number;
   updatedAt: string;
+  /**
+   * True only when a PERSON flipped this pane's own switch (the composer's ECO lamp,
+   * {@link applyPaneHandoffToggle}). A file written at spawn is a seed, not a choice: it follows
+   * this Mac's Eco mode live, so turning Eco on in Settings reaches every open chat in every
+   * project (owner 2026-11-22). Files from before this field read as seeds.
+   */
+  chosen: boolean;
 }
 
 /** Pane ids are the same UUID-ish shape as session ids; reuse the one safe test. */
@@ -523,6 +544,7 @@ export function readTabHandoff(contextRoot: string, tab: string): TabHandoffStat
     hardAt: r.hardAt,
     remindEvery: r.remindEvery,
     updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+    chosen: parsed.chosen === true,
   };
 }
 
@@ -530,7 +552,7 @@ export function readTabHandoff(contextRoot: string, tab: string): TabHandoffStat
 export function writeTabHandoff(
   contextRoot: string,
   tab: string,
-  cfg: { enabled: boolean; nudgeAt?: number; hardAt?: number; remindEvery?: number },
+  cfg: { enabled: boolean; nudgeAt?: number; hardAt?: number; remindEvery?: number; chosen?: boolean },
 ): TabHandoffState | null {
   const dir = ensureWatchDir(contextRoot);
   const path = tabFilePath(contextRoot, tab);
@@ -542,6 +564,7 @@ export function writeTabHandoff(
     hardAt: r.hardAt,
     remindEvery: r.remindEvery,
     updatedAt: new Date().toISOString(),
+    chosen: cfg.chosen === true,
   };
   try {
     writeJsonAtomic(path, entry);
@@ -555,22 +578,51 @@ export function writeTabHandoff(
  * THE resolution order, in one place — and it is TWO orders, not one, because the
  * switch and the ladder answer to different owners:
  *
- *   enabled  : per-pane tab file > `.config.json` > off
+ *   enabled  : a pane's own CHOSEN switch > this Mac's Eco mode ({@link ecoModeDefault})
  *   ladder   : `.config.json` > shipped defaults        (the tab file is not consulted)
  *
- * A pane that has been toggled owns its own ANSWER — including toggled OFF in a vault
- * whose `.config.json` says on; that is a real per-pane choice someone clicked. The
- * thresholds are not: nothing lets a human set them per pane, so a pane must not be
- * able to pin a stale ladder against the vault (see {@link TabHandoffState}). A
- * terminal/CLI session has no pane and gets the vault answer for both.
+ * The switch is ONE setting for this Mac (owner 2026-11-08, again 2026-11-22: "when I turn Eco
+ * on it must be on in every project"). It decides for every session in every project: a chat
+ * pane, the embedded terminal, a CLI session, a Super child, a member, a bridge tool, a
+ * session whose hook found a brain worktree's own `_dream_context/`. `.config.json`'s
+ * `enabled` no longer decides anything. Only a pane a person toggled keeps its own answer
+ * (`chosen`); a seeded tab file follows the machine live. The thresholds are not a per-pane
+ * choice: nothing lets a human set them per pane (see {@link TabHandoffState}).
  */
-export function resolveHandoffFor(contextRoot: string, projectRoot: string, tab: string | null | undefined): ResolvedContextHandoff {
-  const vault = resolveContextHandoff(readSetupConfig(projectRoot)?.contextHandoff);
+export function resolveHandoffFor(
+  contextRoot: string,
+  projectRoot: string,
+  tab: string | null | undefined,
+  opts: { ctx?: number | null; child?: boolean; ids?: ReadonlyArray<string | null | undefined> } = {},
+  home: string = homedir(),
+): ResolvedContextHandoff {
+  const cfg = readSetupConfig(projectRoot)?.contextHandoff;
+  const vault = resolveContextHandoff(cfg);
+  // The switch: a pane's own CHOSEN answer, else this Mac's Eco mode.
+  let enabled = ecoModeDefault(home);
   if (tab) {
     const tabState = readTabHandoff(contextRoot, tab);
-    if (tabState) return { ...vault, enabled: tabState.enabled };
+    if (tabState?.chosen) enabled = tabState.enabled;
   }
-  return vault;
+  // A Super child's ladder (250k / 400k / 50k, `contextHandoff.child`): the spawn-time hint, or the
+  // super record naming the pane, and never the Super's own pane. A reading under both first rungs
+  // needs no record lookup: either ladder says "not yet".
+  const child = resolveChildHandoff(cfg);
+  const ctx = opts.ctx;
+  const below = typeof ctx === 'number' && Number.isFinite(ctx) && ctx < Math.min(vault.nudgeAt, child.nudgeAt);
+  let isChild = opts.child === true;
+  if (!isChild && !below) {
+    const ids = opts.ids ?? [tab];
+    if (ids.some((id) => !!id) && !superHandoffContext(contextRoot, ids) && superChildContext(contextRoot, ids)) isChild = true;
+  }
+  return isChild ? { ...child, enabled } : { ...vault, enabled };
+}
+
+/** A pane's switch as the client draws it: the resolved answer plus whether a person chose it
+ *  for this pane (then a Settings change leaves it alone) or it follows this Mac's Eco mode. */
+export function paneHandoffState(contextRoot: string, projectRoot: string, tab: string, opts: { child?: boolean } = {}): ResolvedContextHandoff & { chosen: boolean } {
+  const r = resolveHandoffFor(contextRoot, projectRoot, tab, opts);
+  return { ...r, chosen: readTabHandoff(contextRoot, tab)?.chosen === true };
 }
 
 /**
@@ -580,8 +632,7 @@ export function resolveHandoffFor(contextRoot: string, projectRoot: string, tab:
  * key or unreadable JSON all read as ON. The coercers in `server/routes/launcher.ts` and the
  * dashboard's `lib/agentSettings.ts` apply the same rule to what they store.
  *
- * The only reader on the spawn path: every new chat pane (Claude, a bridge tool, the Super
- * Agent, a member's chat) seeds its tab file from {@link resolveTabSeed} with this value.
+ * Read LIVE by {@link resolveHandoffFor} on every hook, so a change reaches open chats too.
  * The old per-project `.brain-local.json` `contextHandoffDefault` is no longer read.
  */
 export function ecoModeDefault(home: string = homedir()): boolean {
@@ -594,13 +645,133 @@ export function ecoModeDefault(home: string = homedir()): boolean {
 }
 
 /**
+ * Eco Plus (owner, 2026-11-22; plan eco-plus K2): this Mac's "Tasarruf modu: Eco Plus", stored as
+ * `agent-ui.json` `ecoPlus` beside `ecoMode`. ON only for an explicit `true` on a file whose
+ * `ecoMode` is not `false` (Kapalı always wins); a missing file, key or unreadable JSON is OFF.
+ * The coercers in `server/routes/launcher.ts` and `dashboard/src/lib/agentSettings.ts` apply the
+ * same rule. Read LIVE at every spawn and by the Agent dispatch hook.
+ */
+export function ecoPlusDefault(home: string = homedir()): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(join(home, '.dreamcontext', 'agent-ui.json'), 'utf-8')) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+    const r = raw as Record<string, unknown>;
+    return r.ecoPlus === true && r.ecoMode !== false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Eco Plus as a process inside a spawned tree sees it: the machine setting, unless this tree was
+ * spawned on a kept heavy model (`ECO_PLUS_KEEP_ENV`, see `eco-plus.ts`). The Agent dispatch
+ * hook, `eco model builder` and the builder lineage read this; spawn sites read the setting.
+ */
+export function ecoPlusInEffect(home: string = homedir(), env: NodeJS.ProcessEnv = process.env): boolean {
+  // The name is ECO_PLUS_KEEP_ENV (eco-plus.ts imports this module); a test pins the two.
+  return env.DREAMCONTEXT_ECO_PLUS_KEEP !== '1' && ecoPlusDefault(home);
+}
+
+/** `~/.dreamcontext/eco-plus-lowered.jsonl`: one line per spawn or dispatch Eco Plus lowered. */
+export function ecoPlusLoweredPath(home: string = homedir()): string {
+  return join(home, '.dreamcontext', 'eco-plus-lowered.jsonl');
+}
+
+/** `~/.dreamcontext/eco-plus-history.jsonl`: one `{at, on}` line per real change of Eco Plus. */
+export function ecoPlusHistoryPath(home: string = homedir()): string {
+  return join(home, '.dreamcontext', 'eco-plus-history.jsonl');
+}
+
+const LOWERED_KEEP_MS = 30 * 24 * 3600_000;
+const LOWERED_TRIM_EVERY_MS = 24 * 3600_000;
+
+export interface EcoPlusLoweredEntry {
+  /** Where the lowering happened: chat, super, member, child, automation, auto-sleep, builder, agent. */
+  site: string;
+  session?: string;
+  agentType?: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * Append one lowered spawn to the measurement log (plan eco-plus, Measurement). Never throws: a
+ * failed append never fails the spawn. Keeps only the last 30 days, trimmed at most once a day
+ * (the trim time is the file's own `.trimmed` stamp next to it).
+ */
+export function appendLowered(entry: EcoPlusLoweredEntry, home: string = homedir(), now: number = Date.now()): void {
+  try {
+    const path = ecoPlusLoweredPath(home);
+    mkdirSync(dirname(path), { recursive: true });
+    const line = JSON.stringify({ at: new Date(now).toISOString(), ...entry }) + '\n';
+    writeFileSync(path, line, { flag: 'a' });
+    const stamp = `${path}.trimmed`;
+    let last = 0;
+    try { last = Number(readFileSync(stamp, 'utf-8')) || 0; } catch { /* never trimmed */ }
+    if (now - last < LOWERED_TRIM_EVERY_MS) return;
+    const cutoff = now - LOWERED_KEEP_MS;
+    const kept = readFileSync(path, 'utf-8').split('\n').filter((l) => {
+      if (!l.trim()) return false;
+      try {
+        const at = Date.parse((JSON.parse(l) as { at?: string }).at ?? '');
+        return Number.isFinite(at) && at >= cutoff;
+      } catch { return false; }
+    });
+    writeJsonLines(path, kept);
+    writeFileSync(stamp, String(now));
+  } catch {
+    /* measurement only */
+  }
+}
+
+function writeJsonLines(path: string, lines: string[]): void {
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, lines.length ? lines.join('\n') + '\n' : '');
+  renameSync(tmp, path);
+}
+
+/** Append `{at, on}` to the Eco Plus history (the settings route, on a real change). Never throws. */
+export function appendEcoPlusHistory(on: boolean, home: string = homedir(), now: number = Date.now()): void {
+  try {
+    const path = ecoPlusHistoryPath(home);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ at: new Date(now).toISOString(), on }) + '\n', { flag: 'a' });
+  } catch {
+    /* measurement only */
+  }
+}
+
+/**
+ * Set this Mac's Eco mode from the CLI (`dreamcontext config context-handoff on|off`): the same
+ * key Settings → Chat → Eco mode writes, every other field of the file kept. False when the file
+ * could not be written. An unreadable file is not overwritten: the other settings in it are the
+ * owner's, and a lost write here is safer than wiping them.
+ */
+export function setEcoModeDefault(enabled: boolean, home: string = homedir()): boolean {
+  const path = join(home, '.dreamcontext', 'agent-ui.json');
+  try {
+    let current: Record<string, unknown> = {};
+    if (existsSync(path)) {
+      const raw = JSON.parse(readFileSync(path, 'utf-8')) as unknown;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+      current = raw as Record<string, unknown>;
+    }
+    mkdirSync(dirname(path), { recursive: true });
+    writeJsonAtomic(path, { ...current, ecoMode: enabled });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * What a NEW pane's tab file should be seeded with, at spawn, before the child starts: the
  * switch is this Mac's Eco mode ({@link ecoModeDefault}), the same in every project; the
  * ladder (thresholds) stays the team's `.config.json`, then the shipped defaults.
  *
  * The machine switch decides even where `.config.json` says `enabled: false`: the owner chose
  * one setting for every chat on this Mac (2026-11-08), replacing the earlier per-project
- * default. Terminal and CLI sessions have no pane and still follow `.config.json`.
+ * default. The seed is not `chosen`, so it keeps following that setting after spawn.
  */
 export function resolveTabSeed(
   machineDefault: boolean,
@@ -620,9 +791,10 @@ export function applyPaneHandoffToggle(
   projectRoot: string,
   tab: string,
   enabled: boolean,
+  opts: { child?: boolean } = {},
 ): ResolvedContextHandoff | null {
-  const written = writeTabHandoff(contextRoot, tab, { enabled });
-  return written ? resolveHandoffFor(contextRoot, projectRoot, tab) : null;
+  const written = writeTabHandoff(contextRoot, tab, { enabled, chosen: true });
+  return written ? resolveHandoffFor(contextRoot, projectRoot, tab, opts) : null;
 }
 
 // ─── The one entry point the hooks call ───────────────────────────────────────
@@ -649,8 +821,8 @@ export function maybeNudge(
   try {
     const projectRoot = dirname(contextRoot);
     const tab = typeof env.DREAMCONTEXT_TAB_SESSION === 'string' ? env.DREAMCONTEXT_TAB_SESSION : null;
-    const cfg = resolveHandoffFor(contextRoot, projectRoot, tab);
-    if (!cfg.enabled) return null;
+    // `enabled` first, with no record lookup (ctx 0 is under every rung): off = zero transcript reads.
+    if (!resolveHandoffFor(contextRoot, projectRoot, tab, { ctx: 0 }).enabled) return null;
 
     let ctx: number | null;
     if (typeof input.context_tokens === 'number' && Number.isFinite(input.context_tokens)) {
@@ -666,6 +838,8 @@ export function maybeNudge(
 
     const sessionId = typeof input.session_id === 'string' ? input.session_id : '';
     if (!sessionId) return null;
+    // The ladder for THIS pane: a Super child's once the reading is past the lower first rung.
+    const cfg = resolveHandoffFor(contextRoot, projectRoot, tab, { ctx, ids: [tab, sessionId] });
     const state = readNudgeState(contextRoot, sessionId);
     if (!shouldNudge(state, ctx, cfg)) return null;
 
@@ -735,8 +909,11 @@ export interface HandoffRecord {
   fromSession: string;
   tab: string | null;
   /** `super`: the Super Agent's handoff, written to its FILE (super/handoff-file.ts), not a task.
-   *  Absent = a task handoff. `task` then holds the file's path stem (`.super/handoff`). */
-  kind?: 'super';
+   *  Absent = a task handoff. `task` then holds the file's path stem (`.super/handoff`).
+   *  `job`: a Super child handed its job back in a reply opening `HANDOFF:` (no `tasks handoff`
+   *  ran); the server wrote this record, and the continue prompt carries that reply. `task` is
+   *  the child's task when its job names one, else {@link JOB_HANDOFF_TASK}. */
+  kind?: 'super' | 'job';
   actedAt?: string;
   consumedAt?: string;
   /** The fresh session that took the handoff, stamped with `consumedAt`. Stats reads its context
@@ -793,7 +970,7 @@ export function readHandoffRecord(contextRoot: string, key: string): HandoffReco
     contextTokens: typeof parsed.contextTokens === 'number' ? parsed.contextTokens : null,
     fromSession: typeof parsed.fromSession === 'string' ? parsed.fromSession : '',
     tab: typeof parsed.tab === 'string' && parsed.tab ? parsed.tab : null,
-    ...(parsed.kind === 'super' ? { kind: 'super' as const } : {}),
+    ...(parsed.kind === 'super' || parsed.kind === 'job' ? { kind: parsed.kind } : {}),
     ...(typeof parsed.actedAt === 'string' ? { actedAt: parsed.actedAt } : {}),
     ...(typeof parsed.consumedAt === 'string' ? { consumedAt: parsed.consumedAt } : {}),
     ...(typeof parsed.toSession === 'string' ? { toSession: parsed.toSession } : {}),
@@ -851,18 +1028,58 @@ export function shouldRotateForHandoff(record: HandoffRecord | null | undefined)
  *    the server writes the record itself, then the same rotation runs);
  *  - otherwise `none` (an errored fresh turn with no record does not rotate).
  */
-export type RotationDecision = 'record' | 'fallback' | 'none';
+export type RotationDecision = 'record' | 'fallback' | 'handback' | 'none';
 export function rotationDecision(input: {
   record: HandoffRecord | null | undefined;
   latch: boolean;
   isError: boolean;
   isLimit: boolean;
+  /** A Super child's clean turn ended in a reply opening `HANDOFF:` (see {@link isHandBackReply}). */
+  handBack?: boolean;
 }): RotationDecision {
   if (input.isLimit) return 'none';
   if (shouldRotateForHandoff(input.record)) return 'record';
+  // 26 Nov (e347aa90 at 281k, b6bccfd4 at 305k): a task-less child told to hand off wrote its
+  // `HANDOFF:` reply and stopped; nothing wrote a record, so no fresh session opened and the Super
+  // had to start a successor by hand. The reply itself is now the record's trigger.
+  if (input.handBack && !input.isError) return 'handback';
   if (input.latch && !input.isError) return 'fallback';
   return 'none';
 }
+
+/** The `task` of a {@link HandoffRecord} of kind `job` whose job names no task. */
+export const JOB_HANDOFF_TASK = '.super/job';
+
+/** Does a reply open with the hand-back mark ({@link TASKLESS_HANDOFF_MARK})? Its first non-empty
+ *  line, past markdown wrapping (`**HANDOFF:**`, `` `HANDOFF:` ``, `# HANDOFF:`). */
+export function isHandBackReply(text: unknown): boolean {
+  if (typeof text !== 'string') return false;
+  const first = text.split('\n').find((l) => l.trim() !== '');
+  return !!first && /^[\s*_`#>]*HANDOFF:/.test(first);
+}
+
+/** The record the server writes for a hand-back reply: the same pane, the same child, its place. */
+export function jobHandoffRecord(
+  pane: string,
+  fromSession: string,
+  contextTokens: number | null,
+  child: SuperChildContext,
+  now: Date = new Date(),
+): HandoffRecord {
+  return {
+    task: child.task ?? JOB_HANDOFF_TASK,
+    title: 'Super child job',
+    at: now.toISOString(),
+    contextTokens,
+    fromSession,
+    tab: pane,
+    kind: 'job',
+    ...childPlaceOf(child.worktree, child.branch),
+  };
+}
+
+/** How much of a hand-back reply rides in the continue prompt (a reply is a state dump, not a log). */
+export const HAND_BACK_REPLY_MAX = 24_000;
 
 /** The fallback record the server writes when the super's fresh turn ended without a handoff. */
 export function superFallbackRecord(pane: string, fromSession: string, contextTokens: number | null, now: Date = new Date()): HandoffRecord {
@@ -887,6 +1104,15 @@ export function handoffContinuePrompt(record: Pick<HandoffRecord, 'task' | 'titl
       + `Read ${superFileOf(record)} first (its top entry is the handoff`
       + (opts.fallback ? '; the previous session wrote none this time, so it may be older than the latest work — rebuild from `super state` where it is' : '')
       + '), run `dreamcontext super state`, then tell the owner in one short sentence that you are back and what runs.';
+  }
+  if (record.kind === 'job') {
+    const task = record.task !== JOB_HANDOFF_TASK ? ` Your job's task is ${record.task} (_dream_context/state/${record.task}.md).` : '';
+    return `Handoff: you are this Super child's fresh session: the same job, in the same pane, for the same Super. `
+      + 'The previous session handed the job back in the reply quoted below (its state: what is done, the exact next step, the decisions, the files in flight and your brief file). '
+      + 'Read that brief file, then carry on from the exact next step; do not redo what it says is done.'
+      + task
+      + placeSentence(record)
+      + (record.worktree ? ' Uncommitted changes there are the previous session\'s work: keep them and build on them, never reset them.' : '');
   }
   return `Handoff: continue task ${record.title} (${record.task}). `
     + `Read _dream_context/state/${record.task}.md first, then carry on from its latest changelog entry.`
@@ -966,6 +1192,12 @@ export function renderHandoffBanner(record: HandoffRecord): string {
     return [
       `>> HANDOFF: you are the Super Agent's fresh session, continuing from a session${size}.`,
       `Read ${superFileOf(record)} — its top entry is the handoff — then run \`dreamcontext super state\`, before anything else.`,
+    ].join('\n');
+  }
+  if (record.kind === 'job') {
+    return [
+      `>> HANDOFF: you are this Super child's fresh session, continuing its job from a session${size}.`,
+      `The next message quotes the previous session's hand-back reply: read it and the brief file it names before anything else.${placeSentence(record)}`,
     ].join('\n');
   }
   return [

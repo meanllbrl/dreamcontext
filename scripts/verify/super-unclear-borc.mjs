@@ -7,6 +7,7 @@
  *
  *   npm run build && node scripts/verify/super-unclear-borc.mjs
  */
+import { AGENDA_ROOT, goPage } from './lib/shell-nav.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { knownFirstRead403, markAnnouncementsSeen } from './lib/measure.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..');
@@ -235,10 +236,13 @@ async function main() {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  const known403 = knownFirstRead403();
+  page.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text())) errors.push(`console: ${m.text()}`); });
+  page.on('response', (r) => { if (!known403.response(r) && r.status() === 403) errors.push(`[403] ${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`); });
+
   try {
     await page.goto(`${base}/?vault=orbit`, { waitUntil: 'domcontentloaded' });
-    await page.locator('[data-testid="ns-rail-chat"]').first().click({ timeout: 30_000 });
+    await goPage(page, 'chat', /^Chat$/);
     await page.locator('[data-testid="drawer-super-row"]').first().click({ timeout: 20_000 });
     ok('the Super stage came up', await until(page, async () => page.getByTestId('super-centre').isVisible(), 30000));
     await until(page, async () => !!record().session, 20000);
@@ -248,10 +252,10 @@ async function main() {
     // ── 1. A Super card; "Unclear? Ask again" re-asks; no debt, the count stays 1 ────────
     const centre = page.locator('[data-super-slot="centre"]');
     const cardOf = (q) => centre.locator('[data-testid="super-question-card"][data-item]').filter({ hasText: q });
-    const tile = page.locator('[data-testid="super-container"][data-kind="agenda"] [data-testid="super-agenda-tile-waiting"]');
+    const tile = page.locator(AGENDA_ROOT).locator('[data-testid="super-agenda-tile-waiting"]');
     // What waits on him, whichever way the agenda is drawn: its counts tile, or its list's
     // "Cevaplanmadı" + "Waiting on you" section counts (an orphan "…" debt lands in the first).
-    const agendaCard = page.locator('[data-testid="super-container"][data-kind="agenda"]');
+    const agendaCard = page.locator(AGENDA_ROOT);
     const waitingN = async () => {
       if (await tile.count()) { const m = /(\d+)/.exec(await tile.innerText().catch(() => '')); return m ? Number(m[1]) : 0; }
       let n = 0;

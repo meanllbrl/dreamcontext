@@ -22,7 +22,7 @@ import './PhoneAgenda.css';
 
 /** The digest as the desktop notepad's input. Pure: `text` is the item's `ownerText`, a name is
  *  the Mac's job card title (the short session id when the digest names none). */
-export function digestToNotepadInput(d: SuperDigestWire, superTitle: string): { state: Pick<SuperState, 'pad' | 'owed'> & { queue: NotepadQueueItem[] }; look: JobLook } {
+export function digestToNotepadInput(d: SuperDigestWire, superTitle: string): { state: Pick<SuperState, 'pad' | 'owed'> & Partial<Pick<SuperState, 'later'>> & { queue: NotepadQueueItem[] }; look: JobLook } {
   // What a newer Mac adds to a waiting row (contracts-w5b): the owner wait kind of an `owner`
   // item or its member mirror (a refused command says where it can be allowed), a routine's slug,
   // an own item, and the member's or routine's title. Read structurally: an older digest has none.
@@ -53,7 +53,7 @@ export function digestToNotepadInput(d: SuperDigestWire, superTitle: string): { 
   });
   return {
     // What the Super left unanswered: drawn, never dropped here (the drop door is the Mac's only).
-    state: { queue, pad: d.pad, ...(d.owed?.length ? { owed: d.owed } : {}) },
+    state: { queue, pad: d.pad, ...(d.owed?.length ? { owed: d.owed } : {}), ...(d.later?.length ? { later: d.later.map((e) => ({ key: e.key, until: e.until, at: 0 })) } : {}) },
     look: {
       live: () => null,
       titleFor: (c) => d.names[c] ?? c.slice(0, 8),

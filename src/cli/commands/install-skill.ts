@@ -34,7 +34,7 @@ import {
 } from '../../lib/manifest.js';
 import { readSetupConfig } from '../../lib/setup-config.js';
 import { migrateThenStampSetupVersion } from '../../lib/migrate-and-stamp.js';
-import { applyClaudeAutoMemory } from '../../lib/claude-settings.js';
+import { applyClaudeAutoMemory, applyHandsfreeDenyRules, holdsShareEdgeDeny, mergeShareEdgeDeny, mergeShareEdgeDenyFile, userClaudeSettingsPath } from '../../lib/claude-settings.js';
 import { syncPeerAgents } from '../../lib/peer-agent-gen.js';
 import { syncPatternShims } from '../../lib/patterns.js';
 
@@ -135,6 +135,13 @@ export const HOOK_SPECS: readonly HookSpec[] = [
   // DREAMCONTEXT_AUTO_DASHBOARD=0.
   { event: 'SessionStart', name: 'ensure-dashboard', command: ENSURE_DASHBOARD_HOOK, timeout: 10, matcher: 'startup|resume' },
 ];
+
+/** Every PreToolUse gate the table installs, as the `{ matcher, command }` pairs a settings file
+ *  carries: a filter over {@link HOOK_SPECS}, never a second table. The Global team's home is ready
+ *  only while it carries all of them (`lib/global-team/home.ts` `globalHomeReady`). */
+export const PRE_TOOL_USE_ENTRIES: ReadonlyArray<{ matcher: string; command: string }> = HOOK_SPECS
+  .filter((s) => s.event === 'PreToolUse')
+  .map((s) => ({ matcher: s.matcher ?? '', command: s.command }));
 
 // ─── Catalog Types ──────────────────────────────────────────────────────────
 
@@ -285,9 +292,9 @@ function writeCodexHooks(file: string, specs: readonly { event: string; name: st
   return { file, changed: true };
 }
 
-export function ensureClaudeHooks(projectRoot: string): { added: string[]; updated: string[]; migrated: boolean } {
+export function ensureClaudeHooks(projectRoot: string): { added: string[]; updated: string[]; migrated: boolean; denyAdded: boolean } {
   const settingsPath = join(projectRoot, '.claude', 'settings.json');
-  const result = { added: [] as string[], updated: [] as string[], migrated: false };
+  const result = { added: [] as string[], updated: [] as string[], migrated: false, denyAdded: false };
 
   let settings: SettingsJson = {};
   if (existsSync(settingsPath)) {
@@ -402,6 +409,14 @@ export function ensureClaudeHooks(projectRoot: string): { added: string[]; updat
   const excludes = Array.isArray(settings.claudeMdExcludes) ? (settings.claudeMdExcludes as unknown[]).filter((e): e is string => typeof e === 'string') : [];
   if (!excludes.includes(APP_DATA_CLAUDE_MD_EXCLUDE)) settings.claudeMdExcludes = [...excludes, APP_DATA_CLAUDE_MD_EXCLUDE];
 
+  // Plan tahta-uyku-kopya D12: the owner's own sessions in this vault cannot reach the share-edge
+  // key (Cloudflare) or edit the launcher's settings files. Added beside his own entries, never
+  // replacing them.
+  if (!holdsShareEdgeDeny(settings)) {
+    settings = mergeShareEdgeDeny(settings as Record<string, unknown>) as SettingsJson;
+    result.denyAdded = true;
+  }
+
   mkdirSync(join(projectRoot, '.claude'), { recursive: true });
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf-8');
   return result;
@@ -462,8 +477,10 @@ function recordIfManifest(
  * recall time, so there is nothing for a sleep specialist to drain or distribute.
  * `review-coordinator` retired 2026-05-26 (the main agent synthesizes a multi-review itself) but
  * was never pruned: it still sat in upgraded projects' agent listing (audit IN-16, 2026-11-12).
+ * `sleep-migration` retired 2026-11-22 (oto-migration C5): a migration's agent work runs in a
+ * session of its own (the Super's Taşıma child, or `dreamcontext migrations pending`), never at sleep.
  */
-export const RETIRED_CORE_AGENTS = ['sleep-federation', 'review-coordinator'] as const;
+export const RETIRED_CORE_AGENTS = ['sleep-federation', 'review-coordinator', 'sleep-migration'] as const;
 
 /**
  * Delete the installed copy of every retired core agent that is still exactly
@@ -514,7 +531,7 @@ export function pruneRetiredCoreAgents(projectRoot: string, manifest?: Manifest)
       ? isCustomizedAgent(content, baseline)
       : !shipped.includes(guardedFileSha(Buffer.from(content, 'utf-8')));
     if (edited) {
-      notes.push(chalk.dim(`Kept ${rel} because it was edited. The ${name} agent is retired and never dispatched; \`dreamcontext update\` may still list it as a stale file to remove.`));
+      notes.push(chalk.dim(`Kept ${rel} because it was edited. The ${name} agent is retired and never dispatched; delete it yourself if you no longer need it.`));
       continue;
     }
     rmSync(abs, { force: true });
@@ -874,6 +891,21 @@ export async function installCoreForPlatform(
     }
     if (hookResult.added.length === 0 && hookResult.updated.length === 0 && !hookResult.migrated) {
       notes.push(platformPrefixed(platform, chalk.dim('Hooks already present — skipped')));
+    }
+    // The user settings cover his own sessions in any folder (plan tahta-uyku-kopya D12). A file
+    // that does not parse is left as it is and named; connecting a share copy then refuses.
+    const userDeny = mergeShareEdgeDenyFile(userClaudeSettingsPath());
+    if (userDeny === 'unparseable' || userDeny === 'unwritable') {
+      notes.push(platformPrefixed(platform, `${chalk.yellow('!')} ${chalk.dim(`${userClaudeSettingsPath()} could not be ${userDeny === 'unparseable' ? 'read' : 'written'}: the share-copy deny rules are not in it`)}`));
+    }
+
+    // Hands-free (D12): no session in this project may Read or Edit the Mac store. Merged, never
+    // removing the user's own rules; an unparseable settings.json is left alone and said so.
+    const deny = applyHandsfreeDenyRules(projectRoot);
+    if (deny === 'added') {
+      notes.push(platformPrefixed(platform, chalk.dim('Kept agents out of the hands-free store (permissions.deny)')));
+    } else if (deny === 'unparseable') {
+      notes.push(platformPrefixed(platform, `${chalk.yellow('!')} ${chalk.dim('.claude/settings.json does not parse: hands-free deny rules not added')}`));
     }
 
     // dreamcontext owns project memory: disable Claude's native auto-memory unless

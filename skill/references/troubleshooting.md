@@ -66,7 +66,10 @@ prose overlap to the agent.
 
 **Fix:** run the **`/dream-sync`** skill — it reads the base/ours/theirs snapshots under
 `state/.brain-merge/` and writes the real semantic merge — then `brain sync --continue`.
-Never drive `--resume`/`--continue` unattended. Full model → [brain-sync.md](brain-sync.md).
+Since 2026-11-25 the next sleep or daily background sync also finishes it by itself (a model
+merge, else git's line union; nothing dropped), once a merge you opened is 12 hours old. Still
+stuck after that: the note names a non-markdown file (JSON, script), code, app data or a scrub
+block, which only a person settles. Full model → [brain-sync.md](brain-sync.md).
 
 ## Structure looks off / links broken — `dreamcontext doctor`
 
@@ -191,8 +194,8 @@ the owner's `people/<slug>.md`, and the `## People` bullets into `people/people.
 belongs is judgment, not a string transform. The remainder is an **agent task**, and it has
 not been run yet.
 
-**Fix — run the pending agent task (the sleep cycle dispatches `sleep-migration` for it, or
-do it in-session):**
+**Fix — run the pending agent task (in the app the Super opens a Taşıma child for it; elsewhere
+do it in a session opened for it):**
 
 ```bash
 dreamcontext migrations pending    # prints the full instruction, id `distribute-user-md-residue`

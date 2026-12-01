@@ -36,14 +36,14 @@ import { basename, dirname, join } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { isSameOriginAsHost } from '../remote-access.js';
 import { requireLocalDesktop } from './agent-spawn-shared.js';
-import { isPhoneSocket } from '../phone-origin.js';
+import { isMacExposed, isPhoneSocket } from '../phone-origin.js';
 import { holdOpen } from '../hold-open.js';
 import { trackChild } from '../lifecycle.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { launchTokenMatches, shellBundleId } from '../desktop-server-file.js';
 import { closeGateway, existingGateway, gatewayFor, runningWindowCount } from '../apps/gateway.js';
 import { readLauncherTheme } from './launcher.js';
-import { getApp, listApps, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
+import { APP_ID_HEADER, APP_ID_RE, appRef, callerProjectRoot, getApp, getAppById, listApps, projectOfRecord, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
 import { existingRuntime, forgetRuntime, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
 import { readManifest, ACTION_METHODS, effectOf, toolTimeoutSec, type AppAction, type ToolEffect } from '../../lib/apps/manifest.js';
 import { decodeClaim, RUN_HEADER, type CallClaim } from '../../lib/apps/call-claim.js';
@@ -63,7 +63,9 @@ import { appLogoPath, appLogoStamp, clearAppLogo } from '../../lib/apps/app-logo
 import { icnsToPng } from '../../lib/apps/icns-raster.js';
 import { sendPhotoFile } from './automations.js';
 import { configureGatewayW3 } from '../apps/gateway-w3.js';
-import { spendLinkNonce } from '../apps/link-nonces.js';
+import { registerAppShareKind } from '../shares/app-kind.js';
+import { appShareKey, closeSharesFor } from '../shares/registry.js';
+import { SHARE_LINK_PLACE, spendLinkNonce } from '../apps/link-nonces.js';
 import { getRunTarget } from '../../lib/automations/store.js';
 import { approvedTarget, checkApproval } from '../../lib/automations/registry.js';
 import { resolveEmbedToken, type EmbedGrant } from '../apps/embed-token.js';
@@ -79,7 +81,7 @@ import { sayFromApp } from './automations.js';
 import { inspectDispatcher } from '../../lib/automations/launchd.js';
 import { inspectNotifier } from '../../lib/automations/notifier.js';
 import { readScheduleState, scheduleViews, setScheduleEnabled } from '../../lib/apps/schedule.js';
-import { closeMcpClients, resolveMcpDefinition, readPins, writePin, removePins } from '../../lib/apps/mcp-bridge.js';
+import { closeMcpClients, mcpNeedsPin, pinState, resolveMcpDefinition, readPins, writePin, removePins } from '../../lib/apps/mcp-bridge.js';
 import { reviewMcpDefinition, describeChange, mcpHash } from '../../lib/apps/mcp-review.js';
 import { createProposal } from '../../lib/assistant/proposals.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
@@ -138,6 +140,9 @@ function runtime(rec: AppRecord): AppRuntime {
     onPullHeld: (projectRoot) => retryAppPullRecovery(projectRoot),
   });
 }
+
+// Live links of an app (tunel-paylasim C6, C9): this module's home and runtime factory.
+registerAppShareKind({ home: () => home, runtime: (rec) => runtime(rec) });
 
 /** Host names this loopback listener by its own number: a rebinding page's Host is its own name. */
 function isLoopbackHostRequest(req: IncomingMessage): boolean {
@@ -362,6 +367,8 @@ export const findAppFor = (contextRoot: string, slug: string, res: ServerRespons
 
 /** Stop everything an app runs before its folder moves (uninstall). The record stays. */
 export async function retireAppRuntime(rec: AppRecord): Promise<void> {
+  // First: its live links close, so no guest request can start the backend of an app going away.
+  void closeSharesFor(appShareKey(rec.hash), 'removed');
   for (const id of stampAppRemoved(rec.hash, home)) void stopLiveChat(id).catch(() => { /* already gone */ });
   // Its folder (and with "delete data", its data folder) moves next: the backend's last save
   // lands first. Best effort: a backend that will not go is killed by stop()'s SIGKILL anyway.
@@ -400,10 +407,15 @@ function publicStatus(rec: AppRecord): Record<string, unknown> {
   const m = readManifest(rec.root);
   const st = rt?.status();
   const logo = appLogoPath(home, rec.configId);
+  const project = projectOfRecord(home, rec);
   return {
     slug: rec.slug,
+    hash: rec.hash,
     name: m.ok ? m.manifest.name : rec.name,
-    vault: rec.vault,
+    // The project it works in, as the vault registry names it now; an orphan keeps its stored name.
+    vault: project?.vault ?? rec.vault,
+    projectName: project?.projectName ?? rec.vault,
+    orphan: !project,
     state: rec.stoppedByOwner ? 'stopped' : (st?.state ?? 'stopped'),
     stoppedByOwner: !!rec.stoppedByOwner,
     rev: st?.rev ?? 0,
@@ -740,7 +752,7 @@ export async function runAppAction(projectRoot: string, slug: string, action: { 
   // Reached only through the Assistant's `gated(...)`: an approved proposal or the owner's own
   // autonomy setting, so it is the owner's confirm (plan §4.1). The gate still runs: one door.
   const m = readManifest(rec.root);
-  const verdict = gateAppCall(join(projectRoot, '_dream_context'), rec, m.ok ? m.manifest.actions : [], { method: action.method, path: safe.path, confirm: true, claim: { class: 'owner' }, ...(action.id ? { tool: action.id } : {}) }, { home });
+  const verdict = gateAppCall(join(rec.projectRoot, '_dream_context'), rec, m.ok ? m.manifest.actions : [], { method: action.method, path: safe.path, confirm: true, claim: { class: 'owner' }, ...(action.id ? { tool: action.id } : {}) }, { home });
   if (!verdict.ok) return { ok: false, http: verdict.http, code: verdict.code, message: verdict.message };
   return callBackend(rec, action.method, safe.path, body, verdict.timeoutMs);
 }
@@ -786,21 +798,37 @@ function drainUnpublished(): void {
 
 export async function handleAppsList(req: IncomingMessage, res: ServerResponse, _p: Params, contextRoot: string): Promise<void> {
   if (isPhoneSocket(req)) {
-    // The phone sees what exists (no paths, no logs); it cannot launch a Mac window.
-    const apps = listApps(home, projectRootOf(contextRoot)).map((a) => {
+    // The phone sees what exists (no paths, no logs); it cannot launch a Mac window. Only the apps
+    // of projects the owner exposed to it, by the project's name NOW (apps-tek-yer C2, G1, D10).
+    const apps = listApps(home).filter((a) => isMacExposed(projectOfRecord(home, a)?.vault)).map((a) => {
       const s = publicStatus(a);
-      return { slug: s.slug, name: s.name, state: s.state, agent: s.agent, hasIcon: s.hasIcon };
+      return { slug: s.slug, name: s.name, state: s.state, agent: s.agent, hasIcon: s.hasIcon, hash: s.hash, vault: s.vault, projectName: s.projectName };
     });
     sendJson(res, 200, { apps, macOnly: true });
     return;
   }
   if (!requireLocalDesktop(req, res)) return;
-  const registered = listApps(home, projectRootOf(contextRoot));
-  // One `git ls-files` per list: the team's tracked app files, per slug.
-  const tracked = trackedAppFiles(registered[0]?.projectRoot ?? projectRootOf(contextRoot));
-  const apps = registered.map((a) => ({ ...publicStatus(a), root: a.root, ...unpublishedField(a), data: appDataField(a, tracked.get(a.slug) ?? []) }));
-  // A teammate's app (its data or its knowledge note, no app here) and a removed app's data (plan-veri K5, app-veri-ortak K9).
-  const others = appOthers(projectRootOf(contextRoot), new Set(registered.map((a) => a.slug)), { tracked });
+  // Every app on this Mac, whichever window asks (apps-tek-yer D4): one list, each with its project.
+  const registered = listApps(home);
+  // One `git ls-files` per project: the team's tracked app files, per slug.
+  const trackedByRoot = new Map<string, Map<string, string[]>>();
+  const trackedOf = (projectRoot: string): Map<string, string[]> => {
+    let t = trackedByRoot.get(projectRoot);
+    if (!t) { t = trackedAppFiles(projectRoot); trackedByRoot.set(projectRoot, t); }
+    return t;
+  };
+  const apps = registered.map((a) => {
+    const s = publicStatus(a);
+    // An orphan (its project is not on this Mac) is shown, never acted on.
+    return { ...s, ...(s.orphan ? { actions: [] } : {}), root: a.root, ...unpublishedField(a), data: appDataField(a, trackedOf(a.projectRoot).get(a.slug) ?? []) };
+  });
+  // A teammate's app (its data or its knowledge note, no app here) and a removed app's data (plan-veri K5, app-veri-ortak K9):
+  // the window project's own, judged by its own slugs. A teammate's app this Mac already has in
+  // another project is that tile, not a second row.
+  const windowRoot = real(projectRootOf(contextRoot));
+  const macSlugs = new Set(registered.map((a) => a.slug));
+  const others = appOthers(windowRoot, new Set(registered.filter((a) => a.projectRoot === windowRoot).map((a) => a.slug)), { tracked: trackedOf(windowRoot) })
+    .filter((o) => o.kind === 'orphan-data' || !macSlugs.has(o.slug));
   sendJson(res, 200, { apps, others, platform: process.platform, runner: !!shellRunnerPath(), setup: await appSetup() });
 }
 
@@ -943,6 +971,8 @@ export async function handleAppLaunch(req: IncomingMessage, res: ServerResponse,
   let rec = rec0;
   // A link: a bare one, or a spent one, never spawns anything. See link-nonces.ts.
   const linkPath = body.link === true ? spendLinkNonce(rec.hash, body.nonce) : null;
+  // The app window's Paylaş button: the main window opens this app's live-link form; no window moves.
+  if (linkPath === SHARE_LINK_PLACE) { sendJson(res, 200, { ok: true, landed: 'share' }); return; }
   if (body.link === true && linkPath === null && (existingRuntime(rec.hash)?.liveWindows() ?? 0) === 0) {
     sendJson(res, 200, { ok: true, landed: 'card' });
     return;
@@ -998,7 +1028,7 @@ export async function handleAppSnapshot(req: IncomingMessage, res: ServerRespons
   if (!rec) return;
   const gw = await existingGateway(rec.hash);
   if (!gw || gw.runtime.liveWindows() === 0) {
-    sendError(res, 409, 'app_not_open', `The app window is not open. Open it with: dreamcontext apps open ${rec.slug}`);
+    sendError(res, 409, 'app_not_open', `The app window is not open. Open it with: dreamcontext apps open ${appRef(home, rec)}`);
     return;
   }
   const r = await gw.requestSnapshot();
@@ -1153,17 +1183,19 @@ function grantedPlus(contextRoot: string, slug: string, ref: string, home: strin
 
 /**
  * Live jobs are keyed by the root they started under: the registry's real path, while the vault
- * may be registered through a symlink (C7). The app's own context root is asked too.
+ * may be registered through a symlink (C7). Only the CALLER's project is asked, as given and by
+ * its realpath (apps-tek-yer C4, G2): the app's own project never vouches for another's run.
  */
-function eitherRoot(contextRoot: string, rec: AppRecord, ask: (root: string) => boolean): boolean {
+function callerRoot(contextRoot: string, ask: (root: string) => boolean): boolean {
   if (ask(contextRoot)) return true;
-  const own = join(rec.projectRoot, '_dream_context');
-  return own !== contextRoot && ask(own);
+  const realRoot = join(callerProjectRoot(contextRoot), '_dream_context');
+  return realRoot !== contextRoot && ask(realRoot);
 }
 
-/** This app started the run (the app's own member, `dc.team.ask`). */
+/** This app started the run (the app's own member, `dc.team.ask`): only in the app's own project. */
 function startedByThisApp(contextRoot: string, rec: AppRecord, slug: string, run: string): boolean {
-  return eitherRoot(contextRoot, rec, (root) => runStartedByApp(root, slug, run) === rec.slug);
+  if (callerProjectRoot(contextRoot) !== rec.projectRoot) return false;
+  return callerRoot(contextRoot, (root) => runStartedByApp(root, slug, run) === rec.slug);
 }
 
 /**
@@ -1175,7 +1207,7 @@ function startedByThisApp(contextRoot: string, rec: AppRecord, slug: string, run
  * tool its approved job (or member) names, in a turn the owner started from the dashboard, or
  * when this very app started the run (`dc.team.ask`: the app's own member on its own app).
  */
-export function gateAppCall(contextRoot: string, rec: AppRecord, actions: readonly AppAction[], call: GateCall, deps: { home?: string } = {}): GateVerdict {
+export function gateAppCall(contextRoot: string /* the CALLER's project, never the app's */, rec: AppRecord, actions: readonly AppAction[], call: GateCall, deps: { home?: string } = {}): GateVerdict {
   const method = call.method.toUpperCase();
   const resolved = resolveAction(actions, method, call.path, call.tool);
   const action = resolved.action;
@@ -1194,10 +1226,16 @@ export function gateAppCall(contextRoot: string, rec: AppRecord, actions: readon
   }
   const pass: GateVerdict = { ok: true, effect, action, timeoutMs };
   const ref = `${rec.slug}/${action?.id ?? '<tool>'}`;
+  // An approval names an app by its slug alone, so it vouches only for a record that name points
+  // to without doubt: the caller's own copy, or the only app of that slug on this Mac. Another
+  // project's namesake is never reached through it (apps-tek-yer review r1).
+  const byName = callerProjectRoot(contextRoot) === rec.projectRoot || listApps(deps.home ?? home).filter((a) => a.slug === rec.slug).length <= 1;
   // Every refusal says what the owner does to allow it (one line), never a bare needs_owner.
   const refuse = (why: string, allow: string): GateVerdict => ({ ok: false, http: 403, code: 'needs_owner', message: `${why} To allow it: ${allow}`, ...(tool ? { tool } : {}) });
   // `--app-tools` writes the whole list: the suggestion keeps every tool already granted (C3).
-  const editLine = (slug: string): string => action && !ambiguous
+  const editLine = (slug: string): string => !byName
+    ? `${rec.slug} is on this Mac in more than one project, and an approval names an app only by its slug, so only the owner can run this copy's tool, in a chat, the Super Agent or the app's window.`
+    : action && !ambiguous
     ? `the owner runs \`dreamcontext automations edit ${slug} --app-tools ${grantedPlus(contextRoot, slug, ref, deps.home)}\` and approves ${slug}'s card again (or runs the tool himself in a chat, the Super Agent or the app's window).`
     : `this call names no single tool of ${rec.slug}, so only the owner can run it, in a chat, the Super Agent or the app's window.`;
   const cls = call.claim.class;
@@ -1208,15 +1246,15 @@ export function gateAppCall(contextRoot: string, rec: AppRecord, actions: readon
   // A run keeps its own strict checks below, whatever session ids it inherited.
   if (cls === 'crew' || (cls !== 'run' && superSession(call.sessions))) {
     const member = cls === 'crew' ? call.claim.member : undefined;
-    if (member && action && !ambiguous && approvedAppTool(contextRoot, member, ref, deps.home)) return pass;
+    if (member && action && !ambiguous && byName && approvedAppTool(contextRoot, member, ref, deps.home)) return pass;
     if (member) return refuse(`${member}'s own work runs a changing app tool only when its approved member file names it.`, editLine(member));
     if (mainSuperAnyTurn(call.sessions)) return refuse('This Super Agent turn was opened by a schedule or an event, not by the owner.', `the owner asks the Super Agent for it in his next message (it runs it in that turn), or runs it in a chat or the app's window.`);
     return refuse('A Super Agent child runs a changing app tool only through the Super Agent itself.', `ask the Super Agent to run it in its own session (it can), or the owner runs it in a chat or the app's window.`);
   }
   if (cls === 'run') {
     const slug = call.claim.automation ?? '';
-    if (action && slug && !ambiguous && approvedAppTool(contextRoot, slug, ref, deps.home)) return pass;
-    if (slug && call.claim.run && eitherRoot(contextRoot, rec, (root) => jobStartedByOwner(root, slug, call.claim.run!))) return pass;
+    if (action && slug && !ambiguous && byName && approvedAppTool(contextRoot, slug, ref, deps.home)) return pass;
+    if (slug && call.claim.run && callerRoot(contextRoot, (root) => jobStartedByOwner(root, slug, call.claim.run!))) return pass;
     // The app's own member (`dc.team.ask` from this app's backend): the app installed and approved
     // on this Mac is the owner's proof, for this app's tools only (owner 2026-11-11).
     // Its LISTED tools only: an unlisted route or an unnamed shared one stays the owner's.
@@ -1240,10 +1278,24 @@ function sessionsOf(raw: string | string[] | undefined): string[] {
 export async function handleAppCall(req: IncomingMessage, res: ServerResponse, params: Params, contextRoot: string): Promise<void> {
   if (!requireLocalDesktop(req, res)) return;
   holdOpen(req);
-  const rec = findApp(contextRoot, params.slug, res);
-  if (!rec) return;
+  // `x-dc-app-id` names the app by its one address on this Mac; the request vault stays the
+  // caller's, whose approvals alone count (apps-tek-yer C4). Without it: today's own-project lookup.
+  const rawId = req.headers[APP_ID_HEADER];
+  let rec: AppRecord | null;
+  if (rawId !== undefined) {
+    const id = String(Array.isArray(rawId) ? rawId[0] : rawId);
+    if (!APP_ID_RE.test(id)) { sendError(res, 400, 'bad_app_id', `${APP_ID_HEADER} must be an app id (16 hex characters).`); return; }
+    rec = getAppById(home, id);
+    if (!rec) { sendError(res, 404, 'app_not_found', `No app "${params.slug}" on this Mac (dreamcontext apps list).`); return; }
+    if (rec.slug !== params.slug) { sendError(res, 400, 'app_id_mismatch', `${APP_ID_HEADER} names another app than "${params.slug}".`); return; }
+  } else {
+    rec = findApp(contextRoot, params.slug, res);
+    if (!rec) return;
+  }
+  const appProject = projectOfRecord(home, rec);
+  if (!appProject) { sendError(res, 409, 'project_gone', `${rec.name}'s project is not on this Mac any more, so its tools do not run.`); return; }
   // Starting it again would clear his Stop: the agent asks him first (C8).
-  if (rec.stoppedByOwner) { sendError(res, 409, 'app_stopped', `The owner stopped this app, so its tools do not run. Ask him before starting it again (dreamcontext apps open ${rec.slug}).`); return; }
+  if (rec.stoppedByOwner) { sendError(res, 409, 'app_stopped', `The owner stopped this app, so its tools do not run. Ask him before starting it again (dreamcontext apps open ${appRef(home, rec)}).`); return; }
   const body = (await parseJsonBody(req)) ?? {};
   const method = typeof body.method === 'string' ? body.method.toUpperCase() : 'GET';
   if (!(ACTION_METHODS as readonly string[]).includes(method)) { sendError(res, 400, 'bad_method', 'method must be GET, POST, PUT, PATCH or DELETE'); return; }
@@ -1264,7 +1316,7 @@ export async function handleAppCall(req: IncomingMessage, res: ServerResponse, p
   if (!verdict.ok) { sendJson(res, verdict.http, { error: verdict.code, message: verdict.message, ...(verdict.tool ? { tool: verdict.tool } : {}) }); return; }
   const out = await callBackend(rec, method, p.path, body.body, verdict.timeoutMs);
   if (!out.ok) { sendError(res, out.http, out.code, out.message); return; }
-  sendJson(res, 200, { status: out.status, contentType: out.type, body: out.text, effect: verdict.effect, ms: out.ms });
+  sendJson(res, 200, { status: out.status, contentType: out.type, body: out.text, effect: verdict.effect, ms: out.ms, project: appProject.vault });
 }
 
 type BackendCall =
@@ -1325,6 +1377,8 @@ export async function handleAppDelete(req: IncomingMessage, res: ServerResponse,
   if (!rec) return;
   // An installed app leaves through Uninstall (to the trash, restorable), never half-removed.
   if (rec.origin === 'installed') { sendError(res, 409, 'use_uninstall', 'This app was installed from someone else: remove it with Uninstall on its card (it goes to the trash).'); return; }
+  // First: its live links close (before the stamp, the stop and forgetRuntime).
+  void closeSharesFor(appShareKey(rec.hash), 'removed');
   // Its conversations read from now on and spawn nothing; the ones running end here.
   for (const id of stampAppRemoved(rec.hash, home)) void stopLiveChat(id).catch(() => { /* already gone */ });
   forgetRuntime(rec.hash);
@@ -1357,7 +1411,7 @@ export function appIconPath(contextRoot: string, slug: string, opts: { own?: boo
 export async function handleAppIcon(req: IncomingMessage, res: ServerResponse, params: Params, contextRoot: string): Promise<void> {
   if (!requireLocalDesktop(req, res)) return;
   const own = new URL(req.url ?? '/', 'http://x').searchParams.get('own') === '1';
-  sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own }) ?? await appIcnsRaster(contextRoot, params.slug));
+  sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own }) ?? await appIcnsRaster(contextRoot, params.slug), req);
 }
 
 /** An `.icns` icon as the cached PNG the notch and the history can draw. */
@@ -1379,13 +1433,13 @@ function mcpStates(rec: AppRecord, names: readonly string[]): McpState[] {
   return names.map((name) => {
     const hit = resolveMcpDefinition(rec.projectRoot, name, home);
     if (!hit) return { name, state: 'missing', source: null };
-    if (hit.source !== 'project') return { name, state: 'ok', source: hit.source };
+    const source = hit.source;
+    if (!mcpNeedsPin(source, rec.origin === 'installed')) return { name, state: 'ok', source };
     const r = reviewMcpDefinition(hit.raw);
-    if (!r.ok) return { name, state: 'unreadable', source: 'project', message: r.message };
-    if (mcpPending.has(`${rec.hash}:${name}`)) return { name, state: 'pending', source: 'project' };
-    const pin = readPins(home, rec.hash).servers[name];
-    if (!pin) return { name, state: 'needs_owner_ok', source: 'project' };
-    return { name, state: pin.hash === mcpHash(r.def) ? 'ok' : 'changed', source: 'project' };
+    if (!r.ok) return { name, state: 'unreadable', source, message: r.message };
+    if (mcpPending.has(`${rec.hash}:${name}`)) return { name, state: 'pending', source };
+    const st = pinState(home, rec.hash, name, r.def);
+    return { name, state: st === 'missing' ? 'needs_owner_ok' : st, source };
   });
 }
 
@@ -1403,7 +1457,9 @@ export async function handleAppMcpRequest(req: IncomingMessage, res: ServerRespo
   const m = readManifest(rec.root);
   if (!m.ok || !m.manifest.mcp.includes(name)) { sendError(res, 400, 'mcp_not_in_manifest', 'Name a server from the app manifest\'s mcp list.'); return; }
   const hit = resolveMcpDefinition(rec.projectRoot, name, home);
-  if (!hit || hit.source !== 'project') { sendError(res, 409, 'no_approval_needed', 'Only a project .mcp.json definition needs the owner\'s approval.'); return; }
+  const installed = rec.origin === 'installed';
+  if (!hit || !mcpNeedsPin(hit.source, installed)) { sendError(res, 409, 'no_approval_needed', 'Only a project .mcp.json definition, or any server of an app installed from someone else, needs the owner\'s approval.'); return; }
+  const source = hit.source;
   const review = reviewMcpDefinition(hit.raw);
   if (!review.ok) { sendError(res, 409, review.code, review.message); return; }
   const key = `${rec.hash}:${name}`;
@@ -1417,7 +1473,7 @@ export async function handleAppMcpRequest(req: IncomingMessage, res: ServerRespo
     verb: 'app-mcp-accept',
     target: `${rec.vault} · ${rec.slug} · ${rec.name} · ${name}`,
     text: describeChange(prev, captured, review.ignored),
-    provenance: 'an app asks to use a server from the project .mcp.json with its own keys',
+    provenance: source === 'project' ? 'an app asks to use a server from the project .mcp.json with its own keys' : 'an app installed from someone else asks to use one of your MCP servers',
   });
   mcpPending.set(key, true);
   void decision.then((d) => {
@@ -1425,7 +1481,7 @@ export async function handleAppMcpRequest(req: IncomingMessage, res: ServerRespo
     if (d.outcome === 'approved') {
       // Pin exactly what was shown, unless the file changed in between.
       const now = resolveMcpDefinition(rec.projectRoot, name, home);
-      const again = now && now.source === 'project' ? reviewMcpDefinition(now.raw) : null;
+      const again = now && now.source === source ? reviewMcpDefinition(now.raw) : null;
       if (again && again.ok && mcpHash(again.def) === capturedHash) writePin(home, rec.hash, name, captured);
     } else if (d.reason === 'rejected') {
       mcpCooldown.set(key, Date.now() + MCP_COOLDOWN_MS);

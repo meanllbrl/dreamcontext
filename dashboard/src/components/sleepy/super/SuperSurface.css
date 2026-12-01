@@ -64,7 +64,9 @@
   flex: 1 1 auto;
   min-height: 0;
   position: relative;
-  overflow: hidden;
+  /* clip, not hidden: a hidden box is still scrollable, and focus in a field near its edge (the
+     panel's Instructions box) scrolled it sideways, cutting the chat head on the left. */
+  overflow: clip;
   background-color: var(--color-bg);
   /* The stage's ONE stacking order, low to high (owner 2026-10-23: the agenda card covered an
      opened group). Every stage-level layer names one of these; no other number. Floating cards
@@ -1114,6 +1116,10 @@
   pointer-events: none;
 }
 .super-queue-strip[data-empty='true'] { display: none; }
+/* With no rect (the page's centre): as wide as the centre, never wider. Left to shrink to its
+   content, a long command made the row wider than the chat and pushed its answer off screen
+   (field 2026-11-26: "tıklama yapamıyorum"); bounded, the command is cut and the buttons stay. */
+.super-surface[data-page] .super-queue-strip[data-flow='row'] { left: 0; right: 0; }
 /* In the Super dock (no rect): a row in normal flow, full width, between its head and the chat. */
 .super-dock .super-queue-strip { position: static; pointer-events: auto; padding: 0 var(--space-3) var(--space-2); }
 .super-dock .super-queue-head { width: 100%; }
@@ -1370,8 +1376,7 @@
 .super-browser-card.is-empty { align-items: center; justify-content: center; padding: var(--space-3); text-align: center; color: var(--color-text-tertiary); font-size: var(--font-size-sm); }
 .super-browser-frame { flex: 1 1 auto; min-height: 0; width: 100%; object-fit: cover; object-position: top center; display: block; }
 .super-browser-host { padding: var(--space-1) var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.super-card-view--browser { padding: var(--space-2); }
-.super-browser-card.is-large .chat-browser { margin: 0; }
+.super-card-view--browser { padding: 0 var(--space-2); display: flex; flex-direction: column; }
 
 /* ── Verb cues (AC16, useStageCues): one-time, transform/opacity only, on the card's inside so the
       stage's own FLIP on the frame never fights them. Reduced motion: a plain fade. ── */
@@ -1819,7 +1824,7 @@
   transition: background 120ms ease-out, color 120ms ease-out;
 }
 .super-sheet-tab:hover { color: var(--color-text); }
-.super-sheet-tab[aria-expanded='true'] {
+.super-sheet-tab[aria-selected='true'] {
   background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   color: var(--color-text);
 }
@@ -1895,6 +1900,22 @@
 .super-pq[data-short] .super-pq-go { padding: 0 var(--space-3); }
 .super-pq-go:hover { filter: brightness(1.08); }
 .super-pq-go:focus-visible { outline: 2px solid var(--color-accent); outline-offset: var(--space-1); }
+.super-pq-x {
+  width: calc(var(--space-8) - var(--space-1));
+  height: calc(var(--space-8) - var(--space-1));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+.super-pq-x:hover { background: color-mix(in srgb, var(--color-text) 10%, transparent); color: var(--color-text); }
+.super-pq-x:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .super-sheet-tabs {
   position: absolute;
   z-index: var(--sz-sheet);
@@ -1903,43 +1924,66 @@
   gap: var(--space-1);
   padding: var(--space-1);
   overflow-x: auto;
+  scrollbar-width: none;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-bg-elevated) 88%, transparent);
+  background: color-mix(in srgb, var(--color-text) 6%, var(--color-bg-secondary));
 }
+/* One row, like a browser's tabs (owner 2026-11-17, round 2): the picked tab is raised and
+   strong, the others quiet; the chat's tab is always first. */
 .super-sheet-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   flex: 0 1 auto;
   min-width: 0;
   max-width: calc(var(--space-28) + var(--space-16));
+  font-weight: 500;
 }
-.super-sheet-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.super-sheet-tab-chev { flex: none; font-size: var(--font-size-2xs); opacity: 0.7; }
-/* Folded (owner 2026-11-17): the cards wait as tabs over a full-height chat; each one reads as
-   something to press, not a heading. */
-.super-sheet-tabs[data-folded] { background: transparent; padding: 0; }
-.super-sheet-tabs[data-folded] .super-sheet-tab {
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-elevated);
+.super-sheet-tab[aria-selected='true'] {
+  background: var(--color-bg-secondary);
   color: var(--color-text);
+  font-weight: 700;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 14%, transparent), inset 0 0 0 1px var(--color-border);
 }
-.super-sheet-tabs[data-folded] .super-sheet-tab:hover { border-color: var(--color-accent); }
-.super-sheet-fold {
+.super-sheet-tablist { display: contents; }
+.super-sheet-tab--chat { flex: none; }
+.super-sheet-tab-icon { flex: none; width: var(--space-4); height: var(--space-4); }
+.super-sheet-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.super-sheet-tab-dot {
   flex: none;
-  margin-left: auto;
-  width: calc(var(--space-7) + var(--space-1));
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+.super-sheet-next {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   height: 100%;
+  margin-left: auto;
+  padding: 0 var(--space-3);
   border: none;
   border-radius: var(--radius-full);
   background: transparent;
   color: var(--color-text-secondary);
-  font-size: var(--font-size-md);
-  line-height: 1;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
 }
-.super-sheet-fold:hover { color: var(--color-text); background: var(--color-bg-tertiary); }
-.super-sheet-fold:focus-visible { outline: 2px solid var(--color-accent); outline-offset: var(--space-1); }
+.super-sheet-next:hover { color: var(--color-text); }
+.super-sheet-next:focus-visible { outline: 2px solid var(--color-accent); outline-offset: var(--space-1); }
+.super-sheet-next-chip {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+}
 /* A filmstrip's big card, in its own fixed slot of the strip (owner 2026-10-29): its tile, raised
    and ringed in the accent, so the strip says which one is big without moving anything. */
 .super-strip-current {
@@ -2005,6 +2049,26 @@
   flex: none;
 }
 .super-chat-fold:hover { color: var(--color-text); }
+/* A member page's info column button (plan ekip-penceresi-v2, Decision 5), Telegram's. */
+.super-member-info {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--space-8);
+  height: var(--space-8);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.super-member-info:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.super-member-info[aria-pressed='true'] { color: var(--color-text); }
+.super-member-info:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+.super-member-name-btn { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; }
+.super-member-name-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.super-member-name-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .super-chat-fold--bar {
   position: absolute;
   z-index: var(--sz-queue);
@@ -2168,21 +2232,18 @@
 }
 .super-steps-line:hover { border-color: var(--color-border-hover); color: var(--color-text-secondary); }
 .super-steps-line:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
-/* Live: no chip, just the ring and the step in hand. */
+/* Live: no chip, just the orb (core/Orb.tsx, breathing) and the step in hand. */
 .super-steps[data-live] .super-steps-line { background: transparent; padding: 0 2px; font-size: var(--font-size-sm); font-weight: 400; }
 .super-steps[data-open]:not([data-live]) .super-steps-line { background: transparent; border-color: var(--color-border); }
+/* Waiting on the owner: a still warning ring in the orb's place, as wide as the 20px orb. */
 .super-steps-ring {
   flex: none;
   width: 12px;
   height: 12px;
+  margin: 0 4px;
   border-radius: 50%;
-  /* A closed ring that breathes (the Super surface's status motion; nothing here rotates).
-     Its base style is the resting look, so a paused or removed animation shows a plain ring. */
-  border: 2px solid var(--color-accent);
-  animation: var(--dc-motion-status-name, super-dot-breathe) 1.4s ease-in-out infinite;
-  animation-play-state: var(--dc-motion-play, running);
+  border: 2px solid var(--color-warning);
 }
-.super-steps[data-waiting] .super-steps-ring { animation: none; border-color: var(--color-warning); }
 .super-steps-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-secondary); }
 .super-steps-count { flex: none; font-family: var(--font-mono); font-size: var(--font-size-xs); }
 /* The turn's clock at the end of the live line (owner 2026-11-07): it replaces the Working pill. */
@@ -2191,6 +2252,10 @@
 .super-steps-line--static { cursor: default; }
 .super-steps-line--static:hover { border-color: transparent; color: var(--color-text-tertiary); }
 .super-steps-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* What the stretch changed in the brain (plain Chat and Super): it gives way first, the count,
+   the time and the failures never do. */
+.super-steps-line .super-steps-pill-text { flex: none; }
+.super-steps-changes { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-secondary); font-weight: 400; }
 .super-steps-failed { flex: none; color: var(--color-error-ink); }
 .super-steps-caret { flex: none; font-size: 9px; }
 /* Open: the plain Chat's rows, without their card frames, beside a thin rule. */
@@ -2204,7 +2269,6 @@
 .super-steps-rows .chat-toolcard + .chat-toolcard { margin-top: 0; }
 .super-steps-rows .chat-toolcard:hover { background: var(--color-bg-tertiary); }
 .super-steps-rows .chat-toolcard[data-status='error'] { background: var(--color-error-subtle, transparent); }
-@media (prefers-reduced-motion: reduce) { .super-steps-ring { animation: none; } }
 /* The cards a Super turn put on the stage, under its answer (TurnCardTiles, owner 2026-11-08):
    the composer's own picture chip (its accent tint and ring, cards.css `.is-sent`), set as a LOW
    row item: a 32px thumbnail or kind icon, the name on one line, wrapping under the answer. */

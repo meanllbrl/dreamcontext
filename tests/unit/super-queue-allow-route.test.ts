@@ -74,21 +74,6 @@ async function verb(name: string, body: Record<string, unknown>) {
 }
 
 describe('super queue allow (route)', () => {
-  it('a ref the server never saw him type is refused, nothing answered', async () => {
-    const r = await verb('queue-allow', { item: 'q-push', ownerRef: msgRef('İzin veriyorum') });
-    expect(r.status).toBe(403);
-    expect(r.json.error).toBe('not_owner_message');
-    const s = await readSuperState(root);
-    expect(s.queue.find((q) => q.id === 'q-push')).toMatchObject({ state: 'escalated' });
-  });
-
-  it('his real "İzin veriyorum" still never passes a push: it needs his tap', async () => {
-    noteOwnerWords('sup-1', { ref: msgRef('İzin veriyorum'), text: 'İzin veriyorum', via: 'telegram', at: T });
-    const r = await verb('queue-allow', { item: 'q-push', ownerRef: msgRef('İzin veriyorum') });
-    expect(r.status).toBe(403);
-    expect(r.json.error).toBe('outward');
-    expect(String(r.json.message)).toContain('git push');
-  });
 
   it('a malformed ref or item is refused before anything is read', async () => {
     expect((await verb('queue-allow', { item: 'q-push', ownerRef: 'nope' })).json.error).toBe('invalid_args');

@@ -12,8 +12,8 @@
  */
 import type { ProjectRollup } from '../../sleepy/agentStatus';
 import {
-  buildEkip, buildGlobalEkip, ekipApprovalCount, ekipAsking, ekipAskingCount, ekipCount, ekipUnreadCount, ekipWorkingCount, projectEkip,
-  type EkipIdentity, type EkipMember, type EkipSummary, type GlobalEkipMember, type TeamRow, type TeamStatus,
+  buildEkip, ekipApprovalCount, ekipAsking, ekipAskingCount, ekipCount, ekipUnreadCount, ekipWorkingCount, projectEkip,
+  type EkipIdentity, type EkipMember, type EkipSummary, type TeamRow, type TeamStatus,
 } from '../../aiteam/teamModel';
 import type { AddTabResult } from '../WindowChrome';
 import type { DrawerChatFact, DrawerWindowFact } from '../../../lib/drawerIntents';
@@ -57,8 +57,8 @@ export interface DrawerEkipFacts {
 
 /** What a mounted instance publishes up (`DrawerFactsBridge`). */
 export interface DrawerFacts {
-  /** The project's Super Agent is handed over (its stage exists). */
-  superOn: boolean;
+  /** The project's Super Agent is handed over (its stage exists). Absent: not read yet. */
+  superOn?: boolean;
   /** The overlay is showing the Super stage right now. */
   superSelected: boolean;
   /** The overlay is expanded: this project is "on Chat". */
@@ -172,12 +172,13 @@ export interface DrawerProjectRow {
   /** Collapsed: its ONE end mark (option A): what waits on the owner, work running, unread replies,
    *  from the Super Agent, every chat row and the Ekip row together. Absent = nothing to show. */
   mark?: RowMark;
-  /** Collapsed: the project's own members (the Ekip row it hides), so "+" offers the same picker
+  /** Collapsed: the project's Ekip members (the Ekip row it hides), so "+" offers the same picker
    *  folded as open. Absent when it has none. */
   members?: EkipMember[];
 }
 
-/** The project's own members, open (its Ekip row) or folded (kept beside the mark). */
+/** The project's Ekip members (its own, then the members of all projects), open (its Ekip row) or
+ *  folded (kept beside the mark). */
 export function ownMembersOf(row: Pick<DrawerProjectRow, 'children' | 'members'>): EkipMember[] {
   return row.children.find((c): c is Extract<DrawerChild, { kind: 'team' }> => c.kind === 'team')?.members ?? row.members ?? [];
 }
@@ -210,13 +211,6 @@ export function foldedMark(children: readonly DrawerChild[]): RowMark | undefine
   return m.asking || m.working || m.unread ? m : undefined;
 }
 
-/** The Global ekip row (plan-r10 1f, r8-12): every member of all projects once. */
-export interface GlobalTeamRow {
-  members: GlobalEkipMember[];
-  count: number;
-  asking: boolean;
-}
-
 /** The headless rows the Ekip row still reads: in-flight headless `team` jobs (the Super's) and
  *  a routine's open question. Everything else comes from the summary's `members`. */
 export function headlessRowsOf(roster: readonly TeamRow[]): DrawerTeamRow[] {
@@ -231,46 +225,14 @@ export function ekipOf(read: (DrawerEkipFacts & { team?: readonly DrawerTeamRow[
   return buildEkip(read.members, read.identities, read.team ?? [], read.waits ?? {});
 }
 
-/** The Ekip row of a project, or null when it has no member of its own. With `empty` (the desktop,
- *  owner 2026-11-03) a project with none still gets its row: it is where the first one is made. */
-export function teamChildOf(vault: string, all: readonly EkipMember[], selected: boolean, empty = false, openSlug?: string): Extract<DrawerChild, { kind: 'team' }> | null {
-  const members = projectEkip(all);
+/** The Ekip row of a project (its own members, then the members of all projects: `projectEkip`),
+ *  or null when it has none. With `empty` (the desktop, owner 2026-11-03) a project with none still
+ *  gets its row: it is where the first one is made. `active` = the project in view (it alone counts
+ *  a member of all projects' approval card). */
+export function teamChildOf(vault: string, all: readonly EkipMember[], active: boolean, selected: boolean, empty = false, openSlug?: string): Extract<DrawerChild, { kind: 'team' }> | null {
+  const members = projectEkip(all, active);
   if (!members.length && !empty) return null;
   return { kind: 'team', vault, members, count: ekipCount(members), asking: ekipAsking(members), selected, ...(selected && openSlug ? { openSlug } : {}) };
-}
-
-/**
- * The Global ekip row over the listed projects, or null when no project has a member of all
- * projects. Its count: each project's owner-facing questions and owner-origin unread of global
- * members, summed, plus each global member's approval card ONCE (one machine-wide bucket).
- */
-export function buildGlobalTeam(perProject: ReadonlyArray<{ vault: string; members: readonly EkipMember[] }>, inView: string | null): GlobalTeamRow | null {
-  const members = buildGlobalEkip(perProject, inView);
-  if (!members.length) return null;
-  let count = 0;
-  for (const p of perProject) {
-    for (const m of p.members) {
-      if (!m.global || !m.enabled || m.superOnly) continue;
-      if (m.asking) count += 1;
-      count += m.unread;
-    }
-  }
-  for (const m of members) if (m.approval) count += 1;
-  return { members, count, asking: members.some((m) => m.approval || (m.asking && m.enabled && !m.superOnly)) };
-}
-
-/** Every listed project's members (globals included), for the Global ekip row: the mounted
- *  ones' facts, the fan-out's reads, a device shell's live read. */
-export function ekipByProject(input: Pick<DrawerModelInput, 'projects' | 'facts' | 'fanout' | 'device'>): Array<{ vault: string; members: EkipMember[] }> {
-  return input.projects.map((p) => {
-    const mine = p.mounted ? input.facts[p.name] : undefined;
-    const far = p.mounted ? undefined : input.fanout[p.name];
-    if (input.device) {
-      const live = input.device.members?.find((x) => x.vault === p.name)?.members;
-      return { vault: p.name, members: ekipOf({ members: live, identities: mine?.identities, waits: mine?.waits }) };
-    }
-    return { vault: p.name, members: ekipOf(mine ?? far) };
-  });
 }
 
 /** The listed members of a roster, those that want the owner first (needs, approval), then the
@@ -293,6 +255,9 @@ export interface DrawerModelInput {
   fanout: Readonly<Record<string, FanoutFacts | undefined>>;
   /** A device shell (the tunnel, a phone on the laptop listener; `readDeviceShell`): its rows. */
   device?: DeviceDrawerInput;
+  /** Every row folded, the active one too, so each carries its one end `mark` (the sidebar's
+   *  projects and boards modes, tek-kenar C3). */
+  collapseAll?: boolean;
 }
 
 /** What a device shell's drawer is built from: the window's one published fact
@@ -414,8 +379,8 @@ export function filterProjectRows<T extends { name: string }>(rows: readonly T[]
   return rows.filter((r) => foldProjectName(r.name, locale).includes(q));
 }
 
-export function buildDrawerRows({ projects, activeVault, expanded, facts, fanout, device }: DrawerModelInput): DrawerProjectRow[] {
-  const open = new Set(expanded);
+export function buildDrawerRows({ projects, activeVault, expanded, facts, fanout, device, collapseAll }: DrawerModelInput): DrawerProjectRow[] {
+  const open = new Set(collapseAll ? [] : expanded);
   if (device) return projects.map((p) => deviceProjectRow(p, { activeVault, open, facts, device }));
   return projects.map((p): DrawerProjectRow => {
     const isOpen = open.has(p.name);
@@ -453,14 +418,16 @@ function childrenOf(
   const marks = mine?.superMarks ?? far?.superMarks;
   const children: DrawerChild[] = [
     // Always there, even before anything is read: it is how a project with no chat starts one.
-    { kind: 'super', on: !!(mine?.superOn ?? far?.superOn), selected: superSelected, working: marks?.working ?? 0, asking: !!marks?.asking, waiting: marks?.waiting ?? 0 },
+    // Off only once a read says so: a project still loading has no record yet, and "off" there
+    // would be a wrong word on the row the owner is about to press.
+    { kind: 'super', on: (mine?.superOn ?? far?.superOn) !== false, selected: superSelected, working: marks?.working ?? 0, asking: !!marks?.asking, waiting: marks?.waiting ?? 0 },
   ];
   // ONE Ekip row (plan-r10 1d): selected while a member's stage is on screen. It goes LAST (plan
   // r4 R5): it is the one block that grows (the list opens in place), so it pushes nothing down.
   // Every project has it once its roster is read (owner 2026-11-03): empty, it makes the first
   // member. Before the read, no row: an empty slot would flash before the faces.
   const read = mine ?? far;
-  const team = teamChildOf(p.name, ekipOf(read), onChat && !!mine?.member, !!read?.members, mine?.member);
+  const team = teamChildOf(p.name, ekipOf(read), active, onChat && !!mine?.member, !!read?.members, mine?.member);
   const r = p.mounted ? (mine?.shown ?? p.rollup) : null;
   const windowsOn = onChat && !superSelected && !mine?.member;
   const before = children.length;
@@ -537,7 +504,7 @@ function deviceProjectRow(p: DrawerProjectInput, o: { activeVault: string | null
   // The phone's Ekip row (r8-05 at 390): from `live-chats` `members`; names from a mounted
   // project's read, else the slug.
   const live = o.device.members?.find((x) => x.vault === p.name)?.members;
-  const team = teamChildOf(p.name, ekipOf({ members: live, identities: mine?.identities, waits: mine?.waits }), onChat && !!mine?.member, false, mine?.member);
+  const team = teamChildOf(p.name, ekipOf({ members: live, identities: mine?.identities, waits: mine?.waits }), active, onChat && !!mine?.member, false, mine?.member);
   if (!isOpen) {
     const chats = children.filter((c): c is Extract<DrawerChild, { kind: 'chat' }> => c.kind === 'chat');
     const asking = chats.filter((c) => c.state === 'asking').length;
@@ -754,4 +721,56 @@ export function drawerChatsPollMs(o: { tunnel: boolean; desktop: boolean; drawer
   if (o.tunnel) return TUNNEL_CHATS_POLL_MS;
   if (!o.desktop) return false;
   return o.drawerVisible && o.focused ? DRAWER_POLL_MS : false;
+}
+
+/* ── The single sidebar (tek-kenar C3) ─────────────────────────────────────────────────────── */
+
+/** What the sidebar's body shows: today's chat rows while the active project's Chat is open (or a
+ *  chat-row landing is arriving), projects with their boards on Whiteboards, projects otherwise. */
+export type SidebarMode = 'chat' | 'boards' | 'knowledge' | 'projects';
+
+/** Knowledge (knowledge-jakob S1): the open project's pages under its row, like Whiteboards. */
+export function sidebarMode(o: { onChat: boolean; page: string | null | undefined }): SidebarMode {
+  if (o.onChat) return 'chat';
+  if (o.page === 'whiteboards') return 'boards';
+  return o.page === 'knowledge' ? 'knowledge' : 'projects';
+}
+
+/** A board row's key for the sidebar's anchor layer: `board:<vault>/<slug>`; a project's is
+ *  `project:<name>`. */
+export const projectRowKey = (name: string) => `project:${name}`;
+export const boardRowKey = (vault: string, slug: string) => `board:${vault}/${slug}`;
+
+/** The board rows "Search boards…" keeps: name or slug, folded like the project search. */
+export function filterBoards<T extends { slug: string; name: string }>(boards: readonly T[], query: string, locale = 'tr'): T[] {
+  const q = foldProjectName(query, locale);
+  if (!q) return [...boards];
+  return boards.filter((b) => foldProjectName(b.name, locale).includes(q) || foldProjectName(b.slug, locale).includes(q));
+}
+
+/** Of the rows carrying `key` (a slug can sit in Pinned, Recent and its folder), the one nearest
+ *  the y the owner clicked at. Null when none carries it. */
+export function nearestRow<T extends { top: number }>(rows: readonly T[], y: number): T | null {
+  let best: T | null = null;
+  for (const r of rows) if (!best || Math.abs(r.top - y) < Math.abs(best.top - y)) best = r;
+  return best;
+}
+
+/** The scroll that puts the anchored row back at `wantTop` (its on-screen y at the click): the
+ *  new `scrollTop`, plus the spacer (top or bottom) the scroll body needs when the range cannot
+ *  reach it. `rowTop` is the row's y now; `max` the largest scrollTop the body allows now. */
+export function anchorScroll(o: { scrollTop: number; rowTop: number; wantTop: number; max: number }): { scrollTop: number; spacerTop: number; spacerBottom: number } {
+  const target = o.scrollTop + (o.rowTop - o.wantTop);
+  if (target < 0) return { scrollTop: 0, spacerTop: -target, spacerBottom: 0 };
+  if (target > o.max) return { scrollTop: target, spacerTop: 0, spacerBottom: target - o.max };
+  return { scrollTop: target, spacerTop: 0, spacerBottom: 0 };
+}
+
+/**
+ * The sidebar's one-open-project rule (wb-sol-panel, owner 2026-11-22, option A), derived, never
+ * stored: the project being prepared, else the one on screen, open unless the owner folded THAT
+ * project. A move that never lands (another window, the ceiling) leaves nothing behind to undo.
+ */
+export function openProjects(target: string | null, folded: string | null): string[] {
+  return target && folded !== target ? [target] : [];
 }

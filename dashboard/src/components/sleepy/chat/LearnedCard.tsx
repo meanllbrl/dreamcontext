@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../../context/VaultContext';
-import { useI18n } from '../../../context/I18nContext';
+import { ScopedLocale, useI18n } from '../../../context/I18nContext';
 import { RequestError } from '../../../api/client';
 import { phoneAllows } from '../../../lib/phoneSurface';
 import { CardHeader } from './molecules';
@@ -12,13 +12,17 @@ import type { ChatSession } from '../chatSession';
  *  the server. `learned-routes.test.ts` pins the key set. */
 export interface LearnedCardFacts {
   id: string;
-  scope: 'me' | 'project';
+  scope: 'me' | 'project' | 'member';
+  /** A member rule's member slug. */
+  member: string | null;
   status: 'active' | 'proposed' | 'superseded' | 'undone' | 'invalid';
   headline: string;
   text: string;
   quote: { text: string; at: string } | null;
   replaced: string | null;
   restored: string | null;
+  again: boolean;
+  lang: 'tr' | 'en';
   by: string;
   hot: boolean;
 }
@@ -51,7 +55,7 @@ export function LearnedCard({ spec, session, report }: {
   report?: (text: string) => void;
 }) {
   const api = useApi();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const key = ['learned', spec.id];
   const q = useQuery({
@@ -95,7 +99,16 @@ export function LearnedCard({ spec, session, report }: {
     );
   }
 
-  const f = q.data.card;
+  return (
+    <ScopedLocale locale={q.data.card.lang === 'tr' ? 'tr' : 'en'}>
+      <LearnedCardBody f={q.data.card} phase={phase} tap={tap} />
+    </ScopedLocale>
+  );
+}
+
+/** The card itself, inside its own language (his words', from the server). */
+function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase; tap: (op: Tap) => Promise<void> }) {
+  const { t, locale } = useI18n();
   // Keep and Drop are laptop-only routes: on the phone they are never drawn, the card says where.
   const decideHere = phoneAllows('POST', `/api/learned/${encodeURIComponent(f.id)}/keep`);
   const when = f.quote ? new Date(f.quote.at) : null;
@@ -109,20 +122,24 @@ export function LearnedCard({ spec, session, report }: {
         title={f.headline || t('chat.learned.title')}
         aside={<span className="chat-learnedcard-state" data-state={f.status}>{t(`chat.learned.state.${f.status}`)}</span>}
       />
-      <p className="chat-learnedcard-scope">{t(f.scope === 'me' ? 'chat.learned.scope.me' : 'chat.learned.scope.project')}</p>
+      <p className="chat-learnedcard-scope">{f.scope === 'member' && f.member
+        ? SLOT(t('chat.learned.scope.memberNamed'), { member: f.member })
+        : t(f.scope === 'me' ? 'chat.learned.scope.me' : f.scope === 'member' ? 'chat.learned.scope.member' : 'chat.learned.scope.project')}</p>
       {f.quote && (
         <blockquote className="chat-learnedcard-quote">
           <span>“{f.quote.text}”</span>
           {date && <span className="chat-learnedcard-date">{date}</span>}
         </blockquote>
       )}
-      {f.replaced && <p className="chat-learnedcard-note">{SLOT(t('chat.learned.replaced'), { old: f.replaced })}</p>}
-      {f.restored && <p className="chat-learnedcard-note">{SLOT(t('chat.learned.restored'), { old: f.restored })}</p>}
+      {f.again && f.status === 'active' && <p className="chat-learnedcard-note">{t('chat.learned.again')}</p>}
+      {f.restored
+        ? <p className="chat-learnedcard-note">{SLOT(t('chat.learned.restored'), { old: f.restored })}</p>
+        : f.replaced && <p className="chat-learnedcard-note">{SLOT(t('chat.learned.replaced'), { old: f.replaced })}</p>}
       {phase === 'refused' && <p className="chat-learnedcard-error">{t('chat.learned.refused')}</p>}
       {phase === 'failed' && <p className="chat-learnedcard-error">{t('chat.learned.failed')}</p>}
-      {(f.status === 'active' || f.status === 'proposed') && (
+      {((f.status === 'active' && !f.again) || f.status === 'proposed') && (
         <div className="chat-learnedcard-foot">
-          {f.status === 'active' && (
+          {f.status === 'active' && !f.again && (
             <button type="button" className="chat-btn pill" disabled={phase === 'busy'} onClick={() => { void tap('undo'); }}>
               {t('chat.learned.undo')}
             </button>

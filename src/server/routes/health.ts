@@ -7,6 +7,8 @@ import { getUpgradeRun } from '../upgrade-job.js';
 import { selfUpdateInFlight } from '../../lib/self-update.js';
 import { isPhoneSocket } from '../phone-origin.js';
 import { countWorkingAgents } from '../chat-park.js';
+import { hasValidDeviceSession } from '../handsfree-auth.js';
+import { recallWorkerState } from '../recall-worker/client.js';
 
 /**
  * LEGACY capability list, kept only so OLDER dashboard bundles (which compare
@@ -38,9 +40,11 @@ export async function handleHealthGet(
   contextRoot: string,
 ): Promise<void> {
   if (isPhoneSocket(req)) {
-    // Mac mode's phone listener: public through the tunnel, so the build version only — no
-    // context root, no capabilities, no nonce (the gate stamps the reachability probe value).
-    sendJson(res, 200, { version: dreamcontextVersion() });
+    // Mac mode's phone listener: public through the tunnel. A paired phone gets the build
+    // version only (its stale-server check); anyone else gets `{ok:true}` and nothing that tells
+    // a scanner of a permanent address which build runs there (D10). No context root, no
+    // capabilities; the gate stamps the reachability probe's value as a header either way.
+    sendJson(res, 200, hasValidDeviceSession(req) ? { version: dreamcontextVersion() } : { ok: true });
     return;
   }
   sendJson(res, 200, {
@@ -59,6 +63,9 @@ export async function handleHealthGet(
     // Live tabs mid-work (a turn, a question, background tasks). A Relaunch click while
     // this is above zero asks the owner first, so an update never cuts an agent off unseen.
     agentsWorking: countWorkingAgents(),
+    // Why the recall worker is held down (`version_mismatch`, `crash_loop`, `entry_missing`), else null:
+    // recall then runs its fallbacks (the hook's own list, a keyword search, original images).
+    recallWorkerDown: recallWorkerState().down,
   });
 }
 

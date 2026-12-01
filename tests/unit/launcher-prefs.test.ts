@@ -10,9 +10,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import {
-  DRAWER_WIDTH_MAX, DRAWER_WIDTH_MIN, MAX_LAYOUT_PROJECTS, coerceLauncherUiPartial, handleLauncherUiGet, handleLauncherUiSet,
+  DRAWER_WIDTH_MAX, DRAWER_WIDTH_MIN, MAX_LAYOUT_PROJECTS, TEAM_LIST_WIDTH_MAX, TEAM_LIST_WIDTH_MIN, coerceLauncherUiPartial, handleLauncherUiGet, handleLauncherUiSet,
 } from '../../src/server/routes/launcher.js';
 import * as client from '../../dashboard/src/lib/launcherPrefs.js';
+import * as teamModel from '../../dashboard/src/components/aiteam/teamWindowModel.js';
 import { markPhoneSocket } from '../../src/server/phone-origin.js';
 
 let home = '';
@@ -77,6 +78,10 @@ describe('launcher-ui.json', () => {
     expect(coerceLauncherUiPartial({ lastVault: null })).toEqual({ lastVault: null });
     expect(coerceLauncherUiPartial({ drawerWidth: 9999 }).drawerWidth).toBe(DRAWER_WIDTH_MAX);
     expect(coerceLauncherUiPartial({ drawerWidth: 1 }).drawerWidth).toBe(DRAWER_WIDTH_MIN);
+    expect(coerceLauncherUiPartial({ teamListWidth: 9999 }).teamListWidth).toBe(TEAM_LIST_WIDTH_MAX);
+    expect(coerceLauncherUiPartial({ teamListWidth: 0 }).teamListWidth).toBe(TEAM_LIST_WIDTH_MIN);
+    expect(coerceLauncherUiPartial({ teamListWidth: 300.4 }).teamListWidth).toBe(300);
+    expect(coerceLauncherUiPartial({ teamListWidth: "300" })).toEqual({});
     const many = Array.from({ length: 500 }, (_, i) => `p${i}`);
     expect(coerceLauncherUiPartial({ drawerExpanded: many }).drawerExpanded).toHaveLength(MAX_LAYOUT_PROJECTS);
     expect(coerceLauncherUiPartial({ evil: 1, __proto__: { x: 1 } } as never)).toEqual({});
@@ -115,14 +120,19 @@ describe('launcher-ui.json', () => {
     expect(client.MAX_LAYOUT_PROJECTS).toBe(MAX_LAYOUT_PROJECTS);
     expect(client.DRAWER_WIDTH_MIN).toBe(DRAWER_WIDTH_MIN);
     expect(client.DRAWER_WIDTH_MAX).toBe(DRAWER_WIDTH_MAX);
+    // The Team list: photos only up to its widest (uye-listesi-daralt).
+    expect(teamModel.TEAM_LIST_COMPACT_W).toBe(TEAM_LIST_WIDTH_MIN);
+    expect(teamModel.TEAM_LIST_MAX).toBe(TEAM_LIST_WIDTH_MAX);
   });
 });
 
-describe('the drawer width default (owner 2026-11-03)', () => {
-  it('a drawer nobody sized opens at its narrowest allowed width', () => {
-    expect(client.DRAWER_WIDTH_DEFAULT).toBe(client.DRAWER_WIDTH_MIN);
-    expect(client.drawerWidthOf(null)).toBe(client.DRAWER_WIDTH_MIN);
-    expect(client.drawerWidthOf(undefined)).toBe(client.DRAWER_WIDTH_MIN);
+describe('the sidebar width default (tek-kenar D8d)', () => {
+  it('a sidebar nobody sized opens at 232 px, inside the allowed range', () => {
+    expect(client.DRAWER_WIDTH_DEFAULT).toBe(232);
+    expect(client.DRAWER_WIDTH_DEFAULT).toBeGreaterThanOrEqual(client.DRAWER_WIDTH_MIN);
+    expect(client.DRAWER_WIDTH_DEFAULT).toBeLessThanOrEqual(client.DRAWER_WIDTH_MAX);
+    expect(client.drawerWidthOf(null)).toBe(232);
+    expect(client.drawerWidthOf(undefined)).toBe(232);
   });
   it('a width the owner dragged is his and is kept', () => {
     expect(client.drawerWidthOf(340)).toBe(340);

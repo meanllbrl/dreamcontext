@@ -51,10 +51,10 @@ import type { AutomationManifest } from '../../src/lib/automations/types.js';
 
 // The spawn takes the direct path when a `claude` is installed; a CI runner has none, and the
 // `$SHELL -ilc` fallback would put its own words at the head of the argv these tests read.
-vi.mock('../../src/lib/claude-path.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/lib/claude-path.js')>()),
-  findClaudeBin: () => '/fake/bin/claude',
-}));
+import { claudeArgs } from '../helpers/launch-argv.js';
+
+vi.mock('../../src/lib/claude-launch.js', async (importOriginal) =>
+  (await import('../helpers/launch-argv.js')).pinClaudeBin(await importOriginal(), '/fake/bin/claude'));
 
 
 let projectRoot: string;
@@ -98,11 +98,13 @@ function promptOf(call: { args: string[] }): string {
 }
 
 /** The argv with the prompt blanked, for exact comparisons. */
-function shape(args: readonly string[]): string[] {
-  const out = [...args];
+/** A spawn's argv without the launcher's --settings pair (a pure builder's: `launched` false), its prompt masked. */
+function shape(args: readonly string[], launched = true): string[] {
+  const out = launched ? claudeArgs(args) : [...args];
   const i = out.indexOf('-p');
   if (i >= 0) out[i + 1] = '<prompt>';
-  return out;
+  // Every agent now browses on its own kept profile: its per-run mcp.json path is random, so mask it.
+  return out.map((a) => (/dreamcontext-browser[\\/][^\\/]+[\\/]mcp\.json$/.test(a) ? '<browser-mcp>' : a));
 }
 
 /** The scoped argv a spawn should have carried, rebuilt from the paths it was actually given. */
@@ -213,10 +215,14 @@ describe('boardScopeArgs: the pinned scoped envelope', () => {
       'Bash(dreamcontext lab show:*)',
       'Bash(dreamcontext whiteboard list:*)',
       'Bash(dreamcontext whiteboard show:*)',
+      'Bash(dreamcontext whiteboard focus:*)',
       'Bash(dreamcontext whiteboard place:*)',
       'Bash(dreamcontext whiteboard kit:*)',
       'Bash(dreamcontext whiteboard nav list:*)',
       'Bash(dreamcontext whiteboard group list:*)',
+      'Bash(dreamcontext whiteboard design list:*)',
+      'Bash(dreamcontext whiteboard design show:*)',
+      'Bash(dreamcontext whiteboard design pick:*)',
       'Bash(dreamcontext automations list:*)',
       'Bash(dreamcontext automations show:*)',
       'Bash(dreamcontext automations thread:*)',
@@ -232,11 +238,17 @@ describe('boardScopeArgs: the pinned scoped envelope', () => {
       'Bash(dreamcontext whiteboard remove northwind-ops:*)',
       'Bash(dreamcontext whiteboard draw northwind-ops:*)',
       'Bash(dreamcontext whiteboard render northwind-ops:*)',
+      'Bash(dreamcontext whiteboard mockup northwind-ops:*)',
       'Bash(dreamcontext whiteboard nav add northwind-ops:*)',
       'Bash(dreamcontext whiteboard nav remove northwind-ops:*)',
       'Bash(dreamcontext whiteboard nav move northwind-ops:*)',
       'Bash(dreamcontext whiteboard group set northwind-ops:*)',
       'Bash(dreamcontext whiteboard group clear northwind-ops:*)',
+      'Bash(dreamcontext whiteboard design init northwind-ops:*)',
+      'Bash(dreamcontext whiteboard design theme northwind-ops:*)',
+      'Bash(dreamcontext whiteboard design token northwind-ops:*)',
+      'Bash(dreamcontext whiteboard design master northwind-ops:*)',
+      'Bash(dreamcontext whiteboard design use northwind-ops:*)',
       'Bash(dreamcontext automations post board-pilot:*)',
       'Bash(dreamcontext automations learn board-pilot:*)',
       'Bash(dreamcontext automations propose board-pilot:*)',
@@ -291,7 +303,7 @@ describe('boardScopeArgs: the pinned scoped envelope', () => {
     const scope = ['--permission-mode', 'dontAsk', '--setting-sources', 'project'];
     expect(buildClaudeArgs(m, 'P', scope)).toEqual(['-p', 'P', ...scope, '--output-format', 'json']);
     expect(buildContinueArgs(m, 'S', scope).slice(0, 2)).toEqual(['--resume', 'S']);
-    expect(shape(buildContinueArgs(m, 'S', scope))).toEqual(['--resume', 'S', '-p', '<prompt>', ...scope, '--output-format', 'json']);
+    expect(shape(buildContinueArgs(m, 'S', scope), false)).toEqual(['--resume', 'S', '-p', '<prompt>', ...scope, '--output-format', 'json']);
     expect(buildResumeArgs(m, 'S', 'P', scope)).toEqual(['--resume', 'S', '-p', 'P', ...scope, '--output-format', 'json']);
     // Unscoped: exactly what it always was.
     expect(buildClaudeArgs(m, 'P')).toEqual(['-p', 'P', '--permission-mode', 'bypassPermissions', '--output-format', 'json']);
@@ -398,7 +410,7 @@ describe('the scoped envelope on every spawn path', () => {
     makeAgent({ slug: 'plain-agent', whiteboard: null });
     const { impl, calls } = fakeSpawn('# Ok\n\nFine.');
     await runAutomation(contextRoot, 'plain-agent', runOpts(impl));
-    expect(shape(calls[0].args)).toEqual(['-p', '<prompt>', '--permission-mode', 'bypassPermissions', '--output-format', 'json']);
+    expect(shape(calls[0].args)).toEqual(['-p', '<prompt>', '--permission-mode', 'bypassPermissions', '--output-format', 'json', '--mcp-config', '<browser-mcp>']);
     expect(Object.keys(calls[0].env).filter((k) => k.startsWith('DREAMCONTEXT_AGENT_'))).toEqual([]);
     expect(promptOf(calls[0])).not.toContain('WHITEBOARD');
     expect(promptOf(calls[0])).not.toContain('SCOPE:');

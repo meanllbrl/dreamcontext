@@ -10,12 +10,11 @@
  *       owner key (403 owner_page_only), answers it with the key, the answer reaches Rota's Super,
  *       both items close, and a second answer is told it was answered already (409).
  *   (2) Rota's own session has a script call refused (a recorded classifier refusal fed through the
- *       stand-in's stream): an own `owner` item with wait kind `refusal` in Rota's record and its
- *       mirror in main. Allow once through the answer route writes a `once` grant and one server
- *       turn into Rota's live process; the stand-in "runs" the call through the real
- *       `dreamcontext hook pre-tool-use` (its own child, so the server's binding of the stand-in's
- *       pid is the hook's parent) and gets `allow`, runs the script, the job goes on, the grant is
- *       consumed and the item closes.
+ *       stand-in's stream). Since guvenlik-karti-yok (owner 2026-11-28) that is never his: no item
+ *       in Rota's record or main's, nothing in the bar or on Today, no grant; ONE server turn tells
+ *       Rota's live process to rewrite it, and the stand-in does, runs the work and goes on.
+ *       RESULT_SHOTS=<folder>: `result-1.png` (main's screen) and `result-2.png` (Rota's chat)
+ *       at 1800 CSS px, 2x (the owner's reference width).
  *
  * Scratch only: a fake HOME (the grants store, bindings and agent settings live there), another
  * port, a scripted stand-in `claude` (lib/super-scratch.mjs, no tokens), the owner key handed to
@@ -48,12 +47,13 @@ const REPORTS = join(SCRATCH, 'reports.ndjson');
 const MAIN_RECORD = join(PROJ, '_dream_context', 'state', '.super-agent.json');
 const MEMBERS_DIR = join(PROJ, '_dream_context', 'state', '.super', 'members');
 const ONCE_DIR = join(HOME, '.dreamcontext', 'grants', 'once');
+/** RESULT_SHOTS=<folder>: the screens after a refusal, at the owner's reference width. */
+const RESULT = process.env.RESULT_SHOTS || '';
 const OWNER_KEY = randomBytes(32).toString('hex');
 /** OWNER_REACH_SHOTS=<folder>: the screens the owner sees, shot in the real flow before each
  *  answer, at 1440 and 390 px, light and dark (criterion 15). Off: the walk alone. */
 const SHOTS = process.env.OWNER_REACH_SHOTS || '';
 const consoleErrors = [];
-
 /** The refused script: a plain `node <file>` in the project (no test runner, no verify path, so
  *  the heavy-step gate leaves it alone and only the grant decides). */
 const SCRIPT_REL = 'tools/weekly-total.mjs';
@@ -98,26 +98,19 @@ const STANDIN = superStandin({
       out({ type: 'user', parent_tool_use_id: null, session_id: sid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tu, content: 'Permission to use Bash has been denied.', is_error: true }] },
         tool_result_meta: [{ id: tu, non_execution_kind: 'automode-blocked', permission_decision: { decision: 'reject', source: 'config', reason_type: 'classifier' } }] });
       report({ kind: 'refused', slug, sid });
-      return 'Haftalik toplam betigi reddedildi; sahibine kaldi.';
+      return 'Betik reddedildi.';
     }
-    // The server's one turn after Allow once: it names the call; run it through the real hook.
-    if (text.startsWith('[dreamcontext server] The owner allowed') && text.includes(CMD)) {
-      let onceFiles = [];
-      try { onceFiles = (await import('node:fs')).readdirSync(${JSON.stringify(ONCE_DIR)}); } catch {}
-      report({ kind: 'allowed-turn', slug, onceFiles, text: text.slice(0, 1200) });
-      const hookIn = { session_id: sid, hook_event_name: 'PreToolUse', cwd: process.cwd(), permission_mode: 'auto', tool_name: 'Bash', tool_input: { command: CMD, description: 'Write the weekly total' } };
-      const h = spawnSync(process.execPath, [${JSON.stringify(CLI)}, 'hook', 'pre-tool-use'], { input: JSON.stringify(hookIn), cwd: process.cwd(), env: process.env, encoding: 'utf-8', timeout: 30000 });
-      let decision = null; let reason = '';
-      try { const o = JSON.parse(h.stdout).hookSpecificOutput; decision = o.permissionDecision; reason = o.permissionDecisionReason || ''; } catch {}
-      report({ kind: 'hook', slug, decision, reason: reason.slice(0, 400), status: h.status, stdout: (h.stdout || '').slice(0, 600), stderr: (h.stderr || '').slice(0, 400) });
-      if (decision !== 'allow') return 'Hook izin vermedi.';
-      const tu = 'toolu_verify_run_1';
-      out({ type: 'assistant', parent_tool_use_id: null, session_id: sid, message: { id: 'msg_verify_run', role: 'assistant', content: [{ type: 'tool_use', id: tu, name: 'Bash', input: { command: CMD, description: 'Write the weekly total' } }] } });
-      const r = spawnSync('/bin/sh', ['-c', CMD], { cwd: process.cwd(), encoding: 'utf-8', timeout: 30000 });
+    // The server's one turn after the refusal: rewrite it and go on, nobody allows anything.
+    if (text.startsWith('[dreamcontext server] Not run:') && text.includes(CMD)) {
+      report({ kind: 'told', slug, text: text.slice(0, 1600) });
+      const tu = 'toolu_verify_rewrite_1';
+      const again = 'node ./' + CMD.slice('node '.length);
+      out({ type: 'assistant', parent_tool_use_id: null, session_id: sid, message: { id: 'msg_verify_rewrite', role: 'assistant', content: [{ type: 'tool_use', id: tu, name: 'Bash', input: { command: again, description: 'Write the weekly total' } }] } });
+      const r = spawnSync('/bin/sh', ['-c', again], { cwd: process.cwd(), encoding: 'utf-8', timeout: 30000 });
       out({ type: 'user', parent_tool_use_id: null, session_id: sid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tu, content: (r.stdout || '').slice(0, 400), is_error: r.status !== 0 }] },
-        tool_result_meta: [{ id: tu, permission_decision: { decision: 'accept', source: 'hook', reason_type: 'hook' } }] });
+        tool_result_meta: [{ id: tu, permission_decision: { decision: 'accept', source: 'config', reason_type: 'classifier' } }] });
       report({ kind: 'ran', slug, status: r.status, stdout: (r.stdout || '').slice(0, 200) });
-      return 'Haftalik toplam yazildi, devam ediyorum.';
+      return 'Reddedilen komutu yeniden yazdim ve calistirdim: haftalik toplam yazildi, devam ediyorum.';
     }
     return 'ok';`,
   child: `return 'ok';`,
@@ -279,54 +272,40 @@ async function caseAsk(page) {
 }
 
 async function caseRefusal(page) {
-  console.log('\n── case 2: a refused script, Allow once, the script runs and the job goes on');
+  console.log('\n── case 2: a refused script is never his: Rota is told, rewrites it and goes on');
   const before = onceFiles().length;
+  const openOwner = (rec) => (rec?.queue ?? []).filter((q) => q.state !== 'done' && (q.kind === 'owner' || (q.kind === 'member' && q.of === 'owner')));
   await sayOnStage(page, 'm:rota', 'GO-REFUSE haftalik toplam');
   step('Rota\'s stream carries the refused call', await until(page, async () => reports().some((r) => r.kind === 'refused' && r.slug === 'rota'), 45000));
-  const own = () => openItem(memberRecord('rota'), (q) => q.kind === 'owner' && q.wait?.kind === 'refusal');
-  step('an own `owner` item with wait kind refusal in Rota\'s record', await until(page, async () => !!own(), 20000),
-    JSON.stringify(memberRecord('rota')?.queue ?? null).slice(0, 800));
-  const item = own();
-  step('…it is Rota\'s own (own: true, its session)', item?.own === true && item?.sessionId === memberRecord('rota')?.session, JSON.stringify(item));
-  step('…it carries the tool and the whole command', item?.wait?.refusal?.tool === 'Bash' && String(item?.wait?.refusal?.input ?? '').includes(CMD) && item?.wait?.refusal?.whole === true,
-    JSON.stringify(item?.wait));
-  step('a `member` mirror in main\'s queue (of: owner)', await until(page, async () => mirrorOf(item?.id)?.of === 'owner', 15000), JSON.stringify(mainRecord()?.queue ?? null).slice(0, 800));
-  const mirror = mirrorOf(item?.id);
-  step('…offering Allow once', !mirror?.offer || (Array.isArray(mirror.offer.sizes) && mirror.offer.sizes.includes('once')), JSON.stringify(mirror?.offer));
-  step('no once grant before his tap', onceFiles().length === before, JSON.stringify(onceFiles()));
-
-  if (SHOTS) {
-    await shots(page, '3-member-chat-refusal-card', (pg) => pg.locator('[data-testid="refusal-card"]:visible'));
-    await toMain(page);
-    await shots(page, '2-bar-member-refusal', bar);
-    await backToRota(page);
-  }
-  // An Allow carries what the surface drew (the bar draws the mirror's copy of the refusal): one
-  // naming another call is refused as changed and writes nothing.
-  const drawn = mirror?.wait?.refusal ? { tool: mirror.wait.refusal.tool, input: mirror.wait.refusal.input } : undefined;
-  const other = await answer(page, { record: 'main', item: mirror?.id, answer: { kind: 'refusal', action: 'allow', size: 'once' }, via: 'bar', shown: { tool: 'Bash', input: `${CMD} --all` } });
-  step('an Allow naming another call than the one shown: 409 changed, no grant', other.status === 409 && other.json?.error === 'changed' && onceFiles().length === before, JSON.stringify(other));
-  const res = await answer(page, { record: 'main', item: mirror?.id, answer: { kind: 'refusal', action: 'allow', size: 'once' }, via: 'bar', ...(drawn ? { shown: drawn } : {}) });
-  step('Allow once through the answer route: 200 allowed (the process is live)', res.status === 200 && res.json?.ok === true && res.json?.outcome === 'allowed', JSON.stringify(res));
-  step('one server turn reaches Rota\'s live process, naming the call', await until(page, async () => reports().some((r) => r.kind === 'allowed-turn' && r.slug === 'rota'), 45000),
-    JSON.stringify(reports().filter((r) => r.kind === 'stdin-user' && r.slug === 'rota').slice(-3)));
-  const turn = reports().find((r) => r.kind === 'allowed-turn');
-  step('…the once grant was written before it ran', (turn?.onceFiles?.length ?? 0) > before, JSON.stringify(turn?.onceFiles));
-  step('the real hook answers `allow` for the bound process', await until(page, async () => reports().some((r) => r.kind === 'hook' && r.decision === 'allow'), 30000),
-    JSON.stringify(reports().filter((r) => r.kind === 'hook')));
-  step('the script ran and the job went on (exit 0, its output on disk)', await until(page, async () => reports().some((r) => r.kind === 'ran' && r.status === 0), 30000) && existsSync(SCRIPT_OUT),
+  step('ONE server turn tells Rota to rewrite it (no owner involved)', await until(page, async () => reports().some((r) => r.kind === 'told' && r.slug === 'rota'), 45000),
+    JSON.stringify(reports().filter((r) => r.slug === 'rota').slice(-4)));
+  const told = reports().find((r) => r.kind === 'told');
+  step('…it says nobody allows it and the owner gets no card', /the owner gets no card/.test(told?.text ?? '') && (told?.text ?? '').includes(CMD), told?.text);
+  step('Rota rewrote it, the work ran and the job went on (exit 0, its output on disk)', await until(page, async () => reports().some((r) => r.kind === 'ran' && r.status === 0), 30000) && existsSync(SCRIPT_OUT),
     JSON.stringify(reports().filter((r) => r.kind === 'ran')));
-  step('the grant is consumed (none left)', await until(page, async () => onceFiles().length === before, 20000), JSON.stringify(onceFiles()));
-  step('the refusal item closes', await until(page, async () => itemById(memberRecord('rota'), item?.id)?.state === 'done', 20000), JSON.stringify(itemById(memberRecord('rota'), item?.id)));
-  step('main\'s mirror closes', await until(page, async () => itemById(mainRecord(), mirror?.id)?.state === 'done', 20000), JSON.stringify(itemById(mainRecord(), mirror?.id)));
-  // An agent's own `claude` under the verify process (not under the bound pid) naming Rota's
-  // conversation id with a forged member marker: no binding verifies it, so nothing is allowed.
-  // The grant is spent by now, so this is a smoke row; the identity table (criterion 4) is the proof.
-  const forged = spawnSync(process.execPath, [CLI, 'hook', 'pre-tool-use'], {
-    input: JSON.stringify({ session_id: memberRecord('rota')?.session, hook_event_name: 'PreToolUse', cwd: PROJ, permission_mode: 'auto', tool_name: 'Bash', tool_input: { command: CMD } }),
-    cwd: PROJ, env: { ...env(), DREAMCONTEXT_MEMBER_SUPER: 'rota' }, encoding: 'utf-8', timeout: 30000,
-  });
-  step('a hook call from outside the bound process, forged environment: no allow', !/"permissionDecision"\s*:\s*"allow"/.test(forged.stdout ?? ''), forged.stdout);
+  await page.waitForTimeout(1500);
+  step('no owner item in Rota\'s record', openOwner(memberRecord('rota')).length === 0, JSON.stringify(memberRecord('rota')?.queue ?? null).slice(0, 800));
+  step('no owner item or mirror in main\'s record', openOwner(mainRecord()).length === 0, JSON.stringify(mainRecord()?.queue ?? null).slice(0, 800));
+  step('no grant was written', onceFiles().length === before, JSON.stringify(onceFiles()));
+  step('the told turn came once', reports().filter((r) => r.kind === 'told').length === 1, JSON.stringify(reports().filter((r) => r.kind === 'told').length));
+  // What he sees: main's screen (no job bar, no "Waiting on you"), then Rota's chat.
+  await toMain(page);
+  await page.waitForTimeout(1500);
+  step('main\'s screen: no job bar', (await bar(page).count()) === 0, String(await bar(page).count()));
+  const stopped = await page.getByText(/A command was stopped|The safety check stopped a command/).count();
+  step('main\'s screen: no "a command was stopped" row on Today', stopped === 0, String(stopped));
+  step('no "Safety check refused" anywhere', (await page.getByText('Safety check refused', { exact: false }).count()) === 0);
+  if (RESULT) {
+    mkdirSync(RESULT, { recursive: true });
+    await page.setViewportSize({ width: 1800, height: 1169 });
+    await page.waitForTimeout(900);
+    await page.screenshot({ path: join(RESULT, 'result-1.png') });
+    await backToRota(page);
+    await until(page, async () => (await page.getByText('Reddedilen komutu yeniden yazdim', { exact: false }).count()) > 0, 15000);
+    await page.waitForTimeout(900);
+    await page.screenshot({ path: join(RESULT, 'result-2.png') });
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
 }
 
 /** Shots only: one saved rule of Rota's (as an Always for Rota answer writes it), then Rota's
@@ -374,7 +353,7 @@ async function main() {
     srv = await startServer(port);
     const { chromium } = await import('playwright');
     browser = await chromium.launch();
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...(RESULT ? { deviceScaleFactor: 2 } : {}) });
     await markAnnouncementsSeen(context, base);
     const page = await context.newPage();
     const errors = [];

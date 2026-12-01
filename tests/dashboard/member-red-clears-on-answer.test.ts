@@ -114,7 +114,11 @@ describe('a poke reads at once, never at the next tick', () => {
 });
 
 describe('both side menus poke their read from the live records', () => {
-  for (const file of ['components/layout/newshell/DrawerFactsBridge.tsx', 'components/layout/SidebarTeam.tsx']) {
+  // The classic rail's read moved into useProjectEkip (plan ai-team-alt-ekranlar), shared with the Team window.
+  it('the classic rail reads through useProjectEkip', () => {
+    expect(src('components/layout/SidebarTeam.tsx')).toContain('useProjectEkip()');
+  });
+  for (const file of ['components/layout/newshell/DrawerFactsBridge.tsx', 'components/aiteam/useProjectEkip.ts']) {
     it(file, () => {
       const s = src(file);
       expect(s).toMatch(/useVaultSuperRecords\((vault|vaultId)\)/);

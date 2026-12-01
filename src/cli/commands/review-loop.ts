@@ -8,6 +8,7 @@ import { repoToplevel } from '../../lib/builder-tools.js';
 import {
   classResolver, computePlanState, CODE_LENSES, loopCommand, nextRoundLenses, nextSeq, normClass, noteLines, ownerOf, renderNextAction, renderStopCard,
   GIT_OBJECT_RE, PLAN_LEDGER_VERSION, type Ledger, type LedgerRound, type PlanState,
+  ownerRisks,
 } from '../../lib/plan-ledger.js';
 import {
   ensureReviewLoopDir, PlanStoreError, readExternalNoLink, readLedgerAt, readSafe, reviewLoopDir, reviewLoopsDir, sha, withLockFile, writeSafe,
@@ -196,6 +197,12 @@ export function buildCodePacketText(p: CodePacketInput): string {
       `Which are new (status A, read them whole): git diff --name-status ${ledger.start} ${round.tree} -- ${paths.map(shellQuote).join(' ')}`,
     );
   } else {
+    if (round.afterFinalCheck) {
+      out.push(
+        `Round ${round.n - 1} passed; then the final check went red, and this round reviews the fix of that red check, not a finding. The lead's fix note says what failed. Also read the ticked criteria and their evidence: say for each whether it was OBSERVED or inferred.`,
+        '',
+      );
+    }
     out.push(
       `The fix: it changed the tree you reviewed (${round.base}) into ${round.tree}. Read it, one diff per path:`,
       ...diff(round.base!, round.tree!),
@@ -247,7 +254,12 @@ export async function reviewPacket(deps: ReviewDeps, task: string, loop: string,
     const ledger = s.load();
     let state = computePlanState(ledger);
     if (state.abandoned) throw new PlanRefusal(`Review loop ${loop} of ${task} was abandoned.`);
-    if (state.done) throw new PlanRefusal(`Review loop ${loop} of ${task} is done (every reviewer PASS, nothing open). Next: record review-end, then the final check.`);
+    // A PASS closes the review, not the loop: the develop recipe sends the fix of a red final
+    // check down the same review path, so --tree <FIX> --paths opens the next round right here
+    // (task loops once took a second `--loop final` to get past this). Without them it is the
+    // ordinary done: record review-end, then the final check.
+    const afterFinalCheck = state.done;
+    if (afterFinalCheck && !opts.tree) throw new PlanRefusal(`Review loop ${loop} of ${task} is done (every reviewer PASS, nothing open). Next: record review-end, then the final check. A red final check: fix it, write changes.md, take the FIX snapshot, then \`${loopCommand(ledger, 'packet', `--lens ${lens} --tree <FIX> --paths <files the fix changed>`)}\` opens round ${state.round + 1} in this loop.`);
     const now = deps.now().toISOString();
     let round = latestRound(ledger);
     let opened = false;
@@ -267,7 +279,10 @@ export async function reviewPacket(deps: ReviewDeps, task: string, loop: string,
       if (blocking.length > 0) throw new PlanRefusal(`The next round is refused: a stop stands. Ask the owner (an owner card; a Super Agent never answers it):\n\n${renderStopCard(ledger, state)}`);
       if (!opts.tree) throw new PlanRefusal(`Opening round ${(round?.n ?? 0) + 1} needs --tree <${round ? 'FIX' : 'NOW'}> and --paths <${round ? 'the files the fix changed' : 'every path of the run'}>.`);
       if (paths.length === 0) throw new PlanRefusal(`Opening a round needs --paths: ${round ? 'the files the fix changed' : 'every path of the run'}, by name.`);
-      const lenses = nextRoundLenses(ledger, state);
+      // After the final check no reviewer owns an open id: the fix's ONE fresh reviewer (the
+      // recipe's "the fix's reviewer") is the lens that opens the round, `reviewer` or a lens of the loop.
+      const lenses = afterFinalCheck ? [lens] : nextRoundLenses(ledger, state);
+      if (afterFinalCheck && lens !== 'reviewer' && !ledger.lenses.includes(lens)) throw new PlanRefusal(`A round after the final check is for reviewer or a reviewer of this loop (${ledger.lenses.join(', ')}), not ${lens}.`);
       if (!lenses.includes(lens)) throw new PlanRefusal(`Round ${(round?.n ?? 0) + 1} is for ${lenses.join(', ')} (${round ? 'each reviewer that still owns an open id' : 'the reviewers chosen at open'}); start it with one of them.`);
       if (round && opts.tree === round.tree) throw new PlanRefusal(`Tree ${opts.tree} is the one round ${round.n} reviewed: nothing was fixed. Fix, take the FIX snapshot, then open the round.`);
       leftOut = checkPaths(deps, round?.tree ?? ledger.start ?? '', opts.tree, paths, `Round ${(round?.n ?? 0) + 1}'s --paths`);
@@ -302,7 +317,7 @@ export async function reviewPacket(deps: ReviewDeps, task: string, loop: string,
       const openSeq = nextSeq(ledger);
       const recs: LedgerRound['lenses'] = {};
       for (const l of lenses) recs[l] = { verdict: 'PENDING', dispatchedAt: now, findings: [], seq: openSeq };
-      round = { n, openedAt: now, snapshotSha: sha(changes), openSeq, lenses: recs, tree: opts.tree, base: round?.tree ?? ledger.start, paths };
+      round = { n, openedAt: now, snapshotSha: sha(changes), openSeq, lenses: recs, tree: opts.tree, base: round?.tree ?? ledger.start, paths, ...(afterFinalCheck ? { afterFinalCheck: true } : {}) };
       ledger.rounds.push(round);
       opened = true;
     }
@@ -344,13 +359,14 @@ export function reviewStatus(deps: ReviewDeps, task: string, loop: string): { st
     ...(byClass.size > 0 ? [...byClass].map(([c, ids]) => `- ${c} [${st.classCounts[c] ?? 0} counted round${(st.classCounts[c] ?? 0) === 1 ? '' : 's'}]: ${ids.join(', ')}`) : ['- none']),
     ...(st.accepted.length > 0 ? [`Owner-accepted: ${st.accepted.join(', ')}`] : []),
     ...(minors.length > 0 ? [`Recorded as Minor (no concrete harm): ${minors.join(', ')}`] : []),
+    ...ownerRisks(ledger),
     '',
     renderNextAction(ledger, st),
   ].join('\n');
   const json = {
     task, loop, dir: s.dir, lenses: ledger.lenses, start: ledger.start, round: st.round, roundComplete: st.roundComplete,
     verdicts: st.verdicts, open: st.open, accepted: st.accepted, moved: st.moved, classCounts: st.classCounts, stops: st.stops,
-    done: st.done, abandoned: st.abandoned, next: st.next.kind, nextText: renderNextAction(ledger, st), minors,
+    done: st.done, abandoned: st.abandoned, next: st.next.kind, nextText: renderNextAction(ledger, st), minors, risks: ownerRisks(ledger).slice(1),
     ...(st.next.kind === 'stop' ? { card: renderStopCard(ledger, st) } : {}),
   };
   return { state: st, text, json };
@@ -434,7 +450,7 @@ export function registerReviewLoopCommands(builder: Command): void {
       return o.json ? JSON.stringify(r.json, null, 2) : r.text;
     }));
 
-  common(review.command('decide').argument('<task>').argument('<decision>', DECIDE_KINDS.filter((k) => k !== 'add').join(' | ')))
+  common(review.command('decide').argument('<task>').argument('<decision>', DECIDE_KINDS.filter((k) => k !== 'add' && k !== 'close').join(' | ')))
     .requiredOption('--note <words>', 'The owner\'s words')
     .option('--finding <id>', 'accept: the Major finding the owner accepts')
     .option('--cancel-task', 'abandon: also cancel the task (required while a Critical is open)')

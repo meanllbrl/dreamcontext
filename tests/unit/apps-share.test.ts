@@ -16,7 +16,7 @@ import { installApp, npmPath, listTrash, previewInstall, restoreFromTrash, unins
 import { readConsent } from '../../src/lib/apps/data-consent.js';
 import { removePullRecord, writePullRecord } from '../../src/lib/apps/data-conflicts.js';
 import { teamHash } from '../../src/lib/apps/data-stage.js';
-import { applyUpdate, autoUpdateOne, checkUpdate, detachApp, localEdits, setAutoUpdate, undoUpdate } from '../../src/lib/apps/share/update.js';
+import { applyUpdate, autoUpdateOne, checkUpdate, detachApp, localEdits, manifestWidenings, setAutoUpdate, undoUpdate } from '../../src/lib/apps/share/update.js';
 import { listShared, clearSharedCache } from '../../src/lib/apps/share/shared.js';
 import { updateAppShare } from '../../src/lib/apps/registry.js';
 
@@ -84,6 +84,25 @@ const pubRec = () => {
   const r = registerApp(home, { projectRoot: pubProject, vault: 'yayinci', slug: 'tahmin', name: 'Tahmin', root: appRoot });
   return updateAppShare(home, r.projectRoot, r.slug, { configId: newConfigId() })!;
 };
+
+/**
+ * Publisher and installer share this test HOME; in life they are two Macs. Apps are Mac-wide
+ * (apps-tek-yer D3/D7), so the publisher's own `tahmin` would make every install here
+ * "already installed": the install runs with the publisher's records out of the registry, and
+ * they come back after it (written raw: the slug refusal would stop them).
+ */
+async function onTeammatesMac<T>(fn: () => Promise<T>): Promise<T> {
+  const p = registryPath(home);
+  const read = () => JSON.parse(readFileSync(p, 'utf-8')) as { apps: AppRecord[] };
+  const reg = read();
+  const theirs = reg.apps.filter((a) => a.projectRoot === pubProject);
+  writeFileSync(p, JSON.stringify({ ...reg, apps: reg.apps.filter((a) => a.projectRoot !== pubProject) }, null, 2));
+  try { return await fn(); } finally {
+    const now = read();
+    writeFileSync(p, JSON.stringify({ ...now, apps: [...now.apps, ...theirs] }, null, 2));
+  }
+}
+const install = (o: Parameters<typeof installApp>[0]) => onTeammatesMac(() => installApp(o));
 
 describe('the share gate', () => {
   const f = (path: string, text: string, mode = '100644') => ({ path, mode, data: Buffer.from(text) });
@@ -234,7 +253,7 @@ describe('publish', () => {
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: host(null) });
     expect(pv.public).toBe(true);
     expect(pv.license).toBe('MIT');
-    const { rec: inst } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
+    const { rec: inst } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
     expect(() => setAutoUpdate(home, inst, true)).toThrow(/public app never updates by itself/);
   });
 });
@@ -253,7 +272,7 @@ describe('install, update, my own copy, uninstall', () => {
     expect(pv.gate.ok).toBe(true);
     expect(pv.warning).toBe('This app was written by yayinci. It runs on your Mac with your permissions.');
     expect(pv.config.map((c) => c.key)).toEqual(['insight', 'API_KEY']);
-    const { rec: inst } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'benim-insight' }, npm: false });
+    const { rec: inst } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'benim-insight' }, npm: false });
     return { rec, inst, kur };
   }
   const republish = async (file: string, text: string, note = 'Update') => {
@@ -273,11 +292,13 @@ describe('install, update, my own copy, uninstall', () => {
     expect(inst.hash).not.toBe(appHash(instProject, 'tahmin'));
     expect(readAppConfig(home, inst.configId)).toEqual({ insight: 'benim-insight' });
     expect(readFileSync(join(inst.root, 'public', 'app.js'), 'utf-8')).toBe('export const x = 1;\n');
-    // The same app again gets its own name.
+    // The same app again is already on this Mac (apps-tek-yer D7): nothing is written.
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: host('kurucu') });
-    const again = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
-    expect(again.rec.slug).toBe('tahmin-2');
-    expect(again.renamed).toBe(true);
+    const before = readFileSync(registryPath(home), 'utf-8');
+    await expect(install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false }))
+      .rejects.toMatchObject({ code: 'already_installed' });
+    expect(readFileSync(registryPath(home), 'utf-8')).toBe(before);
+    expect(existsSync(join(realpathSync(`${instProject}-apps`), 'installed', 'tahmin-2'))).toBe(false);
   });
 
   it('a bad settings value fails before anything is installed, and the corrected value installs (A3)', async () => {
@@ -286,11 +307,11 @@ describe('install, update, my own copy, uninstall', () => {
     await kur.acceptInvitation((await kur.listInvitations())[0].id);
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: kur });
     const before = readRegistry(home).length;
-    await expect(installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'Günlük yük' }, npm: false }))
+    await expect(install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'Günlük yük' }, npm: false }))
       .rejects.toMatchObject({ code: 'bad_value', message: expect.stringContaining('Which insight takes its short name') });
     expect(readRegistry(home).length).toBe(before);
     // The preview is still there: a second try is not told "this preview is gone".
-    const { rec } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'gunluk-yuk' }, npm: false });
+    const { rec } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'gunluk-yuk' }, npm: false });
     expect(readAppConfig(home, rec.configId)).toEqual({ insight: 'gunluk-yuk' });
   });
 
@@ -338,13 +359,32 @@ describe('install, update, my own copy, uninstall', () => {
     expect(getApp(home, instProject, 'tahmin')!.source?.available?.sha).toBe((c as { sha: string }).sha);
   });
 
+  it('only a widening asks again: a new name or a removed permission applies on the normal click and by auto-update', async () => {
+    const { inst, kur } = await installed();
+    const m = JSON.parse(readFileSync(join(appRoot, 'dreamcontext-app.json'), 'utf-8'));
+    m.name = 'Tahmin 2';
+    m.config = [...m.config, { key: 'city', type: 'text', label: 'City' }];
+    await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'Renamed');
+    const c = await checkUpdate(home, getApp(home, instProject, 'tahmin')!, kur);
+    expect(c).toMatchObject({ state: 'available', manifestChanged: false, manifestChanges: [] });
+    await applyUpdate(home, inst, { sha: (c as { sha: string }).sha });
+    expect(JSON.parse(readFileSync(join(inst.root, 'dreamcontext-app.json'), 'utf-8')).name).toBe('Tahmin 2');
+    setAutoUpdate(home, getApp(home, instProject, 'tahmin')!, true);
+    delete m.agent;
+    await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'No assistant');
+    expect(await autoUpdateOne(home, getApp(home, instProject, 'tahmin')!, kur)).not.toBeNull();
+    m.mcp = ['posthog'];
+    await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'Uses PostHog');
+    expect(await autoUpdateOne(home, getApp(home, instProject, 'tahmin')!, kur)).toBeNull();
+  });
+
   it('a manifest change asks again; a changed copy is never overwritten: merge, conflict, set aside', async () => {
     const { inst, kur } = await installed();
     const m = JSON.parse(readFileSync(join(appRoot, 'dreamcontext-app.json'), 'utf-8'));
     m.mcp = ['meta-ads'];
     await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'Uses Meta');
     let c = await checkUpdate(home, getApp(home, instProject, 'tahmin')!, kur);
-    expect(c).toMatchObject({ state: 'available', manifestChanged: true, manifestChanges: ['mcp'] });
+    expect(c).toMatchObject({ state: 'available', manifestChanged: true, manifestChanges: ['mcp: meta-ads'] });
     await expect(applyUpdate(home, inst, { sha: (c as { sha: string }).sha })).rejects.toThrow(/changes what the app may do/);
     // The installer (or the app's own assistant) changes the copy.
     writeFileSync(join(inst.root, 'public', 'index.html'), '<h1>mine</h1>\n');
@@ -402,7 +442,7 @@ describe('install, update, my own copy, uninstall', () => {
     expect(getApp(home, instProject, 'tahmin')).toBeNull();
     expect(existsSync(inst.root)).toBe(false);
     expect(listTrash(home, realpathSync(instProject)).map((x) => x.id)).toEqual([t.id]);
-    const back = restoreFromTrash(home, t.id);
+    const back = await onTeammatesMac(async () => restoreFromTrash(home, t.id));
     expect(back.hash).toBe(inst.hash);
     expect(readAppConfig(home, back.configId)).toEqual({ insight: 'benim-insight' });
     expect(readFileSync(join(back.root, 'public', 'app.js'), 'utf-8')).toBe('export const x = 1;\n');
@@ -425,7 +465,7 @@ describe('install, update, my own copy, uninstall', () => {
     // No pull open: it installs under the same slug and the team's file is untouched.
     const kur = host('kurucu');
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'https://github.com/yayinci/tahmin-app', host: kur });
-    const { rec: inst, renamed } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
+    const { rec: inst, renamed } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
     expect(renamed).toBe(false);
     expect(inst.slug).toBe('tahmin');
     expect(readFileSync(join(team, 'a.json'), 'utf-8')).toBe('{"note":"from the team"}');
@@ -472,7 +512,7 @@ describe('review fixes', () => {
     const kur = host('kurucu');
     if (visibility === 'private') { const inv = await kur.listInvitations(); await kur.acceptInvitation(inv[0].id); }
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: kur });
-    const { rec: inst } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'x-insight' }, npm: false });
+    const { rec: inst } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'x-insight' }, npm: false });
     return { kur, inst };
   }
   const commitPub = async (file: string, text: string, opts: Partial<Parameters<typeof publishApp>[1]> = {}) => {
@@ -553,7 +593,7 @@ describe('review fixes', () => {
     const kur = host('kurucu');
     await kur.acceptInvitation((await kur.listInvitations())[0].id);
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: kur });
-    await expect(installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: 'a'.repeat(40), npm: false })).rejects.toMatchObject({ code: 'stale_preview' });
+    await expect(install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: 'a'.repeat(40), npm: false })).rejects.toMatchObject({ code: 'stale_preview' });
   });
 
   it('a temporary error is not stored as lost access', async () => {
@@ -571,7 +611,7 @@ describe('review fixes', () => {
     const t = uninstallApp(home, getApp(home, instProject, 'tahmin')!, { deleteData: true });
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, 'b.json'), 'B');
-    expect(() => restoreFromTrash(home, t.id)).toThrow(/nothing was restored/);
+    await expect(onTeammatesMac(async () => restoreFromTrash(home, t.id))).rejects.toThrow(/nothing was restored/);
     expect(readFileSync(join(home, '.dreamcontext', 'apps', 'trash', t.id, 'data', 'a.json'), 'utf-8')).toBe('A');
     expect(readFileSync(join(data, 'b.json'), 'utf-8')).toBe('B');
     expect(existsSync(inst.root)).toBe(false);
@@ -642,5 +682,46 @@ describe('the unpublished band (app-onay-karti end review r1)', () => {
     await publishApp(now(), { home, host: host('yayinci'), visibility: 'private' });
     expect(unpublishedCached(now())).toEqual({ value: false, fresh: false });
     expect(unpublishedChanges(home, now())).toBe(false);
+  });
+});
+
+describe('manifestWidenings (review calibration 2026-11-25: only a widening asks again)', () => {
+  const base = { slug: 'w', name: 'W', backend: { command: 'node s.mjs', health: '/h' }, mcp: ['posthog'], agent: { own: true, readTools: ['mcp__posthog__read'] }, actions: [{ id: 'list', title: 'List', method: 'GET', path: '/l' }, { id: 'wipe', title: 'Wipe', method: 'POST', path: '/w', danger: true }], schedules: [{ id: 'nightly', schedule: { days: 'daily', at: '09:00' }, call: { method: 'POST', path: '/s' } }], data: { shared: [{ path: 'notes/', why: 'team' }], local: [] } };
+  const w = (patch: Record<string, unknown>) => manifestWidenings(JSON.stringify(base), JSON.stringify({ ...base, ...patch }));
+
+  it('asks for what is new', () => {
+    expect(w({ mcp: ['posthog', 'whatsapp'] })).toEqual(['mcp: whatsapp']);
+    expect(w({ agent: { member: 'darwin' } })).toEqual(['agent: darwin']);
+    expect(w({ agent: { own: true, readTools: ['mcp__posthog__read', 'mcp__whatsapp__read'] } })).toEqual(['agent.readTools: mcp__whatsapp__read']);
+    expect(w({ schedules: [{ ...base.schedules[0], schedule: { days: 'daily', at: '03:00' } }] })).toEqual(['schedules: nightly']);
+    expect(w({ actions: [{ ...base.actions[0], method: 'POST' }, base.actions[1]] })).toEqual(['actions: list']);
+    expect(w({ actions: [base.actions[0], { ...base.actions[1], danger: false }] })).toEqual(['actions: wipe']);
+    expect(w({ actions: [...base.actions, { id: 'new', title: 'New', method: 'GET', path: '/n' }] })).toEqual(['actions: new']);
+    expect(w({ backend: { command: 'node s.mjs', health: '/h', unguarded: true } })).toEqual(['backend']);
+    expect(w({ data: { shared: [{ path: 'notes/', why: 'team' }, { path: 'people.json', why: 'team' }], local: [] } })).toEqual(['data: people.json']);
+    const bare = JSON.stringify({ slug: 'w', name: 'W' });
+    expect(manifestWidenings(bare, JSON.stringify({ slug: 'w', name: 'W', agent: { own: true } }))).toEqual(['agent: own assistant']);
+    // Removals that widen (end review r1): the member goes and the own assistant takes over with its no-card tools,
+    const both = { ...base, agent: { member: 'darwin', own: true, readTools: ['mcp__posthog__read'] } };
+    expect(manifestWidenings(JSON.stringify(both), JSON.stringify(base))).toEqual(['agent: own assistant', 'agent.readTools: mcp__posthog__read']);
+    // a change that becomes a read leaves the card,
+    expect(w({ actions: [base.actions[0], { ...base.actions[1], method: 'GET', danger: undefined }] })).toEqual(['actions: wipe']);
+    expect(manifestWidenings(JSON.stringify({ ...base, actions: [{ id: 'send', title: 'Send', method: 'POST', path: '/s' }] }), JSON.stringify({ ...base, actions: [{ id: 'send', title: 'Send', method: 'GET', path: '/s' }] }))).toEqual(['actions: send']);
+    // a personal carve-out under a shared folder goes, so its files would go to the team.
+    const carved = { ...base, data: { shared: [{ path: 'notes/', why: 'team' }], local: [{ path: 'notes/me.json', why: 'mine' }] } };
+    expect(manifestWidenings(JSON.stringify(carved), JSON.stringify(base))).toEqual(['data.local: notes/me.json']);
+    expect(manifestWidenings(JSON.stringify(carved), JSON.stringify({ ...carved, data: null }))).toEqual([]);
+    expect(manifestWidenings(bare, JSON.stringify({ slug: 'w', name: 'W', backend: { command: 'x', health: '/h' } }))).toEqual(['backend']);
+    expect(manifestWidenings(JSON.stringify(base), '{not json')).toEqual(['(the manifest)']);
+  });
+
+  it('does not ask for a rename, a removal, a new title or a backend command', () => {
+    expect(w({ name: 'W 2' })).toEqual([]);
+    expect(w({ mcp: [], agent: null, schedules: [], data: null })).toEqual([]);
+    expect(w({ actions: [{ ...base.actions[0], title: 'List all' }, { ...base.actions[1], title: 'Wipe it' }] })).toEqual([]);
+    expect(w({ actions: [base.actions[0], { ...base.actions[1], method: 'GET', danger: true }] })).toEqual([]);
+    expect(w({ backend: { command: 'node server.mjs', health: '/health' } })).toEqual([]);
+    expect(w({ config: [{ key: 'city', type: 'text', label: 'City' }] })).toEqual([]);
+    expect(manifestWidenings(JSON.stringify(base), JSON.stringify(base))).toEqual([]);
   });
 });

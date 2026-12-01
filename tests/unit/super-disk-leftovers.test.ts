@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { TEST_TMP_PREFIXES } from '../../src/lib/super/test-tmp-prefixes.js';
-import { isOurTestTmp, measureLeftovers, oldTestTmp } from '../../src/lib/super/disk-leftovers.js';
+import { forgetLeftovers, isOurTestTmp, measureLeftovers, memoDiskUsage, oldTestTmp, shapeOf, SIZE_TRUST_MS } from '../../src/lib/super/disk-leftovers.js';
 import { linkedReposFilePath } from '../../src/lib/linked-repos.js';
 import { canonicalRemote } from '../../src/lib/git-sync/origin-setup.js';
 import { createChildWorktree } from '../../src/lib/super/worktrees.js';
@@ -98,6 +98,65 @@ describe('measureLeftovers', () => {
     expect(rows.map((r) => r.bytes)).toEqual([...rows.map((r) => r.bytes)].sort((a, b) => b - a));
     expect(await oldTestTmp(tmp)).toEqual([oldOne]);
   });
+
+  it('re-measures only a folder whose shape moved, and every folder once its size is older than SIZE_TRUST_MS', async () => {
+    forgetLeftovers();
+    const a = join(base, 'wt-a');
+    const b = join(base, 'wt-b');
+    fill(join(a, 'src'), 100);
+    fill(join(b, 'src'), 100);
+    const t0 = 1_000_000;
+    const first = await memoDiskUsage([a, b], t0);
+    expect(first.get(a)).toBeGreaterThan(90 * 1024);
+    // Growth deep inside moves no top-level mtime: trusted until SIZE_TRUST_MS.
+    writeFileSync(join(a, 'src', 'blob'), Buffer.alloc(400 * 1024, 1));
+    expect((await memoDiskUsage([a, b], t0 + 1)).get(a)).toBe(first.get(a));
+    expect((await memoDiskUsage([a, b], t0 + SIZE_TRUST_MS)).get(a)).toBeGreaterThan(390 * 1024);
+    // A new top-level entry (a `node_modules` appearing) is measured at once; the other is not.
+    fill(join(b, 'node_modules'), 300);
+    const third = await memoDiskUsage([a, b], t0 + SIZE_TRUST_MS + 1);
+    expect(third.get(b)).toBeGreaterThan(390 * 1024);
+    // A folder that is gone is not reported.
+    rmSync(b, { recursive: true, force: true });
+    expect((await memoDiskUsage([a, b], t0 + SIZE_TRUST_MS + 2)).has(b)).toBe(false);
+    forgetLeftovers();
+  });
+
+  it('a fresh-measured inner path (a Tauri target built deep in a worktree) re-measures the worktree too', async () => {
+    forgetLeftovers();
+    const wt = join(base, 'wt');
+    fill(join(wt, 'desktop', 'src-tauri'), 10);
+    const t0 = 2_000_000;
+    const deep = (Date.now() - 120_000) / 1000;
+    utimesSync(join(wt, 'desktop'), deep, deep);
+    const before = await memoDiskUsage([wt], t0);
+    const shape = await shapeOf(wt);
+    // The build: only src-tauri's mtime moves, the worktree's direct entries do not.
+    fill(join(wt, 'desktop', 'src-tauri', 'target'), 500);
+    utimesSync(join(wt, 'desktop'), deep, deep);
+    expect(await shapeOf(wt)).toBe(shape);
+    const target = join(wt, 'desktop', 'src-tauri', 'target');
+    const after = await memoDiskUsage([wt, target], t0 + 1);
+    expect(after.get(target)).toBeGreaterThan(490 * 1024);
+    expect(after.get(wt)).toBeGreaterThan((before.get(wt) ?? 0) + 490 * 1024);
+    forgetLeftovers();
+  });
+
+  it('the shape of a folder moves with its direct entries and not with deep files', async () => {
+    const d = join(base, 'shape');
+    fill(join(d, 'src'), 1);
+    const s1 = await shapeOf(d);
+    writeFileSync(join(d, 'src', 'deep'), 'x');
+    const t = (Date.now() - 60_000) / 1000;
+    utimesSync(join(d, 'src'), t, t);
+    const s2 = await shapeOf(d);
+    expect(s2).not.toBe(s1); // src's own mtime moved (a file was added in it)
+    mkdirSync(join(d, 'src', 'nested', 'deeper'), { recursive: true });
+    utimesSync(join(d, 'src'), t, t);
+    writeFileSync(join(d, 'src', 'nested', 'deeper', 'f'), 'y');
+    expect(await shapeOf(d)).toBe(s2);
+    expect(await shapeOf(join(base, 'absent'))).toBeNull();
+  });
 });
 
 // ── super clean, through the route, on a real repo ─────────────────────────────────────
@@ -132,7 +191,7 @@ describe('super clean', () => {
     for (const d of [home, project, fakeTmp]) rmSync(d, { recursive: true, force: true });
   });
 
-  it('dry run lists, a real run removes only the ended, merged, clean worktree and our old test temp', { timeout: 30_000 }, async () => {
+  it('dry run lists, a real run removes only ended children\'s clean worktrees on a branch (merged or not: D13, the branch keeps the work) and our old test temp', { timeout: 30_000 }, async () => {
     const merged = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'done-one', home });
     const unmerged = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'open-one', home });
     writeFileSync(join(unmerged.path, 'work.txt'), 'x\n'); g(unmerged.path, 'add', '.'); g(unmerged.path, 'commit', '-q', '-m', 'work');
@@ -174,6 +233,7 @@ describe('super clean', () => {
     // The sweep plans in the worktree root's real spelling (lsof reports real paths).
     const R = (p: string) => realpathSync(p);
     const mergedReal = R(merged.path);
+    const unmergedReal = R(unmerged.path);
     // No flag is a dry run (an older CLI sent `dryRun: false`: still only a list).
     for (const body of [{}, { dryRun: false }, { dryRun: true }]) {
       const dry = await call(body);
@@ -181,26 +241,31 @@ describe('super clean', () => {
       const plan = dry.json.result as { dryRun: boolean; items: Array<{ path: string; category: string }>; kept: Array<{ path: string; reason: string }> };
       expect(plan.dryRun).toBe(true);
       // Our old test temp is ONE row for all its folders (thousands on a real machine).
-      expect(plan.items.map((i) => i.path).sort()).toEqual([R(merged.path), fakeTmp].sort());
+      expect(plan.items.map((i) => i.path).sort()).toEqual([R(merged.path), R(unmerged.path), fakeTmp].sort());
       expect(plan.items.find((i) => i.category === 'test-tmp')).toMatchObject({ count: 1 });
       expect(plan.items.find((i) => i.category === 'test-tmp')).not.toHaveProperty('remove');
       expect(plan.items.find((i) => i.path === R(merged.path))?.category).toBe('child-worktree');
-      expect(plan.kept.find((k) => k.path === R(unmerged.path))?.reason).toBe('unmerged');
+      expect(plan.items.find((i) => i.path === R(unmerged.path))?.category).toBe('child-worktree');
       expect(plan.kept.find((k) => k.path === R(live.path))?.reason).toBe('live-child');
       expect(existsSync(merged.path)).toBe(true);
       expect(existsSync(ours)).toBe(true);
     }
 
     const real = await call({ apply: true });
-    expect((real.json.result as { removed: string[] }).removed.sort()).toEqual([mergedReal, ours].sort());
+    expect((real.json.result as { removed: string[] }).removed.sort()).toEqual([mergedReal, unmergedReal, ours].sort());
     expect(existsSync(merged.path)).toBe(false);
     expect(existsSync(ours)).toBe(false);
-    // Kept: the branch, unmerged work, a live child's worktree, Chrome's folder.
+    // Kept: both branches (the unmerged one with its commit), a live child's worktree, Chrome's folder.
     expect(g(repo, 'branch', '--list', merged.branch)).toContain(merged.branch);
-    for (const p of [unmerged.path, live.path, chrome]) expect(existsSync(p)).toBe(true);
+    expect(g(repo, 'log', '-1', '--format=%s', unmerged.branch)).toBe('work');
+    for (const p of [live.path, chrome]) expect(existsSync(p)).toBe(true);
+    expect(existsSync(unmerged.path)).toBe(false);
     const s = await store.readSuperState(root);
     expect(s.children.a.worktree).toBeUndefined();
-    expect(s.children.b.worktree).toBe(unmerged.path);
+    expect(s.children.b.worktree).toBeUndefined();
+    // K5: a removal deletes the worktree from the record, never the branch.
+    expect(s.children.a.branch).toBe(merged.branch);
+    expect(s.children.b.branch).toBe(unmerged.branch);
   });
 });
 

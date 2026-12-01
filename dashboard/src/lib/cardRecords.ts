@@ -441,14 +441,14 @@ export async function pressRun(api: OwnerPoster, req: CardTicketPress, on: { fol
  *  file, title, app and the typed values. The values never leave in any other shape. */
 export function secretSaveBody(a: {
   sessionId?: string; cardRef?: string; root: string | null;
-  spec: Pick<SecretViewSpec, 'file' | 'title' | 'app' | 'fields'>; values: Record<string, string>;
+  spec: Pick<SecretViewSpec, 'file' | 'title' | 'app' | 'project' | 'fields'>; values: Record<string, string>;
 }): Record<string, unknown> {
   return {
     ...(a.sessionId && a.cardRef ? { sessionId: a.sessionId, cardRef: a.cardRef } : {}),
     ...(a.root ? { root: a.root } : {}),
     file: a.spec.file,
     title: a.spec.title,
-    ...(a.spec.app ? { app: a.spec.app } : {}),
+    ...(a.spec.app ? { app: a.spec.app, ...(a.spec.project ? { project: a.spec.project } : {}) } : {}),
     entries: a.spec.fields.map((f) => ({ key: f.key, value: (a.values[f.key] ?? '').trim() })),
   };
 }

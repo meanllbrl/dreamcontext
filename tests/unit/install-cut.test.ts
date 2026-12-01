@@ -1,0 +1,210 @@
+/**
+ * kesim-geri-donus K4 (C11, C12): `npm run install:cut` accepts `super returns` only as a receipt
+ * of exactly what it asked, and stops before any `npm pack` / `npm i` with the reason named. Every
+ * command is stubbed: nothing is built or installed.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkReceipt, cleanNpmEnv, installCut, knownNpms, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
+
+const PIN = 'a'.repeat(40);
+const OLD = 'b'.repeat(40);
+let dir: string;
+let cwd: string;
+let globalRoot: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'install-cut-'));
+  cwd = join(dir, 'wt');
+  mkdirSync(join(cwd, 'dist'), { recursive: true });
+  globalRoot = join(dir, 'global');
+  mkdirSync(join(globalRoot, 'dreamcontext', 'dist'), { recursive: true });
+  writeFileSync(join(globalRoot, 'dreamcontext', 'package.json'), '{}');
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const report = (o: { from?: string; asked?: Array<{ npm: string; installed: string }>; rows?: unknown[]; errors?: unknown[]; awaiting?: unknown[] } = {}) => JSON.stringify({
+  from: { ref: PIN, sha: o.from ?? PIN }, dev: null, error: 'no remote dev', awaiting: o.awaiting ?? [],
+  drops: { asked: o.asked ?? [{ npm: '/n/npm', installed: OLD }], rows: o.rows ?? [{ npm: '/n/npm', installed: OLD, source: 'flag', groups: [] }], errors: o.errors ?? [] },
+});
+
+type Call = { cmd: string; args: string[]; env?: Record<string, string> };
+function stubRun(o: { dirty?: boolean; stamp?: string | null; installedStamp?: string | null; returns?: string; failInstall?: boolean; noLand?: boolean } = {}) {
+  const calls: Call[] = [];
+  const run = (cmd: string, args: string[], opts?: { env?: Record<string, string> }) => {
+    calls.push({ cmd, args, ...(opts?.env ? { env: opts.env } : {}) });
+    const k = `${cmd} ${args.join(' ')}`;
+    if (k === 'git rev-parse --verify HEAD') return { code: 0, stdout: `${PIN}\n`, stderr: '' };
+    if (k === 'git status --porcelain') return { code: 0, stdout: o.dirty ? ' M x.ts\n' : '', stderr: '' };
+    if (k === 'npm run build') {
+      if (o.stamp !== null) writeFileSync(join(cwd, 'dist', 'build-commit.json'), JSON.stringify({ sha: o.stamp ?? PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (k.endsWith(' prefix -g')) return { code: 0, stdout: `${join(globalRoot, '..')}\n`, stderr: '' };
+    if (k.endsWith(' root -g')) {
+      if (o.installedStamp !== null) writeFileSync(join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json'), JSON.stringify({ sha: o.installedStamp ?? OLD, branch: 'super/old', dirty: false, builtAt: 'x' }));
+      return { code: 0, stdout: `${globalRoot}\n`, stderr: '' };
+    }
+    if (cmd === 'git' && args[0] === 'cat-file') return { code: 0, stdout: '', stderr: '' };
+    if (cmd === 'git' && args[0] === 'rev-parse') return { code: 0, stdout: `${OLD}\n`, stderr: '' };
+    if (args.includes('returns')) return { code: 0, stdout: o.returns ?? report(), stderr: '' };
+    if (k === 'pgrep -f dreamcontext-desktop') return { code: 1, stdout: '', stderr: '' };
+    if (k === 'npm pack --silent') return { code: 0, stdout: 'dreamcontext-1.0.0.tgz\n', stderr: '' };
+    if (args[0] === 'i' && args[1] === '-g') {
+      if (!o.failInstall && !o.noLand) writeFileSync(join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
+      return { code: o.failInstall ? 1 : 0, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  return { run, calls };
+}
+const go = async (s: ReturnType<typeof stubRun>, argv: string[] = []) => {
+  const out: string[] = [];
+  const code = await installCut({ cwd, argv, run: s.run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] });
+  return { code, out: out.join('\n'), installed: s.calls.some((c) => c.args[0] === 'i'), packed: s.calls.some((c) => c.args[0] === 'pack') };
+};
+
+describe('parseArgs', () => {
+  it('reads --installed-from and --accept-drop, refuses the rest', () => {
+    const a = parseArgs(['--installed-from', '/a/npm=main', '--installed-from=/b/npm=HEAD~1', '--accept-drop', 'eski deney']);
+    expect([...a.installedFrom]).toEqual([['/a/npm', 'main'], ['/b/npm', 'HEAD~1']]);
+    expect(a.acceptDrop).toBe('eski deney');
+    expect(() => parseArgs(['--force'])).toThrow(/unknown/);
+    expect(() => parseArgs(['--installed-from', 'nope'])).toThrow(/<npm>=<ref>/);
+    expect(() => parseArgs(['--accept-drop', '  '])).toThrow(/reason/);
+  });
+});
+
+describe('npmCandidates', () => {
+  it('every distinct real npm on PATH plus npm_execpath\'s, one per real file', () => {
+    const a = join(dir, 'a'); const b = join(dir, 'b'); const c = join(dir, 'p', 'bin');
+    for (const d of [a, b, c]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(a, 'npm'), ''); symlinkSync(join(a, 'npm'), join(b, 'npm')); writeFileSync(join(c, 'npm'), '');
+    const exec = join(dir, 'p', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    expect(npmCandidates({ PATH: [a, b].join(':'), npm_execpath: exec }, 'darwin')).toEqual([join(a, 'npm'), join(c, 'npm')]);
+  });
+});
+
+describe('readStamp', () => {
+  it('refuses a symlinked stamp', () => {
+    writeFileSync(join(dir, 'real.json'), JSON.stringify({ sha: PIN }));
+    symlinkSync(join(dir, 'real.json'), join(cwd, 'dist', 'build-commit.json'));
+    expect(readStamp(cwd)).toBeNull();
+  });
+});
+
+describe('checkReceipt', () => {
+  const asked = [{ npm: '/n/npm', sha: OLD }];
+  it('only the exact receipt passes', () => {
+    expect(checkReceipt(report(), { pinned: PIN, asked }).ok).toBe(true);
+    expect(checkReceipt('not json', { pinned: PIN, asked }).reason).toMatch(/JSON/);
+    expect(checkReceipt(report({ from: OLD }), { pinned: PIN, asked }).reason).toMatch(/pinned/);
+    expect(checkReceipt(report({ asked: [{ npm: '/other', installed: OLD }] }), { pinned: PIN, asked }).reason).toMatch(/another set/);
+    expect(checkReceipt(report({ errors: [{ npm: '/n/npm', error: 'boom' }] }), { pinned: PIN, asked }).reason).toMatch(/boom/);
+    expect(checkReceipt(report({ rows: [] }), { pinned: PIN, asked }).reason).toMatch(/no single drops row/);
+  });
+});
+
+describe('installCut', () => {
+  it('a dirty worktree stops before the build', async () => {
+    const s = stubRun({ dirty: true });
+    const r = await go(s);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/uncommitted/);
+    expect(s.calls.some((c) => c.args.join(' ') === 'run build')).toBe(false);
+  });
+
+  it('a stamp that is not the pinned commit stops', async () => {
+    const r = await go(stubRun({ stamp: OLD }));
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/not the pinned/);
+    expect(r.packed).toBe(false);
+  });
+
+  it('an installed CLI without a stamp stops unless --installed-from names it (D7)', async () => {
+    let r = await go(stubRun({ installedStamp: null }));
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/no build stamp: name what it holds with --installed-from \/n\/npm=<ref>/);
+    r = await go(stubRun({ installedStamp: null }), ['--installed-from', '/n/npm=super/old']);
+    expect(r.code).toBe(0);
+  });
+
+  it('a drop stops it with every group named; --accept-drop installs and writes the why into the stamp', async () => {
+    const dropping = report({ rows: [{ npm: '/n/npm', installed: OLD, source: 'stamp', groups: [{ name: 'super/telegram-fix', commits: [{ sha: 'c'.repeat(40), subject: 'fix tg cards' }] }] }] });
+    let r = await go(stubRun({ returns: dropping }));
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/super\/telegram-fix/);
+    expect(r.out).toMatch(/fix tg cards/);
+    expect(r.packed).toBe(false);
+    expect(r.installed).toBe(false);
+    r = await go(stubRun({ returns: dropping }), ['--accept-drop', 'sahip: eski deney']);
+    expect(r.code).toBe(0);
+    expect(r.installed).toBe(true);
+    const st = JSON.parse(readFileSync(join(cwd, 'dist', 'build-commit.json'), 'utf-8'));
+    expect(st.acceptedDrops).toMatchObject({ why: 'sahip: eski deney', rows: [{ npm: '/n/npm', groups: ['super/telegram-fix'] }] });
+  });
+
+  it('a clean receipt installs the tarball with the npm that had the package; a failing install says who holds what', async () => {
+    let r = await go(stubRun());
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/installed a{12} with 1 npm/);
+    r = await go(stubRun({ failInstall: true }));
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/\/n\/npm still holds b{12}/);
+  });
+
+  it('a prefix that did not land on the pinned commit fails loudly, with a proof line per prefix', async () => {
+    let r = await go(stubRun());
+    expect(r.out).toMatch(/proof .*: a{12}/);
+    r = await go(stubRun({ noLand: true }));
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/not on a{12}.*holds b{12}/);
+  });
+
+  it('every npm is run with a clean env and its own explicit --prefix', async () => {
+    const s = stubRun();
+    await installCut({ cwd, argv: [], run: s.run, log: () => {}, warn: () => {}, npms: ['/n/npm'], env: { PATH: '/usr/bin', npm_config_prefix: '/wrong', NPM_CONFIG_PREFIX: '/wrong' } });
+    const inst = s.calls.find((c) => c.args[0] === 'i')!;
+    expect(inst.args.slice(0, 4)).toEqual(['i', '-g', '--prefix', join(globalRoot, '..')]);
+    expect(Object.keys(inst.env ?? {}).filter((k) => /^npm_config|^NPM_CONFIG/i.test(k))).toEqual([]);
+    expect(inst.env?.PATH?.startsWith('/n:')).toBe(true);
+  });
+
+  it('two npms with one prefix are one install; two prefixes are two', async () => {
+    const other = join(dir, 'other'); const pkg = join(other, 'lib', 'node_modules', 'dreamcontext');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), '{}');
+    writeFileSync(join(pkg, 'dist', 'build-commit.json'), JSON.stringify({ sha: OLD }));
+    const base = stubRun();
+    const rep = report({ asked: [{ npm: '/n/npm', installed: OLD }, { npm: '/o/npm', installed: OLD }], rows: [{ npm: '/n/npm', installed: OLD, groups: [] }, { npm: '/o/npm', installed: OLD, groups: [] }] });
+    const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+      if (args.includes('returns')) return { code: 0, stdout: rep, stderr: '' };
+      if (cmd === '/o/npm' && args[0] === 'prefix') return { code: 0, stdout: `${other}\n`, stderr: '' };
+      if (cmd === '/o/npm' && args[0] === 'root') return { code: 0, stdout: `${join(other, 'lib', 'node_modules')}\n`, stderr: '' };
+      if (cmd === '/o/npm' && args[0] === 'i') { writeFileSync(join(pkg, 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN })); return { code: 0, stdout: '', stderr: '' }; }
+      return base.run(cmd, args, o);
+    };
+    const out: string[] = [];
+    const code = await installCut({ cwd, argv: [], run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm', '/n/npm2', '/o/npm'] });
+    expect(code).toBe(0);
+    expect(base.calls.filter((c) => c.args[0] === 'i')).toHaveLength(1);
+    expect(out.join('\n')).toMatch(/same prefix/);
+    expect(out.join('\n')).toMatch(/installed a{12} with 2 npm/);
+    expect(out.filter((l) => l.includes('proof'))).toHaveLength(2);
+  });
+});
+
+describe('cleanNpmEnv / knownNpms', () => {
+  it('drops inherited npm config and puts the npm\'s own bin first', () => {
+    const e = cleanNpmEnv({ PATH: '/usr/bin', npm_config_prefix: '/x', npm_execpath: '/y', NPM_CONFIG_CACHE: '/z', HOME: '/h' }, '/nvm/22/bin/npm', 'darwin');
+    expect(e).toEqual({ PATH: '/nvm/22/bin:/usr/bin', HOME: '/h' });
+  });
+  it('finds every nvm node npm that exists', () => {
+    for (const v of ['v20.1.0', 'v22.2.0']) { mkdirSync(join(dir, 'nvm', 'versions', 'node', v, 'bin'), { recursive: true }); writeFileSync(join(dir, 'nvm', 'versions', 'node', v, 'bin', 'npm'), ''); }
+    const got = knownNpms({ NVM_DIR: join(dir, 'nvm') }, 'darwin');
+    expect(got).toContain(join(dir, 'nvm', 'versions', 'node', 'v20.1.0', 'bin', 'npm'));
+    expect(got).toContain(join(dir, 'nvm', 'versions', 'node', 'v22.2.0', 'bin', 'npm'));
+  });
+});

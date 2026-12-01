@@ -85,12 +85,13 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Automations** | Scheduled headless `claude` jobs: dated output, learned pattern, `## Flow` graph. A run may ask a **question**; replying in a thread or `@`-mentioning an agent resumes its bound session (`agent-thread` card). A usage-limited run publishes **nothing**. Disabled until approved; private until shared. "Only if X": a `--condition` script checks first | [automations.md](references/automations.md) |
 | **Apps** | Own-window apps, own icon, not our logo (`/apps`) | [apps.md](references/apps.md) |
 | **Agents** | Who does the work (`agents/<slug>.md`), **AI Team**: automations pick one, tasks go to one, Chat and boards talk to one. Routines: `propose --routine` then `create --answer <qid>`. A mistake: `super team amend` | [automations.md](references/automations.md#ai-team-the-dashboard-page) |
-| **Sleep / consolidation** | Multi-agent RemSleep cycle that folds changes back into the brain | [sleep.md](references/sleep.md) |
-| **Taxonomy** | Project tag vocabulary that drives recall precision | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
+| **History (any tool)** | `history list\|read <id>`: this project's sessions on any tool, redacted | [cli-reference.md](references/cli-reference.md#history) |
+| **Sleep / consolidation** | Multi-agent RemSleep cycle folding changes into the brain | [sleep.md](references/sleep.md) |
+| **Taxonomy** | Project tag vocabulary driving recall precision | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
 | **✅ Cloud task sync (ClickUp _or_ GitHub)** | **Yes, this exists.** Bidirectional sync to **one** backend at a time. | [integrations.md](references/integrations.md) |
-| **Duplicate task family repair** | `dreamcontext tasks dedup [--dry-run] [--yes]` merges `state/<slug>-2/-3/-4.md` duplicates. Local-only; `--dry-run` first. | [troubleshooting.md](references/troubleshooting.md#duplicate-tasks--the-same-task-appears-24-in-tasks-list) |
-| **Troubleshooting** | Symptom, cause and fix for broken-brain states | [troubleshooting.md](references/troubleshooting.md) |
-| **Web dashboard** | Local React UI: Kanban, brain graph, sleep tracker, council hall, an in-app Claude Code agent and the **Chat view BETA**. **Chat view only**: `dream-view`/`dream-actions` reach the agent through a surface briefing appended to a Chat spawn alone; anywhere else the fence renders as raw JSON | [integrations.md](references/integrations.md) |
+| **Duplicate task family repair** | `tasks dedup [--dry-run] [--yes]` merges `state/<slug>-2/-3/-4.md` duplicates; local, `--dry-run` first. | [troubleshooting.md](references/troubleshooting.md#duplicate-tasks--the-same-task-appears-24-in-tasks-list) |
+| **Troubleshooting** | Symptom, cause, fix for broken-brain states | [troubleshooting.md](references/troubleshooting.md) |
+| **Web dashboard** | Local React UI: Kanban, brain graph, sleep tracker, council hall, an in-app Claude Code agent and the **Chat view BETA**. `dream-view`/`dream-actions` fences work in the Chat view only; elsewhere they render as raw JSON | [integrations.md](references/integrations.md) |
 | **Chat modes (Basic / Planner / Developer / Train Me)** | Prompt append: **Basic** (plain Claude), **Planner** (`plan`: `plan` ledger, then a task), **Developer** (`develop`: builds it), **Train Me** (ALPHA: learns your taste). The **Assistant** has its own mode in the notch, never in the picker; nor **Super Agent** (`super`, on for all) | [integrations.md](references/integrations.md) |
 | **Desktop app** | macOS app: multi-vault launcher, federation board, the dreamcontext Assistant (notch, hotkey, voice) | [integrations.md](references/integrations.md) |
 | **Notifications (`dreamcontext://`)** | A clicked banner opens its place; `dreamcontext notify` posts one | [cli-reference.md](references/cli-reference.md#notifications) |
@@ -98,11 +99,11 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Peer mail (ask another project)** | Connected projects can be **ASKED**: `dreamcontext peer ask <vault> "<q>"` wakes that project's agent; `peer send` hands over a note or work. **Ask vs recall**: recall returns what a peer WROTE DOWN, ask an answer REASONED from its code; reach for ask when recall came back empty | [integrations.md](references/integrations.md) |
 | **✅ Team brain sync (whole project)** | **Yes: a team, or one person across machines, can share ONE brain** via the project's GitHub `origin`, synced at `sleep done`; `/dream-sync` resolves prose conflicts. | [brain-sync.md](references/brain-sync.md) |
 | **Linked repos** | **No code in the brain**: it governs separate **bare code repos** (`dreamcontext link add\|clone\|ls\|rm`), a pointer | [cli-reference.md](references/cli-reference.md) |
-| **Council** | Structured multi-persona debates with a synthesized verdict | [integrations.md](references/integrations.md) |
+| **Council** | Multi-persona debates with a synthesized verdict | [integrations.md](references/integrations.md) |
 | **Marketing (`mk`)** | Meta marketing skill: cohorts, campaigns, competitor ingest | [integrations.md](references/integrations.md) |
-| **Versions / releases** | Planning versions and releases unify in RELEASES.json | [tasks-and-features.md](references/tasks-and-features.md) |
+| **Versions / releases** | Versions and releases unify in RELEASES.json | [tasks-and-features.md](references/tasks-and-features.md) |
 | **Proactive learning (Hypotheses)** | Falsifiable **theses** validated/invalidated across sleep cycles, confidence derived from an evidence ledger. Opt-in: off until `dreamcontext theses enable` | [learning.md](references/learning.md) |
-| **Multi-product** | Monorepos with per-product data structures and knowledge | [tasks-and-features.md](references/tasks-and-features.md) |
+| **Multi-product** | Monorepos: per-product data structures and knowledge | [tasks-and-features.md](references/tasks-and-features.md) |
 | **People (constitutions + roster)** | One constitution per person (`people/<slug>.md`), a roster (`people/people.json`), `person:<slug>` assignee tags | [tasks-and-features.md](references/tasks-and-features.md) |
 | **Feedback loop** | File gaps/bugs upstream as GitHub issues | [improving-dreamcontext.md](references/improving-dreamcontext.md) |
 | **Full CLI** | Every command and flag | [cli-reference.md](references/cli-reference.md) |
@@ -145,7 +146,7 @@ Two routing rules that override surface reading:
 - Is it an **outcome with a committed date**? → objective (`roadmap`).
 - Is it **prose you write once and maintain**? → knowledge.
 - Is it **work to do**? → task.
-- Is it **a rule that outlives this job** (always, never, from now on, or a correction of a habit you repeat), "remember" said or not? An instruction for the job at hand is no rule: do it, never record it; unsure, do not record. `me` only for how to work with him in general; a word about one product or project is `project`. → `dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"` this turn (`--same <id>` or `--replaces <id>` for one it has). Never stricter than his words, never Claude's or Codex's own memory; repeat its receipt's second line verbatim (in the app's chat paste its card instead: `{"type":"learned","id":"<id>"}` in a dream-view block).
+- Is it **a rule that outlives this job**? He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat that no rule covers yet), "remember" said or not. A reminder or a scolding about a rule you have is `--same <id>` (his words join it; tell him "this rule was already there, your words are added"), never a new rule or `--replaces <id>`; that only when his word changes or contradicts the old rule, never to narrow it to the job at hand, never across scopes. A word naming this job's things (this page, PR) or a design note (colour, layout) is the job's: do it, never record it. Unsure: do not record. Pass his words whole; learn trims. `me` only for how to work with him in general; a word about one product or project is `project`. → `dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"` this turn. Never stricter than his words, never Claude's or Codex's own memory; repeat its receipt's second line verbatim (in the app's chat paste its card instead: `{"type":"learned","id":"<id>"}` in a dream-view block).
 - Is it a **falsifiable claim actively being proven/disproven**? → thesis (not knowledge).
 - Is it **work that should run on a schedule with nobody asking**? → automation (`automations`), never a hand-rolled cron job or external scheduler.
 - Is it **who does the work**, reused by jobs, tasks or chat? → agent; its schedule or new work: an `--agent` automation, never a new agent.
@@ -217,7 +218,7 @@ When in doubt about a command or flag, open [cli-reference.md](references/cli-re
 
    Skip triage only when the request is (a) a 1-line factual question, (b) purely about dreamcontext mechanics (this skill), or (c) outside every available skill's domain. When in doubt, load.
 
-3. **Recall before grep.** Before grepping `_dream_context/` for prior decisions or "did we already do X?", run `dreamcontext memory recall "<query>"`. It ranks across **every channel** in one shot, knowledge, features, tasks, memory, changelog, **objectives, insights, theses (hypotheses), automations, agents, boards, core**. Narrow with `--types <csv>` or by importance with `--level 2|3`.
+3. **Recall before grep.** Before grepping `_dream_context/` for prior decisions or "did we already do X?", run `dreamcontext memory recall "<query>"`: every channel (knowledge, features, tasks, memory, changelog, objectives, insights, theses, automations, agents, boards, core; `--types <csv>`, `--level 2|3`). Pictures: current first; when the owner approves one as final, run `dreamcontext media current <path> --subject <s>` at once.
 
 4. **Single source of truth — check before creating, update over duplicate.** Every fact lives in exactly ONE place. Before creating any task/feature/knowledge, `dreamcontext memory recall` for it; if it exists, UPDATE it instead of forking a copy.
    - **Feature vs knowledge.** A **feature** (`knowledge/features/<name>.md`, `type: feature`) is product documentation, updated only at sleep; **knowledge** is research, decisions, rationale, domain context. In-progress work lives in a **task**. Never keep a feature and a knowledge doc on the same topic; knowledge may *reference* a feature, not duplicate it.
@@ -304,7 +305,7 @@ These are the defaults: the deep and overdue edges follow the configured Must Sl
 1. Tell the user you're consolidating.
 2. `dreamcontext sleep start` — pins the epoch (safe clearing).
 3. Build a brief inline (cheap CLI): read `state/.sleep.json`, `git status --short`, `git log` since last sleep, `dreamcontext core releases active`.
-4. Dispatch specialists **in parallel** (one message, multiple Agent calls; never inline, never sequential): sleep-tasks + sleep-state always; sleep-product, sleep-migration and sleep-learn only when their signals fire (sleep-product: knowledge/feature/research signals, or `sleep start` reports automation output or app findings; sleep-migration: `dreamcontext migrations pending` has output; sleep-learn: learning is enabled and a thesis is due). Each on the model `sleep start` prints for it. Over-fire sleep-product when unsure: it no-ops cheaply.
+4. Dispatch specialists **in parallel** (one message, multiple Agent calls; never inline, never sequential): sleep-tasks + sleep-state always; sleep-product and sleep-learn only when their signals fire (sleep-product: knowledge/feature/research signals, or `sleep start` reports automation output or app findings; sleep-learn: learning is enabled and a thesis is due). Each on the model `sleep start` prints for it. Over-fire sleep-product when unsure: it no-ops cheaply.
 5. Wait for reports, then `dreamcontext reflect` (promote only genuinely load-bearing terms).
 6. If `core/objectives/` is non-empty, run `dreamcontext roadmap` and surface any 🔴 SLIPPING objectives.
 7. `dreamcontext sleep done "<one-paragraph summary>"` — clears pre-epoch state, resets debt. Add `--product-ran` when sleep-product ran.
@@ -367,10 +368,10 @@ It refuses while a part is missing. Details → [tasks-and-features.md](referenc
 
 ## Sub-Agents
 
-- **`dreamcontext-explore`**: context-accelerated codebase exploration. Use for ALL exploration (default Explore is blocked). It is the **fast, single-pass** searcher, one agent, tight budget, one answer.
+- **`dreamcontext-explore`**: context-accelerated codebase exploration. Use for ALL exploration (default Explore is blocked). It is the **fast, single-pass** searcher, one agent, tight budget, one answer. It runs on **Haiku**: dispatch it with no model override (never `opus`), ask it to LOCATE (path, line, short quote) and read those yourself; never have it summarise what you will read anyway. A short lookup is this sub-agent, never a new chat or Super child (owner, 2026-11-22).
 - **`dreamcontext-deep-research` skill**: the iterative counterpart for **synthesis across a large or multi-project corpus**, returning a cited report. Start with `dreamcontext-explore`; escalate when one pass leaves a cross-corpus question half-answered.
 - **`initializer` skill**: the interactive, sub-agent-driven **brain bootstrap** for a missing or sparse `_dream_context/` (it drives `initializer-scout`, `initializer-ingestor`, `initializer-verifier`, and handles codebase-only repos too).
-- **Sleep specialists** (`sleep-tasks`, `sleep-state`, `sleep-product`, `sleep-migration`, `sleep-learn`), dispatched by the main agent during the sleep flow only.
+- **Sleep specialists** (`sleep-tasks`, `sleep-state`, `sleep-product`, `sleep-learn`), dispatched by the main agent during the sleep flow only.
 - **Preloads:** dreamcontext's own sub-agents preload the small `dreamcontext-agent-core` skill; only the four curator/initializer judges preload this one.
 
 **First-run self-recognition (do not skip):** a missing or sparse brain → **offer, unasked,** to ingest the user's material (docs, a Notion export, a wiki) or bootstrap from the codebase with the `initializer` skill. A hook's `🧠 dreamcontext:` offer means the same: relay it, invoke on consent (→ [cli-reference.md](references/cli-reference.md) § Setup & maintenance).

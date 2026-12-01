@@ -95,6 +95,35 @@ describe('reasonOf', () => {
   });
 });
 
+describe('WhiteboardSaveLoop.flushAndWait (the board Sync button)', () => {
+  it('sends a debounced edit now and resolves only once it and its queued follow-up land', async () => {
+    const h = harness();
+    h.edit(); // debounce pending, nothing sent
+    let done = false;
+    const wait = h.loop.flushAndWait().then(() => { done = true; });
+    expect(h.puts).toHaveLength(1);
+    h.edit(); h.loop.flush(); // a second edit while the first is in flight: queued
+    await flush();
+    expect(done).toBe(false);
+    h.puts[0].d.resolve({ rev: 'r1' }); await flush();
+    expect(h.puts).toHaveLength(2);
+    expect(done).toBe(false);
+    h.puts[1].d.resolve({ rev: 'r2' }); await wait;
+    expect(done).toBe(true);
+    expect(h.puts[1].elements[0].version).toBe(h.scene.version);
+  });
+
+  it('resolves at once with nothing to send, and when the save fails', async () => {
+    const h = harness();
+    await h.loop.flushAndWait();
+    expect(h.puts).toHaveLength(0);
+    h.edit();
+    const wait = h.loop.flushAndWait();
+    h.puts[0].d.reject(httpError(503)); await wait;
+    expect(h.loop.state.kind).toBe('retrying');
+  });
+});
+
 describe('WhiteboardSaveLoop — debounce and coalescing', () => {
   it('debounces edits into one PUT after 800ms', () => {
     const h = harness();
@@ -423,8 +452,10 @@ describe('useWhiteboards request paths', () => {
       'get TRASH_PATH', 'post restoreUrl(id',
       // Group order: read and saved through its own path.
       'get GROUP_ORDER_PATH', 'put GROUP_ORDER_PATH',
+      // Empty folders (W2): kept in whiteboards/.groups.json through their own path.
+      'post `${LIST_PATH}/groups/empty`',
     ]));
-    for (const call of calls) expect(call, call).toMatch(/ (LIST_PATH|TRASH_PATH|restoreUrl\(id|boardUrl\(slug|GROUP_ORDER_PATH|url|`\$\{url\}\/rev`|`\$\{LIST_PATH\}\/default`|`\$\{LIST_PATH\}\/groups\/rename`)$/);
+    for (const call of calls) expect(call, call).toMatch(/ (LIST_PATH|TRASH_PATH|restoreUrl\(id|boardUrl\(slug|GROUP_ORDER_PATH|url|`\$\{url\}\/rev`|`\$\{LIST_PATH\}\/default`|`\$\{LIST_PATH\}\/groups\/rename`|`\$\{LIST_PATH\}\/groups\/empty`)$/);
   });
 });
 
@@ -471,6 +502,11 @@ describe('fit on open (A15/A16 gate): once per board open, never on polls or sav
     state.live = 9;
     f.tick(10);
     expect(fit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second canvas before the board is placed moves the waiting fit to it (the first Excalidraw died under it)', () => {
+    const src = readFileSync(join(import.meta.dirname, '..', '..', 'dashboard/src/hooks/useWhiteboards.ts'), 'utf-8');
+    expect(src).toMatch(/if \(canvas && canvas !== canvasRef\.current && fittedRef\.current && !placedRef\.current\) \{\s*cancelFitRef\.current\?\.\(\);\s*cancelFitRef\.current = null;\s*fittedRef\.current = false;\s*\}\s*canvasRef\.current = canvas;/);
   });
 
   it('leaves an empty board alone and stops', () => {
@@ -521,7 +557,7 @@ describe('fit on open (A15/A16 gate): once per board open, never on polls or sav
     const src = readFileSync(join(import.meta.dirname, '..', '..', 'dashboard/src/hooks/useWhiteboards.ts'), 'utf-8');
     const save = src.slice(src.indexOf('const saveViewport'), src.indexOf('}, [slug]);'));
     expect(save).toMatch(/!placedRef\.current\) return;/);
-    expect(src).toMatch(/settled: \(\) => \{ placedRef\.current = true; \}/);
+    expect(src).toMatch(/settled: \(\) => \{ placedRef\.current = true; setPlaced\(true\); \}/);
     // A fit cancelled before it settled (StrictMode's simulated unmount) runs on the remount.
     expect(src).toMatch(/if \(!placedRef\.current\) fittedRef\.current = false;/);
   });

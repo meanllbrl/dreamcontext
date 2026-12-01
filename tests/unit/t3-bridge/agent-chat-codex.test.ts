@@ -4,7 +4,7 @@
  * and the rotation writes `/clear` to it exactly as to Claude. A Claude pane's script is unchanged.
  */
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,6 +37,12 @@ const codexProblem = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock('../../../src/lib/codex-bin.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/lib/codex-bin.js')>()),
   codexStartProblem: () => codexProblem.value,
+}));
+
+// A lean Codex child starts only behind the env gate; whether this machine has it is not the test's.
+vi.mock('../../../src/lib/t3-bridge/env-gate.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/lib/t3-bridge/env-gate.js')>()),
+  codexEnvGateGap: () => null,
 }));
 
 const { startChatSession } = await import('../../../src/server/routes/agent-chat.js');
@@ -95,7 +101,7 @@ describe('a Codex chat pane', () => {
     expect(codex).not.toContain('--permission-prompt-tool');
     expect(codex).not.toMatch(/exec claude/);
     const claude = scriptOf(open().s);
-    expect(claude.startsWith('exec claude "-p"')).toBe(true);
+    expect(claude.startsWith('exec claude "--settings" "$DREAMCONTEXT_LAUNCH_SETTINGS" "-p"'), claude.slice(0, 80)).toBe(true);
   });
 
   it('gets its Eco seed (tab-<pane>.json) and its tab env, like a pinned Claude pane', () => {
@@ -229,6 +235,46 @@ describe('a Codex pane on the server\'s real turn counter', () => {
     });
     expect(spawned.length).toBe(before);
     expect(metas(ws).join('\n')).toMatch(/Nothing was lost/);
+  });
+});
+
+// Owner 2026-11-22: every tool gets the same rule. Since 2026-11-26 that rule is the project's
+// whole set: a Codex child starts with the stores, as a Claude child does.
+describe('a Codex Super child and its MCP', () => {
+  const T1 = '01a0d5eb-f0c0-7481-a417-5e8871805cbe';
+  const line = (s: { child: FakeChild }, f: Record<string, unknown>) => s.child.stdout.emit('data', Buffer.from(JSON.stringify(f) + '\n'));
+  let home = '';
+  let homeWas: string | undefined;
+  beforeEach(() => {
+    homeWas = process.env.HOME;
+    home = mkdtempSync(join(tmpdir(), 'dc-codex-lean-home-'));
+    process.env.HOME = home;
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { whatsapp: { command: 'whatsapp-mcp' }, posthog: { type: 'http', url: 'https://example.invalid/mcp' } } }));
+  });
+  afterEach(() => {
+    process.env.HOME = homeWas;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const lean = () => {
+    const ws = new FakeWs();
+    startChatSession(ws as unknown as import('ws').WebSocket, project, {
+      bypass: false, sessionId: PANE, resumeId: '', model: 'gpt-5.6-terra', effort: 'high', mode: 'develop' as never,
+      account: '', initialPrompt: '', deferPrompt: false, tool: 'codex', leanMcp: [],
+    });
+    return { ws, s: spawned[spawned.length - 1]! };
+  };
+  const briefingOf = (s: { file: string; args: string[] }) => {
+    const m = /"--briefing-file" "([^"]+)"/.exec(scriptOf(s));
+    return m ? readFileSync(m[1]!, 'utf-8') : '';
+  };
+
+  it('a Codex Super child starts with the project\'s servers (the stores, never strict) and is offered nothing more (owner 2026-11-26)', () => {
+    const { s } = lean();
+    const script = scriptOf(s);
+    expect(script).toContain('"--store-mcp"');
+    expect(script).not.toContain('"--strict-mcp"');
+    expect(script).not.toContain('"--mcp-config"');
+    expect(briefingOf(s)).not.toContain('MCP servers you may ask for');
   });
 });
 

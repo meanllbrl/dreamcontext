@@ -17,8 +17,16 @@
  *
  * `null` = Claude only, with the reason. The caller refuses rather than running the row wider.
  *
+ * Plan gemini-esitlik W1 Lane C: the Codex and Antigravity cells live in the adapters'
+ * `capabilities.json` (`surfaces`), one cell per surface; this file is a façade over them until
+ * W2 moves the callers onto the adapters. The Claude rule, the brain write path and `strict` stay
+ * here. A cell's `mode` is the tool's mode; a `no` cell's `why` is the refusal.
+ *
  * No Effect here: the runner, the server and the tests import it.
  */
+import codexCapabilities from '../agent-runtime/adapters/codex/capabilities.json' with { type: 'json' };
+import geminiCapabilities from '../agent-runtime/adapters/gemini/capabilities.json' with { type: 'json' };
+
 export type HeadlessSurface =
   | 'automation' | 'agent' | 'light' | 'verdict' | 'sleep' | 'super-child'
   | 'board-agent' | 'task-step' | 'approval-question' | 'builder' | 'peer' | 'ask' | 'ask-write' | 'board-quick';
@@ -39,22 +47,64 @@ export interface HeadlessEnvelope {
   readonly antigravityWhy?: string;
 }
 
-export const HEADLESS_ENVELOPES: Readonly<Record<HeadlessSurface, HeadlessEnvelope>> = {
-  automation: { claude: 'bypassPermissions', codex: 'auto', antigravity: 'write', brain: true },
-  agent: { claude: 'bypassPermissions', codex: 'auto', antigravity: 'write', brain: true },
-  light: { claude: 'read-only tools', codex: 'default', antigravity: 'read', brain: false, strict: true },
-  verdict: { claude: 'bypassPermissions, resumed', codex: 'auto', antigravity: 'write', brain: true },
-  sleep: { claude: 'bypassPermissions without WebFetch, WebSearch, MCP', codex: 'auto', antigravity: 'write', brain: true, strict: true },
-  'super-child': { claude: 'lean MCP, the chat mode', codex: 'auto', antigravity: 'write', brain: true, strict: true },
-  'board-agent': { claude: 'read denies on credential folders', codex: null, antigravity: null, brain: false, why: 'Codex proved no read-denies (S3).', antigravityWhy: 'Not built yet: the agent reads files without asking the bridge, so the read denies would have to live in its gate hook, which only guards writes today.' },
-  'task-step': { claude: 'its level, a pinned session id', codex: null, antigravity: null, brain: false, why: 'A task step pins a Claude session id before its first turn.', antigravityWhy: 'A task step pins a Claude session id before its first turn.' },
-  'approval-question': { claude: 'plan mode, no orchestration tools', codex: 'default', antigravity: 'read', brain: false, strict: true },
-  builder: { claude: 'allowlisted tools, forked sessions', codex: null, antigravity: null, brain: false, why: 'Not built yet: Codex threads do fork (thread/fork, a real turn on 0.164.0 kept the parent\'s words), but the builder runner starts Claude sessions only. A Codex lead builds its waves itself, its reviewers as spawn_agent sub-agents.', antigravityWhy: 'Not built yet: the builder runner starts Claude sessions only, and forking an Antigravity conversation was never tried. An Antigravity lead builds its waves itself, its reviewers as invoke_subagent sub-agents.' },
-  peer: { claude: 'auto, in the other project', codex: 'auto', antigravity: null, brain: true, antigravityWhy: 'Not built yet: Antigravity has no classifier-gated mode like Claude\'s auto, and its write bridge would let a peer\'s message run any command in another project.' },
-  ask: { claude: 'read-only tools', codex: 'default', antigravity: 'read', brain: false, strict: true },
-  'board-quick': { claude: 'dontAsk: read the brain\'s pages (not its secrets or private folders) and run `dreamcontext memory recall` on this vault only; no settings, no MCP, one JSON answer the server applies', codex: 'default', antigravity: 'read', brain: false, strict: true, why: 'Codex and Antigravity run it in their headless read-only mode, started in an empty temp folder; they get the same recalled memory in the message but do not search the brain, since neither can deny a read by path (the brain holds machine-local secrets) and a Codex run inside a project runs its hooks. The server applies the one JSON answer exactly as for Claude (owner, 2026-11-12: no sandbox beyond that).' },
-  'ask-write': { claude: 'acceptEdits in the project', codex: 'auto', antigravity: null, brain: true, strict: true, antigravityWhy: 'Not built yet: Antigravity has no edits-only mode, and its write bridge would run any command, wider than Claude\'s acceptEdits.' },
+/** What stays here: the Claude rule, the brain write path, `strict`. */
+const BASE: Readonly<Record<HeadlessSurface, Pick<HeadlessEnvelope, 'claude' | 'brain' | 'strict'>>> = {
+  automation: { claude: 'bypassPermissions', brain: true },
+  agent: { claude: 'bypassPermissions', brain: true },
+  light: { claude: 'read-only tools', brain: false, strict: true },
+  verdict: { claude: 'bypassPermissions, resumed', brain: true },
+  sleep: { claude: 'bypassPermissions without WebFetch, WebSearch, MCP', brain: true, strict: true },
+  'super-child': { claude: 'the project\'s MCP set, the chat mode', brain: true },
+  'board-agent': { claude: 'read denies on credential folders', brain: false },
+  'task-step': { claude: 'its level, a pinned session id', brain: false },
+  'approval-question': { claude: 'plan mode, no orchestration tools', brain: false, strict: true },
+  builder: { claude: 'allowlisted tools, forked sessions', brain: false },
+  peer: { claude: 'auto, in the other project', brain: true },
+  ask: { claude: 'read-only tools', brain: false, strict: true },
+  'board-quick': { claude: 'dontAsk: read the brain\'s pages (not its secrets or private folders) and run `dreamcontext memory recall` on this vault only; no settings, no MCP, one JSON answer the server applies', brain: false, strict: true },
+  'ask-write': { claude: 'acceptEdits in the project', brain: true, strict: true },
 };
+
+/** One adapter cell as `capabilities.json` writes it: `CapState & { mode?: string }`. */
+interface SurfaceCell { readonly state?: unknown; readonly why?: unknown; readonly mode?: unknown }
+
+function cellOf(file: unknown, surface: string): SurfaceCell | null {
+  const surfaces = (file as { surfaces?: Record<string, unknown> } | null)?.surfaces;
+  const cell = surfaces && typeof surfaces === 'object' ? surfaces[surface] : undefined;
+  return cell && typeof cell === 'object' ? cell as SurfaceCell : null;
+}
+
+/** The cell's mode when the surface runs (`yes`, `partial`, `emulated`), else null. */
+function modeOf<M extends string>(cell: SurfaceCell | null, allowed: readonly M[]): M | null {
+  if (!cell || cell.state === 'no') return null;
+  return typeof cell.mode === 'string' && (allowed as readonly string[]).includes(cell.mode) ? cell.mode as M : null;
+}
+
+const whyOf = (cell: SurfaceCell | null): string | undefined => (cell && typeof cell.why === 'string' && cell.why ? cell.why : undefined);
+
+function envelopeRow(surface: HeadlessSurface): HeadlessEnvelope {
+  const codexCell = cellOf(codexCapabilities, surface);
+  const geminiCell = cellOf(geminiCapabilities, surface);
+  const codex = modeOf(codexCell, ['auto', 'default'] as const);
+  const antigravity = modeOf(geminiCell, ['write', 'read'] as const);
+  const why = whyOf(codexCell);
+  // A Gemini reason is the refusal only when the surface does not run there; a cell that is
+  // missing altogether is a refusal too, never a wider run.
+  const antigravityWhy = antigravity ? undefined : whyOf(geminiCell) ?? `${surface} has no Gemini cell in capabilities.json.`;
+  return {
+    claude: BASE[surface].claude,
+    codex,
+    antigravity,
+    brain: BASE[surface].brain,
+    ...(BASE[surface].strict ? { strict: true } : {}),
+    ...(why ? { why } : {}),
+    ...(antigravityWhy ? { antigravityWhy } : {}),
+  };
+}
+
+export const HEADLESS_ENVELOPES: Readonly<Record<HeadlessSurface, HeadlessEnvelope>> = Object.freeze(
+  Object.fromEntries((Object.keys(BASE) as HeadlessSurface[]).map((s) => [s, envelopeRow(s)])) as Record<HeadlessSurface, HeadlessEnvelope>,
+);
 
 export type HeadlessTool = 'codex' | 'antigravity';
 
@@ -75,14 +125,19 @@ export function envelopeRefusal(surface: HeadlessSurface, tool: HeadlessTool): s
 
 /** Programs a read-only run may start: each only prints. */
 /** Not `tree` (`-o` writes a file) nor `file` (`-C` writes one): every name here has no flag that writes. */
-const READ_PROGRAMS = new Set(['cat', 'head', 'tail', 'ls', 'grep', 'wc', 'pwd', 'stat', 'diff', 'find', 'echo', 'printf', 'true']);
+export const READ_PROGRAMS: ReadonlySet<string> = new Set(['cat', 'head', 'tail', 'ls', 'grep', 'wc', 'pwd', 'stat', 'diff', 'find', 'echo', 'printf', 'true']);
 /** The only paths a program may be named by: the system's own folders. */
-const SYSTEM_BIN = /^\/(?:usr\/)?bin\/([a-z]+)$/;
+export const SYSTEM_BIN = /^\/(?:usr\/)?bin\/([a-z]+)$/;
+/** `find`'s flags that run a program or write a file. */
+export const FIND_RUNS_OR_WRITES = /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/;
+/** `sed -n '<a>[,<b>]p' <files>`: only prints. */
+export const isSedPrint = (words: readonly string[]): boolean =>
+  words[0] !== undefined && words[1] === '-n' && /^\d+(?:,\d+)?p$/.test(words[2] ?? '') && words.slice(3).every((w) => !w.startsWith('-'));
 /** `git` and `dreamcontext` subcommands that only read. */
 const READ_GIT = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'blame']);
 /** Not `snapshot` (it counts trigger firings into `.sleep.json`), `roadmap` (it rewrites the board file)
  *  nor `automations list|show` (they repair `.gitignore` first). */
-const READ_DC = /^(?:memory recall|knowledge (?:index|show|list|read)|tasks (?:list|show|get)|features (?:list|show)|bookmark list|changelog list|insights? (?:list|show)|lab (?:list|show)|theses list|peer list|super (?:read|jobs|status)|agents (?:list|show)|--version|--help)\b/;
+export const READ_DC = /^(?:memory recall|knowledge (?:index|show|list|read)|tasks (?:list|show|get)|features (?:list|show)|bookmark list|changelog list|insights? (?:list|show)|lab (?:list|show)|theses list|peer list|super (?:read|jobs|status)|agents (?:list|show)|--version|--help)\b/;
 
 /**
  * `c` cut at its unquoted `&&`, `||`, `;` and `|` into commands of words, quotes taken off; null
@@ -90,7 +145,7 @@ const READ_DC = /^(?:memory recall|knowledge (?:index|show|list|read)|tasks (?:l
  * or newline, a `$` / backtick / backslash inside double quotes, an unclosed quote, a lone `&`.
  * Single quotes hold everything literally, as the shell does.
  */
-function plainCommands(c: string): string[][] | null {
+export function plainCommands(c: string): string[][] | null {
   const out: string[][] = [];
   let words: string[] = [];
   let word = '';
@@ -127,9 +182,9 @@ function readsOnly(words: readonly string[]): boolean {
   const sys = first.match(SYSTEM_BIN);
   if (first.includes('/') && !sys) return false;
   const prog = sys ? sys[1]! : first;
-  if (READ_PROGRAMS.has(prog)) return !(prog === 'find' && words.some((w) => /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/.test(w)));
+  if (READ_PROGRAMS.has(prog)) return !(prog === 'find' && words.some((w) => FIND_RUNS_OR_WRITES.test(w)));
   // `sed -n '<a>,<b>p' <files>` only prints; any other script (`w`, `e`, `-i`) is refused.
-  if (prog === 'sed') return words[1] === '-n' && /^\d+(?:,\d+)?p$/.test(words[2] ?? '') && words.slice(3).every((w) => !w.startsWith('-'));
+  if (prog === 'sed') return isSedPrint(words);
   // The flags that force a diff driver or textconv are refused; one the owner set in git config
   // still runs, and a read-only run cannot write git config.
   if (prog === 'git') return READ_GIT.has(words[1] ?? '') && !words.some((w) => /^--output\b|^-o|^--ext-diff\b|^--textconv\b/.test(w));

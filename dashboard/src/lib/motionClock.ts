@@ -80,6 +80,11 @@ const waiting = new Map<Animation, { start: number; phase: number; round: number
 /** Held animations their own CSS pauses right now (a marquee under the pointer, a picker row's
  *  mascot, a diagram scrolled away): they hold their frame. */
 const cssPaused = new Set<Animation>();
+/** Frame-locked animations (a pre-drawn strip walked by `steps(N)`, see {@link FRAME_LOCK_PREFIX}):
+ *  its frame count, the length of one frame, and the frame the next step shows. */
+const locked = new Map<Animation, { n: number; stepMs: number; k: number }>();
+/** Names already warned about once for an unreadable `steps(N)` or duration. */
+const warned = new Set<string>();
 /** Where a play-state may have changed since the last step; `recheckAll` = anywhere. */
 const scopes = new Set<Node>();
 let recheckAll = false;
@@ -139,6 +144,48 @@ function mayHaveChanged(a: Animation): boolean {
 function forget(a: Animation): void {
   held.delete(a);
   cssPaused.delete(a);
+  locked.delete(a);
+}
+
+/**
+ * A held animation whose CSS name starts with this is FRAME-LOCKED: a strip of N pre-drawn frames
+ * walked by `steps(N)` (components/core/Orb.css). The interval really fires every ~66 ms, not
+ * every 66.67, so wall-clock time against a frame of 1000/15 ms would show a frame twice every few
+ * seconds and flip between two on jitter. A locked one moves exactly one frame per step instead;
+ * a slow step runs it slow, it never catches up.
+ */
+export const FRAME_LOCK_PREFIX = 'dc-orb-walk';
+
+/** `steps(71)` / `steps(71, end)` -> 71; anything else -> null. */
+export function parseSteps(easing: unknown): number | null {
+  if (typeof easing !== 'string') return null;
+  const m = /^\s*steps\(\s*(\d+)\s*(?:,\s*[a-z-]+\s*)?\)\s*$/i.exec(easing);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** The frame lock for an animation held at `phase`, or null (a wall-clock one; an unreadable
+ *  locked one warns once by name and stays wall-clock). Never throws. */
+function lockOf(a: Animation, phase: number): { n: number; stepMs: number; k: number } | null {
+  const name = (a as Animation & { animationName?: string }).animationName;
+  if (!name || !name.startsWith(FRAME_LOCK_PREFIX)) return null;
+  let n: number | null = null;
+  let duration = NaN;
+  try {
+    const fx = a.effect as KeyframeEffect | null;
+    n = parseSteps(fx?.getKeyframes?.()[0]?.easing);
+    duration = Number(fx?.getTiming?.().duration);
+  } catch { /* unreadable: wall-clock below */ }
+  if (n === null || !Number.isFinite(duration) || duration <= 0) {
+    if (!warned.has(name)) {
+      warned.add(name);
+      console.warn(`[motionClock] ${name}: no steps(N) or duration to lock its frames to; it runs on wall-clock time`);
+    }
+    return null;
+  }
+  const stepMs = duration / n;
+  return { n, stepMs, k: ((Math.floor(phase / stepMs) % n) + n) % n };
 }
 
 function askFrame(): void {
@@ -212,6 +259,8 @@ function rehold(): void {
   for (const [a, { start, phase }, paused] of back) {
     try { a.play(); a.pause(); a.currentTime = phase; } catch { continue; }
     held.set(a, start);
+    const lock = lockOf(a, phase);
+    if (lock) locked.set(a, lock);
     if (paused) cssPaused.add(a);
   }
   sync();
@@ -259,8 +308,19 @@ function tick(): void {
   }
   scopes.clear();
   recheckAll = false;
-  for (const [a, start] of moving) a.currentTime = t - start;
-  for (const a of gone) a.cancel();
+  for (const [a, start] of moving) {
+    // Each write on its own: one animation that throws never stops the rest of the step.
+    try {
+      const lock = locked.get(a);
+      // Frame-locked: one frame per step, at the middle of the frame (never on its edge, where
+      // rounding picks a neighbour). A CSS-paused one skipped this loop above and keeps k; a
+      // hidden window runs no step. The activity listener's `start + away` shift only matters to
+      // wall-clock animations: a locked one ignores `start`.
+      if (lock) { a.currentTime = (lock.k + 0.5) * lock.stepMs; lock.k = (lock.k + 1) % lock.n; }
+      else a.currentTime = t - start;
+    } catch { /* cancelled or detached meanwhile: the next step drops it */ }
+  }
+  for (const a of gone) { try { a.cancel(); } catch { /* already gone */ } }
   sync();
 }
 
@@ -307,6 +367,8 @@ export function initMotionClock(envIn?: Partial<MotionClockEnv>): () => void {
     }
   });
   const offWatch = e.watchPlayState((scope) => { if (held.size > 0) scopes.add(scope); });
+  // Read-only probe for the verify scripts (scripts/verify/lib/orb-walk.mjs): how many it holds.
+  if (typeof window !== 'undefined') (window as Window & { __dcMotionClock?: unknown }).__dcMotionClock = { heldAnimationCount };
   scan();
   dispose = () => {
     e.doc.removeEventListener('animationstart', onAnimationStart, true);
@@ -323,6 +385,7 @@ export function initMotionClock(envIn?: Partial<MotionClockEnv>): () => void {
     held.clear();
     waiting.clear();
     cssPaused.clear();
+    locked.clear();
     scopes.clear();
     recheckAll = false;
     frameAsked = false;
@@ -409,6 +472,8 @@ export function resetMotionClockForTests(): void {
   held.clear();
   waiting.clear();
   cssPaused.clear();
+  locked.clear();
+  warned.clear();
   scopes.clear();
   recheckAll = false;
   timer = null;

@@ -11,6 +11,7 @@ import {
   developHandoffGaps,
   outcomeScope,
   outcomeApprovalGaps,
+  approvalRecordLines,
   HANDOFF_FIELDS,
 } from '../../src/lib/handoff-readiness.js';
 
@@ -120,6 +121,34 @@ describe("outcome approval — a UX/UI plan needs the owner's recorded yes", () 
     expect(outcomeApprovalGaps({ technical_details: withDrawing }, yes)).toEqual([]);
     expect(outcomeApprovalGaps({ technical_details: withDrawing }, () => false).map((g) => g.problem))
       .toEqual([expect.stringMatching(/"Approved drawing: _dream_context\/state\/assets\/runs\/draft\.html" is not a file inside the project/)]);
+  });
+
+  it('reads the three record fields when they share one line, as the Plan-mode brief writes them', () => {
+    const orb = 'UX/UI change: ui. Owner-approved outcome: the orb in the working pills and the Super line, as drawn on the approval card (2026-11-26, "Approve: bring the orb"). Approved drawing: _dream_context/tmp/super/orb/once-sonra.png (videos once-sonra-light.mp4).';
+    expect(outcomeScope(`- src/lib/a.ts\n${orb}`)).toMatchObject({ scope: 'ui', declared: true });
+    let seen = '';
+    expect(outcomeApprovalGaps({ technical_details: orb }, (p) => { seen = p; return true; })).toEqual([]);
+    expect(seen).toBe('_dream_context/tmp/super/orb/once-sonra.png');
+    const brief = '`UX/UI change: ui`, `Owner-approved outcome: the chip row filters runs by status`, UI: `Approved drawing: docs/runs.html`';
+    expect(outcomeApprovalGaps({ technical_details: brief }, (p) => p === 'docs/runs.html')).toEqual([]);
+    // Prose that only mentions a label mid-sentence is no record (fails closed).
+    expect(outcomeScope('- dashboard/src/Runs.tsx: this is not a UX/UI change: none of the screens move')).toMatchObject({ scope: 'ui', declared: false });
+    expect(outcomeApprovalGaps({ technical_details: 'UX/UI change: ux\nstill no Owner-approved outcome: waiting on the owner this week' })).toHaveLength(1);
+    expect(approvalRecordLines(`# P\n\n${orb}\n- other`)).toEqual([
+      'UX/UI change: ui.',
+      'Owner-approved outcome: the orb in the working pills and the Super line, as drawn on the approval card (2026-11-26, "Approve: bring the orb").',
+      'Approved drawing: _dream_context/tmp/super/orb/once-sonra.png (videos once-sonra-light.mp4).',
+    ]);
+  });
+
+  it('a drawing path followed by prose punctuation is read without it (a1.html, a2.html …)', () => {
+    const seen: string[] = [];
+    const take = (p: string) => { seen.push(p); return true; };
+    const line = (d: string) => `UX/UI change: ui\n${OUTCOME}\nApproved drawing: ${d}`;
+    expect(outcomeApprovalGaps({ technical_details: line('_dream_context/tmp/x/a1.html, a2.html and a3.html beside it') }, take)).toEqual([]);
+    expect(outcomeApprovalGaps({ technical_details: line('docs/flow.html; shots in docs/') }, take)).toEqual([]);
+    expect(outcomeApprovalGaps({ technical_details: line('docs/end.html.') }, take)).toEqual([]);
+    expect(seen).toEqual(['_dream_context/tmp/x/a1.html', 'docs/flow.html', 'docs/end.html']);
   });
 
   it('the drawing path itself does not make a plan a UI plan', () => {

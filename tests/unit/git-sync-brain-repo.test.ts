@@ -54,6 +54,16 @@ describe('git-sync/brain-repo — buildBrainGitignore', () => {
     expect(lines).toContain('lab/.boards-staging-*/');
     expect(FULL_REPO_LOCAL_GITIGNORE_ENTRIES).toContain('_dream_context/state/.lab-freshness.json');
     expect(FULL_REPO_LOCAL_GITIGNORE_ENTRIES).toContain('_dream_context/lab/.boards-staging-*/');
+    // A Develop run's scratch at the project root never rides a full-repo sync (2026-11-25).
+    expect(FULL_REPO_LOCAL_GITIGNORE_ENTRIES).toContain('/tmp/develop/');
+  });
+
+  it('keeps the board chats (this Mac only) and their write leftovers out of both lists', () => {
+    const lines = buildBrainGitignore().split('\n').map((l) => l.trim());
+    expect(lines).toContain('state/.board-chats.json');
+    expect(lines).toContain('state/.board-chats.json.*');
+    expect(FULL_REPO_LOCAL_GITIGNORE_ENTRIES).toContain('_dream_context/state/.board-chats.json');
+    expect(FULL_REPO_LOCAL_GITIGNORE_ENTRIES).toContain('_dream_context/state/.board-chats.json.*');
   });
 });
 

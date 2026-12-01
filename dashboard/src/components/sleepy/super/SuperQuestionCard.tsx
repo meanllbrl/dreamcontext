@@ -16,7 +16,7 @@ import { CardHeader } from '../chat/molecules';
 import { GrantDecision } from '../chat/RefusalCard';
 import '../chat/AgentThreadCard.css';
 import {
-  MAIN_RECORD, allowAnswer, allowedWaiting, callOf, declineAnswer, grantChoices, rewriteAnswer, ownerRowKind, useOwnerAnswer, visibleText,
+  MAIN_RECORD, allowAnswer, allowedLineKey, allowedWaiting, callOf, declineAnswer, grantChoices, rewriteAnswer, ownerRowKind, useOwnerAnswer, visibleText,
 } from './ownerAnswer';
 import {
   askPendingOf, askQuestionsOf, cardState, childQuestionOf, memberItemText, parseSuperAnswer, sendToSuper, superAnswerText, superUnclearText, superAlreadyText,
@@ -90,6 +90,7 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
   const [attempt, setAttempt] = useState(0);
 
   const own = childQuestionOf(item, child);
+  // The very card every chat draws, its look the same on every host (soru-karti D1).
   const wrap = (card: React.ReactNode) => (
     <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind}>
       {card}
@@ -269,13 +270,8 @@ export function MemberAskCard({ item, name, slug, hasPhoto, answer, open }: {
   };
   return (
     <div className="chat-memberask" data-testid="super-member-card" data-item={item.id} data-member={slug} data-of={item.of} data-row="question">
-      <div className="chat-memberask-head">
-        <AgentAvatar slug={slug} title={name} hasPhoto={hasPhoto} size={18} />
-        <span className="chat-memberask-name">{name}</span>
-        <span className="chat-memberask-says">{t('super.queue.memberAsks')}</span>
-        <button type="button" className="chat-memberask-open" data-testid="super-member-open" disabled={!slug} onClick={open}>{t('owner.answer.open')}</button>
-      </div>
-      <SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} draftKey={surveyDraftKey(MAIN_RECORD, item.id)} />
+      {/* Who asks (face, name) and its Open sit on the card's own head line (soru-karti C1). */}
+      <SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} draftKey={surveyDraftKey(MAIN_RECORD, item.id)} asker={{ name, slug, hasPhoto, onOpen: open }} />
       {answer.note && <p className="chat-agentthread-note" data-testid="super-member-note">{t(answer.note)}</p>}
     </div>
   );
@@ -291,7 +287,7 @@ function MemberWaitBody({ item, name, slug, hasPhoto }: { item: SuperQueueItem; 
   const choices = grantChoices(item, call, MAIN_RECORD);
   const open = () => requestOpenAgents({ slug });
   const live = !answer.fallback;
-  // Already allowed, waiting for its chat to open: the line and Open, never a second Allow.
+  // Already allowed (running next, or waiting for its chat): the line and Open, never a second Allow.
   const allowed = allowedWaiting(item) && (row === 'permission' || row === 'refusal');
   const grant = live && !allowed && (row === 'permission' || row === 'refusal') && !!call;
   // A member's question to him is the chat's own AskUserQuestion card (owner 2026-11-18: the
@@ -309,7 +305,7 @@ function MemberWaitBody({ item, name, slug, hasPhoto }: { item: SuperQueueItem; 
       {allowed ? (
         <>
           {call && <pre className="chat-agentthread-note" data-testid="super-member-command">{visibleText(call.input, true)}</pre>}
-          <p className="chat-agentthread-note" data-testid="super-member-allowed">{t('owner.answer.allowedWaiting')}</p>
+          <p className="chat-agentthread-note" data-testid="super-member-allowed">{t(allowedLineKey(item))}</p>
         </>
       ) : grant && call ? (
         <GrantDecision

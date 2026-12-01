@@ -7,7 +7,7 @@ import { splitAbout } from '../super/superHandover';
 import { useDismissOnOutside } from '../../../lib/useDismissOnOutside';
 import { formatFileSize } from '../../../lib/phoneAttach';
 import { cardGlyph } from '../../../lib/cardMention';
-import { isChatReply, isMediaRef, isTokenRef, parseRefTokens, refTokenId } from './composerRefs';
+import { boardGroupItems, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refTokenId } from './composerRefs';
 import type { Attachment } from './composerScratch';
 import { rectOf, usePicturePeek } from './PicturePeek';
 
@@ -142,8 +142,12 @@ export function refsInOrder(draft: string, staged: readonly Attachment[]): Attac
 }
 
 /** What a ref's popover shows: where it came from and its whole line or quote. */
-function refDetail(att: Attachment): { from: 'agenda' | 'super' | 'owner' | 'claude' | 'card'; text: string; reply: { ref: string; from: 'super' | 'owner' } | null } {
-  if (isChatReply(att)) return { from: 'claude', text: (att.text ?? '').replace(/^> /, ''), reply: null };
+function refDetail(att: Attachment): { from: 'agenda' | 'super' | 'owner' | 'agent' | 'card'; text: string; reply: { ref: string; from: 'super' | 'owner' } | null } {
+  // `agent`: a quote of the chat agent's own message, whichever tool runs the chat.
+  if (isChatReply(att)) return { from: 'agent', text: (att.text ?? '').replace(/^> /, ''), reply: null };
+  // A board group chip: every element it carries, by its words, one per line.
+  const group = boardGroupItems(att.text ?? '');
+  if (group) return { from: 'agenda', text: [...new Set(group.map((x) => x.label))].join('\n'), reply: null };
   const about = splitAbout(att.text ?? '').about;
   if (about?.kind === 'reply') return { from: about.from, text: about.quote, reply: { ref: about.ref, from: about.from } };
   if (about?.kind === 'card') return { from: 'card', text: about.quote, reply: null };
@@ -163,8 +167,10 @@ const MEDIA_SOURCE_KEY: Partial<Record<Attachment['kind'], string>> = {
  * Esc closes it from here and from the textarea (the composer's own keydown, which stops the
  * surface's Esc from collapsing the overlay in the same keystroke).
  */
-export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose }: {
+export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose, toolName }: {
   att: Attachment;
+  /** The chat's tool, when it is not the default one: a quoted reply names it ("Gemini mesajı"). */
+  toolName?: string;
   slot: number;
   left: number;
   bottom: number;
@@ -178,7 +184,7 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose 
   const d = refDetail(att);
   const picture = isMediaRef(att);
   const source = picture ? t(MEDIA_SOURCE_KEY[att.kind] ?? 'chat.photo.chip')
-    : d.from === 'claude' ? t('chat.ref.fromClaude') : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
+    : d.from === 'agent' ? (toolName ? t('chat.ref.fromTool').replace('{tool}', toolName) : t('chat.ref.fromClaude')) : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
   return createPortal(
     <div
       ref={ref}

@@ -85,7 +85,7 @@ export const NotchPeek = forwardRef<HTMLDivElement, {
 
   return (
     <div className="dc-peek" ref={ref} data-kind={item.kind}>
-      {item.kind !== 'summary' && item.kind !== 'progress' && (
+      {item.kind !== 'summary' && item.kind !== 'progress' && item.kind !== 'permission' && (
         <button type="button" className="dc-peek__close" aria-label={t('notch.peek.seen')} title={t('notch.peek.seen')} onClick={seen}>×</button>
       )}
       {item.kind === 'permission' && item.chat.ask && (

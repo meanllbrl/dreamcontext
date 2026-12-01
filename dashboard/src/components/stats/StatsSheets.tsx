@@ -4,6 +4,7 @@ import { useVault } from '../../context/VaultContext';
 import { fmtCost, fmtPct, fmtTokens, fmtWhen } from './statsFormat';
 import { GhostBar } from './StatsChart';
 import type { SleepRun, SpendRow } from './statsTypes';
+import { isDefaultTool, toolLabel } from '../../lib/runtimeTools';
 
 export function Sheet({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: ReactNode }) {
   const { t } = useI18n();
@@ -39,7 +40,7 @@ export function ModelSheet({ row, models, range, saveFailed, onSave, onClose }: 
   const parsed = vals.map((v) => (v.trim() ? Number(v.trim().replace(',', '.')) : NaN));
   const valid = parsed.every((v) => Number.isFinite(v) && v >= 0);
   return (
-    <Sheet title={row.label} sub={`${row.tool === 'codex' ? 'Codex' : 'Claude Code'} · ${t('stats.last')} ${range}`} onClose={onClose}>
+    <Sheet title={row.label} sub={`${isDefaultTool(row.tool) ? 'Claude Code' : toolLabel(row.tool)} · ${t('stats.last')} ${range}`} onClose={onClose}>
       <div className="st-spark">{trend.map((v, i) => <i key={i} style={{ height: `${Math.max(2, (v / max) * 100)}%` }} />)}</div>
       <div className="st-k">{t('stats.costPerBucket')}</div>
       <dl className="st-kv">

@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
@@ -32,6 +33,8 @@ const CHILD = '66666666-7777-4888-8999-aaaaaaaaaaaa';
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(80, 7)]);
 let vault: string; let home: string; let project: string; let root: string; let tg: FakeTelegram; let hub: TelegramHub; let unwire: Array<() => void>;
 let away = true;
+/** Hands-free streaming to this chat: an ask's --show cards go with it (rich-asks.ts N3). */
+let streams = false;
 /** The Mac window's renderer: on (a PNG) or off (no window). */
 let windowDraws = true;
 /** The headless renderer (page-shot.ts), faked: what it returns. */
@@ -80,9 +83,9 @@ beforeEach(async () => {
   mkdirSync(join(home, '.dreamcontext'), { recursive: true });
   writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: vault, path: project }] }));
   reg._resetChatRegistry(); resetWindowControl(); _resetTelegramAsks(); _resetOwnerQuestions();
-  away = true; windowDraws = true; shot = null;
+  away = true; streams = false; windowDraws = true; shot = null;
   tg = new FakeTelegram(); tg.addBot(TOKEN, 'acme_super_bot');
-  hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: vault, contextRoot: root }], injectorWaitMs: 300, handsfree: { streamsTo: () => false, isOn: () => away } });
+  hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: vault, contextRoot: root }], injectorWaitMs: 300, handsfree: { streamsTo: () => streams, isOn: () => away } });
   unwire = [wireTelegramAsks(hub), wireTelegramW5(hub, { settleMs: 5, shoot: async () => shot })];
   await hub.start();
   const start = await hub.beginPairing({ scope: scopeOfContextRoot(root), target: 'super', token: TOKEN, projectName: vault, contextRoot: root });
@@ -177,8 +180,10 @@ describe('the Super\'s two-question card, one clean message per question', () =>
     await writeState({ queue: [superCard()] });
     await afterWrite();
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
-    const msgs = tg.texts().filter((t) => t.startsWith('❓'));
-    expect(msgs).toHaveLength(2);
+    // One message holds the card (telegram-sade, Doc C3); each question its own block in it.
+    const card = tg.texts().filter((t) => t.startsWith('❓'));
+    expect(card).toHaveLength(1);
+    const msgs = card[0].split('\n\n❓');
     expect(msgs[0]).toContain('App onay kartı → görünüş');
     expect(msgs[0]).toContain('Onay kartı bu çizimdeki gibi olsun mu? (1/2)');
     expect(msgs[0]).not.toContain('options:');
@@ -186,7 +191,7 @@ describe('the Super\'s two-question card, one clean message per question', () =>
     expect(msgs[0]).not.toContain('Bu taslak olur');
     expect(tg.calls.find((c) => c.method === 'sendPhoto')!.params.caption).toBe('A · Bu taslak olur');
     expect(msgs[1]).not.toContain('App onay kartı');
-    expect(msgs[1]).toContain("ne zaman gitsin? (2/2)");
+    expect(msgs[1]).toContain("ne zaman gitsin?</b> (2/2)");
     const photoAt = tg.calls.findIndex((c) => c.method === 'sendPhoto');
     expect(photoAt).toBeGreaterThanOrEqual(0);
     expect(photoAt).toBeLessThan(tg.calls.findIndex((c) => String(c.params.text ?? '').startsWith('❓')));
@@ -204,7 +209,7 @@ describe('the Super\'s two-question card, one clean message per question', () =>
     await afterWrite();
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
     expect(tg.calls.some((c) => c.method === 'sendPhoto')).toBe(false);
-    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain("• <b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
+    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain("<b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
   });
 });
 
@@ -221,7 +226,7 @@ describe('a drawing that did not go is never silent (owner 2026-11-10)', () => {
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
     expect(tg.calls.some((c) => c.method === 'sendPhoto')).toBe(false);
     const first = tg.texts().find((t) => t.startsWith('❓'))!;
-    expect(first).toContain("• <b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi). Çubukta");
+    expect(first).toContain("<b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).\nÇubukta");
     await vi.waitFor(() => expect(askLog()).toMatch(/q-super pictures 0\/1 NOT ALL SENT \(Bu taslak olur: not drawn\)/));
     await vi.waitFor(() => expect(askLog()).toMatch(/q-super ask sent/));
   });
@@ -231,7 +236,7 @@ describe('a drawing that did not go is never silent (owner 2026-11-10)', () => {
     await afterWrite();
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
     expect(tg.calls.some((c) => c.method === 'sendPhoto')).toBe(true);
-    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain('• <b>A · Bu taslak olur</b>: Çubukta');
+    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain('<b>A · Bu taslak olur</b>\nÇubukta');
     await vi.waitFor(() => expect(askLog()).toMatch(/q-super pictures 1\/1(?! NOT)/));
   });
 
@@ -240,7 +245,7 @@ describe('a drawing that did not go is never silent (owner 2026-11-10)', () => {
     await writeState({ queue: [superCard()] });
     await afterWrite();
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
-    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain("• <b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
+    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain("<b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
     await vi.waitFor(() => expect(askLog()).toMatch(/q-super pictures 0\/1 NOT ALL SENT \(Bu taslak olur: Telegram refused the picture\)/));
   });
 });
@@ -274,10 +279,10 @@ describe('answered elsewhere', () => {
     await afterWrite();
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
     child.answered('req-q', { [CARD.questions[0].question]: 'Bu taslak olur', [CARD.questions[1].question]: "Mac'te değilken" });
-    await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageText')).toHaveLength(2));
+    // One message holds the whole card (telegram-sade): one edit, one line with both answers.
+    await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageText')).toHaveLength(1));
     const edits = tg.calls.filter((c) => c.method === 'editMessageText');
-    expect(String(edits[0].params.text)).toContain('✓ Cevaplandı: Bu taslak olur');
-    expect(String(edits[1].params.text)).toContain("✓ Cevaplandı: Mac'te değilken");
+    expect(String(edits[0].params.text)).toContain("✓ Cevaplandı: Bu taslak olur · Mac'te değilken");
     for (const e of edits) expect(e.params.reply_markup).toBeUndefined();
   });
 
@@ -300,7 +305,10 @@ describe('answered elsewhere', () => {
     await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageText')).toHaveLength(1));
     // Owner 2026-11-10: a card stamped "Cevaplandı" while the Super still waited on him.
     const text = String(tg.calls.find((c) => c.method === 'editMessageText')!.params.text);
-    expect(text).toContain('<i>Bu kart kapandı.</i>');
+    expect(text).toContain('<b>Bu kart kapandı</b>');
+    // One line once closed (telegram-sade): the question is gone, its subject stays after the dot.
+    expect(text).not.toContain('\n');
+    expect(text.replace(/<[^>]+>/g, '').length).toBeLessThanOrEqual(60);
     expect(text).not.toContain('Cevaplandı');
   });
 });
@@ -386,7 +394,7 @@ describe('away, a Mac banner is not him seeing it (owner 2026-11-16)', () => {
   });
 });
 
-describe('a card buried under a later turn comes back to the bottom (owner 2026-11-16)', () => {
+describe('a card buried under later turns stays where it is, pinned (owner 2026-11-25, "sabit çubuk")', () => {
   let injected: string[];
   /** The Super's chat, with its Telegram injector (his words from Telegram start its turns). */
   function superChat() {
@@ -407,76 +415,245 @@ describe('a card buried under a later turn comes back to the bottom (owner 2026-
     await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(text))).toBe(true), { timeout: 3000 });
   }
   const live = () => withButton('Yeşil').filter((c) => c.result);
+  const media = () => tg.calls.filter((c) => c.method === 'sendPhoto' || c.method === 'sendDocument' || c.method === 'sendMediaGroup');
+  const tap = (card: { params: Record<string, unknown>; result?: { message_id: number } }, i: number, id: string) => {
+    const kb = (card.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard.flat();
+    tg.push(TOKEN, { callback_query: { id, data: kb[i].callback_data, from: { id: OWNER }, message: { message_id: card.result!.message_id, chat: { id: OWNER, type: 'private' }, text: String(card.params.text).replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&') } } });
+  };
 
-  it('a later turn wrote under it: the card is sent again below, the old copy says so and loses its buttons', async () => {
+  it('later turns write under it: nothing is sent again or deleted, the question is pinned; his tap closes it in place and unpins it', async () => {
     const h = superChat();
     await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], 1)] });
     await afterWrite();
     await vi.waitFor(() => expect(live()).toHaveLength(1));
     const first = live()[0].result!.message_id;
-    await quiet();
-    await telegramTurn(h, 'durum ne?', 'Şu an çalışan bir iş yok. Telefonunda bir soru kartı açık.');
-    await vi.waitFor(() => expect(live()).toHaveLength(2), { timeout: 3000 });
-    const again = live()[1].result!.message_id;
-    // The new card is the newest message the bot posted.
-    expect(again).toBeGreaterThan(Math.max(...tg.sent('sendMessage').filter((c) => c.result && c !== live()[1]).map((c) => c.result!.message_id)));
-    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === first)).toBe(true));
-    const edit = tg.sent('editMessageText').find((c) => c.params.message_id === first);
-    expect(String(edit?.params.text)).toContain('aşağıda yeniden soruldu');
-    expect(edit?.params.reply_markup).toBeUndefined();
-    const log = join(home, '.dreamcontext', 'logs', 'telegram-asks.log');
-    expect(readFileSync(log, 'utf8')).toMatch(/ask-1 ask resent below/);
-    // The new card answers: a tap on it is his answer.
-    const card = live()[1];
-    const kb = (card.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard.flat();
-    tg.push(TOKEN, { callback_query: { id: 'cb1', data: kb[1].callback_data, from: { id: OWNER }, message: { message_id: card.result!.message_id, chat: { id: OWNER, type: 'private' }, text: String(card.params.text).replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&') } } });
+    await vi.waitFor(() => expect(tg.sent('pinChatMessage').map((c) => c.params.message_id)).toEqual([first]));
+    expect(tg.sent('pinChatMessage')[0].params.disable_notification).toBe(true);
+    for (let n = 1; n <= 3; n++) {
+      await quiet();
+      await telegramTurn(h, `durum ${n}?`, `Durum ${n}: bir soru kartı açık.`);
+      await quiet();
+    }
+    // Three Super turns later: still ONE copy, never moved, never deleted, pinned once.
+    expect(live()).toHaveLength(1);
+    expect(tg.sent('deleteMessage')).toHaveLength(0);
+    expect(tg.sent('editMessageText').some((c) => c.params.message_id === first)).toBe(false);
+    expect(tg.sent('pinChatMessage')).toHaveLength(1);
+    // His tap on it (far up the chat) is his answer; the message says so in place and leaves the bar.
+    tap(live()[0], 1, 'cb1');
     await vi.waitFor(() => expect(injected.some((t) => t.includes('"Hangi renk?"="Yeşil"'))).toBe(true), { timeout: 3000 });
-  });
-
-  it('two cards open: a turn that wrote resends both once; a quiet turn after it resends nothing (review r1)', async () => {
-    const h = superChat();
-    await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], 1), superAsk('ask-2', 'Yayınlayalım mı?', ['Evet yayınla', 'Bekle'], 2)] });
+    await writeState({ queue: [] });
     await afterWrite();
-    await vi.waitFor(() => { expect(live()).toHaveLength(1); expect(withButton('Evet yayınla').filter((c) => c.result)).toHaveLength(1); });
-    await quiet();
-    await telegramTurn(h, 'durum ne?', 'İki soru açık.');
-    await vi.waitFor(() => { expect(live()).toHaveLength(2); expect(withButton('Evet yayınla').filter((c) => c.result)).toHaveLength(2); }, { timeout: 3000 });
-    // A turn that posts nothing on Telegram (a child's event the Super notes to itself).
-    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'tq', name: 'Bash', input: { command: 'dreamcontext super state' } }] } });
-    h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
-    await quiet(); await quiet();
-    expect(live()).toHaveLength(2);
-    expect(withButton('Evet yayınla').filter((c) => c.result)).toHaveLength(2);
+    await vi.waitFor(() => expect(tg.sent('unpinChatMessage').map((c) => c.params.message_id)).toEqual([first]), { timeout: 3000 });
+    expect(tg.sent('editMessageText').some((c) => c.params.message_id === first)).toBe(true);
+    expect(live()).toHaveLength(1);
   });
 
-  it('a tap on the old card while it is sent again keeps his answer on it (review r1)', async () => {
+  it("owner 2026-11-22: a card with its --show stage card and two drawings, buried by two later turns: every picture reached the chat once", async () => {
+    streams = true;
     const h = superChat();
-    await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], 1)] });
+    // A git project (the outbound classifier reads git's ignore rules); the stage card the ask shows.
+    execFileSync('git', ['init', '-q'], { cwd: project });
+    writeFileSync(join(project, 'sol-panel.png'), PNG);
+    const containers = [{ id: 'c1', kind: 'image', ref: 'sol-panel.png', title: 'Sol panel maketi', place: 'stage', createdAt: 1 }];
+    const ask = { title: 'Sol panel → hangi davranış', questions: [{ question: 'Sol panelde hangisi yapılsın?', header: 'Sol panel', multiSelect: false,
+      options: [{ label: 'Tek açık proje', preview: '<div class="dc-card">A</div>' }, { label: 'Birden çok proje açık', preview: '<div class="dc-card">B</div>' }] },
+      { question: 'Chat de aynı mı olsun?', header: 'Chat', multiSelect: false, options: [{ label: 'Evet' }, { label: 'Hayır' }] }] };
+    await writeState({ queue: [{ id: 'ask-sp', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ownerText: 'Sol panelde hangisi yapılsın?', ask }], containers, askShows: [{ item: 'ask-sp', cards: ['c1'], opened: [], via: 'show' }] });
     await afterWrite();
-    await vi.waitFor(() => expect(live()).toHaveLength(1));
-    const old = live()[0];
-    await quiet();
-    tg.slowSends.set('Hangi renk?', 400);
-    await telegramTurn(h, 'durum ne?', 'Bir soru açık.');
-    await vi.waitFor(() => expect(withButton('Yeşil').length).toBe(2), { timeout: 3000 });
-    const kb = (old.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard.flat();
-    tg.push(TOKEN, { callback_query: { id: 'cbx', data: kb[1].callback_data, from: { id: OWNER }, message: { message_id: old.result!.message_id, chat: { id: OWNER, type: 'private' }, text: String(old.params.text).replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&') } } });
-    await vi.waitFor(() => expect(injected.some((t) => t.includes('"Hangi renk?"="Yeşil"'))).toBe(true), { timeout: 3000 });
-    await vi.waitFor(() => expect(live()).toHaveLength(2), { timeout: 3000 });
-    await quiet();
-    expect(tg.sent('editMessageText').some((c) => c.params.message_id === old.result!.message_id && String(c.params.text).includes('aşağıda yeniden soruldu'))).toBe(false);
+    const cards = () => withButton('Birden çok proje açık').filter((c) => c.result);
+    await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 5000 });
+    // The stage card, then both drawings as ONE album (the owner's mockup).
+    const first = media().length;
+    expect(tg.sent('sendMediaGroup')).toHaveLength(1);
+    expect(first).toBe(2);
+    for (let n = 1; n <= 2; n++) {
+      await quiet();
+      await telegramTurn(h, `durum ${n}?`, `Durum ${n}: sınav sürüyor.`);
+      await quiet();
+    }
+    expect(media()).toHaveLength(first);
+    expect(cards()).toHaveLength(1);
+    tg.dump('soru');
   });
 
-  it('the turn that asked it is not a later turn: its own line under the card sends nothing again', async () => {
+  it("the question's message fails after its drawings went: the retry sends the question alone, never the drawings again", async () => {
+    const ask = { title: 'İlk açılış → Ekran 2 (klasör aç)', questions: [{ question: 'Ekran 2 hangisi olsun?', header: 'Ekran 2', description: 'Uzun gövde: neden bu ekran, ne değişir.', multiSelect: false,
+      options: [{ label: 'Klasör aç büyük', description: 'Bugünkü öneri.', preview: '<div class="dc-card">A</div>' }, { label: 'Son klasörler listesi', description: 'Daha az tık.', preview: '<div class="dc-card">B</div>' }] }] };
+    // The network drops the question's message (the 25 Kas "fetch failed" after the pictures).
+    tg.failOnce.set('sendMessage', 502);
+    await writeState({ queue: [{ id: 'ask-e2', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ownerText: 'Ekran 2 hangisi olsun?', ask }] });
+    await afterWrite();
+    await vi.waitFor(() => expect(media().length).toBeGreaterThan(0), { timeout: 5000 });
+    const pictures = media().length;
+    // His next message offers it again (a refused send retries on his next Telegram word).
+    await quiet();
+    hub.flushAway();
+    await afterWrite();
+    const cards = () => withButton('Son klasörler listesi').filter((c) => c.result);
+    await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 5000 });
+    await quiet();
+    expect(media()).toHaveLength(pictures);
+    expect(tg.sent('sendMessage').filter((c) => c.result && String(c.params.text).includes('Uzun gövde'))).toHaveLength(1);
+  });
+
+  it("a child's question the Super carried, buried twice: its drawing goes once, its message never moves", async () => {
+    const h = superChat();
+    childAsks();
+    await writeState({ queue: [{ ...childItem(), superAsked: true }] });
+    await afterWrite();
+    const cards = () => withButton('Gönder').filter((c) => c.result);
+    await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 5000 });
+    const pictures = media().length;
+    expect(pictures).toBe(1);
+    for (let n = 1; n <= 2; n++) {
+      await quiet();
+      await telegramTurn(h, `durum ${n}?`, `Durum ${n}: çocuğun sorusu açık.`);
+      await quiet();
+    }
+    expect(media()).toHaveLength(pictures);
+    expect(cards()).toHaveLength(1);
+    expect(tg.sent('sendMessage').filter((c) => String(c.params.text).includes('Taslak, son hali değil.'))).toHaveLength(1);
+    expect(tg.sent('deleteMessage')).toHaveLength(0);
+  });
+
+  it('the turn that asked it: the short line it wrote just before the card goes INSIDE the card, never as a bubble above it', async () => {
     const h = superChat();
     await writeState({});
-    await telegramTurn(h, 'bir şey soracak mısın?', 'Telefonunda bir soru kartı bekliyor.', async () => {
-      await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], 1)] });
-      await afterWrite();
-      await vi.waitFor(() => expect(live()).toHaveLength(1));
-    });
+    const n = injected.length;
+    tg.push(TOKEN, textUpdate(OWNER, 'bir şey soracak mısın?'));
+    await vi.waitFor(() => expect(injected).toHaveLength(n + 1), { timeout: 5000 });
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'Sol panelde iki yol var, ikisini de denedim.' }] } });
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'tq', name: 'Bash', input: { command: 'dreamcontext super ask' } }] } });
+    await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], Date.now())] });
+    await afterWrite();
+    await vi.waitFor(() => expect(live()).toHaveLength(1), { timeout: 3000 });
+    h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
     await quiet(); await quiet();
-    expect(live()).toHaveLength(1);
+    const card = String(live()[0].params.text);
+    expect(card).toContain('Hangi renk?');
+    expect(card).toContain('ikisini de denedim');
+    expect(tg.texts().filter((t) => t.includes('ikisini de denedim'))).toHaveLength(1);
     expect(tg.sent('editMessageText')).toHaveLength(0);
+    tg.dump('soru-bulgu');
+  });
+});
+describe('a server restart sends no open card again: its copy is kept on disk and taken back (owner 2026-11-19)', () => {
+  /** The server process ends and starts again: every in-memory map is gone, the disk stays. */
+  async function restart(): Promise<void> {
+    for (const u of unwire) u();
+    await hub.stop();
+    _resetTelegramAsks(); _resetOwnerQuestions();
+    // A new process has a new pid: the old one's token lock is stale, as after a real restart.
+    rmSync(join(home, '.dreamcontext', 'telegram', 'locks'), { recursive: true, force: true });
+    hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: vault, contextRoot: root }], injectorWaitMs: 300, handsfree: { streamsTo: () => false, isOn: () => away } });
+    unwire = [wireTelegramAsks(hub), wireTelegramW5(hub, { settleMs: 5, shoot: async () => shot })];
+    await hub.start();
+    await vi.waitFor(() => expect(hub.active.size).toBe(1), { timeout: 5000 });
+    tg.calls.length = 0;
+  }
+  const kb = (c: { params: Record<string, unknown> }) => (c.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard.flat();
+  const plainOf = (html: unknown) => String(html).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+
+  it('an open card is not sent again: its buttons are bound again on the same message, and a tap on it answers', async () => {
+    const injected: string[] = [];
+    reg.registerChat({ sessionId: SID, conversationId: null, vault, mode: 'super' });
+    reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: async (t) => { injected.push(t); return { ok: true }; }, interrupt: () => {} });
+    await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], 1)] });
+    await afterWrite();
+    await vi.waitFor(() => expect(withButton('Yeşil').filter((c) => c.result)).toHaveLength(1));
+    const first = withButton('Yeşil')[0].result!.message_id;
+    expect(existsSync(join(root, 'state', '.super', 'telegram-copies.json'))).toBe(true);
+    await restart();
+    await afterWrite();
+    hub.flushAway();
+    hub.flushAway();
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === first && c.params.reply_markup)).toBe(true), { timeout: 3000 });
+    await quiet();
+    expect(tg.texts().filter((t) => t.includes('Hangi renk?'))).toHaveLength(0);
+    const edit = tg.sent('editMessageText').find((c) => c.params.message_id === first)!;
+    tg.push(TOKEN, { callback_query: { id: 'cbr', data: kb(edit)[1].callback_data, from: { id: OWNER }, message: { message_id: first, chat: { id: OWNER, type: 'private' }, text: plainOf(edit.params.text), edit_date: 2 } } });
+    await vi.waitFor(() => expect(injected.some((t) => t.includes('"Hangi renk?"="Yeşil"'))).toBe(true), { timeout: 3000 });
+    expect(readFileSync(join(home, '.dreamcontext', 'logs', 'telegram-asks.log'), 'utf8')).toMatch(/ask-1 ask kept after a restart/);
+  });
+
+  it("the owner's card with drawings: after a restart neither its pictures nor its body go again", async () => {
+    const ask = { title: 'İlk açılış → Ekran 2 (klasör aç)', questions: [{ question: 'Ekran 2 hangisi olsun?', description: 'Uzun gövde.', multiSelect: false,
+      options: [{ label: 'Klasör aç büyük', preview: '<div class="dc-card">A</div>' }, { label: 'Son klasörler listesi', preview: '<div class="dc-card">B</div>' }] }] };
+    await writeState({ queue: [{ id: 'ask-e2', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ownerText: 'Ekran 2 hangisi olsun?', ask }] });
+    await afterWrite();
+    // One question, one tap answers it (D9): its keyboard ends [✍️ Not ekle][⋯], no Gönder.
+    await vi.waitFor(() => expect(withButton('⋯').filter((c) => c.result)).toHaveLength(1), { timeout: 5000 });
+    const msg = withButton('⋯')[0].result!.message_id;
+    await restart();
+    await afterWrite();
+    hub.flushAway();
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === msg && JSON.stringify(c.params.reply_markup ?? {}).includes('⋯'))).toBe(true), { timeout: 3000 });
+    await quiet();
+    expect(tg.calls.filter((c) => c.method === 'sendPhoto' || c.method === 'sendDocument' || c.method === 'sendMediaGroup')).toHaveLength(0);
+    expect(tg.texts().filter((t) => t.includes('Ekran 2 hangisi olsun?'))).toHaveLength(0);
+  });
+
+  it('a passing failure (flood limit) while taking it back sends nothing; the next pass takes it back', async () => {
+    await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], 1)] });
+    await afterWrite();
+    await vi.waitFor(() => expect(withButton('Yeşil').filter((c) => c.result)).toHaveLength(1));
+    const first = withButton('Yeşil')[0].result!.message_id;
+    await restart();
+    tg.failing.set('editMessageText', 429);
+    await afterWrite();
+    hub.flushAway();
+    await vi.waitFor(() => expect(readFileSync(join(home, '.dreamcontext', 'logs', 'telegram-asks.log'), 'utf8')).toMatch(/ask-1 ask kept copy not taken back yet/), { timeout: 3000 });
+    await quiet();
+    expect(tg.texts()).toHaveLength(0);
+    expect(readFileSync(join(root, 'state', '.super', 'telegram-copies.json'), 'utf8')).toContain('"ask-1"');
+    tg.failing.delete('editMessageText');
+    hub.flushAway();
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === first && c.params.reply_markup && !tg.failing.has('editMessageText'))).toBe(true), { timeout: 3000 });
+    await vi.waitFor(() => expect(readFileSync(join(home, '.dreamcontext', 'logs', 'telegram-asks.log'), 'utf8')).toMatch(/ask-1 ask kept after a restart/), { timeout: 3000 });
+    expect(tg.texts().filter((t) => t.includes('Hangi renk?'))).toHaveLength(0);
+  });
+
+  it('a copy Telegram no longer has (he deleted it) is replaced: the card goes once as new', async () => {
+    await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], 1)] });
+    await afterWrite();
+    await vi.waitFor(() => expect(withButton('Yeşil').filter((c) => c.result)).toHaveLength(1));
+    await restart();
+    tg.failing.set('editMessageText', 400);
+    tg.failText.set('editMessageText', 'Bad Request: message to edit not found');
+    await afterWrite();
+    hub.flushAway();
+    await vi.waitFor(() => expect(withButton('Yeşil').filter((c) => c.result)).toHaveLength(1), { timeout: 3000 });
+    await quiet(); await quiet();
+    expect(withButton('Yeşil').filter((c) => c.result)).toHaveLength(1);
+    expect(readFileSync(join(home, '.dreamcontext', 'logs', 'telegram-asks.log'), 'utf8')).toMatch(/ask-1 ask kept copy is gone from the chat: sent as new/);
+  });
+
+  it("a child's permission still asked is taken back, never sent again", async () => {
+    const child = reg.registerChat({ sessionId: CHILD, conversationId: null, vault, mode: 'basic' });
+    await writeState({ queue: [{ id: 'perm-1', kind: 'permission', sessionId: CHILD, requestId: 'req-9', state: 'pending', createdAt: 1 }] });
+    child.observe({ type: 'control_request', request_id: 'req-9', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'npm publish' } } });
+    await vi.waitFor(() => expect(withButton('İzin ver (bir kez)').filter((c) => c.result)).toHaveLength(1), { timeout: 3000 });
+    const first = withButton('İzin ver (bir kez)')[0].result!.message_id;
+    await restart();
+    hub.flushAway();
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === first && JSON.stringify(c.params.reply_markup ?? {}).includes('İzin ver'))).toBe(true), { timeout: 3000 });
+    await quiet();
+    expect(tg.texts()).toHaveLength(0);
+    expect(tg.sent('editMessageText').some((c) => String(c.params.text).includes('Bu kart kapandı'))).toBe(false);
+  });
+
+  it('a card answered while the server was down says it closed, loses its buttons, and nothing is sent', async () => {
+    await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], 1)] });
+    await afterWrite();
+    await vi.waitFor(() => expect(withButton('Yeşil').filter((c) => c.result)).toHaveLength(1));
+    const first = withButton('Yeşil')[0].result!.message_id;
+    await restart();
+    await writeState({ queue: [] });
+    hub.flushAway();
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === first && String(c.params.text).includes('Bu kart kapandı'))).toBe(true), { timeout: 3000 });
+    expect(tg.sent('editMessageText').find((c) => c.params.message_id === first)?.params.reply_markup).toBeUndefined();
+    expect(tg.texts()).toHaveLength(0);
+    await vi.waitFor(() => expect(existsSync(join(root, 'state', '.super', 'telegram-copies.json'))).toBe(false));
   });
 });

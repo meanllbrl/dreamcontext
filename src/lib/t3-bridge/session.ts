@@ -48,7 +48,10 @@ import * as Schema from 'effect/Schema';
 import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
-import { bypassNeedsOwner, claudeRuntimePolicy, codexRuntimePolicy, grantRoots, instanceRuntimePolicy, type CodexRuntimePolicy } from './policy.js';
+import { bypassNeedsOwner, claudeRuntimePolicy, codexRuntimePolicy, geminiBridgeVerdict, geminiWriteRoots, grantRoots, instanceRuntimePolicy, type BridgeVerdictCtx, type CodexRuntimePolicy } from './policy.js';
+import { tmpdir } from 'node:os';
+import type { SurfacePolicy } from '../agent-runtime/contract.js';
+import { agentPlaces } from '../agent-runtime/core/surface-policy.js';
 import { cwdInRoots, realProcSys, whoAmI, type ProcSys } from '../grants/binding.js';
 import { match } from '../grants/match.js';
 import { realResolver, type Resolver } from '../grants/eligible.js';
@@ -62,6 +65,7 @@ import { isInstanceTool, type InstanceTool } from '../instance-accounts.js';
 import { ToWire, type WireFrame } from './to-wire.js';
 import { wordsWithContext } from './context.js';
 import type { AcpMcpServer } from './launch.js';
+import { claudeCommand, shellWord, SpawnGuardError } from '../claude-launch.js';
 import type { ClaudeKit } from './claude-kit.js';
 import type { ClaudeAgentSdkQueryRunner } from '@t3tools/server/orchestration-v2/Adapters/ClaudeAdapterV2';
 
@@ -125,6 +129,49 @@ export interface BridgeSessionOptions {
   readonly log?: (line: string) => void;
   /** Tests only: the process table, disk and store the grant check reads (default: the real ones). */
   readonly grants?: BridgeGrantDeps;
+  /**
+   * The surface policy this session runs under (plan gemini-esitlik D18). On a tool whose agent
+   * asks the bridge for every edit and command (Antigravity), every such ask is answered under it
+   * ({@link policyAnswer}). Absent = today's answers (the mode alone): a degraded start (S1) and Codex.
+   */
+  readonly surface?: SurfacePolicy;
+}
+
+/** What the bridge does with one ask under a policy: answer it, or let the owner's card draw. */
+export type PolicyAnswer =
+  | { action: 'allow' }
+  | { action: 'deny'; message: string }
+  | { action: 'card' }
+  /** Declined, and said on the stream so the registry turns it into the owner's item (K2). */
+  | { action: 'owner-item'; message: string };
+
+/** The words a declined ask the owner could have allowed leaves for the agent (an unattended run). */
+export const OWNER_ITEM_MESSAGE = 'This needs the owner, and this run has no owner watching. Leave it, and say so in your report.';
+
+/**
+ * D10 for one ask: {@link geminiBridgeVerdict}'s answer, read by the run kind. What the policy
+ * leaves to `unlisted: ask` is the owner's card in an interactive run, his item in a supervised one
+ * (a Super child, no card waits), and a refusal with its reason in a headless one. What a gate he
+ * holds names (`owner`) is the same. A hard refusal always carries its reason.
+ */
+export function policyAnswer(policy: SurfacePolicy, tool: string, input: unknown, ctx: BridgeVerdictCtx): PolicyAnswer {
+  const v = geminiBridgeVerdict(policy, tool, input, ctx);
+  if (v.kind === 'allow') return { action: 'allow' };
+  if (v.kind === 'refuse') return { action: 'deny', message: `Refused: ${v.why}` };
+  const leftTo = v.kind === 'owner' ? 'ask' : policy.run === 'headless' && policy.unlisted === 'ask' ? 'deny' : policy.unlisted;
+  if (leftTo === 'allow') return { action: 'allow' };
+  if (leftTo === 'deny') return { action: 'deny', message: `Refused: ${v.why} Finish without it, and say what you could not do.` };
+  if (policy.run === 'interactive') return { action: 'card' };
+  if (policy.run === 'supervised') return { action: 'owner-item', message: `${v.why} ${OWNER_ITEM_MESSAGE}` };
+  return { action: 'deny', message: `Refused: ${v.why} Finish without it, and say what you could not do.` };
+}
+
+/** The card's words for a command run in another folder than the session's (Build notes, round 8). */
+export function cwdNote(input: unknown, sessionCwd: string): string | null {
+  const rec = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const at = typeof rec.cwd === 'string' ? rec.cwd : typeof rec.Cwd === 'string' ? rec.Cwd : '';
+  if (!at || at === sessionCwd) return null;
+  return `Klasör: ${at}`;
 }
 
 // ─── Grants at the bridge (uye-bildirim K3, G1 for Codex and Antigravity) ─────────────────────
@@ -187,6 +234,19 @@ export function unattendedRefusalFrame(tool: string, input: unknown, message: st
     type: 'system', subtype: 'permission_denied', decision_reason_type: 'bridge',
     tool_name: tool, ...(toolUseId ? { tool_use_id: toolUseId } : {}), tool_input: input, message,
   };
+}
+
+/**
+ * The launch arguments of a Claude engine pane: the caller's own, plus the launcher's `flag`
+ * settings file (`--settings <path>`, plan D12). Refuses when the caller already passes
+ * `--settings`, so the session has exactly one settings value. The path is single-quoted
+ * ({@link shellWord}): T3's `parseCliArgs` reads it back as one word even under a HOME with a space.
+ */
+export function claudeBridgeLaunchArgs(existing?: string, home?: string): string {
+  if (existing && /(^|\s)--settings(\s|=|$)/.test(existing)) throw new SpawnGuardError('flag', 'a Claude pane already carries --settings');
+  const cmd = claudeCommand('flag', [], { bin: 'word', ...(home ? { home } : {}) });
+  const settings = `--settings ${shellWord(cmd.settingsPath!)}`;
+  return existing && existing.trim() ? `${existing.trim()} ${settings}` : settings;
 }
 
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
@@ -472,10 +532,14 @@ export class BridgeSession {
     this.runtime = ManagedRuntime.make(bridgeLayer(opts.clientFactory, opts.claudeKit, instanceKit ? { kit: instanceKit, config: serverConfig } : undefined, opts.tool === 'codex' ? opts.skillRoots : [])) as unknown as Runtime;
     const scope = await this.runtime.runPromise(Scope.make());
     this.scope = scope;
+    // A Claude engine pane reaches Claude through the vendored SDK adapter, which reads a
+    // `--settings <file>` launch argument as its SDK settings (ClaudeAdapterV2 readLaunchArgSettings).
+    // The launcher's `flag` file goes there, so this session carries the share-edge deny (plan D12).
+    const launchArgs = opts.tool === 'claude' ? claudeBridgeLaunchArgs(opts.launchArgs) : opts.launchArgs;
     const settingsInput = {
       enabled: true,
       ...(opts.binaryPath ? { binaryPath: opts.binaryPath } : {}),
-      ...(opts.launchArgs ? { launchArgs: opts.launchArgs } : {}),
+      ...(launchArgs ? { launchArgs } : {}),
       ...(opts.codexHome && opts.tool === 'codex' ? { homePath: opts.codexHome.homePath, shadowHomePath: opts.codexHome.shadowHomePath } : {}),
     };
     const onUsageLimits = opts.onUsageLimits;
@@ -657,6 +721,7 @@ export class BridgeSession {
     if (frame.type !== 'control_request' || !id) return false;
     const req = frame.request as { subtype?: unknown; tool_name?: unknown; input?: unknown } | undefined;
     if (this.opts.gateBeat !== undefined && req?.subtype === 'can_use_tool') return this.answeredUnattended(id, req);
+    if (this.opts.surface && req?.subtype === 'can_use_tool' && req.tool_name !== 'AskUserQuestion') return this.answeredByPolicy(id, req);
     if (this.mode !== 'bypassPermissions') return false;
     if (req?.subtype !== 'can_use_tool' || req.tool_name === 'AskUserQuestion') return false;
     if (bypassNeedsOwner(String(req.tool_name), req.input, this.opts.cwd)) return false;
@@ -678,21 +743,65 @@ export class BridgeSession {
       return true;
     };
     if (req.tool_name === 'AskUserQuestion') return WORKSPACE_TRUST_QUESTION.test(JSON.stringify(req.input ?? {})) ? deny('Not in an unattended run.') : false;
+    const toolUseId = typeof (req as { tool_use_id?: unknown }).tool_use_id === 'string' ? (req as { tool_use_id: string }).tool_use_id : undefined;
+    // The policy first (S9: before the gate-beat allow): a call it refuses or leaves to the owner
+    // never runs, whether or not the gate ran.
+    if (this.opts.surface) {
+      const a = policyAnswer(this.opts.surface, String(req.tool_name ?? ''), req.input, this.policyCtx());
+      if (a.action === 'deny') return deny(a.message);
+      if (a.action === 'owner-item' || a.action === 'card') {
+        const message = a.action === 'owner-item' ? a.message : OWNER_ITEM_MESSAGE;
+        if (typeof req.tool_name === 'string' && req.tool_name) this.opts.emit({ ...unattendedRefusalFrame(req.tool_name, req.input, message, toolUseId) });
+        return deny(message);
+      }
+    }
     if (!existsSync(this.opts.gateBeat!)) {
       deny('The write gate did not run.');
       this.fatal(`${toolLabel(this.opts.tool)} stopped: its write gate did not run, so this child must not go on.`);
       return true;
     }
     if (bypassNeedsOwner(String(req.tool_name), req.input, this.opts.cwd)) {
-      const message = 'This needs the owner, and this run has no owner watching. Leave it, and say so in your report.';
+      const message = OWNER_ITEM_MESSAGE;
       // Said on the stream too, in the shape Claude Code uses for its own refusals: the server's
       // registry turns it into the owner's item (K2), so this stop is never silent.
-      const toolUseId = typeof (req as { tool_use_id?: unknown }).tool_use_id === 'string' ? (req as { tool_use_id: string }).tool_use_id : undefined;
       if (typeof req.tool_name === 'string' && req.tool_name) this.opts.emit({ ...unattendedRefusalFrame(req.tool_name, req.input, message, toolUseId) });
       return deny(message);
     }
     this.bypassAnswered.add(id);
     void this.answer(id, { behavior: 'allow' }).catch((err) => this.opts.log?.(`child answer failed: ${String(err).slice(0, 200)}`));
+    return true;
+  }
+
+  /** D10's roots and places, built once per session (the policy does not change in a process). */
+  private verdictCtx: BridgeVerdictCtx | null = null;
+  private policyCtx(): BridgeVerdictCtx {
+    if (this.verdictCtx) return this.verdictCtx;
+    const policy = this.opts.surface!;
+    const tmp = [...(this.opts.privateTmp ? [this.opts.privateTmp] : []), tmpdir(), '/tmp', '/private/tmp', '/var/tmp'];
+    this.verdictCtx = {
+      cwd: this.opts.cwd,
+      roots: geminiWriteRoots(policy, { cwd: this.opts.cwd, privateTmp: this.opts.privateTmp ?? null }),
+      env: this.opts.env,
+      places: agentPlaces({ projectRoot: this.opts.cwd, policy, env: this.opts.env, tmp }),
+    };
+    return this.verdictCtx;
+  }
+
+  /**
+   * An interactive or headless session with a policy (D10): the policy answers what it admits or
+   * refuses; what it leaves to the owner draws his card (interactive) or is refused (headless).
+   * The card for a command run in another folder says which (`cwdNote`).
+   */
+  private answeredByPolicy(id: string, req: { tool_name?: unknown; input?: unknown; description?: unknown }): boolean {
+    const a = policyAnswer(this.opts.surface!, String(req.tool_name ?? ''), req.input, this.policyCtx());
+    if (a.action === 'card') {
+      const note = cwdNote(req.input, this.opts.cwd);
+      if (note) (req as { description?: unknown }).description = typeof req.description === 'string' && req.description ? `${note}\n${req.description}` : note;
+      return false;
+    }
+    this.bypassAnswered.add(id);
+    const answer = a.action === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: a.message };
+    void this.answer(id, answer).catch((err) => this.opts.log?.(`policy answer failed: ${String(err).slice(0, 200)}`));
     return true;
   }
 

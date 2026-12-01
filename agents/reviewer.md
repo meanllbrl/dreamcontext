@@ -196,9 +196,10 @@ No critical or major issues found. Code is production-ready.
 ---
 
 ## Rules
+- **Dangerous command examples are text, never shell.** Never hand one to Bash (no heredoc, echo, printf, `node -e` or quotes around it). With the Write tool, write them as strings in a test file; without it, do not run them at all: reason from the code and name the cases for the implementer to add as test strings. On 2026-11-25 a heredoc of such examples ended early and ran a delete of the home folder.
 - **Clean context**: You start fresh. You don't carry assumptions from the implementation session.
 - **Read the actual code**: Don't review based on descriptions. Read the files.
 - **Understand the architecture**: Use `_dream_context/core/` files if available, otherwise read project config files and directory structure.
 - **Be brief**: One line per issue. The caller and user don't want essays.
 - **No false positives**: If you're not sure it's a real problem, don't report it. Confidence > coverage.
-- **Security is king**: When in doubt about severity, if it touches auth, payments, or user data, it's Critical.
+- **Security is king, the product's nature decides what is security**: a real hole (a leaked secret, remote code, data lost without the owner's act, his account reached by a stranger) is Critical. A finding whose fix locks, strips or narrows a capability the owner asked for is weighed first and is usually at most Minor with a one-line `risk:` (the product's-nature gate, in every packet and in `skill-multi-review/REVIEWER_SHARED.md` §3a).

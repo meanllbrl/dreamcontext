@@ -4,15 +4,18 @@ import { useApi, useVault } from '../context/VaultContext';
 import { RequestError } from '../api/client';
 import { deliverDownload, deliveredNote, type ExportNote } from '../lib/exportDownload';
 import type { WhiteboardCanvasApi, WhiteboardScene } from '../components/whiteboard/LazyWhiteboardCanvas';
-import { BoardPictures, isPictureOf, liveFileIds, type PictureFile } from '../components/whiteboard/boardPictures';
+import { BoardPictures, isPictureOf, liveFileIds, putOriginal, type PictureFile } from '../components/whiteboard/boardPictures';
 import { readViewport, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
 import { adoptBoardCards } from '../components/whiteboard/boardAgentScratch';
-import { agentCardsOf, setBoardCards } from '../components/whiteboard/agentPanelState';
+import { agentCardsOf } from '../components/whiteboard/agentCards';
 import { sceneSignature } from '../components/whiteboard/sceneSync';
 import { boardIsGone, listIsStale } from './whiteboardListSync';
+import { noteCommentsRev } from './useBoardComments';
+import { announceBoardWrite, boardWriteKey, followBoardWrites } from './boardWriteSignal';
 import {
   POLL_INTERVAL_MS, WhiteboardSaveLoop, fitWhenReady, reasonOf, type SaveState, type SceneResponse,
 } from './whiteboardSaveLoop';
+import { DeltaSaver } from './whiteboardDelta';
 
 /** One row of `GET /api/whiteboards` (mirrors `WhiteboardSummary` in src/lib/whiteboards/store.ts). */
 export interface WhiteboardSummary {
@@ -26,6 +29,15 @@ export interface WhiteboardSummary {
   corrupt?: string;
   /** The explorer group (frontmatter `group`); absent = Ungrouped. */
   group?: string;
+  /** Open comments on the board (absent = none): the explorer row's badge. */
+  comments?: number;
+  /** `design` on a design board (frontmatter `kind`, C11): the "Design" badge. */
+  kind?: string;
+}
+
+/** The "Design" badge shows only on a board marked `kind: design`. */
+export function showsDesignBadge(board: { kind?: unknown } | null | undefined): boolean {
+  return board?.kind === 'design';
 }
 
 interface WhiteboardDoc {
@@ -34,6 +46,8 @@ interface WhiteboardDoc {
   elements: readonly unknown[];
   appState?: Record<string, unknown>;
   rev: string;
+  /** The board file's size in bytes (boardSize.ts warns near GitHub's 100 MB file limit). */
+  bytes?: number;
 }
 
 /** Where a board lives, for the corrupt-board card (D2). */
@@ -72,17 +86,21 @@ export function boardPictures(slug: string, vault: string | null): BoardPictures
       });
       if (!res.ok) throw await pictureError(res);
     },
-    download: async (id): Promise<PictureFile> => {
-      const res = await fetch(pictureUrl(slug, id), { headers: headers() });
+    download: async (id, size): Promise<PictureFile> => {
+      const res = await fetch(size === 'small' ? `${pictureUrl(slug, id)}?size=small` : pictureUrl(slug, id), { headers: headers() });
       if (!res.ok) throw await pictureError(res);
       const blob = await res.blob();
+      // The server's small copy names the original's size; anything else is the original.
+      const w = Number(res.headers.get('X-Picture-Width'));
+      const h = Number(res.headers.get('X-Picture-Height'));
+      const original = res.headers.get('X-Picture-Copy') === 'small' && w > 0 && h > 0 ? { width: w, height: h } : undefined;
       const dataURL = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(blob);
       });
-      return { id, mimeType: blob.type, dataURL, blob };
+      return { id, mimeType: blob.type, dataURL, blob, ...(original ? { original } : {}) };
     },
   });
 }
@@ -237,12 +255,29 @@ export function useRenameWhiteboardGroup(moved: (group: string, from: string, to
  * The explorer's group order (`whiteboards/.groups.json`, synced with the brain like the boards'
  * groups), top first. A failed read is the empty order: groups then sort by name.
  */
-export function useWhiteboardGroupOrder() {
+/** `whiteboards/.groups.json`: the folder order and the empty folders (synced). */
+export interface WhiteboardGroupsFile { order: string[]; empty: string[] }
+const NO_GROUPS: WhiteboardGroupsFile = { order: [], empty: [] };
+
+function useWhiteboardGroupsFile<R>(select: (f: WhiteboardGroupsFile) => R) {
   const api = useApi();
   return useQuery({
     queryKey: GROUP_ORDER_KEY,
-    queryFn: async () => (await api.get<{ order?: string[] }>(GROUP_ORDER_PATH)).order ?? [],
+    queryFn: async (): Promise<WhiteboardGroupsFile> => {
+      const r = await api.get<{ order?: string[]; empty?: string[] }>(GROUP_ORDER_PATH);
+      return { order: r.order ?? [], empty: r.empty ?? [] };
+    },
+    select,
   });
+}
+
+export function useWhiteboardGroupOrder() {
+  return useWhiteboardGroupsFile((f) => f.order);
+}
+
+/** The empty folders the owner made (no board in them yet), shared with the team. */
+export function useWhiteboardEmptyFolders() {
+  return useWhiteboardGroupsFile((f) => f.empty);
 }
 
 /** Store a new group order; shown at once, rolled back if the write fails. */
@@ -253,11 +288,34 @@ export function useSetWhiteboardGroupOrder() {
     mutationFn: (order: string[]) => api.put<{ order: string[] }>(GROUP_ORDER_PATH, { order }),
     onMutate: async (order) => {
       await qc.cancelQueries({ queryKey: GROUP_ORDER_KEY, exact: true });
-      const before = qc.getQueryData<string[]>(GROUP_ORDER_KEY);
-      qc.setQueryData<string[]>(GROUP_ORDER_KEY, order);
+      const before = qc.getQueryData<WhiteboardGroupsFile>(GROUP_ORDER_KEY);
+      qc.setQueryData<WhiteboardGroupsFile>(GROUP_ORDER_KEY, { ...(before ?? NO_GROUPS), order });
       return { before };
     },
-    onError: (_err, _order, ctx) => { qc.setQueryData(GROUP_ORDER_KEY, ctx?.before ?? []); },
+    onError: (_err, _order, ctx) => { qc.setQueryData(GROUP_ORDER_KEY, ctx?.before ?? NO_GROUPS); },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: GROUP_ORDER_KEY, exact: true }); },
+    scope: { id: 'whiteboard-group-order' },
+  });
+}
+
+/** Make an empty folder (`add`) or forget one with the empty folders in it (`remove`); shown at once. */
+export function useEditEmptyFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (edit: { add: string } | { remove: string }) => api.post<{ empty: string[] }>(`${LIST_PATH}/groups/empty`, edit),
+    onMutate: async (edit) => {
+      await qc.cancelQueries({ queryKey: GROUP_ORDER_KEY, exact: true });
+      const before = qc.getQueryData<WhiteboardGroupsFile>(GROUP_ORDER_KEY);
+      const cur = before ?? NO_GROUPS;
+      const fold = (x: string) => x.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/ı/g, 'i');
+      const empty = 'add' in edit
+        ? (cur.empty.some((g) => fold(g) === fold(edit.add)) ? cur.empty : [...cur.empty, edit.add])
+        : cur.empty.filter((g) => fold(g) !== fold(edit.remove) && !fold(g).startsWith(`${fold(edit.remove)}/`));
+      qc.setQueryData<WhiteboardGroupsFile>(GROUP_ORDER_KEY, { ...cur, empty });
+      return { before };
+    },
+    onError: (_err, _edit, ctx) => { qc.setQueryData(GROUP_ORDER_KEY, ctx?.before ?? NO_GROUPS); },
     onSettled: () => { void qc.invalidateQueries({ queryKey: GROUP_ORDER_KEY, exact: true }); },
     scope: { id: 'whiteboard-group-order' },
   });
@@ -319,12 +377,15 @@ export type WhiteboardLoad =
  * mounted. The loop itself lives in `whiteboardSaveLoop.ts`; this wires it to the API, the
  * canvas handle and the page's lifecycle (visibility, pagehide, unmount).
  */
-export function useWhiteboardEditor(slug: string) {
+/** `keepView`: false for a second view of the board (a chat's panel), whose fitted view is never
+ *  kept as where the owner left the board (the page reopens where HE left it). */
+export function useWhiteboardEditor(slug: string, keepView = true) {
   const api = useApi();
   const qc = useQueryClient();
   const { isActive, vault } = useVault();
   const [load, setLoad] = useState<WhiteboardLoad>({ kind: 'loading' });
   const [saveState, setSaveState] = useState<SaveState>({ kind: 'saved' });
+  const [bytes, setBytes] = useState<number | null>(null);
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
   const loopRef = useRef<WhiteboardSaveLoop<unknown> | null>(null);
   // The board's pictures: bytes go up before the save that first carries them, and come down
@@ -338,6 +399,9 @@ export function useWhiteboardEditor(slug: string) {
   /** Set once the open has placed the board (restored, fitted, or nothing to fit): only then is
    *  the view the owner's, worth keeping. A save before it would keep the pre-fit view. */
   const placedRef = useRef(false);
+  /** `placedRef` for rendering: the canvas carries `data-loading` until the open has placed the
+   *  board (tek-kenar C1 delta 2), so a project prepared out of sight never shows it unplaced. */
+  const [placed, setPlaced] = useState(false);
   const cancelFitRef = useRef<(() => void) | null>(null);
   const expectContentRef = useRef(false);
   // Where the owner left this board (boardPlace.ts): kept on every poll tick and on close, put
@@ -347,26 +411,26 @@ export function useWhiteboardEditor(slug: string) {
   const saveViewport = useCallback(() => {
     const v = vaultRef.current;
     const canvas = canvasRef.current;
-    if (!v || !canvas || !placedRef.current) return;
+    if (!keepView || !v || !canvas || !placedRef.current) return;
     const st = canvas.excalidraw.getAppState();
     if (!(st.width > 0 && st.height > 0)) return;
     writeViewport(v, slug, { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value });
-  }, [slug]);
+  }, [slug, keepView]);
 
   useEffect(() => {
     let cancelled = false;
     setLoad({ kind: 'loading' });
     setSaveState({ kind: 'saved' });
+    setBytes(null);
     api.get<WhiteboardDoc>(boardUrl(slug)).then(
       (doc) => {
         if (cancelled) return;
         expectContentRef.current = Array.isArray(doc.elements)
           && doc.elements.some((el) => !(el as { isDeleted?: boolean } | null)?.isDeleted);
         if (Array.isArray(doc.elements)) pictures.markStored(liveFileIds(doc.elements));
+        setBytes(typeof doc.bytes === 'number' ? doc.bytes : null);
         if (vault) {
-          const cards = agentCardsOf(doc.elements);
-          setBoardCards(vault, slug, cards);
-          adoptBoardCards(vault, slug, cards);
+          adoptBoardCards(vault, slug, agentCardsOf(doc.elements));
         }
         setLoad({
           kind: 'ready',
@@ -393,6 +457,16 @@ export function useWhiteboardEditor(slug: string) {
   useEffect(() => {
     if (!ready) return;
     const url = boardUrl(slug);
+    // What disk holds, so a save sends only what changed (whiteboardDelta.ts).
+    const disk = new DeltaSaver(
+      (body) => api.put<{ rev: string; elements?: unknown[] }>(url, body),
+      ready.scene.elements,
+      ready.rev,
+    );
+    // The same board open elsewhere in this window (the page and a chat's panel): each write
+    // here makes the others poll now, and theirs make this one poll (boardWriteSignal.ts).
+    const writeKey = boardWriteKey(vault, slug);
+    const follow = followBoardWrites(writeKey, () => { if (visible()) void loop.poll(); });
     const loop = new WhiteboardSaveLoop<unknown>({
       snapshot: () => {
         const canvas = canvasRef.current;
@@ -410,10 +484,15 @@ export function useWhiteboardEditor(slug: string) {
           out = elements.filter((el) => !isPictureOf(el, ids));
           canvasRef.current?.dropPictures(refused, pictures.refusal(refused[0]!) ?? '');
         }
-        return api.put<{ rev: string; elements?: unknown[] }>(url, { elements: out });
+        const res = await disk.save(out) as { rev: string; elements?: unknown[] };
+        announceBoardWrite(writeKey, follow.id);
+        return res;
       },
       getRev: async () => {
-        const res = await api.get<{ rev: string; boards?: string[] }>(`${url}/rev`);
+        const res = await api.get<{ rev: string; bytes?: number; boards?: string[]; commentsRev?: string }>(`${url}/rev`);
+        if (typeof res.bytes === 'number') setBytes(res.bytes);
+        // Comments changed elsewhere (the CLI, an agent, a teammate): the pins follow.
+        noteCommentsRev(qc, slug, res.commentsRev);
         // A board deleted or made elsewhere: the list (tabs, All boards, explorer) follows now,
         // not at its next slow refresh (whiteboardListSync.ts).
         if (listIsStale(qc.getQueryData<WhiteboardSummary[]>(LIST_KEY), res.boards)) {
@@ -422,10 +501,14 @@ export function useWhiteboardEditor(slug: string) {
         return res.rev;
       },
       getScene: async (): Promise<SceneResponse> => {
+        const token = disk.beginRead();
         const doc = await api.get<WhiteboardDoc>(url);
-        return { rev: doc.rev, elements: Array.isArray(doc.elements) ? doc.elements : [] };
+        const elements = Array.isArray(doc.elements) ? doc.elements : [];
+        disk.sawDisk(elements, doc.rev, token);
+        return { rev: doc.rev, elements };
       },
-      applyRemote: (elements) => canvasRef.current?.applyRemoteElements(elements),
+      // The whole file each time; what disk purged since (old tombstones) leaves the scene too.
+      applyRemote: (elements) => canvasRef.current?.applyRemoteElements(elements, disk.ids.takeGone()),
       onState: setSaveState,
     // What is on disk, signed like the snapshots: an open that changes nothing saves nothing.
     }, ready.rev, sceneSignature(ready.scene.elements));
@@ -449,10 +532,11 @@ export function useWhiteboardEditor(slug: string) {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
+      follow.stop();
       loop.dispose();
       if (loopRef.current === loop) loopRef.current = null;
     };
-  }, [api, qc, slug, ready, saveViewport, pictures]);
+  }, [api, qc, slug, vault, ready, saveViewport, pictures]);
 
   // The open board itself is gone (deleted elsewhere, or never there): the list drops it too.
   const gone = boardIsGone(load, saveState);
@@ -482,6 +566,14 @@ export function useWhiteboardEditor(slug: string) {
       // A fit cancelled before it placed the board runs again on the next canvas (a remount).
       if (!placedRef.current) fittedRef.current = false;
     }
+    // A second canvas before the open placed the board (the first Excalidraw was torn down
+    // under it, e.g. a dev double mount): the fit waiting on the dead one moves to this one,
+    // else it waits on an empty scene and gives up, and the board opens at 100%.
+    if (canvas && canvas !== canvasRef.current && fittedRef.current && !placedRef.current) {
+      cancelFitRef.current?.();
+      cancelFitRef.current = null;
+      fittedRef.current = false;
+    }
     canvasRef.current = canvas;
     // Fit the content once, when the canvas is sized and the scene is in: opening Control
     // Panel, switching boards and a deep link all land centred. Never again for this open.
@@ -489,7 +581,7 @@ export function useWhiteboardEditor(slug: string) {
       fittedRef.current = true;
       const x = canvas.excalidraw;
       cancelFitRef.current = fitWhenReady({
-        settled: () => { placedRef.current = true; },
+        settled: () => { placedRef.current = true; setPlaced(true); },
         viewportReady: () => {
           const { width, height } = x.getAppState();
           return width > 0 && height > 0;
@@ -528,9 +620,14 @@ export function useWhiteboardEditor(slug: string) {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const elements = canvas.getElements().filter((el) => !(el as { isDeleted?: boolean }).isDeleted);
-    // The pictures go along, as Excalidraw writes them, so the file opens whole anywhere.
+    // The pictures go along, as Excalidraw writes them, so the file opens whole anywhere: each
+    // one held as its small copy comes down whole first (boardPictures.ts).
+    const ids = liveFileIds(elements);
+    await pictures.ensureFull(ids, (f) => putOriginal(canvas.excalidraw.getFiles() as Record<string, unknown>, f));
+    // A picture still held small would leave the board as its small copy: say so, never export it.
+    if (pictures.anySmall(ids)) return { text: 'Some pictures could not be loaded in full. Try again.' };
     const held = canvas.excalidraw.getFiles();
-    const files = Object.fromEntries(liveFileIds(elements).flatMap((id) => (held[id] ? [[id, held[id]]] : [])));
+    const files = Object.fromEntries(ids.flatMap((id) => (held[id] ? [[id, held[id]]] : [])));
     const file = {
       type: 'excalidraw',
       version: 2,
@@ -545,11 +642,15 @@ export function useWhiteboardEditor(slug: string) {
     } catch (err) {
       return { text: reasonOf(err) };
     }
-  }, [slug]);
+  }, [slug, pictures]);
 
   /** `gone`: the board is gone and closing it loses nothing (whiteboardListSync.ts): the page
    *  closes its tab and moves on. */
   /** Send what the board holds now (the writing field, before it hands a message over). */
   const flush = useCallback(() => { loopRef.current?.flush(); }, []);
-  return { load, saveState, gone, onApi, onSceneChange, exportFile, pictures, flush };
+  /** Send what the board holds now and wait for it to land (the Sync button, before it syncs). */
+  const flushAndWait = useCallback(async () => { await loopRef.current?.flushAndWait(); }, []);
+  /** Read the board from disk now (after a sync brought a teammate's drawing in). */
+  const refresh = useCallback(async () => { await loopRef.current?.poll(); }, []);
+  return { load, saveState, bytes, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed };
 }

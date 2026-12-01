@@ -28,7 +28,7 @@ import { execFile } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { delimiter, extname, join } from 'node:path';
-import { appsHome, appRootFor, getApp, installedAppsDir, listApps, registerInstalledApp, unregisterApp, type AppRecord } from '../registry.js';
+import { appsHome, appRootFor, getApp, installedAppsDir, listApps, projectOfRecord, registerInstalledApp, unregisterApp, type AppRecord } from '../registry.js';
 import { cleanText, parseManifest, type ConfigField } from '../manifest.js';
 import { appConfigPath, newConfigId, setAppConfig } from '../app-config.js';
 import { pathWithNode } from '../../npm-target.js';
@@ -51,7 +51,19 @@ import { ICON_MAX_BYTES, imageDataUrl, storePage, type StorePage } from '../stor
 import { isDefaultIconBytes } from '../icon.js';
 
 export class InstallError extends Error {
-  constructor(public code: string, message: string, public report?: GateReport) { super(message); }
+  constructor(public code: string, message: string, public report?: GateReport, public detail?: Record<string, unknown>) { super(message); }
+}
+
+/** The project an app works in, by its name now (an orphan keeps its stored name). */
+const projectNameOf = (home: string, rec: AppRecord): string => projectOfRecord(home, rec)?.vault ?? rec.vault;
+
+/**
+ * The app on this Mac that already is this repo (apps-tek-yer D7): installed from it, or the
+ * owner's own app published to it. Its repo id is the identity, never its name or slug.
+ */
+export function installedFromRepo(home: string, repoId: string): AppRecord | null {
+  if (!repoId) return null;
+  return listApps(home).find((a) => a.source?.repoId === repoId || a.publish?.repoId === repoId) ?? null;
 }
 
 const ID_RE = /^[0-9a-f]{32}$/;
@@ -352,14 +364,20 @@ function pruneIncoming(home: string, keep: string): void {
 }
 
 /**
- * A local slug no app, app folder or data folder of this project uses. A data folder the team
- * tracks under `base` means "keep this slug": the app installs onto its team's data, or not at all
- * (`team_slug_taken` when another registered app or app folder holds the name).
+ * A slug no app on this Mac (apps-tek-yer D3) and no app folder or data folder of this project
+ * uses. A data folder the team tracks under `base` means "keep this slug": the app installs onto
+ * its team's data, or not at all (`team_slug_taken`, naming the project whose app holds the name).
  */
 export function freeSlug(home: string, projectRoot: string, base: string, teamTracked = false): string {
-  const codeTaken = (s: string) => !!getApp(home, projectRoot, s) || existsSync(join(installedAppsDir(projectRoot), s)) || existsSync(appRootFor(projectRoot, s));
+  const all = listApps(home);
+  const holder = (s: string) => all.find((a) => a.slug === s) ?? null;
+  const codeTaken = (s: string) => !!holder(s) || existsSync(join(installedAppsDir(projectRoot), s)) || existsSync(appRootFor(projectRoot, s));
   if (teamTracked && base !== 'installed') {
-    if (codeTaken(base)) throw new InstallError('team_slug_taken', `The team's data for "${base}" is in this brain, but another app here already uses that name. Rename that app (or remove it), then install again so the data stays with its app.`);
+    if (codeTaken(base)) {
+      const h = holder(base);
+      const where = h ? `an app of project ${projectNameOf(home, h)}` : 'another app folder here';
+      throw new InstallError('team_slug_taken', `The team's data for "${base}" is in this brain, but ${where} already uses that name. Rename that app (or remove it), then install again so the data stays with its app.`, undefined, h ? { slug: base, vault: projectNameOf(home, h) } : undefined);
+    }
     return base;
   }
   const taken = (s: string) => codeTaken(s) || existsSync(appDataDir(projectRoot, s));
@@ -435,6 +453,12 @@ export async function installApp(opts: InstallOptions): Promise<{ rec: AppRecord
   const parsed = parseManifest(manifestText, null);
   if (!parsed.ok) throw new InstallError('not_an_app', 'not a dreamcontext app');
   const m = parsed.manifest;
+  // One copy per Mac (D7): this repo is already an app here, in this project or another.
+  const have = installedFromRepo(opts.home, meta.repoId);
+  if (have) {
+    const vault = projectNameOf(opts.home, have);
+    throw new InstallError('already_installed', `${have.name} is already on this Mac (project ${vault}); open it from Apps, any project shows it.`, undefined, { slug: have.slug, vault });
+  }
   const gate = installGate(files, m.icon, m.share.include);
   if (!gate.ok) throw new InstallError('gate_blocked', 'This app holds something an app may not.', gate);
   const facts = factsOf(files, m);
@@ -466,8 +490,12 @@ export async function installApp(opts: InstallOptions): Promise<{ rec: AppRecord
   const root = join(installedAppsDir(opts.projectRoot), slug);
   renameSync(incoming, src);
   // Until the record is written, any failure puts everything back as the preview left it.
+  let made = false;
   try {
-    mkdirSync(root, { recursive: true });
+    // Never into a folder that is already there: only what this call created is removed on failure.
+    mkdirSync(installedAppsDir(opts.projectRoot), { recursive: true });
+    mkdirSync(root);
+    made = true;
     const g = (args: string[]) => installedGit(src, args, { workTree: root });
     installedGit(src, ['config', 'core.bare', 'false']);
     mkdirSync(join(src, 'info'), { recursive: true });
@@ -478,7 +506,7 @@ export async function installApp(opts: InstallOptions): Promise<{ rec: AppRecord
     const secrets = Object.entries(opts.secrets ?? {}).filter(([k, v]) => m.config.some((f) => f.type === 'secret' && f.key === k) && typeof v === 'string' && v.length > 0).map(([key, value]) => ({ key, value: value as string }));
     if (secrets.length) writeEnvSecrets(root, '.env', secrets);
   } catch (e) {
-    rmSync(root, { recursive: true, force: true });
+    if (made) rmSync(root, { recursive: true, force: true });
     try { installedGit(src, ['config', 'core.bare', 'true']); renameSync(src, incoming); } catch { rmSync(src, { recursive: true, force: true }); }
     // No app owns the folder after all: its state goes back to the team key.
     if (teamKey) { try { rekeyAppState(opts.home, ownKey, teamKey); } catch { /* left under the unused key */ } }
@@ -517,6 +545,8 @@ export interface TrashEntry {
   slug: string;
   fullName: string | null;
   at: string;
+  /** The project it goes back to (by its name now; the stored name when that project is gone). */
+  vault?: string;
 }
 
 /** rename, or copy + remove across volumes (EXDEV) and when a rename is refused. */
@@ -552,7 +582,7 @@ export function uninstallApp(home: string, rec: AppRecord, opts: { deleteData?: 
   // The record last: an entry without one is a move that did not finish, never a restorable app.
   writeFileSync(join(t, 'record.json'), JSON.stringify(rec, null, 2), { mode: 0o600 });
   unregisterApp(home, rec.projectRoot, rec.slug);
-  return { id, name: rec.name, slug: rec.slug, fullName: rec.source?.fullName ?? rec.provenance?.fullName ?? null, at: new Date().toISOString() };
+  return { id, name: rec.name, slug: rec.slug, fullName: rec.source?.fullName ?? rec.provenance?.fullName ?? null, at: new Date().toISOString(), vault: projectNameOf(home, rec) };
 }
 
 export function listTrash(home: string, projectRoot?: string): TrashEntry[] {
@@ -562,7 +592,7 @@ export function listTrash(home: string, projectRoot?: string): TrashEntry[] {
       try {
         const rec = JSON.parse(readFileSync(join(trashDir(home), id, 'record.json'), 'utf-8')) as AppRecord;
         if (projectRoot && rec.projectRoot !== projectRoot) continue;
-        out.push({ id, name: rec.name, slug: rec.slug, fullName: rec.source?.fullName ?? rec.provenance?.fullName ?? null, at: id.slice(33) });
+        out.push({ id, name: rec.name, slug: rec.slug, fullName: rec.source?.fullName ?? rec.provenance?.fullName ?? null, at: id.slice(33), vault: projectNameOf(home, rec) });
       } catch { /* not an entry */ }
     }
   } catch { /* empty */ }
@@ -576,6 +606,14 @@ export function restoreFromTrash(home: string, id: string): AppRecord {
   if (!rec.installId || !/^[0-9a-f]{32}$/.test(rec.installId)) throw new InstallError('bad_request', 'bad trash entry');
   const data = appDataDir(rec.projectRoot, rec.slug);
   // Every refusal comes before the first move: a restore either happens whole or not at all.
+  // It goes back to its own project, which must still be on this Mac (C9).
+  if (!projectOfRecord(home, rec)) throw new InstallError('project_gone', `${rec.name}'s project is not on this Mac any more (${rec.projectRoot}); nothing was restored.`);
+  // One slug, one app on this Mac (D3): another project's app holding it refuses, naming that project.
+  const holder = listApps(home).find((a) => a.slug === rec.slug);
+  if (holder && holder.projectRoot !== rec.projectRoot) {
+    const vault = projectNameOf(home, holder);
+    throw new InstallError('slug_taken', `An app "${rec.slug}" is on this Mac now in project ${vault}; remove or rename it first. Nothing was restored.`, undefined, { slug: rec.slug, vault });
+  }
   if (getApp(home, rec.projectRoot, rec.slug) || existsSync(rec.root)) throw new InstallError('slug_taken', `An app "${rec.slug}" is there again; remove it first.`);
   if (existsSync(join(t, 'data')) && existsSync(data)) throw new InstallError('data_taken', `Another app's data is in "${rec.slug}"'s place now; nothing was restored.`);
   mkdirSync(join(rec.root, '..'), { recursive: true });

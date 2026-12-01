@@ -45,7 +45,7 @@ export async function fetchSuperState(api: ApiClient, superId: SuperId = 'main')
 
 /** `POST /api/super/enable` — hand over: adopt these chats. Answers the session to resume or
  *  the one just minted, and the state after the write. */
-export async function enableSuper(api: ApiClient, body: { adopt: string[]; titles: Record<string, string> }, superId: SuperId = 'main'): Promise<{ session: string; state: SuperStateView | null; skipped: SkippedChat[] }> {
+export async function enableSuper(api: ApiClient, body: { adopt: string[]; titles: Record<string, string>; quiet?: true }, superId: SuperId = 'main'): Promise<{ session: string; state: SuperStateView | null; skipped: SkippedChat[] }> {
   api = forSuper(api, superId);
   const r = await api.post<{ session?: unknown; state?: unknown; skipped?: unknown }>('/super/enable', body);
   if (typeof r?.session !== 'string' || !r.session) throw new Error('the server named no Super Agent session');
@@ -116,6 +116,28 @@ export async function postSuperPadRemove(api: ApiClient, id: string, superId: Su
   api = forSuper(api, superId);
   const r = await api.ownerPost<{ state?: unknown }>('/super/pad/remove', { id });
   return readSuperStateView(r?.state);
+}
+
+/** `POST /api/super/later {key, until} | {key, clear}` — he puts a Waiting row off until `until`
+ *  (ms), or brings it back now (`null`). Main's record only (task bekleyen-sonra C4). */
+export async function postSuperLater(api: ApiClient, key: string, until: number | null): Promise<SuperStateView | null> {
+  const r = await api.ownerPost<{ state?: unknown }>('/super/later', until === null ? { key, clear: true } : { key, until });
+  return readSuperStateView(r?.state);
+}
+
+/** What `POST /api/super/browser` answers (super-sag-panel C6). */
+export interface PanelBrowserAnswer { ok: boolean; state?: string; reason?: string; error?: string; /** An Inspect pick (validated by `readWebPick` before use). */ pick?: unknown }
+
+/** `POST /api/super/browser` — the owner drives the Super panel's browser. Null when refused or unreachable. */
+export async function postPanelBrowser(api: ApiClient, body: Record<string, unknown>): Promise<PanelBrowserAnswer | null> {
+  try {
+    const r = await api.ownerPost<PanelBrowserAnswer>('/super/browser', body);
+    return r && typeof r === 'object' ? r : null;
+  } catch (err) {
+    // A refused address comes back as a 400 whose code names it (`invalid_url`, `invalid_args`).
+    const code = (err as { code?: unknown } | null)?.code;
+    return { ok: false, error: typeof code === 'string' ? code : 'unreachable' };
+  }
 }
 
 /** One day of the agenda (`GET /api/super/agenda-day`, C4): its Done lines and its still-open ones. */

@@ -7,6 +7,7 @@
  */
 import type { HomeRow } from '../components/sleepy/phoneHome';
 import type { StackTab } from '../components/sleepy/phoneStack';
+import type { Page } from '../components/layout/Sidebar';
 
 /** Window → surface, on the instance bus. Detail: {@link DrawerIntent}. */
 export const DRAWER_INTENT_EVENT = 'dc-drawer-intent';
@@ -17,8 +18,9 @@ export const DRAWER_SURFACE_EVENT = 'dc-drawer-surface';
 
 export type DrawerIntent =
   /** The Super Agent row: open the stage, handing over first (and starting a chat first when
-   *  the project has none, F2). */
-  | { kind: 'super' }
+   *  the project has none, F2). `quiet`: a sidebar header press landing on it (wb-sol-panel C6)
+   *  hands over without queueing the hand-over turn, so arriving starts nothing. */
+  | { kind: 'super'; quiet?: true }
   /** A new chat tab in this project's window on screen. */
   | { kind: 'new-tab' }
   /** "+" on a project row, ⌘N or New chat window's pick: a new named chat window (W3, D8). */
@@ -42,9 +44,16 @@ export type DrawerIntent =
   | { kind: 'close-chat'; id: string }
   /** An AI Team member's stage (plan-r10 1, 1c): its Super, its ONE conversation, in this project.
    *  `task` (a task slug): the stage opens with that task's strip on top. */
-  | { kind: 'member'; slug: string; title: string; task?: string }
-  /** Project Relations: a page of this project. */
-  | { kind: 'page'; page: 'relations'; id?: string };
+  | { kind: 'member'; slug: string; title: string; task?: string; from?: 'team-list' }
+  /** A page of this project (Project Relations, and every page a window move lands: the project
+   *  rail, ← →, ⌘K across projects), with the item to open; `'chat'`: its chat surface, expanded
+   *  as it stands (navigation B, C5). */
+  | { kind: 'page'; page: Page | 'chat'; id?: string }
+  /** The phone's off-page text after its wake opened the Mac (D19, C5): open the conversation the
+   *  phone last sent in (a tab, an adopted live chat, the Super mirror, else a resume), wait for
+   *  its socket and send `text` ONCE on it. Never `POST /api/agent/prompt`. Not found: the text
+   *  waits unsent in a new chat's composer. Lands on Chat like `open-chat`. */
+  | { kind: 'deliver'; pendingId: string; conversationId: string; chatKind: 'chat' | 'super'; text: string };
 
 /** A task slug a member intent may carry (the task-slug charset, no 64 cap: slugs reach ~100). */
 const TASK_SLUG = /^[a-z0-9][a-z0-9-]{0,251}$/;
@@ -52,12 +61,14 @@ const TASK_SLUG = /^[a-z0-9][a-z0-9-]{0,251}$/;
 const MEMBER_SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 /** The member intent, checked: a bad slug is no intent, a bad task is dropped (the stage still opens). */
-export function memberIntent(slug: unknown, title: unknown, task?: unknown): Extract<DrawerIntent, { kind: 'member' }> | null {
+export function memberIntent(slug: unknown, title: unknown, task?: unknown, from?: unknown): Extract<DrawerIntent, { kind: 'member' }> | null {
   if (typeof slug !== 'string' || !MEMBER_SLUG.test(slug)) return null;
   const name = typeof title === 'string' && title.trim() ? title.trim() : slug;
+  // The Team list's own press (plan ekip-penceresi-v2, C2): the list stays open around it.
+  const tag = from === 'team-list' ? { from: 'team-list' as const } : {};
   return typeof task === 'string' && TASK_SLUG.test(task)
-    ? { kind: 'member', slug, title: name, task }
-    : { kind: 'member', slug, title: name };
+    ? { kind: 'member', slug, title: name, task, ...tag }
+    : { kind: 'member', slug, title: name, ...tag };
 }
 
 export interface PendingDrawerIntent {
@@ -105,7 +116,9 @@ export interface DrawerChatFact extends StackTab {
 }
 
 export interface DrawerSurfaceState {
-  superOn: boolean;
+  /** The Super Agent is handed over. Absent until the project's record is read: a project still
+   *  loading (a move landing in it) never reads as off. */
+  superOn?: boolean;
   superSelected: boolean;
   /** The project's chat windows, in order (W3). Absent from a surface that predates them. */
   windows?: DrawerWindowFact[];

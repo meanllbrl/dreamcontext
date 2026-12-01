@@ -83,3 +83,11 @@
 .sw-popover .mp-tool[aria-disabled='true'] {
   opacity: 0.45;
 }
+
+/* A line above the picker naming whose model it is (a member's Profile). */
+.sw-popover-head {
+  width: min(412px, calc(100vw - 16px)); padding: 10px 14px; font-size: 12px; color: var(--color-text-tertiary);
+  background: var(--color-bg-elevated, var(--color-bg-secondary)); border: 1px solid var(--color-border); border-bottom: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.sw-popover-head + .chat-cmp-modelmenu.mp { border-top-left-radius: 0; border-top-right-radius: 0; }

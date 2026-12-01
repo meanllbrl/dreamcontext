@@ -344,7 +344,7 @@ dreamcontext lab credentials list           # key NAMES only — values are neve
 
 **Well-known tweaks — `range`, `from`, `to`.** The engine derives a time window for EVERY insight (a relative `range` like `last_30_days`, or an explicit `from`/`to` pair that out-ranks it), so those three keys are writable on any insight whether or not its manifest declares them — via `lab tweak` or the dashboard's date-range control, which is why every card and the funnel pages offer a window even when the author never declared one. A manifest that DOES declare `range` keeps its curated options (and still rejects outsiders); an undeclared one accepts the relative-range grammar and gains an implicit declaration on first write. Setting `range` clears any stored `from`/`to` — otherwise the explicit window would silently pin every later preset to the old dates. Any other knob (`country`, `cohort`, …) still has to be declared in the manifest to be settable. **Shared windows (`tweaks_from`).** An insight derived from another (a stat card beside its funnel, a per-step bar off the same source) declares `tweaks_from: <source-slug>` in its frontmatter: a window change on ANY member of that group (source or follower; `lab tweak`, a card's Range menu, a whiteboard window chip) is written to all of them, with the written insight's window declarations, so derived cards never show different windows. The dashboard re-syncs the others after the one touched; `lab tweak` names them for you to sync. One hop: a follower names the source, never another follower; a self-reference is ignored. Before deriving a second insight just to show a funnel's steps or a segment's rate, put the funnel itself on the surface (a whiteboard `insight` widget at L/XL draws the funnel explorer; a `lab-card` widget draws any board card).
 
-**Adapters:** `http` — declarative JSON API (endpoint/headers/body templates with `{{tweak:key}}` and `{{cred:key}}` placeholders, JSON-path `extract`, multi-series split via `seriesKey`); `script` — escape hatch, `lab/scripts/<slug>.mjs` exporting a default async function. `lab create` scaffolds the manifest; edit it to set the real endpoint/extract config, then run the first sync.
+**Adapters:** `http` — declarative JSON API (endpoint/headers/body templates with `{{tweak:key}}` and `{{cred:key}}` placeholders, JSON-path `extract`, multi-series split via `seriesKey`); `script` — escape hatch, `lab/scripts/<slug>.mjs` exporting a default async function. `lab create` scaffolds the manifest; edit it to set the real endpoint/extract config, then run the first sync. **A source only an MCP tool reaches** (OAuth, no API key) is pulled by a script that runs `claude -p` once per call: pass `--settings '{"disableAllHooks":true}'` (and `--no-session-persistence`) on every such call. Without it each call is a full brain session in this vault: the SessionStart snapshot, a judged memory recall on the machine prompt and a transcript that sleep later reads, about 50 s of hooks on a call that needs 5, repeated for every page of the pull.
 
 **Key-Result binding (insight → objective):** a manifest `binding: {objective: <slug>, value: latest}` makes every successful sync write the objective's KR `metric.current` automatically — upgrading the roadmap from PO-asserted numbers to measured ones. Offer this whenever an insight measures an existing objective's outcome. Set it via `lab bind` (or the dashboard's objective create modal / detail panel, which search insights by name); binding is ONE feeder per objective — connecting a new insight unbinds the previous one loudly, and connecting immediately seeds `metric.current` from the cached latest.
 
@@ -1022,8 +1022,19 @@ names your worktree and branch, so `cd` there first. The Super reads one line on
 about you: that you handed off, and at what size.
 
 At the other end you will see a `>> HANDOFF:` banner above the snapshot naming the task —
-read that task file first. Desktop chats: every new chat pane, in every project, starts from
-ONE setting for the whole Mac, **Settings → Chat → Eco mode, ON by default**; the composer's
-ECO lamp in the usage popover switches one pane only and changes no default. Terminal and CLI
-sessions follow the vault: `dreamcontext config context-handoff on [--nudge-at N] [--hard-at N]
-[--remind-every N]` (off there unless set). The vault always owns the **thresholds**.
+read that task file first. Eco mode is ONE setting for the whole Mac, **Settings → Chat → Eco
+mode, ON by default**, read live by every session in every project (chat panes, open ones too,
+the terminal, CLI sessions, Super children, members, Codex and Antigravity). The composer's ECO
+lamp, once clicked, switches that one pane only and changes no default. The same row is a
+three-way **Tasarruf modu: Kapalı · Eco · Eco Plus** (`agent-ui.json` `ecoMode` + `ecoPlus`).
+**Eco Plus** keeps Eco's nudge and runs most work on Sonnet: the Super (main and member), new
+chats from a saved default, children with no `--model`, members, automations, auto-sleep,
+builders and every Opus sub-agent run `sonnet`; `reviewer`, `review-security`,
+`goal-plan-reviewer` and security, money, migration or contract jobs stay Opus. A composer pick,
+an explicit `--model` and a resumed session's model are kept. The lowering lives in the spawn
+argv and the Agent hook only, never in a settings file, manifest or agent definition.
+`dreamcontext eco status` prints `off|eco|plus`; `dreamcontext eco model builder` the builder
+model. Each lowering is logged to `~/.dreamcontext/eco-plus-lowered.jsonl`; Stats → dreamcontext
+shows the Opus share before and during Eco Plus and an estimated saving. From a shell:
+`dreamcontext config context-handoff on|off [--nudge-at N] [--hard-at N] [--remind-every N]`
+sets the same machine switch; the vault always owns the **thresholds**.

@@ -152,9 +152,10 @@ describe('every owner input on the Mac passes the one call; nothing released lat
   it('the composer says so once, right after it knows there is a message, before any delivery', () => {
     expect(called).toBeGreaterThan(commit.indexOf('if (!quoted.trim()) return;'));
     expect(commit.match(/noteOwnerWrote\(/g)).toHaveLength(1);
-    // Nothing but a disconnected box or an empty message returns before it.
+    // Nothing but a refused send (an unattached picture, resim-ulasmadi), one that waits for an upload
+    // and submits again, a disconnected box or an empty message returns before it.
     const before = commit.slice(0, called);
-    expect(before.match(/return;/g)).toHaveLength(2);
+    expect(before.match(/return;/g)).toHaveLength(4);
   });
 
   it('path 1, ⏎ while a card is open: the refused steer queues it, after the call', () => {
@@ -192,7 +193,7 @@ describe('every owner input on the Mac passes the one call; nothing released lat
     expect(read('src/server/routes/automations.ts').match(/noteOwnerAtMac\(/g)).toBeNull();
     const index = read('src/server/index.ts');
     expect(index).toMatch(/router\.post\('\/api\/mac-owner\/input', handleMacOwnerInput\);/);
-    expect(index).toMatch(/'\/api\/mac-owner'\]/);
+    expect(index).toMatch(/'\/api\/mac-owner'(, '\/api\/global-team')?\]/); // the Global team prefix joined the list (ekip-penceresi-v2)
   });
 
   // Owner 2026-11-09: Allow / Deny on a permission card on the Mac counts too.

@@ -478,3 +478,24 @@ button.chat-notice-chip:hover { filter: brightness(0.97); }
 @media (prefers-reduced-motion: reduce) {
   .chat-notice .chat-notice-wire { animation: none; }
 }
+
+/* The grey fallback line (plan gemini-esitlik C5, D6): one quiet line where the turn moved to
+   another model or account, a hairline at its left; the answer under it is the news. */
+.chat-fallback-line {
+  align-self: stretch;
+  max-width: var(--chat-line-width, 100%);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.chat-fallback-line svg { flex: 0 0 auto; width: 12px; height: 12px; position: relative; top: 1px; }
+
+/* A refused auto-switch change (lib/toolRules.ts): its own announced line under the headline. */
+.chat-notice-error { color: var(--color-danger); font-size: var(--font-size-xs); overflow-wrap: anywhere; }

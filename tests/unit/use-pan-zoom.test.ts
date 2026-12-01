@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { clampPan, gestureScale, takesWheel, wheelAction, zoomAbout } from '../../dashboard/src/components/layout/usePanZoom.js';
+import { clampPan, gestureScale, panWithRest, takesWheel, wheelAction, zoomAbout } from '../../dashboard/src/components/layout/usePanZoom.js';
 import { snapSize } from '../../dashboard/src/components/sleepy/super/useStageDrag.js';
 import { fileURLToPath } from 'node:url';
 
@@ -47,6 +47,19 @@ describe('usePanZoom\'s arithmetic', () => {
     expect(wheelAction({ ...plain, metaKey: true }, 'pinch').kind).toBe('zoom');
     // The full-screen viewers take every wheel, as before.
     for (const mode of ['zoom', 'pan'] as const) expect(takesWheel(plain, mode, 1, 1)).toBe(true);
+  });
+
+  it('a pan hands on what the edges refused (owner 2026-11-26: zoomed in, the page must still scroll)', () => {
+    const pane = { w: 800, h: 600 };
+    // At 2x the view pans 300 px up or down; a wheel of 500 moves it 300 and hands on 200.
+    const { view, rest } = panWithRest({ scale: 2, x: 0, y: 0 }, 0, -500, pane, pane);
+    expect(view).toEqual({ scale: 2, x: 0, y: -300 });
+    expect(rest).toEqual({ dx: 0, dy: -200 });
+    // At the edge already, all of it goes on; inside the edges, none.
+    expect(panWithRest(view, 0, -40, pane, pane).rest).toEqual({ dx: 0, dy: -40 });
+    expect(panWithRest(view, 0, 40, pane, pane)).toEqual({ view: { scale: 2, x: 0, y: -260 }, rest: { dx: 0, dy: 0 } });
+    // Sideways too.
+    expect(panWithRest({ scale: 2, x: 400, y: 0 }, 30, 0, pane, pane).rest).toEqual({ dx: 30, dy: 0 });
   });
 
   it('a gesture\'s scale is from its start; nonsense asks for nothing', () => {
@@ -108,13 +121,24 @@ describe('the card zoom (super/ZoomPane.tsx)', () => {
   const pane = read('dashboard/src/components/sleepy/super/ZoomPane.tsx');
   const card = read('dashboard/src/components/sleepy/super/SuperContainer.tsx');
   it('zooms in place 100-500 %, a plain wheel left to the content at fit, and owns its pinch', () => {
-    expect(pane).toMatch(/usePanZoom\(\{ stageRef, content, stage, minScale: MIN_SCALE, maxScale: MAX_SCALE, wheel: 'pinch', fit: FIT \}\)/);
+    expect(pane).toMatch(/usePanZoom\(\{ stageRef, content, stage, minScale: MIN_SCALE, maxScale: MAX_SCALE, wheel: 'pinch', fit: FIT, onPanRest \}\)/);
     expect(pane).toMatch(/const MIN_SCALE = 1;/);
     expect(pane).toMatch(/const MAX_SCALE = 5;/);
     // Only while it is in the owner's hands: a floating or parked pane leaves the pinch alone.
     expect(pane.match(/data-pinch-owner=\{interactive \? 'true' : undefined\}/g)?.length).toBe(1);
     // A bridge message counts only from a frame inside this pane.
     expect(pane).toMatch(/querySelectorAll\('iframe'\)\]\.find\(\(f\) => f\.contentWindow === event\.source\)/);
+  });
+  it('zoomed, the wheel pans and what the edges refuse scrolls the page under the pointer, in its own px', () => {
+    expect(pane).toMatch(/const frame = frameAt\(stageRef\.current, at\.x, at\.y\);/);
+    expect(pane).toMatch(/scrollMessage\(-rest\.dx \/ k, -rest\.dy \/ k, \(at\.x - r\.left\) \/ k, \(at\.y - r\.top\) \/ k\)/);
+    const hook = read('dashboard/src/components/layout/usePanZoom.ts');
+    expect(hook).toMatch(/if \(a\.kind === 'pan' && panRest\.current\)/);
+  });
+  it('cmd/ctrl + `+` `-` `0` zoom, zoom out and fit: from the window over the card and from inside the page', () => {
+    expect(pane).toMatch(/if \(m\.kind === 'key'\) \{ zoomKey\(m\.key\); return; \}/);
+    expect(pane).toMatch(/if \(!key \|\| !stageRef\.current\?\.matches\(':hover'\)\) return;/);
+    expect(pane).toMatch(/if \(key === 'fit'\) fit\(\);/);
   });
   it('wraps a picture, a page and a live browser shown large; a page served by a server gets Inspect', () => {
     expect(card).toMatch(/c\.kind === 'image' \|\| c\.kind === 'web' \|\| c\.kind === 'browser'/);

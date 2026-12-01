@@ -1,6 +1,6 @@
 /**
  * The Whiteboard page's per-machine memory (the explorer, the last board, each board's
- * viewport, the agent panel), kept where a relaunch cannot wipe it.
+ * viewport), kept where a relaunch cannot wipe it.
  *
  * localStorage alone is not enough: the desktop app picks a fresh loopback port every launch,
  * so the origin and its localStorage are new each time and every tab came back closed (owner,
@@ -107,7 +107,8 @@ export function flushWhiteboardPrefs(): void {
   for (const vault of hydrated.keys()) flush(vault);
 }
 
-if (typeof window !== 'undefined') window.addEventListener('pagehide', flushWhiteboardPrefs);
+// A stubbed window (render tests) may have no addEventListener: importing this must never throw.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pagehide', flushWhiteboardPrefs);
 
 /** Tests only: forget every project. */
 export function resetWhiteboardPrefsForTest(): void {
