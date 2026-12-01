@@ -1,0 +1,169 @@
+{
+  "memoryHash": "d31f0924a548d6faaf1a0760ca6230e01ae2482da053a5f7a80ac8bf9e1d3235",
+  "commit": "d12c2afc48b100962002de8b4af75a5a2d4ad2ac",
+  "verdict": "pass",
+  "at": "2026-12-01T09:06:49.642Z",
+  "setSha": "e8ba27c2560a8af35006cbefc8958d59f2f1b42f1e1cfe75a0157c9a5a348cee",
+  "reference": {
+    "version": "0.41.23",
+    "entrySha": "0b3b44960697d6259a40c4266de29c283c112a7f61bd2bf0b3c3b5aca8269153"
+  },
+  "digest": "8afa5c9c6e30290cc342187280e0b14daa6a2086a9641f493ca4f5c15b46c71f",
+  "kinds": {
+    "all": {
+      "cases": 52,
+      "mustArrive": 0,
+      "skillNamed": 0.0732,
+      "zeroRecall": 0,
+      "precision": null
+    },
+    "agenda": {
+      "cases": 3,
+      "mustArrive": 0,
+      "skillNamed": 0,
+      "zeroRecall": 0,
+      "precision": null
+    },
+    "quote": {
+      "cases": 3,
+      "mustArrive": 0,
+      "skillNamed": 0,
+      "zeroRecall": 0,
+      "precision": null
+    },
+    "card": {
+      "cases": 4,
+      "mustArrive": null,
+      "skillNamed": 0,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "voice": {
+      "cases": 3,
+      "mustArrive": null,
+      "skillNamed": null,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "telegram": {
+      "cases": 10,
+      "mustArrive": 0,
+      "skillNamed": 0,
+      "zeroRecall": 0,
+      "precision": null
+    },
+    "short": {
+      "cases": 13,
+      "mustArrive": 0,
+      "skillNamed": 0,
+      "zeroRecall": 0,
+      "precision": null
+    },
+    "entity": {
+      "cases": 6,
+      "mustArrive": null,
+      "skillNamed": 0.3333,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "skill": {
+      "cases": 41,
+      "mustArrive": null,
+      "skillNamed": 0.0732,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "rule": {
+      "cases": 4,
+      "mustArrive": null,
+      "skillNamed": null,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "long-session": {
+      "cases": 9,
+      "mustArrive": null,
+      "skillNamed": 0,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "peer": {
+      "cases": 3,
+      "mustArrive": null,
+      "skillNamed": 0,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "tr": {
+      "cases": 23,
+      "mustArrive": 0,
+      "skillNamed": 0.1,
+      "zeroRecall": 0,
+      "precision": null
+    },
+    "tr-ascii": {
+      "cases": 3,
+      "mustArrive": null,
+      "skillNamed": 0.3333,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "en": {
+      "cases": 5,
+      "mustArrive": null,
+      "skillNamed": 0,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "silence": {
+      "cases": 2,
+      "mustArrive": null,
+      "skillNamed": 0,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "machine": {
+      "cases": 13,
+      "mustArrive": null,
+      "skillNamed": 0,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "agent-search": {
+      "cases": 6,
+      "mustArrive": null,
+      "skillNamed": 0.5,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "owner": {
+      "cases": 18,
+      "mustArrive": 0,
+      "skillNamed": 0.1875,
+      "zeroRecall": 0,
+      "precision": null
+    },
+    "super": {
+      "cases": 17,
+      "mustArrive": 0,
+      "skillNamed": 0,
+      "zeroRecall": 0,
+      "precision": null
+    },
+    "child": {
+      "cases": 4,
+      "mustArrive": null,
+      "skillNamed": 0,
+      "zeroRecall": null,
+      "precision": null
+    },
+    "claude": {
+      "cases": 52,
+      "mustArrive": 0,
+      "skillNamed": 0.0732,
+      "zeroRecall": 0,
+      "precision": null
+    }
+  },
+  "spendUsd": 3.23
+}
