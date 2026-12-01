@@ -18,7 +18,7 @@ import { RefusedPath } from '../../scripts/memory-eval/bench/paths.js';
 import { buildIdentity, sealCase, validatePublicReceipt, writeCases, type Case, type Clone, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import {
   BuildRefused, InstalledChanged, ReplayLocked, assertInstalledUnchanged, buildOf, entryShaOf, gateHash, installedBuild, lockPath,
-  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, freezeWhenLines, frozenWhenLinesDir, whenLinesShaOf, type ReplayRow, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
+  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, freezeWhenLines, frozenWhenLinesDir, frozenWhenVaults, whenLinesShaOf, WhenLinesUnregistered, type ReplayRow, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
 } from '../../scripts/memory-eval/bench/replay.js';
 import { SURFACE_PROFILES, UnknownProfile, surfaceProfile, validateProfiles } from '../../scripts/memory-eval/bench/surface-env.js';
 import { WhenLinesNotFrozen, freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
@@ -445,6 +445,16 @@ describe('buildOf', () => {
   });
 });
 
+/** Freezes the exam's needed-when lines for acme-shop (registered, no store), as the gate requires. */
+function freezeAcme(store: string): void {
+  const home = join(root, 'freeze-home');
+  const live = join(root, 'projects', 'acme-shop-live');
+  mkdirSync(join(live, '_dream_context'), { recursive: true });
+  mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+  writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme-shop', path: live }] }));
+  freezeWhenLines(frozenWhenLinesDir(store), ['acme-shop'], { home });
+}
+
 describe('runGate', () => {
   it('runs the frozen train slice on both builds, interleaved, and writes both receipts bound to the candidate', async () => {
     const cand = fakeBuild('acme20', '0.41.24');
@@ -456,7 +466,10 @@ describe('runGate', () => {
     // Not frozen yet: refused before any spend.
     await expect(runGate({ candidate: 'unused', confirm: true, store, publicPath: pub, builds: { candidate: cand, reference: ref }, log: () => {} })).rejects.toThrow(WhenLinesNotFrozen);
     expect(existsSync(pub)).toBe(false);
-    mkdirSync(frozenWhenLinesDir(store), { recursive: true });
+    // A freeze that does not cover the slice's vault is refused too.
+    freezeWhenLines(frozenWhenLinesDir(store), [], { home: join(root, 'nohome') });
+    await expect(runGate({ candidate: 'unused', confirm: true, store, publicPath: pub, builds: { candidate: cand, reference: ref }, log: () => {} })).rejects.toThrow(/does not cover the slice vault\(s\) acme-shop/);
+    freezeAcme(store);
     const r = await runGate({
       candidate: 'unused', confirm: true, store, publicPath: pub, runs: 2, parallel: 2, builds: { candidate: cand, reference: ref },
       cloneOf: async () => clone(), replayOptions: { live: [], cloudConsent: () => null, models: null, realClaude: fakeClaude, freeBytes: () => 1e12 }, log: () => {},
@@ -481,7 +494,7 @@ describe('runGate', () => {
     writeCases(store, [mkCase()]);
     freezeGateSlice(store, ['acme-case-1'], { perCaseMs: 8000, parallel: 2 });
     writeBaseline(store, { version: 1, at: AT, setSha: sha256('set'), reference: { build: ref.id, identity: buildIdentity(ref), version: '0.41.23', entrySha: sha256('e') }, spread: {}, spreadRuns: 3, rows: [], notes: {} });
-    mkdirSync(frozenWhenLinesDir(store), { recursive: true });
+    freezeAcme(store);
     const gate = () => runGate({
       candidate: 'unused', confirm: true, store, publicPath: join(root, 'R.json'), runs: 2, parallel: 2, builds: { candidate: cand, reference: ref },
       cloneOf: async () => clone(), replayOptions: { live: [], cloudConsent: () => null, models: null, realClaude: fakeClaude, freeBytes: () => 1e12 }, log: () => {},
@@ -561,8 +574,21 @@ describe('carryWhenLines', () => {
     writeFileSync(liveFile, v1);
     const frozen = join(root, 'store-x', 'when-lines');
     expect(whenLinesShaOf(frozen)).toBeNull();
-    const sha1 = freezeWhenLines(frozen, ['acme-shop', 'acme-shop', 'not-registered'], { home });
-    expect(readdirSync(frozen)).toEqual(['acme-shop.jsonl']);
+    // A vault missing from the live registry refuses the whole freeze, before anything is written.
+    expect(() => freezeWhenLines(frozen, ['acme-shop', 'not-registered'], { home })).toThrow(WhenLinesUnregistered);
+    expect(whenLinesShaOf(frozen)).toBeNull();
+    // A registered vault with no store is recorded as such, told apart from one never frozen.
+    const bare = join(root, 'projects', 'acme-bare');
+    mkdirSync(join(bare, '_dream_context'), { recursive: true });
+    writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme-shop', path: live }, { name: 'acme-bare', path: bare }] }));
+    const f1 = freezeWhenLines(frozen, ['acme-shop', 'acme-shop', 'acme-bare'], { home });
+    const sha1 = f1.sha;
+    expect(f1.vaults).toEqual({ 'acme-bare': 'no-store', 'acme-shop': 'frozen' });
+    expect(frozenWhenVaults(frozen)).toEqual(f1.vaults);
+    expect(readdirSync(frozen).sort()).toEqual(['acme-shop.jsonl', 'manifest.json']);
+    // A stray file the judge never reads does not move the sha.
+    writeFileSync(join(frozen, 'stale-vault.jsonl'), 'x\n');
+    expect(whenLinesShaOf(frozen)).toBe(sha1);
     // Sleep rewrites the live store: the frozen copy and its sha do not move.
     writeFileSync(liveFile, v1 + `${JSON.stringify({ docKey: 'knowledge/cart', hash: 'def', lines: ['Cart totals with coupons'], at: AT })}\n`);
     expect(whenLinesShaOf(frozen)).toBe(sha1);
@@ -573,6 +599,10 @@ describe('carryWhenLines', () => {
     expect(readFileSync(join(scratch, '.dreamcontext', 'when-lines', `${vaultIdOf(brain)}.jsonl`), 'utf-8')).toBe(v1);
     expect(carryWhenLines('not-registered', brain, join(root, 'scratch-2'), { home, frozen })).toBe(false);
     // A re-freeze takes the new content and changes the sha.
-    expect(freezeWhenLines(frozen, ['acme-shop'], { home })).not.toBe(sha1);
+    const f2 = freezeWhenLines(frozen, ['acme-shop'], { home });
+    expect(f2.sha).not.toBe(sha1);
+    // The new freeze replaces the old one whole: the stray and the dropped vault's state are gone.
+    expect(readdirSync(frozen).sort()).toEqual(['acme-shop.jsonl', 'manifest.json']);
+    expect(frozenWhenVaults(frozen)).toEqual({ 'acme-shop': 'frozen' });
   });
 });

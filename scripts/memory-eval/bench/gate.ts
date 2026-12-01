@@ -34,7 +34,7 @@ import {
   type Build, type Case, type KindName, type PublicReceipt, type ReceiptKind, type ScoreRow, type TurnClone,
 } from './schema.js';
 import {
-  TURN_MAX_USD, buildOf, entryShaOf, freezeWhenLines, frozenWhenLinesDir, packageVersion, pinnedBuild, replayRuns, rootOfBuild, whenLinesShaOf,
+  TURN_MAX_USD, buildOf, entryShaOf, freezeWhenLines, frozenWhenLinesDir, frozenWhenVaults, packageVersion, pinnedBuild, replayRuns, rootOfBuild, whenLinesShaOf,
   type ReplayOptions, type ReplayRow,
 } from './replay.js';
 import { kindsOf, scoreBuild, unpaired } from './score.js';
@@ -187,7 +187,12 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
   // change), and binds its sha into the private receipt.
   const whenDir = frozenWhenLinesDir(store);
   const whenSha = whenLinesShaOf(whenDir);
-  if (!whenSha) throw new WhenLinesNotFrozen(`${whenDir} does not exist: freeze the needed-when lines first (gate.ts --freeze-when-lines).`);
+  if (!whenSha) throw new WhenLinesNotFrozen(`${whenDir} holds no freeze: freeze the needed-when lines first (gate.ts --freeze-when-lines).`);
+  // Every slice vault must be in the freeze (frozen, or recorded as having no store): a vault the slice
+  // gained after the freeze would otherwise be judged without its lines, silently.
+  const frozenVaults = frozenWhenVaults(whenDir) ?? {};
+  const unfrozen = [...new Set(slice.map((c) => c.vault))].filter((v) => !(v in frozenVaults));
+  if (unfrozen.length) throw new WhenLinesNotFrozen(`the needed-when freeze does not cover the slice vault(s) ${unfrozen.join(', ')}: freeze again (gate.ts --freeze-when-lines).`);
   // Pinned judge answers (shim step 7), one folder per frozen exam: a new set or a new freeze samples afresh.
   const pinned = join(store, 'judge-pinned', `${setSha.slice(0, 16)}-${whenSha.slice(0, 16)}`);
   const sliceFile = readGateSliceFile(store);
@@ -280,8 +285,9 @@ async function main(): Promise<void> {
   if (a.has('freeze-when-lines')) {
     const train = readCases(store, { half: 'train', caller: 'gate-freeze' });
     const vaults = readGateSlice(store, train).map((c) => c.vault);
-    const sha = freezeWhenLines(frozenWhenLinesDir(store), vaults);
-    console.log(`needed-when lines frozen for ${new Set(vaults).size} vault(s): sha ${sha?.slice(0, 16)} -> ${frozenWhenLinesDir(store)} (pinned judge answers start afresh under this sha)`);
+    const f = freezeWhenLines(frozenWhenLinesDir(store), vaults);
+    for (const [v, st] of Object.entries(f.vaults)) console.log(`  ${v}: ${st === 'frozen' ? 'frozen' : 'NO STORE (its cases judge without needed-when lines, as live)'}`);
+    console.log(`needed-when lines frozen: sha ${f.sha.slice(0, 16)} -> ${frozenWhenLinesDir(store)} (pinned judge answers start afresh under this sha)`);
     return;
   }
   const candidate = a.str('candidate');

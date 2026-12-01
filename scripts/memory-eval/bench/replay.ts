@@ -316,9 +316,17 @@ function liveWhenLinesText(vault: string, home: string): string | null {
   return null;
 }
 
-/** The exam's frozen needed-when copies: `<store>/when-lines/`, one `<vault>.jsonl` per vault. */
+/**
+ * The exam's frozen needed-when copies: `<store>/when-lines/`, one `<vault>.jsonl` per vault that had a
+ * store, and `manifest.json` naming EVERY vault frozen with its state (`frozen` or `no-store`), so a
+ * vault with no store is told apart from one never frozen.
+ */
 export const frozenWhenLinesDir = (store: string): string => join(store, 'when-lines');
 const frozenWhenFile = (dir: string, vault: string): string => join(dir, `${safe(vault)}.jsonl`);
+const WHEN_MANIFEST = 'manifest.json';
+export type FrozenWhenState = 'frozen' | 'no-store';
+
+export class WhenLinesUnregistered extends Error {}
 
 function readFrozenWhenLines(dir: string, vault: string): string | null {
   const p = frozenWhenFile(dir, vault);
@@ -326,26 +334,45 @@ function readFrozenWhenLines(dir: string, vault: string): string | null {
   return null;
 }
 
-/**
- * Freezes the live needed-when store of each vault into the exam (`<dir>/<vault>.jsonl`, 0600), replacing
- * the earlier copy; a vault with no live store gets none. Returns the frozen set's sha (whenLinesShaOf).
- */
-export function freezeWhenLines(dir: string, vaults: readonly string[], o: { home?: string } = {}): string {
-  const home = o.home ?? realHome();
-  mkdir0700(dir);
-  for (const v of [...new Set(vaults)]) {
-    const text = liveWhenLinesText(v, home);
-    const dst = frozenWhenFile(dir, v);
-    if (text) write0600(dst, text); else rmSync(dst, { force: true });
-  }
-  return whenLinesShaOf(dir);
+/** The frozen vaults and their states; null when nothing was frozen (no folder or no manifest). */
+export function frozenWhenVaults(dir: string): Record<string, FrozenWhenState> | null {
+  try {
+    const m = JSON.parse(readFileSync(join(dir, WHEN_MANIFEST), 'utf-8')) as { vaults?: Record<string, FrozenWhenState> };
+    return m && typeof m.vaults === 'object' && m.vaults ? m.vaults : null;
+  } catch { return null; }
 }
 
-/** sha256 over the sorted names and contents of the frozen copies; null when the folder does not exist. */
+/**
+ * Freezes the live needed-when store of each vault into the exam (`<dir>/<vault>.jsonl`, 0600) and writes
+ * the manifest, replacing the earlier freeze whole (a copy of a vault no longer named is removed). A vault
+ * missing from the live registry refuses the whole freeze before anything is written (its earlier copy is
+ * never lost to a brief unregistration). Returns the states and the frozen set's sha (whenLinesShaOf).
+ */
+export function freezeWhenLines(dir: string, vaults: readonly string[], o: { home?: string } = {}): { sha: string; vaults: Record<string, FrozenWhenState> } {
+  const home = o.home ?? realHome();
+  const names = [...new Set(vaults)].sort();
+  const unregistered = names.filter((v) => !liveContextRoot(v, home));
+  if (unregistered.length) throw new WhenLinesUnregistered(`not in the live vault registry, nothing frozen: ${unregistered.join(', ')}`);
+  mkdir0700(dir);
+  const states: Record<string, FrozenWhenState> = {};
+  for (const v of names) {
+    const text = liveWhenLinesText(v, home);
+    if (text) { write0600(frozenWhenFile(dir, v), text); states[v] = 'frozen'; } else { rmSync(frozenWhenFile(dir, v), { force: true }); states[v] = 'no-store'; }
+  }
+  const keep = new Set(names.map((v) => `${safe(v)}.jsonl`));
+  for (const n of readdirSync(dir)) if (n.endsWith('.jsonl') && !keep.has(n)) rmSync(join(dir, n), { force: true });
+  write0600(join(dir, WHEN_MANIFEST), JSON.stringify({ version: 1, at: new Date().toISOString(), vaults: states }, null, 2) + '\n');
+  return { sha: whenLinesShaOf(dir)!, vaults: states };
+}
+
+/**
+ * sha256 over the manifest's vaults, their states and the content of each frozen copy (only what the
+ * judge can read); null when nothing was frozen.
+ */
 export function whenLinesShaOf(dir: string): string | null {
-  if (!existsSync(dir)) return null;
-  const names = readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort();
-  return sha256(names.map((n) => `${n}\u0000${sha256(readFileSync(join(dir, n), 'utf-8'))}`).join('\n'));
+  const vaults = frozenWhenVaults(dir);
+  if (!vaults) return null;
+  return sha256(Object.keys(vaults).sort().map((v) => `${v}\u0000${vaults[v]}\u0000${vaults[v] === 'frozen' ? sha256(readFrozenWhenLines(dir, v) ?? '') : ''}`).join('\n'));
 }
 
 /** One read of each vault's live store per process, so every row of a run meets the same lines. */
@@ -617,7 +644,7 @@ export interface ReplayRow {
   refusedCalls: number;
   /** Of shimCalls: answers served from another build's identical call (--reuse); absent = none. */
   reusedCalls?: number;
-  /** sha256 (16 hex) of each forwarded model call's prompt on the measured turn, in call order; absent = none recorded. */
+  /** sha256 (16 hex) of each forwarded model call's argv and prompt on the measured turn (the pin key's input), in call order; absent = none recorded. */
   judgeInputShas?: string[];
   /**
    * Where the row's wall time went (ms): clone = the case's turn-time clone (first row of a case only),
@@ -828,7 +855,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     row.shimCalls = records.filter((x) => x.outcome !== 'refused').length;
     // What the judge read, by sha: two rows with the same shas had the same judge input (1 Dec: this
     // answered in minutes what a gate red took a day to trace).
-    row.judgeInputShas = records.filter((x) => x.outcome !== 'refused').map((x) => sha256(x.prompt).slice(0, 16));
+    row.judgeInputShas = records.filter((x) => x.outcome !== 'refused').map((x) => sha256(`${JSON.stringify(x.argv)}\u0000${x.prompt}`).slice(0, 16));
     const reused = records.filter((x) => (x as { reused?: boolean }).reused === true).length;
     if (reused) row.reusedCalls = reused;
     const d = parseDelivery(turn.stdout, records, { exit: turn.code, ms: turn.ms, timedOut: turn.timedOut, shape, vault: c.vault, stderr: turn.stderr, topic, silentOk, inputBytes: promptInputBytes(c, c.raw, cwd) });
