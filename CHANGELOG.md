@@ -9,7 +9,7 @@ The last npm release: dreamcontext now ships only as the Mac app (Apple Silicon)
 - **From npm to the app.** On a Mac where the app is installed in Applications and has been opened once, the `dreamcontext` command from npm hands every call to the app's own CLI, so your terminal and hooks keep working with no change. Until then, it says once a day, in a terminal only, where to download the app: https://github.com/meanllbrl/dreamcontext/releases/latest/download/dreamcontext-beta_aarch64.dmg
 - **The app keeps its own CLI.** An npm copy that is newer or older never replaces the app's bundled CLI, and the app no longer looks at npm for updates; it updates itself.
 - **Install.** The install script opens the DMG download on an Apple Silicon Mac instead of installing Node.js and npm. Windows, Linux and Intel Macs are not available yet; there it still installs this last npm CLI, which gets no more updates. A scripted install on a Mac (CI, SSH) can ask for that npm CLI with `DREAMCONTEXT_INSTALL_NPM=1`.
-- **Rosetta.** An Apple Silicon Mac running an Intel Node still counts as Apple Silicon: it gets the move note, and `dreamcontext app install` fetches the Apple Silicon app.
+- **Rosetta.** An Apple Silicon Mac running an Intel Node still counts as Apple Silicon and gets the move note.
 
 ## [0.50.0] - 2026-12-01
 

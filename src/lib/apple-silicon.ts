@@ -1,5 +1,5 @@
 // Is this Mac's HARDWARE Apple Silicon? The Mac app ships for Apple Silicon only, so whatever picks
-// the app (the npm bridge's move note, `dreamcontext app install`'s asset) asks the hardware, not
+// the app (the npm bridge's move note) asks the hardware, not
 // this process: an x64 Node under Rosetta (an Intel Homebrew carried over by Migration Assistant)
 // reports process.arch 'x64' on an Apple Silicon Mac. install.sh asks the same question with the
 // same sysctl (is_apple_silicon_mac). Never throws: any doubt is "no".

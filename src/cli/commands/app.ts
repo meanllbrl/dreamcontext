@@ -19,7 +19,6 @@ import { compareVersions } from '../../lib/version-check.js';
 import { acquireFileLock, releaseFileLock } from '../../lib/file-lock.js';
 import { verifyMinisign } from '../../lib/minisign-pubkey.js';
 import { isUpdateChannel, readUpdateChannel, setUpdateChannel, updateChannelPath } from '../../lib/update-channel.js';
-import { isAppleSiliconMac, macHardwareIsArm64 } from '../../lib/apple-silicon.js';
 import {
   clearAppUpdateAvailable, downloadStagingRoot, downloadWindowsSetup, isWindowsAppRunning, pendingAppUpdate, readWindowsInstall,
   recordAppUpdateAvailable, runWindowsSetup, WIN_SETUP_ASSET,
@@ -61,13 +60,10 @@ export interface Platform {
 export function detectPlatform(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
-  hwArm64: () => boolean = macHardwareIsArm64,
 ): Platform {
   const os: Platform['os'] =
     platform === 'darwin' ? 'darwin' : platform === 'win32' ? 'win32' : platform === 'linux' ? 'linux' : 'other';
-  // The app's asset follows the Mac's hardware: an x64 Node under Rosetta on Apple Silicon gets aarch64.
-  const a: Platform['arch'] = isAppleSiliconMac(platform, arch, hwArm64) || arch === 'arm64'
-    ? 'aarch64' : arch === 'x64' ? 'x86_64' : 'other';
+  const a: Platform['arch'] = arch === 'arm64' ? 'aarch64' : arch === 'x64' ? 'x86_64' : 'other';
   return { os, arch: a };
 }
 

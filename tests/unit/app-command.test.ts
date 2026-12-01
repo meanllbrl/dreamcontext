@@ -94,11 +94,8 @@ describe('detectPlatform', () => {
   it('maps arm64 → aarch64 on darwin', () => {
     expect(detectPlatform('darwin', 'arm64')).toEqual({ os: 'darwin', arch: 'aarch64' });
   });
-  it('maps x64 → x86_64 on an Intel Mac', () => {
-    expect(detectPlatform('darwin', 'x64', () => false)).toEqual({ os: 'darwin', arch: 'x86_64' });
-  });
-  it('an x64 Node under Rosetta on Apple Silicon gets the aarch64 app', () => {
-    expect(detectPlatform('darwin', 'x64', () => true)).toEqual({ os: 'darwin', arch: 'aarch64' });
+  it('maps x64 → x86_64', () => {
+    expect(detectPlatform('darwin', 'x64')).toEqual({ os: 'darwin', arch: 'x86_64' });
   });
   it('classifies windows/linux/other', () => {
     expect(detectPlatform('win32', 'x64').os).toBe('win32');
