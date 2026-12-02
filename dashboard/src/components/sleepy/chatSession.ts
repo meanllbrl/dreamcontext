@@ -546,6 +546,12 @@ export interface ChatSession {
    *  from the model at every read, so it cannot outlive the runs; only teammates (a poll the pane
    *  owns) arrive through {@link ChatSession.setAgentsWorking}. */
   readonly agentsWorking: boolean;
+  /** Work of THIS process that runs on after its turn: a sub-agent, a headless teammate or a
+   *  background shell. A restart in place (a mode change, an account move) waits for it as it
+   *  waits for the turn: the new process does not inherit it, the old one is ended with it
+   *  inside (field 2026-12-02: `super update --mode develop` restarted two children at their
+   *  turn's end, their background builders and reviewers died, both read done, then gone). */
+  readonly backgroundWork: boolean;
   /** Not on screen: garaged, or its pane's overlay folded (AgentSurface's placement pass sets it).
    *  Turning it OFF fires the subscribers once, so a pane that held its renders while hidden
    *  (chat/hiddenRenderGate.ts) catches up before it paints. */
@@ -985,6 +991,14 @@ export const CONNECT_TIMEOUT_MS = 15000;
 export const STABLE_OPEN_MS = 5000;
 /** A CONNECTING attempt older than this is given up on when the owner taps for a reconnect. */
 export const HUNG_ATTEMPT_MS = 3000;
+
+/** A restart in place of this chat must wait: a turn runs, a card waits, or background work of
+ *  its process runs on (`backgroundWork`). THE one gate of every window restart that waits for
+ *  a boundary (a mode change, an account move, a sign-in change), so none ends a process that
+ *  still holds a sub-agent or a shell. */
+export function restartWaits(chat: Pick<ChatSession, 'busy' | 'asking' | 'backgroundWork'>): boolean {
+  return chat.busy || chat.asking || chat.backgroundWork;
+}
 
 /** The server's `_meta/reattached` frame (agent-chat.ts), or null for anything else. Its
  *  `_meta/turn_state` frame reads the same way: the server's word that nothing is running,
@@ -1475,6 +1489,9 @@ export function createChatSession(
     // stays idle — it is genuinely waiting for the user).
     busy: serverSubmitsPrompt, asking: false, attention: false, minimized: false, seen: false,
     get agentsWorking() { return teammatesWorking || agentRunRunning(conv.subAgents); },
+    // An exited process holds nothing any more: a run its exit never settled is no wait (a
+    // queued restart must still happen once it is gone).
+    get backgroundWork() { return !conv.exited && (teammatesWorking || conv.subAgents.some((r) => r.status === 'running')); },
     superChild: false,
     capabilities: [],
     model,
@@ -3258,15 +3275,13 @@ export function createChatSession(
   function setParkHandler(fn: ParkHandler | null): void { parkHandler = fn; }
   function hasLiveWork(): boolean {
     // Queued composer rows (a paused queue included) die with the process: they count as work.
-    return session.busy || session.asking || session.agentsWorking
-      || conv.queued.length > 0
-      || conv.subAgents.some((r) => r.status === 'running');
+    return session.busy || session.asking || session.backgroundWork || conv.queued.length > 0;
   }
   /** Why a park is refused. A waiting composer row is no background job: said as what it is. */
   function liveWorkError(): 'asking' | 'busy' | 'background' | 'queued' {
     if (session.asking) return 'asking';
     if (session.busy) return 'busy';
-    return session.agentsWorking || conv.subAgents.some((r) => r.status === 'running') ? 'background' : 'queued';
+    return session.backgroundWork ? 'background' : 'queued';
   }
   function runPark(req: { id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean }): void {
     let verdict: ParkVerdict;

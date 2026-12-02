@@ -16,7 +16,7 @@ import {
   createSession, currentZoom,
   type Capabilities, type Session, type SessionKind,
 } from './agentSession';
-import { FOCUS_FRAME_THROTTLE_MS, bindCrewTicket, carryChatModelPick, createChatSession, noteChatModelPick, type ChatSession, type ParkVerdict, type SuperSignal } from './chatSession';
+import { FOCUS_FRAME_THROTTLE_MS, bindCrewTicket, carryChatModelPick, createChatSession, noteChatModelPick, restartWaits, type ChatSession, type ParkVerdict, type SuperSignal } from './chatSession';
 import { publishSuperEventContext, publishSuperQuestions, publishSuperStage, slotCardItems, slotCardKey } from './super/superJobsStore';
 import { bringPatch, reopenBody, type KnownCard } from '../../lib/turnCards';
 import { usePhoneSuperQuestions } from './super/usePhoneSuperQuestions';
@@ -1213,7 +1213,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       if (!changed) return;
       if (!noticed) { noticed = true; noteAuthChange(changed.identity, changed.loggedIn, 0); }
       if (!changed.restart || cs.getModel().exited) { stop(); return; }
-      if (cs.busy || cs.asking) return;  // wait for the turn boundary
+      if (restartWaits(cs)) return;  // wait for the turn boundary and its background work
       stop();
       noteAuthChange(changed.identity, changed.loggedIn, 1);
       // The OTHER watcher that restarts through the same mechanism. Traced for the same
@@ -1300,6 +1300,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // turn genuinely IS running (a steer landed mid-turn) we still wait for it, because it
       // was authorized by the old credentials and is allowed to finish on them.
       if (move.turnInFlight && (cs.busy || cs.asking)) return;
+      // Background work (a sub-agent, a shell) dies with this process: the move waits for it,
+      // as the server's own move does (`serverMovesSoon`). Its end is an applied event, so the
+      // roster's last change lets the move through.
+      if (cs.backgroundWork) return;
       stop();
       // The watcher's decision to restart, recorded BEFORE the restart runs — so a trace that
       // ends in an orphan shows whether auto-switch was what triggered the respawn at all.
@@ -3812,13 +3816,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (!cs || cs.kind !== 'chat') return;
     const chat = cs as ChatSession;
     if ((chat.getModel().activeAccountId || chat.accountId) === accountId) return;  // picking the account you are on is not a restart
-    if (chat.busy || chat.asking) {
+    if (restartWaits(chat)) {
       // Not silently dropped and not a mid-turn kill: the notice says the move is queued, and
       // `armAccountSwitch` is not involved — this is a deliberate user action, so it waits
-      // here for the boundary the same way.
+      // here for the boundary the same way (its background work included).
       const off = chat.subscribe(() => {
         if (sessions.current.get(chat.id) !== chat) { off(); return; }
-        if (chat.busy || chat.asking) return;
+        if (restartWaits(chat)) return;
         off();
         resumeChatRef.current?.(chat, undefined, accountId);
       });
@@ -3942,12 +3946,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     focus: (sid, paneId) => { if (home) showWindow(home); setExpanded(true); selectTab(paneId, sid); },
     setMode: (sid, mode) => {
       const chat = sessions.current.get(sid) as ChatSession | undefined;
-      if (!chat || !(chat.busy || chat.asking)) { changeChatModeRef.current(sid, mode); return 'now'; }
-      // Never mid-turn: the agent that asked is usually the one running this turn. The
-      // respawn waits for the boundary, the way an account move does.
+      if (!chat || !restartWaits(chat)) { changeChatModeRef.current(sid, mode); return 'now'; }
+      // Never mid-turn, never over background work: the agent that asked is usually the one
+      // running this turn, and a Super's `super update --mode` lands on a child whose builders
+      // or reviewers run in the background (field 2026-12-02). The respawn waits for the
+      // boundary, the way an account move does.
       const off = chat.subscribe(() => {
         if (sessions.current.get(chat.id) !== chat) { off(); return; }
-        if (chat.busy || chat.asking) return;
+        if (restartWaits(chat)) return;
         off();
         changeChatModeRef.current(chat.id, mode);
       });

@@ -55,6 +55,7 @@ export function createTranscriptSession(
     asking: false,
     attention: false,
     agentsWorking: false,
+    backgroundWork: false,
     minimized: false,
     seen: false,
     capabilities: [],

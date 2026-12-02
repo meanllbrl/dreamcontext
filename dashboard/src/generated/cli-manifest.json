@@ -5076,7 +5076,7 @@
     },
     {
       "path": "super update",
-      "desc": "Change a RUNNING child's mode, model or effort (the window's own switches; a mode change restarts it on the same conversation once its turn ends); recorded for `super resume`",
+      "desc": "Change a RUNNING child's mode, model or effort (the window's own switches; a mode change restarts it on the same conversation once its turn and its background work end); recorded for `super resume`",
       "args": [
         "<child>"
       ],
