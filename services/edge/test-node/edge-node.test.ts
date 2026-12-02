@@ -54,7 +54,7 @@ describe('G8 / AC12: the Worker reads no cookie and logs nothing', () => {
 
   it('only lease.ts calls the Cloudflare write functions (G1)', () => {
     for (const f of files.filter((x) => x !== 'lease.ts' && x !== 'cf.ts')) {
-      expect(src(`src/${f}`), f).not.toMatch(/\b(createTunnel|createCname|deleteRecord|deleteTunnel)\b/);
+      expect(src(`src/${f}`), f).not.toMatch(/\b(createTunnel|createCname|deleteRecord|deleteTunnel|dnsBatch)\b/);
     }
   });
 });
@@ -96,6 +96,27 @@ describe('AC20: setup-park never prints, logs or writes the park secret', () => 
     expect(again.tunnels).toHaveLength(1);
     expect(again.records).toHaveLength(1);
     expect([...out, ...printed].join('\n')).not.toContain(park.secret);
+  });
+
+  it('adds the *.zone cache-bypass rule once, keeping the zone\'s other cache rules (D18)', async () => {
+    const other = { id: 'r1', ref: 'owner_rule', description: 'owner', expression: '(http.host eq "x")', action: 'set_cache_settings', action_parameters: { cache: true }, enabled: true };
+    await fakeCf(new Request('https://fake-cf.test/client/v4/zones/zone-test/rulesets/phases/http_request_cache_settings/entrypoint', {
+      method: 'PUT', headers: { Authorization: 'Bearer test-token' }, body: JSON.stringify({ rules: [other] }),
+    }));
+    const out: string[] = [];
+    expect(await parkMain([], { env, fetchImpl: fakeFetch, out: (s: string) => out.push(s) })).toBe(0);
+    expect(await parkMain([], { env, fetchImpl: fakeFetch, out: (s: string) => out.push(s) })).toBe(0);
+    const state = await (await fakeCf(new Request('https://fake-cf.test/__state'))).json() as { cacheRules: Array<Record<string, unknown>> };
+    expect(state.cacheRules).toHaveLength(2);
+    expect(state.cacheRules[0]).toMatchObject({ ref: 'owner_rule' });
+    expect(state.cacheRules[1]).toMatchObject({ ref: 'dc_hosts_cache_bypass', expression: '(ends_with(http.host, ".dreamcontext.app"))', action: 'set_cache_settings', action_parameters: { cache: false } });
+    expect(out.join('')).toContain('cache bypass exists');
+  });
+
+  it('creates the cache rule in a zone that has none yet (entrypoint 404)', async () => {
+    expect(await parkMain([], { env, fetchImpl: fakeFetch, out: () => undefined })).toBe(0);
+    const state = await (await fakeCf(new Request('https://fake-cf.test/__state'))).json() as { cacheRules: Array<Record<string, unknown>> };
+    expect(state.cacheRules?.map((r) => r.ref)).toEqual(['dc_hosts_cache_bypass']);
   });
 
   it('the script has no way to write a file', () => {

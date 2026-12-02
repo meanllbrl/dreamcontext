@@ -26,6 +26,14 @@ ZONE_NAME = "dreamcontext.app"
 ZONE_ID = "b53770fdd5beab8238e495214fc7d4bd"
 ACCOUNT_ID = "b1c843e72bf32576338807ccbb88c9ab"
 MIN_CLIENT_VERSION = "0.41.0"
+# D11: the zone holds 200 records. Base hands-free records and App host records are two pools,
+# counted from the edge's own lease_hosts rows; 10 stay free for the park wildcard and operations.
+# Changing one is a redeploy, no new code.
+LIVE_LEASES_FULL = "150"
+APP_HOSTS_FULL = "40"
+APP_HOSTS_PER_SLUG = "10"
+APP_HOSTS_PER_NET = "10"
+HOST_UPDATES_PER_SLUG_DAY = "200"
 
 [[d1_databases]]
 binding = "DB"

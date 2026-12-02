@@ -1,8 +1,9 @@
 /**
  * dc-edge: the dreamcontext.app edge Worker. Gives each Mac, without an account, a permanent
- * `<slug>.<zone>` address and leases it a Cloudflare tunnel only while hands-free is on; relays
- * a paired phone's signed wake to the Mac's standby socket. Our code is never in the traffic
- * path: the lease's CNAME points at the Mac's own tunnel.
+ * `<slug>.<zone>` address plus one `<slug>-<key>.<zone>` host per App it serves, and leases it a
+ * Cloudflare tunnel only while it wants one (hands-free on, or any App host); relays a paired
+ * phone's signed wake to the Mac's standby socket. Our code is never in the traffic path: the
+ * lease's CNAMEs point at the Mac's own tunnel.
  *
  * G8: the `Cookie` header is deleted before any handling; nothing logs an IP, a body or a token
  * (Workers Logs and tail are off in wrangler.toml); IP-keyed rows hold day-salted hashes only.
@@ -12,12 +13,12 @@ import { verifyMacCall, versionBelow } from './auth.js';
 import { MacBox } from './box.js';
 import { CfError } from './cf.js';
 import {
-  EDGE_API_VERSION, KID_RE, LIMITS, NONCE_RE, SIG_SKEW_S, SLUG_LENGTH, SLUG_RE, WAKE_FIELDS, wakeString, type EdgeErrorCode,
+  EDGE_API_VERSION, KID_RE, LEASE_ID_RE, LIMITS, NONCE_RE, SIG_SKEW_S, SLUG_LENGTH, SLUG_RE, WAKE_FIELDS, wakeString, type EdgeErrorCode,
 } from './contract.js';
 import { b64urlToBytes, isP256PublicJwk, safeEqual, verifyP256, type P256Jwk } from './crypto.js';
-import { clientIp, count, dayOf, hashClient, hit, netOf, nowS, peek, prune, takeNonce } from './db.js';
+import { clientIp, count, dayOf, hashClient, hit, netOf, nowS, peek, poolLimits, prune, takeNonce, unhit } from './db.js';
 import type { Env } from './env.js';
-import { LeaseRefused, deleteLease, leaseOf, liveLeaseCount, reapOrphans, writeLease } from './lease.js';
+import { LeaseRefused, deleteLease, hostCounts, liveLeaseCount, parseHostSet, reapOrphans, reconcileHosts, writeLease } from './lease.js';
 import { issueSlug } from './slug.js';
 
 export { MacBox };
@@ -105,24 +106,59 @@ async function signed(env: Env, req: Request, path: string): Promise<{ raw: stri
   return { raw, body, slug: v.slug, status: v.status, clientVersion: v.clientVersion };
 }
 
+/**
+ * The answer to a refused lease or reconcile. A pool refusal names its pool: the base pool is
+ * `503` on `POST /v1/lease` (as before App hosts) and `409` on a reconcile; the App pool is `409`;
+ * the per-net App ceiling is `429` like `liveLeasesPerNet`. A lost race is `429` (retry in 5 s).
+ */
+async function leaseFailure(env: Env, e: unknown, route: 'lease' | 'hosts'): Promise<Response> {
+  if (e instanceof LeaseRefused) {
+    if (e.code === 'edge_full') return fail(env, e.pool === 'base' && route === 'lease' ? 503 : 409, 'edge_full', { pool: e.pool });
+    if (e.code === 'rate_limited') return fail(env, 429, 'rate_limited', e.pool ? { pool: e.pool, retryAfter: 900 } : { retryAfter: 5 });
+    return fail(env, e.code === 'not_found' ? 404 : 400, e.code);
+  }
+  if (e instanceof CfError) return fail(env, 502, 'cf_error');
+  throw e;
+}
+
 async function lease(env: Env, req: Request): Promise<Response> {
   const s = await signed(env, req, '/v1/lease');
   if (s instanceof Response) return s;
   if (s.status === 'banned') return fail(env, 403, 'banned');
   if (s.status !== 'active') return fail(env, 404, 'unknown_slug');
   if (env.MIN_CLIENT_VERSION && versionBelow(s.clientVersion, env.MIN_CLIENT_VERSION)) return fail(env, 426, 'client_too_old');
-  const own = await leaseOf(env, s.slug);
-  if (!own && await liveLeaseCount(env) >= LIMITS.liveLeasesFull) return fail(env, 503, 'edge_full');
+  const set = parseHostSet(s.body, true, poolLimits(env).appHostsPerSlug);
+  if (!set) return fail(env, 400, 'bad_request');
   const net = await hashClient(env, netOf(clientIp(req), 'lease'));
   const onNet = await env.DB.prepare('SELECT COUNT(*) AS n FROM leases WHERE net = ?1 AND slug != ?2').bind(net, s.slug).first<{ n: number }>();
   if ((onNet?.n ?? 0) >= LIMITS.liveLeasesPerNet) return fail(env, 429, 'rate_limited', { retryAfter: 900 });
-  if (await hit(env, `lease:${s.slug}`, dayOf(), 86400) > LIMITS.leasesPerSlugDay) return fail(env, 429, 'rate_limited', { retryAfter: secondsToUtcMidnight() });
+  const day = dayOf();
+  if (await hit(env, `lease:${s.slug}`, day, 86400) > LIMITS.leasesPerSlugDay) return fail(env, 429, 'rate_limited', { retryAfter: secondsToUtcMidnight() });
   try {
-    return json(200, await writeLease(env, s.slug, net));
+    return json(200, await writeLease(env, s.slug, net, set));
   } catch (e) {
-    if (e instanceof LeaseRefused) return fail(env, e.code === 'rate_limited' ? 429 : 400, e.code, e.code === 'rate_limited' ? { retryAfter: 5 } : {});
-    if (e instanceof CfError) return fail(env, 502, 'cf_error');
-    throw e;
+    // A full pool spends no lease of the day: a Mac retrying every 60 s (D13) is not locked out once it frees.
+    if (e instanceof LeaseRefused && e.code === 'edge_full') await unhit(env, `lease:${s.slug}`, day);
+    return leaseFailure(env, e, 'lease');
+  }
+}
+
+/** `PUT /v1/lease/hosts` (signed): reconcile the live lease's records to exactly `{base, apps}`. */
+async function leaseHosts(env: Env, req: Request): Promise<Response> {
+  const s = await signed(env, req, '/v1/lease/hosts');
+  if (s instanceof Response) return s;
+  if (s.status === 'banned') return fail(env, 403, 'banned');
+  if (s.status !== 'active') return fail(env, 404, 'unknown_slug');
+  if (env.MIN_CLIENT_VERSION && versionBelow(s.clientVersion, env.MIN_CLIENT_VERSION)) return fail(env, 426, 'client_too_old');
+  const limits = poolLimits(env);
+  const leaseId = typeof s.body.leaseId === 'string' && LEASE_ID_RE.test(s.body.leaseId) ? s.body.leaseId : null;
+  const set = parseHostSet(s.body, null, limits.appHostsPerSlug);
+  if (!leaseId || !set) return fail(env, 400, 'bad_request');
+  if (await hit(env, `hosts:${s.slug}`, dayOf(), 86400) > limits.hostUpdatesPerSlugDay) return fail(env, 429, 'rate_limited', { retryAfter: secondsToUtcMidnight() });
+  try {
+    return json(200, { hosts: await reconcileHosts(env, s.slug, leaseId, set) });
+  } catch (e) {
+    return leaseFailure(env, e, 'hosts');
   }
 }
 
@@ -262,6 +298,8 @@ async function stats(env: Env, req: Request): Promise<Response> {
     day,
     counters: Object.fromEntries(rows.map((r) => [r.code, r.n])),
     liveLeases: await liveLeaseCount(env),
+    // D11: records held per pool (`hosts_full_base` / `hosts_full_apps` counters name each refusal).
+    hosts: await hostCounts(env),
     registrationsToday: await peek(env, 'register:global', day),
   });
 }
@@ -283,6 +321,7 @@ async function route(env: Env, req: Request): Promise<Response> {
   if (m === 'POST' && p === '/v1/register') return register(env, req);
   if (m === 'POST' && p === '/v1/lease') return lease(env, req);
   if (m === 'DELETE' && p === '/v1/lease') return unlease(env, req);
+  if (m === 'PUT' && p === '/v1/lease/hosts') return leaseHosts(env, req);
   if (m === 'POST' && p === '/v1/devices') return devices(env, req);
   if (m === 'POST' && p === '/v1/release') return release(env, req);
   if (m === 'GET' && p === '/v1/box') return box(env, req, url);

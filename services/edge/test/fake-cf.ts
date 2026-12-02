@@ -1,7 +1,12 @@
 /**
- * A fake Cloudflare API (tunnels + DNS records), run in Node as Miniflare's outbound service, so
- * every `fetch` the Worker makes to `https://fake-cf.test` lands here. Tests read and steer it
- * through `/__state`, `/__reset`, `/__fail`, `/__connect` and `/__seed`.
+ * A fake Cloudflare API (tunnels, DNS records with the batch call, the cache-rules entrypoint),
+ * run in Node as Miniflare's outbound service, so every `fetch` the Worker makes to
+ * `https://fake-cf.test` lands here. Tests read and steer it through `/__state`, `/__reset`,
+ * `/__fail`, `/__connect`, `/__seed` and `/__drop` (delete a record behind the edge's back).
+ *
+ * `callCount` counts every API call (control paths excluded): the subrequest budget tests (C1)
+ * assert on it. The batch call is one transaction, like Cloudflare's: a delete of an unknown id
+ * or a post onto a taken name fails the whole batch and changes nothing.
  *
  * Also exported as a plain handler for the setup-script tests and the local verify edge.
  */
@@ -9,18 +14,23 @@ export const FAKE_CF_HOST = 'fake-cf.test';
 
 interface Tunnel { id: string; name: string; secret: string; config_src: string; connections: Array<{ id: string }>; deleted: boolean; created_at: string }
 interface Rec { id: string; type: string; name: string; content: string; proxied: boolean; comment: string }
+interface CacheRule { ref?: string; description?: string; expression: string; action: string; action_parameters?: unknown }
 
 export interface FakeCfState {
   tunnels: Tunnel[];
   records: Rec[];
+  cacheRules: CacheRule[] | null;
   calls: Array<{ method: string; path: string; body?: unknown }>;
+  callCount: number;
   failures: Array<{ op: string; status: number }>;
 }
 
 let state: FakeCfState = fresh();
 let seq = 0;
 
-function fresh(): FakeCfState { return { tunnels: [], records: [], calls: [], failures: [] }; }
+function fresh(): FakeCfState { return { tunnels: [], records: [], cacheRules: null, calls: [], callCount: 0, failures: [] }; }
+
+const startsWith = (v: string, p: string | null): boolean => p === null || v.startsWith(p);
 
 const uuid = (): string => {
   seq++;
@@ -65,8 +75,13 @@ export async function fakeCf(req: Request): Promise<Response> {
     if (body.kind === 'record') state.records.push({ id: uuid(), type: 'CNAME', name: String(body.name), content: String(body.content ?? 'x'), proxied: true, comment: typeof body.comment === 'string' ? body.comment : 'seeded' });
     return ok(true);
   }
+  if (p === '/__drop') {
+    state.records = state.records.filter((r) => r.name !== body.name);
+    return ok(true);
+  }
 
   state.calls.push({ method: m, path: p, ...(text ? { body } : {}) });
+  state.callCount++;
   if (req.headers.get('Authorization') !== 'Bearer test-token') return err(403);
 
   let mm: RegExpExecArray | null;
@@ -97,8 +112,42 @@ export async function fakeCf(req: Request): Promise<Response> {
     return ok({ id: t.id });
   }
   if (m === 'GET' && /^\/client\/v4\/zones\/[^/]+\/dns_records$/.test(p)) {
-    const name = url.searchParams.get('name');
-    return ok(state.records.filter((r) => !name || r.name === name));
+    const f = takeFailure('dns_list'); if (f) return err(f);
+    const q = url.searchParams;
+    const name = q.get('name');
+    return ok(state.records.filter((r) => (!name || r.name === name)
+      && startsWith(r.name, q.get('name.startswith')) && startsWith(r.comment, q.get('comment.startswith'))));
+  }
+  if (m === 'POST' && /^\/client\/v4\/zones\/[^/]+\/dns_records\/batch$/.test(p)) {
+    const deletes = Array.isArray(body.deletes) ? body.deletes as Array<{ id?: unknown }> : [];
+    const posts = Array.isArray(body.posts) ? body.posts as Array<Record<string, unknown>> : [];
+    const f = takeFailure('dns_batch') ?? (posts.length ? takeFailure('dns_create') : null) ?? (deletes.length ? takeFailure('dns_delete') : null);
+    if (f) return err(f);
+    // One transaction: deletes, then posts; any bad item fails all of it.
+    const left = [...state.records];
+    const gone: Rec[] = [];
+    for (const d of deletes) {
+      const i = left.findIndex((r) => r.id === d.id);
+      if (i < 0) return err(404);
+      gone.push(...left.splice(i, 1));
+    }
+    const made: Rec[] = [];
+    for (const b of posts) {
+      if (left.some((r) => r.name === b.name)) return err(400);
+      const r: Rec = { id: uuid(), type: String(b.type), name: String(b.name), content: String(b.content), proxied: b.proxied === true, comment: String(b.comment ?? '') };
+      left.push(r);
+      made.push(r);
+    }
+    state.records = left;
+    return ok({ deletes: gone, patches: [], puts: [], posts: made });
+  }
+  if (/^\/client\/v4\/zones\/[^/]+\/rulesets\/phases\/http_request_cache_settings\/entrypoint$/.test(p)) {
+    if (m === 'GET') return state.cacheRules === null ? err(404) : ok({ id: 'cache-entry', phase: 'http_request_cache_settings', rules: state.cacheRules });
+    if (m === 'PUT') {
+      const f = takeFailure('cache_rules'); if (f) return err(f);
+      state.cacheRules = Array.isArray(body.rules) ? body.rules as CacheRule[] : [];
+      return ok({ id: 'cache-entry', phase: 'http_request_cache_settings', rules: state.cacheRules });
+    }
   }
   if (m === 'POST' && /^\/client\/v4\/zones\/[^/]+\/dns_records$/.test(p)) {
     const f = takeFailure('dns_create'); if (f) return err(f);
