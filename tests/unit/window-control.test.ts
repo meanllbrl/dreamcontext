@@ -178,7 +178,7 @@ describe('runWindowVerb (the surface half)', () => {
   it('a mode switch on a busy chat is deferred, and the same mode is not a restart', async () => {
     const r = await runWindowVerb(deps, 'mode', { mode: 'plan' });
     expect(deps.setMode).toHaveBeenCalledWith('a', 'plan');
-    expect(r).toMatchObject({ ok: true, result: { when: expect.stringContaining('background work') } });
+    expect(r).toMatchObject({ ok: true, result: { when: expect.stringContaining('background sub-agents') } });
     const same = await runWindowVerb(deps, 'mode', { tab: 'conv-b', mode: 'basic' });
     expect(same).toMatchObject({ ok: true, result: { unchanged: true } });
     expect(deps.setMode).toHaveBeenCalledTimes(1);

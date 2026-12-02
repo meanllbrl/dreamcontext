@@ -416,7 +416,7 @@ export function registerSuperCommand(program: Command): void {
       run('resume', { child, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), force: o.force === true, ...(o.full ? { full: true } : {}), ...(o.origin !== undefined ? { origin: o.origin } : {}) }));
 
   s.command('update <child>')
-    .description('Change a RUNNING child\'s mode, model or effort (the window\'s own switches; a mode change restarts it on the same conversation once its turn and its background work end); recorded for `super resume`')
+    .description('Change a RUNNING child\'s mode, model or effort (the window\'s own switches; a mode change restarts it on the same conversation once its turn and its background sub-agents end); recorded for `super resume`')
     .option('--mode <mode>', 'basic | plan | develop')
     .option('--model <id>', 'Model id or alias, from its next turn (the list: dreamcontext models)')
     .option('--effort <level>', 'low | medium | high | xhigh | max')

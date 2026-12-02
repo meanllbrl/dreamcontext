@@ -163,7 +163,7 @@ export async function runWindowVerb(deps: WindowVerbDeps, verb: string, args: Re
       result: {
         tab: t.tab,
         mode,
-        when: when === 'now' ? 'restarted now on the same conversation' : 'restarts on the same conversation once the current turn and its background work (sub-agents, shells) end',
+        when: when === 'now' ? 'restarted now on the same conversation' : 'restarts on the same conversation once the current turn and its background sub-agents end (a background shell does not hold it)',
       },
     };
   }
