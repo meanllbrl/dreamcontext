@@ -35,6 +35,7 @@ import {
   type DesignUse,
   type LibraryState,
   type MasterEntry,
+  type ThemeEntry,
 } from './design.js';
 import {
   PRESET_ATOMS,
@@ -50,7 +51,7 @@ import {
 import { WhiteboardValidationError } from './errors.js';
 import type { Whiteboard } from './format.js';
 import { boxesOverlap } from './layout.js';
-import { bumpVersion, elementBBox, liveElements, unionBBox, type BBox } from './ops.js';
+import { bumpVersion, elementBBox, liveElements, tombstone, unionBBox, type BBox } from './ops.js';
 import { boardSections, sectionOf, type BoardSection } from './sections.js';
 import { nextIndices } from './store.js';
 import { elementTag, makeWidgetElement, newElementId, randomInteger, widgetPayloadOf, type WhiteboardElement, type WidgetPayload } from './widgets.js';
@@ -300,10 +301,22 @@ export function inheritedKeys(design: BoardDesign, theme: DesignTheme): Set<stri
 
 const THEME_BOX = { w: 600, h: 1000 };
 
+/**
+ * T1: a board whose themes come from another board refuses every theme write, naming where the
+ * change goes instead (and how to take the themes back): an edit here would change nothing drawn.
+ */
+function assertOwnThemes(board: Whiteboard): void {
+  const src = designOf(board).themeSource;
+  if (!src) return;
+  throw new WhiteboardValidationError(`this board's themes come from '${src.slug}': change them there (dreamcontext whiteboard design token ${src.slug} key=value), or take them back with \`dreamcontext whiteboard design theme-source <board> --clear\``);
+}
+
 /** Upsert a theme by name (D10): the winning card is replaced in place; a new one goes to the theme section. */
 export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string | undefined, lang?: 'en' | 'tr'): { id: string; created: boolean } {
   if (!THEME_NAME_RE.test(theme.name)) throw new WhiteboardValidationError(`invalid theme name '${theme.name}'`);
+  if (theme.from !== undefined) throw new WhiteboardValidationError('a theme source is set with `design theme-source <board> --from <board>`, not with a theme file');
   check({ theme, ...(css !== undefined ? { css } : {}) });
+  assertOwnThemes(board);
   const existing = designOf(board).themes.get(theme.name);
   if (existing) {
     replaceAt(board, existing.id, (el, dc) => withDc(el, { ...dc, theme, ...(css !== undefined ? { css } : {}) }));
@@ -320,6 +333,7 @@ export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string |
  * it inherits again; a removed key on a theme with no `extends` leaves it undefined (reported).
  */
 export function setTokens(board: Whiteboard, name: string | undefined, pairs: readonly [string, string | null][]): { id: string; theme: string; missingBase: string[] } {
+  assertOwnThemes(board);
   const design = designOf(board);
   const target = name ?? design.defaultTheme;
   if (!target) throw new WhiteboardValidationError('this board has no theme yet: run `dreamcontext whiteboard design init <board>` or `design theme`');
@@ -345,6 +359,102 @@ export function setTokens(board: Whiteboard, name: string | undefined, pairs: re
     return withDc(el, { ...dc, theme });
   });
   return { id: entry.id, theme: target, missingBase };
+}
+
+// ─── theme source (T1) ──────────────────────────────────────────────────────
+
+/** The label a theme source card carries (its name; the board it names is `from`). */
+export const THEME_SOURCE_NAME = 'source';
+
+export interface ThemeSourcePlan {
+  from: string;
+  /** Why it cannot be set (self, a source that cannot be drawn, a chain or a cycle). Empty = it can. */
+  refused: string[];
+  /** This board's own themes, kept but not used while the source is set, each with the token keys that differ from the source's namesake. */
+  shadowed: { name: string; differs: string[]; inSource: boolean }[];
+}
+
+/**
+ * T1's check, pure: may `self` take its themes from `from` (as `library` is loaded)? One level,
+ * as masters (D6): a source that takes its own themes from a board is refused (a cycle when that
+ * board is `self`). Writes nothing.
+ */
+export function themeSourcePlan(board: Whiteboard, self: string, from: string, library: LibraryState): ThemeSourcePlan {
+  const refused: string[] = [];
+  const name = library.name ?? from;
+  if (from === self) refused.push(`a board cannot take its themes from itself (${from})`);
+  else if (library.state !== 'ok') {
+    refused.push(library.state === 'trashed' ? `board '${name}' (${from}) is in the trash: restore it first` : library.state === 'corrupt' ? `board '${name}' (${from}) does not parse` : `no board '${from}' (dreamcontext whiteboard list)`);
+  } else if (library.design.themeSource) {
+    const via = library.design.themeSource.slug;
+    refused.push(via === self
+      ? `'${name}' (${from}) takes its themes from this board: that would be a cycle. Keep the themes on one board and point the other at it`
+      : `'${name}' (${from}) takes its own themes from '${via}': point this board at '${via}' instead (a theme source is never followed further)`);
+  } else if (library.design.themes.size === 0) {
+    refused.push(`'${name}' (${from}) has no theme yet (dreamcontext whiteboard design theme ${from} <name> --file …)`);
+  }
+  const own = designOf(board).local.themes;
+  const theirs = library.state === 'ok' ? library.design.themes : new Map<string, ThemeEntry>();
+  const shadowed = [...own.values()].map((t) => {
+    const o = theirs.get(t.theme.name);
+    const a = t.theme.tokens ?? {};
+    const b = o?.theme.tokens ?? {};
+    const differs = o ? [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).sort() : [];
+    return { name: t.theme.name, differs, inSource: !!o };
+  });
+  return { from, refused, shadowed };
+}
+
+/**
+ * T1's write (the board's lock): the board's one theme source card names `from` (an existing one
+ * is re-pointed in place). The board's own theme cards stay as they are, unused while it is set.
+ */
+export function setThemeSource(board: Whiteboard, plan: ThemeSourcePlan, lang?: 'en' | 'tr'): { id: string; created: boolean; changed: boolean } {
+  if (plan.refused.length) throw new WhiteboardValidationError(`theme-source refused:\n- ${plan.refused.join('\n- ')}`);
+  const theme: DesignTheme = { name: THEME_SOURCE_NAME, tokens: {}, from: plan.from };
+  check({ theme });
+  const cur = designOf(board).themeSource;
+  if (cur) {
+    // Every source card (a twin included) names the new board, so no stale twin is left behind.
+    let changed = false;
+    for (const e of liveElements(board.elements)) {
+      if (designRoleOf(e) !== 'theme') continue;
+      const t = (e.customData as { dc: { theme: DesignTheme } }).dc.theme;
+      if (typeof t.from !== 'string' || t.from === plan.from) continue;
+      replaceAt(board, e.id, (el, dc) => withDc(el, { ...dc, theme: { ...(dc.theme as DesignTheme), from: plan.from } }));
+      changed = true;
+    }
+    return { id: cur.id, created: false, changed };
+  }
+  ensureSection(board, 'theme', sectionTitle(board.elements, 'theme', lang));
+  const pos = placeInSection(board, 'theme', THEME_BOX);
+  const el = pushCard(board, { html: '', theme, tag: 'theme', title: 'Theme source' }, { ...pos, ...THEME_BOX });
+  return { id: el.id, created: true, changed: true };
+}
+
+/**
+ * T1's undo (the board's lock): every theme source card goes. A board left with no theme of its
+ * own gets a copy of the source's themes (`copy`, the loaded source's design), so it never loses
+ * its look; one with its own themes draws them again. Returns the removed and added card ids.
+ */
+export function clearThemeSource(board: Whiteboard, copy: BoardDesign | null, lang?: 'en' | 'tr'): { removed: string[]; copied: string[] } {
+  const removed: string[] = [];
+  board.elements = board.elements.map((e) => {
+    if (e.isDeleted === true || designRoleOf(e) !== 'theme') return e;
+    const t = (e.customData as { dc: { theme: DesignTheme } }).dc.theme;
+    if (typeof t.from !== 'string') return e;
+    removed.push(e.id);
+    return tombstone(e);
+  });
+  const copied: string[] = [];
+  if (removed.length && copy && designOf(board).themes.size === 0) {
+    for (const t of copy.themes.values()) {
+      const theme = { ...t.theme, tokens: { ...t.theme.tokens } };
+      delete theme.from;
+      copied.push(upsertTheme(board, theme, t.theme.name === copy.defaultTheme ? copy.css || undefined : undefined, lang).id);
+    }
+  }
+  return { removed, copied };
 }
 
 // ─── masters ────────────────────────────────────────────────────────────────
@@ -403,6 +513,8 @@ export interface UseRequest {
   /** The master lives on this library board (D1); the caller loaded it (`library`). */
   lib?: string;
   library?: LibraryState;
+  /** The board's design with its libraries loaded (T1): a theme name is checked against the themes it DRAWS (a source's when it takes them). */
+  drawn?: BoardDesign;
 }
 
 /** Place instance(s) of a master: a grid of a row per theme and a column per state. */
@@ -428,7 +540,10 @@ export function placeUses(board: Whiteboard, req: UseRequest): { ids: string[]; 
       if (!declared.has(s)) throw new WhiteboardValidationError(`master '${req.master}' does not declare state '${s}' (it declares: ${[...declared].join(', ')})`);
     }
   }
-  for (const t of req.themes) if (t !== undefined && !design.themes.has(t)) throw new WhiteboardValidationError(`no theme named '${t}' on this board (themes: ${[...design.themes.keys()].join(', ') || 'none'})`);
+  // T1: a theme name is checked against the themes the board DRAWS (its source's when it takes them).
+  const drawnThemes = (req.drawn ?? design).themes;
+  const src = req.drawn?.themeSource?.borrowed ? ` (from ${req.drawn.themeSource.slug})` : '';
+  for (const t of req.themes) if (t !== undefined && !drawnThemes.has(t)) throw new WhiteboardValidationError(`no theme named '${t}' on this board${src} (themes: ${[...drawnThemes.keys()].join(', ') || 'none'})`);
   if (req.variant !== undefined && !entry.master.variants?.[req.variant]) {
     throw new WhiteboardValidationError(`master '${req.master}' has no variant '${req.variant}' (variants: ${Object.keys(entry.master.variants ?? {}).join(', ') || 'none'})`);
   }
@@ -502,7 +617,10 @@ export function initDesign(board: Whiteboard, opts: InitOptions): InitResult {
 
   let design = designOf(board);
   const themes: DesignTheme[] = [];
-  if (opts.light || opts.dark) {
+  // T1: a board whose themes come from another board gets no themes of its own here.
+  if (design.themeSource) {
+    if (opts.light || opts.dark) throw new WhiteboardValidationError(`this board's themes come from '${design.themeSource.slug}': give the theme files to that board, or take the themes back with \`design theme-source <board> --clear\``);
+  } else if (opts.light || opts.dark) {
     if (opts.light) themes.push({ ...opts.light, scheme: opts.light.scheme ?? 'light', ...(opts.light.default === undefined ? { default: true } : {}) });
     if (opts.dark) {
       const base = opts.light?.name ?? design.defaultTheme ?? undefined;

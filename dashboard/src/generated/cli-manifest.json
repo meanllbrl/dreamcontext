@@ -6166,6 +6166,18 @@
       ]
     },
     {
+      "path": "whiteboard design theme-source",
+      "desc": "Take this board's themes (light/dark tokens and the shared CSS) from another design board, as masters come from a library: a token change there redraws every card here. --clear takes them back. No flag: print where they come from",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--from",
+        "--lang",
+        "--out"
+      ]
+    },
+    {
       "path": "whiteboard design token",
       "desc": "Set tokens on a theme: key=value … (key= removes it, so it inherits again); the default theme unless --theme",
       "args": [

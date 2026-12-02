@@ -368,6 +368,8 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
   source as a file; `--expanded` the resolved page. `pick <board> <comment>` names the master and
   variant under a comment pin and crops it. `whiteboard design users <library> [master]`: who uses a board as a library.
 - `design relink <board> <master…> --to <library> [--dry-run]`: move masters to a library (Libraries).
+- `design theme-source <board> --from <theme-board> [--dry-run] [--force]` / `--clear`: take the
+  board's themes and shared CSS from another design board (Theme source).
 
 **Masters.** Tokens only (`var(--primary)`); a literal colour or duration is a reported problem.
 Props are `{{name}}`, always escaped. A master nests another with `<dc-use master="button"
@@ -411,6 +413,14 @@ instances and nested refs), then remove the local copies once `design list <boar
 Removing a library master others use needs `--force`. A missing, trashed or emptied library shows a
 red box naming it. A board agent reads and places library masters but never writes the library and
 never makes a local namesake: name the library board to the owner instead.
+
+**Theme source.** One design board can hold the brand theme for the others: `design theme-source
+<board> --from <theme-board>` puts a source card in the board's theme section, and the board draws
+in that board's themes and shared CSS. A token change there (`design token <theme-board> … --shot`)
+redraws and photographs every board taking it; `design users <theme-board>` lists them. One level:
+a cycle or a chain is refused; a missing or trashed source draws the board's own themes with a
+problem. Theme writes on the taking board are refused, naming the source. `--clear` takes the
+themes back (copying the source's in when the board has none of its own).
 
 ## HTML blocks and web embeds: what runs
 

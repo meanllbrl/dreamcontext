@@ -108,14 +108,17 @@ function LibraryLink({ slug, name, master }: { slug: string; name: string; maste
   const tx = useWbText();
   const host = useWhiteboardHost();
   const { vault } = useVault();
-  const open = host.openBoard ? () => { focusMasterOnOpen(vault, slug, master); host.openBoard?.(slug); } : undefined;
+  // A theme source card names no master: it opens the board as it is.
+  const open = host.openBoard ? () => { if (master) focusMasterOnOpen(vault, slug, master); host.openBoard?.(slug); } : undefined;
   if (!open) return <span className="wb-design-lib">{name} ›</span>;
   return (
     <button
       type="button"
       className="wb-design-lib"
       data-testid="wb-design-lib-link"
-      title={tx('whiteboard.design.lib.open', 'Open {lib} at {master}').replace('{lib}', name).replace('{master}', master)}
+      title={master
+        ? tx('whiteboard.design.lib.open', 'Open {lib} at {master}').replace('{lib}', name).replace('{master}', master)
+        : tx('whiteboard.design.lib.openLib', 'Open {lib}').replace('{lib}', name)}
       onClick={(e) => { e.stopPropagation(); open(); }}
     >
       {name} ›
@@ -211,7 +214,10 @@ function LibraryIssueBox({ issue }: { issue: DesignIssue }) {
   let text: string;
   let action: ReactNode = null;
   if (issue.code === 'library-trashed') {
-    text = tx('whiteboard.design.lib.trashed', 'The "{lib}" board is in the trash; this copy is waiting for it.');
+    // A theme source card (no master) says what the board does meanwhile, never "this copy".
+    text = issue.master
+      ? tx('whiteboard.design.lib.trashed', 'The "{lib}" board is in the trash; this copy is waiting for it.')
+      : tx('whiteboard.design.lib.themeTrashed', 'The "{lib}" board is in the trash; this board draws its own theme until it is back.');
     if (trashId) {
       action = (
         <button type="button" className="wb-design-issue__act" disabled={restore.isPending} onClick={(e) => {
@@ -237,7 +243,9 @@ function LibraryIssueBox({ issue }: { issue: DesignIssue }) {
   } else if (issue.code === 'library-corrupt') {
     text = tx('whiteboard.design.lib.corrupt', 'The "{lib}" board does not open (its file does not parse).');
   } else {
-    text = tx('whiteboard.design.lib.missing', 'There is no library board "{lib}".');
+    text = issue.master
+      ? tx('whiteboard.design.lib.missing', 'There is no library board "{lib}".')
+      : tx('whiteboard.design.lib.themeMissing', 'There is no board "{lib}" to take the theme from; this board draws its own theme.');
   }
   if (!action && open && issue.code !== 'library-missing') {
     action = (

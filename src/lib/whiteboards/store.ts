@@ -277,10 +277,14 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     }
     let summary: BoardSummaryBody;
     let designRefs: Record<string, string[]> = {};
+    let themeFrom: BoardThemeFrom | undefined;
     try {
       const board = parseWhiteboard(readFileSync(file, 'utf-8'));
       // D14: the library masters this board's instances draw, read in the same parse.
-      designRefs = Object.fromEntries(libraryUsage(boardDesignOf(board.elements, null, slug)));
+      const design = boardDesignOf(board.elements, null, slug);
+      designRefs = Object.fromEntries(libraryUsage(design));
+      // T1: the board its themes come from, and how many of its cards draw in them.
+      if (design.themeSource && design.themeSource.slug !== slug) themeFrom = { slug: design.themeSource.slug, cards: design.masters.size + design.uses.length + 1 };
       summary = {
         name: boardName(board, slug),
         description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
@@ -291,7 +295,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     } catch (err) {
       summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message };
     }
-    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs });
+    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}) });
     out.push({ slug, ...summary, updatedAt, ...mark });
   }
   // A deleted board's row leaves the cache with it: a board made again under the same slug is
@@ -312,10 +316,13 @@ type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elemen
  * biggest board the price of every refresh. A write changes the mtime, so a changed board is
  * always parsed again.
  */
-const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody; designRefs: Record<string, string[]> }>();
+const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody; designRefs: Record<string, string[]>; themeFrom?: BoardThemeFrom }>();
 
 /** One board's library references (D14): `lib/master` -> the ids of its instances drawing it. */
-export interface BoardDesignRefs { slug: string; name: string; refs: Record<string, string[]> }
+export interface BoardDesignRefs { slug: string; name: string; refs: Record<string, string[]>; themeFrom?: BoardThemeFrom }
+
+/** T1: the board a board takes its themes from, and how many of its design cards draw in them. */
+export interface BoardThemeFrom { slug: string; cards: number }
 
 /**
  * Every board's library references, from the list's rev-keyed summary cache (D14): a board that
@@ -328,7 +335,7 @@ export function boardDesignRefs(root: string): BoardDesignRefs[] {
   for (const row of rows) {
     const file = files.get(row.slug);
     const hit = file ? summaryCache.get(file) : undefined;
-    if (hit && Object.keys(hit.designRefs).length) out.push({ slug: row.slug, name: row.name, refs: hit.designRefs });
+    if (hit && (Object.keys(hit.designRefs).length || hit.themeFrom)) out.push({ slug: row.slug, name: row.name, refs: hit.designRefs, ...(hit.themeFrom ? { themeFrom: hit.themeFrom } : {}) });
   }
   return out;
 }

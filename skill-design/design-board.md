@@ -76,6 +76,20 @@ as `<library>/<master>`: `design use <board> ui-kit/nav-bar`, `<dc-use master="u
 - A comment on a library part names the library (`ui-kit/nav-bar`): fix it there, never locally.
 - A board agent cannot write the library: tell the owner which library board needs the change.
 
+## One theme, many boards
+
+A brand theme (light/dark tokens and the shared CSS) lives on ONE design board, and every other
+board takes it: `design theme-source <board> --from <theme-board> --dry-run`, then without
+`--dry-run`. The board's theme section gets one source card that shows the source's themes.
+- Change tokens on the source only: `design token <theme-board> key=value --shot` redraws every
+  board taking it (`design users <theme-board>` lists them under `themes`).
+- One level: a theme board takes no theme from another board. A cycle (A from B, B from A) or a
+  chain is refused, and a trashed or missing source draws the board's own themes with a problem.
+- `design theme|token` on a board with a source is refused, naming the source. The board's own theme
+  cards stay, unused (the dry run names the tokens that differ); remove them once it looks right.
+- `design theme-source <board> --clear` takes them back (with no own theme left, the source's are
+  copied in first, so nothing changes look).
+
 ## Comments on a design board
 
 `comments list <board> --ids` shows each pin with its design line. `design pick <board> <comment>`

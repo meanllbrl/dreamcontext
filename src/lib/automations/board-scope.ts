@@ -187,6 +187,8 @@ export const BOARD_AGENT_BOARD_VERBS = [
   'whiteboard design use',
   // Libraries (D15): writes this board and the library; the CLI asserts both are in scope.
   'whiteboard design relink',
+  // Theme source (T1): writes this board; the CLI asserts the source board is in scope too.
+  'whiteboard design theme-source',
 ] as const;
 
 /** Verbs that act as the agent itself; its own slug is part of each rule. */

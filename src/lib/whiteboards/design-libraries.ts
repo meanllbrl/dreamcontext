@@ -52,8 +52,10 @@ export interface LibraryUser {
 export interface LibraryUsers {
   /** Per library master: the boards whose instances draw it, most cards first. */
   masters: Record<string, LibraryUser[]>;
-  /** Every board using any master of the library. */
+  /** Every board using any master of the library, or taking its themes from it (T1). */
   boards: LibraryUser[];
+  /** The boards whose themes come from this one (T1); `cards`: their design cards drawn in it. */
+  theme: LibraryUser[];
 }
 
 /**
@@ -63,7 +65,10 @@ export interface LibraryUsers {
 export function libraryUsers(root: string, lib: string, libDesign?: BoardDesign | null): LibraryUsers {
   const design = libDesign === undefined ? (() => { const s = loadLibrary(root, lib); return s.state === 'ok' ? s.design : null; })() : libDesign;
   const prefix = `${lib}/`;
-  const users = boardDesignRefs(root).filter((b) => b.slug !== lib && Object.keys(b.refs).some((k) => k.startsWith(prefix)));
+  const all = boardDesignRefs(root).filter((b) => b.slug !== lib);
+  const users = all.filter((b) => Object.keys(b.refs).some((k) => k.startsWith(prefix)));
+  const theme = all.filter((b) => b.themeFrom?.slug === lib).map((b) => ({ slug: b.slug, name: b.name, cards: b.themeFrom!.cards }))
+    .sort((a, b) => b.cards - a.cards || a.slug.localeCompare(b.slug));
   const names = new Set<string>(design ? design.masters.keys() : []);
   for (const b of users) for (const k of Object.keys(b.refs)) if (k.startsWith(prefix)) names.add(k.slice(prefix.length));
   const masters: Record<string, LibraryUser[]> = {};
@@ -82,8 +87,15 @@ export function libraryUsers(root: string, lib: string, libDesign?: BoardDesign 
     const ids = new Set<string>();
     for (const [k, list] of Object.entries(b.refs)) if (k.startsWith(prefix)) for (const id of list) ids.add(id);
     return { slug: b.slug, name: b.name, cards: ids.size };
-  }).sort((a, b) => b.cards - a.cards || a.slug.localeCompare(b.slug));
-  return { masters, boards };
+  });
+  // A board taking the theme counts its themed cards (every design card draws in the theme).
+  for (const t of theme) {
+    const row = boards.find((r) => r.slug === t.slug);
+    if (row) row.cards = Math.max(row.cards, t.cards);
+    else boards.push({ ...t });
+  }
+  boards.sort((a, b) => b.cards - a.cards || a.slug.localeCompare(b.slug));
+  return { masters, boards, theme };
 }
 
 /** "2 boards, 9 cards: Calendar design (7), Onboarding design (2)", or null when nobody uses it. */

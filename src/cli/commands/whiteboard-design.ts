@@ -20,6 +20,7 @@ import { boardSections, type BoardSection } from '../../lib/whiteboards/sections
 import { BoardShotError, pickInDesignPage, shootBoard, type PickResult, type ShootOptions, type BoardShots } from '../../lib/whiteboards/board-shots.js';
 import {
   DESIGN_STATES,
+  affectedBy,
   affectedByLibrary,
   boardDesignOf,
   libraryName,
@@ -60,6 +61,9 @@ import {
   relinkAddToLibrary,
   relinkBoard,
   relinkPlan,
+  clearThemeSource,
+  setThemeSource,
+  themeSourcePlan,
   setTokens,
   type RelinkPlan,
   upsertMaster,
@@ -190,10 +194,13 @@ function printShots(r: { files: string[]; skipped?: string; ms: number }, opts: 
   for (const f of r.files) console.log(`  ${f}`);
 }
 
-/** The boards a change on library `lib` reaches (D8): a master's users, the shared CSS's users, none for tokens (D3). */
+/**
+ * The boards a change on library `lib` reaches (D8): a master's users, the shared CSS's users; a
+ * token change reaches only the boards taking their themes from it (T1; D3 otherwise).
+ */
 function libraryReach(root: string, lib: string, change: DesignChange): LibraryUser[] {
-  if ('theme' in change) return [];
   const users = libraryUsers(root, lib);
+  if ('theme' in change) return users.theme;
   return 'master' in change ? users.masters[change.master] ?? [] : users.boards;
 }
 
@@ -346,7 +353,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       h.noteOwnWrite(root, slug, res, [o.id]);
       const lines = [chalk.green('✓') + ` theme ${chalk.bold(o.theme)}: ${parsed.map(([k, v]) => (v === null ? `${k} removed` : `${k}=${v}`)).join(', ')}`];
       if (o.missingBase.length) lines.push(chalk.yellow('⚠') + ` missing base token: theme ${o.theme} extends nothing, so ${o.missingBase.map((k) => `--${k}`).join(', ')} is now undefined where it is read`);
-      await finishWrite(h, root, slug, { theme: o.theme }, opts, { id: o.id, theme: o.theme, missingBase: o.missingBase }, lines);
+      await finishWrite(h, root, slug, { theme: o.theme }, opts, { id: o.id, theme: o.theme, missingBase: o.missingBase }, lines, { theme: o.theme });
     }));
 
   // --- master ---
@@ -426,7 +433,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         out = placeUses(board, {
           master: ref.master, ...(lib ? { lib, library } : {}), variant: opts.variant, themes, states, props: parseProps(opts.prop),
           ...(size ? { size: { w: size[0], h: size[1] } } : {}), tag: opts.tag, ...(at ? { at: { x: at[0], y: at[1] } } : {}),
-          replace: opts.replace, lang: optionalLang(opts.lang),
+          replace: opts.replace, lang: optionalLang(opts.lang), drawn: designWithLibraries(root, board, slug),
         });
       });
       const o = out as unknown as ReturnType<typeof placeUses>;
@@ -459,6 +466,9 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         name: t.theme.name, id: t.id, scheme: t.theme.scheme ?? 'light', extends: t.theme.extends ?? null,
         default: t.theme.name === d.defaultTheme, tokens: Object.keys(t.theme.tokens ?? {}).length, css: t.css !== undefined,
       }));
+      // T1: where the themes above come from, and this board's own theme cards it keeps.
+      const themeSource = d.themeSource;
+      const ownThemes = themeSource?.borrowed ? [...d.local.themes.keys()] : [];
       const masters = [...d.masters.values()].map((m) => ({
         name: m.master.name, id: m.id, level: m.master.level ?? 'component', props: Object.keys(m.master.props ?? {}),
         variants: Object.keys(m.master.variants ?? {}), states: m.master.states ?? [], size: m.master.size ?? null,
@@ -466,12 +476,20 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         usedBy: usedBy.masters[m.master.name] ?? [],
       }));
       if (opts.json) {
-        console.log(JSON.stringify({ slug, design: marked, defaultTheme: d.defaultTheme, themes, masters, libraries, usedBy: usedBy.boards, instances: d.uses.length, problems }, null, 2));
+        console.log(JSON.stringify({
+          slug, design: marked, defaultTheme: d.defaultTheme, themes, ...(themeSource ? { themeSource, ownThemes } : {}), masters, libraries,
+          usedBy: usedBy.boards, ...(usedBy.theme.length ? { themeUsedBy: usedBy.theme } : {}), instances: d.uses.length, problems,
+        }, null, 2));
         return;
       }
       if (!marked) console.log(chalk.yellow('⚠') + ` ${slug} is not a design board (run \`dreamcontext whiteboard design init ${slug}\` to make it one).`);
       if (!marked && d.roles.size === 0) return;
-      console.log(chalk.bold('Themes') + chalk.dim(`  (default: ${d.defaultTheme ?? 'none'})`));
+      if (themeSource) {
+        const state = themeSource.borrowed ? '' : chalk.red(`  ${themeSource.state}: own themes drawn meanwhile`);
+        console.log(chalk.bold('Themes from') + ` ${chalk.bold(themeSource.name)} ${chalk.dim(`${themeSource.slug} · card ${themeSource.id}`)}${state}`);
+        if (themeSource.borrowed && ownThemes.length) console.log(chalk.dim(`  own theme cards kept, not used: ${ownThemes.join(', ')}`));
+      }
+      console.log(chalk.bold('Themes') + chalk.dim(`  (default: ${d.defaultTheme ?? 'none'}${themeSource?.borrowed ? `, on ${themeSource.slug}` : ''})`));
       for (const t of themes) console.log(`  ${chalk.bold(t.name)} ${chalk.dim(t.id)}  ${t.scheme}${t.extends ? `, extends ${t.extends}` : ''}, ${t.tokens} tokens${t.css ? ', shared css' : ''}${t.default ? chalk.cyan('  default') : ''}`);
       if (!themes.length) console.log(chalk.dim('  none'));
       for (const level of DESIGN_LEVELS) {
@@ -501,6 +519,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         }
       }
       if (usedBy.boards.length) console.log(chalk.cyan(`Used as a library by ${reachLine(usedBy.boards)}`));
+      if (usedBy.theme.length) console.log(chalk.cyan(`Its themes are used by ${reachLine(usedBy.theme)}`));
       console.log(`${d.uses.length} instance${d.uses.length === 1 ? '' : 's'}`);
       if (problems.length) {
         console.log(chalk.yellow(`Problems (${problems.length}):`));
@@ -609,7 +628,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       const change: DesignChange = master !== undefined ? { master } : { css: true };
       const detail = rows.map((u) => ({ ...u, sections: usingBoardReach(root, u.slug, slug, change).sections.map((s) => s.title || s.id) }));
       if (opts.json) {
-        console.log(JSON.stringify({ slug, ...(master !== undefined ? { master } : {}), boards: detail, cards: detail.reduce((n, r) => n + r.cards, 0), ...(master === undefined ? { masters: users.masters } : {}) }, null, 2));
+        console.log(JSON.stringify({ slug, ...(master !== undefined ? { master } : {}), boards: detail, cards: detail.reduce((n, r) => n + r.cards, 0), ...(master === undefined ? { masters: users.masters, theme: users.theme } : {}) }, null, 2));
         return;
       }
       const what = master !== undefined ? `${slug}/${master}` : slug;
@@ -617,6 +636,8 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       console.log(`${chalk.bold(what)} reaches ${reachLine(detail)}`);
       for (const u of detail) console.log(`  ${chalk.bold(u.name)} ${chalk.dim(u.slug)}  ${u.cards} card${u.cards === 1 ? '' : 's'}${u.sections.length ? ` in ${u.sections.join(', ')}` : ''}`);
       if (master === undefined) {
+        // T1: the boards drawing in this board's themes; a token change reaches them.
+        if (users.theme.length) console.log(chalk.dim(`  themes: ${reachLine(users.theme)}`));
         for (const [name, list] of Object.entries(users.masters)) console.log(chalk.dim(`  ${name}: ${reachLine(list)}`));
       }
       console.log(chalk.dim(`  A write to it prints this reach; --shot photographs the affected sections of ${slug} and of every board above.`));
@@ -686,6 +707,93 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         chalk.dim(`  The local copies stay. Check design list ${slug}, then remove them (whiteboard remove ${slug} <ids>).`),
       ];
       await finishWrite(h, root, slug, { ids: changed }, opts, { lib, added, changed, closure: final.closure }, lines);
+    }));
+
+  // --- theme-source (T1) ---
+  design.command('theme-source <slug>')
+    .description('Take this board\'s themes (light/dark tokens and the shared CSS) from another design board, as masters come from a library: a token change there redraws every card here. --clear takes them back. No flag: print where they come from')
+    .option('--from <board>', 'The board holding the themes (its slug)')
+    .option('--clear', 'Stop taking them: the board draws its own themes again (with none, the source\'s are copied in first)')
+    .option('--force', 'Set it even when other boards take their themes from this one (they would fall back to their own)')
+    .option('--dry-run', 'Print what would change; write nothing')
+    .option('--lang <en|tr>', 'A new theme section\'s title language (default: the board\'s titles, else en)')
+    .option('--shot', 'Photograph the changed sections after the write')
+    .option('--out <dir>', 'Where --shot writes')
+    .option('--json', 'Machine-readable output')
+    .action(h.run(async (slug: string, opts: { from?: string; clear?: boolean; force?: boolean; dryRun?: boolean; lang?: string } & ShotOpts) => {
+      if (opts.from !== undefined && opts.clear) throw new WhiteboardValidationError('--from and --clear go one at a time');
+      if (opts.from !== undefined && !parseRef(`${opts.from}/x`)) throw new WhiteboardValidationError(`--from names a board slug (got '${opts.from}')`);
+      const root = ensureContextRoot();
+      const lang = optionalLang(opts.lang);
+      const { board } = readWhiteboard(root, slug);
+      const d = designWithLibraries(root, board, slug);
+      const current = d.themeSource;
+      if (opts.from === undefined && !opts.clear) {
+        if (opts.json) { console.log(JSON.stringify({ slug, themeSource: current }, null, 2)); return; }
+        if (!current) console.log(`${slug} draws its own themes (set a source with --from <board>).`);
+        else console.log(`${slug} takes its themes from ${chalk.bold(current.name)} ${chalk.dim(current.slug)}${current.borrowed ? '' : chalk.red(`  ${current.state}: its own themes are drawn meanwhile`)}`);
+        return;
+      }
+      h.assertBoardInScope(slug);
+      assertMarked(board, slug);
+      if (opts.clear) {
+        if (!current) { console.log(opts.json ? JSON.stringify({ slug, removed: [], copied: [] }) : `${slug} has no theme source; nothing written.`); return; }
+        const src = loadLibrary(root, current.slug);
+        const copy = src.state === 'ok' ? src.design : null;
+        if (opts.dryRun) {
+          const own = d.local.themes.size;
+          const what = own ? `its own ${own} theme${own === 1 ? '' : 's'} (${[...d.local.themes.keys()].join(', ')}) draw again` : copy ? `the themes of ${current.slug} are copied in (${[...copy.themes.keys()].join(', ')})` : 'it draws preset tokens until it gets a theme';
+          console.log(opts.json ? JSON.stringify({ dryRun: true, slug, from: current.slug, ownThemes: [...d.local.themes.keys()] }, null, 2) : `Dry run: ${slug} stops taking its themes from ${current.slug}; ${what}. Nothing written.`);
+          return;
+        }
+        let out: ReturnType<typeof clearThemeSource> = { removed: [], copied: [] };
+        const res = await mutateWhiteboard(root, slug, (b) => {
+          assertMarked(b, slug);
+          out = clearThemeSource(b, copy, lang);
+        });
+        h.noteOwnWrite(root, slug, res, out.copied);
+        const lines = [chalk.green('✓') + ` ${slug} draws its own themes again (was ${current.slug})${out.copied.length ? `: ${out.copied.length} theme${out.copied.length === 1 ? '' : 's'} copied in from ${current.slug}` : ''}`];
+        await finishWrite(h, root, slug, { css: true }, opts, { slug, cleared: current.slug, ...out }, lines);
+        return;
+      }
+      const from = opts.from!;
+      h.assertBoardInScope(from);
+      const library = loadLibrary(root, from);
+      // One level (D6): a board others take their themes from cannot take its own from elsewhere.
+      // The same check runs again under the lock (a board that became a source meanwhile).
+      const planFor = (b: typeof board, L: typeof library) => {
+        const p = themeSourcePlan(b, slug, from, L);
+        const dependents = libraryUsers(root, slug).theme;
+        if (dependents.length && !opts.force) p.refused.push(`${reachLine(dependents)} take${dependents.length === 1 ? 's' : ''} their themes from ${slug}: they would fall back to their own. Point them at ${from} first, or re-run with --force`);
+        return p;
+      };
+      const plan = planFor(board, library);
+      const report = (done: boolean): string[] => [
+        `${chalk.bold(`${slug} ← ${from}`)}: ${done ? 'takes' : 'would take'} its themes and shared CSS from ${library.name ?? from}`,
+        ...plan.shadowed.map((s) => chalk.dim(`  own theme ${s.name}: kept, not used${s.inSource ? (s.differs.length ? `; differs from ${from}'s in ${s.differs.slice(0, 10).join(', ')}${s.differs.length > 10 ? ', …' : ''}` : `; same as ${from}'s`) : `; ${from} has no theme of that name`}`)),
+        ...plan.refused.map((r) => chalk.red(`  refused: ${r}`)),
+      ];
+      if (opts.dryRun || plan.refused.length) {
+        if (opts.json) console.log(JSON.stringify({ dryRun: !!opts.dryRun, ...plan }, null, 2));
+        else for (const l of report(false)) console.log(l);
+        if (plan.refused.length) throw new WhiteboardValidationError(`theme-source refused (${plan.refused.length}); nothing was written`);
+        if (!opts.json) console.log(chalk.dim('  Dry run: nothing written. Run it again without --dry-run.'));
+        return;
+      }
+      let out: ReturnType<typeof setThemeSource> = { id: '', created: false, changed: false };
+      const res = await mutateWhiteboard(root, slug, (b) => {
+        assertMarked(b, slug);
+        // Re-checked under the lock against the library as read now.
+        out = setThemeSource(b, planFor(b, loadLibrary(root, from)), lang);
+      });
+      h.noteOwnWrite(root, slug, res, [out.id]);
+      const lines = [
+        ...report(true),
+        out.changed ? chalk.green('✓') + ` ${slug} takes its themes from ${from} (card ${out.id})` : `${slug} already takes its themes from ${from}; nothing written.`,
+        chalk.dim(`  Change tokens on ${from} (design token ${from} key=value --shot reaches ${slug} too). Own theme cards stay until you remove them.`),
+      ];
+      const reached = affectedBy(designWithLibraries(root, readWhiteboard(root, slug).board, slug), { css: true });
+      await finishWrite(h, root, slug, { ids: reached }, opts, { slug, from, ...out, shadowed: plan.shadowed }, lines);
     }));
 
   // --- pick ---

@@ -30,6 +30,11 @@ export interface DesignTheme {
   extends?: string;
   default?: boolean;
   tokens: Record<string, string>;
+  /**
+   * A theme SOURCE card (T1): the board's themes and shared CSS come from this design board (its
+   * slug), as a library's masters do. The card holds no tokens of its own; its name is a label.
+   */
+  from?: string;
 }
 
 export interface DesignMaster {
@@ -164,6 +169,10 @@ export function designFieldsProblem(dc: Record<string, unknown>): string | null 
     if (t.extends !== undefined && (typeof t.extends !== 'string' || !THEME_NAME_RE.test(t.extends))) return 'theme extends names a theme';
     if (t.default !== undefined && typeof t.default !== 'boolean') return 'theme default is true or false';
     if (!isObj(t.tokens)) return 'theme tokens must be an object';
+    if (t.from !== undefined) {
+      if (typeof t.from !== 'string' || !LIB_SLUG_RE.test(t.from) || RESERVED_LIB_SLUGS.includes(t.from)) return 'theme from names a board (its slug)';
+      if (Object.keys(t.tokens).length > 0) return 'a theme source card holds no tokens: change them on the board it names';
+    }
     const keys = Object.keys(t.tokens);
     if (keys.length > MAX_TOKENS) return `a theme holds at most ${MAX_TOKENS} tokens`;
     for (const k of keys) {
@@ -271,6 +280,27 @@ export interface BoardDesign {
   libraries: Map<string, LibraryState>;
   /** This board's own slug when known: `<self>/x` is a local name (D5). */
   self: string | null;
+  /** The board's theme source card (T1), or null when its themes are its own. */
+  themeSource: ThemeSource | null;
+  /** The board's OWN theme cards, default and shared CSS, whether or not a source replaces them. */
+  local: { themes: Map<string, ThemeEntry>; defaultTheme: string | null; css: string };
+}
+
+/**
+ * Where a board's themes come from (T1). `ok`: `themes`, `defaultTheme` and `css` are the source
+ * board's (`borrowed`). Any other state draws with the board's own themes and names why:
+ * `unloaded` (read without libraries: nothing to say), `loading`, a library state, `self`,
+ * `chain` (the source takes its theme from another board; `cycle` when that is this board) or
+ * `empty` (the source has no theme).
+ */
+export interface ThemeSource {
+  id: string;
+  slug: string;
+  name: string;
+  state: 'ok' | 'unloaded' | 'loading' | 'missing' | 'trashed' | 'corrupt' | 'unreachable' | 'self' | 'chain' | 'cycle' | 'empty';
+  borrowed: boolean;
+  /** `chain`/`cycle`: the board the source itself takes its theme from. */
+  via?: string;
 }
 
 /** A library board as the using board sees it (L3). */
@@ -312,9 +342,13 @@ export function libraryRefs(elements: readonly DesignElementLike[], self: string
   for (const el of elements) {
     if (el.isDeleted === true) continue;
     const role = designRoleOf(el);
-    if (!role || role === 'theme') continue;
+    if (!role) continue;
     const dc = payloadOf(el)!;
-    if (role === 'use') {
+    if (role === 'theme') {
+      // T1: a theme source card reaches its board as a library does.
+      const from = (dc.theme as Record<string, unknown>).from;
+      if (typeof from === 'string' && LIB_SLUG_RE.test(from) && !RESERVED_LIB_SLUGS.includes(from) && from !== self) out.add(from);
+    } else if (role === 'use') {
       const lib = (dc.use as Record<string, unknown>).lib;
       if (typeof lib === 'string' && LIB_SLUG_RE.test(lib) && !RESERVED_LIB_SLUGS.includes(lib) && lib !== self) out.add(lib);
     } else if (typeof dc.html === 'string') {
@@ -371,6 +405,7 @@ export function boardDesignOf(elements: readonly DesignElementLike[], libs?: Rea
   const twin = (key: string, id: string) => twins.set(key, [...(twins.get(key) ?? []), id]);
   let firstTheme: string | null = null;
   let flagged: string | null = null;
+  let source: { id: string; slug: string; name: string } | null = null;
   for (const el of sceneOrder(elements)) {
     if (el.isDeleted === true) continue;
     const role = designRoleOf(el);
@@ -381,6 +416,12 @@ export function boardDesignOf(elements: readonly DesignElementLike[], libs?: Rea
     if (extra) problems.push({ code: 'mixed-role', message: `card ${el.id} carries more than one design field; it is used as a ${role}`, ids: [el.id] });
     if (role === 'theme') {
       const theme = dc.theme as unknown as DesignTheme;
+      if (typeof theme.from === 'string') {
+        // T1: the first source card decides; a second is a twin, ignored.
+        twin('source:', el.id);
+        if (!source) source = { id: el.id, slug: theme.from, name: theme.name };
+        continue;
+      }
       twin(`theme:${theme.name}`, el.id);
       if (themes.has(theme.name)) continue;
       themes.set(theme.name, { id: el.id, theme, ...(typeof dc.css === 'string' ? { css: dc.css } : {}) });
@@ -401,7 +442,8 @@ export function boardDesignOf(elements: readonly DesignElementLike[], libs?: Rea
   for (const [key, ids] of twins) {
     if (ids.length > 1) {
       const [kind, name] = key.split(':');
-      problems.push({ code: 'twin', message: `${ids.length} ${kind}s named '${name}': the first (${ids[0]}) is used, the others are ignored`, ids });
+      const what = kind === 'source' ? `${ids.length} theme source cards` : `${ids.length} ${kind}s named '${name}'`;
+      problems.push({ code: 'twin', message: `${what}: the first (${ids[0]}) is used, the others are ignored`, ids });
     }
   }
   const defaultTheme = flagged ?? firstTheme;
@@ -412,7 +454,55 @@ export function boardDesignOf(elements: readonly DesignElementLike[], libs?: Rea
     if (u.staleHtml) problems.push({ code: 'stale-html', message: `instance ${u.id} also carries its own html; it renders from master '${u.use.master}' and ignores it`, ids: [u.id] });
   }
   const css = defaultTheme ? themes.get(defaultTheme)?.css ?? '' : '';
-  return { themes, masters, uses, defaultTheme, css, roles, problems, libraries: new Map(libs ?? []), self };
+  const local = { themes, defaultTheme, css };
+  const libraries = new Map(libs ?? []);
+  const themeSource = source ? themeSourceOf(source, libs ? libraries : null, self, themes.size > 0, problems) : null;
+  if (themeSource?.borrowed) {
+    const L = libraries.get(themeSource.slug) as Extract<LibraryState, { state: 'ok' }>;
+    return { themes: L.design.themes, masters, uses, defaultTheme: L.design.defaultTheme, css: L.design.css, roles, problems, libraries, self, themeSource, local };
+  }
+  return { themes, masters, uses, defaultTheme, css, roles, problems, libraries, self, themeSource, local };
+}
+
+/**
+ * T1/T3: a theme source card's state against the loaded libraries. One level, as masters (D6): a
+ * source that takes its own theme from another board is refused here (a chain, or a cycle when
+ * it points back), never followed. Every state but `ok` leaves the board on its own themes, with
+ * a problem saying why; nothing is ever locked.
+ */
+function themeSourceOf(
+  src: { id: string; slug: string; name: string }, libs: ReadonlyMap<string, LibraryState> | null, self: string | null, hasLocal: boolean, problems: DesignProblem[],
+): ThemeSource {
+  const base = { id: src.id, slug: src.slug, name: src.slug, borrowed: false };
+  const fallsBack = hasLocal ? 'this board\'s own themes are used meanwhile' : 'preset tokens are used meanwhile';
+  const say = (code: string, message: string) => problems.push({ code, message: `${message}; ${fallsBack}`, ids: [src.id] });
+  if (src.slug === self) {
+    say('theme-source-self', `the theme source card names this board itself (${src.slug})`);
+    return { ...base, state: 'self' };
+  }
+  if (!libs) return { ...base, state: 'unloaded' };
+  const L = libs.get(src.slug);
+  if (!L || L.state === 'loading') return { ...base, state: L ? 'loading' : 'unloaded' };
+  const name = L.name ?? src.slug;
+  if (L.state !== 'ok') {
+    const why = L.state === 'missing' ? 'does not exist' : L.state === 'trashed' ? 'is in the trash; restore it' : L.state === 'corrupt' ? 'does not parse' : 'could not be loaded';
+    say(`theme-source-${L.state}`, `theme source board '${name}' (${src.slug}) ${why}`);
+    return { ...base, name, state: L.state };
+  }
+  const theirs = L.design.themeSource;
+  if (theirs) {
+    const cycle = self !== null && theirs.slug === self;
+    say(cycle ? 'theme-source-cycle' : 'theme-source-chain', cycle
+      ? `theme source board '${name}' (${src.slug}) takes its theme from this board: a cycle. Keep the theme on one board and point the other at it`
+      : `theme source board '${name}' (${src.slug}) takes its own theme from '${theirs.slug}': point this board at '${theirs.slug}' instead (a source is never followed further)`);
+    return { ...base, name, state: cycle ? 'cycle' : 'chain', via: theirs.slug };
+  }
+  if (L.design.themes.size === 0) {
+    say('theme-source-empty', `theme source board '${name}' (${src.slug}) has no theme yet`);
+    return { ...base, name, state: 'empty' };
+  }
+  if (hasLocal) problems.push({ code: 'theme-shadowed', message: `this board's own theme cards are not used: its themes come from '${name}' (${src.slug}); remove them when you no longer need them`, ids: [src.id] });
+  return { ...base, name, state: 'ok', borrowed: true };
 }
 
 // ─── themes (C3) ───────────────────────────────────────────────────────────
@@ -964,7 +1054,16 @@ export function designPageOf(design: BoardDesign, el: DesignElementLike, fallbac
   const dc = payloadOf(el)!;
   if (role === 'theme') {
     const t = dc.theme as unknown as DesignTheme;
-    const r = resolveTheme(design, t.name, fallback);
+    if (typeof t.from === 'string') return sourcePage(design, el.id, t, fallback);
+    // T3: an own theme card on a board whose themes come from elsewhere draws its OWN tokens, marked unused.
+    const src = design.themeSource?.borrowed ? design.themeSource : null;
+    const r = resolveTheme(src ? { ...design, ...design.local } : design, t.name, fallback);
+    if (src) {
+      return {
+        role, css: [themeCss(r.tokens), designResetCss('theme'), THEME_SPECIMEN_CSS], body: `<div class="sp"><h4>${escapeHtml(`Not used: this board's themes come from ${src.name}`)}</h4></div>${themeSpecimen(t.name, r.tokens, t)}`,
+        scheme: r.scheme, level: 'theme', problems: r.problems, label: t.name, themeName: t.name,
+      };
+    }
     return {
       role, css: [themeCss(r.tokens), designResetCss('theme'), THEME_SPECIMEN_CSS], body: themeSpecimen(t.name, r.tokens, t),
       scheme: r.scheme, level: 'theme', problems: r.problems, label: t.name, themeName: t.name,
@@ -980,8 +1079,9 @@ export function designPageOf(design: BoardDesign, el: DesignElementLike, fallbac
   const r = resolveTheme(design, use.theme, fallback);
   const x = expandUse(design, use);
   const level: DesignLevel = def?.level ?? 'component';
-  // D4: each reached library's shared CSS before this board's, so the board's own rules win.
-  const css = [themeCss(r.tokens), designResetCss(level, !!def?.size), ...x.libraryCss, design.css, x.styles].filter(Boolean);
+  // D4: each reached library's shared CSS before this board's, so the board's own rules win. A
+  // theme source's CSS is the board's shared CSS (T1), so it is not added twice.
+  const css = [themeCss(r.tokens), designResetCss(level, !!def?.size), ...x.libraryCss.filter((c) => c !== design.css), design.css, x.styles].filter(Boolean);
   const libSlug = !isMaster && use.lib && use.lib !== design.self ? use.lib : null;
   const label = isMaster
     ? `${use.master} (${level})`
@@ -993,6 +1093,43 @@ export function designPageOf(design: BoardDesign, el: DesignElementLike, fallbac
     problems: [...r.problems, ...x.problems], label, themeName: r.name,
     ...(libSlug ? { lib: { slug: libSlug, name: libraryName(design, libSlug), master: use.master } } : {}),
     ...(x.issue && !isMaster ? { issue: x.issue } : {}),
+  };
+}
+
+/**
+ * T3: the theme source card's page: the source board's themes as this board draws them (each
+ * resolved theme's specimen, the default first), or why they are not drawn. The header names and
+ * opens the source (`lib`, no master); a source that cannot be loaded draws the library box.
+ */
+function sourcePage(design: BoardDesign, id: string, t: DesignTheme, fallback?: { scheme: 'light' | 'dark'; tokens: Record<string, string> }): DesignPage {
+  const slug = t.from as string;
+  const src = design.themeSource?.id === id ? design.themeSource : null;
+  const name = src?.name ?? libraryName(design, slug);
+  const head = `<h4>${escapeHtml(`Theme from ${name}`)}</h4>`;
+  const base = { role: 'theme' as const, level: 'theme' as const, label: t.name, lib: { slug, name, master: '' } };
+  const problems = design.problems.filter((p) => p.ids?.includes(id));
+  if (!src?.borrowed) {
+    const state = src?.state;
+    const issueCode = state === 'missing' || state === 'trashed' || state === 'corrupt' || state === 'unreachable' ? `library-${state}` as const : state === 'loading' ? 'library-loading' as const : null;
+    const why = !src ? 'A second theme source card: the first one on the board is used.'
+      : state === 'unloaded' ? `Themes come from ${slug}.`
+      : (problems.find((p) => p.code.startsWith('theme-source-')) ?? problems[0])?.message ?? `Themes come from ${slug}.`;
+    return {
+      ...base, css: [themeCss(fallback?.tokens ?? {}), designResetCss('theme'), THEME_SPECIMEN_CSS], body: `<div class="sp">${head}<div class="dc-use-missing">${escapeHtml(why)}</div></div>`,
+      scheme: fallback?.scheme ?? 'light', problems, themeName: null, ...(issueCode ? { issue: { code: issueCode, master: '', lib: slug } } : {}),
+    };
+  }
+  const order = [design.defaultTheme, ...[...design.themes.keys()].filter((n) => n !== design.defaultTheme)].filter((n): n is string => !!n);
+  const first = resolveTheme(design, order[0], fallback);
+  const parts = order.map((n) => {
+    const r = resolveTheme(design, n, fallback);
+    // Each theme paints its own block: its tokens as custom properties on the block itself.
+    const vars = Object.keys(r.tokens).sort().filter((k) => TOKEN_NAME_RE.test(k) && !tokenValueProblem(r.tokens[k])).map((k) => `--${k}:${r.tokens[k]}`).join(';');
+    return `<div style="${escapeHtml(vars)};background:var(--bg,transparent);color:var(--text,inherit)">${themeSpecimen(n, r.tokens, design.themes.get(n)!.theme)}</div>`;
+  });
+  return {
+    ...base, css: [themeCss(first.tokens), designResetCss('theme'), THEME_SPECIMEN_CSS], body: `<div class="sp">${head}</div>${parts.join('')}`,
+    scheme: first.scheme, problems, themeName: first.name,
   };
 }
 
@@ -1163,20 +1300,23 @@ export type DesignChange = { master: string } | { theme: string } | { css: true 
 export function affectedBy(design: BoardDesign, change: DesignChange): string[] {
   const ids = new Set<string>();
   const instanceTheme = (u: UseEntry) => (u.use.theme && design.themes.has(u.use.theme) ? u.use.theme : design.defaultTheme);
+  // T1: borrowed theme cards live on the source board; here the source card stands for them.
+  const borrowed = design.themeSource?.borrowed ? design.themeSource.id : null;
+  const themeCard = (t: ThemeEntry) => borrowed ?? t.id;
   if ('master' in change) {
     const reach = mastersReaching(design, [change.master]);
     for (const [n, e] of design.masters) if (reach.has(n)) ids.add(e.id);
     for (const u of design.uses) if (reach.has(useKey(design, u.use))) ids.add(u.id);
   } else if ('theme' in change) {
     const reach = themesReaching(design, change.theme);
-    for (const [n, t] of design.themes) if (reach.has(n)) ids.add(t.id);
+    for (const [n, t] of design.themes) if (reach.has(n)) ids.add(themeCard(t));
     for (const u of design.uses) { const t = instanceTheme(u); if (t && reach.has(t)) ids.add(u.id); }
     // Master cards draw in the default theme.
     if (design.defaultTheme && reach.has(design.defaultTheme)) for (const e of design.masters.values()) ids.add(e.id);
   } else {
     for (const e of design.masters.values()) ids.add(e.id);
     for (const u of design.uses) ids.add(u.id);
-    if (design.defaultTheme) ids.add(design.themes.get(design.defaultTheme)!.id);
+    if (design.defaultTheme) ids.add(themeCard(design.themes.get(design.defaultTheme)!));
   }
   return [...ids];
 }
@@ -1184,10 +1324,13 @@ export function affectedBy(design: BoardDesign, change: DesignChange): string[] 
 /**
  * The cards on THIS (using) board a change on library `lib` reaches (D8): a master change reaches
  * every card drawing that master or a library master nesting it; a change of the library's
- * shared CSS reaches every card drawing any of its masters; a theme change reaches nothing here
- * (D3: a library's tokens are never imported).
+ * shared CSS reaches every card drawing any of its masters. A theme change reaches nothing here
+ * (D3: a library's tokens are never imported) unless `lib` is this board's theme source (T1):
+ * then a theme or shared-CSS change reaches every card drawn in it, as a local change would.
  */
 export function affectedByLibrary(design: BoardDesign, lib: string, change: DesignChange): string[] {
+  const sourced = design.themeSource?.borrowed === true && design.themeSource.slug === lib;
+  if (sourced && !('master' in change)) return affectedBy(design, change);
   if ('theme' in change) return [];
   const L = design.libraries.get(lib);
   const libDesign = L?.state === 'ok' ? L.design : null;
@@ -1319,10 +1462,14 @@ function missingStateSelectors(master: DesignMaster, html: string): string[] {
 export function problemsOf(design: BoardDesign, fallback?: { scheme: 'light' | 'dark'; tokens: Record<string, string> }): DesignProblem[] {
   const out: DesignProblem[] = [...design.problems];
   const add = (p: DesignProblem) => { if (!out.some((q) => q.code === p.code && q.message === p.message)) out.push(p); };
-  for (const [name, t] of design.themes) for (const p of resolveTheme(design, name, fallback).problems) add({ ...p, ids: [t.id] });
+  // T1: borrowed themes and shared CSS are linted on their own board, not on every user.
+  const borrowed = design.themeSource?.borrowed === true;
+  if (!borrowed) for (const [name, t] of design.themes) for (const p of resolveTheme(design, name, fallback).problems) add({ ...p, ids: [t.id] });
   const sharedCss = design.css;
-  for (const c of colorLiterals(sharedCss)) add({ code: 'literal-color', message: `shared css has a literal colour (${c}); use a token` });
-  for (const c of motionLiterals(sharedCss)) add({ code: 'literal-motion', message: `shared css has a literal duration or easing (${c}); use a motion token` });
+  if (!borrowed) {
+    for (const c of colorLiterals(sharedCss)) add({ code: 'literal-color', message: `shared css has a literal colour (${c}); use a token` });
+    for (const c of motionLiterals(sharedCss)) add({ code: 'literal-motion', message: `shared css has a literal duration or easing (${c}); use a motion token` });
+  }
   for (const [name, e] of design.masters) {
     const css = cssOf(e.html);
     for (const c of colorLiterals(css)) add({ code: 'literal-color', message: `master '${name}' has a literal colour (${c}); use a token`, ids: [e.id] });

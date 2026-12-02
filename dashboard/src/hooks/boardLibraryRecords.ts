@@ -109,7 +109,8 @@ export function libraryTrashId(qc: QueryClient, vault: string | null | undefined
 
 /** One board drawing a library's masters (`GET /whiteboards/<lib>/design-users`). */
 export interface DesignUser { slug: string; name: string; cards: number }
-export interface DesignUsers { masters: Record<string, DesignUser[]>; boards: DesignUser[] }
+/** `theme`: the boards taking their themes from this one (T1); absent from an older server. */
+export interface DesignUsers { masters: Record<string, DesignUser[]>; boards: DesignUser[]; theme?: DesignUser[] }
 
 /** "2 panoda · 9 kopya": the boards and copies of one master's users. */
 export function usersCount(rows: readonly DesignUser[] | undefined): { boards: number; cards: number } {
