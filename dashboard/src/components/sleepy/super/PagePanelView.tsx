@@ -221,12 +221,12 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
                   <span key={tab.key} className="super-page-tabwrap" role="presentation" data-active={activeKey === tab.key ? 'true' : undefined}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ key: tab.key, at: { x: e.clientX, y: e.clientY } }); }}
                     onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); tabs.close(tab.key, 'one'); } }}>
-                    <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === tab.key} data-testid="super-page-tab"
+                    <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === tab.key} data-testid="super-page-tab" aria-description={activeKey === tab.key && head?.readOnly ? t('super.focus.readOnly') : undefined}
                       data-card={tab.cards[0]} data-kind={tab.kind} data-queued={tab.queued ? 'true' : undefined} onClick={() => pick(tab.key)}>
                       {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-glyph"><StackGlyph /></span>}
                       <span className="super-page-tab-name" title={name}>{name}</span>
                       {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-count" data-testid="super-page-tab-count">{tab.cards.length}</span>}
-                      {activeKey === tab.key && head?.readOnly && <span className="super-page-tab-note" title={t('super.focus.readOnly')} data-testid="super-panel-tab-readonly">{t('super.focus.readOnly')}</span>}
+                      {activeKey === tab.key && head?.readOnly && <span className="super-page-tab-note" data-testid="super-panel-tab-readonly">{t('super.focus.readOnly')}</span>}
                       {(tab.queued || tab.unseen) && <span className={`super-page-tab-dot${tab.queued ? "" : " super-page-tab-dot--new"}`} data-testid="super-page-tab-dot" aria-hidden />}
                     </button>
                     <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${name}`} title={t('super.tabs.close')} data-testid="super-page-tab-close" onClick={() => tabs.close(tab.key, 'one')}>
