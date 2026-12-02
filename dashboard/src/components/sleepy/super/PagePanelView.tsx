@@ -226,7 +226,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
                       {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-glyph"><StackGlyph /></span>}
                       <span className="super-page-tab-name" title={name}>{name}</span>
                       {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-count" data-testid="super-page-tab-count">{tab.cards.length}</span>}
-                      {activeKey === tab.key && head?.readOnly && <span className="super-page-tab-note" data-testid="super-panel-tab-readonly">{t('super.focus.readOnly')}</span>}
+                      {activeKey === tab.key && head?.readOnly && <span className="super-page-tab-note" title={t('super.focus.readOnly')} data-testid="super-panel-tab-readonly">{t('super.focus.readOnly')}</span>}
                       {(tab.queued || tab.unseen) && <span className={`super-page-tab-dot${tab.queued ? "" : " super-page-tab-dot--new"}`} data-testid="super-page-tab-dot" aria-hidden />}
                     </button>
                     <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${name}`} title={t('super.tabs.close')} data-testid="super-page-tab-close" onClick={() => tabs.close(tab.key, 'one')}>
