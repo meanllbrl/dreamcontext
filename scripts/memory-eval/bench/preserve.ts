@@ -1,7 +1,7 @@
 // Preserve every session transcript of the owner's vaults before the 30-day expiry takes more of
 // them (plan hafiza-en-iyi W1, criterion 3).
 //
-//   vite-node scripts/memory-eval/bench/preserve.ts [--dry]
+//   vite-node --script scripts/memory-eval/bench/preserve.ts [--dry]
 //
 // Sources: Claude Code transcripts (~/.claude/projects/**.jsonl and every account under
 // ~/.dreamcontext/claude-accounts/*/projects/, sub-agent files included) and Codex rollouts

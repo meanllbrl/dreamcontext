@@ -2,10 +2,10 @@
 // runs, on the train-only gate slice, twice each, interleaved; writes the private receipt (per-case
 // rows, under the store) and the public one (aggregate numbers only, eval/memory-gate/RECEIPT.json).
 //
-//   vite-node scripts/memory-eval/bench/gate.ts --candidate <tree> [--reference <tree>] [--runs 2]
+//   vite-node --script scripts/memory-eval/bench/gate.ts --candidate <tree> [--reference <tree>] [--runs 2]
 //       [--parallel 4] [--cap 6] [--confirm] [--public <path>]
-//   vite-node scripts/memory-eval/bench/gate.ts --freeze-slice [--per-case-ms 8000] [--parallel 4] [--budget-min 15]
-//   vite-node scripts/memory-eval/bench/gate.ts --freeze-when-lines
+//   vite-node --script scripts/memory-eval/bench/gate.ts --freeze-slice [--per-case-ms 8000] [--parallel 4] [--budget-min 15]
+//   vite-node --script scripts/memory-eval/bench/gate.ts --freeze-when-lines
 //
 // Exports (stable):
 //   buildGateSlice(cases, o)     the slice's case ids: every train incident case, then the train cases of every

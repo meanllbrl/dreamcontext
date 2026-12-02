@@ -127,16 +127,20 @@ export function isPattern(doc: CorpusDoc): boolean {
 }
 
 /**
- * Bookkeeping, never a recall candidate: the sleep bookmark file, the changelog, the session digests and
- * an automation's run records. On a 774-turn replay they filled the judge's list on most turns
- * (changelog 69 of 78, digests 55 of 57) and were never the file a turn needed. `memory recall` and
- * `memory search` still find them; only the turn's candidate list leaves them out.
+ * Bookkeeping, never a recall candidate: the sleep bookmark file, the changelog and the session digests.
+ * On a 774-turn replay they filled the judge's list on most turns (changelog 69 of 78, digests 55 of 57)
+ * and were never the file a turn needed. `memory recall` and `memory search` still find them; only the
+ * turn's candidate list leaves them out.
+ *
+ * An automation's run output (`automations/output/<slug>/<date>.md`, `run#…`) is NOT bookkeeping: it is
+ * the run's product, the readable report an agenda line or a "what was this?" points at. Left out, the
+ * judge saw only the same run's thread log (raw JSON entries, no title) and picked nothing (memory gate,
+ * 2 Dec: zero recall on the "4 pending replies since 17 Nov" agenda turn, which 0.41.23 answered from it).
  */
 export function isRecallNoise(doc: CorpusDoc): boolean {
   const p = doc.relPath.replace(/\\/g, '/');
   return p === 'state/.sleep.json' || p === 'core/CHANGELOG.json' || doc.type === 'changelog'
-    || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#')
-    || p.startsWith('automations/output/') || doc.slug.startsWith('run#');
+    || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#');
 }
 
 /**

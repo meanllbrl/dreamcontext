@@ -2,10 +2,10 @@
 // corrections into expect entries. Every model call goes through lib.runClaude (fixed containment, SG6),
 // is booked on the spend guard before it starts (SG3), and gets transcript text only as quoted data.
 //
-//   vite-node scripts/memory-eval/bench/hindsight.ts --validate [--limit 100] [--cap 6] [--confirm]
-//   vite-node scripts/memory-eval/bench/hindsight.ts --label [--cap 25] [--confirm]
-//   vite-node scripts/memory-eval/bench/hindsight.ts --correct [--cap 8] [--confirm]
-//   vite-node scripts/memory-eval/bench/hindsight.ts --pooled <items.json> [--cap 15] [--confirm]
+//   vite-node --script scripts/memory-eval/bench/hindsight.ts --validate [--limit 100] [--cap 6] [--confirm]
+//   vite-node --script scripts/memory-eval/bench/hindsight.ts --label [--cap 25] [--confirm]
+//   vite-node --script scripts/memory-eval/bench/hindsight.ts --correct [--cap 8] [--confirm]
+//   vite-node --script scripts/memory-eval/bench/hindsight.ts --pooled <items.json> [--cap 15] [--confirm]
 //
 // --validate  runs the labeller on legacy TRAIN gold items (dc-202611, two Opus judges) and prints Cohen's
 //             kappa on must versus not-must: a labeller pair marks a must only when both passes say 2. The
