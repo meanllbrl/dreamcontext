@@ -998,7 +998,7 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
     if (p.section === 'done' && p.at < dayStart) continue;
     // Mirrors padUnconfirmed: the Super's Waiting line from an earlier day, not kept again today.
     const unconfirmed = p.author !== 'owner' && p.section === 'waiting' && p.at < dayStart;
-    const stale = unconfirmed || (p.author !== 'owner' && (!p.for || p.by === 'owner') && now - p.at >= PAD_STALE_MS && p.section === 'now');
+    const stale = unconfirmed || (p.author !== 'owner' && (!p.for || p.by === 'owner' || p.by === 'auto') && now - p.at >= PAD_STALE_MS && p.section === 'now');
     (unconfirmed ? out.unconfirmed : out[p.section]).push({
       key: `n:${p.id}`, section: p.section, text: p.text, note: p.id, at: p.at, status: padStatusOf(p),
       ...(p.author === 'owner' ? { author: 'owner' as const } : {}),

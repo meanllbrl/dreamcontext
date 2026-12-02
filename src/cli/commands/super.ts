@@ -273,7 +273,7 @@ export function registerSuperCommand(program: Command): void {
     .option('--from <pool id>', 'Start a job the pool kept (`super pool list`), exactly as it was kept')
     .option('--force', 'With --from: start a job whose earlier start went unconfirmed')
     .option('--succeeds <child>', 'It takes this child\'s work over (a context handoff): the card, brief and task pass to it, and the old child is ended (told to stop first if busy)')
-    .option('--note <line>', 'Its Now line on the owner\'s agenda, linked to this child: it moves to Done by itself when the job is done, ended or gone')
+    .option('--note <line>', 'Its Now line on the owner\'s agenda, linked to this child: when the job ends the line stays in Now, marked, until you close (note done) or keep it')
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--outward <step>', OUTWARD_HELP)
     .option('--rule <id>', RULE_HELP)
@@ -590,7 +590,7 @@ export function registerSuperCommand(program: Command): void {
   const n = s.command('note').description('The owner\'s agenda: your notepad of what you do now, what you wait on him for, and what is done (plain words, high level)');
   n.command('add <section> <text...>')
     .description('Write one line: now (what you are doing) | waiting (only what the owner must do now and what blocks work; never a try-it-later note) | done (what finished); returns its id (n1, n2, ...)')
-    .option('--for <child>', 'A line about one running job. now: it moves to Done by itself when that child is done, ended or gone (and back while it works again). waiting: what the owner does once that job ends; it sits with the job (never waiting on him) until it ends, then moves to Waiting by itself')
+    .option('--for <child>', 'A line about one running job. now: when that child ends the line stays in Now, marked, until you close (note done) or keep it. waiting: what the owner does once that job ends; it sits with the job (never waiting on him) until it ends, then moves to Waiting by itself')
     .option('--origin <ref>', 'The owner message this line is about (never linked by itself, even in his turn; a --for line takes its job\'s message): pressing the line shows its messages')
     .action((section: string, text: string[], o: { for?: string; origin?: string }) => run('note-add', { section, text: text.join(' '), ...(o.for ? { for: o.for } : {}), ...(o.origin ? { origin: o.origin } : {}) }));
   n.command('done <id>')
