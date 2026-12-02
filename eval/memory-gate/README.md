@@ -22,7 +22,7 @@ neither in the set nor on the script's `IGNORE` list.
 
 ## The receipt
 
-`RECEIPT.json` is written by the private exam's gate (`vite-node scripts/memory-eval/bench/gate.ts
+`RECEIPT.json` is written by the private exam's gate (`vite-node --script scripts/memory-eval/bench/gate.ts
 --candidate .`). It is written on the owner's Mac, which holds the exam store
 (`~/.dreamcontext/eval-frozen/bench-202611/`). The gate builds the candidate tree. It then runs the exam's
 train-only gate slice against the build the owner runs today, and writes two files:

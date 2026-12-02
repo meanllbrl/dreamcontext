@@ -3,11 +3,11 @@
 // readCases(store, { half: 'train', caller: 'baseline' }) and nothing here reads held. Every output is
 // written under the store; stdout carries numbers and case ids only, never a line of owner text.
 //
-//   vite-node scripts/memory-eval/bench/baseline.ts --recorded-live [--name recorded-live]
-//   vite-node scripts/memory-eval/bench/baseline.ts --score <name>[,<name>…]
-//   vite-node scripts/memory-eval/bench/baseline.ts --slice-spread <B run>          B's spread on the gate slice's cases
-//   vite-node scripts/memory-eval/bench/baseline.ts --compare <run>[,<run>] --candidate <id> [--reference <id>]  a step's keep-or-revert read
-//   vite-node scripts/memory-eval/bench/baseline.ts --fidelity <name> --since <ISO> [--build <build id>] [--live recorded-live]
+//   vite-node --script scripts/memory-eval/bench/baseline.ts --recorded-live [--name recorded-live]
+//   vite-node --script scripts/memory-eval/bench/baseline.ts --score <name>[,<name>…]
+//   vite-node --script scripts/memory-eval/bench/baseline.ts --slice-spread <B run>          B's spread on the gate slice's cases
+//   vite-node --script scripts/memory-eval/bench/baseline.ts --compare <run>[,<run>] --candidate <id> [--reference <id>]  a step's keep-or-revert read
+//   vite-node --script scripts/memory-eval/bench/baseline.ts --fidelity <name> --since <ISO> [--build <build id>] [--live recorded-live]
 //
 // Exports (stable):
 //   RECORDED_LIVE, transcriptIndex(store), matchTurn(turns, case), recordedLiveRows(cases, turnsOf)

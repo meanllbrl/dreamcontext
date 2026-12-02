@@ -1,7 +1,7 @@
 // Replay (plan hafiza-en-iyi C5): one measured build's real prompt hook on one case's turn-time clone,
 // isolated from the machine, every model call through the shim, the result a `Delivered` record.
 //
-//   vite-node scripts/memory-eval/bench/replay.ts --build <tree>|installed [--build …] [--runs 1]
+//   vite-node --script scripts/memory-eval/bench/replay.ts --build <tree>|installed [--build …] [--runs 1]
 //       [--cases id,id] [--kinds agenda,quote] [--shape claude|codex] [--parallel 4] [--cap 5] [--confirm]
 //       [--latency 40] [--name <label>]
 //
