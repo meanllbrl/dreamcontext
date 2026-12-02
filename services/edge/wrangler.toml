@@ -30,7 +30,7 @@ MIN_CLIENT_VERSION = "0.41.0"
 [[d1_databases]]
 binding = "DB"
 database_name = "dc_edge"
-database_id = "set-at-go-live"
+database_id = "e5005753-aae2-4e7f-baba-b60561d7184d"
 migrations_dir = "migrations"
 
 [[durable_objects.bindings]]
