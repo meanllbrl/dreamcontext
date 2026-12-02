@@ -346,7 +346,8 @@ describe('super delegate answered late', () => {
       deliverSuperResult(token, commands()[0].id, { ok: true, result: { sessionId: CHILD } });
       await until(async () => !!(await readSuperState(root)).children[CHILD]);
       const chat = registerChat({ sessionId: CHILD, conversationId: null, vault: 'acme', mode: 'basic' });
-      expect((await delegate({ prompt: 'Ended job.' })).json.error).toBe('already_running');
+      // Landed (its `starting` entry may outlast the record by a moment): the live child holds it.
+      await until(async () => (await delegate({ prompt: 'Ended job.' })).json.error === 'already_running');
       const s = await readSuperState(root);
       s.children[CHILD].endedAt = Date.now();
       writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify(s));
