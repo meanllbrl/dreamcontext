@@ -239,7 +239,7 @@ export function nightDigestMarkdown(items: readonly { md: string }[]): string {
 
 /** Matched on his words folded to plain ASCII (`foldTr`): a phone keyboard drops the Turkish
  *  letters ("yazılı konus", owner 2026-12-02), so "yazili", "sesli konusma" match too. */
-const TEXT_ASK_RE = /\b(?:yazi(?:yla|\s+ile|li)\b|yazarak|sesli(?:yi)?\s+(?:\w+\s+)?(?:kapat\w*|birak\w*|yeter|dur(?:dur)?|verme|atma|gonderme|yollama|olmasin|istemiyorum|konusma)\b|sesi\s+kapat|sese\s+gerek\s+yok|ses(?:\s+mesaji)?\s+(?:istemiyorum|gonderme|atma|yollama|olmasin)\b|by\s+text|in\s+writing|(?:write|text)\s+(?:to\s+me|instead|only)|no\s+(?:more\s+)?voice|stop\s+(?:the\s+)?voice)/iu;
+const TEXT_ASK_RE = /\b(?:yazi(?:yla|\s+ile|li)\b|yazarak|sesli(?:yi)?\s+(?:\w+\s+)?(?:kapat\w*|birak\w*|yeter|dur(?:dur)?|verme|atma|gonderme|yollama|olmasin|istemiyorum|konusma(?!\s+(?:yap|ed|basla|ac)))\b|sesi\s+kapat|sese\s+gerek\s+yok|ses(?:\s+mesaji)?\s+(?:istemiyorum|gonderme|atma|yollama|olmasin)\b|by\s+text|in\s+writing|(?:write|text)\s+(?:to\s+me|instead|only)|no\s+(?:more\s+)?voice|stop\s+(?:the\s+)?voice)/iu;
 
 /** Lower case, Turkish letters folded to ASCII ("Yazılı konuş" → "yazili konus"). */
 function foldTr(text: string): string {
@@ -257,7 +257,7 @@ export function asksForText(text: string): boolean {
 /** The Super's own off switch, on a line of its own in its answer: `<!-- voice:off -->`. Written
  *  when he asks to go back to text in any wording; the server ends the voice day before this very
  *  answer goes, so the answer that says "yazıyla devam" is itself text (owner 2026-12-02). */
-const VOICE_OFF_LINE = /^[ \t]*<!--\s*voice\s*:\s*off\s*-->[ \t]*(?:\n|$)/gim;
+const VOICE_OFF_LINE = /^[ \t]*<!--\s*voice\s*:\s*off\s*-->[ \t]*(?:\n|$)|<!--\s*voice\s*:\s*off\s*-->/gim;
 
 /** The answer without its voice-off marks, and whether it had one. */
 export function voiceOffMark(md: string): { text: string; off: boolean } {
