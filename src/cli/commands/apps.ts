@@ -447,6 +447,25 @@ export function registerAppsCommand(program: Command): void {
     });
 
   apps
+    .command('widget <slug> [what]')
+    .description("The app's phone widget: status (default) or off. Turning it on is the owner's click on the app's card")
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, what: string | undefined, opts: { project?: string }) => {
+      try {
+        const w = what ?? 'status';
+        if (w === 'on') throw new AppsClientError('owner_page_only', "Only the owner turns a phone widget on: App card → Telefon widget'ı → Telefonda göster.");
+        if (w !== 'status' && w !== 'off') throw new AppsClientError('bad_args', 'Use: dreamcontext apps widget <slug> [status|off]');
+        const { ref: p } = target(project(), slug, opts.project);
+        const path = `/api/apps/${encodeURIComponent(slug)}/widget`;
+        const r = w === 'off'
+          ? await appsApi(p, 'POST', path, { on: false }, { launch: false })
+          : await appsApi(p, 'GET', path, undefined, { launch: false });
+        console.log(fenced('widget', pretty(r)));
+        if (w === 'off') success(`${slug}: phone widget off (the phone now shows its last copy)`);
+      } catch (e) { fail(e); }
+    });
+
+  apps
     .command('status <slug>')
     .description('State, last error and warnings')
     .option(PROJECT_FLAG, PROJECT_HELP)

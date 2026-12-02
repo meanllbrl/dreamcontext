@@ -42,6 +42,7 @@ import { trackChild } from '../lifecycle.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { launchTokenMatches, shellBundleId } from '../desktop-server-file.js';
 import { closeGateway, existingGateway, gatewayFor, runningWindowCount } from '../apps/gateway.js';
+import { forgetWidget } from '../apps/widget-service.js';
 import { readLauncherTheme } from './launcher.js';
 import { APP_ID_HEADER, APP_ID_RE, appRef, callerProjectRoot, getApp, getAppById, listApps, projectOfRecord, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
 import { existingRuntime, forgetRuntime, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
@@ -139,6 +140,11 @@ function runtime(rec: AppRecord): AppRuntime {
     claimPort: (port) => claimOwnedPort(port),
     onPullHeld: (projectRoot) => retryAppPullRecovery(projectRoot),
   });
+}
+
+/** This module's runtime of an app (its home, login path and port claims): the widget service holds it awake. */
+export function appRuntimeOf(rec: AppRecord): AppRuntime {
+  return runtime(rec);
 }
 
 // Live links of an app (tunel-paylasim C6, C9): this module's home and runtime factory.
@@ -367,8 +373,10 @@ export const findAppFor = (contextRoot: string, slug: string, res: ServerRespons
 
 /** Stop everything an app runs before its folder moves (uninstall). The record stays. */
 export async function retireAppRuntime(rec: AppRecord): Promise<void> {
-  // First: its live links close, so no guest request can start the backend of an app going away.
+  // First: its live links close and its phone widget goes, so no guest request and no widget
+  // refresh can start the backend of an app going away (a restored app asks the owner again).
   void closeSharesFor(appShareKey(rec.hash), 'removed');
+  await forgetWidget(rec.hash, home);
   for (const id of stampAppRemoved(rec.hash, home)) void stopLiveChat(id).catch(() => { /* already gone */ });
   // Its folder (and with "delete data", its data folder) moves next: the backend's last save
   // lands first. Best effort: a backend that will not go is killed by stop()'s SIGKILL anyway.
@@ -442,6 +450,8 @@ function publicStatus(rec: AppRecord): Record<string, unknown> {
     tools: m.ok ? { count: m.manifest.actions.length, change: m.manifest.actions.filter((a) => effectOf(a) === 'change').length, audit: st?.tools?.state ?? 'unknown', missing: st?.tools?.missing ?? [] } : null,
     schedules: m.ok ? scheduleViews(home, rec) : [],
     mcp: m.ok ? mcpStates(rec, m.manifest.mcp) : [],
+    // It declares a phone widget (telefon-widget D7): the page shows its "Phone widget" button.
+    widget: m.ok && !!m.manifest.widget,
     ...shareStatus(rec),
   };
 }
@@ -1323,6 +1333,28 @@ type BackendCall =
   | { ok: true; status: number; type: string; text: string; ms: number }
   | { ok: false; http: number; code: string; message: string };
 
+/**
+ * Run one of an app's READ tools from the server itself (a phone widget's refresh, telefon-widget
+ * D2): the same checks as {@link handleAppCall} after its HTTP layer (`project_gone`,
+ * `app_stopped`, the tool listed and reading, the gate with the app's own project as caller) and
+ * the same {@link callBackend} with its call lease. A change tool is refused, never run.
+ */
+export async function runAppReadTool(rec: AppRecord, toolId: string): Promise<BackendCall> {
+  if (!projectOfRecord(home, rec)) return { ok: false, http: 409, code: 'project_gone', message: "The app's project is not on this Mac any more." };
+  if (rec.stoppedByOwner) return { ok: false, http: 409, code: 'app_stopped', message: 'The owner stopped this app.' };
+  const m = readManifest(rec.root);
+  if (!m.ok) return { ok: false, http: 409, code: 'bad_manifest', message: 'The app manifest has errors.' };
+  const action = m.manifest.actions.find((a) => a.id === toolId);
+  if (!action) return { ok: false, http: 404, code: 'unknown_action', message: `No tool "${toolId}".` };
+  const p = safeAppPath(action.path);
+  if (!p.ok) return { ok: false, http: 400, code: 'bad_path', message: p.reason };
+  const verdict = gateAppCall(join(rec.projectRoot, '_dream_context'), rec, m.manifest.actions, {
+    method: action.method, path: p.path, tool: action.id, confirm: false, claim: { class: 'spawned' } satisfies CallClaim, sessions: [], schedule: false,
+  }, { home });
+  if (!verdict.ok || verdict.effect !== 'read') return { ok: false, http: 403, code: 'not_a_read', message: 'A widget runs only a tool that reads.' };
+  return callBackend(rec, action.method, p.path, undefined, verdict.timeoutMs);
+}
+
 /** One request to an app's backend under a call lease: `apps call`, `apps do`, the Assistant's `app-do`. */
 async function callBackend(rec: AppRecord, method: string, path: string, value: unknown, timeoutMs: number): Promise<BackendCall> {
   const p = { path };
@@ -1377,8 +1409,10 @@ export async function handleAppDelete(req: IncomingMessage, res: ServerResponse,
   if (!rec) return;
   // An installed app leaves through Uninstall (to the trash, restorable), never half-removed.
   if (rec.origin === 'installed') { sendError(res, 409, 'use_uninstall', 'This app was installed from someone else: remove it with Uninstall on its card (it goes to the trash).'); return; }
-  // First: its live links close (before the stamp, the stop and forgetRuntime).
+  // First: its live links close and its phone widget goes (before the stamp, the stop and
+  // forgetRuntime), so nothing starts its backend again; a re-registered app asks the owner again.
   void closeSharesFor(appShareKey(rec.hash), 'removed');
+  await forgetWidget(rec.hash, home);
   // Its conversations read from now on and spawn nothing; the ones running end here.
   for (const id of stampAppRemoved(rec.hash, home)) void stopLiveChat(id).catch(() => { /* already gone */ });
   forgetRuntime(rec.hash);

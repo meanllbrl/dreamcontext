@@ -35,6 +35,9 @@ export function applyClaudeAutoMemory(projectRoot: string, disable: boolean): bo
 export const HANDSFREE_DENY_RULES = [
   'Read(~/.dreamcontext/handsfree-mac/**)',
   'Edit(~/.dreamcontext/handsfree-mac/**)',
+  // Phone widget keys (telefon-widget D5): the hash of each App's phone key.
+  'Read(~/.dreamcontext/widgets/**)',
+  'Edit(~/.dreamcontext/widgets/**)',
 ] as const;
 
 export type DenyRulesResult = 'added' | 'unchanged' | 'unparseable';

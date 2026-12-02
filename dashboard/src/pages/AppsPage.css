@@ -696,3 +696,27 @@
 .pp-shared { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; }
 .pp-shared__who { margin: 0; font-size: var(--font-size-sm); color: var(--color-text); overflow-wrap: anywhere; }
 .pp-shared__acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+
+/* Phone widget sheet (telefon-widget D7, components/apps/WidgetSheet.tsx). */
+.widget-sheet__status { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); color: var(--color-text); flex-wrap: wrap; }
+.widget-sheet__status > span:nth-child(2) { flex: 1 1 160px; overflow-wrap: anywhere; }
+.widget-sheet__dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--color-text-secondary); }
+.widget-sheet__dot--ok { background: var(--color-success); }
+.widget-sheet__dot--bad { background: var(--color-error); }
+.widget-sheet__dot--busy { background: var(--color-warning); }
+.widget-sheet__figure { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.widget-sheet__figure figcaption { margin: 0; }
+.widget-sheet__preview { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-secondary); font-size: var(--font-size-sm); max-width: calc(var(--space-6) * 14); }
+.widget-sheet__ptitle { font-size: var(--font-size-xs); color: var(--color-text-secondary); font-weight: var(--font-weight-semibold); }
+.widget-sheet__big { font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); }
+.widget-sheet__row { display: flex; justify-content: space-between; gap: var(--space-3); }
+.widget-sheet__row > span:first-child { color: var(--color-text-secondary); }
+.widget-tone--ok { color: var(--color-success-ink); }
+.widget-tone--warn { color: var(--color-warning-ink); }
+.widget-tone--bad { color: var(--color-error-ink); }
+.widget-tone--accent { color: var(--color-accent); }
+.widget-tone--muted { color: var(--color-text-secondary); }
+.widget-sheet__phone { display: flex; flex-direction: column; gap: var(--space-3); align-items: flex-start; }
+.widget-sheet__qr { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
+.widget-sheet__qr p { flex: 1 1 160px; margin: 0; }
+.widget-sheet__steps { margin: 0; padding-left: var(--space-5); list-style: decimal; font-size: var(--font-size-sm); color: var(--color-text); display: flex; flex-direction: column; gap: var(--space-1); }
