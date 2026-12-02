@@ -1030,7 +1030,12 @@ export async function openExternalUrl(url: string): Promise<void> {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('plugin:shell|open', { path: url });
       return;
-    } catch { /* plugin/ACL unavailable — fall through to the web behaviour */ }
+    } catch { /* this window holds no shell:allow-open (the pinned checklist): try our own checked command */ }
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('open_external', { url });
+      return;
+    } catch { /* ACL unavailable — fall through to the web behaviour */ }
   }
   window.open(url, '_blank', 'noopener,noreferrer');
 }
