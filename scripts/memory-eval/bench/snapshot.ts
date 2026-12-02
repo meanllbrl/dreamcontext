@@ -1,6 +1,6 @@
 // C4 Snapshot and clone (plan hafiza-en-iyi), extending the landed turn-time clone (turn-clone.ts).
 //
-//   vite-node scripts/memory-eval/bench/snapshot.ts --s2 [--dry]       make S2 once (refuses if it exists)
+//   vite-node --script scripts/memory-eval/bench/snapshot.ts --s2 [--dry]       make S2 once (refuses if it exists)
 //
 // S2: a text-only APFS clone of every registered vault's `_dream_context/` without tmp and binary
 // media, plus the vault's project skills (`<project>/.claude/skills`) and each linked repo's project
@@ -468,7 +468,7 @@ export const turnClone: TurnClone = (c) => turnCloneWith(c);
 if (isMain(import.meta.url)) {
   try {
     const a = new Args();
-    if (!a.has('s2')) { console.log('usage: vite-node scripts/memory-eval/bench/snapshot.ts --s2 [--dry]'); process.exit(2); }
+    if (!a.has('s2')) { console.log('usage: vite-node --script scripts/memory-eval/bench/snapshot.ts --s2 [--dry]'); process.exit(2); }
     const sp = storePaths();
     const m = makeS2({ store: sp.root, dry: a.has('dry') });
     console.log(`S2 ${a.has('dry') ? '(dry run: nothing written) ' : ''}at ${m.at}:`);

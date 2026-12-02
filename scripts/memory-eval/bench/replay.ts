@@ -1,7 +1,7 @@
 // Replay (plan hafiza-en-iyi C5): one measured build's real prompt hook on one case's turn-time clone,
 // isolated from the machine, every model call through the shim, the result a `Delivered` record.
 //
-//   vite-node scripts/memory-eval/bench/replay.ts --build <tree>|installed [--build …] [--runs 1]
+//   vite-node --script scripts/memory-eval/bench/replay.ts --build <tree>|installed [--build …] [--runs 1]
 //       [--cases id,id] [--kinds agenda,quote] [--shape claude|codex] [--parallel 4] [--cap 5] [--confirm]
 //       [--latency 40] [--name <label>]
 //
@@ -39,7 +39,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir, loadavg, tmpdir } from 'node:os';
+import { constants as osConstants, homedir, loadavg, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
@@ -121,8 +121,69 @@ export function replayLockHeld(store: string): { pid: number; at: string } | nul
 export function acquireReplayLock(store: string): () => void {
   const held = replayLockHeld(store);
   if (held && held.pid !== process.pid) throw new ReplayLocked(`another replay (pid ${held.pid}, since ${held.at}) is running; replays are never timed or run two at once`);
-  write0600(lockPath(store), JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
-  return () => { rmSync(lockPath(store), { force: true }); };
+  const p = lockPath(store);
+  write0600(p, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+  hookExitCleanup();
+  liveLocks.add(p);
+  return () => { liveLocks.delete(p); rmSync(p, { force: true }); };
+}
+
+// ─── temporary folders, however the run ends ────────────────────────────────
+// A `finally` never runs when the process dies of a signal, a timeout's kill or a process.exit from a
+// failed sibling: 51 run copies and clones piled up that way (22 Nov to 2 Dec), the disk filled and a
+// gate stopped at case 20. Every temporary folder is registered while it lives; the process's exit
+// (normal, uncaught error, process.exit) and SIGINT/SIGTERM/SIGHUP delete what is still registered.
+// A SIGKILL or power loss leaves them: replayRuns sweeps those at its next start, under the lock.
+
+const liveDirs = new Set<string>();
+const liveLocks = new Set<string>();
+let exitHooked = false;
+
+/** Deletes every registered temporary folder and lock (synchronous: it runs inside 'exit'). */
+export function cleanupLive(): void {
+  for (const d of liveDirs) rmrf(d);
+  liveDirs.clear();
+  for (const l of liveLocks) rmSync(l, { force: true });
+  liveLocks.clear();
+}
+
+function hookExitCleanup(): void {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on('exit', cleanupLive);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(sig, () => { cleanupLive(); process.exit(128 + (osConstants.signals[sig] ?? 15)); });
+  }
+}
+
+/** Registers a temporary folder; the returned function deletes it and unregisters it. */
+export function trackTemp(dir: string): () => void {
+  hookExitCleanup();
+  liveDirs.add(dir);
+  return () => { rmrf(dir); liveDirs.delete(dir); };
+}
+
+/** Marks a keepCopy run copy, so the start sweep leaves it. */
+export const KEEP_MARK = '.keep';
+
+/**
+ * Leftovers of runs that died without cleaning (SIGKILL, power loss): every run copy under
+ * scratch/runs and, when the clones are the store's own (`clones`), every clone. Called only with the
+ * replay lock held, so no other replay is using them. A symlink is unlinked, never followed; a
+ * keepCopy copy (KEEP_MARK) is left.
+ */
+export function sweepLeftovers(store: string, o: { clones: boolean }): number {
+  let n = 0;
+  for (const root of [join(store, 'scratch', 'runs'), ...(o.clones ? [join(store, 'clones')] : [])]) {
+    let names: string[] = [];
+    try { if (lstatSync(root).isSymbolicLink()) continue; names = readdirSync(root); } catch { continue; }
+    for (const name of names) {
+      const d = join(root, name);
+      if (existsSync(join(d, KEEP_MARK))) continue; // a keepCopy copy: kept on purpose
+      rmrf(d); n++;
+    }
+  }
+  return n;
 }
 
 export interface BuildOfOptions {
@@ -307,6 +368,74 @@ export function liveContextRoot(vault: string, home: string = homedir()): string
   try { return realpathSync(join(entry.path, '_dream_context')); } catch { return null; }
 }
 
+/** The live store's text of a registered vault, or null (not registered, no store, a symlink). */
+function liveWhenLinesText(vault: string, home: string): string | null {
+  const live = liveContextRoot(vault, home);
+  if (!live) return null;
+  const src = join(home, '.dreamcontext', 'when-lines', `${vaultIdOf(live)}.jsonl`);
+  try { if (!lstatSync(src).isSymbolicLink()) return readFileSync(src, 'utf-8'); } catch { /* no store */ }
+  return null;
+}
+
+/**
+ * The exam's frozen needed-when copies: `<store>/when-lines/`, one `<vault>.jsonl` per vault that had a
+ * store, and `manifest.json` naming EVERY vault frozen with its state (`frozen` or `no-store`), so a
+ * vault with no store is told apart from one never frozen.
+ */
+export const frozenWhenLinesDir = (store: string): string => join(store, 'when-lines');
+const frozenWhenFile = (dir: string, vault: string): string => join(dir, `${safe(vault)}.jsonl`);
+const WHEN_MANIFEST = 'manifest.json';
+export type FrozenWhenState = 'frozen' | 'no-store';
+
+export class WhenLinesUnregistered extends Error {}
+
+function readFrozenWhenLines(dir: string, vault: string): string | null {
+  const p = frozenWhenFile(dir, vault);
+  try { if (!lstatSync(p).isSymbolicLink()) return readFileSync(p, 'utf-8'); } catch { /* the vault had no store when frozen */ }
+  return null;
+}
+
+/** The frozen vaults and their states; null when nothing was frozen (no folder or no manifest). */
+export function frozenWhenVaults(dir: string): Record<string, FrozenWhenState> | null {
+  try {
+    const m = JSON.parse(readFileSync(join(dir, WHEN_MANIFEST), 'utf-8')) as { vaults?: Record<string, FrozenWhenState> };
+    return m && typeof m.vaults === 'object' && m.vaults ? m.vaults : null;
+  } catch { return null; }
+}
+
+/**
+ * Freezes the live needed-when store of each vault into the exam (`<dir>/<vault>.jsonl`, 0600) and writes
+ * the manifest, replacing the earlier freeze whole (a copy of a vault no longer named is removed). A vault
+ * missing from the live registry refuses the whole freeze before anything is written (its earlier copy is
+ * never lost to a brief unregistration). Returns the states and the frozen set's sha (whenLinesShaOf).
+ */
+export function freezeWhenLines(dir: string, vaults: readonly string[], o: { home?: string } = {}): { sha: string; vaults: Record<string, FrozenWhenState> } {
+  const home = o.home ?? realHome();
+  const names = [...new Set(vaults)].sort();
+  const unregistered = names.filter((v) => !liveContextRoot(v, home));
+  if (unregistered.length) throw new WhenLinesUnregistered(`not in the live vault registry, nothing frozen: ${unregistered.join(', ')}`);
+  mkdir0700(dir);
+  const states: Record<string, FrozenWhenState> = {};
+  for (const v of names) {
+    const text = liveWhenLinesText(v, home);
+    if (text) { write0600(frozenWhenFile(dir, v), text); states[v] = 'frozen'; } else { rmSync(frozenWhenFile(dir, v), { force: true }); states[v] = 'no-store'; }
+  }
+  const keep = new Set(names.map((v) => `${safe(v)}.jsonl`));
+  for (const n of readdirSync(dir)) if (n.endsWith('.jsonl') && !keep.has(n)) rmSync(join(dir, n), { force: true });
+  write0600(join(dir, WHEN_MANIFEST), JSON.stringify({ version: 1, at: new Date().toISOString(), vaults: states }, null, 2) + '\n');
+  return { sha: whenLinesShaOf(dir)!, vaults: states };
+}
+
+/**
+ * sha256 over the manifest's vaults, their states and the content of each frozen copy (only what the
+ * judge can read); null when nothing was frozen.
+ */
+export function whenLinesShaOf(dir: string): string | null {
+  const vaults = frozenWhenVaults(dir);
+  if (!vaults) return null;
+  return sha256(Object.keys(vaults).sort().map((v) => `${v}\u0000${vaults[v]}\u0000${vaults[v] === 'frozen' ? sha256(readFrozenWhenLines(dir, v) ?? '') : ''}`).join('\n'));
+}
+
 /** One read of each vault's live store per process, so every row of a run meets the same lines. */
 const whenLinesMemo = new Map<string, string | null>();
 
@@ -317,17 +446,19 @@ const whenLinesMemo = new Map<string, string | null>();
  * 27 Nov). Read once per process from the real home, never written there; the copy is 0600 in the run
  * folder. False when the vault has no store.
  */
-export function carryWhenLines(vault: string, cloneBrain: string, scratchHome: string, o: { home?: string } = {}): boolean {
+export function carryWhenLines(vault: string, cloneBrain: string, scratchHome: string, o: { home?: string; frozen?: string } = {}): boolean {
   const home = o.home ?? realHome();
-  let text = whenLinesMemo.get(`${home}\u0000${vault}`);
-  if (text === undefined) {
-    text = null;
-    const live = liveContextRoot(vault, home);
-    if (live) {
-      const src = join(home, '.dreamcontext', 'when-lines', `${vaultIdOf(live)}.jsonl`);
-      try { if (!lstatSync(src).isSymbolicLink()) text = readFileSync(src, 'utf-8'); } catch { /* no store */ }
+  let text: string | null | undefined;
+  if (o.frozen) {
+    // The gate: the exam's frozen copy (freezeWhenLines), never the live store sleep rewrites (1 Dec: a
+    // rewrite between two gate runs changed the judge's input with no code change).
+    text = readFrozenWhenLines(o.frozen, vault);
+  } else {
+    text = whenLinesMemo.get(`${home}\u0000${vault}`);
+    if (text === undefined) {
+      text = liveWhenLinesText(vault, home);
+      whenLinesMemo.set(`${home}\u0000${vault}`, text);
     }
-    whenLinesMemo.set(`${home}\u0000${vault}`, text);
   }
   if (!text) return false;
   mkdir0700(join(scratchHome, '.dreamcontext', 'when-lines'));
@@ -574,6 +705,8 @@ export interface ReplayRow {
   refusedCalls: number;
   /** Of shimCalls: answers served from another build's identical call (--reuse); absent = none. */
   reusedCalls?: number;
+  /** sha256 (16 hex) of each forwarded model call's argv and prompt on the measured turn (the pin key's input), in call order; absent = none recorded. */
+  judgeInputShas?: string[];
   /**
    * Where the row's wall time went (ms): clone = the case's turn-time clone (first row of a case only),
    * copy = the APFS copy of brain and repo, setup = scratch home, consent and shim, warm = session start
@@ -613,6 +746,14 @@ export interface ReplayOptions {
    * build got in the same run index is served from it (shim step 6) and counted in `reusedCalls`.
    */
   reuse?: string;
+  /**
+   * A folder of pinned judge answers (the gate, shim step 7): a call whose argv and prompt equal one
+   * answered before in the same run index, by any build in any earlier run, gets that answer after
+   * that call's own wall time. Counted in `reusedCalls`.
+   */
+  pinned?: string;
+  /** The exam's frozen needed-when copies (frozenWhenLinesDir); unset = the live store (read once per process). */
+  whenLinesFrozen?: string;
   /**
    * Book every prior prompt's judge calls, as live runs them (--book-priors). Without it a case's
    * priors warm the session with the shim refusing their calls, so a prior turn's judge never decided
@@ -668,7 +809,9 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
   // The clone itself must already be a copy inside the store (never a live vault copied in).
   assertRunnable({ cwd: clone.repoDir ?? clone.dir, brain: join(clone.dir, '_dream_context'), peers: peersOf(clone).map((p) => p.dir) }, { store, ...(o.live ? { live: o.live } : {}) });
   const runDir = join(store, 'scratch', 'runs', `${safe(c.id)}.${safe(build.id)}.r${run}.${shape}.${randomBytes(3).toString('hex')}`);
+  const untrack = o.keepCopy ? (): void => {} : trackTemp(runDir); // a kept copy is for a look: never auto-deleted
   mkdir0700(runDir);
+  if (o.keepCopy) write0600(join(runDir, KEEP_MARK), 'kept for a look (keepCopy): the start sweep skips it\n');
   const ph = { copy: 0, setup: 0, warm: 0, turn: 0, judge: 0 };
   let tp = performance.now();
   const lap = (k: keyof typeof ph): void => { const now = performance.now(); ph[k] += Math.round(now - tp); tp = now; };
@@ -693,7 +836,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     assertRunnable({ cwd, brain, peers: peers.map((p) => p.dir) }, { store, ...(o.live ? { live: o.live } : {}) });
 
     const home = makeScratchHome(join(runDir, 'home'), { models: o.models === undefined ? sharedModels(store) : o.models, peers, at: c.at, ...(o.meRules !== undefined ? { meRules: o.meRules } : {}) });
-    if (o.whenLines !== false) carryWhenLines(c.vault, brain, home, o.whenLinesHome ? { home: o.whenLinesHome } : {});
+    if (o.whenLines !== false) carryWhenLines(c.vault, brain, home, { ...(o.whenLinesHome ? { home: o.whenLinesHome } : {}), ...(o.whenLinesFrozen ? { frozen: o.whenLinesFrozen } : {}) });
     const consent = (o.cloudConsent ?? liveCloudConsent)(c.vault);
     if (consent) await (o.grant ?? defaultGrant)(build, brain, home, consent);
     const keyEnv = consent ? (o.keyEnv ?? recallKeyEnv)() : {};
@@ -773,6 +916,9 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     ph.judge = records.reduce((a, x) => a + (Number.isFinite(x.ms) ? x.ms : 0), 0);
     row.phaseMs = ph;
     row.shimCalls = records.filter((x) => x.outcome !== 'refused').length;
+    // What the judge read, by sha: two rows with the same shas had the same judge input (1 Dec: this
+    // answered in minutes what a gate red took a day to trace).
+    row.judgeInputShas = records.filter((x) => x.outcome !== 'refused').map((x) => sha256(`${JSON.stringify(x.argv)}\u0000${x.prompt}`).slice(0, 16));
     const reused = records.filter((x) => (x as { reused?: boolean }).reused === true).length;
     if (reused) row.reusedCalls = reused;
     const d = parseDelivery(turn.stdout, records, { exit: turn.code, ms: turn.ms, timedOut: turn.timedOut, shape, vault: c.vault, stderr: turn.stderr, topic, silentOk, inputBytes: promptInputBytes(c, c.raw, cwd) });
@@ -787,7 +933,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     row.problem = `harness: ${(e as Error).message ?? String(e)}`.slice(0, 400);
     return row;
   } finally {
-    if (!o.keepCopy) rmrf(runDir);
+    untrack();
   }
 }
 
@@ -809,6 +955,7 @@ function setupShim(runDir: string, build: Build, run: number, o: ReplayOptions):
     build: build.id,
     run,
     ...(o.reuse ? { reuse: o.reuse } : {}),
+    ...(o.pinned ? { pinned: o.pinned } : {}),
   };
   const cfgPath = join(bin, 'shim-config.json');
   const text = JSON.stringify(cfg, null, 2);
@@ -871,17 +1018,18 @@ export function readJournal(path: string): ReplayRow[] {
   return rows;
 }
 
-/** A clone folder is deleted only when it really lies inside the store's clones folder. */
-function dropClone(store: string, clone: Clone): void {
-  const root = join(store, 'clones');
+/** The folders of a clone (and its peers) that really lie inside the store's clones folder: the only ones ever deleted. */
+function ownedCloneDirs(store: string, clone: Clone): string[] {
+  let rootReal: string;
+  try { rootReal = realpathSync(join(store, 'clones')); } catch { return []; }
   const peers = (clone as Clone & { peers?: Array<{ dir: string }> }).peers ?? [];
+  const out: string[] = [];
   for (const d of [clone.dir, ...peers.map((x) => x.dir)]) {
     let real: string;
     try { real = realpathSync(d); } catch { continue; }
-    let rootReal: string;
-    try { rootReal = realpathSync(root); } catch { return; }
-    if (real.startsWith(rootReal + sep) && !lstatSync(d).isSymbolicLink()) rmSync(real, { recursive: true, force: true });
+    if (real.startsWith(rootReal + sep) && !lstatSync(d).isSymbolicLink()) out.push(real);
   }
+  return out;
 }
 
 /**
@@ -915,21 +1063,33 @@ export async function replayRuns(plan: RunPlan): Promise<ReplayRow[]> {
     appendFileSync(plan.journal, `${JSON.stringify(row)}\n`, { mode: 0o600 });
   };
   const out: ReplayRow[] = [...prior];
+  // A case's clone is deleted when its runs are done (default: when the clone is the store's own).
+  const dropClones = plan.dropClones ?? !plan.cloneOf;
+  let stopped = false;
   try {
+    // Lock held: whatever lies in scratch/runs (and clones/, when they are the store's own) is a dead run's.
+    const swept = sweepLeftovers(store, { clones: dropClones && !plan.cloneOf });
+    if (swept) log(`  swept ${swept} leftover folder(s) of an earlier run that did not finish`);
     const t0 = Date.now();
     let done = 0;
     const rows = await pool(plan.cases, plan.parallel ?? 4, async (c, i) => {
       const mine: ReplayRow[] = [];
       const todo = (r: number, b: Build): boolean => !have.has(rowKey(c.id, b.id, r, shapeOf));
       let clone: Clone | null = null;
+      const drops: Array<() => void> = [];
+      if (stopped) return mine;
       try {
         for (let r = 0; r < plan.runs; r++) {
           const order = (i + r) % 2 === 0 ? plan.builds : [...plan.builds].reverse();
           for (const b of order) {
             if (!todo(r, b)) continue;
+            if (stopped) return mine;
             const tc = performance.now();
             const fresh = clone === null;
-            clone ??= await cloneOf(c);
+            if (clone === null) {
+              clone = await cloneOf(c);
+              if (dropClones) for (const d of ownedCloneDirs(store, clone)) drops.push(trackTemp(d));
+            }
             const cloneMs = fresh ? Math.round(performance.now() - tc) : 0;
             const row = await replay(b, c, r, clone, { ...(plan.options ?? {}), guard: plan.guard, store, ...(plan.shape ? { shape: plan.shape } : {}) });
             if (fresh && row.phaseMs) row.phaseMs.clone = cloneMs;
@@ -937,8 +1097,11 @@ export async function replayRuns(plan: RunPlan): Promise<ReplayRow[]> {
             mine.push(row);
           }
         }
+      } catch (e) {
+        stopped = true; // one failed case stops the rest: no sibling starts a new clone or copy after the run has failed
+        throw e;
       } finally {
-        if (clone && (plan.dropClones ?? !plan.cloneOf)) dropClone(store, clone);
+        for (const drop of drops) drop();
       }
       done++;
       if (done % 10 === 0 || done === plan.cases.length) log(`  ${done}/${plan.cases.length} cases, all ${plan.runs} runs (${Math.round((Date.now() - t0) / 1000)} s)`);
