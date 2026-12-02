@@ -19,11 +19,12 @@ import {
 import { join, sep } from 'node:path';
 import { ensureStoreDir, macStoreDir } from '../../lib/handsfree/mac/identity.js';
 import { isValidVerifier, type ScryptVerifier } from '../handsfree-auth.js';
+import { APP_KEY_RE, LIMITS } from '../../lib/handsfree/mac/edge-contract.js';
 
-/** An App host key (C1 `APP_KEY_RE`; mirrored here so this module does not wait on the edge contract). */
-export const APP_KEY_RE = /^[a-z2-7]{8}$/;
-/** App hosts per Mac (C1 `appHostsPerSlug`). */
-export const APP_HOSTS_PER_SLUG = 10;
+/** An App host key (C1 `APP_KEY_RE`, from the edge contract). */
+export { APP_KEY_RE };
+/** App hosts per Mac (C1 `appHostsPerSlug`, from the edge contract). */
+export const APP_HOSTS_PER_SLUG: number = LIMITS.appHostsPerSlug;
 export const GUEST_SESSION_TTL_MS = 90 * 24 * 60 * 60_000;
 export const OWNER_SESSION_TTL_MS = 90 * 24 * 60 * 60_000;
 /** A sliding session is extended (and its cookie re-sent) at most this often. */

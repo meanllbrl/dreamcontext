@@ -99,6 +99,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/handsfree/mac/address': deny(MAC_ADMIN),
   'DELETE /api/handsfree/mac/address': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/prefs': deny(MAC_ADMIN),
+  // app-sabit-pwa C5 "Telefonda aç": a kept device mints its own owner-open ticket for ONE App. The
+  // handler resolves the App by its hash and checks the App's stored project with isMacExposed.
+  'POST /api/handsfree/apps/:hash/open': filtered('the paired phone opens one App of an exposed project on its own permanent address (kept device only; the handler checks the App record\'s project with isMacExposed)'),
   'POST /api/handsfree/device-key': agnostic('the installed app posts its own wake key once (kept device only, from its cookie, never the body; set once, 409 after)'),
   'POST /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'DELETE /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
@@ -111,6 +114,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/shares/:id/reveal': deny(SECRET),
   'POST /api/shares/:id/access': deny(LIVE_LINK),
   'POST /api/shares/:id/close': deny(LIVE_LINK),
+  'POST /api/shares/:id/renew': deny(SECRET),
+  'POST /api/shares/:id/password': deny(SECRET),
+  'POST /api/shares/:id/guests/:chain/revoke': deny(LIVE_LINK),
   // The board copy on the owner's Cloudflare account (tahta-uyku-kopya G2): a key to his account.
   'GET /api/shares/edge': deny(SECRET),
   'POST /api/shares/edge/connect': deny(SECRET),

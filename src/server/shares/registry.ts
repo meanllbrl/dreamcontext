@@ -12,6 +12,15 @@
  *
  * Secrets: the link's token and the password live here and are handed out ONLY by
  * {@link revealShare} (the owner's page). {@link publicShare} never carries them.
+ *
+ * Fixed App links (app-sabit-pwa D1, D5, D15): an App share on a Mac that can hold App hosts is
+ * `mode: 'fixed'`. Its link is the App's permanent `https://<slug>-<key>.dreamcontext.app/k/<token>`,
+ * its token, password verifier, guests and `open` flag live in the App host store (app-hosts.ts),
+ * and only an owner act changes `open` (close, reopen); a shutdown, `closeGateway` or
+ * `closeSharesFor` never does. A closed fixed share stays listed (`state: 'closed'`) with its link
+ * and its people; "Linki yenile" ({@link renewShare}) is the one thing that changes the link. At boot
+ * {@link restoreFixedShares} brings every open one back. A Mac with no fixed address (or a full
+ * App host cap) opens today's quick link with its one-line reason (D13).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
@@ -25,11 +34,19 @@ import {
   startQuickTunnel, startWatchdog, type QuickTunnelOptions, type RunningTunnel,
 } from '../../lib/handsfree/mac/tunnel.js';
 import { AwakeHold } from './awake.js';
+import { shareVerifier, type AppHostStore } from './app-hosts.js';
 import { edgeCopies, type CopyOpenInput, type CopyOpenResult, type CopySource } from '../../lib/shares/edge/publish.js';
 import type { CopyState, PublicShareCopy } from '../../lib/shares/edge/contract.js';
 
 export type ShareKind = 'app' | 'board';
-export type ShareState = 'starting' | 'open' | 'closing' | 'broken';
+/** `closed`: a fixed App link the owner closed; its token, password and guests are kept (D5). */
+export type ShareState = 'starting' | 'open' | 'closing' | 'broken' | 'closed';
+/** `fixed`: the App's permanent host (app-sabit-pwa D1); `quick`: its own trycloudflare tunnel. */
+export type ShareMode = 'quick' | 'fixed';
+/** Why an App link is a quick one (D13): no fixed address on this Mac, or the per-Mac App host cap. */
+export type QuickReason = 'no_fixed_address' | 'host_cap';
+/** A fixed link whose lease is retrying (D13: "dreamcontext.app'e ulaşılamıyor, yeniden deneniyor"). */
+export type FixedReason = 'edge_unreachable';
 export type ShareStage = 'download' | 'tunnel' | 'probe' | 'copy';
 export type CloseReason = 'owner' | 'cli' | 'removed' | 'board_gone' | 'broken' | 'shutdown';
 /**
@@ -89,6 +106,8 @@ export interface KindTarget {
   hold?: () => () => void;
   /** A board's file, for the copy (plan tahta-uyku-kopya D6). */
   copy?: CopySource;
+  /** An app's registry hash (its fixed host is keyed on it, app-sabit-pwa C3). */
+  appHash?: string;
 }
 
 export interface ShareKindHandler {
@@ -102,6 +121,11 @@ export interface ShareKindHandler {
 export interface Share {
   readonly id: string;
   readonly kind: ShareKind;
+  readonly mode: ShareMode;
+  /** A fixed share's App host key (null for a quick share). */
+  readonly appKey: string | null;
+  /** An App link opened as a quick one: why (D13); null otherwise. */
+  readonly quickReason: QuickReason | null;
   readonly vault: string;
   readonly slug: string;
   readonly name: string;
@@ -173,9 +197,16 @@ export interface ShareEdge {
 }
 
 /** What `GET /api/shares` and `dreamcontext shares list` show: never the link, token or password. */
+/** One device of a fixed App link (C7): only chains that came back; never ids or hashes. */
+export interface FixedGuest { chain: string; label: string; lastSeen: string }
+
 export interface PublicShare {
   id: string;
   kind: ShareKind;
+  /** The link is the App's permanent address (D1); false = today's quick link. */
+  fixed: boolean;
+  /** `edge_unreachable` on a fixed link whose lease is retrying; a quick App link's {@link QuickReason}. */
+  reason?: FixedReason | QuickReason;
   vault: string;
   slug: string;
   name: string;
@@ -183,10 +214,12 @@ export interface PublicShare {
   stage: ShareStage | null;
   error?: string;
   people: number;
-  /** The connected guests' names (plain text; shown with the guest label). */
-  guests: string[];
+  /** A quick link: the connected guests' names (plain text; shown with the guest label). A fixed link: its devices. */
+  guests: string[] | FixedGuest[];
   access: ShareAccess;
   password: boolean;
+  /** A fixed link: the plain password is still in memory, so the reveal carries it (D7). */
+  passwordShown?: boolean;
   ai: boolean;
   openedAt: string;
   /** The copy (C1-WIRE): `{on: false, state: 'off'}` for every share without one. */
@@ -310,10 +343,21 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
   const target = handler.resolve({ vault: input.vault, slug: input.slug });
   const live = liveFor(target.key);
   if (live) return { share: live, existing: true };
+  // An App on a Mac that can hold App hosts: its permanent link (D1); else today's quick link (D13).
+  let quickReason: QuickReason | null = null;
+  if (input.kind === 'app' && fixed && target.appHash) {
+    if (!fixed.available()) quickReason = 'no_fixed_address';
+    else if (fixed.capReached(target.appHash)) quickReason = 'host_cap';
+    else {
+      const fixedPassword = input.password === undefined ? undefined : password;
+      return { share: openFixed(fixed, input, target, target.appHash, fixedPassword, access as AppShareLevel), existing: false };
+    }
+  }
   const id = randomBytes(9).toString('base64url').replace(/[^A-Za-z0-9]/g, 'x');
   const copyWanted = input.kind === 'board' && input.copy !== false && !!target.copy && !!deps.edge?.connected();
   const share: Share = {
-    id, kind: input.kind, vault: input.vault, slug: input.slug, name: target.name, key: target.key,
+    id, kind: input.kind, mode: 'quick', appKey: null, quickReason,
+    vault: input.vault, slug: input.slug, name: target.name, key: target.key,
     ownerName: input.ownerName ?? null,
     state: 'starting', stage: 'download', error: null,
     token: randomBytes(32).toString('base64url'),
@@ -333,6 +377,214 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
   shares.set(id, share);
   void startShare(share, target).catch((e) => deps.log(`[shares] ${id}: ${(e as Error).message}`));
   return { share, existing: false };
+}
+
+// ─── Fixed App links (app-sabit-pwa) ────────────────────────────────────────
+
+type AppShareLevel = 'view' | 'edit';
+
+/** What the registry needs to keep fixed App links (index.ts wires the real ones). */
+export interface FixedShareDeps {
+  store: AppHostStore;
+  /** This Mac can hold an App host now (registered on dreamcontext.app, no own domain, lease not failing). */
+  available(): boolean;
+  /** The other Apps' open fixed shares already fill the per-Mac cap. */
+  capReached(appHash: string): boolean;
+  /** `https://<slug>-<key>.dreamcontext.app`, or null when this Mac has no slug. */
+  originOf(key: string): string | null;
+  /** The App's host is live at the edge now. */
+  hostLive(key: string): boolean;
+  /** The lease is retrying after a failure (D13). */
+  retrying(): boolean;
+  /** C5 `cutInvalid`: every socket of the App's chains that are no longer valid. */
+  cutInvalid(key: string): void;
+  /** One of C2's recompute events (share open/close/renew). */
+  changed(): void;
+  /** The registered App of a hash (boot reopen), or null once it is gone. */
+  appOf(appHash: string): { vault: string; slug: string } | null;
+}
+
+let fixed: FixedShareDeps | null = null;
+/** Plain passwords of fixed links, in memory only (D7): the reveal shows them until a restart. */
+const fixedPasswords = new Map<string, string>();
+
+/** index.ts hands in the App host store and the keeper's view; null turns fixed links off (tests). */
+export function configureFixedShares(next: FixedShareDeps | null): void {
+  fixed = next;
+  if (!next) fixedPasswords.clear();
+}
+
+export function fixedShareId(key: string): string {
+  return `fx${key}`;
+}
+
+function fixedShare(input: { vault: string; slug: string; name: string; key: string; appKey: string; ownerName: string | null; access: ShareAccess; ai: boolean; state: ShareState; openedAt: number }): Share {
+  return {
+    id: fixedShareId(input.appKey), kind: 'app', mode: 'fixed', appKey: input.appKey, quickReason: null,
+    vault: input.vault, slug: input.slug, name: input.name, key: input.key, ownerName: input.ownerName,
+    state: input.state, stage: input.state === 'starting' ? 'tunnel' : null, error: null,
+    // The token and the password live in the App host store (D7); the Share object never holds them.
+    token: '', password: null, passwordDigest: null,
+    ai: input.ai, openedAt: new Date(input.openedAt).toISOString(),
+    host: null, origin: null, nonce: '', cookiePrefix: '',
+    access: input.access,
+    sessions: new Map(), tickets: new Map(), sockets: new Set(), upstream: new Set(), data: {},
+    listener: null, port: 0, releasePort: null, child: null, watchdog: null,
+    abort: new AbortController(), graceTimer: null, releaseHold: null, awake: false,
+    dir: '', teardown: null,
+    copyWanted: false, copySource: null, copyFallback: null, bin: null, restarts: [],
+  };
+}
+
+/** Reserve the App's fixed share synchronously (D9), then open it in the store in the background. */
+function openFixed(f: FixedShareDeps, input: OpenInput, target: KindTarget, appHash: string, password: string | null | undefined, access: AppShareLevel): Share {
+  const appKey = f.store.ensureKey(appHash);
+  const share = fixedShare({
+    vault: input.vault, slug: input.slug, name: target.name, key: target.key, appKey,
+    ownerName: input.ownerName ?? null, access, ai: input.ai === true, state: 'starting', openedAt: deps.now(),
+  });
+  const prior = shares.get(share.id);
+  if (prior) releaseFixed(prior);
+  shares.set(share.id, share);
+  void startFixed(f, share, target, password).catch((e) => deps.log(`[shares] ${share.id}: ${(e as Error).message}`));
+  return share;
+}
+
+async function startFixed(f: FixedShareDeps, share: Share, target: KindTarget, password: string | null | undefined): Promise<void> {
+  const key = share.appKey as string;
+  try {
+    const verifier = typeof password === 'string' ? await shareVerifier(password) : null;
+    if (share.state !== 'starting' || shares.get(share.id) !== share) return;
+    f.store.openShare(key, { access: share.access === 'view' ? 'view' : 'edit', ai: share.ai });
+    // No password field = the link keeps its own (a reopen, D5); null = the owner turned it off.
+    if (password !== undefined) {
+      f.store.updateShare(key, { passwordVerifier: verifier });
+      if (password === null) fixedPasswords.delete(key); else fixedPasswords.set(key, password);
+    }
+    if (target.hold) share.releaseHold = target.hold();
+    deps.awake.acquire(share.id);
+    share.awake = true;
+    share.state = 'open';
+    share.stage = null;
+    f.changed();
+  } catch (e) {
+    if (share.state !== 'starting') return;
+    share.state = 'broken';
+    share.stage = null;
+    share.error = 'start_failed';
+    deps.log(`[shares] ${share.id} did not open (${(e as Error).message})`);
+  }
+}
+
+/** The fixed share's runtime hold and awake hold go; nothing in the store changes. */
+function releaseFixed(share: Share): void {
+  step(share, 'hold', () => { const r = share.releaseHold; share.releaseHold = null; r?.(); });
+  step(share, 'awake', () => { if (share.awake) { share.awake = false; deps.awake.release(share.id); } });
+}
+
+/**
+ * Close a fixed share. Only the owner (or the CLI) changes `open` (D15): the guests' sessions are
+ * paused, their sockets cut at once, and the link, password and people stay. `removed` drops the
+ * row (the App's store goes at its removal site); `shutdown` and the rest only let go of the holds.
+ */
+function closeFixed(share: Share, reason: CloseReason): void {
+  releaseFixed(share);
+  const f = fixed;
+  const key = share.appKey as string;
+  if (reason === 'owner' || reason === 'cli') {
+    if (share.state === 'broken') { shares.delete(share.id); return; }
+    share.state = 'closed';
+    share.stage = null;
+    if (!f) return;
+    try { f.store.closeShare(key); } catch (e) { deps.log(`[shares] ${share.id} close: ${(e as Error).message}`); }
+    f.cutInvalid(key);
+    f.changed();
+    return;
+  }
+  if (reason === 'removed' || reason === 'board_gone') {
+    shares.delete(share.id);
+    fixedPasswords.delete(key);
+    f?.changed();
+  }
+}
+
+function fixedOf(id: string): { share: Share; f: FixedShareDeps; key: string } {
+  const share = shares.get(id);
+  if (!share) throw new ShareError(404, 'not_found', 'No such live link.');
+  if (share.mode !== 'fixed' || !fixed) throw new ShareError(409, 'not_fixed', 'Only a permanent App link can do this; a quick link changes at every open.');
+  return { share, f: fixed, key: share.appKey as string };
+}
+
+function fixedLink(f: FixedShareDeps, key: string): string | null {
+  const origin = f.originOf(key);
+  const token = f.store.read(key)?.share?.token;
+  return origin && token ? `${origin}/k/${token}` : null;
+}
+
+/** "Linki yenile" (D5): a new token; every guest session and guest ticket revoked; the password stays. */
+export function renewShare(id: string): { link: string } {
+  const { f, key } = fixedOf(id);
+  f.store.renew(key);
+  f.cutInvalid(key);
+  f.changed();
+  const link = fixedLink(f, key);
+  if (!link) throw new ShareError(409, 'no_fixed_address', 'This Mac has no permanent address right now.');
+  return { link };
+}
+
+/** "Çıkar" (D5): one guest device's session chain and its tickets revoked. False when no such guest chain. */
+export function revokeShareGuest(id: string, chain: string): boolean {
+  const { f, key } = fixedOf(id);
+  const rec = f.store.read(key);
+  if (!rec || !rec.sessions.some((s) => s.chain === chain && s.kind === 'guest') && !rec.tickets.some((t) => t.chain === chain && t.kind === 'guest')) return false;
+  f.store.revokeChain(key, chain);
+  f.cutInvalid(key);
+  return true;
+}
+
+/** A new password for a fixed link (drawing B "Değiştir"): only its verifier is kept; whoever is in stays in. */
+export async function setSharePassword(id: string, password: unknown): Promise<Share> {
+  const { share, f, key } = fixedOf(id);
+  if (typeof password !== 'string' || password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) {
+    throw new ShareError(400, 'weak_password', `The password needs at least ${PASSWORD_MIN} characters.`);
+  }
+  const verifier = await shareVerifier(password);
+  f.store.updateShare(key, { passwordVerifier: verifier });
+  fixedPasswords.set(key, password);
+  return share;
+}
+
+/**
+ * Boot (D15): every App whose fixed share was open opens again on its own (runtime hold, awake
+ * hold, and its host through C2's recompute); a closed one is listed closed. An App no longer
+ * registered is skipped (its store goes only at a removal site). Returns how many are open.
+ */
+export function restoreFixedShares(): number {
+  const f = fixed;
+  const handler = kinds.get('app');
+  if (!f || !handler) return 0;
+  let open = 0;
+  for (const rec of f.store.list()) {
+    if (!rec.share) continue;
+    const app = f.appOf(rec.appHash);
+    if (!app) continue;
+    let target: KindTarget;
+    try { target = handler.resolve(app); } catch { continue; }
+    const id = fixedShareId(rec.key);
+    if (shares.has(id)) continue;
+    const share = fixedShare({
+      vault: app.vault, slug: app.slug, name: target.name, key: target.key, appKey: rec.key, ownerName: null,
+      access: rec.share.access, ai: rec.share.ai, state: rec.share.open ? 'open' : 'closed', openedAt: rec.share.renewedAt,
+    });
+    shares.set(id, share);
+    if (!rec.share.open) continue;
+    open++;
+    if (target.hold) share.releaseHold = target.hold();
+    deps.awake.acquire(share.id);
+    share.awake = true;
+  }
+  f.changed();
+  return open;
 }
 
 /** The tunnel child's pid file, watchdog and exit hook (the first start and every D20 restart). */
@@ -496,6 +748,7 @@ const step = (share: Share, what: string, fn: () => void): void => {
 export function closeShare(id: string, reason: CloseReason): Promise<void> {
   const share = shares.get(id);
   if (!share) return Promise.resolve();
+  if (share.mode === 'fixed') { closeFixed(share, reason); return Promise.resolve(); }
   if (share.state === 'broken') {
     // Its teardown already runs; an owner or CLI close dismisses the row.
     if (reason !== 'broken') { if (!share.teardown) void beginTeardown(share); shares.delete(id); }
@@ -659,6 +912,8 @@ export function setShareAccess(id: string, access: unknown): Share {
   if (!isShareAccess(access)) throw new ShareError(400, 'bad_access', 'access must be view, comment or edit.');
   if (share.kind === 'app' && access === 'comment') throw new ShareError(400, 'bad_access', APP_ACCESS_MESSAGE);
   const changed = share.kind === 'app' && share.access !== access;
+  // A fixed link's level is stored with it (the door and the gateway read it per request).
+  if (share.mode === 'fixed' && fixed && share.appKey && share.state === 'open') fixed.store.updateShare(share.appKey, { access: access === 'view' ? 'view' : 'edit' });
   share.access = access;
   // An app link's level changed: every guest pipe opened at the old level (a WebSocket filtered or
   // not, a request on its way) is cut now, so the change applies at once to everyone connected
@@ -689,9 +944,28 @@ export function copyFallbackLink(share: Share): string | null {
   return deps.edge?.fixedLink(share.token) ?? null;
 }
 
-export function publicShare(share: Share): PublicShare {
+/** A fixed link's row (C7): its devices (chains that came back), the password set or shown, and D13's reason. */
+function publicFixed(share: Share): PublicShare {
+  const f = fixed;
+  const key = share.appKey as string;
+  const rec = f?.store.read(key) ?? null;
+  const now = deps.now();
+  const guests = f ? f.store.guests(key) : [];
+  const reason: FixedReason | undefined = f && share.state === 'open' && !f.hostLive(key) && f.retrying() ? 'edge_unreachable' : undefined;
   return {
-    id: share.id, kind: share.kind, vault: share.vault, slug: share.slug, name: share.name,
+    id: share.id, kind: share.kind, fixed: true, ...(reason ? { reason } : {}), vault: share.vault, slug: share.slug, name: share.name,
+    state: share.state, stage: share.stage, ...(share.error ? { error: share.error } : {}),
+    people: guests.filter((g) => now - g.lastSeen < PEOPLE_WINDOW_MS).length,
+    guests: guests.map((g) => ({ chain: g.chain, label: g.label, lastSeen: new Date(g.lastSeen).toISOString() })),
+    access: share.access, password: !!rec?.share?.passwordVerifier, passwordShown: fixedPasswords.has(key),
+    ai: share.ai, openedAt: share.openedAt, copy: { on: false, state: 'off' },
+  };
+}
+
+export function publicShare(share: Share): PublicShare {
+  if (share.mode === 'fixed') return publicFixed(share);
+  return {
+    id: share.id, kind: share.kind, fixed: false, ...(share.quickReason ? { reason: share.quickReason } : {}), vault: share.vault, slug: share.slug, name: share.name,
     state: share.state, stage: share.stage, ...(share.error ? { error: share.error } : {}),
     people: peopleOf(share), guests: guestNamesOf(share), access: share.access, password: share.passwordDigest !== null, ai: share.ai, openedAt: share.openedAt,
     copy: copyOf(share),
@@ -703,12 +977,21 @@ export function listShares(): PublicShare[] {
 }
 
 /** The owner's reveal: the link (and password) of an OPEN share, else null. */
-export function revealShare(id: string): { link: string; password?: string } | null {
+export function revealShare(id: string): { link: string; password?: string; host?: string } | null {
   const s = shares.get(id);
+  if (s?.mode === 'fixed') {
+    // The permanent link is the same open or closed (D5); a starting or failed one has none yet.
+    if (!fixed || (s.state !== 'open' && s.state !== 'closed')) return null;
+    const key = s.appKey as string;
+    const link = fixedLink(fixed, key);
+    if (!link) return null;
+    const pw = fixedPasswords.get(key);
+    return { link, host: new URL(link).host, ...(pw !== undefined ? { password: pw } : {}) };
+  }
   if (!s || s.state !== 'open' || !s.origin) return null;
   // A copy-backed share hands out the fixed link, never one without a record behind it (D7).
-  const fixed = copyServing(s) ? deps.edge?.fixedLink(s.token) ?? null : null;
-  return { link: fixed ?? `${s.origin}/k/${s.token}`, ...(s.password !== null ? { password: s.password } : {}) };
+  const copyLink = copyServing(s) ? deps.edge?.fixedLink(s.token) ?? null : null;
+  return { link: copyLink ?? `${s.origin}/k/${s.token}`, ...(s.password !== null ? { password: s.password } : {}) };
 }
 
 // ─── Boot sweep ─────────────────────────────────────────────────────────────

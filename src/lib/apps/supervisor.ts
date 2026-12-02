@@ -342,6 +342,8 @@ export class AppRuntime {
   private callSeq = 0;
   /** Live-link leases (tunel-paylasim C9): the backend stays up while a share holds one. */
   private shareLeases = new Set<number>();
+  /** Phone leases (app-sabit-pwa D20): the App's permanent host is live for the owner's phone. */
+  private phoneLeases = new Set<number>();
   private redact: Redactor;
   private secrets: SecretValue[] = [];
   private watcher: FSWatcher | null = null;
@@ -383,6 +385,7 @@ export class AppRuntime {
   constructor(rec: AppRecord, private deps: SupervisorDeps = {}) {
     this.rec = rec;
     this.hash = rec.hash;
+    noteOwnerStop(rec);
     this.home = deps.home ?? homedir();
     this.redact = makeRedactor([]);
     this.log = new LineLog(this.redact);
@@ -873,6 +876,22 @@ export class AppRuntime {
     return this.shareLeases.size;
   }
 
+  /**
+   * Hold a phone lease (app-sabit-pwa D20, C5): the twin of {@link acquireShare} for an App whose
+   * permanent host is live for the owner's own phone (D3 b). The backend is not swept while it is
+   * held; `stoppedByOwner` still wins. Returns its release (idempotent).
+   */
+  acquirePhone(): () => void {
+    const id = ++this.callSeq;
+    this.phoneLeases.add(id);
+    return () => { this.phoneLeases.delete(id); };
+  }
+
+  /** Phone leases held now. */
+  phoneLeaseCount(): number {
+    return this.phoneLeases.size;
+  }
+
   /** Stop the backend when no lease is left. Returns true when it stopped it. */
   sweep(): boolean {
     const now = this.now();
@@ -886,7 +905,7 @@ export class AppRuntime {
     // A call lease is never aged out: it lives exactly as long as its request (release() runs in
     // a finally), so a long action is not killed mid-way. The request's own idle timeout bounds it.
     const launching = now - this.launchHoldAt < WINDOW_LEASE_TTL_MS;
-    const leased = this.liveWindows() > 0 || this.calls.size > 0 || this.shareLeases.size > 0 || launching;
+    const leased = this.liveWindows() > 0 || this.calls.size > 0 || this.shareLeases.size > 0 || this.phoneLeases.size > 0 || launching;
     const ownerStopped = !!this.rec.stoppedByOwner && (!!this.backend || this.state === 'running' || this.state === 'updating');
     if (ownerStopped || (!leased && (this.state === 'running' || this.state === 'error') && (this.backend || this.watcher))) {
       this.stop();
@@ -1006,10 +1025,36 @@ export class AppRuntime {
   /** Mark the runtime's record (after a registry write). */
   setRecord(rec: AppRecord): void {
     this.rec = rec;
+    noteOwnerStop(rec);
   }
 }
 
 const runtimes = new Map<string, AppRuntime>();
+
+// ─── The owner's Stop as an event (app-sabit-pwa C2: one of the App host set's inputs) ──────
+
+const ownerStopSeen = new Map<string, boolean>();
+const ownerStopListeners = new Set<(hash: string, stopped: boolean) => void>();
+
+/** Called on every change of an App's `stoppedByOwner` (Stop, Start, a runner's start). */
+export function onOwnerStopChange(fn: (hash: string, stopped: boolean) => void): () => void {
+  ownerStopListeners.add(fn);
+  return () => { ownerStopListeners.delete(fn); };
+}
+
+/**
+ * A record with this `stoppedByOwner` was seen (a runtime's record set, or the Stop route with no
+ * runtime). Listeners hear it only when the flag differs from the last one seen for the App; an
+ * App never seen counts as running.
+ */
+export function noteOwnerStop(rec: Pick<AppRecord, 'hash' | 'stoppedByOwner'>): void {
+  const stopped = !!rec.stoppedByOwner;
+  if ((ownerStopSeen.get(rec.hash) ?? false) === stopped) { ownerStopSeen.set(rec.hash, stopped); return; }
+  ownerStopSeen.set(rec.hash, stopped);
+  for (const fn of [...ownerStopListeners]) {
+    try { fn(rec.hash, stopped); } catch (e) { console.warn(`[apps] an owner-stop listener failed for ${rec.hash}: ${(e as Error)?.message ?? String(e)}`); }
+  }
+}
 
 export function runtimeFor(rec: AppRecord, deps: SupervisorDeps = {}): AppRuntime {
   let r = runtimes.get(rec.hash);

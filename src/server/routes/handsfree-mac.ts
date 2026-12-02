@@ -546,6 +546,50 @@ export const handsfreeDeviceKeyRoute = phoneOnly(async (req, res, device) => {
   sendError(res, 404, 'not_found', 'Unknown device.');
 });
 
+// ─── "Telefonda aç" (app-sabit-pwa C5, D9) ───────────────────────────────────
+
+/** What the open route needs; index.ts wires the App host root. */
+export type PhoneAppOpener = (appHash: string, deviceId: string) => Promise<
+  { ok: true; url: string } | { ok: false; status: number; code: string; message: string }
+>;
+
+let phoneAppOpener: PhoneAppOpener | null = null;
+
+/** index.ts hands in the App host root's `openForPhone` (null: no App hosts on this server). */
+export function configurePhoneAppOpen(next: PhoneAppOpener | null): void {
+  phoneAppOpener = next;
+}
+
+const APP_HASH_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * `POST /api/handsfree/apps/:hash/open` (C5): a KEPT device (`403 not_kept` for a session device)
+ * gets an owner-open ticket for one App of an exposed project, once the App's permanent host
+ * answers (`404` / `409 no_fixed_address` / `409 app_stopped` / `409 host_cap` / `409 edge_full` /
+ * `503 host_not_ready`). Answers `{url}` = the App host's install page. The ticket rides only in
+ * that URL; it is never logged.
+ */
+export function handsfreeAppOpenRoute(req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> {
+  return phoneOnly(async (_req, out, device) => {
+    _req.resume();
+    if (!macHandsfreeAuth().store.isKeptDeviceHash(device)) { sendError(out, 403, 'not_kept', 'Only the installed, paired dreamcontext app opens an App on the phone.'); return; }
+    const hash = params.hash ?? '';
+    if (!APP_HASH_RE.test(hash) || !phoneAppOpener) { sendError(out, 404, 'not_found', 'No such app.'); return; }
+    const r = await phoneAppOpener(hash, device);
+    if (r.ok) { sendJson(out, 200, { url: r.url }); return; }
+    sendError(out, r.status, r.code, r.message);
+  })(req, res);
+}
+
+/**
+ * VERIFY SEAM: under the fake tunnel (scratch HOME only) the App host probe is the stand-in's, so
+ * it always answers. Null on the owner's real machine.
+ */
+export function verifyAppHostProbeSeam(): ((host: string) => Promise<boolean>) | null {
+  if (process.env.DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL !== '1' || !process.env.DREAMCONTEXT_MAC_VERIFY_POWER_LOG || !homeInTmp()) return null;
+  return async () => true;
+}
+
 /** When each device last sent its log (device hash → epoch ms). */
 const phoneLogStamps = new Map<string, number>();
 
@@ -583,6 +627,7 @@ export function registerHandsfreeMacRoutes(router: Router): void {
   router.delete('/api/handsfree/push/subscription', handsfreePushRoutes.unsubscribe);
   router.post('/api/handsfree/phone-log', handsfreePhoneLogRoute);
   router.post('/api/handsfree/device-key', handsfreeDeviceKeyRoute);
+  router.post('/api/handsfree/apps/:hash/open', handsfreeAppOpenRoute);
   router.get('/api/handsfree/mac/address', handsfreeMacRoutes.address);
   router.post('/api/handsfree/mac/address', handsfreeMacRoutes.register);
   router.delete('/api/handsfree/mac/address', handsfreeMacRoutes.release);

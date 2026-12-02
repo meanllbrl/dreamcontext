@@ -15,7 +15,12 @@ import type { EdgeStatus } from '../../lib/shares/edge/contract.js';
 export interface ShareRow {
   id: string; kind: 'app' | 'board'; vault: string; slug: string; name: string;
   state: string; stage: string | null; error?: string; people: number; password: boolean; ai: boolean; openedAt: string;
-  access?: 'view' | 'comment' | 'edit'; guests?: string[];
+  access?: 'view' | 'comment' | 'edit';
+  /** A quick link: connected guests' names. A fixed App link: its devices (app-sabit-pwa C7). */
+  guests?: Array<string | { chain: string; label: string; lastSeen: string }>;
+  /** The App's permanent link (app-sabit-pwa D1); false = a quick link. */
+  fixed?: boolean;
+  reason?: string;
 }
 
 const ACCESS: Record<string, string> = { view: 'view only', comment: 'comment', edit: 'edit' };
@@ -54,19 +59,29 @@ export function callShares<T>(method: 'GET' | 'POST', path: string, body?: unkno
   });
 }
 
-const STATE: Record<string, string> = { starting: 'starting', open: 'open', closing: 'closing', broken: 'connection lost' };
+const STATE: Record<string, string> = { starting: 'starting', open: 'open', closing: 'closing', broken: 'connection lost', closed: 'closed (link kept)' };
+const REASON: Record<string, string> = {
+  edge_unreachable: 'dreamcontext.app unreachable, retrying',
+  no_fixed_address: 'quick link: this Mac has no permanent address',
+  host_cap: 'quick link: 10 Apps are already open on this Mac',
+};
+const SHARE_ID_RE = /^[A-Za-z0-9]{1,32}$/;
 
 /** One line per share: what, state, people, password yes/no. Never a link. */
 export function formatShareRow(s: ShareRow): string {
-  const what = `${s.kind === 'app' ? 'app' : 'board'} ${s.name} (${s.vault}/${s.slug})`;
+  const what = `${s.kind === 'app' ? 'app' : 'board'} ${s.name} (${s.vault}/${s.slug})${s.fixed ? ' permanent' : ''}`;
+  const names = (s.guests ?? []).filter((g): g is string => typeof g === 'string');
+  const devices = (s.guests ?? []).filter((g): g is { chain: string; label: string; lastSeen: string } => typeof g === 'object' && g !== null);
   const state = s.state === 'starting' && s.stage ? `starting: ${s.stage}` : (STATE[s.state] ?? s.state);
   const extra = [
     s.access ? (s.kind === 'app' ? APP_ACCESS[s.access] : ACCESS[s.access]) ?? s.access : null,
     s.state === 'open' ? `${s.people} connected` : null,
-    s.state === 'open' && s.guests?.length ? s.guests.map(guestLabel).join(', ') : null,
+    s.state === 'open' && names.length ? names.map(guestLabel).join(', ') : null,
+    s.fixed ? `${devices.length} device${devices.length === 1 ? '' : 's'}` : null,
     s.password ? 'password' : 'no password',
     s.ai ? 'AI on' : null,
     s.error ? `error: ${s.error}` : null,
+    s.reason ? REASON[s.reason] ?? s.reason : null,
   ].filter(Boolean).join(', ');
   return `${chalk.bold(s.id)}  ${what}  [${state}]  ${extra}`;
 }
@@ -89,7 +104,7 @@ export function formatEdgeStatus(s: EdgeStatus): string[] {
 export function registerSharesCommand(program: Command): void {
   const shares = program
     .command('shares')
-    .description('Live links (one app or one whiteboard over its own tunnel): list and close them. Opening one is the owner\'s click in the app');
+    .description('Live links (an app on its permanent address, or a whiteboard over its own tunnel): list, close and renew them. Opening one is the owner\'s click in the app');
 
   shares
     .command('list')
@@ -113,11 +128,26 @@ export function registerSharesCommand(program: Command): void {
     .argument('<id>', 'The share id from `shares list`, or `all`')
     .action(async (id: string) => {
       try {
-        if (!/^[A-Za-z0-9]{1,32}$/.test(id)) throw new SharesCliError('bad_id', 'Give a share id from `dreamcontext shares list`.');
+        if (!SHARE_ID_RE.test(id)) throw new SharesCliError('bad_id', 'Give a share id from `dreamcontext shares list`.');
         await callShares('POST', `/${id}/close`, { via: 'cli' });
         success(id === 'all' ? 'Every live link is closed.' : `Live link ${id} is closed.`);
       } catch (e) {
         error((e as Error).message);
+        process.exitCode = 1;
+      }
+    });
+
+  shares
+    .command('renew')
+    .description('"Linki yenile" for a permanent App link: a new link, every guest device out (the password stays). The new link is shown only in the app')
+    .argument('<id>', 'The share id from `shares list`')
+    .action(async (id: string) => {
+      try {
+        if (!SHARE_ID_RE.test(id) || id === 'all') throw new SharesCliError('bad_id', 'Give a share id from `dreamcontext shares list`.');
+        await callShares('POST', `/${id}/renew`, {});
+        success(`Live link ${id} has a new link; every guest device is out. Copy the new link from the share sheet in the app.`);
+      } catch (e) {
+        error(e instanceof SharesCliError && e.code === 'not_fixed' ? 'Only a permanent App link can be renewed; a quick link is new at every open.' : (e as Error).message);
         process.exitCode = 1;
       }
     });
