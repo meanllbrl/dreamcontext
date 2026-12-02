@@ -14,7 +14,7 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
   I18nProvider: ({ children }: { children: unknown }) => children,
 }));
 
-const { mapPoint, modsOf, PanelBrowser } = await import('../../dashboard/src/components/sleepy/super/PanelBrowser.js');
+const { clipboardKey, mapPoint, modsOf, PanelBrowser } = await import('../../dashboard/src/components/sleepy/super/PanelBrowser.js');
 const { PagePanelView } = await import('../../dashboard/src/components/sleepy/super/PagePanelView.js');
 const { parseChatLine, plainLine } = await import('../../dashboard/src/lib/chatProtocol.js');
 const { PANEL_BROWSER_KEY, planPage } = await import('../../dashboard/src/components/sleepy/super/superPage.js');
@@ -42,6 +42,28 @@ describe('modsOf', () => {
   it('uses CDP\'s bits: Alt 1, Ctrl 2, Meta 4, Shift 8', () => {
     expect(modsOf({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: false })).toBe(1);
     expect(modsOf({ altKey: false, ctrlKey: true, metaKey: true, shiftKey: true })).toBe(14);
+  });
+});
+
+describe('clipboardKey: ⌘C/⌘X go to his clipboard, never to the hidden Chrome as keys', () => {
+  const k = (key: string, code: string, m: { meta?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean }) =>
+    ({ key, code, metaKey: !!m.meta, ctrlKey: !!m.ctrl, altKey: !!m.alt, shiftKey: !!m.shift });
+  it('on a Mac ⌘C copies and ⌘X cuts; Ctrl+C, ⌥⌘C, ⇧⌘C and ⌘V do not', () => {
+    expect(clipboardKey(k('c', 'KeyC', { meta: true }), true)).toBe('copy');
+    expect(clipboardKey(k('x', 'KeyX', { meta: true }), true)).toBe('cut');
+    expect(clipboardKey(k('C', 'KeyC', { meta: true }), true)).toBe('copy');
+    expect(clipboardKey(k('c', 'KeyC', { ctrl: true }), true)).toBeNull();
+    expect(clipboardKey(k('c', 'KeyC', { meta: true, alt: true }), true)).toBeNull();
+    expect(clipboardKey(k('c', 'KeyC', { meta: true, shift: true }), true)).toBeNull();
+    expect(clipboardKey(k('v', 'KeyV', { meta: true }), true)).toBeNull();
+    expect(clipboardKey(k('c', 'KeyC', {}), true)).toBeNull();
+  });
+  it('off a Mac it is Ctrl; a non-Latin layout reads the physical key', () => {
+    expect(clipboardKey(k('c', 'KeyC', { ctrl: true }), false)).toBe('copy');
+    expect(clipboardKey(k('c', 'KeyC', { meta: true }), false)).toBeNull();
+    expect(clipboardKey(k('с', 'KeyC', { meta: true }), true)).toBe('copy');
+    expect(clipboardKey(k('ч', 'KeyX', { meta: true }), true)).toBe('cut');
+    expect(clipboardKey(k('ç', 'Period', { meta: true }), true)).toBeNull();
   });
 });
 

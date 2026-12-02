@@ -9,6 +9,7 @@ import { useWindowActivity } from '../../../lib/windowActivity';
 import type { PanelBrowserAnswer } from './superApi';
 import { createFramePainter, type FramePainter } from './framePainter';
 import { readWebPick, type WebPick } from '../../../lib/webPick';
+import { copyPreservingUnicode } from '../../../lib/clipboard';
 import './PanelBrowser.css';
 
 /**
@@ -51,8 +52,23 @@ const BUTTONS: Record<number, 'left' | 'middle' | 'right'> = { 0: 'left', 1: 'mi
 /** Keys the window keeps for itself while the page has focus (its own shortcuts). */
 function windowKey(e: { metaKey: boolean; key: string; shiftKey: boolean }): boolean {
   if (!e.metaKey) return false;
-  // ⌘V reaches the page as a paste; ⌘A/C/X/Z go to the page as keys.
+  // ⌘V reaches the page as a paste, ⌘C/⌘X as a clipboard copy; ⌘A/Z go to the page as keys.
   return !['a', 'c', 'x', 'z', 'v'].includes(e.key.toLowerCase());
+}
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+
+/**
+ * ⌘C / ⌘X (Ctrl off a Mac) as a clipboard copy or cut, or null. The page's Chrome is headless and
+ * its clipboard is its own, so these never go to it as keys: the selection comes back here and
+ * goes to his clipboard (browser-clipboard.ts on the server).
+ */
+export function clipboardKey(e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; key: string; code: string }, mac = IS_MAC): 'copy' | 'cut' | null {
+  const primary = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (!primary || e.altKey || e.shiftKey) return null;
+  // The letter typed, or on a non-Latin layout (Russian ⌘С) the physical key.
+  const k = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code === 'KeyC' ? 'c' : e.code === 'KeyX' ? 'x' : '';
+  return k === 'c' ? 'copy' : k === 'x' ? 'cut' : null;
 }
 
 function usePanelState(vault: string): PanelBrowserState | null {
@@ -300,8 +316,38 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPic
     img.addEventListener('wheel', onWheel, { passive: false });
     return () => img.removeEventListener('wheel', onWheel);
   });
+  /**
+   * ⌘C/⌘X: after the keys already queued (a ⇧→ selection) reach the page, its selection goes to
+   * his clipboard; a cut deletes it on the page only once that write succeeded, and only while it
+   * is still the text copied, so a failed write never loses it.
+   */
+  const clip = (op: 'copy' | 'cut') => {
+    if (!call) return;
+    if (raf.current !== null) { cancelAnimationFrame(raf.current); raf.current = null; }
+    while (queue.current.length) {
+      flush();
+      if (raf.current !== null) { cancelAnimationFrame(raf.current); raf.current = null; }
+    }
+    sending.current = sending.current.then(async () => {
+      const r = await call({ op: 'copy' });
+      if (!r?.ok || typeof r.text !== 'string' || !r.text) return;
+      const view = viewRef.current;
+      const hadFocus = !!view && document.activeElement === view;
+      const wrote = await copyPreservingUnicode(r.text);
+      // The web fallback copies through a hidden textarea, which takes focus: his next keys stay on the page.
+      if (hadFocus && document.activeElement !== view) view?.focus({ preventScroll: true });
+      if (wrote && op === 'cut' && r.editable === true && typeof r.mark === 'string') await call({ op: 'cut', mark: r.mark });
+    }).catch(() => null);
+  };
   const onKey = (kind: 'down' | 'up') => (e: KeyboardEvent<HTMLDivElement>) => {
     if (!live || inspecting || windowKey(e) || e.key.length > 32 || e.code.length > 32) return;
+    const clipOp = clipboardKey(e);
+    if (clipOp) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (kind === 'down' && !e.repeat) clip(clipOp);
+      return;
+    }
     if (e.metaKey && e.key.toLowerCase() === 'v') return; // the paste event carries it
     e.preventDefault();
     e.stopPropagation();
