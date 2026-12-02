@@ -1,4 +1,4 @@
-import { DESIGN_KIND, DESIGN_KIND_KEY, isDesignBoard } from './design.js';
+import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, isDesignBoard, libraryUsage } from './design.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -63,7 +63,7 @@ export const DEFAULT_WHITEBOARD = { slug: 'control-panel', name: 'Control Panel'
  * Slugs `createWhiteboard` never hands out: `GET /api/whiteboards/default`, `…/pages` and
  * `…/trash` are routes, so a board slugged any of them could never be opened by GET.
  */
-const RESERVED_SLUGS = new Set(['default', 'pages', 'trash']);
+export const RESERVED_SLUGS = new Set(['default', 'pages', 'trash']);
 
 export function whiteboardsDir(root: string): string {
   return join(root, WHITEBOARDS_DIR);
@@ -274,8 +274,11 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
       continue;
     }
     let summary: BoardSummaryBody;
+    let designRefs: Record<string, string[]> = {};
     try {
       const board = parseWhiteboard(readFileSync(file, 'utf-8'));
+      // D14: the library masters this board's instances draw, read in the same parse.
+      designRefs = Object.fromEntries(libraryUsage(boardDesignOf(board.elements, null, slug)));
       summary = {
         name: boardName(board, slug),
         description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
@@ -286,7 +289,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     } catch (err) {
       summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message };
     }
-    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary });
+    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs });
     out.push({ slug, ...summary, updatedAt, ...mark });
   }
   // A deleted board's row leaves the cache with it: a board made again under the same slug is
@@ -307,7 +310,26 @@ type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elemen
  * biggest board the price of every refresh. A write changes the mtime, so a changed board is
  * always parsed again.
  */
-const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody }>();
+const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody; designRefs: Record<string, string[]> }>();
+
+/** One board's library references (D14): `lib/master` -> the ids of its instances drawing it. */
+export interface BoardDesignRefs { slug: string; name: string; refs: Record<string, string[]> }
+
+/**
+ * Every board's library references, from the list's rev-keyed summary cache (D14): a board that
+ * did not change since the last list is not read again. Never part of the list rows themselves.
+ */
+export function boardDesignRefs(root: string): BoardDesignRefs[] {
+  const out: BoardDesignRefs[] = [];
+  const rows = listWhiteboards(root);
+  const files = new Map(boardFiles(root).map((b) => [b.slug, b.file]));
+  for (const row of rows) {
+    const file = files.get(row.slug);
+    const hit = file ? summaryCache.get(file) : undefined;
+    if (hit && Object.keys(hit.designRefs).length) out.push({ slug: row.slug, name: row.name, refs: hit.designRefs });
+  }
+  return out;
+}
 
 const MAX_SLUG = 64;
 
@@ -817,6 +839,28 @@ export interface TrashedWhiteboard {
 
 function trashDir(root: string): string {
   return join(whiteboardsDir(root), TRASH_DIR);
+}
+
+/**
+ * The newest trash entry of a board that is no longer live, or null (a readdir, no read: the
+ * library poll asks it for a library that went away, so its box can offer "restore").
+ */
+export function trashedEntryOf(root: string, slug: string): string | null {
+  let entries: string[];
+  try {
+    if (!lstatSync(trashDir(root)).isDirectory()) return null;
+    entries = readdirSync(trashDir(root));
+  } catch {
+    return null;
+  }
+  let best: { id: string; ms: number } | null = null;
+  for (const id of entries) {
+    const m = TRASH_ENTRY_RE.exec(id);
+    if (!m || m[1] !== slug) continue;
+    const ms = Number(m[2]);
+    if (!best || ms > best.ms) best = { id, ms };
+  }
+  return best?.id ?? null;
 }
 
 function ensureTrashDir(root: string): string {

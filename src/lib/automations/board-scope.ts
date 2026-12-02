@@ -147,6 +147,8 @@ export const BOARD_AGENT_READ_VERBS = [
   'whiteboard design list',
   'whiteboard design show',
   'whiteboard design pick',
+  // Libraries (tasarim-kutuphane D10): who uses a board as a library; reads every board's cached refs.
+  'whiteboard design users',
   'automations list',
   'automations show',
   'automations thread',
@@ -183,6 +185,8 @@ export const BOARD_AGENT_BOARD_VERBS = [
   'whiteboard design token',
   'whiteboard design master',
   'whiteboard design use',
+  // Libraries (D15): writes this board and the library; the CLI asserts both are in scope.
+  'whiteboard design relink',
 ] as const;
 
 /** Verbs that act as the agent itself; its own slug is part of each rule. */

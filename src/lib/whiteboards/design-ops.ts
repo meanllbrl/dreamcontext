@@ -16,7 +16,11 @@ import {
   cleanUx,
   designFieldsProblem,
   designRoleOf,
+  directUses,
   instanceBox,
+  parseRef,
+  rewriteUses,
+  sameMasterDefinition,
   isDesignBoard,
   DESIGN_KIND,
   DESIGN_KIND_KEY,
@@ -29,6 +33,8 @@ import {
   type DesignProblem,
   type DesignTheme,
   type DesignUse,
+  type LibraryState,
+  type MasterEntry,
 } from './design.js';
 import {
   PRESET_ATOMS,
@@ -70,8 +76,9 @@ export function designOf(board: Whiteboard): BoardDesign {
   return boardDesignOf(board.elements);
 }
 
-export function designProblems(board: Whiteboard): DesignProblem[] {
-  return problemsOf(designOf(board), PRESET_FALLBACK);
+/** The board's problems; pass the design with its libraries loaded to include theirs (L4). */
+export function designProblems(board: Whiteboard, design: BoardDesign = designOf(board)): DesignProblem[] {
+  return problemsOf(design, PRESET_FALLBACK);
 }
 
 // ─── sections and placement ─────────────────────────────────────────────────
@@ -393,13 +400,27 @@ export interface UseRequest {
   at?: { x: number; y: number };
   replace?: string;
   lang?: 'en' | 'tr';
+  /** The master lives on this library board (D1); the caller loaded it (`library`). */
+  lib?: string;
+  library?: LibraryState;
 }
 
 /** Place instance(s) of a master: a grid of a row per theme and a column per state. */
 export function placeUses(board: Whiteboard, req: UseRequest): { ids: string[]; replaced: boolean } {
   const design = designOf(board);
-  const entry = design.masters.get(req.master);
-  if (!entry) throw new WhiteboardValidationError(`no master named '${req.master}' on this board (design list shows the masters)`);
+  let entry;
+  if (req.lib) {
+    const L = req.library;
+    if (!L || L.state !== 'ok') {
+      const why = L?.state === 'trashed' ? 'is in the trash (restore it first)' : L?.state === 'corrupt' ? 'does not parse' : 'does not exist';
+      throw new WhiteboardValidationError(`library board '${req.lib}' ${why}`);
+    }
+    entry = L.design.masters.get(req.master);
+    if (!entry) throw new WhiteboardValidationError(`no master named '${req.master}' on library '${L.name}' (design list ${req.lib} shows its masters)`);
+  } else {
+    entry = design.masters.get(req.master);
+    if (!entry) throw new WhiteboardValidationError(`no master named '${req.master}' on this board (design list shows the masters)`);
+  }
   const declared = new Set(['default', ...(entry.master.states ?? [])]);
   for (const col of req.states) {
     for (const s of col) {
@@ -413,6 +434,7 @@ export function placeUses(board: Whiteboard, req: UseRequest): { ids: string[]; 
   }
   const useOf = (theme: string | undefined, state: string[]): DesignUse => ({
     master: req.master,
+    ...(req.lib ? { lib: req.lib } : {}),
     ...(req.variant ? { variant: req.variant } : {}),
     ...(theme ? { theme } : {}),
     ...(state.length ? { state } : {}),
@@ -558,4 +580,117 @@ export function masterUsage(design: BoardDesign, board: Whiteboard): Map<string,
     out.set(name, { uses: ids.length, sections: secs });
   }
   return out;
+}
+
+// ─── relink: adopt a library (D15) ─────────────────────────────────────────
+
+export type RelinkClass = 'absent' | 'equal' | 'conflict';
+
+/** A board master as the library will hold it: its self-qualified refs (`<self>/x`) become bare names (D5). */
+function localized(e: MasterEntry, self: string): MasterEntry {
+  const html = rewriteUses(e.html, (raw) => { const r = parseRef(raw); return r?.lib === self ? r.master : null; });
+  return html === e.html ? e : { ...e, html };
+}
+
+export interface RelinkPlan {
+  lib: string;
+  /** The named masters and every master they reach on the board, each against the library's namesake. */
+  closure: { name: string; class: RelinkClass }[];
+  /** Why the run cannot go ahead (a conflict, a name that is not on the board, another library, D6). Empty = it can. */
+  refused: string[];
+  /** Instances on the board that will draw from the library (`use.lib` set). */
+  instances: string[];
+  /** Masters on the board (outside the closure) whose nested `<dc-use>` will name the library. */
+  masters: string[];
+}
+
+/**
+ * D15's comparison, pure: the closure of `names` on `board`, each master classed absent / equal /
+ * conflict against `library`, and what re-pointing the board would change. Writes nothing.
+ */
+export function relinkPlan(board: Whiteboard, self: string, names: readonly string[], lib: string, library: BoardDesign): RelinkPlan {
+  const design = boardDesignOf(board.elements, null, self);
+  const refused: string[] = [];
+  if (lib === self) refused.push(`a board cannot be its own library (${lib})`);
+  const closure: string[] = [];
+  const queue = [...new Set(names)];
+  while (queue.length) {
+    const name = queue.shift()!;
+    if (closure.includes(name)) continue;
+    const entry = design.masters.get(name);
+    if (!entry) { refused.push(`no master named '${name}' on ${self} (design list ${self})`); continue; }
+    closure.push(name);
+    for (const raw of directUses(entry.html)) {
+      const r = parseRef(raw);
+      if (!r) continue;
+      if (r.lib && r.lib !== self && r.lib !== lib) {
+        refused.push(`master '${name}' uses '${raw}' from another library: a library master cannot use another library (D6)`);
+        continue;
+      }
+      if (!r.lib || r.lib === self) queue.push(r.master);
+    }
+  }
+  const rows = closure.map((name) => {
+    const theirs = library.masters.get(name);
+    const cls: RelinkClass = !theirs ? 'absent' : sameMasterDefinition(localized(design.masters.get(name)!, self), theirs) ? 'equal' : 'conflict';
+    if (cls === 'conflict') refused.push(`'${name}' differs from ${lib}'s '${name}': rename one, or make them the same, then run again`);
+    return { name, class: cls };
+  });
+  const moved = new Set(closure);
+  const instances = design.uses.filter((u) => (!u.use.lib || u.use.lib === self) && moved.has(u.use.master)).map((u) => u.id);
+  const masters = [...design.masters.entries()]
+    .filter(([name, e]) => !moved.has(name) && directUses(e.html).some((raw) => { const r = parseRef(raw); return !!r && (!r.lib || r.lib === self) && moved.has(r.master); }))
+    .map(([name]) => name);
+  return { lib, closure: rows, refused, instances, masters };
+}
+
+/** D15 write 1 (the library's lock): the closure masters the library lacks, copied as they are. */
+export function relinkAddToLibrary(libBoard: Whiteboard, from: BoardDesign, plan: RelinkPlan, lang?: 'en' | 'tr'): string[] {
+  if (plan.refused.length) throw new WhiteboardValidationError(`relink refused:\n- ${plan.refused.join('\n- ')}`);
+  const added: string[] = [];
+  const now = boardDesignOf(libBoard.elements, null, plan.lib);
+  for (const row of plan.closure) {
+    if (row.class !== 'absent') continue;
+    const entry = localized(from.masters.get(row.name)!, from.self ?? '');
+    const theirs = now.masters.get(row.name);
+    // Another writer got there first: equal is fine, different stops the run before the board changes.
+    if (theirs) {
+      if (!sameMasterDefinition(entry, theirs)) throw new WhiteboardValidationError(`'${row.name}' appeared on ${plan.lib} meanwhile and differs: run relink --dry-run again`);
+      continue;
+    }
+    upsertMaster(libBoard, entry.master, entry.html, { lang });
+    added.push(row.name);
+  }
+  return added;
+}
+
+/**
+ * D15 write 2 (the board's lock): every instance of a closure master draws from the library (id,
+ * size, theme, variant, props and state kept), and every other master's nested `<dc-use>` of one
+ * names it as `lib/x`. Local masters are never deleted here. Returns the changed card ids.
+ */
+export function relinkBoard(board: Whiteboard, self: string, plan: RelinkPlan): string[] {
+  if (plan.refused.length) throw new WhiteboardValidationError(`relink refused:\n- ${plan.refused.join('\n- ')}`);
+  const moved = new Set(plan.closure.map((r) => r.name));
+  const design = boardDesignOf(board.elements, null, self);
+  const changed: string[] = [];
+  for (const u of design.uses) {
+    if (u.use.lib && u.use.lib !== self) continue;
+    if (!moved.has(u.use.master)) continue;
+    const use: DesignUse = { ...u.use, lib: plan.lib };
+    check({ use });
+    replaceAt(board, u.id, (el, dc) => withDc(el, { ...dc, use }));
+    changed.push(u.id);
+  }
+  for (const [name, e] of design.masters) {
+    if (moved.has(name)) continue;
+    const html = rewriteUses(e.html, (raw) => {
+      const r = parseRef(raw);
+      return r && (!r.lib || r.lib === self) && moved.has(r.master) ? `${plan.lib}/${r.master}` : null;
+    });
+    if (html === e.html) continue;
+    replaceAt(board, e.id, (el, dc) => withDc(el, { ...dc, html }));
+    changed.push(e.id);
+  }
+  return changed;
 }

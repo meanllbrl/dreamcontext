@@ -244,7 +244,7 @@ import {
 } from './routes/theses.js';
 import { handleBoardGet, handleBoardSharedPut, handleBoardLocalPut } from './routes/board.js';
 import {
-  handleWhiteboardsList, handleWhiteboardsCreate, handleWhiteboardGet, handleWhiteboardRev,
+  handleWhiteboardsList, handleWhiteboardsCreate, handleWhiteboardGet, handleWhiteboardRev, handleWhiteboardDesign, handleWhiteboardDesignUsers,
   handleWhiteboardPut, handleWhiteboardDelete, handleWhiteboardDefault, handleWhiteboardRename,
   handleWhiteboardPages, handleWhiteboardTrashList, handleWhiteboardRestore,
   handleWhiteboardFilePost, handleWhiteboardFileGet, handleWhiteboardGroupRename,
@@ -1270,6 +1270,8 @@ export function buildRouter(): Router {
   router.put('/api/whiteboards/groups/order', handleWhiteboardGroupOrderPut);
   router.post('/api/whiteboards/groups/empty', handleWhiteboardEmptyFolders);
   router.get('/api/whiteboards/:slug/rev', handleWhiteboardRev);
+  router.get('/api/whiteboards/:slug/design', handleWhiteboardDesign);
+  router.get('/api/whiteboards/:slug/design-users', handleWhiteboardDesignUsers);
   router.get('/api/whiteboards/:slug/comments', handleWhiteboardCommentsList);
   router.post('/api/whiteboards/:slug/comments', handleWhiteboardCommentAdd);
   router.post('/api/whiteboards/:slug/comments/:id', handleWhiteboardCommentAction);

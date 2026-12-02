@@ -5,7 +5,8 @@ import { WidgetSlot } from './WhiteboardCanvas';
 import { isWidgetLink } from './widgetModel';
 import { widgetSlotProps } from './widgetSlot';
 import { BoardDesignContext } from './BoardDesignContext';
-import { nextBoardDesign } from './boardDesign';
+import { boardLibraryRefs, nextBoardDesign } from './boardDesign';
+import { useBoardLibraries } from '../../hooks/useBoardLibraries';
 import type { DesignElementLike } from '../../lib/whiteboardDesign';
 
 /**
@@ -24,9 +25,17 @@ export const READ_EMBEDS = {
   renderEmbeddable: (element: NonDeleted<ExcalidrawEmbeddableElement>) => <WidgetSlot {...widgetSlotProps(element, false)} />,
 };
 
-export default function WhiteboardReadCanvas(props: Omit<ComponentProps<typeof ExcalidrawCanvas>, 'embeds'>) {
-  // The board's design (C6) from the elements it draws: a read view never edits, so once per scene.
-  const design = useMemo(() => nextBoardDesign(null, props.elements as readonly DesignElementLike[]), [props.elements]);
+type Props = Omit<ComponentProps<typeof ExcalidrawCanvas>, 'embeds'> & {
+  /** The board's own slug when known: a `<slug>/x` ref on it is local (D5). */
+  boardSlug?: string | null;
+};
+
+export default function WhiteboardReadCanvas({ boardSlug = null, ...props }: Props) {
+  const elements = props.elements as readonly DesignElementLike[];
+  // The board's design (C6) from the elements it draws, with the libraries it uses: a read view
+  // never edits, so once per scene and once per library state.
+  const libs = useBoardLibraries(useMemo(() => boardLibraryRefs(elements, boardSlug), [elements, boardSlug]));
+  const design = useMemo(() => nextBoardDesign(null, elements, libs, boardSlug), [elements, libs, boardSlug]);
   return (
     <BoardDesignContext.Provider value={design}>
       <ExcalidrawCanvas {...props} embeds={READ_EMBEDS as ComponentProps<typeof ExcalidrawCanvas>['embeds']} />

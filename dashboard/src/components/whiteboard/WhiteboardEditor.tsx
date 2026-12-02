@@ -7,6 +7,7 @@ import { showsDesignBadge, useRenameWhiteboard, useWhiteboardEditor, useWhiteboa
 import type { SaveState } from '../../hooks/whiteboardSaveLoop';
 import type { ExportNote } from '../../lib/exportDownload';
 import { LazyWhiteboardCanvas } from './LazyWhiteboardCanvas';
+import { useDesignUsers } from '../../hooks/useBoardLibraries';
 import { LoadingSkeleton } from '../common/LoadingSkeleton';
 import { PagePopupProvider } from './PagePopup';
 import { DEFAULT_BOARD_SLUG, goneBoardTarget } from '../../pages/whiteboards/boardSwitcherLogic';
@@ -156,6 +157,13 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const group = boards.data?.find((b) => b.slug === slug)?.group ?? null;
   const design = showsDesignBadge(boards.data?.find((b) => b.slug === slug));
   const name = listed || (load.kind === 'ready' ? load.name : slug);
+  // Design libraries (L8): the ones this board uses, and the boards using this one.
+  const [libsUsed, setLibsUsed] = useState<ReadonlyArray<{ slug: string; name: string }>>([]);
+  useEffect(() => { setLibsUsed([]); }, [slug]);
+  const onLibraries = useCallback((libs: ReadonlyArray<{ slug: string; name: string }>) => {
+    setLibsUsed((prev) => (prev.length === libs.length && prev.every((p, i) => p.slug === libs[i].slug && p.name === libs[i].name) ? prev : libs));
+  }, []);
+  const usedBy = useDesignUsers(design ? slug : null).data?.boards.length ?? 0;
 
   // The open board went from disk (the CLI, an agent, another window; useWhiteboardEditor): the
   // page moves to the most recent other board that still exists, else the default, and says so
@@ -248,7 +256,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen}
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries}
                 trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
                 overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
               />
@@ -258,6 +266,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
               <div className="wbp-float-left">
                 {explorerToggle}
                 <BoardTitle slug={slug} name={name} group={group} design={design} />
+                <LibraryPills used={libsUsed} usedBy={usedBy} onOpen={onOpen} />
               </div>
             )}
             {empty && placed && !compact && (
@@ -293,6 +302,27 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
         </PagePopupProvider>
       </div>
     </div>
+  );
+}
+
+/**
+ * Beside the title (L8): "Kütüphane: UI Kit ↗" for each library this board uses (a click opens
+ * it), and "Kütüphane · 2 pano kullanıyor" on a board other boards use as a library.
+ */
+function LibraryPills({ used, usedBy, onOpen }: { used: ReadonlyArray<{ slug: string; name: string }>; usedBy: number; onOpen?: (slug: string) => void }) {
+  const { t } = useI18n();
+  if (!used.length && !usedBy) return null;
+  return (
+    <span className="wbp-lib-pills" data-testid="wb-lib-pills">
+      {usedBy > 0 && (
+        <span className="wbp-lib-pill" data-testid="wb-lib-usedby">{t(usedBy === 1 ? 'whiteboard.design.lib.usedBy.one' : 'whiteboard.design.lib.usedBy').replace('{n}', String(usedBy))}</span>
+      )}
+      {used.map((l) => (
+        <button key={l.slug} type="button" className="wbp-lib-pill wbp-lib-pill--link" data-testid="wb-lib-pill" disabled={!onOpen} onClick={() => onOpen?.(l.slug)}>
+          {t('whiteboard.design.lib.pill').replace('{lib}', l.name)} ↗
+        </button>
+      ))}
+    </span>
   );
 }
 

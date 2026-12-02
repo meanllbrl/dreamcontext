@@ -6109,6 +6109,19 @@
       ]
     },
     {
+      "path": "whiteboard design relink",
+      "desc": "Adopt a library: the named masters and every master they reach are copied into --to where it lacks them (an equal one is reused, a different one refuses the run), then this board's instances and nested <dc-use> draw from the library. Never deletes a local master; --dry-run first",
+      "args": [
+        "<slug>",
+        "<masters...>"
+      ],
+      "valueFlags": [
+        "--to",
+        "--lang",
+        "--out"
+      ]
+    },
+    {
       "path": "whiteboard design show",
       "desc": "One master or theme: its meta and UX note; --raw prints the source file (edit it, then `design master --file`); --expanded prints the page an instance draws",
       "args": [
@@ -6165,6 +6178,14 @@
         "--replace",
         "--lang",
         "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design users",
+      "desc": "Who uses this board as a library (D8): the boards, how many of their cards draw each master (nested ones included) and in which sections. Run it before changing a library master",
+      "args": [
+        "<slug>",
+        "[master]"
       ]
     },
     {
