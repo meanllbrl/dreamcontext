@@ -9,6 +9,8 @@
 
 /** Reworded: the unit's opening (normalized) -> the phrase in the lean text that now carries it. */
 export const REWORDED: ReadonlyArray<readonly [string, string]> = [
+  ["browser — a playwright browser runs headless;", "your `playwright` tools drive a browser he watches live in this chat's browser tab (whether you have one, and whose logins it keeps"],
+  ["present — `dreamcontext present <files…>`", "`dreamcontext present <files|url>` shows a page, pdf, video or pictures on his right panel"],
   ["paths are project-relative (an absolute", "paths are project-relative (an absolute one costs one consent click)"],
   ["your default is markdown: sentences, a l", "a `dream-html` block only when it is clearer than the words"],
   ["a `dream-html` block has to be clearer t", "a `dream-html` block only when it is clearer than the words"],
@@ -103,8 +105,6 @@ export const TO_REFERENCE: readonly string[] = [
   "`\"metadata\":{\"source\":\"swipe\"}` with 2-o",
   "every pick can carry a typed note (you g",
   "a fan-out gets the verdict across agents",
-  "browser — a playwright browser runs headless;",
-  "present — `dreamcontext present <files…>`",
   "use it for anything he should look at",
   "`dreamcontext present close",
   "whether this chat has one, and whose logins it holds,",

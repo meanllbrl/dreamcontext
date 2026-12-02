@@ -1,9 +1,9 @@
 ---
 name: draw
 description: >-
-  Drawing: Excalidraw files and dreamcontext whiteboards (`dreamcontext whiteboard draw|add|kit`),
+  Drawing: Excalidraw files and dreamcontext whiteboards (`dreamcontext whiteboard …`),
   and the Chat view's `dream-html` diagrams. Load BEFORE drawing a diagram, flowchart, chart,
-  wireframe, mockup or board. Triggers: draw, sketch, diagram, wireframe, excalidraw, whiteboard,
+  wireframe, mockup or (design) board. Triggers: draw, sketch, diagram, wireframe, excalidraw, whiteboard,
   çiz, çizim, diyagram, şema, akış şeması, grafik çiz, tahtaya çiz.
 ---
 

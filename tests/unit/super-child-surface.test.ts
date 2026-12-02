@@ -34,7 +34,9 @@ const CHILD = norm(`${LEAN}\n${SUPER_CHILD_BRIEFING}`);
 
 describe('size: the point of the lean text', () => {
   it('is under half of the full text it replaces, and names the reference', () => {
-    expect(LEAN.length).toBeLessThan(7100);
+    // 7100 → 7400 (2026-12-02, yetenek-ogretimi): the browser + present line came back from the
+    // reference after a probe showed a child reaching for Claude in Chrome instead of its own browser.
+    expect(LEAN.length).toBeLessThan(7400);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });
