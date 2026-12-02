@@ -55,6 +55,8 @@ export interface AppRow {
   mcp?: Array<{ name: string; state: string; source: string | null; message?: string }>;
   /** It declares a phone widget (telefon-widget D7). */
   widget?: boolean;
+  /** On the phone only (app-sabit-pwa C5): this Mac can open it on its own permanent address. */
+  phone?: { canOpen: boolean };
   /** Shared apps (src/server/routes/apps-share.ts `shareStatus`). */
   origin?: 'own' | 'installed';
   source?: { fullName: string; owner: string; mode?: 'following' | 'own'; public: boolean; autoUpdate: boolean; available: string | null; problem: 'no_access' | 'moved' | 'not_forward' | null; lastCheck?: string | null; lastUpdate?: { to: string; at: string; auto: boolean; depsFailed?: string } | null } | null;
@@ -120,6 +122,94 @@ function useRun(slug: string, onChanged: () => void) {
   return { busy, err, setErr, run };
 }
 
+// ─── "Telefonda aç" (app-sabit-pwa D9, C5): the phone opens an App on its own permanent address ───
+
+/** The phone route that mints the owner-open ticket and answers the App's install page URL. */
+export function phoneOpenPath(hash: string): string {
+  return `/handsfree/apps/${encodeURIComponent(hash)}/open`;
+}
+
+/** The only page the answer may send the phone to: the App host's install page. */
+const PHONE_INSTALL_PATH = '/__share/install';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * The answer's `url`, if it is the App host's install page: https (http only on loopback, the
+ * local verify's stand-in hosts) and exactly `/__share/install`. Anything else is refused, so a
+ * bad answer can never send the phone somewhere else.
+ */
+export function phoneOpenUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 2048) return null;
+  let u: URL;
+  try { u = new URL(raw); } catch { return null; }
+  const secure = u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK_HOSTS.has(u.hostname));
+  if (!secure || u.username || u.password || u.pathname !== PHONE_INSTALL_PATH) return null;
+  return u.toString();
+}
+
+/** The i18n key of a refused open (C5), or null: the server's own message then shows. */
+export function phoneOpenErrorKey(status: number, code: string): string | null {
+  if (status === 403 && code === 'not_kept') return 'apps.phone.err.notKept';
+  if (status === 404) return 'apps.phone.err.notFound';
+  if (status === 409 && code === 'no_fixed_address') return 'apps.phone.err.noAddress';
+  if (status === 409 && code === 'app_stopped') return 'apps.phone.err.stopped';
+  if (status === 409 && code === 'edge_full') return 'apps.phone.err.full';
+  if (status === 503 && code === 'host_not_ready') return 'apps.phone.err.notReady';
+  return null;
+}
+
+export type PhoneOpenResult = { ok: true } | { ok: false; key: string | null; message: string };
+
+function errFacts(e: unknown): { status: number; code: string; message: string } {
+  const x = e as { status?: unknown; code?: unknown; message?: unknown } | null;
+  return {
+    status: typeof x?.status === 'number' ? x.status : 0,
+    code: typeof x?.code === 'string' ? x.code : '',
+    message: typeof x?.message === 'string' ? x.message : String(e),
+  };
+}
+
+/**
+ * Ask the Mac for the App's install page and go there. `503 host_not_ready` is asked once more
+ * (the minted ticket keeps the host in the set), then "Birkaç saniye sonra tekrar dene".
+ * `post` and `go` are injected so the flow is tested without a browser.
+ */
+export async function openAppOnPhone(hash: string, post: (path: string) => Promise<unknown>, go: (url: string) => void): Promise<PhoneOpenResult> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await post(phoneOpenPath(hash));
+      const url = phoneOpenUrl((r as { url?: unknown } | null)?.url);
+      if (!url) return { ok: false, key: 'apps.phone.err.badUrl', message: '' };
+      go(url);
+      return { ok: true };
+    } catch (e) {
+      const f = errFacts(e);
+      if (f.status === 503 && f.code === 'host_not_ready' && attempt === 0) continue;
+      return { ok: false, key: phoneOpenErrorKey(f.status, f.code), message: f.message };
+    }
+  }
+}
+
+/** "Telefonda aç" is offered only on the phone, for an App this Mac can put on its permanent address. */
+export function canOpenOnPhone(app: Pick<AppRow, 'phone' | 'orphan'>, phoneSurface: boolean): boolean {
+  return phoneSurface && !app.orphan && app.phone?.canOpen === true;
+}
+
+function usePhoneOpen(hash: string) {
+  const api = useApi();
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const open = async () => {
+    if (busy) return;
+    setBusy(true); setErr(null);
+    const r = await openAppOnPhone(hash, (path) => api.post(path, {}), (url) => window.location.assign(url));
+    // On success the page is leaving: the button stays busy until it has gone.
+    if (!r.ok) { setErr(r.key ? t(r.key) : r.message); setBusy(false); }
+  };
+  return { busy, err, open };
+}
+
 /**
  * A tile on the Apps shelf (app-paylasim-magaza r2 section 2): the icon carries it, then the name,
  * one line (its state, or who it came from), at most one badge, and Open. The tile opens the app's
@@ -133,6 +223,8 @@ export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onCha
   const state = stateOf(app);
   const live = (app.windows ?? 0) > 0;
   const { busy, err, run } = useRun(app.slug, onChanged);
+  const phone = usePhoneOpen(app.hash);
+  const onPhone = canOpenOnPhone(app, isMacPhoneSurface());
   const badge = tileBadge(app);
   const shared = sharedLine(app);
   const sub = app.orphan ? t('apps.orphan')
@@ -152,11 +244,16 @@ export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onCha
           <button type="button" className={state === 'running' || live ? 'app-tile__btn app-tile__btn--primary' : 'app-tile__btn'} disabled={busy !== null || !!app.orphan} title={app.orphan ? t('apps.orphan') : undefined} onClick={() => void run('launch')}>
             {busy === 'launch' ? t('apps.opening') : live ? t('apps.focus') : t('store.open')}
           </button>
+        ) : onPhone ? (
+          <button type="button" className="app-tile__btn app-tile__btn--primary" disabled={phone.busy} onClick={() => void phone.open()} data-testid="app-phone-open">
+            {phone.busy ? t('apps.opening') : t('apps.phone.open')}
+          </button>
         ) : <span className="app-card__mac-only">{t('apps.macOnly')}</span>}
       </div>
       {/* Its data is not decided yet (app-veri-ortak K9): said here on its own tile, never as a row above the shelves. */}
       <AppDataTileLine app={app} canLaunch={canLaunch} />
       {err && <p className="app-card__note app-card__note--bad">{err}</p>}
+      {phone.err && <p className="app-card__note app-card__note--bad" role="alert">{phone.err}</p>}
     </article>
   );
 }
@@ -187,6 +284,8 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
   const state = stateOf(app);
   const live = (app.windows ?? 0) > 0;
   const { busy, err, setErr, run } = useRun(app.slug, onChanged);
+  const phone = usePhoneOpen(app.hash);
+  const onPhone = canOpenOnPhone(app, isMacPhoneSurface());
   const [undoing, setUndoing] = useState(false);
   const store = useQuery({ queryKey: ['app-store', vault, app.slug], queryFn: () => api.get<OwnStore>(`/apps/${encodeURIComponent(app.slug)}/store`), staleTime: 10_000, enabled: canLaunch });
   const s = store.data;
@@ -292,10 +391,15 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
             {!isMacPhoneSurface() && app.widget && <button type="button" className="app-card__stop" onClick={() => setSheet('widget')}>{t('widget.open')}</button>}
             {s?.category && <span className="app-chip">{s.category}</span>}
           </>
+        ) : onPhone ? (
+          <button type="button" className="app-card__launch pp-btn-lg" disabled={phone.busy} onClick={() => void phone.open()} data-testid="app-phone-open">
+            {phone.busy ? t('apps.opening') : t('apps.phone.open')}
+          </button>
         ) : <span className="app-card__mac-only">{t(app.orphan ? 'apps.orphan' : 'apps.macOnly')}</span>}
       />
       <FactStrip facts={facts} />
       <div className="pp-notes-block">
+        {phone.err && <p className="app-card__note app-card__note--bad" role="alert">{phone.err}</p>}
         {canLaunch && !following && app.publish && <SharedWith app={app} vault={vault} />}
         {topErr && <p className="app-card__note app-card__note--bad" role="alert">{topErr}</p>}
         <AppDataLine app={app} canLaunch={canLaunch} onChanged={onChanged} />

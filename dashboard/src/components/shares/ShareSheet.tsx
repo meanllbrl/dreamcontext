@@ -5,12 +5,14 @@ import { useApi } from '../../context/VaultContext';
 import { Sheet, useShareT } from '../apps/Sheet';
 import { Toggle } from '../settings/SettingRow';
 import { copyPreservingUnicode } from '../../lib/clipboard';
+import { confirmAction } from '../../lib/desktop';
+import { useI18n } from '../../context/I18nContext';
 import {
-  closeLiveShare, EDGE_STATUS_KEY, fetchGuestChanges, guestChangesKey, openLiveShare, revealLiveShare, setShareAccess, undoGuestRound, useEdgeStatus, useLiveShares, useRefreshShares,
-  type ShareAccess, type ShareKind,
+  changeSharePassword, closeLiveShare, EDGE_STATUS_KEY, fetchGuestChanges, guestChangesKey, openLiveShare, renewLiveShare, revealLiveShare, revokeShareDevice, setShareAccess, undoGuestRound, useEdgeStatus, useLiveShares, useRefreshShares,
+  type LiveShare, type ShareAccess, type ShareKind, type ShareSecret,
 } from '../../lib/sharesApi';
 import {
-  clock, connectedNames, copyWanted, errorKey, levelKey, levelOf, newLevel, openRound, passwordOk, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
+  clock, connectedNames, copyWanted, deviceSeen, errorKey, isFixed, levelKey, levelOf, newLevel, openRound, passwordFace, passwordOk, phoneNarrowed, quickReasonShown, shareDevices, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
 } from './shareSheetModel';
 import { EdgeFormRow, EdgeOpenRow } from './EdgeConnect';
 import './ShareSheet.css';
@@ -105,7 +107,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   const [pw, setPw] = useState(() => suggestPassword());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [secret, setSecret] = useState<{ id: string; link: string; password?: string } | null>(null);
+  const [secret, setSecret] = useState<({ id: string } & ShareSecret) | null>(null);
   const [copied, setCopied] = useState<'link' | 'pw' | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
@@ -183,6 +185,43 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
       refresh();
     } catch (e) { setErr((e as Error).message); refresh(); } finally { setBusy(false); }
   };
+  // A fixed App link (app-sabit-pwa D5): "Linki yenile" for everyone, "Çıkar" for one device,
+  // "Linki aç" again on a closed one (the same link, the same people), a new password after a restart.
+  const [note, setNote] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const renew = async () => {
+    if (!share || busy) return;
+    if (!(await confirmAction({ title: t('liveShare.renew.confirmTitle', { name }), body: t('liveShare.renew.confirmBody'), confirmLabel: t('liveShare.renew'), destructive: true }))) return;
+    setBusy(true); setErr(null); setNote(null);
+    try {
+      const r = await renewLiveShare(api, share.id);
+      setSecret((s) => (s && s.id === share.id ? { ...s, link: r.link } : s));
+      setNote(t(share.state === 'closed' ? 'liveShare.renew.doneClosed' : 'liveShare.renew.done'));
+      refresh();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const removeDevice = async (chain: string) => {
+    if (!share || removing) return;
+    setRemoving(chain); setErr(null); setNote(null);
+    try { await revokeShareDevice(api, share.id, chain); refresh(); } catch (e) { setErr((e as Error).message); } finally { setRemoving(null); }
+  };
+  const reopen = async () => {
+    if (!share || busy) return;
+    setBusy(true); setErr(null); setNote(null);
+    // No password field: the closed link keeps its own (D5), and its level and AI choice come back as they were.
+    try { await openLiveShare(api, { kind, vault, slug, ai: share.ai, access: levelOf(share) }); refresh(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const [newPw, setNewPw] = useState<string | null>(null);
+  const savePassword = async () => {
+    if (!share || busy || newPw === null) return;
+    if (!passwordOk(newPw)) { setErr(t('liveShare.password.short', { n: String(PASSWORD_MIN) })); return; }
+    setBusy(true); setErr(null);
+    try {
+      await changeSharePassword(api, share.id, newPw);
+      setSecret((s) => (s && s.id === share.id ? { ...s, password: newPw } : s));
+      setNewPw(null); refresh();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
   const copy = async (what: 'link' | 'pw', text: string) => {
     if (await copyPreservingUnicode(text)) {
       setCopied(what);
@@ -191,8 +230,11 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     } else setErr(t('liveShare.copyFailed'));
   };
 
-  const title = t(phase === 'open' ? 'liveShare.titleOpen' : 'liveShare.title', { name });
+  const title = t(phase === 'open' ? 'liveShare.titleOpen' : phase === 'closed' ? 'liveShare.titleClosed' : 'liveShare.title', { name });
   const errLine = err && <p className="live-share__err" role="alert">{err}</p>;
+  const noteLine = note && <p className="live-share__hint" role="status">{note}</p>;
+  const fixed = isFixed(share);
+  const renewBtn = <button type="button" className="live-share__quiet" disabled={busy} onClick={() => void renew()} data-testid="live-share-renew">{t('liveShare.renew')}</button>;
 
   let body: ReactNode;
   let foot: ReactNode;
@@ -281,21 +323,26 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   } else if (phase === 'open') {
     body = (
       <>
-        <p className="live-share__sub">{t('liveShare.open.sub')}</p>
-        <label className="live-share__lbl" htmlFor="live-share-link">{t('liveShare.link')}</label>
+        <p className="live-share__sub">{t(fixed ? 'liveShare.fixed.sub' : 'liveShare.open.sub')}</p>
+        <label className="live-share__lbl" htmlFor="live-share-link">
+          {t('liveShare.link')}
+          {fixed && <span className="live-share__chip" data-testid="live-share-fixed">{t('liveShare.fixed.chip')}</span>}
+        </label>
         <div className="live-share__field">
           <input id="live-share-link" className="live-share__input" readOnly value={secret?.link ?? ''} placeholder="…" onFocus={(e) => e.currentTarget.select()} />
           <button type="button" className="app-card__launch" disabled={!secret} onClick={() => secret && void copy('link', secret.link)}>{copied === 'link' ? t('liveShare.copied') : t('liveShare.copy')}</button>
         </div>
-        {share!.password && (
-          <>
-            <label className="live-share__lbl" htmlFor="live-share-pass">{t('liveShare.passwordShort')}</label>
-            <div className="live-share__field">
-              <input id="live-share-pass" className="live-share__input" readOnly value={secret?.password ?? ''} onFocus={(e) => e.currentTarget.select()} />
-              <button type="button" className="app-card__stop" disabled={!secret?.password} onClick={() => secret?.password && void copy('pw', secret.password)}>{copied === 'pw' ? t('liveShare.copied') : t('liveShare.copy')}</button>
-            </div>
-          </>
-        )}
+        {quickReasonShown(share) && <p className="live-share__hint" data-testid="live-share-quick-reason">{t('liveShare.fixed.quickReason')}</p>}
+        <PasswordRow
+          face={passwordFace(share!, secret?.password)}
+          value={secret?.password ?? ''}
+          copied={copied === 'pw'}
+          onCopy={() => secret?.password && void copy('pw', secret.password)}
+          editing={newPw}
+          onEdit={(v) => { setNewPw(v); setErr(null); }}
+          onSave={() => void savePassword()}
+          busy={busy}
+        />
         {isBoard ? (
           <>
             <LevelPicker value={levelBusy ?? levelOf(share)} onChange={(l) => void changeLevel(l)} busy={levelBusy !== null} />
@@ -316,18 +363,40 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
           <>
             <LevelPicker kind="app" value={levelBusy ?? levelOf(share)} onChange={(l) => void changeLevel(l)} busy={levelBusy !== null} />
             <p className="live-share__hint live-share__hint--level" data-testid="live-share-level-hint">{t(levelKey('app', levelBusy ?? levelOf(share), 'hint'))} {t('liveShare.level.live')}</p>
-            <p className="live-share__hint">{t('liveShare.lid')}</p>
+            {phoneNarrowed(share!, levelBusy ?? levelOf(share), !!agent) && <p className="live-share__hint" data-testid="live-share-phone-narrowed">{t('liveShare.fixed.phoneToo')}</p>}
+            <p className="live-share__hint">{t(fixed ? 'liveShare.fixed.lid' : 'liveShare.lid')}</p>
+            {fixed && <DeviceList share={share!} removing={removing} onRemove={(chain) => void removeDevice(chain)} />}
           </>
         )}
+        {noteLine}
         {errLine}
       </>
     );
-    const names = connectedNames(share!, (n) => t('liveShare.guestLabel', { name: n }));
+    // A fixed App link's guests are devices (listed above), never names: the foot says only how many.
+    const names = fixed ? '' : connectedNames(share!, (n) => t('liveShare.guestLabel', { name: n }));
     foot = (
       <>
         <span className="live-share__live"><span className="live-share__dot" aria-hidden="true" />{share!.people === 0 ? t('liveShare.people.none') : names ? t('liveShare.people.nowNames', { n: String(share!.people), names }) : t('liveShare.people.now', { n: String(share!.people) })}</span>
         <span className="live-share__grow" />
+        {fixed && renewBtn}
         <button type="button" className="app-card__stop" disabled={busy} onClick={() => void close()}>{t('liveShare.closeLink')}</button>
+      </>
+    );
+  } else if (phase === 'closed') {
+    // Drawing B, below: a fixed link the owner closed. Reopening brings the same link and the same people.
+    body = (
+      <>
+        <p className="live-share__sub">{t('liveShare.closed.sub')}</p>
+        {stopped && <p className="live-share__hint" role="note">{t('liveShare.stopped')}</p>}
+        {noteLine}
+        {errLine}
+      </>
+    );
+    foot = (
+      <>
+        <span className="live-share__grow" />
+        {renewBtn}
+        <button type="button" className="app-card__launch" disabled={busy || !!stopped || facts.loading} onClick={() => void reopen()}>{t('liveShare.open')}</button>
       </>
     );
   } else {
@@ -349,6 +418,97 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     <Sheet title={title} onClose={onClose} foot={foot}>
       <div className="live-share">{body}</div>
     </Sheet>
+  );
+}
+
+/**
+ * The open sheet's password row (D7): the plain password with Kopyala while it is in memory;
+ * after a restart "Şifre ayarlı" with Değiştir (drawing B), which opens a new password in place.
+ */
+function PasswordRow({ face, value, copied, onCopy, editing, onEdit, onSave, busy }: {
+  face: 'none' | 'shown' | 'set'; value: string; copied: boolean; onCopy: () => void;
+  editing: string | null; onEdit: (v: string | null) => void; onSave: () => void; busy: boolean;
+}) {
+  const t = useShareT();
+  if (face === 'none') return null;
+  if (face === 'shown') {
+    return (
+      <>
+        <label className="live-share__lbl" htmlFor="live-share-pass">{t('liveShare.passwordShort')}</label>
+        <div className="live-share__field">
+          <input id="live-share-pass" className="live-share__input" readOnly value={value} onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" className="app-card__stop" disabled={!value} onClick={onCopy}>{copied ? t('liveShare.copied') : t('liveShare.copy')}</button>
+        </div>
+      </>
+    );
+  }
+  if (editing !== null) {
+    return (
+      <>
+        <label className="live-share__lbl" htmlFor="live-share-newpw">{t('liveShare.password.label', { n: String(PASSWORD_MIN) })}</label>
+        <div className="live-share__field">
+          <input id="live-share-newpw" className="live-share__input" value={editing} spellCheck={false} autoComplete="off" autoFocus onChange={(e) => onEdit(e.target.value)} />
+          <button type="button" className="live-share__quiet" disabled={busy} onClick={() => onEdit(null)}>{t('liveShare.cancel')}</button>
+          <button type="button" className="app-card__stop" disabled={busy} onClick={onSave}>{t('liveShare.fixed.pwSave')}</button>
+        </div>
+        <p className="live-share__hint">{t('liveShare.fixed.pwKeeps')}</p>
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="live-share__lbl">{t('liveShare.passwordShort')}</div>
+      <div className="live-share__field" data-testid="live-share-pw-set">
+        <span className="live-share__set">{t('liveShare.fixed.pwSet')}</span>
+        <button type="button" className="app-card__stop" disabled={busy} onClick={() => onEdit(suggestPassword())}>{t('liveShare.fixed.pwChange')}</button>
+      </div>
+      <p className="live-share__hint">{t('liveShare.fixed.pwKeeps')}</p>
+    </>
+  );
+}
+
+/**
+ * "Bu app hangi cihazlarda" (drawing A, D17): each device that came back, its label from the
+ * server, when it was last on, and Çıkar. A device on it in the last two minutes gets the green dot.
+ */
+function DeviceList({ share, removing, onRemove }: { share: LiveShare; removing: string | null; onRemove: (chain: string) => void }) {
+  const t = useShareT();
+  const { locale } = useI18n();
+  const devices = shareDevices(share);
+  const now = Date.now();
+  const listId = useId();
+  const seenText = (lastSeen: string): string => {
+    const s = deviceSeen(lastSeen, now);
+    if (s.when === 'now') return t('liveShare.devices.now');
+    if (s.when === 'today') return s.time;
+    if (s.when === 'yesterday') return t('liveShare.devices.yesterday', { time: s.time });
+    const d = new Date(lastSeen);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+  };
+  return (
+    <>
+      <div className="live-share__lbl" id={listId}>{t('liveShare.devices.title')}</div>
+      {devices.length === 0 ? (
+        <p className="live-share__hint" data-testid="live-share-devices-none">{t('liveShare.devices.none')}</p>
+      ) : (
+        <ul className="live-dev" aria-labelledby={listId} data-testid="live-share-devices">
+          {devices.map((d) => {
+            const on = deviceSeen(d.lastSeen, now).when === 'now';
+            return (
+              <li key={d.chain} className="live-dev__row">
+                <span className={on ? 'live-share__dot' : 'live-share__dot live-share__dot--idle'} aria-hidden="true" />
+                <span className="live-dev__name">{d.label}</span>
+                <span className="live-dev__seen">{seenText(d.lastSeen)}</span>
+                <button type="button" className="app-card__stop live-dev__out" disabled={removing !== null} aria-label={t('liveShare.devices.removeOne', { label: d.label })} onClick={() => onRemove(d.chain)}>
+                  {removing === d.chain ? t('liveShare.devices.removing') : t('liveShare.devices.remove')}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="live-share__hint">{t('liveShare.devices.hint')}</p>
+    </>
   );
 }
 
