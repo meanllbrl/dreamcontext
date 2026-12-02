@@ -118,6 +118,8 @@ export interface SuperSurfaceProps {
    *  the server's answer (or its failure) is applied. */
   onLayout: (patch: LayoutPatch) => void | Promise<unknown>;
   onTerminal: (sid: string) => void;
+  /** A new terminal in the project's folder, opened at once (the icon beside the globe). Absent: no icon. */
+  onNewTerminal?: () => void;
   onReplyToSuper: () => void;
   /** The owner's "New session" (POST /api/super/fresh): true = queued; a refusal throws. */
   onNewSession: () => Promise<boolean>;
@@ -2171,6 +2173,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
           },
         }, todayCtl)}
         todayLabel={member ? memberName.split(/\s+/)[0] : todayLabel}
+        onTerminal={remote || member ? undefined : props.onNewTerminal}
         todayActions={memberPage ? undefined : <TodayTabActions ctl={todayCtl} canAdd={!!props.onPadAdd && !remote} loadDays={props.loadAgendaDays} fmtDay={dayName} />}
         head={panelHead}
         note={boardGone}

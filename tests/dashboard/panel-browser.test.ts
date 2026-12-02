@@ -121,6 +121,16 @@ describe('the Browser tab in the row', () => {
   it('no browser prop (the phone): no globe', () => {
     expect(view()).not.toContain('super-page-tabs-browser');
   });
+  it('onTerminal: a Terminal button sits right before the globe; without it none', () => {
+    const base = { panel: panel('a'), jobs: [], waiting: 0, tabs, nameOf: () => 'Board', side: 'chat', onSide: noop,
+      today: createElement('div'), todayLabel: 'Today', head: { readOnly: false, ask: noop, menu: [] },
+      pageWidth: 1440, onWant: noop, detached: [], onBringBack: noop,
+      browser: { open: false, selected: false, unseen: false, name: 'Example', onPick: noop, onClose: noop, onLeave: noop, menu: [], body: null } };
+    const withT = renderToStaticMarkup(createElement(PagePanelView, { ...base, onTerminal: noop } as never));
+    expect(withT).toContain('data-testid="super-page-tabs-terminal"');
+    expect(withT.indexOf('super-page-tabs-terminal')).toBeLessThan(withT.indexOf('super-page-tabs-browser'));
+    expect(renderToStaticMarkup(createElement(PagePanelView, base as never))).not.toContain('super-page-tabs-terminal');
+  });
   it('closed: only the globe, last in the row', () => {
     const html = view({ open: false, selected: false });
     expect(html).toContain('data-testid="super-page-tabs-browser"');

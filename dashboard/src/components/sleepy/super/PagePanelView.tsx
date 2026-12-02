@@ -25,6 +25,12 @@ const AskGlyph = () => (
     <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
   </svg>
 );
+export const TerminalGlyph = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="2" y="3" width="12" height="10" rx="2" />
+    <path d="m5 6.5 2 1.5-2 1.5M8.5 10h2.5" />
+  </svg>
+);
 export const GlobeGlyph = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <circle cx="8" cy="8" r="5.75" />
@@ -73,7 +79,7 @@ const FullGlyph = () => (
  * Super's), its own width `slot`, and the shown presentation as `cardBody` (it has no stage loop
  * drawing cards at the body rect).
  */
-export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, todayLabel, todayActions, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
+export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, todayLabel, todayActions, onTerminal, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
   /** The Browser tab; absent where the panel has no browser (the phone, a browser dashboard). */
   browser?: PanelBrowserTab;
   /** A normal chat's panel: no Today tab, and the row's end shows the shown tab's actions. */
@@ -96,6 +102,8 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
   today: ReactNode;
   /** "Today", or the day shown while he looks at another one (D1). */
   todayLabel: string;
+  /** A new terminal (the stage's shell), the button beside the globe. Absent: no button. */
+  onTerminal?: () => void;
   /** Search, another day and + (TodayTabActions), drawn while Today is selected. */
   todayActions?: ReactNode;
   /** The shown card's actions, or null (Today, or nothing on record). */
@@ -284,9 +292,15 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
                     ⋯
                   </button>
                 ) : null}
+                {(browser || onTerminal) && <span className="super-page-tabs-sep" aria-hidden />}
+                {onTerminal && (
+                  <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-terminal"
+                    aria-label={tr(t, 'super.terminal.open', 'Terminal')} title={tr(t, 'super.terminal.open', 'Terminal')} onClick={onTerminal}>
+                    <TerminalGlyph />
+                  </button>
+                )}
                 {browser && (
                   <>
-                    <span className="super-page-tabs-sep" aria-hidden />
                     <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-browser" data-on={browserOn ? 'true' : undefined}
                       aria-label={tr(t, 'super.browser.open', 'Browser')} title={`${tr(t, 'super.browser.open', 'Browser')} (⇧⌘B)`} onClick={browser.onPick}>
                       <GlobeGlyph />
