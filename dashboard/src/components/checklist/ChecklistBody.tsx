@@ -2,6 +2,7 @@ import { pickFiles } from '../../lib/desktop';
 import { doneCount, MAX_NOTE_CHARS, type ChecklistAction, type ChecklistState } from '../../lib/checklistState';
 import type { ChecklistItemSpec, ChecklistViewSpec } from '../../lib/chatViewSpec';
 import { MarkdownPreview } from '../core/MarkdownPreview';
+import { LinkedText } from '../core/LinkedText';
 import { MaskedSecretInput } from '../core/MaskedSecretInput';
 import './ChecklistWindow.css';
 
@@ -80,7 +81,7 @@ function ChecklistItemRow({
           <MarkdownPreview content={item.text} />
         </label>
       </div>
-      {item.hint && <p className="checklist-item-hint">{item.hint}</p>}
+      {item.hint && <p className="checklist-item-hint"><LinkedText text={item.hint} /></p>}
 
       <textarea
         className="checklist-item-note"
