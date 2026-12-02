@@ -4,7 +4,8 @@ description: >-
   Universal design rules for any UI an agent builds: hierarchy, height as a budget, colour only
   for action, every state designed, tokens on a 4px grid, contrast in both themes, done means
   measured on the rendered screen. Sub-skills: product-ui, frontend-principles, design-web,
-  design-mobile, onboarding-design.
+  design-mobile, onboarding-design, design-board (a design asked for before code, with a theme
+  or components whose copies follow one edit: a Figma-like whiteboard, `whiteboard design`).
 alwaysApply: true
 ruleType: "Design System"
 version: "2.0"
@@ -19,7 +20,7 @@ version: "2.0"
 | Design websites, landing pages, responsive web layout, promo or print output | `design-web.md` |
 | Design mobile apps (iOS/Android), keyboard and safe-area layout, haptics, transitions, widgets, store screenshots | `design-mobile.md` |
 | Design onboarding flows, paywalls, signup funnels, first-run UX, rating prompts | `onboarding-design.md` |
-| Work on a design board (themes, masters, copies that follow them; "like Figma") | `design-board.md` |
+| Design screens or a component set before code (a theme, light and dark, components whose every copy follows one edit; "like Figma", "tasarım hazırla"), or work on a design board | `design-board.md` |
 
 ---
 

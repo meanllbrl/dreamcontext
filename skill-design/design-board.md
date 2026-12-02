@@ -1,7 +1,8 @@
 # Design board: masters and the copies that follow them
 
 Load when the board is a design board (marked `kind: design`, the "Design" badge; the board brief
-names it), or when the owner asks for a design system, components, a theme, "like Figma". The CLI
+names it), or when the owner asks for a design system, components, a theme, "like Figma", or a
+screen design with reusable parts: then make one (`whiteboard create`, then `design init`). The CLI
 reference is the CLI's `whiteboard kit --topic design-mode`. The compliance rules in `SKILL.md`
 apply to every master you write.
 

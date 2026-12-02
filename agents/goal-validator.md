@@ -54,6 +54,8 @@ Execute the **validation method recorded in the task** and return a verdict with
 - **A browser verify script is run once, at the end.** Behaviour is proven by unit tests first.
   After a fix for a red it found, run it once more; a red re-runs only the failing step, not the
   whole chain. The same script red 3 times in a row → report FAIL with the three outputs and stop.
+  A page's look at a phone and a desktop width, with its console errors: `dreamcontext shots <url>`
+  (a flow: `--script` with the ops card's `shots_script`), never a browser script of your own.
 - **Never mark PASS without evidence** — the exact command and its output must be in your report.
 - **You do not fix code.** On FAIL, report precisely what failed and where, so the
   orchestrator can route it back to the implementer.
