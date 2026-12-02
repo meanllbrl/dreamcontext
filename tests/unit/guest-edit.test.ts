@@ -60,16 +60,26 @@ describe('guestFilter drops what guests may not write, the rest lands', () => {
     expect(out.dropped.sort()).toEqual(['card', 'emb', 'frame-html', 'locked', 'newemb']);
     expect(out.accepted.map((e) => e.id)).toEqual(['ok']);
   });
-  it('a live copy over a tombstone, customData, any new image (unknown, tombstoned or a copy of a live picture)', () => {
+  it('a live copy over a tombstone, customData, a new image of a picture neither on the board nor sent through this link', () => {
     const out = guestFilter(disk, [
       el('dead', { version: 9 }),
       el('cd', { version: 1, customData: { dc: { v: 1, kind: 'html', html: '<b>x</b>' } } }),
       el('img-new', { type: 'image', version: 1, fileId: 'nothere123' }),
       el('img-dead', { type: 'image', version: 1, fileId: 'deadbeef99' }),
-      el('img-dup', { type: 'image', version: 1, fileId: 'abcdefgh12' }),
     ]);
-    expect(out.dropped.sort()).toEqual(['cd', 'dead', 'img-dead', 'img-dup', 'img-new']);
+    expect(out.dropped.sort()).toEqual(['cd', 'dead', 'img-dead', 'img-new']);
     expect(out.accepted).toEqual([]);
+  });
+  it('an Edit guest adds a picture: one sent through this link, or a copy of a live picture on the board (owner 2 Dec)', () => {
+    const out = guestFilter(disk, [
+      el('img-up', { type: 'image', version: 1, fileId: 'uploaded77' }),
+      el('img-dup', { type: 'image', version: 1, fileId: 'abcdefgh12' }),
+      el('img-other', { type: 'image', version: 1, fileId: 'someoneelse' }),
+    ], { guestFiles: new Set(['uploaded77']) });
+    expect(out.accepted.map((e) => e.id).sort()).toEqual(['img-dup', 'img-up']);
+    expect(out.dropped).toEqual(['img-other']);
+    // A picture under a tombstone stays hidden: sending its id through no upload does not bring it back.
+    expect(guestFilter(disk, [el('img-dead2', { type: 'image', version: 1, fileId: 'deadbeef99' })], { guestFiles: new Set(['uploaded77']) }).dropped).toEqual(['img-dead2']);
   });
   it('an image the board holds may be moved or deleted, never pointed at another picture; a shape never turns into an image', () => {
     const board = [...disk, el('pic', { type: 'image', version: 2, fileId: 'abcdefgh12' })];
