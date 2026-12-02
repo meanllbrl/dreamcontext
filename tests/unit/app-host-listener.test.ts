@@ -212,6 +212,20 @@ describe('Z1, Z4 and the App answer\'s COOP', () => {
     expect(JSON.stringify(w.store.read(a.key))).toBe(before);
   });
 
+  it('a navigation our service worker forwards (mode navigate, dest empty: measured in Chromium and WebKit) reaches the door', async () => {
+    const a = liveApp();
+    const fwd = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'empty', 'sec-fetch-site': 'same-origin' };
+    const link = await send({ host: a.h, path: `/k/${a.token}`, headers: fwd });
+    expect(link.status).not.toBe(403);
+    // The installed App's ticket POST, forwarded the same way, is the door's to judge (no ticket here: open-once).
+    const post = await send({ host: a.h, path: '/__share/install', method: 'POST', headers: { ...fwd, origin: a.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: 'i=nosuchticket&s=1' });
+    expect(post.status).toBe(303);
+    expect(post.headers.location).toBe('/__share/open-once');
+    // Still no door for a fetch() or a frame.
+    expect((await send({ host: a.h, path: `/k/${a.token}`, headers: { ...FETCH() } })).status).toBe(403);
+    expect((await send({ host: a.h, path: `/k/${a.token}`, headers: { ...fwd, 'sec-fetch-dest': 'iframe' } })).status).toBe(403);
+  });
+
   it('refuses every service-worker script but ours', async () => {
     const a = liveApp();
     const sw = { 'sec-fetch-mode': 'same-origin', 'sec-fetch-dest': 'serviceworker', 'sec-fetch-site': 'same-origin', 'service-worker': 'script' };

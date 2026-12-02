@@ -148,9 +148,15 @@ const header = (req: IncomingMessage, name: string): string | undefined => {
   return typeof v === 'string' ? v : Array.isArray(v) ? v[0] : undefined;
 };
 
-/** A top-level navigation (`Sec-Fetch-Mode: navigate` + `Sec-Fetch-Dest: document`), any method. */
-function isNavigation(req: IncomingMessage): boolean {
-  return header(req, 'sec-fetch-mode') === 'navigate' && header(req, 'sec-fetch-dest') === 'document';
+/**
+ * A top-level navigation, any method: `Sec-Fetch-Mode: navigate` with `Sec-Fetch-Dest: document`,
+ * or `empty` when our own service worker (`/__share/sw.js`, Z4) forwards it with fetch(): measured
+ * in Chromium and WebKit, a forwarded navigation keeps mode `navigate` and drops its destination
+ * to `empty`. Page script cannot send mode `navigate`, and a frame's navigation says `iframe`.
+ */
+export function isNavigation(req: IncomingMessage): boolean {
+  const dest = header(req, 'sec-fetch-dest');
+  return header(req, 'sec-fetch-mode') === 'navigate' && (dest === 'document' || dest === 'empty');
 }
 
 const isRead = (req: IncomingMessage): boolean => {

@@ -557,7 +557,7 @@ async function main() {
   const chrome = await chromium.launch();
   const wk = await webkit.launch();
   const PHONE = { ...devices['iPhone 13'], userAgent: devices['Pixel 7'].userAgent };          // Chromium "Android" phone at 390
-  const IPHONE = { ...devices['iPhone 13'] };                                                     // WebKit iPhone (Safari's own UA)
+  const IPHONE = { ...devices['iPhone 13'], ignoreHTTPSErrors: true };                                                   // WebKit iPhone (Safari's own UA)
   const DESK = { viewport: { width: 1440, height: 950 } };
   const apps = (await api(port, 'GET', '/api/apps?vault=proj', null)).json;
   const rows = apps.apps ?? apps;

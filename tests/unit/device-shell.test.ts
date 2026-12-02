@@ -215,8 +215,8 @@ describe('the device shell\'s chrome', () => {
     expect(morePagesNarrow(true)).not.toContain('settings');
     expect(morePagesNarrow(false)).toContain('settings');
     // A phone's More is the short list, from its one constant; the Mac's stays whole.
-    expect(DEVICE_MORE_PAGES).toEqual(['roadmap', 'whiteboards', 'knowledge']);
-    expect(morePagesNarrow(true)).toEqual(['roadmap', 'whiteboards', 'knowledge']);
+    expect(DEVICE_MORE_PAGES).toEqual(['apps', 'roadmap', 'whiteboards', 'knowledge']);
+    expect(morePagesNarrow(true)).toEqual(['apps', 'roadmap', 'whiteboards', 'knowledge']);
     expect(morePagesNarrow(false)).toEqual(expect.arrayContaining(['hypotheses', 'apps', 'brain', 'council', 'core', 'sleep', 'stats']));
     expect([...DEVICE_HIDDEN_PAGES].sort()).toEqual(['relations', 'settings']);
     expect(read('dashboard/src/components/layout/newshell/Rail.tsx')).toMatch(/!\(device && DEVICE_HIDDEN_PAGES\.has\(RAIL_FOOT\)\) && pageRow\(RAIL_FOOT\)/);
