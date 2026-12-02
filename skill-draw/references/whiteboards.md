@@ -366,7 +366,8 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
   [--replace <id>]`: one instance per theme and per state.
 - Reads (any board): `whiteboard design list|show|pick <board>`. `show <board> <name> --raw` prints the
   source as a file; `--expanded` the resolved page. `pick <board> <comment>` names the master and
-  variant under a comment pin and crops it.
+  variant under a comment pin and crops it. `whiteboard design users <library> [master]`: who uses a board as a library.
+- `design relink <board> <master…> --to <library> [--dry-run]`: move masters to a library (Libraries).
 
 **Masters.** Tokens only (`var(--primary)`); a literal colour or duration is a reported problem.
 Props are `{{name}}`, always escaped. A master nests another with `<dc-use master="button"
@@ -396,6 +397,20 @@ instance's header reads `master · variant · state · theme`. Only a master has
 
 **Comments.** `comments list <board> --ids` adds the card's design line (`instance of
 lesson-card/done, theme light`); fix at the right level (token, master, screen) and reply in text.
+
+**Libraries.** Any design board of the vault is a library to the others, by slug: write
+`<library>/<master>` (`design use calendar ui-kit/nav-bar`, `<dc-use master="ui-kit/nav-bar">`). It
+draws in the USING board's theme (a library master reads tokens only); the library's shared CSS
+comes before the board's own. Inside a library master, names resolve in that library; it cannot
+reach a third board (one level). Before changing a library master run `design users <library>
+[master]` and tell the owner the reach; every library write prints "also reaches", and `--shot`
+photographs the affected sections of every using board. Adopting one: `design init <library>
+--preset none`, `design relink <board> <master…> --to <library> --dry-run`, resolve each conflict
+(rename or make equal), the same without `--dry-run` (copies what the library lacks, re-points
+instances and nested refs), then remove the local copies once `design list <board>` is clean.
+Removing a library master others use needs `--force`. A missing, trashed or emptied library shows a
+red box naming it. A board agent reads and places library masters but never writes the library and
+never makes a local namesake: name the library board to the owner instead.
 
 ## HTML blocks and web embeds: what runs
 

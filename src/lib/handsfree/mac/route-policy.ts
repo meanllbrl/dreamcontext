@@ -696,6 +696,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'PUT /api/whiteboards/groups/order': allow(PROJECT_WRITE),
   'POST /api/whiteboards/groups/empty': allow(PROJECT_WRITE),
   'GET /api/whiteboards/:slug/rev': allow(READ),
+  'GET /api/whiteboards/:slug/design': allow(READ),
+  'GET /api/whiteboards/:slug/design-users': allow(READ),
   'GET /api/whiteboards/:slug/comments': allow(READ),
   'POST /api/whiteboards/:slug/comments': allow(PROJECT_WRITE),
   'POST /api/whiteboards/:slug/comments/:id': allow(PROJECT_WRITE),

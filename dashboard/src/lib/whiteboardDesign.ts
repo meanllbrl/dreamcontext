@@ -44,6 +44,8 @@ export interface DesignMaster {
 
 export interface DesignUse {
   master: string;
+  /** The library board the master lives on (its slug, D1); absent = this board. */
+  lib?: string;
   variant?: string;
   theme?: string;
   state?: string[];
@@ -67,6 +69,10 @@ export const THEME_NAME_RE = /^[a-z][a-z0-9-]{0,47}$/;
 export const TOKEN_NAME_RE = /^[a-z][a-z0-9-]{0,47}$/;
 export const MASTER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const PROP_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+/** A board slug (the store's rule, pinned equal by a test): a library is named by it. */
+export const LIB_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** Board slugs that are routes, never boards (kept equal to store.ts's RESERVED_SLUGS by a test). */
+export const RESERVED_LIB_SLUGS: readonly string[] = ['default', 'pages', 'trash'];
 export const MAX_TOKENS = 300;
 export const MAX_TOKEN_VALUE = 200;
 export const MAX_CSS = 256 * 1024;
@@ -201,6 +207,7 @@ export function designFieldsProblem(dc: Record<string, unknown>): string | null 
     const u = dc.use;
     if (!isObj(u)) return 'use must be an object';
     if (typeof u.master !== 'string' || !MASTER_NAME_RE.test(u.master)) return `use names a master (got '${String(u.master).slice(0, 70)}')`;
+    if (u.lib !== undefined && (typeof u.lib !== 'string' || !LIB_SLUG_RE.test(u.lib) || RESERVED_LIB_SLUGS.includes(u.lib))) return `use lib names a board (got '${String(u.lib).slice(0, 70)}')`;
     if (u.variant !== undefined && (typeof u.variant !== 'string' || !MASTER_NAME_RE.test(u.variant))) return 'use variant names a variant';
     if (u.theme !== undefined && (typeof u.theme !== 'string' || !THEME_NAME_RE.test(u.theme))) return 'use theme names a theme';
     const sp = statesProblem(u.state, 'use state');
@@ -260,6 +267,64 @@ export interface BoardDesign {
   roles: Map<string, DesignRole>;
   /** Board-level problems found while reading (twins, css on a non-default theme...). */
   problems: DesignProblem[];
+  /** The library boards this board's design reaches, by slug (L3); empty when none is loaded. */
+  libraries: Map<string, LibraryState>;
+  /** This board's own slug when known: `<self>/x` is a local name (D5). */
+  self: string | null;
+}
+
+/** A library board as the using board sees it (L3). */
+export type LibraryState =
+  | { slug: string; name: string; state: 'ok'; design: BoardDesign }
+  | { slug: string; name?: string; state: 'missing' | 'trashed' | 'corrupt' | 'unreachable' | 'loading' };
+
+/** A master reference as written: `name` or `<library-slug>/name` (L2). */
+export interface MasterRef { lib?: string; master: string }
+
+/**
+ * L2: `nav-bar` or `ui-kit/nav-bar`, or null. The slug by the board slug rule, the name by the
+ * master rule: a ref can never name a path (no `..`, no second `/`, no leading `/`).
+ */
+export function parseRef(text: unknown): MasterRef | null {
+  if (typeof text !== 'string') return null;
+  const parts = text.split('/');
+  if (parts.length === 1) return MASTER_NAME_RE.test(parts[0]) ? { master: parts[0] } : null;
+  if (parts.length !== 2 || !LIB_SLUG_RE.test(parts[0]) || RESERVED_LIB_SLUGS.includes(parts[0]) || !MASTER_NAME_RE.test(parts[1])) return null;
+  return { lib: parts[0], master: parts[1] };
+}
+
+/** A ref as text again: `ui-kit/nav-bar` or `nav-bar`. */
+export function refText(ref: MasterRef): string {
+  return ref.lib ? `${ref.lib}/${ref.master}` : ref.master;
+}
+
+/** A library's display name (its board name when loaded, else its slug). */
+export function libraryName(design: BoardDesign, slug: string): string {
+  return design.libraries.get(slug)?.name ?? slug;
+}
+
+/**
+ * The library slugs a board's elements reference (L3): every instance's `use.lib` and every
+ * `<dc-use master="x/y">` in a master's html, minus the board's own slug.
+ */
+export function libraryRefs(elements: readonly DesignElementLike[], self: string | null = null): Set<string> {
+  const out = new Set<string>();
+  for (const el of elements) {
+    if (el.isDeleted === true) continue;
+    const role = designRoleOf(el);
+    if (!role || role === 'theme') continue;
+    const dc = payloadOf(el)!;
+    if (role === 'use') {
+      const lib = (dc.use as Record<string, unknown>).lib;
+      if (typeof lib === 'string' && LIB_SLUG_RE.test(lib) && !RESERVED_LIB_SLUGS.includes(lib) && lib !== self) out.add(lib);
+    } else if (typeof dc.html === 'string') {
+      for (const raw of directUses(dc.html)) {
+        const r = parseRef(raw);
+        if (r?.lib && r.lib !== self) out.add(r.lib);
+      }
+    }
+  }
+  return out;
 }
 
 function payloadOf(el: DesignElementLike): Record<string, unknown> | null {
@@ -292,8 +357,11 @@ function sceneOrder<T extends DesignElementLike>(elements: readonly T[]): T[] {
     .map((x) => x.el);
 }
 
-/** Every design card on the board, resolved by the D9 precedence (lowest scene index wins). */
-export function boardDesignOf(elements: readonly DesignElementLike[]): BoardDesign {
+/**
+ * Every design card on the board, resolved by the D9 precedence (lowest scene index wins). With
+ * `libs`, the library boards it reaches (L3); `self` is the board's own slug.
+ */
+export function boardDesignOf(elements: readonly DesignElementLike[], libs?: ReadonlyMap<string, LibraryState> | null, self: string | null = null): BoardDesign {
   const themes = new Map<string, ThemeEntry>();
   const masters = new Map<string, MasterEntry>();
   const uses: UseEntry[] = [];
@@ -344,7 +412,7 @@ export function boardDesignOf(elements: readonly DesignElementLike[]): BoardDesi
     if (u.staleHtml) problems.push({ code: 'stale-html', message: `instance ${u.id} also carries its own html; it renders from master '${u.use.master}' and ignores it`, ids: [u.id] });
   }
   const css = defaultTheme ? themes.get(defaultTheme)?.css ?? '' : '';
-  return { themes, masters, uses, defaultTheme, css, roles, problems };
+  return { themes, masters, uses, defaultTheme, css, roles, problems, libraries: new Map(libs ?? []), self };
 }
 
 // ─── themes (C3) ───────────────────────────────────────────────────────────
@@ -536,9 +604,20 @@ interface ExpandCtx {
   count: number;
   size: number;
   problems: DesignProblem[];
-  /** Each master's `<style>` blocks, once per page, in first-use order. */
+  /** Each master's `<style>` blocks, once per page, in first-use order (key: `scope/name` or `name`). */
   styles: Map<string, string>;
   used: Set<string>;
+  /** Each reached library's shared CSS, once per page, in first-use order (D4). */
+  libCss: Map<string, string>;
+  /** Why the instance's own master could not be drawn (a library state or a missing name). */
+  top?: DesignIssue;
+}
+
+/** Why an instance's own master is not drawn: what the app's box names, with its way back. */
+export interface DesignIssue {
+  code: 'unknown-master' | 'library-missing' | 'library-trashed' | 'library-corrupt' | 'library-master-missing' | 'library-unreachable' | 'library-loading';
+  master: string;
+  lib?: string;
 }
 
 function pushProblem(ctx: ExpandCtx, p: DesignProblem): void {
@@ -570,42 +649,111 @@ function propsFor(master: DesignMaster, variant: string | undefined, own: Record
   return Object.assign(out, own);
 }
 
+/** A ref as this board names it: a self-qualified one is local (D5), a library one keeps its slug. */
+function homeKey(design: BoardDesign, ref: MasterRef): string {
+  return ref.lib && ref.lib !== design.self ? `${ref.lib}/${ref.master}` : ref.master;
+}
+
+/** The key an instance renders from (`ui-kit/nav-bar` or `nav-bar`). */
+export function useKey(design: BoardDesign, use: DesignUse): string {
+  return homeKey(design, { lib: use.lib, master: use.master });
+}
+
+/** A master by its home key (`nav-bar` here, `ui-kit/nav-bar` from a loaded library). */
+export function masterEntryOf(design: BoardDesign, key: string): MasterEntry | undefined {
+  const r = parseRef(key);
+  if (!r) return undefined;
+  if (!r.lib || r.lib === design.self) return design.masters.get(r.master);
+  const lib = design.libraries.get(r.lib);
+  return lib?.state === 'ok' ? lib.design.masters.get(r.master) : undefined;
+}
+
+type Resolved = { entry: MasterEntry; scope: string | null; key: string } | { box: string };
+
+/**
+ * L4: where a name resolves. Home scope: a bare name is this board's, `lib/x` the library's.
+ * Inside a library: a bare name is that library's; another library's name is refused (D6).
+ */
+function resolveMaster(ctx: ExpandCtx, scope: string | null, ref: MasterRef, top: boolean): Resolved {
+  const self = ctx.design.self;
+  let lib = ref.lib;
+  if (lib !== undefined && ((scope === null && lib === self) || (scope !== null && lib === scope))) lib = undefined;
+  const issue = (code: DesignIssue['code'], p: DesignProblem | null, box: string): Resolved => {
+    if (p) pushProblem(ctx, p);
+    if (top) ctx.top = { code, master: ref.master, ...(lib ?? scope ? { lib: (lib ?? scope)! } : {}) };
+    return { box };
+  };
+  if (scope !== null && lib !== undefined) {
+    pushProblem(ctx, { code: 'library-chain', message: `a master of library '${scope}' uses '${lib}/${ref.master}': a library master cannot use another library` });
+    return { box: missingBox(`a library master cannot use another library: ${lib}/${ref.master}`) };
+  }
+  const target = lib ?? scope;
+  if (target === null) {
+    const entry = ctx.design.masters.get(ref.master);
+    if (!entry) return issue('unknown-master', { code: 'unknown-master', message: `no master named '${ref.master}' on this board` }, missingBox(`unknown master: ${ref.master}`));
+    return { entry, scope: null, key: ref.master };
+  }
+  const key = `${target}/${ref.master}`;
+  const L = ctx.design.libraries.get(target);
+  if (!L || L.state === 'missing') {
+    return issue('library-missing', { code: 'library-missing', message: `library board '${target}' does not exist (${key} cannot be drawn)` }, missingBox(`library board '${target}' not found: ${key}`));
+  }
+  if (L.state === 'trashed') {
+    return issue('library-trashed', { code: 'library-trashed', message: `library board '${L.name ?? target}' (${target}) is in the trash; restore it to draw ${key}` }, missingBox(`library board '${L.name ?? target}' is in the trash: ${key}`));
+  }
+  if (L.state === 'corrupt') {
+    return issue('library-corrupt', { code: 'library-corrupt', message: `library board '${L.name ?? target}' (${target}) does not parse; ${key} cannot be drawn` }, missingBox(`library board '${L.name ?? target}' does not open: ${key}`));
+  }
+  // The app could not fetch it (network, 5xx): a box with a retry; the board's poll retries it too.
+  if (L.state === 'unreachable') {
+    return issue('library-unreachable', { code: 'library-unreachable', message: `library board '${L.name ?? target}' (${target}) could not be loaded; ${key} cannot be drawn` }, missingBox(`library board '${L.name ?? target}' could not be loaded: ${key}`));
+  }
+  if (L.state !== 'ok') return issue('library-loading', null, '');
+  const entry = L.design.masters.get(ref.master);
+  if (!entry) {
+    return issue('library-master-missing', { code: 'library-master-missing', message: `no master named '${ref.master}' on library '${L.name}' (${target})` }, missingBox(`no master '${ref.master}' on library ${L.name}`));
+  }
+  return { entry, scope: target, key };
+}
+
 function expandMaster(
-  name: string, variant: string | undefined, own: Record<string, string>, state: string[], extra: { style?: string; cls?: string },
+  ref: MasterRef, scope: string | null, variant: string | undefined, own: Record<string, string>, state: string[], extra: { style?: string; cls?: string },
   slot: string, path: string, stack: string[], ctx: ExpandCtx,
 ): string {
   if (stack.length >= MAX_DEPTH) throw new ExpansionBound('depth');
   if (++ctx.count > MAX_EXPANSIONS) throw new ExpansionBound('expansions');
-  const entry = ctx.design.masters.get(name);
-  if (!entry) {
-    pushProblem(ctx, { code: 'unknown-master', message: `no master named '${name}' on this board` });
-    return missingBox(`unknown master: ${name}`);
-  }
-  if (stack.includes(name)) {
-    pushProblem(ctx, { code: 'cycle', message: `master '${name}' uses itself (${[...stack, name].join(' > ')})`, ids: [entry.id] });
-    return missingBox(`cycle: ${[...stack, name].join(' > ')}`);
+  const res = resolveMaster(ctx, scope, ref, stack.length === 0);
+  if ('box' in res) return res.box;
+  const { entry, key } = res;
+  if (stack.includes(key)) {
+    pushProblem(ctx, { code: 'cycle', message: `master '${key}' uses itself (${[...stack, key].join(' > ')})`, ids: res.scope === null ? [entry.id] : [] });
+    return missingBox(`cycle: ${[...stack, key].join(' > ')}`);
   }
   const master = entry.master;
-  ctx.used.add(name);
+  ctx.used.add(key);
+  if (res.scope !== null && !ctx.libCss.has(res.scope)) {
+    const L = ctx.design.libraries.get(res.scope);
+    ctx.libCss.set(res.scope, L?.state === 'ok' ? L.design.css : '');
+  }
   const props = propsFor(master, variant, own, ctx);
   // eslint-disable-next-line no-control-regex
   let tpl = entry.html.replace(META_RE, '').replace(/\u0001/g, '');
-  if (!ctx.styles.has(name)) {
+  if (!ctx.styles.has(key)) {
     const css: string[] = [];
     tpl.replace(STYLE_RE, (m) => { css.push(m.replace(/^<style\b[^>]*>/i, '').replace(/<\/style>$/i, '')); return ''; });
-    ctx.styles.set(name, css.join('\n'));
+    ctx.styles.set(key, css.join('\n'));
   }
   tpl = tpl.replace(STYLE_RE, '');
-  tpl = tpl.replace(PROP_RE, (_m, key: string) => {
-    const v = props[key];
+  tpl = tpl.replace(PROP_RE, (_m, k: string) => {
+    const v = props[k];
     if (v === undefined) {
-      pushProblem(ctx, { code: 'missing-prop', message: `master '${name}' reads {{${key}}} but has no value for it`, ids: [entry.id] });
+      pushProblem(ctx, { code: 'missing-prop', message: `master '${key}' reads {{${k}}} but has no value for it`, ids: res.scope === null ? [entry.id] : [] });
       return '';
     }
     return escapeHtml(v);
   });
   tpl = tpl.replace(SLOT_RE, SLOT_MARK);
-  const body = expandHtml(tpl, path, [...stack, name], ctx);
+  const body = expandHtml(tpl, path, [...stack, key], ctx, res.scope);
   let filled = false;
   const withSlot = body.split(SLOT_MARK).reduce((acc, part, i) => {
     if (i === 0) return part;
@@ -613,8 +761,11 @@ function expandMaster(
     filled = true;
     return acc + s + part;
   }, '');
-  const label = `${name}${variant ? `/${variant}` : ''}`;
-  const attrs = [`data-dc-use="${escapeHtml(label)}"`, `data-dc-path="${escapeHtml(path)}"`];
+  // D16: `data-dc-use` keeps the `name/variant` grammar; a library master says where it lives in `data-dc-lib`.
+  const label = `${entry.master.name}${variant ? `/${variant}` : ''}`;
+  const attrs = [`data-dc-use="${escapeHtml(label)}"`];
+  if (res.scope !== null) attrs.push(`data-dc-lib="${escapeHtml(res.scope)}"`);
+  attrs.push(`data-dc-path="${escapeHtml(path)}"`);
   if (state.length) attrs.push(`data-dc-state="${escapeHtml(state.join(' '))}"`);
   if (extra.cls) attrs.push(`class="${escapeHtml(extra.cls)}"`);
   if (extra.style) attrs.push(`style="${escapeHtml(extra.style)}"`);
@@ -624,8 +775,8 @@ function expandMaster(
   return out;
 }
 
-/** Expand every `<dc-use>` in `html` (the caller's scope): children first, then the child master. */
-function expandHtml(html: string, path: string, stack: string[], ctx: ExpandCtx): string {
+/** Expand every `<dc-use>` in `html` (written in `scope`: null = this board): children first, then the child master. */
+function expandHtml(html: string, path: string, stack: string[], ctx: ExpandCtx, scope: string | null): string {
   const tags = topUses(html);
   if (tags.length === 0) return html;
   let out = '';
@@ -635,18 +786,21 @@ function expandHtml(html: string, path: string, stack: string[], ctx: ExpandCtx)
     out += html.slice(at, t.start);
     at = t.end;
     const { master, variant, state, style, class: cls, ...rest } = t.attrs;
-    if (!master || !MASTER_NAME_RE.test(master)) {
+    const ref = parseRef(master);
+    if (!ref) {
       pushProblem(ctx, { code: 'bad-use', message: `a <dc-use> in '${stack[stack.length - 1] ?? 'the instance'}' names no valid master` });
       out += missingBox('dc-use without a master');
       continue;
     }
     const own: Record<string, string> = {};
     for (const [k, v] of Object.entries(rest)) if (PROP_KEY_RE.test(k)) own[k] = v.slice(0, MAX_PROP_VALUE);
-    const n = (seen.get(master) ?? 0) + 1;
-    seen.set(master, n);
-    const children = t.children ? expandHtml(t.children, path, stack, ctx) : '';
-    const childPath = `${path}>${master}#${n}`;
-    out += expandMaster(master, variant || undefined, own, cleanStates(state, ctx, `<dc-use master="${master}">`), { style, cls }, children, childPath, stack, ctx);
+    // D16: path segments stay `name#n` (numbered per name, so `button` and `ui-kit/button` never share a segment).
+    const name = ref.master;
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    const children = t.children ? expandHtml(t.children, path, stack, ctx, scope) : '';
+    const childPath = `${path}>${name}#${n}`;
+    out += expandMaster(ref, scope, variant || undefined, own, cleanStates(state, ctx, `<dc-use master="${refText(ref)}">`), { style, cls }, children, childPath, stack, ctx);
   }
   return out + html.slice(at);
 }
@@ -654,28 +808,108 @@ function expandHtml(html: string, path: string, stack: string[], ctx: ExpandCtx)
 export interface Expansion {
   /** Each used master's CSS (the text inside its `<style>` blocks), once, in first-use order. */
   styles: string;
+  /** Each reached library's shared CSS, in first-use order (D4: before the board's own). */
+  libraryCss: string[];
   /** The expanded body (the top-level wrapper and everything under it). */
   body: string;
   problems: DesignProblem[];
   /** Set when a bound stopped the expansion: nothing partial is shown. */
   aborted?: 'depth' | 'expansions' | 'size';
-  /** The masters this expansion reached. */
+  /** The masters this expansion reached, by home key (`nav-bar`, `ui-kit/nav-bar`). */
   used: string[];
+  /** Why the instance's own master is not drawn (absent when it is). */
+  issue?: DesignIssue;
+}
+
+/** The class names a master's CSS styles (comments, quoted strings and url(...) left out). */
+export function cssClasses(css: string): Set<string> {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/"[^"]*"|'[^']*'/g, '').replace(/url\([^)]*\)/gi, '');
+  const out = new Set<string>();
+  for (const m of text.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) out.add(m[1]);
+  return out;
+}
+
+/**
+ * The classes a selector is anchored on: those of the first compound naming a class in each
+ * comma part. `.ld__row > [data-dc-use] .tb` restyles a used child's `.tb` only inside the master's
+ * own `.ld__row`, so it anchors on `ld__row`, never on `tb`.
+ */
+function anchorClasses(selector: string): string[] {
+  const text = selector.replace(/"[^"]*"|'[^']*'/g, '').replace(/\[[^\]]*\]/g, '[]');
+  const out: string[] = [];
+  for (const part of text.split(',')) {
+    const at = part.search(/\.-?[_a-zA-Z]/);
+    if (at < 0) continue;
+    const start = Math.max(...[' ', '>', '~', '+'].map((c) => part.lastIndexOf(c, at))) + 1;
+    const rest = part.slice(at).search(/[\s>~+]/);
+    out.push(...cssClasses(part.slice(start, rest < 0 ? undefined : at + rest)));
+  }
+  return out;
+}
+
+/**
+ * Each class a master's CSS is anchored on, with every rule anchored on it (whitespace folded,
+ * sorted): two masters giving a class the same rules give it the same look in either order.
+ */
+export function cssClassRules(css: string): Map<string, string> {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const fold = (s: string) => s.replace(/\s+/g, ' ').replace(/\s*([{}:;,>~+])\s*/g, '$1').trim();
+  const rules = new Map<string, Set<string>>();
+  for (const m of text.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    const rule = `${fold(m[1])}{${fold(m[2]).replace(/;$/, '')}}`;
+    for (const c of anchorClasses(m[1])) {
+      if (!rules.has(c)) rules.set(c, new Set());
+      rules.get(c)!.add(rule);
+    }
+  }
+  return new Map([...rules].map(([c, set]) => [c, [...set].sort().join('\n')]));
+}
+
+/**
+ * One page holds every master's CSS unscoped, so a local master and a library master (or masters
+ * of two libraries) styling the same class DIFFERENTLY decide each other's look by order. Each such
+ * pair on this page is a problem, whatever the skill says (a library is adopted by relinking, never
+ * beside a local namesake). The same rules on both sides (a board whose masters each carry one
+ * shared sheet) look the same in either order: no problem.
+ */
+function sharedClassProblems(ctx: ExpandCtx): void {
+  const home = (key: string) => (key.includes('/') ? key.slice(0, key.indexOf('/')) : '');
+  const entries = [...ctx.styles].filter(([, css]) => css).map(([key, css]) => ({ key, scope: home(key), rules: cssClassRules(css) }));
+  for (let i = 0; i < entries.length; i++) {
+    for (let j = i + 1; j < entries.length; j++) {
+      const a = entries[i];
+      const b = entries[j];
+      if (a.scope === b.scope) continue;
+      const both = [...a.rules.keys()].filter((c) => b.rules.has(c) && b.rules.get(c) !== a.rules.get(c));
+      if (!both.length) continue;
+      const [first, second] = a.key < b.key ? [a.key, b.key] : [b.key, a.key];
+      const local = [a, b].find((e) => e.scope === '');
+      const id = local ? ctx.design.masters.get(local.key)?.id : undefined;
+      pushProblem(ctx, {
+        code: 'shared-class',
+        message: `masters '${first}' and '${second}' both style ${both.slice(0, 3).map((c) => `.${c}`).join(', ')}${both.length > 3 ? ` (+${both.length - 3})` : ''} on one page: whichever comes first sets the look of both; rename the local classes, or draw the library master instead of the local one`,
+        ...(id ? { ids: [id] } : {}),
+      });
+    }
+  }
 }
 
 /** C4: an instance (or a master shown with its defaults) expanded. Pure and deterministic. */
 export function expandUse(design: BoardDesign, use: DesignUse): Expansion {
-  const ctx: ExpandCtx = { design, count: 0, size: 0, problems: [], styles: new Map(), used: new Set() };
+  const ctx: ExpandCtx = { design, count: 0, size: 0, problems: [], styles: new Map(), used: new Set(), libCss: new Map() };
+  const ref: MasterRef = { master: use.master, ...(use.lib ? { lib: use.lib } : {}) };
   try {
     const state = cleanStates(use.state ?? [], ctx, 'instance');
-    const body = expandMaster(use.master, use.variant, use.props ?? {}, state, {}, '', use.master, [], ctx);
+    const body = expandMaster(ref, null, use.variant, use.props ?? {}, state, {}, '', use.master, [], ctx);
     const styles = [...ctx.styles.values()].filter(Boolean).join('\n');
-    if (body.length + styles.length > MAX_OUTPUT) throw new ExpansionBound('size');
-    return { styles, body, problems: ctx.problems, used: [...ctx.used] };
+    const libraryCss = [...ctx.libCss.values()].filter(Boolean);
+    sharedClassProblems(ctx);
+    if (body.length + styles.length + libraryCss.join('').length > MAX_OUTPUT) throw new ExpansionBound('size');
+    return { styles, libraryCss, body, problems: ctx.problems, used: [...ctx.used], ...(ctx.top ? { issue: ctx.top } : {}) };
   } catch (err) {
     if (err instanceof ExpansionBound) {
       const what = { depth: `masters nest deeper than ${MAX_DEPTH}`, expansions: `more than ${MAX_EXPANSIONS} expansions`, size: 'the page would be over 1 MiB' }[err.bound];
-      return { styles: '', body: '', problems: [...ctx.problems, { code: 'bound', message: `${use.master}: ${what}; nothing is shown` }], aborted: err.bound, used: [...ctx.used] };
+      return { styles: '', libraryCss: [], body: '', problems: [...ctx.problems, { code: 'bound', message: `${refText(ref)}: ${what}; nothing is shown` }], aborted: err.bound, used: [...ctx.used] };
     }
     throw err;
   }
@@ -717,6 +951,10 @@ export interface DesignPage {
   /** Header label: `master · variant · theme`, `master (level)`, `theme`. */
   label: string;
   themeName: string | null;
+  /** An instance of a library master: the library it comes from (the header names and opens it). */
+  lib?: { slug: string; name: string; master: string };
+  /** Why the instance's own master is not drawn (the app draws its box with a way back). */
+  issue?: DesignIssue;
 }
 
 /** The page of one design card, from the board's current design. Null for a plain card. */
@@ -736,19 +974,25 @@ export function designPageOf(design: BoardDesign, el: DesignElementLike, fallbac
   const master = isMaster ? (dc.master as unknown as DesignMaster) : null;
   const use: DesignUse = isMaster ? { master: master!.name } : (dc.use as unknown as DesignUse);
   // A master card shows the winning definition of its name (a twin shows the winner too).
-  const def = design.masters.get(use.master)?.master ?? master;
+  const key = useKey(design, use);
+  const def = masterEntryOf(design, key)?.master ?? master;
+  // D3: a library master draws in THIS board's theme; its own board's tokens are never imported.
   const r = resolveTheme(design, use.theme, fallback);
   const x = expandUse(design, use);
   const level: DesignLevel = def?.level ?? 'component';
-  const css = [themeCss(r.tokens), designResetCss(level, !!def?.size), design.css, x.styles].filter(Boolean);
+  // D4: each reached library's shared CSS before this board's, so the board's own rules win.
+  const css = [themeCss(r.tokens), designResetCss(level, !!def?.size), ...x.libraryCss, design.css, x.styles].filter(Boolean);
+  const libSlug = !isMaster && use.lib && use.lib !== design.self ? use.lib : null;
   const label = isMaster
     ? `${use.master} (${level})`
-    : [use.master, use.variant, use.state?.length ? use.state.join('+') : null, r.name].filter(Boolean).join(' · ');
+    : [key, use.variant, use.state?.length ? use.state.join('+') : null, r.name].filter(Boolean).join(' · ');
   const ux = (level === 'atom' || level === 'component') && def?.ux ? cleanUx(def.ux) : undefined;
   return {
     role, css, body: x.body, scheme: r.scheme, level, size: def?.size, ...(ux ? { ux } : {}),
     ...(x.aborted ? { notice: x.problems[x.problems.length - 1]?.message ?? 'too big to draw' } : {}),
     problems: [...r.problems, ...x.problems], label, themeName: r.name,
+    ...(libSlug ? { lib: { slug: libSlug, name: libraryName(design, libSlug), master: use.master } } : {}),
+    ...(x.issue && !isMaster ? { issue: x.issue } : {}),
   };
 }
 
@@ -814,21 +1058,87 @@ export function instanceBox(master: DesignMaster | undefined): { w: number; h: n
 
 // ─── use graph and problems (C5) ────────────────────────────────────────────
 
-/** The masters a master's HTML names directly (`<dc-use master="x">`). */
-export function directUses(html: string): string[] {
-  const out = new Set<string>();
-  const re = /<dc-use\b[^>]*?\bmaster\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html))) out.add(m[1] ?? m[2] ?? m[3]);
-  return [...out];
+/**
+ * Every `<dc-use>` start tag of `html` (nested ones included) with its `master` value read exactly
+ * as the renderer reads it ({@link topUses}: `tagEnd`, a trailing `/` dropped, {@link parseAttrs}'s
+ * value rule with entities decoded, the first `master` wins), and where that attribute sits. The one
+ * scan behind {@link directUses} and {@link rewriteUses}, so no reader sees another ref than the page.
+ */
+function useHeads(html: string): Array<{ master: string; at: [number, number] }> {
+  const out: Array<{ master: string; at: [number, number] }> = [];
+  const open = new RegExp(OPEN_RE.source, 'gi');
+  let i = 0;
+  while (i < html.length) {
+    open.lastIndex = i;
+    const m = open.exec(html);
+    if (!m) break;
+    const te = tagEnd(html, m.index);
+    if (te < 0) break;
+    const from = m.index + 7;
+    const head = html.slice(from, te).replace(/\/\s*$/, '');
+    const attr = new RegExp(ATTR_RE.source, 'g');
+    let a: RegExpExecArray | null;
+    while ((a = attr.exec(head))) {
+      if (a[1] !== 'master') continue;
+      if (a[2] !== undefined || a[3] !== undefined || a[4] !== undefined) {
+        out.push({ master: decodeEntities(a[2] ?? a[3] ?? a[4] ?? ''), at: [from + a.index, from + a.index + a[0].length] });
+      }
+      break;
+    }
+    i = te + 1;
+  }
+  return out;
 }
 
-/** Every master reaching `name` (it included), through any depth of nesting. */
-function mastersReaching(design: BoardDesign, name: string): Set<string> {
+/** The masters a master's HTML names directly (`<dc-use master="x">`), as the renderer reads them. */
+export function directUses(html: string): string[] {
+  return [...new Set(useHeads(html).map((u) => u.master))];
+}
+
+/**
+ * D15: every `<dc-use master="x">` for which `to(x)` gives a new name gets it (double-quoted); the
+ * rest of the html is untouched. The same tag scan as {@link directUses}, so both see the same refs.
+ */
+export function rewriteUses(html: string, to: (name: string) => string | null): string {
+  let out = '';
+  let last = 0;
+  for (const u of useHeads(html)) {
+    const next = to(u.master);
+    if (next === null) continue;
+    out += `${html.slice(last, u.at[0])}master="${escapeHtml(next)}"`;
+    last = u.at[1];
+  }
+  return out + html.slice(last);
+}
+
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (isObj(v)) return `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+
+/** D15: two masters define the same thing when their html, level, props, variants, size, states and ux match. */
+export function sameMasterDefinition(a: MasterEntry, b: MasterEntry): boolean {
+  const def = (e: MasterEntry) => canonical({
+    html: e.html, level: e.master.level ?? 'component', props: e.master.props ?? {}, variants: e.master.variants ?? {},
+    size: e.master.size ?? null, states: e.master.states ?? [], ux: e.master.ux ?? '',
+  });
+  return def(a) === def(b);
+}
+
+/** Every master reaching any of `seeds` (them included), through any depth of nesting on this board. Keys are home keys. */
+export function mastersReaching(design: BoardDesign, seeds: Iterable<string>): Set<string> {
   const users = new Map<string, Set<string>>();
-  for (const [n, e] of design.masters) for (const c of directUses(e.html)) users.set(c, new Set([...(users.get(c) ?? []), n]));
-  const out = new Set([name]);
-  const todo = [name];
+  for (const [n, e] of design.masters) {
+    for (const raw of directUses(e.html)) {
+      const r = parseRef(raw);
+      if (!r) continue;
+      const c = homeKey(design, r);
+      users.set(c, new Set([...(users.get(c) ?? []), n]));
+    }
+  }
+  const out = new Set(seeds);
+  const todo = [...out];
   while (todo.length) {
     const c = todo.pop()!;
     for (const u of users.get(c) ?? []) if (!out.has(u)) { out.add(u); todo.push(u); }
@@ -854,9 +1164,9 @@ export function affectedBy(design: BoardDesign, change: DesignChange): string[] 
   const ids = new Set<string>();
   const instanceTheme = (u: UseEntry) => (u.use.theme && design.themes.has(u.use.theme) ? u.use.theme : design.defaultTheme);
   if ('master' in change) {
-    const reach = mastersReaching(design, change.master);
+    const reach = mastersReaching(design, [change.master]);
     for (const [n, e] of design.masters) if (reach.has(n)) ids.add(e.id);
-    for (const u of design.uses) if (reach.has(u.use.master)) ids.add(u.id);
+    for (const u of design.uses) if (reach.has(useKey(design, u.use))) ids.add(u.id);
   } else if ('theme' in change) {
     const reach = themesReaching(design, change.theme);
     for (const [n, t] of design.themes) if (reach.has(n)) ids.add(t.id);
@@ -871,6 +1181,61 @@ export function affectedBy(design: BoardDesign, change: DesignChange): string[] 
   return [...ids];
 }
 
+/**
+ * The cards on THIS (using) board a change on library `lib` reaches (D8): a master change reaches
+ * every card drawing that master or a library master nesting it; a change of the library's
+ * shared CSS reaches every card drawing any of its masters; a theme change reaches nothing here
+ * (D3: a library's tokens are never imported).
+ */
+export function affectedByLibrary(design: BoardDesign, lib: string, change: DesignChange): string[] {
+  if ('theme' in change) return [];
+  const L = design.libraries.get(lib);
+  const libDesign = L?.state === 'ok' ? L.design : null;
+  let names: Set<string>;
+  if ('master' in change) names = libDesign ? mastersReaching(libDesign, [change.master]) : new Set([change.master]);
+  else names = new Set(libDesign ? libDesign.masters.keys() : []);
+  const seeds = [...names].map((n) => `${lib}/${n}`);
+  if (seeds.length === 0) return [];
+  const reach = mastersReaching(design, seeds);
+  const ids = new Set<string>();
+  for (const [n, e] of design.masters) if (reach.has(n)) ids.add(e.id);
+  for (const u of design.uses) if (reach.has(useKey(design, u.use))) ids.add(u.id);
+  return [...ids];
+}
+
+/** How many of this board's instances render each library master (directly or nested), by `lib/master`. */
+export function libraryUsage(design: BoardDesign): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const per = new Map<string, Set<string>>();
+  const memo = new Map<string, Set<string>>();
+  // The library refs a home master reaches, through home nesting only (one level, D6).
+  const refsOf = (name: string, seen: Set<string>): Set<string> => {
+    const hit = memo.get(name);
+    if (hit) return hit;
+    const acc = new Set<string>();
+    const e = design.masters.get(name);
+    if (e && !seen.has(name)) {
+      seen.add(name);
+      for (const raw of directUses(e.html)) {
+        const r = parseRef(raw);
+        if (!r) continue;
+        const k = homeKey(design, r);
+        if (k.includes('/')) acc.add(k);
+        else for (const x of refsOf(k, seen)) acc.add(x);
+      }
+      seen.delete(name);
+    }
+    memo.set(name, acc);
+    return acc;
+  };
+  for (const u of design.uses) {
+    const k = useKey(design, u.use);
+    const refs = k.includes('/') ? [k] : [...refsOf(k, new Set())];
+    for (const r of refs) per.set(r, new Set([...(per.get(r) ?? []), u.id]));
+  }
+  for (const [k, ids] of per) out.set(k, [...ids]);
+  return out;
+}
 const COLOR_PROPS = /(?:^|[\s;{])(color|background|background-color|border|border-color|border-top|border-right|border-bottom|border-left|border-top-color|border-bottom-color|border-left-color|border-right-color|outline|outline-color|fill|stroke|box-shadow|text-shadow|caret-color|text-decoration-color|accent-color)\s*:\s*([^;}"]*)/gi;
 const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)\(|\b(?:white|black|red|green|blue|yellow|orange|purple|pink|gray|grey|silver|navy|teal|maroon|olive|lime|aqua|fuchsia)\b/i;
 const DURATION_PROPS = /(?:^|[\s;{])(transition|transition-duration|transition-timing-function|animation|animation-duration|animation-timing-function)\s*:\s*([^;}"]*)/gi;
@@ -966,18 +1331,29 @@ export function problemsOf(design: BoardDesign, fallback?: { scheme: 'light' | '
     for (const s of missingStateSelectors(e.master, e.html)) add({ code: 'state-selector', message: `master '${name}' declares state '${s}' but has no [data-dc-state~=${s}] > selector`, ids: [e.id] });
     if (e.master.ux && (e.master.level === 'screen' || e.master.level === 'frame')) add({ code: 'ux-level', message: `master '${name}' is a ${e.master.level}: a UX note goes on atoms and components and is ignored here`, ids: [e.id] });
   }
-  // Expansion problems and undefined tokens, per instance on its resolved theme.
+  // Expansion problems and undefined tokens, per instance on its resolved theme. A library
+  // master is read against THIS board's themes (D3), and so is the library's shared CSS (D4).
   const checked = new Set<string>();
-  const checkReads = (masterNames: string[], theme: string | null | undefined, id: string) => {
+  const checkReads = (masterKeys: string[], theme: string | null | undefined, id: string) => {
     const r = resolveTheme(design, theme ?? undefined, fallback);
-    const key = `${masterNames.join(',')}|${r.name}`;
+    const key = `${masterKeys.join(',')}|${r.name}`;
     if (checked.has(key)) return;
     checked.add(key);
-    const texts = [sharedCss, ...masterNames.map((n) => design.masters.get(n)?.html ?? '')];
-    for (const text of texts) {
+    const texts: { who: string; text: string }[] = [{ who: 'shared css', text: sharedCss }];
+    const libs = new Set<string>();
+    for (const k of masterKeys) {
+      const ref = parseRef(k);
+      const lib = ref?.lib && ref.lib !== design.self ? ref.lib : null;
+      if (lib) libs.add(lib);
+      texts.push({ who: lib ? `master '${ref!.master}' (${libraryName(design, lib)})` : `master '${k}'`, text: masterEntryOf(design, k)?.html ?? '' });
+    }
+    for (const lib of libs) {
+      const L = design.libraries.get(lib);
+      if (L?.state === 'ok' && L.design.css) texts.push({ who: `shared css of library ${L.name}`, text: L.design.css });
+    }
+    for (const { who, text } of texts) {
       for (const k of tokenReads(text)) {
         if (r.tokens[k] !== undefined) continue;
-        const who = text === sharedCss ? 'shared css' : `master '${masterNames.find((n) => design.masters.get(n)?.html === text) ?? '?'}'`;
         add({ code: 'undefined-token', message: `${who} reads --${k}, theme ${r.name ?? '(preset)'} does not define it`, ids: [id] });
       }
     }
@@ -986,18 +1362,18 @@ export function problemsOf(design: BoardDesign, fallback?: { scheme: 'light' | '
     const x = expandUse(design, u.use);
     for (const p of x.problems) add({ ...p, ids: [...(p.ids ?? []), u.id] });
     checkReads(x.used, u.use.theme, u.id);
-    const m = design.masters.get(u.use.master)?.master;
+    const m = masterEntryOf(design, useKey(design, u.use))?.master;
     if (m?.size && u.width > 0) {
       const ux = m.ux && (m.level === 'atom' || m.level === 'component') ? DESIGN_FOOT_H : 0;
       const wantRatio = m.size[0] / (m.size[1]);
       const haveRatio = u.width / Math.max(1, u.height - DESIGN_HEAD_H - ux);
-      if (Math.abs(wantRatio - haveRatio) / wantRatio > 0.05) add({ code: 'size-mismatch', message: `instance ${u.id} of '${u.use.master}' is not at the master's shape ${m.size[0]}x${m.size[1]}; place it again (design use --replace ${u.id})`, ids: [u.id] });
+      if (Math.abs(wantRatio - haveRatio) / wantRatio > 0.05) add({ code: 'size-mismatch', message: `instance ${u.id} of '${useKey(design, u.use)}' is not at the master's shape ${m.size[0]}x${m.size[1]}; place it again (design use --replace ${u.id})`, ids: [u.id] });
     }
   }
   for (const [name, e] of design.masters) {
     const x = expandUse(design, { master: name });
     for (const p of x.problems) add({ ...p, ids: [...(p.ids ?? []), e.id] });
-    if (!design.uses.some((u) => u.use.master === name)) checkReads(x.used, null, e.id);
+    if (!design.uses.some((u) => useKey(design, u.use) === name)) checkReads(x.used, null, e.id);
   }
   return out;
 }

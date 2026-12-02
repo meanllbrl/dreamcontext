@@ -21,8 +21,12 @@ import {
   whiteboardSlugs,
   whiteboardBytes,
   whiteboardRev,
+  trashedEntryOf,
   GUEST_SHARE_ID_RE,
 } from '../../lib/whiteboards/store.js';
+import { boardDesignOf, designRoleOf, libraryRefs } from '../../lib/whiteboards/design.js';
+import { libraryUsers } from '../../lib/whiteboards/design-libraries.js';
+import { WhiteboardCorruptError, WhiteboardNotFoundError } from '../../lib/whiteboards/errors.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import {
   ELEMENT_ID_RE, latestUndoable, rebaseAfterUndo, QUICK_SCOPE_MAX, QUICK_TEXT_MAX, QUICK_THREAD_CHARS, readArea, readThread, readJournal, undoQuickEdit, writeJournal,
@@ -37,7 +41,7 @@ import { readSmallCopy, smallCopyFor } from '../../lib/whiteboards/picture-copie
 import { assertPicturesHeld } from '../../lib/whiteboards/ops.js';
 import { searchPages } from '../../lib/whiteboards/pages.js';
 import type { PageKind } from '../../lib/whiteboards/widgets.js';
-import { parseGroupInput, readGroup } from '../../lib/whiteboards/validate.js';
+import { isValidWhiteboardSlug, parseGroupInput, readGroup } from '../../lib/whiteboards/validate.js';
 import { editEmptyFolders, readGroupsFile, writeGroupOrder } from '../../lib/whiteboards/group-order.js';
 import { closeBoardShares } from '../shares/board-kind.js';
 import { getShare } from '../shares/registry.js';
@@ -242,7 +246,105 @@ export async function handleWhiteboardRev(
   contextRoot: string,
 ): Promise<void> {
   try {
-    sendJson(res, 200, { rev: whiteboardRev(contextRoot, params.slug), bytes: whiteboardBytes(contextRoot, params.slug), boards: whiteboardSlugs(contextRoot), commentsRev: commentsRev(contextRoot, params.slug) });
+    const rev = whiteboardRev(contextRoot, params.slug);
+    const body: Record<string, unknown> = { rev, bytes: whiteboardBytes(contextRoot, params.slug), boards: whiteboardSlugs(contextRoot), commentsRev: commentsRev(contextRoot, params.slug) };
+    const libs = libraryRevs(contextRoot, params.slug, rev);
+    if (libs) body.libs = libs;
+    sendJson(res, 200, body);
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/** At most this many libraries ride one poll (a board can hold more refs only by hand). */
+const MAX_POLL_LIBS = 64;
+
+/** Per board slug: the library slugs its elements reference, keyed by the board's rev (parsed once per change). */
+const libraryRefCache = new Map<string, { rev: string; refs: string[] }>();
+
+/**
+ * L5/D7: the rev of each library the board references, or `missing` / `trashed`. The list is the
+ * SERVER's, derived from the board itself (never from the request), so a poll can never be used
+ * to probe arbitrary slugs. Null when the board references no library.
+ */
+function libraryRevs(root: string, slug: string, rev: string): Record<string, string> | null {
+  let hit = libraryRefCache.get(slug);
+  if (!hit || hit.rev !== rev) {
+    let refs: string[] = [];
+    try {
+      const { board } = readWhiteboard(root, slug);
+      refs = [...libraryRefs(board.elements, slug)].sort().slice(0, MAX_POLL_LIBS);
+    } catch (err) {
+      if (!(err instanceof WhiteboardError)) throw err;
+    }
+    hit = { rev, refs };
+    libraryRefCache.set(slug, hit);
+  }
+  if (hit.refs.length === 0) return null;
+  const out: Record<string, string> = {};
+  for (const lib of hit.refs) {
+    try {
+      out[lib] = whiteboardRev(root, lib);
+    } catch (err) {
+      if (!(err instanceof WhiteboardNotFoundError)) throw err;
+      out[lib] = trashedEntryOf(root, lib) ? 'trashed' : 'missing';
+    }
+  }
+  return out;
+}
+
+/**
+ * GET /api/whiteboards/:slug/design → `{slug, name, rev, elements}` (L5): ONLY the board's live
+ * theme and master cards, each reduced to `id`, `index`, `isDeleted`, `customData.dc`: what a board
+ * using it as a library draws from. Never another element, geometry or text. A library that cannot
+ * be drawn answers 404 `{state: 'trashed', trashId}` or `{state: 'missing', reason}` (a board that
+ * does not parse is missing, with its reason). Owner routes only.
+ */
+export async function handleWhiteboardDesign(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    const { slug, board, rev } = readWhiteboard(contextRoot, params.slug);
+    const elements = board.elements
+      .filter((el) => el.isDeleted !== true)
+      .filter((el) => { const r = designRoleOf(el); return r === 'theme' || r === 'master'; })
+      .map((el) => ({ id: el.id, index: el.index ?? null, isDeleted: false, customData: { dc: (el.customData as { dc: unknown }).dc } }));
+    sendJson(res, 200, { slug, name: boardName(board, slug), rev, elements });
+  } catch (err) {
+    if (err instanceof WhiteboardNotFoundError) {
+      const trashId = isValidWhiteboardSlug(params.slug) ? trashedEntryOf(contextRoot, params.slug) : null;
+      sendJson(res, 404, trashId
+        ? { error: 'not_found', state: 'trashed', trashId, message: `whiteboard '${params.slug}' is in the trash` }
+        : { error: 'not_found', state: 'missing', reason: err.message, message: err.message });
+      return;
+    }
+    if (err instanceof WhiteboardCorruptError) {
+      // `corrupt` and the file's rev: the app's poll then refetches only when the file changes.
+      let rev: string | undefined;
+      try { rev = whiteboardRev(contextRoot, params.slug); } catch { rev = undefined; }
+      sendJson(res, 404, { error: 'not_found', state: 'missing', corrupt: true, ...(rev ? { rev } : {}), reason: `does not parse: ${err.message}`, message: err.message });
+      return;
+    }
+    sendWhiteboardError(res, err);
+  }
+}
+
+/**
+ * GET /api/whiteboards/:slug/design-users → `{masters: {[name]: [{slug, name, cards}]}, boards}`
+ * (L5, D14): who draws this board's masters, from the list's rev-keyed summary cache.
+ */
+export async function handleWhiteboardDesignUsers(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    const { board } = readWhiteboard(contextRoot, params.slug);
+    sendJson(res, 200, libraryUsers(contextRoot, params.slug, boardDesignOf(board.elements, null, params.slug)));
   } catch (err) {
     sendWhiteboardError(res, err);
   }

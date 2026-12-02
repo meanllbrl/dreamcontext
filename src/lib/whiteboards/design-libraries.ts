@@ -1,0 +1,112 @@
+/**
+ * Design libraries (tasarim-kutuphane): a board's master used by instances on OTHER boards of the
+ * same vault (`ui-kit/nav-bar`). This file is the one place the CLI and the server READ a library
+ * board: every read goes through `readWhiteboard` (the slug rule, lstat on every hop, realpath
+ * inside `whiteboards/`), so a symlinked library folder is a missing library, never followed.
+ */
+
+import {
+  boardDesignOf,
+  designRoleOf,
+  libraryRefs,
+  mastersReaching,
+  type BoardDesign,
+  type DesignElementLike,
+  type LibraryState,
+} from './design.js';
+import { WhiteboardCorruptError, WhiteboardNotFoundError } from './errors.js';
+import { boardDesignRefs, boardName, readWhiteboard, trashedEntryOf } from './store.js';
+import type { Whiteboard } from './format.js';
+
+/** One library board's state as the using board sees it (L3). */
+export function loadLibrary(root: string, slug: string): LibraryState {
+  try {
+    const { board } = readWhiteboard(root, slug);
+    return { slug, name: boardName(board, slug), state: 'ok', design: boardDesignOf(board.elements, null, slug) };
+  } catch (err) {
+    if (err instanceof WhiteboardCorruptError) return { slug, state: 'corrupt' };
+    if (err instanceof WhiteboardNotFoundError) return { slug, state: trashedEntryOf(root, slug) ? 'trashed' : 'missing' };
+    throw err;
+  }
+}
+
+/** Every library a board's elements reference, loaded (one level: a library's own refs are never followed, D6). */
+export function loadLibraries(root: string, elements: readonly DesignElementLike[], self: string): Map<string, LibraryState> {
+  const out = new Map<string, LibraryState>();
+  for (const slug of libraryRefs(elements, self)) out.set(slug, loadLibrary(root, slug));
+  return out;
+}
+
+/** A board's design with the libraries it reaches attached. */
+export function designWithLibraries(root: string, board: Whiteboard, slug: string): BoardDesign {
+  return boardDesignOf(board.elements, loadLibraries(root, board.elements, slug), slug);
+}
+
+export interface LibraryUser {
+  slug: string;
+  name: string;
+  /** How many of that board's instances draw it (directly or through a nesting master). */
+  cards: number;
+}
+
+export interface LibraryUsers {
+  /** Per library master: the boards whose instances draw it, most cards first. */
+  masters: Record<string, LibraryUser[]>;
+  /** Every board using any master of the library. */
+  boards: LibraryUser[];
+}
+
+/**
+ * Who uses library `lib` (D8, D14): from every board's cached refs. A board's instance drawing
+ * `ui-kit/nav-bar` also counts for every ui-kit master nav-bar nests (inside the library).
+ */
+export function libraryUsers(root: string, lib: string, libDesign?: BoardDesign | null): LibraryUsers {
+  const design = libDesign === undefined ? (() => { const s = loadLibrary(root, lib); return s.state === 'ok' ? s.design : null; })() : libDesign;
+  const prefix = `${lib}/`;
+  const users = boardDesignRefs(root).filter((b) => b.slug !== lib && Object.keys(b.refs).some((k) => k.startsWith(prefix)));
+  const names = new Set<string>(design ? design.masters.keys() : []);
+  for (const b of users) for (const k of Object.keys(b.refs)) if (k.startsWith(prefix)) names.add(k.slice(prefix.length));
+  const masters: Record<string, LibraryUser[]> = {};
+  for (const name of names) {
+    // The library masters whose expansion draws `name` (it included).
+    const reach = design ? mastersReaching(design, [name]) : new Set([name]);
+    const rows: LibraryUser[] = [];
+    for (const b of users) {
+      const ids = new Set<string>();
+      for (const r of reach) for (const id of b.refs[`${prefix}${r}`] ?? []) ids.add(id);
+      if (ids.size) rows.push({ slug: b.slug, name: b.name, cards: ids.size });
+    }
+    if (rows.length) masters[name] = rows.sort((a, b) => b.cards - a.cards || a.slug.localeCompare(b.slug));
+  }
+  const boards = users.map((b) => {
+    const ids = new Set<string>();
+    for (const [k, list] of Object.entries(b.refs)) if (k.startsWith(prefix)) for (const id of list) ids.add(id);
+    return { slug: b.slug, name: b.name, cards: ids.size };
+  }).sort((a, b) => b.cards - a.cards || a.slug.localeCompare(b.slug));
+  return { masters, boards };
+}
+
+/** "2 boards, 9 cards: Calendar design (7), Onboarding design (2)", or null when nobody uses it. */
+export function reachLine(rows: readonly LibraryUser[]): string | null {
+  if (rows.length === 0) return null;
+  const cards = rows.reduce((n, r) => n + r.cards, 0);
+  return `${rows.length} board${rows.length === 1 ? '' : 's'}, ${cards} card${cards === 1 ? '' : 's'}: ${rows.map((r) => `${r.name} (${r.cards})`).join(', ')}`;
+}
+
+/** The master cards of a removal that other boards use as a library (D9), with their users. */
+export function usedLibraryMasters(root: string, slug: string, board: Whiteboard, removedIds: readonly string[]): { master: string; users: LibraryUser[] }[] {
+  const removed = new Set(removedIds);
+  const names: string[] = [];
+  for (const el of board.elements) {
+    if (!removed.has(el.id) || el.isDeleted === true || designRoleOf(el) !== 'master') continue;
+    const name = ((el.customData as { dc: { master: { name: string } } }).dc.master.name);
+    names.push(name);
+  }
+  if (!names.length) return [];
+  // A twin left behind keeps the name alive: only a name that leaves the board breaks its users.
+  const after = boardDesignOf(board.elements.filter((e) => !removed.has(e.id)), null, slug);
+  const gone = names.filter((n) => !after.masters.has(n));
+  if (!gone.length) return [];
+  const users = libraryUsers(root, slug, boardDesignOf(board.elements, null, slug));
+  return gone.filter((n) => users.masters[n]?.length).map((n) => ({ master: n, users: users.masters[n] }));
+}
