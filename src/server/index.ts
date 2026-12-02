@@ -361,8 +361,10 @@ import {
   handleAppsList, handleAppsLaunchWindow, handleAppsRunning, handleAppsEmbedCheck, handleAppSay, handleAppChats, handleAppChatClose, handleAppChatTitle, handleAppLaunch, handleAppStop, handleAppStatus,
   handleAppLogs, handleAppSnapshot, handleAppCall, handleAppDelete, handleAppIcon, startAppsSweeper,
   handleAppMcpRequest, handleAppScheduleToggle,
-  handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart,
+  handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart, runAppReadTool, appRuntimeOf,
 } from './routes/apps.js';
+import { handleWidgetInstall, handleWidgetRefresh, handleWidgetStatus, handleWidgetToggle } from './routes/apps-widget.js';
+import { startWidgetService, stopWidgetService } from './apps/widget-service.js';
 import { closeAllGateways, configureGateways } from './apps/gateway.js';
 import {
   handleSharedList, handleSharedWaiting, handleInstallStatus, handleSharedAccept, handleInstallPreview, handleInstall, handleTrashList, handleTrashRestore,
@@ -374,7 +376,7 @@ import { setAppRequestDelivery } from '../lib/apps/share/app-request.js';
 import { relayCommand } from '../lib/assistant/relay.js';
 import { isSuperManaged } from '../lib/super/inbox.js';
 import './apps/gateway-w3.js';
-import { stopAllRuntimes } from '../lib/apps/supervisor.js';
+import { existingRuntime, stopAllRuntimes } from '../lib/apps/supervisor.js';
 import { closeMcpClients } from '../lib/apps/mcp-bridge.js';
 import { readLauncherTheme } from './routes/launcher.js';
 import { startParentDeathWatch, startVersionDriftWatch, startUpgradeReadyWatch, registerShutdownHandler, killTrackedChildren, publishDesktopServer } from './lifecycle.js';
@@ -651,6 +653,11 @@ export function buildRouter(): Router {
   router.get('/api/apps/:slug/icon', handleAppIcon);
   router.post('/api/apps/:slug/snapshot', handleAppSnapshot);
   router.post('/api/apps/:slug/call', handleAppCall);
+  // Phone widgets (telefon-widget r2): on is the owner's tap, off any local caller.
+  router.get('/api/apps/:slug/widget', handleWidgetStatus);
+  router.post('/api/apps/:slug/widget', handleWidgetToggle);
+  router.post('/api/apps/:slug/widget/install', handleWidgetInstall);
+  router.post('/api/apps/:slug/widget/refresh', handleWidgetRefresh);
   router.post('/api/apps/:slug/mcp-request', handleAppMcpRequest);
   router.post('/api/apps/:slug/schedules/:id', handleAppScheduleToggle);
   // Team data (app-veri-ortak K3, K7): the owner's consent, and a team pull's pause.
@@ -1814,6 +1821,18 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
           // dreamcontext Apps: each app's gateway proxies /__dc/api to THIS server and router.
           configureGateways({ dashboardPort: a.port, router, theme: readLauncherTheme });
           stopAppsSweeper = startAppsSweeper();
+          // Phone widgets: Apps whose widget is on stay awake while this server runs (owner, 2 Dec).
+          // Only the desktop app's own server: a terminal `dreamcontext dashboard` beside it would open a
+          // second tunnel and a second backend of the same App on the same data.
+          if (isDesktop()) startWidgetService({
+            runTool: async (rec, tool) => {
+              const r = await runAppReadTool(rec, tool);
+              return r.ok ? { ok: true, status: r.status, text: r.text } : { ok: false, code: r.code, message: r.message };
+            },
+            hold: (rec) => appRuntimeOf(rec).acquireShare(),
+            // Only looks: a check never brings back a runtime a removal just forgot.
+            holder: (rec) => existingRuntime(rec.hash) ?? null,
+          });
           // A team pull of app data this Mac left half done is finished first (K5, under the brain lock).
           recoverAppPullsAtStart();
         }
@@ -1842,6 +1861,7 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // Live links first (before the app runtimes and gateways they hold): every share's
         // cloudflared is killed (SIGKILL after 3 s), awaited below inside the 5 s exit.
         const sharesDone = closeAllShares('shutdown').catch(() => undefined);
+        void stopWidgetService().catch(() => undefined);
         unpublishDesktopServer();
         stopAppsSweeper();
         stopAllRuntimes();

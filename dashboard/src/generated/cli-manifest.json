@@ -698,6 +698,17 @@
       ]
     },
     {
+      "path": "apps widget",
+      "desc": "The app's phone widget: status (default) or off. Turning it on is the owner's click on the app's card",
+      "args": [
+        "<slug>",
+        "[what]"
+      ],
+      "valueFlags": [
+        "--project"
+      ]
+    },
+    {
       "path": "ask",
       "desc": "Run a prompt or an agent role on another tool (claude, codex, gemini) and print the answer. Read-only unless --write",
       "args": [

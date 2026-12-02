@@ -19,6 +19,7 @@ import { parseScheduleDetailed } from '../automations/schedule.js';
 import { readToolsOf } from '../agents/read-tools.js';
 import { parseDataDecl, type DataDecl } from './data-share.js';
 import { realPath } from '../real-path.js';
+import { WIDGET_EVERY_DEFAULT, WIDGET_EVERY_MAX, WIDGET_EVERY_MIN, type WidgetDecl } from './widget/doc.js';
 
 export const MANIFEST_FILE = 'dreamcontext-app.json';
 /** The app assistant's role: this literal name at the app root, never configurable, so an edit to
@@ -138,6 +139,8 @@ export interface AppManifest {
    * personal and secret data `local`. null = the field is absent: "undecided", nothing shared.
    */
   data: DataDecl | null;
+  /** Its phone widget (telefon-widget D1): one of its read tools and how often. Absent = none. */
+  widget?: WidgetDecl | null;
 }
 
 /** The app has not declared which data is shared (`apps validate`: `data_undeclared`). */
@@ -386,8 +389,29 @@ export function parseManifest(text: string, appRoot: string | null): ManifestRes
     err('backend', 'actions and schedules need a backend', 'Add a backend (they call its routes), or remove the actions and schedules.');
   }
 
+  let widget: WidgetDecl | null = null;
+  if (raw.widget !== undefined && raw.widget !== null) {
+    const w = raw.widget;
+    const fix = 'Write widget as {"tool": "widget", "every": 15}: "tool" is the id of one of this app\'s GET tools that answers a widget doc, "every" minutes between refreshes (5-360).';
+    if (!isObj(w)) err('widget', 'not an object', fix);
+    else {
+      const tool = typeof w.tool === 'string' ? w.tool : '';
+      const a = actions.find((x) => x.id === tool);
+      if (!tool) err('widget.tool', 'missing', fix);
+      else if (!a) err('widget.tool', `no tool "${cleanText(tool, 64)}" in actions`, 'Add the widget tool to actions (a GET), then name its id here.');
+      else if (effectOf(a) !== 'read') err('widget.tool', `"${a.id}" changes something`, 'A widget only reads: name a GET tool that is not marked danger.');
+      let every = WIDGET_EVERY_DEFAULT;
+      if (w.every !== undefined) {
+        if (typeof w.every !== 'number' || !Number.isInteger(w.every) || w.every < WIDGET_EVERY_MIN || w.every > WIDGET_EVERY_MAX) err('widget.every', 'not a whole number of minutes from 5 to 360', fix);
+        else every = w.every;
+      }
+      if (w.buttons !== undefined) warnings.push({ field: 'widget.buttons', problem: 'buttons are not supported yet', fix: 'Remove them; the widget shows its tool\'s answer only (buttons come later).' });
+      if (a && effectOf(a) === 'read') widget = { tool: a.id, every };
+    }
+  }
+
   if (errors.length) return { ok: false, errors, warnings };
-  return { ok: true, manifest: { slug, name, icon, backend, build, watch, agent, mcp, schedules, actions, config, share, data }, warnings };
+  return { ok: true, manifest: { slug, name, icon, backend, build, watch, agent, mcp, schedules, actions, config, share, data, ...(widget ? { widget } : {}) }, warnings };
 }
 
 const PARAM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;

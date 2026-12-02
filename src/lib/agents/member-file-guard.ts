@@ -338,8 +338,9 @@ function realish(p: string): string {
 }
 
 /** The owner's folders no agent writes: the grant store, the Cloudflare key of shared board copies
- *  (`share-edge`) and the launcher's settings files (`claude-launch`), plan tahta-uyku-kopya D12. */
-const OWNER_STORE_DIRS = ['grants', 'share-edge', 'claude-launch'];
+ *  (`share-edge`), the launcher's settings files (`claude-launch`), plan tahta-uyku-kopya D12, and
+ *  the phone widget keys (`widgets`, telefon-widget D5). */
+const OWNER_STORE_DIRS = ['grants', 'share-edge', 'claude-launch', 'widgets'];
 
 const dcBase = (h: string): string => `${slashes(h).replace(/\/+$/, '')}/.dreamcontext`;
 

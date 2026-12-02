@@ -761,6 +761,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/apps/:slug/call': deny(WINDOW),
   'POST /api/apps/:slug/mcp-request': deny(SECRET),
   'POST /api/apps/:slug/schedules/:id': deny(WINDOW),
+  // Phone widgets: turned on and installed at the Mac (a key goes to a phone), read through their own listener.
+  'GET /api/apps/:slug/widget': deny(LIVE_LINK),
+  'POST /api/apps/:slug/widget': deny(SECRET),
+  'POST /api/apps/:slug/widget/install': deny(SECRET),
+  'POST /api/apps/:slug/widget/refresh': deny(LIVE_LINK),
   'DELETE /api/apps/:slug': deny(WINDOW),
   'GET /api/apps/shared': deny(WINDOW),
   'POST /api/apps/shared/accept': deny(WINDOW),
