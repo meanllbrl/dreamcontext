@@ -36,6 +36,8 @@ export interface LiveShare {
   passwordShown?: boolean;
   /** The link is the App's permanent `https://<slug>-<key>.dreamcontext.app/k/…` (D1); false = today's quick link. */
   fixed?: boolean;
+  /** `edge_unreachable`: a fixed link whose address is coming back (D13); else a quick App link's fallback reason. */
+  reason?: string;
   ai: boolean;
   openedAt: string;
   /** The board's copy while the Mac sleeps (tahta-uyku-kopya C1-WIRE); an older server sends none. */

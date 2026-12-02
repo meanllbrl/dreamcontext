@@ -12,7 +12,7 @@ import {
   type LiveShare, type ShareAccess, type ShareKind, type ShareSecret,
 } from '../../lib/sharesApi';
 import {
-  clock, connectedNames, copyWanted, deviceSeen, errorKey, isFixed, levelKey, levelOf, newLevel, openRound, passwordFace, passwordOk, phoneNarrowed, quickReasonShown, shareDevices, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
+  clock, connectedNames, copyWanted, deviceSeen, edgeRetrying, errorKey, isFixed, levelKey, levelOf, newLevel, openRound, passwordFace, passwordOk, phoneNarrowed, quickReasonShown, shareDevices, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
 } from './shareSheetModel';
 import { EdgeFormRow, EdgeOpenRow } from './EdgeConnect';
 import './ShareSheet.css';
@@ -333,6 +333,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
           <button type="button" className="app-card__launch" disabled={!secret} onClick={() => secret && void copy('link', secret.link)}>{copied === 'link' ? t('liveShare.copied') : t('liveShare.copy')}</button>
         </div>
         {quickReasonShown(share) && <p className="live-share__hint" data-testid="live-share-quick-reason">{t('liveShare.fixed.quickReason')}</p>}
+        {edgeRetrying(share) && <p className="live-share__hint" data-testid="live-share-edge-retrying">{t('liveShare.fixed.edgeRetrying')}</p>}
         <PasswordRow
           face={passwordFace(share!, secret?.password)}
           value={secret?.password ?? ''}

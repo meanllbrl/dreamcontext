@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   allShares, closeAllShares, closeShare, configureFixedShares, fixedShareId, getShare, listShares, openShare, publicShare,
-  registerShareKind, renewShare, restoreFixedShares, revealShare, revokeShareGuest, setSharePassword, ShareError,
+  registerShareKind, renewShare, restoreFixedShares, revealShare, revokeShareGuest, setShareAccess, setSharePassword, ShareError,
   type FixedShareDeps, type Share, type ShareKindHandler,
 } from '../../src/server/shares/registry.js';
 import { AppHostStore } from '../../src/server/shares/app-hosts.js';
@@ -34,6 +34,7 @@ let capReached: boolean;
 let hostLive: boolean;
 let retrying: boolean;
 let cuts: string[];
+let guestCuts: string[] = [];
 let changes: number;
 let holds: number;
 let released: number;
@@ -61,6 +62,7 @@ function deps(): FixedShareDeps {
     hostLive: () => hostLive,
     retrying: () => retrying,
     cutInvalid: (key) => { cuts.push(key); },
+    cutGuests: (key) => { guestCuts.push(key); },
     changed: () => { changes++; },
     appOf: (hash) => (hash.startsWith('hash-') ? { vault: 'demo', slug: hash.slice(5) } : null),
   };
@@ -189,6 +191,17 @@ describe('renew and Çıkar (D5, C7)', () => {
     expect(rec.sessions.map((x) => x.kind)).toEqual(['owner']);
     expect(rec.share?.passwordVerifier).not.toBeNull();
     expect(cuts).toEqual([key]);
+  });
+
+  it('a level change on a fixed link cuts every guest pipe at once and stores the new level; the same level cuts nothing', async () => {
+    const s = await openFixed('yuk', { password: PASSWORD });
+    const key = s.appKey as string;
+    guestCuts = [];
+    setShareAccess(s.id, 'edit');
+    expect(guestCuts).toEqual([]);
+    setShareAccess(s.id, 'view');
+    expect(guestCuts).toEqual([key]);
+    expect(store.read(key)?.share?.access).toBe('view');
   });
 
   it('a quick link cannot be renewed (409 not_fixed)', async () => {

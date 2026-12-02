@@ -398,6 +398,8 @@ export interface FixedShareDeps {
   retrying(): boolean;
   /** C5 `cutInvalid`: every socket of the App's chains that are no longer valid. */
   cutInvalid(key: string): void;
+  /** Every guest socket of the App (its link's level changed); owner sockets stay. */
+  cutGuests(key: string): void;
   /** One of C2's recompute events (share open/close/renew). */
   changed(): void;
   /** The registered App of a hash (boot reopen), or null once it is gone. */
@@ -921,6 +923,8 @@ export function setShareAccess(id: string, access: unknown): Share {
   if (changed) {
     for (const s of share.upstream) { try { s.destroy(); } catch { /* gone */ } }
     share.upstream.clear();
+    // A fixed link's guest pipes are tracked by the App host listener, not on the Share.
+    if (share.mode === 'fixed' && fixed && share.appKey) fixed.cutGuests(share.appKey);
   }
   return share;
 }

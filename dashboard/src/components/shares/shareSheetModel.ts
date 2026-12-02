@@ -225,6 +225,11 @@ export function quickReasonShown(share: Pick<LiveShare, 'kind' | 'fixed'> | null
   return share?.kind === 'app' && share.fixed === false;
 }
 
+/** A fixed link whose address is coming back after a failure (D13): one line, retried by itself. */
+export function edgeRetrying(share: Pick<LiveShare, 'fixed' | 'reason'> | null | undefined): boolean {
+  return share?.fixed === true && share.reason === 'edge_unreachable';
+}
+
 /**
  * The password row of the open sheet (D7): none, the plain password (or its field while the
  * reveal is on its way), or "Şifre ayarlı · Değiştir" once a restart dropped it from memory.

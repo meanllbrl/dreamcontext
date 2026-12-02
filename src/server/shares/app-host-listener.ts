@@ -200,6 +200,8 @@ export interface AppHostListener {
   sessionState(appKey: string, idSha256: string | null): SessionState;
   /** Cut the sockets of every chain of `appKey` that is no longer `valid`. Returns how many were cut. */
   cutInvalid(appKey: string): number;
+  /** Cut the sockets of every GUEST session of `appKey` (the link's level changed; owners keep theirs). */
+  cutGuests(appKey: string): number;
   handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void>;
   handleUpgrade(req: IncomingMessage, sock: Duplex, head: Buffer): void;
   start(): Promise<{ port: number }>;
@@ -245,14 +247,15 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
     s.once('close', () => set.delete(s));
   };
 
-  const cutInvalid = (appKey: string): number => {
+  /** Destroy the tracked sockets of every session of `appKey` that `cut` names. The one socket cutter. */
+  const cutWhere = (appKey: string, cut: (id: string) => boolean): number => {
     const byChain = tracked.get(appKey);
     if (!byChain) return 0;
     let n = 0;
     for (const [chain, byId] of byChain) {
       for (const [id, set] of byId) {
         if (set.size === 0) { byId.delete(id); continue; }
-        if (sessionState(appKey, id) === 'valid') continue;
+        if (!cut(id)) continue;
         for (const s of [...set]) { s.destroy(); n++; }
         set.clear();
         byId.delete(id);
@@ -262,6 +265,11 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
     if (byChain.size === 0) tracked.delete(appKey);
     return n;
   };
+
+  const cutInvalid = (appKey: string): number => cutWhere(appKey, (id) => sessionState(appKey, id) !== 'valid');
+
+  // A session already gone from the store is a guest one or invalid either way: cut it too.
+  const cutGuests = (appKey: string): number => cutWhere(appKey, (id) => deps.store.sessionById(appKey, id)?.kind !== 'owner');
 
   /** G-HOST: the App this Host names, if it came through Cloudflare and is live. */
   const targetOf = (req: IncomingMessage): Target | null => {
@@ -412,6 +420,7 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
   return {
     sessionState,
     cutInvalid,
+    cutGuests,
     handleRequest,
     handleUpgrade,
     get port() { return port; },

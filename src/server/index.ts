@@ -2120,6 +2120,7 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     hostLive: (key) => keeper.appHost(key) !== null,
     retrying: () => { const st = keeper.state(); return st.phase === 'retrying' || st.lastError !== null; },
     cutInvalid: (key) => { listener.cutInvalid(key); },
+    cutGuests: (key) => { listener.cutGuests(key); },
     changed: () => r.schedule(),
     appOf: (hash) => {
       const rec = appOf(hash);
