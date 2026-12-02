@@ -10,6 +10,7 @@ import { systemChrome } from '../cli/commands/browser.js';
 import { callsServerTool, createBrowserMirror, type BrowserMetaFrame, type BrowserMirror, type CaptureSize, type FrameMetadata } from './browser-mirror.js';
 import { claimOwnedPort, ownedLoopbackPorts } from './owned-ports.js';
 import { inspectOnPage } from './browser-inspect.js';
+import { clipboardOnPage } from './browser-clipboard.js';
 
 /**
  * The Super panel's browser (plan super-sag-panel C2, C3, C5, C17): ONE headless system Chrome
@@ -334,6 +335,8 @@ function vkOf(key: string, code: string): number | undefined {
   if (m) return 48 + Number(m[1]);
   return own(VK_CODE, code);
 }
+/** CDP's `buttons` bit of each button. */
+const BUTTON_BITS: Record<'left' | 'right' | 'middle' | 'none', number> = { left: 1, right: 2, middle: 4, none: 0 };
 const MOD_ALT = 1;
 const MOD_CTRL = 2;
 const MOD_META = 4;
@@ -353,8 +356,9 @@ function typesKey(key: string, mods: number): boolean {
 /**
  * ⌘A and ⌘Z/⌘⇧Z as the editing command Chrome needs alongside the key: a Mac Chrome takes these
  * from the OS key bindings, which a CDP key never passes through, so the bare key did nothing.
- * ⌘C/⌘X stay without one: they would fill only the hidden Chrome's own clipboard, never his
- * Mac's, so a cut text would be lost (paste comes from his clipboard through the paste event).
+ * ⌘C/⌘X never come here as keys: they would fill only the hidden Chrome's own clipboard, never
+ * his Mac's; the window sends them as `copy`/`cut` ops (browser-clipboard.ts) and paste comes
+ * from his clipboard through the paste event.
  */
 function editCommand(key: string, mods: number): string | undefined {
   if ((mods & ~8) !== MOD_META) return undefined;
@@ -369,7 +373,9 @@ export function cdpOf(e: PanelInput, vp: { width: number; height: number } | nul
   const clampY = (y: number) => Math.max(0, Math.min(vp ? vp.height : y, y));
   switch (e.t) {
     case 'mouse':
-      return { method: 'Input.dispatchMouseEvent', params: { type: e.kind === 'down' ? 'mousePressed' : e.kind === 'up' ? 'mouseReleased' : 'mouseMoved', x: clampX(e.x), y: clampY(e.y), button: e.button, clickCount: e.clicks, modifiers: e.mods } };
+      // `buttons`: the buttons held during the event. Without it Chrome reads a move as nothing
+      // held, so dragging across text selected nothing (and ⌘C had nothing to copy).
+      return { method: 'Input.dispatchMouseEvent', params: { type: e.kind === 'down' ? 'mousePressed' : e.kind === 'up' ? 'mouseReleased' : 'mouseMoved', x: clampX(e.x), y: clampY(e.y), button: e.button, buttons: e.kind === 'up' ? 0 : BUTTON_BITS[e.button], clickCount: e.clicks, modifiers: e.mods } };
     case 'wheel':
       return { method: 'Input.dispatchMouseEvent', params: { type: 'mouseWheel', x: clampX(e.x), y: clampY(e.y), deltaX: e.dx, deltaY: e.dy, modifiers: e.mods } };
     case 'key': {
@@ -936,6 +942,15 @@ export async function panelBrowserOp(root: string, b: Record<string, unknown>): 
       if (i.state !== 'live' || !mirror) return answer(false);
       i.lastUse = deps.now();
       return inspectOnPage(mirror.command, b);
+    }
+    case 'copy':
+    case 'cut': {
+      // ⌘C/⌘X: the selection goes to his Mac clipboard through the window (browser-clipboard.ts).
+      const i = inst(root);
+      const mirror = i.mirror;
+      if (i.state !== 'live' || !mirror) return answer(false);
+      i.lastUse = deps.now();
+      return clipboardOnPage(mirror.command, async (events) => (await inputPanel(root, events)).ok, b);
     }
     case 'viewport': {
       const ok = await setPanelViewport(root, b.width as number, b.height as number, b.scale);
