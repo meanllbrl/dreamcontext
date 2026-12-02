@@ -39,8 +39,9 @@ import { handleSuperVerb } from '../../src/server/routes/super.js';
 import { deliverSuperResult, mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { queueHead } from '../../dashboard/src/components/sleepy/super/superHandover.js';
 import { openOwnerQuestions } from '../../dashboard/src/components/sleepy/super/superQuestions.js';
-import { PLAN_QUESTION_LINE } from '../../src/lib/super/inbox.js';
-import { PLAN_REPORT_REFUSAL, planReportRefusal } from '../../src/lib/super/ask-summary.js';
+import { BATCH_LAST_LINE, OWNER_VOICE, PLAN_QUESTION_LINE } from '../../src/lib/super/inbox.js';
+import { FINDING_FIRST_REFUSAL, PLAN_REPORT_REFUSAL, findingFirstRefusal, planReportRefusal } from '../../src/lib/super/ask-summary.js';
+import { superBriefing } from '../../src/server/chat-modes.js';
 
 const SUPER = 'sup-plan-1';
 const C1 = 'child-0001-aaaa';
@@ -215,5 +216,69 @@ describe('the pure checks', () => {
     expect(PLAN_REPORT_REFUSAL).toContain('A question that is yours (it changes no screen and stays on his machine) you answer yourself');
     expect(PLAN_REPORT_REFUSAL).toContain('The report carries the summary: your text does not repeat it.');
     expect(PLAN_REPORT_REFUSAL).not.toContain('same summary');
+  });
+});
+
+// Owner 2026-12-02 ("önce soru sorma sonra açıklama yapma sorunu devam ediyor gibi"): an event
+// turn's card asked "what do we do?" with no word of what happened. A question to him now comes
+// only after text of the same turn: the finding it rests on.
+describe('the finding comes before the card (2026-12-02)', { timeout: 30_000 }, () => {
+  const FINDING = 'Özlem Hoca wants Ali Berke\'s package at 4,000 instead of 4,750. If her office edits it, the parent sees a wrong debt; if we do it, the parent sees 4,000.';
+  async function superAsk() {
+    const r = res();
+    await handleSuperVerb(req({ text: 'Do we lower it?', options: ['Yes', 'Ask her first'] }), r, { verb: 'ask' });
+    return r;
+  }
+
+  it('a `queue ask` with no text in the turn is refused and leaves the question open; with the finding it goes', async () => {
+    askQuestion(reg(C2), 'req-price', 'Lower the package?');
+    await vi.waitFor(async () => expect(await itemOf('req-price')).toBeDefined(), W);
+    const id = (await itemOf('req-price'))!.id;
+    const bare = await queueAsk(id);
+    expect(bare.status).toBe(400);
+    expect(JSON.stringify(bare.json)).toContain('finding_missing');
+    expect((await itemOf('req-price'))?.state).not.toBe('escalated');
+    superSays(FINDING);
+    const ok = await queueAsk(id);
+    expect(ok.status).toBe(200);
+    expect((await itemOf('req-price'))?.state).toBe('escalated');
+  });
+
+  it('a `super ask` with no text in the turn is refused; the text of an EARLIER turn does not count', async () => {
+    superSays(FINDING);
+    handles.get(SUPER)!.observe({ type: 'result' });
+    const bare = await superAsk();
+    expect(bare.status).toBe(400);
+    expect(JSON.stringify(bare.json)).toContain('finding_missing');
+    expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask')).toBe(false);
+    superSays(FINDING);
+    const ok = await superAsk();
+    expect(ok.status).toBe(200);
+    expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask' && q.state === 'escalated')).toBe(true);
+  });
+
+  it('a reply mark alone is no finding', async () => {
+    superSays('<!-- re:abc123 -->');
+    const bare = await superAsk();
+    expect(bare.status).toBe(400);
+  });
+
+  it('the pure check fails open when the chat is not held here, and the refusal says what the finding is', () => {
+    expect(findingFirstRefusal(null)).toBeNull();
+    expect(findingFirstRefusal(true)).toBeNull();
+    expect(findingFirstRefusal(false)).toBe(FINDING_FIRST_REFUSAL);
+    expect(FINDING_FIRST_REFUSAL).toMatch(/2-4 plain sentences/);
+    expect(FINDING_FIRST_REFUSAL).toMatch(/Not the question, not its options, not that a card waits/);
+    expect(FINDING_FIRST_REFUSAL).toMatch(/event turn/);
+  });
+
+  it('every prompt the Super reads asks for the finding before the card, and none says a card stands alone', () => {
+    expect(BATCH_LAST_LINE).toMatch(/BEFORE the card write the finding it rests on/);
+    expect(BATCH_LAST_LINE).not.toMatch(/its card alone/);
+    expect(OWNER_VOICE).toMatch(/the finding it rests on in 2-4 sentences/);
+    expect(OWNER_VOICE).not.toMatch(/says in one line that one waits/);
+    expect(PLAN_QUESTION_LINE).toMatch(/your text is the finding the decision rests on/);
+    expect(superBriefing()).toMatch(/Every card comes after its FINDING/);
+    expect(superBriefing()).not.toMatch(/its card alone/);
   });
 });

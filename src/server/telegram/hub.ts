@@ -2103,12 +2103,18 @@ export class TelegramHub implements TelegramHubApi {
    * marks nothing: the running turn's texts are its own answer.
    */
   ownAskOffered(sessionId: string, createdAt: number): { landed: boolean; inTurn?: boolean; held?: boolean } {
-    const status = getChat(sessionId)?.status;
-    const began = this.turnStartedAt.get(sessionId);
-    if ((status !== 'working' && status !== 'starting' && status !== 'asking') || began === undefined || !(createdAt >= began)) return { landed: false };
+    if (!this.inRunningTurn(sessionId, createdAt)) return { landed: false };
     let m = this.askInTurn.get(sessionId);
     if (!m) { m = { landed: false, inTurn: true }; this.askInTurn.set(sessionId, m); }
     return m;
+  }
+
+  /** Was `at` (ms) inside the Super's running turn? A question it escalated then is that turn's
+   *  own card, so the short finding the turn held just before rides inside it (`takeTail`). */
+  inRunningTurn(sessionId: string, at: number | undefined): boolean {
+    const status = getChat(sessionId)?.status;
+    const began = this.turnStartedAt.get(sessionId);
+    return (status === 'working' || status === 'starting' || status === 'asking') && began !== undefined && at !== undefined && at >= began;
   }
 
   /**

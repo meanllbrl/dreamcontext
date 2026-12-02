@@ -69,3 +69,20 @@ export const PLAN_REPORT_REFUSAL = `This is a plan child's question about its pl
 export function planReportRefusal(childMode: string | undefined, readShown: number): string | null {
   return childMode === 'plan' && readShown === 0 ? PLAN_REPORT_REFUSAL : null;
 }
+
+/**
+ * Said when a question to the owner comes with no text of the turn before it (owner 2026-12-02,
+ * "önce soru sorma sonra açıklama yapma sorunu devam ediyor"; his rule: the finding a decision
+ * rests on reaches him before the decision card). An event turn's card came alone, so he had to
+ * ask "what does she want" before he could answer. The finding is not the question: it is what
+ * happened and what changes, so the card can stay one short line.
+ */
+export const FINDING_FIRST_REFUSAL = 'Not sent: a question reaches the owner only after the finding it rests on. First write it in this turn\'s text, in his language, 2-4 plain sentences: what happened, who wants what, what each way changes for him (on a voice day on his phone, it is spoken as usual). Not the question, not its options, not that a card waits; a report card stays for the detail. Then ask again, unchanged. This holds in an event turn too: there the finding is the one text you write besides the card.';
+
+/**
+ * Refuse a question to the owner when the asking turn wrote no text yet. Pure. `wrote`: the
+ * registry's answer (`wroteInTurn`); null = this process does not hold the chat, never refused.
+ */
+export function findingFirstRefusal(wrote: boolean | null): string | null {
+  return wrote === false ? FINDING_FIRST_REFUSAL : null;
+}

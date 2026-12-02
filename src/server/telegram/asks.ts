@@ -171,10 +171,14 @@ function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item:
   // in line with its texts. A child's item or an approval is not the Super's turn speaking.
   // Marked before it is queued: the turn's texts queued after it know a card came first.
   const own = item.kind === 'ask' ? hub.ownAskOffered(sessionId, item.createdAt) : null;
+  // A child's question the Super escalated in this turn (`queue ask`) is its card too: the finding
+  // it wrote just before rides inside it, never after it (owner 2026-12-02). Not the turn speaking.
+  const escalatedNow = item.kind === 'question' && item.superAsked === true && hub.inRunningTurn(sessionId, item.superAskedAt);
   // The running turn's own card: a short line it held just before (hub.ts `tails`) is its
   // finding, carried INSIDE the card's message (owner 2026-11-25); one the gate holds goes first.
   // Read here, in line with the texts written before the call, not when the card goes.
-  if (own?.inTurn) hub.queueSend(sessionId, async () => { const f = await hub.takeTail(sessionId); if (f) findings.set(item.id, f); return false; });
+  // A retry in the same turn keeps the finding its first try took (never a later line instead).
+  if (own?.inTurn || escalatedNow) hub.queueSend(sessionId, async () => { if (!findings.has(item.id)) { const f = await hub.takeTail(sessionId); if (f) findings.set(item.id, f); } return false; });
   // The card itself goes once the turn's text is final (hub.ts `sendAfterTurn`): the text that
   // explains it, written before the call or after it, reaches the phone first (owner 2026-12-01).
   const job = async (): Promise<boolean> => {
@@ -582,7 +586,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     const base = { ab, sessionId: item.sessionId, requestId: item.requestId };
     const card = simpleCard({ questions: qs as SuperAskSpec['questions'] }, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, job, project: ab.projectName }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, job, project: ab.projectName, finding }), card.labels,
         { kind: 'question', requestId: item.requestId, sessionId: item.sessionId, singleUse: true },
         { queue: true, item: item.id, itemKind: 'question', question: card.question, labels: card.labels, questions: qs });
       remember(item.id, { ...base, messages: [{ ...m, question: card.question }] });
@@ -590,12 +594,12 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     }
     const target: RichTarget = { kind: 'child-question', item: item.id, requestId: item.requestId };
     const rqs = richQuestionsOf(qs);
-    const r = rich ? await rich.send(ab, target, rqs, { title: pq?.title, job, sessionId: superSession, itemId: item.id }) : false;
+    const r = rich ? await rich.send(ab, target, rqs, { title: pq?.title, job, sessionId: superSession, itemId: item.id, finding }) : false;
     if (r) {
       remember(item.id, { ...base, askId: r.askId, rich: richOf(target, rqs), messages: r.messages.map((m, i) => ({ ...m, question: qs[i]?.question })) });
       return { ok: true };
     }
-    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, job, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
+    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, job, project: ab.projectName, finding, footer: escapeHtml(LINES.waitingOnMac) });
     remember(item.id, { ...base, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: qs[i]?.question })) });
     return { ok: true };
   }

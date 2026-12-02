@@ -206,6 +206,10 @@ export interface ChatEntry {
      *  never a stuck child (plan r4 D6, r2-C1). */
     limited?: boolean;
   };
+  /** The turn (`lastTurn.resultSeq` while it ran, like the card waits) whose agent wrote its
+   *  newest text of its own (never a CLI-own line). Equal to the running turn's number = this turn
+   *  already said something, e.g. the finding a Super's question rests on (`wroteInTurn`). */
+  textTurn?: number;
 }
 
 export interface ChatHandle {
@@ -1079,7 +1083,9 @@ export function registerChat(init: {
           }
           // The whole text, marks included, to whoever routes answers (the Telegram hub, W2).
           const refusal = readLimitSignal(frame);
-          emitAssistantText(e.sessionId, text, { cliOwn: isCliOwnLine(frame), limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
+          const cliOwn = isCliOwnLine(frame);
+          emitAssistantText(e.sessionId, text, { cliOwn, limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
+          if (!cliOwn && refusal === null && stripReplyMark(text).trim()) e.textTurn = turn;
           // The Super's reply mark (`<!-- re:<ref> -->`) is for the window, never a last line.
           e.lastAssistantText.push(cap(stripReplyMark(text)));
           if (e.lastAssistantText.length > TEXT_RING) e.lastAssistantText.splice(0, e.lastAssistantText.length - TEXT_RING);
@@ -1238,6 +1244,17 @@ export function isDelegatedConversation(conversationId: string): boolean {
     if (e.origin === 'assistant' && e.conversationId === conversationId) return true;
   }
   return false;
+}
+
+/**
+ * Did this chat's running turn write text of its own yet? Null = this process does not hold the
+ * chat (nothing to judge: callers fail open). The Super's owner question is refused without it
+ * (owner 2026-12-02, "önce soru sorma sonra açıklama"): the finding comes first, in the turn.
+ */
+export function wroteInTurn(sessionId: string): boolean | null {
+  const e = entries.get(sessionId);
+  if (!e) return null;
+  return e.textTurn !== undefined && e.textTurn === (e.lastTurn?.resultSeq ?? 0);
 }
 
 export function getChat(sessionId: string): ChatEntry | null {

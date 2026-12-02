@@ -92,7 +92,7 @@ import { findLiveChat, holdChatEnding, stopLiveChat } from './agent-chat-live.js
 import { stageMediaFrame } from '../../lib/super/phone-mirror.js';
 import { imageAspects, setAspect } from '../../lib/super/image-aspect.js';
 import { askShowState, recordAskShow } from '../../lib/super/ask-show.js';
-import { askWarning, planReportRefusal } from '../../lib/super/ask-summary.js';
+import { askWarning, findingFirstRefusal, planReportRefusal } from '../../lib/super/ask-summary.js';
 import { offCardReferences, offCardRefusal } from '../../lib/card-standalone.js';
 import { NODE_SRC_FS, openImageCards, resolvePreviewImages, type SrcFs } from '../../lib/super/ask-show-src.js';
 import {
@@ -123,7 +123,7 @@ import { DEFAULT_WHITEBOARD, ensureDefaultWhiteboard, listWhiteboards, resolveWh
 import { noteDismissed } from '../../lib/super/proactive.js';
 import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings, roomPossible } from '../../lib/super/room.js';
 import { childIsLive, foldLiveForRoom, isLiveChatCard, liveFoldRoom } from '../../lib/super/live.js';
-import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds } from '../../lib/assistant/chat-registry.js';
+import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds, wroteInTurn } from '../../lib/assistant/chat-registry.js';
 import { superAllowRefusal } from '../../lib/shell-wipe-guard.js';
 import { permissionResponse, questionResponse, superAnswerPicks, type OpenRequest, type RequestResponse } from '../../lib/super/request-answer.js';
 import { noteSuperSend } from '../../lib/super/owner-wait.js';
@@ -3483,6 +3483,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       : (b.show as unknown[]).filter((id) => c.state.containers.some((k) => k.id === id && isReadKind(k.kind))).length;
     const noReport = planReportRefusal(childMode, readShown);
     if (noReport) { refuse(res, 400, 'plan_report_missing', noReport); return; }
+    // The finding first (owner 2026-12-02): his card never comes before what it rests on.
+    const noFinding = findingFirstRefusal(c.state.session ? wroteInTurn(c.state.session) : null);
+    if (noFinding) { refuse(res, 400, 'finding_missing', noFinding); return; }
     const prep = await prepareAskShow(c, b, res, images, c.state.children[child]?.worktree ?? dirname(c.who.contextRoot), child);
     if (!prep) return;
     // Asked inside an event turn: that turn renders in full for the owner (D8).
@@ -3494,6 +3497,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (q && q.kind === 'question' && q.state !== 'done') {
         q.state = 'escalated';
         q.superAsked = true;
+        q.superAskedAt = now;
         q.ownerText = text;
         if (batch) { q.batch = batch; noteOwnerBatch(s, batch); }
         shown = applyAskShow(s, q.id, prep, c.who.contextRoot, now, s.children[child] ? child : undefined);
@@ -4988,7 +4992,7 @@ export async function retireChildren(contextRoot: string, sids: readonly string[
  * ask` (K8) both go through it: `o.onQueued` runs once the ask is really queued (never on a
  * refusal), `o.extra` rides on the answer.
  */
-async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, o: { onQueued?: (id: string) => Promise<void>; extra?: (id: string) => Record<string, unknown> } = {}): Promise<void> {
+async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, o: { onQueued?: (id: string) => Promise<void>; extra?: (id: string) => Record<string, unknown>; serverReport?: true } = {}): Promise<void> {
   if (!requireHandedOver(c, res)) return;
   const session = c.state.session as string;
   // A member's Super names whose work the question is about (`--for <item|owner>`, plan-r10 1);
@@ -5048,6 +5052,12 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // gibi diyor"); only an explicit --show of the cards it means stands in for that.
   const offCard = offCardReferences(spec, { shows: Array.isArray(b.show) && b.show.length > 0 && b.noShow !== true });
   if (offCard.length) { refuse(res, 400, 'off_card', offCardRefusal(offCard)); return; }
+  // The finding first (owner 2026-12-02): a card to HIM never comes before what it rests on. A
+  // question to the Super Agent is not his; a server-written card carries its own report.
+  if (!toMain && !o.serverReport && !sameOpen) {
+    const noFinding = findingFirstRefusal(wroteInTurn(session));
+    if (noFinding) { refuse(res, 400, 'finding_missing', noFinding); return; }
+  }
   const { ownerText: raw, options } = askSummary(spec);
   if (toMain) { await askMainSuper(c, res, spec, raw, audience as `main:${string}`); return; }
   // Its pictures (task a-picture-question…): `--show`, else the option previews; nothing else.
@@ -5187,7 +5197,9 @@ async function returnsAsk(c: SuperCaller, b: Record<string, unknown>, res: Serve
   };
   const fresh: SuperCaller = { ...c, state: await readSuperState(root, callerSuper(c), superSanitizeOpts()) };
   const key = report.key;
+  // Its finding is the server's own (the card's description and its report): no turn text needed.
   await askOwner(fresh, { ask: spec, show: [opened] }, res, {
+    serverReport: true,
     onQueued: async (askId) => {
       await writeSuper(root, callerSuper(c), (s) => { s.returnsAsked = { ...(s.returnsAsked ?? {}), [topic]: { key, at: Date.now(), askId } }; });
     },

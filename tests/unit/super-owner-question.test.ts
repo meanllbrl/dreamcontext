@@ -276,7 +276,7 @@ describe('the briefing sends every owner question down the non-blocking path', (
     expect(SUPER_SHOW_SECTION).not.toMatch(/ask with AskUserQuestion/);
     expect(SUPER_SHOW_SECTION).toMatch(/super ask/);
     expect(BATCH_LAST_LINE).toMatch(/never AskUserQuestion/);
-    expect(BATCH_LAST_LINE).toMatch(/the card carries the choice, so write no line that a question waits and never repeat it in your text/);
+    expect(BATCH_LAST_LINE).toMatch(/the card carries the choice, so write no line that a question waits and never repeat it in your text; but BEFORE the card write the finding/);
     expect(BATCH_LAST_LINE).not.toMatch(/say in one line that a question waits/);
   });
 

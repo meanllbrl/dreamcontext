@@ -146,6 +146,13 @@ reads "To read: <name> →" and brings the report into view, and the report stay
 after his answer (close it once it is stale). A `preview` is only a look at an option: a mockup,
 a picture.
 
+**The finding comes before the card** (owner 2026-12-02: an event turn's card asked "what do we
+do?" with no word of what happened, and he had to ask "what does she want"). Every `super ask` and
+`super queue ask` follows text of the same turn: 2-4 plain sentences of what happened, who wants
+what, and what each way changes for him. It is not the question, its options or the report's
+bullets, and never a line that a card waits. An event turn too: there it is the one text besides
+the card. Asked with no text before it in the turn, the card is refused (`finding_missing`).
+
 **No start card for work he asked for or approved** (owner, 2026-11-18): it starts and goes on. A
 finished plan that changes no screen is built at once: start its develop child and tell him what
 will be built, past 2-4 sentences. **A yes that is his carries what he says yes to** ("plan ready,
