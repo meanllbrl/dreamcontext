@@ -180,6 +180,30 @@ export function markLiveChatDraining(entry: LiveChatEntry, now = Date.now()): vo
   if (!drainingSince.has(entry)) drainingSince.set(entry, now);
 }
 
+/**
+ * Conversations a Super end (`super end`, a retire, a succeeded child's end) is closing right
+ * now: from before its park until its record says ended. Meanwhile it is never listed as running
+ * (`/agent/live-chats`) and no reattach resumes it in a new process. Field 2026-12-02: the window
+ * closed the tab of a forced end, and in the half second before `endedAt` was written its
+ * "adopt a running child with no tab" sweep saw the child live and unended, reopened it with a
+ * passive reattach whose fallback resumed it: the ended child ran again as the owner's chat and
+ * held its job. Counted, so two ends of one child release it only when both are done.
+ */
+const endingHolds = new Map<string, number>();
+export function holdChatEnding(conversationId: string): () => void {
+  endingHolds.set(conversationId, (endingHolds.get(conversationId) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const n = (endingHolds.get(conversationId) ?? 1) - 1;
+    if (n > 0) endingHolds.set(conversationId, n); else endingHolds.delete(conversationId);
+  };
+}
+export function chatEndingHeld(conversationId: string | null | undefined): boolean {
+  return !!conversationId && endingHolds.has(conversationId);
+}
+
 export function findLiveChat(conversationId: string): LiveChatEntry | null {
   return conversationId ? liveChats.get(conversationId) ?? null : null;
 }

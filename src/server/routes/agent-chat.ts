@@ -189,7 +189,7 @@ import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowTo
 import { dropChatStage, noteChatBrowserTabs, noteChatTurnEnd, registerChatBrowser } from '../chat-panel.js';
 import { runningAutomations, unreadAutomationPosts } from '../assistant-inbox.js';
 import {
-  CUT_KILL_GRACE_MS, detachBusyCapMs, detachIdleMs, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
+  CUT_KILL_GRACE_MS, chatEndingHeld, detachBusyCapMs, detachIdleMs, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
   signalGroup, unregisterLiveChat, wsPingMs, type LiveChatEntry,
 } from './agent-chat-live.js';
 import { codexHistoryFor } from '../../lib/t3-bridge/codex-history-route.js';
@@ -1654,7 +1654,11 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
   const visible = (vault: string | null): boolean => !phone || (vault !== null && isMacExposed(vault));
   const registry = listChats();
   // K4: a run a tab holds on the Mac is no chat of the phone's.
-  const snapshot = liveChatsSnapshot().filter((e) => !phone || !phoneReadsAsRun(join(e.projectRoot, '_dream_context'), [e.conversationId]));
+  // A child a Super end is closing reads as finishing, never running: the window would reopen
+  // its just-closed tab before the record says ended (holdChatEnding, field 2026-12-02).
+  const snapshot = liveChatsSnapshot()
+    .filter((e) => !phone || !phoneReadsAsRun(join(e.projectRoot, '_dream_context'), [e.conversationId]))
+    .map((e) => (!e.draining && chatEndingHeld(e.conversationId) ? { ...e, draining: true as const } : e));
   const chats: LiveChatWire[] = snapshot
     .filter((e) => !e.draining)
     .map((e) => {
