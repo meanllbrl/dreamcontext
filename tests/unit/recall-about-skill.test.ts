@@ -340,7 +340,7 @@ describe('(d) bookkeeping files are never recall candidates', () => {
     const f = buildFields({ title: slug, description: '', tags: [], body: text });
     return { type, path: join(dir, relPath), relPath, slug, title: slug, description: '', tags: [], body: text, tokens: f.tokens, tokenSet: new Set(f.tokens), termFreq: f.termFreq, fieldFreq: f.fieldFreq, fieldLen: f.fieldLen, links: f.links, identityTokens: f.identityTokens };
   }
-  it('the sleep file, the changelog, session digests and automation runs leave the shortlist; knowledge stays', async () => {
+  it('the sleep file, the changelog and session digests leave the shortlist; knowledge and a run output stay', async () => {
     const text = 'valentine bundle ribbon colour swap pink velvet';
     const corpus = [
       doc('knowledge/valentine-bundle.md', 'knowledge', 'valentine-bundle', text),
@@ -350,13 +350,16 @@ describe('(d) bookkeeping files are never recall candidates', () => {
       doc('automations/output/daily/2026-01-08.md', 'automation', 'run#daily-2026-01-08', text),
       doc('automations/daily.md', 'automation', 'daily', `${text} playbook`),
     ];
-    for (const d of corpus.slice(1, 5)) expect(isRecallNoise(d), d.relPath).toBe(true);
+    for (const d of corpus.slice(1, 4)) expect(isRecallNoise(d), d.relPath).toBe(true);
     expect(isRecallNoise(corpus[0])).toBe(false);
+    // A run's output is its product (the report an agenda line points at), never bookkeeping (gate 2 Dec).
+    expect(isRecallNoise(corpus[4])).toBe(false);
     expect(isRecallNoise(corpus[5])).toBe(false);
     const sl = await judgeShortlist('valentine bundle ribbon colour swap', null, corpus, join(dir, 'ctx'), { home: join(dir, 'home') });
-    expect(sl.keys.length).toBe(2);
+    expect(sl.keys.length).toBe(3);
     expect(sl.keys.some((k) => k.includes('valentine-bundle'))).toBe(true);
-    expect(sl.keys.some((k) => /CHANGELOG|sleep|digest|output/.test(k))).toBe(false);
+    expect(sl.keys.some((k) => k.includes('run#daily-2026-01-08'))).toBe(true);
+    expect(sl.keys.some((k) => /CHANGELOG|sleep|digest/.test(k))).toBe(false);
   });
 });
 
