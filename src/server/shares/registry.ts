@@ -353,9 +353,9 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
       const fixedPassword = input.password === undefined ? undefined : password;
       return { share: openFixed(fixed, input, target, target.appHash, fixedPassword, access as AppShareLevel), existing: false };
     }
-    if (fixed.poolFull()) quickReason = 'edge_full';
+    if (fixed.capReached(target.appHash)) quickReason = 'host_cap';
+    else if (fixed.poolFull()) quickReason = 'edge_full';
     else if (!fixed.available()) quickReason = 'no_fixed_address';
-    else if (fixed.capReached(target.appHash)) quickReason = 'host_cap';
     else {
       const fixedPassword = input.password === undefined ? undefined : password;
       return { share: openFixed(fixed, input, target, target.appHash, fixedPassword, access as AppShareLevel), existing: false };

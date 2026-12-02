@@ -59,6 +59,8 @@ const ZONE = 'dreamcontext.app';
 
 const APP_A = { slug: 'not-defteri', name: 'Not Defteri' };
 const APP_B = { slug: 'sayac', name: 'Sayac Paneli' };
+// Never shared before step 9: the only App whose first link can fall back to quick (D13 keeps A and B fixed).
+const APP_C = { slug: 'yeni-pano', name: 'Yeni Pano' };
 const PASSWORD = 'verify-pass-1';
 
 const report = {
@@ -193,6 +195,7 @@ function setupScratch() {
   if (r.status !== 0) throw new Error(`vaults add: ${r.stderr || r.stdout}`);
   makeApp(APP_A, true);
   makeApp(APP_B, false);
+  makeApp(APP_C, false);
   // A throwaway self-signed certificate for WebKit's https stand-ins (argument array, no shell).
   const tls = spawnSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(TLS_DIR, 'key.pem'), '-out', join(TLS_DIR, 'cert.pem'),
     '-days', '1', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost'], { encoding: 'utf8' });
@@ -970,18 +973,22 @@ async function main() {
     report.check('6 restart: the owner\'s installed App opens (persisted session)', await until(async () => { await afterRestart.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' }); return appTitle(afterRestart, APP_A); }, 30000, 1500), (await bodyText(afterRestart)).slice(0, 160));
 
     // ── 9: quick fallback with the edge down ───────────────────────────────────────────────
-    step('9: the edge down: an App share falls back to a quick link and says why');
+    step('9: the edge down: a handed-out link stays itself (D13); a never-shared App falls back to quick and says why');
     await stopServer(server, port);
     shimCtx.down = true;
     server = await startServer(port, shim.port);
     await sleep(3000);
-    const q = await api(port, 'POST', '/api/shares', { kind: 'app', vault: 'proj', slug: APP_B.slug, password: null });
-    report.check('9 the share opens as a quick link with its reason', [200, 201].includes(q.status) && q.json.fixed === false && q.json.reason === 'no_fixed_address', JSON.stringify(q).slice(0, 300));
+    const rb = await api(port, 'POST', '/api/shares', { kind: 'app', vault: 'proj', slug: APP_B.slug, password: null });
+    const rbLink = rb.json.id ? (await api(port, 'POST', `/api/shares/${rb.json.id}/reveal`, {})).json.link : null;
+    report.check('9 D13: App B\'s handed-out link reopens as itself, fixed, naming why it is not reachable', [200, 201].includes(rb.status) && rb.json.fixed === true && rb.json.reason === 'edge_unreachable' && rbLink === linkB, JSON.stringify({ status: rb.status, fixed: rb.json.fixed, reason: rb.json.reason, same: rbLink === linkB }));
+    const q = await api(port, 'POST', '/api/shares', { kind: 'app', vault: 'proj', slug: APP_C.slug, password: null });
+    report.check('9 a never-shared App opens as a quick link with its reason', [200, 201].includes(q.status) && q.json.fixed === false && q.json.reason === 'no_fixed_address', JSON.stringify(q).slice(0, 300));
     if (!haveCloudflared) report.skip('9 the quick tunnel itself', 'no cloudflared in ~/.dreamcontext/bin to link; the reason line is still checked');
-    const sheetB = await sheetShots(chrome, base, APP_B, 'quick-fallback');
-    report.check('9 the sheet says why (the quick-reason line)', /kalıcı adres|permanent address/i.test(sheetB), sheetB.slice(0, 300));
-    await sheetShots(chrome, base, APP_A, 'edge-retrying');
-    if (q.json.id) await api(port, 'POST', `/api/shares/${q.json.id}/close`, {});
+    const sheetC = await sheetShots(chrome, base, APP_C, 'quick-fallback');
+    report.check('9 the sheet says why (the quick-reason line)', /kalıcı adres|permanent address/i.test(sheetC), sheetC.slice(0, 300));
+    const sheetBRetry = await sheetShots(chrome, base, APP_B, 'edge-retrying');
+    report.check('9 the fixed link\'s sheet says it is retrying and the link stays the same', /yeniden deneniyor|trying again/i.test(sheetBRetry), sheetBRetry.slice(0, 300));
+    for (const id of [q.json.id, rb.json.id]) if (id) await api(port, 'POST', `/api/shares/${id}/close`, {});
     shimCtx.down = false;
 
     // ── 10: console ────────────────────────────────────────────────────────────────────────

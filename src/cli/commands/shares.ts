@@ -82,7 +82,8 @@ export function formatShareRow(s: ShareRow): string {
     s.password ? 'password' : 'no password',
     s.ai ? 'AI on' : null,
     s.error ? `error: ${s.error}` : null,
-    s.reason ? REASON[s.reason] ?? s.reason : null,
+    // A quick link opened while the pool is full is never retried into a fixed one: say so.
+    s.reason === 'edge_full' && !s.fixed ? 'quick link: dreamcontext.app is full' : s.reason ? REASON[s.reason] ?? s.reason : null,
   ].filter(Boolean).join(', ');
   return `${chalk.bold(s.id)}  ${what}  [${state}]  ${extra}`;
 }

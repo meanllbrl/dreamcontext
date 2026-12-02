@@ -12,7 +12,7 @@ import {
   type LiveShare, type ShareAccess, type ShareKind, type ShareSecret,
 } from '../../lib/sharesApi';
 import {
-  clock, connectedNames, copyWanted, deviceSeen, errorKey, isFixed, levelKey, levelOf, linkNoticeKey, newLevel, openRound, passwordFace, passwordOk, phoneNarrowed, quickReasonShown, shareDevices, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
+  clock, connectedNames, copyWanted, deviceSeen, errorKey, isFixed, levelKey, levelOf, linkNoticeKey, linkNoticeTestId, newLevel, openRound, passwordFace, passwordOk, phoneNarrowed, shareDevices, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
 } from './shareSheetModel';
 import { EdgeFormRow, EdgeOpenRow } from './EdgeConnect';
 import './ShareSheet.css';
@@ -234,6 +234,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   const errLine = err && <p className="live-share__err" role="alert">{err}</p>;
   const noteLine = note && <p className="live-share__hint" role="status">{note}</p>;
   const fixed = isFixed(share);
+  const notice = linkNoticeKey(share);
   const renewBtn = <button type="button" className="live-share__quiet" disabled={busy} onClick={() => void renew()} data-testid="live-share-renew">{t('liveShare.renew')}</button>;
 
   let body: ReactNode;
@@ -332,8 +333,8 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
           <input id="live-share-link" className="live-share__input" readOnly value={secret?.link ?? ''} placeholder="…" onFocus={(e) => e.currentTarget.select()} />
           <button type="button" className="app-card__launch" disabled={!secret} onClick={() => secret && void copy('link', secret.link)}>{copied === 'link' ? t('liveShare.copied') : t('liveShare.copy')}</button>
         </div>
-        {linkNoticeKey(share) && (
-          <p className="live-share__hint" data-testid={quickReasonShown(share) ? 'live-share-quick-reason' : 'live-share-edge-retrying'}>{t(linkNoticeKey(share)!)}</p>
+        {notice && (
+          <p className="live-share__hint" data-testid={linkNoticeTestId(notice)}>{t(notice)}</p>
         )}
         <PasswordRow
           face={passwordFace(share!, secret?.password)}

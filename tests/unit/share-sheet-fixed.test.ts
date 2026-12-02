@@ -117,7 +117,7 @@ describe('a fixed App link on the sheet (drawing A)', () => {
 describe('no permanent address (D13) and a board', () => {
   it('a quick App link carries the one-line reason, no chip, no device list, no Linki yenile', () => {
     const html = render(row({ fixed: false, guests: [] }));
-    expect(html).toContain('data-testid="live-share-quick-reason"');
+    expect(html).toContain('data-testid="live-share-notice-quickReason"');
     expect(html).not.toContain('data-testid="live-share-fixed"');
     expect(html).not.toContain('liveShare.devices.title');
     expect(html).not.toContain('data-testid="live-share-renew"');

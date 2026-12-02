@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   clock, clockMs, closedRounds, connectedNames, copyLine, copyWanted, dayOf, edgeErrorKey, edgeHost, errorKey, levelKey, levelOf, minutesOpen,
-  newLevel, openRound, passwordOk, pendingFor, pillState, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, EDGE_TOKEN_PAGE, PASSWORD_MIN,
+  linkNoticeKey, linkNoticeTestId, newLevel, openRound, passwordOk, pendingFor, pillState, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, EDGE_TOKEN_PAGE, PASSWORD_MIN,
 } from '../../dashboard/src/components/shares/shareSheetModel.js';
 import type { EdgeStatus, GuestRound, LiveShare } from '../../dashboard/src/lib/sharesApi.js';
 
@@ -200,5 +200,22 @@ describe('share sheet model: the Cloudflare copy', () => {
     expect(pendingFor(s, 'plan')).toEqual([{ board: 'plan', since: 1 }]);
     expect(pendingFor(s, 'none')).toEqual([]);
     expect(pendingFor(undefined, 'plan')).toEqual([]);
+  });
+});
+
+describe('the one notice line under an App link (r2 screen-tells-the-truth)', () => {
+  it('only a fixed link says "trying again"; a quick link opened while the pool is full says it is for this opening', () => {
+    expect(linkNoticeKey({ kind: 'app', fixed: true, reason: 'edge_full' })).toBe('liveShare.fixed.poolFull');
+    expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'edge_full' })).toBe('liveShare.fixed.quickPoolFull');
+    expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'no_fixed_address' })).toBe('liveShare.fixed.quickReason');
+    expect(linkNoticeKey({ kind: 'app', fixed: true, reason: 'edge_unreachable' })).toBe('liveShare.fixed.edgeRetrying');
+    expect(linkNoticeKey({ kind: 'app', fixed: true })).toBeNull();
+    expect(linkNoticeKey({ kind: 'board', fixed: false, reason: 'edge_full' } as never)).toBeNull();
+  });
+
+  it('each notice has its own test id', () => {
+    const keys = ['liveShare.fixed.poolFull', 'liveShare.fixed.quickPoolFull', 'liveShare.fixed.quickReason', 'liveShare.fixed.edgeRetrying'];
+    expect(new Set(keys.map(linkNoticeTestId)).size).toBe(keys.length);
+    expect(linkNoticeTestId('liveShare.fixed.quickReason')).toBe('live-share-notice-quickReason');
   });
 });

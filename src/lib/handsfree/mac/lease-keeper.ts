@@ -389,7 +389,12 @@ export class LeaseKeeper {
       if (refusal) for (const k of d.apps) this.refused.set(k, refusal);
       if (!(d.base && d.apps.length && e instanceof EdgeError && e.code === 'edge_full' && e.pool === 'base')) { this.phase = 'off'; throw e; }
       this.baseError = e;
-      try { lt = await acquire(false); } catch (e2) { this.phase = 'off'; throw e2; }
+      try { lt = await acquire(false); } catch (e2) {
+        // Both pools full: the App refusal of the second try is the one the share layer reads.
+        const refusal2 = appPoolRefusal(e2);
+        if (refusal2) for (const k of d.apps) this.refused.set(k, refusal2);
+        this.phase = 'off'; throw e2;
+      }
     }
     const rec = readLeaseRecord(this.home);
     if (!rec) { this.phase = 'off'; throw new Error('lease files unreadable'); }

@@ -230,17 +230,26 @@ export function edgeRetrying(share: Pick<LiveShare, 'fixed' | 'reason'> | null |
   return share?.fixed === true && share.reason === 'edge_unreachable';
 }
 
-/** dreamcontext.app's App pool refused this App's host (D11): on a quick App link or a fixed one. */
-export function poolFull(share: Pick<LiveShare, 'kind' | 'reason'> | null | undefined): boolean {
-  return share?.kind === 'app' && share.reason === 'edge_full';
+/**
+ * dreamcontext.app's App pool refused this App's host (D11). Only a FIXED link is retried by the
+ * keeper and keeps its address; a quick App link opened while the pool is full stays quick for
+ * this opening, so it gets its own line (`quickPoolFull`), never "trying again".
+ */
+export function poolFull(share: Pick<LiveShare, 'kind' | 'fixed' | 'reason'> | null | undefined): boolean {
+  return share?.kind === 'app' && share.fixed === true && share.reason === 'edge_full';
 }
 
 /** The one notice line under an App link (D11, D13), as an i18n key, or null for none. */
 export function linkNoticeKey(share: Pick<LiveShare, 'kind' | 'fixed' | 'reason'> | null | undefined): string | null {
   if (poolFull(share)) return 'liveShare.fixed.poolFull';
-  if (quickReasonShown(share)) return 'liveShare.fixed.quickReason';
+  if (quickReasonShown(share)) return share?.reason === 'edge_full' ? 'liveShare.fixed.quickPoolFull' : 'liveShare.fixed.quickReason';
   if (edgeRetrying(share)) return 'liveShare.fixed.edgeRetrying';
   return null;
+}
+
+/** The notice line's test id, taken from its key so two notices are never confused. */
+export function linkNoticeTestId(key: string): string {
+  return `live-share-notice-${key.slice(key.lastIndexOf('.') + 1)}`;
 }
 
 /**
