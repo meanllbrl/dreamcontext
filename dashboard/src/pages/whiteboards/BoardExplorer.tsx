@@ -35,6 +35,7 @@ import {
   renameGroupInPrefs, stepGroup, toggleCollapsed, togglePin, validFolderName, FOLDER_SEP,
   GROUP_MAX, type ExplorerGroup, type ExplorerPrefs,
 } from './explorerLogic';
+import { fillLibraryCounts, useDesignUsers } from '../../hooks/useBoardLibraries';
 import './BoardExplorer.css';
 
 type Change = (update: (p: ExplorerPrefs) => ExplorerPrefs) => void;
@@ -907,6 +908,7 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
           {menuBoard && (confirm === menuBoard.slug ? (
             <div className="wbx-confirm">
               <p>{t('whiteboard.switcher.deleteAsk').replace('{name}', menuBoard.name)}</p>
+              {showsDesignBadge(menuBoard) && <LibraryDeleteLine slug={menuBoard.slug} />}
               <div className="wbx-confirm-actions">
                 <button type="button" className="wbx-menu-item" autoFocus onClick={() => setConfirm(null)}>{t('whiteboard.widget.cancel')}</button>
                 <button type="button" className="wbx-menu-item wbx-menu-item--danger" onClick={() => deleteBoard(menuBoard.slug)}>{t('whiteboard.page.delete')}</button>
@@ -972,6 +974,20 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         </div>,
       )}
     </aside>
+  );
+}
+
+/** D9: deleting a board other boards use as a design library says who loses their copies. */
+function LibraryDeleteLine({ slug }: { slug: string }) {
+  const { t } = useI18n();
+  const boards = useDesignUsers(slug).data?.boards ?? [];
+  if (!boards.length) return null;
+  const cards = boards.reduce((n, b) => n + b.cards, 0);
+  return (
+    <p className="wbx-confirm-warn" data-testid="wb-lib-delete-line">
+      {fillLibraryCounts(t('whiteboard.design.lib.deleteLine'), t, boards.length, cards)
+        .replace('{list}', boards.map((b) => b.name).join(', '))}
+    </p>
   );
 }
 

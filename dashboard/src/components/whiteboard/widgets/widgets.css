@@ -599,6 +599,115 @@
   background: color-mix(in srgb, var(--color-warning) 14%, transparent);
 }
 
+/* Design libraries (L8): the library name in an instance header, a used master's reach chip and
+   its board list, the reach line above "Edit code", the box of an instance that cannot draw. */
+.wb-design-lib {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-accent-ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wb-design-lib:hover { text-decoration: underline; }
+.wb-design-lib:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; border-radius: var(--radius-sm); }
+
+.wb-design-users {
+  flex: none;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-full);
+  font: inherit;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-accent-ink);
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wb-design-users:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
+.wb-design-users-pop {
+  position: fixed;
+  z-index: 1000;
+  width: 300px;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--font-size-sm);
+}
+.wb-design-users-pop__title {
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  color: var(--color-text-secondary);
+}
+.wb-design-users-pop__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+.wb-design-users-pop__row:hover:not(:disabled),
+.wb-design-users-pop__row:focus-visible { background: var(--color-bg-tertiary); outline: none; }
+.wb-design-users-pop__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-design-users-pop__n { flex: none; color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+
+.wb-design-reach {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--font-size-xs);
+  color: var(--color-accent-ink);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+}
+
+/* A library copy whose library is still on its way: a quiet placeholder, never a blank card. */
+.wb-design-loading {
+  margin: var(--space-3);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+}
+.wb-design-issue-wrap {
+  display: flex;
+  align-items: flex-start;
+  padding: var(--space-3);
+}
+.wb-design-issue {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 2px dashed var(--color-error);
+  border-radius: var(--radius-md);
+  background: var(--color-error-subtle);
+  color: var(--color-error-ink);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.4;
+}
+.wb-design-issue__act {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--color-accent-ink);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.wb-design-issue__act:disabled { opacity: 0.6; cursor: default; }
+.wb-design-issue__note { margin-top: var(--space-1); font-weight: normal; }
+
 .wb-html-body {
   padding: 0;
 }

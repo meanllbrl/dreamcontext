@@ -52,6 +52,12 @@ const Spinner = () => (
  * so panning/zooming never re-renders or reloads it, and swapping the board inside
  * one slot gets a fresh canvas instead of inheriting the previous board's viewport.
  */
+/** A whiteboard's slug from its file path (`…/whiteboards/<slug>/<slug>.excalidraw.md`), or null. */
+export function whiteboardSlugOfPath(path: string | null | undefined): string | null {
+  const m = /(?:^|\/)whiteboards\/([a-z0-9][a-z0-9-]*)\/\1\.excalidraw\.md(?:#.*)?$/.exec(path ?? '');
+  return m ? m[1] : null;
+}
+
 export function ExcalidrawPreview({ content, slug, assets, assetsLoading, boardKey, whiteboard }: Props) {
   const { resolved } = useTheme();
 
@@ -81,7 +87,6 @@ export function ExcalidrawPreview({ content, slug, assets, assetsLoading, boardK
     return f;
   }, [scene, assetFiles]);
 
-  const Canvas = whiteboard ? WhiteboardReadCanvas : ExcalidrawCanvas;
 
   if (!scene) {
     return <div className="excalidraw-error">Could not read the Excalidraw drawing in this file.</div>;
@@ -93,13 +98,24 @@ export function ExcalidrawPreview({ content, slug, assets, assetsLoading, boardK
         <Spinner />
       ) : (
         <Suspense fallback={<Spinner />}>
-          <Canvas
-            key={boardInstanceKey(boardKey ?? slug)}
-            elements={scene.elements}
-            files={files}
-            appState={scene.appState}
-            theme={resolved === 'dark' ? 'dark' : 'light'}
-          />
+          {whiteboard ? (
+            <WhiteboardReadCanvas
+              key={boardInstanceKey(boardKey ?? slug)}
+              elements={scene.elements}
+              files={files}
+              appState={scene.appState}
+              theme={resolved === 'dark' ? 'dark' : 'light'}
+              boardSlug={whiteboardSlugOfPath(boardKey)}
+            />
+          ) : (
+            <ExcalidrawCanvas
+              key={boardInstanceKey(boardKey ?? slug)}
+              elements={scene.elements}
+              files={files}
+              appState={scene.appState}
+              theme={resolved === 'dark' ? 'dark' : 'light'}
+            />
+          )}
         </Suspense>
       )}
     </div>
