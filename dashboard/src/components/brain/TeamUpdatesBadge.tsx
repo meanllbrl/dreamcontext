@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useTeamUpdates, useTeamFetch } from '../../hooks/useBrainStatus';
+import '../layout/UpdateBadge.css';
 import './TeamUpdatesBadge.css';
 
 interface TeamUpdatesBadgeProps {
