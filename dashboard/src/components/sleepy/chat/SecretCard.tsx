@@ -10,6 +10,7 @@ import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { MaskedSecretInput } from '../../core/MaskedSecretInput';
 import { CardHeader } from './molecules';
 import { FolderConfirm } from './FolderConfirm';
+import { LinkedText } from '../../core/LinkedText';
 import type { SecretViewSpec } from '../../../lib/chatViewSpec';
 
 /**
@@ -234,7 +235,7 @@ export function SecretCard({ spec, report, sessionId: chatSid, host, folder, ree
               ariaLabel={f.label ?? f.key}
               disabled={phase === 'saving' || unfillable}
             />
-            {f.hint && <p className="chat-secretcard-hint">{f.hint}</p>}
+            {f.hint && <p className="chat-secretcard-hint"><LinkedText text={f.hint} /></p>}
           </div>
         ))}
       </div>

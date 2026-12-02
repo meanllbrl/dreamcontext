@@ -13,6 +13,7 @@ import { FolderConfirm } from './FolderConfirm';
 import { RunElapsed, RunErrLine, RunFold, RunStatusHead, RunTime } from './RunCardLook';
 import { InlineTerminal, type CardTarget } from './InlineTerminal';
 import { buildRunReport, type RunOutcome } from './runReport';
+import { LinkedText } from '../../core/LinkedText';
 import { runCardView, type RunOutcome as CardOutcome } from './runCardView';
 import type { RunViewSpec } from '../../../lib/chatViewSpec';
 
@@ -403,7 +404,7 @@ function ChatRunCard({ spec, host, folder, chatName, startRequest, onEnded, onSt
 
       {lastLine && <RunErrLine line={lastLine} />}
 
-      {spec.why && view.phase === 'idle' && <p className="chat-runcard-why">{spec.why}</p>}
+      {spec.why && view.phase === 'idle' && <p className="chat-runcard-why"><LinkedText text={spec.why} /></p>}
 
       {look !== 'ok' && look !== 'bad' && (
         <div className="chat-runcard-cmdrow">
@@ -527,7 +528,7 @@ function ThreadRunCard({ spec, report }: { spec: RunViewSpec; report?: (text: st
         aside={phase === 'done' && outcome ? exitChip(outcome.code) : spec.cwd ? <span className="chat-runcard-cwd">{spec.cwd}</span> : undefined}
       />
 
-      {spec.why && phase === 'idle' && <p className="chat-runcard-why">{spec.why}</p>}
+      {spec.why && phase === 'idle' && <p className="chat-runcard-why"><LinkedText text={spec.why} /></p>}
 
       <div className="chat-runcard-cmdrow">
         <CommandText command={spec.command} />
