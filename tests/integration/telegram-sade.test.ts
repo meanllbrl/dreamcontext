@@ -505,6 +505,97 @@ describe('a voice day (AC7)', () => {
   });
 });
 
+describe('a voice day keeps links and ends when he asks for text (owner 2026-12-02, "Link gelmedi")', () => {
+  /** A bare hub with one Super binding whose sends are logged. */
+  function bareHub(): { ab: Parameters<TelegramHub['sendAnswer']>[0]; log: string[]; spoken: string[] } {
+    const spoken: string[] = [];
+    hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, speakSummary: async (t) => { spoken.push(t); return { ok: true, ogg: Buffer.from('OggS-fake'), seconds: 9 }; } });
+    const log: string[] = [];
+    let mid = 100;
+    const ab = {
+      key: '0123456789abcdef/super', scope: '0123456789abcdef', target: 'super',
+      binding: { v: 1, token: 't', botId: 1, botUsername: 'b', chatId: 777, userId: 777, boundAt: '' },
+      transport: {
+        sendMessage: async (_c: number, html: string) => { log.push(`text:${html}`); return { message_id: ++mid, text: html }; },
+        sendVoice: async () => { log.push('voice'); return { message_id: ++mid }; },
+        sendChatAction: async () => true,
+      },
+      poller: null, done: Promise.resolve(), chain: Promise.resolve(), contextRoot: null, projectName: 'X',
+    } as unknown as Parameters<TelegramHub['sendAnswer']>[0];
+    hub.active.set(ab.key, ab);
+    (hub as unknown as { voiceDays: Map<string, string> }).voiceDays.set(ab.key, dayOf(Date.now()));
+    return { ab, log, spoken };
+  }
+  const STAGING = [
+    'Staging TR: https://staging.kitup.app/yeni-yil?c=tr',
+    'Staging TR dışı: [new-year](https://staging.kitup.app/new-year)',
+    'Canlı TR: `https://kitup.app/yeni-yil`',
+    '',
+    '**Ayrıntı**',
+    'Staging girişte şifre sorar.',
+  ].join('\n');
+
+  it('the answer that lists three URLs reaches him with all three as links, the voice says none', async () => {
+    const { ab, log, spoken } = bareHub();
+    await hub.sendAnswer(ab, STAGING, null, undefined, 'mac');
+    expect(log).toContain('voice');
+    const text = log.filter((l) => l.startsWith('text:')).join('\n');
+    expect(text).toContain('https://staging.kitup.app/yeni-yil?c=tr');
+    expect(text).toContain('href="https://staging.kitup.app/new-year"');
+    expect(text).toContain('https://kitup.app/yeni-yil');
+    expect(text).not.toContain('<code>https://kitup.app');
+    expect(spoken.join('\n')).not.toMatch(/https?:/);
+    // The head repeats the first link line's words: it is not sent twice.
+    expect(text.match(/Staging TR:/g)).toHaveLength(1);
+  });
+
+  it('a URL inside a code fence still reaches him; a local PDF still goes as a file line', async () => {
+    const { voiceDayAnswer } = await import('../../src/server/telegram/sade.js');
+    const a = voiceDayAnswer('**Hazır.**\n\n```\ncurl https://api.kitup.app/health\n```\n\n[rapor](_dream_context/tmp/r.pdf)')!;
+    expect(a.text).toContain('**Hazır.**');
+    expect(a.text).toContain('https://api.kitup.app/health');
+    expect(a.text).toContain('(<_dream_context/tmp/r.pdf>)');
+    expect(a.voice.text).not.toContain('https');
+  });
+
+  it('an answer with no link stays one bold line beside the voice', async () => {
+    const { voiceDayAnswer } = await import('../../src/server/telegram/sade.js');
+    expect(voiceDayAnswer('**Rapor hazır.**\n\nÜç sayfa.')!.text).toBe('**Rapor hazır.**');
+  });
+
+  it('his typo\'d "yazılı konuş" wordings end the voice day; a voice or status ask does not', async () => {
+    const { asksForText } = await import('../../src/server/telegram/sade.js');
+    for (const w of ['Gel.edi hala sesli konuşma yazılı konus', 'yazili konus', 'Yazıyla yaz', 'YAZILI cevap ver', 'sesli cevap verme', 'sesli olmasın artık', 'sese gerek yok', 'sesliyi kapat', 'ses atma', 'write to me instead'])
+      expect(asksForText(w), w).toBe(true);
+    for (const w of ['sesli özetle', 'sesli durum ver', 'durum ne?', 'yazılar hazır mı', 'sesli anlat'])
+      expect(asksForText(w), w).toBe(false);
+  });
+
+  it('the Super\'s <!-- voice:off --> ends the voice day before that very answer: it goes as text, the next too', async () => {
+    const { ab, log } = bareHub();
+    await hub.sendAnswer(ab, '<!-- voice:off -->\n**Tamam, bundan sonra yalnız yazıyla cevap veriyorum.**', null, undefined, 'mac');
+    expect(log).toEqual(['text:<b>Tamam, bundan sonra yalnız yazıyla cevap veriyorum.</b>']);
+    expect(hub.voiceDayOn(ab)).toBe(false);
+    await hub.sendAnswer(ab, '**Staging TR:** https://staging.kitup.app', null, undefined, 'mac');
+    expect(log).not.toContain('voice');
+    expect(log.at(-1)).toContain('https://staging.kitup.app');
+  });
+
+  it('his own message in the typo wording ends the voice day at the hub (injectText)', async () => {
+    await start(0, { speakSummary: async () => ({ ok: true as const, ogg: Buffer.from('OggS-fake'), seconds: 9 }) });
+    const ab = hub.active.get(keyOf(scopeOfContextRoot(root), 'super'))!;
+    (hub as unknown as { voiceDays: Map<string, string> }).voiceDays.set(ab.key, dayOf(clock));
+    const { h, ref } = await hisMessage('Gel.edi hala sesli konuşma yazılı konus');
+    expect(hub.voiceDayOn(ab)).toBe(false);
+    const n = tg.calls.length;
+    assistant(h, `<!-- re:${ref} -->\nTamam, bundan sonra yalnız yazıyla cevap veriyorum.`);
+    result(h);
+    await vi.waitFor(() => expect(answers(0).some((t) => t.includes('yalnız yazıyla'))).toBe(true), { timeout: 5000 });
+    await quiet();
+    expect(tg.calls.slice(n).some((c) => c.method === 'sendVoice')).toBe(false);
+  });
+});
+
 describe("a job's status message outlives a restart and takes its events (owner 2026-11-25: 'her olay tek hareket')", () => {
   /** The server process ends and starts again: memory gone, the disk (bindings, the ledger) stays. */
   async function restart(): Promise<void> {
