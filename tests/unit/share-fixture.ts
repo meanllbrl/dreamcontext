@@ -138,7 +138,7 @@ export async function waitFor(pred: () => boolean, ms = 3000, label = 'condition
 export interface Reply { status: number; headers: http.IncomingHttpHeaders; body: string }
 
 /** A request as the tunnel delivers it: to the share's port, its public Host, Cloudflare's headers. */
-export function viaTunnel(share: Share, method: string, path: string, headers: Record<string, string | undefined> = {}, body?: string): Promise<Reply> {
+export function viaTunnel(share: Share, method: string, path: string, headers: Record<string, string | undefined> = {}, body?: string | Buffer): Promise<Reply> {
   const h: Record<string, string> = { host: share.host ?? 'unset.invalid', 'cf-connecting-ip': '203.0.113.7', 'cf-ray': 'abc-IST' };
   for (const [k, v] of Object.entries(headers)) { if (v === undefined) delete h[k]; else h[k] = v; }
   if (body !== undefined) h['content-length'] = String(Buffer.byteLength(body));
