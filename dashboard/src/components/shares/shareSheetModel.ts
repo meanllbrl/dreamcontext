@@ -239,10 +239,24 @@ export function poolFull(share: Pick<LiveShare, 'kind' | 'fixed' | 'reason'> | n
   return share?.kind === 'app' && share.fixed === true && share.reason === 'edge_full';
 }
 
+/**
+ * Every reason the server gives a QUICK App link (registry QuickReason) has its own line: the
+ * sheet names the real cause, and each line says the link is for this opening only. An unknown
+ * reason (an older or newer server) falls back to the general line.
+ */
+export const QUICK_REASON_NOTICE: Readonly<Record<string, string>> = Object.freeze({
+  no_fixed_address: 'liveShare.fixed.quickReason',
+  host_cap: 'liveShare.fixed.quickHostCap',
+  edge_full: 'liveShare.fixed.quickPoolFull',
+});
+
 /** The one notice line under an App link (D11, D13), as an i18n key, or null for none. */
 export function linkNoticeKey(share: Pick<LiveShare, 'kind' | 'fixed' | 'reason'> | null | undefined): string | null {
   if (poolFull(share)) return 'liveShare.fixed.poolFull';
-  if (quickReasonShown(share)) return share?.reason === 'edge_full' ? 'liveShare.fixed.quickPoolFull' : 'liveShare.fixed.quickReason';
+  if (quickReasonShown(share)) {
+    const reason = share?.reason ?? '';
+    return Object.prototype.hasOwnProperty.call(QUICK_REASON_NOTICE, reason) ? QUICK_REASON_NOTICE[reason] : 'liveShare.fixed.quickReason';
+  }
   if (edgeRetrying(share)) return 'liveShare.fixed.edgeRetrying';
   return null;
 }

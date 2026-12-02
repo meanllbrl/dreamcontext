@@ -62,7 +62,7 @@ export function callShares<T>(method: 'GET' | 'POST', path: string, body?: unkno
 const STATE: Record<string, string> = { starting: 'starting', open: 'open', closing: 'closing', broken: 'connection lost', closed: 'closed (link kept)' };
 const REASON: Record<string, string> = {
   edge_unreachable: 'dreamcontext.app unreachable, retrying',
-  edge_full: 'dreamcontext.app is full, retrying',
+  edge_full: 'dreamcontext.app is full, retrying; the link stays the same',
   no_fixed_address: 'quick link: this Mac has no permanent address',
   host_cap: 'quick link: 10 Apps are already open on this Mac',
 };

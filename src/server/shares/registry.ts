@@ -44,7 +44,9 @@ export type ShareState = 'starting' | 'open' | 'closing' | 'broken' | 'closed';
 /** `fixed`: the App's permanent host (app-sabit-pwa D1); `quick`: its own trycloudflare tunnel. */
 export type ShareMode = 'quick' | 'fixed';
 /** Why an App link is a quick one (D13): no fixed address on this Mac, the per-Mac App host cap, or the App pool full (D11). */
-export type QuickReason = 'no_fixed_address' | 'host_cap' | 'edge_full';
+/** Why an App link opened quick (D13). The sheet and the CLI each give every one its own line (tested). */
+export const QUICK_REASONS = ['no_fixed_address', 'host_cap', 'edge_full'] as const;
+export type QuickReason = typeof QUICK_REASONS[number];
 /** A fixed link whose lease is retrying (D13), or whose host the edge's App pool refused (D11). */
 export type FixedReason = 'edge_unreachable' | 'edge_full';
 export type ShareStage = 'download' | 'tunnel' | 'probe' | 'copy';

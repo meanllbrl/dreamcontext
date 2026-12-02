@@ -564,7 +564,8 @@ async function main() {
   const hashOf = (app) => (Array.isArray(rows) ? rows : []).find((a) => a.slug === app.slug)?.hash;
   const hashA = hashOf(APP_A);
   const hashB = hashOf(APP_B);
-  report.check('setup: both scratch Apps are registered', !!hashA && !!hashB, JSON.stringify(apps).slice(0, 300));
+  const hashC = hashOf(APP_C);
+  report.check('setup: the three scratch Apps are registered', !!hashA && !!hashB && !!hashC, JSON.stringify(apps).slice(0, 300));
 
   try {
     // ── 1: the owner opens App A from the phone surface ────────────────────────────────────

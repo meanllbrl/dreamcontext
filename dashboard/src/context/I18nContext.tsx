@@ -6486,6 +6486,7 @@ const translations: Record<string, Record<string, string>> = {
     'liveShare.fixed.edgeRetrying': 'Cannot reach dreamcontext.app, trying again. The link stays the same.',
     'liveShare.fixed.poolFull': 'dreamcontext.app is full right now; trying again by itself. The link stays the same.',
     'liveShare.fixed.quickPoolFull': 'dreamcontext.app is full right now; the link is for this opening only.',
+    'liveShare.fixed.quickHostCap': '10 Apps already have a permanent link on this Mac; this link is for this opening only.',
     'liveShare.fixed.phoneToo': 'The app on your own phone works with this setting too.',
     'liveShare.fixed.lid': 'Your Mac stays awake while the link is open; if the lid closes the link stops, and when the Mac opens the same link works again.',
     'liveShare.fixed.pwSet': 'Password set · not shown after a restart',
@@ -6504,7 +6505,7 @@ const translations: Record<string, Record<string, string>> = {
     'liveShare.devices.remove': 'Remove',
     'liveShare.devices.removeOne': 'Remove {label}',
     'liveShare.devices.removing': 'Removing…',
-    'liveShare.devices.hint': 'Remove signs it out; with the link and password it can come back. To keep someone out: Renew link.',
+    'liveShare.devices.hint': 'Remove signs that device out; with the link and password it can come back. To keep someone out: Renew link.',
   },
 };
 
@@ -11713,6 +11714,7 @@ const TR_PARTIAL: Record<string, string> = {
   'liveShare.fixed.edgeRetrying': 'dreamcontext.app\'e ulaşılamıyor, yeniden deneniyor. Link aynı kalır.',
   'liveShare.fixed.poolFull': 'dreamcontext.app şu an dolu; kendiliğinden yeniden deneniyor. Link aynı kalır.',
   'liveShare.fixed.quickPoolFull': 'dreamcontext.app şu an dolu; link bu açılışa özel.',
+  'liveShare.fixed.quickHostCap': 'Bu Mac\'te 10 app\'in kalıcı linki var, sınır doldu; bu link bu açılışa özel.',
   'liveShare.fixed.phoneToo': 'Kendi telefonundaki app de bu ayarla çalışır.',
   'liveShare.fixed.lid': 'Link açıkken Mac uyumaz; kapak kapanırsa link durur, Mac açılınca aynı link yine çalışır.',
   'liveShare.fixed.pwSet': 'Şifre ayarlı · yeniden başlatmadan sonra gösterilmez',
