@@ -33,9 +33,15 @@ const checks = [
     return [r.status === 200 && r.text.includes(`abuse@${zone}`), `HTTP ${r.status}`];
   }],
   ['unleased address parks (530)', async () => {
-    const slug = `golive-${randomBytes(4).toString('hex')}`;
-    const r = await get(`https://${slug}.${zone}/`);
-    return [r.status === 530, `${slug}: HTTP ${r.status}`];
+    // A wildcard made seconds ago may not resolve yet (HTTP 0 = no DNS/TLS): retry for up to 90 s.
+    let slug = '', r = { status: 0, text: '' };
+    for (let i = 0; i < 10; i++) {
+      slug = `golive-${randomBytes(4).toString('hex')}`;
+      r = await get(`https://${slug}.${zone}/`);
+      if (r.status !== 0) break;
+      await new Promise((ok) => setTimeout(ok, 9_000));
+    }
+    return [r.status === 530, `${slug}: HTTP ${r.status}${r.status === 0 ? ` ${r.text}` : ''}`];
   }],
 ];
 
