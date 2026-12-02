@@ -567,7 +567,7 @@ describe('a voice day keeps links and ends when he asks for text (owner 2026-12-
     const { asksForText } = await import('../../src/server/telegram/sade.js');
     for (const w of ['Gel.edi hala sesli konuşma yazılı konus', 'yazili konus', 'Yazıyla yaz', 'YAZILI cevap ver', 'sesli cevap verme', 'sesli olmasın artık', 'sese gerek yok', 'sesliyi kapat', 'ses atma', 'write to me instead'])
       expect(asksForText(w), w).toBe(true);
-    for (const w of ['sesli özetle', 'sesli durum ver', 'durum ne?', 'yazılar hazır mı', 'sesli anlat'])
+    for (const w of ['sesli özetle', 'sesli durum ver', 'durum ne?', 'yazılar hazır mı', 'sesli anlat', 'sesli konuşma yapalım', 'context only', 'subtext instead'])
       expect(asksForText(w), w).toBe(false);
   });
 
@@ -579,6 +579,11 @@ describe('a voice day keeps links and ends when he asks for text (owner 2026-12-
     await hub.sendAnswer(ab, '**Staging TR:** https://staging.kitup.app', null, undefined, 'mac');
     expect(log).not.toContain('voice');
     expect(log.at(-1)).toContain('https://staging.kitup.app');
+  });
+
+  it('an inline voice:off mark is stripped too, never reaches his phone as text (review r1)', async () => {
+    const { voiceOffMark } = await import('../../src/server/telegram/sade.js');
+    expect(voiceOffMark('Tamam, yazıyla devam. <!-- voice:off -->')).toEqual({ text: 'Tamam, yazıyla devam.', off: true });
   });
 
   it('his own message in the typo wording ends the voice day at the hub (injectText)', async () => {
