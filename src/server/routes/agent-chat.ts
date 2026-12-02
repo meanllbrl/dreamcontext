@@ -79,7 +79,7 @@ import { createWorktreeWatcher } from '../worktree-frames.js';
 import { createBrowserMirror } from '../browser-mirror.js';
 import { browserPlan, prepareBrowserOverride, preparePanelAttach, type BrowserVariant } from '../../lib/browser-override.js';
 import { mintPanelToken, noteSuperBrowserCall, noteSuperTurnEnd, panelAttachWanted, panelEndpointUp, panelFrameAck, subscribePanel, superBrowserVerb } from '../panel-browser.js';
-import { identityOfMember, type BrowserIdentity } from '../../lib/browser-profiles.js';
+import { existingProfile, identityOfMember, type BrowserIdentity } from '../../lib/browser-profiles.js';
 import { heldBrowserVariant, reconcileBrowser, type NotedVariant } from '../chat-browser-note.js';
 import {
   describeCheckoutClaim, describeCheckoutReset, readCheckoutDirective, readEditPaths,
@@ -4932,7 +4932,12 @@ export function startChatSession(
   // member's Super page (owner 28 Nov: a team member is a Super Agent, its globe shows ITS own
   // browser). Only the main Super's panel has its own Chrome. Unregistered at teardown.
   const panelDrivesChatBrowser = !isSuper || (!!agentChat && !panelAttach);
-  const unregisterChatBrowser = browserMirror && panelDrivesChatBrowser ? registerChatBrowser(chatRegistryId, browserMirror, () => turnsInFlight > 0) : () => { /* no chat panel browser */ };
+  // Whose browser and which profile (plan chrome-cookie-aktar C3): only a browser on the identity's kept
+  // profile takes imported logins; an isolated or temp one is registered without a profile.
+  const chatBrowserWhoOf = browserIdentity && browserOverride
+    ? { identity: browserIdentity, mode: browserOverride.mode, profile: browserOverride.mode === 'profile' ? existingProfile(browserIdentity, projectRoot) : null }
+    : undefined;
+  const unregisterChatBrowser = browserMirror && panelDrivesChatBrowser ? registerChatBrowser(chatRegistryId, browserMirror, () => turnsInFlight > 0, chatBrowserWhoOf) : () => { /* no chat panel browser */ };
   // The panel browser's state and frames reach the main Super's window socket only: never a
   // phone's socket, never the mirrors or Telegram (G7). One subscription for this process's life.
   const unsubscribePanel = mainSuperPanel

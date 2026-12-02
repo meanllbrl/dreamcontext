@@ -10,6 +10,7 @@ import { DocumentReader } from '../../appLink/DocumentReader';
 import type { ChatSession } from '../chatSession';
 import { PagePanelView, type PanelBrowserTab, type PanelHead, type PanelTabsModel } from '../super/PagePanelView';
 import { PanelBrowser, tabName } from '../super/PanelBrowser';
+import type { ImportTarget } from '../super/BrowserImportSheet';
 import { CloseGlyph, PresentBar, PresentThumbs, type Slide } from '../super/PresentTabParts';
 import { PAGE, panelBounds, type PagePanel } from '../super/superPage';
 import { stepIndex, type PageTab } from '../super/presentTabs';
@@ -332,6 +333,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     if (found.restored) setRestored((r) => [...r.filter((x) => x.id !== found.p.id), found.p]);
     pick(found.p.id);
   }, [pick]);
+  const importTarget = useMemo<ImportTarget>(() => ({ kind: 'chat', chat: key }), [key]);
   const call = useCallback(async (body: Record<string, unknown>) => {
     if (body.op === 'input' || body.op === 'navigate' || body.op === 'nav') lastBrowserInput.current = Date.now();
     return postChatBrowser(api, key, body);
@@ -511,7 +513,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     menu: [
       { key: 'reload', label: tr(t, 'super.browser.reload', 'Reload'), go: () => { void call({ op: 'nav', to: 'reload' }); } },
     ],
-    body: <PanelBrowser call={call} superRunning focusKey={focusKey} chat={{ frameKey, state: browserState }} onPick={pickFromBrowser} />,
+    body: <PanelBrowser call={call} superRunning focusKey={focusKey} chat={{ frameKey, state: browserState }} onPick={pickFromBrowser} importTarget={importTarget} />,
   } : undefined;
 
   const pairOf = (p: ChatPanelPresentation) => pairs[p.id] ?? p.layout === 'compare';

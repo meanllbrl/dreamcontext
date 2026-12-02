@@ -7877,6 +7877,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             // Inspect comes with it on every stage that has one, the member's included.
             onPanelBrowser={stageBrowser.call}
             panelBrowserChat={stageMember && memberBrowserCall && superChatSession ? superChatSession.id : undefined}
+            panelImportChat={stageMember && memberBrowserCall && memberPinId ? memberPinId : undefined}
             onPickBrowserElement={stageBrowser.pick}
             superRunning={!!superChatSession}
             onDropOwed={isMacPhoneSurface() ? undefined : dropOwedLine}

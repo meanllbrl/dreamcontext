@@ -9,6 +9,7 @@ import { useWindowActivity } from '../../../lib/windowActivity';
 import type { PanelBrowserAnswer } from './superApi';
 import { createFramePainter, type FramePainter } from './framePainter';
 import { readWebPick, type WebPick } from '../../../lib/webPick';
+import { BrowserImportSheet, browserImportAvailable, type ImportTarget } from './BrowserImportSheet';
 import './PanelBrowser.css';
 
 /**
@@ -115,7 +116,7 @@ const ACTING_MS = 4000;
 /** The browser tools the acting line names in his language; any other shows as the tool calls it. */
 const ACTING_VERBS = new Set(['navigate', 'click', 'type', 'snapshot', 'take screenshot', 'press key', 'fill form', 'hover']);
 
-export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPick }: {
+export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPick, importTarget }: {
   /** The owner route; absent on a surface that may not drive it (the phone, a browser dashboard). */
   call?: (body: Record<string, unknown>) => Promise<PanelBrowserAnswer | null>;
   /** The main Super's chat holds a socket here: without it no picture can arrive (UX 6). */
@@ -136,6 +137,12 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPic
    * chip in its composer, `stageElementChip`), Esc leaves. Absent: no Inspect.
    */
   onPick?: (pick: WebPick) => void;
+  /**
+   * Where "Girişleri al" puts the owner's Chrome logins (plan chrome-cookie-aktar D1, D7): the
+   * Super panel's Chrome, or this chat's own browser. Absent: no button (the phone, a browser
+   * dashboard, the Global team home, the Assistant).
+   */
+  importTarget?: ImportTarget;
 }) {
   const { t } = useI18n();
   const vaultKey = useVaultId().vault ?? '';
@@ -151,6 +158,8 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPic
   const [address, setAddress] = useState('');
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const importBtn = useRef<HTMLButtonElement>(null);
   const [now, setNow] = useState(() => Date.now());
   const addressRef = useRef<HTMLInputElement | null>(null);
   const viewRef = useRef<HTMLDivElement | null>(null);
@@ -163,6 +172,10 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPic
   const hoverBusy = useRef(false);
 
   const live = state?.state === 'live';
+  // "Girişleri al": only in the Mac app's own project windows; a chat's waits for its browser,
+  // the Super's opens its own (D1, D13).
+  const canImport = !!importTarget && !remote && browserImportAvailable(vaultKey);
+  const importReady = canImport && (importTarget?.kind === 'super' || live);
   const canInspect = !!onPick && !!call && !remote;
   const inspecting = inspect && live && canInspect;
   const url = state?.url ?? frame?.url ?? '';
@@ -379,6 +392,14 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPic
             {t('super.zoom.pick')}
           </button>
         )}
+        {canImport && (
+          <button type="button" ref={importBtn} className="panel-browser-import" data-testid="panel-browser-import"
+            disabled={!importReady}
+            title={importReady ? tr(t, 'browserImport.buttonHint', 'Bring your logins from your own Chrome') : tr(t, 'browserImport.buttonOff', 'Usable once Claude opens its browser in this chat.')}
+            onClick={() => setImportOpen(true)}>
+            <span aria-hidden>🔑</span> {tr(t, 'browserImport.button', 'Import logins')}
+          </button>
+        )}
         <button type="button" role="switch" aria-checked={fluid} className={`panel-browser-fluid${fluid ? ' is-on' : ''}`} data-testid="panel-browser-fluid"
           title={tr(t, 'super.browser.fluidHint', 'Smooth video: more frames while you watch, uses more of the Mac. Off when the browser is out of sight.')}
           onClick={toggleFluid}>
@@ -407,10 +428,23 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPic
                     </button>
                   </>
                 )
-                : <p>{chat ? tr(t, 'chat.panel.browserIdle', 'Claude opens its browser here when it needs one. Ask it to open a page.') : tr(t, 'super.browser.signIn', 'Sites you sign into here, the Super Agent can use too.')}</p>}
+                : (
+                  <>
+                    <p>{chat ? tr(t, 'chat.panel.browserIdle', 'Claude opens its browser here when it needs one. Ask it to open a page.') : tr(t, 'super.browser.signIn', 'Sites you sign into here, the Super Agent can use too.')}</p>
+                    {chat && canImport && !importReady && <p className="panel-browser-import-off" data-testid="panel-browser-import-off">{tr(t, 'browserImport.buttonOffLine', 'Import logins: usable once Claude opens its browser in this chat.')}</p>}
+                    {!chat && canImport && (
+                      <button type="button" className="panel-browser-import-link" data-testid="panel-browser-import-link" onClick={() => setImportOpen(true)}>
+                        {tr(t, 'browserImport.title', 'Logins from your Chrome')}
+                      </button>
+                    )}
+                  </>
+                )}
           </div>
         )}
       </div>
+      {importOpen && importTarget && (
+        <BrowserImportSheet vault={vaultKey} target={importTarget} shownUrl={live ? url : null} onClose={() => { setImportOpen(false); importBtn.current?.focus(); }} />
+      )}
       {acting && (
         <div className="panel-browser-acting" role="status" data-testid="panel-browser-acting">
           {tr(t, chat ? 'chat.panel.acting' : 'super.browser.acting', chat ? 'Claude: {verb}' : 'The Super Agent: {verb}').replace('{verb}', ACTING_VERBS.has(acting.verb) ? tr(t, `super.browser.verb.${acting.verb.replace(/ /g, '_')}`, acting.verb) : acting.verb)}

@@ -46,6 +46,7 @@ import { parkedSince } from './chat-park.js';
 import { armSuperOutbox } from '../lib/super/outbox.js';
 import { handleWindowCommand } from './routes/window-control.js';
 import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from './routes/panel.js';
+import { handleBrowserImportImport, handleBrowserImportRemove, handleBrowserImportSites, handleBrowserImportSources, handleBrowserImportState } from './routes/browser-import.js';
 import { setWindowControlBase } from '../lib/window-control.js';
 import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperBrowser, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
 import { closeAllPanelBrowsers, startPanelEndpoint, stopPanelEndpoint } from './panel-browser.js';
@@ -730,6 +731,13 @@ export function buildRouter(): Router {
   router.post('/api/panel/v/:verb', handlePanelVerb);
   router.get('/api/chat-panel/state', handleChatPanelState);
   router.post('/api/chat-panel/browser', handleChatPanelBrowser);
+  // The owner's logins from his own Chrome (plan chrome-cookie-aktar C2): owner page only; the
+  // shell posts /import itself after reading the Keychain and decrypting (no key ever arrives).
+  router.get('/api/browser-import/sources', handleBrowserImportSources);
+  router.get('/api/browser-import/state', handleBrowserImportState);
+  router.post('/api/browser-import/sites', handleBrowserImportSites);
+  router.post('/api/browser-import/import', handleBrowserImportImport);
+  router.post('/api/browser-import/remove', handleBrowserImportRemove);
   // The project's Super Agent (Chat hand-over). Its own verbs are token-gated to the vault's
   // recorded super session; the owner's routes answer only this machine's desktop window.
   router.post('/api/super/v/:verb', handleSuperVerb);

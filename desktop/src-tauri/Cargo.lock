@@ -986,6 +986,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "rfd",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",
@@ -1001,6 +1002,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "windows-sys 0.59.0",
+ "zeroize",
 ]
 
 [[package]]

@@ -831,6 +831,24 @@ export function panelState(root: string): PanelState {
   return insts.get(keyOf(root))?.state ?? 'idle';
 }
 
+/**
+ * The Super panel's browser as the import target (plan chrome-cookie-aktar D7, C3): opened first
+ * when it is not running, then its mirror (the import's `importCookies` / `expireSiteCookies`
+ * live there, outside the owner op allowlist). `open: false` (removal, the state read) never
+ * starts Chrome. A start failure keeps its reason (`no_chrome`, `profile_refused`, `start_failed`).
+ */
+export async function panelImportMirror(root: string, open: boolean): Promise<{ ok: true; mirror: BrowserMirror } | { ok: false; reason: string }> {
+  if (open) {
+    const opened = await openPanelBrowser(root);
+    if (!opened.ok) return opened;
+  }
+  const i = insts.get(keyOf(root));
+  if (!i || i.state !== 'live' || !i.mirror) return { ok: false, reason: 'not_live' };
+  if (!(await i.mirror.attachNow())) return { ok: false, reason: 'not_live' };
+  i.lastUse = deps.now();
+  return { ok: true, mirror: i.mirror };
+}
+
 export async function navigatePanel(root: string, raw: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
   const h = panelHref(raw);
   if (!h.ok) return h;
