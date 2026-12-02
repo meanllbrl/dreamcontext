@@ -7,7 +7,8 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { callSuper, droppedOrUnreachable } from '../../src/cli/commands/super.js';
+import { Command } from 'commander';
+import { callSuper, droppedOrUnreachable, registerSuperCommand } from '../../src/cli/commands/super.js';
 
 let server: Server | null = null;
 afterEach(async () => { await new Promise<void>((done) => (server ? server.close(() => done()) : done())); server = null; });
@@ -22,6 +23,41 @@ describe('super CLI, a dropped call', () => {
     expect(r.status).toBe(0);
     expect(r.body.error).toBe('no_answer');
     expect(String(r.body.message)).toMatch(/may have acted.*super state/);
+  });
+
+  // Field 2026-12-02: `super delegate --prompt … --force` was still refused `already_running`:
+  // the CLI sent --force only with --from, though the refusal says to pass it.
+  it('delegate --prompt --force sends force to the app', async () => {
+    const bodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    server = createServer((req, res) => {
+      let data = '';
+      req.on('data', (c) => { data += c; });
+      req.on('end', () => {
+        if (req.url?.startsWith('/api/super/v/')) bodies.push({ url: req.url, body: JSON.parse(data) as Record<string, unknown> });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ result: {} }));
+      });
+    });
+    await new Promise<void>((done) => server!.listen(0, '127.0.0.1', () => done()));
+    const saved = { url: process.env.DREAMCONTEXT_WINDOW_URL, token: process.env.DREAMCONTEXT_WINDOW_TOKEN, out: process.stdout.write };
+    Object.assign(process.env, env(`http://127.0.0.1:${(server.address() as AddressInfo).port}`));
+    process.stdout.write = (() => true) as typeof process.stdout.write;
+    try {
+      for (const force of [true, false]) {
+        const program = new Command();
+        program.exitOverride();
+        registerSuperCommand(program);
+        await program.parseAsync(['node', 'dreamcontext', 'super', 'delegate', '--prompt', 'Same job.', '--model', 'sonnet', ...(force ? ['--force'] : [])]);
+      }
+    } finally {
+      process.stdout.write = saved.out;
+      for (const [k, v] of [['DREAMCONTEXT_WINDOW_URL', saved.url], ['DREAMCONTEXT_WINDOW_TOKEN', saved.token]] as const) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+      process.exitCode = 0;
+    }
+    const delegates = bodies.filter((b) => b.url === '/api/super/v/delegate');
+    expect(delegates.map((d) => d.body.force)).toEqual([true, undefined]);
   });
 
   it('a refused connection is still unreachable', () => {
