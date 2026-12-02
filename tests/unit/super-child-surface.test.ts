@@ -162,7 +162,7 @@ describe('the spawn: only a Super child gets the lean text', () => {
 
   it('a lean child gets the lean text when the reference was written, the full text when not', () => {
     expect(SRC).toMatch(/const childReference = !app && opts\.leanMcp \? writeChatSurfaceReference\(\) : null;/);
-    expect(SRC).toMatch(/opts\.leanMcp \? `\$\{childReference \? superChildSurfaceBriefing\(childReference\) : CHAT_SURFACE_BRIEFING\}\\n\$\{SUPER_CHILD_BRIEFING\}\$\{leanMcpOffer/);
+    expect(SRC).toMatch(/opts\.leanMcp \? `\$\{childReference \? superChildSurfaceBriefing\(childReference\) : CHAT_SURFACE_BRIEFING\}\\n\$\{spawnProfile === 'child' \? SUPER_CHILD_BRIEFING_LEAN : SUPER_CHILD_BRIEFING\}\$\{leanMcpOffer/);
     // An owner's own chat and an app window keep the full text.
     expect(SRC).toMatch(/: CHAT_SURFACE_BRIEFING;/);
   });

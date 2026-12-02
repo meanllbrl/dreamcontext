@@ -249,7 +249,12 @@ describe('the other chats', () => {
     const { script, env } = start({ sessionId: CHILD, mode: 'basic', leanMcp: [] });
     const brief = briefingOf(script);
     const frozen = readFileSync(join(__dirname, '..', '..', 'eval', 'super-team-routing', 'frozen', 'roster.md'), 'utf-8');
-    expect(brief.endsWith(frozen)).toBe(true);
+    // A Super's delegated child gets the frozen rule text without the per-agent lines: the agent
+    // listing already names each agent (plan baslangic-baglami D7, `ruleOnly`).
+    const rule = frozen.slice(0, frozen.indexOf('\n- `'));
+    expect(rule.startsWith("## This project's agents\n")).toBe(true);
+    expect(brief.endsWith(rule)).toBe(true);
+    expect(brief).not.toContain('- `ledger`');
     expect(brief).not.toContain('offer to ask it');
     expect(env.DREAMCONTEXT_TEAM_ROUTE).toBe('');
   });

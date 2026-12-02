@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useApi, useVault } from '../context/VaultContext';
+import { pollMs } from '../lib/windowActivity';
 import type { ApiClient } from '../api/client';
 import type { LibraryState } from '../lib/whiteboardDesign';
 import type { BoardLibraries } from '../components/whiteboard/boardDesign';
@@ -63,6 +64,6 @@ export function useDesignUsers(slug: string | null | undefined) {
     queryFn: () => api.get<DesignUsers>(`/whiteboards/${encodeURIComponent(slug!)}/design-users`),
     enabled: !!slug,
     staleTime: 15_000,
-    refetchInterval: 30_000,
+    refetchInterval: () => pollMs(30_000),
   });
 }
