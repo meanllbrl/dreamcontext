@@ -14,7 +14,16 @@ describe('edge contract drift', () => {
     expect(mac.SIG_SKEW_S).toBe(edge.SIG_SKEW_S);
     expect(mac.NONCE_TTL_S).toBe(edge.NONCE_TTL_S);
     expect(mac.SLUG_LENGTH).toBe(edge.SLUG_LENGTH);
-    for (const k of ['SLUG_RE', 'NONCE_RE', 'KID_RE', 'LEASE_ID_RE'] as const) expect(mac[k].source, k).toBe(edge[k].source);
+    for (const k of ['SLUG_RE', 'NONCE_RE', 'KID_RE', 'LEASE_ID_RE', 'APP_KEY_RE'] as const) expect(mac[k].source, k).toBe(edge[k].source);
+  });
+
+  it('the App host pools and limits of C1 (D11)', () => {
+    expect(mac.LIMITS).toMatchObject({ liveLeasesFull: 150, appHostsFull: 40, appHostsPerSlug: 10, appHostsPerNet: 10, hostUpdatesPerSlugDay: 200 });
+    expect(mac.HOST_POOLS).toEqual(edge.HOST_POOLS);
+    expect(mac.LEASE_RECORD_COMMENT_PREFIX).toBe(edge.LEASE_RECORD_COMMENT_PREFIX);
+    expect(mac.appHostLabel('abcdefghij', 'abcd2345')).toBe(edge.appHostLabel('abcdefghij', 'abcd2345'));
+    expect(mac.APP_KEY_RE.test('abcd2345')).toBe(true);
+    for (const bad of ['ABCD2345', 'abcd234', 'abcd23456', 'abcd1890']) expect(mac.APP_KEY_RE.test(bad), bad).toBe(false);
   });
 
   it('the three signed strings are byte-identical', () => {

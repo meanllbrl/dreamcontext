@@ -10,6 +10,9 @@ import type { PowerRunner } from '../../src/lib/handsfree/mac/power.js';
 import { ThermalGovernor, thermalPendingPathOf, type LedgerEntry } from '../../src/lib/handsfree/mac/thermal.js';
 import { BG_PRI, NORMAL_PRI, T0, World, lstartOf } from '../helpers/thermal-world.js';
 import { macPrefsPathOf, readMacPrefs } from '../../src/lib/handsfree/mac/prefs.js';
+import { ensureIdentity, macStoreDir, writeEdgeRecord, writeStoreJson } from '../../src/lib/handsfree/mac/identity.js';
+import { KEEPER_FILE, LeaseKeeper, readKeeperRecord } from '../../src/lib/handsfree/mac/lease-keeper.js';
+import type { EdgeClient, LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
 
 const CUSTOM = 'Battery Power:\n lowpowermode         0\nAC Power:\n lowpowermode         1\n';
 
@@ -966,5 +969,112 @@ describe('the in-place upgrade of a power-only run (D19)', () => {
     release();
     expect(await up).toBe('starting');
     await vi.waitFor(() => expect(s.status().phase).toBe('off'));
+  });
+});
+
+describe('the lease goes through the keeper (C2, D4)', () => {
+  const SLUG = 'abcdefghij';
+  const BASE = `${SLUG}.dreamcontext.app`;
+  const KEY = 'abcd2345';
+  const APP = `${SLUG}-${KEY}.dreamcontext.app`;
+  let edgeCalls: string[];
+  let n: number;
+  beforeEach(async () => { auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
+
+  function leaseDeps(over: Partial<MacSessionDeps> = {}): MacSessionDeps {
+    ensureIdentity(home);
+    writeEdgeRecord(home, SLUG, BASE);
+    edgeCalls = [];
+    n = 0;
+    const hosts = (w: LeaseHostsWant) => [...(w.base ? [BASE] : []), ...w.apps.map((k) => `${SLUG}-${k}.dreamcontext.app`)];
+    const client = {
+      lease: async (_i: unknown, _s: string, w: LeaseHostsWant) => {
+        edgeCalls.push(`lease ${JSON.stringify(w)}`);
+        n += 1;
+        return { leaseId: `lease${String(n).padStart(11, '0')}`, hostname: BASE, hosts: hosts(w), accountTag: 'a', tunnelId: '11111111-2222-3333-4444-555555555555', tunnelSecret: 's' };
+      },
+      putHosts: async (_i: unknown, _s: string, id: string, w: LeaseHostsWant) => { edgeCalls.push(`put ${id} ${JSON.stringify(w)}`); return hosts(w); },
+      unlease: async (_i: unknown, _s: string, id: string) => { edgeCalls.push(`unlease ${id}`); },
+    } as unknown as EdgeClient;
+    let pid = 6000;
+    return deps({
+      edgeClient: () => client,
+      makeSupervisor: (o, e) => {
+        const p = ++pid;
+        const url = o.lease ? `https://${o.lease.hostname}` : 'https://quiet-lake-1234.trycloudflare.com';
+        return {
+          pid: p, url,
+          start: vi.fn(async () => { events.push('tunnel:start'); e.onUrl(url, false); return { child: new EventEmitter() as never, url, mode: o.lease ? 'lease' as const : 'quick' as const }; }),
+          stop: vi.fn(async () => { events.push('tunnel:stop'); }),
+        };
+      },
+      ...over,
+    });
+  }
+
+  it('a hands-free run on the address holds the keeper\'s reason: mode lease, no tunnelPid in state.json, keeper.json names the tunnel', async () => {
+    const s = new MacSession(leaseDeps());
+    const st = await s.start({ vaults: ['proj'] });
+    expect(st.mode).toBe('lease');
+    expect(st.url).toBe(`https://${BASE}`);
+    expect(origin).toBe(`https://${BASE}`);
+    expect(edgeCalls).toEqual(['lease {"base":true,"apps":[]}']);
+    expect(readMacState(home)!.tunnelPid).toBeNull();
+    expect(readKeeperRecord(home)).toMatchObject({ serverPid: 777, pid: 6001, leaseId: 'lease00000000001' });
+    expect(s.leaseKeeper().state().reasons.handsfree).toBe(true);
+    await s.stop();
+    expect(edgeCalls).toEqual(['lease {"base":true,"apps":[]}', 'unlease lease00000000001']);
+    expect(existsSync(join(macStoreDir(home), KEEPER_FILE))).toBe(false);
+  });
+
+  it('Return with an App host live: only the base record goes (one PUT), the tunnel and the App host stay', async () => {
+    const s = new MacSession(leaseDeps());
+    const k = s.leaseKeeper();
+    await k.setAppListener({ port: 45000, setProbeNonce: () => {} });
+    await k.setAppHosts([KEY]);
+    await s.start({ vaults: ['proj'] });
+    expect(k.hosts()).toEqual([BASE, APP]);
+    edgeCalls = [];
+    await s.stop();
+    expect(edgeCalls).toEqual([`put lease00000000001 {"base":false,"apps":["${KEY}"]}`]);
+    await vi.waitFor(() => expect(k.state().phase).toBe('up'));
+    expect(k.hosts()).toEqual([APP]);
+    expect(s.status().phase).toBe('off');
+    await k.shutdown();
+  });
+
+  it('a keeper given in the deps is the one the session uses', () => {
+    const shared = new LeaseKeeper({ home, client: () => { throw new Error('unused'); } });
+    expect(new MacSession(leaseDeps({ keeper: shared })).leaseKeeper()).toBe(shared);
+  });
+
+  it('a lease whose tunnel gives up ends hands-free as the supervisor\'s give-up did', async () => {
+    let giveUp: (() => void) | null = null;
+    const base = leaseDeps();
+    const s = new MacSession({ ...base, makeSupervisor: (o, e) => { giveUp = () => e.onGiveUp('restart_budget'); return base.makeSupervisor!(o, e); } });
+    await s.start({ vaults: ['proj'] });
+    giveUp!();
+    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
+    expect(notes.some(([t]) => /tunnel stopped/.test(t))).toBe(true);
+  });
+
+  it('boot recovery: keeper.json and state.json each end their own cloudflared, and one pid is never ended twice', async () => {
+    const bin = `${join(home, '.dreamcontext', 'bin', 'cloudflared-2026.10.1')} tunnel --no-autoupdate`;
+    mkdirSync(macStoreDir(home), { recursive: true });
+    writeFileSync(statePathOf(home), JSON.stringify({ on: true, serverPid: 99999, tunnelPid: 5150, tunnelBin: 'x', startedAt: 'x', priorLpm: null, sleepDisabledByUs: false, url: null, mode: 'quick' }), { mode: 0o600 });
+    writeStoreJson(home, KEEPER_FILE, { serverPid: 99999, pid: 5160, leaseId: 'crashed000000001' });
+    const end = vi.fn();
+    const s = new MacSession(leaseDeps({ isAlive: (p) => p === 5150 || p === 5160, commandOf: () => bin, kill: end }));
+    expect(await s.recoverOnBoot()).toBe(true);
+    expect(end.mock.calls).toEqual([[5160, 'SIGTERM'], [5150, 'SIGTERM']]);
+    expect(existsSync(join(macStoreDir(home), KEEPER_FILE))).toBe(false);
+
+    // The same pid in both records (a state written before the keeper): ended once.
+    writeFileSync(statePathOf(home), JSON.stringify({ on: true, serverPid: 99999, tunnelPid: 5170, tunnelBin: 'x', startedAt: 'x', priorLpm: null, sleepDisabledByUs: false, url: null, mode: 'lease' }), { mode: 0o600 });
+    writeStoreJson(home, KEEPER_FILE, { serverPid: 99999, pid: 5170, leaseId: 'crashed000000002' });
+    const end2 = vi.fn();
+    const s2 = new MacSession(leaseDeps({ isAlive: (p) => p === 5170, commandOf: () => bin, kill: end2 }));
+    expect(await s2.recoverOnBoot()).toBe(true);
+    expect(end2.mock.calls).toEqual([[5170, 'SIGTERM']]);
   });
 });

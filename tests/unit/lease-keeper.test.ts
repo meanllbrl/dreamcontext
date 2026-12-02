@@ -1,0 +1,375 @@
+// The lease keeper (C2, D4, D15): one lease, one cloudflared per Mac; App hosts with hands-free off.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { KEEPER_FILE, LeaseKeeper, readKeeperRecord, type AppListenerLink, type LeaseKeeperDeps } from '../../src/lib/handsfree/mac/lease-keeper.js';
+import { EdgeError, type EdgeClient, type LeaseGrant, type LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
+import { ensureIdentity, macStoreDir, writeEdgeRecord, writeStoreJson } from '../../src/lib/handsfree/mac/identity.js';
+import { LEASE_CONFIG_FILE, LEASE_FILE, readLeaseRecord, writeLeaseFiles } from '../../src/lib/handsfree/mac/lease.js';
+import type { ProbeTarget, SupervisorEvents, SupervisorOptions } from '../../src/lib/handsfree/mac/tunnel.js';
+
+const SLUG = 'abcdefghij';
+const BASE = `${SLUG}.dreamcontext.app`;
+const K1 = 'abcd2345';
+const K2 = 'wxyz2345';
+const host = (k: string) => `${SLUG}-${k}.dreamcontext.app`;
+const TUNNEL = '11111111-2222-3333-4444-555555555555';
+
+let home: string;
+let calls: string[];
+let leaseN: number;
+let leaseAnswer: ((want: LeaseHostsWant) => LeaseGrant) | null;
+let putAnswer: ((want: LeaseHostsWant) => string[]) | null;
+let sups: Array<{ opts: SupervisorOptions; events: SupervisorEvents; stopped: boolean }>;
+let probes: ProbeTarget[];
+let nonces: Array<string | null>;
+
+const hostsFor = (w: LeaseHostsWant) => [...(w.base ? [BASE] : []), ...w.apps.map(host)];
+
+function fakeClient(): EdgeClient {
+  return {
+    lease: async (_id: unknown, _slug: string, want: LeaseHostsWant) => {
+      calls.push(`lease ${JSON.stringify(want)}`);
+      if (leaseAnswer) return leaseAnswer(want);
+      leaseN += 1;
+      return { leaseId: `lease${String(leaseN).padStart(11, '0')}`, hostname: BASE, hosts: hostsFor(want), accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' };
+    },
+    putHosts: async (_id: unknown, _slug: string, leaseId: string, want: LeaseHostsWant) => {
+      calls.push(`put ${leaseId} ${JSON.stringify(want)}`);
+      return putAnswer ? putAnswer(want) : hostsFor(want);
+    },
+    unlease: async (_id: unknown, _slug: string, leaseId: string) => { calls.push(`unlease ${leaseId}`); },
+  } as unknown as EdgeClient;
+}
+
+function deps(over: Partial<LeaseKeeperDeps> = {}): LeaseKeeperDeps {
+  return {
+    home,
+    serverPid: 777,
+    client: fakeClient,
+    ensureBinary: async () => join(home, '.dreamcontext', 'bin', 'cloudflared-2026.10.1'),
+    makeSupervisor: (opts, events) => {
+      const rec = { opts, events, stopped: false };
+      sups.push(rec);
+      const pid = 5000 + sups.length;
+      return {
+        pid,
+        url: `https://${opts.lease!.hostname}`,
+        start: async () => {
+          calls.push('tunnel:start');
+          const url = `https://${opts.lease!.hostname}`;
+          events.onUrl(url, false);
+          return { child: new EventEmitter() as never, url, mode: 'lease' as const };
+        },
+        stop: async () => { rec.stopped = true; calls.push('tunnel:stop'); },
+      };
+    },
+    probe: async (t) => { probes.push(t); return true; },
+    isAlive: () => false,
+    commandOf: () => '',
+    kill: vi.fn(),
+    retryMs: 20,
+    ...over,
+  };
+}
+
+const listener = (port = 45000): AppListenerLink => ({ port, setProbeNonce: (n) => { nonces.push(n); } });
+const config = () => readFileSync(join(macStoreDir(home), LEASE_CONFIG_FILE), 'utf8');
+const starts = () => calls.filter((c) => c === 'tunnel:start').length;
+const edgeCalls = () => calls.filter((c) => !c.startsWith('tunnel:'));
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'lease-keeper-'));
+  ensureIdentity(home);
+  writeEdgeRecord(home, SLUG, BASE);
+  calls = [];
+  leaseN = 0;
+  leaseAnswer = null;
+  putAnswer = null;
+  sups = [];
+  probes = [];
+  nonces = [];
+});
+afterEach(() => { rmSync(home, { recursive: true, force: true }); });
+
+describe('an Apps-only lease (D4, D20: hands-free off)', () => {
+  it('leases {base:false, apps}, routes the wildcard to the App listener, probes /__share/probe, records keeper.json', async () => {
+    const k = new LeaseKeeper(deps());
+    const ups: string[][] = [];
+    k.on('hostsChanged', (e) => ups.push(e.hosts));
+    await k.setAppListener(listener());
+    expect(edgeCalls()).toEqual([]);
+    await k.setAppHosts([K1]);
+    expect(edgeCalls()).toEqual([`lease {"base":false,"apps":["${K1}"]}`]);
+    expect(starts()).toBe(1);
+    expect(k.hosts()).toEqual([host(K1)]);
+    expect(k.appHost(K1)).toBe(host(K1));
+    expect(k.appHost(K2)).toBeNull();
+    expect(k.state()).toMatchObject({ phase: 'up', reasons: { handsfree: false, apps: [K1] } });
+    const yaml = config();
+    expect(yaml).toContain('  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n');
+    expect(yaml).not.toContain(`hostname: ${BASE}`);
+    expect(probes).toEqual([{ url: `https://${host(K1)}`, path: '/__share/probe', header: expect.any(String), nonce: nonces[0] }]);
+    expect(readKeeperRecord(home)).toEqual({ serverPid: 777, pid: 5001, leaseId: 'lease00000000001' });
+    expect(readLeaseRecord(home)?.hosts).toEqual([host(K1)]);
+    expect(ups).toEqual([[host(K1)]]);
+  });
+
+  it('App hosts wait for their listener: no edge call before it is known', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppHosts([K1]);
+    expect(edgeCalls()).toEqual([]);
+    await k.setAppListener(listener());
+    expect(edgeCalls()).toEqual([`lease {"base":false,"apps":["${K1}"]}`]);
+  });
+
+  it('an equal set (any order) makes no edge call and no event; a changed set is one PUT and never a restart', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1, K2]);
+    const reasons = vi.fn();
+    k.on('reasonsChanged', reasons);
+    calls = [];
+    await k.setAppHosts([K2, K1]);
+    await k.setAppHosts([K1, K2, K1]);
+    expect(calls).toEqual([]);
+    expect(reasons).not.toHaveBeenCalled();
+    await k.setAppHosts([K1]);
+    expect(calls).toEqual([`put lease00000000001 {"base":false,"apps":["${K1}"]}`]);
+    expect(k.hosts()).toEqual([host(K1)]);
+    expect(readLeaseRecord(home)?.hosts).toEqual([host(K1)]);
+  });
+
+  it('refuses a bad key or more than the per-Mac cap', async () => {
+    const k = new LeaseKeeper(deps());
+    await expect(k.setAppHosts(['NOPE'])).rejects.toBeInstanceOf(TypeError);
+    const many = Array.from({ length: 11 }, (_, i) => `${'abcdefghijk'[i]}bcd2345`);
+    await expect(k.setAppHosts(many)).rejects.toBeInstanceOf(RangeError);
+  });
+
+  it('an empty set with hands-free off drops the lease: records, tunnel, files and keeper.json', async () => {
+    const k = new LeaseKeeper(deps());
+    const down = vi.fn();
+    k.on('down', down);
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    await k.setAppHosts([]);
+    expect(edgeCalls()).toContain('unlease lease00000000001');
+    expect(sups[0].stopped).toBe(true);
+    expect(existsSync(join(macStoreDir(home), LEASE_FILE))).toBe(false);
+    expect(existsSync(join(macStoreDir(home), KEEPER_FILE))).toBe(false);
+    expect(k.hosts()).toEqual([]);
+    expect(down).toHaveBeenCalledWith({ reason: 'not_wanted' });
+  });
+});
+
+describe('the hands-free reason (D4, C2)', () => {
+  it('want then Return on an Apps lease: the base record is PUT on and off, cloudflared restarts once each way, App hosts and the tunnel stay', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    calls = [];
+    probes = [];
+    const url = await k.want('handsfree', { phonePort: 41234, probeNonce: 'phone-nonce' });
+    expect(url).toBe(`https://${BASE}`);
+    expect(calls).toEqual([`put lease00000000001 {"base":true,"apps":["${K1}"]}`, 'tunnel:stop', 'tunnel:start']);
+    expect(config()).toContain(`  - hostname: ${BASE}\n    service: http://127.0.0.1:41234\n  - hostname: "*.dreamcontext.app"`);
+    expect(probes).toEqual([{ url: `https://${BASE}`, path: '/api/health', header: 'X-Dreamcontext-Mac-Probe', nonce: 'phone-nonce' }]);
+    expect(k.hosts()).toEqual([BASE, host(K1)]);
+    // Adding an App key while hands-free is on: still no restart.
+    calls = [];
+    await k.setAppHosts([K1, K2]);
+    expect(calls).toEqual([`put lease00000000001 {"base":true,"apps":["${K1}","${K2}"]}`]);
+    // Return.
+    calls = [];
+    await k.drop('handsfree');
+    expect(calls[0]).toBe(`put lease00000000001 {"base":false,"apps":["${K1}","${K2}"]}`);
+    await vi.waitFor(() => expect(starts()).toBe(1));
+    expect(calls).toEqual([`put lease00000000001 {"base":false,"apps":["${K1}","${K2}"]}`, 'tunnel:stop', 'tunnel:start']);
+    expect(calls.some((c) => c.startsWith('unlease'))).toBe(false);
+    expect(config()).not.toContain(`hostname: ${BASE}`);
+    expect(k.hosts()).toEqual([host(K1), host(K2)]);
+    expect(k.state().phase).toBe('up');
+  });
+
+  it('hands-free alone: one {base:true} lease; Return is today\'s full dropLease', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    expect(edgeCalls()).toEqual(['lease {"base":true,"apps":[]}']);
+    expect(config()).toContain(`  - hostname: ${BASE}\n    service: http://127.0.0.1:41234\n  - service: http_status:404\n`);
+    await k.drop('handsfree');
+    expect(edgeCalls()).toEqual(['lease {"base":true,"apps":[]}', 'unlease lease00000000001']);
+    expect(existsSync(join(macStoreDir(home), LEASE_FILE))).toBe(false);
+  });
+
+  it('a full base pool never takes the App hosts down: they are leased without it and want rejects', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    let first = true;
+    leaseAnswer = (want) => {
+      if (want.base && first) { first = false; throw new EdgeError('edge_full', 503, undefined, 'base'); }
+      return { leaseId: 'lease00000000009', hostname: BASE, hosts: hostsFor(want), accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' };
+    };
+    await k.setAppHosts([K1]);
+    // Already up for the App: the base goes through a PUT, which the full pool refuses.
+    putAnswer = (want) => { if (want.base) throw new EdgeError('edge_full', 409, undefined, 'base'); return hostsFor(want); };
+    await expect(k.want('handsfree', { phonePort: 41234, probeNonce: 'n' })).rejects.toMatchObject({ code: 'edge_full', pool: 'base' });
+    expect(k.hosts()).toEqual([host(K1)]);
+    await k.drop('handsfree');
+    expect(k.hosts()).toEqual([host(K1)]);
+  });
+
+  it('a lease opened for both whose base pool is full comes up for the Apps alone', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    leaseAnswer = (want) => {
+      if (want.base) throw new EdgeError('edge_full', 503, undefined, 'base');
+      return { leaseId: 'lease00000000009', hostname: BASE, hosts: hostsFor(want), accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' };
+    };
+    putAnswer = (want) => { if (want.base) throw new EdgeError('edge_full', 409, undefined, 'base'); return hostsFor(want); };
+    const wanted = k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    void k.setAppHosts([K1]);
+    await expect(wanted).rejects.toMatchObject({ code: 'edge_full' });
+    await vi.waitFor(() => expect(k.hosts()).toEqual([host(K1)]));
+  });
+});
+
+describe('edge answers of C1 (lane A)', () => {
+  it('a base lease granted without App keys that did not fit: they count as refused and the retry adds them', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    leaseAnswer = (want) => ({ leaseId: 'lease00000000007', hostname: BASE, hosts: want.base ? [BASE] : hostsFor(want), accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' });
+    void k.setAppHosts([K1]);
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    await vi.waitFor(() => expect(k.hosts()).toEqual([BASE, host(K1)]));
+    expect(calls).toContain(`put lease00000000007 {"base":true,"apps":["${K1}"]}`);
+    await k.shutdown();
+  });
+
+  it('a Return whose PUT also adds an App hit by the per-net ceiling (429, pool apps) still removes the base', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    putAnswer = (want) => { if (want.apps.includes(K2)) throw new EdgeError('rate_limited', 429, 900, 'apps'); return hostsFor(want); };
+    void k.setAppHosts([K1, K2]);
+    await k.drop('handsfree');
+    expect(k.hosts()).toEqual([host(K1)]);
+    expect(calls).toContain(`put lease00000000001 {"base":false,"apps":["${K1}"]}`);
+    await k.shutdown();
+  });
+});
+
+describe('a reaped lease and a give-up (D15)', () => {
+  it('the supervisor\'s one re-lease asks for the current {base, apps}, no phone port needed, and keeper.json follows', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    calls = [];
+    const next = await sups[0].opts.refreshLease!();
+    expect(next).toMatchObject({ hostname: BASE, tunnelId: TUNNEL });
+    expect(calls).toEqual([`lease {"base":false,"apps":["${K1}"]}`]);
+    expect(readKeeperRecord(home)?.leaseId).toBe('lease00000000002');
+    expect(config()).toContain('"*.dreamcontext.app"');
+  });
+
+  it('a give-up with Apps wanted ends the lease, tells `down`, and leases again on the retry', async () => {
+    const k = new LeaseKeeper(deps());
+    const down = vi.fn();
+    k.on('down', down);
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    sups[0].events.onGiveUp('restart_budget');
+    await vi.waitFor(() => expect(down).toHaveBeenCalledWith({ reason: 'restart_budget' }));
+    await vi.waitFor(() => expect(k.hosts()).toEqual([host(K1)]));
+    expect(edgeCalls().filter((c) => c.startsWith('lease '))).toHaveLength(2);
+    expect(edgeCalls()).toContain('unlease lease00000000001');
+    await k.shutdown();
+  });
+
+  it('an edge that cannot be reached is retried while App hosts are wanted', async () => {
+    const k = new LeaseKeeper(deps());
+    let fail = true;
+    leaseAnswer = (want) => {
+      if (fail) { fail = false; throw new EdgeError('edge_unreachable', 0); }
+      return { leaseId: 'lease00000000003', hostname: BASE, hosts: hostsFor(want), accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' };
+    };
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    expect(k.state()).toMatchObject({ phase: 'retrying', lastError: 'edge_unreachable' });
+    await vi.waitFor(() => expect(k.hosts()).toEqual([host(K1)]));
+    await k.shutdown();
+  });
+
+  it('shutdown drops the lease and nothing restarts it', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    await k.shutdown();
+    expect(edgeCalls()).toContain('unlease lease00000000001');
+    await k.setAppHosts([K2]);
+    expect(edgeCalls().filter((c) => c.startsWith('lease '))).toHaveLength(1);
+  });
+});
+
+describe('boot recovery from keeper.json (C2 crash records)', () => {
+  function plantCrash(serverPid: number, pid: number) {
+    writeLeaseFiles(home, { leaseId: 'crashed000000001', hostname: BASE, hosts: [host(K1)], accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' }, { phonePort: null, appPort: 45000 });
+    writeStoreJson(home, KEEPER_FILE, { serverPid, pid, leaseId: 'crashed000000001' });
+  }
+  const ours = () => `${join(home, '.dreamcontext', 'bin', 'cloudflared-2026.10.1')} tunnel --no-autoupdate`;
+
+  it('a crashed Apps-only run: its cloudflared ends (ours only), its lease drops, once per process', async () => {
+    plantCrash(99999, 5150);
+    const kill = vi.fn();
+    const k = new LeaseKeeper(deps({ isAlive: (p) => p === 5150, commandOf: ours, kill }));
+    expect(await k.recoverOnBoot()).toEqual({ recovered: true, killedPids: [5150] });
+    expect(kill).toHaveBeenCalledTimes(1);
+    expect(kill).toHaveBeenCalledWith(5150, 'SIGTERM');
+    expect(edgeCalls()).toEqual(['unlease crashed000000001']);
+    expect(existsSync(join(macStoreDir(home), KEEPER_FILE))).toBe(false);
+    expect(existsSync(join(macStoreDir(home), LEASE_FILE))).toBe(false);
+    await k.recoverOnBoot();
+    expect(kill).toHaveBeenCalledTimes(1);
+  });
+
+  it('never kills a pid that is not our cloudflared, and leaves a live server\'s record alone', async () => {
+    plantCrash(99999, 5151);
+    const kill = vi.fn();
+    expect((await new LeaseKeeper(deps({ isAlive: (p) => p === 5151, commandOf: () => '/usr/bin/vim', kill })).recoverOnBoot()).killedPids).toEqual([]);
+    expect(kill).not.toHaveBeenCalled();
+    plantCrash(4444, 5152);
+    const r = await new LeaseKeeper(deps({ isAlive: (p) => p === 4444 || p === 5152, commandOf: ours, kill })).recoverOnBoot();
+    expect(r).toEqual({ recovered: false, killedPids: [] });
+    expect(kill).not.toHaveBeenCalled();
+    expect(existsSync(join(macStoreDir(home), KEEPER_FILE))).toBe(true);
+  });
+
+  it('a legacy lease.json with no keeper.json is dropped; nothing at all = nothing recovered', async () => {
+    expect(await new LeaseKeeper(deps()).recoverOnBoot()).toEqual({ recovered: false, killedPids: [] });
+    writeLeaseFiles(home, { leaseId: 'legacy0000000001', hostname: BASE, accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' }, 41234);
+    expect(await new LeaseKeeper(deps()).recoverOnBoot()).toEqual({ recovered: true, killedPids: [] });
+    expect(edgeCalls()).toEqual(['unlease legacy0000000001']);
+  });
+});
+
+describe('the address (D13)', () => {
+  it('an own domain or no registration holds no App hosts; addressChanged decides again', async () => {
+    rmSync(join(macStoreDir(home), 'edge.json'));
+    const k = new LeaseKeeper(deps());
+    expect(k.available()).toBe(false);
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    expect(edgeCalls()).toEqual([]);
+    writeEdgeRecord(home, SLUG, BASE);
+    await k.addressChanged();
+    expect(k.hosts()).toEqual([host(K1)]);
+    writeFileSync(join(macStoreDir(home), 'fixed.json'), JSON.stringify({ hostname: 'phone.example.com', tunnelId: TUNNEL, name: 'x' }));
+    writeFileSync(join(macStoreDir(home), 'tunnel.json'), '{}');
+    await k.addressChanged();
+    expect(k.hosts()).toEqual([]);
+    expect(edgeCalls()).toContain('unlease lease00000000001');
+  });
+});

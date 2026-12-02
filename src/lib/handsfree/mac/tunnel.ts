@@ -28,6 +28,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import dns from 'node:dns';
+import { EDGE_ZONE } from './edge-contract.js';
 import https from 'node:https';
 import { downloadVerified, DownloadError } from '../../onboarding/download.js';
 
@@ -296,18 +297,32 @@ export function isValidHostname(h: string): boolean {
   return HOSTNAME_RE.test(h.trim().toLowerCase());
 }
 
-/** The ingress config, written at EVERY start: the phone port, then 404 for anything else. */
-export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string, phonePort: number): string {
+const isPort = (p: unknown): p is number => Number.isInteger(p) && (p as number) > 0 && (p as number) <= 65535;
+
+/** The wildcard every App host `<slug>-<key>.dreamcontext.app` is routed by (C4): one rule, so
+ *  adding or removing an App host never changes the ingress (C2). */
+export const APP_HOSTS_WILDCARD = `*.${EDGE_ZONE}`;
+
+/**
+ * The ingress config, written at EVERY start, rules in order: the hostname to the phone port
+ * (`phonePort` null = no base rule: a lease whose hands-free reason is not held, C4), then
+ * `"*.dreamcontext.app"` to the App host listener (`appPort`, a lease only), then 404 for
+ * anything else. At least one of the two ports is required.
+ */
+export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string, phonePort: number | null, o: { appPort?: number | null } = {}): string {
   if (!isValidHostname(rec.hostname)) throw new Error('invalid hostname');
   if (!/^[0-9a-f-]{36}$/.test(rec.tunnelId)) throw new Error('invalid tunnel id');
-  if (!Number.isInteger(phonePort) || phonePort <= 0 || phonePort > 65535) throw new Error('invalid port');
+  const appPort = o.appPort ?? null;
+  if (phonePort !== null && !isPort(phonePort)) throw new Error('invalid port');
+  if (appPort !== null && !isPort(appPort)) throw new Error('invalid port');
+  if (phonePort === null && appPort === null) throw new Error('no ingress rule');
   return [
     `tunnel: ${rec.tunnelId}`,
     `credentials-file: ${JSON.stringify(credentialsFile)}`,
     'no-autoupdate: true',
     'ingress:',
-    `  - hostname: ${rec.hostname}`,
-    `    service: http://127.0.0.1:${phonePort}`,
+    ...(phonePort !== null ? [`  - hostname: ${rec.hostname}`, `    service: http://127.0.0.1:${phonePort}`] : []),
+    ...(appPort !== null ? [`  - hostname: ${JSON.stringify(APP_HOSTS_WILDCARD)}`, `    service: http://127.0.0.1:${appPort}`] : []),
     '  - service: http_status:404',
     '',
   ].join('\n');
@@ -587,6 +602,29 @@ export async function probeReachable(url: string, nonce: string, o: { header: st
     await abortableSleep(o.stepMs ?? 1000, o.signal);
   }
   return false;
+}
+
+/** The App host listener's probe path (C2, C4): answers the keeper's nonce on any live App host. */
+export const APP_PROBE_PATH = '/__share/probe';
+
+/** What a lease run's reachability probe asks: `url` + `path`, expecting `nonce` in `header`. */
+export interface ProbeTarget { url: string; path: string; header: string; nonce: string }
+
+/**
+ * The probe target of a lease run (C2): the phone listener's `/api/health` on the base host while
+ * the hands-free reason is held, else the App host listener's {@link APP_PROBE_PATH} on the first
+ * App host. Null when neither can be asked (no host, or no nonce for it).
+ */
+export function leaseProbeTarget(o: {
+  hosts: readonly string[];
+  baseHostname: string;
+  phone: { nonce: string; header: string } | null;
+  apps: { nonce: string; header: string } | null;
+}): ProbeTarget | null {
+  if (o.phone && o.hosts.includes(o.baseHostname)) return { url: `https://${o.baseHostname}`, path: '/api/health', header: o.phone.header, nonce: o.phone.nonce };
+  const app = o.hosts.find((h) => h !== o.baseHostname);
+  if (o.apps && app) return { url: `https://${app}`, path: APP_PROBE_PATH, header: o.apps.header, nonce: o.apps.nonce };
+  return null;
 }
 
 /** setTimeout as a promise that ends early (resolves) when `signal` aborts. */

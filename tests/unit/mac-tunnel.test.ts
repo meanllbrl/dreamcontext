@@ -11,6 +11,7 @@ import { gzipSync } from 'node:zlib';
 import {
   ArchiveRefused, HostnameInUseError, QUICK_DNS_GRACE_MS, TunnelSupervisor, probeReachable, resolveFreshName, zoneServers, cloudflaredEnv, ensureCloudflared, fixedConfigYaml, readCloudflaredFromTgz, setupFixedTunnel,
   startTunnel, startWatchdog, watchdogScript, writeFixedConfig, loadCloudflaredPins, type CloudflaredPins, type CommandRunner, type RunningTunnel,
+  APP_PROBE_PATH, leaseProbeTarget,
 } from '../../src/lib/handsfree/mac/tunnel.js';
 import { DownloadError } from '../../src/lib/onboarding/download.js';
 
@@ -476,5 +477,31 @@ describe('fresh-name resolution: each stage on its own timer, the system resolve
       stageMs: 30, zone: async () => ['192.0.2.1'], at: async () => ['104.16.0.1'], system: async () => '0.0.0.0',
     });
     expect(ip).toBe('104.16.0.1');
+  });
+});
+
+describe('a lease\'s ingress and probe target (C2, C4)', () => {
+  const rec = { hostname: 'abcdefghij.dreamcontext.app', tunnelId: '11111111-2222-3333-4444-555555555555', name: 'lease-x' };
+
+  it('base rule only with a phone port, the quoted "*.dreamcontext.app" rule to the App listener, then 404', () => {
+    const both = fixedConfigYaml(rec, '/c', 41234, { appPort: 45000 });
+    expect(both).toContain('ingress:\n  - hostname: abcdefghij.dreamcontext.app\n    service: http://127.0.0.1:41234\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n');
+    const appsOnly = fixedConfigYaml(rec, '/c', null, { appPort: 45000 });
+    expect(appsOnly).toContain('ingress:\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n');
+    expect(appsOnly).not.toContain('hostname: abcdefghij.dreamcontext.app');
+    expect(fixedConfigYaml(rec, '/c', 41234)).not.toContain('*.dreamcontext.app');
+    expect(() => fixedConfigYaml(rec, '/c', null, { appPort: null })).toThrow('no ingress rule');
+    expect(() => fixedConfigYaml(rec, '/c', null, { appPort: 70000 })).toThrow('invalid port');
+  });
+
+  it('probes the phone listener while the base is live and wanted, else the App listener\'s /__share/probe', () => {
+    const base = 'abcdefghij.dreamcontext.app';
+    const app = 'abcdefghij-abcd2345.dreamcontext.app';
+    const phone = { nonce: 'p', header: 'X-Dreamcontext-Mac-Probe' };
+    const apps = { nonce: 'a', header: 'X-App-Probe' };
+    expect(leaseProbeTarget({ hosts: [base, app], baseHostname: base, phone, apps })).toEqual({ url: `https://${base}`, path: '/api/health', header: phone.header, nonce: 'p' });
+    expect(leaseProbeTarget({ hosts: [app], baseHostname: base, phone, apps })).toEqual({ url: `https://${app}`, path: APP_PROBE_PATH, header: 'X-App-Probe', nonce: 'a' });
+    expect(leaseProbeTarget({ hosts: [base, app], baseHostname: base, phone: null, apps })).toMatchObject({ url: `https://${app}`, path: '/__share/probe' });
+    expect(leaseProbeTarget({ hosts: [base], baseHostname: base, phone: null, apps })).toBeNull();
   });
 });

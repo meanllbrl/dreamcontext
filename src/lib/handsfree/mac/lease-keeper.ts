@@ -1,0 +1,599 @@
+/**
+ * The lease keeper (C2): ONE dreamcontext.app lease, ONE cloudflared and ONE TunnelSupervisor per
+ * Mac, owned here and nowhere else. The lease is wanted iff the `handsfree` reason is held or the
+ * App host set is not empty (D4); the edge's records always equal `{base iff handsfree} ∪ apps`.
+ *
+ *   want('handsfree')   base record + the phone rule in the ingress (one cloudflared restart)
+ *   drop('handsfree')   Return: the base record goes first (bounded, the 5 s AC), the tunnel and
+ *                       every App host stay; with no App host left it is today's full dropLease
+ *   setAppHosts(keys)   PUT /v1/lease/hosts; never a restart (the wildcard rule routes them all);
+ *                       an equal set does nothing at all (no edge call)
+ *
+ * Crash record, one owner per fact: `keeper.json {serverPid, pid, leaseId}` (0600, Mac store)
+ * names the fixed tunnel's cloudflared; `state.json`'s `tunnelPid` is the hands-free quick
+ * fallback's only (session.ts). {@link LeaseKeeper.recoverOnBoot} ends what `keeper.json` names.
+ *
+ * Every state change runs through one serial queue, so a Return racing a share open never
+ * interleaves two edge calls or two restarts.
+ */
+import { randomBytes } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { MAC_PROBE_HEADER } from './contract.js';
+import { appHostname, EdgeError, type EdgeClient } from './edge-client.js';
+import { APP_KEY_RE, LIMITS } from './edge-contract.js';
+import { macStoreDir, readEdgeRecord, readIdentity, readStoreJson, removeStoreFile, writeStoreJson, type EdgeRecord, type MacIdentity } from './identity.js';
+import {
+  acquireLease, dropLease, DROP_LEASE_TIMEOUT_MS, leaseTunnelOf, readLeaseRecord, removeLeaseFiles, updateLeaseFiles,
+  type LeaseIngress, type LeaseRecord, type LeaseTunnel,
+} from './lease.js';
+import * as tunnel from './tunnel.js';
+
+/** The keeper's crash record in the Mac store. */
+export const KEEPER_FILE = 'keeper.json';
+/** A lease run must reach its probe target within this (D9 `lease_unreachable`). */
+export const KEEPER_PROBE_BUDGET_MS = 30_000;
+/** D13: a wanted lease that could not come up is tried again after this, doubling up to the max. */
+export const KEEPER_RETRY_MS = 60_000;
+export const KEEPER_RETRY_MAX_MS = 15 * 60_000;
+
+export type KeeperReason = 'handsfree';
+export type KeeperPhase = 'off' | 'starting' | 'up' | 'retrying';
+
+export interface KeeperRecord { serverPid: number; pid: number | null; leaseId: string }
+
+export interface KeeperState {
+  phase: KeeperPhase;
+  /** This Mac has a dreamcontext.app address the keeper can lease (registered, no own domain). */
+  available: boolean;
+  reasons: { handsfree: boolean; apps: string[] };
+  leaseId: string | null;
+  /** Every hostname live now (empty unless `up`). */
+  hosts: string[];
+  /** The last failure's code (an edge code, or `lease_unreachable` / `tunnel_failed`). */
+  lastError: string | null;
+}
+
+/** The App host listener as the keeper needs it (lane C builds it, index.ts hands it over). */
+export interface AppListenerLink {
+  port: number;
+  /** The header `/__share/probe` answers the nonce in; defaults to {@link MAC_PROBE_HEADER}. */
+  probeHeader?: string;
+  /** The keeper's probe nonce for `/__share/probe` (null = answer none). */
+  setProbeNonce(nonce: string | null): void;
+}
+
+export interface KeeperEvents {
+  /** The tunnel is up (`restarted` = cloudflared restarted inside a live lease). */
+  up: { url: string; hosts: string[]; restarted: boolean };
+  /** A lease that was up ended: `not_wanted`, `shutdown`, `address`, or a give-up reason. */
+  down: { reason: string };
+  hostsChanged: { hosts: string[] };
+  reasonsChanged: { handsfree: boolean; apps: string[] };
+}
+
+export type SupervisorLike = Pick<tunnel.TunnelSupervisor, 'start' | 'stop' | 'pid' | 'url'>;
+
+export interface LeaseKeeperDeps {
+  home?: string;
+  serverPid?: number;
+  client: () => EdgeClient;
+  ensureBinary?: () => Promise<string>;
+  makeSupervisor?: (o: tunnel.SupervisorOptions, e: tunnel.SupervisorEvents) => SupervisorLike;
+  /** The reachability probe (C2): true once `target` answers its nonce. */
+  probe?: (target: tunnel.ProbeTarget) => Promise<boolean>;
+  isAlive?: (pid: number) => boolean;
+  commandOf?: (pid: number) => string;
+  kill?: (pid: number, sig: NodeJS.Signals) => void;
+  /** First retry delay (tests); doubles up to {@link KEEPER_RETRY_MAX_MS}. */
+  retryMs?: number;
+}
+
+const defaultAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
+const defaultCommandOf = (pid: number): string => {
+  try { return execFileSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim(); } catch { return ''; }
+};
+
+const codeOf = (e: unknown): string => (e instanceof EdgeError ? e.code : (e as Error)?.message ?? String(e));
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
+
+export function readKeeperRecord(home: string): KeeperRecord | null {
+  const r = readStoreJson<Partial<KeeperRecord>>(home, KEEPER_FILE);
+  if (!r || !Number.isInteger(r.serverPid) || typeof r.leaseId !== 'string' || !(r.pid === null || Number.isInteger(r.pid))) return null;
+  return { serverPid: r.serverPid as number, pid: r.pid as number | null, leaseId: r.leaseId };
+}
+
+/** The server pid of a hands-free state another process may still own (a legacy lease.json). */
+function statePidOf(home: string): number | null {
+  try {
+    const s = JSON.parse(readFileSync(join(macStoreDir(home), 'state.json'), 'utf8')) as { on?: unknown; serverPid?: unknown };
+    return s.on === true && Number.isInteger(s.serverPid) ? s.serverPid as number : null;
+  } catch { return null; }
+}
+
+/** What a boot recovery did: the cloudflared pids it ended (so nobody ends them twice). */
+export interface KeeperRecovery { recovered: boolean; killedPids: number[] }
+
+export class LeaseKeeper {
+  private readonly home: string;
+  private readonly serverPid: number;
+  private hf: { phonePort: number; probeNonce: string | null } | null = null;
+  private apps: string[] = [];
+  private listener: AppListenerLink | null = null;
+  private appNonce: string | null = null;
+  private lease: LeaseRecord | null = null;
+  private ingress: LeaseIngress | null = null;
+  private sup: SupervisorLike | null = null;
+  private bin: string | null = null;
+  private runUrl: string | null = null;
+  private baseLive = false;
+  private phase: KeeperPhase = 'off';
+  private lastError: unknown = null;
+  private baseError: unknown = null;
+  private queue: Promise<void> = Promise.resolve();
+  private retryTimer: NodeJS.Timeout | null = null;
+  private backoffMs: number;
+  private paused = false;
+  private closed = false;
+  private recovery: Promise<KeeperRecovery> | null = null;
+  private readonly subs: { [K in keyof KeeperEvents]: Set<(e: KeeperEvents[K]) => void> } = {
+    up: new Set(), down: new Set(), hostsChanged: new Set(), reasonsChanged: new Set(),
+  };
+
+  constructor(private readonly d: LeaseKeeperDeps) {
+    this.home = d.home ?? homedir();
+    this.serverPid = d.serverPid ?? process.pid;
+    this.backoffMs = d.retryMs ?? KEEPER_RETRY_MS;
+  }
+
+  // ─── Events ──────────────────────────────────────────────────────────────────
+
+  on<K extends keyof KeeperEvents>(event: K, fn: (e: KeeperEvents[K]) => void): () => void {
+    this.subs[event].add(fn);
+    return () => { this.subs[event].delete(fn); };
+  }
+
+  private emit<K extends keyof KeeperEvents>(event: K, e: KeeperEvents[K]): void {
+    for (const fn of [...this.subs[event]]) {
+      try { fn(e); } catch (err) { console.warn(`[lease-keeper] a ${event} listener failed: ${(err as Error)?.message ?? String(err)}`); }
+    }
+  }
+
+  private emitReasons(): void { this.emit('reasonsChanged', { handsfree: !!this.hf, apps: [...this.apps] }); }
+
+  // ─── The API ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Hold the `handsfree` reason: the base record live and routed to `phonePort`, probed with the
+   * phone listener's `probeNonce` (null = not probed). Resolves with the run's URL; rejects (an
+   * {@link EdgeError}, or `lease_unreachable`) when the base could not come up. The caller then
+   * drops the reason and falls back to quick (sabit-link D9); App hosts are never affected.
+   */
+  async want(reason: KeeperReason, o: { phonePort: number; probeNonce?: string | null }): Promise<string> {
+    if (reason !== 'handsfree') throw new TypeError(`unknown keeper reason: ${String(reason)}`);
+    if (this.closed) throw new Error('lease keeper is shut down');
+    if (!Number.isInteger(o.phonePort) || o.phonePort <= 0 || o.phonePort > 65535) throw new RangeError('invalid phone port');
+    const had = !!this.hf;
+    this.hf = { phonePort: o.phonePort, probeNonce: o.probeNonce ?? null };
+    this.baseError = null;
+    if (!had) this.emitReasons();
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+    if (this.baseLive && this.runUrl && this.phase === 'up') return this.runUrl;
+    throw this.baseError ?? this.lastError ?? new Error('lease_unreachable');
+  }
+
+  /** Let go of `handsfree` (Return). Resolves once the base record is gone at the edge (bounded by
+   *  {@link DROP_LEASE_TIMEOUT_MS}) or, with no App host left, once the whole lease ended. */
+  async drop(reason: KeeperReason): Promise<void> {
+    if (reason !== 'handsfree' || !this.hf) return;
+    this.hf = null;
+    this.baseLive = false;
+    this.baseError = null;
+    this.emitReasons();
+    await this.enqueue(() => this.reconcileEdge());
+    void this.enqueue(() => this.applyIngress());
+  }
+
+  /**
+   * The App keys whose hosts should be live (only `src/server/index.ts` calls this, with
+   * `desiredAppHosts()`). An equal set (any order) does nothing: no edge call, no event.
+   * Resolves once the edge holds the new set (or the attempt failed and a retry is scheduled).
+   */
+  async setAppHosts(keys: readonly string[]): Promise<void> {
+    const next = [...new Set(keys)];
+    if (!next.every((k) => typeof k === 'string' && APP_KEY_RE.test(k))) throw new TypeError('setAppHosts: bad App key');
+    if (next.length > LIMITS.appHostsPerSlug) throw new RangeError(`setAppHosts: at most ${LIMITS.appHostsPerSlug} App hosts`);
+    if (sameSet(next, this.apps)) return;
+    this.apps = next;
+    this.emitReasons();
+    if (this.closed) return;
+    await this.enqueue(() => this.reconcileEdge());
+    void this.enqueue(() => this.applyIngress());
+  }
+
+  /** The App host listener (null = gone). App hosts are leased only while it is known: the
+   *  wildcard rule has nowhere to point without it. A new port restarts cloudflared once. */
+  async setAppListener(l: AppListenerLink | null): Promise<void> {
+    if (l === this.listener) return;
+    this.listener?.setProbeNonce(null);
+    this.listener = l;
+    this.appNonce = l ? randomBytes(16).toString('hex') : null;
+    l?.setProbeNonce(this.appNonce);
+    if (this.closed) return;
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+  }
+
+  /** Every hostname live now (base included while hands-free holds it); empty unless up. */
+  hosts(): string[] { return this.phase === 'up' && this.lease ? [...this.lease.hosts] : []; }
+
+  /** The live hostname of App `key`, or null when its host is not live now. */
+  appHost(key: string): string | null {
+    const edge = readEdgeRecord(this.home);
+    if (!edge || !APP_KEY_RE.test(key)) return null;
+    const h = appHostname(edge.slug, key);
+    return this.hosts().includes(h) ? h : null;
+  }
+
+  /** This Mac can hold App hosts: registered on dreamcontext.app, no own domain (D13). */
+  available(): boolean { return !!this.address(); }
+
+  state(): KeeperState {
+    return {
+      phase: this.phase,
+      available: this.available(),
+      reasons: { handsfree: !!this.hf, apps: [...this.apps] },
+      leaseId: this.lease?.leaseId ?? null,
+      hosts: this.hosts(),
+      lastError: this.lastError ? codeOf(this.lastError) : null,
+    };
+  }
+
+  /**
+   * Boot recovery, at most once per process (C2): `keeper.json` → end that cloudflared (only if
+   * it is still OUR pinned binary) and drop its lease, whether or not hands-free was on. A
+   * `keeper.json` of a server that still runs is left alone. A legacy `lease.json` with no
+   * `keeper.json` (written before the keeper) is dropped the same way.
+   */
+  recoverOnBoot(): Promise<KeeperRecovery> {
+    if (!this.recovery) {
+      this.recovery = new Promise<KeeperRecovery>((resolveRec, reject) => {
+        void this.enqueue(async () => { try { resolveRec(await this.recover()); } catch (e) { reject(e); } });
+      });
+    }
+    return this.recovery;
+  }
+
+  /** "Adresi bırak" is about to run: end the lease and hold everything until {@link addressChanged}. */
+  async suspend(): Promise<void> {
+    this.paused = true;
+    this.clearRetry();
+    await this.enqueue(() => this.endLease('address'));
+  }
+
+  /** The address changed (registered, released, own domain set up or removed): decide again. */
+  async addressChanged(): Promise<void> {
+    this.paused = false;
+    if (this.closed) return;
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+  }
+
+  /** Server shutdown: the lease drops (App hosts go dark, the off page shows); nothing restarts it. */
+  async shutdown(): Promise<void> {
+    this.closed = true;
+    this.clearRetry();
+    await this.enqueue(() => this.endLease('shutdown'));
+  }
+
+  // ─── Internals ───────────────────────────────────────────────────────────────
+
+  private enqueue(op: () => Promise<void>): Promise<void> {
+    const run = this.queue.then(op);
+    this.queue = run.catch((err: unknown) => { console.warn(`[lease-keeper] ${codeOf(err)}`); });
+    return run;
+  }
+
+  private address(): { identity: MacIdentity; edge: EdgeRecord } | null {
+    const identity = readIdentity(this.home);
+    const edge = identity ? readEdgeRecord(this.home) : null;
+    if (!identity || !edge || tunnel.readFixedRecord(macStoreDir(this.home))) return null;
+    return { identity, edge };
+  }
+
+  /** What should be live: App hosts only while their listener is known. */
+  private desired(): { base: boolean; apps: string[] } {
+    return { base: !!this.hf, apps: this.listener ? [...this.apps] : [] };
+  }
+
+  private desiredIngress(hosts: readonly string[], baseHostname: string): LeaseIngress {
+    return { phonePort: this.hf && hosts.includes(baseHostname) ? this.hf.phonePort : null, appPort: this.listener?.port ?? null };
+  }
+
+  /** The edge half: open, reconcile or end the lease. Never throws: a failure is recorded, and a
+   *  retry is scheduled while App hosts are wanted. */
+  private async reconcileEdge(): Promise<void> {
+    if (this.closed || this.paused) return;
+    const d = this.desired();
+    const addr = this.address();
+    try {
+      if ((!d.base && d.apps.length === 0) || !addr) {
+        this.clearRetry();
+        await this.endLease('not_wanted');
+        return;
+      }
+      if (!this.lease) await this.openLease(d, addr);
+      else await this.reconcileHosts(d, addr);
+      this.lastError = null;
+    } catch (e) {
+      this.lastError = e;
+      if (d.base) this.baseError = this.baseError ?? e;
+      console.warn(`[lease-keeper] the lease did not reach its hosts (${codeOf(e)})`);
+    }
+    this.afterReconcile(d);
+  }
+
+  private afterReconcile(d: { base: boolean; apps: string[] }): void {
+    const live = this.lease && this.phase === 'up' ? this.lease.hosts : [];
+    const edge = readEdgeRecord(this.home);
+    const liveApps = edge ? live.filter((h) => h !== edge.hostname) : [];
+    const appsShort = d.apps.length > 0 && (!this.lease || !d.apps.every((k) => edge && live.includes(appHostname(edge.slug, k))));
+    const stale = !!edge && ((live.includes(edge.hostname) && !d.base) || liveApps.some((h) => !d.apps.some((k) => appHostname(edge.slug, k) === h)));
+    if (appsShort || stale) {
+      if (!this.lease) this.phase = 'retrying';
+      this.scheduleRetry(this.lastError instanceof EdgeError && this.lastError.retryAfter ? this.lastError.retryAfter * 1000 : undefined);
+    } else {
+      this.clearRetry();
+      this.backoffMs = this.d.retryMs ?? KEEPER_RETRY_MS;
+    }
+  }
+
+  private async openLease(d: { base: boolean; apps: string[] }, addr: { identity: MacIdentity; edge: EdgeRecord }): Promise<void> {
+    this.phase = 'starting';
+    const client = this.d.client();
+    const acquire = (base: boolean): Promise<LeaseTunnel> => acquireLease({
+      home: this.home, client, identity: addr.identity, edge: addr.edge, want: { base, apps: d.apps },
+      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null },
+    });
+    let lt: LeaseTunnel;
+    try {
+      lt = await acquire(d.base);
+    } catch (e) {
+      // The base pool is full: App hosts are leased without it (hands-free falls back to quick).
+      if (!(d.base && d.apps.length && e instanceof EdgeError && e.code === 'edge_full' && e.pool === 'base')) { this.phase = 'off'; throw e; }
+      this.baseError = e;
+      try { lt = await acquire(false); } catch (e2) { this.phase = 'off'; throw e2; }
+    }
+    const rec = readLeaseRecord(this.home);
+    if (!rec) { this.phase = 'off'; throw new Error('lease files unreadable'); }
+    this.lease = rec;
+    this.writeKeeper(null);
+    try {
+      this.bin = this.bin ?? await (this.d.ensureBinary ?? (() => tunnel.ensureCloudflared({ home: this.home })))();
+      const ingress = this.desiredIngress(rec.hosts, rec.hostname);
+      const url = await this.startSupervisor(lt, ingress);
+      this.ingress = ingress;
+      this.runUrl = url;
+      if (!(await this.probeRun(rec))) throw new Error('lease_unreachable');
+    } catch (e) {
+      await this.endLease('tunnel_failed', { quiet: true });
+      throw e;
+    }
+    this.phase = 'up';
+    this.emit('up', { url: this.runUrl!, hosts: [...rec.hosts], restarted: false });
+    this.emit('hostsChanged', { hosts: [...rec.hosts] });
+  }
+
+  /** PUT the live lease's records to the desired set; `edge_full` keeps what fits. */
+  private async reconcileHosts(d: { base: boolean; apps: string[] }, addr: { identity: MacIdentity; edge: EdgeRecord }): Promise<void> {
+    const lease = this.lease!;
+    const wantHosts = [...(d.base ? [addr.edge.hostname] : []), ...d.apps.map((k) => appHostname(addr.edge.slug, k))];
+    if (sameSet(wantHosts, lease.hosts)) return;
+    const client = this.d.client();
+    const removingBase = lease.hosts.includes(addr.edge.hostname) && !d.base;
+    const put = (base: boolean, apps: string[]): Promise<string[]> => client.putHosts(addr.identity, addr.edge.slug, lease.leaseId, { base, apps },
+      removingBase ? { timeoutMs: DROP_LEASE_TIMEOUT_MS } : {});
+    let hosts: string[];
+    try {
+      hosts = await put(d.base, d.apps);
+    } catch (e) {
+      if (e instanceof EdgeError && e.code === 'not_found') {
+        // The edge no longer knows this lease (reaped): a fresh one with the current set.
+        await this.endLease('lease_gone', { quiet: true, noUnlease: true });
+        await this.openLease(d, addr);
+        return;
+      }
+      // A pool refusal (full, or the per-net App ceiling's 429) names its pool: keep what fits, no
+      // new record in that pool, every removal still made (a Return's base removal included).
+      const poolRefusal = e instanceof EdgeError && !!e.pool && (e.code === 'edge_full' || e.code === 'rate_limited');
+      if (!poolRefusal) throw e;
+      const keptApps = d.apps.filter((k) => lease.hosts.includes(appHostname(addr.edge.slug, k)));
+      if (e.pool === 'base') this.baseError = e;
+      this.lastError = e;
+      const base = e.pool === 'base' ? false : d.base;
+      const apps = e.pool === 'apps' ? keptApps : d.apps;
+      // `{base: false, apps: []}` is a 400 at the edge: nothing left to hold ends the lease.
+      if (!base && apps.length === 0) { await this.endLease('not_wanted'); return; }
+      hosts = await put(base, apps);
+    }
+    this.lease = { ...lease, hosts };
+    if (!hosts.includes(addr.edge.hostname)) this.baseLive = false;
+    updateLeaseFiles(this.home, this.lease, this.ingress ?? this.desiredIngress(hosts, lease.hostname));
+    this.emit('hostsChanged', { hosts: [...hosts] });
+  }
+
+  /** The ingress half: cloudflared restarts only when its rules change (the hands-free reason, or
+   *  the listener's port); a newly routed base is probed. Never throws. */
+  private async applyIngress(): Promise<void> {
+    if (this.closed || this.paused || !this.lease || !this.sup) return;
+    const rec = this.lease;
+    const next = this.desiredIngress(rec.hosts, rec.hostname);
+    const baseRouted = next.phonePort !== null;
+    try {
+      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort) {
+        if (next.phonePort === null && next.appPort === null) return;
+        updateLeaseFiles(this.home, rec, next);
+        const old = this.sup;
+        this.sup = null;
+        try { await old.stop(); } catch { /* gone */ }
+        this.runUrl = await this.startSupervisor(leaseTunnelOf(this.home, rec), next);
+        this.ingress = next;
+        this.emit('up', { url: this.runUrl, hosts: [...rec.hosts], restarted: true });
+      }
+      if (baseRouted && !this.baseLive) {
+        if (!(await this.probeRun(rec))) throw new Error('lease_unreachable');
+      }
+    } catch (e) {
+      this.lastError = e;
+      if (this.hf) this.baseError = this.baseError ?? e;
+      if (!this.sup) {
+        // The restart itself failed: the lease has no tunnel any more.
+        await this.endLease('tunnel_failed');
+        this.afterReconcile(this.desired());
+      }
+    }
+  }
+
+  /** Probe the run: the phone (sets `baseLive`) or the App host listener. */
+  private async probeRun(rec: LeaseRecord): Promise<boolean> {
+    const phone = this.hf && this.hf.probeNonce ? { nonce: this.hf.probeNonce, header: MAC_PROBE_HEADER } : null;
+    const apps = this.listener && this.appNonce ? { nonce: this.appNonce, header: this.listener.probeHeader ?? MAC_PROBE_HEADER } : null;
+    const target = tunnel.leaseProbeTarget({ hosts: rec.hosts, baseHostname: rec.hostname, phone, apps });
+    const probe = this.d.probe ?? ((t: tunnel.ProbeTarget) => tunnel.probeReachable(t.url, t.nonce, { header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS }));
+    const ok = target ? await probe(target) : true;
+    const baseHere = !!this.hf && rec.hosts.includes(rec.hostname);
+    this.baseLive = ok && baseHere;
+    return ok;
+  }
+
+  private async startSupervisor(lt: LeaseTunnel, ingress: LeaseIngress): Promise<string> {
+    const make = this.d.makeSupervisor ?? ((so, e) => new tunnel.TunnelSupervisor(so, e));
+    let sup: SupervisorLike | null = null;
+    const events: tunnel.SupervisorEvents = {
+      onUrl: (url, restarted) => {
+        if (!sup || this.sup !== sup) return;
+        this.runUrl = url;
+        if (this.lease) this.writeKeeper(sup.pid);
+        if (restarted && this.phase === 'up') this.emit('up', { url, hosts: this.hosts(), restarted: true });
+      },
+      onGiveUp: (why) => {
+        if (!sup || this.sup !== sup) return;
+        console.warn(`[lease-keeper] the tunnel gave up (${why})`);
+        this.sup = null;
+        this.lastError = new Error(why);
+        void this.enqueue(async () => { await this.endLease(why); this.afterReconcile(this.desired()); });
+      },
+    };
+    sup = make({
+      bin: this.bin!, macDir: macStoreDir(this.home), phonePort: ingress.phonePort ?? ingress.appPort ?? 0, fixed: null,
+      lease: { hostname: lt.hostname, tunnelId: lt.tunnelId, credentialsFile: lt.credentialsFile, configFile: lt.configFile },
+      serverPid: this.serverPid, refreshLease: () => this.refreshLease(),
+    }, events);
+    this.sup = sup;
+    try {
+      const run = await sup.start();
+      this.writeKeeper(sup.pid);
+      return run.url;
+    } catch (e) {
+      if (this.sup === sup) this.sup = null;
+      try { await sup.stop(); } catch { /* gone */ }
+      throw new Error(`tunnel_failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** The supervisor's one re-lease of a reaped lease (D15): the current `{base, apps}`, no phone
+   *  port needed when hands-free is off. */
+  private async refreshLease(): Promise<tunnel.LeaseTunnelOptions | null> {
+    const addr = this.address();
+    const d = this.desired();
+    if (!addr || this.closed || (!d.base && d.apps.length === 0)) return null;
+    try {
+      const lt = await acquireLease({
+        home: this.home, client: this.d.client(), identity: addr.identity, edge: addr.edge, want: d,
+        ingress: { phonePort: d.base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null },
+      });
+      this.lease = readLeaseRecord(this.home);
+      this.ingress = this.lease ? this.desiredIngress(this.lease.hosts, this.lease.hostname) : null;
+      if (this.lease) { this.writeKeeper(null); this.emit('hostsChanged', { hosts: [...this.lease.hosts] }); }
+      return { hostname: lt.hostname, tunnelId: lt.tunnelId, credentialsFile: lt.credentialsFile, configFile: lt.configFile };
+    } catch (e) {
+      console.warn(`[lease-keeper] re-lease failed (${codeOf(e)})`);
+      return null;
+    }
+  }
+
+  /** The tunnel stops, the edge deletes every record (bounded), the files and keeper.json go. */
+  private async endLease(reason: string, o: { quiet?: boolean; noUnlease?: boolean } = {}): Promise<void> {
+    const wasUp = this.phase === 'up';
+    const sup = this.sup;
+    this.sup = null;
+    try { await sup?.stop(); } catch { /* gone */ }
+    if (this.lease || readLeaseRecord(this.home)) {
+      if (o.noUnlease) removeLeaseFiles(this.home);
+      else {
+        const addr = this.address();
+        const identity = addr?.identity ?? readIdentity(this.home);
+        const edge = addr?.edge ?? readEdgeRecord(this.home);
+        try { await dropLease({ home: this.home, client: identity && edge ? this.d.client() : null, identity, edge }); }
+        catch { removeLeaseFiles(this.home); }
+      }
+    }
+    removeStoreFile(this.home, KEEPER_FILE);
+    this.lease = null;
+    this.ingress = null;
+    this.runUrl = null;
+    this.baseLive = false;
+    this.phase = 'off';
+    if (wasUp && !o.quiet) {
+      this.emit('down', { reason });
+      this.emit('hostsChanged', { hosts: [] });
+    }
+  }
+
+  private writeKeeper(pid: number | null): void {
+    if (!this.lease) return;
+    try { writeStoreJson(this.home, KEEPER_FILE, { serverPid: this.serverPid, pid, leaseId: this.lease.leaseId } satisfies KeeperRecord); }
+    catch (e) { console.warn(`[lease-keeper] could not write ${KEEPER_FILE}: ${(e as Error).message}`); }
+  }
+
+  private async recover(): Promise<KeeperRecovery> {
+    const rec = readKeeperRecord(this.home);
+    const alive = this.d.isAlive ?? defaultAlive;
+    const killedPids: number[] = [];
+    if (rec && rec.serverPid === this.serverPid) return { recovered: false, killedPids };
+    if (rec && alive(rec.serverPid)) return { recovered: false, killedPids };
+    if (this.lease) return { recovered: false, killedPids };
+    if (!rec) {
+      const other = statePidOf(this.home);
+      if (other !== null && other !== this.serverPid && alive(other)) return { recovered: false, killedPids };
+    }
+    if (rec?.pid && alive(rec.pid) && tunnel.isOurCloudflared((this.d.commandOf ?? defaultCommandOf)(rec.pid), this.home)) {
+      try { (this.d.kill ?? ((p, sig) => process.kill(p, sig)))(rec.pid, 'SIGTERM'); killedPids.push(rec.pid); } catch { /* gone */ }
+    }
+    const hadLease = !!readLeaseRecord(this.home);
+    if (hadLease) {
+      const identity = readIdentity(this.home);
+      const edge = readEdgeRecord(this.home);
+      try { await dropLease({ home: this.home, client: identity && edge ? this.d.client() : null, identity, edge }); }
+      catch { removeLeaseFiles(this.home); }
+    }
+    removeStoreFile(this.home, KEEPER_FILE);
+    return { recovered: !!rec || hadLease, killedPids };
+  }
+
+  private scheduleRetry(afterMs?: number): void {
+    if (this.retryTimer || this.closed || this.paused) return;
+    const ms = afterMs ?? this.backoffMs;
+    this.backoffMs = Math.min(this.backoffMs * 2, KEEPER_RETRY_MAX_MS);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+    }, ms);
+    this.retryTimer.unref?.();
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+}
