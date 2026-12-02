@@ -6,7 +6,7 @@
 # It asks NOTHING (a chat run card has no keyboard): every input is read before any step.
 #   - wrangler must already be logged in to the dreamcontext.app account (`npx wrangler login`).
 #   - The Cloudflare API token (Account > Cloudflare Tunnel > Edit, Zone dreamcontext.app > DNS > Edit)
-#     is read from the brain's .env as DC_EDGE_CF_API_TOKEN (the app's secret card writes it there).
+#     is read from the brain .env as DC_EDGE_CF_API_TOKEN, else from the clipboard (then cleared).
 # It never prints a secret. ADMIN_KEY goes to ~/.dreamcontext/dc-edge-admin-key (0600, outside every
 # vault): move it into the password manager, then delete that file. STATS_KEY goes to the brain .env.
 # Idempotent: a second run reuses the D1 database, the park tunnel and the wildcard,
@@ -34,8 +34,16 @@ envval() { [[ -f $BRAIN_ENV ]] && sed -n -E "s/^$1=(.*)$/\1/p" "$BRAIN_ENV" | ta
 
 say "0/7 Inputs"
 CF_TOKEN=$(envval DC_EDGE_CF_API_TOKEN || true)
-[[ -n $CF_TOKEN ]] || { print "DC_EDGE_CF_API_TOKEN is not in $BRAIN_ENV: fill the token card first."; exit 1; }
-print "token: found (not shown)"
+if [[ -z $CF_TOKEN ]]; then
+  # Fallback: the token copied to the clipboard (read once, never printed, clipboard cleared after).
+  CLIP=$(pbpaste 2>/dev/null | tr -d '[:space:]' || true)
+  if [[ $CLIP =~ '^[A-Za-z0-9_-]{30,}$' ]]; then CF_TOKEN=$CLIP; print -n "" | pbcopy; fi
+  unset CLIP
+fi
+[[ -n $CF_TOKEN ]] || { print "No token: copy the Cloudflare API token (Cmd+C) and run this again."; exit 1; }
+TOKEN_OK=$(curl -s -m 15 -H "Authorization: Bearer $CF_TOKEN" https://api.cloudflare.com/client/v4/user/tokens/verify | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(j.success&&j.result&&j.result.status==="active"?"yes":"no")}catch{process.stdout.write("no")}})')
+[[ $TOKEN_OK == yes ]] || { print "Cloudflare does not accept this token (copied the wrong text?). Copy the token again and rerun."; exit 1; }
+print "token: valid (not shown)"
 
 say "1/7 Cloudflare login"
 "${W[@]}" whoami 2>/dev/null | grep -q "$ACCOUNT_ID" || { print "wrangler is not logged in to account $ACCOUNT_ID: run the login card first."; exit 1; }
