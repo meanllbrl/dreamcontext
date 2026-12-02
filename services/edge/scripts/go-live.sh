@@ -5,7 +5,8 @@
 #
 # It asks NOTHING (a chat run card has no keyboard): every input is read before any step.
 #   - wrangler must already be logged in to the dreamcontext.app account (`npx wrangler login`).
-#   - The Cloudflare API token (Account > Cloudflare Tunnel > Edit, Zone dreamcontext.app > DNS > Edit)
+#   - The Cloudflare API token (Account > Cloudflare Tunnel > Edit, Zone dreamcontext.app > DNS > Edit,
+#     Zone dreamcontext.app > Cache Rules > Edit for the App hosts' cache-bypass rule; see ../GO-LIVE.md)
 #     is read from the brain .env as DC_EDGE_CF_API_TOKEN, else from the clipboard (then cleared).
 # It never prints a secret. ADMIN_KEY goes to ~/.dreamcontext/dc-edge-admin-key (0600, outside every
 # vault): move it into the password manager, then delete that file. STATS_KEY goes to the brain .env.

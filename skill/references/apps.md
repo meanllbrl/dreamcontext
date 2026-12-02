@@ -60,10 +60,34 @@ then `## What it does`, `## Screenshots` (at most 3 images in `store/`) and `## 
 | Check an installed app for an update | `dreamcontext apps update <slug>` |
 | See or close live links (an app or a board handed to a guest over a tunnel) | `dreamcontext shares list`, `dreamcontext shares close <id|all>` (opening one is the owner's **Canlı link** click; nothing prints the link) |
 
-**Live link is not Share.** Share puts a copy on GitHub; **Canlı link** opens a temporary door to the
-app running on this Mac, over its own Cloudflare tunnel, until the owner closes it or dreamcontext
-quits. The guest uses the app, never the brain; while it is shared the app's agent paths answer
-`shared_live` unless the owner turned the share's AI switch on. Full rules: [cli-reference.md](cli-reference.md#live-links-shares).
+**Live link is not Share.** Share puts a copy on GitHub; **Canlı link** opens a door to the app
+running on this Mac. On a Mac with a fixed address the link is the app's own and never changes,
+`https://<slug>-<key>.dreamcontext.app/k/<token>` (chip **Kalıcı**): close, reopen, restart or sleep
+keep it, only **Linki yenile** makes a new one. A guest types the password once and can add the app to
+the phone's Home Screen; the owner opens his own apps on the phone with **Telefonda aç**, no password.
+Without a fixed address the link is a quick one that ends at close or quit. The guest uses the app,
+never the brain; while it is shared the app's agent paths answer `shared_live` unless the owner
+turned the share's AI switch on. Full rules: [cli-reference.md](cli-reference.md#live-links-shares).
+
+**Writing an app that may live on a fixed address.** The fixed host is the app's own origin, and a
+few things hold there that a local window does not need:
+- **Same-origin only.** Another site cannot call the app's backend (no CORS: every
+  `Access-Control-Allow-*` header the backend sends is removed) and cannot frame it.
+- **No service worker of its own.** The only worker the host allows is dreamcontext's off page
+  (`/__share/sw.js`); the app's own registration fails. Do not depend on one for offline use.
+- **No `Cross-Origin-Opener-Policy` of its own**, so `crossOriginIsolated` is false there
+  (no `SharedArrayBuffer`). The header is removed from the app's answers.
+- **A GET never changes data.** A link tapped on another site arrives with the session, so a
+  GET that writes could be triggered from outside. Writes go through POST, PUT or DELETE.
+- **Reserved paths:** `/k/`, `/__share/` and `/__widget/` belong to dreamcontext on that host;
+  the app never serves them and its backend never sees a request or a `Referer` for them.
+- The gateway renames the backend's cookies there with a `__Host-` prefix and forces
+  `Secure; Path=/` (a cookie's own Domain or Path is dropped). Nothing is cached by Cloudflare:
+  every answer leaves `private, no-store` unless the app sent `private` itself.
+- **A restore from the trash gets a new link.** Uninstalling retires the app's host; the old
+  link and every installed icon stay dead, and the restored app gets a new address.
+- The phone widget rides the same fixed address (`/__widget/summary.json`) once the app's host is
+  live; a widget QR made while it is live never changes address again.
 
 **Shared apps.** An app installed from someone else lives in `<project>-apps/installed/<slug>/` and
 runs like the owner's own apps; the install screen says who wrote it. Its settings are on this Mac
