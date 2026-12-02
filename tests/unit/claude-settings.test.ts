@@ -28,7 +28,7 @@ describe('applyHandsfreeDenyRules', () => {
   it('adds Read and Edit deny rules for the store, creating the file', () => {
     expect(applyHandsfreeDenyRules(projectRoot)).toBe('added');
     expect(readSettings().permissions.deny).toEqual([...HANDSFREE_DENY_RULES]);
-    expect(HANDSFREE_DENY_RULES).toEqual(['Read(~/.dreamcontext/handsfree-mac/**)', 'Edit(~/.dreamcontext/handsfree-mac/**)']);
+    expect(HANDSFREE_DENY_RULES).toEqual(['Read(~/.dreamcontext/handsfree-mac/**)', 'Edit(~/.dreamcontext/handsfree-mac/**)', 'Read(~/.dreamcontext/widgets/**)', 'Edit(~/.dreamcontext/widgets/**)']);
   });
 
   it('merges: keeps the user\'s own rules and other keys, idempotent', () => {
@@ -38,7 +38,7 @@ describe('applyHandsfreeDenyRules', () => {
     const s = readSettings();
     expect(s.hooks).toEqual({ X: [] });
     expect(s.permissions.allow).toEqual(['Bash(ls)']);
-    expect(s.permissions.deny).toEqual(['Read(./.env)', HANDSFREE_DENY_RULES[0], HANDSFREE_DENY_RULES[1]]);
+    expect(s.permissions.deny).toEqual(['Read(./.env)', ...HANDSFREE_DENY_RULES]);
     expect(applyHandsfreeDenyRules(projectRoot)).toBe('unchanged');
   });
 

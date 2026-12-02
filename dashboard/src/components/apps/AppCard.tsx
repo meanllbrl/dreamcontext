@@ -15,6 +15,7 @@ import { copyPreservingUnicode } from '../../lib/clipboard';
 import { AppDataLine, AppDataTileLine, type AppDataView } from './AppDataNotice';
 import { LiveShareButton } from '../shares/ShareSheet';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
+import { WidgetSheet } from './WidgetSheet';
 import { revealPath } from '../../lib/reveal';
 
 /** One app as `GET /api/apps` returns it (src/server/routes/apps.ts `publicStatus`). */
@@ -52,6 +53,8 @@ export interface AppRow {
   tools?: { count: number; change: number; audit: 'ok' | 'drift' | 'unaudited' | 'unknown' | string; missing: string[] } | null;
   schedules?: Array<{ id: string; enabled: boolean; next: string | null; last: { at: string; status: string; code: string | null } | null }>;
   mcp?: Array<{ name: string; state: string; source: string | null; message?: string }>;
+  /** It declares a phone widget (telefon-widget D7). */
+  widget?: boolean;
   /** Shared apps (src/server/routes/apps-share.ts `shareStatus`). */
   origin?: 'own' | 'installed';
   source?: { fullName: string; owner: string; mode?: 'following' | 'own'; public: boolean; autoUpdate: boolean; available: string | null; problem: 'no_access' | 'moved' | 'not_forward' | null; lastCheck?: string | null; lastUpdate?: { to: string; at: string; auto: boolean; depsFailed?: string } | null } | null;
@@ -68,7 +71,7 @@ export interface AppRow {
 }
 
 /** `live`: the live-link form (asked for by the app window's own Paylaş button). */
-export type ShareOpen = 'config' | 'update' | 'detach' | 'uninstall' | 'live' | null;
+export type ShareOpen = 'config' | 'update' | 'detach' | 'uninstall' | 'live' | 'widget' | null;
 
 function when(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -285,6 +288,8 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
               <LiveShareButton kind="app" vault={vault} slug={app.slug} name={app.name} agent={app.agent ?? null} stopped={!!app.stoppedByOwner} initialOpen={sheet === 'live'}
                 settingsLine={s?.can.find((c) => c.kind === 'settings')?.text ?? null} />
             )}
+            {/* Phone widget (telefon-widget D7): only an App that declares one, only on this Mac's own window. */}
+            {!isMacPhoneSurface() && app.widget && <button type="button" className="app-card__stop" onClick={() => setSheet('widget')}>{t('widget.open')}</button>}
             {s?.category && <span className="app-chip">{s.category}</span>}
           </>
         ) : <span className="app-card__mac-only">{t(app.orphan ? 'apps.orphan' : 'apps.macOnly')}</span>}
@@ -398,6 +403,7 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
           {manageErr && <p className="app-card__note app-card__note--bad" role="alert">{manageErr}</p>}
         </section>
       )}
+      {sheet === 'widget' && <WidgetSheet slug={app.slug} name={app.name} onClose={() => setSheet(null)} />}
       {sheet === 'config' && <ConfigSheet slug={app.slug} name={app.name} iconSrc={appIconSrc(app, vault, canLaunch)} onClose={() => setSheet(null)} onDone={onChanged} />}
       {sheet === 'update' && <UpdateSheet slug={app.slug} name={app.name} from={app.source?.fullName ?? ''} onClose={() => setSheet(null)} onDone={() => { onChanged(); void store.refetch(); }} onDetach={() => setSheet('detach')} />}
       {(sheet === 'detach' || sheet === 'uninstall') && <ConfirmSheet kind={sheet} slug={app.slug} name={app.name} onClose={() => setSheet(null)} onDone={() => { onChanged(); if (sheet === 'uninstall') onClose(); }} />}
