@@ -18,7 +18,7 @@ import { RefusedPath } from '../../scripts/memory-eval/bench/paths.js';
 import { buildIdentity, sealCase, validatePublicReceipt, writeCases, type Case, type Clone, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import {
   BuildRefused, InstalledChanged, ReplayLocked, assertInstalledUnchanged, buildOf, entryShaOf, gateHash, installedBuild, lockPath,
-  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, freezeWhenLines, frozenWhenLinesDir, frozenWhenVaults, whenLinesShaOf, WhenLinesUnregistered, type ReplayRow, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
+  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, cleanupLive, freezeWhenLines, frozenWhenLinesDir, frozenWhenVaults, whenLinesShaOf, WhenLinesUnregistered, type ReplayRow, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, sweepLeftovers, topicOf, type ReplayOptions,
 } from '../../scripts/memory-eval/bench/replay.js';
 import { SURFACE_PROFILES, UnknownProfile, surfaceProfile, validateProfiles } from '../../scripts/memory-eval/bench/surface-env.js';
 import { WhenLinesNotFrozen, freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
@@ -281,6 +281,72 @@ describe('replay', () => {
     expect(new Set(again.map((r) => `${r.caseId}.r${r.run}`))).toEqual(new Set([`${cases[0]!.id}.r0`, `${cases[0]!.id}.r1`, 'acme-case-2.r0', 'acme-case-2.r1']));
     expect(existsSync(join(store, 'clones', 'made-acme-case-2'))).toBe(false);
   });
+
+  it('replayRuns sweeps a dead run\'s copies and store clones at its start, and a live run copy is registered for exit cleanup', async () => {
+    const a = fakeBuild('acme16');
+    const o = { live: [], models: null, realClaude: fakeClaude, freeBytes: () => 1e12 };
+    // Leftovers of a run killed with SIGKILL: a run copy and a store clone.
+    const deadRun = join(store, 'scratch', 'runs', 'acme-case-9.dead.r0.claude.abcdef');
+    const deadClone = join(store, 'clones', 'acme-case-9');
+    mkdirSync(join(deadRun, 'brain'), { recursive: true });
+    mkdirSync(deadClone, { recursive: true });
+    // A keepCopy copy is kept on purpose: the sweep leaves it.
+    const kept = join(store, 'scratch', 'runs', 'acme-case-1.kept.r0.claude.123456');
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, '.keep'), '');
+    const storeClone = async (c: Case): Promise<Clone> => {
+      const d = join(store, 'clones', `made-${c.id}`);
+      cpSync(cloneDir, d, { recursive: true });
+      return { dir: d, repoDir: null, label: 'exact' };
+    };
+    // cloneOf given: clones/ is not the run's own, so only scratch/runs is swept.
+    await replayRuns({ builds: [a], cases: [mkCase()], runs: 1, guard: guard(), store, parallel: 1, cloneOf: storeClone, dropClones: true, options: { ...o, cloudConsent: () => null }, log: () => {} });
+    expect(existsSync(deadRun)).toBe(false);
+    expect(existsSync(kept)).toBe(true);
+    expect(existsSync(deadClone)).toBe(true);
+    // The run's own clones (no cloneOf): every clone in clones/ is a dead run's.
+    expect(sweepLeftovers(store, { clones: true })).toBeGreaterThan(0);
+    expect(existsSync(deadClone)).toBe(false);
+  });
+
+  it('a run copy and a store clone are registered while they live: the exit and signal cleanup deletes them', async () => {
+    const a = fakeBuild('acme17');
+    const made = join(store, 'clones', 'made-live');
+    let seen: { runs: string[]; clone: boolean } | null = null;
+    const o = {
+      live: [], models: null, realClaude: fakeClaude, freeBytes: () => 1e12,
+      cloudConsent: () => ({ tier: 'cloud-index' as const, rerankModel: null }),
+      // Runs mid-replay, with the run copy made: stands in for the process dying here.
+      grant: async () => { cleanupLive(); seen = { runs: readdirSync(join(store, 'scratch', 'runs')), clone: existsSync(made) }; },
+    };
+    const cloneOf = async (): Promise<Clone> => { cpSync(cloneDir, made, { recursive: true }); return { dir: made, repoDir: null, label: 'exact' }; };
+    await replayRuns({ builds: [a], cases: [mkCase()], runs: 1, guard: guard(), store, parallel: 1, cloneOf, dropClones: true, options: o, log: () => {} });
+    expect(seen).toEqual({ runs: [], clone: false });
+    expect(existsSync(lockPath(store))).toBe(false);
+  });
+
+  it('a replay process killed with SIGTERM leaves no run copy behind', async () => {
+    const child = join(root, 'child.ts');
+    const dir = join(store, 'scratch', 'runs', 'acme-killed');
+    writeFileSync(child, [
+      `import { mkdirSync, writeFileSync } from 'node:fs';`,
+      `import { acquireReplayLock, trackTemp } from ${JSON.stringify(join(process.cwd(), 'scripts/memory-eval/bench/replay.ts'))};`,
+      `acquireReplayLock(${JSON.stringify(store)});`,
+      `mkdirSync(${JSON.stringify(dir)}, { recursive: true });`,
+      `trackTemp(${JSON.stringify(dir)});`,
+      `writeFileSync(${JSON.stringify(join(root, 'ready'))}, '1');`,
+      `setInterval(() => {}, 1000);`,
+    ].join('\n'));
+    const { spawn } = await import('node:child_process');
+    const p = spawn(join(process.cwd(), 'node_modules', '.bin', 'vite-node'), [child], { stdio: 'ignore' });
+    for (let i = 0; i < 300 && !existsSync(join(root, 'ready')); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(existsSync(dir)).toBe(true);
+    expect(existsSync(lockPath(store))).toBe(true);
+    const code = await new Promise<number | null>((res) => { p.on('exit', (c) => res(c)); p.kill('SIGTERM'); });
+    expect(code).toBe(128 + 15);
+    expect(existsSync(dir)).toBe(false);
+    expect(existsSync(lockPath(store))).toBe(false);
+  }, 60_000);
 
   it('replayRuns refuses to resume a journal whose rows came from another build of the same id', async () => {
     const a = fakeBuild('acme15');
