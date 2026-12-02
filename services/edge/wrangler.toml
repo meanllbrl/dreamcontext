@@ -22,9 +22,9 @@ enabled = false
 
 [vars]
 ZONE_NAME = "dreamcontext.app"
-# Filled in at go-live (step 1-2 of the runbook); ids, not secrets.
-ZONE_ID = "set-at-go-live"
-ACCOUNT_ID = "set-at-go-live"
+# Ids of the dreamcontext.app zone and its account (public ids, not secrets). database_id is written by scripts/go-live.sh.
+ZONE_ID = "b53770fdd5beab8238e495214fc7d4bd"
+ACCOUNT_ID = "b1c843e72bf32576338807ccbb88c9ab"
 MIN_CLIENT_VERSION = "0.41.0"
 
 [[d1_databases]]
