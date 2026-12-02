@@ -19,7 +19,7 @@
 import type { SuperPadItem, SuperState } from '../../lib/super/types.js';
 import { padAwaitsOwner } from '../../lib/super/pad.js';
 import { laterEntries, laterKeys } from '../../lib/super/later-keys.js';
-import { escapeHtml, markdownFileLinks, markdownImages, redactSecrets, splitReplySections, telegramHtmlToPlain, markdownToTelegramHtml } from '../../lib/telegram/format.js';
+import { escapeHtml, markdownFileLinks, markdownImages, redactSecrets, splitReplySections, stripReplyMarks, telegramHtmlToPlain, markdownToTelegramHtml } from '../../lib/telegram/format.js';
 import { voiceAnswer, type VoiceBlock } from '../../lib/telegram/voice-block.js';
 
 /** A held text with no tool call or end after it goes out this soon (a provider that streams no hints). */
@@ -237,11 +237,32 @@ export function nightDigestMarkdown(items: readonly { md: string }[]): string {
 
 // ─── The voice day ──────────────────────────────────────────────────────────
 
-const TEXT_ASK_RE = /\b(?:yazıyla|yazılı(?:\s+(?:yaz|cevap|gönder))?|sesli(?:yi)?\s+(?:kapat|bırak|yeter|dur)|sesi\s+kapat|ses(?:\s+mesajı)?\s+(?:istemiyorum|gönderme)|by\s+text|in\s+writing|stop\s+(?:the\s+)?voice)\b/iu;
+/** Matched on his words folded to plain ASCII (`foldTr`): a phone keyboard drops the Turkish
+ *  letters ("yazılı konus", owner 2026-12-02), so "yazili", "sesli konusma" match too. */
+const TEXT_ASK_RE = /\b(?:yazi(?:yla|\s+ile|li)\b|yazarak|sesli(?:yi)?\s+(?:\w+\s+)?(?:kapat\w*|birak\w*|yeter|dur(?:dur)?|verme|atma|gonderme|yollama|olmasin|istemiyorum|konusma(?!\s+(?:yap|ed|basla|ac)))\b|sesi\s+kapat|sese\s+gerek\s+yok|ses(?:\s+mesaji)?\s+(?:istemiyorum|gonderme|atma|yollama|olmasin)\b|by\s+text|in\s+writing|(?:write|text)\s+(?:to\s+me|instead|only)|no\s+(?:more\s+)?voice|stop\s+(?:the\s+)?voice)/iu;
 
-/** His message asks to go back to text: the voice day ends. */
+/** Lower case, Turkish letters folded to ASCII ("Yazılı konuş" → "yazili konus"). */
+function foldTr(text: string): string {
+  return text.normalize('NFC').replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase()
+    .replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+/** His message asks to go back to text: the voice day ends. The Super can also end it itself
+ *  (`voiceOffMark`), so a wording this misses is not the only way out. */
 export function asksForText(text: string): boolean {
-  return !!text && TEXT_ASK_RE.test(text.normalize('NFC').replace(/İ/g, 'i'));
+  return !!text && TEXT_ASK_RE.test(foldTr(text));
+}
+
+/** The Super's own off switch, on a line of its own in its answer: `<!-- voice:off -->`. Written
+ *  when he asks to go back to text in any wording; the server ends the voice day before this very
+ *  answer goes, so the answer that says "yazıyla devam" is itself text (owner 2026-12-02). */
+const VOICE_OFF_LINE = /^[ \t]*<!--\s*voice\s*:\s*off\s*-->[ \t]*(?:\n|$)|<!--\s*voice\s*:\s*off\s*-->/gim;
+
+/** The answer without its voice-off marks, and whether it had one. */
+export function voiceOffMark(md: string): { text: string; off: boolean } {
+  if (!md || !/<!--\s*voice\s*:\s*off\s*-->/i.test(md)) return { text: md, off: false };
+  return { text: md.replace(VOICE_OFF_LINE, '').replace(/\n{3,}/g, '\n\n').trim(), off: true };
 }
 
 /** The local day a time falls on (`YYYY-MM-DD`). */
@@ -264,6 +285,50 @@ export function voiceFromText(md: string): { voice: VoiceBlock; line: string } |
   const first = plain.split('\n').find((l) => l.trim())?.trim() ?? '';
   const text = Array.from(plain).slice(0, 2500).join('');
   return { voice: { title: Array.from(first).slice(0, 60).join(''), text }, line: first };
+}
+
+const WEB_URL = /https?:\/\/[^\s<>()`]+/gi;
+
+/**
+ * The lines of a text that carry a web link, as written (a URL in a code span unwrapped, so the
+ * phone makes it tappable), plus the bare URLs of a code fence (a `dream-*` fence has its own
+ * path). A voice never says a link, so a voice day's text keeps these (owner 2026-12-02: "Link
+ * gelmedi" three times; the spoken answer had dropped every staging URL).
+ */
+export function webLinkLines(md: string): string[] {
+  const out: string[] = [];
+  let fence: { mark: string; skip: boolean } | null = null;
+  for (const line of stripReplyMarks(md).split('\n')) {
+    const f = /^[ \t]*(```|~~~)[ \t]*([^\s`]*)/.exec(line);
+    if (fence) {
+      if (line.trim().startsWith(fence.mark)) fence = null;
+      else if (!fence.skip) out.push(...(line.match(WEB_URL) ?? []));
+      continue;
+    }
+    if (f) { fence = { mark: f[1], skip: /^dream-/i.test(f[2]) }; continue; }
+    if (!/https?:\/\//i.test(line)) continue;
+    out.push(line.replace(/`(https?:\/\/[^`\s]+)`/gi, '$1').trim());
+  }
+  return out;
+}
+
+/** A line reduced to its words, to tell a link line that repeats the head. */
+function wordsOf(line: string): string {
+  return line.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(WEB_URL, '').replace(/[*_`>#•◦▪-]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * A voice day's answer with no `dream-voice` block: the voice spoken from its words, and the text
+ * beside it: its bold first line, every line that carries a web link (`webLinkLines`), then its
+ * pictures and PDFs (`picturesOnly`). Null = send the answer as written.
+ */
+export function voiceDayAnswer(md: string): { voice: VoiceBlock; text: string } | null {
+  const spoken = voiceFromText(md);
+  if (!spoken) return null;
+  const links = webLinkLines(md);
+  const head = spoken.line.replace(/\*/g, '');
+  const lines = links.length && wordsOf(links[0]) === wordsOf(head) ? links : [`**${head}**`, ...links];
+  return { voice: spoken.voice, text: `${lines.join('\n')}${picturesOnly(md)}` };
 }
 
 /** The pictures and linked files (PDFs) of a text, as their own lines after a blank one (a voice
