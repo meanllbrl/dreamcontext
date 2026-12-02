@@ -20,7 +20,7 @@ NEW_KEYS=0
 # wrangler 4 needs Node 20+; prefer the nvm Node 22 when it is there.
 [[ -d $HOME/.nvm/versions/node/v22.16.0/bin ]] && export PATH=$HOME/.nvm/versions/node/v22.16.0/bin:$PATH
 cd "$EDGE_DIR"
-[[ -d node_modules ]] || npm ci --no-audit --no-fund
+[[ -d node_modules ]] || npm install --no-audit --no-fund
 W=(npx wrangler)
 
 say() { print -P "%F{magenta}==>%f $1"; }
