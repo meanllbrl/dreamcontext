@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createDesignZoom,
@@ -174,5 +175,17 @@ describe('the board view for design cards', () => {
     z.dispose();
     vi.advanceTimersByTime(SETTLE_MS * 2);
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a still in the dark board theme', () => {
+  // Excalidraw's dark theme inverts every canvas under `.excalidraw` (its scene drawing); a still
+  // is the design's own pixels, so it opts out, or a white card draws dark (owner 2026-12-02).
+  // The pixels themselves: scripts/verify/design-still-match.mjs.
+  it('turns off the theme filter with a selector that outranks Excalidraw\'s own', () => {
+    const excalidraw = readFileSync('dashboard/node_modules/@excalidraw/excalidraw/dist/prod/index.css', 'utf8');
+    expect(excalidraw).toContain('.excalidraw.theme--dark canvas{filter:var(--theme-filter)');
+    const css = readFileSync('dashboard/src/components/whiteboard/widgets/widgets.css', 'utf8');
+    expect(css).toMatch(/\.excalidraw\.theme--dark \.wb-design-still > canvas \{\s*filter: none;/);
   });
 });
