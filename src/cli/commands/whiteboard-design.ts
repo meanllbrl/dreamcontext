@@ -20,7 +20,14 @@ import { boardSections, type BoardSection } from '../../lib/whiteboards/sections
 import { BoardShotError, pickInDesignPage, shootBoard, type PickResult, type ShootOptions, type BoardShots } from '../../lib/whiteboards/board-shots.js';
 import {
   DESIGN_STATES,
+  affectedByLibrary,
   boardDesignOf,
+  libraryName,
+  libraryUsage,
+  masterEntryOf,
+  parseRef,
+  refText,
+  useKey,
   designBodyBox,
   designDocument,
   designLayout,
@@ -35,6 +42,7 @@ import {
   type DesignChange,
   type DesignLevel,
   type DesignMaster,
+  type DesignUse,
   DESIGN_LEVELS,
 } from '../../lib/whiteboards/design.js';
 import {
@@ -49,10 +57,15 @@ import {
   notDesignBoard,
   parseThemeFile,
   placeUses,
+  relinkAddToLibrary,
+  relinkBoard,
+  relinkPlan,
   setTokens,
+  type RelinkPlan,
   upsertMaster,
   upsertTheme,
 } from '../../lib/whiteboards/design-ops.js';
+import { designWithLibraries, libraryUsers, loadLibrary, reachLine, type LibraryUser } from '../../lib/whiteboards/design-libraries.js';
 
 /** What `whiteboard.ts` lends this group (its module-local guards). */
 export interface DesignCliHelpers {
@@ -177,22 +190,59 @@ function printShots(r: { files: string[]; skipped?: string; ms: number }, opts: 
   for (const f of r.files) console.log(`  ${f}`);
 }
 
-/** A write's tail: shots, problems, JSON. */
+/** The boards a change on library `lib` reaches (D8): a master's users, the shared CSS's users, none for tokens (D3). */
+function libraryReach(root: string, lib: string, change: DesignChange): LibraryUser[] {
+  if ('theme' in change) return [];
+  const users = libraryUsers(root, lib);
+  return 'master' in change ? users.masters[change.master] ?? [] : users.boards;
+}
+
+/** On one using board: the sections holding a card a library change reaches. */
+function usingBoardReach(root: string, userSlug: string, lib: string, change: DesignChange): { ids: string[]; sections: BoardSection[] } {
+  const { board } = readWhiteboard(root, userSlug);
+  const ids = affectedByLibrary(designWithLibraries(root, board, userSlug), lib, change);
+  return affectedSections(board, { ids });
+}
+
+/**
+ * A write's tail: shots, problems, JSON. `libChange` is the change as other boards see it when
+ * this board is their library (D8): the reach line, and with --shot every using board's affected
+ * sections (one shot run per board, after every lock is released).
+ */
 async function finishWrite(
   h: DesignCliHelpers, root: string, slug: string, change: DesignChange | { ids: string[] }, opts: ShotOpts,
-  json: Record<string, unknown>, lines: string[],
+  json: Record<string, unknown>, lines: string[], libChange?: DesignChange,
 ): Promise<void> {
   const { board } = readWhiteboard(root, slug);
   const reach = affectedSections(board, change);
   const shots = await shootSections(h, root, slug, reach.sections, opts);
-  const problems = designProblems(board);
+  const users = libChange ? libraryReach(root, slug, libChange) : [];
+  const userShots: { slug: string; files: string[]; skipped?: string }[] = [];
+  if (opts.shot && libChange) {
+    for (const u of users) {
+      const r = usingBoardReach(root, u.slug, slug, libChange);
+      const s = await shootSections(h, root, u.slug, r.sections, opts);
+      userShots.push({ slug: u.slug, files: s.files, ...(s.skipped ? { skipped: s.skipped } : {}) });
+    }
+  }
+  // Style nags (a literal colour or duration) go last, so what breaks a page (a shared class, a
+  // missing library) is in the few lines printed.
+  const STYLE_NAG = new Set(['literal-color', 'literal-motion']);
+  const problems = designProblems(board, designWithLibraries(root, board, slug))
+    .map((p, i) => ({ p, i })).sort((x, y) => (+STYLE_NAG.has(x.p.code) - +STYLE_NAG.has(y.p.code)) || x.i - y.i).map((x) => x.p);
   if (opts.json) {
-    console.log(JSON.stringify({ ...json, affected: reach.ids, sections: reach.sections.map((s) => s.id), shots: shots.files, ...(shots.skipped ? { shotSkipped: shots.skipped } : {}), problems }, null, 2));
+    console.log(JSON.stringify({
+      ...json, affected: reach.ids, sections: reach.sections.map((s) => s.id), shots: [...shots.files, ...userShots.flatMap((u) => u.files)],
+      ...(shots.skipped ? { shotSkipped: shots.skipped } : {}), ...(users.length ? { alsoReaches: users } : {}), problems,
+    }, null, 2));
     return;
   }
   for (const l of lines) console.log(l);
   console.log(chalk.dim(`  reaches ${reach.ids.length} card${reach.ids.length === 1 ? '' : 's'} in ${reach.sections.length} section${reach.sections.length === 1 ? '' : 's'}${reach.sections.length ? `: ${reach.sections.map((s) => s.title || s.id).join(', ')}` : ''}`));
-  printShots(shots, opts);
+  const line = reachLine(users);
+  if (line) console.log(chalk.cyan(`  also reaches (library): ${line}`));
+  printShots({ ...shots, files: [...shots.files, ...userShots.flatMap((u) => u.files)] }, opts);
+  for (const u of userShots) if (u.skipped) console.log(chalk.yellow('⚠') + ` shot of ${u.slug} skipped: ${u.skipped}`);
   if (problems.length) {
     console.log(chalk.yellow(`  ${problems.length} design problem${problems.length === 1 ? '' : 's'} on the board (design list ${slug}):`));
     for (const p of problems.slice(0, 8)) console.log(`    - ${p.message}`);
@@ -267,7 +317,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       h.noteOwnWrite(root, slug, res, [o.id]);
       const lines = [chalk.green('✓') + ` ${o.created ? 'Added' : 'Updated'} theme ${chalk.bold(name)} (${o.id}) on ${slug}`];
       if (filled.length) lines.push(chalk.dim(`  filled ${filled.length} standard key${filled.length === 1 ? '' : 's'} from the preset: ${filled.join(', ')}`));
-      await finishWrite(h, root, slug, { theme: name }, opts, { id: o.id, created: o.created, filled }, lines);
+      await finishWrite(h, root, slug, { theme: name }, opts, { id: o.id, created: o.created, filled }, lines, css !== undefined ? { css: true } : { theme: name });
     }));
 
   // --- token ---
@@ -332,7 +382,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       h.noteOwnWrite(root, slug, res, [o.id]);
       const lines = [chalk.green('✓') + ` ${o.created ? 'Added' : 'Updated'} master ${chalk.bold(name)} (${o.id}) on ${slug}`];
       if (o.oldBox && o.oldBox.h !== o.box.h) lines.push(chalk.dim(`  the card ${o.box.h > o.oldBox.h ? 'grew' : 'shrank'} by its UX footer (${Math.abs(o.box.h - o.oldBox.h)}px)`));
-      await finishWrite(h, root, slug, { master: name }, opts, { id: o.id, created: o.created }, lines);
+      await finishWrite(h, root, slug, { master: name }, opts, { id: o.id, created: o.created }, lines, { master: name });
     }));
 
   // --- use ---
@@ -364,19 +414,25 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       const size = num2(opts.size, '--size');
       const at = num2(opts.at, '--at');
       if (size && (size[0] < 40 || size[1] < 40)) throw new WhiteboardValidationError('--size is at least 40,40');
+      const ref = parseRef(master);
+      if (!ref) throw new WhiteboardValidationError(`'${master}' is not a master name or <library-board>/<master> (a-z, 0-9, -; one /)`);
+      const lib = ref.lib && ref.lib !== slug ? ref.lib : undefined;
+      // A library is only READ (D10): its own path checks, never this board's scope assert.
+      const library = lib ? loadLibrary(root, lib) : undefined;
       assertMarked(readWhiteboard(root, slug).board, slug);
       let out: ReturnType<typeof placeUses> | null = null;
       const res = await mutateWhiteboard(root, slug, (board) => {
         assertMarked(board, slug);
         out = placeUses(board, {
-          master, variant: opts.variant, themes, states, props: parseProps(opts.prop),
+          master: ref.master, ...(lib ? { lib, library } : {}), variant: opts.variant, themes, states, props: parseProps(opts.prop),
           ...(size ? { size: { w: size[0], h: size[1] } } : {}), tag: opts.tag, ...(at ? { at: { x: at[0], y: at[1] } } : {}),
           replace: opts.replace, lang: optionalLang(opts.lang),
         });
       });
       const o = out as unknown as ReturnType<typeof placeUses>;
       h.noteOwnWrite(root, slug, res, o.ids);
-      const lines = [chalk.green('✓') + ` ${o.replaced ? 'Replaced' : 'Placed'} ${o.ids.length} instance${o.ids.length === 1 ? '' : 's'} of ${chalk.bold(master)}${opts.variant ? `/${opts.variant}` : ''} on ${slug}: ${o.ids.join(', ')}`];
+      const lines = [chalk.green('✓') + ` ${o.replaced ? 'Replaced' : 'Placed'} ${o.ids.length} instance${o.ids.length === 1 ? '' : 's'} of ${chalk.bold(lib ? `${lib}/${ref.master}` : ref.master)}${opts.variant ? `/${opts.variant}` : ''} on ${slug}: ${o.ids.join(', ')}`];
+      if (library?.state === 'ok') lines.push(chalk.dim(`  from library ${library.name}; it draws in ${slug}'s theme, and a change to ${lib}/${ref.master} reaches it`));
       await finishWrite(h, root, slug, { ids: o.ids }, opts, { ids: o.ids, replaced: o.replaced }, lines);
     }));
 
@@ -388,9 +444,17 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       const root = ensureContextRoot();
       const { board } = readWhiteboard(root, slug);
       const marked = isDesignBoard(board.frontmatter);
-      const d = boardDesignOf(board.elements);
+      const d = designWithLibraries(root, board, slug);
       const usage = masterUsage(d, board);
-      const problems = designProblems(board);
+      const problems = designProblems(board, d);
+      // "From libraries": each library this board reaches, its state and the masters drawn from it.
+      const libUse = libraryUsage(d);
+      const libraries = [...d.libraries.values()].map((L) => ({
+        slug: L.slug, name: libraryName(d, L.slug), state: L.state,
+        masters: [...libUse.entries()].filter(([k]) => k.startsWith(`${L.slug}/`)).map(([k, ids]) => ({ name: k.slice(L.slug.length + 1), uses: ids.length })),
+      }));
+      // Who uses THIS board as a library (D8).
+      const usedBy = libraryUsers(root, slug, boardDesignOf(board.elements, null, slug));
       const themes = [...d.themes.values()].map((t) => ({
         name: t.theme.name, id: t.id, scheme: t.theme.scheme ?? 'light', extends: t.theme.extends ?? null,
         default: t.theme.name === d.defaultTheme, tokens: Object.keys(t.theme.tokens ?? {}).length, css: t.css !== undefined,
@@ -399,9 +463,10 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         name: m.master.name, id: m.id, level: m.master.level ?? 'component', props: Object.keys(m.master.props ?? {}),
         variants: Object.keys(m.master.variants ?? {}), states: m.master.states ?? [], size: m.master.size ?? null,
         ux: m.master.ux ?? null, uses: usage.get(m.master.name)?.uses ?? 0, sections: usage.get(m.master.name)?.sections ?? [],
+        usedBy: usedBy.masters[m.master.name] ?? [],
       }));
       if (opts.json) {
-        console.log(JSON.stringify({ slug, design: marked, defaultTheme: d.defaultTheme, themes, masters, instances: d.uses.length, problems }, null, 2));
+        console.log(JSON.stringify({ slug, design: marked, defaultTheme: d.defaultTheme, themes, masters, libraries, usedBy: usedBy.boards, instances: d.uses.length, problems }, null, 2));
         return;
       }
       if (!marked) console.log(chalk.yellow('⚠') + ` ${slug} is not a design board (run \`dreamcontext whiteboard design init ${slug}\` to make it one).`);
@@ -423,8 +488,19 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
           ].filter(Boolean);
           console.log(`  ${chalk.bold(m.name)} ${chalk.dim(m.id)}  ${bits.join(' · ')}`);
           if (m.ux) console.log(chalk.dim(`    ux: ${m.ux}`));
+          const line = reachLine(m.usedBy);
+          if (line) console.log(chalk.cyan(`    used as a library by ${line}`));
         }
       }
+      if (libraries.length) {
+        console.log(chalk.bold('From libraries'));
+        for (const L of libraries) {
+          const state = L.state === 'ok' ? '' : chalk.red(`  ${L.state}`);
+          const used = L.masters.map((m) => `${m.name} (${m.uses} use${m.uses === 1 ? '' : 's'})`).join(', ');
+          console.log(`  ${chalk.bold(L.name)} ${chalk.dim(L.slug)}${state}${used ? `  ${used}` : ''}`);
+        }
+      }
+      if (usedBy.boards.length) console.log(chalk.cyan(`Used as a library by ${reachLine(usedBy.boards)}`));
       console.log(`${d.uses.length} instance${d.uses.length === 1 ? '' : 's'}`);
       if (problems.length) {
         console.log(chalk.yellow(`Problems (${problems.length}):`));
@@ -446,7 +522,39 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       const root = ensureContextRoot();
       const { board } = readWhiteboard(root, slug);
       if (!isDesignBoard(board.frontmatter) && !opts.json && !opts.raw && !opts.expanded) console.log(chalk.yellow('⚠') + ` ${slug} is not a design board.`);
-      const d = boardDesignOf(board.elements);
+      const ref = parseRef(name);
+      const lib = ref?.lib && ref.lib !== slug ? ref.lib : undefined;
+      let d = designWithLibraries(root, board, slug);
+      if (lib && !d.libraries.has(lib)) d = boardDesignOf(board.elements, new Map([...d.libraries, [lib, loadLibrary(root, lib)]]), slug);
+      if (lib) {
+        // A library master (D10: read through this board, drawn in its theme).
+        const L = d.libraries.get(lib)!;
+        if (L.state !== 'ok') throw new WhiteboardValidationError(`library board '${lib}' ${L.state === 'trashed' ? 'is in the trash' : L.state === 'corrupt' ? 'does not parse' : 'does not exist'}`);
+        const le = masterEntryOf(d, `${lib}/${ref!.master}`);
+        if (!le) throw new WhiteboardValidationError(`no master named '${ref!.master}' on library '${L.name}' (design list ${lib})`);
+        if (opts.raw) { process.stdout.write(printMasterSource(le.master, le.html) + (le.html.endsWith('\n') ? '' : '\n')); return; }
+        const use = {
+          master: ref!.master, lib, ...(opts.variant ? { variant: opts.variant } : {}), ...(opts.theme ? { theme: opts.theme } : {}),
+          ...(opts.state ? { state: opts.state.split(',').map((s) => s.trim()).filter(Boolean) } : {}),
+          props: parseProps(opts.prop),
+        };
+        if (opts.expanded) {
+          const page = designPageOf(d, { id: 'show', customData: { dc: { v: 1, kind: 'html', use } } }, PRESET_FALLBACK)!;
+          if (opts.json) { console.log(JSON.stringify({ html: designDocument(page), problems: page.problems }, null, 2)); return; }
+          console.log(designDocument(page));
+          for (const p of page.problems) console.error(`problem: ${p.message}`);
+          return;
+        }
+        const uses = libraryUsage(d).get(`${lib}/${ref!.master}`)?.length ?? 0;
+        if (opts.json) { console.log(JSON.stringify({ kind: 'master', library: { slug: lib, name: L.name }, id: le.id, master: le.master, uses }, null, 2)); return; }
+        const mm = le.master;
+        console.log(`${chalk.bold('master')} ${lib}/${ref!.master} ${chalk.dim(`from library ${L.name}`)}  ${mm.level ?? 'component'}${mm.size ? `, ${mm.size[0]}x${mm.size[1]}` : ''}, ${uses} use${uses === 1 ? '' : 's'} on ${slug}`);
+        if (mm.props && Object.keys(mm.props).length) console.log(`  props: ${Object.entries(mm.props).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')}`);
+        if (mm.variants && Object.keys(mm.variants).length) console.log(`  variants: ${Object.keys(mm.variants).join(', ')}`);
+        if (mm.ux) console.log(`  ux: ${mm.ux}`);
+        console.log(chalk.dim(`  It is edited on its library: dreamcontext whiteboard design users ${lib} ${ref!.master}, then design master ${lib} ${ref!.master} --file … --shot`));
+        return;
+      }
       const m = d.masters.get(name);
       const t = d.themes.get(name);
       if (!m && !t) throw new WhiteboardValidationError(`no master or theme named '${name}' on ${slug} (design list ${slug})`);
@@ -487,6 +595,99 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       console.log(chalk.dim(`  Source: dreamcontext whiteboard design show ${slug} ${name} --raw > ${name}.html; edit; dreamcontext whiteboard design master ${slug} ${name} --file ${name}.html --shot`));
     }));
 
+  // --- users ---
+  design.command('users <slug> [master]')
+    .description('Who uses this board as a library (D8): the boards, how many of their cards draw each master (nested ones included) and in which sections. Run it before changing a library master')
+    .option('--json', 'Machine-readable output')
+    .action(h.run((slug: string, master: string | undefined, opts: { json?: boolean }) => {
+      const root = ensureContextRoot();
+      const { board } = readWhiteboard(root, slug);
+      const own = boardDesignOf(board.elements, null, slug);
+      if (master !== undefined && !own.masters.has(master)) throw new WhiteboardValidationError(`no master named '${master}' on ${slug} (design list ${slug})`);
+      const users = libraryUsers(root, slug, own);
+      const rows = master !== undefined ? users.masters[master] ?? [] : users.boards;
+      const change: DesignChange = master !== undefined ? { master } : { css: true };
+      const detail = rows.map((u) => ({ ...u, sections: usingBoardReach(root, u.slug, slug, change).sections.map((s) => s.title || s.id) }));
+      if (opts.json) {
+        console.log(JSON.stringify({ slug, ...(master !== undefined ? { master } : {}), boards: detail, cards: detail.reduce((n, r) => n + r.cards, 0), ...(master === undefined ? { masters: users.masters } : {}) }, null, 2));
+        return;
+      }
+      const what = master !== undefined ? `${slug}/${master}` : slug;
+      if (detail.length === 0) { console.log(`No other board uses ${what}: a change stays on ${slug}.`); return; }
+      console.log(`${chalk.bold(what)} reaches ${reachLine(detail)}`);
+      for (const u of detail) console.log(`  ${chalk.bold(u.name)} ${chalk.dim(u.slug)}  ${u.cards} card${u.cards === 1 ? '' : 's'}${u.sections.length ? ` in ${u.sections.join(', ')}` : ''}`);
+      if (master === undefined) {
+        for (const [name, list] of Object.entries(users.masters)) console.log(chalk.dim(`  ${name}: ${reachLine(list)}`));
+      }
+      console.log(chalk.dim(`  A write to it prints this reach; --shot photographs the affected sections of ${slug} and of every board above.`));
+    }));
+
+  // --- relink (D15) ---
+  design.command('relink <slug> <masters...>')
+    .description('Adopt a library: the named masters and every master they reach are copied into --to where it lacks them (an equal one is reused, a different one refuses the run), then this board\'s instances and nested <dc-use> draw from the library. Never deletes a local master; --dry-run first')
+    .requiredOption('--to <library>', 'The library board\'s slug (a design board: design init <library> --preset none)')
+    .option('--dry-run', 'Print what would move, match or conflict, and what would change; write nothing')
+    .option('--lang <en|tr>', 'A new library section\'s title language (default: the library\'s titles, else en)')
+    .option('--shot', 'Photograph the changed sections of this board after the write')
+    .option('--out <dir>', 'Where --shot writes')
+    .option('--json', 'Machine-readable output')
+    .action(h.run(async (slug: string, names: string[], opts: { to: string; dryRun?: boolean; lang?: string } & ShotOpts) => {
+      const lib = opts.to;
+      if (!parseRef(`${lib}/x`)) throw new WhiteboardValidationError(`--to names a board slug (got '${lib}')`);
+      for (const n of names) if (!parseRef(n) || parseRef(n)!.lib) throw new WhiteboardValidationError(`'${n}' is not a master name of ${slug}`);
+      // Both boards may be written (D10): a board agent relinks only into a library it may write.
+      h.assertBoardInScope(slug);
+      h.assertBoardInScope(lib);
+      const root = ensureContextRoot();
+      const lang = optionalLang(opts.lang);
+      const { board } = readWhiteboard(root, slug);
+      assertMarked(board, slug);
+      const libRead = readWhiteboard(root, lib);
+      assertMarked(libRead.board, lib);
+      // The comparison is read and computed outside every lock (D15); each write re-checks under its own.
+      const plan = relinkPlan(board, slug, names, lib, boardDesignOf(libRead.board.elements, null, lib));
+      // After the write, the closure is reported as planned (copy/reuse before the copy), the counts as done.
+      const report = (p: RelinkPlan, done = false): string[] => [
+        `${chalk.bold(`${slug} → ${lib}`)}: ${plan.closure.length} master${plan.closure.length === 1 ? '' : 's'}`,
+        ...plan.closure.map((r) => `  ${r.class === 'absent' ? chalk.green(done ? 'copied  ' : 'copy    ') : r.class === 'equal' ? chalk.dim('reuse   ') : chalk.red('conflict')} ${r.name}`),
+        `  ${p.instances.length} instance${p.instances.length === 1 ? '' : 's'} and ${p.masters.length} master${p.masters.length === 1 ? '' : 's'} (${p.masters.join(', ') || 'none'}) ${done ? 'now draw' : 'would draw'} from ${lib}`,
+        ...p.refused.map((r) => chalk.red(`  refused: ${r}`)),
+      ];
+      if (opts.dryRun || plan.refused.length) {
+        if (opts.json) console.log(JSON.stringify({ dryRun: !!opts.dryRun, ...plan }, null, 2));
+        else for (const l of report(plan)) console.log(l);
+        if (plan.refused.length) throw new WhiteboardValidationError(`relink refused (${plan.refused.length}); nothing was written`);
+        if (!opts.json) console.log(chalk.dim(`  Dry run: nothing written. Run it again without --dry-run.`));
+        return;
+      }
+      // Write 1: the library gains what it lacks (a failure here leaves the board as it was).
+      let added: string[] = [];
+      if (plan.closure.some((r) => r.class === 'absent')) {
+        const from = boardDesignOf(board.elements, null, slug);
+        const resLib = await mutateWhiteboard(root, lib, (b) => {
+          assertMarked(b, lib);
+          added = relinkAddToLibrary(b, from, plan, lang);
+        });
+        h.noteOwnWrite(root, lib, resLib, []);
+      }
+      // Write 2: the board re-pointed, from its state under the lock (a rerun after a failure here finishes it).
+      const libNow = boardDesignOf(readWhiteboard(root, lib).board.elements, null, lib);
+      let changed: string[] = [];
+      let final: RelinkPlan = plan;
+      const res = await mutateWhiteboard(root, slug, (b) => {
+        assertMarked(b, slug);
+        final = relinkPlan(b, slug, names, lib, libNow);
+        changed = relinkBoard(b, slug, final);
+      });
+      h.noteOwnWrite(root, slug, res, changed);
+      const lines = [
+        ...report(final, true),
+        chalk.green('✓') + ` Relinked ${slug} to ${lib}: ${added.length} master${added.length === 1 ? '' : 's'} copied${added.length ? ` (${added.join(', ')})` : ''}, ${changed.length} card${changed.length === 1 ? '' : 's'} re-pointed`,
+        chalk.dim(`  The local copies stay. Check design list ${slug}, then remove them (whiteboard remove ${slug} <ids>).`),
+      ];
+      await finishWrite(h, root, slug, { ids: changed }, opts, { lib, added, changed, closure: final.closure }, lines);
+    }));
+
   // --- pick ---
   design.command('pick <slug> <comment>')
     .description('Which part of a design card a comment\'s pin sits on: the master chain under it (e.g. screen > week-grid > lesson-card/done) and a marked crop')
@@ -503,7 +704,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       if (!el) throw new WhiteboardValidationError(`comment ${commentId} rode on ${c.elementId}, which is no longer on the board`);
       const role = designRoleOf(el);
       if (!role) throw new WhiteboardValidationError(`comment ${commentId} is on ${el.id}, which is not a design card (pick works on themes, masters and instances)`);
-      const d = boardDesignOf(board.elements);
+      const d = designWithLibraries(root, board, slug);
       const page = designPageOf(d, el, PRESET_FALLBACK)!;
       const w = typeof el.width === 'number' ? el.width : 0;
       const hgt = typeof el.height === 'number' ? el.height : 0;
@@ -517,22 +718,34 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         return;
       }
       const lay = designLayout(page.size, designBodyBox({ width: w, height: hgt }, !!page.ux));
-      const use = role === 'use' ? ((el.customData as { dc: { use: { master: string } } }).dc.use) : { master: (el.customData as { dc: { master: { name: string } } }).dc.master.name };
+      const use: DesignUse = role === 'use' ? ((el.customData as { dc: { use: DesignUse } }).dc.use) : { master: (el.customData as { dc: { master: { name: string } } }).dc.master.name };
       try {
         const r = await designShotHooks.pick({ html: designDocument(page), width: lay.w, height: lay.h, x: point.x, y: point.y });
         const dir = shotDir({ ...h }, slug, opts.out);
         const file = join(dir, `pick-${commentId}-${stamp()}.png`);
         writeFileSync(file, r.crop);
-        const inner = r.uses[r.uses.length - 1] ?? page.label;
-        const innerMaster = inner.split('/')[0];
-        const ux = d.masters.get(innerMaster)?.master.ux;
-        if (opts.json) { console.log(JSON.stringify({ ...card, picked: inner, path: r.path, uses: r.uses, point, crop: file, ...(ux ? { ux } : {}) }, null, 2)); return; }
+        // D16: a wrapper's `data-dc-use` is `master[/variant]`, its `data-dc-lib` the library it comes
+        // from. Both are page text (a master's html can carry them itself): only a value that passes the
+        // slug and name rules ever becomes a `design master` line.
+        const named = r.uses.map((u, i) => {
+          const lib = r.libs?.[i] ?? '';
+          return lib && parseRef(`${lib}/${u.split('/')[0]}`) ? `${lib}/${u}` : u;
+        });
+        const inner = named[named.length - 1] ?? page.label;
+        const innerUse = r.uses[r.uses.length - 1];
+        const innerLib = r.libs?.[r.libs.length - 1] ?? '';
+        const innerRef = innerUse !== undefined ? parseRef(innerLib ? `${innerLib}/${innerUse.split('/')[0]}` : innerUse.split('/')[0]) : null;
+        const innerKey = innerRef ? refText(innerRef) : useKey(d, use);
+        const innerMaster = innerRef?.master ?? use.master;
+        const fixOn = innerRef?.lib && innerRef.lib !== slug ? innerRef.lib : (innerRef ? slug : use.lib ?? slug);
+        const ux = masterEntryOf(d, innerKey)?.master.ux;
+        if (opts.json) { console.log(JSON.stringify({ ...card, picked: inner, path: r.path, uses: named, point, crop: file, ...(ux ? { ux } : {}) }, null, 2)); return; }
         console.log(`picked: ${chalk.bold(inner)}`);
-        console.log(`  path: ${r.uses.join(' > ')}`);
+        console.log(`  path: ${named.join(' > ')}`);
         if (r.path.length) console.log(chalk.dim(`  at: ${r.path[r.path.length - 1]}`));
         if (ux) console.log(`  ux: ${ux}`);
         console.log(`  crop: ${file} (read it to confirm what the pin sits on)`);
-        console.log(chalk.dim(`  Fix it at the right level: a token (design token), the master (design master ${slug} ${innerMaster} --file … --shot), or this instance's props (design use … --replace ${el.id}). Then reply in text; never resolve.`));
+        console.log(chalk.dim(`  Fix it at the right level: a token (design token), the master (${fixOn !== slug ? `on its library: design users ${fixOn} ${innerMaster} first, then ` : ''}design master ${fixOn} ${innerMaster} --file … --shot), or this instance's props (design use … --replace ${el.id}). Then reply in text; never resolve.`));
       } catch (err) {
         if (!(err instanceof BoardShotError)) throw err;
         const used = expandUse(d, use).used;

@@ -11,7 +11,8 @@ import { downloadBoardPicture } from '../sleepy/chat/BoardEmbed';
 import { ensureExcalidrawAssetPath } from './LazyWhiteboardCanvas';
 import { READ_EMBEDS } from './WhiteboardReadCanvas';
 import { BoardDesignContext } from './BoardDesignContext';
-import { nextBoardDesign } from './boardDesign';
+import { boardLibraryRefs, nextBoardDesign } from './boardDesign';
+import { useBoardLibraries } from '../../hooks/useBoardLibraries';
 import type { DesignElementLike } from '../../lib/whiteboardDesign';
 import '../core/ExcalidrawCanvas.css';
 import '../core/ExcalidrawPreview.css';
@@ -74,10 +75,11 @@ export function BoardPrint({ slug }: { slug: string }) {
   const allRef = useRef<readonly unknown[]>([]);
   // The design from the WHOLE board: a print of one section (`show` with ids) still resolves its
   // instances against themes and masters drawn elsewhere.
-  const design = useMemo(
-    () => nextBoardDesign(null, (load.kind === 'ready' ? load.elements : []) as readonly DesignElementLike[]),
-    [load],
-  );
+  // A library master's instance draws from its library (L8): the print's settle waits while a
+  // library fetch is in flight (`isFetching`), so `--shot` of a using board shows the masters.
+  const printElements = useMemo(() => (load.kind === 'ready' ? load.elements : []) as readonly DesignElementLike[], [load]);
+  const libs = useBoardLibraries(useMemo(() => boardLibraryRefs(printElements, slug), [printElements, slug]));
+  const design = useMemo(() => nextBoardDesign(null, printElements, libs, slug), [printElements, libs, slug]);
 
   useEffect(() => {
     let cancelled = false;

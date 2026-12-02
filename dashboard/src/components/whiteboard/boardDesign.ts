@@ -9,6 +9,10 @@
  * master card recomputes nothing. An instance's own `use` is not in it: the instance's slot
  * re-renders on its own element change.
  *
+ * Libraries (tasarim-kutuphane, L8): the libraries a board reaches join the signature by their
+ * state and the same content signature of their theme and master cards, so a library edit moves
+ * it and a refetch of the same content does not.
+ *
  * No React, no CSS: root vitest imports this file.
  */
 import {
@@ -16,10 +20,15 @@ import {
   boardDesignOf,
   designPageOf,
   designRoleOf,
+  libraryRefs,
+  masterEntryOf,
+  useKey,
   type BoardDesign,
   type DesignMaster,
   type DesignElementLike,
   type DesignPage,
+  type DesignUse,
+  type LibraryState,
 } from '../../lib/whiteboardDesign';
 
 /** The fallback a board without a theme draws with (the preset light tokens live in the CLI). */
@@ -30,7 +39,14 @@ export interface BoardDesignState {
   design: BoardDesign;
 }
 
+/** The libraries a board reaches, as the app holds them: each state, and one signature for all. */
+export interface BoardLibraries {
+  map: ReadonlyMap<string, LibraryState>;
+  signature: string;
+}
+
 const hashes = new WeakMap<object, string>();
+const refsByDc = new WeakMap<object, readonly string[]>();
 
 /** FNV-1a, 32 bit, as 8 hex chars: short and stable, for a signature only (never security). */
 export function fnv(text: string): string {
@@ -68,37 +84,75 @@ export function designSignature(elements: readonly DesignElementLike[]): string 
   return parts.join('|');
 }
 
+/**
+ * The library slugs a scene references (L8), sorted, as one comma list: cheap enough for every
+ * scene change (each card's refs are read once per `dc` object), so a new instance of a library
+ * master starts that library's fetch even when the design signature does not move.
+ */
+export function boardLibraryRefs(elements: readonly DesignElementLike[], self: string | null): string {
+  const out = new Set<string>();
+  for (const el of elements) {
+    if (el.isDeleted === true) continue;
+    const cd = el.customData as { dc?: unknown } | undefined;
+    const dc = cd && typeof cd === 'object' ? cd.dc : undefined;
+    if (!dc || typeof dc !== 'object') continue;
+    let refs = refsByDc.get(dc);
+    if (!refs) {
+      refs = [...libraryRefs([{ id: el.id, customData: { dc } }], null)];
+      refsByDc.set(dc, refs);
+    }
+    for (const r of refs) if (r !== self) out.add(r);
+  }
+  return [...out].sort().join(',');
+}
+
+/** One library's part of the signature: its state and, when drawn, its content signature. */
+export function librarySignature(state: LibraryState, elements?: readonly DesignElementLike[]): string {
+  if (state.state !== 'ok') return `${state.slug}:${state.state}:${state.name ?? ''}`;
+  return `${state.slug}:ok:${state.name}:${fnv(designSignature(elements ?? []))}`;
+}
+
 /** The next design state: the same object when the signature did not move (so nothing re-renders). */
-export function nextBoardDesign(prev: BoardDesignState | null, elements: readonly DesignElementLike[]): BoardDesignState {
-  const signature = designSignature(elements);
+export function nextBoardDesign(
+  prev: BoardDesignState | null,
+  elements: readonly DesignElementLike[],
+  libs: BoardLibraries | null = null,
+  self: string | null = null,
+): BoardDesignState {
+  const signature = `${designSignature(elements)}#${libs?.signature ?? ''}@${self ?? ''}`;
   if (prev && prev.signature === signature) return prev;
-  return { signature, design: boardDesignOf(elements) };
+  return { signature, design: boardDesignOf(elements, libs?.map ?? null, self) };
 }
 
 /**
  * The S / M / L / XL box of a screen or frame design card (a master or an instance of one with a
  * design size): the preset's width, the height that keeps the design's aspect plus the header.
- * Null for every other card, which takes the preset box as it is.
+ * Null for every other card, which takes the preset box as it is. An instance of a library master
+ * is sized from that master, so `design` (the board's, with its libraries) is passed when known.
  */
 export function designPresetBox(
   elements: readonly DesignElementLike[],
   elementId: string,
   width: number,
+  design?: BoardDesign | null,
 ): { width: number; height: number } | null {
   const el = elements.find((e) => e.id === elementId);
   if (!el) return null;
   const role = designRoleOf(el);
   if (role !== 'master' && role !== 'use') return null;
   const dc = (el.customData as { dc: Record<string, unknown> }).dc;
-  const master = role === 'master'
-    ? (dc.master as DesignMaster)
-    : boardDesignOf(elements).masters.get((dc.use as { master: string }).master)?.master;
+  let master: DesignMaster | undefined;
+  if (role === 'master') master = dc.master as DesignMaster;
+  else {
+    const d = design ?? boardDesignOf(elements);
+    master = masterEntryOf(d, useKey(d, dc.use as DesignUse))?.master;
+  }
   if (!master?.size || (master.level !== 'screen' && master.level !== 'frame')) return null;
   const [w, h] = master.size;
   return { width, height: Math.round((width * h) / w) + DESIGN_HEAD_H };
 }
 
-/** The page one design card draws, from the board's design (its own payload for its role). */
+/** The page one design card draws, from the board's current design (its own payload for its role). */
 export function designPage(design: BoardDesign, elementId: string, dc: Record<string, unknown>): DesignPage | null {
   return designPageOf(design, { id: elementId, customData: { dc } }, NO_THEME_FALLBACK);
 }

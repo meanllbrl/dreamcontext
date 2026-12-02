@@ -336,6 +336,8 @@ export interface PickResult {
   path: string[];
   /** `master/variant` labels along the same chain. */
   uses: string[];
+  /** D16: each wrapper's `data-dc-lib` along the same chain ('' when the master is the board's own). Unchecked page text. */
+  libs?: string[];
   /** A crop around the point, with a marker, PNG. */
   crop: Buffer;
 }
@@ -375,21 +377,21 @@ export async function pickInDesignPage(opts: { html: string; width: number; heig
       await c.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html: opts.html }, sessionId);
       await sleep(120);
       const pt = JSON.stringify({ x: opts.x, y: opts.y });
-      const r = await c.send<{ result?: { value?: { path: string[]; uses: string[] } } }>('Runtime.evaluate', {
-        expression: `(() => { const p = ${pt}; const out = { path: [], uses: [] };
+      const r = await c.send<{ result?: { value?: { path: string[]; uses: string[]; libs: string[] } } }>('Runtime.evaluate', {
+        expression: `(() => { const p = ${pt}; const out = { path: [], uses: [], libs: [] };
           let el = document.elementFromPoint(p.x, p.y);
-          while (el) { if (el.hasAttribute && el.hasAttribute('data-dc-use')) { out.path.unshift(el.getAttribute('data-dc-path') || ''); out.uses.unshift(el.getAttribute('data-dc-use') || ''); } el = el.parentElement; }
+          while (el) { if (el.hasAttribute && el.hasAttribute('data-dc-use')) { out.path.unshift(el.getAttribute('data-dc-path') || ''); out.uses.unshift(el.getAttribute('data-dc-use') || ''); out.libs.unshift(el.getAttribute('data-dc-lib') || ''); } el = el.parentElement; }
           const m = document.createElement('div'); m.setAttribute('style', 'position:fixed;left:' + (p.x - 14) + 'px;top:' + (p.y - 14) + 'px;width:28px;height:28px;border-radius:50%;border:3px solid #e11d48;box-shadow:0 0 0 3px #fff;pointer-events:none;z-index:2147483647');
           document.body.appendChild(m); return out; })()`,
         returnByValue: true,
       }, sessionId);
-      const found = r.result?.value ?? { path: [], uses: [] };
+      const found = r.result?.value ?? { path: [], uses: [], libs: [] };
       const cw = Math.min(w, 520);
       const ch = Math.min(h, 360);
       const cx = Math.max(0, Math.min(w - cw, opts.x - cw / 2));
       const cy = Math.max(0, Math.min(h - ch, opts.y - ch / 2));
       const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: cx, y: cy, width: cw, height: ch, scale: 1 } }, sessionId);
-      return { path: found.path, uses: found.uses, crop: Buffer.from(shot.data, 'base64') };
+      return { path: found.path, uses: found.uses, libs: Array.isArray(found.libs) ? found.libs : [], crop: Buffer.from(shot.data, 'base64') };
     };
     return await Promise.race([run(), startFail]);
   } finally {
