@@ -376,3 +376,10 @@ describe('composerBodyHeight — extra lines for a chip (the board box)', () => 
     expect(composerBodyHeight(base({ extraLines: 0 }))).toBe(composerBodyHeight(base()));
   });
 });
+
+describe('composerHeightBounds — minLines (the board box rests at one line)', () => {
+  it('one line rests one line shorter than the chat default', () => {
+    const i = { lineHeight: LINE, fieldChrome: 8, chromeHeight: 8, paneHeight: 2000 };
+    expect(Math.abs(composerHeightBounds(i).min - composerHeightBounds({ ...i, minLines: 1 }).min - LINE)).toBeLessThanOrEqual(1);
+  });
+});

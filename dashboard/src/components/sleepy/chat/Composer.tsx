@@ -412,9 +412,6 @@ function ChatBrowserButton() {
   );
 }
 
-/** Extra lines the board's writing box opens while a chip is in it (owner 28 Nov: two or three). */
-const CHIP_EXTRA_LINES = 2;
-
 export function Composer({
   session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected,
   quote, onClearQuote, permissionMode = 'auto', projectPermissionMode,
@@ -1273,8 +1270,6 @@ export function Composer({
 
   const quietRefsRef = useRef(quietRefs);
   quietRefsRef.current = quietRefs;
-  const chipsRef = useRef(false);
-  chipsRef.current = parseRefTokens(draft).length > 0;
   /** The pane whose half-height is the ceiling. `||`, not `??`: a pane parked in the
    *  surface's detached garage measures 0, which is not a ceiling — it is "unknown yet". */
   const paneHeight = () => {
@@ -1321,7 +1316,7 @@ export function Composer({
       chromeHeight: bodyChrome(body, row),
       paneHeight: paneHeight(),
       draggedHeight: draggedRef.current,
-      extraLines: quietRefsRef.current && chipsRef.current ? CHIP_EXTRA_LINES : 0,
+      minLines: quietRefsRef.current ? 1 : undefined,
     });
     if (next === appliedRef.current) return;
     appliedRef.current = next;
@@ -1460,6 +1455,7 @@ export function Composer({
     const { lineHeight, fieldChrome } = fieldMetrics(ta);
     const { min, ceiling } = composerHeightBounds({
       lineHeight, fieldChrome, chromeHeight: bodyChrome(body, row), paneHeight: paneHeight(),
+      minLines: quietRefs ? 1 : undefined,
     });
     const step = (d: number) => setDraggedH((h) => Math.min(ceiling, Math.max(min, (h ?? bodyHeight ?? min) + d)));
     if (e.key === 'ArrowUp') { e.preventDefault(); step(16); }

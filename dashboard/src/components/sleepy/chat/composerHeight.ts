@@ -57,15 +57,17 @@ export interface ComposerHeightInput {
   /** Lines the box opens up on top of its content while a chip stands in the draft (the board's
    *  writing box: the chip and the words both show). 0 or absent: the usual rule. */
   extraLines?: number;
+  /** Lines the box rests at; absent: COMPOSER_MIN_LINES. The board's box rests at one. */
+  minLines?: number;
 }
 
 /** The two bounds every caller needs alongside the applied height (the drag handle clamps
  *  its own live feedback to them). */
 export function composerHeightBounds(
-  i: Pick<ComposerHeightInput, 'lineHeight' | 'fieldChrome' | 'chromeHeight' | 'paneHeight'>,
+  i: Pick<ComposerHeightInput, 'lineHeight' | 'fieldChrome' | 'chromeHeight' | 'paneHeight' | 'minLines'>,
 ): { min: number; ceiling: number } {
   const lh = i.lineHeight > 0 ? i.lineHeight : 0;
-  const min = Math.round(lh * COMPOSER_MIN_LINES + i.fieldChrome + i.chromeHeight);
+  const min = Math.round(lh * (i.minLines ?? COMPOSER_MIN_LINES) + i.fieldChrome + i.chromeHeight);
   // `max(min, …)`: a pane too short to give the composer half of itself still owes it its
   // minimum — a zero-height field is not a smaller composer, it is a broken one.
   const ceiling = Math.max(min, Math.round(i.paneHeight * COMPOSER_PANE_FRACTION));
@@ -169,7 +171,9 @@ export function measureBodyChrome(body: HTMLElement, fieldRow: HTMLElement): num
   const gap = px(cs.rowGap) || px(cs.gap);
   const kids = Array.from(body.children) as HTMLElement[];
   let extra = px(cs.paddingTop) + px(cs.paddingBottom);
-  kids.forEach((kid, idx) => {
+  // Out-of-flow kids (the screen-reader mirror of the chips) take no room and no flex gap.
+  const flow = kids.filter((kid) => kid === fieldRow || getComputedStyle(kid).position !== 'absolute');
+  flow.forEach((kid, idx) => {
     if (idx > 0) extra += gap;
     if (kid !== fieldRow) extra += kid.offsetHeight;
   });
