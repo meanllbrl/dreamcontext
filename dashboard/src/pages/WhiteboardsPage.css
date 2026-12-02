@@ -34,11 +34,32 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-wrap: wrap;
   max-width: min(40%, 320px);
   pointer-events: none;
 }
 
 .wbp-float-left > * { pointer-events: auto; }
+
+/* Design libraries (L8): beside the title when they fit, under it when not. */
+.wbp-lib-pills { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; }
+.wbp-lib-pill {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-accent) 10%, var(--color-bg));
+  color: var(--color-accent-ink);
+  font: inherit;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wbp-lib-pill--link { cursor: pointer; }
+.wbp-lib-pill--link:hover:not(:disabled) { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-bg)); }
+.wbp-lib-pill--link:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 
 /* Excalidraw's top row is a grid whose cells take clicks; below 1536 px its first cell stretches
    across the whole first column, an invisible box over the toggle and name above (review r3).

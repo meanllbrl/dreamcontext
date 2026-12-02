@@ -16,6 +16,8 @@ import {
   POLL_INTERVAL_MS, WhiteboardSaveLoop, fitWhenReady, reasonOf, type SaveState, type SceneResponse,
 } from './whiteboardSaveLoop';
 import { DeltaSaver } from './whiteboardDelta';
+import { syncLibraryRevs, takeMasterFocus } from './boardLibraryRecords';
+import { designRoleOf } from '../lib/whiteboardDesign';
 
 /** One row of `GET /api/whiteboards` (mirrors `WhiteboardSummary` in src/lib/whiteboards/store.ts). */
 export interface WhiteboardSummary {
@@ -489,8 +491,10 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         return res;
       },
       getRev: async () => {
-        const res = await api.get<{ rev: string; bytes?: number; boards?: string[]; commentsRev?: string }>(`${url}/rev`);
+        const res = await api.get<{ rev: string; bytes?: number; boards?: string[]; commentsRev?: string; libs?: Record<string, string> }>(`${url}/rev`);
         if (typeof res.bytes === 'number') setBytes(res.bytes);
+        // A design library this board uses changed (edited, trashed, restored): that one refetches.
+        syncLibraryRevs(qc, vault, res.libs);
         // Comments changed elsewhere (the CLI, an agent, a teammate): the pins follow.
         noteCommentsRev(qc, slug, res.commentsRev);
         // A board deleted or made elsewhere: the list (tabs, All boards, explorer) follows now,
@@ -590,6 +594,17 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         // Back where the owner left this board; else fit a big board, and centre a small one
         // at 100% rather than blowing one card up to 30x.
         fit: () => {
+          // Opened from a library link ("UI Kit ›"): show that master, not where the board was left.
+          const focus = takeMasterFocus(vaultRef.current, slug);
+          const target = focus ? x.getSceneElements().find((el) => {
+            const dc = (el.customData as { dc?: { master?: { name?: unknown } } } | undefined)?.dc;
+            return designRoleOf(el) === 'master' && dc?.master?.name === focus;
+          }) : undefined;
+          if (target) {
+            x.scrollToContent([target], { fitToViewport: true, viewportZoomFactor: 0.8, maxZoom: 1, minZoom: 0.1, animate: false, canvasOffsets: FIT_INSETS });
+            x.updateScene({ appState: { selectedElementIds: { [target.id]: true } } as never });
+            return;
+          }
           const saved = vaultRef.current ? readViewport(vaultRef.current, slug) : null;
           const st = x.getAppState();
           if (saved && viewportShowsAny(saved, st.width, st.height, x.getSceneElements())) {
