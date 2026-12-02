@@ -536,9 +536,9 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       'His Agenda card is YOUR notepad, never a list of children: a few',
       // 2026-11-27 (ajanda-bayat-bekleyen + ajanda-baglar merged): the note-add bullet, three rows.
       '- `super note add now "<what you are doing>"` (`--for <child>`; `delegate` opens a job\'s',
-      '  line itself: Done when it ends), `add waiting "<what you need from him>"`. A line',
+      '  line itself; its job ending is not his outcome), `add waiting "<what you need from him>"`. A line',
       '  takes his message only by `--origin <ref>` or its job;',
-      '  `super note done <id>` when it finished or he gave it, `drop <id>` when it no longer holds.',
+      '  `super note done <id>` when it finished for him or he gave it, `drop <id>` when it no longer holds.',
       '  His open questions show there by themselves.',
       // rev 61 (2026-11-26, ajanda-bayat-bekleyen): Waiting is only what blocks a job; try-later notes go in the build hand-off.
       '- Waiting is only what blocks a job until he acts; a "try it once installed" note goes in the',

@@ -3,10 +3,15 @@
  * finished before noon and its Now line stayed until he asked). Two structural rules, pure, run
  * on every write of the record (`writeSuper`) and when an event batch is written:
  *
- * - A line linked to a job (`for`: a child's session id) FOLLOWS that job while it is the
- *   server's to move: Done once the job is done, ended or gone (`by: 'auto'`, `why`), back to
- *   Now when the job works again. A line the owner moved by hand (`by: 'owner'`) is never moved
- *   by the server again; a line the super moved itself (`note done`) is its own.
+ * - A line linked to a job (`for`: a child's session id) is NEVER closed by its job ending
+ *   (2026-12-02, a teammate: "bu aradaki iş bitmedi daha aslında bitmiş gibi kapatıyo"; "put the
+ *   pictures on this Mac" went to Done when its job ended, the pictures not there yet). A job
+ *   ending is not the owner's outcome: the line stays in Now, marked (`by: 'auto'`, `why`), and
+ *   the super is told once to close it (`note done`) or keep it (`note keep`, which unlinks it:
+ *   the work goes on past that job). Left alone, it folds stale like a jobless line. The mark
+ *   goes when the job works again. A line the owner moved by hand (`by: 'owner'`) is never moved
+ *   by the server again; a line the super moved itself (`note done`) is its own. A Done line
+ *   closed by an older build (`section: 'done'`, `by: 'auto'`) still comes back with its job.
  * - A Now line with NO job behind it that has not changed for PAD_STALE_MS is stale: the card
  *   folds it (nothing is deleted, the owner closes it there), `super state` flags it and the super
  *   is told ONCE to keep or close it.
@@ -97,6 +102,15 @@ export function padJobOver(s: Pick<SuperState, 'children'>, sid: string): PadAut
   return null;
 }
 
+/** The super keeps or restages a line whose job is over: the work goes on past that job, so the
+ *  line is no longer tied to it (else the next write would mark it again and tell it again). Only
+ *  a Now line: a Waiting or Done line is never marked. A line whose job still runs keeps its link. Pure. */
+export function unlinkIfJobOver<T extends Pick<SuperPadItem, 'section' | 'for' | 'then'>>(s: Pick<SuperState, 'children'>, p: T): T {
+  if (p.section !== 'now' || !p.for || !padJobOver(s, p.for)) return p;
+  const { for: _f, then: _t, ...rest } = p;
+  return rest as T;
+}
+
 /** The start of `now`'s day, local time (the owner's day, on his machine). */
 export function padDayStart(now: number): number {
   const d = new Date(now);
@@ -124,7 +138,9 @@ export function padAwaitsOwner(p: Pick<SuperPadItem, 'section' | 'at' | 'author'
 export function padStale(p: SuperPadItem, now: number): boolean {
   if (padUnconfirmed(p, now)) return true;
   if (ownerLine(p)) return false;
-  if (p.for && p.by !== 'owner') return false;
+  // A job keeps its line true only while it runs: once it ended (`by: 'auto'`) or the owner put
+  // the line back, nothing moves it by itself.
+  if (p.for && p.by !== 'owner' && p.by !== 'auto') return false;
   if (now - p.at < PAD_STALE_MS) return false;
   return p.section === 'now';
 }
@@ -139,7 +155,8 @@ export function padRolledOff(p: SuperPadItem, now: number): boolean {
  *  starting again) is not, so a closed line never flips back and forth. */
 const WORKS = new Set(['working', 'asking', 'waiting', 'stuck']);
 
-/** Move linked lines with their jobs and drop an earlier day's Done lines. Mutates `s`; true
+/** Mark linked lines whose job ended (they stay where they are), move Waiting-after-the-job lines,
+ *  and drop an earlier day's Done lines. Mutates `s`; true
  *  when the pad changed. */
 export function settlePad(s: SuperState, now = Date.now()): boolean {
   const pad = s.pad;
@@ -147,6 +164,7 @@ export function settlePad(s: SuperState, now = Date.now()): boolean {
   const stay: SuperPadItem[] = [];
   const moved: SuperPadItem[] = [];
   let dropped = false;
+  let marked = false;
   for (const p of pad) {
     if (padRolledOff(p, now)) { dropped = true; continue; }
     if (!p.for || p.by === 'owner' || ownerLine(p)) { stay.push(p); continue; }
@@ -159,10 +177,17 @@ export function settlePad(s: SuperState, now = Date.now()): boolean {
       // Its job works again: the line waits on the job again, not on him.
       const { by: _b, why: _w, toldAt: _t, ...rest } = p;
       moved.push({ ...rest, section: 'now', at: now });
-    } else if (p.section === 'now' && over) {
-      // Done goes to the end of the pad (the newest finished line), stamped now, like `note done`.
+    } else if (p.section === 'now' && over && p.by !== 'auto') {
+      // Its job ended: the line STAYS in Now, marked, stamped now (its stale clock starts here).
+      // Only the super, who knows whether the owner's outcome is reached, closes it.
       const { toldAt: _t, ...rest } = p;
-      moved.push({ ...rest, section: 'done', at: now, by: 'auto', why: over });
+      stay.push({ ...rest, at: now, by: 'auto', why: over });
+      marked = true;
+    } else if (p.section === 'now' && p.by === 'auto' && !over && WORKS.has(s.children[p.for]?.row ?? '')) {
+      // Its job works again: the mark goes, the line is the job's again.
+      const { by: _b, why: _w, toldAt: _t, ...rest } = p;
+      stay.push({ ...rest, at: now });
+      marked = true;
     } else if (p.section === 'done' && p.by === 'auto' && !over && WORKS.has(s.children[p.for]?.row ?? '')) {
       // Its job works again (the super sent it more): the line is true in Now again.
       const { by: _b, why: _w, toldAt: _t, ...rest } = p;
@@ -171,7 +196,7 @@ export function settlePad(s: SuperState, now = Date.now()): boolean {
       stay.push(p);
     }
   }
-  if (!moved.length && !dropped) return false;
+  if (!moved.length && !dropped && !marked) return false;
   s.pad = [...stay, ...moved];
   return true;
 }
@@ -188,6 +213,9 @@ export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines
     const told = p.toldAt !== undefined && p.toldAt >= p.at && (!padUnconfirmed(p, now) || p.toldAt >= padDayStart(now));
     if (p.by === 'auto' && p.section === 'waiting' && p.then === 'waiting' && !padUnconfirmed(p, now) && !told) {
       lines.push(`- note=${p.id} moved Now -> Waiting by itself: its job (child=${p.for}) is ${p.why}, so it now waits on him. Line: "${p.text}"`);
+      ids.push(p.id);
+    } else if (p.by === 'auto' && p.section === 'now' && !told) {
+      lines.push(`- note=${p.id}: its job (child=${p.for}) is ${p.why}, and the line stays in Now: a job ending is not his outcome. Reached what the line says, checked where he would see it (e.g. the files really on his Mac)? \`dreamcontext super note done ${p.id}\`. Not yet? \`dreamcontext super note keep ${p.id}\` (it stays, no longer tied to that job). Line: "${p.text}"`);
       ids.push(p.id);
     } else if (p.by === 'auto' && p.section === 'done' && !told) {
       lines.push(p.why === 'answered'
@@ -207,7 +235,7 @@ export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines
     lines: [
       '[agenda] The owner reads these lines on his agenda card:',
       ...lines,
-      'For each: a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); a line moved to Waiting by itself: keep it only if what its job brought really needs him now, else `super note done <id>`; a Waiting line: keep it only if he must do it NOW and work stops until he does; a "try it later / once installed" note is no Waiting line (`drop <id>`, it goes into the message that hands him that build); one that is over or that he did → `super note done <id>` (or `drop <id>`). No text to the owner for this.',
+      'For each: a line whose job ended → done only once what it says is really reached for him, else keep it; a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); a line moved to Waiting by itself: keep it only if what its job brought really needs him now, else `super note done <id>`; a Waiting line: keep it only if he must do it NOW and work stops until he does; a "try it later / once installed" note is no Waiting line (`drop <id>`, it goes into the message that hands him that build); one that is over or that he did → `super note done <id>` (or `drop <id>`). No text to the owner for this.',
     ],
     ids,
   };
