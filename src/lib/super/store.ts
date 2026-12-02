@@ -1657,6 +1657,8 @@ interface IndexEntry {
   firstReads: Set<string>;
   /** First-read children that run right now (not ended, row working/asking/waiting; C16). */
   firstReadsRunning: Set<string>;
+  /** Children started with `delegate --job sleep` (live or ended). */
+  sleeps: Set<string>;
   notes: Map<string, SuperNote>;
 }
 
@@ -1695,6 +1697,7 @@ function indexState(key: string, state: SuperState): void {
     ended: new Set(Object.keys(state.children).filter((k) => state.children[k].endedAt !== undefined)),
     worktrees: new Map(Object.keys(state.children).flatMap((k) => { const w = state.children[k].worktree; return w ? [[k, w] as [string, string]] : []; })),
     firstReads: new Set(Object.keys(state.children).filter((k) => state.children[k].firstRead === true)),
+    sleeps: new Set(Object.keys(state.children).filter((k) => state.children[k].sleep === true)),
     firstReadsRunning: new Set(Object.keys(state.children).filter((k) => {
       const c = state.children[k];
       return c.firstRead === true && c.endedAt === undefined && (c.row === 'working' || c.row === 'asking' || c.row === 'waiting');
@@ -1833,6 +1836,13 @@ export function superOfChild(sessionId: string): SuperRef | null {
 export function superFirstReadRunning(sessionId: string): boolean {
   if (!sessionId) return false;
   for (const e of index.values()) if (e.session === sessionId && e.firstReadsRunning.size > 0) return true;
+  return false;
+}
+
+/** Is `sessionId` a child some super record marks as a sleep job? Live or ended; no disk access. */
+export function isSleepChild(sessionId: string): boolean {
+  if (!sessionId) return false;
+  for (const e of index.values()) if (e.sleeps.has(sessionId)) return true;
   return false;
 }
 

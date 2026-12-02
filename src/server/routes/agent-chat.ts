@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { appendOpenLog } from '../../lib/window-open-log.js';
-import { claimDelegatedChild } from '../../lib/super/start-claim.js';
+import { claimDelegatedChild, delegatedChildIsSleep } from '../../lib/super/start-claim.js';
+import { SPAWN_PROFILE_ENV, SPAWN_SESSION_ENV } from '../../lib/spawn-profile.js';
 import {
   BRIDGE_TOOLS, HEADLESS_ENVELOPES, NO_ANTIGRAVITY_GATE, SURFACE_ENV, antigravityGateGap, capRuns, capability, defaultToolId, encodeSurfaceSpec, getAdapter,
   policyForSpec, registerChatArgv, sanitizeTool, type AgentAdapter, type BridgeToolId as ToolId, type CapState, type ChatProcess, type SurfaceSpec,
@@ -49,7 +50,7 @@ import { advanceHandoffRun, failHandoffRun, handoffProgressFrame, type HandoffRu
 import { safeChildPath } from '../safe-path.js';
 import { sessionWorktreeRoot } from '../session-worktree.js';
 import { resolveChatReference, isInside } from '../chat-reference-path.js';
-import { CHAT_SURFACE_BRIEFING, SUPER_CHILD_BRIEFING, chatSurfaceReferenceReadRule, superChildSurfaceBriefing, writeChatSurfaceReference } from '../chat-surface.js';
+import { CHAT_SURFACE_BRIEFING, SUPER_CHILD_BRIEFING, SUPER_CHILD_BRIEFING_LEAN, chatSurfaceReferenceReadRule, superChildSurfaceBriefing, writeChatSurfaceReference } from '../chat-surface.js';
 import { CardFeedbackTracker, endedClean, feedbackTurn } from '../card-feedback.js';
 import { onUndelivered, takeUndelivered, undeliveredNote } from '../../lib/super/undelivered.js';
 import { recordAgentSession, recordStageHomeSession } from '../../lib/local-store.js';
@@ -160,7 +161,7 @@ import { levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agen
 import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
-import { isFirstReadChild, superFirstReadRunning } from '../../lib/super/store.js';
+import { isFirstReadChild, isSleepChild, superFirstReadRunning } from '../../lib/super/store.js';
 import { crewBridgeMode, crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
 import { ordinaryWorkAllows, ordinaryWorkMode } from '../../lib/super/ordinary-work.js';
 import { clearSuperNote, delegatedChildMcp, handedOverChildRoot, isHandedOverChild, keyOfRef, mainRootOf, memberOfSuperId, peekSuperNote, readSuperState, setPhoneHoldsProbe, superEntry, superIdOfMember, superIndex, superOfChild, superOfEnded, superOfSession } from '../../lib/super/store.js';
@@ -571,6 +572,41 @@ export function superAllowedTools(isSuper: boolean, bypass: boolean): string[] {
  * that was inside native plan mode before the upgrade may hit one ExitPlanMode tool error on
  * resume and recover. Cron and RemoteTrigger stay: /loop and /schedule are user-typed skills.
  */
+/**
+ * What a Super's delegated child of kind `child` goes without (plan baslangic-baglami D2): its
+ * surface forbids `ListAgents` (peers never include its Super), `ScheduleWakeup` is `/loop`'s, and
+ * `Workflow` needs the owner's own opt-in. Measured 1 Dec 2026: ~4.4k tokens of tool schemas on
+ * every call. Constant, so every such child shares one cached prefix.
+ */
+export const CHILD_DENIED_TOOLS = ['ListAgents', 'ScheduleWakeup', 'Workflow'] as const;
+
+/**
+ * The kind of session a spawn opens (plan baslangic-baglami D1, C1): `child` only for a Super's
+ * delegated child (`site === 'child'`) on the Claude engine that is not the first read and not a
+ * sleep job; everything else is `owner`, today's spawn. Decided from server-held facts only.
+ */
+export type SpawnProfile = 'child' | 'owner';
+export function spawnProfileFor(o: {
+  isSuper: boolean; agent: boolean; leanMcp: boolean; app: boolean;
+  firstRead: boolean; sleep: boolean; bridge: boolean; adapter: boolean;
+}): SpawnProfile {
+  const site = !o.isSuper && !o.agent && o.leanMcp && !o.app;
+  return site && !o.firstRead && !o.sleep && !o.bridge && !o.adapter ? 'child' : 'owner';
+}
+
+
+/**
+ * The two env values of a spawn: a `child` with the id Claude really gets (`--resume X` or
+ * `--session-id X`) carries both; anything else, including a child with no id on its argv, sets
+ * both to '' (ALWAYS set: a child process would otherwise inherit the server's own).
+ */
+export function spawnProfileEnv(profile: SpawnProfile, idArg: readonly string[]): Record<string, string> {
+  const id = idArg.length === 2 && (idArg[0] === '--resume' || idArg[0] === '--session-id') ? idArg[1] ?? '' : '';
+  return profile === 'child' && id
+    ? { [SPAWN_PROFILE_ENV]: 'child', [SPAWN_SESSION_ENV]: id }
+    : { [SPAWN_PROFILE_ENV]: '', [SPAWN_SESSION_ENV]: '' };
+}
+
 export function chatDeniedToolArgs(scopedCard: boolean, also: readonly string[] = []): string[] {
   return scopedCard ? [] : ['--disallowedTools', ['EnterPlanMode,ExitPlanMode', ...also].join(',')];
 }
@@ -852,6 +888,8 @@ export interface ChatSpecExtra {
   assistantAutonomy?: Autonomy;
   /** A board-only card: no chat denies, no MCP. */
   scopedCard?: boolean;
+  /** `child`: a Super's delegated child (spawnProfileFor); its denies add CHILD_DENIED_TOOLS. */
+  spawnProfile?: SpawnProfile;
 }
 
 /**
@@ -875,7 +913,7 @@ export function chatPermissionParts(spec: SurfaceSpec): ChatPermissionParts {
     addDirs: [...(spec.addDirs ?? [])],
     assistantTools: x.assistantAutonomy ? assistantAllowedTools(x.assistantAutonomy) : [],
     superTools: superAllowedTools(spec.isSuper === true, paneBypass),
-    deniedArgs: chatDeniedToolArgs(x.scopedCard === true, app?.denied),
+    deniedArgs: chatDeniedToolArgs(x.scopedCard === true, [...(app?.denied ?? []), ...(x.spawnProfile === 'child' ? CHILD_DENIED_TOOLS : [])]),
     assistantSettingArgs: assistantSettingArgs(!!x.assistantAutonomy),
   };
 }
@@ -2391,6 +2429,9 @@ interface ChatSpawnOpts {
   /** The project's first read (plan ilk-acilis C15a): `auto`, `--strict-mcp-config` with no
    *  project `.mcp.json`, no lean servers and no browser override; never switched to bypass. */
   firstRead?: boolean;
+  /** A `delegate --job sleep` child (headless-child.ts passes the job's or the record's fact). The
+   *  window's spawn reads the same fact from the pending claim or the super index. */
+  sleep?: boolean;
   /** The Super's claude.ai connectors it already restarted for in this conversation (`followMcpDrift`):
    *  a successor that still lacks one never restarts for it again (end review r1: no restart loop). */
   mcpFollowed?: string[];
@@ -2666,6 +2707,16 @@ export function startChatSession(
   /** P4: a registered tool whose adapter brings its own chat child, or null (read again at every
    *  respawn: an adapter gone since the upgrade refuses below, never falls back to Claude). */
   const chatAdapter = opts.adapterTool ? chatAdapterOf(opts.adapterTool) : null;
+  /** The session's kind (plan baslangic-baglami D1), decided once here from server-held facts, so a
+   *  successor spawn (`...opts`) decides the same. The sleep fact: the headless start's option, the
+   *  pending delegate claim (a window's fresh spawn, a reattach before the record lands), or the
+   *  super index (a resume). An absent fact counts as not sleep. */
+  const sleepChild = opts.sleep === true
+    || [opts.sessionId, opts.resumeId].some((id) => !!id && (isSleepChild(id) || delegatedChildIsSleep(id)));
+  const spawnProfile = spawnProfileFor({
+    isSuper, agent: !!opts.agent, leanMcp: !!opts.leanMcp, app: !!app,
+    firstRead: opts.firstRead === true, sleep: sleepChild, bridge: !!bridgeTool, adapter: !!chatAdapter,
+  });
   try { pruneToolHandoffSeeds(join(projectRoot, '_dream_context')); } catch { /* the next chat tries again */ }
   const assistantConfig = isAssistant ? (readAssistantConfig() ?? DEFAULT_ASSISTANT_CONFIG) : null;
 
@@ -3071,7 +3122,7 @@ export function startChatSession(
   // A Codex or Antigravity pane never gets the `--agents` definitions, so it is not told about them
   // either (docs/tool-parity.md: the AI Team as sub-agents is Claude-only for now).
   if (!isAssistant && !card && !scopedCard && !isSuper && !bridgeTool && !app?.own) {
-    try { subagents = chatSpawnRoster(contextRoot, { exclude: opts.agent ?? app?.member ?? undefined, routing: teamRouting }); } catch { subagents = null; }
+    try { subagents = chatSpawnRoster(contextRoot, { exclude: opts.agent ?? app?.member ?? undefined, routing: teamRouting, ...(spawnProfile === 'child' ? { ruleOnly: true } : {}) }); } catch { subagents = null; }
   }
   // The Super's `## Your AI Team` ('' without a team; a failed read costs the block, never the spawn).
   let superTeamBlock = '';
@@ -3157,7 +3208,7 @@ export function startChatSession(
     // needs more (measured ~8k tokens less on every call). No reference file: the full text.
     const childReference = !app && opts.leanMcp ? writeChatSurfaceReference() : null;
     const surface = app ? `${CHAT_SURFACE_BRIEFING}\n${appChatBriefing(app)}`
-      : opts.leanMcp ? `${childReference ? superChildSurfaceBriefing(childReference) : CHAT_SURFACE_BRIEFING}\n${SUPER_CHILD_BRIEFING}${leanMcpOffer ? `\n${leanMcpOffer}` : ''}`
+      : opts.leanMcp ? `${childReference ? superChildSurfaceBriefing(childReference) : CHAT_SURFACE_BRIEFING}\n${spawnProfile === 'child' ? SUPER_CHILD_BRIEFING_LEAN : SUPER_CHILD_BRIEFING}${leanMcpOffer ? `\n${leanMcpOffer}` : ''}`
         : CHAT_SURFACE_BRIEFING;
     const briefing = modeBrief ? `${surface}\n${modeBrief}` : surface;
     writeFileSync(brief, briefing, { encoding: 'utf-8', mode: 0o600 });
@@ -3330,6 +3381,7 @@ export function startChatSession(
       ...(app ? { app: { permissionMode: app.permissionMode, allowed: app.allowed, settingSources: app.settingSources, denied: app.denied } } : {}),
       ...(assistantConfig ? { assistantAutonomy: assistantConfig.autonomy } : {}),
       ...(scopedCard ? { scopedCard: true } : {}),
+      ...(spawnProfile === 'child' ? { spawnProfile } : {}),
     } satisfies ChatSpecExtra,
   };
   // The argv's order and every piece are the builder's (`chatChildArgs`); the comments live there.
@@ -3551,7 +3603,7 @@ export function startChatSession(
   const ordinaryWork = superCrewEnv === '1' && !bridgeCommand && !adapterChat && !app && !scopedCard && !card && !isAssistant
     && spawnModeAt >= 0 && ordinaryWorkMode(argv[spawnModeAt + 1]);
   const ordinaryRoots = ordinaryWork ? linkedWritableRoots(projectRoot) : [];
-  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
+  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...spawnProfileEnv(spawnProfile, idArg), ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
   // An app chat's hook and listed verbs call `dreamcontext` with no login-shell PATH behind them.
   if (app) childEnv.PATH = cliAwarePath(childEnv.PATH ?? '');
   // On the app's own Node the CLI lives only in its launcher folder: every chat's hooks need it.

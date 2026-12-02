@@ -1306,7 +1306,29 @@ export interface SnapshotOptions {
    * not this vault's problem to narrate.
    */
   peer?: boolean;
+  /**
+   * `child` (plan baslangic-baglami D4, C4): a Super's delegated child, bound to its own session
+   * by the SessionStart hook. The ladder runs on the full set, then the Super's orientation
+   * sections ({@link CHILD_POINTER_LINES}) each render as one pointer line. Everything else,
+   * the budget note and the over-budget banner are the full render's, byte for byte. Absent or
+   * `full`: today's snapshot.
+   */
+  profile?: 'child' | 'full';
 }
+
+/**
+ * What a delegated child sees instead of the Super's orientation sections: one line each, naming
+ * the command that prints it. Constant text. Recall still indexes every one of them.
+ */
+export const CHILD_POINTER_LINES: Readonly<Record<string, string>> = {
+  tasks: '- Active tasks: not listed for a delegated child (your brief names your task): `dreamcontext tasks list`, `dreamcontext memory recall "<q>" --types task`.\n',
+  bookmarks: '- Bookmarks: `dreamcontext bookmark list`.\n',
+  changelog: '- Recent changelog: `dreamcontext changelog list`.\n',
+  releases: '- Upcoming and latest releases: `_dream_context/core/RELEASES.json`.\n',
+  objectives: '- Objectives: `dreamcontext roadmap`.\n',
+  lab: '- Metrics (Lab): `dreamcontext lab list`, `dreamcontext lab show <slug>`.\n',
+  'peer-mail': '- Peer mail: `dreamcontext peer inbox`.\n',
+};
 
 /**
  * Render the context snapshot and report how the budget ladder resolved it.
@@ -2514,7 +2536,15 @@ export function measureSnapshot(
   // that reads differently per tool is two brains. Only a Claude project without the part hooks
   // fits one hook.
   const singleHook = opts.singleHook === true && hookTool() !== 'codex';
-  const result = applyBudget(sections, budget, {}, { deliveryChars: snapshotFitChars(singleHook) });
+  // A child's profile replaces sections only AFTER the ladder decided on the full set (C4). Claude
+  // only: any other tool's hook (`--format codex|antigravity`) keeps today's text.
+  const childProfile = opts.profile === 'child' && hookTool() === null;
+  const overrides = childProfile
+    ? new Map(sections.filter((s) => Object.hasOwn(CHILD_POINTER_LINES, s.id)).map((s) => [s.id, CHILD_POINTER_LINES[s.id]!] as [string, string]))
+    : undefined;
+  const result = applyBudget(sections, budget, {}, { deliveryChars: snapshotFitChars(singleHook), ...(overrides ? { overrides } : {}) });
+  // The banner below is decided and drawn from the full render, so a child's matches it byte for byte.
+  const fullText = (result.fullText ?? result.text).trim();
   let text = result.text.trim();
 
   // Delivery guard, and ONLY for the band that actually loses content. The
@@ -2528,9 +2558,9 @@ export function measureSnapshot(
   // the banner: "CONTEXT IS INCOMPLETE" over a text that arrived whole is what a Codex chat repeated
   // back as "incomplete/oversized". The budget note still says the ladder ran out.
   const deliveryChars = singleHook ? HOOK_OUTPUT_MAX_CHARS : SNAPSHOT_DELIVERY_CHAR_LIMIT;
-  if (text.length > deliveryChars && hookTool() !== 'codex') {
+  if (fullText.length > deliveryChars && hookTool() !== 'codex') {
     const banner = renderOverBudgetBanner({
-      chars: text.length,
+      chars: fullText.length,
       budgetChars: budget === null ? deliveryChars : budget * 4,
       limitLabel: `${deliveryChars.toLocaleString('en-US')} chars the session hooks can carry`,
       neverEvictChars: result.neverEvictChars,
