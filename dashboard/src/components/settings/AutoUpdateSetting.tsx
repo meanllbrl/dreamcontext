@@ -1,32 +1,26 @@
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../context/I18nContext';
 import { useApi } from '../../context/VaultContext';
 import { SettingGroup, SettingRow, Toggle } from './SettingRow';
 import { SaveMark, useInstantSave } from './useInstantSave';
-import { channelStatusLine, statusLine, type SelfUpdateView, type UpdateChannelView } from '../../lib/selfUpdateStatus';
+import { channelStatusLine, versionLabel, type UpdateChannelView } from '../../lib/selfUpdateStatus';
 import './AutoUpdateSetting.css';
 
-const QUERY_KEY = ['launcher-self-update'];
 const CHANNEL_KEY = ['launcher-update-channel'];
 
 /**
- * Settings → This machine: the one switch for keeping dreamcontext current without a terminal.
- * On (the default), the desktop app upgrades its CLI at launch and every 6 h and refreshes every
- * project, and the Claude prompt hook upgrades it too; off stops both (a marker file in
- * ~/.dreamcontext). Under it, one line with the last outcome, read from the self-update record.
- * Then "Beta programı" (plan npmsiz-beta C10): the app's update channel. On, the app updates from
- * the beta feed; off, from stable, and a build newer than stable stays until stable passes it.
+ * Settings → This machine → Version: the running app's version, build and update channel as one
+ * copyable label, then "Beta programı" (plan npmsiz-beta C10), the channel switch. On, the app
+ * updates from the beta feed; off, from stable, and a build newer than stable stays until stable
+ * passes it. Updates come from the app's own feed (the in-app updater), never from npm: nothing
+ * here asks the npm registry for a version.
  */
 export function AutoUpdateSetting() {
   const { t } = useI18n();
   const api = useApi();
   const queryClient = useQueryClient();
-  const save = useInstantSave();
-  const { data } = useQuery({
-    queryKey: QUERY_KEY,
-    queryFn: () => api.get<SelfUpdateView>('/launcher/self-update'),
-    refetchInterval: 60_000,
-  });
+  const [copied, setCopied] = useState(false);
 
   const channelSave = useInstantSave();
   const { data: channel } = useQuery({
@@ -43,32 +37,31 @@ export function AutoUpdateSetting() {
     });
   };
 
-  const toggle = (next: boolean) => {
-    void save.save(async () => {
-      // A poll already in flight would land after the save and put the old state back.
-      await queryClient.cancelQueries({ queryKey: QUERY_KEY });
-      const view = await api.post<SelfUpdateView>('/launcher/self-update', { enabled: next });
-      queryClient.setQueryData(QUERY_KEY, view);
-    });
+  const label = channel ? versionLabel(channel, t) : null;
+  const copy = () => {
+    if (!label) return;
+    void navigator.clipboard?.writeText(label).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => { /* clipboard refused: the label stays selectable */ });
   };
 
   return (
     <div className="settings-self-update">
-      <SettingGroup title={t('settings.selfUpdate.group')}>
+      <SettingGroup title={t('settings.version.group')}>
         <SettingRow
           labelled
-          title={t('settings.selfUpdate.label')}
-          hint={t(data?.desktop ? 'settings.selfUpdate.hint' : 'settings.selfUpdate.hintTerminal')}
-          status={<SaveMark state={save.state} />}
+          title={t('settings.version.label')}
+          hint={t('settings.version.hint')}
           control={
-            <Toggle
-              checked={data?.enabled ?? true}
-              disabled={!data || save.state.kind === 'saving'}
-              onChange={toggle}
-            />
+            <div className="settings-version">
+              <code className="settings-version-label" data-testid="version-label">{label ?? '…'}</code>
+              <button type="button" className="settings-version-copy" onClick={copy} disabled={!label} data-testid="version-copy">
+                {copied ? t('settings.version.copied') : t('settings.version.copy')}
+              </button>
+            </div>
           }
         />
-        {data && <p className="settings-field-hint" data-testid="self-update-status">{statusLine(data, t)}</p>}
         <SettingRow
           labelled
           title={t('settings.beta.label')}

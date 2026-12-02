@@ -1,6 +1,7 @@
 import { defineConfig } from 'tsup';
 import { chmodSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { t3EsbuildPlugin } from './scripts/t3-aliases.mjs';
 import { writeBuildStamp } from './scripts/build-stamp.mjs';
@@ -45,6 +46,15 @@ function versionToStamp(): string {
  */
 const BUILD_ID = randomBytes(8).toString('hex');
 
+/** The short commit this bundle was built from, shown in Settings next to the version. Empty when git is unavailable. */
+function commitToStamp(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--short=9', 'HEAD'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
+
 export default defineConfig({
   // The CLI, and the T3 bridge child (Effect + the vendored provider layer), which only
   // `dreamcontext t3-chat` loads, so the CLI every hook starts stays as small as before. The
@@ -68,6 +78,7 @@ export default defineConfig({
   define: {
     'process.env.DREAMCONTEXT_BUILD_VERSION': JSON.stringify(versionToStamp()),
     'process.env.DREAMCONTEXT_BUILD_ID': JSON.stringify(BUILD_ID),
+    'process.env.DREAMCONTEXT_BUILD_COMMIT': JSON.stringify(commitToStamp()),
     // One hash of the corpus builder's source files, the same in every bundle (scripts/corpus-source.mjs).
     'process.env.DREAMCONTEXT_CORPUS_SOURCE': JSON.stringify(corpusSourceStamp()),
   },

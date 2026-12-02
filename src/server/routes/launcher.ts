@@ -2116,6 +2116,12 @@ function runningAppVersion(env: NodeJS.ProcessEnv = process.env, home?: string):
   return v && SEMVER.test(v) ? v : null;
 }
 
+/** The commit this bundle was built from (stamped by tsup); null when unstamped or malformed. */
+function runningBuild(): string | null {
+  const b = process.env.DREAMCONTEXT_BUILD_COMMIT;
+  return typeof b === 'string' && /^[0-9a-f]{7,40}$/.test(b) ? b : null;
+}
+
 /** What the Beta row shows: the channel, and whether the build in place stays until stable passes it. */
 export async function updateChannelView(opts: {
   home?: string; env?: NodeJS.ProcessEnv; fetchRelease?: () => Promise<{ tag_name: string } | null>;
@@ -2128,7 +2134,9 @@ export async function updateChannelView(opts: {
     ? await latestStableVersion(opts.fetchRelease ?? (() => fetchLatestRelease()))
     : null;
   const staysUntilStable = !!(appVersion && stableVersion && compareVersions(appVersion, stableVersion) > 0);
-  return { channel, appVersion, stableVersion, staysUntilStable, desktop: env.DREAMCONTEXT_DESKTOP === '1' };
+  // `version` is what the label names: the app's own, else this CLI's (a browser or terminal dashboard).
+  const version = appVersion ?? dreamcontextVersion();
+  return { channel, appVersion, version, build: runningBuild(), stableVersion, staysUntilStable, desktop: env.DREAMCONTEXT_DESKTOP === '1' };
 }
 
 /** GET /api/launcher/update-channel — the Beta switch and what it means right now. Read-only. */

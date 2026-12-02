@@ -2,7 +2,6 @@ import { createPortal } from 'react-dom';
 import { useVault } from '../../context/VaultContext';
 import { useSidebarHeld } from '../../hooks/useSidebarCollapse';
 import { SearchIcon } from '../sleepy/TypeIcons';
-import { UpdateBadge } from './UpdateBadge';
 import { SleepDebtTracker } from './SleepDebtTracker';
 import { useChromeSlots } from './chromeSlots';
 import type { Page } from './Sidebar';
@@ -81,10 +80,7 @@ export function Header({ onNavigate, sidebarCollapsed, onToggleSidebar, onOpenSe
       )}
 
       {slots.right && createPortal(
-        <>
-          <SleepDebtTracker onOpen={onNavigate ? () => onNavigate('sleep') : undefined} />
-          <UpdateBadge />
-        </>,
+        <SleepDebtTracker onOpen={onNavigate ? () => onNavigate('sleep') : undefined} />,
         slots.right,
       )}
     </>
