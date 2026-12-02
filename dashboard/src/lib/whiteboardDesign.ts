@@ -1127,9 +1127,15 @@ function sourcePage(design: BoardDesign, id: string, t: DesignTheme, fallback?: 
     const vars = Object.keys(r.tokens).sort().filter((k) => TOKEN_NAME_RE.test(k) && !tokenValueProblem(r.tokens[k])).map((k) => `--${k}:${r.tokens[k]}`).join(';');
     return `<div style="${escapeHtml(vars)};background:var(--bg,transparent);color:var(--text,inherit)">${themeSpecimen(n, r.tokens, design.themes.get(n)!.theme)}</div>`;
   });
+  // Every theme side by side, each one a theme card wide, and the page sized to the tallest:
+  // the card scales the whole page down to fit, so no theme is ever cut off below the card.
+  const n = Math.max(1, parts.length);
+  const tall = Math.max(0, ...order.map((name) => specimenHeight(resolveTheme(design, name, fallback).tokens)));
+  const h = Math.max(SPECIMEN_W * (5 / 3), Math.ceil(SOURCE_HEAD_H + tall));
   return {
-    ...base, css: [themeCss(first.tokens), designResetCss('theme'), THEME_SPECIMEN_CSS], body: `<div class="sp">${head}</div>${parts.join('')}`,
-    scheme: first.scheme, problems, themeName: first.name,
+    ...base, css: [themeCss(first.tokens), designResetCss('theme'), THEME_SPECIMEN_CSS, SOURCE_CSS],
+    body: `<div class="sp">${head}</div><div class="ts" style="grid-template-columns:repeat(${n},minmax(0,1fr))">${parts.join('')}</div>`,
+    size: [SPECIMEN_W * n, h], scheme: first.scheme, problems, themeName: first.name,
   };
 }
 
@@ -1540,6 +1546,59 @@ const THEME_SPECIMEN_CSS = [
   '.rs div{width:56px;height:40px;background:var(--surface-2,var(--surface,#eee));border:1px solid var(--line,#ddd);display:flex;align-items:center;justify-content:center;font:500 10px/1 Inter,system-ui,sans-serif}',
   '.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font:500 11px/1.4 ui-monospace,monospace}.kv b{font-weight:600;opacity:.7}',
 ].join('\n');
+
+/** One theme's column on the theme source card: a theme card's width. */
+const SPECIMEN_W = 600;
+/** The source card's own heading row above the themes (`.sp` padding + its `h4`). */
+const SOURCE_HEAD_H = 48;
+/** The source card: the heading on top, the themes side by side filling the rest, each one painted to the bottom. */
+const SOURCE_CSS = 'body{display:flex;flex-direction:column}.ts{flex:1;display:grid;align-items:stretch}';
+
+/**
+ * How tall one theme's specimen draws in a `SPECIMEN_W` column, from the layout THEME_SPECIMEN_CSS
+ * fixes: rounded UP everywhere (a little blank space below beats a cut-off palette).
+ */
+export function specimenHeight(tokens: Record<string, string>): number {
+  const inner = SPECIMEN_W - 32;
+  const keys = Object.keys(tokens);
+  const colors = keys.filter((k) => looksColor(tokens[k]));
+  const texts = keys.filter((k) => /^text-(h\d|body|small|label|display|title|caption)/.test(k));
+  const radii = keys.filter((k) => /^radius-/.test(k));
+  const shadows = keys.filter((k) => /^shadow-/.test(k));
+  const rest = keys.length - colors.length - texts.length - radii.length - shadows.length;
+  const sections: number[] = [16];
+  if (colors.length) {
+    const cols = Math.max(1, Math.floor((inner + 8) / 100));
+    // A swatch's label (name, then value) wraps anywhere (`break-all`) in about 88px of text:
+    // a row is as tall as its most wrapped label, at 12.5px a line, under the 34px chip.
+    const wrap = (s: string) => Math.max(1, Math.ceil((s.length * 6.2) / 84));
+    let rowsH = 0;
+    for (let i = 0; i < colors.length; i += cols) {
+      const lines = Math.max(...colors.slice(i, i + cols).map((k) => wrap(k) + wrap(tokens[k])));
+      rowsH += 34 + 10 + Math.ceil(lines * 12.5) + (i ? 8 : 0);
+    }
+    sections.push(rowsH);
+  }
+  if (texts.length) {
+    sections.push(texts.reduce((sum, k) => {
+      const m = /(\d+(?:\.\d+)?)(px|rem|em)(?:\s*\/\s*(\d+(?:\.\d+)?)(px|rem|em)?)?/.exec(tokens[k]);
+      const toPx = (v: string, unit: string) => Number(v) * (unit === 'px' ? 1 : 16);
+      const px = m ? toPx(m[1], m[2]) : 32;
+      const line = m?.[3] ? (m[4] ? toPx(m[3], m[4]) : Number(m[3]) * px) : px * 1.3;
+      return sum + Math.max(16, Math.ceil(line)) + 6;
+    }, 0));
+  }
+  if (radii.length || shadows.length) {
+    const rows = Math.ceil((radii.length + shadows.length) / Math.max(1, Math.floor((inner + 10) / 66)));
+    sections.push(rows * 50);
+  }
+  if (rest > 0) {
+    const restKeys = keys.filter((k) => !colors.includes(k) && !texts.includes(k) && !radii.includes(k) && !shadows.includes(k));
+    // A long value wraps: about 6.7px a character in the value column.
+    sections.push(restKeys.reduce((sum, k) => sum + 18 * Math.max(1, Math.ceil((tokens[k].length * 6.7) / (inner - 160))), 0));
+  }
+  return 32 + sections.reduce((a, b) => a + b, 0) + 14 * (sections.length - 1);
+}
 
 const looksColor = (v: string) => /^#[0-9a-f]{3,8}$/i.test(v) || /^(rgb|rgba|hsl|hsla|oklch|color-mix)\(/i.test(v);
 

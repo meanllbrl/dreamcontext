@@ -34,6 +34,8 @@ dc(['whiteboard', 'create', 'UI UX', '--design']);
 dc(['whiteboard', 'design', 'init', 'ui-ux', '--preset', 'none']);
 dc(['whiteboard', 'design', 'token', 'ui-ux', 'primary=#FF7100', 'primary-press=#E66500', 'on-primary=#FFFFFF']);
 dc(['whiteboard', 'design', 'token', 'ui-ux', '--theme', 'dark', 'primary=#FF8533']);
+// A palette taller than a theme card (long oklch values wrap their labels): the source card must still show it whole.
+dc(['whiteboard', 'design', 'token', 'ui-ux', ...Array.from({ length: 40 }, (_, i) => `brand-${String(i).padStart(2, '0')}=oklch(0.${50 + i} 0.18 ${i * 9} / 0.9)`)]);
 dc(['whiteboard', 'create', 'Calendar', '--design']);
 dc(['whiteboard', 'design', 'init', 'calendar', '--preset', 'none']);
 const BUTTON = '<script type="application/json" data-dc-master>{"level":"atom","size":[220,64],"props":{"label":"Ders ekle"}}</script>'
@@ -97,6 +99,34 @@ try {
   else notes.push(`live token change landed in ${Date.now() - t0} ms: ${after.join(', ')}`);
   await sleep(1500);
   await shot(desk.page, 'result-2');
+  // A close-up of the source card: every theme of UI UX must show whole, none cut off.
+  const srcCard = desk.page.locator('[data-testid=wb-design-lib-link]').first().locator('xpath=ancestor::*[contains(concat(" ", @class, " "), " wb-widget ")][1]');
+  const srcBox = await srcCard.boundingBox().catch(() => null);
+  if (!srcBox) findings.push('no source card to zoom into');
+  else {
+    await desk.page.mouse.click(srcBox.x + srcBox.width / 2, srcBox.y + 12);
+    await sleep(400);
+    await desk.page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      const host = document.querySelector('.excalidraw-container') ?? document.querySelector('.excalidraw');
+      if (host instanceof HTMLElement) host.focus();
+    });
+    await desk.page.keyboard.press('Shift+2');
+    await sleep(3500);
+    await desk.page.keyboard.press('Escape');
+    await sleep(500);
+    await shot(desk.page, 'source-card');
+    // Nothing of the source card's page may fall below its frame (the composer can cover the card's foot in the shot).
+    const frameEl = await srcCard.locator('iframe[data-dc-design]').first().elementHandle();
+    const frame = frameEl && await frameEl.contentFrame();
+    const fit = frame && await frame.evaluate(() => {
+      const cols = [...document.querySelectorAll('.ts > div')];
+      return { view: innerHeight, page: document.documentElement.scrollHeight, cols: cols.length, lowest: Math.max(...cols.map((c) => Math.max(...[...c.querySelectorAll('*')].map((n) => n.getBoundingClientRect().bottom)))) };
+    }).catch(() => null);
+    notes.push(`source card frame: ${JSON.stringify(fit)}`);
+    if (!fit || fit.cols < 2) findings.push(`the source card does not show both themes: ${JSON.stringify(fit)}`);
+    else if (fit.page > fit.view + 1 || fit.lowest > fit.view + 1) findings.push(`the source card cuts its themes off: ${JSON.stringify(fit)}`);
+  }
   await desk.context.close();
   const phone = await openBoard(browser, { slug: 'calendar', width: 390, height: 844, scale: 3 });
   await shot(phone.page, 'result-phone');

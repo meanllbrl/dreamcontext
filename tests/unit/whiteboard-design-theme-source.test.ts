@@ -107,6 +107,41 @@ describe('theme source: pure resolution (T1)', () => {
     expect(page.issue).toBeUndefined();
   });
 
+  it('the source card lays every theme side by side, sized so none is cut off below the card', () => {
+    const d = boardDesignOf(userBoard(), new Map([['brand', brand]]), 'cal');
+    const page = designPageOf(d, userBoard()[0])!;
+    // Two themes: two theme-card-wide columns, in one grid row.
+    expect(page.size).toEqual([1200, 1000]);
+    expect(page.body).toContain('class="ts" style="grid-template-columns:repeat(2,minmax(0,1fr))"');
+    const grid = page.body.slice(page.body.indexOf('class="ts"'));
+    expect(grid.indexOf('#ff7100')).toBeGreaterThan(-1);
+    expect(grid.indexOf('#ff8533')).toBeGreaterThan(grid.indexOf('#ff7100'));
+    expect(designDocument(page)).toContain('.ts{flex:1;display:grid');
+
+    // A theme with many tokens makes the page taller, never cut: a long palette, big type, many settings.
+    const tokens: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) tokens[`c${i}`] = '#123456';
+    for (let i = 1; i <= 6; i++) tokens[`text-h${i}`] = `700 ${72 - i * 8}px/1.2 Inter`;
+    for (let i = 0; i < 40; i++) tokens[`space-${i}`] = `${i * 4}px`;
+    const big = lib('big', [theme('t1', 'light', tokens, { default: true }, 'a0'), theme('t2', 'dark', { c0: '#000000' }, { extends: 'light', scheme: 'dark' }, 'a1'), theme('t3', 'dim', { c0: '#222222' }, { extends: 'light', scheme: 'dark' }, 'a2')], 'Big');
+    const tall = designPageOf(boardDesignOf([source('src', 'big', 'a0')], new Map([['big', big]]), 'cal'), source('src', 'big', 'a0'))!;
+    expect(tall.size![0]).toBe(1800);
+    // 8 swatch rows (~640) + 6 type rows (~320) + 40 settings rows (~720): well over a card's 1000.
+    expect(tall.size![1]).toBeGreaterThan(1600);
+
+    // Long colour values wrap their swatch labels and rem type sizes count as px: both make the page taller.
+    const short: Record<string, string> = {};
+    const long: Record<string, string> = {};
+    for (let i = 0; i < 60; i++) { short[`c${i}`] = '#123456'; long[`c${i}`] = 'oklch(0.62 0.19 41.2 / 0.85)'; }
+    short['text-h1'] = '700 2rem/1.1 Inter';
+    long['text-h1'] = '700 4rem/1.1 Inter';
+    const heightOf = (t: Record<string, string>) => {
+      const l = lib('x', [theme('t1', 'light', t, { default: true }, 'a0')], 'X');
+      return designPageOf(boardDesignOf([source('src', 'x', 'a0')], new Map([['x', l]]), 'cal'), source('src', 'x', 'a0'))!.size![1];
+    };
+    expect(heightOf(long)).toBeGreaterThan(heightOf(short) + 6 * 20);
+  });
+
   it('a missing, trashed or loading source draws the board\'s own themes, names why, never locks', () => {
     const own = theme('own', 'light', { primary: '#000000' }, {}, 'a5');
     for (const state of ['missing', 'trashed', 'corrupt', 'unreachable'] as const) {
