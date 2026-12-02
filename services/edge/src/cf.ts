@@ -20,7 +20,8 @@ export interface CfTunnel {
   created_at?: string;
 }
 
-export interface CfRecord { id: string; name: string; comment?: string | null }
+/** A DNS record as listed; `created_on` (ISO) is what Cloudflare sends, absent in some fakes. */
+export interface CfRecord { id: string; name: string; comment?: string | null; created_on?: string }
 
 const base = (env: Env): string => (env.CF_API_BASE || 'https://api.cloudflare.com/client/v4').replace(/\/+$/, '');
 

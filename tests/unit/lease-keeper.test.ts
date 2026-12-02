@@ -117,6 +117,25 @@ describe('an Apps-only lease (D4, D20: hands-free off)', () => {
     expect(ups).toEqual([[host(K1)]]);
   });
 
+  it('the probe of a starting lease passes a Host gate fed by routedHosts (hands-free off; hosts() is still empty then)', async () => {
+    let k!: LeaseKeeper;
+    const seen: { routed: string[]; live: string[] }[] = [];
+    // The probe answers like the App host listener: G-HOST admits the Host only if the keeper routes it.
+    k = new LeaseKeeper(deps({
+      probe: async (t) => {
+        const h = new URL(t.url).host;
+        seen.push({ routed: k.routedHosts(), live: k.hosts() });
+        return k.routedHosts().includes(h);
+      },
+    }));
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    expect(seen).toEqual([{ routed: [host(K1)], live: [] }]);
+    expect(k.state().phase).toBe('up');
+    expect(k.hosts()).toEqual([host(K1)]);
+    expect(k.routedHosts()).toEqual([host(K1)]);
+  });
+
   it('App hosts wait for their listener: no edge call before it is known', async () => {
     const k = new LeaseKeeper(deps());
     await k.setAppHosts([K1]);
@@ -258,6 +277,41 @@ describe('edge answers of C1 (lane A)', () => {
     await k.drop('handsfree');
     expect(k.hosts()).toEqual([host(K1)]);
     expect(calls).toContain(`put lease00000000001 {"base":false,"apps":["${K1}"]}`);
+    await k.shutdown();
+  });
+
+  it('an App pool refusal on a live lease stays visible per key, makes no second PUT for the set already held, and clears once the key is live or unwanted', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    putAnswer = (want) => { if (want.apps.includes(K2)) throw new EdgeError('edge_full', 409, undefined, 'apps'); return hostsFor(want); };
+    calls = [];
+    await k.setAppHosts([K1, K2]);
+    expect(k.refusal(K2)).toBe('edge_full');
+    expect(k.refusal(K1)).toBeNull();
+    expect(k.state().refused).toEqual({ [K2]: 'edge_full' });
+    expect(k.state().phase).toBe('up');
+    // Only the refused PUT: {K1} is what the edge holds already.
+    expect(edgeCalls()[0]).toBe(`put lease00000000001 {"base":false,"apps":["${K1}","${K2}"]}`);
+    expect(edgeCalls()).not.toContain(`put lease00000000001 {"base":false,"apps":["${K1}"]}`);
+    putAnswer = null;
+    await k.setAppHosts([K1]);
+    expect(k.refusal(K2)).toBeNull();
+    await k.shutdown();
+  });
+
+  it('an edge answer that leaves a wanted key out counts as an App pool refusal until the retry adds it', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    let room = false;
+    leaseAnswer = (want) => ({ leaseId: 'lease00000000009', hostname: BASE, hosts: hostsFor({ base: want.base, apps: room ? want.apps : want.apps.slice(0, 1) }), accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' });
+    putAnswer = (want) => hostsFor({ base: want.base, apps: room ? want.apps : want.apps.slice(0, 1) });
+    await k.setAppHosts([K1, K2]);
+    expect(k.hosts()).toEqual([host(K1)]);
+    expect(k.refusal(K2)).toBe('edge_full');
+    room = true;
+    await vi.waitFor(() => expect(k.hosts()).toEqual([host(K1), host(K2)]));
+    expect(k.refusal(K2)).toBeNull();
     await k.shutdown();
   });
 });

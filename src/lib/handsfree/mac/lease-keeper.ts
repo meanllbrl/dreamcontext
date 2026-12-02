@@ -54,7 +54,14 @@ export interface KeeperState {
   hosts: string[];
   /** The last failure's code (an edge code, or `lease_unreachable` / `tunnel_failed`). */
   lastError: string | null;
+  /** App keys the edge's App pool refused (`edge_full`, or the per-net ceiling's `rate_limited`),
+   *  wanted and not live; survives a partly successful reconcile. Empty when none. */
+  refused: Record<string, 'edge_full' | 'rate_limited'>;
 }
+
+/** An App-pool refusal (D11): `edge_full` or `rate_limited` naming the `apps` pool. */
+const appPoolRefusal = (e: unknown): 'edge_full' | 'rate_limited' | null =>
+  e instanceof EdgeError && e.pool === 'apps' && (e.code === 'edge_full' || e.code === 'rate_limited') ? e.code : null;
 
 /** The App host listener as the keeper needs it (lane C builds it, index.ts hands it over). */
 export interface AppListenerLink {
@@ -132,6 +139,8 @@ export class LeaseKeeper {
   private phase: KeeperPhase = 'off';
   private lastError: unknown = null;
   private baseError: unknown = null;
+  /** App key -> the App pool's refusal; the one place the share layer learns a key was refused. */
+  private readonly refused = new Map<string, 'edge_full' | 'rate_limited'>();
   private queue: Promise<void> = Promise.resolve();
   private retryTimer: NodeJS.Timeout | null = null;
   private backoffMs: number;
@@ -228,6 +237,14 @@ export class LeaseKeeper {
   /** Every hostname live now (base included while hands-free holds it); empty unless up. */
   hosts(): string[] { return this.phase === 'up' && this.lease ? [...this.lease.hosts] : []; }
 
+  /**
+   * Every hostname this Mac's lease routes to its listeners now, including while the lease is
+   * still `starting` (its own probe in flight). The listeners' Host gate (G-HOST) reads THIS, never
+   * {@link hosts}: a gate that only knows `up` hosts refuses the very probe that makes them `up`.
+   * "Is this host live for the share layer" stays {@link hosts} / {@link appHost}.
+   */
+  routedHosts(): string[] { return this.lease ? [...this.lease.hosts] : []; }
+
   /** The live hostname of App `key`, or null when its host is not live now. */
   appHost(key: string): string | null {
     const edge = readEdgeRecord(this.home);
@@ -247,8 +264,12 @@ export class LeaseKeeper {
       leaseId: this.lease?.leaseId ?? null,
       hosts: this.hosts(),
       lastError: this.lastError ? codeOf(this.lastError) : null,
+      refused: Object.fromEntries(this.refused),
     };
   }
+
+  /** Why the edge refused App `key`'s host (D11), or null when it was not refused. */
+  refusal(key: string): 'edge_full' | 'rate_limited' | null { return this.refused.get(key) ?? null; }
 
   /**
    * Boot recovery, at most once per process (C2): `keeper.json` → end that cloudflared (only if
@@ -336,6 +357,10 @@ export class LeaseKeeper {
   private afterReconcile(d: { base: boolean; apps: string[] }): void {
     const live = this.lease && this.phase === 'up' ? this.lease.hosts : [];
     const edge = readEdgeRecord(this.home);
+    // A refusal lasts while its key is wanted and not live.
+    for (const k of [...this.refused.keys()]) {
+      if (!d.apps.includes(k) || (edge && live.includes(appHostname(edge.slug, k)))) this.refused.delete(k);
+    }
     const liveApps = edge ? live.filter((h) => h !== edge.hostname) : [];
     const appsShort = d.apps.length > 0 && (!this.lease || !d.apps.every((k) => edge && live.includes(appHostname(edge.slug, k))));
     const stale = !!edge && ((live.includes(edge.hostname) && !d.base) || liveApps.some((h) => !d.apps.some((k) => appHostname(edge.slug, k) === h)));
@@ -360,12 +385,15 @@ export class LeaseKeeper {
       lt = await acquire(d.base);
     } catch (e) {
       // The base pool is full: App hosts are leased without it (hands-free falls back to quick).
+      const refusal = appPoolRefusal(e);
+      if (refusal) for (const k of d.apps) this.refused.set(k, refusal);
       if (!(d.base && d.apps.length && e instanceof EdgeError && e.code === 'edge_full' && e.pool === 'base')) { this.phase = 'off'; throw e; }
       this.baseError = e;
       try { lt = await acquire(false); } catch (e2) { this.phase = 'off'; throw e2; }
     }
     const rec = readLeaseRecord(this.home);
     if (!rec) { this.phase = 'off'; throw new Error('lease files unreadable'); }
+    this.noteGranted(d.apps, rec.hosts, addr.edge.slug);
     this.lease = rec;
     this.writeKeeper(null);
     try {
@@ -410,16 +438,28 @@ export class LeaseKeeper {
       const keptApps = d.apps.filter((k) => lease.hosts.includes(appHostname(addr.edge.slug, k)));
       if (e.pool === 'base') this.baseError = e;
       this.lastError = e;
+      const refusal = appPoolRefusal(e);
+      if (refusal) for (const k of d.apps) if (!keptApps.includes(k)) this.refused.set(k, refusal);
       const base = e.pool === 'base' ? false : d.base;
       const apps = e.pool === 'apps' ? keptApps : d.apps;
       // `{base: false, apps: []}` is a 400 at the edge: nothing left to hold ends the lease.
       if (!base && apps.length === 0) { await this.endLease('not_wanted'); return; }
+      const keptHosts = [...(base ? [addr.edge.hostname] : []), ...apps.map((k) => appHostname(addr.edge.slug, k))];
+      // The kept set is what the edge holds already: no second PUT (each one counts toward the daily cap).
+      if (sameSet(keptHosts, lease.hosts)) return;
       hosts = await put(base, apps);
     }
+    this.noteGranted(d.apps, hosts, addr.edge.slug);
     this.lease = { ...lease, hosts };
     if (!hosts.includes(addr.edge.hostname)) this.baseLive = false;
     updateLeaseFiles(this.home, this.lease, this.ingress ?? this.desiredIngress(hosts, lease.hostname));
     this.emit('hostsChanged', { hosts: [...hosts] });
+  }
+
+  /** An edge answer that left a wanted App key out refused it (the pool had no room): recorded
+   *  unless a more precise refusal is already known. */
+  private noteGranted(wanted: readonly string[], granted: readonly string[], slug: string): void {
+    for (const k of wanted) if (!granted.includes(appHostname(slug, k)) && !this.refused.has(k)) this.refused.set(k, 'edge_full');
   }
 
   /** The ingress half: cloudflared restarts only when its rules change (the hands-free reason, or

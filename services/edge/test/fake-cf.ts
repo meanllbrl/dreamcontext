@@ -13,7 +13,7 @@
 export const FAKE_CF_HOST = 'fake-cf.test';
 
 interface Tunnel { id: string; name: string; secret: string; config_src: string; connections: Array<{ id: string }>; deleted: boolean; created_at: string }
-interface Rec { id: string; type: string; name: string; content: string; proxied: boolean; comment: string }
+interface Rec { id: string; type: string; name: string; content: string; proxied: boolean; comment: string; created_on?: string }
 interface CacheRule { ref?: string; description?: string; expression: string; action: string; action_parameters?: unknown }
 
 export interface FakeCfState {
@@ -72,7 +72,7 @@ export async function fakeCf(req: Request): Promise<Response> {
   }
   if (p === '/__seed') {
     if (body.kind === 'tunnel') state.tunnels.push({ id: uuid(), name: String(body.name), secret: 'seeded', config_src: 'local', connections: [], deleted: false, created_at: typeof body.created_at === 'string' ? body.created_at : new Date().toISOString() });
-    if (body.kind === 'record') state.records.push({ id: uuid(), type: 'CNAME', name: String(body.name), content: String(body.content ?? 'x'), proxied: true, comment: typeof body.comment === 'string' ? body.comment : 'seeded' });
+    if (body.kind === 'record') state.records.push({ id: uuid(), type: 'CNAME', name: String(body.name), content: String(body.content ?? 'x'), proxied: true, comment: typeof body.comment === 'string' ? body.comment : 'seeded', ...(typeof body.created_on === 'string' ? { created_on: body.created_on } : {}) });
     return ok(true);
   }
   if (p === '/__drop') {

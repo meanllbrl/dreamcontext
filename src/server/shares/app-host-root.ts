@@ -28,6 +28,8 @@ export interface KeeperView {
   /** This Mac can hold App hosts (registered, no own domain). */
   available(): boolean;
   state(): { phase: string; lastError: string | null };
+  /** Why the edge's App pool refused App `key`'s host (D11), or null. */
+  refusal(key: string): string | null;
   on(event: 'hostsChanged', fn: (e: { hosts: string[] }) => void): () => void;
 }
 
@@ -184,6 +186,9 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     while (d.now() < until) {
       const host = liveHostOf(appHash);
       if (host) return (await d.probeHost(host, Math.max(1, until - d.now()))) ? host : null;
+      // The edge's App pool refused this key (D11): waiting will not bring it up.
+      const key = keyOf(appHash);
+      if (key && d.keeper.refusal(key)) return null;
       await nextHosts(Math.min(250, until - d.now()));
     }
     return null;
@@ -202,7 +207,7 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     const ticket = d.store.mintOwnerOpen(key, deviceId);
     const host = await waitLive(appHash, OPEN_WAIT_MS);
     if (!host) {
-      const err = d.keeper.state().lastError;
+      const err = d.keeper.refusal(key);
       if (err === 'edge_full' || err === 'rate_limited') return { ok: false, status: 409, code: 'edge_full', message: 'dreamcontext.app şu an dolu, biraz sonra yeniden dene.' };
       return { ok: false, status: 503, code: 'host_not_ready', message: 'Birkaç saniye sonra tekrar dene.' };
     }

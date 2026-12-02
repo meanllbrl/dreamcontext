@@ -508,9 +508,15 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     const ip = clientIp(req);
     const now = deps.now();
     if (!ip) { req.resume(); see(res, '/__share/closed'); return; }
-    if (!admitMint(ctx.key, ip, now)) { req.resume(); see(res, '/__share/busy'); return; }
+    // The attempt costs only this address's slot; the App's shared mint slot is spent only once a
+    // live ticket is known, so junk POSTs from anywhere never starve real visitors (G7).
+    const { mintIp, mintShare } = limitersOf(ctx.key);
+    if (mintIp.admit(limiterKey(ip), now) === null) { req.resume(); see(res, '/__share/busy'); return; }
     const form = await readForm(req);
-    const t = deps.store.consumeTicket(ctx.key, form?.get('i') ?? null);
+    const i = form?.get('i') ?? null;
+    if (!deps.store.peekTicket(ctx.key, i)) { see(res, '/__share/open-once'); return; }
+    if (mintShare.admit('*', now) === null) { see(res, '/__share/busy'); return; }
+    const t = deps.store.consumeTicket(ctx.key, i);
     if (!t || (t.kind === 'owner' && !(t.deviceId && deps.deviceKept(t.deviceId)))) { see(res, '/__share/open-once'); return; }
     const label = deps.store.read(ctx.key)?.sessions.find((s) => s.chain === t.chain)?.label ?? deviceLabel(req.headers['user-agent'], now);
     try {

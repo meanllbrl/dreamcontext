@@ -135,6 +135,21 @@ describe('POST /v1/lease with App hosts (C1)', () => {
     expect((await rowsOf(mac.slug!)).map((x) => x.lease_id)).toEqual([g2.leaseId, g2.leaseId]);
   });
 
+  it('a fresh record of another lease in flight (r1 lost-race) survives a new lease; an old orphan still goes', async () => {
+    const mac = await registeredMac();
+    await (await lease(mac, { apps: [key(20)] })).json<Grant>();
+    // A racing lease just wrote this record and has not written its row yet: never ours to delete.
+    await cfControl('__seed', { kind: 'record', name: appHost(mac, key(21)), comment: 'dc-lease:fedcba9876543210', created_on: new Date().toISOString() });
+    // A cut run's leftover from long ago: still reaped.
+    await cfControl('__seed', { kind: 'record', name: appHost(mac, key(22)), comment: 'dc-lease:0123456789abcdef', created_on: new Date(Date.now() - 600_000).toISOString() });
+    const g2 = await (await lease(mac, { apps: [key(20)] })).json<Grant>();
+    const names = (await cfState()).records.map((x) => x.name);
+    expect(names).toContain(appHost(mac, key(21)));
+    expect(names).not.toContain(appHost(mac, key(22)));
+    expect(names).toContain(appHost(mac, key(20)));
+    expect((await rowsOf(mac.slug!)).every((x) => x.lease_id === g2.leaseId)).toBe(true);
+  });
+
   it('a failed batch deletes the tunnel it made and leaves the previous lease whole', async () => {
     const mac = await registeredMac();
     const g1 = await (await lease(mac, { apps: [key(1)] })).json<Grant>();

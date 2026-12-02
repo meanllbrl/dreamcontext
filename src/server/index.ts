@@ -2062,7 +2062,8 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
   let probeNonce: string | null = null;
   const listener = createAppHostListener({
     store,
-    liveHosts: () => new Set(keeper.hosts().map((h) => h.toLowerCase())),
+    // routedHosts, not hosts: the keeper's own probe of a starting lease must pass G-HOST.
+    liveHosts: () => new Set(keeper.routedHosts().map((h) => h.toLowerCase())),
     macSlug: () => readEdgeRecord(home)?.slug ?? null,
     probeNonce: () => probeNonce,
     stoppedByOwner: (hash) => root?.stopped(hash) ?? !!appOf(hash)?.stoppedByOwner,
@@ -2115,6 +2116,9 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
   configureFixedShares({
     store,
     available: () => { const st = keeper.state(); return st.available && st.phase !== 'retrying' && st.lastError !== 'edge_full'; },
+    hasAddress: () => keeper.available(),
+    poolFull: () => Object.keys(keeper.state().refused).length > 0,
+    refusal: (key) => keeper.refusal(key),
     capReached: (appHash) => store.list().filter((x) => x.appHash !== appHash && x.share?.open && !r.stopped(x.appHash)).length >= APP_HOSTS_CAP,
     originOf: (key) => { const edge = readEdgeRecord(home); return edge ? `https://${appHostname(edge.slug, key)}` : null; },
     hostLive: (key) => keeper.appHost(key) !== null,

@@ -87,6 +87,28 @@ function isOwnName(env: Env, slug: string, name: string): boolean {
 
 const isLeaseRecord = (r: CfRecord): boolean => typeof r.comment === 'string' && r.comment.startsWith(LEASE_RECORD_COMMENT_PREFIX);
 
+/** A record with no live row younger than this may be another run's in flight (DNS done, D1 not yet). */
+export const IN_FLIGHT_RECORD_S = 120;
+
+/**
+ * The race invariant, in one place: of a slug's listed lease records, the ones this run may delete.
+ * A record of one of `own` lease ids, or an orphan (its lease has no row) old enough not to be a
+ * concurrent run's in flight; NEVER a record of another live lease (a lost race must not take the
+ * winner's hosts down).
+ */
+async function deletableRecords(env: Env, slug: string, listed: CfRecord[], own: ReadonlySet<string>): Promise<CfRecord[]> {
+  const live = new Set(((await env.DB.prepare('SELECT lease_id FROM leases WHERE slug = ?1').bind(slug).all<{ lease_id: string }>()).results ?? []).map((r) => r.lease_id));
+  const now = Date.now();
+  return listed.filter((r) => {
+    if (!isLeaseRecord(r)) return false;
+    const id = (r.comment as string).slice(LEASE_RECORD_COMMENT_PREFIX.length);
+    if (own.has(id)) return true;
+    if (live.has(id)) return false;
+    const born = r.created_on ? Date.parse(r.created_on) : Number.NaN;
+    return !(Number.isFinite(born) && now - born < IN_FLIGHT_RECORD_S * 1000);
+  });
+}
+
 export async function leaseOf(env: Env, slug: string): Promise<LeaseRow | null> {
   return env.DB.prepare('SELECT * FROM leases WHERE slug = ?1').bind(slug).first<LeaseRow>();
 }
@@ -167,7 +189,10 @@ export async function writeLease(env: Env, slug: string, net: string, asked: Hos
   const comment = `${LEASE_RECORD_COMMENT_PREFIX}${leaseId}`;
   let made: Map<string, string> | null = null;
   try {
-    made = await dnsBatch(env, listed.map((r) => r.id), wanted.map((w) => ({ name: fqdn(env, w.label), target: `${tunnel.id}.cfargotunnel.com`, comment })));
+    // Another lease of this slug landed since we read `old`: we lost, before deleting anything.
+    if ((await leaseOf(env, slug))?.lease_id !== old?.lease_id) throw new LeaseRefused('rate_limited');
+    const doomed = await deletableRecords(env, slug, listed, new Set(old ? [old.lease_id] : []));
+    made = await dnsBatch(env, doomed.map((r) => r.id), wanted.map((w) => ({ name: fqdn(env, w.label), target: `${tunnel.id}.cfargotunnel.com`, comment })));
     const ids = made;
     const rows = wanted.map((w) => ({ ...w, recordId: ids.get(fqdn(env, w.label))! }));
     const base = rows.find((r) => r.pool === 'base');
@@ -223,9 +248,10 @@ export async function reconcileHosts(env: Env, slug: string, leaseId: string, as
   const comment = `${LEASE_RECORD_COMMENT_PREFIX}${leaseId}`;
   const post = (names: Set<string>): CnameSpec[] => [...wantedNames].filter((n) => !names.has(n)).map((name) => ({ name, target, comment }));
 
-  // Fast path: from the rows. Kept = this lease's rows still wanted; every other row of the slug goes.
+  // Fast path: from the rows. Kept = this lease's rows still wanted; this lease's other rows go. A
+  // row of another lease id is never touched here (a newer lease may have landed since `held`).
   let kept = new Map(held.filter((r) => r.lease_id === leaseId && wantedNames.has(fqdn(env, r.label))).map((r) => [fqdn(env, r.label), r.record_id]));
-  const deletes = held.filter((r) => !kept.has(fqdn(env, r.label))).map((r) => r.record_id);
+  const deletes = held.filter((r) => r.lease_id === leaseId && !kept.has(fqdn(env, r.label))).map((r) => r.record_id);
   let made: Map<string, string>;
   try {
     made = await dnsBatch(env, deletes, post(new Set(kept.keys())));
@@ -233,11 +259,9 @@ export async function reconcileHosts(env: Env, slug: string, leaseId: string, as
     if (deletes.length === 0 || !staleBatch(e)) throw e;
     const listed = (await listLeaseRecords(env, slug)).filter((r) => isLeaseRecord(r) && isOwnName(env, slug, r.name));
     kept = new Map();
-    const gone: string[] = [];
-    for (const r of listed) {
-      if (r.comment === comment && wantedNames.has(r.name) && !kept.has(r.name)) kept.set(r.name, r.id);
-      else gone.push(r.id);
-    }
+    for (const r of listed) if (r.comment === comment && wantedNames.has(r.name) && !kept.has(r.name)) kept.set(r.name, r.id);
+    const keptIds = new Set(kept.values());
+    const gone = (await deletableRecords(env, slug, listed, new Set([leaseId]))).filter((r) => !keptIds.has(r.id)).map((r) => r.id);
     made = await dnsBatch(env, gone, post(new Set(kept.keys())));
   }
   const rows = wanted.map((w) => {
@@ -246,13 +270,19 @@ export async function reconcileHosts(env: Env, slug: string, leaseId: string, as
   });
   const base = rows.find((r) => r.pool === 'base');
   const now = nowS();
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM lease_hosts WHERE slug = ?1').bind(slug),
+  const res = await env.DB.batch([
+    // Only this lease's rows (and rows no live lease holds): never a newer lease's.
+    env.DB.prepare('DELETE FROM lease_hosts WHERE slug = ?1 AND (lease_id = ?2 OR lease_id NOT IN (SELECT lease_id FROM leases WHERE slug = ?1))').bind(slug, leaseId),
     ...rows.map((r) => env.DB.prepare(
       'INSERT INTO lease_hosts (label, slug, lease_id, record_id, pool, created_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM leases WHERE slug = ?2 AND lease_id = ?3)',
     ).bind(r.label, slug, leaseId, r.recordId, r.pool, now)),
     env.DB.prepare('UPDATE leases SET record_id = ?1 WHERE slug = ?2 AND lease_id = ?3').bind(base?.recordId ?? NO_BASE_RECORD, slug, leaseId),
   ]);
+  if ((res[res.length - 1].meta?.changes ?? 0) === 0) {
+    // The lease was replaced while we worked: what we posted belongs to nobody, so it goes.
+    if (made.size) await dnsBatch(env, [...made.values()], []).catch(() => undefined);
+    throw new LeaseRefused('not_found');
+  }
   return rows.map((r) => fqdn(env, r.label));
 }
 

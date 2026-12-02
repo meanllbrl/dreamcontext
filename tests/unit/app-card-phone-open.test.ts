@@ -35,7 +35,7 @@ vi.mock('../../dashboard/src/lib/phoneSurface.js', () => ({
 
 const { VaultProvider } = await import('../../dashboard/src/context/VaultContext.js');
 const card = await import('../../dashboard/src/components/apps/AppCard.js');
-const { AppTile, AppPage, openAppOnPhone, phoneOpenUrl, phoneOpenErrorKey, phoneOpenPath, canOpenOnPhone } = card;
+const { AppTile, AppPage, openAppOnPhone, phoneOpenUrl, phoneOpenErrorKey, phoneOpenPath, canOpenOnPhone, watchPhoneReturn, PHONE_OPEN_RELEASE_MS } = card;
 
 const bus = new EventTarget();
 const inWindow = (child: ReactNode) => createElement(VaultProvider, { vault: 'funnelcan', instanceId: 'i1', isActive: true, bus, children: child });
@@ -133,5 +133,51 @@ describe('openAppOnPhone (C5 phone route)', () => {
     expect(phoneOpenUrl('http://10.0.0.2/__share/install?i=abc')).toBeNull();
     expect(phoneOpenUrl('https://x.dreamcontext.app/__share/install/../k/abc')).toBeNull();
     expect(phoneOpenUrl('x'.repeat(3000))).toBeNull();
+  });
+});
+
+describe('the busy button after "Telefonda aç" sent the phone away (r1 busy-state-never-cleared)', () => {
+  const fakeWin = (visibility: 'visible' | 'hidden' = 'hidden') => {
+    const et = new EventTarget();
+    return Object.assign(et, { document: { visibilityState: visibility } }) as EventTarget & { document: { visibilityState: string } };
+  };
+  const show = (persisted: boolean) => Object.assign(new Event('pageshow'), { persisted });
+
+  it('a back swipe from the bfcache frees it once; a fresh pageshow does not', () => {
+    const w = fakeWin(); const release = vi.fn();
+    watchPhoneReturn(w as never, release, 60_000);
+    w.dispatchEvent(show(false));
+    expect(release).not.toHaveBeenCalled();
+    w.dispatchEvent(show(true)); w.dispatchEvent(show(true));
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('coming back to a visible page frees it; going hidden does not', () => {
+    const w = fakeWin(); const release = vi.fn();
+    watchPhoneReturn(w as never, release, 60_000);
+    w.dispatchEvent(new Event('visibilitychange'));
+    expect(release).not.toHaveBeenCalled();
+    w.document.visibilityState = 'visible';
+    w.dispatchEvent(new Event('visibilitychange'));
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('a navigation that never left runs out; an unmount before that never fires it', () => {
+    vi.useFakeTimers();
+    try {
+      const w = fakeWin(); const release = vi.fn();
+      watchPhoneReturn(w as never, release);
+      vi.advanceTimersByTime(PHONE_OPEN_RELEASE_MS - 1);
+      expect(release).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(release).toHaveBeenCalledTimes(1);
+      const w2 = fakeWin(); const release2 = vi.fn();
+      const stop = watchPhoneReturn(w2 as never, release2);
+      stop();
+      vi.advanceTimersByTime(PHONE_OPEN_RELEASE_MS * 2);
+      w2.document.visibilityState = 'visible';
+      w2.dispatchEvent(new Event('visibilitychange'));
+      expect(release2).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 });

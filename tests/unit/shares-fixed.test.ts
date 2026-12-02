@@ -30,6 +30,8 @@ let home: string;
 let storeNow: number;
 let store: AppHostStore;
 let available: boolean;
+let hasAddress: boolean;
+let refusals: Map<string, string>;
 let capReached: boolean;
 let hostLive: boolean;
 let retrying: boolean;
@@ -57,6 +59,9 @@ function deps(): FixedShareDeps {
   return {
     store,
     available: () => available,
+    hasAddress: () => hasAddress,
+    poolFull: () => refusals.size > 0,
+    refusal: (k) => refusals.get(k) ?? null,
     capReached: () => capReached,
     originOf: (key) => `https://demo-mac-${key}.dreamcontext.app`,
     hostLive: () => hostLive,
@@ -93,7 +98,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'dc-fixed-shares-'));
   storeNow = Date.UTC(2026, 11, 3, 12, 0, 0);
   store = new AppHostStore({ home: () => home, now: () => storeNow, onChange: () => {} });
-  available = true; capReached = false; hostLive = true; retrying = false;
+  available = true; capReached = false; hostLive = true; retrying = false; hasAddress = true; refusals = new Map();
   cuts = []; changes = 0; holds = 0; released = 0;
   configureFixedShares(deps());
 });
@@ -251,6 +256,27 @@ describe('quick fallback (D13)', () => {
     expect(publicShare(s).reason).toBe('edge_unreachable');
     hostLive = true;
     expect(publicShare(s).reason).toBeUndefined();
+  });
+
+  it('an App pool refusal (D11): the refused fixed link says edge_full, a NEW App link opens quick with edge_full', async () => {
+    const s = await openFixed('yuk');
+    refusals.set(s.appKey as string, 'edge_full');
+    hostLive = false;
+    expect(publicShare(s).reason).toBe('edge_full');
+    const q = await openAndWait(() => openShare({ kind: 'app', vault: 'demo', slug: 'hizli' }).share);
+    expect(q.mode).toBe('quick');
+    expect(publicShare(q)).toMatchObject({ fixed: false, reason: 'edge_full' });
+  });
+
+  it('a link already handed out reopens as itself while the lease retries (D13: never silently swapped)', async () => {
+    const s = await openFixed('yuk');
+    const token = tokenOf(s);
+    await closeShare(s.id, 'owner');
+    available = false; retrying = true; hostLive = false;
+    const again = await openFixed('yuk');
+    expect(again.mode).toBe('fixed');
+    expect(tokenOf(again)).toBe(token);
+    expect(publicShare(again).reason).toBe('edge_unreachable');
   });
 });
 

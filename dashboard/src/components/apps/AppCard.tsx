@@ -195,17 +195,50 @@ export function canOpenOnPhone(app: Pick<AppRow, 'phone' | 'orphan'>, phoneSurfa
   return phoneSurface && !app.orphan && app.phone?.canOpen === true;
 }
 
+/** How long "Açılıyor" may hold after the phone was sent to the install page before the button is free again. */
+export const PHONE_OPEN_RELEASE_MS = 4000;
+
+type ReturnWatchTarget = Pick<Window, 'addEventListener' | 'removeEventListener'> & { document: Pick<Document, 'visibilityState'> };
+
+/**
+ * After "Telefonda aç" sent the phone away, free the button when the user comes back: a back
+ * swipe restores this page from the bfcache (`pageshow` persisted), a return to the installed
+ * app makes it visible again, and a navigation that never left (a download, a refused open)
+ * runs out after `ms`. Returns the cleanup; `release` runs at most once.
+ */
+export function watchPhoneReturn(win: ReturnWatchTarget, release: () => void, ms = PHONE_OPEN_RELEASE_MS): () => void {
+  let done = false;
+  const finish = () => { if (done) return; done = true; cleanup(); release(); };
+  const onShow = (e: Event) => { if ((e as PageTransitionEvent).persisted) finish(); };
+  const onVisible = () => { if (win.document.visibilityState === 'visible') finish(); };
+  const timer = setTimeout(finish, ms);
+  function cleanup() {
+    clearTimeout(timer);
+    win.removeEventListener('pageshow', onShow);
+    win.removeEventListener('visibilitychange', onVisible);
+  }
+  win.addEventListener('pageshow', onShow);
+  win.addEventListener('visibilitychange', onVisible);
+  return () => { done = true; cleanup(); };
+}
+
 function usePhoneOpen(hash: string) {
   const api = useApi();
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(0);
+  // The page may never unload (bfcache, a return from the installed app): busy is cleared then.
+  useEffect(() => {
+    if (!leaving) return;
+    return watchPhoneReturn(window, () => setBusy(false));
+  }, [leaving]);
   const open = async () => {
     if (busy) return;
     setBusy(true); setErr(null);
     const r = await openAppOnPhone(hash, (path) => api.post(path, {}), (url) => window.location.assign(url));
-    // On success the page is leaving: the button stays busy until it has gone.
-    if (!r.ok) { setErr(r.key ? t(r.key) : r.message); setBusy(false); }
+    if (r.ok) { setLeaving((n) => n + 1); return; }
+    setErr(r.key ? t(r.key) : r.message); setBusy(false);
   };
   return { busy, err, open };
 }

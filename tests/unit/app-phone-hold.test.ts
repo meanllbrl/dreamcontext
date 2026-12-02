@@ -26,15 +26,17 @@ let clock = Date.now();
 let store: AppHostStore;
 let keys: string[] = [];
 let cuts: string[] = [];
+let refused: string | null = null;
 let root: AppHostRoot;
 let offStop: () => void = () => {};
 
 function keeper(): KeeperView {
   return {
     setAppHosts: async (next) => { keys = [...next]; },
-    appHost: (key) => (keys.includes(key) ? `demo-mac-${key}.dreamcontext.app` : null),
+    appHost: (key) => (keys.includes(key) && key !== refused ? `demo-mac-${key}.dreamcontext.app` : null),
     available: () => true,
     state: () => ({ phase: 'idle', lastError: null }),
+    refusal: (key) => (key === refused ? 'edge_full' : null),
     on: () => () => {},
   };
 }
@@ -130,5 +132,13 @@ describe('the phone hold (D20)', () => {
     const open = await root.openForPhone(rec.hash, DEVICE);
     expect(open.ok).toBe(true);
     if (open.ok) expect(open.url).toMatch(new RegExp(`^https://demo-mac-${keyOf()}\\.dreamcontext\\.app/__share/install\\?i=`));
+  }, 30_000);
+
+  it('Telefonda aç on a key the App pool refused answers edge_full at once (D11), not host_not_ready', async () => {
+    refused = keyOf();
+    try {
+      const open = await root.openForPhone(rec.hash, DEVICE);
+      expect(open).toMatchObject({ ok: false, status: 409, code: 'edge_full' });
+    } finally { refused = null; }
   }, 30_000);
 });

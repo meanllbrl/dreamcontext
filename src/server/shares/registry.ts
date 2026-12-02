@@ -43,10 +43,10 @@ export type ShareKind = 'app' | 'board';
 export type ShareState = 'starting' | 'open' | 'closing' | 'broken' | 'closed';
 /** `fixed`: the App's permanent host (app-sabit-pwa D1); `quick`: its own trycloudflare tunnel. */
 export type ShareMode = 'quick' | 'fixed';
-/** Why an App link is a quick one (D13): no fixed address on this Mac, or the per-Mac App host cap. */
-export type QuickReason = 'no_fixed_address' | 'host_cap';
-/** A fixed link whose lease is retrying (D13: "dreamcontext.app'e ulaşılamıyor, yeniden deneniyor"). */
-export type FixedReason = 'edge_unreachable';
+/** Why an App link is a quick one (D13): no fixed address on this Mac, the per-Mac App host cap, or the App pool full (D11). */
+export type QuickReason = 'no_fixed_address' | 'host_cap' | 'edge_full';
+/** A fixed link whose lease is retrying (D13), or whose host the edge's App pool refused (D11). */
+export type FixedReason = 'edge_unreachable' | 'edge_full';
 export type ShareStage = 'download' | 'tunnel' | 'probe' | 'copy';
 export type CloseReason = 'owner' | 'cli' | 'removed' | 'board_gone' | 'broken' | 'shutdown';
 /**
@@ -346,7 +346,15 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
   // An App on a Mac that can hold App hosts: its permanent link (D1); else today's quick link (D13).
   let quickReason: QuickReason | null = null;
   if (input.kind === 'app' && fixed && target.appHash) {
-    if (!fixed.available()) quickReason = 'no_fixed_address';
+    // A link already handed out comes back as itself, failing or not (D13: never silently swapped);
+    // its row then names why it is not reachable yet.
+    const handedOut = fixed.hasAddress() && !!fixed.store.byHash(target.appHash)?.share;
+    if (handedOut && !fixed.capReached(target.appHash)) {
+      const fixedPassword = input.password === undefined ? undefined : password;
+      return { share: openFixed(fixed, input, target, target.appHash, fixedPassword, access as AppShareLevel), existing: false };
+    }
+    if (fixed.poolFull()) quickReason = 'edge_full';
+    else if (!fixed.available()) quickReason = 'no_fixed_address';
     else if (fixed.capReached(target.appHash)) quickReason = 'host_cap';
     else {
       const fixedPassword = input.password === undefined ? undefined : password;
@@ -388,6 +396,12 @@ export interface FixedShareDeps {
   store: AppHostStore;
   /** This Mac can hold an App host now (registered on dreamcontext.app, no own domain, lease not failing). */
   available(): boolean;
+  /** This Mac has a dreamcontext.app address at all (registered, no own domain), failing or not. */
+  hasAddress(): boolean;
+  /** The edge's App pool refused some App host (D11): a NEW App link opens quick with that reason. */
+  poolFull(): boolean;
+  /** Why the edge refused App `key`'s host (D11), or null. */
+  refusal(key: string): string | null;
   /** The other Apps' open fixed shares already fill the per-Mac cap. */
   capReached(appHash: string): boolean;
   /** `https://<slug>-<key>.dreamcontext.app`, or null when this Mac has no slug. */
@@ -955,7 +969,8 @@ function publicFixed(share: Share): PublicShare {
   const rec = f?.store.read(key) ?? null;
   const now = deps.now();
   const guests = f ? f.store.guests(key) : [];
-  const reason: FixedReason | undefined = f && share.state === 'open' && !f.hostLive(key) && f.retrying() ? 'edge_unreachable' : undefined;
+  const down = !!f && share.state === 'open' && !f.hostLive(key);
+  const reason: FixedReason | undefined = !down ? undefined : f!.refusal(key) ? 'edge_full' : f!.retrying() ? 'edge_unreachable' : undefined;
   return {
     id: share.id, kind: share.kind, fixed: true, ...(reason ? { reason } : {}), vault: share.vault, slug: share.slug, name: share.name,
     state: share.state, stage: share.stage, ...(share.error ? { error: share.error } : {}),

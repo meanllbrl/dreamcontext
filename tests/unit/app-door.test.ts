@@ -286,6 +286,20 @@ describe('the three mint sites and no other', () => {
     const again = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: `i=${g.ticket}` });
     expect(again.headers.location).toBe('/__share/open-once');
   });
+
+  it('junk install POSTs (no live ticket) from many addresses never spend the App\'s mint slots (G7): a real visit still gets in', async () => {
+    const a = app();
+    for (let n = 0; n < 4; n++) {
+      for (let i = 0; i < 30; i++) {
+        const r = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: 'i=junk', ip: `198.51.100.${n + 1}` });
+        expect(r.headers.location).toBe('/__share/open-once');
+      }
+    }
+    // 120 junk POSTs > MINT_PER_SHARE_MINUTE (60): the App's slots are still there.
+    const g = await guestOnPhone(a);
+    const post = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: `i=${g.ticket}&s=1` });
+    expect(post.headers.location).toBe('/');
+  });
 });
 
 describe('G3: a paused session is never shown as lost', () => {

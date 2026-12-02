@@ -6484,6 +6484,7 @@ const translations: Record<string, Record<string, string>> = {
     'liveShare.fixed.chip': 'Permanent',
     'liveShare.fixed.quickReason': 'This Mac has no permanent address; the link is for this opening only.',
     'liveShare.fixed.edgeRetrying': 'Cannot reach dreamcontext.app, trying again. The link stays the same.',
+    'liveShare.fixed.poolFull': 'dreamcontext.app is full right now; trying again by itself.',
     'liveShare.fixed.phoneToo': 'The app on your own phone works with this setting too.',
     'liveShare.fixed.lid': 'Your Mac stays awake while the link is open; if the lid closes the link stops, and when the Mac opens the same link works again.',
     'liveShare.fixed.pwSet': 'Password set · not shown after a restart',
@@ -6502,7 +6503,7 @@ const translations: Record<string, Record<string, string>> = {
     'liveShare.devices.remove': 'Remove',
     'liveShare.devices.removeOne': 'Remove {label}',
     'liveShare.devices.removing': 'Removing…',
-    'liveShare.devices.hint': 'Remove: that device can never get in again (its home screen app too). Renew link: a new link, the old one and everyone out; the password stays.',
+    'liveShare.devices.hint': 'Remove: signs that device out (its home screen app too); with the link and the password it can come back. To keep someone out: Renew link (a new link, the old one and everyone out; the password stays).',
   },
 };
 
@@ -11709,6 +11710,7 @@ const TR_PARTIAL: Record<string, string> = {
   'liveShare.fixed.chip': 'Kalıcı',
   'liveShare.fixed.quickReason': 'Bu Mac\'in kalıcı adresi yok; link bu açılışa özel.',
   'liveShare.fixed.edgeRetrying': 'dreamcontext.app\'e ulaşılamıyor, yeniden deneniyor. Link aynı kalır.',
+  'liveShare.fixed.poolFull': 'dreamcontext.app şu an dolu; kendiliğinden yeniden deneniyor.',
   'liveShare.fixed.phoneToo': 'Kendi telefonundaki app de bu ayarla çalışır.',
   'liveShare.fixed.lid': 'Link açıkken Mac uyumaz; kapak kapanırsa link durur, Mac açılınca aynı link yine çalışır.',
   'liveShare.fixed.pwSet': 'Şifre ayarlı · yeniden başlatmadan sonra gösterilmez',
@@ -11727,7 +11729,7 @@ const TR_PARTIAL: Record<string, string> = {
   'liveShare.devices.remove': 'Çıkar',
   'liveShare.devices.removeOne': '{label} çıkar',
   'liveShare.devices.removing': 'Çıkarılıyor…',
-  'liveShare.devices.hint': 'Çıkar: o cihaz bir daha giremez (ana ekrandaki app\'i de). Linki yenile: yeni link çıkar, eski link ve herkes çıkar; şifre aynı kalır.',
+  'liveShare.devices.hint': 'Çıkar: o cihazın oturumunu kapatır (ana ekrandaki app\'i de); link ve şifre elindeyse geri girebilir. Birini dışarıda tutmak için: Linki yenile (yeni link çıkar, eski link ve herkes çıkar; şifre aynı kalır).',
 };
 
 const PARTIALS: Record<string, Record<string, string>> = { tr: TR_PARTIAL };

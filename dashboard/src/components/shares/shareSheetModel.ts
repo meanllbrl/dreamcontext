@@ -230,6 +230,19 @@ export function edgeRetrying(share: Pick<LiveShare, 'fixed' | 'reason'> | null |
   return share?.fixed === true && share.reason === 'edge_unreachable';
 }
 
+/** dreamcontext.app's App pool refused this App's host (D11): on a quick App link or a fixed one. */
+export function poolFull(share: Pick<LiveShare, 'kind' | 'reason'> | null | undefined): boolean {
+  return share?.kind === 'app' && share.reason === 'edge_full';
+}
+
+/** The one notice line under an App link (D11, D13), as an i18n key, or null for none. */
+export function linkNoticeKey(share: Pick<LiveShare, 'kind' | 'fixed' | 'reason'> | null | undefined): string | null {
+  if (poolFull(share)) return 'liveShare.fixed.poolFull';
+  if (quickReasonShown(share)) return 'liveShare.fixed.quickReason';
+  if (edgeRetrying(share)) return 'liveShare.fixed.edgeRetrying';
+  return null;
+}
+
 /**
  * The password row of the open sheet (D7): none, the plain password (or its field while the
  * reveal is on its way), or "Şifre ayarlı · Değiştir" once a restart dropped it from memory.
