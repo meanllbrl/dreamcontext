@@ -1983,6 +1983,12 @@ export interface SuperPadItem {
    *  finished (`why`; a Now line stays in Now, marked, a Waiting-after-the-job line moved); `owner` = the owner by hand in the card, after which the server never moves it. */
   by?: 'auto' | 'owner';
   why?: PadAutoWhy;
+  /** A Done line the super closed (`note done --reached`): what is now true FOR HIM, in its words.
+   *  Required to close a line tied to a job (pad.ts `padDoneNeedsReached`): a job ending, even a
+   *  clean one, is not his outcome (2026-12-03, Tilki: "Tema ayrı tahta" closed by the super's own
+   *  `note done` while its child had reported it could not be done, and the super later blamed the
+   *  system). Kept only on a Done line: a line that leaves Done loses it. */
+  reached?: string;
   /** When an event batch last told the super about this line (its auto move or its stale flag). */
   toldAt?: number;
   /** When it was first written (ms): its day. Absent = `at` (stamped once by the store). */

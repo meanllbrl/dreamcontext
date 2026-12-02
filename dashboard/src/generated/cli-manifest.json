@@ -4699,9 +4699,12 @@
     },
     {
       "path": "super note done",
-      "desc": "Move a line to Done (it finished, or the owner gave what you waited for)",
+      "desc": "Move a line to Done (what it says is now true for him, or the owner gave what you waited for). A line tied to a job needs --reached: its job ending is not his outcome",
       "args": [
         "<id>"
+      ],
+      "valueFlags": [
+        "--reached"
       ]
     },
     {
@@ -4728,10 +4731,13 @@
     },
     {
       "path": "super note status",
-      "desc": "Set a line's status: not-started | in-progress | almost-done | waiting | done (the owner's own lines too, when it helps him)",
+      "desc": "Set a line's status: not-started | in-progress | almost-done | waiting | done (the owner's own lines too, when it helps him); done on a line tied to a job needs --reached",
       "args": [
         "<id>",
         "<status>"
+      ],
+      "valueFlags": [
+        "--reached"
       ]
     },
     {

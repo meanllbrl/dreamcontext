@@ -594,11 +594,13 @@ export function registerSuperCommand(program: Command): void {
     .option('--origin <ref>', 'The owner message this line is about (never linked by itself, even in his turn; a --for line takes its job\'s message): pressing the line shows its messages')
     .action((section: string, text: string[], o: { for?: string; origin?: string }) => run('note-add', { section, text: text.join(' '), ...(o.for ? { for: o.for } : {}), ...(o.origin ? { origin: o.origin } : {}) }));
   n.command('done <id>')
-    .description('Move a line to Done (it finished, or the owner gave what you waited for)')
-    .action((id: string) => run('note-done', { id }));
+    .description('Move a line to Done (what it says is now true for him, or the owner gave what you waited for). A line tied to a job needs --reached: its job ending is not his outcome')
+    .option('--reached <line>', 'What is now true for him, checked where he would see it (required for a line tied to a job; kept on the line)')
+    .action((id: string, o: { reached?: string }) => run('note-done', { id, ...(o.reached !== undefined ? { reached: o.reached } : {}) }));
   n.command('status <id> <status>')
-    .description('Set a line\'s status: not-started | in-progress | almost-done | waiting | done (the owner\'s own lines too, when it helps him)')
-    .action((id: string, status: string) => run('note-status', { id, status }));
+    .description('Set a line\'s status: not-started | in-progress | almost-done | waiting | done (the owner\'s own lines too, when it helps him); done on a line tied to a job needs --reached')
+    .option('--reached <line>', 'With done: what is now true for him')
+    .action((id: string, status: string, o: { reached?: string }) => run('note-status', { id, status, ...(o.reached !== undefined ? { reached: o.reached } : {}) }));
   n.command('link <id> <refs...>')
     .description('Tie messages of his to a line (by their <owner-msg ref>): ones you judge are about it though no flag linked them, like a follow-up with a second example. Pressing the line then shows them and your answers to them')
     .action((id: string, refs: string[]) => run('note-link', { id, refs }));

@@ -913,6 +913,7 @@ export function sanitizePad(raw: unknown, max: number = MAX_PAD): SuperPadItem[]
     const by = p.by === 'auto' || p.by === 'owner' ? p.by : undefined;
     const born = finite(p.bornAt);
     const refs = cleanPadRefs(p.refs);
+    const reached = p.section === 'done' ? cleanPadText(p.reached) : '';
     out.push({
       id: p.id, section: p.section, text, at,
       bornAt: born !== undefined && born >= 0 && born <= at ? born : at,
@@ -921,6 +922,7 @@ export function sanitizePad(raw: unknown, max: number = MAX_PAD): SuperPadItem[]
       ...(typeof p.for === 'string' && SESSION_ID_RE.test(p.for) ? { for: p.for, ...(p.then === 'waiting' ? { then: 'waiting' as const } : {}) } : {}),
       ...(by ? { by } : {}),
       ...(by === 'auto' && oneOf(PAD_AUTO_WHY, p.why) ? { why: p.why } : {}),
+      ...(reached ? { reached } : {}),
       ...(toldAt !== undefined && toldAt >= 0 ? { toldAt } : {}),
       ...(refs ? { refs } : {}),
     });

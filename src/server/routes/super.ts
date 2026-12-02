@@ -74,7 +74,7 @@ import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isRuleGrant, messageCovers, ou
 import { locateRule } from './learned.js';
 import { isRotating } from '../../lib/super/fresh-session.js';
 import { clearReadMarks } from '../../lib/super/read-marks.js';
-import { linkLineRef, ownerLine, padJobOver, unlinkIfJobOver, padRolledOff, padStale, padStatus, withPadStatus, withoutTwins } from '../../lib/super/pad.js';
+import { linkLineRef, ownerLine, padDoneNeedsReached, padJobOver, unlinkIfJobOver, padRolledOff, padStale, padStatus, withPadStatus, withoutTwins } from '../../lib/super/pad.js';
 import { tryOwnerMark } from '../../lib/super/owner-marks.js';
 import { agendaDays, agendaDoneOn, okDay, localDay } from '../../lib/super/pad-archive.js';
 import { hasOwnerKey } from '../owner-key.js';
@@ -312,6 +312,12 @@ const refuse = (res: ServerResponse, status: number, error: string, message: str
  *  takes it back to the Mac ("Buraya al"). */
 function refusePhoneHeld(res: ServerResponse): void {
   refuse(res, 409, 'phone_held', 'Uzaktaki ekranda açık: Mac\'te Buraya al, sonra devret (a remote screen holds this chat; the owner takes it back to the Mac first)');
+}
+
+/** 409 needs_reached: a line tied to a job is closed only with what is now true for him
+ *  (pad.ts padDoneNeedsReached). The job's state is named so the super reads it before it says. */
+function refuseNeedsReached(res: ServerResponse, p: SuperPadItem): void {
+  refuse(res, 409, 'needs_reached', `"${p.text}" is tied to a job (child=${p.for}): its job ending is not his outcome. Read what the job brought; only if what the line says is now really true for him, close it with \`super note done ${p.id} --reached "<what is true for him now>"\`. It could not be done, or it goes on? \`super note keep ${p.id}\` (or \`drop\` and say so in your answer).`, { note: p.id });
 }
 
 /** The live children's chat cards among these cards and these groups' cards (live.ts). */
@@ -3738,16 +3744,22 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   'note-done': async (c, b, res) => {
     const id = str(b.id);
     if (!id || !(c.state.pad ?? []).some((p) => p.id === id)) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
+    const reached = b.reached === undefined ? '' : cleanPadText(b.reached);
+    if (b.reached !== undefined && !reached) { refuse(res, 400, 'invalid_args', '--reached is one line: what is now true for him'); return; }
     let note: SuperPadItem | null = null;
+    let needs: SuperPadItem | null = null;
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       const have = (s.pad ?? []).find((p) => p.id === id);
       if (!have) return;
+      // Checked inside the write, on the line as it stands now (a concurrent write may have moved it).
+      if (!reached && padDoneNeedsReached(have)) { needs = have; return; }
       // Done goes to the end of the pad (the newest finished line), stamped now. The super moved
       // it itself: no longer the server's or the owner's move.
-      const { by: _b, why: _w, toldAt: _t, ...mine } = have;
-      note = have.section === 'done' ? { ...mine } : { ...mine, section: 'done', at: Date.now() };
+      const { by: _b, why: _w, toldAt: _t, reached: _r, ...mine } = have;
+      note = have.section === 'done' ? { ...have } : { ...mine, section: 'done', at: Date.now(), ...(reached ? { reached } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
     });
+    if (needs) { refuseNeedsReached(res, needs); return; }
     if (!note) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
     ok(res, { note });
   },
@@ -3765,15 +3777,22 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const status = str(b.status);
     if (!status || !(PAD_STATUSES as readonly string[]).includes(status)) { refuse(res, 400, 'invalid_args', `status must be one of ${PAD_STATUSES.join(' | ')}`); return; }
     if (!id || !(c.state.pad ?? []).some((p) => p.id === id)) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
+    const reached = status === 'done' && b.reached !== undefined ? cleanPadText(b.reached) : '';
+    if (b.reached !== undefined && !reached) { refuse(res, 400, 'invalid_args', status === 'done' ? '--reached is one line: what is now true for him' : '--reached goes with done only'); return; }
     let note: SuperPadItem | null = null;
+    let needs: SuperPadItem | null = null;
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       const have = (s.pad ?? []).find((p) => p.id === id);
       if (!have) return;
+      if (status === 'done' && !reached && padDoneNeedsReached(have)) { needs = have; return; }
       // The super set it itself: no longer the server's move. His own line keeps `by: 'owner'`.
-      const { why: _w, toldAt: _t, by, ...mine } = have;
-      note = { ...unlinkIfJobOver(s, withPadStatus(mine, status as PadStatus, Date.now())), ...(ownerLine(have) && by ? { by } : {}) };
+      // A line already Done keeps the words it was closed with; one leaving Done drops them.
+      const { why: _w, toldAt: _t, by, reached: had, ...mine } = have;
+      const said = reached || (status === 'done' && have.section === 'done' ? had : undefined);
+      note = { ...unlinkIfJobOver(s, withPadStatus(mine, status as PadStatus, Date.now())), ...(ownerLine(have) && by ? { by } : {}), ...(said ? { reached: said } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
     });
+    if (needs) { refuseNeedsReached(res, needs); return; }
     if (!note) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
     ok(res, { note });
   },

@@ -175,7 +175,7 @@ async function superTurn(text) {
   }
   if (/NOT-BITTI/.test(text)) {
     // The video finished: its Now line moves to Done.
-    const r = cli('super', 'note', 'done', 'n1');
+    const r = cli('super', 'note', 'done', 'n1', '--reached', 'Video yayında');
     report({ kind: 'note-done', status: r.status, out: r.out.slice(0, 160) });
     return 'Video bitti, ajandaya yazdım.';
   }

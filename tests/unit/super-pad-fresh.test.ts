@@ -66,7 +66,7 @@ describe('settlePad: a linked Now line follows its job', () => {
     expect(n.ids).toEqual(['n1']);
     const text = n.lines.join('\n');
     expect(text).toContain(`note=n1: its job (child=${KID}) is done, and the line stays in Now`);
-    expect(text).toContain('`dreamcontext super note done n1`');
+    expect(text).toContain('`dreamcontext super note done n1 --reached');
     expect(text).toContain('`dreamcontext super note keep n1`');
     markPadTold(s, n.ids, NOW + 1);
     expect(padNotice(s, NOW + 2).ids).toEqual([]);
@@ -447,9 +447,52 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
   it('`note done` makes the line the super\'s own: no longer the server\'s to move back', async () => {
     await verb('note-add', { section: 'now', text: 'Task board layout', for: KID });
     await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
-    expect(result(await verb('note-done', { id: 'n1' })).note).toEqual(expect.not.objectContaining({ by: 'auto' }));
+    expect(result(await verb('note-done', { id: 'n1', reached: 'The board shows the new layout' })).note).toEqual(expect.not.objectContaining({ by: 'auto' }));
     await writeSuper(root, (s) => { s.children[KID].row = 'working'; });
     expect((await readSuperState(root)).pad?.[0].section).toBe('done');
+  });
+
+  it('a job\'s line is never closed with its job: `note done` without --reached is refused (Tilki "Tema ayrı tahta", 2026-12-03)', async () => {
+    // The child ended cleanly but reported it could not be done; the super closed the line with the job.
+    await verb('note-add', { section: 'now', text: 'Tema ayrı tahta, calendar-design oradan okusun', for: KID });
+    await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
+    const refused = await verb('note-done', { id: 'n1' });
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toBe('needs_reached');
+    expect(String(refused.json.message)).toContain('note keep n1');
+    // note status done is the same door.
+    expect((await verb('note-status', { id: 'n1', status: 'done' })).json.error).toBe('needs_reached');
+    expect((await readSuperState(root)).pad?.[0]).toMatchObject({ section: 'now', by: 'auto' });
+    // A running job's line too: the job is not his outcome either.
+    await writeSuper(root, (s) => { s.children['run-1'] = child({ sessionId: 'run-1', row: 'working' }); });
+    await verb('note-add', { section: 'now', text: 'Video PR merged and live', for: 'run-1' });
+    expect((await verb('note-done', { id: 'n2' })).json.error).toBe('needs_reached');
+    // Blank words are no outcome.
+    expect((await verb('note-done', { id: 'n1', reached: '   ' })).status).toBe(400);
+  });
+
+  it('`note done --reached` closes a job\'s line and keeps the words on it, until it leaves Done', async () => {
+    await verb('note-add', { section: 'now', text: 'Ali Berke paketi 4.000₺', for: KID });
+    await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
+    const done = result(await verb('note-done', { id: 'n1', reached: 'Borç 4.750 → 4.000, kayıtta' })).note as SuperPadItem;
+    expect(done).toMatchObject({ section: 'done', reached: 'Borç 4.750 → 4.000, kayıtta' });
+    expect(done.by).toBeUndefined();
+    // Stored through the sanitizer (a Turkish arrow and letters survive), and a Done line needs nothing more.
+    expect((await readSuperState(root)).pad?.[0].reached).toBe('Borç 4.750 → 4.000, kayıtta');
+    expect((await verb('note-done', { id: 'n1' })).status).toBe(200);
+    expect((await verb('note-status', { id: 'n1', status: 'done' })).status).toBe(200);
+    expect((await readSuperState(root)).pad?.[0].reached).toBe('Borç 4.750 → 4.000, kayıtta');
+    // Put back to Now: the words go with Done.
+    const back = result(await verb('note-status', { id: 'n1', status: 'in-progress' })).note as SuperPadItem;
+    expect(back.reached).toBeUndefined();
+    expect((await verb('note-status', { id: 'n1', status: 'waiting', reached: 'x' })).status).toBe(400);
+    // A line with no job closes as before.
+    await verb('note-add', { section: 'now', text: 'Plain line' });
+    expect((await verb('note-done', { id: 'n2' })).status).toBe(200);
+    // note status done --reached on a job line.
+    await writeSuper(root, (s) => { s.children['run-2'] = child({ sessionId: 'run-2', row: 'working' }); });
+    await verb('note-add', { section: 'now', text: 'Third', for: 'run-2' });
+    expect(result(await verb('note-status', { id: 'n3', status: 'done', reached: 'Live on the site' })).note).toMatchObject({ section: 'done', reached: 'Live on the site' });
   });
 
   it('`note keep` on a line whose job ended: the work goes on past that job, the line is never marked or told again', async () => {

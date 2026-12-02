@@ -111,6 +111,14 @@ export function unlinkIfJobOver<T extends Pick<SuperPadItem, 'section' | 'for' |
   return rest as T;
 }
 
+/** The super may close this line (`note done`, `note status done`) only by saying what is now
+ *  true for him (`--reached`): it is tied to a job, and a job ending, even a clean one, is not the
+ *  owner's outcome (2026-12-03, Tilki: a child reported "it cannot be done", the super closed its
+ *  line with the job in one breath). A line already Done needs nothing. Pure. */
+export function padDoneNeedsReached(p: Pick<SuperPadItem, 'section' | 'for'>): boolean {
+  return p.section !== 'done' && !!p.for;
+}
+
 /** The start of `now`'s day, local time (the owner's day, on his machine). */
 export function padDayStart(now: number): number {
   const d = new Date(now);
@@ -215,7 +223,7 @@ export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines
       lines.push(`- note=${p.id} moved Now -> Waiting by itself: its job (child=${p.for}) is ${p.why}, so it now waits on him. Line: "${p.text}"`);
       ids.push(p.id);
     } else if (p.by === 'auto' && p.section === 'now' && !told) {
-      lines.push(`- note=${p.id}: its job (child=${p.for}) is ${p.why}, and the line stays in Now: a job ending is not his outcome. Reached what the line says, checked where he would see it (e.g. the files really on his Mac)? \`dreamcontext super note done ${p.id}\`. Not yet? \`dreamcontext super note keep ${p.id}\` (it stays, no longer tied to that job). Line: "${p.text}"`);
+      lines.push(`- note=${p.id}: its job (child=${p.for}) is ${p.why}, and the line stays in Now: a job ending is not his outcome. Reached what the line says, checked where he would see it (e.g. the files really on his Mac)? \`dreamcontext super note done ${p.id} --reached "<what is true for him now>"\`. Not yet? \`dreamcontext super note keep ${p.id}\` (it stays, no longer tied to that job). Line: "${p.text}"`);
       ids.push(p.id);
     } else if (p.by === 'auto' && p.section === 'done' && !told) {
       lines.push(p.why === 'answered'
@@ -235,7 +243,7 @@ export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines
     lines: [
       '[agenda] The owner reads these lines on his agenda card:',
       ...lines,
-      'For each: a line whose job ended → done only once what it says is really reached for him, else keep it; a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); a line moved to Waiting by itself: keep it only if what its job brought really needs him now, else `super note done <id>`; a Waiting line: keep it only if he must do it NOW and work stops until he does; a "try it later / once installed" note is no Waiting line (`drop <id>`, it goes into the message that hands him that build); one that is over or that he did → `super note done <id>` (or `drop <id>`). No text to the owner for this.',
+      'For each: a line whose job ended → done (`--reached "<what is true for him now>"`) only once what it says is really reached for him, else keep it; a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); a line moved to Waiting by itself: keep it only if what its job brought really needs him now, else `super note done <id>`; a Waiting line: keep it only if he must do it NOW and work stops until he does; a "try it later / once installed" note is no Waiting line (`drop <id>`, it goes into the message that hands him that build); one that is over or that he did → `super note done <id>` (or `drop <id>`). No text to the owner for this.',
     ],
     ids,
   };
