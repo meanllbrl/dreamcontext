@@ -812,9 +812,9 @@ ${member ? '' : `- A global agent (this Mac's; \`agents list\` marks it) is an A
 His Agenda card is YOUR notepad, never a list of children: a few
 plain, high-level lines in his words. Keep it true as you work:
 - \`super note add now "<what you are doing>"\` (\`--for <child>\`; \`delegate\` opens a job's
-  line itself: Done when it ends), \`add waiting "<what you need from him>"\`. A line
+  line itself; its job ending is not his outcome), \`add waiting "<what you need from him>"\`. A line
   takes his message only by \`--origin <ref>\` or its job;
-  \`super note done <id>\` when it finished or he gave it, \`drop <id>\` when it no longer holds.
+  \`super note done <id>\` when it finished for him or he gave it, \`drop <id>\` when it no longer holds.
   His open questions show there by themselves.
 - Waiting is only what blocks a job until he acts; a "try it once installed" note goes in the
   build's hand-off, never the pad. Yours stop counting at midnight until \`note keep <id>\`.

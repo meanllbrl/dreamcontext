@@ -35,7 +35,11 @@ function state(extra: Partial<SuperState> = {}): SuperState {
 }
 
 describe('settlePad: a linked Now line follows its job', () => {
-  it('moves to Done when the child is done, ended or gone (and when it left the record)', () => {
+  // ajanda-sahte-bitti (2 Dec, a teammate: "bu aradaki iş bitmedi daha aslında bitmiş gibi
+  // kapatıyo"): "put the pictures on this Mac" went to Done as "closed by itself" the moment its
+  // job ended, while the pictures were not on his Mac yet. A job ending is not the owner's
+  // outcome: the line stays in Now, marked, until the Super closes or keeps it.
+  it('never closes itself when its job ends: it stays in Now, marked for the Super (done, ended, gone, left the record)', () => {
     const cases: Array<[string, Partial<SuperState>]> = [
       ['done', { children: { [KID]: child({ row: 'done' }) } }],
       ['ended', { children: { [KID]: child({ row: 'working', endedAt: 5 }) } }],
@@ -43,10 +47,44 @@ describe('settlePad: a linked Now line follows its job', () => {
       ['gone', { children: {} }],
     ];
     for (const [why, extra] of cases) {
-      const s = state({ pad: [line({ for: KID, toldAt: NOW - 10 })], ...extra });
+      const s = state({ pad: [line({ text: 'Karşılama kapak duvarı görsellerini bu Mac\'e koymak', for: KID, toldAt: NOW - 10 })], ...extra });
       expect(settlePad(s, NOW)).toBe(true);
-      expect(s.pad).toEqual([{ id: 'n1', section: 'done', text: 'Task board layout and sprints', at: NOW, for: KID, by: 'auto', why }]);
+      expect(s.pad).toEqual([{ id: 'n1', section: 'now', text: 'Karşılama kapak duvarı görsellerini bu Mac\'e koymak', at: NOW, for: KID, by: 'auto', why }]);
+      // Settled once: the next write moves nothing.
+      expect(settlePad(s, NOW + 1)).toBe(false);
+      // The card shows it under Now, never as "closed by itself" under Done.
+      const rows = superNotepad({ queue: [], pad: s.pad }, { live: () => null, titleFor: (x: string) => x, superTitle: 'Super' }, NOW + 1);
+      expect(rows.done).toEqual([]);
+      expect(rows.now.map((r) => [r.note, !!r.auto])).toEqual([['n1', false]]);
     }
+  });
+
+  it('the Super is told once to close it when the outcome is reached or keep it', () => {
+    const s = state({ children: { [KID]: child({ row: 'done' }) }, pad: [line({ for: KID })] });
+    settlePad(s, NOW);
+    const n = padNotice(s, NOW + 1);
+    expect(n.ids).toEqual(['n1']);
+    const text = n.lines.join('\n');
+    expect(text).toContain(`note=n1: its job (child=${KID}) is done, and the line stays in Now`);
+    expect(text).toContain('`dreamcontext super note done n1`');
+    expect(text).toContain('`dreamcontext super note keep n1`');
+    markPadTold(s, n.ids, NOW + 1);
+    expect(padNotice(s, NOW + 2).ids).toEqual([]);
+  });
+
+  it('a line whose job ended and that nobody closed folds stale like a jobless one', () => {
+    const s = state({ children: { [KID]: child({ row: 'done' }) }, pad: [line({ for: KID })] });
+    settlePad(s, NOW);
+    expect(padStale(s.pad![0], NOW + PAD_STALE_MS - 1)).toBe(false);
+    expect(padStale(s.pad![0], NOW + PAD_STALE_MS)).toBe(true);
+    const rows = superNotepad({ queue: [], pad: s.pad }, { live: () => null, titleFor: (x: string) => x, superTitle: 'Super' }, NOW + PAD_STALE_MS);
+    expect(rows.now.map((r) => [r.note, !!r.stale])).toEqual([['n1', true]]);
+  });
+
+  it('a marked line loses its mark when its job works again', () => {
+    const s = state({ pad: [line({ for: KID, by: 'auto', why: 'done', toldAt: NOW })] });
+    expect(settlePad(s, NOW + 1)).toBe(true);
+    expect(s.pad).toEqual([{ id: 'n1', section: 'now', text: 'Task board layout and sprints', at: NOW + 1, for: KID }]);
   });
 
   it('stays in Now while the job works, asks, waits on the owner or is stuck', () => {
@@ -92,16 +130,16 @@ describe('settlePad: a linked Now line follows its job', () => {
     expect(settlePad(free, NOW)).toBe(false);
   });
 
-  it('runs on every write of the record: a row that finishes closes its line in the same write', async () => {
+  it('runs on every write of the record: a row that finishes marks its line in the same write', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'super-pad-'));
     const root = join(dir, 'acme', '_dream_context');
     mkdirSync(join(root, 'state'), { recursive: true });
     try {
       writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify(state({ pad: [line({ for: KID })] })));
       const after = await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
-      expect(after.pad?.[0]).toMatchObject({ section: 'done', by: 'auto', why: 'done', for: KID });
+      expect(after.pad?.[0]).toMatchObject({ section: 'now', by: 'auto', why: 'done', for: KID });
       // The store keeps the new fields.
-      expect((await readSuperState(root)).pad?.[0]).toMatchObject({ section: 'done', by: 'auto', why: 'done', for: KID });
+      expect((await readSuperState(root)).pad?.[0]).toMatchObject({ section: 'now', by: 'auto', why: 'done', for: KID });
     } finally {
       _resetSuperInbox();
       resetSuperIndex();
@@ -392,10 +430,10 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     expect(st.pad!.find((p) => p.id === 'n1')).toMatchObject({ section: 'waiting', author: 'owner' });
   });
 
-  it('the linked line closes itself when the child finishes, and the owner can put it back for good', async () => {
+  it('the linked line stays in Now when the child finishes, and the owner\'s hand settles it for good', async () => {
     await verb('note-add', { section: 'now', text: 'Task board layout', for: KID });
     await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
-    expect((await readSuperState(root)).pad?.[0]).toMatchObject({ section: 'done', by: 'auto', why: 'done' });
+    expect((await readSuperState(root)).pad?.[0]).toMatchObject({ section: 'now', by: 'auto', why: 'done' });
     const back = await ownerPad({ id: 'n1', section: 'now' });
     expect(back.status).toBe(200);
     expect((back.json.state as SuperState).pad?.[0]).toMatchObject({ section: 'now', by: 'owner' });
@@ -412,6 +450,29 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     expect(result(await verb('note-done', { id: 'n1' })).note).toEqual(expect.not.objectContaining({ by: 'auto' }));
     await writeSuper(root, (s) => { s.children[KID].row = 'working'; });
     expect((await readSuperState(root)).pad?.[0].section).toBe('done');
+  });
+
+  it('`note keep` on a line whose job ended: the work goes on past that job, the line is never marked or told again', async () => {
+    await verb('note-add', { section: 'now', text: 'Pictures on this Mac', for: KID });
+    await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
+    const kept = result(await verb('note-keep', { id: 'n1' })).note as SuperPadItem;
+    expect(kept).toMatchObject({ id: 'n1', section: 'now' });
+    expect(kept.for).toBeUndefined();
+    expect(kept.by).toBeUndefined();
+    const after = await writeSuper(root, (s) => { s.children[KID].brief = 'still done'; });
+    expect(after.pad?.[0]).toMatchObject({ section: 'now' });
+    expect(after.pad?.[0].by).toBeUndefined();
+    expect(padNotice(after, Date.now()).ids).toEqual([]);
+  });
+
+  it('`note status` on a marked line whose job ended unlinks it too', async () => {
+    await verb('note-add', { section: 'now', text: 'Pictures on this Mac', for: KID });
+    await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
+    const set = result(await verb('note-status', { id: 'n1', status: 'almost-done' })).note as SuperPadItem;
+    expect(set).toMatchObject({ section: 'now', stage: 'almost' });
+    expect(set.for).toBeUndefined();
+    const after = await writeSuper(root, (s) => { s.children[KID].brief = 'still done'; });
+    expect(after.pad?.[0].by).toBeUndefined();
   });
 
   it('`super state` flags a stale line; `note keep` clears it', async () => {

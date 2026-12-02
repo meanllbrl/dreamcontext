@@ -8,10 +8,11 @@
  *
  * At the hand-over the stand-in super writes three Now lines: one linked to the video job, which
  * keeps working (`--for`), one linked to the notification job, which already finished its turn
- * (`--for`), and one with no job. Checks: the notification line moves to Done BY ITSELF once that
- * job settles done, marked "kendiliğinden kapandı" on the card; the super's next `[super events]`
- * turn carries the `[agenda]` block naming it; the video line stays in Now; the owner's "Geri al"
- * puts it back in Now (`by: owner`) and later writes never move it again; a jobless Now line two
+ * (`--for`), and one with no job. Checks: once that job settles done, the notification line STAYS
+ * in Now, marked for the super (`by: auto`; a job ending is not the owner's outcome, 2026-12-02),
+ * never "kendiliğinden kapandı"; the super's next `[super events]` turn carries the `[agenda]`
+ * block asking it to close or keep it; the video line stays in Now; the owner's "Bitti" and
+ * "Geri al" move it by hand (`by: owner`) and later writes never move it again; a jobless Now line two
  * hours old (record edited across a server restart) is flagged on the card and in `super state`.
  * Screenshots at 1440x900 light and dark and 390x844; zero page errors.
  */
@@ -478,26 +479,33 @@ async function main() {
     ok('…and `--for` on the owner\'s own chat is refused (`adopted`)', await until(page, async () => !pad().some((p) => /Adopted chat line/.test(p.text))
       && /"error": "adopted"/.test(reports().find((r) => r.kind === 'handover')?.notes?.[3]?.o ?? ''), 20000), JSON.stringify(reports().find((r) => r.kind === 'handover')?.notes));
 
-    // The finished job's line moves to Done by itself, the owner sees it on the card.
-    ok('the finished job\'s line moves Now -> Done by itself (by: auto, why: done)', await until(page, async () => {
-      const b = line(BELL); return b?.section === 'done' && b.by === 'auto' && b.why === 'done';
+    // ajanda-sahte-bitti (2026-12-02): a job ending is not the owner's outcome. The finished
+    // job's line STAYS in Now, marked for the super (by: auto), never "closed by itself".
+    ok('the finished job\'s line stays in Now, marked (by: auto, why: done)', await until(page, async () => {
+      const b = line(BELL); return b?.section === 'now' && b.by === 'auto' && b.why === 'done';
     }, 120000), JSON.stringify(line(BELL)));
-    ok('…on the card: in Done, marked "kendiliğinden kapandı"', await until(page, async () => (await noteRow('done', BELL).count()) === 1
-      && /kendiliğinden kapandı|closed by itself/.test(await noteRow('done', BELL).innerText()), 15000));
+    ok('…on the card: in Now, no "kendiliğinden kapandı"', await until(page, async () => (await noteRow('now', BELL).count()) === 1
+      && (await noteRow('done', BELL).count()) === 0
+      && !/kendiliğinden kapandı|closed by itself/.test(await noteRow('now', BELL).innerText()), 15000));
     ok('the working job\'s line stays in Now', line(VIDEO)?.section === 'now' && (await noteRow('now', VIDEO).count()) === 1);
     // No question is open with the owner in this run (the held path, where the notice rides in
     // his answer or the first batch after it, is tests/unit/super-held.test.ts).
     const told = async () => frames().some((f) => f.role === 'super' && f.blocks.join('').includes('[agenda]')
-      && f.blocks.join('').includes(`note=${line(BELL)?.id} moved Now -> Done by itself`) && f.blocks.join('').includes(`child=${bellSid}`));
-    ok('the super\'s next `[super events]` turn carries `[agenda]` (note id, child)', await until(page, told, 90000),
+      && f.blocks.join('').includes(`note=${line(BELL)?.id}: its job (child=${bellSid}) is done, and the line stays in Now`));
+    ok('the super\'s next `[super events]` turn carries `[agenda]`: close it or keep it (note id, child)', await until(page, told, 90000),
       frames().filter((f) => f.role === 'super').map((f) => f.blocks.join('').slice(0, 160)).join(' || ').slice(0, 600));
     await page.waitForTimeout(1500);
     await stageSettled(page);
     await page.mouse.move(5, 5);
-    await shot(page, '01-auto-closed-1440-light.png');
-    await elShot(page, agendaCard(page), '02-agenda-card-auto-closed-1440-light.png', { pad: 8 });
+    await shot(page, '01-job-ended-stays-1440-light.png');
+    await elShot(page, agendaCard(page), '02-agenda-card-job-ended-stays-1440-light.png', { pad: 8 });
 
-    // The owner puts it back by hand: it stays where he put it.
+    // The owner closes it by hand ("Bitti"), then puts it back ("Geri al"): it stays where he put it.
+    const nrow = noteRow('now', BELL);
+    await nrow.hover();
+    await nrow.locator('[data-testid="super-agenda-move"][data-to="done"]').click();
+    ok('the owner\'s "Bitti" closes it (by: owner)', await until(page, async () => line(BELL)?.section === 'done' && line(BELL)?.by === 'owner'
+      && (await noteRow('done', BELL).count()) === 1, 10000), JSON.stringify(line(BELL)));
     const row = noteRow('done', BELL);
     await row.hover();
     const back = row.locator('[data-testid="super-agenda-move"][data-to="now"]');

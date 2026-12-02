@@ -122,7 +122,7 @@ describe('the super\'s own question open: the pile rides WITH the owner\'s answe
     await new Promise((r) => setTimeout(r, 200));
     expect((await readSuperState(root)).queue.find((q) => q.id === 'q-ask-1')?.state).not.toBe('done');
   });
-  it('an agenda line its job closed while the question was open rides in the answer, wrapped, and is told once', async () => {
+  it('an agenda line whose job ended while the question was open rides in the answer, wrapped, and is told once', async () => {
     makeVault({ children: { c1: child('c1', { adopted: false, row: 'working' }) }, pad: [{ id: 'n1', section: 'now', text: 'Board layout', at: 1, for: 'c1' }], padSeq: 1 });
     await startSuperInbox([root]);
     settle(reg(SUPER, 'super'));
@@ -134,7 +134,7 @@ describe('the super\'s own question open: the pile rides WITH the owner\'s answe
     const own = [{ kind: 'item' as const, id: 'q-ask-1' }];
     const digest = superAnswerDigest(SUPER, Date.now(), own);
     expect(digest!.text).toContain('<super-agenda-moved>\n[agenda]');
-    expect(digest!.text).toMatch(/- note=n1 moved Now -> Done by itself: its job \(child=c1\) is (done|gone)/);
+    expect(digest!.text).toMatch(/- note=n1: its job \(child=c1\) is (done|gone), and the line stays in Now/);
     expect(digest!.items).toContain('n1');
     superOwnerSpoke(SUPER, Date.now(), digest!.items, own);
     await vi.waitFor(async () => {
