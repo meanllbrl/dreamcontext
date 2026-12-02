@@ -16,6 +16,7 @@
  *                               reopen (guest-writes.ts, behind its gate; never delete)
  *   GET  /__share/files/:id     a picture a LIVE image element of THIS board draws, from its
  *                               `files/` folder or its scene `files`, typed by a fixed table
+ *   POST /__share/files/:id     an Edit-level picture's bytes (guest-writes.ts, behind its gate)
  *   PUT  /__share/board         an Edit-level save (guest-writes.ts, behind its gate)
  *   POST /__share/name          the guest's name (guest-writes.ts, behind its gate)
  *
@@ -34,7 +35,7 @@ import { WhiteboardNotFoundError } from '../../lib/whiteboards/errors.js';
 import { guestElements, guestPictureIds, guestScene } from '../../lib/whiteboards/guest-view.js';
 import { commentsRev, listComments } from '../../lib/whiteboards/comments.js';
 import { guestCommentView, guestViewContext } from '../../lib/whiteboards/guest-comments.js';
-import { handleGuestBoardPut, handleGuestCommentAction, handleGuestCommentAdd, handleGuestName } from './guest-writes.js';
+import { handleGuestBoardPut, handleGuestCommentAction, handleGuestCommentAdd, handleGuestFilePost, handleGuestName } from './guest-writes.js';
 import { sessionOf } from './door.js';
 import { liveViewerCsp, VIEWER_CSP } from '../../lib/shares/edge/contract.js';
 import { accessAllows, closeShare, closeSharesFor, copyFallbackLink, registerShareKind, shareDeps, ShareError, type Share } from './registry.js';
@@ -158,6 +159,8 @@ const GET_PATHS = (path: string): boolean => path === '/' || path === '/index.ht
   || path === '/__share/comments';
 /** `/__share/comments/<id>`: a comment id's shape only (comments.ts ids); anything else is a 404. */
 const COMMENT_PATH = /^\/__share\/comments\/(c[0-9a-z]{6,24})$/;
+/** `/__share/files/<id>`: a bare picture id (files.ts FILE_ID_RE), never a path; anything else is a 404. */
+const FILE_PATH = /^\/__share\/files\/([A-Za-z0-9_-]{8,128})$/;
 
 export async function serveBoardGuest(share: Share, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const method = (req.method ?? 'GET').toUpperCase();
@@ -171,6 +174,13 @@ export async function serveBoardGuest(share: Share, req: IncomingMessage, res: S
     return;
   }
   if (path === '/__share/name' && method === 'POST') { await handleGuestName(share, req, res); return; }
+  const fileId = FILE_PATH.exec(path)?.[1];
+  if (fileId && method === 'POST') {
+    const root = contextRootOf(share.vault);
+    if (!root) { req.resume(); boardMissing(share, res, false); return; }
+    await handleGuestFilePost(share, req, res, root, fileId);
+    return;
+  }
   const commentId = COMMENT_PATH.exec(path)?.[1];
   if ((path === '/__share/comments' || commentId) && method === 'POST') {
     const root = contextRootOf(share.vault);
