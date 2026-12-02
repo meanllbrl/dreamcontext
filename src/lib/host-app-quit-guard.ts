@@ -30,9 +30,9 @@ const APP_NAME = /dreamcontext[-_ ]?(?:beta|desktop)|dreamcontext\.app|com\.drea
  *  `{`, `!`, a backtick or `$(`, after a shell keyword (`then`, `do`, `else`) or a prefix wrapper
  *  (`sudo`, `nohup`, `env`, `exec`, `command`, `timeout N`), each also before `VAR=value` words. A word inside a message or a log line
  *  (`-m "guard: kill dreamcontext-beta"`) is no command start. */
-const START = '(?:^|[;&|({!`]|\\$\\(|\\b(?:then|do|else|sudo|nohup|env|exec|command|timeout\\s+\\S+))(?:\\s*\\w+=\\S*)*\\s*';
+const START = '(?:^|[;&|({!`]|\\$\\(|\\b(?:then|do|else|sudo|nohup|env|exec|command|timeout\\s+\\S+)(?=\\s))\\s*(?:\\w+=\\S*\\s+)*';
 /** `kill`, `killall` or `pkill` at a command start, or behind `xargs` with any flags and values. */
-const KILL_VERB = new RegExp(`${START}(?:kill|killall|pkill)\\b|\\bxargs\\b[^|;&\\n]*?\\s(?:kill|killall|pkill)\\b`, 'm');
+const KILL_VERB = new RegExp(`${START}(?:kill|killall|pkill)(?![\\w-])|\\bxargs\\b[^|;&\\n]*?\\s(?:kill|killall|pkill)\\b`, 'm');
 /** `osascript` at a command start (its script may follow on later lines: a heredoc, a quoted block). */
 const OSASCRIPT = new RegExp(`${START}osascript\\b`, 'm');
 /** `killall node` / `pkill [-x] node` as a whole command. */

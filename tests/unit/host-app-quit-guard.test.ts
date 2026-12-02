@@ -39,6 +39,9 @@ describe('quitsHostApp', () => {
     'pgrep -f dreamcontext-desktop | xargs -n 1 kill',
     'pgrep -f dreamcontext-desktop | xargs -I {} kill -9 {}',
     'nohup killall dreamcontext-beta',
+    'VAR=1 kill $(pgrep -f dreamcontext-beta)',
+    'pkill -f dreamcontext',
+    'X=a Y=b pkill -f dreamcontext-desktop',
     'timeout 5 pkill -f dreamcontext-desktop',
     'env FOO=1 killall dreamcontext-beta',
     `echo x && \\\nkillall dreamcontext-beta`,
@@ -62,6 +65,12 @@ describe('quitsHostApp', () => {
     'pkill -f "node server.js"',
     'pkill -f /Users/me/projects/dreamcontext/dist/fixture-server.js',
     'ls dreamcontext 2>&1 | head',
+    // A word that only CONTAINS kill is no kill (the `VAR=value` scan once stopped mid-word).
+    'S=her-yeni-yetenek-skill-x; dreamcontext tasks show "$S"',
+    'S=x-skill-y; dreamcontext tasks show "$S"',
+    'dreamcontext skillful --help',
+    'dreamcontext tasks create --kill-switch',
+    'FOO=a-skill dreamcontext tasks show a',
     '',
   ])('lets %s run', (cmd) => {
     expect(quitsHostApp(cmd)).toBe(false);
