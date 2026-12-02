@@ -368,6 +368,13 @@ export const HANDOFF_TURN_PREFIX = 'Handoff: ';
  *  `REASK_TEXT`, `FIRST_PROMPT_LEAD`; a drift test pins it). Mirrored here so the prompt hook does
  *  not load the outbox's window and chat modules. */
 export const RELAUNCH_PREFIX = '[dreamcontext] The app was restarted';
+/** The opening of every note the server writes into a running session on its own (chat-registry's
+ *  refused-call turn, heredoc-write.ts, inbox.ts `ALLOW_TURN_HEAD` / `REWRITE_TURN_HEAD`,
+ *  review-gate.ts `REVIEW_RERUN_TEXT`; usage-readers.ts `SERVER_TURNS`; a drift test pins them).
+ *  Fixed server text with none of his words: searching on it ran a judged recall on the same
+ *  instructions every time (14 days: 24 turns, p50 13 s, 6 delivered; an Allow's turn hit the
+ *  hook's 120 s cutoff 4 times while the child waited to run what he had just allowed). */
+export const SERVER_NOTE_PREFIX = '[dreamcontext server] ';
 /** The line put before a lost first job after a relaunch (outbox.ts `FIRST_PROMPT_LEAD`): the job
  *  that follows it is the turn's text. */
 export const RELAUNCH_FIRST_LEAD = '[dreamcontext] The app was restarted just after this job was given to you, before it reached you, so nothing of it has run yet. Here it is now:\n\n';
@@ -434,6 +441,7 @@ function ownerPart(prompt: string): string | null {
   // A lost first job keeps its job text, without the lead.
   if (prompt.startsWith(RELAUNCH_FIRST_LEAD)) prompt = prompt.slice(RELAUNCH_FIRST_LEAD.length);
   else if (prompt.startsWith(RELAUNCH_PREFIX)) return null;
+  if (prompt.startsWith(SERVER_NOTE_PREFIX)) return null;
   // The server's hidden card-feedback turn (a skipped card, the owner-text gate's "say it again in his
   // language") holds none of his words. Its inner `<owner-text-gate>` line used to be cut as a server
   // block, leaving the bare `<dreamcontext-card-feedback>` tag as the recall query: a full judged
