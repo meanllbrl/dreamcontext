@@ -4,7 +4,7 @@
  * so the two tables compare. The source board is only ever read.
  *
  *   node scripts/verify/whiteboard-perf.mjs --board <dir holding <slug>.excalidraw.md> \
- *     [--label before] [--engine chromium|webkit] [--limit 40] [--trace] [--dark] [--stops 100,300,1000,3000] [--pinch] [--anchor <widget text>] [--headed]
+ *     [--label before] [--css '<experiment rules>'] [--engine chromium|webkit] [--limit 40] [--trace] [--dark] [--stops 100,300,1000,3000] [--pinch] [--anchor <widget text>] [--headed]
  *
  * --stops replaces the pan/zoom script with one rest + pan per zoom level, and counts the canvas
  * pixels the page allocated at each (`canvas_mpx`): the cost of the element bitmaps at that zoom.
@@ -94,6 +94,12 @@ try {
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: flag('dark') ? 'dark' : 'light' });
   await markAnnouncementsSeen(context, app.base);
+  // --css "<rules>": an experiment's stylesheet on every page (e.g. hide the frames to price them).
+  if (arg('css', '')) {
+    await context.addInitScript((css) => {
+      document.addEventListener('DOMContentLoaded', () => { const st = document.createElement('style'); st.textContent = css; document.head.append(st); });
+    }, arg('css', ''));
+  }
   await context.addInitScript(() => {
     const p = { long: [], frames: null, loaf: [] };
     window.__perf = p;
@@ -147,6 +153,9 @@ try {
     m.canvases = await page.evaluate(() => document.querySelectorAll('canvas').length);
     m.iframes = await page.evaluate(() => document.querySelectorAll('iframe').length);
     m.widgets = await page.evaluate(() => document.querySelectorAll('.excalidraw__embeddable-container').length);
+    // Design cards drawn as still pictures (designStill.ts), and how many of them are drawn.
+    m.stills = await page.evaluate(() => document.querySelectorAll('[data-dc-still]').length);
+    m.stills_drawn = await page.evaluate(() => document.querySelectorAll('[data-dc-still="drawn"]').length);
     return m;
   };
 
@@ -288,6 +297,11 @@ try {
   await zoomTo(300);
   await sleep(1500);
   await phase('pan-close', () => pan(120), '5-pan-close');
+  // Out from a reading zoom and straight into a pan: the pan runs while far cards redraw their
+  // stills for the new zoom (design boards), the case a rested pan-fit does not see.
+  await zoomTo(50);
+  await sleep(1500);
+  await phase('pan-after-zoomout', async () => { await zoomTo(15); await sleep(300); await pan(120); }, '7-pan-after-zoomout');
   }
   if (tracing) {
     const { profile } = await cdp.send('Profiler.stop');
@@ -361,12 +375,12 @@ function summariseProfile(profile) {
 function printTable(r) {
   const row = (k, p) => `| ${k} | ${p.zoom ?? ''} | ${p.frames} | ${p.median_ms} | ${p.p95_ms} | ${p.max_ms} | ${p.within_33ms_pct}% | ${p.over_100ms} | ${p.long100}/${p.long50} | ${p.long_sum_ms} | ${p.canvas_mpx} | ${p.rss_mb} | ${p.js_heap_mb ?? '-'} |`;
   console.log(`\n${name}  ${JSON.stringify(r.board_facts)}`);
-  console.log(`open: first canvas ${r.open.first_canvas_ms} ms, settled ${r.open.settled_ms} ms, ${r.open.file_requests} file requests, ${r.open.file_mb} MB, canvases ${r.open.canvases}, iframes ${r.open.iframes}, widgets ${r.open.widgets}, DOM ${r.open.dom_nodes}`);
+  console.log(`open: first canvas ${r.open.first_canvas_ms} ms, settled ${r.open.settled_ms} ms, ${r.open.file_requests} file requests, ${r.open.file_mb} MB, canvases ${r.open.canvases}, iframes ${r.open.iframes}, widgets ${r.open.widgets}, stills ${r.open.stills_drawn}/${r.open.stills}, DOM ${r.open.dom_nodes}`);
   console.log('| phase | zoom | frames | median | p95 | max | ≤33ms | >100ms frames | long >100/>50 | long sum | canvas Mpx | RSS MB | JS heap MB |');
   console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   console.log(row('open', r.open));
   for (const [k, p] of Object.entries(r.phases)) console.log(row(k, p));
-  console.log(`rest: RSS ${r.rest.rss_mb} MB, heap ${r.rest.js_heap_mb ?? '-'} MB`);
+  console.log(`rest: RSS ${r.rest.rss_mb} MB, heap ${r.rest.js_heap_mb ?? '-'} MB, iframes ${r.rest.iframes}, stills ${r.rest.stills_drawn}/${r.rest.stills}`);
   if (r.errors?.length) console.log('errors:', r.errors);
   if (r.trace) { console.log('\ntrace top:'); for (const t of r.trace.slice(0, 30)) console.log(`${String(t.ms).padStart(7)} ms ×${t.n}  ${t.k}`); }
   if (r.cpu) { console.log('\ncpu self top:'); for (const c of r.cpu.slice(0, 18)) console.log(`${String(c.ms).padStart(7)} ms  ${c.k}`); }

@@ -104,6 +104,10 @@ try {
     await shot(page, `${theme}-1440-overview`);
     // The top of the board: themes, frames and atoms at a readable zoom.
     await zoomAt(page, 650, 230, 6);
+    // A card under 360 px on screen draws a still picture (designStill.ts), not a live frame:
+    // zoom on until live frames show, since the checks below read the frames' documents.
+    for (let i = 0; i < 4 && !(await page.locator('iframe[data-dc-design]').count()); i++) await zoomAt(page, 650, 230, 2);
+    notes.push(`${await page.locator('[data-dc-still="drawn"]').count()} design cards drawn as stills at this zoom`);
     await shot(page, `${theme}-1440-top`);
     const facts = await cardFacts(page);
     const schemes = new Set(facts.map((f) => f.scheme));
