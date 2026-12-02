@@ -39,7 +39,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir, loadavg, tmpdir } from 'node:os';
+import { constants as osConstants, homedir, loadavg, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
@@ -121,8 +121,69 @@ export function replayLockHeld(store: string): { pid: number; at: string } | nul
 export function acquireReplayLock(store: string): () => void {
   const held = replayLockHeld(store);
   if (held && held.pid !== process.pid) throw new ReplayLocked(`another replay (pid ${held.pid}, since ${held.at}) is running; replays are never timed or run two at once`);
-  write0600(lockPath(store), JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
-  return () => { rmSync(lockPath(store), { force: true }); };
+  const p = lockPath(store);
+  write0600(p, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+  hookExitCleanup();
+  liveLocks.add(p);
+  return () => { liveLocks.delete(p); rmSync(p, { force: true }); };
+}
+
+// ─── temporary folders, however the run ends ────────────────────────────────
+// A `finally` never runs when the process dies of a signal, a timeout's kill or a process.exit from a
+// failed sibling: 51 run copies and clones piled up that way (22 Nov to 2 Dec), the disk filled and a
+// gate stopped at case 20. Every temporary folder is registered while it lives; the process's exit
+// (normal, uncaught error, process.exit) and SIGINT/SIGTERM/SIGHUP delete what is still registered.
+// A SIGKILL or power loss leaves them: replayRuns sweeps those at its next start, under the lock.
+
+const liveDirs = new Set<string>();
+const liveLocks = new Set<string>();
+let exitHooked = false;
+
+/** Deletes every registered temporary folder and lock (synchronous: it runs inside 'exit'). */
+export function cleanupLive(): void {
+  for (const d of liveDirs) rmrf(d);
+  liveDirs.clear();
+  for (const l of liveLocks) rmSync(l, { force: true });
+  liveLocks.clear();
+}
+
+function hookExitCleanup(): void {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on('exit', cleanupLive);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(sig, () => { cleanupLive(); process.exit(128 + (osConstants.signals[sig] ?? 15)); });
+  }
+}
+
+/** Registers a temporary folder; the returned function deletes it and unregisters it. */
+export function trackTemp(dir: string): () => void {
+  hookExitCleanup();
+  liveDirs.add(dir);
+  return () => { rmrf(dir); liveDirs.delete(dir); };
+}
+
+/** Marks a keepCopy run copy, so the start sweep leaves it. */
+export const KEEP_MARK = '.keep';
+
+/**
+ * Leftovers of runs that died without cleaning (SIGKILL, power loss): every run copy under
+ * scratch/runs and, when the clones are the store's own (`clones`), every clone. Called only with the
+ * replay lock held, so no other replay is using them. A symlink is unlinked, never followed; a
+ * keepCopy copy (KEEP_MARK) is left.
+ */
+export function sweepLeftovers(store: string, o: { clones: boolean }): number {
+  let n = 0;
+  for (const root of [join(store, 'scratch', 'runs'), ...(o.clones ? [join(store, 'clones')] : [])]) {
+    let names: string[] = [];
+    try { if (lstatSync(root).isSymbolicLink()) continue; names = readdirSync(root); } catch { continue; }
+    for (const name of names) {
+      const d = join(root, name);
+      if (existsSync(join(d, KEEP_MARK))) continue; // a keepCopy copy: kept on purpose
+      rmrf(d); n++;
+    }
+  }
+  return n;
 }
 
 export interface BuildOfOptions {
@@ -748,7 +809,9 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
   // The clone itself must already be a copy inside the store (never a live vault copied in).
   assertRunnable({ cwd: clone.repoDir ?? clone.dir, brain: join(clone.dir, '_dream_context'), peers: peersOf(clone).map((p) => p.dir) }, { store, ...(o.live ? { live: o.live } : {}) });
   const runDir = join(store, 'scratch', 'runs', `${safe(c.id)}.${safe(build.id)}.r${run}.${shape}.${randomBytes(3).toString('hex')}`);
+  const untrack = o.keepCopy ? (): void => {} : trackTemp(runDir); // a kept copy is for a look: never auto-deleted
   mkdir0700(runDir);
+  if (o.keepCopy) write0600(join(runDir, KEEP_MARK), 'kept for a look (keepCopy): the start sweep skips it\n');
   const ph = { copy: 0, setup: 0, warm: 0, turn: 0, judge: 0 };
   let tp = performance.now();
   const lap = (k: keyof typeof ph): void => { const now = performance.now(); ph[k] += Math.round(now - tp); tp = now; };
@@ -870,7 +933,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     row.problem = `harness: ${(e as Error).message ?? String(e)}`.slice(0, 400);
     return row;
   } finally {
-    if (!o.keepCopy) rmrf(runDir);
+    untrack();
   }
 }
 
@@ -955,17 +1018,18 @@ export function readJournal(path: string): ReplayRow[] {
   return rows;
 }
 
-/** A clone folder is deleted only when it really lies inside the store's clones folder. */
-function dropClone(store: string, clone: Clone): void {
-  const root = join(store, 'clones');
+/** The folders of a clone (and its peers) that really lie inside the store's clones folder: the only ones ever deleted. */
+function ownedCloneDirs(store: string, clone: Clone): string[] {
+  let rootReal: string;
+  try { rootReal = realpathSync(join(store, 'clones')); } catch { return []; }
   const peers = (clone as Clone & { peers?: Array<{ dir: string }> }).peers ?? [];
+  const out: string[] = [];
   for (const d of [clone.dir, ...peers.map((x) => x.dir)]) {
     let real: string;
     try { real = realpathSync(d); } catch { continue; }
-    let rootReal: string;
-    try { rootReal = realpathSync(root); } catch { return; }
-    if (real.startsWith(rootReal + sep) && !lstatSync(d).isSymbolicLink()) rmSync(real, { recursive: true, force: true });
+    if (real.startsWith(rootReal + sep) && !lstatSync(d).isSymbolicLink()) out.push(real);
   }
+  return out;
 }
 
 /**
@@ -999,21 +1063,33 @@ export async function replayRuns(plan: RunPlan): Promise<ReplayRow[]> {
     appendFileSync(plan.journal, `${JSON.stringify(row)}\n`, { mode: 0o600 });
   };
   const out: ReplayRow[] = [...prior];
+  // A case's clone is deleted when its runs are done (default: when the clone is the store's own).
+  const dropClones = plan.dropClones ?? !plan.cloneOf;
+  let stopped = false;
   try {
+    // Lock held: whatever lies in scratch/runs (and clones/, when they are the store's own) is a dead run's.
+    const swept = sweepLeftovers(store, { clones: dropClones && !plan.cloneOf });
+    if (swept) log(`  swept ${swept} leftover folder(s) of an earlier run that did not finish`);
     const t0 = Date.now();
     let done = 0;
     const rows = await pool(plan.cases, plan.parallel ?? 4, async (c, i) => {
       const mine: ReplayRow[] = [];
       const todo = (r: number, b: Build): boolean => !have.has(rowKey(c.id, b.id, r, shapeOf));
       let clone: Clone | null = null;
+      const drops: Array<() => void> = [];
+      if (stopped) return mine;
       try {
         for (let r = 0; r < plan.runs; r++) {
           const order = (i + r) % 2 === 0 ? plan.builds : [...plan.builds].reverse();
           for (const b of order) {
             if (!todo(r, b)) continue;
+            if (stopped) return mine;
             const tc = performance.now();
             const fresh = clone === null;
-            clone ??= await cloneOf(c);
+            if (clone === null) {
+              clone = await cloneOf(c);
+              if (dropClones) for (const d of ownedCloneDirs(store, clone)) drops.push(trackTemp(d));
+            }
             const cloneMs = fresh ? Math.round(performance.now() - tc) : 0;
             const row = await replay(b, c, r, clone, { ...(plan.options ?? {}), guard: plan.guard, store, ...(plan.shape ? { shape: plan.shape } : {}) });
             if (fresh && row.phaseMs) row.phaseMs.clone = cloneMs;
@@ -1021,8 +1097,11 @@ export async function replayRuns(plan: RunPlan): Promise<ReplayRow[]> {
             mine.push(row);
           }
         }
+      } catch (e) {
+        stopped = true; // one failed case stops the rest: no sibling starts a new clone or copy after the run has failed
+        throw e;
       } finally {
-        if (clone && (plan.dropClones ?? !plan.cloneOf)) dropClone(store, clone);
+        for (const drop of drops) drop();
       }
       done++;
       if (done % 10 === 0 || done === plan.cases.length) log(`  ${done}/${plan.cases.length} cases, all ${plan.runs} runs (${Math.round((Date.now() - t0) / 1000)} s)`);
