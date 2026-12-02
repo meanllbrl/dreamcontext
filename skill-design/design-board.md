@@ -59,6 +59,22 @@ edit and `whiteboard update` leave them alone.
    sections the change reaches). A token: `design token <board> primary=#0a7 --shot`.
 5. `design list <board>` again: the write held and no new problem.
 
+## Libraries: one master, many boards
+
+Shared parts (top bar, buttons, menus) live on ONE design board and every other board uses them
+as `<library>/<master>`: `design use <board> ui-kit/nav-bar`, `<dc-use master="ui-kit/nav-bar">`.
+- It draws in the using board's theme; write library masters with tokens only.
+- One level: a library master uses only its own board's masters.
+- Before editing a library master: `design users <library> <master>`, say the reach ("2 boards, 9
+  cards"), edit with `--shot`, read the using boards' PNGs too.
+- Adopting a library on a board that has its own copies: `design init <library> --preset none`,
+  `design relink <board> <master…> --to <library> --dry-run`, settle every conflict (rename or make
+  equal), run it without `--dry-run`, `design list <board>` clean, then remove the local copies.
+  Never keep a local namesake of a library master on the same board: one page holds every master's CSS,
+  so shared class names decide each other's look (`design list` names it as a `shared-class` problem).
+- A comment on a library part names the library (`ui-kit/nav-bar`): fix it there, never locally.
+- A board agent cannot write the library: tell the owner which library board needs the change.
+
 ## Comments on a design board
 
 `comments list <board> --ids` shows each pin with its design line. `design pick <board> <comment>`

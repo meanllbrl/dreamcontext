@@ -75,6 +75,7 @@ import { shootBoard } from '../../lib/whiteboards/board-shots.js';
 import { boardExportPlan } from '../../lib/whiteboards/board-export.js';
 import { registerDesignCommands } from './whiteboard-design.js';
 import { affectedBy, boardDesignOf, type BoardDesign } from '../../lib/whiteboards/design.js';
+import { reachLine, usedLibraryMasters } from '../../lib/whiteboards/design-libraries.js';
 
 /** Who loses a removed master or theme (C8): the instances still rendering it, by id. */
 function designLosses(before: BoardDesign, removed: readonly string[]): string[] {
@@ -1471,8 +1472,9 @@ export function registerWhiteboardCommand(program: Command): void {
   wb.command('remove <slug> [ids...]')
     .description('Remove elements by id or by --tag; prints the removed group\'s bbox (x,y,w,h)')
     .option('--tag <tag>', 'Remove every element carrying this tag')
+    .option('--force', 'Remove a design master even when other boards use it as a library (their cards then show a missing box)')
     .option('--json', 'Machine-readable output')
-    .action(run(async (slug: string, ids: string[], opts: { tag?: string; json?: boolean }) => {
+    .action(run(async (slug: string, ids: string[], opts: { tag?: string; force?: boolean; json?: boolean }) => {
       assertBoardInScope(slug);
       if (ids.length === 0 && opts.tag === undefined) throw new WhiteboardValidationError('name element ids or --tag <tag>');
       let result: ReturnType<typeof removeElements> | null = null;
@@ -1481,6 +1483,13 @@ export function registerWhiteboardCommand(program: Command): void {
       const res = await mutateWhiteboard(root, slug, (board) => {
         const before = boardDesignOf(board.elements);
         result = removeElements(board.elements, { ids, tag: opts.tag });
+        // D9: a library master other boards draw is refused without --force, naming its users.
+        if (!opts.force) {
+          const used = usedLibraryMasters(root, slug, board, result.removed);
+          if (used.length) {
+            throw new WhiteboardValidationError(`refused: ${used.map((u) => `master '${u.master}' is used as a library by ${reachLine(u.users)}`).join('; ')}. Those cards would show a missing box; re-run with --force to remove it anyway (nothing was removed)`);
+          }
+        }
         board.elements = result.elements;
         losers = designLosses(before, result.removed);
       });
