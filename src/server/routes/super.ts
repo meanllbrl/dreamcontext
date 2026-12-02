@@ -3755,8 +3755,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (!reached && padDoneNeedsReached(have)) { needs = have; return; }
       // Done goes to the end of the pad (the newest finished line), stamped now. The super moved
       // it itself: no longer the server's or the owner's move.
-      const { by: _b, why: _w, toldAt: _t, reached: _r, ...mine } = have;
-      note = have.section === 'done' ? { ...have } : { ...mine, section: 'done', at: Date.now(), ...(reached ? { reached } : {}) };
+      const { by: _b, why: _w, toldAt: _t, reached: had, ...mine } = have;
+      const said = reached || (have.section === 'done' ? had : undefined);
+      note = { ...mine, ...(have.section === 'done' ? {} : { section: 'done' as const, at: Date.now() }), ...(said ? { reached: said } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
     });
     if (needs) { refuseNeedsReached(res, needs); return; }

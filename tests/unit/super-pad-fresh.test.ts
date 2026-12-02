@@ -471,6 +471,15 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     expect((await verb('note-done', { id: 'n1', reached: '   ' })).status).toBe(400);
   });
 
+  it('`note done` on a line the server already moved to Done makes it the super\'s own, as before', async () => {
+    await writeSuper(root, (x) => { x.pad = [{ id: 'n1', section: 'done', text: 'Answered', at: Date.now(), by: 'auto', why: 'answered', toldAt: Date.now() }]; x.padSeq = 1; });
+    const n = result(await verb('note-done', { id: 'n1' })).note as SuperPadItem;
+    expect(n).toMatchObject({ id: 'n1', section: 'done' });
+    expect(n.by).toBeUndefined();
+    expect(n.why).toBeUndefined();
+    expect(n.toldAt).toBeUndefined();
+  });
+
   it('`note done --reached` closes a job\'s line and keeps the words on it, until it leaves Done', async () => {
     await verb('note-add', { section: 'now', text: 'Ali Berke paketi 4.000₺', for: KID });
     await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
@@ -482,6 +491,9 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     expect((await verb('note-done', { id: 'n1' })).status).toBe(200);
     expect((await verb('note-status', { id: 'n1', status: 'done' })).status).toBe(200);
     expect((await readSuperState(root)).pad?.[0].reached).toBe('Borç 4.750 → 4.000, kayıtta');
+    // New words on a Done line replace the old ones, on both doors.
+    expect(result(await verb('note-done', { id: 'n1', reached: 'Kayıtta, hoca gördü' })).note).toMatchObject({ reached: 'Kayıtta, hoca gördü' });
+    expect(result(await verb('note-status', { id: 'n1', status: 'done', reached: 'Borç 4.750 → 4.000, kayıtta' })).note).toMatchObject({ reached: 'Borç 4.750 → 4.000, kayıtta' });
     // Put back to Now: the words go with Done.
     const back = result(await verb('note-status', { id: 'n1', status: 'in-progress' })).note as SuperPadItem;
     expect(back.reached).toBeUndefined();
