@@ -182,8 +182,8 @@ export function markLiveChatDraining(entry: LiveChatEntry, now = Date.now()): vo
 
 /**
  * Conversations a Super end (`super end`, a retire, a succeeded child's end) is closing right
- * now: from before its park until its record says ended. Meanwhile it is never listed as running
- * (`/agent/live-chats`) and no reattach resumes it in a new process. Field 2026-12-02: the window
+ * now: from before its park until its record says ended. Meanwhile `/agent/live-chats` lists it
+ * as finishing, never running, so the window's adopt sweep never reopens it. Field 2026-12-02: the window
  * closed the tab of a forced end, and in the half second before `endedAt` was written its
  * "adopt a running child with no tab" sweep saw the child live and unended, reopened it with a
  * passive reattach whose fallback resumed it: the ended child ran again as the owner's chat and
