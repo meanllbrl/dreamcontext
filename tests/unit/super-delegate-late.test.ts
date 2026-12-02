@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, registerChat } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
@@ -337,6 +337,24 @@ describe('super delegate answered late', () => {
       expect((await delegate({ prompt: 'Same job.' })).json.error).toBe('already_running');
       await delegate({ prompt: 'Same job.', force: true });
       expect(commands()).toHaveLength(2);
+    });
+
+    // Field 2026-12-02: a child ended with `super end --force` ran again (reopened before its record
+    // said ended) and every delegate of its job, --force too, was refused `already_running`.
+    it('an ended child never holds its job, even while a process runs it again', async () => {
+      await delegate({ prompt: 'Ended job.', brief: 'ended' });
+      deliverSuperResult(token, commands()[0].id, { ok: true, result: { sessionId: CHILD } });
+      await until(async () => !!(await readSuperState(root)).children[CHILD]);
+      const chat = registerChat({ sessionId: CHILD, conversationId: null, vault: 'acme', mode: 'basic' });
+      expect((await delegate({ prompt: 'Ended job.' })).json.error).toBe('already_running');
+      const s = await readSuperState(root);
+      s.children[CHILD].endedAt = Date.now();
+      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify(s));
+      resetSuperIndex();
+      const again = await delegate({ prompt: 'Ended job.' });
+      expect(again.json.error).not.toBe('already_running');
+      expect(commands()).toHaveLength(2);
+      chat.exited();
     });
 
     it('the window begins opening it as the late wait ends: the server records that child, never starts its own', async () => {
