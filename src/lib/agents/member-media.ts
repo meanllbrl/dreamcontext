@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { transcriptsOf } from './work-trace.js';
 import { listAgentHistory } from './history.js';
 import { listTaskHeads } from './task-jobs.js';
@@ -274,6 +274,8 @@ export function collectMemberMedia(
   opts: { home?: string } = {},
 ): MemberMedia {
   const home = opts.home ?? homedir();
+  let realRoot: string | null = null;
+  try { const r = realpathSync(roots.projectRoot); realRoot = r !== roots.projectRoot ? r : null; } catch { /* no project folder */ }
   const all: Sighting[] = [];
   const chat: MediaOrigin = { type: 'chat' };
 
@@ -341,7 +343,11 @@ export function collectMemberMedia(
       keep(`url:${url}`, { id: idOf(url), bucket: 'links', kind: 'link', url, name: clip(s.label || hostOf(url)), at: s.at, origin: s.origin });
       continue;
     }
-    const raw = s.brain && !isAbsolute(ref) && !ref.startsWith('_dream_context/') ? `_dream_context/${ref}` : ref;
+    // A transcript names files by the real path of the folder Claude ran in (macOS: /private/var/…),
+    // the project may be registered through a symlink (/var/…): an absolute ref under the real root
+    // is read under the project root, so the gate sees the project it serves (review r1 nit 3).
+    const onRoot = realRoot && isAbsolute(ref) && ref.startsWith(realRoot + sep) ? join(roots.projectRoot, ref.slice(realRoot.length + 1)) : ref;
+    const raw = s.brain && !isAbsolute(onRoot) && !onRoot.startsWith('_dream_context/') ? `_dream_context/${onRoot}` : onRoot;
     const hit = deps.listable(raw);
     if (!hit) continue;
     // An inferred sighting (a write, an edit, a picture in text) counts only for the file it names: the

@@ -155,6 +155,16 @@ describe('collectMemberMedia with the real list gate', () => {
     expect(paths(collect())).toEqual(['out/chart.png']);
   });
 
+  it('a project registered through a symlink still lists a write named by its real path (review r1 nit 3)', () => {
+    file('out/real.pdf');
+    const link = join(outside, 'proj-link');
+    symlinkSync(projectRoot, link);
+    transcript([asst([tool('Write', { file_path: join(projectRoot, 'out', 'real.pdf') })])]);
+    const ctx = join(link, '_dream_context');
+    const m = collectMemberMedia({ projectRoot: link, contextRoot: ctx }, 'herodot', { listable: mediaListable(ctx) }, { home });
+    expect(paths(m)).toEqual(['out/real.pdf']);
+  });
+
   it('a deleted scratch file never credits the member with a project file of the same name (review r1)', () => {
     file('README.md');
     file('index.html');
