@@ -2,11 +2,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { listVaults } from '../lib/vaults.js';
-import { clearDeviceCookieHeader, deviceCookieValue, hasValidDeviceSession } from './handsfree-auth.js';
+import { clearDeviceCookieHeader, deviceCookieValue, deviceIdHash, hasValidDeviceSession, macHandsfreeAuth } from './handsfree-auth.js';
 import { isPhoneSocket, macExposedVaults, macOnFixedHost } from './phone-origin.js';
 import { liveChatsSnapshot } from './routes/agent-chat-live.js';
 import {
-  MAC_LOGIN_TOKEN_PARAM, MAC_SURFACE_HEADER, PHONE_DB_KEY, PHONE_DB_NAME, PHONE_DB_STORE, PHONE_DB_VERSION, PHONE_PENDING_MAX,
+  MAC_LOGIN_TOKEN_PARAM, MAC_SURFACE_HEADER, PHONE_DB_KEY, PHONE_DB_NAME, PHONE_DB_STORE, PHONE_DB_VERSION, PHONE_PENDING_MAX, PHONE_WAKE_ON_LOAD_KEY, PHONE_WAKE_ON_LOAD_MS,
   type MacPhonePayload,
 } from '../lib/handsfree/mac/contract.js';
 import { EDGE_ORIGIN } from '../lib/handsfree/mac/edge-contract.js';
@@ -275,13 +275,44 @@ const MAC_LOGIN_JS = `(function(){
     }
     location.replace('/');
   }
+  // The wake key rides the sign-in (D7): made here, on an address that never changes, its public
+  // half posted WITH the sign-in so the Mac sets it on the device this request pairs; the private
+  // half (non-extractable) is kept in the phone's record only once the Mac says it took it.
+  function b64u(buf){var b=new Uint8Array(buf),x='';for(var i=0;i<b.length;i++)x+=String.fromCharCode(b[i]);return btoa(x).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');}
+  function makeKey(){
+    if(!d.fixed||!window.crypto||!crypto.subtle||!window.indexedDB)return Promise.resolve(null);
+    return crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']).then(function(pair){
+      return crypto.subtle.exportKey('jwk',pair.publicKey).then(function(j){
+        return {kid:b64u(crypto.getRandomValues(new Uint8Array(16))),pair:pair,jwk:{kty:'EC',crv:'P-256',x:j.x,y:j.y}};
+      });
+    }).catch(function(){return null;});
+  }
+  function keep(k){
+    return new Promise(function(res){
+      try{
+        var r=indexedDB.open(d.db.name,d.db.version);
+        r.onupgradeneeded=function(){if(!r.result.objectStoreNames.contains(d.db.store))r.result.createObjectStore(d.db.store);};
+        r.onerror=function(){res();};
+        r.onsuccess=function(){
+          try{
+            var x=r.result,t=x.transaction(d.db.store,'readwrite'),st=t.objectStore(d.db.store),q=st.get(d.db.key);
+            q.onsuccess=function(){var v=q.result&&typeof q.result==='object'&&q.result.v===1?q.result:{v:1};v.wakeKey={kid:k.kid,key:k.pair};st.put(v,d.db.key);};
+            t.oncomplete=function(){x.close();res();};t.onerror=function(){x.close();res();};t.onabort=function(){x.close();res();};
+          }catch(e){res();}
+        };
+      }catch(e){res();}
+    });
+  }
   function send(body,onRefused){
+    makeKey().then(function(k){if(k)body.wakeKey={kid:k.kid,jwk:k.jwk};post(body,onRefused,k);});
+  }
+  function post(body,onRefused,k){
     var ctl=window.AbortController?new AbortController():null,hang=ctl?setTimeout(function(){ctl.abort();},30000):null;
     fetch('/api/handsfree/login',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ctl?ctl.signal:undefined})
       .then(function(r){return r.json().catch(function(){return {};}).then(function(b){return {status:r.status,body:b,mac:r.headers.get('X-Dreamcontext-Surface')==='mac'};});})
       .then(function(o){
         if(hang)clearTimeout(hang);
-        if(o.status===200&&o.body&&o.body.ok){input.value='';say(s.checking,false);landed();return;}
+        if(o.status===200&&o.body&&o.body.ok){input.value='';say(s.checking,false);(k&&o.body.wake===true?keep(k):Promise.resolve()).then(landed);return;}
         var e=o.body&&o.body.error;
         if(o.status===429){countdown(e==='busy'?'busy':'wait',o.body.retryAfterMs);return;}
         btn.disabled=false;
@@ -366,7 +397,8 @@ ${HANDSFREE_MARK_SVG}
 <div class="msg" id="m" role="status" aria-live="polite"></div>
 </form>
 <p class="small" id="shared">${esc(s.shared)}</p>`;
-  return page(lang, s.title, body, MAC_LOGIN_JS, jsonData({ s, qr: opts.qrFailed, token, fixed }), { head });
+  const db = { name: PHONE_DB_NAME, version: PHONE_DB_VERSION, store: PHONE_DB_STORE, key: PHONE_DB_KEY };
+  return page(lang, s.title, body, MAC_LOGIN_JS, jsonData({ s, qr: opts.qrFailed, token, fixed, db }), { head });
 }
 
 /** Headers every Mac `/login` response carries: the token in the URL must never leak through
@@ -475,6 +507,7 @@ const OFFLINE_STRINGS = {
     lead: 'Hands-free is off, or the Mac is asleep or offline. Open the dreamcontext app on your Mac and start Hands-free again.',
     leadCompose: 'Write and send: your Mac opens by itself.',
     leadWake: 'You can open your Mac from here.',
+    leadNoKey: 'This phone cannot open your Mac by itself yet. Start Hands-free on your Mac once and open this app while it is on.',
     placeholder: 'Write to your Mac…',
     send: 'Send',
     to: 'When you send, your Mac opens and the message goes to your last chat: ',
@@ -518,6 +551,7 @@ const OFFLINE_STRINGS = {
     lead: 'Eller serbest kapalı ya da Mac uyuyor veya çevrimdışı. Mac\'inde dreamcontext uygulamasını açıp Eller serbest\'i yeniden başlat.',
     leadCompose: 'Yaz, gönder: Mac kendiliğinden açılır.',
     leadWake: 'Mac\'i buradan açabilirsin.',
+    leadNoKey: 'Bu telefon Mac\'i henüz kendiliğinden açamıyor. Mac\'te Eller serbest\'i bir kez başlat ve açıkken bu uygulamayı aç.',
     placeholder: 'Mac\'e yaz…',
     send: 'Gönder',
     to: 'Gönderince Mac açılır, mesajın son sohbetine gider: ',
@@ -559,6 +593,8 @@ const OFFLINE_STRINGS = {
 export const OFFLINE_POLL_MS = 3000;
 export const OFFLINE_RESEND_MS = 65_000;
 export const OFFLINE_GIVE_UP_MS = 180_000;
+/** The off page's automatic wake: at most one per minute (the edge's own per-address limit). */
+export const OFFLINE_AUTO_GAP_MS = 60_000;
 
 /**
  * The off page's script. The language is picked on the device (the page is cached once and must
@@ -584,6 +620,17 @@ const OFFLINE_JS = `(function(){
   var slug=m?m[1]:(d.slug||null);
   var UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   var rec={v:1},phase='checking',last=0,busy=false,done=false,startAt=0,resent=false,curId=null,retryFn=null;
+  // Opening the app wakes the Mac by itself (D7, owner 2026-12-03: "like Telegram"): a launch, or
+  // the app brought back to the screen, never a reload. The page reloads itself when hands-free
+  // ends while the phone watches (the Mac's auto-close after the owner wrote there), and a wake
+  // then would open the Mac he just went back to. The app's own resume of a page whose Mac is
+  // gone hands the intent over in sessionStorage (phoneState.ts), since it arrives by reload.
+  // Nothing about this phone is decided before its record is read (loaded): a "Mac is down" answer
+  // can beat IndexedDB on a cold launch, and deciding then would read "no key" and drop the wake.
+  // sentHere: the text the owner sent on this page; heldId: an older text kept on screen.
+  var want=false,lastAuto=0,wasHidden=false,loaded=false,sentHere=null,heldId=null;
+  try{var nv=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];want=nv?nv.type!=='reload':!(performance.navigation&&performance.navigation.type===1);}catch(e){}
+  try{var hk=sessionStorage.getItem(d.wakeFlag);if(hk!==null){sessionStorage.removeItem(d.wakeFlag);if(Date.now()-Number(hk)<d.flagMs)want=true;}}catch(e){}
   function show(el,on){el.hidden=!on;}
   function db(){return new Promise(function(res,rej){if(!window.indexedDB){rej(new Error('idb'));return;}var r=indexedDB.open(d.db.name,d.db.version);r.onupgradeneeded=function(){if(!r.result.objectStoreNames.contains(d.db.store))r.result.createObjectStore(d.db.store);};r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}
   function readRaw(){return db().then(function(x){return new Promise(function(res){try{var q=x.transaction(d.db.store,'readonly').objectStore(d.db.store).get(d.db.key);q.onsuccess=function(){res(q.result||null);};q.onerror=function(){res(null);};}catch(e){res(null);}});}).catch(function(){return null;});}
@@ -623,9 +670,23 @@ const OFFLINE_JS = `(function(){
   }
   function setOff(){
     phase='off';clearUi();h.textContent=s.down;
-    lead.textContent=canCompose()?s.leadCompose:canWake()?s.leadWake:s.lead;
+    // On the permanent address without a key, the page says how this phone gets one.
+    lead.textContent=canCompose()?s.leadCompose:canWake()?s.leadWake:(slug&&!rec.wakeKey)?s.leadNoKey:s.lead;
     composer(null);
   }
+  // The automatic wake: once per opening, at most one a minute (d.autoGap; the edge lets one
+  // wake per address per minute through). A failure lands in its own state, Uyandır in reach.
+  // A text the owner sent on this page rides the wake it was sent for; an older one is never armed
+  // by itself: the Mac wakes and the text stays on screen with "Aç" (held), never jumped past.
+  function autoWake(){
+    if(!want)return;want=false;
+    if(!canWake()||phase==='starting'||phase==='waking'||Date.now()-lastAuto<d.autoGap)return;
+    var carry=!!(rec.pending&&sentHere&&rec.pending.id===sentHere);
+    heldId=(!carry&&rec.pending&&canCompose())?rec.pending.id:null;
+    lastAuto=Date.now();curId=carry?sentHere:null;phase='waking';clearUi();h.textContent=s.starting;lead.textContent=carry?s.startingLead:s.startingLeadNoText;
+    doWake(carry);
+  }
+  function held(){return !!(heldId&&rec.pending&&rec.pending.id===heldId&&canCompose());}
   function setReasons(head){
     clearUi();h.textContent=head;var t=!!(rec.pending||tx.value.trim());
     lead.textContent=t?s.unreachableLead:s.unreachableLeadNoText;
@@ -650,9 +711,9 @@ const OFFLINE_JS = `(function(){
     function tick(){var left=Math.ceil((until-Date.now())/1000);if(phase!=='refused')return;if(left<=0){setOff();return;}lead.textContent=s.limited.replace('{s}',String(left));setTimeout(tick,1000);}
     tick();
   }
-  function setStarting(){
+  function setStarting(withText){
     phase='starting';clearUi();h.textContent=s.starting;
-    if(rec.pending){lead.textContent=s.startingLead;bt.textContent=rec.pending.text;show(bub,true);}else{lead.textContent=s.startingLeadNoText;}
+    if(withText&&rec.pending){lead.textContent=s.startingLead;bt.textContent=rec.pending.text;show(bub,true);}else{lead.textContent=s.startingLeadNoText;}
     show(prog,true);prog.disabled=true;
     if(!startAt)startAt=Date.now();tickProgress();probe();
   }
@@ -663,7 +724,7 @@ const OFFLINE_JS = `(function(){
   }
   function onWake(r,withText){
     if(r.result==='starting'||r.result==='already_on'){
-      (withText?arm():Promise.resolve()).then(function(){if(r.result==='already_on'){reload();return;}setStarting();});
+      (withText?arm():Promise.resolve()).then(function(){if(r.result==='already_on'){reload();return;}setStarting(withText);});
       return;
     }
     if(r.result==='on_quick'){setQuick();return;}
@@ -692,9 +753,15 @@ const OFFLINE_JS = `(function(){
         if(up){
           // A text typed but not sent is never thrown away by a reload.
           if(unsent()){h.textContent=s.upKept;retry.textContent=s.open;show(retry,true);retryFn=reload;return;}
+          if(held()){
+            if(phase!=='kept'){phase='kept';clearUi();h.textContent=s.upKept;lead.textContent='';st.textContent='';composer(null);show(wakeB,false);retry.textContent=s.open;show(retry,true);retryFn=reload;}
+            return;
+          }
           h.textContent=s.up;lead.textContent='';st.textContent='';reload();return;
         }
-        if(phase==='checking')setOff();
+        if(!loaded)return;
+        if(phase==='checking'||phase==='kept')setOff();
+        autoWake();
         if(phase==='starting'){
           var gone=Date.now()-startAt;
           if(gone>=d.giveUp){setSilent();return;}
@@ -706,7 +773,7 @@ const OFFLINE_JS = `(function(){
     ev.preventDefault();if(sendB.disabled)return;
     var t=tx.value.trim();if(!t){tx.focus();return;}if(t.length>d.max)t=t.slice(0,d.max);
     var id=rnd(12);sendB.disabled=true;
-    patch(function(v){v.pending={id:id,text:t,savedAt:Date.now()};}).then(function(v){rec=shape(v);curId=id;tx.value=t;doWake(true);},function(){sendB.disabled=false;setUnreachable();});
+    patch(function(v){v.pending={id:id,text:t,savedAt:Date.now()};}).then(function(v){rec=shape(v);curId=id;sentHere=id;heldId=null;tx.value=t;doWake(true);},function(){sendB.disabled=false;setUnreachable();});
   });
   tx.addEventListener('keydown',function(ev){if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();cf.requestSubmit?cf.requestSubmit():sendB.click();}});
   wakeB.addEventListener('click',function(){if(!wakeB.disabled){curId=null;doWake(false);}});
@@ -716,10 +783,14 @@ const OFFLINE_JS = `(function(){
     if(last&&phase!=='starting')st.textContent=s.status.replace('{s}',String(Math.round((Date.now()-last)/1000)));
   },1000);
   setInterval(probe,d.poll);
-  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')probe();});
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState!=='visible'){wasHidden=true;return;}
+    if(wasHidden){wasHidden=false;want=true;}
+    probe();
+  });
   window.addEventListener('focus',probe);
   window.addEventListener('pageshow',probe);
-  readRaw().then(function(raw){rec=shape(raw);if(rec.pending)curId=rec.pending.id;probe();});
+  readRaw().then(function(raw){rec=shape(raw);if(rec.pending)curId=rec.pending.id;loaded=true;probe();});
 })();`;
 
 /** What the off page needs from the Mac besides its strings: the edge it wakes through (one
@@ -763,6 +834,9 @@ ${HANDSFREE_MARK_SVG}
     poll: OFFLINE_POLL_MS,
     resend: OFFLINE_RESEND_MS,
     giveUp: OFFLINE_GIVE_UP_MS,
+    autoGap: OFFLINE_AUTO_GAP_MS,
+    wakeFlag: PHONE_WAKE_ON_LOAD_KEY,
+    flagMs: PHONE_WAKE_ON_LOAD_MS,
   };
   return page(lang, s.title, body, OFFLINE_JS, jsonData(data), { connect: [edge] });
 }
@@ -855,8 +929,9 @@ export async function handleHandsfreePhone(req: IncomingMessage, res: ServerResp
     return;
   }
   // `fixedHost` (D6, D7): the phone offers the install and makes its wake key only on an address
-  // that never changes; the run decides it, never the request's Host header.
-  const body = JSON.stringify({ ...macPhoneSource(), fixedHost: macOnFixedHost() });
+  // that never changes; the run decides it, never the request's Host header. `wake`: whether the
+  // Mac holds THIS device's wake key, so a phone holding one the Mac never got posts it once.
+  const body = JSON.stringify({ ...macPhoneSource(), fixedHost: macOnFixedHost(), wake: macHandsfreeAuth().store.hasWakeKey(deviceIdHash(req)) });
   res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store' });
   res.end(body);
 }

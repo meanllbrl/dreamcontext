@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isPhoneSocket } from './phone-origin.js';
+import { isPhoneSocket, macOnFixedHost } from './phone-origin.js';
 import { MAC_LOGIN_TOKEN_TTL_MS } from '../lib/handsfree/mac/contract.js';
 import { parseJsonBody, sendJson } from './middleware.js';
 
@@ -397,6 +397,11 @@ export class HandsfreeAuthStore {
     this.save();
     notifyWakeKeysChanged();
     return 'ok';
+  }
+
+  /** Does this (unexpired) device hold a wake key? The phone asks so it can post its own once. */
+  hasWakeKey(idSha256: string | null | undefined): boolean {
+    return typeof idSha256 === 'string' && !!this.findByHash(idSha256)?.wakeKey;
   }
 
   /** The unexpired kept devices' wake keys (what the Mac publishes to the edge). */
@@ -805,7 +810,17 @@ export function hasValidDeviceSession(req: IncomingMessage): boolean {
 
 // ─── Route handlers ─────────────────────────────────────────────────────────
 
-/** POST /api/handsfree/login {passphrase}. The body is never logged. */
+/**
+ * POST /api/handsfree/login {passphrase} | {token}, each with an optional `wakeKey: {kid, jwk}`.
+ * The body is never logged.
+ *
+ * The wake key rides the sign-in itself (D7): on an address that never changes, the page makes
+ * the device's key BEFORE it signs in and the Mac sets it on the device this request creates, in
+ * the same step. Posted afterwards from the app instead, it lost a race: a pairing run closes as
+ * soon as the token is spent and the owner wrote on the Mac, often before the app had loaded, and
+ * the phone was left paired but unable to open the Mac. The key is set only as the device-key
+ * route would set it (a kept device, once; `setWakeKey`); a refused key never refuses the sign-in.
+ */
 export async function handleHandsfreeLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const auth = authFor(req);
   if (!auth) { sendJson(res, 404, { error: 'not_found', message: 'No route: POST /api/handsfree/login' }); return; }
@@ -819,9 +834,14 @@ export async function handleHandsfreeLogin(req: IncomingMessage, res: ServerResp
     ? auth.loginWithToken(token, loginClientKey(req), label)
     : await auth.attemptLogin(passphrase, loginClientKey(req), label);
   if (outcome.ok) {
+    // The device exists and the token is spent: a key that cannot be saved never costs the cookie.
+    let wake = false;
+    if (mac && macOnFixedHost() && body && body.wakeKey !== undefined) {
+      try { wake = auth.store.setWakeKey(sha256Hex(outcome.deviceId), body.wakeKey) === 'ok'; } catch { wake = false; }
+    }
     if (mac) notifyMacSignIn(label ?? 'device');
     res.setHeader('Set-Cookie', deviceCookieHeader(outcome.deviceId));
-    sendJson(res, 200, { ok: true });
+    sendJson(res, 200, { ok: true, wake });
     return;
   }
   if (outcome.retryAfterMs) res.setHeader('Retry-After', String(Math.ceil(outcome.retryAfterMs / 1000)));

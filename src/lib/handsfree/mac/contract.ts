@@ -87,6 +87,11 @@ export interface PhoneRecord {
 export const PHONE_PENDING_ARM_MS = 10 * 60 * 1000;
 /** The pending text's ceiling (characters). */
 export const PHONE_PENDING_MAX = 4000;
+/** The app's hand-over to the off page (sessionStorage, this origin): a resume that found the
+ *  Mac gone reloads into the off page, which then wakes the Mac as an opening would; a flag
+ *  older than {@link PHONE_WAKE_ON_LOAD_MS} is ignored. */
+export const PHONE_WAKE_ON_LOAD_KEY = 'dc-hf-wake-on-load';
+export const PHONE_WAKE_ON_LOAD_MS = 30_000;
 /** The IndexedDB version the phone's database opens with (one store, out-of-line key). */
 export const PHONE_DB_VERSION = 1;
 
@@ -161,6 +166,8 @@ export interface MacPhonePayload {
   /** The run is on an address that never changes (dreamcontext.app or an own domain): the phone
    *  offers the install and makes its wake key only then. Set by the route, absent from an older server. */
   fixedHost?: boolean;
+  /** The Mac holds THIS device's wake key (set by the route; absent from an older server). */
+  wake?: boolean;
 }
 
 /** The readings that mean "very hot" (lib/heat.ts): one heavy step machine-wide, the hot chip. */

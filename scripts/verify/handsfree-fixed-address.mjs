@@ -48,6 +48,9 @@ const EDGE_STATE = join(SCRATCH, 'edge-state');
 const POWER_LOG = join(SCRATCH, 'power.log');
 const BRAIN_SHOTS = join(homedir(), 'projects', 'dreamcontext-brain', '_dream_context', 'tmp', 'super-prompts', 'sabit-link-yapim');
 const SHOTS = existsSync(dirname(BRAIN_SHOTS)) ? BRAIN_SHOTS : join(REPO, 'tmp', 'verify-handsfree-fixed-address');
+// The launch-wakes-the-Mac frames (owner 2026-12-03), beside the brain's Super evidence when present.
+const BRAIN_SUPER = join(homedir(), 'projects', 'dreamcontext-brain', '_dream_context', 'tmp', 'super');
+const AUTO_SHOTS = existsSync(BRAIN_SUPER) ? join(BRAIN_SUPER, 'pwa-otomatik-uyandir') : join(REPO, 'tmp', 'verify-handsfree-fixed-address', 'autowake');
 const CLI = join(REPO, 'dist', 'index.js');
 const EDGE_DIR = join(REPO, 'services', 'edge');
 const OWNER_KEY = crypto.randomBytes(32).toString('base64url');
@@ -166,7 +169,8 @@ function userTurns(dir, text) {
       if (!line.trim()) continue;
       try {
         const o = JSON.parse(line);
-        if (o.type === 'user' && (o.message?.content ?? []).some((b) => b.type === 'text' && b.text === text)) hits.push(f.replace(/\.jsonl$/, ''));
+        // A chat's first turn carries the app's own notes after his words (`<dc-browser …>`).
+        if (o.type === 'user' && (o.message?.content ?? []).some((b) => b.type === 'text' && (b.text === text || b.text.startsWith(`${text}<dc-`)))) hits.push(f.replace(/\.jsonl$/, ''));
       } catch { /* a partial line */ }
     }
   }
@@ -497,6 +501,24 @@ async function main() {
       report.check('the WebKit iPhone branch ran', false, String(e));
     }
 
+    // ── D2: the wake key rides the sign-in: a phone whose app code never ran still holds one ──
+    // (owner's iPhone, 2026-12-03: paired, then the pairing run closed before the app made a key).
+    console.log('\n── D2: pairing with the app\'s code blocked: the Mac holds the key from the sign-in alone');
+    const qr3 = (await macCall(port, 'POST', 'qr', {}, true)).json.url;
+    const bareCtx = await browser.newContext({ ...devices['iPhone 13'], userAgent: devices['Pixel 7'].userAgent });
+    await bareCtx.route(/\/assets\//, (r) => r.abort());
+    const bare = await bareCtx.newPage();
+    const known = new Set(((await macCall(port, 'GET', 'devices')).json.devices ?? []).map((d) => d.id));
+    const loginAns = [];
+    // The status only: the page leaves for / at once, which can discard the reply's body before a
+    // read (run 3). The Mac's own device record is the proof.
+    bare.on('response', (r) => { if (r.url().includes('/api/handsfree/login') && r.request().method() === 'POST') loginAns.push(r.status()); });
+    await bare.goto(tun.local(qr3), { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await until(async () => loginAns.length > 0, 15000);
+    const fresh = ((await macCall(port, 'GET', 'devices')).json.devices ?? []).filter((d) => !known.has(d.id));
+    report.check('C5 the sign-in itself saves the wake key (the app\'s code never ran)', loginAns[0] === 200 && fresh.length === 1 && fresh[0].wake === true && fresh[0].kept === true, JSON.stringify({ loginAns, fresh }));
+    await bareCtx.close();
+
     // ── E: the passphrase fallback ─────────────────────────────────────────────────────────
     console.log('\n── E: the passphrase fallback (a spent token, no cookie)');
     const ppCtx = await browser.newContext({ ...devices['iPhone 13'], userAgent: devices['Pixel 7'].userAgent });
@@ -587,6 +609,30 @@ async function main() {
     report.check('AC7 Uyandır: a phone run, then the page reloads into the app (kept device, no login)', await until(async () => (await status()).phase === 'on', 40000)
       && await until(async () => (await phone.locator('#wake').count()) === 0 && !phone.url().includes('/login'), 40000), phone.url());
 
+    // ── H2: opening the app wakes the Mac by itself (owner 2026-12-03: "like Telegram") ──────
+    console.log('\n── H2: opening the app (a launch, no button) wakes the Mac and lands in the app');
+    await macCall(port, 'POST', 'stop', {});
+    report.check('off before the launch', await until(async () => (await status()).phase === 'off', 15000));
+    await wakeWindow();
+    const wakeReqs = [];
+    const onWakeReq = (r) => { if (r.url().endsWith('/v1/wake') && r.method() === 'POST') wakeReqs.push(Date.now()); };
+    phone.on('request', onWakeReq);
+    mkdirSync(AUTO_SHOTS, { recursive: true });
+    await phone.goto(`${tun.origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    let frame = 0;
+    const inApp = async () => (await phone.locator('#wake').count()) === 0 && (await phone.locator('.chat-cmp-input, [data-drawer-project], [data-testid="drawer"]').count()) > 0;
+    const landed = await until(async () => {
+      frame++;
+      if (frame <= 12) await phone.screenshot({ path: join(AUTO_SHOTS, `autowake-${String(frame).padStart(2, '0')}.png`) }).catch(() => {});
+      return inApp();
+    }, 60000, 1500);
+    await phone.waitForTimeout(1500);
+    await phone.screenshot({ path: join(AUTO_SHOTS, 'autowake-final.png') }).catch(() => {});
+    phone.off('request', onWakeReq);
+    report.check('opening the app sent exactly one wake, with no button pressed', wakeReqs.length === 1, String(wakeReqs.length));
+    report.check('AC7 that launch opened a phone run (openedBy phone, wokenBy)', await until(async () => { const s = await status(); return s.phase === 'on' && s.openedBy === 'phone' && !!s.wokenBy; }, 10000), JSON.stringify(await status()).slice(0, 300));
+    report.check('…and the page went on into the app by itself (no login, no off page)', landed && !phone.url().includes('/login'), `${phone.url()} | ${(await phone.locator('body').innerText().catch(() => '')).slice(0, 200)}`);
+
     // ── I: on_quick and mac_offline ───────────────────────────────────────────────────────
     console.log('\n── I: on_quick (the lease fails, a quick run is on) and mac_offline (the app is closed)');
     await macCall(port, 'POST', 'stop', {});
@@ -594,13 +640,11 @@ async function main() {
     await cf.fail('tunnel_create', 500);
     const q = await macCall(port, 'POST', 'start', {});
     report.check('AC3 a lease failure starts on a quick tunnel with its reason', q.status === 200 && q.json.mode === 'quick', JSON.stringify(q.json).slice(0, 300));
+    // A launch wakes by itself now: its own automatic wake meets the quick run.
+    await wakeWindow();
     await phone.goto(`${tun.origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => {});
-    if (await until(async () => phone.locator('#wake').isVisible(), 12000)) {
-      await wakeWindow();
-      await phone.locator('#wake').click();
-      report.check('AC7 a wake while a quick run is on answers on_quick (its own line, no polling)', await until(async () => (await phone.locator('#retry').isVisible()) && (await phone.locator('#prog').isHidden()), 15000), await phone.locator('#h').innerText().catch(() => ''));
-      await phone.screenshot({ path: join(SHOTS, 'result-phone-390-on-quick.png') });
-    } else report.check('the off page shows while the run is on a quick tunnel', false, await phone.locator('body').innerText().catch(() => ''));
+    report.check('AC7 opening the app while a quick run is on: the automatic wake answers on_quick (its own line, no polling)', await until(async () => (await phone.locator('#retry').isVisible()) && (await phone.locator('#prog').isHidden()), 20000), await phone.locator('#h').innerText().catch(() => ''));
+    await phone.screenshot({ path: join(SHOTS, 'result-phone-390-on-quick.png') });
     await macCall(port, 'POST', 'stop', {});
     await until(async () => (await status()).phase === 'off', 15000);
     server.kill('SIGTERM');

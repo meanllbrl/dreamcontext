@@ -44,6 +44,7 @@
  */
 import { nextAttachmentId, wasSent, type Attachment } from './composerScratch';
 import { isTokenRef, parseRefTokens, refToken, refTokenId } from './composerRefs';
+import { registerUnsentSource } from '../../../lib/unsentText';
 
 /** A chip as a draft keeps it: what a send needs, never an object URL or a data-URL picture. */
 export interface DraftChip {
@@ -89,6 +90,12 @@ const anyListeners = new Set<() => void>();
 const touched = new Set<string>();
 
 const keyOf = (vault: string | null, convId: string) => `${vault ?? ''}\n${convId}`;
+
+/** A draft this run wrote and still holds may not have reached the Mac's roster file yet. */
+registerUnsentSource(() => {
+  for (const [vault, b] of store) for (const id of b.keys()) if (touched.has(keyOf(vault, id))) return true;
+  return false;
+});
 function bucket(vault: string | null): Map<string, SavedDraft> {
   let b = store.get(vault ?? '');
   if (!b) { b = new Map(); store.set(vault ?? '', b); }

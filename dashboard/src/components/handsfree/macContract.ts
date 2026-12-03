@@ -48,6 +48,8 @@ export const PHONE_DB_KEY = 'record';
 export const PHONE_DB_VERSION = 1;
 export const PHONE_PENDING_ARM_MS = 10 * 60 * 1000;
 export const PHONE_PENDING_MAX = 4000;
+export const PHONE_WAKE_ON_LOAD_KEY = 'dc-hf-wake-on-load';
+export const PHONE_WAKE_ON_LOAD_MS = 30_000;
 export interface PhoneRecord {
   v: 1;
   /** The device's wake key: a non-extractable P-256 CryptoKeyPair; `kid` as posted. */
@@ -117,7 +119,7 @@ export interface MacDevice {
   wake?: boolean;
 }
 
-export interface MacPhonePayload { mode: 'mac'; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null; fixedHost?: boolean }
+export interface MacPhonePayload { mode: 'mac'; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null; fixedHost?: boolean; wake?: boolean }
 
 /** The readings that mean "very hot": the panel's hot line and the phone's hot chip. */
 export const HEAT_HOT = ['serious', 'critical'] as const;

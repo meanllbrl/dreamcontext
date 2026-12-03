@@ -2,6 +2,7 @@ import { chatModelSource } from '../../lib/agentSettings';
 import { ApiClient } from '../../api/client';
 import { SpeechQueue, type SpokenChunk, type StopReason } from '../../lib/voice/speechQueue';
 import { turnTrace } from '../../lib/voice/turnTrace';
+import { registerUnsentSource } from '../../lib/unsentText';
 import { readAloudEnabled } from '../../lib/voice/readAloud';
 import { lendContext as lendCueContext } from '../../lib/voice/cuePlayer';
 import { splitNotchCue, stripNotchCue, presentationOf, type NotchCue } from '../../lib/notchCue';
@@ -1439,6 +1440,9 @@ export function createChatSession(
     // ALREADY in flight before this client sends anything — see `busy` below.
     turnStartedAt: serverSubmitsPrompt ? Date.now() : undefined,
   };
+
+  /** A message queued behind a running turn lives only here: a self-started reload asks first. */
+  const unregisterUnsent = registerUnsentSource(() => conv.queued.length > 0);
 
   const subscribers = new Set<() => void>();
   const fireSubscribers = () => {
@@ -3710,6 +3714,7 @@ export function createChatSession(
     childAlarm.dispose();
     if (disposed) return;
     disposed = true;
+    unregisterUnsent();
     // A queued trailing flush would otherwise fire into subscribers whose component is on
     // its way out — and, worse, keep this whole closure alive for a frame after the pane
     // that owned it stopped existing.

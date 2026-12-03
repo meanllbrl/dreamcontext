@@ -1,0 +1,166 @@
+// The off page's automatic wake, RUN (not read): its script in a small fake page. A "Mac is down"
+// answer that beats the phone's record on a cold launch must still wake exactly once and never
+// tell a keyed phone it has no key; an older text stays on screen when the Mac comes up, never
+// armed by itself; a text sent on this page rides the automatic wake it was waiting for.
+import { describe, it, expect, beforeEach } from 'vitest';
+import { webcrypto } from 'node:crypto';
+import vm from 'node:vm';
+import { renderOfflinePage } from '../../src/server/handsfree-login.js';
+
+const { html } = renderOfflinePage('en', { edge: 'http://edge.test' });
+const DATA = /<script type="application\/json" id="dc-data">([\s\S]*?)<\/script>/.exec(html)![1];
+const SCRIPT = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
+const S = JSON.parse(DATA).strings.en as Record<string, string>;
+
+class El {
+  hidden = false; textContent = ''; value = ''; disabled = false; placeholder = '';
+  listeners: Record<string, Array<(e: unknown) => void>> = {};
+  setAttribute(): void {}
+  focus(): void {}
+  addEventListener(t: string, f: (e: unknown) => void): void { (this.listeners[t] ||= []).push(f); }
+  fire(t: string): void { for (const f of this.listeners[t] ?? []) f({ preventDefault() {} }); }
+  requestSubmit(): void { this.fire('submit'); }
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function settle(n = 30): Promise<void> { for (let i = 0; i < n; i++) await tick(); }
+
+interface Page {
+  els: Record<string, El>;
+  wakes: number;
+  reloads: number;
+  record: Record<string, unknown> | null;
+  macUp: boolean;
+  wakeAnswer: () => Response;
+  releaseIdb: () => void;
+  fireWin: (t: string) => void;
+  setVisible: (v: boolean) => void;
+}
+
+function openPage(opts: { record: Record<string, unknown>; holdIdb?: boolean; navType?: string }): Page {
+  const els: Record<string, El> = {};
+  const dataEl = new El(); dataEl.textContent = DATA;
+  const winL: Record<string, Array<() => void>> = {};
+  const docL: Record<string, Array<() => void>> = {};
+  let held: Array<() => void> = [];
+  let idbOpen = !opts.holdIdb;
+  const p: Page = {
+    els, wakes: 0, reloads: 0, record: opts.record, macUp: false,
+    wakeAnswer: () => new Response(JSON.stringify({ result: 'starting' }), { status: 200 }),
+    releaseIdb: () => { idbOpen = true; const h = held; held = []; h.forEach((f) => f()); },
+    fireWin: (t) => (winL[t] ?? []).forEach((f) => f()),
+    setVisible: (v) => { doc.visibilityState = v ? 'visible' : 'hidden'; (docL.visibilitychange ?? []).forEach((f) => f()); },
+  };
+  const later = (f: () => void) => setTimeout(f, 0);
+  const idb = {
+    open() {
+      const r: { result?: unknown; onsuccess?: () => void; onerror?: () => void; onupgradeneeded?: () => void } = {};
+      const db = {
+        objectStoreNames: { contains: () => true },
+        transaction() {
+          const t: { oncomplete?: () => void; onerror?: () => void; objectStore: () => unknown } = {
+            objectStore: () => ({
+              get() { const q: { result?: unknown; onsuccess?: () => void } = {}; later(() => { q.result = p.record ? structuredClone(p.record) : undefined; q.onsuccess?.(); }); return q; },
+              put(v: Record<string, unknown>) { p.record = v; later(() => t.oncomplete?.()); },
+            }),
+          };
+          return t;
+        },
+      };
+      const done = () => later(() => { r.result = db; r.onsuccess?.(); });
+      if (idbOpen) done(); else held.push(done);
+      return r;
+    },
+  };
+  const doc = {
+    visibilityState: 'visible',
+    documentElement: { lang: '' },
+    title: '',
+    getElementById: (id: string) => (id === 'dc-data' ? dataEl : (els[id] ||= new El())),
+    addEventListener: (t: string, f: () => void) => { (docL[t] ||= []).push(f); },
+  };
+  const fetchFn = async (url: string) => {
+    if (url === '/api/health') return new Response('{}', { status: p.macUp ? 200 : 530, headers: p.macUp ? { [JSON.parse(DATA).header]: 'mac' } : {} });
+    if (url === 'http://edge.test/v1/wake') { p.wakes++; return p.wakeAnswer(); }
+    throw new Error('unexpected ' + url);
+  };
+  const ctx: Record<string, unknown> = {
+    document: doc, navigator: { languages: ['en'] },
+    location: { hostname: 'abcdefghij.dreamcontext.app', reload: () => { p.reloads++; } },
+    performance: { getEntriesByType: () => [{ type: opts.navType ?? 'navigate' }] },
+    sessionStorage: { getItem: () => null, removeItem() {}, setItem() {} },
+    indexedDB: idb, crypto: webcrypto, TextEncoder, btoa, JSON, Date, Math, Number, String, Promise, Error, Uint8Array,
+    fetch: fetchFn, AbortController, setTimeout, clearTimeout, setInterval: () => 0,
+    addEventListener: (t: string, f: () => void) => { (winL[t] ||= []).push(f); },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(SCRIPT, ctx);
+  return p;
+}
+
+let key: { kid: string; key: CryptoKeyPair };
+beforeEach(async () => {
+  const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']) as CryptoKeyPair;
+  key = { kid: 'kid-aaaaaaaaaaaa', key: pair };
+});
+const chat = { vault: 'proj', conversationId: '11111111-2222-3333-4444-555555555555', kind: 'chat', title: 'Plan' };
+
+describe('the off page wakes the Mac when the app opens', () => {
+  it('a "Mac is down" answer before the record is read: still exactly one wake, never the no-key line', async () => {
+    const p = openPage({ record: { v: 1, wakeKey: key }, holdIdb: true });
+    p.fireWin('pageshow');
+    await settle();
+    expect(p.wakes).toBe(0);
+    expect(p.els.lead.textContent).not.toBe(S.leadNoKey);
+    p.releaseIdb();
+    await settle();
+    expect(p.wakes).toBe(1);
+    expect(p.els.lead.textContent).not.toBe(S.leadNoKey);
+    expect(p.els.h.textContent).toBe(S.starting);
+  });
+
+  it('a reload never wakes by itself', async () => {
+    const p = openPage({ record: { v: 1, wakeKey: key }, navType: 'reload' });
+    await settle();
+    expect(p.wakes).toBe(0);
+    expect(p.els.h.textContent).toBe(S.down);
+  });
+
+  it('an older text is not armed: the Mac wakes and the text stays on screen with Aç', async () => {
+    const pending = { id: 'old-text-id-1', text: 'eski mesaj', savedAt: Date.now() - 3_600_000 };
+    const p = openPage({ record: { v: 1, wakeKey: key, lastChat: chat, pending } });
+    await settle();
+    expect(p.wakes).toBe(1);
+    expect((p.record!.pending as { armedAt?: number }).armedAt).toBeUndefined();
+    expect(p.els.bub.hidden).toBe(true);
+    p.macUp = true;
+    p.fireWin('focus');
+    await settle();
+    expect(p.reloads).toBe(0);
+    expect(p.els.h.textContent).toBe(S.upKept);
+    expect(p.els.tx.value).toBe('eski mesaj');
+    expect(p.els.cf.hidden).toBe(false);
+    expect(p.els.retry.hidden).toBe(false);
+    expect((p.record!.pending as { armedAt?: number }).armedAt).toBeUndefined();
+  });
+
+  it('a text sent on this page that could not reach the Mac rides the automatic wake when the app comes back', async () => {
+    const p = openPage({ record: { v: 1, wakeKey: key, lastChat: chat }, navType: 'reload' });
+    await settle();
+    expect(p.els.h.textContent).toBe(S.down);
+    p.wakeAnswer = () => { throw new Error('offline'); };
+    p.els.tx.value = 'yeni mesaj';
+    p.els.cf.fire('submit');
+    await settle();
+    expect(p.wakes).toBe(1);
+    expect(p.els.h.textContent).toBe(S.unreachable);
+    expect((p.record!.pending as { armedAt?: number }).armedAt).toBeUndefined();
+    p.wakeAnswer = () => new Response(JSON.stringify({ result: 'starting' }), { status: 200 });
+    p.setVisible(false);
+    p.setVisible(true);
+    await settle();
+    expect(p.wakes).toBe(2);
+    expect(typeof (p.record!.pending as { armedAt?: number }).armedAt).toBe('number');
+    expect(p.els.bt.textContent).toBe('yeni mesaj');
+  });
+});
