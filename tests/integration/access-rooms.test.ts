@@ -1,0 +1,394 @@
+/**
+ * Person profiles in a Telegram group (slack-izin-profili C1, C2, C4; criteria 2-7) against a fake
+ * Telegram, a fake room agent and stub judges. A new person is asked about first; the four card
+ * choices; the egress judge between the room agent and the group (G1) and between an approved
+ * request's result and the group (G1b); a press is the only way a member's words reach a Super
+ * (G0); the first answer of Telegram and the Mac wins. Fictional people and project only.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
+import { TelegramHub, keyOf } from '../../src/server/telegram/hub.js';
+import { wireTelegramRooms, type RoomRunner } from '../../src/server/telegram/room-agent.js';
+import * as reg from '../../src/lib/assistant/chat-registry.js';
+import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
+import { emptySuperState } from '../../src/lib/super/types.js';
+import { readRoom, roomFile, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
+import { resetWindowControl } from '../../src/lib/window-control.js';
+import { _resetAccessMemory, personOf, writeAccess } from '../../src/lib/access/profiles.js';
+import { openCards, readCards } from '../../src/server/access/cards.js';
+import { EGRESS_FAILED, type EgressResult, type ScopeResult } from '../../src/lib/access/judge.js';
+import type { AccessJudge, EgressAsk, ScopeAsk } from '../../src/server/access/judge-run.js';
+import type { ClaudeExecOptions, ClaudeExecution } from '../../src/lib/automations/runner.js';
+
+const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const BOT = 'acme_super_bot';
+const OWNER = 777;
+const CAN = 4242;
+const ECE = 5151;
+const GROUP = -1001234567;
+const SID = '11111111-2222-4333-8444-555555555555';
+const ROOM_SID = '33333333-2222-4333-8444-555555555555';
+const REVENUE = 'Bu ay gelir 12.400 TL.';
+
+let home: string; let project: string; let root: string; let scope: string;
+let tg: FakeTelegram; let hub: TelegramHub; let rooms: RoomRunner;
+let answers: unknown[];
+let calls: { args: string[]; opts: ClaudeExecOptions }[];
+/** What the stub judges answer: a function of the ask, so a test can judge by the draft. */
+let scopeSays: (a: ScopeAsk) => ScopeResult | Promise<ScopeResult>;
+let egressSays: (a: EgressAsk) => EgressResult | Promise<EgressResult>;
+let asks: { judge: 'scope' | 'egress'; ask: ScopeAsk | EgressAsk }[];
+
+const judge: AccessJudge = {
+  scope: async (a) => { asks.push({ judge: 'scope', ask: a }); return scopeSays(a); },
+  egress: async (a) => { asks.push({ judge: 'egress', ask: a }); return egressSays(a); },
+};
+
+/** The egress judge a real one would be for "gelir hariç": any revenue figure, in digits or words, fails. */
+const revenueFails = (a: EgressAsk): EgressResult => (/gelir|ciro|bin lira|TL/i.test(a.draft) ? { pass: false, why: 'gelir rakamı var' } : { pass: true, why: '' });
+
+const drained = () => new Promise((r) => setTimeout(r, 40));
+const quiet = () => new Promise((r) => setTimeout(r, 80));
+const ab = () => hub.active.get(keyOf(scope, 'super'))!;
+
+function fakeExec(args: string[], opts: ClaudeExecOptions): Promise<ClaudeExecution> {
+  calls.push({ args, opts });
+  const a = answers.shift() ?? { say: 'Bilmiyorum.' };
+  const out = JSON.stringify({ type: 'result', is_error: false, session_id: ROOM_SID, structured_output: a });
+  return Promise.resolve({ spawned: true, timedOut: false, exitCode: 0, stdout: out, stderrTail: '', startedAt: new Date(), finishedAt: new Date(), result: null });
+}
+
+function groupMsg(fromId: number, text: string): Record<string, unknown> {
+  return {
+    message: {
+      message_id: Math.floor(Math.random() * 1e6), date: 1,
+      chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' },
+      from: { id: fromId, is_bot: false, first_name: fromId === OWNER ? 'Deniz' : fromId === ECE ? 'Ece' : 'Can' },
+      text: `@${BOT} ${text}`,
+      entities: [{ type: 'mention', offset: 0, length: BOT.length + 1 }],
+    },
+  };
+}
+const groupSends = () => tg.calls.filter((c) => Number(c.params.chat_id) === GROUP && c.method !== 'getChatMember');
+const groupTexts = () => groupSends().filter((c) => c.method === 'sendMessage').map((c) => String(c.params.text));
+const privateTexts = () => tg.calls.filter((c) => c.method === 'sendMessage' && Number(c.params.chat_id) === OWNER).map((c) => String(c.params.text));
+const asking = () => groupTexts().filter((t) => t.endsWith(' soruyorum.'));
+
+function lastCard() { return [...tg.calls].reverse().find((x) => x.method === 'sendMessage' && x.params.reply_markup)!; }
+function labelsOf(card: ReturnType<typeof lastCard>): string[] {
+  return (card.params.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text);
+}
+function press(card: ReturnType<typeof lastCard>, label: string, from = OWNER, chatId = OWNER): void {
+  const kb = (card.params.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard.flat();
+  const b = kb.find((x) => x.text.startsWith(label));
+  expect(b, label).toBeDefined();
+  const text = String(card.params.text).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  tg.push(TOKEN, { callback_query: { id: `cb${Math.random()}`, data: b!.callback_data, from: { id: from }, message: { message_id: card.result!.message_id, chat: { id: chatId, type: chatId < 0 ? 'supergroup' : 'private' }, text } } });
+}
+
+/** The owner allowed a person with these lines (written as his page would, with the owner key). */
+function allow(id: number, label: string, lines: string[]): void {
+  writeAccess(scope, { op: 'seen', person: `tg:${id}`, label, carrier: 'telegram', where: 'Ürün ekibi' }, { owner: false, via: 'observed' }, home);
+  for (const l of lines) expect(writeAccess(scope, { op: 'add-line', person: `tg:${id}`, kind: 'grant', text: l }, { owner: true, via: 'page' }, home).ok).toBe(true);
+}
+
+/** The Super listens: every turn injected into it. */
+function superListens(): string[] {
+  const sent: string[] = [];
+  reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+  reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: vi.fn(async (t: string) => { sent.push(t); return { ok: true as const }; }), interrupt: vi.fn() });
+  return sent;
+}
+
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'acc-home-'));
+  project = mkdtempSync(join(tmpdir(), 'acc-proj-'));
+  root = join(project, '_dream_context');
+  mkdirSync(join(root, 'state'), { recursive: true });
+  mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+  writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme', path: project }] }));
+  scope = scopeOfContextRoot(root);
+  reg._resetChatRegistry();
+  resetWindowControl();
+  _resetAccessMemory();
+  tg = new FakeTelegram();
+  tg.addBot(TOKEN, BOT);
+  answers = []; calls = []; asks = [];
+  scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside' });
+  egressSays = () => ({ pass: true, why: '' });
+  hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
+  rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false });
+  await hub.start();
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  resetSuperIndex();
+  await readSuperState(root);
+  const start = await hub.beginPairing({ scope, target: 'super', token: TOKEN, projectName: 'acme', contextRoot: root });
+  await drained();
+  tg.push(TOKEN, textUpdate(OWNER, `/start ${new URL(start.deepLink).searchParams.get('start')}`));
+  await vi.waitFor(() => expect(hub.pairingPreview(start.pairingId)).not.toBeNull(), { timeout: 5000 });
+  expect(await hub.confirmPairing(start.pairingId, { botId: 123456, userId: OWNER })).toBe('ok');
+  await drained();
+  tg.push(TOKEN, { message: { message_id: 1, date: 1, chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: OWNER, is_bot: false, first_name: 'Deniz' }, text: `/bagla@${BOT}` } });
+  await vi.waitFor(() => expect(hub.status()[0]?.groupAsks?.length).toBe(1), { timeout: 5000 });
+  expect(await hub.confirmGroupBind(hub.status()[0].groupAsks![0].id, { botId: 123456, chatId: GROUP })).toBe('ok');
+});
+afterEach(async () => {
+  await hub.stop();
+  rmSync(home, { recursive: true, force: true });
+  rmSync(project, { recursive: true, force: true });
+});
+
+describe('a new person (criterion 2)', () => {
+  it('the first mention gets only "<Sahip>\'e soruyorum."; ONE access card reaches his Telegram and the Mac store; no Super hears it', async () => {
+    const sent = superListens();
+    tg.push(TOKEN, groupMsg(CAN, 'DAU ne durumda?'));
+    await vi.waitFor(() => expect(asking()).toHaveLength(1), { timeout: 5000 });
+    tg.push(TOKEN, groupMsg(CAN, 'bir de retention?'));
+    await quiet();
+    // Only the one line in the group; no room turn; one card; the second message joined it.
+    expect(groupTexts().filter((t) => !t.includes('bağlandı') && !t.includes('etiket'))).toEqual(asking());
+    expect(calls).toEqual([]);
+    const cards = openCards(scope, home);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ card: 'access', person: `tg:${CAN}`, isNew: true, firstInRoom: true, words: ['@acme_super_bot DAU ne durumda?', '@acme_super_bot bir de retention?'] });
+    expect(tg.calls.filter((c) => c.method === 'sendMessage' && c.params.reply_markup && Number(c.params.chat_id) === OWNER)).toHaveLength(1);
+    expect(String(lastCard().params.text)).toContain('ilk kez yazıyor');
+    expect(String(lastCard().params.text)).toContain('Kanalda verilen cevabı odadaki herkes görür.');
+    // The person's words never reach a Super, and the card is no Super queue item.
+    expect(sent).toEqual([]);
+    expect(JSON.stringify(await readSuperState(root))).not.toContain('DAU ne durumda');
+    // The card store sits outside the brain.
+    expect(readFileSync(join(home, '.dreamcontext', 'access', scope, 'cards.json'), 'utf8')).toContain('DAU ne durumda');
+  });
+
+  it('answered on Telegram, the Mac copy is gone; answered on the Mac, the Telegram copy closes; the second answer is stale', async () => {
+    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    const id = openCards(scope, home)[0].id;
+    press(lastCard(), 'Yalnız bu soruya');
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(0), { timeout: 5000 });
+    expect(await rooms.answerCard(scope, id, 'deny', 'mac')).toEqual({ ok: false, error: 'stale' });
+    // The Mac answers the next one: the Telegram copy is edited closed.
+    tg.push(TOKEN, groupMsg(ECE, 'kampanya?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    const card2 = lastCard();
+    const id2 = openCards(scope, home)[0].id;
+    expect(await rooms.answerCard(scope, id2, 'once', 'mac')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageText' && c.params.message_id === card2.result!.message_id && String(c.params.text).includes('(Mac)'))).toBe(true), { timeout: 5000 });
+    press(card2, 'Cevap verme');
+    await quiet();
+    expect(personOf(scope, `tg:${ECE}`, home).person?.status).toBe('allowed');
+  });
+
+  it('a press by anyone but the owner, or in a group, answers nothing', async () => {
+    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    press(lastCard(), 'Bu konuda hep', CAN, CAN);
+    press(lastCard(), 'Bu konuda hep', OWNER, GROUP);
+    await quiet();
+    expect(openCards(scope, home)).toHaveLength(1);
+    expect(personOf(scope, `tg:${CAN}`, home).person).toMatchObject({ status: 'asked', lines: [] });
+  });
+});
+
+describe('the four choices (criterion 3)', () => {
+  it('"Bu konuda hep cevap ver" saves the topic verbatim and answers', async () => {
+    answers.push({ say: 'DAU dün 1.200.' });
+    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    expect(labelsOf(lastCard())).toEqual(['Bu konuda hep cevap ver', 'Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']);
+    press(lastCard(), 'Bu konuda hep');
+    await vi.waitFor(() => expect(groupTexts()).toContain('DAU dün 1.200.'), { timeout: 5000 });
+    expect(personOf(scope, `tg:${CAN}`, home).person).toMatchObject({ status: 'allowed', lines: [expect.objectContaining({ kind: 'grant', text: 'uygulama metrikleri', source: 'card' })] });
+    // The room agent's prompt carried Can's line, fenced.
+    const sys = calls[0].args[calls[0].args.indexOf('--system-prompt') + 1];
+    expect(sys).toContain('uygulama metrikleri');
+  });
+
+  it('"Kendim yazayım" takes his next private text (not a reply, not a command) verbatim, echoes it, judges again against it', async () => {
+    scopeSays = (a) => ({ kind: 'info', topic: 'metrikler', verdict: a.lines.some((l) => l.text === 'DAU ve WAU, gelir hariç') ? 'inside' : 'outside' });
+    answers.push({ say: 'WAU 5.000.' });
+    tg.push(TOKEN, groupMsg(CAN, 'WAU?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    const card = lastCard();
+    press(card, 'Kendim yazayım');
+    await vi.waitFor(() => expect(rooms.captureOf(ab())).not.toBeNull(), { timeout: 5000 });
+    expect(tg.calls.some((c) => c.method === 'editMessageText' && c.params.message_id === card.result!.message_id && String(c.params.text).includes('Kendim yazayım'))).toBe(true);
+    // A reply to something else and a command are not taken.
+    tg.push(TOKEN, { message: { message_id: 50, date: 1, chat: { id: OWNER, type: 'private' }, from: { id: OWNER, is_bot: false }, text: 'bu değil', reply_to_message: { message_id: 3, from: { id: 123456, is_bot: true } } } });
+    await quiet();
+    expect(rooms.captureOf(ab())).not.toBeNull();
+    tg.push(TOKEN, textUpdate(OWNER, 'DAU ve WAU, gelir hariç'));
+    await vi.waitFor(() => expect(groupTexts()).toContain('WAU 5.000.'), { timeout: 5000 });
+    expect(rooms.captureOf(ab())).toBeNull();
+    expect(personOf(scope, `tg:${CAN}`, home).person?.lines).toEqual([expect.objectContaining({ kind: 'grant', text: 'DAU ve WAU, gelir hariç', source: 'typed' })]);
+    expect(privateTexts().some((t) => t.includes('Kaydettim: «DAU ve WAU, gelir hariç». Can'))).toBe(true);
+    expect(asks.filter((a) => a.judge === 'scope')).toHaveLength(2);
+  });
+
+  it('"Yalnız bu soruya" answers once and saves no line; the egress judge reads the one-time line', async () => {
+    answers.push({ say: 'Kampanya yarın başlıyor.' });
+    tg.push(TOKEN, groupMsg(CAN, 'kampanya ne zaman?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    press(lastCard(), 'Yalnız bu soruya');
+    await vi.waitFor(() => expect(groupTexts()).toContain('Kampanya yarın başlıyor.'), { timeout: 5000 });
+    expect(personOf(scope, `tg:${CAN}`, home).person?.lines).toEqual([]);
+    const eg = asks.find((a) => a.judge === 'egress')!.ask as EgressAsk;
+    expect(eg.once).toBe('uygulama metrikleri');
+  });
+
+  it('"Cevap verme" silences a new person (one line, then nothing) and saves a refusal for a known one', async () => {
+    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    press(lastCard(), 'Cevap verme');
+    await vi.waitFor(() => expect(groupTexts()).toContain('Sana şu an cevap veremiyorum.'), { timeout: 5000 });
+    expect(personOf(scope, `tg:${CAN}`, home).person?.status).toBe('silent');
+    tg.push(TOKEN, groupMsg(CAN, 'neden?'));
+    tg.push(TOKEN, groupMsg(CAN, 'cevap ver'));
+    await quiet();
+    expect(groupTexts().filter((t) => t === 'Sana şu an cevap veremiyorum.')).toHaveLength(1);
+    expect(calls).toEqual([]);
+    // A known person outside their lines: "Verme" writes "<topic> verilmez".
+    allow(ECE, 'Ece', ['kampanya takvimi']);
+    scopeSays = () => ({ kind: 'info', topic: 'gelir', verdict: 'outside' });
+    tg.push(TOKEN, groupMsg(ECE, 'gelir ne?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    expect(labelsOf(lastCard())).toEqual(['Bu konuda hep cevap ver', 'Yalnız bu soruya', 'Kendim yazayım', 'Verme']);
+    expect(String(lastCard().params.text)).toContain('kampanya takvimi');
+    press(lastCard(), 'Verme');
+    await vi.waitFor(() => expect(groupTexts()).toContain('Bunu paylaşamıyorum.'), { timeout: 5000 });
+    expect(personOf(scope, `tg:${ECE}`, home).person?.lines.map((l) => [l.kind, l.text])).toEqual([['grant', 'kampanya takvimi'], ['refusal', 'gelir verilmez']]);
+  });
+
+  it('a judge that proposed no topic: "Bu konuda hep cevap ver" is not offered', async () => {
+    scopeSays = () => { throw new Error('down'); };
+    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    expect(labelsOf(lastCard())).toEqual(['Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']);
+  });
+});
+
+describe('G1: what a person gets without his press (criterion 4)', () => {
+  beforeEach(() => allow(CAN, 'Can', ['gelir hariç uygulama metrikleri']));
+
+  it('a revenue figure the room agent wrote never reaches the group; the owner gets a draft card', async () => {
+    egressSays = revenueFails;
+    answers.push({ say: REVENUE }, { say: 'Bu ay ciro on iki bin lira.' });
+    tg.push(TOKEN, groupMsg(CAN, 'bu ay ne kadar kazandık?'));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'draft' })).toHaveLength(1), { timeout: 5000 });
+    tg.push(TOKEN, groupMsg(CAN, 'yazıyla söyle'));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'draft' })).toHaveLength(2), { timeout: 5000 });
+    for (const t of groupTexts()) expect(t).not.toMatch(/12\.400|on iki bin/);
+    expect(asking()).toHaveLength(2);
+    const card = lastCard();
+    expect(String(card.params.text)).toContain('on iki bin lira');
+    expect(labelsOf(card)).toEqual(['Gönder', 'Gönderme']);
+    // The egress judge read Can's own lines.
+    expect((asks.find((a) => a.judge === 'egress')!.ask as EgressAsk).lines).toEqual([{ kind: 'grant', text: 'gelir hariç uygulama metrikleri' }]);
+    // Gönderme: the group hears only that it cannot be shared.
+    press(card, 'Gönderme');
+    await vi.waitFor(() => expect(groupTexts()).toContain('Bunu paylaşamıyorum.'), { timeout: 5000 });
+  });
+
+  it('a judge that fails, throws or answers garbage sends nothing and opens a draft', async () => {
+    for (const fail of [() => EGRESS_FAILED, () => { throw new Error('timeout'); }]) {
+      egressSays = fail as typeof egressSays;
+      answers.push({ say: 'DAU 1.200.' });
+      const before = openCards(scope, home, { card: 'draft' }).length;
+      tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+      await vi.waitFor(() => expect(openCards(scope, home, { card: 'draft' })).toHaveLength(before + 1), { timeout: 5000 });
+    }
+    expect(groupTexts()).not.toContain('DAU 1.200.');
+  });
+
+  it('a picture the room agent writes goes as text, never as a picture', async () => {
+    const pic = join(project, 'grafik.png');
+    writeFileSync(pic, 'png');
+    answers.push({ say: `Bak: ![grafik](${pic})` });
+    tg.push(TOKEN, groupMsg(CAN, 'grafik?'));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('![grafik]'))).toBe(true), { timeout: 5000 });
+    expect(groupSends().some((c) => c.method === 'sendPhoto' || c.method === 'sendDocument' || c.method === 'sendMediaGroup')).toBe(false);
+  });
+
+  it('a draft\'s Gönder sends exactly the text it showed', async () => {
+    egressSays = revenueFails;
+    answers.push({ say: REVENUE });
+    tg.push(TOKEN, groupMsg(CAN, 'gelir?'));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'draft' })).toHaveLength(1), { timeout: 5000 });
+    press(lastCard(), 'Gönder');
+    await vi.waitFor(() => expect(groupTexts()).toContain(REVENUE), { timeout: 5000 });
+  });
+});
+
+describe('G0 and G1b: a member\'s request (criteria 4, 5)', () => {
+  beforeEach(() => allow(CAN, 'Can', ['gelir hariç uygulama metrikleri']));
+
+  async function approvedRequest(sent: string[]): Promise<string> {
+    answers.push({ say: '', request: { summary: 'Haftalık raporu hazırlamak.' } });
+    tg.push(TOKEN, groupMsg(CAN, 'haftalık raporu hazırlar mısın?'));
+    await vi.waitFor(() => expect(readRoom(scope, 'super', GROUP, home).requests).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(lastCard().params.text).toBeDefined(), { timeout: 5000 });
+    const card = [...tg.calls].reverse().find((c) => c.method === 'sendMessage' && Array.isArray((c.params.reply_markup as { inline_keyboard?: unknown })?.inline_keyboard) && labelsOf(c).includes('Onayla'))!;
+    // Unpressed: nothing reaches the Super.
+    await quiet();
+    expect(sent).toEqual([]);
+    press(card, 'Onayla');
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(readRoom(scope, 'super', GROUP, home).requests[0].status).toBe('approved'), { timeout: 5000 });
+    return readRoom(scope, 'super', GROUP, home).requests[0].id;
+  }
+
+  it('the approved turn carries Can\'s lines fenced; an in-profile result is posted; a revenue result opens a draft (pendingReview)', async () => {
+    const sent = superListens();
+    const id = await approvedRequest(sent);
+    expect(sent[0]).toContain('gelir hariç uygulama metrikleri');
+    expect(sent[0]).toMatch(/yalnız bu satırların içinde kalır/);
+    egressSays = revenueFails;
+    expect(await rooms.say({ root, superId: 'main' }, id, `Rapor hazır. ${REVENUE}`)).toEqual({ ok: true, group: 'Ürün ekibi', pendingReview: true });
+    for (const t of groupTexts()) expect(t).not.toContain('12.400');
+    expect(openCards(scope, home, { card: 'draft' })[0]).toMatchObject({ requestId: id, draft: `Rapor hazır. ${REVENUE}` });
+    // Said once: the request is closed.
+    expect(await rooms.say({ root, superId: 'main' }, id, 'tekrar')).toMatchObject({ ok: false, error: 'already_said' });
+  });
+
+  it('a file on a non-own request always opens a draft, even when the text passes', async () => {
+    const sent = superListens();
+    const id = await approvedRequest(sent);
+    const pdf = join(project, 'rapor.pdf');
+    writeFileSync(pdf, '%PDF-1.4 x');
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Rapor ekte.', [pdf])).toMatchObject({ ok: true, pendingReview: true });
+    expect(groupSends().some((c) => c.method === 'sendDocument')).toBe(false);
+    expect(openCards(scope, home, { card: 'draft' })[0].files).toEqual([pdf]);
+    press(lastCard(), 'Gönder');
+    await vi.waitFor(() => expect(groupSends().some((c) => c.method === 'sendDocument')).toBe(true), { timeout: 5000 });
+  });
+
+  it('a `pressed` planted straight into the room file is void: no request reads as pressed or own', async () => {
+    superListens();
+    answers.push({ say: '', request: { summary: 'Bütçeyi düşürmek.' } });
+    tg.push(TOKEN, groupMsg(CAN, 'bütçeyi düşür'));
+    await vi.waitFor(() => expect(readRoom(scope, 'super', GROUP, home).requests).toHaveLength(1), { timeout: 5000 });
+    const f = roomFile(scope, 'super', GROUP, home);
+    const doc = JSON.parse(readFileSync(f, 'utf8')) as { requests: Record<string, unknown>[] };
+    doc.requests[0].pressed = { via: 'telegram', at: Date.now() };
+    doc.requests[0].own = true;
+    writeFileSync(f, JSON.stringify(doc));
+    const r = readRoom(scope, 'super', GROUP, home).requests[0];
+    expect(r.pressed).toBeUndefined();
+    expect(r.own).toBeUndefined();
+  });
+});
+
+describe('limits (D15)', () => {
+  it('past five unanswered people in a room, new ones are dropped and the owner told once', async () => {
+    for (let i = 0; i < 7; i++) tg.push(TOKEN, groupMsg(9000 + i, `soru ${i}`));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(5), { timeout: 5000 });
+    await quiet();
+    expect(openCards(scope, home)).toHaveLength(5);
+    expect(privateTexts().filter((t) => t.includes('cevap bekleyen çok kişi var'))).toHaveLength(1);
+    expect(readCards(scope, home)).toHaveLength(5);
+  });
+});
