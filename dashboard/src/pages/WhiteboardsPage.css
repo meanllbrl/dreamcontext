@@ -58,6 +58,27 @@
   white-space: nowrap;
 }
 .wbp-lib-pill--link { cursor: pointer; }
+/* A theme source whose themes are not drawn (atomik zincir): why, and the way back. */
+.wbp-lib-pill--warn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-color: var(--color-warning);
+  background: var(--color-warning-subtle);
+  color: var(--color-warning-ink);
+}
+.wbp-lib-pill__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wbp-lib-pill__act {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.wbp-lib-pill__act:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 .wbp-lib-pill--link:hover:not(:disabled) { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-bg)); }
 .wbp-lib-pill--link:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 

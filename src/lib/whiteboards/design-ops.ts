@@ -435,8 +435,11 @@ export function tidyThemeSection(board: Whiteboard): string[] {
     if (designRoleOf(e) === 'theme' && typeof (e.customData as { dc: { theme: DesignTheme } }).dc.theme.from === 'string') drop.add(e.id);
     else if (isStockNote(e)) drop.add(e.id);
   }
+  // The section's title goes only when nothing but titles is left (any other text someone wrote stays).
+  const titles = new Set([SECTION_TITLES.en.theme, SECTION_TITLES.tr.theme]);
+  const isTitle = (e: WhiteboardElement) => e.type === 'text' && !widgetPayloadOf(e) && titles.has(String((e as { text?: unknown }).text ?? '').trim());
   const rest = taggedLive(board.elements, 'theme').filter((e) => !drop.has(e.id));
-  if (rest.length && rest.every((e) => e.type === 'text' && !widgetPayloadOf(e))) for (const e of rest) drop.add(e.id);
+  if (rest.length && rest.every(isTitle)) for (const e of rest) drop.add(e.id);
   if (!drop.size) return [];
   board.elements = board.elements.map((e) => (drop.has(e.id) && e.isDeleted !== true ? tombstone(e) : e));
   return [...drop];

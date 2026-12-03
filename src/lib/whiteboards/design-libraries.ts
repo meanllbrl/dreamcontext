@@ -10,6 +10,7 @@
  */
 
 import {
+  affectedByLibrary,
   boardDesignOf,
   designElementsOf,
   designRoleOf,
@@ -23,7 +24,7 @@ import {
   type RawLibrary,
 } from './design.js';
 import { WhiteboardCorruptError, WhiteboardNotFoundError } from './errors.js';
-import { boardDesignRefs, boardName, readWhiteboard, trashedEntryOf } from './store.js';
+import { boardDesignRefs, boardName, listWhiteboards, readWhiteboard, trashedEntryOf } from './store.js';
 import type { Whiteboard } from './format.js';
 
 /** One board as a library reads it: its design elements (frontmatter source included), or why not. */
@@ -148,36 +149,30 @@ export function libraryUsers(root: string, lib: string, libDesign?: BoardDesign 
 export type LibraryChange = { master: string } | { theme: string } | { css: true };
 
 /**
- * Every board a change on `lib` reaches, down the whole chain (atomik zincir): an atom's change
- * reaches the molecules board drawing it, then every board drawing those molecules, and so on; a
- * theme change reaches the boards taking their themes from `lib`, and theirs. Each board once.
+ * Every board a change on `lib` reaches, down the whole chain (atomik zincir): each other design
+ * board is read WITH its libraries linked, and asked with the same rule the renderer and `--shot`
+ * use ({@link affectedByLibrary}): an atom's change reaches the molecules board drawing it, every
+ * board drawing those molecules (by instance or by a master nesting them), and so on; a theme
+ * change reaches every board whose theme chain passes through `lib`. Each board once, its cards
+ * counted. A board that does not parse is skipped.
  */
 export function chainUsers(root: string, lib: string, change: LibraryChange): LibraryUser[] {
-  const out = new Map<string, LibraryUser>();
-  const done = new Set<string>([lib]);
-  const queue: { lib: string; names: string[] | 'all' | 'theme' }[] = [{ lib, names: 'theme' in change ? 'theme' : 'master' in change ? [change.master] : 'all' }];
-  while (queue.length) {
-    const step = queue.shift()!;
-    const users = libraryUsers(root, step.lib);
-    const rows = step.names === 'theme' ? users.theme
-      : step.names === 'all' ? users.boards
-      : [...new Map(step.names.flatMap((n) => users.masters[n] ?? []).map((r) => [r.slug, r])).values()];
-    for (const r of rows) {
-      const had = out.get(r.slug);
-      out.set(r.slug, had ? { ...had, cards: Math.max(had.cards, r.cards) } : r);
-      if (done.has(r.slug)) continue;
-      done.add(r.slug);
-      if (step.names === 'theme') { queue.push({ lib: r.slug, names: 'theme' }); continue; }
-      // The user's own masters that draw what changed: its users see them change in turn.
-      let design: BoardDesign;
-      try { design = boardDesignOf(designElementsOf(readWhiteboard(root, r.slug).board), null, r.slug); } catch { continue; }
-      const L = step.names === 'all' ? loadLibrary(root, step.lib) : null;
-      const seeds = (step.names === 'all' ? (L?.state === 'ok' ? [...L.design.masters.keys()] : []) : step.names).map((n) => `${step.lib}/${n}`);
-      const names = [...mastersReaching(design, seeds)].filter((n) => !n.includes('/') && design.masters.has(n));
-      if (names.length) queue.push({ lib: r.slug, names });
+  const out: LibraryUser[] = [];
+  for (const b of listWhiteboards(root)) {
+    if (b.slug === lib || b.kind !== 'design' || b.corrupt) continue;
+    let ids: string[];
+    try {
+      const { board } = readWhiteboard(root, b.slug);
+      const design = designWithLibraries(root, board, b.slug);
+      if (!design.libraries.has(lib)) continue;
+      ids = affectedByLibrary(design, lib, change);
+    } catch (err) {
+      if (err instanceof WhiteboardCorruptError || err instanceof WhiteboardNotFoundError) continue;
+      throw err;
     }
+    if (ids.length) out.push({ slug: b.slug, name: b.name, cards: ids.length });
   }
-  return [...out.values()].sort((a, b) => b.cards - a.cards || a.slug.localeCompare(b.slug));
+  return out.sort((a, b) => b.cards - a.cards || a.slug.localeCompare(b.slug));
 }
 
 /** "2 boards, 9 cards: Calendar design (7), Onboarding design (2)", or null when nobody uses it. */

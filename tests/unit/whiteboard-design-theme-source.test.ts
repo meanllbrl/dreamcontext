@@ -7,7 +7,7 @@ import { createWhiteboard, mutateWhiteboard, readWhiteboard, resolveWhiteboardPa
 import { designShotHooks } from '../../src/cli/commands/whiteboard-design.js';
 import { BoardShotError } from '../../src/lib/whiteboards/board-shots.js';
 import {
-  affectedByLibrary, boardDesignOf, designDocument, designFieldsProblem, designPageOf, libraryRefs, linkLibraries, problemsOf,
+  affectedByLibrary, boardDesignOf, designDocument, designFieldsProblem, designPageOf, libraryRefs, linkLibraries, problemsOf, themeFromOfText,
   type DesignElementLike, type LibraryState, type RawLibrary,
 } from '../../src/lib/whiteboards/design.js';
 import { designWithLibraries } from '../../src/lib/whiteboards/design-libraries.js';
@@ -169,6 +169,14 @@ describe('theme source: pure resolution (T1)', () => {
     expect(d.themes.get('light')?.theme.tokens.primary).toBe('#00aa00');
     // A token change on tokens reaches this board's cards (it is down the theme chain).
     expect(affectedByLibrary(d, 'tokens', { theme: 'light' }).length).toBeGreaterThan(0);
+  });
+
+  it('atomik zincir: theme-from is read from a board file the way the store writes it (quoted key, CRLF), and checked', () => {
+    expect(themeFromOfText('---\n"name": "Screen"\n"kind": "design"\n"theme-from": "pwa-00-tokens"\n---\n# x')).toBe('pwa-00-tokens');
+    expect(themeFromOfText('---\r\nkind: design\r\ntheme-from: tokens\r\n---\r\n')).toBe('tokens');
+    expect(themeFromOfText('---\n"theme-from": "../etc"\n---\n')).toBeNull();
+    expect(themeFromOfText('---\n"theme-from": "trash"\n---\n')).toBeNull();
+    expect(themeFromOfText('# no frontmatter\ntheme-from: tokens')).toBeNull();
   });
 
   it('atomik zincir: a theme chain coming back round is a cycle (linkLibraries)', () => {
@@ -405,6 +413,22 @@ describe('design theme-source (T1, T2)', () => {
     // The board's own theme cards (real tokens) are kept, unused.
     expect(withLibs(cal).local.themes.size).toBeGreaterThan(0);
     expect(withLibs(cal).themeSource).toMatchObject({ slug: ui, borrowed: true, id: 'dc-theme-from' });
+  });
+
+  it('atomik zincir: the tidy keeps text someone wrote in the theme section; only the bare title goes', async () => {
+    const ui = await designBoard('Tokens2');
+    const { slug } = createWhiteboard(root, 'Older', '', { design: true });
+    await ok(['whiteboard', 'design', 'init', slug, '--preset', 'none']);
+    // Own themes gone (only the stock note and the title left), plus a note someone wrote as plain text.
+    await mutateWhiteboard(root, slug, (b) => {
+      b.elements = b.elements.map((e) => ((e.customData as { dc?: { theme?: unknown } })?.dc?.theme ? { ...e, isDeleted: true, version: (e.version ?? 1) + 1 } : e));
+      const title = b.elements.find((e) => e.type === 'text' && (e.customData as { dcTag?: string })?.dcTag === 'theme')!;
+      b.elements.push({ ...title, id: 'mine', index: 'b0', text: 'Use orange only for the main action', originalText: 'Use orange only for the main action' } as never);
+    });
+    const r = await json(['whiteboard', 'design', 'theme-source', slug, '--from', ui]);
+    const live = readWhiteboard(root, slug).board.elements.filter((e) => e.isDeleted !== true).map((e) => e.id);
+    expect(live).toContain('mine');
+    expect(r.tidied).not.toContain('mine');
   });
 
   it('atomik zincir: init --theme-from lays out no theme section, no note and no preset parts', async () => {

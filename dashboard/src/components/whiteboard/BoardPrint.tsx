@@ -81,6 +81,9 @@ export function BoardPrint({ slug }: { slug: string }) {
   const printElements = useMemo(() => withThemeFrom((load.kind === 'ready' ? load.elements : []) as readonly DesignElementLike[], load.kind === 'ready' ? load.themeFrom : null), [load]);
   const libs = useBoardLibraries(useMemo(() => boardLibraryRefs(printElements, slug), [printElements, slug]), slug);
   const design = useMemo(() => nextBoardDesign(null, printElements, libs, slug), [printElements, libs, slug]);
+  // The settle reads it live: a chain's next level starts fetching only once this one has arrived.
+  const libsPending = useRef(false);
+  libsPending.current = !!libs?.pending;
 
   useEffect(() => {
     let cancelled = false;
@@ -122,7 +125,7 @@ export function BoardPrint({ slug }: { slug: string }) {
       for (let i = 0; i < 2; i++) {
         await document.fonts?.ready;
         const deadline = Date.now() + 8000;
-        while (Date.now() < deadline && (queryClient.isFetching() > 0 || [...document.images].some((im) => !im.complete) || designPending())) await sleep(50);
+        while (Date.now() < deadline && (queryClient.isFetching() > 0 || libsPending.current || [...document.images].some((im) => !im.complete) || designPending())) await sleep(50);
         await frame(); await frame();
         await sleep(120);
       }

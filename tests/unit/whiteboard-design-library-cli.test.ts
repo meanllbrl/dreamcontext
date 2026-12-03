@@ -213,6 +213,73 @@ describe('board agents (D10)', () => {
   });
 });
 
+describe('atomik zincir: tokens -> atoms -> molecules -> organisms -> screens', () => {
+  /** A chain of five boards: themes on Tokens, an atom nested two library levels deep in a screen. */
+  async function chain(): Promise<Record<'tokens' | 'atoms' | 'molecules' | 'organisms' | 'screens', string>> {
+    const tokens = await designBoard('Tokens');
+    await ok(['whiteboard', 'design', 'token', tokens, 'primary=#00AA00']);
+    const boards: Record<string, string> = { tokens };
+    for (const name of ['Atoms', 'Molecules', 'Organisms', 'Screens']) {
+      const { slug } = createWhiteboard(root, name, '', {});
+      await ok(['whiteboard', 'design', 'init', slug, '--theme-from', tokens]);
+      boards[name.toLowerCase()] = slug;
+    }
+    const { atoms, molecules, organisms, screens } = boards;
+    await ok(['whiteboard', 'design', 'master', atoms, 'button', '--file', file('a.html', BUTTON)]);
+    await ok(['whiteboard', 'design', 'master', molecules, 'row', '--file', file('m.html', `<div class="row"><dc-use master="${atoms}/button" label="Row"></dc-use></div>`)]);
+    await ok(['whiteboard', 'design', 'master', organisms, 'card', '--file', file('o.html', `<section><dc-use master="${molecules}/row"></dc-use></section>`)]);
+    await ok(['whiteboard', 'design', 'use', screens, `${organisms}/card`, '--tag', 'screens']);
+    return boards as never;
+  }
+
+  it('a screen draws an atom three library levels down, in the tokens board\'s theme, with no theme section of its own', async () => {
+    const b = await chain();
+    const board = readWhiteboard(root, b.screens).board;
+    expect(board.frontmatter['theme-from']).toBe(b.tokens);
+    const live = board.elements.filter((e) => e.isDeleted !== true);
+    expect(live.some((e) => (e.customData as { dc?: { kind?: string } })?.dc?.kind === 'note')).toBe(false);
+    expect(live.some((e) => (e.customData as { dc?: { theme?: unknown } })?.dc?.theme)).toBe(false);
+    const d = designWithLibraries(root, board, b.screens);
+    expect([...d.libraries.keys()].sort()).toEqual([b.atoms, b.molecules, b.organisms, b.tokens].sort());
+    const use = live.find((e) => (e.customData as { dc?: { use?: unknown } })?.dc?.use)!;
+    const page = designPageOf(d, use)!;
+    expect(page.body).toContain('Row</button>');
+    expect(page.problems.map((p) => p.code)).toEqual([]);
+    expect(designDocument(page)).toContain('--primary: #00AA00;');
+  });
+
+  it('an atom change reaches every board down the chain ("also reaches" and --shot), each once', async () => {
+    const b = await chain();
+    const shot: string[] = [];
+    designShotHooks.shoot = async (o) => {
+      shot.push(o.slug);
+      return { shots: o.plans.map(() => ({ png: Buffer.from('png'), width: 1, height: 1 })), missingPictures: [] };
+    };
+    const out = join(project, 'shots');
+    mkdirSync(out, { recursive: true });
+    const r = await json(['whiteboard', 'design', 'master', b.atoms, 'button', '--file', file('a2.html', BUTTON.replace('{{label}}', '<b>{{label}}</b>')), '--shot', '--out', out]);
+    expect(r.alsoReaches.map((u: { slug: string }) => u.slug).sort()).toEqual([b.molecules, b.organisms, b.screens].sort());
+    expect(shot).toContain(b.screens);
+    const board = readWhiteboard(root, b.screens).board;
+    const use = board.elements.find((e) => (e.customData as { dc?: { use?: unknown } })?.dc?.use)!;
+    expect(designPageOf(designWithLibraries(root, board, b.screens), use)!.body).toContain('<b>Row</b>');
+    // A token change on Tokens reaches every board taking its themes, down the chain.
+    const t = await json(['whiteboard', 'design', 'token', b.tokens, 'primary=#123456']);
+    expect(t.alsoReaches.map((u: { slug: string }) => u.slug).sort()).toEqual([b.atoms, b.molecules, b.organisms, b.screens].sort());
+  });
+
+  it('a write that would close a library cycle is refused before anything is written', async () => {
+    const b = await chain();
+    const before = bytes(b.atoms);
+    const r = await run(['whiteboard', 'design', 'master', b.atoms, 'loop', '--file', file('l.html', `<i><dc-use master="${b.organisms}/card"></dc-use></i>`)]);
+    expect(r.code).toBe(1);
+    expect(r.err + r.out).toMatch(/library cycle/);
+    expect(bytes(b.atoms)).toBe(before);
+    const u = await run(['whiteboard', 'design', 'use', b.molecules, `${b.screens}/x`]);
+    expect(u.code).toBe(1);
+  });
+});
+
 describe('relink (D15)', () => {
   /** Calendar with its own local top-bar > icon-button and a screen using them, before any library. */
   async function localCalendar(): Promise<{ kit: string; cal: string }> {

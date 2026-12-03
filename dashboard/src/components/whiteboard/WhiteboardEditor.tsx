@@ -3,11 +3,12 @@ import { useI18n } from '../../context/I18nContext';
 import { useApi, useVault, useVaultId } from '../../context/VaultContext';
 import { hydrateBoardChats, isBoardChatsRead, setBoardChatWords } from './boardChatsStore';
 import { hydrateWhiteboardPrefs, isWhiteboardPrefsHydrated } from './whiteboardPrefs';
-import { showsDesignBadge, useRenameWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../../hooks/useWhiteboards';
+import { showsDesignBadge, useRenameWhiteboard, useRestoreWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../../hooks/useWhiteboards';
 import type { SaveState } from '../../hooks/whiteboardSaveLoop';
 import type { ExportNote } from '../../lib/exportDownload';
 import { LazyWhiteboardCanvas } from './LazyWhiteboardCanvas';
-import { useDesignUsers } from '../../hooks/useBoardLibraries';
+import { libraryDesignKey, libraryTrashId, useDesignUsers } from '../../hooks/useBoardLibraries';
+import { useQueryClient } from '@tanstack/react-query';
 import { LoadingSkeleton } from '../common/LoadingSkeleton';
 import { PagePopupProvider } from './PagePopup';
 import { DEFAULT_BOARD_SLUG, goneBoardTarget } from '../../pages/whiteboards/boardSwitcherLogic';
@@ -22,7 +23,7 @@ import { useTopRowFit } from '../../pages/whiteboards/useTopRowFit';
 import { BoardSyncButton } from '../../pages/whiteboards/BoardSyncButton';
 import { boardSizeNotice } from '../../pages/whiteboards/boardSize';
 import type { SelectionRef } from './agentDrop';
-import type { WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
+import type { LibraryPill, WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
 import { LiveShareButton } from '../shares/ShareSheet';
 import { GuestChangesButton } from './GuestChangesButton';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
@@ -158,10 +159,10 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const design = showsDesignBadge(boards.data?.find((b) => b.slug === slug));
   const name = listed || (load.kind === 'ready' ? load.name : slug);
   // Design libraries (L8): the ones this board uses, and the boards using this one.
-  const [libsUsed, setLibsUsed] = useState<ReadonlyArray<{ slug: string; name: string; theme?: boolean }>>([]);
+  const [libsUsed, setLibsUsed] = useState<ReadonlyArray<LibraryPill>>([]);
   useEffect(() => { setLibsUsed([]); }, [slug]);
-  const onLibraries = useCallback((libs: ReadonlyArray<{ slug: string; name: string; theme?: boolean }>) => {
-    setLibsUsed((prev) => (prev.length === libs.length && prev.every((p, i) => p.slug === libs[i].slug && p.name === libs[i].name && !!p.theme === !!libs[i].theme) ? prev : libs));
+  const onLibraries = useCallback((libs: ReadonlyArray<LibraryPill>) => {
+    setLibsUsed((prev) => (prev.length === libs.length && prev.every((p, i) => p.slug === libs[i].slug && p.name === libs[i].name && !!p.theme === !!libs[i].theme && p.issue?.message === libs[i].issue?.message) ? prev : libs));
   }, []);
   const usedBy = useDesignUsers(design ? slug : null).data?.boards.length ?? 0;
 
@@ -311,7 +312,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
  * this board uses (a click opens it), and "Kütüphane · 2 pano kullanıyor" on a board other boards
  * use as a library.
  */
-function LibraryPills({ used, usedBy, onOpen }: { used: ReadonlyArray<{ slug: string; name: string; theme?: boolean }>; usedBy: number; onOpen?: (slug: string) => void }) {
+function LibraryPills({ used, usedBy, onOpen }: { used: ReadonlyArray<LibraryPill>; usedBy: number; onOpen?: (slug: string) => void }) {
   const { t } = useI18n();
   if (!used.length && !usedBy) return null;
   return (
@@ -319,11 +320,46 @@ function LibraryPills({ used, usedBy, onOpen }: { used: ReadonlyArray<{ slug: st
       {usedBy > 0 && (
         <span className="wbp-lib-pill" data-testid="wb-lib-usedby">{t(usedBy === 1 ? 'whiteboard.design.lib.usedBy.one' : 'whiteboard.design.lib.usedBy').replace('{n}', String(usedBy))}</span>
       )}
-      {[...used].sort((a, b) => +!!b.theme - +!!a.theme).map((l) => (
+      {[...used].sort((a, b) => +!!b.theme - +!!a.theme).map((l) => (l.issue ? <ThemeIssuePill key={l.slug} pill={l} onOpen={onOpen} /> : (
         <button key={l.slug} type="button" className="wbp-lib-pill wbp-lib-pill--link" data-testid={l.theme ? 'wb-theme-pill' : 'wb-lib-pill'} disabled={!onOpen} onClick={() => onOpen?.(l.slug)}>
           {t(l.theme ? 'whiteboard.design.theme.pill' : 'whiteboard.design.lib.pill').replace('{lib}', l.name)} ↗
         </button>
-      ))}
+      )))}
+    </span>
+  );
+}
+
+/**
+ * The theme source pill when its themes are NOT drawn (atomik zincir: the board has no source card
+ * to show it): why, in words, and the way back the old card offered: Restore for a trashed source,
+ * Try again for one that could not load, Open (the board where the chain breaks) for the rest.
+ */
+function ThemeIssuePill({ pill, onOpen }: { pill: LibraryPill; onOpen?: (slug: string) => void }) {
+  const { t } = useI18n();
+  const qc = useQueryClient();
+  const { vault } = useVault();
+  const restore = useRestoreWhiteboard();
+  const issue = pill.issue!;
+  const lib = pill.name;
+  const key = issue.state === 'trashed' ? 'whiteboard.design.lib.themeTrashed' : issue.state === 'missing' ? 'whiteboard.design.lib.themeMissing'
+    : issue.state === 'unreachable' ? 'whiteboard.design.lib.unreachable' : issue.state === 'corrupt' ? 'whiteboard.design.lib.corrupt'
+    : issue.state === 'cycle' ? 'whiteboard.design.theme.cycle' : issue.state === 'empty' ? 'whiteboard.design.theme.empty' : 'whiteboard.design.theme.chain';
+  const text = t(key).replace('{lib}', lib).replace('{via}', issue.via ?? '');
+  const trashId = issue.state === 'trashed' ? libraryTrashId(qc, vault, pill.slug) : undefined;
+  const refetch = () => void qc.invalidateQueries({ queryKey: libraryDesignKey(vault, pill.slug), exact: true });
+  let action: ReactNode = null;
+  if (trashId) {
+    action = <button type="button" className="wbp-lib-pill__act" disabled={restore.isPending} onClick={() => restore.mutate(trashId, { onSuccess: refetch })}>{t('whiteboard.design.lib.restore')}</button>;
+  } else if (issue.state === 'unreachable') {
+    action = <button type="button" className="wbp-lib-pill__act" onClick={refetch}>{t('whiteboard.design.lib.retry')}</button>;
+  } else if (onOpen && issue.state !== 'missing') {
+    const target = (issue.state === 'chain' || issue.state === 'cycle') && issue.via ? issue.via : pill.slug;
+    action = <button type="button" className="wbp-lib-pill__act" onClick={() => onOpen(target)}>{t('whiteboard.design.theme.open')} ↗</button>;
+  }
+  return (
+    <span className="wbp-lib-pill wbp-lib-pill--warn" role="status" data-testid="wb-theme-pill-issue" data-state={issue.state} title={issue.message}>
+      <span className="wbp-lib-pill__text">⚠ {text}</span>
+      {action}
     </span>
   );
 }

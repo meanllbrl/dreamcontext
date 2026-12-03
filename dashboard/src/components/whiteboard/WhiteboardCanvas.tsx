@@ -101,6 +101,18 @@ export interface WhiteboardCanvasApi {
   addNote: () => void;
 }
 
+/**
+ * One library this board names, as the header shows it. `theme`: the board its themes come from
+ * (frontmatter); `issue`: why those themes are not drawn (atomik zincir: a break anywhere down the
+ * theme chain), so the header never claims a source the cards are not drawn in.
+ */
+export interface LibraryPill {
+  slug: string;
+  name: string;
+  theme?: boolean;
+  issue?: { state: string; message: string; via?: string };
+}
+
 export interface WhiteboardCanvasProps {
   /** The board this canvas shows: agent cards send it, and a drop's references name it. */
   boardSlug: string;
@@ -144,7 +156,7 @@ export interface WhiteboardCanvasProps {
    *  viewport, so a card stays pinned to its spot through pan and zoom. */
   overlay?: (view: { scrollX: number; scrollY: number; zoom: number }, size: { width: number; height: number }) => ReactNode;
   /** The design libraries this board uses, each time they change (the page header names them). */
-  onLibraries?: (libs: ReadonlyArray<{ slug: string; name: string; theme?: boolean }>) => void;
+  onLibraries?: (libs: ReadonlyArray<LibraryPill>) => void;
   /** The board its design themes come from (frontmatter `theme-from`, atomik zincir); never a card on the canvas. */
   themeFrom?: string | null;
   /** Keep the viewport live for `overlay` (the board has cards or waiting pills). */
@@ -221,10 +233,16 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const onLibrariesRef = useRef(onLibraries);
   onLibrariesRef.current = onLibraries;
   useEffect(() => {
-    // The libraries THIS board names (a chain's deeper ones are theirs), its theme source marked.
+    // The libraries THIS board names (a chain's deeper ones are theirs), its theme source marked
+    // with why its themes are not drawn, when they are not.
     const direct = new Set(libRefs ? libRefs.split(',') : []);
-    onLibrariesRef.current?.([...(libs?.map.values() ?? [])].filter((l) => direct.has(l.slug)).map((l) => ({ slug: l.slug, name: l.name ?? l.slug, ...(l.slug === themeFrom ? { theme: true } : {}) })));
-  }, [libs, libRefs, themeFrom]);
+    const ts = boardDesign.design.themeSource;
+    const broken = ts && ts.slug === themeFrom && !['ok', 'loading', 'unloaded'].includes(ts.state);
+    const issue = broken ? { state: ts.state, message: boardDesign.design.problems.find((p) => p.code.startsWith('theme-source-'))?.message ?? ts.state, ...(ts.via ? { via: ts.via } : {}) } : null;
+    onLibrariesRef.current?.([...(libs?.map.values() ?? [])].filter((l) => direct.has(l.slug)).map((l) => ({
+      slug: l.slug, name: l.name ?? l.slug, ...(l.slug === themeFrom ? { theme: true, ...(issue ? { issue } : {}) } : {}),
+    })));
+  }, [libs, libRefs, themeFrom, boardDesign]);
   const [sizePicker, setSizePicker] = useState<SizePickerState | null>(null);
   /** The selection is only widgets: Excalidraw's properties panel and link popup are hidden. */
   const [widgetsOnly, setWidgetsOnly] = useState(false);

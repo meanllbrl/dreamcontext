@@ -43,6 +43,8 @@ export interface BoardDesignState {
 export interface BoardLibraries {
   map: ReadonlyMap<string, LibraryState>;
   signature: string;
+  /** A library down the chain is still to be fetched (atomik zincir: one level arrives at a time). */
+  pending?: boolean;
 }
 
 const hashes = new WeakMap<object, string>();

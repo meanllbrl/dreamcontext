@@ -256,6 +256,18 @@ export function themeFromOf(frontmatter: Record<string, unknown> | null | undefi
 }
 
 /**
+ * The `theme-from` of a board FILE's text (a read view holds the file, not its parsed
+ * frontmatter): the store writes the key JSON-quoted (`"theme-from": "tokens"`), a hand edit may
+ * not, and CRLF is allowed. Checked by the same rule as {@link themeFromOf}.
+ */
+export function themeFromOfText(text: string): string | null {
+  const block = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
+  if (!block) return null;
+  const m = /^[ \t]*["']?theme-from["']?[ \t]*:[ \t]*["']?([^"'\r\n]*?)["']?[ \t]*\r?$/m.exec(block);
+  return m ? themeFromOf({ [THEME_FROM_KEY]: m[1] }) : null;
+}
+
+/**
  * The elements the design reads: the board's own, with the frontmatter source first as a
  * virtual source card (lowest index, so it wins over an older source card on the canvas). The
  * result is READ-ONLY: it is never written back to a board.
@@ -439,8 +451,9 @@ export function linkLibraries(raw: ReadonlyMap<string, RawLibrary>, top: Iterabl
       sub.set(ref, b.state);
     }
     const state: LibraryState = { slug, name: r.name, state: 'ok', design: boardDesignOf(r.elements, sub, slug), ...(back.length ? { cycle: back } : {}) };
-    // A design built with a board cut off (a cycle on this path) is not reused on another path.
-    if (!cut) done.set(slug, state);
+    // Each board is built ONCE, a cycle or not: a design cut by a cycle is reused as it is (the
+    // cycle is a reported problem either way), so a ring of boards never rebuilds per path.
+    done.set(slug, state);
     return { state, cut };
   };
   const out = new Map<string, LibraryState>();

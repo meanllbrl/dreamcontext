@@ -64,7 +64,8 @@ export function useBoardLibraries(refs: string, self: string | null = null): Boa
     if (!want) return;
     setDeeper((prev) => [...new Set([...prev, ...want.split(',')])]);
   }, [want]);
-  return useMemo(() => (linked ? { map: linked.map, signature: linked.signature } : null), [linked]);
+  const pending = !!want || records.some((r) => !r);
+  return useMemo(() => (linked ? { map: linked.map, signature: linked.signature, ...(pending ? { pending } : {}) } : null), [linked, pending]);
 }
 
 /**
