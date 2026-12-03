@@ -115,6 +115,7 @@ import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMembe
 import { heldUntilPolled, NO_HELD_IDS, useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
+import { MemberRateHead } from './super/ScorecardCard';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
 import { MemberCardBody, memberEditTarget, type MemberEdit } from './super/MemberCardBody';
 import { useMemberEdit } from '../aiteam/member/MemberEditProvider';
@@ -8090,6 +8091,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
                 )}
                 {mobileMemberSlug ? <span data-testid="super-member-name">{mobileMemberName}</span> : (mobileActive?.title ?? t('nav.chat'))}
               </span>
+              {mobileMemberSlug && <MemberRateHead key={mobileMemberSlug} slug={mobileMemberSlug} name={mobileMemberName} />}
               {/* The phone's Super chat: the bar stays one line and the chat keeps the screen. */}
               {phoneSuperChat && <PhoneAgenda digest={phoneDigest} onWriteAbout={writePhoneAboutRow} onThread={threadPhoneRow} threadRowKey={phoneThreadKey} onScreen={phoneSheetsOn} />}
               {phoneSuperChat && <PhoneSuperJobs jobs={phoneJobs} onScreen={phoneSheetsOn} />}

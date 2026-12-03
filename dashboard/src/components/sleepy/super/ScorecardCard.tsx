@@ -121,7 +121,19 @@ export function ScorecardCard({ slug, variant, phone, member, onOpen, name }: Sc
   // The goal card and the note box draw nothing until the read lands, and say nothing of a
   // failed read: Recent jobs (the section) carries the one retry line for the card.
   if (variant === 'goal') return data && !data.damaged ? <GoalCard ctx={ctxOf(slug, data, !!phone || data.phone)} /> : null;
-  if (variant === 'notebox') return data && !data.damaged ? <NoteBox ctx={ctxOf(slug, data, !!phone || data.phone)} member={member ?? slug} name={firstName(name || slug)} /> : null;
+  // The Overview's feedback corner: the free Rate entry, then the note box (owner 3 Dec: the panel
+  // had no Rate at all once it showed no "Recent jobs").
+  if (variant === 'notebox') {
+    if (!data || data.damaged) return null;
+    const ctx = ctxOf(slug, data, !!phone || data.phone);
+    const first = firstName(name || slug);
+    return (
+      <>
+        <RateRow slug={slug} name={first} data={data} phone={ctx.phone} />
+        <NoteBox ctx={ctx} member={member ?? slug} name={first} />
+      </>
+    );
+  }
   if (variant === 'section') {
     if (!data && q.isError) {
       return (
@@ -613,9 +625,6 @@ function ScoreFull({ slug, data, phone, name }: { slug: string; data: ScorecardD
 
 function WorkHead({ ctx, critOpen, onCrit, goalEditing, onAddGoal, name }: { ctx: Ctx; critOpen: boolean; onCrit: () => void; goalEditing: boolean; onAddGoal: () => void; name: string }) {
   const { t } = useI18n();
-  const [rating, setRating] = useState(false);
-  const rateBtn = useRef<HTMLButtonElement>(null);
-  const canRate = phoneAllows('POST', `/api/agents/${encodeURIComponent(ctx.slug)}/scorecard/rate`);
   const { average, before, bars } = ctx.data.trend;
   const word = trendWord(average, before);
   const crit = ctx.data.card.criteria.filter((c) => !c.removedAt);
@@ -659,15 +668,31 @@ function WorkHead({ ctx, critOpen, onCrit, goalEditing, onAddGoal, name }: { ctx
           {addGoal && <button type="button" className="mcb-link sc-whead-goal" data-testid="sc-goal-add" onClick={onAddGoal}>+ {t('scorecard.addGoal')}</button>}
         </div>
       )}
-      {canRate && !ctx.data.damaged && (
-        <span className="sc-rate-anchor">
-          <button ref={rateBtn} type="button" className="sc-rate-btn" aria-haspopup="dialog" aria-expanded={rating} data-testid="sc-rate-open" onClick={() => setRating((v) => !v)}>
-            <span aria-hidden="true">✎</span> {t('scorecard.rate.button')}
-          </button>
-          {rating && <RateDialog slug={ctx.slug} name={name} data={ctx.data} placement={ctx.phone ? 'sheet' : 'popover'} anchor={rateBtn.current} onClose={() => setRating(false)} />}
-        </span>
-      )}
+      <RateButton slug={ctx.slug} name={name} data={ctx.data} phone={ctx.phone} />
     </section>
+  );
+}
+
+/**
+ * The one free "Rate" entry (owner 28 Nov: a Rate button, General by default, a job or a chat reply
+ * pickable). Every place that shows a member's score or what it learned draws this same button
+ * (the full card's head, the panel's Overview, the Learned tab), so none of them can lose it.
+ */
+export function RateButton({ slug, name, data, phone, testId = 'sc-rate-open' }: {
+  slug: string; name: string; data: ScorecardData; phone: boolean; testId?: string;
+}) {
+  const { t } = useI18n();
+  const [rating, setRating] = useState(false);
+  const rateBtn = useRef<HTMLButtonElement>(null);
+  const canRate = phoneAllows('POST', `/api/agents/${encodeURIComponent(slug)}/scorecard/rate`);
+  if (!canRate || data.damaged) return null;
+  return (
+    <span className="sc-rate-anchor">
+      <button ref={rateBtn} type="button" className="sc-rate-btn" aria-haspopup="dialog" aria-expanded={rating} data-testid={testId} onClick={() => setRating((v) => !v)}>
+        <span aria-hidden="true">✎</span> {t('scorecard.rate.button')}
+      </button>
+      {rating && <RateDialog slug={slug} name={name} data={data} placement={phone ? 'sheet' : 'popover'} anchor={rateBtn.current} onClose={() => setRating(false)} />}
+    </span>
   );
 }
 
@@ -1373,6 +1398,26 @@ function ScoreSection({ slug, data, member, onOpen, phone }: SectionProps) {
         </TodaySection>
       )}
     </>
+  );
+}
+
+/** The phone's member chat head (a member's mirror shows no score area): the same Rate, as a sheet. */
+export function MemberRateHead({ slug, name }: { slug: string; name: string }) {
+  const q = useScorecard(slug);
+  if (!q.data) return null;
+  return <RateButton slug={slug} name={firstName(name || slug)} data={q.data} phone testId="sc-rate-head" />;
+}
+
+/** One line on a member's Overview or Learned tab: the ask in words, the Rate button at its end. */
+export function RateRow({ slug, name, data, phone }: { slug: string; name: string; data: ScorecardData; phone: boolean }) {
+  const { t } = useI18n();
+  const canRate = phoneAllows('POST', `/api/agents/${encodeURIComponent(slug)}/scorecard/rate`);
+  if (!canRate || data.damaged) return null;
+  return (
+    <div className="sc-free-rate" data-testid="sc-rate-row">
+      <span className="sc-free-rate-ask">{t('scorecard.rate.ask').replace('{name}', name)}</span>
+      <RateButton slug={slug} name={name} data={data} phone={phone} />
+    </div>
   );
 }
 

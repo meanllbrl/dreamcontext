@@ -35,7 +35,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 // stars are what these tests read.
 vi.mock('../../dashboard/src/components/aiteam/RunDocumentTile.js', () => ({ RunDocumentTile: () => null }));
 
-const { ScorecardCard, RunStars, runDay, ratingRows, parseAmount, toRate, workRuns, rowLessons, WORK_FILTERS } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
+const { ScorecardCard, MemberRateHead, RunStars, runDay, ratingRows, parseAmount, toRate, workRuns, rowLessons, WORK_FILTERS } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
 const { RunFoot } = await import('../../dashboard/src/components/aiteam/RunFoot.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
@@ -491,5 +491,42 @@ describe('ratingRows (the head chip list)', () => {
     } as never);
     expect(rows.map((r) => r.key)).toEqual(['b', 'a', 'c']);
     expect(ratingRows({})).toEqual([]);
+  });
+});
+
+describe('the free Rate entry on every member surface (owner 3 Dec: the panel had no Rate at all)', () => {
+  const variant = (data: ScorecardData, v: 'notebox' | 'full', phone = false) =>
+    render(data, createElement(ScorecardCard, { slug: SLUG, variant: v, phone, name: 'Conor' }));
+
+  it('Overview (the note box corner) draws the Rate row even with no jobs to list', () => {
+    const html = variant(empty([]), 'notebox');
+    expect(html).toContain('data-testid="sc-rate-row"');
+    expect(count(html, 'data-testid="sc-rate-open"')).toBe(1);
+    expect(html).toContain('How is Conor doing?');
+    expect(html).toContain('data-testid="sc-note-box"');
+  });
+
+  it('on the phone the Rate row stays though the note box does not', () => {
+    const html = variant(empty([]), 'notebox', true);
+    expect(html).toContain('data-testid="sc-rate-open"');
+    expect(html).not.toContain('data-testid="sc-note-box"');
+  });
+
+  it('a damaged card offers no Rate; the full card keeps its one Rate in the head', () => {
+    expect(variant({ ...empty([]), damaged: true } as ScorecardData, 'notebox')).not.toContain('sc-rate-open');
+    expect(count(variant(rated(), 'full'), 'data-testid="sc-rate-open"')).toBe(1);
+  });
+
+  it('the panel Overview and the Learned tab are wired to it', () => {
+    const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf8');
+    expect(read('dashboard/src/components/sleepy/super/MemberPanel.tsx')).toMatch(/extra: info\.card\?\.\('scorecard', 'notebox'\)/);
+    expect(read('dashboard/src/components/aiteam/member/MemberLearned.tsx')).toMatch(/<RateRow slug=\{slug\} name=\{name\} data=\{l\.score\} phone=\{phone\} \/>/);
+    // The phone's member chat head (a mirror draws no score area) carries the same Rate.
+    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/\{mobileMemberSlug && <MemberRateHead key=\{mobileMemberSlug\} slug=\{mobileMemberSlug\} name=\{mobileMemberName\} \/>\}/);
+  });
+
+  it('the phone head\'s Rate draws once the card is read, as a sheet', () => {
+    const html = render(empty([]), createElement(MemberRateHead, { slug: SLUG, name: 'Conor' }));
+    expect(count(html, 'data-testid="sc-rate-head"')).toBe(1);
   });
 });
