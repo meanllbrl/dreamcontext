@@ -1124,6 +1124,9 @@ export interface SuperQueueItem {
   /** The Super put this child's question to the owner itself (`queue ask`, its own words): the
    *  one kind of child question Telegram carries (owner 2026-11-15). */
   superAsked?: true;
+  /** A `recap`'s start of his absence (`away.since` when it was queued, epoch ms): the recap lists
+   *  only children live, open or moved since then; the rest he saw before he left (one count line). */
+  awaySince?: number;
   /** The owner is talking to this member himself (owner 2026-11-15, "Ben Conor ile konuşuyorum
    *  neden sana geliyor bildirimler?"): on a member Super's own `ask`, it was asked in a turn of
    *  HIS conversation with the member (`memberTurnOrigin` = owner), not in work the project's

@@ -2394,6 +2394,29 @@ function childLine(vault: string, s: SuperState, sid: string, now: number, conte
   return lines;
 }
 
+/** A row move this close before `awaySince` still counts as "while he was away" (the event that
+ *  started his absence is counted just after the row it reports moved). */
+export const RECAP_SINCE_SLACK_MS = 60_000;
+
+/**
+ * The children a `[super recap]` lists: every child whose chat is live, whose row is still open
+ * (working, asking, stuck, waiting, or not reconciled yet), or whose row moved since he left. A
+ * child that finished or closed before he left and did not move since is history he already saw:
+ * listing it again cost every recap ~30 KB of 150 old jobs (measured 2026-12-03). No `awaySince`
+ * (an item queued by an older build) lists every child, as before. Exported for tests.
+ */
+export function recapChildIds(s: SuperState, awaySince: number | undefined, now = Date.now()): string[] {
+  const ids = Object.keys(s.children);
+  if (awaySince === undefined) return ids;
+  return ids.filter((sid) => {
+    const c = s.children[sid];
+    if (c.row !== 'done' && c.row !== 'gone') return true;
+    const e = getChat(sid);
+    if (e && activityOf(e, now) !== 'gone') return true;
+    return (c.rowAt ?? c.startedAt) >= awaySince - RECAP_SINCE_SLACK_MS;
+  });
+}
+
 /** The pool line a member Super's child-finished event carries (plan-r10 1): its waiting jobs, or ''. */
 export function memberPoolLine(state: Pick<SuperState, 'member' | 'pool'>): string {
   if (!state.member) return '';
@@ -2632,10 +2655,13 @@ export function superEventText(contextRoot: string, state: SuperState, item: Sup
     ].join('\n');
   }
   if (item.kind === 'recap') {
-    const ids = Object.keys(state.children);
+    const all = Object.keys(state.children);
+    const ids = recapChildIds(state, item.awaySince, now);
+    const before = all.length - ids.length;
     return [
-      `[super recap] item=${item.id} children=${ids.length}`,
+      `[super recap] item=${item.id} children=${all.length}`,
       ...ids.flatMap((sid) => childLine(vault, state, sid, now, rootOf(contextRoot))),
+      ...(before > 0 ? [`${before} more ${before === 1 ? 'child' : 'children'} finished or closed before he left and did not move since: not listed (\`dreamcontext super state\` shows them).`] : []),
       `The owner is back. Tell him what finished, what waits on him and what still runs, unless you told him already (${OWNER_VOICE}). End your turn.`,
       ...padNotice(state, now).lines,
     ].join('\n');

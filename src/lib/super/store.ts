@@ -604,6 +604,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(q.kind === 'done' && !team && q.reviewStale === true && q.reviewNudgeFailed === true ? { reviewNudgeFailed: true as const } : {}),
       ...(q.kind === 'question' && !team && q.direct === true ? { direct: true as const } : {}),
       ...(q.kind === 'question' && !team && q.superAsked === true ? { superAsked: true as const } : {}),
+      ...(q.kind === 'recap' && finite(q.awaySince) !== undefined ? { awaySince: finite(q.awaySince) } : {}),
       ...((isAsk || isMirror) && q.ownerTalk === true ? { ownerTalk: true as const } : {}),
       ...(q.kind === 'gone' && q.afterDone === true ? { afterDone: true as const } : {}),
       ...(q.kind === 'permission' && q.toSuper === true ? { toSuper: true as const } : {}),
