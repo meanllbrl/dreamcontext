@@ -295,7 +295,7 @@ const LEARN_TRIGGER_2026_11_15 = 280;
   const RATE_CHAT_GENERAL_2026_11_28 = 112; // serbest-puan: the rate line names --chat <session>#<ms> and --general (measured 36,371 with a guide)
 /** yerel-30kas cut (2026-11-30): the merged branches' briefing lines together (the board focus step, the incident/job rating words); measured 36,588. */
 const YEREL_30KAS_2026_11_30 = 300;
-  const FINDING_FIRST_2026_12_02 = 250; // soru-once-bulgu: every card comes after its finding in the turn's text, an event turn too, `queue ask` too on Telegram (measured 36,904)
+  const FINDING_FIRST_2026_12_02 = 350; // +100 on dev's board-png line (bulgu-kapisi-olay-turu, measured 36,972 with a guide). soru-once-bulgu: every card comes after its finding in the turn's text, an event turn too, `queue ask` too on Telegram (measured 36,904)
   const YEREL_27KAS_2026_11_27 = 260; // local cut 27 Nov: the browser note line (uye-tarayici, sag-panel) and the board-chat lines together (measured 36,152)
   const WAITING_BLOCKS_2026_11_26 = 200; // ajanda-bayat-bekleyen: Waiting is only what blocks a job; a try-later note goes in the build hand-off; an earlier day's line stops counting until kept (measured 34,846)
   const APP_INSTALL_2026_11_13 = 320; // app-kurulum-claude: install asks at once, its one-tap card even after his yes in words, the card place from `Shown:`, Claude fills the settings (measured 23,145)

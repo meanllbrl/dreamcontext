@@ -151,7 +151,9 @@ do?" with no word of what happened, and he had to ask "what does she want"). Eve
 `super queue ask` follows text of the same turn: 2-4 plain sentences of what happened, who wants
 what, and what each way changes for him. It is not the question, its options or the report's
 bullets, and never a line that a card waits. An event turn too: there it is the one text besides
-the card. Asked with no text before it in the turn, the card is refused (`finding_missing`).
+the card. Asked with no text before it in the turn, the card is refused (`finding_missing`), and
+the refusal says which way: words that went into thinking (he never sees them), or a last text from
+an earlier turn (an event batch starts a new turn).
 
 **No start card for work he asked for or approved** (owner, 2026-11-18): it starts and goes on. A
 finished plan that changes no screen is built at once: start its develop child and tell him what

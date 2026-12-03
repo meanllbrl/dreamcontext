@@ -278,6 +278,48 @@ describe('the finding comes before the card (2026-12-02)', { timeout: 30_000 }, 
     expect(ok.status).toBe(200);
   });
 
+  // Field 2026-12-04 (Super 554b59b6, 21:27-21:28): the frames of that event turn, replayed. Its
+  // last TEXT was a `re:` reply section 18 minutes earlier; in the event turn every "finding" went
+  // out as a second, non-empty thinking block after an empty signed one, and the generic refusal
+  // came back four times. Now the refusal names both ways it failed, and a real text written in
+  // the event turn between its tool calls lets the same card go.
+  it('an event turn: the refusal names the thinking AND the earlier turn\'s text; text between tool calls passes (field 2026-12-04)', async () => {
+    const sup = handles.get(SUPER)!;
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: '<!-- re:jow7b8 -->\n**Plan işini başlattım.** Kod senin onayından önce yazılmayacak.' }] } } as never);
+    sup.observe({ type: 'result' });
+    sup.userSent?.('[super events] batch=b-1 items=1\nchild e3a5da49 finished (plan)');
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu-read', name: 'Bash', input: { command: 'dreamcontext super read e3a5da49' } }] } } as never);
+    sup.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu-read', content: 'Plan ve çizimler hazır.' }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: '', signature: 'sig' }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Widget planı ve çizimler hazır, ürün kodu henüz yazılmadı.\n\n', signature: 'sig' }] } } as never);
+    const refused = await superAsk();
+    expect(refused.status).toBe(400);
+    const body = String((refused.json as { message?: unknown }).message ?? JSON.stringify(refused.json));
+    expect(body).toContain('thinking only');
+    expect(body).toContain('Widget planı ve çizimler hazır');
+    expect(body).toContain('earlier turn');
+    expect(body).toContain('Plan işini başlattım');
+    expect(body).not.toContain('re:jow7b8');
+    expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask')).toBe(false);
+    // The finding as visible text, written after a tool call of the same event turn.
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu-state', name: 'Bash', input: { command: 'dreamcontext super state' } }] } } as never);
+    sup.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu-state', content: 'ok' }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: '<!-- re:jow7b8 -->\nPlan istediğin iki yeteneği kapsıyor; halo-lamba widget\'ı aynı kalacak, wallet yeniden çizilecek.' }] } } as never);
+    const ok = await superAsk();
+    expect(ok.status).toBe(200);
+  });
+
+  it('the text of an earlier turn alone is named as such, with no thinking note', async () => {
+    superSays('Dün yazdığım özet.');
+    handles.get(SUPER)!.observe({ type: 'result' });
+    const r = await superAsk();
+    expect(r.status).toBe(400);
+    const body = JSON.stringify(r.json);
+    expect(body).toContain('earlier turn');
+    expect(body).toContain('Dün yazdığım özet');
+    expect(body).not.toContain('thinking only');
+  });
+
   it('a reply mark alone is no finding', async () => {
     superSays('<!-- re:abc123 -->');
     const bare = await superAsk();
@@ -291,6 +333,9 @@ describe('the finding comes before the card (2026-12-02)', { timeout: 30_000 }, 
     expect(findingFirstRefusal(true, 'thought')).toBeNull();
     expect(findingFirstRefusal(false, 'A  long\nthought')).toMatch(/^This turn wrote thinking only, no text: "A long thought…".*he never sees thinking/);
     expect(findingFirstRefusal(false, 'x')).toContain(FINDING_FIRST_REFUSAL);
+    expect(findingFirstRefusal(true, null, 'old')).toBeNull();
+    expect(findingFirstRefusal(false, null, 'Old  reply')).toMatch(/^Your last text \("Old reply…"\) was written in an earlier turn: a new message \(an event batch too\) starts a new turn/);
+    expect(findingFirstRefusal(false, 't', 'o')).toMatch(/^This turn wrote thinking only.*Your last text \("o…"\) was written in an earlier turn.*Not sent:/);
     expect(FINDING_FIRST_REFUSAL).toMatch(/2-4 plain sentences/);
     expect(FINDING_FIRST_REFUSAL).toMatch(/Not the question, not its options, not that a card waits/);
     expect(FINDING_FIRST_REFUSAL).toMatch(/event turn/);

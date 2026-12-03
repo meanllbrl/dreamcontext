@@ -123,7 +123,7 @@ import { DEFAULT_WHITEBOARD, ensureDefaultWhiteboard, listWhiteboards, resolveWh
 import { noteDismissed } from '../../lib/super/proactive.js';
 import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings, roomPossible } from '../../lib/super/room.js';
 import { childIsLive, foldLiveForRoom, isLiveChatCard, liveFoldRoom } from '../../lib/super/live.js';
-import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds, thoughtInTurn, wroteInTurn } from '../../lib/assistant/chat-registry.js';
+import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds, earlierTextHead, thoughtInTurn, wroteInTurn } from '../../lib/assistant/chat-registry.js';
 import { superAllowRefusal } from '../../lib/shell-wipe-guard.js';
 import { permissionResponse, questionResponse, superAnswerPicks, type OpenRequest, type RequestResponse } from '../../lib/super/request-answer.js';
 import { noteSuperSend } from '../../lib/super/owner-wait.js';
@@ -3490,7 +3490,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const noReport = planReportRefusal(childMode, readShown);
     if (noReport) { refuse(res, 400, 'plan_report_missing', noReport); return; }
     // The finding first (owner 2026-12-02): his card never comes before what it rests on.
-    const noFinding = findingFirstRefusal(c.state.session ? wroteInTurn(c.state.session) : null, c.state.session ? thoughtInTurn(c.state.session) : null);
+    const noFinding = c.state.session ? findingGate(c.state.session) : null;
     if (noFinding) { refuse(res, 400, 'finding_missing', noFinding); return; }
     const prep = await prepareAskShow(c, b, res, images, c.state.children[child]?.worktree ?? dirname(c.who.contextRoot), child);
     if (!prep) return;
@@ -5008,6 +5008,12 @@ export async function retireChildren(contextRoot: string, sids: readonly string[
   return ended;
 }
 
+/** The finding-first refusal for a Super's question to the owner, naming which way it failed
+ *  (thinking only, text of an earlier turn, or none), else null. */
+function findingGate(session: string): string | null {
+  return findingFirstRefusal(wroteInTurn(session), thoughtInTurn(session), earlierTextHead(session));
+}
+
 /**
  * The super agent's OWN question to the owner (plan r4 D7): never about a permission, one open
  * at a time, its options drawn and sent exactly as validated here. `super ask` and `super returns
@@ -5077,7 +5083,7 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // The finding first (owner 2026-12-02): a card to HIM never comes before what it rests on. A
   // question to the Super Agent is not his; a server-written card carries its own report.
   if (!toMain && !o.serverReport && !sameOpen) {
-    const noFinding = findingFirstRefusal(wroteInTurn(session), thoughtInTurn(session));
+    const noFinding = findingGate(session);
     if (noFinding) { refuse(res, 400, 'finding_missing', noFinding); return; }
   }
   const { ownerText: raw, options } = askSummary(spec);

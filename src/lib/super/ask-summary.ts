@@ -83,9 +83,22 @@ export const FINDING_FIRST_REFUSAL = 'Not sent: a question reaches the owner onl
  * Refuse a question to the owner when the asking turn wrote no text yet. Pure. `wrote`: the
  * registry's answer (`wroteInTurn`); null = this process does not hold the chat, never refused.
  */
-export function findingFirstRefusal(wrote: boolean | null, thought: string | null = null): string | null {
+export function findingFirstRefusal(wrote: boolean | null, thought: string | null = null, earlier: string | null = null): string | null {
   if (wrote !== false) return null;
-  return thought ? `${thoughtOnlyNote(thought)} ${FINDING_FIRST_REFUSAL}` : FINDING_FIRST_REFUSAL;
+  // Name WHICH way it failed (field 2026-12-04: a generic refusal, four identical retries).
+  const why = [thought ? thoughtOnlyNote(thought) : null, earlier ? earlierTurnNote(earlier) : null].filter(Boolean);
+  return why.length ? `${why.join(' ')} ${FINDING_FIRST_REFUSAL}` : FINDING_FIRST_REFUSAL;
+}
+
+const head = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 120);
+
+/**
+ * Field 2026-12-04 (Super 554b59b6, 21:28, event turn of a finished plan child): the agent's
+ * last text, a `re:` reply section, came from the turn 18 minutes before; the event message
+ * opened a new turn, but it took that text for the finding and retried four times unchanged.
+ */
+function earlierTurnNote(text: string): string {
+  return `Your last text ("${head(text)}…") was written in an earlier turn: a new message (an event batch too) starts a new turn, and this one has written no text yet.`;
 }
 
 /**
@@ -94,6 +107,5 @@ export function findingFirstRefusal(wrote: boolean | null, thought: string | nul
  * where the words went (their head, quoted) breaks that loop: thinking never reaches the owner.
  */
 function thoughtOnlyNote(thought: string): string {
-  const head = thought.replace(/\s+/g, ' ').trim().slice(0, 120);
-  return `This turn wrote thinking only, no text: "${head}…" is in your thinking, and he never sees thinking. Write the finding as your reply text, outside thinking.`;
+  return `This turn wrote thinking only, no text: "${head(thought)}…" is in your thinking, and he never sees thinking. Write the finding as your reply text, outside thinking.`;
 }

@@ -573,6 +573,11 @@ export function ownerWaitAnswered(sessionId: string, kind: string, id: string): 
  *  rightly, and the agent, sure it had written it, asked again three times (`thoughtInTurn`). */
 const turnThoughts = new Map<string, { turn: number; text: string }>();
 const THOUGHT_CHARS = 160;
+/** The head of a chat's newest text of its own (the turn `textTurn` names), for the same
+ *  refusal. Field 2026-12-04 (Super 554b59b6, 21:28): its last text was a reply section of an
+ *  EARLIER turn, 18 minutes before the event turn that asked; sure that text counted, it retried
+ *  four times. Off the entry like the thinking: only the gate reads it (`earlierTextHead`). */
+const turnTexts = new Map<string, string>();
 
 /** His messages to a chat that arrived while it held no wait (head of each, when, newest last). */
 const unheard = new Map<string, Array<{ text: string; at: number }>>();
@@ -1106,7 +1111,8 @@ export function registerChat(init: {
           const refusal = readLimitSignal(frame);
           const cliOwn = isCliOwnLine(frame);
           emitAssistantText(e.sessionId, text, { cliOwn, limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
-          if (!cliOwn && refusal === null && stripReplyMark(text).trim()) e.textTurn = turn;
+          const own = cliOwn || refusal !== null ? '' : stripReplyMark(text).trim();
+          if (own) { e.textTurn = turn; turnTexts.set(e.sessionId, own.slice(0, THOUGHT_CHARS)); }
           // The Super's reply mark (`<!-- re:<ref> -->`) is for the window, never a last line.
           e.lastAssistantText.push(cap(stripReplyMark(text)));
           if (e.lastAssistantText.length > TEXT_RING) e.lastAssistantText.splice(0, e.lastAssistantText.length - TEXT_RING);
@@ -1235,7 +1241,7 @@ export function registerChat(init: {
         // Only THIS entry's death drops its refs: an old child exiting after its successor
         // registered under the same id never deletes the successor's (F5).
         if (entries.get(init.sessionId) === e) {
-          entries.delete(init.sessionId); unheard.delete(init.sessionId); turnThoughts.delete(init.sessionId); dropAllRefs(init.sessionId);
+          entries.delete(init.sessionId); unheard.delete(init.sessionId); turnThoughts.delete(init.sessionId); turnTexts.delete(init.sessionId); dropAllRefs(init.sessionId);
           for (const k of [...waitOrigins.keys()]) if (k.startsWith(`${init.sessionId}\n`)) waitOrigins.delete(k);
         }
       }, GONE_TTL_MS);
@@ -1288,6 +1294,17 @@ export function thoughtInTurn(sessionId: string): string | null {
   const t = turnThoughts.get(sessionId);
   if (!e || !t || t.turn !== (e.lastTurn?.resultSeq ?? 0)) return null;
   return t.text;
+}
+
+/**
+ * The head of this chat's newest text when it was written in an EARLIER turn than the running
+ * one, else null (this turn wrote text, none ever, or not held here). An event message opens a
+ * new turn, so a reply section written before it is not the finding of the card asked after it.
+ */
+export function earlierTextHead(sessionId: string): string | null {
+  const e = entries.get(sessionId);
+  if (!e || e.textTurn === undefined || e.textTurn === (e.lastTurn?.resultSeq ?? 0)) return null;
+  return turnTexts.get(sessionId) ?? null;
 }
 
 export function getChat(sessionId: string): ChatEntry | null {
