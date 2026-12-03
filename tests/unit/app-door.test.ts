@@ -450,11 +450,26 @@ describe('manifest, icons, worker and open-once', () => {
     expect(lead).toBeGreaterThan(-1);
     expect(lead).toBeLessThan(page.text.indexOf('<h1>'));
   });
+
+  it('an in-app User-Agent gets its hand-off line first on the password page; Safari itself gets none', async () => {
+    const a = app();
+    store.updateShare(a.key, { passwordVerifier: await shareVerifier('doğru şifre 123') });
+    const ios = await send(a, `/k/${a.token}`, { ua: INSTAGRAM });
+    expect(ios.text).toContain('data-mode="password"');
+    expect(ios.text.indexOf("Safari'de aç")).toBeGreaterThan(-1);
+    expect(ios.text.indexOf("Safari'de aç")).toBeLessThan(ios.text.indexOf('<h1>'));
+    const android = await send(a, `/k/${a.token}`, { ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 7; wv) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 Instagram 300.0' });
+    expect(android.text.indexOf("Chrome'da aç")).toBeGreaterThan(-1);
+    expect(android.text.indexOf("Chrome'da aç")).toBeLessThan(android.text.indexOf('<h1>'));
+    const safari = await send(a, `/k/${a.token}`, { ua: IPHONE });
+    expect(safari.text).toContain('data-mode="password"');
+    expect(safari.text).not.toContain('class="lead"');
+  });
 });
 
 // ─── the one inline script (Z3): strips only at an exit ──────────────────────
 
-interface ScriptRun { calls: string[]; submit: () => void; click: () => void; flush: () => Promise<void> }
+interface ScriptRun { calls: string[]; submit: () => void; click: () => void; fire: (ev: string, e?: unknown) => void; flush: () => Promise<void> }
 
 function runScript(mode: string, o: { ua?: string; standalone?: boolean; autoForm?: boolean } = {}): ScriptRun {
   const calls: string[] = [];
@@ -475,10 +490,10 @@ function runScript(mode: string, o: { ua?: string; standalone?: boolean; autoFor
       getElementById: (id: string) => (id === 'use' ? use : null),
     },
     history: { replaceState: (_s: unknown, _t: string, url: string) => calls.push(`strip:${url}`) },
-    location: { replace: (u: string) => calls.push(`replace:${u}`) },
+    location: { pathname: '/__share/install', search: '?i=TICKET', replace: (u: string) => calls.push(`replace:${u}`) },
     navigator: { userAgent: o.ua ?? IPHONE, standalone: o.standalone === true, platform: 'iPhone', maxTouchPoints: 5, serviceWorker: sw },
     matchMedia: () => ({ matches: o.standalone === true }),
-    addEventListener: () => {},
+    addEventListener: (ev: string, fn: (e?: unknown) => void) => { (handlers[`window:${ev}`] ??= []).push(fn as () => void); },
   };
   ctx.window = ctx;
   vm.runInNewContext(DOOR_SCRIPT, ctx);
@@ -486,6 +501,7 @@ function runScript(mode: string, o: { ua?: string; standalone?: boolean; autoFor
     calls,
     submit: () => { for (const fn of handlers['form:submit'] ?? []) fn(); calls.push('native-submit'); },
     click: () => { for (const fn of handlers['use:click'] ?? []) fn(); },
+    fire: (ev: string, e?: unknown) => { for (const fn of handlers[`window:${ev}`] ?? []) (fn as (x?: unknown) => void)(e); },
     flush: async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); },
   };
 }
@@ -525,5 +541,22 @@ describe('Z3: the door script never strips on load, and strips before every exit
     expect(run.calls).toEqual(['register', 'strip:/__share/stripped', 'replace:/']);
     const sa = runScript('install-session', { standalone: true });
     expect(sa.calls).toEqual(['register', 'strip:/__share/stripped', 'replace:/']);
+  });
+
+  it('leaving any other way (address bar, bookmark, Back) strips too; a back/forward-cache restore puts the URL back', () => {
+    for (const mode of ['password', 'install-post', 'install-session', 'open-once']) {
+      for (const ev of ['beforeunload', 'pagehide']) {
+        const run = runScript(mode);
+        run.calls.length = 0;
+        run.fire(ev);
+        expect(run.calls, `${mode} ${ev}`).toEqual(['strip:/__share/stripped']);
+      }
+      const back = runScript(mode);
+      back.calls.length = 0;
+      back.fire('pageshow', { persisted: false });
+      expect(back.calls, `${mode} first show`).toEqual([]);
+      back.fire('pageshow', { persisted: true });
+      expect(back.calls, `${mode} restore`).toEqual(['strip:/__share/install?i=TICKET']);
+    }
   });
 });

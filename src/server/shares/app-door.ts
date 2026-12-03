@@ -78,7 +78,8 @@ export interface AppDoorDeps {
 
 /**
  * Every door page's only script. `strip()` (the Z3 history strip) runs only inside an exit: a form
- * submit, the auto-submit of branches 1 and 2, and `location.replace('/')`; nothing strips on load.
+ * submit, the auto-submit of branches 1 and 2, `location.replace('/')`, and leaving the page any other
+ * way (beforeunload, pagehide); nothing strips on load, and a back/forward-cache restore puts it back.
  * It registers `/__share/sw.js` on the install pages and waits for it before a standalone launch
  * posts its ticket.
  */
@@ -89,6 +90,12 @@ export const DOOR_SCRIPT = [
   "var ios=/iPhone|iPad|iPod/.test(nav.userAgent||'')||(nav.platform==='MacIntel'&&nav.maxTouchPoints>1);",
   "var standalone=nav.standalone===true||!!(mm&&mm('(display-mode: standalone)').matches);",
   "function strip(){if(to){try{history.replaceState(null,'',to);}catch(e){}}}",
+  // Leaving by the address bar, a bookmark or Back is an exit too: beforeunload runs before Chromium
+  // hands the next page its history, pagehide covers WebKit (measured in both). A page restored from
+  // the back/forward cache shows again, so it gets its URL back for the hand-off.
+  "var orig=location.pathname+location.search;",
+  "window.addEventListener('beforeunload',strip);window.addEventListener('pagehide',strip);",
+  "window.addEventListener('pageshow',function(e){if(e&&e.persisted&&to){try{history.replaceState(null,'',orig);}catch(x){}}});",
   "function mark(f){var s=f.querySelector('input[name=s]');if(s){s.value=standalone?'1':'0';}}",
   "var forms=document.querySelectorAll('form');",
   "for(var i=0;i<forms.length;i++){(function(f){f.addEventListener('submit',function(){mark(f);strip();});})(forms[i]);}",
@@ -335,9 +342,10 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     return true;
   };
 
-  const passwordPage = (ctx: DoorContext, error: string | null): string => {
+  /** The password page; a detected in-app browser gets its "Safari'de aç" / "Chrome'da aç" line first (C6). */
+  const passwordPage = (ctx: DoorContext, req: IncomingMessage, error: string | null): string => {
     const name = deps.appName(ctx.appHash) ?? 'Bu app';
-    return shell(name, `<h1>${escapeHtml(name)}</h1><p class="sub">Bu app seninle paylaşıldı. Açmak için şifreyi gir.</p>`
+    return shell(name, `${hintLine(req)}<h1>${escapeHtml(name)}</h1><p class="sub">Bu app seninle paylaşıldı. Açmak için şifreyi gir.</p>`
       + '<form method="post" action="/__share/login" autocomplete="off">'
       + '<label for="p">Şifre</label><input id="p" name="p" type="password" autocomplete="current-password" autofocus required maxlength="200">'
       + (error ? `<p class="err" role="alert">${escapeHtml(error)}</p>` : '')
@@ -397,12 +405,12 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
       if (live) {
         const error = live.rec.error;
         live.rec.error = null;
-        sendDoc(req, res, 200, passwordPage(ctx, error), { script: true });
+        sendDoc(req, res, 200, passwordPage(ctx, req, error), { script: true });
         return;
       }
       if (!admitMint(ctx.key, ip, now)) { see(res, '/__share/busy'); return; }
       const t = mintPasswordTicket(ctx.key, now);
-      sendDoc(req, res, 200, passwordPage(ctx, null), {
+      sendDoc(req, res, 200, passwordPage(ctx, req, null), {
         script: true, cookies: [`${PASSWORD_TICKET_COOKIE}=${t}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${PASSWORD_TICKET_TTL_MS / 1000}`],
       });
       return;
@@ -419,7 +427,7 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     if (method === 'GET' || method === 'HEAD') {
       req.resume();
       if (!livePasswordTicket(ctx.key, req, now)) { see(res, '/__share/closed'); return; }
-      sendDoc(req, res, 200, passwordPage(ctx, null), { script: true });
+      sendDoc(req, res, 200, passwordPage(ctx, req, null), { script: true });
       return;
     }
     if (method !== 'POST' || req.headers.origin !== ctx.origin) { req.resume(); see(res, '/__share/closed'); return; }

@@ -483,7 +483,18 @@ async function wsOpen(p) { return p.evaluate(() => window.__ws()).catch((e) => S
 async function wsClosed(p) { return p.evaluate(() => window.__wsClosed === true).catch(() => true); }
 
 function sessionsOf(appHash) { return hostRecord(appHash)?.sessions ?? []; }
-const cookieHeader = async (ctx, url) => (await ctx.cookies(url)).map((c) => `${c.name}=${c.value}`).join('; ');
+// Every cookie the context holds for that host (cookies ignore ports). Not ctx.cookies(url):
+// Playwright drops Secure cookies for an http URL on 127.0.0.1 (measured), so the __Host- session never came back.
+const cookieHeader = async (ctx, url) => (await ctx.cookies()).filter((c) => c.domain === new URL(url).hostname).map((c) => `${c.name}=${c.value}`).join('; ');
+/** A request with exactly these headers: Node's fetch() always sends Sec-Fetch-Mode: cors (measured), so it cannot stand in for a navigation. */
+function rawGet(url, headers) {
+  return new Promise((resolve) => {
+    const u = new URL(url);
+    const rq = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method: 'GET', headers }, (r) => { r.resume(); resolve({ status: r.statusCode, location: r.headers.location ?? null }); });
+    rq.on('error', (e) => resolve({ status: 0, location: String(e) }));
+    rq.end();
+  });
+}
 
 // ─── The dashboard pages ──────────────────────────────────────────────────────────────────
 async function dismiss(page) {
@@ -510,7 +521,7 @@ async function foldChat(page) {
 }
 
 /** The share sheet of `app` on the Mac window, shot at 1440 and 820. */
-async function sheetShots(browser, base, app, name) {
+async function sheetShots(browser, base, app, name, opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 950 } });
   await ctx.addInitScript(SHELL);
   const page = await ctx.newPage();
@@ -524,13 +535,16 @@ async function sheetShots(browser, base, app, name) {
     await page.locator('.app-tile').filter({ hasText: app.name }).first().locator('.app-tile__open').click({ timeout: 15000 });
     await page.locator('[data-testid="live-share-app"]').last().click({ timeout: 10000 });
     await page.locator('.share-sheet').last().waitFor({ state: 'visible', timeout: 10000 });
+    // The link's notice line sits under the link, so it shows once the link is open (a quick tunnel takes 20-40 s).
+    if (opts.notice) await page.locator('.share-sheet [data-testid^="live-share-notice-"]').last().waitFor({ state: 'visible', timeout: 90000 }).catch(() => {});
     await page.waitForTimeout(600);
     for (const [w, h] of [[1440, 950], [820, 1000]]) {
       await page.setViewportSize({ width: w, height: h });
       await page.waitForTimeout(400);
       await page.screenshot({ path: join(SHOTS, `sheet-${name}-${w}.png`) });
     }
-    return page.locator('.share-sheet').last().innerText().catch(() => '');
+    // Awaited here: a bare `return promise` lets the finally close the page first, and the text came back ''.
+    return await page.locator('.share-sheet').last().innerText().catch(() => '');
   } catch (e) {
     report.check(`10 the share sheet (${name}) opened for its screenshots`, false, String(e).split('\n')[0]);
     return '';
@@ -889,8 +903,12 @@ async function main() {
     const stopped = await ownerAppCtx.newPage();
     watch(stopped, 'owner-stopped');
     report.check('6 owner Stop: the installed App shows the off page', await until(async () => { await stopped.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' }); return isOff(stopped); }, 10000, 1000), (await bodyText(stopped)).slice(0, 160));
-    await api(port, 'POST', `/api/apps/${APP_A.slug}/launch?vault=proj`, { owner: true });
-    report.check('6 owner Start: it opens again', await until(async () => { await stopped.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' }); return appTitle(stopped, APP_A); }, 30000, 1500), (await bodyText(stopped)).slice(0, 160));
+    const startLog = HOST_LOG.length;
+    const started = await api(port, 'POST', `/api/apps/${APP_A.slug}/launch?vault=proj`, { owner: true });
+    const reopened = await until(async () => { await stopped.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' }); return appTitle(stopped, APP_A); }, 30000, 1500);
+    // Evidence on a red: what Start answered, whether A's host is back in the lease, what the host answered.
+    const startSeen = HOST_LOG.slice(startLog).filter((e) => e.via === sA.origin).slice(-4).map((e) => `${e.method} ${e.path} ${e.status}`);
+    report.check('6 owner Start: it opens again', reopened, `${(await bodyText(stopped)).slice(0, 80)} | start ${started.status} ${JSON.stringify(started.json).slice(0, 120)} | lease ${JSON.stringify(leaseHosts())} | listener ${appListenerPort()} | host ${JSON.stringify(startSeen)}`);
     await stopped.close();
     // Renew cuts.
     gApp = await gAppCtx.newPage();
@@ -907,8 +925,8 @@ async function main() {
     await gAfter.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' });
     report.check('6 renew: the guest\'s next launch shows open-once', await isOpenOnce(gAfter), (await bodyText(gAfter)).slice(0, 160));
     await gAfter.close();
-    const oldLink = await fetch(sA.url(linkA), { redirect: 'manual', headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'none' } });
-    report.check('6 renew: the old link redirects to /__share/closed', oldLink.status === 303 && oldLink.headers.get('location') === '/__share/closed', `${oldLink.status} ${oldLink.headers.get('location')}`);
+    const oldLink = await rawGet(sA.url(linkA), { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'none' });
+    report.check('6 renew: the old link redirects to /__share/closed', oldLink.status === 303 && oldLink.location === '/__share/closed', `${oldLink.status} ${oldLink.location}`);
     // Çıkar: a new guest, a live socket, then out.
     const g2Ctx = await chrome.newContext(PHONE);
     const g2 = await g2Ctx.newPage();
@@ -985,9 +1003,9 @@ async function main() {
     const q = await api(port, 'POST', '/api/shares', { kind: 'app', vault: 'proj', slug: APP_C.slug, password: null });
     report.check('9 a never-shared App opens as a quick link with its reason', [200, 201].includes(q.status) && q.json.fixed === false && q.json.reason === 'no_fixed_address', JSON.stringify(q).slice(0, 300));
     if (!haveCloudflared) report.skip('9 the quick tunnel itself', 'no cloudflared in ~/.dreamcontext/bin to link; the reason line is still checked');
-    const sheetC = await sheetShots(chrome, base, APP_C, 'quick-fallback');
+    const sheetC = await sheetShots(chrome, base, APP_C, 'quick-fallback', { notice: true });
     report.check('9 the sheet says why (the quick-reason line)', /kalıcı adres|permanent address/i.test(sheetC), sheetC.slice(0, 300));
-    const sheetBRetry = await sheetShots(chrome, base, APP_B, 'edge-retrying');
+    const sheetBRetry = await sheetShots(chrome, base, APP_B, 'edge-retrying', { notice: true });
     report.check('9 the fixed link\'s sheet says it is retrying and the link stays the same', /yeniden deneniyor|trying again/i.test(sheetBRetry), sheetBRetry.slice(0, 300));
     for (const id of [q.json.id, rb.json.id]) if (id) await api(port, 'POST', `/api/shares/${id}/close`, {});
     shimCtx.down = false;
