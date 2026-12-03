@@ -7,7 +7,18 @@
 
 /* ─── The header: glass over the transcript, no border, no Mac head ─── */
 body[data-phone-glass] .agent-surface[data-mobile] .pg-nav-header { flex: 0 0 auto; }
-body[data-phone-glass] .agent-surface[data-mobile] .agent-overlay-head { display: none; }
+/* The Mac head is only the glass header's holder here: no bar, no border, no fixed height. */
+body[data-phone-glass] .agent-surface[data-mobile] .agent-overlay-head {
+  display: block;
+  height: auto;
+  padding: 0;
+  border-bottom: 0;
+  background: none;
+}
+body[data-phone-glass] .agent-surface[data-mobile] .agent-overlay-head[hidden] { display: none; }
+/* A notice under the header (the bag note): inset like the home's notices, never edge to edge. */
+body[data-phone-glass] .pg-bag-note { flex: 0 0 auto; align-self: stretch; box-sizing: border-box; width: calc(100% - 24px); min-width: 0; margin: 0 12px 8px; }
+body[data-phone-glass] .pg-bag-note .pg-notice { min-width: 0; max-width: 100%; box-sizing: border-box; }
 
 /* ─── Sticky day chip (D15) ─── */
 body[data-phone-glass] .pg-day-chip {

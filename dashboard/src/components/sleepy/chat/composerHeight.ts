@@ -57,7 +57,8 @@ export interface ComposerHeightInput {
   /** Lines the box opens up on top of its content while a chip stands in the draft (the board's
    *  writing box: the chip and the words both show). 0 or absent: the usual rule. */
   extraLines?: number;
-  /** Lines the box rests at; absent: COMPOSER_MIN_LINES. The board's box rests at one. */
+  /** Lines the box shows at rest; absent: {@link COMPOSER_MIN_LINES}. The board's box and the
+   *  phone's glass row (plan pwa-liquid-glass D15) rest at one line. */
   minLines?: number;
 }
 

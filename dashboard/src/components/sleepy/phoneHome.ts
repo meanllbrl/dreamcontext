@@ -160,7 +160,9 @@ export function activityRows(
     const cids = r.row.cids;
     const there = chats.find((c) => cids.includes(c.conversationId));
     if (!there) return r;
-    return { ...r, updatedAt: there.updatedAt ?? r.updatedAt, line: there.lastLine ?? r.line };
+    // An untitled tab (just opened on the Mac's running chat) says the chat's own title.
+    const title = r.title.trim() || there.title?.trim() || r.title;
+    return { ...r, title, updatedAt: there.updatedAt ?? r.updatedAt, line: there.lastLine ?? r.line };
   });
   for (const { vault, members: list } of members) {
     for (const m of list) {

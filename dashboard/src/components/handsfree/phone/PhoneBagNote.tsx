@@ -62,11 +62,20 @@ export function PhoneBagNote() {
   const glass = usePhoneGlass();
   if (!state?.bagMode || bagNoteDismissed(state.startedAt)) return null;
   const ok = () => { dismissBagNote(state.startedAt); bump((n) => n + 1); };
-  // The glass phone draws it as its notice strip (pwa-01 `notice`), same words, same OK.
+  // The glass phone draws it as its notice strip (pwa-01 `notice`), same words, same OK: the first
+  // sentence is the strip's title, the rest its small line.
   if (glass) {
+    const words = t('handsfree.mac.phoneBagNote');
+    const cut = words.indexOf('. ');
     return (
-      <div data-testid="phone-bag-note" role="note">
-        <PhoneNotice tone="info" title={t('handsfree.mac.phoneBagNote')} action={t('handsfree.mac.ok')} onAction={ok} />
+      <div className="pg-bag-note" data-testid="phone-bag-note" role="note">
+        <PhoneNotice
+          tone="info"
+          title={cut > 0 ? words.slice(0, cut + 1) : words}
+          body={cut > 0 ? words.slice(cut + 2) : undefined}
+          action={t('handsfree.mac.ok')}
+          onAction={ok}
+        />
       </div>
     );
   }

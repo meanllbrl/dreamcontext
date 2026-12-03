@@ -42,7 +42,7 @@ describe('at desktop the shared chat code draws no glass part', () => {
     const pane = read('sleepy/ChatPane.tsx');
     expect(pane).toMatch(/const dayNodes = \(seg: RunSegment<ChatItem>\): React\.ReactNode\[\] => \{\n\s*if \(!glass\) return \[\];/);
     const cmp = read('sleepy/chat/Composer.tsx');
-    expect(cmp).toMatch(/data-glass-text=\{glass \? \(hasSendableContent \? '1' : '0'\) : undefined\}/);
+    expect(cmp).toMatch(/data-glass-text=\{glass \? \(hasSendableContent \|\| !voiceEnabled \? '1' : '0'\) : undefined\}/);
     expect(cmp).toMatch(/const parkable = glass && /);
     expect(cmp).toMatch(/if \(glass && take && take\.text === text && takeAudioRef\.current\?\.ref === take\.ref\)/);
     const panel = read('sleepy/chat/ChatSidePanel.tsx');

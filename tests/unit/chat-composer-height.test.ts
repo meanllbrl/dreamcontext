@@ -50,6 +50,12 @@ describe('composerHeightBounds', () => {
     expect(min).toBeLessThan(88);
   });
 
+  it('the phone glass row opens at one line; absent, the usual two', () => {
+    expect(composerHeightBounds(base({ minLines: 1 })).min).toBe(heightFor(1));
+    expect(composerHeightBounds(base({ minLines: undefined })).min).toBe(heightFor(COMPOSER_MIN_LINES));
+    expect(composerBodyHeight({ ...base({ minLines: 1 }), contentHeight: LINE + FIELD_CHROME, draggedHeight: null })).toBe(heightFor(1));
+  });
+
   it('follows the font-size token instead of drifting when it changes', () => {
     const big = composerHeightBounds(base({ lineHeight: LINE * 2 })).min;
     expect(big).toBe(Math.round(LINE * 2 * COMPOSER_MIN_LINES + FIELD_CHROME + BODY_CHROME));

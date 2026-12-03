@@ -1266,6 +1266,8 @@ export function Composer({
   // measurement once per pointermove through a dependency array.
   const draggedRef = useRef<number | null>(draggedH);
   draggedRef.current = draggedH;
+  /** The phone's glass row opens at one line (D15); written below where `glass` is read. */
+  const minLinesRef = useRef<number | undefined>(undefined);
 
   // ── What the keystroke path reuses instead of re-reading (see composerHeight.ts) ──
   /** The field's line metrics — read on mount, on a field WIDTH change, on theme, zoom and
@@ -1336,7 +1338,7 @@ export function Composer({
       chromeHeight: bodyChrome(body, row),
       paneHeight: paneHeight(),
       draggedHeight: draggedRef.current,
-      minLines: quietRefsRef.current ? 1 : undefined,
+      minLines: quietRefsRef.current ? 1 : minLinesRef.current,
     });
     if (next === appliedRef.current) return;
     appliedRef.current = next;
@@ -1475,7 +1477,7 @@ export function Composer({
     const { lineHeight, fieldChrome } = fieldMetrics(ta);
     const { min, ceiling } = composerHeightBounds({
       lineHeight, fieldChrome, chromeHeight: bodyChrome(body, row), paneHeight: paneHeight(),
-      minLines: quietRefs ? 1 : undefined,
+      minLines: quietRefs ? 1 : minLinesRef.current,
     });
     const step = (d: number) => setDraggedH((h) => Math.min(ceiling, Math.max(min, (h ?? bodyHeight ?? min) + d)));
     if (e.key === 'ArrowUp') { e.preventDefault(); step(16); }
@@ -1501,6 +1503,9 @@ export function Composer({
   // asleep, the link waking) a message is still written and parked in the chat's own queue,
   // which sends it when the socket returns. The Mac keeps its gate: nothing changes there.
   const glass = usePhoneGlass();
+  minLinesRef.current = glass ? 1 : undefined;
+  // The face changing (a rotation into or out of glass) re-measures with the new floor.
+  useLayoutEffect(() => { resizeRef.current(); }, [glass]);
   const parkable = glass && !connected && !unavailable;
   const canWrite = canCompose || parkable;
 
@@ -2593,7 +2598,7 @@ export function Composer({
       {/* `data-voice` is the WHOLE state machine as far as the card is concerned: the left
           rail is an inset shadow keyed off it, so changing state costs no element, no
           layout and no re-flow of anything below the composer. */}
-      <div className={`chat-cmp-card${shelved ? ' is-shelved' : ''}`} data-voice={voiceEnabled ? voiceState : undefined} data-glass-text={glass ? (hasSendableContent ? '1' : '0') : undefined}>
+      <div className={`chat-cmp-card${shelved ? ' is-shelved' : ''}`} data-voice={voiceEnabled ? voiceState : undefined} data-glass-text={glass ? (hasSendableContent || !voiceEnabled ? '1' : '0') : undefined}>
       <div
         className="chat-cmp-handle"
         role="separator"
@@ -2698,7 +2703,8 @@ export function Composer({
             // two are saying something more urgent than where to find a feature.
             // Blank while the meter has the slot: two things in one place, one of them a
             // sentence about how to start something that has already started.
-            placeholder={meterPhase ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? busyPlaceholder ?? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? `Message ${speaker}…   ·   "/" for skills`}
+            // The phone's glass row (D15) is one line beside its buttons: the short forms, no key hints.
+            placeholder={meterPhase ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? busyPlaceholder ?? (glass ? `${speaker} is working…` : `${speaker} is working — ⏎ queues your next message…`) : idlePlaceholder ?? (glass ? `Message ${speaker}…` : `Message ${speaker}…   ·   "/" for skills`)}
             value={draft}
             disabled={disabled}
             onChange={(e) => {

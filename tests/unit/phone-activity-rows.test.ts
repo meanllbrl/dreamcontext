@@ -37,6 +37,13 @@ describe('activityRows (D6)', () => {
     const held = rows.find((r) => r.key === 'acme:tab:t1')!;
     expect(held.updatedAt).toBe(500);
     expect(held.line).toBe('what the Mac said last');
+    expect(held.title).toBe('tab t1');
+  });
+
+  it('an untitled tab holding a Mac chat says that chat\'s title', () => {
+    const rows = homeRows({ vault: 'acme', tabs: [{ ...tab('t1', 'a-held'), title: '' }], projects: ['acme'], live: LIVE });
+    const held = activityRows(rows, LIVE).find((r) => r.key === 'acme:tab:t1')!;
+    expect(held.title).toBe('a-held');
   });
 
   it('a row with no time anywhere sorts after every dated row, in its old order', () => {

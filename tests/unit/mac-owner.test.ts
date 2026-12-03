@@ -125,6 +125,13 @@ describe('the page\'s one call: noteOwnerWrote', () => {
     noteOwnerWrote('  ');
     expect(post.mock.calls.map((c) => c[0])).toEqual(['/mac-owner/input', '/mac-owner/input']);
   });
+  it('the phone link never asks (the route is on its deny list; the server would not count it)', async () => {
+    const { setPhoneSurfaceForTests } = await import('../../dashboard/src/lib/phoneSurface.js');
+    const { noteOwnerWrote } = await import('../../dashboard/src/lib/ownerAtMac.js');
+    setPhoneSurfaceForTests('mac');
+    try { noteOwnerWrote('telefondan yazdım'); } finally { setPhoneSurfaceForTests(null); }
+    expect(post).not.toHaveBeenCalled();
+  });
   it('a failed call is swallowed (the automatic part simply stays on)', async () => {
     post.mockImplementationOnce(() => Promise.reject(new Error('offline')));
     const { noteOwnerWrote } = await import('../../dashboard/src/lib/ownerAtMac.js');

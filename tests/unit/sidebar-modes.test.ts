@@ -79,8 +79,8 @@ describe('wiring (source pins)', () => {
   it('docks the local sidebar on every page and floats it only when narrow', () => {
     expect(chrome).toContain('const drawerFloats = narrow || (deviceShell && !activeOnChat);');
   });
-  it('the local new shell has no rail slot; a device shell keeps it', () => {
-    expect(chrome).toContain('{deviceShell && <div className="ns-rail-slot" ref={setRailSlot} />}');
+  it('the local new shell has no rail slot; a device shell keeps it, except under the phone glass (its own tab bar)', () => {
+    expect(chrome).toContain('{deviceShell && !glass && <div className="ns-rail-slot" ref={setRailSlot} />}');
   });
   it('project and board rows are moves and carry their row key', () => {
     expect(drawer).toContain('data-row-key={projectRowKey(row.name)} data-move="true"');
