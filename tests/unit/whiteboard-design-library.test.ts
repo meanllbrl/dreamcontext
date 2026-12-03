@@ -181,13 +181,14 @@ describe('expansion across libraries (L4, D16)', () => {
     expect(x.body).not.toContain('data-dc-lib');
   });
 
-  it('a library master reaching another library is a box and a library-chain problem (D6)', () => {
+  it('atomik zincir: a library master drawing another library\'s master draws it (no library-chain box)', () => {
     const kit = uiKit([master({ name: 'promo', level: 'component' }, '<dc-use master="brand/logo"></dc-use>')]);
     const brand: LibraryState = { slug: 'brand', name: 'Brand', state: 'ok', design: boardDesignOf([master({ name: 'logo', level: 'atom' }, '<i>logo</i>')], null, 'brand') };
     const x = expandUse(board([], libs(kit, brand)), { master: 'promo', lib: 'ui-kit' });
-    expect(x.problems.map((p) => p.code)).toContain('library-chain');
-    expect(x.body).toContain('dc-use-missing');
-    expect(x.body).not.toContain('<i>logo</i>');
+    expect(x.problems.map((p) => p.code)).not.toContain('library-chain');
+    expect(x.body).not.toContain('dc-use-missing');
+    expect(x.body).toContain('<i>logo</i>');
+    expect(x.body).toContain('data-dc-lib="brand"');
   });
 
   it('each library state gets its own box, problem and issue', () => {

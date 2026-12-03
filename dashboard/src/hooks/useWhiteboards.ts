@@ -50,6 +50,8 @@ interface WhiteboardDoc {
   rev: string;
   /** The board file's size in bytes (boardSize.ts warns near GitHub's 100 MB file limit). */
   bytes?: number;
+  /** The board its design themes come from (frontmatter `theme-from`, atomik zincir). */
+  themeFrom?: string;
 }
 
 /** Where a board lives, for the corrupt-board card (D2). */
@@ -388,6 +390,8 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
   const [load, setLoad] = useState<WhiteboardLoad>({ kind: 'loading' });
   const [saveState, setSaveState] = useState<SaveState>({ kind: 'saved' });
   const [bytes, setBytes] = useState<number | null>(null);
+  /** The board its design themes come from (frontmatter, atomik zincir): the canvas draws its cards in them. */
+  const [themeFrom, setThemeFrom] = useState<string | null>(null);
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
   const loopRef = useRef<WhiteboardSaveLoop<unknown> | null>(null);
   // The board's pictures: bytes go up before the save that first carries them, and come down
@@ -431,6 +435,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
           && doc.elements.some((el) => !(el as { isDeleted?: boolean } | null)?.isDeleted);
         if (Array.isArray(doc.elements)) pictures.markStored(liveFileIds(doc.elements));
         setBytes(typeof doc.bytes === 'number' ? doc.bytes : null);
+        setThemeFrom(typeof doc.themeFrom === 'string' ? doc.themeFrom : null);
         if (vault) {
           adoptBoardCards(vault, slug, agentCardsOf(doc.elements));
         }
@@ -508,6 +513,8 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         const token = disk.beginRead();
         const doc = await api.get<WhiteboardDoc>(url);
         const elements = Array.isArray(doc.elements) ? doc.elements : [];
+        // A theme source set or cleared elsewhere (the CLI) follows with the scene.
+        setThemeFrom(typeof doc.themeFrom === 'string' ? doc.themeFrom : null);
         disk.sawDisk(elements, doc.rev, token);
         return { rev: doc.rev, elements };
       },
@@ -667,5 +674,5 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
   const flushAndWait = useCallback(async () => { await loopRef.current?.flushAndWait(); }, []);
   /** Read the board from disk now (after a sync brought a teammate's drawing in). */
   const refresh = useCallback(async () => { await loopRef.current?.poll(); }, []);
-  return { load, saveState, bytes, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed };
+  return { load, saveState, bytes, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed, themeFrom };
 }

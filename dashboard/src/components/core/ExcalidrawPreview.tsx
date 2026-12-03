@@ -62,6 +62,8 @@ export function ExcalidrawPreview({ content, slug, assets, assetsLoading, boardK
   const { resolved } = useTheme();
 
   const scene = useMemo(() => extractExcalidrawScene(content), [content]);
+  // Atomik zincir: a design board's theme source is its frontmatter `theme-from`, never a card.
+  const themeFrom = useMemo(() => /^---\n[\s\S]*?^theme-from:\s*["']?([a-z0-9][a-z0-9-]*)["']?\s*$[\s\S]*?^---$/m.exec(content)?.[1] ?? null, [content]);
 
   const hasEmbedded = useMemo(() => content.includes('## Embedded Files'), [content]);
   // A caller that supplies its own assets owns the fetch — don't also run the knowledge
@@ -106,6 +108,7 @@ export function ExcalidrawPreview({ content, slug, assets, assetsLoading, boardK
               appState={scene.appState}
               theme={resolved === 'dark' ? 'dark' : 'light'}
               boardSlug={whiteboardSlugOfPath(boardKey)}
+              themeFrom={themeFrom}
             />
           ) : (
             <ExcalidrawCanvas

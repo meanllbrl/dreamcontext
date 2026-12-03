@@ -102,7 +102,7 @@ const NO_RECENT: readonly string[] = [];
 
 function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false }: EditorProps) {
   const { t, locale } = useI18n();
-  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug, !compact);
+  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed, themeFrom } = useWhiteboardEditor(slug, !compact);
   const sizeNotice = boardSizeNotice(bytes);
   const { bus, vault } = useVault();
   // The board writing field (2026-11-11), on every ready board.
@@ -158,10 +158,10 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const design = showsDesignBadge(boards.data?.find((b) => b.slug === slug));
   const name = listed || (load.kind === 'ready' ? load.name : slug);
   // Design libraries (L8): the ones this board uses, and the boards using this one.
-  const [libsUsed, setLibsUsed] = useState<ReadonlyArray<{ slug: string; name: string }>>([]);
+  const [libsUsed, setLibsUsed] = useState<ReadonlyArray<{ slug: string; name: string; theme?: boolean }>>([]);
   useEffect(() => { setLibsUsed([]); }, [slug]);
-  const onLibraries = useCallback((libs: ReadonlyArray<{ slug: string; name: string }>) => {
-    setLibsUsed((prev) => (prev.length === libs.length && prev.every((p, i) => p.slug === libs[i].slug && p.name === libs[i].name) ? prev : libs));
+  const onLibraries = useCallback((libs: ReadonlyArray<{ slug: string; name: string; theme?: boolean }>) => {
+    setLibsUsed((prev) => (prev.length === libs.length && prev.every((p, i) => p.slug === libs[i].slug && p.name === libs[i].name && !!p.theme === !!libs[i].theme) ? prev : libs));
   }, []);
   const usedBy = useDesignUsers(design ? slug : null).data?.boards.length ?? 0;
 
@@ -256,7 +256,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries}
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries} themeFrom={themeFrom}
                 trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
                 overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
               />
@@ -306,10 +306,12 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
 }
 
 /**
- * Beside the title (L8): "Kütüphane: UI Kit ↗" for each library this board uses (a click opens
- * it), and "Kütüphane · 2 pano kullanıyor" on a board other boards use as a library.
+ * Beside the title (L8): "Tema: PWA 00 - Tokens ↗" for the board its themes come from (atomik
+ * zincir: the board draws no theme section of its own), "Kütüphane: UI Kit ↗" for each library
+ * this board uses (a click opens it), and "Kütüphane · 2 pano kullanıyor" on a board other boards
+ * use as a library.
  */
-function LibraryPills({ used, usedBy, onOpen }: { used: ReadonlyArray<{ slug: string; name: string }>; usedBy: number; onOpen?: (slug: string) => void }) {
+function LibraryPills({ used, usedBy, onOpen }: { used: ReadonlyArray<{ slug: string; name: string; theme?: boolean }>; usedBy: number; onOpen?: (slug: string) => void }) {
   const { t } = useI18n();
   if (!used.length && !usedBy) return null;
   return (
@@ -317,9 +319,9 @@ function LibraryPills({ used, usedBy, onOpen }: { used: ReadonlyArray<{ slug: st
       {usedBy > 0 && (
         <span className="wbp-lib-pill" data-testid="wb-lib-usedby">{t(usedBy === 1 ? 'whiteboard.design.lib.usedBy.one' : 'whiteboard.design.lib.usedBy').replace('{n}', String(usedBy))}</span>
       )}
-      {used.map((l) => (
-        <button key={l.slug} type="button" className="wbp-lib-pill wbp-lib-pill--link" data-testid="wb-lib-pill" disabled={!onOpen} onClick={() => onOpen?.(l.slug)}>
-          {t('whiteboard.design.lib.pill').replace('{lib}', l.name)} ↗
+      {[...used].sort((a, b) => +!!b.theme - +!!a.theme).map((l) => (
+        <button key={l.slug} type="button" className="wbp-lib-pill wbp-lib-pill--link" data-testid={l.theme ? 'wb-theme-pill' : 'wb-lib-pill'} disabled={!onOpen} onClick={() => onOpen?.(l.slug)}>
+          {t(l.theme ? 'whiteboard.design.theme.pill' : 'whiteboard.design.lib.pill').replace('{lib}', l.name)} ↗
         </button>
       ))}
     </span>

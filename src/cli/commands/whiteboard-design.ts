@@ -810,7 +810,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         });
         h.noteOwnWrite(root, slug, res, out.copied);
         const lines = [chalk.green('✓') + ` ${slug} draws its own themes again (was ${current.slug})${out.copied.length ? `: ${out.copied.length} theme${out.copied.length === 1 ? '' : 's'} copied in from ${current.slug}` : ''}`];
-        await finishWrite(h, root, slug, { css: true }, opts, { slug, cleared: current.slug, ...out }, lines);
+        await finishWrite(h, root, slug, { css: true }, opts, { slug, removed: out.removed, copied: out.copied, cleared: current.slug }, lines);
         return;
       }
       const from = opts.from!;

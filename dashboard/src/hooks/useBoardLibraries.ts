@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useApi, useVault } from '../context/VaultContext';
 import { pollMs } from '../lib/windowActivity';
 import type { ApiClient } from '../api/client';
-import type { LibraryState } from '../lib/whiteboardDesign';
+import { linkLibraries, unreadLibraries, type RawLibrary } from '../lib/whiteboardDesign';
 import type { BoardLibraries } from '../components/whiteboard/boardDesign';
 import {
   DESIGN_USERS_KEY, libraryDesignKey, libraryRecordOf, unreachableRecord, type DesignAnswer, type DesignUsers, type LibraryRecord,
@@ -26,11 +26,19 @@ async function fetchLibrary(api: ApiClient, lib: string): Promise<LibraryRecord>
   }
 }
 
-/** The libraries of a board, by the comma list `boardLibraryRefs` gives (stable while the refs are). */
-export function useBoardLibraries(refs: string): BoardLibraries | null {
+/**
+ * The libraries of a board, by the comma list `boardLibraryRefs` gives (stable while the refs are),
+ * at ANY depth (atomik zincir: a screen's organisms bring their molecules, those their atoms): each
+ * fetched library names the ones it uses, which are fetched in turn; only a cycle stops the walk.
+ * The map is flat by slug, each design linked with its own libraries (`linkLibraries`).
+ */
+export function useBoardLibraries(refs: string, self: string | null = null): BoardLibraries | null {
   const api = useApi();
   const { vault } = useVault();
-  const slugs = useMemo(() => (refs ? refs.split(',') : []), [refs]);
+  const top = useMemo(() => (refs ? refs.split(',') : []), [refs]);
+  // Libraries found down the chain, once fetched; kept while the board is open (only the reached ones are drawn).
+  const [deeper, setDeeper] = useState<readonly string[]>([]);
+  const slugs = useMemo(() => [...new Set([...top, ...deeper])].sort(), [top, deeper]);
   const results = useQueries({
     queries: slugs.map((lib) => ({
       queryKey: libraryDesignKey(vault, lib),
@@ -42,14 +50,21 @@ export function useBoardLibraries(refs: string): BoardLibraries | null {
   });
   const records = results.map((r) => r.data ?? null);
   const signature = records.map((rec, i) => rec?.sig ?? `${slugs[i]}:loading`).join('|');
-  return useMemo(() => {
-    if (slugs.length === 0) return null;
-    const map = new Map<string, LibraryState>();
-    records.forEach((rec, i) => map.set(slugs[i], rec?.state ?? { slug: slugs[i], state: 'loading' }));
-    return { map, signature };
+  const linked = useMemo(() => {
+    if (top.length === 0) return null;
+    const raw = new Map<string, RawLibrary>();
+    records.forEach((rec, i) => { if (rec) raw.set(slugs[i], rec.raw); });
+    return { map: linkLibraries(raw, top, self), signature: `${signature}@${self ?? ''}`, unread: unreadLibraries(raw, top, self) };
     // `records` is fresh each render; the signature names everything the map holds.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, slugs]);
+  }, [signature, top, self]);
+  const unread = linked?.unread.filter((s) => !slugs.includes(s)) ?? [];
+  const want = unread.join(',');
+  useEffect(() => {
+    if (!want) return;
+    setDeeper((prev) => [...new Set([...prev, ...want.split(',')])]);
+  }, [want]);
+  return useMemo(() => (linked ? { map: linked.map, signature: linked.signature } : null), [linked]);
 }
 
 /**

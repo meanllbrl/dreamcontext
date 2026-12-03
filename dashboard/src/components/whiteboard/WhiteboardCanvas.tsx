@@ -56,7 +56,7 @@ import { BoardDesignContext, DesignZoomContext } from './BoardDesignContext';
 import { createDesignZoom } from './designStill';
 import { boardLibraryRefs, nextBoardDesign } from './boardDesign';
 import { useBoardLibraries } from '../../hooks/useBoardLibraries';
-import type { DesignElementLike } from '../../lib/whiteboardDesign';
+import { withThemeFrom, type DesignElementLike } from '../../lib/whiteboardDesign';
 import './WhiteboardCanvas.css';
 
 // A picture keeps its own pixels in dark mode, WebKit included — see excalidrawImageTheme.ts.
@@ -144,7 +144,9 @@ export interface WhiteboardCanvasProps {
    *  viewport, so a card stays pinned to its spot through pan and zoom. */
   overlay?: (view: { scrollX: number; scrollY: number; zoom: number }, size: { width: number; height: number }) => ReactNode;
   /** The design libraries this board uses, each time they change (the page header names them). */
-  onLibraries?: (libs: ReadonlyArray<{ slug: string; name: string }>) => void;
+  onLibraries?: (libs: ReadonlyArray<{ slug: string; name: string; theme?: boolean }>) => void;
+  /** The board its design themes come from (frontmatter `theme-from`, atomik zincir); never a card on the canvas. */
+  themeFrom?: string | null;
   /** Keep the viewport live for `overlay` (the board has cards or waiting pills). */
   trackView?: boolean;
 }
@@ -180,7 +182,7 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView, onLibraries }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView, onLibraries, themeFrom = null }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
   const phone = useIsMobile();
@@ -193,7 +195,10 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const lastVersion = useRef<number>(-1);
   // The board's design (C6): recomputed only when the scene changed, the state object kept when
   // the design signature did not move (so design cards re-render only on a design edit).
-  const [boardDesign, setBoardDesign] = useState(() => nextBoardDesign(null, initialScene.elements as unknown as readonly DesignElementLike[], null, boardSlug));
+  // Atomik zincir: the frontmatter theme source joins the design as a read-only source, never the scene.
+  const themeFromRef = useRef(themeFrom);
+  themeFromRef.current = themeFrom;
+  const [boardDesign, setBoardDesign] = useState(() => nextBoardDesign(null, withThemeFrom(initialScene.elements as unknown as readonly DesignElementLike[], themeFrom), null, boardSlug));
   // The zoom a far design card reads to draw its still picture (designStill.ts), outside state.
   const [designZoom] = useState(createDesignZoom);
   useEffect(() => () => designZoom.dispose(), [designZoom]);
@@ -202,19 +207,24 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   boardDesignRef.current = boardDesign;
   // The design libraries the scene names (L8): read on every scene change, so a new instance of a
   // library master starts its library's fetch; a fetched or changed library redraws the design.
-  const [libRefs, setLibRefs] = useState(() => boardLibraryRefs(initialScene.elements as unknown as readonly DesignElementLike[], boardSlug));
-  const libs = useBoardLibraries(libRefs);
+  const [libRefs, setLibRefs] = useState(() => boardLibraryRefs(withThemeFrom(initialScene.elements as unknown as readonly DesignElementLike[], themeFrom), boardSlug));
+  const libs = useBoardLibraries(libRefs, boardSlug);
   const libsRef = useRef(libs);
   libsRef.current = libs;
   const designElements = useRef<readonly DesignElementLike[]>(initialScene.elements as unknown as readonly DesignElementLike[]);
   useEffect(() => {
-    setBoardDesign((prev) => nextBoardDesign(prev, designElements.current, libs, boardSlug));
-  }, [libs, boardSlug]);
+    const els = withThemeFrom(designElements.current, themeFrom);
+    const refs = boardLibraryRefs(els, boardSlug);
+    setLibRefs((prev) => (prev === refs ? prev : refs));
+    setBoardDesign((prev) => nextBoardDesign(prev, els, libs, boardSlug));
+  }, [libs, boardSlug, themeFrom]);
   const onLibrariesRef = useRef(onLibraries);
   onLibrariesRef.current = onLibraries;
   useEffect(() => {
-    onLibrariesRef.current?.([...(libs?.map.values() ?? [])].map((l) => ({ slug: l.slug, name: l.name ?? l.slug })));
-  }, [libs]);
+    // The libraries THIS board names (a chain's deeper ones are theirs), its theme source marked.
+    const direct = new Set(libRefs ? libRefs.split(',') : []);
+    onLibrariesRef.current?.([...(libs?.map.values() ?? [])].filter((l) => direct.has(l.slug)).map((l) => ({ slug: l.slug, name: l.name ?? l.slug, ...(l.slug === themeFrom ? { theme: true } : {}) })));
+  }, [libs, libRefs, themeFrom]);
   const [sizePicker, setSizePicker] = useState<SizePickerState | null>(null);
   /** The selection is only widgets: Excalidraw's properties panel and link popup are hidden. */
   const [widgetsOnly, setWidgetsOnly] = useState(false);
@@ -441,8 +451,8 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     const dv = getSceneVersion(elements);
     if (dv !== designVersion.current) {
       designVersion.current = dv;
-      const els = elements as unknown as readonly DesignElementLike[];
-      designElements.current = els;
+      designElements.current = elements as unknown as readonly DesignElementLike[];
+      const els = withThemeFrom(designElements.current, themeFromRef.current);
       const refs = boardLibraryRefs(els, boardSlug);
       setLibRefs((prev) => (prev === refs ? prev : refs));
       setBoardDesign((prev) => nextBoardDesign(prev, els, libsRef.current, boardSlug));

@@ -289,16 +289,21 @@ describe('relink (D15)', () => {
     expect(design(cal).uses.find((u) => u.use.master === 'top-bar')!.use.lib).toBe('ui-kit');
   });
 
-  it('refuses a name not on the board, the board as its own library, and another library inside the closure (D6)', async () => {
+  it('refuses a name not on the board and the board as its own library; another library inside the closure moves along unless it would close a cycle (atomik zincir)', async () => {
     const { kit, cal } = await localCalendar();
     const brand = await designBoard('Brand');
     await ok(['whiteboard', 'design', 'master', brand, 'logo', '--file', file('l.html', BUTTON)]);
     await ok(['whiteboard', 'design', 'master', cal, 'header', '--file', file('h.html', '<header><dc-use master="brand/logo"></dc-use></header>')]);
     expect((await run(['whiteboard', 'design', 'relink', cal, 'nope', '--to', kit])).code).toBe(1);
     expect((await run(['whiteboard', 'design', 'relink', cal, 'top-bar', '--to', cal])).code).toBe(1);
+    const fine = await run(['whiteboard', 'design', 'relink', cal, 'header', '--to', kit, '--dry-run']);
+    expect(fine.code).toBe(0);
+    // Brand drawing a kit master makes kit -> brand a cycle: refused, nothing written.
+    await ok(['whiteboard', 'design', 'master', kit, 'chip', '--file', file('c.html', BUTTON)]);
+    await ok(['whiteboard', 'design', 'master', brand, 'badge', '--file', file('b.html', `<b><dc-use master="${kit}/chip"></dc-use></b>`)]);
     const r = await run(['whiteboard', 'design', 'relink', cal, 'header', '--to', kit, '--dry-run']);
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/another library/);
+    expect(r.out).toMatch(/library cycle/);
   });
 
   it('relinkBoard rewrites nested refs in any quoting and keeps id, size, variant, props and state', () => {

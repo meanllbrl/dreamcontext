@@ -13,7 +13,7 @@ import { READ_EMBEDS } from './WhiteboardReadCanvas';
 import { BoardDesignContext } from './BoardDesignContext';
 import { boardLibraryRefs, nextBoardDesign } from './boardDesign';
 import { useBoardLibraries } from '../../hooks/useBoardLibraries';
-import type { DesignElementLike } from '../../lib/whiteboardDesign';
+import { withThemeFrom, type DesignElementLike } from '../../lib/whiteboardDesign';
 import '../core/ExcalidrawCanvas.css';
 import '../core/ExcalidrawPreview.css';
 import './BoardPrint.css';
@@ -52,7 +52,7 @@ declare global {
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; elements: readonly unknown[]; files: Record<string, unknown>; missing: string[]; pictures: number };
+  | { kind: 'ready'; elements: readonly unknown[]; files: Record<string, unknown>; missing: string[]; pictures: number; themeFrom: string | null };
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 /** A design card's frame has not reported its first height yet (C8: a shot waits for it). */
@@ -77,14 +77,15 @@ export function BoardPrint({ slug }: { slug: string }) {
   // instances against themes and masters drawn elsewhere.
   // A library master's instance draws from its library (L8): the print's settle waits while a
   // library fetch is in flight (`isFetching`), so `--shot` of a using board shows the masters.
-  const printElements = useMemo(() => (load.kind === 'ready' ? load.elements : []) as readonly DesignElementLike[], [load]);
-  const libs = useBoardLibraries(useMemo(() => boardLibraryRefs(printElements, slug), [printElements, slug]));
+  // Atomik zincir: the board's frontmatter theme source joins the design (never the scene).
+  const printElements = useMemo(() => withThemeFrom((load.kind === 'ready' ? load.elements : []) as readonly DesignElementLike[], load.kind === 'ready' ? load.themeFrom : null), [load]);
+  const libs = useBoardLibraries(useMemo(() => boardLibraryRefs(printElements, slug), [printElements, slug]), slug);
   const design = useMemo(() => nextBoardDesign(null, printElements, libs, slug), [printElements, libs, slug]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const doc = await api.get<{ elements?: unknown[] }>(`/whiteboards/${encodeURIComponent(slug)}`);
+      const doc = await api.get<{ elements?: unknown[]; themeFrom?: unknown }>(`/whiteboards/${encodeURIComponent(slug)}`);
       const elements = withoutHtmlFrames(Array.isArray(doc?.elements) ? doc.elements : []);
       const ids = missingPictureIds(elements, undefined);
       const got = await Promise.allSettled(ids.map((id) => downloadBoardPicture(slug, vault, id)));
@@ -98,7 +99,7 @@ export function BoardPrint({ slug }: { slug: string }) {
       await Promise.all(Object.values(files).map((f) => predecode((f as { dataURL: string }).dataURL)));
       if (cancelled) return;
       allRef.current = elements;
-      setLoad({ kind: 'ready', elements, files, missing, pictures: ids.length });
+      setLoad({ kind: 'ready', elements, files, missing, pictures: ids.length, themeFrom: typeof doc?.themeFrom === 'string' ? doc.themeFrom : null });
     })().catch((err: unknown) => {
       if (!cancelled) setLoad({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
     });

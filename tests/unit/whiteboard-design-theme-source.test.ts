@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createProgram } from '../../src/cli/program.js';
-import { createWhiteboard, readWhiteboard, resolveWhiteboardPath, trashWhiteboard } from '../../src/lib/whiteboards/store.js';
+import { createWhiteboard, mutateWhiteboard, readWhiteboard, resolveWhiteboardPath, trashWhiteboard } from '../../src/lib/whiteboards/store.js';
 import { designShotHooks } from '../../src/cli/commands/whiteboard-design.js';
 import { BoardShotError } from '../../src/lib/whiteboards/board-shots.js';
 import {
-  affectedByLibrary, boardDesignOf, designDocument, designFieldsProblem, designPageOf, libraryRefs, problemsOf,
-  type DesignElementLike, type LibraryState,
+  affectedByLibrary, boardDesignOf, designDocument, designFieldsProblem, designPageOf, libraryRefs, linkLibraries, problemsOf,
+  type DesignElementLike, type LibraryState, type RawLibrary,
 } from '../../src/lib/whiteboards/design.js';
 import { designWithLibraries } from '../../src/lib/whiteboards/design-libraries.js';
 
@@ -159,7 +159,29 @@ describe('theme source: pure resolution (T1)', () => {
     expect(bare.problems.find((p) => p.code === 'theme-source-missing')?.message).toMatch(/preset tokens/);
   });
 
-  it('a cycle (A from B, B from A) and a chain are refused with a problem, never followed', () => {
+  it('atomik zincir: a chain of sources is followed to the board holding the themes (linkLibraries)', () => {
+    const raw = new Map<string, RawLibrary>([
+      ['tokens', { slug: 'tokens', name: 'Tokens', state: 'ok', elements: [theme('t1', 'light', { primary: '#00aa00' })] }],
+      ['atoms', { slug: 'atoms', name: 'Atoms', state: 'ok', elements: [source('s', 'tokens')] }],
+    ]);
+    const d = boardDesignOf(userBoard().map((e) => (e.id === 'src' ? source('src', 'atoms') : e)), linkLibraries(raw, ['atoms'], 'cal'), 'cal');
+    expect(d.themeSource).toMatchObject({ state: 'ok', borrowed: true, path: ['atoms', 'tokens'] });
+    expect(d.themes.get('light')?.theme.tokens.primary).toBe('#00aa00');
+    // A token change on tokens reaches this board's cards (it is down the theme chain).
+    expect(affectedByLibrary(d, 'tokens', { theme: 'light' }).length).toBeGreaterThan(0);
+  });
+
+  it('atomik zincir: a theme chain coming back round is a cycle (linkLibraries)', () => {
+    const raw = new Map<string, RawLibrary>([
+      ['a', { slug: 'a', name: 'A', state: 'ok', elements: [source('s', 'b')] }],
+      ['b', { slug: 'b', name: 'B', state: 'ok', elements: [source('s', 'cal')] }],
+    ]);
+    const d = boardDesignOf([source('src', 'a'), theme('own', 'light', { primary: '#111111' }, {}, 'a1')], linkLibraries(raw, ['a'], 'cal'), 'cal');
+    expect(d.themeSource).toMatchObject({ state: 'cycle', borrowed: false });
+    expect(d.problems.find((p) => p.code === 'theme-source-cycle')?.message).toMatch(/cal -> a -> b -> cal/);
+  });
+
+  it('a cycle (A from B, B from A) is refused with a problem; a source whose own source cannot be drawn is a chain problem', () => {
     const b = lib('brand', [theme('t1', 'light', { primary: '#ff7100' }), source('s', 'cal', 'a1')]);
     const cyc = boardDesignOf(userBoard(), new Map([['brand', b]]), 'cal');
     expect(cyc.themeSource).toMatchObject({ state: 'cycle', borrowed: false, via: 'cal' });
@@ -167,7 +189,7 @@ describe('theme source: pure resolution (T1)', () => {
     const c = lib('brand', [theme('t1', 'light', { primary: '#ff7100' }), source('s', 'other', 'a1')]);
     const chain = boardDesignOf(userBoard(), new Map([['brand', c]]), 'cal');
     expect(chain.themeSource).toMatchObject({ state: 'chain', via: 'other' });
-    expect(chain.problems.find((p) => p.code === 'theme-source-chain')?.message).toMatch(/point this board at 'other'/);
+    expect(chain.problems.find((p) => p.code === 'theme-source-chain')?.message).toMatch(/takes its themes from 'other', which cannot be drawn/);
     const self = boardDesignOf([source('s', 'cal')], new Map(), 'cal');
     expect(self.themeSource?.state).toBe('self');
     const empty = boardDesignOf(userBoard(), new Map([['brand', lib('brand', [])]]), 'cal');
@@ -269,7 +291,7 @@ afterEach(() => {
 });
 
 describe('design theme-source (T1, T2)', () => {
-  it('--dry-run names the own themes that differ and writes nothing; the run sets one source card', async () => {
+  it('--dry-run names the own themes that differ and writes nothing; the run sets the board\'s theme-from, no card', async () => {
     const { ui, cal, use } = await brandAndCalendar();
     const before = bytes(cal);
     const dry = await ok(['whiteboard', 'design', 'theme-source', cal, '--from', ui, '--dry-run']);
@@ -277,7 +299,11 @@ describe('design theme-source (T1, T2)', () => {
     expect(dry.out).toMatch(/Dry run: nothing written/);
     expect(bytes(cal)).toBe(before);
     const r = await json(['whiteboard', 'design', 'theme-source', cal, '--from', ui]);
-    expect(r).toMatchObject({ from: ui, created: true, changed: true });
+    expect(r).toMatchObject({ from: ui, changed: true, path: [ui] });
+    // Atomik zincir: a property of the board, never a card or a theme section on it.
+    const after = readWhiteboard(root, cal).board;
+    expect(after.frontmatter['theme-from']).toBe(ui);
+    expect(after.elements.filter((e) => e.isDeleted !== true && (e.customData as { dc?: { theme?: { from?: string } } })?.dc?.theme?.from)).toEqual([]);
     const d = withLibs(cal);
     expect(d.themeSource).toMatchObject({ slug: ui, state: 'ok', borrowed: true });
     const el = readWhiteboard(root, cal).board.elements.find((e) => e.id === use)!;
@@ -330,17 +356,19 @@ describe('design theme-source (T1, T2)', () => {
     expect(cycle.code).toBe(1);
     expect(cycle.out).toMatch(/would be a cycle/);
     expect(bytes(ui)).toBe(beforeUi);
-    const chain = await run(['whiteboard', 'design', 'theme-source', third, '--from', cal]);
-    expect(chain.code).toBe(1);
-    expect(chain.out).toMatch(new RegExp(`point this board at '${ui}'`));
     expect((await run(['whiteboard', 'design', 'theme-source', third, '--from', third])).out).toMatch(/from itself/);
     expect((await run(['whiteboard', 'design', 'theme-source', third, '--from', 'nope'])).out).toMatch(/no board 'nope'/);
-    // A board others take their themes from cannot take its own elsewhere without --force.
-    const dep = await run(['whiteboard', 'design', 'theme-source', ui, '--from', third]);
-    expect(dep.code).toBe(1);
-    expect(dep.out).toMatch(/would fall back to their own/);
-    await trashWhiteboard(root, third);
-    expect((await run(['whiteboard', 'design', 'theme-source', ui, '--from', third, '--force'])).out).toMatch(/in the trash/);
+    // Atomik zincir: a chain is followed (Nav <- Calendar <- UI UX) ...
+    const chain = await json(['whiteboard', 'design', 'theme-source', third, '--from', cal]);
+    expect(chain.path).toEqual([cal, ui]);
+    expect(withLibs(third).themeSource).toMatchObject({ state: 'ok', borrowed: true, path: [cal, ui] });
+    // ... and one that comes back round is a cycle, refused.
+    const back = await run(['whiteboard', 'design', 'theme-source', ui, '--from', third]);
+    expect(back.code).toBe(1);
+    expect(back.out).toMatch(/would be a cycle/);
+    const gone = await designBoard('Gone');
+    await trashWhiteboard(root, gone);
+    expect((await run(['whiteboard', 'design', 'theme-source', third, '--from', gone])).out).toMatch(/in the trash/);
   });
 
   it('a trashed source leaves the taking board drawing its own themes with a problem; --clear takes them back', async () => {
@@ -351,9 +379,43 @@ describe('design theme-source (T1, T2)', () => {
     expect(list.themeSource).toMatchObject({ state: 'trashed', borrowed: false });
     expect(list.problems.map((p: { code: string }) => p.code)).toContain('theme-source-trashed');
     const c = await json(['whiteboard', 'design', 'theme-source', cal, '--clear']);
-    expect(c.removed.length).toBe(1);
+    expect(c.cleared).toBe(ui);
     expect(c.copied).toEqual([]);
+    expect(readWhiteboard(root, cal).board.frontmatter['theme-from']).toBeUndefined();
     expect(withLibs(cal).themeSource).toBeNull();
+  });
+
+  it('atomik zincir: an older board\'s source card and stock theme section are tidied away by a re-run; own themes and edited notes stay', async () => {
+    const { ui, cal } = await brandAndCalendar();
+    // The older shape: a source CARD in a theme section, beside the stock note init placed.
+    await mutateWhiteboard(root, cal, (b) => {
+      b.elements.push({ ...b.elements.find((e) => (e.customData as { dc?: { theme?: unknown } })?.dc?.theme)!, id: 'oldsrc', index: 'a0V', version: 1, customData: { dc: { v: 1, kind: 'html', html: '', tag: 'theme', title: 'Theme source', theme: { name: 'source', tokens: {}, from: ui } } } } as never);
+    });
+    expect(withLibs(cal).themeSource).toMatchObject({ slug: ui, id: 'oldsrc', borrowed: true });
+    expect((await ok(['whiteboard', 'design', 'theme-source', cal])).out).toMatch(/older board/);
+    const live = () => readWhiteboard(root, cal).board.elements.filter((e) => e.isDeleted !== true);
+    const note = live().find((e) => (e.customData as { dc?: { kind?: string } })?.dc?.kind === 'note')!;
+    expect(note).toBeTruthy();
+    const r = await json(['whiteboard', 'design', 'theme-source', cal, '--from', ui]);
+    expect(r.tidied).toContain('oldsrc');
+    expect(r.tidied).toContain(note.id);
+    const ids = live().map((e) => e.id);
+    expect(ids).not.toContain('oldsrc');
+    expect(ids).not.toContain(note.id);
+    // The board's own theme cards (real tokens) are kept, unused.
+    expect(withLibs(cal).local.themes.size).toBeGreaterThan(0);
+    expect(withLibs(cal).themeSource).toMatchObject({ slug: ui, borrowed: true, id: 'dc-theme-from' });
+  });
+
+  it('atomik zincir: init --theme-from lays out no theme section, no note and no preset parts', async () => {
+    const ui = await designBoard('Tokens');
+    const { slug: screen } = createWhiteboard(root, 'Screen', '', {});
+    const r = await json(['whiteboard', 'design', 'init', screen, '--theme-from', ui]);
+    expect(r.marked).toBe(true);
+    const b = readWhiteboard(root, screen).board;
+    expect(b.frontmatter['theme-from']).toBe(ui);
+    expect(b.elements.filter((e) => e.isDeleted !== true)).toEqual([]);
+    expect(withLibs(screen).themeSource).toMatchObject({ slug: ui, borrowed: true });
   });
 
   it('--clear on a board with no own theme copies the source\'s in, so its look stays', async () => {

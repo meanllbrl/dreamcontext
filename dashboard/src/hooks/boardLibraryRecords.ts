@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { boardDesignOf, type DesignElementLike, type LibraryState } from '../lib/whiteboardDesign';
+import { boardDesignOf, type DesignElementLike, type LibraryState, type RawLibrary } from '../lib/whiteboardDesign';
 import { librarySignature } from '../components/whiteboard/boardDesign';
 
 /**
@@ -16,7 +16,10 @@ export const DESIGN_USERS_KEY = 'wb-design-users';
 /** One library as fetched: what the design reads, the rev it was read at, its signature part. */
 export interface LibraryRecord {
   rev: string;
+  /** The library on its own (its own libraries not linked): what one-level readers draw. */
   state: LibraryState;
+  /** As read, for the chain (atomik zincir): `linkLibraries` builds each design with its own libraries. */
+  raw: RawLibrary;
   sig: string;
   /** A trashed library: the trash entry "Geri al" restores. */
   trashId?: string;
@@ -42,19 +45,19 @@ export function libraryRecordOf(lib: string, status: number, data: DesignAnswer)
     const elements = data.elements as DesignElementLike[];
     const name = typeof data.name === 'string' && data.name ? data.name : lib;
     const state: LibraryState = { slug: lib, name, state: 'ok', design: boardDesignOf(elements, null, lib) };
-    return { rev: typeof data.rev === 'string' ? data.rev : '', state, sig: librarySignature(state, elements) };
+    return { rev: typeof data.rev === 'string' ? data.rev : '', state, raw: { slug: lib, name, state: 'ok', elements }, sig: librarySignature(state, elements) };
   }
   if (status === 404) {
     if (data.state === 'trashed') {
       const state: LibraryState = { slug: lib, state: 'trashed' };
-      return { rev: 'trashed', state, sig: librarySignature(state), ...(typeof data.trashId === 'string' ? { trashId: data.trashId } : {}) };
+      return { rev: 'trashed', state, raw: state, sig: librarySignature(state), ...(typeof data.trashId === 'string' ? { trashId: data.trashId } : {}) };
     }
     if (data.corrupt === true) {
       const state: LibraryState = { slug: lib, state: 'corrupt' };
-      return { rev: typeof data.rev === 'string' ? data.rev : 'corrupt', state, sig: librarySignature(state) };
+      return { rev: typeof data.rev === 'string' ? data.rev : 'corrupt', state, raw: state, sig: librarySignature(state) };
     }
     const state: LibraryState = { slug: lib, state: 'missing' };
-    return { rev: 'missing', state, sig: librarySignature(state) };
+    return { rev: 'missing', state, raw: state, sig: librarySignature(state) };
   }
   return unreachableRecord(lib);
 }
@@ -65,7 +68,7 @@ export function libraryRecordOf(lib: string, status: number, data: DesignAnswer)
  */
 export function unreachableRecord(lib: string): LibraryRecord {
   const state: LibraryState = { slug: lib, state: 'unreachable' };
-  return { rev: '', state, sig: librarySignature(state) };
+  return { rev: '', state, raw: state, sig: librarySignature(state) };
 }
 
 /**

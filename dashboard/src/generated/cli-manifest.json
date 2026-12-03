@@ -6093,12 +6093,13 @@
     },
     {
       "path": "whiteboard design init",
-      "desc": "Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites",
+      "desc": "Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites. With --theme-from the board takes its themes from that board: no theme section, no note, no preset parts (its parts come from libraries)",
       "args": [
         "<slug>"
       ],
       "valueFlags": [
         "--preset",
+        "--theme-from",
         "--theme-file",
         "--dark-file",
         "--theme-name",
@@ -6197,7 +6198,7 @@
     },
     {
       "path": "whiteboard design theme-source",
-      "desc": "Take this board's themes (light/dark tokens and the shared CSS) from another design board, as masters come from a library: a token change there redraws every card here. --clear takes them back. No flag: print where they come from",
+      "desc": "Take this board's themes (light/dark tokens and the shared CSS) from another design board, as masters come from a library: a token change there redraws every card here. It is a property of the board (frontmatter theme-from), drawn as no card: the board needs no theme section. A source may take its own themes from another board (followed; a cycle is refused). Re-run on an older board to tidy its theme section away. --clear takes them back. No flag: print where they come from",
       "args": [
         "<slug>"
       ],

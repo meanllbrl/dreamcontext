@@ -7,7 +7,7 @@ import { widgetSlotProps } from './widgetSlot';
 import { BoardDesignContext } from './BoardDesignContext';
 import { boardLibraryRefs, nextBoardDesign } from './boardDesign';
 import { useBoardLibraries } from '../../hooks/useBoardLibraries';
-import type { DesignElementLike } from '../../lib/whiteboardDesign';
+import { withThemeFrom, type DesignElementLike } from '../../lib/whiteboardDesign';
 
 /**
  * A whiteboard drawn read-only (a Super stage card, a board in the chat, its full screen): the
@@ -28,13 +28,15 @@ export const READ_EMBEDS = {
 type Props = Omit<ComponentProps<typeof ExcalidrawCanvas>, 'embeds'> & {
   /** The board's own slug when known: a `<slug>/x` ref on it is local (D5). */
   boardSlug?: string | null;
+  /** The board its design themes come from (frontmatter `theme-from`, atomik zincir). */
+  themeFrom?: string | null;
 };
 
-export default function WhiteboardReadCanvas({ boardSlug = null, ...props }: Props) {
-  const elements = props.elements as readonly DesignElementLike[];
+export default function WhiteboardReadCanvas({ boardSlug = null, themeFrom = null, ...props }: Props) {
+  const elements = useMemo(() => withThemeFrom(props.elements as readonly DesignElementLike[], themeFrom), [props.elements, themeFrom]);
   // The board's design (C6) from the elements it draws, with the libraries it uses: a read view
   // never edits, so once per scene and once per library state.
-  const libs = useBoardLibraries(useMemo(() => boardLibraryRefs(elements, boardSlug), [elements, boardSlug]));
+  const libs = useBoardLibraries(useMemo(() => boardLibraryRefs(elements, boardSlug), [elements, boardSlug]), boardSlug);
   const design = useMemo(() => nextBoardDesign(null, elements, libs, boardSlug), [elements, libs, boardSlug]);
   return (
     <BoardDesignContext.Provider value={design}>
