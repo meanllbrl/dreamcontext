@@ -86,6 +86,8 @@ import { agentFileUrl } from '../../../api/client';
 import { inlineMediaKind } from '../chat/chatEntities';
 import './SuperSurface.css';
 import './superTone.css';
+import { memberNameParts } from '../../../lib/memberName';
+import { memberSubline } from '../../whiteboard/boardMembers';
 
 export { runFlights, prefersReducedMotion, type FlightRun } from './motionRunner';
 export { samePlan } from './StageMotion';
@@ -300,14 +302,14 @@ export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSess
 
 /**
  * The dock window's head on a member (plan tahta-uye-sohbet M2): its face and name over "AI Team"
- * and its one-line field.
+ * and what it does (`memberSubline`).
  */
 export function DockMemberWho({ slug }: { slug: string }) {
   const { t } = useI18n();
   const { data: agents } = useAgents();
   const agent = findAgent(agents, slug);
-  const name = agent?.title || slug;
-  const field = agent?.summary?.trim() || agent?.roleLine || '';
+  const name = memberNameParts(agent?.title, slug).name;
+  const field = memberSubline({ slug, title: agent?.title, summary: agent?.summary });
   return (
     <span className="super-dock-member" data-testid="super-dock-member" data-slug={slug}>
       <AgentAvatar of="agent" slug={slug} title={name} hasPhoto={!!agent?.hasPhoto} size={26} face={agent?.face} />

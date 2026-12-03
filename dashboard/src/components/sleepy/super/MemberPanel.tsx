@@ -18,6 +18,9 @@ import { tabOfSection, useMemberEdit } from '../../aiteam/member/MemberEditProvi
 import { useLearnedCount } from '../../aiteam/member/learnedModel';
 import { ReadFailedLine, TodaySection } from './TodaySection';
 import './MemberPanel.css';
+import { memberNameParts } from '../../../lib/memberName';
+
+export { memberNameParts };
 
 /**
  * A member's page panel (plan uye-ekrani-jakob, direction A, frames yon-a2; owner 26 Nov, profile
@@ -28,18 +31,6 @@ import './MemberPanel.css';
  * column slots. A stage module: the cards' bodies come in through `member.card`, never a chat-UI
  * import.
  */
-
-/**
- * A member's name and role from its title (plan uye-profil, data error 1): "Meta · The UA
- * Manager" is the name "Meta" and the role "The UA Manager". The role is never read from the
- * prompt (the old `memberRole(description)` showed the raw prompt, markdown and all).
- */
-export function memberNameParts(title: string | undefined | null, slug: string): { name: string; role: string } {
-  const full = (title ?? '').trim() || slug;
-  const at = full.indexOf(' · ');
-  if (at <= 0) return { name: full, role: '' };
-  return { name: full.slice(0, at).trim(), role: full.slice(at + 3).trim() };
-}
 
 /** "09:00" today, "Tue 09:00" within a week, else "Dec 2": when its next routine runs. */
 export function nextRunWord(iso: string, locale: string, now: Date = new Date()): string {

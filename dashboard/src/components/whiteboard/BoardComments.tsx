@@ -279,8 +279,8 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
               >
                 <AgentAvatar of="agent" slug={row.slug} title={row.title} hasPhoto={row.hasPhoto} size={24} face={(row.face ?? null) as AgentFace | null} />
                 <span className="wbc-cask-mi-text">
-                  <b>{row.title}</b>
-                  <span className="wbc-muted">{ready ? row.field : tx(row.state === 'off' ? 'board.members.off' : 'board.members.waiting', 'Off')}</span>
+                  <b>{row.name}</b>
+                  {(!ready || row.field) && <span className="wbc-muted">{ready ? row.field : tx(row.state === 'off' ? 'board.members.off' : 'board.members.waiting', 'Off')}</span>}
                 </span>
                 {on && <span className="wbc-cask-check" aria-hidden><CheckIcon /></span>}
               </button>
