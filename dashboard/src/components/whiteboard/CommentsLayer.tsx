@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  authorSlot, centreOn, commentTime, elementLabel, pinNumbers, pinScenePos, placeAt, placeOnElement, sceneToScreen, screenToScene,
-  type BoardComment, type CommentAction, type CommentAuthor, type CommentPlace, type PlaceElement, type View,
+  authorSlot, centreOn, COMMENT_TOOL, commentTime, elementLabel, isCommentTool, leftCommentTool, pinNumbers, pinScenePos, placeAt, placeOnElement, sceneToScreen, screenToScene, toolBefore,
+  type BoardComment, type CommentAction, type CommentAuthor, type CommentPlace, type PlaceElement, type ToolState, type View,
 } from './commentsLogic';
 import './BoardComments.css';
 
@@ -21,11 +21,13 @@ import './BoardComments.css';
  */
 /** The little of Excalidraw's API the layer reads. */
 export interface CommentsCanvasApi {
-  getAppState: () => { scrollX: number; scrollY: number; zoom: { value: number } };
+  getAppState: () => { scrollX: number; scrollY: number; zoom: { value: number }; activeTool?: ToolState };
   getSceneElements: () => readonly unknown[];
   onScrollChange: (cb: () => void) => () => void;
-  onChange: (cb: (els: readonly { isDeleted?: boolean }[]) => void) => () => void;
+  onChange: (cb: (els: readonly { isDeleted?: boolean }[], appState?: { activeTool?: ToolState }) => void) => () => void;
   updateScene: (scene: { appState: { scrollX: number; scrollY: number } }) => void;
+  /** The Comment tool is one of Excalidraw's tools: on, it takes Excalidraw's active tool. */
+  setActiveTool?: (tool: { type: 'custom'; customType: string } | { type: string }) => void;
 }
 
 export interface CommentsLayerProps {
@@ -153,6 +155,28 @@ export function CommentsLayer({
   const screenOf = useCallback((c: CommentPlace) => (view ? sceneToScreen(pinScenePos(c, byId), view) : null), [view, byId]);
 
   const stop = useCallback(() => { setMode(false); setDraft(null); }, []);
+
+  // The Comment tool is Excalidraw's active tool while it is on (owner, 3 Dec): one tool lit at a
+  // time, Excalidraw's own hint gives way, and any other tool (its button or its shortcut) closes
+  // it. Closed from here (Esc, C, its button), the tool that was on before comes back.
+  useEffect(() => {
+    if (!mode || !api?.setActiveTool) return undefined;
+    const setTool = api.setActiveTool;
+    const before = toolBefore(api.getAppState().activeTool);
+    let seen = isCommentTool(api.getAppState().activeTool);
+    if (!seen) setTool({ type: 'custom', customType: COMMENT_TOOL });
+    let left = false;
+    const off = api.onChange((_els, state) => {
+      const t = state?.activeTool;
+      if (isCommentTool(t)) { seen = true; return; }
+      if (leftCommentTool(seen, t)) { left = true; stop(); }
+    });
+    return () => {
+      off();
+      if (left) return;
+      try { if (isCommentTool(api.getAppState().activeTool)) setTool(before); } catch { /* the canvas is gone */ }
+    };
+  }, [mode, api, stop]);
   // An ask from outside: the tool on, and with an element, its write box already pinned there.
   const askN = ask?.n ?? 0;
   useEffect(() => {
@@ -267,6 +291,14 @@ export function CommentsLayer({
   const words = { now: tx('whiteboard.comments.now', 'now'), yesterday: tx('whiteboard.comments.yesterday', 'Yesterday') };
   const when = (at: string) => commentTime(at, new Date(), locale, words);
 
+  // The tool buttons are a portal: a key pressed while one holds the focus never reaches
+  // Excalidraw's own key handler (it listens on its container, through React's tree), so a tool
+  // shortcut did nothing. Clicked, they hand the focus back to the board, as Excalidraw's own do.
+  const focusBoard = () => {
+    const board = wrapRef.current?.querySelector<HTMLElement>('.excalidraw-container');
+    try { board?.focus({ preventScroll: true }); } catch { /* not focusable */ }
+  };
+
   // ── the toolbar's Comment tool (after a Hand tool where the page has no drawing tools) ──
   const tool = toolSlot && createPortal(
     <>
@@ -280,7 +312,7 @@ export function CommentsLayer({
           aria-pressed={!mode}
           title={tx('whiteboard.comments.hand', 'Move the board')}
           aria-label={tx('whiteboard.comments.hand', 'Move the board')}
-          onClick={stop}
+          onClick={() => { stop(); focusBoard(); }}
         >
           <HandIcon />
         </button>
@@ -295,7 +327,7 @@ export function CommentsLayer({
       aria-pressed={mode}
       title={`${tx('whiteboard.comments.tool', 'Comment')} — C`}
       aria-label={tx('whiteboard.comments.tool', 'Comment')}
-      onClick={toggleMode}
+      onClick={() => { toggleMode(); focusBoard(); }}
     >
       <BubbleIcon />
       {badge && open.length > 0 && <span className="wbc-tool-count" data-testid="wb-comment-count">{open.length}</span>}

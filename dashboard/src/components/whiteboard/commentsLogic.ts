@@ -162,3 +162,27 @@ export function placeOnElement(elements: readonly PlaceElement[], id: string): C
   const [x, y, w] = elementBox(el);
   return { x: x + w, y, elementId: el.id, ox: x + w - el.x, oy: y - el.y };
 }
+
+/** Excalidraw's active tool, the little of it the Comment tool reads. */
+export interface ToolState { type: string; customType?: string | null }
+
+/** The Comment tool's id inside Excalidraw's own tool state (one tool on at a time). */
+export const COMMENT_TOOL = 'comment';
+export const isCommentTool = (t: ToolState | null | undefined): boolean => t?.type === 'custom' && t.customType === COMMENT_TOOL;
+
+/**
+ * The tool to go back to when the Comment tool closes on its own (Esc, C, its button again): the
+ * one that was on before it, unless that was a custom tool or the image tool (handed back, it
+ * would open the file picker again): then the select tool.
+ */
+export function toolBefore(t: ToolState | null | undefined): { type: string } {
+  return !t || t.type === 'custom' || t.type === 'image' ? { type: 'selection' } : { type: t.type };
+}
+
+/**
+ * Whether Excalidraw left the Comment tool (another tool's button or shortcut): only after the
+ * tool was seen on, so a change that arrives before the switch lands never closes it.
+ */
+export function leftCommentTool(seen: boolean, t: ToolState | null | undefined): boolean {
+  return seen && !!t && !isCommentTool(t);
+}
