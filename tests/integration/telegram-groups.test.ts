@@ -21,6 +21,9 @@ import { readBinding, readRoom, scopeOfContextRoot, withKeptGroups, writeBinding
 import { parseTelegramPrefix, type ButtonRecord } from '../../src/lib/telegram/contract.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import type { ClaudeExecOptions, ClaudeExecution } from '../../src/lib/automations/runner.js';
+import { _resetAccessMemory, writeAccess } from '../../src/lib/access/profiles.js';
+import type { EgressResult, ScopeResult } from '../../src/lib/access/judge.js';
+import type { AccessJudge } from '../../src/server/access/judge-run.js';
 
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const BOT = 'acme_super_bot';
@@ -35,6 +38,23 @@ let home: string; let project: string; let root: string; let tg: FakeTelegram; l
 let answers: unknown[];
 let calls: { args: string[]; opts: ClaudeExecOptions }[];
 let gate: Promise<void> | null;
+
+/** The two access judges (slack-izin-profili D10), stubbed: what they say next, and every ask. */
+let scopeSays: ScopeResult;
+let egressSays: EgressResult;
+let judgeAsks: { judge: 'scope' | 'egress'; ask: unknown }[];
+const stubJudge: AccessJudge = {
+  scope: async (a) => { judgeAsks.push({ judge: 'scope', ask: a }); return scopeSays; },
+  egress: async (a) => { judgeAsks.push({ judge: 'egress', ask: a }); return egressSays; },
+};
+
+/** A member the owner allowed, with a line that covers what the tests ask (criterion 1 fixture:
+ *  member-requester tests keep every assertion and only gain this). */
+function allow(id: number, name = 'Can', line = 'ürün ve ekip işleri'): void {
+  const scope = scopeOfContextRoot(root);
+  writeAccess(scope, { op: 'seen', person: `tg:${id}`, label: name, carrier: 'telegram', where: 'Ürün ekibi' }, { owner: false, via: 'observed' }, home);
+  expect(writeAccess(scope, { op: 'add-line', person: `tg:${id}`, kind: 'grant', text: line }, { owner: true, via: 'page' }, home).ok).toBe(true);
+}
 
 const drained = () => new Promise((r) => setTimeout(r, 40));
 const quiet = () => new Promise((r) => setTimeout(r, 80));
@@ -118,17 +138,23 @@ beforeEach(async () => {
   tg = new FakeTelegram();
   tg.addBot(TOKEN, BOT);
   answers = []; calls = []; gate = null;
+  scopeSays = { kind: 'info', topic: 'ürün işleri', verdict: 'inside' };
+  egressSays = { pass: true, why: '' };
+  judgeAsks = [];
+  _resetAccessMemory();
   hub = new TelegramHub({
     home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {},
     vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300,
   });
   rooms = wireTelegramRooms(hub, {
     exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}),
-    cli: { execPath: process.execPath, entry: join(project, 'cli.js') },
+    cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge: stubJudge,
   });
   await hub.start();
   await superOn();
   await bindBot();
+  allow(CAN);
+  allow(5151, 'Ece');
 });
 afterEach(async () => {
   await hub.stop();
@@ -225,12 +251,33 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     const user = calls[0].args[calls[0].args.indexOf('-p') + 1];
     expect(user).toContain('Can: @acme_super_bot yeni ekran ne durumda?');
     expect(user).not.toContain('hava güzel');
-    // The room's own conversation is kept and resumed next time.
-    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).sessionId).toBe(ROOM_SID);
+    // The PERSON's own conversation in this room is kept and resumed next time (G3a): never a
+    // session shared by the room.
+    const rec = readRoom(scopeOfContextRoot(root), 'super', GROUP, home);
+    expect(rec.sessions).toEqual({ [`tg:${CAN}`]: ROOM_SID });
+    expect(rec.sessionId).toBeNull();
     answers.push({ say: 'Evet.' });
     tg.push(TOKEN, groupMsg(CAN, 'emin misin?', { at: true }));
     await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 5000 });
     expect(calls[1].args.slice(calls[1].args.indexOf('--resume'), calls[1].args.indexOf('--resume') + 2)).toEqual(['--resume', ROOM_SID]);
+    // The answer passed the egress judge against Can's own lines.
+    expect(judgeAsks.filter((j) => j.judge === 'egress')).toHaveLength(2);
+  });
+
+  it('asked twin: a NEW person\'s first mention runs no room turn; the room hears only that the owner is asked, and one access card reaches him', async () => {
+    answers.push({ say: 'Yeni ekran tasarımda, bu hafta bitiyor.' });
+    tg.push(TOKEN, groupMsg(9090, 'yeni ekran ne durumda?', { at: true }));
+    await vi.waitFor(() => expect(groupTexts().filter((t) => t.endsWith(' soruyorum.'))).toHaveLength(1), { timeout: 5000 });
+    await quiet();
+    expect(calls).toEqual([]);
+    expect(groupTexts()).not.toContain('Yeni ekran tasarımda, bu hafta bitiyor.');
+    const card = lastCard();
+    expect(Number(card.params.chat_id)).toBe(OWNER);
+    expect(String(card.params.text)).toContain('yeni ekran ne durumda?');
+    const labels = (card.params.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text);
+    expect(labels.some((l) => l.startsWith('Bu konuda hep cevap ver'))).toBe(true);
+    expect(labels).toEqual(expect.arrayContaining(['Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']));
+    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).sessions).toBeUndefined();
   });
 
   it('a reply to the bot is addressed; the group never gets a button, a file or a picture', async () => {
@@ -262,22 +309,50 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     expect(commandHook).not.toHaveBeenCalled();
   });
 
-  it('two mentions during one turn become ONE next turn, in order (D9)', async () => {
+  it('mentions during one turn wait for it; each PERSON\'s become their own next turn, in order, with their own session (D9, G3a)', async () => {
+    let open!: () => void;
+    gate = new Promise((r) => { open = r; });
+    answers.push({ say: 'Bir.' }, { say: 'İki.' }, { say: 'Üç.' });
+    tg.push(TOKEN, groupMsg(CAN, 'ilk soru', { at: true }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 5000 });
+    tg.push(TOKEN, groupMsg(CAN, 'ikinci soru', { at: true }));
+    tg.push(TOKEN, groupMsg(5151, 'üçüncü soru', { at: true }));
+    tg.push(TOKEN, groupMsg(CAN, 'dördüncü soru', { at: true }));
+    await quiet();
+    expect(calls).toHaveLength(1);
+    gate = null;
+    open();
+    await vi.waitFor(() => expect(calls).toHaveLength(3), { timeout: 5000 });
+    const userOf = (i: number) => calls[i].args[calls[i].args.indexOf('-p') + 1];
+    // Can's two waiting mentions are ONE turn, in order; Ece's is her own turn, with none of Can's words.
+    expect(userOf(1).indexOf('ikinci soru')).toBeGreaterThan(-1);
+    expect(userOf(1).indexOf('dördüncü soru')).toBeGreaterThan(userOf(1).indexOf('ikinci soru'));
+    expect(userOf(1)).not.toContain('üçüncü soru');
+    expect(userOf(2)).toContain('üçüncü soru');
+    expect(userOf(2)).not.toMatch(/ilk soru|ikinci soru|dördüncü soru|Bir\./);
+    // Can resumes his own conversation; Ece starts her own.
+    expect(calls[1].args).toContain('--resume');
+    expect(calls[2].args).not.toContain('--resume');
+    await vi.waitFor(() => expect(groupTexts()).toContain('Üç.'), { timeout: 5000 });
+  });
+
+  it('asked twin: a new person\'s mention during a member\'s turn is never folded into it; it waits on the owner\'s card', async () => {
     let open!: () => void;
     gate = new Promise((r) => { open = r; });
     answers.push({ say: 'Bir.' }, { say: 'İki.' });
     tg.push(TOKEN, groupMsg(CAN, 'ilk soru', { at: true }));
     await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 5000 });
+    tg.push(TOKEN, groupMsg(9090, 'yabancı soru', { at: true }));
     tg.push(TOKEN, groupMsg(CAN, 'ikinci soru', { at: true }));
-    tg.push(TOKEN, groupMsg(5151, 'üçüncü soru', { at: true }));
     await quiet();
-    expect(calls).toHaveLength(1);
     gate = null;
     open();
     await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 5000 });
-    const user = calls[1].args[calls[1].args.indexOf('-p') + 1];
-    expect(user.indexOf('ikinci soru')).toBeGreaterThan(-1);
-    expect(user.indexOf('üçüncü soru')).toBeGreaterThan(user.indexOf('ikinci soru'));
+    await vi.waitFor(() => expect(groupTexts().filter((t) => t.endsWith(' soruyorum.'))).toHaveLength(1), { timeout: 5000 });
+    await quiet();
+    expect(calls).toHaveLength(2);
+    for (const c of calls) expect(c.args.join(' ')).not.toContain('yabancı soru');
+    expect(String(lastCard().params.text)).toContain('yabancı soru');
   });
 
   it('anything but the schema answer tells the group it could not answer, and makes no request', async () => {
@@ -666,7 +741,7 @@ describe('member bots (D10, criterion 10)', () => {
     });
     wireTelegramRooms(mhub, {
       exec: (args, opts) => { mcalls.push({ args, opts }); return fakeExec(args, opts); },
-      brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') },
+      brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge: stubJudge,
     });
     await mhub.start();
     const start = await mhub.beginPairing({ scope: scopeOfContextRoot(root), target: SLUG, token: MTOKEN, projectName: 'acme', contextRoot: root });

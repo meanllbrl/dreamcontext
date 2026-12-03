@@ -94,26 +94,37 @@ describe('a group is reached only through sendRoom (G4)', () => {
     expect(body.indexOf('sendVoice')).toBeLessThan(fileAt);
     expect(body.indexOf('sendPhoto')).toBeGreaterThan(fileAt);
     expect(body.indexOf('sendDocument')).toBeGreaterThan(fileAt);
-    // A voice and a file reach a group only as an approved request's result (`say`), never from a
-    // room turn, a fixed line or the group branch.
-    const runner = readFileSync(join(REPO, 'src/server/telegram/room-agent.ts'), 'utf8');
-    const say = bodyOf(runner, '  async say(');
-    const speak = bodyOf(runner, '  private async speakTo(');
+    // A voice and a file reach a group only through the Telegram carrier's own `file`/`voice`, and
+    // the carrier-free runner calls those only for an approved request's result (`say`, its spoken
+    // summary) or the owner's Gönder on a draft card: never from a room turn, a fixed line or the
+    // group branch (slack-izin-profili G1/G1b).
+    const carrier = readFileSync(join(REPO, 'src/server/telegram/room-carrier.ts'), 'utf8');
     for (const kind of ["'room-voice'", "'room-file'"]) {
-      for (const m of runner.matchAll(new RegExp(kind, 'g'))) {
-        const at = m.index!;
-        expect((at > say.start && at < say.end) || (at > speak.start && at < speak.end), `${kind} at ${at}`).toBe(true);
-      }
+      const at = [...carrier.matchAll(new RegExp(kind, 'g'))].map((m) => m.index!);
+      expect(at.length, kind).toBe(1);
+      const lineStart = carrier.lastIndexOf('\n', at[0]) + 1;
+      expect(carrier.slice(lineStart, at[0])).toMatch(kind === "'room-voice'" ? /^\s+voice: \(v\) => hub\.sendRoom\(/ : /^\s+file: \(f\) => hub\.sendRoom\(/);
       expect(hub.slice(0, start).includes(kind) || hub.slice(end).includes(kind), kind).toBe(false);
     }
-    // Called from the group branch, the room runner and the bind confirm only.
+    const runner = readFileSync(join(REPO, 'src/server/rooms/runner.ts'), 'utf8');
+    const say = bodyOf(runner, '  async say(');
+    const speak = bodyOf(runner, '  private async speakTo(');
+    const fileTo = bodyOf(runner, '  private async fileTo(');
+    const draft = bodyOf(runner, '  private async sendDraft(');
+    const inside = (at: number, ...b: { start: number; end: number }[]) => b.some((x) => at > x.start && at < x.end);
+    for (const m of runner.matchAll(/\bc\.voice\(/g)) expect(inside(m.index!, speak), `c.voice at ${m.index}`).toBe(true);
+    for (const m of runner.matchAll(/\bc\.file\(/g)) expect(inside(m.index!, fileTo), `c.file at ${m.index}`).toBe(true);
+    for (const m of runner.matchAll(/this\.speakTo\(|this\.fileTo\(/g)) expect(inside(m.index!, say, draft), `${m[0]} at ${m.index}`).toBe(true);
+    // Called from the group branch, the bind confirm and the Telegram carrier only.
     const callers = sources().filter((s) => s.text.includes('sendRoom(')).map((s) => relative(REPO, join(REPO, s.rel))).sort();
-    expect(callers).toEqual(['src/server/telegram/hub.ts', 'src/server/telegram/room-agent.ts']);
+    expect(callers).toEqual(['src/server/telegram/hub.ts', 'src/server/telegram/room-carrier.ts']);
   });
 
   it('the room runner never calls the transport itself', () => {
-    const room = readFileSync(join(REPO, 'src/server/telegram/room-agent.ts'), 'utf8');
-    expect(room).not.toMatch(new RegExp(`\\.(${METHODS.join('|')})\\(`));
-    expect(room).not.toMatch(/\.call\('send/);
+    for (const f of ['src/server/telegram/room-agent.ts', 'src/server/telegram/room-carrier.ts', 'src/server/rooms/runner.ts', 'src/server/rooms/carrier.ts']) {
+      const room = readFileSync(join(REPO, f), 'utf8');
+      expect(room, f).not.toMatch(new RegExp(`\\.(${METHODS.join('|')})\\(`));
+      expect(room, f).not.toMatch(/\.call\('send|\.upload\(/);
+    }
   });
 });
