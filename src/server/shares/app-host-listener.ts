@@ -152,7 +152,9 @@ const header = (req: IncomingMessage, name: string): string | undefined => {
  * A top-level navigation, any method: `Sec-Fetch-Mode: navigate` with `Sec-Fetch-Dest: document`,
  * or `empty` when our own service worker (`/__share/sw.js`, Z4) forwards it with fetch(): measured
  * in Chromium and WebKit, a forwarded navigation keeps mode `navigate` and drops its destination
- * to `empty`. Page script cannot send mode `navigate`, and a frame's navigation says `iframe`.
+ * to `empty`. Page script cannot send mode `navigate`. A frame's own navigation says `iframe`, but once
+ * the worker controls the page it forwards frame navigations too (also `empty`), so for those pages
+ * Z1 rests on this: no door page reachable without a secret (`/k/<token>`, `?i=`, `?link=`) holds one.
  */
 export function isNavigation(req: IncomingMessage): boolean {
   const dest = header(req, 'sec-fetch-dest');

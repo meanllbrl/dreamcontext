@@ -221,7 +221,8 @@ describe('Z1, Z4 and the App answer\'s COOP', () => {
     const post = await send({ host: a.h, path: '/__share/install', method: 'POST', headers: { ...fwd, origin: a.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: 'i=nosuchticket&s=1' });
     expect(post.status).toBe(303);
     expect(post.headers.location).toBe('/__share/open-once');
-    // Still no door for a fetch() or a frame.
+    // Still no door for a fetch(), nor for a frame the browser loads itself (a worker-forwarded frame
+    // navigation arrives as dest empty and is let through: see isNavigation for why that holds no secret).
     expect((await send({ host: a.h, path: `/k/${a.token}`, headers: { ...FETCH() } })).status).toBe(403);
     expect((await send({ host: a.h, path: `/k/${a.token}`, headers: { ...fwd, 'sec-fetch-dest': 'iframe' } })).status).toBe(403);
   });
