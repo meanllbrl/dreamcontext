@@ -704,13 +704,40 @@
 .widget-sheet__dot--ok { background: var(--color-success); }
 .widget-sheet__dot--bad { background: var(--color-error); }
 .widget-sheet__dot--busy { background: var(--color-warning); }
-.widget-sheet__figure { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-.widget-sheet__figure figcaption { margin: 0; }
-.widget-sheet__preview { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-secondary); font-size: var(--font-size-sm); max-width: calc(var(--space-6) * 14); }
-.widget-sheet__ptitle { font-size: var(--font-size-xs); color: var(--color-text-secondary); font-weight: var(--font-weight-semibold); }
-.widget-sheet__big { font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); }
-.widget-sheet__row { display: flex; justify-content: space-between; gap: var(--space-3); }
-.widget-sheet__row > span:first-child { color: var(--color-text-secondary); }
+/* One card per widget (widget-coklu-gorsel C4, approved drawing app-sheet.png). */
+.widget-sheet__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.widget-row { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-elevated); }
+.widget-row--pending { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.widget-row .app-card__note { margin: 0; }
+.widget-row .app-card__note--warn { background: var(--color-warning-subtle); color: var(--color-warning-ink); }
+.widget-row__head { display: flex; align-items: center; gap: var(--space-3); }
+.widget-row__icon { flex: none; width: 32px; height: 32px; border-radius: var(--radius-md); display: grid; place-items: center; background: var(--color-accent-soft); color: var(--color-accent); font-weight: var(--font-weight-semibold); font-size: var(--font-size-sm); }
+.widget-row__name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0; font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.widget-row__pending { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: flex-start; }
+.widget-row__consent { flex: 1 1 200px; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--font-size-sm); }
+.widget-row__consent p { margin: 0; }
+.widget-row__actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.widget-sheet__foot { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; width: 100%; }
+.widget-sheet__foot > span { flex: 1 1 200px; font-size: var(--font-size-sm); }
+/* What the phone draws, small (phone-script.ts drawBlocks). */
+.widget-prev { flex: 0 1 224px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-bg-elevated); border: 1px solid var(--color-border); font-size: var(--font-size-xs); color: var(--color-text); }
+.widget-prev__title { font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.widget-prev__big { font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); }
+.widget-prev__row { display: flex; justify-content: space-between; gap: var(--space-3); }
+.widget-prev__row > span:first-child { color: var(--color-text-secondary); }
+.widget-prev__ring { display: flex; align-items: center; gap: var(--space-2); }
+.widget-prev__bar { display: flex; flex-direction: column; gap: var(--space-1); }
+.widget-prev__barhead { display: flex; justify-content: space-between; gap: var(--space-2); }
+.widget-prev__track { height: 6px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }
+.widget-prev__track > span { display: block; height: 100%; border-radius: 3px; background: currentColor; }
+.widget-prev__spark { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.widget-prev__spark svg { width: 100%; height: 36px; display: block; }
+.widget-prev__spark figcaption { margin: 0; }
+.widget-prev__dots { display: flex; flex-direction: column; gap: var(--space-1); }
+.widget-prev__dotrow { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.widget-prev__dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; }
+.widget-prev__dot--on { background: currentColor; }
+.widget-prev__img { width: 100%; max-height: 96px; object-fit: cover; border-radius: var(--radius-md); }
 .widget-tone--ok { color: var(--color-success-ink); }
 .widget-tone--warn { color: var(--color-warning-ink); }
 .widget-tone--bad { color: var(--color-error-ink); }

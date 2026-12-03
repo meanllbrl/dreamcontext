@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
- * An App's phone widget sheet, end to end on this Mac (telefon-widget W2). A scratch HOME holds
- * one project with one fictional app (Hava Notu) whose manifest declares a widget tool answering
- * a WidgetDoc. The API runs from source with the desktop flag and an owner key; the page gets the
- * key from a stand-in shell, so "Show on my phone" and the QR go through the real owner routes.
+ * An App's phone widgets sheet, end to end on this Mac (widget-coklu-gorsel AC8). A scratch HOME
+ * holds one project with one fictional app (Gün Defteri) declaring three widgets on one tool with
+ * a `gorunum` input: bugun (ring, bar, spark), kilo (spark, big, rows) and notlar (a too-long
+ * label and a 50-point spark: two warnings). The API runs from source with the desktop flag and an
+ * owner key; the page gets the key from a stand-in shell, so "Send to phone" and the QR go
+ * through the real owner routes.
  *
- *   app page → Phone widget: off (toggle only)
- *   Show on my phone → the address opens (starting) → on: preview of the App's doc, steps, QR button
- *   Show QR for the phone → a one-time QR; the phone page behind it answers with the script
- *   toggle off → the sheet folds back, `apps widget status` says off
+ *   1440: three cards, all off → bugun on: its preview (ring, bar, spark) + Send to phone → on
+ *         → notlar on (warnings line) → kilo on → kilo's declaration changes (changed note)
+ *         → QR → the phone's one-time page lists the widgets
+ *   390:  the same sheet; kilo's changed note → preview → Send → on; bugun off
  *
  *   dreamcontext builder heavy -- node scripts/verify/apps-widget.mjs [--out <dir>]
  */
@@ -60,19 +62,31 @@ async function waitFor(url, proc, ms = 90_000) {
   throw new Error(`no answer from ${url}`);
 }
 
+const SLUG = 'gun-defteri';
 dc('vaults', 'add', 'proj', proj);
-const made = dc('apps', 'new', 'hava-notu', '--name', 'Hava Notu');
+const made = dc('apps', 'new', SLUG, '--name', 'Gün Defteri');
 if (made.status !== 0) throw new Error(`apps new: ${made.stdout}${made.stderr}`);
-const appRoot = join(`${proj}-apps`, 'hava-notu');
-const m = JSON.parse(readFileSync(join(appRoot, 'dreamcontext-app.json'), 'utf-8'));
-m.actions.push({ id: 'widget', title: 'Phone widget summary', method: 'GET', path: '/api/widget', does: 'The short summary the phone widget shows.' });
-m.widget = { tool: 'widget', every: 15 };
-writeFileSync(join(appRoot, 'dreamcontext-app.json'), JSON.stringify(m, null, 2));
-const DOC = { v: 1, title: 'Hava Notu', big: { value: '18°', label: 'İzmir', sub: 'parçalı bulutlu', tone: 'accent' }, status: { text: 'Yağmur yok', tone: 'ok' }, rows: [{ label: 'Yarın', value: '21° güneşli' }, { label: 'Rüzgâr', value: '12 km/s', tone: 'muted' }, { label: 'Nem', value: '%64' }] };
-const server = readFileSync(join(appRoot, 'server.mjs'), 'utf-8').replace("dc.actions(['hello']);", "dc.actions(['hello', 'widget']);").replace("  'GET /api/hello': async (_req, res) => {", `  'GET /api/widget': async (_req, res) => {\n    res.writeHead(200, { 'content-type': 'application/json' });\n    res.end(${JSON.stringify(JSON.stringify(DOC))});\n  },\n  'GET /api/hello': async (_req, res) => {`);
+const appRoot = join(`${proj}-apps`, SLUG);
+const manifestFile = join(appRoot, 'dreamcontext-app.json');
+const m = JSON.parse(readFileSync(manifestFile, 'utf-8'));
+m.actions.push({ id: 'widget', title: 'Phone widget summary', method: 'GET', path: '/api/widget', does: 'The short summary each phone widget shows.', params: { gorunum: { type: 'enum', choices: ['bugun', 'kilo', 'notlar', 'kilo-hafta'], required: true } } });
+m.widgets = [
+  { id: 'bugun', title: 'Bugün', tool: 'widget', params: { gorunum: 'bugun' }, every: 15, sizes: ['small', 'medium', 'large'] },
+  { id: 'kilo', title: 'Kilo', tool: 'widget', params: { gorunum: 'kilo' }, every: 60, sizes: ['medium', 'large'] },
+  { id: 'notlar', title: 'Notlar', tool: 'widget', params: { gorunum: 'notlar' }, every: 30, sizes: ['medium', 'large'] },
+];
+writeFileSync(manifestFile, JSON.stringify(m, null, 2));
+const KILO = [80.1, 79.9, 80, 79.6, 79.7, 79.2, 79.1, 78.9, 79, 78.8, 78.6, 78.7, 78.5, 78.4];
+const DOCS = {
+  bugun: { v: 1, title: 'Bugün', big: { value: '6.400', label: 'adım', tone: 'accent' }, rows: [{ label: 'Kalori', value: '1.450 kcal' }, { label: 'Su', value: '1,5 L', tone: 'ok' }], blocks: [{ type: 'ring', value: 6400, max: 10000, label: 'Adım' }, { type: 'bar', value: 1450, max: 2200, label: 'Kalori', unit: 'kcal', tone: 'warn' }, { type: 'spark', points: [3, 5, 4, 6, 7, 5, 8, 6, 7, 9], label: 'son 10 gün' }] },
+  kilo: { v: 1, title: 'Kilo', big: { value: '78,4', label: '7 gün ortalaması', sub: 'kg' }, rows: [{ label: 'Haftalık', value: '−0,4 kg', tone: 'ok' }, { label: 'Hedef', value: '75 kg' }], blocks: [{ type: 'spark', points: KILO, tone: 'ok', label: 'son 14 gün' }] },
+  notlar: { v: 1, title: 'Notlar', big: { value: '3', label: 'açık not' }, rows: [{ label: 'Pazartesi akşamı spor salonuna gitmeyi unutma', value: 'bugün' }], blocks: [{ type: 'spark', points: Array.from({ length: 50 }, (_, i) => i % 7) }] },
+};
+DOCS['kilo-hafta'] = { ...DOCS.kilo, title: 'Kilo · hafta' };
+const server = readFileSync(join(appRoot, 'server.mjs'), 'utf-8').replace("dc.actions(['hello']);", "dc.actions(['hello', 'widget']);").replace("  'GET /api/hello': async (_req, res) => {", `  'GET /api/widget': async (req, res) => {\n    const DOCS = ${JSON.stringify(DOCS)};\n    const g = new URL(req.url, 'http://x').searchParams.get('gorunum');\n    res.writeHead(DOCS[g] ? 200 : 400, { 'content-type': 'application/json' });\n    res.end(JSON.stringify(DOCS[g] ?? { error: 'gorunum' }));\n  },\n  'GET /api/hello': async (_req, res) => {`);
 check(server.includes('/api/widget') && server.includes("'widget']"), 'the scaffold server changed: no GET /api/hello or dc.actions to extend');
 writeFileSync(join(appRoot, 'server.mjs'), server);
-const valid = dc('apps', 'validate', 'hava-notu');
+const valid = dc('apps', 'validate', SLUG);
 check(valid.status === 0, `apps validate: ${valid.stdout}${valid.stderr}`.slice(0, 300));
 
 const apiPort = await freePort();
@@ -84,7 +98,20 @@ procs.push(api);
 api.stdin.write(`${KEY}\n`);
 const SHELL = `window.__TAURI_INTERNALS__ = { invoke: async (cmd) => (cmd === 'owner_key' ? ${JSON.stringify(KEY)} : cmd === 'confirm_dialog' ? true : null), transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };`;
 const NOISE = /\/@vite\/|\/__vite_ping|favicon\.ico|\/api\/.*\/ws\b|\/api\/apps\/[^/]+\/icon/;
-const status = () => fetch(`http://127.0.0.1:${apiPort}/api/apps/hava-notu/widget?vault=proj`).then((r) => r.json()).catch(() => null);
+const status = () => fetch(`http://127.0.0.1:${apiPort}/api/apps/${SLUG}/widget?vault=proj`).then((r) => r.json()).catch(() => null);
+const rowOf = (st, id) => st?.widgets?.find((w) => w.id === id) ?? null;
+/** Until the server says the widget is `state` (and, when on, has been read once). */
+async function until(id, state, ms = 60_000) {
+  const end = Date.now() + ms;
+  let st = null;
+  while (Date.now() < end) {
+    st = await status();
+    const r = rowOf(st, id);
+    if (r?.state === state && (state !== 'on' || r.lastAt || r.error)) return st;
+    await new Promise((x) => setTimeout(x, 800));
+  }
+  return st;
+}
 
 let browser;
 let tunnelUp = false;
@@ -123,93 +150,138 @@ try {
     }
     await page.locator('.app-tile').first().waitFor({ state: 'visible', timeout: 10_000 });
     const appPage = page.locator('.share-sheet--page').last();
-    await page.locator('.app-tile').filter({ hasText: 'Hava Notu' }).first().locator('.app-tile__open').click();
+    await page.locator('.app-tile').filter({ hasText: 'Gün Defteri' }).first().locator('.app-tile__open').click();
     await appPage.waitFor({ state: 'visible', timeout: 10_000 });
     const shot = async (name) => { await page.screenshot({ path: join(SHOTS, `${name}-${w}.png`) }); };
 
-    step(`${w}: open the Phone widget sheet (off)`);
-    await appPage.getByRole('button', { name: 'Phone widget', exact: true }).click();
+    step(`${w}: open the Phone widgets sheet`);
+    await appPage.getByRole('button', { name: 'Phone widgets (3)', exact: true }).click();
     const sheet = page.locator('.share-sheet').last();
-    const toggle = sheet.locator('.share-check input[type=checkbox]');
-    await toggle.waitFor({ state: 'visible', timeout: 10_000 });
-    check(!(await toggle.isChecked()), `${w}: the widget starts on`);
-    check(!(await appPage.getByText('the app does not serve them all').isVisible()), `${w}: the app page says the widget tool is not served`);
+    const card = (title) => sheet.locator('.widget-row').filter({ has: page.locator('.widget-row__name strong', { hasText: new RegExp(`^${title}$`) }) });
+    const toggleOf = (title) => card(title).locator('input[role=switch]');
+    await sheet.locator('.widget-row').first().waitFor({ state: 'visible', timeout: 10_000 });
     await page.waitForTimeout(400); // the sheet's open motion
-    check(await sheet.getByText('Show on my phone').isVisible(), `${w}: no "Show on my phone"`);
-    check(await sheet.getByText('Refreshes every 15 minutes', { exact: false }).isVisible(), `${w}: no refresh cadence line`);
-    await shot('1-off');
+    check((await sheet.locator('.widget-row').count()) === 3, `${w}: ${await sheet.locator('.widget-row').count()} widget cards, want 3`);
+    check(await card('Bugün').getByText('small, medium, large · 15 min').isVisible(), `${w}: Bugün's sizes · every line is missing`);
+    check(await sheet.getByText('The phone installs one script', { exact: false }).isVisible(), `${w}: no lede`);
 
-    step(`${w}: turn it on`);
-    const onDone = page.waitForResponse((r) => /\/apps\/hava-notu\/widget(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 20_000 });
-    await toggle.click();
-    const onRes = await onDone.catch(() => null);
-    check(onRes?.ok(), `${w}: turning on answered ${onRes?.status()}`);
-    await page.waitForTimeout(700);
-    await shot('2-starting');
-    // The address and the first App read: up to 60 s for a fresh quick tunnel.
-    const end = Date.now() + 60_000;
-    let st = null;
-    while (Date.now() < end) { st = await status(); if (st?.address?.state === 'on' && st?.doc) break; if (st?.address?.state === 'error') break; await page.waitForTimeout(1000); }
-    step(`${w}: address ${st?.address?.state} ${st?.address?.error ?? ''}, doc ${st?.doc ? 'yes' : 'no'}, error ${st?.error?.code ?? 'none'}`);
-    await page.waitForTimeout(5500); // the sheet's own poll catches up
-    check(!!st?.doc, `${w}: the App's widget doc never arrived (${JSON.stringify(st?.error ?? null)})`);
-    if (st?.doc) {
-      check(await sheet.locator('.widget-sheet__preview').getByText('18°').isVisible(), `${w}: the preview does not show the big value`);
-      check(await sheet.locator('.widget-sheet__preview').getByText('İzmir · parçalı bulutlu').isVisible(), `${w}: the preview loses Turkish in label · sub`);
-    }
-    tunnelUp = st?.address?.state === 'on';
-    // With cloudflared on this Mac a closed address means the phone path went untested: red.
-    check(tunnelUp || !cf, `${w}: the phone address did not open (${st?.address?.state} ${st?.address?.error ?? ''}), the phone path is untested`);
-    await shot('3-on');
+    /** Turn a widget on the owner's way: the switch shows its preview, "Send to phone" consents. */
+    const sendOn = async (title, id, { preview } = {}) => {
+      const pv = page.waitForResponse((r) => r.url().includes('/widget/preview'), { timeout: 30_000 });
+      if (preview) await preview(); else await toggleOf(title).click();
+      const pr = await pv.catch(() => null);
+      check(pr?.ok(), `${w}: ${id} preview answered ${pr?.status()}`);
+      await card(title).locator('.widget-prev').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
+      check(await card(title).locator('.widget-prev').isVisible(), `${w}: ${id} has no preview before Send`);
+      check(await card(title).getByText('anyone who sees the unlocked phone sees it', { exact: false }).isVisible(), `${w}: ${id} preview has no consent text`);
+      const shotName = `2-${id}-preview`;
+      await card(title).scrollIntoViewIfNeeded().catch(() => {});
+      await shot(shotName);
+      const cr = page.waitForResponse((r) => r.url().includes('/widget/consent'), { timeout: 30_000 });
+      await card(title).getByRole('button', { name: 'Send to phone' }).click();
+      const c = await cr.catch(() => null);
+      check(c?.ok(), `${w}: ${id} consent answered ${c?.status()}`);
+      const st = await until(id, 'on');
+      check(rowOf(st, id)?.state === 'on', `${w}: ${id} is ${rowOf(st, id)?.state} after Send`);
+      return st;
+    };
 
-    if (tunnelUp) {
-      step(`${w}: show the QR`);
-      const mint = page.waitForResponse((r) => r.url().includes('/widget/install') && r.request().method() === 'POST', { timeout: 20_000 });
-      await sheet.getByRole('button', { name: 'Show QR for the phone' }).click();
-      const mr = await mint.catch(() => null);
-      check(mr?.ok(), `${w}: QR mint answered ${mr?.status()}`);
-      const link = mr ? await mr.json().catch(() => null) : null;
-      await page.waitForTimeout(800);
-      check(await sheet.locator('.widget-sheet__qr').isVisible(), `${w}: no QR after the mint`);
-      check(await sheet.getByRole('button', { name: 'New QR' }).isVisible(), `${w}: no "New QR" beside the live QR`);
-      await sheet.locator('.widget-sheet__qr').scrollIntoViewIfNeeded().catch(() => {});
-      await shot('4-qr');
-      if (w === 'phone' && link?.url) {
-        step('the phone opens the one-time page over the tunnel');
-        const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
-        const pp = await phone.newPage();
-        let opened = false;
-        for (let i = 0; i < 10 && !opened; i++) {
-          const r = await pp.goto(link.url, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => null);
-          opened = !!r && r.ok();
-          if (!opened) await pp.waitForTimeout(3000);
+    if (w === 'desktop') {
+      check((await sheet.locator('input[role=switch]:checked').count()) === 0, `${w}: a widget starts on`);
+      await shot('1-off');
+
+      step(`${w}: bugun on (ring, bar, spark preview)`);
+      const pv = page.waitForResponse((r) => r.url().includes('/widget/preview'), { timeout: 30_000 });
+      await toggleOf('Bugün').click();
+      await pv.catch(() => null);
+      await card('Bugün').locator('.widget-prev').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
+      check(await card('Bugün').locator('.widget-prev__ring svg').isVisible(), `${w}: Bugün's preview has no ring`);
+      check(await card('Bugün').locator('.widget-prev__track').isVisible(), `${w}: Bugün's preview has no bar`);
+      check(await card('Bugün').locator('.widget-prev__spark svg').isVisible(), `${w}: Bugün's preview has no spark`);
+      await card('Bugün').getByRole('button', { name: 'Cancel' }).click();
+      check(!(await card('Bugün').locator('.widget-prev').isVisible()), `${w}: Cancel keeps the preview`);
+      check(rowOf(await status(), 'bugun')?.state === 'off', `${w}: a preview alone turned bugun on`);
+      let st = await sendOn('Bugün', 'bugun');
+
+      step(`${w}: notlar on (two warnings), kilo on`);
+      st = await sendOn('Notlar', 'notlar');
+      check((rowOf(st, 'notlar')?.warnings ?? []).length === 2, `${w}: notlar has ${JSON.stringify(rowOf(st, 'notlar')?.warnings)} warnings, want 2`);
+      st = await sendOn('Kilo', 'kilo');
+
+      step(`${w}: kilo's declaration changes`);
+      const m2 = JSON.parse(readFileSync(manifestFile, 'utf-8'));
+      m2.widgets[1].params = { gorunum: 'kilo-hafta' };
+      writeFileSync(manifestFile, JSON.stringify(m2, null, 2));
+      st = await until('kilo', 'changed', 20_000);
+      check(rowOf(st, 'kilo')?.state === 'changed', `${w}: kilo is ${rowOf(st, 'kilo')?.state} after its params changed, want changed`);
+      await page.waitForTimeout(5500); // the sheet's own poll catches up
+      check(await card('Kilo').getByText("This widget's definition changed", { exact: false }).isVisible(), `${w}: no changed note on Kilo`);
+      check(await card('Notlar').getByText('2 fields cut:', { exact: false }).isVisible(), `${w}: no warnings line on Notlar`);
+      check(await card('Bugün').locator('.widget-sheet__status').getByText('Last refreshed', { exact: false }).isVisible(), `${w}: no last-refresh line on Bugün`);
+      await sheet.locator('.widget-row').first().scrollIntoViewIfNeeded().catch(() => {});
+      await shot('3-states');
+
+      // The address and the first App read: up to 60 s for a fresh quick tunnel.
+      const end = Date.now() + 60_000;
+      while (Date.now() < end) { st = await status(); if (st?.address?.state === 'on' || st?.address?.state === 'error') break; await page.waitForTimeout(1000); }
+      tunnelUp = st?.address?.state === 'on';
+      // With cloudflared on this Mac a closed address means the phone path went untested: red.
+      check(tunnelUp || !cf, `${w}: the phone address did not open (${st?.address?.state} ${st?.address?.error ?? ''}), the phone path is untested`);
+      if (tunnelUp) {
+        step(`${w}: show the QR`);
+        await page.waitForTimeout(5500);
+        const mint = page.waitForResponse((r) => r.url().includes('/widget/install') && r.request().method() === 'POST', { timeout: 20_000 });
+        await sheet.getByRole('button', { name: 'Show QR for the phone' }).click();
+        const mr = await mint.catch(() => null);
+        check(mr?.ok(), `${w}: QR mint answered ${mr?.status()}`);
+        const link = mr ? await mr.json().catch(() => null) : null;
+        await page.waitForTimeout(800);
+        check(await sheet.locator('.widget-sheet__qr').isVisible(), `${w}: no QR after the mint`);
+        check(await sheet.getByText('Under Parameter write', { exact: false }).isVisible(), `${w}: no Parameter step with several widgets`);
+        await sheet.locator('.widget-sheet__qr').scrollIntoViewIfNeeded().catch(() => {});
+        await shot('4-qr');
+        if (link?.url) {
+          step('the phone opens the one-time page over the tunnel');
+          const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
+          const pp = await phone.newPage();
+          let opened = false;
+          for (let i = 0; i < 10 && !opened; i++) {
+            const r = await pp.goto(link.url, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => null);
+            opened = !!r && r.ok();
+            if (!opened) await pp.waitForTimeout(3000);
+          }
+          check(opened, 'the one-time page did not open over the tunnel');
+          if (opened) {
+            const body = await pp.content();
+            check(/Widget\.|ListWidget|Script\.setWidget/.test(body), 'the one-time page carries no Scriptable script');
+            check(body.includes('bugun') && body.includes('notlar'), 'the one-time page does not list the on widgets');
+            await pp.screenshot({ path: join(SHOTS, '5-phone-install-page.png'), fullPage: true });
+          }
+          await phone.close();
         }
-        check(opened, 'the one-time page did not open over the tunnel');
-        if (opened) {
-          const body = await pp.content();
-          check(/Widget\.|ListWidget|Script\.setWidget/.test(body), 'the one-time page carries no Scriptable script');
-          await pp.screenshot({ path: join(SHOTS, '5-phone-install-page.png'), fullPage: true });
-          const again = await fetch(link.url).catch(() => null);
-          check(!again || !again.ok, `the one-time page opened twice (${again?.status})`);
-          await page.waitForTimeout(6000);
-          check(!(await sheet.locator('.widget-sheet__qr').isVisible()), 'the used QR is still on the Mac screen');
-          await shot('6-after-phone');
-        }
-        await phone.close();
       }
-    }
+    } else {
+      step(`${w}: kilo's changed note → preview → Send`);
+      await page.waitForTimeout(400);
+      check(await card('Kilo').getByText("This widget's definition changed", { exact: false }).isVisible(), `${w}: no changed note on Kilo`);
+      await shot('3-states');
+      await sendOn('Kilo', 'kilo', { preview: () => card('Kilo').getByRole('button', { name: 'Send to phone' }).click() });
 
-    step(`${w}: turn it off`);
-    await sheet.locator('.share-check input[type=checkbox]').click();
-    await page.waitForTimeout(1500);
-    check(!(await sheet.locator('.widget-sheet__status').isVisible()), `${w}: the status line stays after off`);
-    const after = await status();
-    check(after && after.on === false, `${w}: the server still says on`);
-    await shot('7-off-again');
+      step(`${w}: bugun off`);
+      const off = page.waitForResponse((r) => /\/widget(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 20_000 });
+      await toggleOf('Bugün').click();
+      const o = await off.catch(() => null);
+      check(o?.ok(), `${w}: bugun off answered ${o?.status()}`);
+      const st = await until('bugun', 'off', 10_000);
+      check(rowOf(st, 'bugun')?.state === 'off', `${w}: the server still says bugun ${rowOf(st, 'bugun')?.state}`);
+      check(rowOf(st, 'notlar')?.state === 'on', `${w}: turning bugun off touched notlar (${rowOf(st, 'notlar')?.state})`);
+      await page.waitForTimeout(1200);
+      await shot('6-bugun-off');
+    }
     await context.close();
   }
-  const cli = dc('apps', 'widget', 'hava-notu', 'status');
-  step(`apps widget status: ${(cli.stdout || cli.stderr).trim().split('\n')[0]}`);
+  const cli = dc('apps', 'widget', SLUG, 'status');
+  step(`apps widget status: ${(cli.stdout || cli.stderr).trim().split('\n').slice(0, 4).join(' | ')}`);
 } catch (err) {
   findings.push(`could not finish: ${err instanceof Error ? err.message : err}`);
 } finally {

@@ -55,6 +55,8 @@ export interface AppRow {
   mcp?: Array<{ name: string; state: string; source: string | null; message?: string }>;
   /** It declares a phone widget (telefon-widget D7). */
   widget?: boolean;
+  /** How many phone widgets it declares (widget-coklu-gorsel C4). */
+  widgets?: number;
   /** On the phone only (app-sabit-pwa C5): this Mac can open it on its own permanent address. */
   phone?: { canOpen: boolean };
   /** Shared apps (src/server/routes/apps-share.ts `shareStatus`). */
@@ -421,7 +423,7 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
                 settingsLine={s?.can.find((c) => c.kind === 'settings')?.text ?? null} />
             )}
             {/* Phone widget (telefon-widget D7): only an App that declares one, only on this Mac's own window. */}
-            {!isMacPhoneSurface() && app.widget && <button type="button" className="app-card__stop" onClick={() => setSheet('widget')}>{t('widget.open')}</button>}
+            {!isMacPhoneSurface() && app.widget && <button type="button" className="app-card__stop" onClick={() => setSheet('widget')}>{(app.widgets ?? 1) > 1 ? t('widget.open').replace('{n}', String(app.widgets)) : t('widget.open.one')}</button>}
             {s?.category && <span className="app-chip">{s.category}</span>}
           </>
         ) : onPhone ? (
