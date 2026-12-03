@@ -30,6 +30,7 @@ import { CardFullscreenView } from './CardFullscreenView';
 import { SelectionScope } from '../chat/SelectionBar';
 import { cardTitle, stripTags } from './superTitles';
 import { tr } from '../../../lib/assignToAgent';
+import { cardGlyph } from '../../../lib/cardMention';
 import { BrandMark } from '../../brand/BrandMark';
 import { useTaskList } from '../../../hooks/useTasks';
 import { useWhiteboardList } from '../../../hooks/useWhiteboards';
@@ -2163,7 +2164,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         );
       })()}
       {plan.page && <PagePanelView panel={plan.page} jobs={todayJobs} waiting={todayWaiting}
-        tabs={ptabs} nameOf={tabName}
+        tabs={ptabs} nameOf={tabName} glyphOf={(tab) => cardGlyph(byId.get(tab.cards[0])?.kind)}
         onDetach={plan.page.switch ? undefined : detachTab}
         detached={Object.entries(detached).map(([key, d]) => ({ key, name: d.name }))} onBringBack={bringBack}
         side={pageSide} onSide={setPageSide}

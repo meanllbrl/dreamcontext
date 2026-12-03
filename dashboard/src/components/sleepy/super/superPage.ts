@@ -27,6 +27,8 @@ export const PAGE = {
   SWITCH: 52,
   /** The panel's tab row. */
   TABS: 48,
+  /** The read-only line under the tab row while a job's chat is shown ("Read only. Talk to Claude"). */
+  BAND: 32,
   /** The chat keeps at least this much beside an open panel. */
   CHAT_MIN: 440,
   /** The panel's share of the page while it shows a card (r4 frame: 640 of 1208). */
@@ -48,6 +50,8 @@ export interface PagePanel {
   rect: Rect;
   /** Its tab row (absent while it shows only Today and nothing else is open). */
   tabs?: Rect;
+  /** The read-only line under the tab row (a job's chat is shown): the body starts below it. */
+  band?: Rect;
   /** The cards with a tab, in order (presented, or the one side by side). */
   ids: string[];
   /** The card shown, or null = Today. */
@@ -185,7 +189,9 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
   // panel, go without.
   const tabsOn = !full && (oneColumn || panelW > 0);
   const top = oneColumn && !full ? PAGE.SWITCH : 0;
-  const bodyY = top + (tabsOn ? PAGE.TABS : 0);
+  // A job's chat is read-only here: a thin line says so above the body (option A, 3 Dec).
+  const bandOn = tabsOn && panelW > 0 && !browser && open !== null && items.find((i) => i.id === open)?.kind === 'chat';
+  const bodyY = top + (tabsOn ? PAGE.TABS : 0) + (bandOn ? PAGE.BAND : 0);
   let body: Rect = { x: panelX, y: bodyY, width: panelW, height: Math.max(0, H - bodyY) };
   let bar: Rect | undefined;
   let thumbs: Rect | undefined;
@@ -232,6 +238,7 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
   const panel: PagePanel = {
     rect: { x: panelX, y: top, width: panelW, height: Math.max(0, H - top) },
     ...(tabsOn ? { tabs: { x: panelX, y: top, width: panelW, height: PAGE.TABS } } : {}),
+    ...(bandOn ? { band: { x: panelX, y: top + PAGE.TABS, width: panelW, height: PAGE.BAND } } : {}),
     ids,
     open,
     switch: oneColumn && !full,
