@@ -1,0 +1,114 @@
+/* "Girişleri al" (plan chrome-cookie-aktar, approved drawing maket-a): a sheet over the Browser tab. */
+
+
+.bimport-scrim {
+  position: absolute; inset: 0; z-index: 20;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: var(--space-4) var(--space-3);
+  background: color-mix(in srgb, var(--color-text) 28%, transparent);
+  overflow-y: auto;
+  animation: bimport-fade 200ms ease-out;
+}
+/* Wait, done and fail wrap their lines in one block: it keeps the sheet's rhythm (title to line 12px). */
+.bimport-sheet > [data-testid] { display: flex; flex-direction: column; gap: var(--space-3); }
+.bimport-sheet {
+  width: 100%; max-width: 440px;
+  display: flex; flex-direction: column; gap: var(--space-3);
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
+  color: var(--color-text);
+  box-shadow: var(--shadow-xl);
+}
+.bimport-title { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); line-height: 1.2; }
+.bimport-sub { margin: calc(-1 * var(--space-1)) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.bimport-muted { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); line-height: 1.5; }
+.bimport-label { display: block; margin-bottom: var(--space-1); color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+
+.bimport-pickers { display: flex; gap: var(--space-3); }
+.bimport-field { flex: 1 1 0; min-width: 0; }
+.bimport-field--wide { flex: 1.6 1 0; }
+.bimport-field select,
+.bimport-search {
+  width: 100%; height: 36px; box-sizing: border-box;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-bg); color: var(--color-text);
+  font: inherit; font-size: var(--font-size-sm);
+}
+.bimport-search { border-radius: var(--radius-full); }
+.bimport-field select:focus-visible,
+.bimport-search:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 0; }
+
+.bimport-sites {
+  list-style: none; margin: 0; padding: 0;
+  max-height: 240px; overflow-y: auto;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.bimport-sites > li + li { border-top: 1px solid var(--color-border); }
+.bimport-sites > li.bimport-muted { padding: var(--space-3) var(--space-4); }
+.bimport-site { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-4); cursor: pointer; }
+.bimport-site input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--color-accent); }
+.bimport-site-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
+.bimport-site-meta { flex: none; color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+
+.bimport-note { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--font-size-sm); }
+.bimport-note span { color: var(--color-text-secondary); line-height: 1.5; }
+
+.bimport-imported ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.bimport-imported li { display: flex; align-items: center; gap: var(--space-1); min-height: 40px; padding: 0 var(--space-4); font-size: var(--font-size-sm); }
+.bimport-imported li + li { border-top: 1px solid var(--color-border); }
+.bimport-imported li:has(.bimport-remove-fail) { flex-wrap: wrap; padding-block: var(--space-2); }
+.bimport-remove-fail { flex: 1 0 100%; color: var(--color-error-ink, var(--color-error)); font-size: var(--font-size-xs); line-height: 1.5; }
+.bimport-sheet:focus { outline: none; }
+.bimport-imported-meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+
+.bimport-warning {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 24%, var(--color-border));
+  border-radius: var(--radius-md);
+  background: var(--color-accent-soft);
+  font-size: var(--font-size-sm); line-height: 1.5;
+}
+
+.bimport-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.bimport-btn {
+  height: 36px; padding: 0 var(--space-4);
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-bg); color: var(--color-text);
+  font: inherit; font-size: var(--font-size-sm); cursor: pointer;
+}
+.bimport-btn:hover:not(:disabled) { background: var(--color-bg-tertiary); }
+.bimport-btn--primary { border-color: transparent; background: var(--color-accent); color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
+.bimport-btn--primary:hover:not(:disabled) { background: var(--color-accent-strong); }
+.bimport-btn:disabled { opacity: 0.5; cursor: default; }
+.bimport-btn:focus-visible, .bimport-link:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.bimport-link { flex: none; padding: 0; border: 0; background: none; color: var(--color-accent-ink); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+.bimport-link:disabled { opacity: 0.5; cursor: default; }
+.bimport-foot { margin: 0; text-align: right; color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+
+.bimport-waitline { display: flex; align-items: center; gap: var(--space-3); margin: 0; font-size: var(--font-size-sm); }
+.bimport-spinner {
+  flex: none; width: 20px; height: 20px; box-sizing: border-box;
+  border: 2px solid var(--color-accent-soft); border-top-color: var(--color-accent); border-radius: 50%;
+  animation: bimport-spin 900ms linear infinite;
+}
+
+/* The address bar's key button and the Super empty state's link. */
+.panel-browser-import { flex: none; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-full); background: var(--color-bg-tertiary); color: var(--color-text); font: inherit; font-size: var(--font-size-xs); white-space: nowrap; cursor: pointer; }
+.panel-browser-import:hover:not(:disabled) { background: var(--color-bg-secondary); }
+.panel-browser-import:disabled { color: var(--color-text-tertiary); cursor: default; opacity: 0.6; }
+.panel-browser-import:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.panel-browser-import-link { padding: 0; border: 0; background: none; color: var(--color-accent-ink); font: inherit; cursor: pointer; }
+
+@keyframes bimport-spin { to { transform: rotate(360deg); } }
+@keyframes bimport-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .bimport-scrim { animation: none; }
+  .bimport-spinner { animation-duration: 2400ms; }
+}
+@media (max-width: 420px) {
+  .bimport-sheet { padding: var(--space-4); }
+  .bimport-pickers { flex-direction: column; gap: var(--space-2); }
+}
+.panel-browser-import-off { margin-top: var(--space-2); color: var(--color-text-secondary); font-size: var(--font-size-xs); }

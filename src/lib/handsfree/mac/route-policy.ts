@@ -337,6 +337,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/panel/v/:verb': deny(WINDOW),
   'GET /api/chat-panel/state': allow(`${CHAT}: one chat's panel (what its agent presented); side-effect free`),
   'POST /api/chat-panel/browser': deny('laptop-only: a chat\'s browser is driven from the Mac (the phone watches it)'),
+  'GET /api/browser-import/sources': deny('laptop-only: the owner\'s Chrome logins are brought in from the Mac app with its owner key (plan chrome-cookie-aktar G1)'),
+  'GET /api/browser-import/state': deny('laptop-only: the owner\'s Chrome logins are brought in from the Mac app with its owner key (plan chrome-cookie-aktar G1)'),
+  'POST /api/browser-import/sites': deny('laptop-only: the owner\'s Chrome logins are brought in from the Mac app with its owner key (plan chrome-cookie-aktar G1)'),
+  'POST /api/browser-import/import': deny('laptop-only: the owner\'s Chrome logins are brought in from the Mac app with its owner key (plan chrome-cookie-aktar G1)'),
+  'POST /api/browser-import/remove': deny('laptop-only: the owner\'s Chrome logins are brought in from the Mac app with its owner key (plan chrome-cookie-aktar G1)'),
   // The Super never reads past days through it: it has `super state`.
   'GET /api/super/agenda-day': deny(SUPER),
   'GET /api/super/agenda-days': deny(SUPER),

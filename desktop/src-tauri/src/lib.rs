@@ -25,6 +25,7 @@
 // of panicking — a Finder double-click must never silently abort.
 
 mod app_link;
+mod browser_import;
 #[cfg(target_os = "macos")]
 mod app_manifest;
 #[cfg(target_os = "macos")]
@@ -131,6 +132,7 @@ pub fn run() {
             telegram_confirm::start_telegram_creation,
             telegram_confirm::start_telegram_readopt,
             telegram_confirm::confirm_telegram_group,
+            browser_import::browser_import,
             html_snapshot::html_snapshot,
             app_link::take_app_link,
             splash::splash_done,

@@ -65,6 +65,7 @@ import { TaskStrip } from './TaskStrip';
 import { planPage, type PagePanel } from './superPage';
 import { PagePanelView } from './PagePanelView';
 import { PanelBrowser } from './PanelBrowser';
+import type { ImportTarget } from './BrowserImportSheet';
 import { readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
 import { useHasFrame } from '../chat/ChatSidePanel';
 import type { PanelBrowserAnswer } from './superApi';
@@ -173,6 +174,8 @@ export interface SuperSurfaceProps {
    * (`POST /api/chat-panel/browser`). Absent: the main Super's panel Chrome.
    */
   panelBrowserChat?: string;
+  /** A member page's own chat pin (plan chrome-cookie-aktar): "Girişleri al" writes into that chat's browser. Absent: the Super panel's Chrome. */
+  panelImportChat?: string;
   /** Inspect in the panel's Browser tab picked an element: a chip in the Super's composer. */
   onPickBrowserElement?: (pick: WebPick) => void;
   /** The main Super's chat holds a socket here (the browser's picture comes over it). */
@@ -628,6 +631,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // A member's own browser (its chat session's frames): going live opens and shows the tab, as a
   // normal chat's panel does (plan D4); closing takes it away.
   const chatBrowserKey = browserOk ? props.panelBrowserChat ?? null : null;
+  const importTarget = useMemo<ImportTarget>(() => (props.panelImportChat ? { kind: 'chat', chat: props.panelImportChat } : { kind: 'super' }), [props.panelImportChat]);
   const chatFrame = useHasFrame(chatBrowserKey ?? '');
   const hadChatFrame = useRef(false);
   useEffect(() => {
@@ -2194,7 +2198,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               { key: 'reload', label: t('super.browser.reload'), disabled: s?.state !== 'live', go: () => { void props.onPanelBrowser?.({ op: 'nav', to: 'reload' }); } },
             ];
           })(),
-          body: <PanelBrowser call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus} onPick={props.onPickBrowserElement}
+          body: <PanelBrowser call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus} onPick={props.onPickBrowserElement} importTarget={chatBrowserKey && !props.panelImportChat ? undefined : importTarget}
             chat={chatBrowserKey ? { frameKey: chatBrowserKey, state: chatFrame.has ? { state: 'live', url: chatFrame.url, title: chatFrame.title } : null } : undefined} />,
         } : undefined}
         pageWidth={plan.width}

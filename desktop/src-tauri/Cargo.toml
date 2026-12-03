@@ -49,6 +49,9 @@ serde_json = "1"
 sha2 = "0.10"
 # The per-launch owner key (src/owner_key.rs). Already in the lockfile via tauri.
 getrandom = "0.2"
+# The browser import (src/browser_import.rs): wipe the Keychain password, the derived key and
+# every plaintext cookie buffer. Already in the lockfile.
+zeroize = "1.9.1"
 # `set_frames` (src/frames.rs) bounds its wait on an AppKit animation with a hard deadline.
 # Already the runtime under tauri::async_runtime; only the timer is used directly.
 tokio = { version = "1", features = ["time"] }
@@ -68,6 +71,9 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "acb3ec1c2d2334916c9b07c74d5a0be9356674e3" }
 objc2 = "0.6"
+# The browser import's Keychain read: macOS's prompt names this app, "Always Allow" grants
+# only this app. Already in the lockfile.
+security-framework = "3.7.0"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString", "NSURL"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
