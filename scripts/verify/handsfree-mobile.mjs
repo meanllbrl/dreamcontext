@@ -93,8 +93,12 @@ process.stdin.on('data', (c) => {
     row({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
     // The two-screen check needs a chat waiting for you and one working: ASK raises a question card and
     // waits; WORK <s> says one line and finishes after <s> seconds.
-    // The server may append its notes to the owner's words (the browser note): the command is the first line.
-    const first = text.trim().split('\\n')[0].trim();
+    // The server may put its notes before or after the owner's words (the browser note): the command is
+    // whichever line reads ASK or WORK <s>.
+    // Blocks join with no separator above, so the note can sit on the command's own line: split per block.
+    const lines = ((o.message && o.message.content) || []).filter((b) => b.type === 'text')
+      .flatMap((b) => String(b.text).split('\\n')).map((l) => l.trim());
+    const first = lines.find((l) => l === 'ASK' || /^WORK \\d+$/.test(l)) || '';
     if (first === 'ASK') {
       const said = { role: 'assistant', content: [{ type: 'text', text: '14 webhooks found, none fired in 90 days.' }] };
       row({ type: 'assistant', message: said }); out({ type: 'assistant', message: said });
@@ -290,7 +294,9 @@ const pageMetrics = (page) => page.evaluate(() => {
 function watch(page, tag) {
   const errors = []; const bad = []; const leaks = []; const logos = [];
   const path = (u) => u.replace(/^(?:https?|wss?):\/\/[^/]+/, '');
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`${tag}: ${m.text().slice(0, 200)}`); });
+  // "Failed to load resource" names no address; its location does (a service worker's own fetch
+  // never reaches the page's response events, so this is the only place it shows).
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`${tag}: ${m.text().slice(0, 200)}${/Failed to load resource/.test(m.text()) && m.location()?.url ? ` [${path(m.location().url)}]` : ''}`); });
   page.on('pageerror', (e) => errors.push(`${tag} pageerror: ${String(e).slice(0, 200)}`));
   // A PROJECT's logo or a member's avatar (the app's own /logo.png is the brand, not a project's).
   page.on('request', (r) => { if (/^\/api\/(?:launcher\/logo|peer\/logo|.*avatar)/i.test(path(r.url()))) logos.push(`${tag}: ${path(r.url())}`); });
@@ -609,7 +615,11 @@ try {
   report.check(`F7 …a short note (${lineH}px), no desktop setup screen`, lineH > 0 && lineH <= 240 && (await ph.locator('.agent-setup:visible, .chat-setup:visible').count()) === 0);
   await ph.screenshot({ path: join(SHOTS, '390-quiet-empty.png') });
   await ph.getByTestId('pg-pen').click();
-  report.check('F7 the pen opens a new chat in the quiet project', await until(async () => (await gChatShown(ph)) && ph.url().includes('vault=quiet'), 10000), ph.url());
+  // The address keeps the landing project (`?vault=` never follows a switch): the project on
+  // screen is the active instance.
+  const shownVault = () => ph.evaluate(() => document.querySelector('.project-instance[data-active="true"]')?.getAttribute('data-instance-vault') ?? null);
+  report.check('F7 the pen opens a new chat in the quiet project', await until(async () => (await gChatShown(ph)) && (await shownVault()) === 'quiet', 10000),
+    JSON.stringify({ shown: await shownVault(), home: await homeShown(ph), nav: await ph.locator('[data-testid="pg-nav-header"]:visible').count() }));
   await gBack(ph);
 
   // F7 + 11: the handed-over project: its Super row, and the pen beside it.
@@ -633,6 +643,8 @@ try {
   await ph.screenshot({ path: join(SHOTS, '390-earlier-pick.png') });
   await gBack(ph);
   await ph.getByTestId('pg-search').fill('');
+  // A focused search hides the strip (the board's search mode): leave the field as a thumb would.
+  await ph.getByTestId('pg-search').blur();
   // F7: the Super row opens the Super Agent (a mirror of the window's session).
   await strip(ph, 'other');
   await gRow(ph, 'super:other').locator('.pg-chat-row').click();
@@ -698,6 +710,8 @@ try {
     await until(async () => ap.url().includes('vault='), 25000);
     await ap.waitForTimeout(3000);
     await dismiss(ap);
+    // The glass home keeps the notifications row in the Mac disc's sheet (as on the 390 phone).
+    await ap.getByTestId('pg-mac-disc').click({ timeout: 20000 }).catch(() => {});
     report.check('android: the list offers "Turn on notifications" on the quick address, with the per-start note', await until(async () => (await ap.locator('[data-testid="push-optin"]').getAttribute('data-state')) === 'off'
       && (await ap.locator('[data-testid="push-enable"]:visible').count()) === 1 && (await ap.locator('[data-testid="push-quick-note"]:visible').count()) === 1, 20000),
       String(await ap.locator('[data-testid="push-optin"]').getAttribute('data-state').catch(() => null)));
@@ -768,6 +782,10 @@ try {
         const m = document.createElement('meta'); m.name = 'dreamcontext-surface'; m.content = 'mac'; document.head.appendChild(m);
       });
     }, { standalone });
+    // The main listener is not the phone listener: its link poll never answers as the Mac, so the
+    // disc would stay "checking" and keep its sheet shut. Answer that one poll as an awake Mac
+    // (the row under test reads the browser, not the link).
+    await ectx.route('**/api/handsfree/phone', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'X-Dreamcontext-Surface': 'mac' }, body: '{}' }));
     const ep = await ectx.newPage();
     await ep.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
     await ep.waitForTimeout(3000);
@@ -777,10 +795,11 @@ try {
     await ep.getByTestId('pg-mac-disc').click();
     await until(async () => (await ep.locator('[data-testid="push-optin"]').count()) > 0, 8000);
     await ep.waitForTimeout(600);
-    const st = await ep.locator('[data-testid="push-optin"]').getAttribute('data-state');
+    const st = await ep.locator('[data-testid="push-optin"]').getAttribute('data-state', { timeout: 2000 }).catch(() => null);
     const btn = await ep.locator('[data-testid="push-enable"]').count();
     await ep.screenshot({ path: join(SHOTS, `390x844-push-${want}.png`) });
-    report.check(`AC10 ${label}: the notifications row is "${want}"${want === 'off' ? ' with the Turn on button' : ', no button'} (${st})`, st === want && btn === (want === 'off' ? 1 : 0));
+    report.check(`AC10 ${label}: the notifications row is "${want}"${want === 'off' ? ' with the Turn on button' : ', no button'} (${st})`, st === want && btn === (want === 'off' ? 1 : 0),
+      JSON.stringify({ sheet: await ep.locator('[data-testid="pg-disc-sheet"]').count(), disc: await ep.locator('[data-testid="pg-mac-disc"]').getAttribute('data-state').catch(() => null), glass: await ep.evaluate(() => document.body.dataset.phoneGlass ?? null) }));
     await ectx.close();
   }
   await permBrowser.close();
@@ -1042,7 +1061,11 @@ try {
   }
   await narrowCtx.close();
 
+  // KNOWN, server side (out of the phone plan's reach, C6): the tunnel's sign-in page
+  // (src/server/handsfree-login.ts) declares no rel="icon", so a full Chromium asks /favicon.ico
+  // before the session cookie and the gate answers 401. Only that exact line passes, only on Android.
   const errs = watchers.flatMap((w) => w.errors).filter((e) => !/__TAURI/.test(e))
+    .filter((e) => !/^android: Failed to load resource: the server responded with a status of 401 \(\) \[\/favicon\.ico\]$/.test(e))
     .filter((e) => !(expectAndroid400 && /^android: Failed to load resource: the server responded with a status of 400/.test(e)));
   const bad = watchers.flatMap((w) => w.bad ?? w.forbidden ?? []).filter((e) => !(expectAndroid400 && /^android: 400 PUT \/api\/handsfree\/push\/subscription/.test(e)));
   // The Mac's own window (desktop*) lists every registered project by design: only the tunnel's
