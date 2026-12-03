@@ -41,6 +41,8 @@ export function usePanelTerminal(vault: string, enabled: boolean): PanelTerminal
   const gen = useRef(0);
   const end = useCallback(() => {
     gen.current += 1;
+    // A load still running belongs to the closed tab: the next press starts its own.
+    starting.current = false;
     try { ref.current?.dispose(); } catch { /* best-effort */ }
     ref.current = null;
     setSession(null);
@@ -58,14 +60,28 @@ export function usePanelTerminal(vault: string, enabled: boolean): PanelTerminal
     const mine = gen.current;
     const forVault = vaultRef.current;
     void import('../agentSession').then(({ createSession }) => {
+      // Closed, or another project, while it loaded: nothing starts (and the flag is the next load's).
+      if (gen.current !== mine) return;
       starting.current = false;
-      // Closed, or another project, while it loaded: nothing starts.
-      if (gen.current !== mine || vaultRef.current !== forVault || ref.current) return;
-      const s = createSession(forVault, false, () => undefined, '', false, 'shell');
+      if (vaultRef.current !== forVault || ref.current) return;
+      // The shell ended by itself (`exit`, ⌃D): its tab closes, as a terminal app's does. A
+      // socket that never opened keeps the tab, so its error line stays readable.
+      let wasOpen = false;
+      let s: Session | null = null;
+      s = createSession(forVault, false, () => {
+        if (!s) return;
+        if (s.status === 'open') wasOpen = true;
+        else if (s.status === 'closed' && wasOpen && ref.current === s) end();
+      }, '', false, 'shell');
       ref.current = s;
       setSession(s);
-    }).catch((err) => { starting.current = false; setSelected(false); console.warn('[panel-terminal] could not load the terminal:', err); });
-  }, [enabled]);
+    }).catch((err) => {
+      if (gen.current !== mine) return;
+      starting.current = false;
+      setSelected(false);
+      console.warn('[panel-terminal] could not load the terminal:', err);
+    });
+  }, [enabled, end]);
   const leave = useCallback(() => setSelected(false), []);
 
   return { open: !!session, selected: !!session && selected, pick, leave, close: end, session };

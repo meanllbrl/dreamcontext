@@ -1713,8 +1713,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
       menu,
     };
   })();
-  const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, pickBrowser, closeBrowser, closeShownTab });
-  pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, pickBrowser, closeBrowser, closeShownTab };
+  const termClose = term.close;
+  const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, termSelected, termClose, pickBrowser, closeBrowser, closeShownTab });
+  pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, termSelected, termClose, pickBrowser, closeBrowser, closeShownTab };
   // A presentation tab taken to its own window (owner 25 Nov: "O tablar window halinde de
   // olabilmeli"): the window shows its pictures; closing it closes the tab, "Buraya al" brings it back.
   const closeTabRef = useRef(ptabs.close);
@@ -1795,6 +1796,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
       if (k.browserOk && e.shiftKey && !e.altKey && e.code === 'KeyB') {
         e.preventDefault(); e.stopPropagation();
         k.pickBrowser();
+        return;
+      }
+      // ⌘W on the shown Terminal tab closes it (the chat panel's rule), never a card waiting behind it.
+      if (k.termSelected && key === 'w' && !e.shiftKey && !e.altKey) {
+        e.preventDefault(); e.stopPropagation();
+        k.termClose();
         return;
       }
       if (k.browserSelected && key === 'w' && !e.shiftKey && !e.altKey) {

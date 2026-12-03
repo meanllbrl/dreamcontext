@@ -142,6 +142,12 @@ async function superRun(browser) {
     await btn.click();
     ok('the button again switches to the SAME Terminal tab (one tab, never two)', await until(page, async () => (await tab.count()) === 1 && (await tab.getAttribute('aria-selected')) === 'true', 8000));
     ok('…with its shell kept (the earlier output is still there)', await until(page, async () => /terminal-sekme 42/.test(await termText(page)), 8000));
+    // ⌘W in the shown terminal closes the Terminal tab (review r1), nothing behind it.
+    await page.locator('[data-testid="super-page-terminal-body"]:visible').first().click();
+    await page.keyboard.press('Meta+w');
+    ok('⌘W in the Terminal tab closes that tab', await until(page, async () => (await tab.count()) === 0, 8000));
+    await btn.click();
+    ok('the button opens a fresh one after', await until(page, async () => (await tab.count()) === 1, 10000));
     await page.locator('[data-testid="super-page-tab-today"]:visible').click();
     await page.waitForTimeout(400);
     await page.locator('[data-testid="super-page-tab-terminal-close"]:visible').click();
@@ -155,21 +161,15 @@ async function superRun(browser) {
 
 async function chatRun(browser) {
   console.log('── 2. a normal chat');
-  writeSettings(false);
   const port = await freePort();
   const srv = await startServer(port, 'chat');
   try {
     const { context, page } = await openPage(browser, port);
     const vis = (sel) => page.locator(`${sel}:visible`);
-    if (!(await page.locator('.agent-surface.expanded').count())) {
-      for (const sel of ['.agent-fab', '.agent-overlay-head', '.agent-surface']) {
-        const el = page.locator(sel).first();
-        if (await el.count()) { await el.click({ force: true }).catch(() => {}); await page.waitForTimeout(1500); }
-        if (await page.locator('.agent-surface.expanded').count()) break;
-      }
-    }
-    if (!(await vis('.chat-cmp-input').count())) await page.getByRole('button', { name: /Start chat/ }).click().catch(() => {});
-    ok('a chat opens', await until(page, async () => (await vis('.chat-cmp-input').count()) > 0, 20000));
+    // The project's "+" in the sidebar: a new Claude window with a normal chat (not the Super).
+    await page.locator('[data-testid="drawer-project-add"]').first().click({ force: true });
+    ok('a normal chat opens (the Super page is gone)', await until(page, async () => (await vis('.chat-cmp-input').count()) > 0 && (await vis('[data-testid="super-surface"]').count()) === 0, 20000));
+    await page.waitForTimeout(1500);
     ok('no panel before the button', (await vis('[data-testid="super-page-panel"]').count()) === 0);
     const btn = vis('[data-testid="chat-cmp-terminal"]');
     ok('the composer has a Terminal button beside the globe', (await btn.count()) === 1);
@@ -179,7 +179,7 @@ async function chatRun(browser) {
     await page.waitForTimeout(1500);
     await typeInTerminal(page, 'echo "sohbet $((40+2))"');
     ok('…and the shell answers', await until(page, async () => /sohbet 42/.test(await termText(page)), 15000), await termText(page));
-    ok('no second pane opened (the chat stays the only pane)', (await vis('.chat-pane').count()) === 1);
+    ok('no second pane opened (the chat stays the only pane)', (await vis('.chat-pane').count()) === 1, String(await vis('.chat-pane').count()));
     await shot(page, '1440 dark: normal chat, Terminal tab in the panel');
     await btn.first().click();
     await page.waitForTimeout(500);

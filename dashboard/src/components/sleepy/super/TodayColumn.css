@@ -353,3 +353,5 @@
 .super-page-tabs-sep { display: inline-block; width: 1px; height: 16px; margin: 0 4px; background: var(--color-border); vertical-align: middle; }
 .super-page-tabs-end .super-page-tabs-btn[data-on='true'] { background: var(--color-bg-tertiary); color: var(--color-text); }
 .super-page-body > .panel-browser { position: absolute; inset: 0; }
+/* The Terminal tab's shell fills the body as the browser does (the body is not a flex box). */
+.super-page-body > .panel-terminal { position: absolute; inset: 0; flex: none; }
