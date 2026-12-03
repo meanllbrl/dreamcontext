@@ -100,7 +100,12 @@ an archive board, re-points every use (a `-dark` copy gets `--theme dark`), then
 Shared parts (top bar, buttons, menus) live on ONE design board and every other board uses them
 as `<library>/<master>`: `design use <board> ui-kit/nav-bar`, `<dc-use master="ui-kit/nav-bar">`.
 - It draws in the using board's theme; write library masters with tokens only.
-- One level: a library master uses only its own board's masters.
+- A library may use another library: build atomic as a CHAIN of boards, Tokens (themes only) ->
+  Atoms -> Molecules -> Organisms -> screen boards. A molecule nests `<dc-use master="atoms/button">`,
+  an organism `molecules/row`, a screen places `organisms/card`; fix the atom once and every
+  molecule, organism and screen drawing it changes. The chain goes one way: a write that would
+  close a cycle (atoms using a molecule) is refused, naming the boards; move the shared part down.
+- New board in the chain: `design init <board> --theme-from <tokens-board> --preset none`.
 - Before editing a library master: `design users <library> <master>`, say the reach ("2 boards, 9
   cards"), edit with `--shot`, read the using boards' PNGs too.
 - Adopting a library on a board that has its own copies: `design init <library> --preset none`,
@@ -115,11 +120,18 @@ as `<library>/<master>`: `design use <board> ui-kit/nav-bar`, `<dc-use master="u
 
 A brand theme (light/dark tokens and the shared CSS) lives on ONE design board, and every other
 board takes it: `design theme-source <board> --from <theme-board> --dry-run`, then without
-`--dry-run`. The board's theme section gets one source card that shows the source's themes.
+`--dry-run` (or at the start: `design init <board> --theme-from <theme-board>`). It is a property
+of the board (frontmatter `theme-from`), drawn as NO card: the taking board has no theme section
+and no "how this board works" note (that note lives once, on the theme board); the app names the
+source beside the board's title ("Tema: Tokens ↗").
 - Change tokens on the source only: `design token <theme-board> key=value --shot` redraws every
   board taking it (`design users <theme-board>` lists them under `themes`).
-- One level: a theme board takes no theme from another board. A cycle (A from B, B from A) or a
-  chain is refused, and a trashed or missing source draws the board's own themes with a problem.
+- A chain is followed: `--from` may name any board taking its themes from the tokens board. A cycle
+  (A from B, B from A) is refused, and a trashed or missing source draws the board's own themes
+  with a problem.
+- An older board still shows a source card and a theme section: re-run `design theme-source <board>
+  --from <same>` once; it moves the source into the frontmatter and tidies away the source card,
+  the untouched stock note and an emptied title. Own theme cards and anything edited stay.
 - `design theme|token` on a board with a source is refused, naming the source. The board's own theme
   cards stay, unused (the dry run names the tokens that differ); remove them once it looks right.
 - `design theme-source <board> --clear` takes them back (with no own theme left, the source's are

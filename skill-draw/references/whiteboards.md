@@ -371,8 +371,9 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
   source as a file; `--expanded` the resolved page. `pick <board> <comment>` names the master and
   variant under a comment pin and crops it. `whiteboard design users <library> [master]`: who uses a board as a library.
 - `design relink <board> <master…> --to <library> [--dry-run]`: move masters to a library (Libraries).
-- `design theme-source <board> --from <theme-board> [--dry-run] [--force]` / `--clear`: take the
-  board's themes and shared CSS from another design board (Theme source).
+- `design theme-source <board> --from <theme-board> [--dry-run]` / `--clear`: take the board's
+  themes and shared CSS from another design board (Theme source); `design init <board>
+  --theme-from <theme-board>` does it at the start, with no theme section.
 - `design list` ends with **Possible duplicates**: groups by name stem or almost-the-same HTML (each
   with its merge line), theme-named masters, unused masters (no instance, nested nowhere, no library
   user). `dreamcontext doctor` warns per design board with the same groups. HTML groups need every
@@ -427,8 +428,11 @@ lesson-card/done, theme light`); fix at the right level (token, master, screen) 
 **Libraries.** Any design board of the vault is a library to the others, by slug: write
 `<library>/<master>` (`design use calendar ui-kit/nav-bar`, `<dc-use master="ui-kit/nav-bar">`). It
 draws in the USING board's theme (a library master reads tokens only); the library's shared CSS
-comes before the board's own. Inside a library master, names resolve in that library; it cannot
-reach a third board (one level). Before changing a library master run `design users <library>
+comes before the board's own. Inside a library master, a bare name resolves in that library and
+`other/x` in another library: libraries chain (atomik zincir: Tokens -> Atoms -> Molecules ->
+Organisms -> screens, any depth), so an atom fix reaches every board down the chain ("also
+reaches" and `--shot` follow it). The chain goes one way: a `master`, `use` or `relink` that would
+close a cycle is refused before any write. Before changing a library master run `design users <library>
 [master]` and tell the owner the reach; every library write prints "also reaches", and `--shot`
 photographs the affected sections of every using board. Adopting one: `design init <library>
 --preset none`, `design relink <board> <master…> --to <library> --dry-run`, resolve each conflict
@@ -439,12 +443,16 @@ red box naming it. A board agent reads and places library masters but never writ
 never makes a local namesake: name the library board to the owner instead.
 
 **Theme source.** One design board can hold the brand theme for the others: `design theme-source
-<board> --from <theme-board>` puts a source card in the board's theme section, and the board draws
-in that board's themes and shared CSS. A token change there (`design token <theme-board> … --shot`)
-redraws and photographs every board taking it; `design users <theme-board>` lists them. One level:
-a cycle or a chain is refused; a missing or trashed source draws the board's own themes with a
-problem. Theme writes on the taking board are refused, naming the source. `--clear` takes the
-themes back (copying the source's in when the board has none of its own).
+<board> --from <theme-board>` (or `design init <board> --theme-from <theme-board>`, which also
+skips the preset parts) sets the board's frontmatter `theme-from`; nothing is drawn for it (no
+theme section, no note), and the app names the source beside the title. The board draws in that
+board's themes and shared CSS. A token change there (`design token <theme-board> … --shot`)
+redraws and photographs every board taking it, down the chain; `design users <theme-board>` lists
+the direct ones. A chain of sources is followed; a cycle is refused; a missing or trashed source
+draws the board's own themes with a problem. Theme writes on the taking board are refused, naming
+the source. An older board with a source CARD: re-run `theme-source --from <same>` once to move it
+into the frontmatter and tidy the theme section away (own theme cards and edited notes stay).
+`--clear` takes the themes back (copying the source's in when the board has none of its own).
 
 ## HTML blocks and web embeds: what runs
 
