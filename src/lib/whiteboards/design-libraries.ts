@@ -166,9 +166,9 @@ export function chainUsers(root: string, lib: string, change: LibraryChange): Li
       const design = designWithLibraries(root, board, b.slug);
       if (!design.libraries.has(lib)) continue;
       ids = affectedByLibrary(design, lib, change);
-    } catch (err) {
-      if (err instanceof WhiteboardCorruptError || err instanceof WhiteboardNotFoundError) continue;
-      throw err;
+    } catch {
+      // A board that does not parse, or went meanwhile: the write already landed; it is left out of the report.
+      continue;
     }
     if (ids.length) out.push({ slug: b.slug, name: b.name, cards: ids.length });
   }

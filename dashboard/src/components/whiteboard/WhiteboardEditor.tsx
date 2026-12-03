@@ -357,7 +357,7 @@ function ThemeIssuePill({ pill, onOpen }: { pill: LibraryPill; onOpen?: (slug: s
     action = <button type="button" className="wbp-lib-pill__act" onClick={() => onOpen(target)}>{t('whiteboard.design.theme.open')} ↗</button>;
   }
   return (
-    <span className="wbp-lib-pill wbp-lib-pill--warn" role="status" data-testid="wb-theme-pill-issue" data-state={issue.state} title={issue.message}>
+    <span className="wbp-lib-pill wbp-lib-pill--warn" role="status" data-testid="wb-theme-pill-issue" data-state={issue.state} title={text}>
       <span className="wbp-lib-pill__text">⚠ {text}</span>
       {action}
     </span>
