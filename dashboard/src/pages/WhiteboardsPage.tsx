@@ -152,6 +152,13 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   // The new shell's drawer button and ⌘B on this page: its own explorer, not the chat drawer.
   useInstanceEvent(TOGGLE_PAGE_DRAWER_EVENT, () => setExplorerOpen(!explorerOpen));
 
+  // The sidebar's explorer: under this project's row while it is on screen, and while a move to it
+  // lands out of sight (C2), in that row too, so the row opens on its real folders (owner, 3 Ara).
+  // At activation the row's slot is the same element, registered as active a commit later: the
+  // explorer stays in it (no remount) while `slots.boards` catches up.
+  const sidebarSlot = isActive
+    ? (slots.boards ?? (chrome.preparingVault && chrome.preparingVault !== vault ? null : slots.boardsLanding ?? null))
+    : (chrome.preparingVault === vault ? slots.boardsLanding : null);
   // In the window's sidebar the list is the sidebar's: the page draws no show toggle of its own.
   const toggle = explorerOpen || inSidebar ? null : (
     <button
@@ -167,12 +174,12 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
 
   return (
     <div className="wbp-shell" data-phone={phone ? '' : undefined}>
-      {inSidebar && isActive && slots.boards && createPortal(
+      {inSidebar && sidebarSlot && createPortal(
         <BoardExplorer
           variant="embedded"
           vault={vault}
           query={chrome.sidebarQuery}
-          footSlot={slots.boardsFoot ?? null}
+          footSlot={isActive ? (slots.boardsFoot ?? null) : null}
           openSlug={openSlug}
           onOpen={setOpenSlug}
           prefs={prefs}
@@ -180,7 +187,7 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
           onHide={() => {}}
           phone={false}
         />,
-        slots.boards,
+        sidebarSlot,
       )}
       {explorerOpen && (
         <>

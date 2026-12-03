@@ -24,6 +24,10 @@ export interface ChromeSlots {
    *  boards mode (tek-kenar C4), and its New board / New folder above Settings. */
   boards?: HTMLElement | null;
   boardsFoot?: HTMLElement | null;
+  /** The local new shell's boards mode: the row of the project a move is landing out of sight
+   *  (C2). That project's explorer renders here, inert, so the row shows its real folders the
+   *  moment it opens instead of a flat list that turns into them at activation (owner, 3 Ara). */
+  boardsLanding?: HTMLElement | null;
 }
 
 /** What a `Header` sees with no chrome above it (tests, storybook-style mounts): no slots,

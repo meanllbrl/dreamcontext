@@ -17,6 +17,7 @@ import { anchorScroll, filterProjectRows, hiddenGroupMark, nearestRow, ownMember
 import { BrandMark } from '../../brand/BrandMark';
 import type { BoardsEntry } from './boardsFanout';
 import { SidebarBoards } from './SidebarBoards';
+import { LoadingSkeleton } from '../../common/LoadingSkeleton';
 import { KNOWLEDGE_SEARCH_KEY_EVENT, type KnowledgeSearchKey } from '../../../pages/knowledge/knowledgeModel';
 import './ChatDrawer.css';
 import { HiddenGroupToggle } from './HiddenGroupToggle';
@@ -102,6 +103,8 @@ export interface SidebarProps {
   /** The active project's explorer and its New board / New folder portal into these (C4). */
   setBoardsSlot(el: HTMLElement | null): void;
   setBoardsFootSlot(el: HTMLElement | null): void;
+  /** The landing project's explorer portals here while its move is out of sight (C2). */
+  setBoardsLandingSlot?(el: HTMLElement | null): void;
 }
 
 interface Menu { kind: 'project' | 'new' | 'window' | 'new-chat'; name?: string; windowId?: string; x: number; y: number }
@@ -531,6 +534,8 @@ export function ChatDrawer(p: ChatDrawerProps) {
     // folded header's press opens its row at once, while the move lands out of sight.
     const boardsOpen = mode === 'boards' && (accordion ? sb.boardsOpen.includes(row.name) : (row.active || sb.boardsOpen.includes(row.name)));
     const entry = sb.boards.get(row.name);
+    /** Under the accordion, the project a move is landing: its row shows its own explorer. */
+    const landing = accordion && !row.active && busy && !!sb.setBoardsLandingSlot;
     const count = mode === 'boards' && !boardsOpen && entry?.state === 'ok' ? entry.boards.length : null;
     // The project on screen: a press ends a pending prepare (switchTo's own rule), nothing else.
     const go = (el: Element) => { if (accordion) { headerPress(row, el); return; } if (row.active) { sb.onSwitch(row.name); return; } remember(el, row.name); sb.onSwitch(row.name); if (p.floating) p.onClose(); };
@@ -586,8 +591,16 @@ export function ChatDrawer(p: ChatDrawerProps) {
           </>)}
         </ProjectRowShell>
         {mode === 'knowledge' && row.active && <div className="ns-sb-explorer" ref={sb.setBoardsSlot} data-testid="sidebar-explorer" />}
-        {boardsOpen && (row.active
-          ? <div className="ns-sb-explorer" ref={sb.setBoardsSlot} data-testid="sidebar-explorer" />
+        {/* The open project's body is its real explorer, never a flat list that turns into
+            folders a moment later (owner, 3 Ara): the active project's, or, under the accordion,
+            the landing project's (inert until its move lands). An empty slot shows the list's
+            skeleton, which stays invisible for its first moment, so a warm project shows nothing. */}
+        {boardsOpen && (row.active || landing
+          ? (<>
+              <div className="ns-sb-explorer" ref={row.active ? sb.setBoardsSlot : sb.setBoardsLandingSlot}
+                inert={!row.active} data-landing={row.active ? undefined : 'true'} data-testid={row.active ? 'sidebar-explorer' : 'sidebar-explorer-landing'} />
+              <div className="ns-sb-explorer-wait"><LoadingSkeleton shape="list" label={t('common.loading')} /></div>
+            </>)
           : <SidebarBoards vault={row.name} entry={entry} query={sb.boardQuery}
               onOpen={(slug, el) => { remember(el, row.name); sb.onOpenBoard(row.name, slug); if (p.floating) p.onClose(); }} />)}
       </div>

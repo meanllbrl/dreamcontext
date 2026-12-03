@@ -16,6 +16,7 @@
  * search, its fields and its scroll. The pure half is explorerLogic.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { oweScroll, revealTop, settleScroll, type ScrollDebt } from './scrollToOpen';
 import { BOARD_DRAG_TYPE } from '../../components/whiteboard/paletteLogic';
 import { createPortal } from 'react-dom';
 import { useIsMutating } from '@tanstack/react-query';
@@ -103,6 +104,18 @@ const POINT_MENU_WIDTH = 240;
 const isTextField = (el: EventTarget | null) => el instanceof HTMLElement && !!el.closest('input, textarea, [contenteditable="true"]');
 /** Shift+F10 or the Menu key: the keyboard's right-click. */
 const isMenuKey = (e: KeyboardEvent<HTMLElement>) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
+
+/** The nearest ancestor that scrolls: the sidebar's open project body (and never past it, so the
+ *  sidebar column is never scrolled), or the explorer's own list. */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  const body = el.closest<HTMLElement>('[data-open-body]');
+  if (body) return body.scrollHeight > body.clientHeight ? body : null;
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
 
 /** Every folder of a tree, each right after its parent. */
 const flatten = (groups: readonly Folder[]): Folder[] => groups.flatMap((g) => [g, ...flatten(g.subs)]);
@@ -263,10 +276,22 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
     if (openGroup) change((p) => expandFolder(p, openGroup));
   }, [openSlug, openGroup, change]);
 
-  // The open board's row scrolls into view when it changes.
+  // The open board's row scrolls into view once when the open board CHANGES (scrollToOpen.ts),
+  // its clock starting when the list has loaded: a folder opened or folded, a pin or the owner's
+  // own scrolling re-render the list and owe nothing. Only the list's own scroller moves.
+  const scrollDebt = useRef<ScrollDebt | null>(null);
+  // Loaded once (data kept through a failed refetch): a recovery after an outage owes nothing.
+  const listReady = list.data !== undefined;
+  useEffect(() => { scrollDebt.current = listReady ? oweScroll(openSlug, Date.now()) : null; }, [openSlug, listReady]);
   useEffect(() => {
-    scrollRef.current?.querySelector('[data-current="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [openSlug, view]);
+    const row = scrollRef.current?.querySelector<HTMLElement>('[data-current="true"]') ?? null;
+    const step = settleScroll(scrollDebt.current, row !== null, Date.now());
+    if (step === 'scroll' && row) {
+      const box = scrollerOf(row);
+      if (box) box.scrollTop = revealTop(box.scrollTop, box.getBoundingClientRect(), row.getBoundingClientRect());
+    }
+    if (step !== 'wait') scrollDebt.current = null;
+  }, [openSlug, view, listReady]);
 
   const open = (slug: string) => {
     if (menu) closeMenu();

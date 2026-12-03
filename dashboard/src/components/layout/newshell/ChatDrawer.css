@@ -938,6 +938,9 @@
 }
 .ns-sb-explorer { margin-left: var(--space-2); }
 .ns-sb-explorer:empty { display: none; }
+/* The explorer's skeleton, only while its slot is still empty (the project's page is loading). */
+.ns-sb-explorer-wait { margin-left: var(--space-2); }
+.ns-sb-explorer:not(:empty) + .ns-sb-explorer-wait { display: none; }
 
 .ns-sb-spacer { flex: none; height: 0; }
 

@@ -406,11 +406,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const [tabsSlot, setTabsSlot] = useState<HTMLElement | null>(null);
   const [boardsSlot, setBoardsSlot] = useState<HTMLElement | null>(null);
   const [boardsFootSlot, setBoardsFootSlot] = useState<HTMLElement | null>(null);
+  const [boardsLandingSlot, setBoardsLandingSlot] = useState<HTMLElement | null>(null);
   const chromeSlots = useMemo<ChromeSlots>(
     () => (newShell
-      ? { left: leftSlot, right: rightSlot, rail: railSlot, tabs: tabsSlot, boards: boardsSlot, boardsFoot: boardsFootSlot }
+      ? { left: leftSlot, right: rightSlot, rail: railSlot, tabs: tabsSlot, boards: boardsSlot, boardsFoot: boardsFootSlot, boardsLanding: boardsLandingSlot }
       : { left: leftSlot, right: rightSlot }),
-    [leftSlot, rightSlot, railSlot, tabsSlot, boardsSlot, boardsFootSlot, newShell],
+    [leftSlot, rightSlot, railSlot, tabsSlot, boardsSlot, boardsFootSlot, boardsLandingSlot, newShell],
   );
 
   /*
@@ -2159,6 +2160,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                     onSettings: () => { if (activeVault) void queueDrawerIntent(activeVault, { kind: 'page', page: 'settings' }); },
                     setBoardsSlot,
                     setBoardsFootSlot,
+                    setBoardsLandingSlot,
                   },
                 })}
               />
