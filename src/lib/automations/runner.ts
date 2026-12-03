@@ -47,6 +47,7 @@ import {
 import { inspectSleepLock } from '../sleep-consolidation.js';
 import { readSleepState } from '../../cli/commands/sleep.js';
 import { approvalFields, approvedTarget, conditionNeedsWitness, getApproval, manifestConditionSha, manifestHash, renderApprovalReview, type ApprovalEntry } from './registry.js';
+import { buildRoutinePosts } from './routine-posts.js';
 import { boundConditionData, CONDITION_ERROR_PREFIX, conditionEnv, conditionWakes, killCondition, runCondition } from './condition.js';
 import { agentNotPickedMessage, jobAgentPicked, pickedAgents } from '../agent-pick.js';
 import { claimPendingNotice } from '../agents/pending-change.js';
@@ -2697,6 +2698,15 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         ...(params.approvalNeeded ? { approvalNeeded: params.approvalNeeded } : {}),
         ...(params.accountWait ? { accountWait: params.accountWait } : {}),
       });
+      // slack-izin-profili C5: the `ok` summary also to the approved groups and channels (`post`).
+      const posts = buildRoutinePosts({
+        contextRoot, slug, title: manifest.title, agent: manifest.agent ?? null, post: (manifest as AutomationManifest).post ?? [],
+        status: params.status, summary: params.status === 'ok' && params.document ? params.summary ?? null : null, home, log: logFn,
+      });
+      if (posts) {
+        const fwd = forwardSink.send;
+        forwardSink.send = async () => { if (fwd) await fwd().catch(() => undefined); await posts().catch(() => undefined); };
+      }
     } catch (err) {
       logFn(`automation "${slug}": telegram forward skipped: ${(err as Error).message}`);
     }

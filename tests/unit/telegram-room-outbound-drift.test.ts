@@ -10,7 +10,7 @@ import { join, relative } from 'node:path';
 
 const REPO = join(__dirname, '..', '..');
 const DIRS = ['src/server/telegram', 'src/lib/telegram'];
-const FILES = ['src/server/super-schedule.ts'];
+const FILES = ['src/server/super-schedule.ts', 'src/lib/automations/routine-posts.ts'];
 const METHODS = ['sendMessage', 'editMessageText', 'editMessageReplyMarkup', 'sendChatAction', 'sendPhoto', 'sendMediaGroup', 'sendDocument', 'sendVoice', 'sendVideo', 'sendSticker', 'sendAnimation', 'sendAudio', 'copyMessage', 'forwardMessage'];
 
 /** The private chat, as the code spells it. */
@@ -19,6 +19,8 @@ const PRIVATE_CHAT = new Set(['ab.binding.chatId', 'o.ab.binding.chatId', 'bindi
 const SENDERS = new Set([
   'src/server/telegram/hub.ts', 'src/server/telegram/runs.ts', 'src/server/telegram/pictures.ts', 'src/server/telegram/voice-reply.ts',
   'src/server/telegram/manager.ts', 'src/lib/telegram/member-forward.ts', 'src/lib/telegram/away.ts', 'src/server/telegram/rate.ts',
+  // slack-izin-profili C5: the one group sender outside the hub (kind routine-post), an approved post only.
+  'src/lib/automations/routine-posts.ts',
 ]);
 
 function sources(): { rel: string; text: string }[] {
@@ -69,6 +71,8 @@ describe('a group is reached only through sendRoom (G4)', () => {
       // private /start only), before any binding exists.
       if (s.rel === 'src/server/telegram/hub.ts' && s.chat === 'chatId' && s.at > pairing.start && s.at < pairing.end) continue;
       if (s.rel === 'src/server/telegram/voice-reply.ts' && s.chat === 'chatId' && /const chatId = ab\.binding\.chatId;/.test(voice)) continue;
+      // A routine's approved post goes to a group still in its bot's binding.groups (C5).
+      if (s.rel === 'src/lib/automations/routine-posts.ts' && s.chat === 'group.chatId') continue;
       bad.push(`${s.rel}: ${s.method}(${s.chat})`);
     }
     expect(bad).toEqual([]);

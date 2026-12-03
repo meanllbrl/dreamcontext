@@ -9,6 +9,7 @@ import { wireTelegramW5 } from './w5.js';
 import { wireRunCards } from './runs.js';
 import { wireManager } from './manager.js';
 import { wireTelegramRooms } from './room-agent.js';
+import { startSlackHubs, stopSlackHubs } from '../slack/hub.js';
 import { wireRating } from './rate.js';
 import { handsfreeAdapter } from './handsfree.js';
 import { macSession } from '../routes/handsfree-mac.js';
@@ -18,6 +19,7 @@ import { transcribeVoiceNote } from '../../lib/voice/transcribe.js';
 /** Shutdown: stops every loop and releases the token locks synchronously. */
 export function stopTelegramHub(): void {
   const hub = telegramHub();
+  stopSlackHubs();
   if (!hub) return;
   hub.releaseNow();
   void hub.stop();
@@ -53,5 +55,7 @@ export async function startTelegramHub(extra: Partial<HubDeps> = {}): Promise<Te
   wireRating(hub);
   handsfree.wire(hub);
   await hub.start();
+  // Slack channels (slack-izin-profili C3): each project's app, its rooms riding these bindings.
+  try { startSlackHubs(hub); } catch (err) { console.warn(`[slack] failed to start: ${(err as Error).message}`); }
   return hub;
 }

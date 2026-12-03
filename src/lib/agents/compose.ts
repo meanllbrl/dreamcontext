@@ -122,6 +122,7 @@ export function legacyPair(m: AutomationManifest): { agent: AgentManifest; job: 
     ...(m.condition ? { condition: m.condition } : {}),
     ...(m.condition && m.conditionWake === false ? { conditionWake: false as const } : {}),
     ...(m.conditionError ? { conditionError: m.conditionError } : {}),
+    ...(m.post?.length ? { post: m.post } : {}),
     owner: m.owner ?? null,
     updated: null,
     path: m.path,
@@ -195,6 +196,7 @@ export function composeRun(
       ...(job.condition ? { condition: job.condition } : {}),
       ...(job.condition && job.conditionWake === false ? { conditionWake: false as const } : {}),
       ...(job.conditionError ? { conditionError: job.conditionError } : {}),
+      ...(job.post?.length ? { post: job.post } : {}),
       // A routine answers to its own owner too, when that is someone else (`foreignOwner`).
       ...(job.owner && job.owner !== agent.owner ? { jobOwner: job.owner } : {}),
       runKind: 'automation',

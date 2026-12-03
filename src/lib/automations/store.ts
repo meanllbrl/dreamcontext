@@ -70,6 +70,7 @@ import {
   REVIEW_MODES,
   AUTOMATION_REPLIES,
   storedReply,
+  postOf,
   type AutomationReply,
   type AutomationTarget,
   sharedSlugNegations,
@@ -749,6 +750,7 @@ export function readManifestParts(filePath: string): ManifestParts {
       ...(legacy.app ? { app: legacy.app } : {}),
       ...(legacy.appTools?.length ? { appTools: legacy.appTools } : {}),
       ...conditionFieldsOf(content, data),
+      ...(legacy.post?.length ? { post: legacy.post } : {}),
       owner: parseOwner(data.owner),
       updated: typeof data.updated === 'string' && data.updated.trim() ? data.updated.trim() : null,
       path: legacy.path,
@@ -892,6 +894,8 @@ function legacyManifestFields(filePath: string, data: Record<string, unknown>, c
     // Only when set, for the same hash reason (super-rutin plan). Anything else reads as absent.
     ...(data.target === 'super' ? { target: 'super' as const } : {}),
     ...((AUTOMATION_REPLIES as readonly unknown[]).includes(data.reply) ? { reply: data.reply as AutomationReply } : {}),
+    // Only when set and non-empty, for the same hash reason (slack-izin-profili C5).
+    ...(postOf(data.post).length ? { post: postOf(data.post) } : {}),
     // Only when the file has a `## Condition`, for the same hash reason (kosullu-otomasyon C1).
     ...conditionFieldsOf(content, data),
     // Every file read here is an AUTOMATION run target, exactly as before the
@@ -1606,6 +1610,8 @@ export interface CreateAutomationInput {
   target?: AutomationTarget;
   /** Where the result goes. Approved only with the owner's or his Super's consent. */
   reply?: AutomationReply;
+  /** Where the `ok` summary is also posted (slack-izin-profili C5). Consent as `reply`. */
+  post?: string[];
   /** The condition script a scheduled fire runs before any model (kosullu-otomasyon C1). Set by the
    *  CLI's `--condition` and the `super schedule` verb, never by a page. */
   condition?: string;
@@ -1997,6 +2003,7 @@ function createLegacyManifest(contextRoot: string, slug: string, path: string, i
     ...(i.appTools?.length ? { app_tools: i.appTools } : {}),
     ...(i.target === 'super' ? { target: 'super' } : {}),
     ...(storedReply(i) ? { reply: storedReply(i) } : {}),
+    ...(i.post?.length ? { post: postOf(i.post) } : {}),
     ...(i.condition !== undefined && i.conditionWake === false ? { condition_wake: false } : {}),
   };
 
@@ -2061,6 +2068,9 @@ export interface UpdateAutomationInput {
   /** Where the result goes (`reply:`), an unsplit automation only; `mac` clears it. Consent-gated
    *  at the stamp (`ApprovalEntry.consent`): an edit here never approves it by itself. */
   reply?: AutomationReply;
+  /** Where the `ok` summary is also posted (`post:`), slack-izin-profili C5; `[]` clears it.
+   *  Consent-gated as `reply`. A member's routine keeps it in its job file. */
+  post?: string[];
   /** Replaces the `## Condition` script (kosullu-otomasyon C1); `null` removes it (and its wake
    *  switch). A routine's own file only: an agent you only call has no scheduled fire. */
   condition?: string | null;
@@ -2249,6 +2259,7 @@ function updateLegacyManifest(
   if (patch.photo !== undefined) fields.photo = patch.photo;
   if (patch.review !== undefined) fields.review = patch.review;
   if (patch.reply !== undefined) fields.reply = patch.reply === 'mac' && manifest.target !== 'super' ? null : patch.reply;
+  if (patch.post !== undefined) fields.post = postOf(patch.post).length ? postOf(patch.post) : null;
 
   patchManifestFrontmatter(manifest.path, fields);
 
@@ -2328,6 +2339,7 @@ function updateBoundAutomation(
   }
   if (patch.enabled !== undefined) fields.enabled = patch.enabled;
   if (patch.review !== undefined) fields.review = patch.review;
+  if (patch.post !== undefined) fields.post = postOf(patch.post).length ? postOf(patch.post) : null;
   patchManifestFrontmatter(job.path, fields);
 
   if (patch.job !== undefined) {

@@ -2492,7 +2492,7 @@ export function registerAutomationsCommand(program: Command): void {
         // A Super turn or a Telegram outflow is approved only on his AI Team page or by his own
         // Super's `super schedule` (super-rutin C2): a terminal cannot prove who is typing.
         if (needsOwnerConsent(manifest)) {
-          error(`"${slug}" sends its work to the Super or to Telegram: approve it on the AI Team page in the app.`);
+          error(`"${slug}" sends its work to the Super, to Telegram, or to a group or Slack channel (post): approve it on the AI Team page in the app.`);
           process.exitCode = 1;
           return;
         }

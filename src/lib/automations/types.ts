@@ -567,6 +567,13 @@ export interface AutomationManifest {
    */
   reply?: AutomationReply;
   /**
+   * `post:` (slack-izin-profili D13, C5): where the `ok` summary is ALSO posted besides the owner:
+   * `tg-group:<chatId>` (a group bound to the routine's own bot) and/or `slack:<channelId>` (a
+   * channel the project's Slack app is in). Failures, questions and approvals stay private.
+   * Approval-hashed, OMITTED when absent or empty and LAST; consent as `reply: telegram`.
+   */
+  post?: string[];
+  /**
    * The routine's CONDITION (`## Condition`, one fenced `sh` block; kosullu-otomasyon plan C1): a
    * shell script a scheduled fire runs first, with no model. It lives in the file that holds the
    * schedule (a split routine's job file, never the agent file). Normalized (CRLF→LF, trimmed).
@@ -637,6 +644,8 @@ export interface AutomationJob {
   condition?: string;
   /** `condition_wake: false`, absent otherwise. See `AutomationManifest.conditionWake`. */
   conditionWake?: false;
+  /** `post:`, absent when empty. Hashed, see `AutomationManifest.post`. */
+  post?: string[];
   /** Why the job's own condition section is invalid, absent otherwise. */
   conditionError?: string;
   /** Its creator's login (`owner:`), unhashed; null before the migration stamps it. */
@@ -1211,6 +1220,8 @@ export interface ApprovalPayloadFields {
   condition: string;
   /** Hashed beside a condition: which answer wakes the agent ('true' or 'false'). '' when none. */
   conditionWake: string;
+  /** Hashed: the groups and channels the result is posted to (outflow). '' when none. */
+  post: string;
 }
 
 /** Env var naming a home-board agent's board for its spawned child; the CLI's
@@ -1334,8 +1345,19 @@ export type AutomationTarget = 'super';
 export const AUTOMATION_REPLIES = ['telegram', 'mac', 'auto'] as const;
 export type AutomationReply = (typeof AUTOMATION_REPLIES)[number];
 /** True when the manifest carries a field only the owner (or his own Super) may approve. */
-export function needsOwnerConsent(m: { target?: string; reply?: string }): boolean {
-  return m.target === 'super' || m.reply === 'telegram' || m.reply === 'auto';
+export function needsOwnerConsent(m: { target?: string; reply?: string; post?: readonly string[] }): boolean {
+  return m.target === 'super' || m.reply === 'telegram' || m.reply === 'auto' || (m.post?.length ?? 0) > 0;
+}
+
+/** One `post:` entry: a bound Telegram group (`tg-group:<negative chat id>`) or a Slack channel. */
+export const ROUTINE_POST_RE = /^(?:tg-group:-\d{1,20}|slack:[CG][A-Z0-9]{2,30})$/;
+
+/** `post:` as stored: valid entries only, each once, in the order written (unknown ones are dropped). */
+export function postOf(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const e of v) if (typeof e === 'string' && ROUTINE_POST_RE.test(e.trim()) && !out.includes(e.trim())) out.push(e.trim());
+  return out;
 }
 /** Where the result really goes. A Super automation defaults to `auto` (Telegram while he is
  *  away), so its file and its hash always carry the value: a deleted `reply: mac` line must move
@@ -1375,6 +1397,8 @@ export const APPROVAL_DIFF_FIELDS = [
   'reply',
   'condition',
   'conditionWake',
+  // slack-izin-profili C5: appended LAST, omitted when empty: every existing approval keeps its hash.
+  'post',
 ] as const;
 
 // ─── Pattern caps ────────────────────────────────────────────────────────────
