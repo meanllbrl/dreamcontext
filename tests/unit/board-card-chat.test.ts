@@ -293,7 +293,7 @@ describe('prepareAgentChat', () => {
     // He may rate it in words here (serbest-puan): HIS number, this reply or the member in general.
     expect(prep.briefing).toContain('dreamcontext agents rate board-pilot --chat this --stars <his number> --quote "<his exact words>"');
     expect(prep.briefing).toContain('`--general`');
-    expect(prep.briefing).toContain('Never rate yourself');
+    expect(prep.briefing).toContain('Never pick a number he did not say');
   });
 
   it('the briefing carries the member\'s own active rules (YOUR RULES) and the --scope member directive; an undone rule is absent', () => {

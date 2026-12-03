@@ -31,10 +31,35 @@ export function recorderOf(contextRoot: string, env: NodeJS.ProcessEnv = process
  * agent session they run only as the first attempt for that run and note.
  */
 
-function refuse(err: unknown): void {
-  if (err instanceof ScorecardRefused) error(`${err.message} (${err.code})`);
-  else error((err as Error)?.message ?? String(err));
+function refuse(err: unknown, next?: (code: string) => string | null): void {
+  if (err instanceof ScorecardRefused) {
+    error(`${err.message} (${err.code})`);
+    const step = next?.(err.code);
+    if (step) console.error(`  Next: ${step}`);
+  } else error((err as Error)?.message ?? String(err));
   process.exitCode = 1;
+}
+
+/**
+ * What an agent recording his rating does after a refusal (owner 2026-12-03: a member said "there
+ * is no rating command" and kept his 1 star in its notes). Every refusal of `rate` from an agent
+ * session names the way forward, so a refusal is never read as a missing command. CLI only: the
+ * card's own error text stays the owner's plain words.
+ */
+export function rateNextStep(member: string, code: string): string | null {
+  switch (code) {
+    case 'rate_needs_owner_words':
+      return `copy his own words from his message in THIS conversation into --quote, as he typed them (a part of one message is enough), and run it again. No words of his here: ask him to say the rating here.`;
+    case 'unknown_run':
+    case 'run_not_rateable':
+      return `rate ${member} as a whole instead: the same command with --general in place of --run/--chat/--last (same --stars and --quote). Inside ${member}'s own chat, --chat this rates the reply he means. \`dreamcontext agents scorecard show ${member}\` lists what can be rated.`;
+    case 'unknown_member':
+      return '`dreamcontext agents list` shows the members here (a global member is listed in every project); use its slug.';
+    case 'quote_used':
+      return 'ask him for a rating of this one in his own words.';
+    default:
+      return null;
+  }
 }
 
 function ownerOnly(what: string): boolean {
@@ -122,7 +147,7 @@ export function registerScorecardCommands(agents: Command): void {
         const lesson = r.draft ? (r.slot ? ' · his words are kept beside his note and becoming a lesson' : ' · its note is becoming a lesson') : '';
         success(r.rating ? `Rated ${r.rating.title} ${stars(r.rating.stars)}${kept}${lesson}.` : 'Rating cleared.');
       } catch (err) {
-        refuse(err);
+        refuse(err, agent ? (code) => rateNextStep(member, code) : undefined);
       }
     });
 
