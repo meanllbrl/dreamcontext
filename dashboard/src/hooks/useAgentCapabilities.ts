@@ -66,6 +66,24 @@ export function usePhoneDictation(): boolean {
 }
 
 /**
+ * A normal chat's panel Terminal tab (owner 3 Dec): a PASSIVE reader of the shared capabilities
+ * cache, like `usePhoneDictation` (no interval of its own per pane). True only where a PTY can
+ * open here: the desktop app with an embedded terminal, never Mac mode's phone or tunnel.
+ */
+export function usePanelTerminalOk(): boolean {
+  const api = useApi();
+  const phone = isMacPhoneSurface();
+  const { data } = useQuery({
+    queryKey: ['agent-capabilities'],
+    queryFn: () => api.get<Capabilities>('/agent/capabilities'),
+    enabled: !phone,
+    staleTime: 30_000,
+    retry: false,
+  });
+  return !phone && !!data?.desktop && !!data.embeddedTerminal;
+}
+
+/**
  * The agent can be spawned in-app only when it's desktop AND the prerequisites of the
  * ACTIVE agent screen are met. The terminal needs node-pty; the Chat view is a headless
  * stream-json bridge with no PTY at all, so `embeddedTerminal` is not its prerequisite —

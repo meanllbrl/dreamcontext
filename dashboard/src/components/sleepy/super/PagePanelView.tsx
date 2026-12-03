@@ -58,6 +58,19 @@ export interface PanelBrowserTab {
   body: ReactNode;
 }
 
+/** The Terminal tab (owner 3 Dec): a shell in the panel, opened by the button beside the globe. */
+export interface PanelTerminalTab {
+  open: boolean;
+  selected: boolean;
+  name: string;
+  /** The button, or a click on the tab: opens the shell the first time, shows it after. */
+  onPick: () => void;
+  onClose: () => void;
+  /** Another tab was picked: the terminal stops being shown (its shell keeps running). */
+  onLeave: () => void;
+  body: ReactNode;
+}
+
 const BROWSER_MENU = '\u0000browser';
 
 /** Today's own glyph while nothing runs (a day page). */
@@ -116,7 +129,7 @@ const FullGlyph = () => (
  * Super's), its own width `slot`, and the shown presentation as `cardBody` (it has no stage loop
  * drawing cards at the body rect).
  */
-export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, side, onSide, today, todayLabel, todayActions, onTerminal, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
+export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, side, onSide, today, todayLabel, todayActions, terminal, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
   /** The Browser tab; absent where the panel has no browser (the phone, a browser dashboard). */
   browser?: PanelBrowserTab;
   /** A normal chat's panel: no Today tab, and the row's end shows the shown tab's actions. */
@@ -141,8 +154,8 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
   today: ReactNode;
   /** "Today", or the day shown while he looks at another one (D1). */
   todayLabel: string;
-  /** A new terminal (the stage's shell), the button beside the globe. Absent: no button. */
-  onTerminal?: () => void;
+  /** The Terminal tab and the button beside the globe. Absent: no button. */
+  terminal?: PanelTerminalTab;
   /** Search, another day and + (TodayTabActions), drawn while Today is selected. */
   todayActions?: ReactNode;
   /** The shown card's actions, or null (Today, or nothing on record). */
@@ -159,14 +172,18 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
   const live = jobs.length > 0;
   const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number }; card?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  const browserOn = !!browser?.selected;
-  // While the Browser tab is shown no card tab is (its card waits behind its tab).
-  const activeKey = browserOn ? null : tabs.active?.key ?? null;
-  const pick = (key: string) => { browser?.onLeave(); tabs.pick(key); };
+  const termOn = !!terminal?.open && !!terminal.selected;
+  const browserOn = !!browser?.selected && !termOn;
+  // While the Browser or Terminal tab is shown no card tab is (its card waits behind its tab).
+  const activeKey = browserOn || termOn ? null : tabs.active?.key ?? null;
+  const pick = (key: string) => { browser?.onLeave(); terminal?.onLeave(); tabs.pick(key); };
+  // The two panel-own tabs take turns: showing one steps the other back.
+  const pickBrowser = () => { terminal?.onLeave(); browser?.onPick(); };
+  const pickTerminal = () => { browser?.onLeave(); terminal?.onPick(); };
   // The selected tab stays in view: the row scrolls sideways when tabs outgrow it, and a scroll
   // left over from a tab since closed (or a narrower window) must never cut the one shown.
   const tabsRef = useRef<HTMLDivElement | null>(null);
-  const selKey = browserOn ? "b:panel" : activeKey ?? "today";
+  const selKey = termOn ? "t:panel" : browserOn ? "b:panel" : activeKey ?? "today";
   useEffect(() => {
     const row = tabsRef.current;
     const el = row?.querySelector<HTMLElement>("[role=tab][aria-selected=true]");
@@ -250,12 +267,12 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
 
   // The phone's presentation is a full page with its own ✕ (PresentBar): no panel chrome over it.
   if (panel.full) return null;
-  const todaySelected = !noToday && !browserOn && activeKey === null;
+  const todaySelected = !noToday && !browserOn && !termOn && activeKey === null;
   // Option A (owner 3 Dec): a job's chat says it is read-only in a thin line above the body, not
   // in its tab. On the Super page the stage draws the card below it (planPage's band rect).
   // One rule per surface: the Super page follows planPage's band (it moved the card for it), a
   // normal chat, whose body flows under the row, follows the card's read-only flag.
-  const showBand = !todaySelected && !browserOn && !!activeKey && (cardBody !== undefined ? !!head?.readOnly : !!panel.band);
+  const showBand = !todaySelected && !browserOn && !termOn && !!activeKey && (cardBody !== undefined ? !!head?.readOnly : !!panel.band);
   return (
     <>
       {panel.switch && (
@@ -270,7 +287,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
       )}
       {r.width > 0 && (
         <aside className="super-page-panel" data-testid="super-page-panel" data-page-side="panel" data-phone={panel.switch ? 'true' : undefined} data-dragging={drag !== null ? 'true' : undefined}
-          style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn || (cardBody !== undefined && activeKey) ? r.height : (panel.tabs?.height ?? 0) + (showBand ? (panel.band?.height ?? 0) : 0) }}>
+          style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn || termOn || (cardBody !== undefined && activeKey) ? r.height : (panel.tabs?.height ?? 0) + (showBand ? (panel.band?.height ?? 0) : 0) }}>
           {panel.tabs && (
             <div ref={tabsRef} className="super-page-tabs" role="tablist" data-testid="super-page-tabs">
               {!noToday && (
@@ -308,7 +325,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
               {browser?.open && (
                 <span className="super-page-tabwrap" role="presentation" data-active={browserOn ? 'true' : undefined}
                   onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); browser.onClose(); } }}>
-                  <button type="button" role="tab" className="super-page-tab" aria-selected={browserOn} data-testid="super-page-tab-browser" data-kind="browser" onClick={browser.onPick}>
+                  <button type="button" role="tab" className="super-page-tab" aria-selected={browserOn} data-testid="super-page-tab-browser" data-kind="browser" onClick={pickBrowser}>
                     <span className="super-page-tab-ico super-page-tab-glyph">
                       <GlobeGlyph />
                       {browser.unseen && !browserOn && <span className="super-page-tab-dot super-page-tab-dot--new" data-testid="super-page-tab-dot" aria-hidden />}
@@ -316,6 +333,18 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
                     <span className="super-page-tab-name" title={browser.name}>{browser.name}</span>
                   </button>
                   <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${browser.name}`} title={t('super.tabs.close')} data-testid="super-page-tab-browser-close" onClick={browser.onClose}>
+                    <CloseGlyph size={14} />
+                  </button>
+                </span>
+              )}
+              {terminal?.open && (
+                <span className="super-page-tabwrap" role="presentation" data-active={termOn ? 'true' : undefined}
+                  onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); terminal.onClose(); } }}>
+                  <button type="button" role="tab" className="super-page-tab" aria-selected={termOn} data-testid="super-page-tab-terminal" data-kind="terminal" onClick={pickTerminal}>
+                    <span className="super-page-tab-ico super-page-tab-glyph"><TerminalGlyph /></span>
+                    <span className="super-page-tab-name" title={terminal.name}>{terminal.name}</span>
+                  </button>
+                  <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${terminal.name}`} title={t('super.tabs.close')} data-testid="super-page-tab-terminal-close" onClick={terminal.onClose}>
                     <CloseGlyph size={14} />
                   </button>
                 </span>
@@ -334,7 +363,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
                     )}
                   </span>
                 )}
-                {onDetach && !browserOn && tabs.active?.kind === 'present' && (
+                {onDetach && !browserOn && !termOn && tabs.active?.kind === 'present' && (
                   <button type="button" className="super-page-tabs-btn" data-testid="super-page-tab-detach" aria-label={t('super.tabs.detach')} title={t('super.tabs.detach')}
                     onClick={() => { if (tabs.active) onDetach(tabs.active); }}>
                     <DetachGlyph />
@@ -356,17 +385,17 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
                     ⋯
                   </button>
                 ) : null}
-                {(browser || onTerminal) && <span className="super-page-tabs-sep" aria-hidden />}
-                {onTerminal && (
-                  <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-terminal"
-                    aria-label={tr(t, 'super.terminal.open', 'Terminal')} title={tr(t, 'super.terminal.open', 'Terminal')} onClick={onTerminal}>
+                {(browser || terminal) && <span className="super-page-tabs-sep" aria-hidden />}
+                {terminal && (
+                  <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-terminal" data-on={termOn ? 'true' : undefined}
+                    aria-label={tr(t, 'super.terminal.open', 'Terminal')} title={tr(t, 'super.terminal.open', 'Terminal')} onClick={pickTerminal}>
                     <TerminalGlyph />
                   </button>
                 )}
                 {browser && (
                   <>
                     <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-browser" data-on={browserOn ? 'true' : undefined}
-                      aria-label={tr(t, 'super.browser.open', 'Browser')} title={`${tr(t, 'super.browser.open', 'Browser')} (⇧⌘B)`} onClick={browser.onPick}>
+                      aria-label={tr(t, 'super.browser.open', 'Browser')} title={`${tr(t, 'super.browser.open', 'Browser')} (⇧⌘B)`} onClick={pickBrowser}>
                       <GlobeGlyph />
                     </button>
                   </>
@@ -381,8 +410,9 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
             </div>
           )}
           {browserOn && browser && <div className="super-page-body" data-testid="super-page-browser-body">{browser.body}</div>}
+          {termOn && terminal && <div className="super-page-body super-page-body--terminal">{terminal.body}</div>}
           {!browserOn && activeKey && cardBody !== undefined && <div className="super-page-body" data-testid="chat-panel-card-body">{cardBody}</div>}
-          {panel.open === null && !browserOn && (
+          {panel.open === null && !browserOn && !termOn && (
             <div className="super-page-body">
               {detached.map((d) => <DetachedLine key={d.key} name={d.name} onBack={() => onBringBack(d.key)} />)}
               {today}

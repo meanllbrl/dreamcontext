@@ -86,7 +86,7 @@ import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
 import { isDefaultTool, toolLabel } from '../../../lib/runtimeTools';
 import { useChatPanelBus } from './ChatSidePanel';
-import { GlobeGlyph } from '../super/PagePanelView';
+import { GlobeGlyph, TerminalGlyph } from '../super/PagePanelView';
 import { rememberLastChat } from '../../handsfree/phone/phoneRecord';
 
 const CONVERSATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -408,6 +408,19 @@ function ChatBrowserButton() {
   return (
     <button type="button" className="chat-cmp-iconbtn" data-testid="chat-cmp-browser" onClick={bus.showBrowser} title={`${label} (⇧⌘B)`} aria-label={label}>
       <GlobeGlyph />
+    </button>
+  );
+}
+
+/** The terminal (owner 3 Dec): opens this chat's Terminal tab on the right, or switches to it. */
+function ChatTerminalButton() {
+  const { t } = useI18n();
+  const bus = useChatPanelBus();
+  if (!bus?.hostsTerminal) return null;
+  const label = t('super.terminal.open');
+  return (
+    <button type="button" className="chat-cmp-iconbtn" data-testid="chat-cmp-terminal" onClick={bus.showTerminal} title={label} aria-label={label}>
+      <TerminalGlyph />
     </button>
   );
 }
@@ -2830,6 +2843,7 @@ export function Composer({
             shelf row it stood on alone above the composer is gone. Supplied by the pane. */}
         {checkoutChip}
         {pageChip && <PageChip page={pageChip} convId={convId} />}
+        <ChatTerminalButton />
         <ChatBrowserButton />
 
         <div className="chat-cmp-spacer" />

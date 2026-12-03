@@ -8,7 +8,9 @@ import { useIsMobile } from '../../../hooks/useIsMobile';
 import type { PanelBrowserState } from '../../../lib/chatProtocol';
 import { DocumentReader } from '../../appLink/DocumentReader';
 import type { ChatSession } from '../chatSession';
-import { PagePanelView, type PanelBrowserTab, type PanelHead, type PanelTabsModel } from '../super/PagePanelView';
+import { PagePanelView, type PanelBrowserTab, type PanelHead, type PanelTabsModel, type PanelTerminalTab } from '../super/PagePanelView';
+import { PanelTerminalBody, usePanelTerminal } from '../super/PanelTerminal';
+import { usePanelTerminalOk } from '../../../hooks/useAgentCapabilities';
 import { PanelBrowser, tabName } from '../super/PanelBrowser';
 import type { ImportTarget } from '../super/BrowserImportSheet';
 import { CloseGlyph, PresentBar, PresentThumbs, type Slide } from '../super/PresentTabParts';
@@ -59,6 +61,10 @@ export interface ChatPanelBus {
   show: (row: RowFiles) => void;
   /** Bring the Browser tab forward (the globe, ⇧⌘B, the browser step's Show). */
   showBrowser: () => void;
+  /** The panel can host a Terminal tab here (the desktop app, a pane wide enough). */
+  hostsTerminal: boolean;
+  /** Open this chat's Terminal tab, or switch to it when one is open (the button beside the globe). */
+  showTerminal: () => void;
 }
 
 const ChatPanelContext = createContext<ChatPanelBus | null>(null);
@@ -233,7 +239,9 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     return [...own, ...restored.filter((r) => !ids.has(r.id))];
   }, [stage, restored]);
   const tabsList = useMemo(() => all.filter((p) => !closed.has(p.id)), [all, closed]);
-  const usingBrowser = () => browserOn && Date.now() - lastBrowserInput.current < BROWSER_BUSY_MS;
+  // The Terminal tab shown counts as in use: a presentation arriving then waits with a dot.
+  const termSelRef = useRef(false);
+  const usingBrowser = () => termSelRef.current || (browserOn && Date.now() - lastBrowserInput.current < BROWSER_BUSY_MS);
 
   // D6: a presentation that arrives becomes the shown tab, unless he is using the browser: then
   // it arrives with a dot.
@@ -279,11 +287,19 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   useEffect(() => { if (stage) writeClosed(key, closed, stage); }, [key, closed, stage]);
 
   const sideOk = enabled && !sheet && size.width > 0;
+  // The Terminal tab (owner 3 Dec): a shell in this panel, never a separate window.
+  const termOk = usePanelTerminalOk() && enabled;
+  const term = usePanelTerminal(vault ?? '', termOk);
+  const termLeave = term.leave;
+  termSelRef.current = term.selected;
+  const showTermTab = sideOk && term.open;
   const showBrowserTab = sideOk && browserOpen;
   const active = tabsList.find((p) => p.id === selected) ?? tabsList[tabsList.length - 1] ?? null;
-  // The panel always shows one of its tabs: with no presentation left, the Browser tab.
-  const browserShown = showBrowserTab && (browserOn || !active);
-  const panelOpen = sideOk && (tabsList.length > 0 || showBrowserTab);
+  // The panel always shows one of its tabs: the Terminal when picked, else with no presentation
+  // left, the Browser tab, else the Terminal.
+  const termShown = showTermTab && (term.selected || (!active && !showBrowserTab));
+  const browserShown = !termShown && showBrowserTab && (browserOn || !active);
+  const panelOpen = sideOk && (tabsList.length > 0 || showBrowserTab || showTermTab);
   const bounds = panelBounds(size.width);
   const panelW = panelOpen ? Math.max(bounds.min, Math.min(want ?? Math.round(size.width * DEFAULT_SHARE), bounds.max)) : 0;
 
@@ -323,8 +339,9 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     setUnseen((u) => { if (!u.has(id)) return u; const n = new Set(u); n.delete(id); return n; });
     setSelected(id);
     setBrowserOn(false);
+    termLeave();
     if (sheetNow.current) setSheetId(id);
-  }, []);
+  }, [termLeave]);
   const allRef = useRef(all);
   allRef.current = all;
   const show = useCallback((row: RowFiles) => {
@@ -339,10 +356,11 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     return postChatBrowser(api, key, body);
   }, [api, key]);
   const showBrowser = useCallback(() => {
+    termLeave();
     setBrowserOpen(true);
     setBrowserOn(true);
     setFocusKey((k) => k + 1);
-  }, []);
+  }, [termLeave]);
   const closeBrowser = useCallback(() => {
     setBrowserOpen(false);
     setBrowserOn(false);
@@ -388,8 +406,9 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   // in the panel, ⌘W closes its shown tab, ⌥⌘W all its presentations, ⇧⌘T reopens the last one
   // closed; ← → move through a presentation's pictures; Esc closes one layer. Caught before the
   // agent surface's own ⌘W (which would close the whole chat).
-  const keys = useRef({ sideOk, sheetP, browserShown, active, tabsList, slides, all, closed });
-  keys.current = { sideOk, sheetP, browserShown, active, tabsList, slides, all, closed };
+  const termClose = term.close;
+  const keys = useRef({ sideOk, sheetP, browserShown, termShown, active, tabsList, slides, all, closed });
+  keys.current = { sideOk, sheetP, browserShown, termShown, active, tabsList, slides, all, closed };
   useEffect(() => {
     if (!enabled) return undefined;
     const onKey = (e: KeyboardEvent) => {
@@ -407,17 +426,20 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
         // The full page is modal: Esc closes it wherever focus sits in this pane.
         if (k.sheetP) { stop(); closeTab(k.sheetP.id); return; }
         if (!inPanel) return;
+        // Esc belongs to the shell while the Terminal tab is shown (vi, less, a prompt).
+        if (k.termShown) return;
         stop();
         if (k.browserShown) { if (k.active) setBrowserOn(false); return; }
         if (k.active) closeTab(k.active.id);
         return;
       }
-      const shownP = k.sheetP ?? (k.browserShown ? null : k.active);
+      const shownP = k.sheetP ?? (k.browserShown || k.termShown ? null : k.active);
       if (e.metaKey && !e.ctrlKey && (inPanel || k.sheetP)) {
         if (letter === 'w' && !e.shiftKey) {
           stop();
           if (e.altKey) { closeMany(null); return; }
-          if (k.browserShown) closeBrowser();
+          if (k.termShown && !k.sheetP) termClose();
+          else if (k.browserShown) closeBrowser();
           else if (shownP) closeTab(shownP.id);
           return;
         }
@@ -435,14 +457,15 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [enabled, showBrowser, closeTab, closeBrowser, closeMany, reopen]);
+  }, [enabled, showBrowser, closeTab, closeBrowser, closeMany, reopen, termClose]);
 
-  const shownId = sheetP?.id ?? (panelOpen && !browserShown ? active?.id ?? null : null);
+  const shownId = sheetP?.id ?? (panelOpen && !browserShown && !termShown ? active?.id ?? null : null);
   const isShown = useCallback((id: string) => shownId === id, [shownId]);
-  const bus = useMemo<ChatPanelBus>(() => ({ hostsBrowser: sideOk, browserLive: frame.has, isShown, show, showBrowser }), [sideOk, frame.has, isShown, show, showBrowser]);
+  const showTerminal = term.pick;
+  const bus = useMemo<ChatPanelBus>(() => ({ hostsBrowser: sideOk, browserLive: frame.has, isShown, show, showBrowser, hostsTerminal: sideOk && termOk, showTerminal }), [sideOk, frame.has, isShown, show, showBrowser, termOk, showTerminal]);
 
   const tabs: PageTab[] = tabsList.map((p) => ({ key: presentationKey(p.id), kind: 'present', cards: p.cards.map((c) => c.path), ...(unseen.has(p.id) ? { unseen: true } : {}) }));
-  const activeKey = !browserShown && active ? presentationKey(active.id) : null;
+  const activeKey = !browserShown && !termShown && active ? presentationKey(active.id) : null;
   const model: PanelTabsModel = {
     tabs,
     active: tabs.find((x) => x.key === activeKey) ?? null,
@@ -493,7 +516,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
       at,
     }, () => undefined).then(() => closeTab(p.id)).catch((err) => console.warn('[chat-panel] could not open the presentation window:', err));
   };
-  const head: PanelHead | null = active && !browserShown ? {
+  const head: PanelHead | null = active && !browserShown && !termShown ? {
     readOnly: false,
     ask: () => askAbout(active),
     menu: [
@@ -516,8 +539,18 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     body: <PanelBrowser call={call} superRunning focusKey={focusKey} chat={{ frameKey, state: browserState }} onPick={pickFromBrowser} importTarget={importTarget} />,
   } : undefined;
 
+  const terminalTab: PanelTerminalTab | undefined = sideOk && termOk ? {
+    open: showTermTab,
+    selected: termShown,
+    name: tr(t, 'super.terminal.open', 'Terminal'),
+    onPick: term.pick,
+    onClose: term.close,
+    onLeave: term.leave,
+    body: term.session ? <PanelTerminalBody session={term.session} /> : null,
+  } : undefined;
+
   const pairOf = (p: ChatPanelPresentation) => pairs[p.id] ?? p.layout === 'compare';
-  const cardBody = active && !browserShown ? (
+  const cardBody = active && !browserShown && !termShown ? (
     <PresentationBody p={active} width={shownW} height={bodyH} vault={vault} session={key}
       slide={slides[active.id] ?? active.cards[0].path} pair={pairOf(active)}
       onSlide={(id) => setSlides((s) => ({ ...s, [active.id]: id }))}
@@ -540,7 +573,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
           <div className="chat-side-slide" data-testid="chat-side-slide">
             <PagePanelView panel={panel} jobs={[]} waiting={0} tabs={model} nameOf={nameOf} side="panel" onSide={() => undefined}
               today={null} todayLabel="" head={head} pageWidth={size.width} onWant={onWant} detached={[]} onBringBack={() => undefined}
-              browser={browserTab} noToday slot="chat" cardBody={cardBody} />
+              browser={browserTab} terminal={terminalTab} noToday slot="chat" cardBody={cardBody} />
           </div>
         )}
         {sheetP && (

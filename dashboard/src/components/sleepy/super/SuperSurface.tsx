@@ -65,6 +65,7 @@ import type { MemberCardRef } from '../../../lib/superTypes';
 import { TaskStrip } from './TaskStrip';
 import { planPage, type PagePanel } from './superPage';
 import { PagePanelView } from './PagePanelView';
+import { PanelTerminalBody, usePanelTerminal } from './PanelTerminal';
 import { PanelBrowser } from './PanelBrowser';
 import type { ImportTarget } from './BrowserImportSheet';
 import { readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
@@ -124,8 +125,9 @@ export interface SuperSurfaceProps {
    *  the server's answer (or its failure) is applied. */
   onLayout: (patch: LayoutPatch) => void | Promise<unknown>;
   onTerminal: (sid: string) => void;
-  /** A new terminal in the project's folder, opened at once (the icon beside the globe). Absent: no icon. */
-  onNewTerminal?: () => void;
+  /** The panel's Terminal tab (a shell in the project's folder, the button beside the globe) is
+   *  allowed here: the desktop app with an embedded terminal. Absent: no button. */
+  panelTerminal?: boolean;
   onReplyToSuper: () => void;
   /** The owner's "New session" (POST /api/super/fresh): true = queued; a refusal throws. */
   onNewSession: () => Promise<boolean>;
@@ -632,7 +634,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const browserOk = !!props.page && !!props.onPanelBrowser;
   const [browserTab, setBrowserTab] = useState<{ open: boolean; selected: boolean; unseen: boolean; focus: number }>({ open: false, selected: false, unseen: false, focus: 0 });
   const [browserTitle, setBrowserTitle] = useState<string>(() => readPanelBrowser(vault ?? '')?.title ?? '');
-  const browserSelected = browserOk && browserTab.open && browserTab.selected;
+  // The Terminal tab (owner 3 Dec): a shell in the panel, never a separate window.
+  const term = usePanelTerminal(props.vault ?? '', !!props.page && !!props.panelTerminal && !remote && !member);
+  const termSelected = term.selected;
+  const browserSelected = browserOk && browserTab.open && browserTab.selected && !termSelected;
+  // Either panel-own tab (Browser, Terminal) is shown: every card waits behind its tab.
+  const ownTabSelected = browserSelected || termSelected;
   // A member's own browser (its chat session's frames): going live opens and shows the tab, as a
   // normal chat's panel does (plan D4); closing takes it away.
   const chatBrowserKey = browserOk ? props.panelBrowserChat ?? null : null;
@@ -673,7 +680,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
       else if (moved) setBrowserTab((b) => (b.open && !b.selected ? { ...b, unseen: true } : b));
     });
   }, [browserOk, chatBrowserKey, vault]);
-  const pickBrowser = useCallback(() => setBrowserTab((b) => ({ open: true, selected: true, unseen: false, focus: b.focus + 1 })), []);
+  const termLeave = term.leave;
+  const pickBrowser = useCallback(() => { termLeave(); setBrowserTab((b) => ({ open: true, selected: true, unseen: false, focus: b.focus + 1 })); }, [termLeave]);
   const leaveBrowser = useCallback(() => setBrowserTab((b) => (b.selected ? { ...b, selected: false } : b)), []);
   // Closing the tab closes the panel's Chrome too (owner 2026-11-27: a closed browser must not
   // hold RAM); the server waits for the Super only while it is using the page.
@@ -696,11 +704,11 @@ export function SuperSurface(props: SuperSurfaceProps) {
   useEffect(() => {
     if (lastActiveTab.current === activeTabKey) return;
     lastActiveTab.current = activeTabKey;
-    if (activeTabKey !== null) leaveBrowser();
-  }, [activeTabKey, leaveBrowser]);
+    if (activeTabKey !== null) { leaveBrowser(); termLeave(); }
+  }, [activeTabKey, leaveBrowser, termLeave]);
   const plan: StagePlan & { page?: PagePanel } = useMemo(
-    () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan, panelWant, browser: browserSelected, ...(member ? { memberPanel: memberPanelChoice } : {}) }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
-    [props.page, ptabs.plan, pageSide, panelWant, browserSelected, member ? 1 : 0, memberPanelChoice, items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
+    () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan, panelWant, browser: ownTabSelected, ...(member ? { memberPanel: memberPanelChoice } : {}) }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
+    [props.page, ptabs.plan, pageSide, panelWant, ownTabSelected, member ? 1 : 0, memberPanelChoice, items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
   );
   cuesPlanRef.current = plan;
   // A narrow stage's tabs (owner 2026-11-17, round 2): a message he sends while a card's tab is
@@ -1644,7 +1652,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
     const titles = tab.cards.map((id) => { const c = byId.get(id); return c ? titleOf(c) : id; });
     return presentName(titles, presentedGroup(tab.cards, state.groups, state.containers)?.name);
   };
-  const activePresent = props.page && !browserSelected && ptabs.active?.kind === 'present' ? ptabs.active : null;
+  const activePresent = props.page && !ownTabSelected && ptabs.active?.kind === 'present' ? ptabs.active : null;
   const slidesOf = (tab: PageTab): Slide[] => {
     const name = tabName(tab);
     return tab.cards.map((id) => {
@@ -1680,7 +1688,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   };
   const dayName = useCallback((d: string) => agendaDayName(locale, d), [locale]);
   const todayLabel = todayTabLabel(t('super.today.title'), todayPicked, localDay(Date.now()), dayName);
-  const panelCard = props.page && !browserSelected && ptabs.active && ptabs.show[0] ? byId.get(ptabs.show[0]) : undefined;
+  const panelCard = props.page && !ownTabSelected && ptabs.active && ptabs.show[0] ? byId.get(ptabs.show[0]) : undefined;
   const panelHead = (() => {
     if (!panelCard) return null;
     const id = panelCard.id;
@@ -2187,7 +2195,15 @@ export function SuperSurface(props: SuperSurfaceProps) {
           },
         }, todayCtl)}
         todayLabel={member ? memberName.split(/\s+/)[0] : todayLabel}
-        onTerminal={remote || member ? undefined : props.onNewTerminal}
+        terminal={!plan.page.switch && (term.open || (!!props.panelTerminal && !remote && !member)) ? {
+          open: term.open,
+          selected: term.selected,
+          name: tr(t, 'super.terminal.open', 'Terminal'),
+          onPick: term.pick,
+          onClose: term.close,
+          onLeave: term.leave,
+          body: term.session ? <PanelTerminalBody session={term.session} /> : null,
+        } : undefined}
         todayActions={memberPage ? undefined : <TodayTabActions ctl={todayCtl} canAdd={!!props.onPadAdd && !remote} loadDays={props.loadAgendaDays} fmtDay={dayName} />}
         head={panelHead}
         note={boardGone}

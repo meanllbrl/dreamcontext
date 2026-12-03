@@ -5477,12 +5477,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     void takeBack(sid);
   }, [takeBack, windowed]);
 
-  /** The stage's terminal icon: a fresh shell, then the same hand-off a Terminals pill makes. */
-  const newTerminalFromSuper = useCallback(() => {
-    const sid = addSession('shell');
-    if (sid) openTerminalFromSuper(sid);
-  }, [addSession, openTerminalFromSuper]);
-
   // Read each visible pane's agent CURRENT model from its transcript when the layout or
   // roster changes (a mid-session `/model` switch — ours or the user's own — is reflected
   // on the next layout change). Every pane's bar shows its OWN agent's real model. Fresh
@@ -7860,7 +7854,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             terminals={remoteDesktop ? [] : superTerminals}
             onLayout={editSuperLayout}
             onTerminal={openTerminalFromSuper}
-            onNewTerminal={remoteDesktop || stageMember || !caps?.embeddedTerminal ? undefined : newTerminalFromSuper}
+            // The panel's Terminal tab (a shell in the panel, owner 3 Dec), never a pane hand-off.
+            panelTerminal={!remoteDesktop && !stageMember && !!caps?.embeddedTerminal}
             onReplyToSuper={() => superChatSession?.focus()}
             onNewSession={() => postSuperFresh(forSuper(scopedApi, activeSuperId))}
             // Turn off is main's hand-over: a member's stage has none (its switch is in the Ekip list).

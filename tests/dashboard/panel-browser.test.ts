@@ -121,15 +121,37 @@ describe('the Browser tab in the row', () => {
   it('no browser prop (the phone): no globe', () => {
     expect(view()).not.toContain('super-page-tabs-browser');
   });
-  it('onTerminal: a Terminal button sits right before the globe; without it none', () => {
-    const base = { panel: panel('a'), jobs: [], waiting: 0, tabs, nameOf: () => 'Board', side: 'chat', onSide: noop,
-      today: createElement('div'), todayLabel: 'Today', head: { readOnly: false, ask: noop, menu: [] },
-      pageWidth: 1440, onWant: noop, detached: [], onBringBack: noop,
-      browser: { open: false, selected: false, unseen: false, name: 'Example', onPick: noop, onClose: noop, onLeave: noop, menu: [], body: null } };
-    const withT = renderToStaticMarkup(createElement(PagePanelView, { ...base, onTerminal: noop } as never));
+  const termBase = { panel: panel('a'), jobs: [], waiting: 0, tabs, nameOf: () => 'Board', side: 'chat', onSide: noop,
+    today: createElement('div'), todayLabel: 'Today', head: { readOnly: false, ask: noop, menu: [] },
+    pageWidth: 1440, onWant: noop, detached: [], onBringBack: noop,
+    browser: { open: false, selected: false, unseen: false, name: 'Example', onPick: noop, onClose: noop, onLeave: noop, menu: [], body: null } };
+  const term = (open: boolean, selected: boolean) => ({ open, selected, name: 'Terminal', onPick: noop, onClose: noop, onLeave: noop,
+    body: open ? createElement('div', { 'data-testid': 'term-body' }) : null });
+  it('terminal: a Terminal button sits right before the globe; without it none', () => {
+    const withT = renderToStaticMarkup(createElement(PagePanelView, { ...termBase, terminal: term(false, false) } as never));
     expect(withT).toContain('data-testid="super-page-tabs-terminal"');
     expect(withT.indexOf('super-page-tabs-terminal')).toBeLessThan(withT.indexOf('super-page-tabs-browser'));
-    expect(renderToStaticMarkup(createElement(PagePanelView, base as never))).not.toContain('super-page-tabs-terminal');
+    // No shell yet: no tab in the row, no body.
+    expect(withT).not.toContain('data-testid="super-page-tab-terminal"');
+    expect(renderToStaticMarkup(createElement(PagePanelView, termBase as never))).not.toContain('super-page-tabs-terminal');
+  });
+  it('terminal open and shown: a Terminal TAB in the row (never a window), its body in the panel, the card waits', () => {
+    const html = renderToStaticMarkup(createElement(PagePanelView, { ...termBase, terminal: term(true, true) } as never));
+    expect(html).toMatch(/data-testid="super-page-tab-terminal"[^>]*aria-selected="true"|aria-selected="true"[^>]*data-testid="super-page-tab-terminal"/);
+    expect(html).toContain('data-testid="term-body"');
+    expect(html).not.toContain('aria-selected="true" data-testid="super-page-tab"');
+  });
+  it('terminal open, another tab shown: the tab stays in the row, its body is not drawn', () => {
+    const html = renderToStaticMarkup(createElement(PagePanelView, { ...termBase, terminal: term(true, false) } as never));
+    expect(html).toContain('data-testid="super-page-tab-terminal"');
+    expect(html).not.toContain('data-testid="term-body"');
+  });
+  it('terminal shown wins over a selected browser', () => {
+    const html = renderToStaticMarkup(createElement(PagePanelView, { ...termBase,
+      browser: { ...termBase.browser, open: true, selected: true, body: createElement('div', { 'data-testid': 'browser-body' }) },
+      terminal: term(true, true) } as never));
+    expect(html).toContain('data-testid="term-body"');
+    expect(html).not.toContain('data-testid="browser-body"');
   });
   it('closed: only the globe, last in the row', () => {
     const html = view({ open: false, selected: false });
