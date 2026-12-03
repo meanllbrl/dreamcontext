@@ -19,7 +19,7 @@ import { readRoom, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import { _resetAccessMemory, writeAccess } from '../../src/lib/access/profiles.js';
 import { openCards } from '../../src/server/access/cards.js';
-import { readCursor, writeSlackApp } from '../../src/lib/slack/store.js';
+import { readCursor, updateCursor, writeSlackApp } from '../../src/lib/slack/store.js';
 import { displayNameFor } from '../../src/server/telegram/identity.js';
 import type { SlackApp } from '../../src/lib/slack/contract.js';
 import type { EgressResult, ScopeResult } from '../../src/lib/access/judge.js';
@@ -206,6 +206,39 @@ describe('catch-up (criterion 11)', () => {
     slack.hello();
     await quiet();
     expect(calls).toHaveLength(3);
+  });
+
+  it('a window longer than one page is read whole: every mention in it is caught up, the oldest too', async () => {
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.socket.emit('close');
+    slack.pageSize = 2;
+    const ms = [2, 3, 4, 5, 6].map((n) => mention('U0CAN', `soru ${n}`, ts(n)));
+    slack.history[CH] = [...ms].reverse();
+    for (let i = 0; i < ms.length; i++) answers.push({ say: `Cevap ${i}.` });
+    expect(await sh.catchUp()).toBe(5);
+    const pages = slack.calls.filter((c) => c.method === 'conversations.history');
+    expect(pages.length).toBeGreaterThanOrEqual(3);
+    expect(pages.some((c) => c.params.cursor)).toBe(true);
+  });
+
+  it('a window whose read fails midway stays in the cursor and is read again; a live mention moving the cursor on never skips it', async () => {
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.socket.emit('close');
+    const past = (n: number) => `${base - 100 + n}.000100`;
+    updateCursor(scope, (c) => { c.channels[CH] = `${base - 100}.000000`; }, home);
+    slack.pageSize = 1;
+    slack.failOnPage.add('conversations.history');
+    slack.history[CH] = [mention('U0CAN', 'ikinci', past(2)), mention('U0CAN', 'birinci', past(1))];
+    expect(await sh.catchUp()).toBe(0);
+    expect(readCursor(scope, home).gaps[CH]).toMatchObject({ from: `${base - 100}.000000` });
+    // Back up: a live mention moves the cursor past the unread window.
+    answers.push({ say: 'Canlı.' }, { say: 'Bir.' }, { say: 'İki.' });
+    slack.envelope(mention('U0CAN', 'canlı', ts(1)));
+    await vi.waitFor(() => expect(posts().map((p) => p.text)).toContain('Canlı.'), { timeout: 5000 });
+    expect(readCursor(scope, home).channels[CH]).toBe(ts(1));
+    // The retry reads the kept window (to its end) and clears it.
+    expect(await sh.catchUp()).toBe(2);
+    expect(readCursor(scope, home).gaps[CH]).toBeUndefined();
   });
 
   it('a channel with no cursor starts now: older history is never answered', async () => {

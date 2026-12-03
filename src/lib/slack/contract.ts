@@ -69,15 +69,22 @@ export function viewOf(app: SlackApp): SlackAppView {
   return rest;
 }
 
-/** The channel cursor (D5): the newest message seen per channel, and the threads the app answered. */
+/**
+ * The channel cursor (D5): the newest message seen per channel, the threads the app answered, and
+ * the catch-up windows a failed read left unread. Catch-up covers only the time the socket was
+ * down while the channel was live (its agent ON, the channel ticked): a channel becoming live
+ * starts now, and a window whose read failed stays here until a read of it succeeds.
+ */
 export interface SlackCursor {
   v: 1;
   channels: Record<string, string>;
   /** `<channel>:<thread ts>` → when the app last answered in it (ms). */
   threads: Record<string, number>;
+  /** channel → the window (from, to] a catch-up could not read yet (Slack ts). */
+  gaps: Record<string, { from: string; to: string }>;
 }
 
-export const emptyCursor = (): SlackCursor => ({ v: 1, channels: {}, threads: {} });
+export const emptyCursor = (): SlackCursor => ({ v: 1, channels: {}, threads: {}, gaps: {} });
 
 /** The agent a channel belongs to, or null. */
 export function agentOfChannel(app: SlackApp, channel: string): string | null {

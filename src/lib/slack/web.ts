@@ -11,6 +11,10 @@ import {
 } from './contract.js';
 import { slackText, splitSlack } from './format.js';
 import type { SlackMessageLike } from './events.js';
+import { tsAfter } from './store.js';
+
+/** At most this many pages (200 each) of one catch-up window; past it the read fails, never halves. */
+const SLACK_READ_PAGES = 50;
 
 const API = 'https://slack.com/api/';
 
@@ -111,18 +115,35 @@ export class SlackWeb {
     return { ok: true, channels: out };
   }
 
-  /** A channel's messages after `oldest` (thread parents only), oldest first. */
-  async history(botToken: string, channel: string, oldest: string): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
-    const r = await this.call<{ messages?: SlackMessageLike[] }>('conversations.history', botToken, { channel, oldest, limit: 200, inclusive: false });
-    if (!r.ok) return r;
-    return { ok: true, messages: [...(r.messages ?? [])].reverse() };
+  /**
+   * Every page of a window: Slack answers a page at a time, so a window is read whole or the read
+   * fails (`too_long` past SLACK_READ_PAGES); a catch-up never takes a part for the whole.
+   */
+  private async pages(method: string, botToken: string, params: Record<string, string | number | boolean | undefined>): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
+    const out: SlackMessageLike[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < SLACK_READ_PAGES; page++) {
+      const r = await this.call<{ messages?: SlackMessageLike[]; has_more?: boolean; response_metadata?: { next_cursor?: string } }>(method, botToken, { ...params, limit: 200, inclusive: false, cursor });
+      if (!r.ok) return r;
+      out.push(...(r.messages ?? []));
+      cursor = r.response_metadata?.next_cursor || undefined;
+      if (!cursor) return { ok: true, messages: out };
+    }
+    return { ok: false, error: 'too_long' };
   }
 
-  /** A thread's replies after `oldest`, oldest first (the parent included by Slack, filtered by the caller). */
-  async replies(botToken: string, channel: string, ts: string, oldest: string): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
-    const r = await this.call<{ messages?: SlackMessageLike[] }>('conversations.replies', botToken, { channel, ts, oldest, limit: 200, inclusive: false });
+  /** A channel's messages in (`oldest`, `latest`] (thread parents only), oldest first. */
+  async history(botToken: string, channel: string, oldest: string, latest?: string): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
+    const r = await this.pages('conversations.history', botToken, { channel, oldest, latest });
     if (!r.ok) return r;
-    return { ok: true, messages: r.messages ?? [] };
+    return { ok: true, messages: r.messages.sort((a, b) => (tsAfter(String(a.ts), String(b.ts)) ? 1 : -1)) };
+  }
+
+  /** A thread's replies in (`oldest`, `latest`], oldest first (the parent included by Slack, filtered by the caller). */
+  async replies(botToken: string, channel: string, ts: string, oldest: string, latest?: string): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
+    const r = await this.pages('conversations.replies', botToken, { channel, ts, oldest, latest });
+    if (!r.ok) return r;
+    return { ok: true, messages: r.messages.sort((a, b) => (tsAfter(String(a.ts), String(b.ts)) ? 1 : -1)) };
   }
 
   /**

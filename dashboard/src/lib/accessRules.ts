@@ -72,3 +72,19 @@ export function widens(c: AccessChange, people: AccessPeople | undefined): boole
     case 'tools': return c.tools.some((t) => !(people?.tools ?? []).includes(t));
   }
 }
+
+/**
+ * What a ticked tool missing from the listing really is (the screen tells the truth): `unchecked`
+ * while the listing is not in, failed, or its server could not list (it may well still work);
+ * `toolGone` when its server listed fine without it; `gone` when a finished listing has no such
+ * server at all. Only the last two may tell the owner to untick it.
+ */
+export type TickedToolState = 'unchecked' | 'toolGone' | 'gone';
+export function tickedToolState(full: string, servers: ServerTools[] | undefined): TickedToolState {
+  if (!servers) return 'unchecked';
+  const server = servers
+    .filter((s) => full.startsWith(`mcp__${s.server}__`))
+    .sort((a, b) => b.server.length - a.server.length)[0];
+  if (!server) return 'gone';
+  return server.ok ? 'toolGone' : 'unchecked';
+}

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { widens as serverWidens, type AccessStore, type AccessChange as ServerChange } from '../../src/lib/access/profiles.js';
-import { widens as pageWidens, type AccessPeople } from '../../dashboard/src/lib/accessRules.js';
+import { widens as pageWidens, tickedToolState, type AccessPeople } from '../../dashboard/src/lib/accessRules.js';
 
 const store: AccessStore = {
   v: 1,
@@ -36,5 +36,21 @@ const changes: ServerChange[] = [
 describe('the page\'s widen rule', () => {
   it('matches the server for every change the page can send', () => {
     for (const c of changes) expect(pageWidens(c as Parameters<typeof pageWidens>[0], page), JSON.stringify(c)).toBe(serverWidens(store, c));
+  });
+});
+
+describe('a ticked tool missing from the listing', () => {
+  const full = 'mcp__neonbi__get_app_metrics';
+  it('is only "couldn\'t check" while the listing is not in, or when its server could not list', () => {
+    expect(tickedToolState(full, undefined)).toBe('unchecked');
+    expect(tickedToolState(full, [{ server: 'neonbi', ok: false, error: 'timeout' }])).toBe('unchecked');
+  });
+  it('is gone only on a finished listing: its tool left a server that listed, or its server left', () => {
+    expect(tickedToolState(full, [{ server: 'neonbi', ok: true, tools: [] }])).toBe('toolGone');
+    expect(tickedToolState(full, [{ server: 'posthog', ok: true, tools: [] }])).toBe('gone');
+    expect(tickedToolState(full, [])).toBe('gone');
+  });
+  it('picks the longest server name that prefixes the tool', () => {
+    expect(tickedToolState('mcp__neon__bi__x', [{ server: 'neon', ok: true, tools: [] }, { server: 'neon__bi', ok: false, error: 'x' }])).toBe('unchecked');
   });
 });

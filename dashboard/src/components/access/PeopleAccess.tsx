@@ -3,7 +3,8 @@ import { useI18n } from '../../context/I18nContext';
 import { useApi } from '../../context/VaultContext';
 import { isDesktop } from '../../lib/desktop';
 import { DELETE_ARM_MS } from '../../lib/agentDraft';
-import { RequestError } from '../../api/client';
+import { failureText } from '../../lib/failureText';
+import { tickedToolState } from '../../lib/accessRules';
 import {
   accessRoutes, useAccessPeople, useAccessTools, useInvalidateAccess, widens,
   type AccessChange, type AccessLine, type AccessPeople, type AccessPerson, type AccessScope, type ServerTools,
@@ -81,10 +82,11 @@ function useChange(scope: AccessScope, data: AccessPeople) {
     setError(null);
     try {
       await accessRoutes(api).change(scope, c, widens(c, data));
-      invalidate();
+      // Busy until the new state is read back, so a quick second tick builds on the first.
+      await invalidate();
       return true;
     } catch (e) {
-      setError(e instanceof RequestError && e.message ? e.message : t('access.error.save'));
+      setError(failureText(e, t, t('access.error.save')));
       return false;
     } finally {
       setBusy(false);
@@ -200,8 +202,10 @@ function DataTools({ data }: { data: AccessPeople }) {
   const { send, error, busy } = useChange('project', data);
   const ticked = new Set(data.tools);
   const listed = new Set((tools.data?.servers ?? []).flatMap((s) => (s.ok ? s.tools.map((x) => x.full) : [])));
-  // A ticked tool whose server is gone stays visible, so it can be unticked.
-  const orphans = data.tools.filter((x) => !listed.has(x));
+  // A ticked tool missing from the listing stays visible, so it can be unticked; it is called
+  // gone only when a finished listing says so (tickedToolState), never while it is unchecked.
+  const orphanServers = tools.isSuccess ? tools.data?.servers : undefined;
+  const orphans = data.tools.filter((x) => !listed.has(x)).map((full) => ({ full, state: tickedToolState(full, orphanServers) }));
   const toggle = (full: string, on: boolean) => {
     const next = on ? [...data.tools, full] : data.tools.filter((x) => x !== full);
     void send({ op: 'tools', tools: [...new Set(next)] });
@@ -231,13 +235,13 @@ function DataTools({ data }: { data: AccessPeople }) {
             <span className="acc-chip acc-chip--off">{t('access.tools.unlisted')}</span>
           </li>
         )))}
-        {orphans.map((full) => (
+        {orphans.map(({ full, state }) => (
           <li key={full}>
-            <label className="acc-tool">
+            <label className="acc-tool" data-testid={`acc-tool-orphan-${state}`}>
               <input type="checkbox" className="acc-check" checked disabled={busy} onChange={() => toggle(full, false)} />
               <span className="acc-tool-text">
                 <span className="acc-tool-name">{full.replace(/^mcp__/, '').replace('__', ' · ')}</span>
-                <span className="acc-tool-desc">{t('access.tools.gone')}</span>
+                <span className="acc-tool-desc">{t(`access.tools.${state}`)}</span>
               </span>
             </label>
           </li>

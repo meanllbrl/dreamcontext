@@ -35,7 +35,23 @@ export class FakeSlack {
   /** conversations.replies per `<channel>:<thread>`. */
   replies: Record<string, SlackMessageLike[]> = {};
   refuse = new Set<string>();
+  /** Messages per history/replies page (Slack's `limit`); a smaller one makes a window span pages. */
+  pageSize = 200;
+  /** Methods that fail once on a page with a cursor (a read failing midway). */
+  failOnPage = new Set<string>();
   private n = 0;
+
+  /** (oldest, latest] as Slack reads a window. */
+  private inWindow(m: SlackMessageLike, p: Record<string, string>): boolean {
+    return Number(m.ts) > Number(p.oldest) && (p.latest === undefined || Number(m.ts) <= Number(p.latest));
+  }
+
+  /** One page of a window, with Slack's next_cursor while more remain. */
+  private page(p: Record<string, string>, all: SlackMessageLike[]): Record<string, unknown> {
+    const at = Number(p.cursor ?? 0);
+    const more = at + this.pageSize < all.length;
+    return { ok: true, messages: all.slice(at, at + this.pageSize), has_more: more, response_metadata: { next_cursor: more ? String(at + this.pageSize) : '' } };
+  }
 
   fetch: FetchLike = async (url, init) => {
     const method = url.replace('https://slack.com/api/', '');
@@ -50,6 +66,7 @@ export class FakeSlack {
 
   private answer(method: string, p: Record<string, string>): Record<string, unknown> {
     if (this.refuse.has(method)) return { ok: false, error: 'invalid_auth' };
+    if (p.cursor && this.failOnPage.has(method)) { this.failOnPage.delete(method); return { ok: false, error: 'ratelimited' }; }
     switch (method) {
       case 'auth.test': return { ok: true, team_id: this.team.id, team: this.team.name, user_id: this.bot.userId, bot_id: this.bot.botId };
       case 'bots.info': return { ok: true, bot: { app_id: this.bot.appId, name: 'dreamcontext' } };
@@ -59,8 +76,8 @@ export class FakeSlack {
         return u ? { ok: true, user: { name: u.name, team_id: u.team ?? this.team.id, profile: { display_name: u.name } } } : { ok: false, error: 'user_not_found' };
       }
       case 'users.conversations': return { ok: true, channels: this.channels, response_metadata: { next_cursor: '' } };
-      case 'conversations.history': return { ok: true, messages: (this.history[p.channel] ?? []).filter((m) => Number(m.ts) > Number(p.oldest)) };
-      case 'conversations.replies': return { ok: true, messages: (this.replies[`${p.channel}:${p.ts}`] ?? []).filter((m) => m.ts === p.ts || Number(m.ts) > Number(p.oldest)) };
+      case 'conversations.history': return this.page(p, (this.history[p.channel] ?? []).filter((m) => this.inWindow(m, p)));
+      case 'conversations.replies': return this.page(p, (this.replies[`${p.channel}:${p.ts}`] ?? []).filter((m) => m.ts === p.ts || this.inWindow(m, p)));
       case 'chat.postMessage': return { ok: true, ts: `${1733300000 + ++this.n}.000100` };
       default: return { ok: false, error: 'unknown_method' };
     }

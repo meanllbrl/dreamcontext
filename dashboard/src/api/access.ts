@@ -67,7 +67,9 @@ export function useAccessCards(enabled = true) {
   });
 }
 
-export function useInvalidateAccess(): () => void {
+/** Refetches the page's reads; awaited by a change so its controls stay busy until the new
+ *  state is on screen (a second click never builds on the copy from before the first). */
+export function useInvalidateAccess(): () => Promise<void> {
   const qc = useQueryClient();
-  return () => { void qc.invalidateQueries({ queryKey: ACCESS_KEY }); };
+  return () => qc.invalidateQueries({ queryKey: ACCESS_KEY }).catch(() => undefined);
 }

@@ -136,11 +136,45 @@ export function readCursor(scope: string, home: string = homedir()): SlackCursor
     const [c, ts] = k.split(':');
     if (c && ts && SLACK_CHANNEL_RE.test(c) && SLACK_TS_RE.test(ts) && typeof at === 'number') out.threads[k] = at;
   }
+  if (v.gaps && typeof v.gaps === 'object') {
+    for (const [c, g] of Object.entries(v.gaps)) {
+      if (SLACK_CHANNEL_RE.test(c) && g && typeof g.from === 'string' && typeof g.to === 'string' && SLACK_TS_RE.test(g.from) && SLACK_TS_RE.test(g.to)) out.gaps[c] = { from: g.from, to: g.to };
+    }
+  }
   return out;
 }
 
 export function writeCursor(scope: string, cursor: SlackCursor, home: string = homedir()): void {
   writeJsonUnder(slackBase(home), slackCursorFile(scope, home), cursor, home);
+}
+
+/**
+ * THE way the cursor changes: read it fresh, apply one change, write it back, so a change never
+ * writes back a copy read before another one (a live advance during a catch-up's awaits).
+ * Best effort: the cursor is a help, never a gate.
+ */
+export function updateCursor(scope: string, change: (cur: SlackCursor) => void, home: string = homedir()): void {
+  try {
+    const cur = readCursor(scope, home);
+    change(cur);
+    writeCursor(scope, cur, home);
+  } catch { /* next time */ }
+}
+
+/** A Slack timestamp for a moment in ms ("1733222333.000000"). */
+export function tsOf(ms: number): string {
+  return `${Math.floor(ms / 1000)}.000000`;
+}
+
+/**
+ * Channels that just became live (their agent switched ON, or ticked while it is ON) start now:
+ * what was said while they were off or unticked is never answered later by a catch-up.
+ */
+export function startChannelsNow(scope: string, channels: readonly string[], nowMs: number, home: string = homedir()): void {
+  if (!channels.length) return;
+  updateCursor(scope, (cur) => {
+    for (const c of channels) { cur.channels[c] = tsOf(nowMs); delete cur.gaps[c]; }
+  }, home);
 }
 
 /** Two Slack timestamps compared as numbers ("1733222333.000200"). */

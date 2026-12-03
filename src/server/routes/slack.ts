@@ -20,7 +20,7 @@ import {
   SLACK_APP_TOKEN_RE, SLACK_BOT_TOKEN_RE, SLACK_CHANNEL_RE, SLACK_TARGET_RE, SLACK_USER_RE, SLACK_PAIRING_ID_RE,
   agentOfChannel, viewOf, type SlackApp,
 } from '../../lib/slack/contract.js';
-import { readSlackApp, removeSlackApp, writeSlackApp } from '../../lib/slack/store.js';
+import { readSlackApp, removeSlackApp, startChannelsNow, writeSlackApp } from '../../lib/slack/store.js';
 import { slackAppName, slackManifestLink, slackManifestYaml } from '../../lib/slack/manifest.js';
 import { SlackWeb } from '../../lib/slack/web.js';
 import type { Router } from '../router.js';
@@ -189,6 +189,10 @@ const agent: Handler = async (req, res, _p, contextRoot) => {
   const agents = { ...app.agents };
   if (!next.on && !next.channels.length) delete agents[target];
   else agents[target] = next;
+  // A channel that becomes live here (its agent ON and it ticked) starts now: a later catch-up
+  // never answers what was said while it was off or unticked.
+  const wasLive = new Set(cur.on ? cur.channels.map((c) => c.id) : []);
+  startChannelsNow(scope, next.on ? next.channels.map((c) => c.id).filter((c) => !wasLive.has(c)) : [], Date.now());
   writeSlackApp(scope, { ...app, agents });
   sendJson(res, 200, { ok: true, agent: agents[target] ?? { on: false, channels: [] } });
 };
@@ -215,7 +219,9 @@ const targets: Handler = async (req, res, _p, contextRoot) => {
     for (const g of b.read.binding.groups ?? []) groups.push({ chatId: g.chatId, title: g.title, bot: b.target });
   }
   const hub = hubOf(contextRoot);
-  const channels = readSlackApp(scope).app && hub ? (await hub.channelList()) ?? [] : [];
+  // null = connected but Slack's list could not be read: the dialog then calls a ticked channel
+  // "couldn't check", never "the app left" (no app connected: nothing to post to, so []).
+  const channels = readSlackApp(scope).app ? (hub ? await hub.channelList() : null) : [];
   sendJson(res, 200, { groups, channels });
 };
 

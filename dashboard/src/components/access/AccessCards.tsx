@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useApi } from '../../context/VaultContext';
 import { RequestError } from '../../api/client';
+import { failureText } from '../../lib/failureText';
 import { accessRoutes, useInvalidateAccess, type AccessCardView, type CardChoice } from '../../api/access';
 import './access.css';
 
@@ -36,10 +37,11 @@ function AccessCard({ card }: { card: AccessCardView }) {
     setError(null);
     try {
       await accessRoutes(api).answer(card, choice, typed);
-      invalidate();
+      // Busy until the refetch has taken the answered card away: no second choice in between.
+      await invalidate();
     } catch (e) {
-      setError(e instanceof RequestError && e.message ? e.message : t('access.error.save'));
-      if (e instanceof RequestError && e.status === 409) invalidate();
+      setError(failureText(e, t, t('access.error.save')));
+      if (e instanceof RequestError && e.status === 409) await invalidate();
     } finally {
       setBusy(false);
     }

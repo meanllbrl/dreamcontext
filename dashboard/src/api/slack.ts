@@ -43,7 +43,8 @@ export interface SlackPairingPreview {
 
 export interface RoutineTargets {
   groups: { chatId: number; title: string; bot: string }[];
-  channels: SlackChannel[];
+  /** null: the app is connected but Slack's channel list could not be read right now. */
+  channels: SlackChannel[] | null;
 }
 
 /** The Super's key in the app's agents (its Telegram binding's target). */

@@ -20,7 +20,7 @@ import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { SlackPairing, mintSlackCode } from '../../src/lib/slack/pairing.js';
 import { SLACK_PAIRING_CODE_RE, SLACK_PAIRING_MAX_WRONG, SLACK_PAIRING_TTL_MS } from '../../src/lib/slack/contract.js';
-import { readSlackApp, removeSlackApp, slackAppFile } from '../../src/lib/slack/store.js';
+import { readCursor, readSlackApp, removeSlackApp, slackAppFile, writeCursor, writeSlackApp } from '../../src/lib/slack/store.js';
 import { SlackHubs, setSlackHubs } from '../../src/server/slack/hub.js';
 import { registerSlackRoutes } from '../../src/server/routes/slack.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
@@ -223,5 +223,22 @@ describe('Slack routes (S4)', () => {
     expect(tick.status).toBe(403);
     const off = await call('POST /api/slack/agent', page, { target: 'super', on: false });
     expect(off.status).toBe(200);
+  });
+
+  it('a channel ticked for an ON agent starts now: its old cursor and unread window are dropped, so a catch-up never answers what was said while it was unticked', async () => {
+    await connect();
+    const app = readSlackApp(scope).app!;
+    writeSlackApp(scope, { ...app, ownerUserId: 'U0DENIZ', ownerLabel: 'Deniz', agents: { super: { on: true, channels: [] } } });
+    writeCursor(scope, { v: 1, channels: { C0URUN: '1700000000.000100' }, threads: {}, gaps: { C0URUN: { from: '1700000000.000100', to: '1700000500.000000' } } });
+    const before = Math.floor(Date.now() / 1000);
+    const tick = await call('POST /api/slack/agent', owner, { target: 'super', channel: 'C0URUN', tick: true });
+    expect(tick.status).toBe(200);
+    const cur = readCursor(scope);
+    expect(Number(cur.channels.C0URUN.split('.')[0])).toBeGreaterThanOrEqual(before);
+    expect(cur.gaps.C0URUN).toBeUndefined();
+    // Unticking and an OFF switch leave the cursor alone (nothing is read while not live).
+    const untick = await call('POST /api/slack/agent', page, { target: 'super', channel: 'C0URUN', tick: false });
+    expect(untick.status).toBe(200);
+    expect(readCursor(scope).channels.C0URUN).toBe(cur.channels.C0URUN);
   });
 });

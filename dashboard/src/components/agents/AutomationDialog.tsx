@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rowOf, useTelegramStatus } from '../../api/telegram';
 import { TelegramBindSheet } from '../telegram/TelegramBindSheet';
 import { useRoutineTargets } from '../../api/slack';
+import { routinePlaces, type OtherPlaceState } from '../../lib/routinePlaces';
 import type { AutomationDraft, AutomationMode, AutomationSummary, Weekday } from '../../hooks/useAutomations';
 import {
   useAutomation,
@@ -36,6 +37,14 @@ import {
 import { formatSchedule } from '../../../../src/lib/automations/schedule.js';
 import { AgentAvatar, initialsFor } from './AgentAvatar';
 import './AutomationDialog.css';
+
+/** English fallbacks of a ticked place not drawn as a choice (automations.where.<state>). */
+const OTHER_PLACE_EN: Record<OtherPlaceState, string> = {
+  unchecked: 'A place that could not be checked right now',
+  otherBot: 'A Telegram group of another bot; this routine cannot post there',
+  goneGroup: 'A Telegram group the bot left',
+  goneChannel: 'A Slack channel the app left',
+};
 
 /** The model list the composer offers, mirrored (the dashboard has no import
  *  path into the CLI's model registry). A closed dropdown, not a chip rail —
@@ -398,8 +407,10 @@ export function AutomationDialog({
   const placesOn = editing && !superTarget && postSeed.current !== null;
   const places = useRoutineTargets(placesOn);
   const member = agent?.agent && agent.agent !== agent.slug ? agent.agent : null;
-  // The routine's bot (as the server picks it): its member's own when bound, else the Super's.
-  const routineBot = member && rowOf(tgStatus.data, member) ? member : 'super';
+  // The routine's bot (as the server picks it): its member's own when bound, else the Super's;
+  // null while a member routine's Telegram status is not in (its groups are not drawn yet).
+  const routineBot = !member ? 'super' : tgStatus.isSuccess ? (rowOf(tgStatus.data, member) ? member : 'super') : null;
+  const where = routinePlaces(post, places.isSuccess ? places.data : undefined, routineBot);
   const postChanged = postSeed.current !== null
     && (post.length !== postSeed.current.length || post.some((p, i) => p !== postSeed.current![i]));
   const togglePost = (entry: string, on: boolean) =>
@@ -990,7 +1001,7 @@ export function AutomationDialog({
                   <span>{tx('automations.where.myTelegram', 'My Telegram')}</span>
                 </label>
               </li>
-              {(places.data?.groups ?? []).filter((g) => g.bot === routineBot).map((g) => {
+              {where.groups.map((g) => {
                 const entry = `tg-group:${g.chatId}`;
                 const bot = rowOf(tgStatus.data, g.bot)?.botUsername;
                 return (
@@ -1003,7 +1014,7 @@ export function AutomationDialog({
                   </li>
                 );
               })}
-              {(places.data?.channels ?? []).map((c) => {
+              {where.channels.map((c) => {
                 const entry = `slack:${c.id}`;
                 return (
                   <li key={entry}>
@@ -1015,12 +1026,12 @@ export function AutomationDialog({
                   </li>
                 );
               })}
-              {/* A ticked place that is gone (group left, app out of the channel) stays visible so it can be unticked. */}
-              {places.isSuccess && post.filter((p) => !(places.data?.groups ?? []).some((g) => `tg-group:${g.chatId}` === p) && !(places.data?.channels ?? []).some((c) => `slack:${c.id}` === p)).map((p) => (
-                <li key={p}>
+              {/* Every ticked place not drawn above stays visible so it can be unticked, named for what it is. */}
+              {where.others.map(({ entry, state }) => (
+                <li key={entry} data-testid={`automation-where-other-${state}`}>
                   <label className="agent-check">
-                    <input type="checkbox" checked onChange={() => togglePost(p, false)} />
-                    <span>{p.startsWith('slack:') ? tx('automations.where.goneChannel', 'A Slack channel the app left') : tx('automations.where.goneGroup', 'A Telegram group the bot left')}</span>
+                    <input type="checkbox" checked onChange={() => togglePost(entry, false)} />
+                    <span>{tx(`automations.where.${state}`, OTHER_PLACE_EN[state])}</span>
                   </label>
                 </li>
               ))}

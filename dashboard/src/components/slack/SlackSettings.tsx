@@ -4,7 +4,7 @@ import { useApi } from '../../context/VaultContext';
 import { isDesktop, openExternalUrl } from '../../lib/desktop';
 import { copyPreservingUnicode } from '../../lib/clipboard';
 import { DELETE_ARM_MS } from '../../lib/agentDraft';
-import { RequestError } from '../../api/client';
+import { failureText } from '../../lib/failureText';
 import { useAgents } from '../../hooks/useAgents';
 import {
   SUPER_TARGET, ownerOfChannel, slackRoutes, useInvalidateSlack, useSlackStatus,
@@ -57,11 +57,6 @@ function PairAgain({ status: s, onDone }: { status: SlackStatus; onDone: () => v
       <div><button type="button" className="acc-btn" onClick={onDone}>{t('slack.repair.cancel')}</button></div>
     </div>
   );
-}
-
-/** The refusal Slack or the server gave, in its own words; a generic line otherwise. */
-function errorText(e: unknown, fallback: string): string {
-  return e instanceof RequestError && e.message ? e.message : fallback;
 }
 
 // ─── Setup (drawing 1b) ─────────────────────────────────────────────────────
@@ -131,7 +126,7 @@ function KeysForm() {
       setApp('');
       invalidate();
     } catch (err) {
-      setError(errorText(err, t('slack.error.save')));
+      setError(failureText(err, t, t('slack.error.save')));
     } finally {
       setBusy(false);
     }
@@ -170,7 +165,7 @@ function PairingStep({ appName, onDone }: { appName: string; onDone: () => void 
     setBusy(true);
     setError(null);
     setPreview(null);
-    try { setCode(await slackRoutes(api).mintPairing()); } catch (e) { setError(errorText(e, t('slack.error.generic'))); } finally { setBusy(false); }
+    try { setCode(await slackRoutes(api).mintPairing()); } catch (e) { setError(failureText(e, t, t('slack.error.generic'))); } finally { setBusy(false); }
   };
   // A code is made when the step opens; a new one voids the last (single use, 10 minutes).
   useEffect(() => { void mint(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
@@ -198,7 +193,7 @@ function PairingStep({ appName, onDone }: { appName: string; onDone: () => void 
       invalidate();
       onDone();
     } catch (e) {
-      setError(errorText(e, t('slack.error.generic')));
+      setError(failureText(e, t, t('slack.error.generic')));
     } finally {
       setBusy(false);
     }
@@ -274,7 +269,7 @@ function SlackConnected({ status: s, onRepair }: { status: SlackStatus; onRepair
   const disconnect = () => {
     if (!armed) { setArmed(true); return; }
     setArmed(false);
-    slackRoutes(api).disconnect().then(invalidate).catch((e) => setError(errorText(e, t('slack.error.generic'))));
+    slackRoutes(api).disconnect().then(invalidate).catch((e) => setError(failureText(e, t, t('slack.error.generic'))));
   };
   return (
     <div className="acc-page slk-page" data-testid="slack-connected">
@@ -348,7 +343,7 @@ export function SlackAgentBlock({ status: s, target, name, variant, footer }: {
     if (busy) return;
     setBusy(key);
     setError(null);
-    try { await call(); invalidate(); } catch (e) { setError(errorText(e, t('slack.error.generic'))); } finally { setBusy(null); }
+    try { await call(); invalidate(); } catch (e) { setError(failureText(e, t, t('slack.error.generic'))); } finally { setBusy(null); }
   };
   const flip = (on: boolean) => void run('switch', () => slackRoutes(api).switchAgent(target, on));
   const tick = (channel: string, on: boolean) => void run(channel, () => slackRoutes(api).tickChannel(target, channel, on));
@@ -377,7 +372,8 @@ export function SlackAgentBlock({ status: s, target, name, variant, footer }: {
             const owner = ownerOfChannel(app, c.id);
             const taken = !!owner && owner !== target;
             const checked = owner === target;
-            const gone = !listed.some((l) => l.id === c.id);
+            // Gone only when Slack's list was read and lacks it (null = not read: never "gone").
+            const gone = s.channels !== null && !listed.some((l) => l.id === c.id);
             return (
               <li key={c.id}>
                 <label className={`slk-channel${taken ? ' is-taken' : ''}`}>
