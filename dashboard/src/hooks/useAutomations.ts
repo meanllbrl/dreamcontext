@@ -310,6 +310,8 @@ export interface AutomationManifestDetail {
   target?: string;
   /** Hashed when `telegram`/`auto`, LAST: where the result goes; `''` = the Mac only. */
   reply?: string;
+  /** Hashed when non-empty, LAST: the groups (`tg-group:<id>`) and channels (`slack:<id>`) the ok summary is also posted to. */
+  post?: string[];
   /** Hashed when set, LAST (kosullu-otomasyon): the script a scheduled fire runs before the agent
    *  wakes; null = none. `conditionWake` false = wake when it is NOT true. */
   condition?: string | null;
@@ -632,6 +634,9 @@ export interface AutomationDraft {
   review?: 'off' | 'agent' | 'output';
   /** Edit only, his own automation: its results reach Telegram too (`telegram`) or not (`mac`). */
   reply?: 'telegram' | 'mac';
+  /** Edit only: the groups and channels the ok summary is also posted to ([] = none). A new one
+   *  goes with the owner key (slack-izin-profili C5). */
+  post?: string[];
 }
 
 /**
@@ -664,7 +669,8 @@ export function useUpdateAgent() {
   const api = useApi();
   return useMutation({
     mutationFn: ({ slug, draft }: { slug: string; draft: Partial<AutomationDraft> }) =>
-      api.post<{ automation: AutomationSummary }>(`/automations/${slug}/update`, draft).then((r) => r.automation),
+      // A save that names where the result goes carries the owner key (a new group or channel needs it).
+      (draft.post !== undefined ? api.ownerPost<{ automation: AutomationSummary }>(`/automations/${slug}/update`, draft) : api.post<{ automation: AutomationSummary }>(`/automations/${slug}/update`, draft)).then((r) => r.automation),
     onSuccess: (_data, { slug }) => {
       queryClient.invalidateQueries({ queryKey: ['automations'] });
       queryClient.invalidateQueries({ queryKey: ['automations', slug] });

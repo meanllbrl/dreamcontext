@@ -21,7 +21,7 @@ import {
   agentOfChannel, viewOf, type SlackApp,
 } from '../../lib/slack/contract.js';
 import { readSlackApp, removeSlackApp, writeSlackApp } from '../../lib/slack/store.js';
-import { slackManifestLink, slackManifestYaml } from '../../lib/slack/manifest.js';
+import { slackAppName, slackManifestLink, slackManifestYaml } from '../../lib/slack/manifest.js';
 import { SlackWeb } from '../../lib/slack/web.js';
 import type { Router } from '../router.js';
 
@@ -65,6 +65,8 @@ const status: Handler = async (req, res, _p, contextRoot) => {
     state: hub?.state ?? 'idle',
     channels,
     manifestLink: slackManifestLink(projectNameOf(contextRoot)),
+    // How people mention the app ("@<name>"), for the page's invite hint.
+    appName: slackAppName(projectNameOf(contextRoot)),
     ...(target && SLACK_TARGET_RE.test(target) ? { target, bot: hasTelegramBot(scope, target) } : {}),
   });
 };

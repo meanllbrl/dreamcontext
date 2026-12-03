@@ -19,6 +19,7 @@ import { LinkedRepos } from '../../../brain/LinkedRepos';
 import { HandsfreeSettingsCard } from '../../../handsfree/HandsfreeSettingsCard';
 import { TelegramSettings } from '../../TelegramSettings';
 import { PeopleAccess } from '../../../access/PeopleAccess';
+import { SlackSettings } from '../../../slack/SlackSettings';
 import { isDesktop } from '../../../../lib/desktop';
 import { useTheses, useSetLearningEnabled } from '../../../../hooks/useTheses';
 import { useLightMode } from '../../../../lib/lightMode';
@@ -318,6 +319,11 @@ export function PeoplePage() {
 
 export function TelegramPage() {
   return (<><Head id="telegram" /><TelegramSettings /></>);
+}
+
+/** Settings › Slack: the project's one Slack app (slack-izin-profili C3). Mac-only, as Telegram. */
+export function SlackPage() {
+  return (<><Head id="slack" /><SlackSettings /></>);
 }
 
 // ─── System ─────────────────────────────────────────────────────────────────

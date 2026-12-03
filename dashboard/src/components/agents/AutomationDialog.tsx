@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rowOf, useTelegramStatus } from '../../api/telegram';
 import { TelegramBindSheet } from '../telegram/TelegramBindSheet';
+import { useRoutineTargets } from '../../api/slack';
 import type { AutomationDraft, AutomationMode, AutomationSummary, Weekday } from '../../hooks/useAutomations';
 import {
   useAutomation,
@@ -383,6 +384,26 @@ export function AutomationDialog({
   const tgStatus = useTelegramStatus({ enabled: editing });
   const superBotBound = rowOf(tgStatus.data, 'super')?.state === 'active';
   const [bindSuper, setBindSuper] = useState(false);
+  // "Where should the result go?" (slack-izin-profili C5, drawing 6): the groups and channels the
+  // ok summary is also posted to. Edit only, seeded from the same fresh read, sent only when changed.
+  // A Super routine is left out: its answer arrives later as a Super turn, which posts nowhere yet.
+  const fullPost = detail.isFetchedAfterMount ? detail.data?.automation.post ?? [] : undefined;
+  const postSeed = useRef<string[] | null>(null);
+  const [post, setPost] = useState<string[]>([]);
+  useEffect(() => {
+    if (!editing || postSeed.current !== null || fullPost === undefined) return;
+    postSeed.current = fullPost;
+    setPost(fullPost);
+  }, [editing, fullPost]);
+  const placesOn = editing && !superTarget && postSeed.current !== null;
+  const places = useRoutineTargets(placesOn);
+  const member = agent?.agent && agent.agent !== agent.slug ? agent.agent : null;
+  // The routine's bot (as the server picks it): its member's own when bound, else the Super's.
+  const routineBot = member && rowOf(tgStatus.data, member) ? member : 'super';
+  const postChanged = postSeed.current !== null
+    && (post.length !== postSeed.current.length || post.some((p, i) => p !== postSeed.current![i]));
+  const togglePost = (entry: string, on: boolean) =>
+    setPost((cur) => (on ? (cur.includes(entry) ? cur : [...cur, entry]) : cur.filter((p) => p !== entry)));
   const [mode, setMode] = useState<AutomationMode>(agent?.mode ?? start?.mode ?? 'sched');
   const [rows, setRows] = useState<SlotRow[]>(() =>
     initialSlotRows(agent?.schedule?.slots, agent ? undefined : start, new Date()));
@@ -581,6 +602,8 @@ export function AutomationDialog({
       ...(editsJob && job.trim() !== (jobSeed.current ?? '').trim() ? { job: job.trim() } : {}),
       // Edit only: his tick changed (his save on this page is the consent it needs).
       ...(editing && replySeed.current !== null && tgReply !== replySeed.current ? { reply: tgReply ? 'telegram' as const : 'mac' as const } : {}),
+      // Edit only: his ticks of groups and channels changed (a new one goes with the owner key).
+      ...(placesOn && mode === 'sched' && postChanged ? { post } : {}),
       // Create only: `start` is undefined on an edit, and the server never moves a home board.
       ...(start?.whiteboard ? { whiteboard: start.whiteboard } : {}),
     };
@@ -951,13 +974,61 @@ export function AutomationDialog({
         </div>
 
         {editing && !bound && !superTarget && mode === 'sched' && replySeed.current !== null && (
-          <div className="agent-field" data-testid="automation-telegram-reply">
-            <label className="agent-check">
-              <input type="checkbox" checked={tgReply} onChange={(e) => setTgReply(e.target.checked)} />
-              <span>{tx('automations.telegramReply', "Results come to Telegram too")}</span>
-            </label>
+          <div className="agent-field" data-testid="automation-where" role="group" aria-labelledby="automation-where-label">
+            <span className="agent-label" id="automation-where-label">{tx('automations.where', 'Where should the result go?')}</span>
+            <ul className="automation-where">
+              <li>
+                <label className="agent-check automation-where-fixed">
+                  <input type="checkbox" checked disabled />
+                  <span>{tx('automations.where.mac', 'Mac')}</span>
+                  <span className="automation-where-meta">{tx('automations.where.always', 'always')}</span>
+                </label>
+              </li>
+              <li data-testid="automation-telegram-reply">
+                <label className="agent-check">
+                  <input type="checkbox" checked={tgReply} onChange={(e) => setTgReply(e.target.checked)} />
+                  <span>{tx('automations.where.myTelegram', 'My Telegram')}</span>
+                </label>
+              </li>
+              {(places.data?.groups ?? []).filter((g) => g.bot === routineBot).map((g) => {
+                const entry = `tg-group:${g.chatId}`;
+                const bot = rowOf(tgStatus.data, g.bot)?.botUsername;
+                return (
+                  <li key={entry}>
+                    <label className="agent-check">
+                      <input type="checkbox" checked={post.includes(entry)} onChange={(e) => togglePost(entry, e.target.checked)} />
+                      <span>{tx('automations.where.group', 'Telegram group · {title}').replace('{title}', g.title)}</span>
+                      {bot && <span className="automation-where-meta">{tx('automations.where.via', 'via @{bot}').replace('{bot}', bot)}</span>}
+                    </label>
+                  </li>
+                );
+              })}
+              {(places.data?.channels ?? []).map((c) => {
+                const entry = `slack:${c.id}`;
+                return (
+                  <li key={entry}>
+                    <label className="agent-check">
+                      <input type="checkbox" checked={post.includes(entry)} onChange={(e) => togglePost(entry, e.target.checked)} />
+                      <span>{tx('automations.where.slack', 'Slack · #{name}').replace('{name}', c.name)}</span>
+                      {agent?.agentTitle && member && <span className="automation-where-meta">{tx('automations.where.as', 'as {name}').replace('{name}', agent.agentTitle)}</span>}
+                    </label>
+                  </li>
+                );
+              })}
+              {/* A ticked place that is gone (group left, app out of the channel) stays visible so it can be unticked. */}
+              {places.isSuccess && post.filter((p) => !(places.data?.groups ?? []).some((g) => `tg-group:${g.chatId}` === p) && !(places.data?.channels ?? []).some((c) => `slack:${c.id}` === p)).map((p) => (
+                <li key={p}>
+                  <label className="agent-check">
+                    <input type="checkbox" checked onChange={() => togglePost(p, false)} />
+                    <span>{p.startsWith('slack:') ? tx('automations.where.goneChannel', 'A Slack channel the app left') : tx('automations.where.goneGroup', 'A Telegram group the bot left')}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
             <p className="agent-note">
               {tx('automations.telegramReplyHint', 'Failures always come to Telegram; questions only while you are away.')}
+              {' '}
+              {tx('automations.where.hint', 'Only the result goes to a group or channel. Failures and questions stay with you.')}
             </p>
             {tgStatus.isSuccess && !superBotBound && (
               <p className="agent-note" data-testid="automation-telegram-unbound">

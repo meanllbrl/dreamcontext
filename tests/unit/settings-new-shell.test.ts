@@ -18,13 +18,13 @@ const pages = read('components/settings/window/pages/SimplePages.tsx') + read('c
 const i18n = read('context/I18nContext.tsx');
 
 describe('the menu', () => {
-  it('has exactly 19 pages, in the prototype order (Telegram after Hands-free, plan X2; GitHub first in Connections; People & permissions after the Super, slack-izin-profili)', () => {
+  it('has exactly 20 pages, in the prototype order (Telegram after Hands-free, plan X2; GitHub first in Connections; People & permissions after the Super and Slack after Telegram, slack-izin-profili)', () => {
     expect(SW_PAGES).toEqual([
       'general', 'chat', 'voice',
       'models', 'mcp', 'super', 'people', 'assistant',
       'memory', 'sleep',
       'tasks', 'repos',
-      'github', 'teamsync', 'mirror', 'connected', 'handsfree', 'telegram',
+      'github', 'teamsync', 'mirror', 'connected', 'handsfree', 'telegram', 'slack',
       'system',
     ]);
     expect(SW_GROUPS.map((g) => g.id)).toEqual(['top', 'agents', 'memory', 'project', 'connections', 'end']);

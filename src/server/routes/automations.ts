@@ -138,7 +138,9 @@ import {
   type ThreadEntry,
   type Weekday,
   THREAD_TEXT_MAX_CHARS,
+  postOf,
 } from '../../lib/automations/types.js';
+import { fromOwnerPage } from './assistant.js';
 
 /** Does `slug` name a board that exists in this brain? Only through
  *  `resolveWhiteboardPath`, which refuses an invalid slug, a symlink and an
@@ -510,6 +512,9 @@ export async function handleAutomationsShow(
         // Hashed when set, LAST (super-rutin): a turn of the Super itself, and where the result goes.
         target: manifest.target ?? '',
         reply: manifest.reply ?? '',
+        // Hashed when non-empty, LAST (slack-izin-profili C5): the groups and channels the ok summary
+        // is also posted to. A reviewer must see a group or channel appear.
+        post: manifest.post ?? [],
         // Hashed when set, LAST (kosullu-otomasyon): the script a scheduled fire runs before any
         // agent wakes, and which verdict wakes it. The reviewer reads the whole script here.
         condition: manifest.condition ?? null,
@@ -1148,6 +1153,21 @@ function readSlots(v: unknown): ScheduleSlot[] | undefined {
   return v as ScheduleSlot[];
 }
 
+/**
+ * "Where should the result go?" (slack-izin-profili C5): absent leaves it, an array replaces it
+ * ([] clears it). Unknown entries are dropped by the store's own reader.
+ */
+function readPost(v: unknown): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) throw new AutomationError('Invalid post: expected a list of groups and channels.');
+  return postOf(v);
+}
+
+/** A save that adds a group or channel the result was not posted to before (more leaves the Mac). */
+function postWidens(before: readonly string[] | undefined, next: readonly string[] | undefined): boolean {
+  return !!next && next.some((p) => !(before ?? []).includes(p));
+}
+
 function readTimeout(v: unknown): number | undefined {
   if (v === undefined || v === null) return undefined;
   const n = Number(v);
@@ -1415,6 +1435,13 @@ export async function handleAutomationsUpdate(
         'This save would replace the prompt with its first 600 characters. Reopen the agent so the full prompt loads, then save again.');
       return;
     }
+    // A new group or channel for the result needs the owner's own click (the key only his windows
+    // hold); dropping one does not. Checked before anything is written.
+    const post = readPost(body.post);
+    if (postWidens(current.post, post) && !fromOwnerPage(req)) {
+      sendError(res, 403, 'owner_key_required', 'Only the owner\'s own click in the app sends a routine\'s result to a group or channel.');
+      return;
+    }
     const model = body.model === undefined ? undefined : (str(body.model) ?? null);
     const effort = readEffort(body.effort);
     const { tool, account } = readToolChoice(body);
@@ -1459,6 +1486,8 @@ export async function handleAutomationsUpdate(
       job,
       // The dialog's "Telegram'a da gelsin" tick / "Cevap nereye" (super-rutin).
       reply: str(body.reply) as UpdateAutomationInput['reply'],
+      // "Where should the result go?" (slack-izin-profili C5).
+      post,
     });
     const stamped = approveUnlessUnseenSoul(contextRoot, before, manifest);
     sendJson(res, 200, {
@@ -1532,6 +1561,7 @@ function updateSplitTarget(
     enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
     review: str(body.review) as UpdateAutomationInput['review'],
     job: identityIn.job,
+    post: readPost(body.post),
   });
   return { manifest, stamped: approveUnlessUnseenSoul(contextRoot, before, manifest) };
 }

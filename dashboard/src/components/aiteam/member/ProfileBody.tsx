@@ -6,6 +6,7 @@ import { rowOf, useTelegramStatus } from '../../../api/telegram';
 import { formFromAgent, ModelFields, AutonomyField, BoardFields, type IdentityForm } from '../../agents/identityFields';
 import { AgentPermissionsSection } from '../../agents/AgentPermissionsSection';
 import { TelegramMemberSection } from '../../telegram/TelegramMemberSection';
+import { SlackMemberSection, useSlackMemberValue } from '../../slack/SlackMemberSection';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { ModelChip } from '../../settings/window/ModelChip';
 import { PlaceInTeam } from '../PlaceInTeam';
@@ -26,7 +27,7 @@ import { AgentAvatar } from '../../agents/AgentAvatar';
 import { LearningSection, ModelView, modelForm, toDraft } from './MemberProfile';
 
 /** A Profile sub-page: one row of the list opened in the panel. */
-export type ProfileSub = 'instructions' | 'soul' | 'autonomy' | 'learning' | 'place' | 'telegram' | 'permissions';
+export type ProfileSub = 'instructions' | 'soul' | 'autonomy' | 'learning' | 'place' | 'telegram' | 'slack' | 'permissions';
 
 /** The edit section each sub-page holds (an open form elsewhere lands on its page). */
 export const SUB_OF_SECTION: Partial<Record<FieldSectionName, ProfileSub>> = {
@@ -120,6 +121,7 @@ export function ProfileBody({ agent, place, pending, onSelect, onDelete, onToast
         <div className="mpg-grp">
           {has('place') && <PlaceRow agent={agent} onOpen={() => setSub('place')} />}
           {has('telegram') && <TelegramRow slug={slug} onOpen={() => setSub('telegram')} />}
+          {has('telegram') && <SlackRow slug={slug} onOpen={() => setSub('slack')} />}
           {has('permissions') && <Row k={t('memberProfile.boardAndPermissions')} v={agent.whiteboard ?? ''} onOpen={() => setSub('permissions')} id="permissions" />}
         </div>
         {has('projectLine') && <p className="mpg-hint" data-section="project-line" data-testid="member-profile-project-line">{t('aiteam.profile.projectLine')}</p>}
@@ -162,6 +164,12 @@ function TelegramRow({ slug, onOpen }: { slug: string; onOpen(): void }) {
   const row = rowOf(status.data, slug);
   const v = status.data ? t(row?.state === 'active' ? 'memberProfile.connected' : 'memberProfile.notConnected') : '';
   return <Row k={t('aiteam.window.sectionName.telegram')} v={v} onOpen={onOpen} id="telegram" />;
+}
+
+/** Slack rides the member's Telegram bot, so it shows wherever Telegram does. */
+function SlackRow({ slug, onOpen }: { slug: string; onOpen(): void }) {
+  const { t } = useI18n();
+  return <Row k={t('slack.member.title')} v={useSlackMemberValue(slug)} onOpen={onOpen} id="slack" />;
 }
 
 /** The member's model: the chat composer's own picker behind a chip, saved at once. */
@@ -265,6 +273,7 @@ const SUB_TITLE: Record<ProfileSub, string> = {
   learning: 'memberProfile.learns',
   place: 'aiteam.window.sectionName.place',
   telegram: 'aiteam.window.sectionName.telegram',
+  slack: 'slack.member.title',
   permissions: 'memberProfile.boardAndPermissions',
 };
 
@@ -345,6 +354,9 @@ function SubPage({ sub, agent, name, common, detail, onBack, onSelect }: {
       break;
     case 'telegram':
       body = <section className="tw-sect" data-section="telegram"><TelegramMemberSection slug={agent.slug} name={name} /></section>;
+      break;
+    case 'slack':
+      body = <section className="tw-sect" data-section="slack"><SlackMemberSection slug={agent.slug} name={name} /></section>;
       break;
     case 'permissions':
       body = (
