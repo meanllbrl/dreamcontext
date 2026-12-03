@@ -6,7 +6,7 @@
  * (G0); the first answer of Telegram and the Mac wins. Fictional people and project only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
@@ -41,6 +41,8 @@ let calls: { args: string[]; opts: ClaudeExecOptions }[];
 let scopeSays: (a: ScopeAsk) => ScopeResult | Promise<ScopeResult>;
 let egressSays: (a: EgressAsk) => EgressResult | Promise<EgressResult>;
 let asks: { judge: 'scope' | 'egress'; ask: ScopeAsk | EgressAsk }[];
+/** The MCP servers the owner has (what `knownMcpServers` would read). */
+let mcpKnown: Map<string, Record<string, unknown>>;
 
 const judge: AccessJudge = {
   scope: async (a) => { asks.push({ judge: 'scope', ask: a }); return scopeSays(a); },
@@ -117,10 +119,11 @@ beforeEach(async () => {
   tg = new FakeTelegram();
   tg.addBot(TOKEN, BOT);
   answers = []; calls = []; asks = [];
+  mcpKnown = new Map();
   scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside' });
   egressSays = () => ({ pass: true, why: '' });
   hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
-  rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false });
+  rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => mcpKnown });
   await hub.start();
   writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
   resetSuperIndex();
@@ -390,5 +393,53 @@ describe('limits (D15)', () => {
     expect(openCards(scope, home)).toHaveLength(5);
     expect(privateTexts().filter((t) => t.includes('cevap bekleyen çok kişi var'))).toHaveLength(1);
     expect(readCards(scope, home)).toHaveLength(5);
+  });
+});
+
+describe('data tools (criterion 8)', () => {
+  beforeEach(() => allow(CAN, 'Can', ['gelir hariç uygulama metrikleri']));
+  const roomCall = () => calls.filter((c) => c.args.includes('--json-schema')).pop()!;
+  const allowedOf = (args: string[]) => args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'));
+  const systemOf = (args: string[]) => args[args.indexOf('--system-prompt') + 1];
+
+  it('nothing ticked: no --mcp-config, no MCP tool, no data-tool line; a data question becomes an Onayla card', async () => {
+    mcpKnown.set('neonbi', { command: 'neonbi-mcp', env: { KEY: 'k' } });
+    answers.push({ say: '', request: { summary: 'Bugünkü DAU sayısını okumak.' } });
+    tg.push(TOKEN, groupMsg(CAN, 'bugün kaç DAU var?'));
+    await vi.waitFor(() => expect(readRoom(scope, 'super', GROUP, home).requests).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(labelsOf(lastCard())).toContain('Onayla'), { timeout: 5000 });
+    const args = roomCall().args;
+    expect(args).not.toContain('--mcp-config');
+    expect(args.filter((a) => a.startsWith('mcp__'))).toEqual([]);
+    expect(systemOf(args)).not.toContain('veri araçlarını');
+  });
+
+  it('a ticked tool of a server he has rides in the one allow list with a 0600 config beside the cwd; an unknown server and an untick drop it', async () => {
+    mcpKnown.set('neonbi', { command: 'neonbi-mcp', env: { KEY: 'k' } });
+    expect(writeAccess(scope, { op: 'tools', tools: ['mcp__neonbi__get_app_metrics', 'mcp__gone__read'] }, { owner: true, via: 'page' }, home).ok).toBe(true);
+    answers.push({ say: 'DAU 1.200.' });
+    tg.push(TOKEN, groupMsg(CAN, 'bugün kaç DAU var?'));
+    await vi.waitFor(() => expect(groupTexts()).toContain('DAU 1.200.'), { timeout: 5000 });
+    const args = roomCall().args;
+    expect(allowedOf(args).filter((a) => a.startsWith('mcp__'))).toEqual(['mcp__neonbi__get_app_metrics']);
+    expect(args.filter((a) => a.startsWith('mcp__'))).toEqual(['mcp__neonbi__get_app_metrics']);
+    const cfg = args[args.indexOf('--mcp-config') + 1];
+    const cwd = roomCall().opts.cwd!;
+    expect(cfg.startsWith(cwd)).toBe(false);
+    expect(statSync(cfg).mode & 0o777).toBe(0o600);
+    expect(Object.keys((JSON.parse(readFileSync(cfg, 'utf8')) as { mcpServers: object }).mcpServers)).toEqual(['neonbi']);
+    expect(systemOf(args)).toContain('mcp__neonbi__get_app_metrics');
+    expect(systemOf(args)).toContain('o yolla izin dışı veri dışarı taşınabilir');
+    // Unticking is keyless (narrowing) and the next turn has no tool and no config file.
+    expect(writeAccess(scope, { op: 'tools', tools: [] }, { owner: false, via: 'page' }, home).ok).toBe(true);
+    answers.push({ say: 'DAU 1.300.' });
+    tg.push(TOKEN, groupMsg(CAN, 'ya şimdi?'));
+    await vi.waitFor(() => expect(groupTexts()).toContain('DAU 1.300.'), { timeout: 5000 });
+    expect(roomCall().args).not.toContain('--mcp-config');
+    expect(existsSync(cfg)).toBe(false);
+  });
+
+  it('a keyless call cannot tick a tool', () => {
+    expect(writeAccess(scope, { op: 'tools', tools: ['mcp__neonbi__get_app_metrics'] }, { owner: false, via: 'page' }, home).ok).toBe(false);
   });
 });
