@@ -12,8 +12,9 @@
  *  - the inbox writes an `owner` item at once (no turn end, no sweep), the row rests `waiting`
  *    (no settle window, no `done` item, ever), the Super hears `event=owner` with the line that
  *    tells it to tell him, the item stays his after that turn, and his answer clears it;
- *  - background work: a job on the roster holds the row past the 10-minute quiet bar, a dev
- *    server does not, and a job left running holds it no longer than BACKGROUND_JOB_MAX_MS.
+ *  - background work (owner 2026-12-03): a turn that ends with its last reply is done even over
+ *    open shells, and the done says how many (`background=N`); a stopped, silent or server shell
+ *    never counts; only work that already ENDED buys a wait (its owed turn, BACKGROUND_WAKE_MS).
  *
  * Through the REAL registry and inbox, on a fake clock.
  */
@@ -31,12 +32,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  _resetChatRegistry, dropOwnerWait, getChat, onOwnerWaitChange, persistentBackground, registerChat, type ChatHandle,
+  BACKGROUND_SILENT_MS, _resetChatRegistry, dropOwnerWait, getChat, onOwnerWaitChange, openBackground, persistentBackground, registerChat, type ChatHandle,
 } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import {
-  BACKGROUND_JOB_MAX_MS, BACKGROUND_QUIET_MS, BACKGROUND_WAKE_MS, CUT_LINE, OWNER_WAIT_LINE, noteChatStarted, noteChildEnding, setCutChildResumer, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
+  BACKGROUND_DONE_LINE, BACKGROUND_WAKE_MS, CUT_LINE, backgroundBusy, openShellCount, OWNER_WAIT_LINE, noteChatStarted, noteChildEnding, setCutChildResumer, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
   noteChildParking, reconcileRows, startSuperInbox, superQueueHead, superTurnEnded, syncOwnerDraft, writeSuper, type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { _resetSuperSends, answeredBy, noteSuperSend, ownerCardsIn, refusalWait, refusalWaitId, stalledWait } from '../../src/lib/super/owner-wait.js';
@@ -486,7 +487,7 @@ describe('a child waiting on the owner is never done', { timeout: 60_000 }, () =
   });
 });
 
-describe('a background JOB holds the row for as long as the CLI runs it', { timeout: 60_000 }, () => {
+describe('a child whose turn ended with shells still open is done, and says so (owner 2026-12-03)', { timeout: 60_000 }, () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: Date.now() });
     dir = mkdtempSync(join(tmpdir(), 'super-owner-wait-'));
@@ -502,56 +503,76 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('an exploration script past 10 minutes is still working (the field case), and done 30 s after it ends', async () => {
-    const { hs, delivered } = await boot(['c1']);
-    roster(hs[0], [{ desc: 'Run live exploration script' }]);
-    say(hs[0], 'Keşif betiği 10 dakikayı aştı, arka planda sürüyor; ara çıktısına bakıyorum.');
-    hs[0].observe({ type: 'result' });
-    await advance(BACKGROUND_QUIET_MS + 10 * 60_000, 30_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(0);
-    expect((await state()).children.c1.row).toBe('working');
-    expect(delivered).toHaveLength(0);
-    roster(hs[0], []);
-    await advance(STALE_SWEEP_MS + DONE_SETTLE_MS + 5_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(1);
-  });
+  const doneTexts = (delivered: Array<{ text: string }>, sid = 'c1') => delivered.map((d) => d.text).filter((t) => new RegExp(`child=${sid}[^\\n]*event=done`).test(t));
 
-  // Field 2026-11-08 (children f1d6800c, 2cdfc88d): the job ended, the CLI started the turn its
-  // notification owes, but that turn showed no output for 14-21 s (prompt hooks, first token on
-  // a cold cache). The 60 s stale sweep landed in that gap: the row read idle with an empty
-  // roster, `done` went out at once, and the Super nudged a child already working.
-  it('a job that ends is not done while the turn its notification owes has not shown yet', async () => {
+  // Field 2026-12-03 (Tilki e387893b): the child wrote its last report at 18:58 UTC over a
+  // `tail -f` Monitor it had left open; `super state` read `background` for good, no done came.
+  it('the field case: its last reply over an open Monitor is done at the short window, with background=1 and the shell named', async () => {
     const { hs, delivered } = await boot(['c1']);
-    roster(hs[0], [{ desc: 'dreamcontext builder test (moved to background)' }]);
-    say(hs[0], 'Testler arka planda koşuyor, sonucu bekliyorum.');
-    hs[0].observe({ type: 'result' });
-    await advance(5 * 60_000, 30_000);
-    roster(hs[0], []);
-    await advance(3_000, 1_000);
-    await reconcileRows(root); // the stale sweep's tick, landing in the gap
-    await advance(15_000, 1_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(0);
-    expect((await state()).children.c1.row).toBe('working');
-    // The notification turn's first output (18 s after the job ended).
-    hs[0].observe({ type: 'stream_event', event: { type: 'message_start' } });
-    await advance(60_000, 5_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(0);
-    expect(delivered.some((d) => d.text.includes('child=c1') && d.text.includes('event=done'))).toBe(false);
-    // That turn ends with its work done: done, at the short window.
-    say(hs[0], 'Testler yeşil, commit ettim.');
+    hs[0].observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tm1', name: 'Monitor', input: { description: 'token pass (FAIL + DONE)', timeout_ms: 1800000, command: 'tail -n 0 -f /tmp/cds/tokall.log | grep -E --line-buffered "^FAIL|DONE"' } }] } });
+    hs[0].observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bb4ww89wu', task_type: 'monitor', description: 'token pass (FAIL + DONE)' }] });
+    hs[0].observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tm1', content: 'Monitor started (task bb4ww89wu, expires in 30m unless the source ends first).' }] } });
+    say(hs[0], 'Takvim tahtası sadeleşti; rapor yukarıda.');
     hs[0].observe({ type: 'result' });
     await advance(DONE_SETTLE_MS + 3_000, 1_000);
     expect(await ofKind('done', 'c1')).toHaveLength(1);
+    expect((await state()).children.c1.row).toBe('done');
+    const told = doneTexts(delivered);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatch(/child=c1[^\n]*event=done[^\n]*background=1/);
+    expect(told[0]).toContain('Still open in the background: 1 shell: tail -n 0 -f /tmp/cds/tokall.log');
+    expect(told[0]).toContain(BACKGROUND_DONE_LINE);
   });
 
-  it('a job that ends and no turn follows is done once BACKGROUND_WAKE_MS passes, never held', async () => {
+  it('a job still running buys no wait: done goes, and the turn it wakes later is a second done (nothing lost)', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    roster(hs[0], [{ desc: 'dreamcontext builder test (moved to background)' }]);
+    say(hs[0], 'Testler arka planda koşuyor, sonucu gelince bakacağım.');
+    hs[0].observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(await ofKind('done', 'c1')).toHaveLength(1);
+    expect(doneTexts(delivered)[0]).toMatch(/event=done[^\n]*background=1/);
+    // The job ends 5 minutes later; the CLI's notification turn shows and ends.
+    await advance(5 * 60_000, 30_000);
+    roster(hs[0], []);
+    hs[0].observe({ type: 'stream_event', event: { type: 'message_start' } });
+    await drain();
+    expect((await state()).children.c1.row).toBe('working');
+    say(hs[0], 'Testler yeşil, commit ettim.');
+    hs[0].observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(await ofKind('done', 'c1')).toHaveLength(2);
+    const told = doneTexts(delivered);
+    expect(told).toHaveLength(2);
+    expect(told[1]).not.toMatch(/background=/);
+    expect(told[1]).toContain('Testler yeşil');
+  });
+
+  // The distinction the old rule served (field 2026-11-08, f1d6800c / 2cdfc88d): work that already
+  // ENDED owes a notification turn that shows only 14-21 s later. That one is waited for, never more
+  // than BACKGROUND_WAKE_MS: its result is in, and its turn is on the way.
+  it('work that ended just before the turn end: the owed turn is waited for, and its end is the done', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    roster(hs[0], [{ desc: 'Run the unit tests' }, { desc: 'Run the build' }]);
+    roster(hs[0], [{ desc: 'Run the unit tests' }]); // one ended mid-turn: its notification is owed
+    say(hs[0], 'Build bitti, testler sürüyor.');
+    hs[0].observe({ type: 'result' });
+    await advance(15_000, 1_000);
+    await reconcileRows(root);
+    expect(await ofKind('done', 'c1')).toHaveLength(0);
+    hs[0].observe({ type: 'stream_event', event: { type: 'message_start' } });
+    say(hs[0], 'Build yeşil.');
+    hs[0].observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(await ofKind('done', 'c1')).toHaveLength(1);
+    expect(doneTexts(delivered)[0]).toContain('Build yeşil');
+  });
+
+  it('...and no turn follows: done once BACKGROUND_WAKE_MS passes, never held longer', async () => {
     const { hs } = await boot(['c1']);
+    roster(hs[0], [{ desc: 'Run live exploration script' }, { desc: 'Run the build' }]);
     roster(hs[0], [{ desc: 'Run live exploration script' }]);
     hs[0].observe({ type: 'result' });
-    await advance(60_000, 10_000);
-    roster(hs[0], []);
-    await advance(3_000, 1_000);
-    await reconcileRows(root);
     await advance(BACKGROUND_WAKE_MS - 10_000, 5_000);
     expect(await ofKind('done', 'c1')).toHaveLength(0);
     await advance(STALE_SWEEP_MS + 5_000, 5_000);
@@ -574,33 +595,82 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     expect(getChat('w1')?.wakeOwedAt).toBeDefined();
   });
 
-  // Field 2026-11-22 21:35 -> 21:46 (child 635cf43c, awaited): its turn ended on "Ölçüm yeniden
-  // çalışıyor." over a background browser check; 10 min later it was `done awaited=owner` and the
-  // owner was told a result that did not exist. Its command's `--tail 80` read as a `tail`.
-  it('a bare command with a `--tail` flag is a job: past the quiet bar no done, no awaited event (field 2026-11-22)', async () => {
-    const { hs, delivered } = await boot(['c1']);
-    roster(hs[0], [{ desc: FIELD_SOL_PANEL }]);
-    say(hs[0], 'Ölçüm yeniden çalışıyor.');
-    hs[0].observe({ type: 'result' });
-    await advance(BACKGROUND_QUIET_MS + 15 * 60_000, 30_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(0);
-    expect((await state()).children.c1.row).toBe('working');
-    expect(delivered.some((d) => d.text.includes('event=done'))).toBe(false);
+  it('the registry: a shell the child stopped itself owes no turn and is no background work', () => {
+    const h = reg('w2');
+    h.userSent('go');
+    h.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tb1', name: 'Bash', input: { command: 'bash /tmp/cds/pass2.sh', run_in_background: true } }] } });
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'byvsr119g', task_type: 'local_bash', description: 'Run final pass' }] });
+    h.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tb1', content: 'Command running in background with ID: byvsr119g. Output is being written to: /tmp/none/byvsr119g.output' }] } });
+    expect(getChat('w2')?.backgroundShells?.[0]).toMatchObject({ id: 'byvsr119g', command: 'bash /tmp/cds/pass2.sh', output: '/tmp/none/byvsr119g.output' });
+    h.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'ts1', name: 'TaskStop', input: { task_id: 'byvsr119g' } }] } });
+    h.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'ts1', content: '{"message":"Successfully stopped task: byvsr119g (bash /tmp/cds/pass2.sh)","task_id":"byvsr119g"}' }] } });
+    // The roster may still list it (the field: it did): it counts no more.
+    const e = getChat('w2')!;
+    expect(e.backgroundShells?.[0].stopped).toBe(true);
+    expect(openBackground(e)).toEqual([]);
+    expect(e.backgroundJobs).toBeUndefined();
+    roster(h, []);
+    expect(getChat('w2')?.wakeOwedAt).toBeUndefined();
   });
 
-  // Field 2026-11-22 (Eco benchmark, child cc299534): a Monitor on a 96-run matrix; the turn
-  // ended on "waiting for the queue", and it read done at the quiet bar.
-  it('a Monitor the child waits on holds the row past the quiet bar like any job', async () => {
-    const { hs, delivered } = await boot(['c1']);
-    roster(hs[0], [{ type: 'monitor', desc: 'eco round 2: finished runs, errors, guard stops' }]);
-    say(hs[0], 'Continuing to wait for the queue to finish.');
+  it('openBackground: a shell silent for BACKGROUND_SILENT_MS, a server and a stopped one never count; an agent always does', () => {
+    const now = Date.parse('2026-12-03T19:00:00Z');
+    const at = (ms: number) => new Date(now - ms).toISOString();
+    const mtimes: Record<string, number> = { '/t/fresh.output': now - 60_000, '/t/silent.output': now - BACKGROUND_SILENT_MS - 1 };
+    const e = {
+      backgroundTasks: 6,
+      lastTurn: { endedAt: at(BACKGROUND_SILENT_MS + 60_000), interrupted: false, resultSeq: 1 },
+      backgroundShells: [
+        { id: 'fresh', type: 'local_bash', command: 'npx vitest run', output: '/t/fresh.output', since: at(30 * 60_000) },
+        { id: 'silent', type: 'local_bash', command: 'bash long.sh', output: '/t/silent.output', since: at(30 * 60_000) },
+        { id: 'stopped', type: 'local_bash', command: 'bash x.sh', since: at(60_000), stopped: true as const },
+        { id: 'server', type: 'local_bash', command: 'npm run dev', since: at(60_000) },
+        { id: 'monitor', type: 'monitor', command: 'tail -n 0 -f /t/log', since: at(BACKGROUND_SILENT_MS + 120_000) },
+        { id: 'agent', type: 'local_agent', description: 'reviewer', since: at(5 * 60 * 60_000) },
+      ],
+    };
+    expect(openBackground(e, now, (p) => mtimes[p] ?? Number.NaN).map((b) => b.id)).toEqual(['fresh', 'agent']);
+    // A Monitor with no output file counts while a turn is recent (its events wake turns).
+    const recent = { ...e, lastTurn: { ...e.lastTurn, endedAt: at(60_000) } };
+    expect(openBackground(recent, now, (p) => mtimes[p] ?? Number.NaN).map((b) => b.id)).toEqual(['fresh', 'monitor', 'agent']);
+  });
+
+  it('super state shows the open count, and `background` only until its done went', async () => {
+    const { hs } = await boot(['c1']);
+    roster(hs[0], [{ desc: 'Run the load test' }]);
     hs[0].observe({ type: 'result' });
-    await advance(BACKGROUND_QUIET_MS + 15 * 60_000, 30_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(0);
-    expect(delivered).toHaveLength(0);
-    roster(hs[0], []);
-    await advance(BACKGROUND_WAKE_MS + STALE_SWEEP_MS + 5_000, 5_000);
+    const e = getChat('c1');
+    expect(openShellCount(e)).toBe(1);
+    expect(backgroundBusy(e)).toBe(true);
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect((await state()).children.c1.row).toBe('done');
+  });
+
+  // Every tool: a Codex child's background terminal and an Antigravity sub-agent reach the same
+  // roster through the bridge (to-wire): the same rule as Claude's.
+  it.each([
+    ['codex', { id: 'cmd-1', type: 'command_execution', status: 'running', input: 'npm test -- --run' }],
+    ['antigravity', { id: 'sub-1', type: 'subagent', subagentId: 'node-1', status: 'running', title: '/root/reviewer', prompt: 'Review it', childThreadId: null, result: null }],
+  ] as const)('a %s child whose turn ends over running work is done with background=1, and its wake turn is a second done', async (tool, item) => {
+    const { hs, delivered } = await boot(['c1']);
+    const w = new ToWire({ tool, model: 'm', cwd: '/p', permissionMode: 'auto', threadId: 'pane-1' });
+    const feed = (e: Record<string, unknown>) => { for (const f of w.translate(e as never)) hs[0].observe(f); };
+    const turnItem = (extra: Record<string, unknown>) => ({ type: 'turn_item.updated', turnItem: { threadId: 'pane-1', nativeItemRef: null, title: null, ...item, ...extra } });
+    feed({ type: 'provider_turn.updated', providerTurn: { status: 'running' } });
+    feed(turnItem({}));
+    feed({ type: 'turn_item.updated', turnItem: { id: 'msg-1', threadId: 'pane-1', type: 'assistant_message', status: 'completed', streaming: false, text: 'Bekliyorum.' } });
+    feed({ type: 'turn.terminal', status: 'completed', failure: null });
+    expect(getChat('c1')?.backgroundJobs).toBe(1);
+    await advance(DONE_SETTLE_MS + STALE_SWEEP_MS + 5_000, 5_000);
     expect(await ofKind('done', 'c1')).toHaveLength(1);
+    expect(doneTexts(delivered)[0]).toMatch(/event=done[^\n]*background=1/);
+    feed(turnItem({ status: 'completed', output: 'ok', exitCode: 0, result: 'Looks fine.' }));
+    expect(getChat('c1')?.backgroundTasks).toBe(0);
+    feed({ type: 'provider_turn.updated', providerTurn: { status: 'running' } });
+    feed({ type: 'turn_item.updated', turnItem: { id: 'msg-2', threadId: 'pane-1', type: 'assistant_message', status: 'completed', streaming: false, text: 'Testler yeşil.' } });
+    feed({ type: 'turn.terminal', status: 'completed', failure: null });
+    await advance(DONE_SETTLE_MS + STALE_SWEEP_MS + 5_000, 5_000);
+    expect(await ofKind('done', 'c1')).toHaveLength(2);
   });
 
   // Field 2026-11-29 (Conor's child 87d96b5e): the mockup's `python3 -m http.server` ran in the
@@ -619,26 +689,10 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     expect(getChat('c1')?.backgroundTasks).toBe(1);
     say(hs[0], 'Maket hazır. Reviewer PASS.');
     hs[0].observe({ type: 'result' });
-    await advance(BACKGROUND_QUIET_MS + DONE_SETTLE_MS + STALE_SWEEP_MS + 30_000, 30_000);
+    await advance(BACKGROUND_SILENT_MS + DONE_SETTLE_MS + STALE_SWEEP_MS + 30_000, 30_000);
     expect(await ofKind('done', 'c1')).toHaveLength(1);
     expect(delivered.map((d) => d.text).join('\n')).toMatch(/child=c1[^\n]*event=done/);
   });
-
-  // The other side, kept: a background job whose prose says nothing of a server is still a job
-  // when its command is one too (a test run): no false done while it runs.
-  it('a background job judged by its command stays a job: no false done while it runs', async () => {
-    const { hs, delivered } = await boot(['c1']);
-    hs[0].observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu2', name: 'Bash', input: { command: 'npx vitest run tests/unit', description: 'Run the unit tests', run_in_background: true } }] } });
-    hs[0].observe({ type: 'system', subtype: 'task_started', task_id: 'bt1', tool_use_id: 'tu2', description: 'Run the unit tests', task_type: 'local_bash' });
-    hs[0].observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bt1', task_type: 'local_bash', description: 'Run the unit tests' }] });
-    expect(getChat('c1')?.backgroundJobs).toBe(1);
-    say(hs[0], 'Testler arka planda koşuyor, bekliyorum.');
-    hs[0].observe({ type: 'result' });
-    await advance(BACKGROUND_QUIET_MS + 15 * 60_000, 30_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(0);
-    expect(delivered).toHaveLength(0);
-  });
-
   // The roster id learned only from `task_started` (no answer line naming it): the same verdict.
   it('a server whose roster id comes only from task_started is not held as a job', () => {
     const h = reg('c9');
@@ -649,35 +703,6 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     h.observe({ type: 'system', subtype: 'task_started', task_id: 'bt9', tool_use_id: 'tu3', description: 'Serve the mockup folder locally', task_type: 'local_bash' });
     expect(getChat('c9')?.backgroundJobs).toBeUndefined();
   });
-
-  // Every tool: a Codex child's background terminal and an Antigravity sub-agent that runs on
-  // reach the same roster through the bridge (to-wire), so they hold the row exactly as Claude's.
-  it.each([
-    ['codex', { id: 'cmd-1', type: 'command_execution', status: 'running', input: 'npm test -- --run' }],
-    ['antigravity', { id: 'sub-1', type: 'subagent', subagentId: 'node-1', status: 'running', title: '/root/reviewer', prompt: 'Review it', childThreadId: null, result: null }],
-  ] as const)('a %s child whose turn ends over running work is not done until that work ends', async (tool, item) => {
-    const { hs, delivered } = await boot(['c1']);
-    const w = new ToWire({ tool, model: 'm', cwd: '/p', permissionMode: 'auto', threadId: 'pane-1' });
-    const feed = (e: Record<string, unknown>) => { for (const f of w.translate(e as never)) hs[0].observe(f); };
-    const turnItem = (extra: Record<string, unknown>) => ({ type: 'turn_item.updated', turnItem: { threadId: 'pane-1', nativeItemRef: null, title: null, ...item, ...extra } });
-    feed({ type: 'provider_turn.updated', providerTurn: { status: 'running' } });
-    feed(turnItem({}));
-    feed({ type: 'turn_item.updated', turnItem: { id: 'msg-1', threadId: 'pane-1', type: 'assistant_message', status: 'completed', streaming: false, text: 'Bekliyorum.' } });
-    feed({ type: 'turn.terminal', status: 'completed', failure: null });
-    expect(getChat('c1')?.backgroundJobs).toBe(1);
-    await advance(BACKGROUND_QUIET_MS + 15 * 60_000, 30_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(0);
-    expect(delivered).toHaveLength(0);
-    // The work ends; the tool's own wake turn follows and ends: done then, once.
-    feed(turnItem({ status: 'completed', output: 'ok', exitCode: 0, result: 'Looks fine.' }));
-    expect(getChat('c1')?.backgroundTasks).toBe(0);
-    feed({ type: 'provider_turn.updated', providerTurn: { status: 'running' } });
-    feed({ type: 'turn_item.updated', turnItem: { id: 'msg-2', threadId: 'pane-1', type: 'assistant_message', status: 'completed', streaming: false, text: 'Testler yeşil.' } });
-    feed({ type: 'turn.terminal', status: 'completed', failure: null });
-    await advance(DONE_SETTLE_MS + STALE_SWEEP_MS + 5_000, 5_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(1);
-  });
-
   // Owner 2026-11-23: children ended while their background job ran; the job died with them and
   // each reached him as `gone`. Now: a silent `restarted`, a turn that says the work stopped, and
   // the server reopens it itself.
@@ -702,7 +727,9 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     expect(outbox.some((i) => i.child === 'c1' && i.text === BACKGROUND_CUT_TEXT)).toBe(true);
     const told = delivered.map((d) => d.text).join('\n');
     expect(told).toMatch(/child=c1 event=restarted/);
-    expect(told).not.toMatch(/child=c1 event=(?:gone|done)|child=c1[^\n]*awaited=owner/);
+    // Its turn end was a done over the open job (owner 2026-12-03); the exit is never a `gone`.
+    expect(told).toMatch(/child=c1[^\n]*event=done[^\n]*background=1/);
+    expect(told).not.toMatch(/child=c1 event=gone/);
   });
 
   it('a cut child the server cannot reopen is `gone background=cut`: no result, the Super resumes it', async () => {
@@ -720,7 +747,7 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     expect((await ofKind('restarted', 'c1')).filter((q) => q.state !== 'done')).toHaveLength(0);
     const text = delivered.map((d) => d.text).join('\n');
     expect(text).toMatch(/child=c1 event=gone background=cut/);
-    expect(text).not.toMatch(/child=c1[^\n]*awaited=owner/);
+    expect(text).not.toMatch(/child=c1 event=gone[^\n]*awaited=owner/);
     expect(text).toContain(CUT_LINE);
   });
 
@@ -776,7 +803,7 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     const gone = (await ofKind('gone', 'c1')).filter((q) => q.state !== 'done' || q.cut);
     expect(gone).toHaveLength(1);
     expect(gone[0].cut).toBe(true);
-    expect(delivered.map((d) => d.text).join('\n')).not.toMatch(/child=c1[^\n]*awaited=owner/);
+    expect(delivered.map((d) => d.text).join('\n')).not.toMatch(/child=c1 event=gone[^\n]*awaited=owner/);
   });
 
   it('review r2: an end the window asked of an OLD process (a respawn) does not hide a later real cut', async () => {
@@ -807,6 +834,8 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     roster(h2, [{ desc: 'Run the benchmark' }]);
     h2.observe({ type: 'result' });
     await writeSuper(root, (s) => { s.children.c1.row = 'done'; delete s.children.c1.resuming; });
+    // Its job entry is stale: silent past the bar (owner 2026-12-03), so it is no open work.
+    await advance(BACKGROUND_SILENT_MS + 60_000, 60_000);
     h2.exited();
     await advance(60_000);
     expect((await ofKind('gone', 'c1')).some((q) => q.cut)).toBe(false);
@@ -831,17 +860,7 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     roster(hs[0], [{ desc: 'npm run dev on port 5173' }]);
     say(hs[0], 'Started the dev server in the background on :5173; I will check it later.');
     hs[0].observe({ type: 'result' });
-    await advance(BACKGROUND_QUIET_MS + STALE_SWEEP_MS + DONE_SETTLE_MS + 5_000, 30_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(1);
-  });
-
-  it('a job left running holds the row no longer than BACKGROUND_JOB_MAX_MS', async () => {
-    const { hs } = await boot(['c1']);
-    roster(hs[0], [{ desc: 'Run the load test' }]);
-    hs[0].observe({ type: 'result' });
-    await advance(BACKGROUND_JOB_MAX_MS - 5 * 60_000, 60_000);
-    expect(await ofKind('done', 'c1')).toHaveLength(0);
-    await advance(5 * 60_000 + STALE_SWEEP_MS + DONE_SETTLE_MS + 5_000, 30_000);
+    await advance(BACKGROUND_SILENT_MS + STALE_SWEEP_MS + DONE_SETTLE_MS + 5_000, 30_000);
     expect(await ofKind('done', 'c1')).toHaveLength(1);
   });
 });

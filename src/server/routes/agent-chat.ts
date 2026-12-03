@@ -4155,6 +4155,8 @@ export function startChatSession(
   /** The CLI's running background roster (`system:background_tasks_changed`): shells and agents
    *  a park would kill. */
   let backgroundTasks = 0;
+  /** Of that roster, the background AGENTS: an end (`super end`) waits for them, it closes shells. */
+  let backgroundAgents = 0;
   /**
    * An owed account switch the SERVER performs, because no window is here to restart the pane
    * (a closed window, a Super the server started for Telegram): the account it moves to and the
@@ -4225,6 +4227,7 @@ export function startChatSession(
     // or the Super record's open card item (a resumed child before its wait is re-adopted).
     ownerWait: () => !!registry && ((getChat(chatRegistryId)?.ownerWaits ?? []).some((w) => isOwnerCardKind(w.kind)) || childHasOpenCard(chatRegistryId)),
     backgroundTasks: () => backgroundTasks,
+    backgroundAgents: () => backgroundAgents,
     idleSince: () => Math.max(spawnedAt, live.lastTurnEndedAt ?? 0),
     focusedAt: () => focusedAt,
     transcriptPath: () => liveTranscriptPath(contextRoot, live.conversationId),
@@ -5528,6 +5531,7 @@ export function startChatSession(
       if (browserIdentity && obj.type === 'system' && obj.subtype === 'compact_boundary') browserHeld = null;
       if (obj.type === 'system' && obj.subtype === 'background_tasks_changed') {
         backgroundTasks = Array.isArray(obj.tasks) ? obj.tasks.length : 0;
+        backgroundAgents = Array.isArray(obj.tasks) ? obj.tasks.filter((t: unknown) => !!t && typeof t === 'object' && /agent/i.test(String((t as { task_type?: unknown }).task_type ?? ''))).length : 0;
         // An MCP grant waited for the chat's background work (a dev server, a sub-agent) to end.
         if (backgroundTasks === 0) armMcpGrant();
         // A detached child's reap follows its background work: held while it runs, idle after.

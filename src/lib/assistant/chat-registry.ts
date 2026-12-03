@@ -34,6 +34,8 @@
  * The assistant's OWN session is never registered — it would be watching itself.
  */
 
+import { lstatSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { sentOutwards } from '../super/owed.js';
 import { isCliOwnLine, readLimitSignal } from '../claude-limit-signal.js';
 import { closeCardsById, noteAssistantCards } from '../cards/records.js';
@@ -153,6 +155,11 @@ export interface ChatEntry {
    *  background agent), not a server or a watch left running (`persistentBackground`). A job
    *  holds a child's row as working for as long as the CLI says it runs. Absent = 0. */
   backgroundJobs?: number;
+  /** That roster entry by entry, as far as this chat learned each one: what it runs, where the CLI
+   *  writes its output, when it showed up, and whether the child stopped it itself (TaskStop /
+   *  KillShell). What counts as background work NOW is {@link openBackground}, never the raw
+   *  roster length. Absent until the first roster frame. */
+  backgroundShells?: BackgroundShell[];
   /** When that roster last SHRANK since the latest turn began: background work ended, and its
    *  CLI owes a turn for its notification. That turn is invisible here until its first output:
    *  the CLI runs the prompt hooks and waits for the first token first (field 2026-11-08: 14-21 s
@@ -264,8 +271,13 @@ const MAX_OUTWARD_OPEN = 64;
 const MAX_OUTWARD_TOLD = 256;
 /** Background shell commands remembered per chat (by tool call, then by roster task id). */
 const MAX_BACKGROUND_COMMANDS = 64;
-/** The CLI's answer to a background shell call names its roster id (`... with ID: bemk19veo.`). */
-const BACKGROUND_ID = /running in background with ID:\s*([\w-]+)/;
+/** The CLI's answer to a background shell call names its roster id (`... with ID: bemk19veo.`),
+ *  a Monitor's names it too (`Monitor started (task bb4ww89wu, ...`). */
+const BACKGROUND_ID = /(?:running in background with ID:|Monitor started \(task)\s*([\w-]+)/;
+/** ...and where its output goes (`Output is being written to: /private/tmp/.../b1.output`). */
+const BACKGROUND_OUTPUT = /Output is being written to:\s*(\/\S+?)\.?(?:\s|$)/;
+/** The child's own stop of a background task, as the CLI answered it. */
+const BACKGROUND_STOPPED = /Successfully (?:stopped task|killed shell)/i;
 
 const entries = new Map<string, ChatEntry>();
 /** Process-wide turn counter for {@link ChatEntry.lastTurn}. */
@@ -464,6 +476,72 @@ export function persistentBackground(t: { task_type?: unknown; description?: unk
   return SERVER_START.test(desc) || (!!command && SERVER_PROGRAM.test(command));
 }
 
+/** One entry of a chat's background roster (`ChatEntry.backgroundShells`). */
+export interface BackgroundShell {
+  /** The CLI's task id (`b3zlob7qb`), or `#<n>` for an entry that named none. */
+  id: string;
+  /** `local_bash`, `monitor`, `local_agent`... as the roster said. */
+  type?: string;
+  description?: string;
+  /** What it runs, from the child's own call (a `run_in_background` shell or a Monitor). */
+  command?: string;
+  /** The file the CLI writes its output to (from its answer to the call): its mtime is the
+   *  shell's last output. */
+  output?: string;
+  /** When this chat first saw it in the roster (ISO). */
+  since: string;
+  /** The child stopped it itself (TaskStop / KillShell answered it stopped). */
+  stopped?: true;
+}
+
+/** A background shell that wrote no output for this long is no longer background work (owner
+ *  2026-12-03, Tilki e387893b: a `tail -f` Monitor over a job that had ended held a finished child
+ *  as `background` and `super end` refused it). The same bar as the Super's BACKGROUND_QUIET_MS:
+ *  ten minutes is past any pause a running build or test run leaves between two lines of output,
+ *  and a watch that has nothing to say for that long is not what the child waits on. */
+export const BACKGROUND_SILENT_MS = 10 * 60_000;
+
+/** The silence bar; a verify run shortens it (`DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS`). */
+function backgroundSilentMs(): number {
+  const n = Number(process.env.DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS);
+  return Number.isFinite(n) && n > 0 ? n : BACKGROUND_SILENT_MS;
+}
+
+/** An output file's mtime (ms), or NaN. Only a stat, never a read, and never through a symlink. */
+function outputMtime(path: string): number {
+  if (!isAbsolute(path)) return Number.NaN;
+  try {
+    const st = lstatSync(path);
+    return st.isFile() ? st.mtimeMs : Number.NaN;
+  } catch { return Number.NaN; }
+}
+
+/**
+ * The background work a chat still runs and still waits on, now: the CLI's roster minus
+ *  - what the child stopped itself (TaskStop / KillShell),
+ *  - a server or a follow left running (`persistentBackground`): it has no result to wait for,
+ *  - a shell silent for {@link BACKGROUND_SILENT_MS}: its output file untouched that long, or,
+ *    when the CLI named no file (a Monitor), no turn since (a Monitor's event wakes a turn).
+ * A background AGENT always counts: it is no shell, and it answers with a turn when it ends.
+ * Every reader of "background" (the done event's count, `super state`, park, `super end`) reads
+ * this, so they never disagree.
+ */
+export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'>, now = Date.now(), mtime: (path: string) => number = outputMtime): BackgroundShell[] {
+  const all = e.backgroundShells;
+  if (!all) return [];
+  const silentMs = backgroundSilentMs();
+  const turnEnd = e.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
+  return all.filter((b) => {
+    if (b.stopped) return false;
+    if (/agent/i.test(b.type ?? '')) return true;
+    if (persistentBackground({ task_type: b.type, description: b.description, command: b.command })) return false;
+    const seen = Date.parse(b.since);
+    const wrote = b.output ? mtime(b.output) : turnEnd;
+    const last = Math.max(Number.isFinite(seen) ? seen : -Infinity, Number.isFinite(wrote) ? wrote : -Infinity);
+    return now - last < silentMs;
+  });
+}
+
 /** A command segment (start, or after `&&`, `;`, `|`, `nohup`/`exec`, env assignments) whose
  *  program is a server or a follow. */
 const SERVER_PROGRAM = /(?:^|[;&|(]\s*|\b(?:nohup|exec)\s+)\s*(?:[A-Za-z_][\w]*=\S*\s+)*(?:python3?\s+-m\s+http\.server\b|(?:npx\s+)?(?:http-server|serve|live-server)(?:\s|$)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)(?=\s|$|[;&|)])|(?:npx\s+)?vite(?:\s+(?:dev|preview|serve)\b|\s+--|\s*(?:$|[;&|]))|(?:npx\s+)?next\s+(?:dev|start)\b|tail\s+-[fF]\b|ngrok\b|cloudflared\s+tunnel\b)/;
@@ -512,6 +590,7 @@ const clone = (e: ChatEntry): ChatEntry => ({
   ...(e.earlierPending ? { earlierPending: e.earlierPending.map(clonePending) } : {}),
   ...(e.ownerWaits ? { ownerWaits: e.ownerWaits.map(cloneWait) } : {}),
   ...(e.ownerAnswered ? { ownerAnswered: [...e.ownerAnswered] } : {}),
+  ...(e.backgroundShells ? { backgroundShells: e.backgroundShells.map((b) => ({ ...b })) } : {}),
 });
 
 const cloneWait = (w: OwnerWait): OwnerWait => ({ ...w, ...(w.refusal ? { refusal: { ...w.refusal } } : {}) });
@@ -922,9 +1001,14 @@ export function registerChat(init: {
     }
   };
   /** A background shell's command, so its roster entry is judged by what it runs: tool call id ->
-   *  command from the call, then roster task id -> command from the CLI's answer or `task_started`. */
+   *  command from the call, then roster task id -> command from the CLI's answer or `task_started`.
+   *  The same for the file the CLI writes its output to, and the tasks the child stopped itself. */
   const bgByCall = new Map<string, string>();
   const bgByTask = new Map<string, string>();
+  const outByTask = new Map<string, string>();
+  /** Stop calls asked (tool call id -> task id), then the task ids the CLI said it stopped. */
+  const stopByCall = new Map<string, string>();
+  const stoppedTasks = new Map<string, string>();
   const remember = (m: Map<string, string>, k: string, v: string): void => {
     m.set(k, v);
     if (m.size > MAX_BACKGROUND_COMMANDS) m.delete(m.keys().next().value as string);
@@ -934,13 +1018,33 @@ export function registerChat(init: {
   let roster: unknown[] | null = null;
   const countJobs = (): void => {
     if (!roster) return;
-    const jobs = roster.filter((t) => {
+    const prior = new Map((e.backgroundShells ?? []).map((b) => [b.id, b]));
+    const now = new Date().toISOString();
+    const shells: BackgroundShell[] = roster.map((t, i) => {
+      const r = t && typeof t === 'object' ? t as Record<string, unknown> : {};
+      const id = typeof r.task_id === 'string' && r.task_id ? r.task_id : typeof r.id === 'string' && r.id ? r.id : `#${i}`;
+      const command = bgByTask.get(id) ?? (typeof r.command === 'string' ? r.command : undefined);
+      const output = outByTask.get(id);
+      return {
+        id,
+        ...(typeof r.task_type === 'string' ? { type: r.task_type } : {}),
+        ...(typeof r.description === 'string' ? { description: r.description } : {}),
+        ...(command ? { command } : {}),
+        ...(output ? { output } : {}),
+        since: prior.get(id)?.since ?? now,
+        ...(stoppedTasks.has(id) ? { stopped: true as const } : {}),
+      };
+    });
+    e.backgroundShells = shells;
+    const jobs = roster.filter((t, i) => {
       if (!t || typeof t !== 'object') return true;
       const r = t as Record<string, unknown>;
-      return !persistentBackground({ ...r, command: typeof r.task_id === 'string' ? bgByTask.get(r.task_id) : undefined });
+      if (shells[i]?.stopped) return false;
+      return !persistentBackground({ ...r, command: shells[i]?.command });
     }).length;
     if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
   };
+  const resultText = (raw: unknown): string => typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
   const noteBackgroundCommand = (frame: Record<string, unknown>): void => {
     if (frame.type === 'system' && frame.subtype === 'task_started') {
       const cmd = typeof frame.tool_use_id === 'string' ? bgByCall.get(frame.tool_use_id) : undefined;
@@ -953,16 +1057,29 @@ export function registerChat(init: {
       if (!b || typeof b !== 'object') continue;
       const blk = b as Record<string, unknown>;
       const input = blk.input as Record<string, unknown> | undefined;
-      if (frame.type === 'assistant' && blk.type === 'tool_use' && typeof blk.id === 'string'
-        && input && input.run_in_background === true && typeof input.command === 'string') {
-        remember(bgByCall, blk.id, input.command);
+      if (frame.type === 'assistant' && blk.type === 'tool_use' && typeof blk.id === 'string' && input) {
+        // A background shell, or a Monitor (it runs its command in the background too).
+        if (typeof input.command === 'string' && (input.run_in_background === true || blk.name === 'Monitor')) remember(bgByCall, blk.id, input.command);
+        // The child stopping a background task of its own.
+        const stopId = blk.name === 'TaskStop' || blk.name === 'KillShell' || blk.name === 'KillBash'
+          ? (typeof input.task_id === 'string' ? input.task_id : typeof input.shell_id === 'string' ? input.shell_id : null) : null;
+        if (stopId) remember(stopByCall, blk.id, stopId);
       } else if (frame.type === 'user' && blk.type === 'tool_result' && typeof blk.tool_use_id === 'string') {
+        const stopId = stopByCall.get(blk.tool_use_id);
+        if (stopId) {
+          stopByCall.delete(blk.tool_use_id);
+          if (blk.is_error !== true && BACKGROUND_STOPPED.test(resultText(blk.content))) { remember(stoppedTasks, stopId, '1'); countJobs(); }
+          continue;
+        }
         const cmd = bgByCall.get(blk.tool_use_id);
         if (!cmd) continue;
-        const raw = blk.content;
-        const text = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
+        const text = resultText(blk.content);
         const id = BACKGROUND_ID.exec(text)?.[1];
-        if (id) { remember(bgByTask, id, cmd); countJobs(); }
+        if (!id) continue;
+        remember(bgByTask, id, cmd);
+        const out = BACKGROUND_OUTPUT.exec(text)?.[1];
+        if (out) remember(outByTask, id, out);
+        countJobs();
       }
     }
   };
@@ -1006,7 +1123,10 @@ export function registerChat(init: {
         roster = tasks;
         if (n !== (e.backgroundTasks ?? 0) || e.backgroundAt === undefined) {
           const at = new Date().toISOString();
-          if (n < (e.backgroundTasks ?? 0)) e.wakeOwedAt = at;
+          // Work that ENDED owes its notification turn; a task the child stopped itself owes none.
+          const ids = new Set(tasks.map((t) => (t && typeof t === 'object' ? (t as { task_id?: unknown }).task_id : undefined)));
+          const left = (e.backgroundShells ?? []).filter((b) => !ids.has(b.id));
+          if (n < (e.backgroundTasks ?? 0) && (!left.length || left.some((b) => !b.stopped && !stoppedTasks.has(b.id)))) e.wakeOwedAt = at;
           e.backgroundTasks = n;
           e.backgroundAt = at;
         }

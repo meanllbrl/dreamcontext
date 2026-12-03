@@ -77,6 +77,9 @@ export interface Parkable {
   /** Background shells and agents the CLI reports running (chat only; a terminal reports 0
    *  and is checked through its process tree and transcripts instead). */
   backgroundTasks: () => number;
+  /** Of those, the background AGENTS (a sub-agent the CLI runs): an end never closes them for the
+   *  owner's child, it waits for them. Absent = none known. */
+  backgroundAgents?: () => number;
   /** The last sign of the owner or the agent (a turn edge, terminal IO, the spawn). */
   idleSince: () => number;
   /** The last `focus` frame from the window (0 = never). */
@@ -162,6 +165,8 @@ export interface ParkCandidate {
   /** An open owner card waits on the owner (K3). */
   ownerWait: boolean;
   backgroundTasks: number;
+  /** Of those, background agents (absent = 0). */
+  backgroundAgents?: number;
   idleSince: number;
   focusedAt: number;
 }
@@ -180,7 +185,9 @@ export function keepReason(
   if (c.exempt) return 'exempt';
   if (c.busy) return 'busy';
   if (c.asking) return 'asking';
-  if (c.backgroundTasks > 0) return 'background';
+  // An END (`super end`, succession, retire) closes the child's background SHELLS itself
+  // (owner 2026-12-03) and lists them; a background AGENT still refuses it.
+  if (ctx.end ? (c.backgroundAgents ?? 0) > 0 : c.backgroundTasks > 0) return 'background';
   if (c.ownerWait && ctx.pressure !== 'hard' && !ctx.end) return 'owner';
   if (c.focusedAt > 0 && now - c.focusedAt < focusGraceMs) return 'focused';
   if (now - c.idleSince < minIdleMs) return 'busy';
@@ -452,6 +459,7 @@ function candidateOf(p: Parkable): ParkCandidate {
     asking: p.asking(),
     ownerWait: !!p.ownerWait?.(),
     backgroundTasks: p.backgroundTasks(),
+    backgroundAgents: p.backgroundAgents?.() ?? 0,
     idleSince: p.idleSince(),
     focusedAt: p.focusedAt(),
   };

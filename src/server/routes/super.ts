@@ -57,7 +57,7 @@ import { startChildHeadless } from '../headless-child.js';
 import { claimDelegatedChild, claimJob, expectDelegatedChild, jobKeyOf, releaseJob } from '../../lib/super/start-claim.js';
 import { HEADLESS_START_MS } from '../headless-super.js';
 import {
-  agendaMissing, backgroundBusy, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
+  agendaMissing, openShellCount, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
   ownerHead, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
@@ -134,6 +134,7 @@ import { newWorkLead } from '../../lib/super/send-rotation.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
+import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
 import { SUCCESSOR_STOP_TEXT, ownershipWarnings, succeedChild } from '../../lib/super/succession.js';
 import { addToOutbox, keepFirstPrompt } from '../../lib/super/outbox.js';
@@ -2717,14 +2718,17 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const testsOf = childTestMinutes(now);
     for (const [sid, ch] of Object.entries(c.state.children)) {
       const e = getChat(sid);
-      const bg = !!e && backgroundBusy(e, now);
-      const live = liveChildStatus(ch, e ? activityOf(e, now) : null, parkedSince(sid) !== null, bg);
+      // Open background shells (stopped, silent and server ones never count): `background` while
+      // its row has not settled; once its done went, the status is the plain activity and the
+      // count stays on the line (owner 2026-12-03: a finished child read `background` for good).
+      const bgCount = openShellCount(e, now);
+      const live = liveChildStatus(ch, e ? activityOf(e, now) : null, parkedSince(sid) !== null, bgCount > 0 && ch.row !== 'done');
       const { line: last, limit } = childLastLine(e?.lastAssistantText ?? [], live);
-      const bgSince = live === 'background' && e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
+      const bgSince = bgCount > 0 && e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
       const row = {
         status: live,
         // Its turn ended, its background work did not (super-sessiz-kalmaz D3a): how many and since when.
-        ...(live === 'background' ? { background: { count: e?.backgroundTasks ?? 0, ...(Number.isFinite(bgSince) ? { since: owedClock(bgSince) } : {}) } } : {}),
+        ...(bgCount > 0 && live !== 'gone' && live !== 'ended' && live !== 'parked' ? { background: { count: bgCount, ...(Number.isFinite(bgSince) ? { since: owedClock(bgSince) } : {}) } } : {}),
         // What it runs on: the tool (absent in the record = Claude) and the model its own
         // `system/init` reported, else the one it was started with (`default`: not known yet).
         tool: ch.tool ?? defaultToolId(),
@@ -4869,13 +4873,16 @@ const END_EXIT_GRACE_MS = 2000;
 /** `end`'s answer for several children: a refusal is never silent, `refused` lists them and `notEnded` + `warning` say so. */
 function endAnswer(results: EndResult[]): Record<string, unknown> {
   const refused = results.filter((x) => !x.ended);
+  // The background shells an end closed, each by its command and the pid it signalled.
+  const closed = results.filter((x) => x.ended && x.closedShells?.length).map((x) => ({ child: x.child, shells: x.closedShells }));
   return {
     ended: results.filter((x) => x.ended).map((x) => x.child), refused,
+    ...(closed.length ? { closedShells: closed } : {}),
     ...(refused.length ? { notEnded: true, warning: `${refused.length} child${refused.length === 1 ? ' was' : 'ren were'} NOT ended (${refused.map((x) => `${x.child}: ${x.reason ?? 'refused'}`).join('; ')}): they still run` } : {}),
   };
 }
 
-interface EndResult { child: string; ended: boolean; reason?: string; message?: string; background?: number; noProcess?: boolean }
+interface EndResult { child: string; ended: boolean; reason?: string; message?: string; background?: number; noProcess?: boolean; closedShells?: ClosedShell[] }
 
 /**
  * End one recorded child: park it with `end` (the window closes the tab, so no relaunch brings it
@@ -4902,20 +4909,30 @@ async function endChildHeld(c: SuperCaller, sid: string, force: boolean): Promis
     return { child: sid, ended: false, reason: 'adopted', message: 'that is the owner\'s own chat; end it only when he asks, with --force' };
   }
   let noProcess = false;
+  let found: FoundShells = { closed: [], targets: [] };
   if (isLiveChat(sid)) {
+    // Its background shells (owner 2026-12-03): found in ITS process tree now, before the park
+    // (an exited `claude` orphans them out of that tree), closed once the end goes through. Every
+    // one it did not stop itself, silent or a server too: nothing it started outlives it.
+    if (!force) {
+      const shells = (getChat(sid)?.backgroundShells ?? []).filter((x) => !x.stopped);
+      found = findChildShells(findParkable(sid)?.pid, shells);
+    }
     const outcome = await parkChat(sid, 'super-end', { end: true, force }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
     if (outcome === 'background') {
-      // The process's roster, else the window's: it also sees agents the CLI does not track.
-      const n = findParkable(sid)?.backgroundTasks() ?? 0;
+      // Only a background AGENT refuses an end now (the process's roster, else the window's: it
+      // also sees agents the CLI does not track); its shells are closed by the end itself.
+      const n = findParkable(sid)?.backgroundAgents?.() ?? 0;
       return {
         child: sid, ended: false, reason: 'background', ...(n ? { background: n } : {}),
-        message: `${n ? `${n} background task${n === 1 ? '' : 's'} (a shell, a dev server or a sub-agent) still run` : 'an agent it started (a headless teammate) still runs'} in it and would die; wait for it, or pass --force only if the owner asked`,
+        message: `${n ? `${n} background agent${n === 1 ? '' : 's'} still run` : 'an agent it started (a headless teammate) still runs'} in it and would die; wait for it, or pass --force only if the owner asked`,
       };
     }
     const closing = outcome === 'parked' || outcome === 'drained' || outcome === 'already';
     if (!closing && !(force && outcome === 'no_answer')) {
       return { child: sid, ended: false, reason: outcome, message: END_REFUSALS[outcome] ?? 'the child was not ended' };
     }
+    await signalShells(found.targets);
     if (!await stopLiveChat(sid, { graceMs: force ? 0 : END_EXIT_GRACE_MS })) {
       return { child: sid, ended: false, reason: 'still_running', message: 'its process survived the kill and it was not recorded as ended; check `dreamcontext super state` and try once more' };
     }
@@ -4923,7 +4940,7 @@ async function endChildHeld(c: SuperCaller, sid: string, force: boolean): Promis
     noProcess = true;
   }
   await recordEnded(superKey(c.who.contextRoot, c.superId), sid);
-  return { child: sid, ended: true, ...(noProcess ? { noProcess } : {}) };
+  return { child: sid, ended: true, ...(noProcess ? { noProcess } : {}), ...(found.closed.length ? { closedShells: found.closed } : {}) };
 }
 
 /**

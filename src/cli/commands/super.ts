@@ -395,7 +395,7 @@ export function registerSuperCommand(program: Command): void {
       run('allow', { child, requestId, deny: o.deny === true, why: o.why }));
 
   s.command('end [children...]')
-    .description('End idle children for good: the process exits, the tab and card go, the transcript stays (`super resume` reopens it). Refused while one works, asks or runs background tasks: the answer then carries `refused: true` (several children: `notEnded` and a `warning`), and nothing was ended')
+    .description('End idle children for good: the process exits, the tab and card go, the transcript stays (`super resume` reopens it). Background shells it left open are closed with it and listed under `closedShells` (command + pid). Refused while one works, asks or runs a background agent: the answer then carries `refused: true` (several children: `notEnded` and a `warning`), and nothing was ended')
     .option('--idle', 'List the idle children you started; add --yes to end them all')
     .option('--yes', 'With --idle: end every listed child')
     .option('--force', 'ONLY when the owner asked: kill it even while it works, asks or runs background tasks, or when it is his own chat. Answers ended only once its process is gone')

@@ -232,6 +232,9 @@ async function main() {
     const sid = Object.keys(record().children ?? {})[0];
 
     // ── 1. A background job still running is working, never done ─────────────────────────
+    // STALE since owner 2026-12-03 (task bir-is-bitince-super-e-haber-her-zaman-ulasir AC6): a
+    // turn that ends over open shells is now `done` with background=N at the settle window, so
+    // step 1 and the "no done event" checks below expect the old hold and will fail until rewritten.
     // Past the quiet bar (shortened to 15 s here) AND a stale sweep (60 s) AND the settle window:
     // the old rule had this row done by now.
     const exploreAt = reports().find((r) => r.kind === 'explore')?.t ?? Date.now();

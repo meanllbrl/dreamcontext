@@ -39,7 +39,7 @@ import { REVIEW_NUDGE_FAILED_LINE, REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcr
 import { settleAskShows } from './ask-show.js';
 import { laterKeyOf, laterKeys, seedLaterTick } from './later.js';
 import {
-  STARTING_GRACE_MS, activityOf, adoptOwnerWaits, allowedPassedBy, chatTopic, clearOwnerAllowed, crewHandle, dropOwnerWait, getChat, onChatChange, ownerActedOnCard, onChatUserSent, onOwnerWaitChange, ownerWaitAnswered, ownerWaitOrigin, pendingRequest, pendingRequestIds, setOutwardSink, startAllowTurn, superDecidesPermission,
+  STARTING_GRACE_MS, activityOf, adoptOwnerWaits, allowedPassedBy, chatTopic, openBackground, persistentBackground, clearOwnerAllowed, crewHandle, dropOwnerWait, getChat, onChatChange, ownerActedOnCard, onChatUserSent, onOwnerWaitChange, ownerWaitAnswered, ownerWaitOrigin, pendingRequest, pendingRequestIds, setOutwardSink, startAllowTurn, superDecidesPermission,
   type ChatActivity, type ChatChange, type ChatEntry, type PendingQuestion,
 } from '../assistant/chat-registry.js';
 import { pushFrame, tokensOfSession } from '../window-control.js';
@@ -2156,6 +2156,8 @@ export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[]): 
 }
 
 /** Added to a batch that carries a team job's item (`super team ask`): no child, no row. */
+/** Beside a `done` whose child still has background shells open (owner 2026-12-03). */
+export const BACKGROUND_DONE_LINE = 'background=N on event=done: its turn ended with its last reply and N background shells it started are still open (listed under it). The done is real: act on its reply now. Whatever those shells still produce is NOT in that reply; if it wakes the child, you get a new event when that turn ends. Ending it with `dreamcontext super end` closes them.';
 export const TEAM_LINE = `An item whose own server line says team=<job> is a job you gave an AI Team member with \`dreamcontext super team ask\`, not a child: it has no row to set and nothing to send it, and \`dreamcontext super state\` shows it. event=question on a line WITHOUT from=member-super means the member's run stopped to ask the owner and waits on his answer on that member's card, where only he can give it: tell him in one sentence which member asks what (${OWNER_VOICE}); this is an exception to the no-text rule. event=question on a line WITH from=member-super is that member's own Super asking YOU about the job you gave it, never the owner's: answer it with \`dreamcontext super team answer <item> "<answer>"\`, or, when only the owner can say, ask him with your own \`super ask\`; never tell him the member asks and never forward it. event=answer is an answer of a job that has not ended, or a late one: it goes on, so say what it said and that it still works when status=running; a later event never repeats it. followup=owner means the owner himself wrote to that member on its card: stay silent unless it changes something you run. event=done carries the member's Answer (\`dreamcontext super read <team-id>\` gives it whole when it is cut): use it; when the owner waits on it (awaited=owner), relay it in 1-2 sentences and say which member answered. Never give the same job to a child or the member again.`;
 
 /** Added to a batch that carries an `owner` item: a child stopped on something only he can do. */
@@ -2383,7 +2385,7 @@ function childLine(vault: string, s: SuperState, sid: string, now: number, conte
   const e = getChat(sid);
   const status = e ? activityOf(e, now) : 'gone';
   const row = s.children[sid]?.row;
-  const bg = e?.backgroundTasks ?? 0;
+  const bg = openShellCount(e, now);
   const lines = [`- child=${sid} status=${status}${row ? ` row=${row}` : ''}${bg > 0 ? ` background=${bg}` : ''}`];
   const brief = s.children[sid]?.brief || (e ? chatTopic(e) : '');
   if (brief) lines.push(wrapUntrusted(vault, `Brief: ${brief}`));
@@ -2446,6 +2448,9 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   if (firstReadDoneItem(s, item)) head += ' first-read';
   if (item.kind === 'done' && item.reviewStale) head += item.reviewNudgeFailed ? ' review=not-rerun nudge=not-sent' : ' review=not-rerun';
   head += ` status=${status}`;
+  // Its turn ended with shells still open (owner 2026-12-03): the done goes, and says so.
+  const shells = item.kind === 'done' && e ? openBackground(e, now) : [];
+  if (shells.length) head += ` background=${shells.length}`;
   const sent = itemSent(s, item);
   if (sent.length) head += ` sent="${sent.join(', ')}"`;
   if (awaitedItem(s, item) || sent.length) head += ` ref=${itemRef(s, item)}`;
@@ -2460,6 +2465,7 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   if (brief) lines.push(wrapUntrusted(vault, `Brief: ${brief}`));
   if (item.kind === 'owner' && item.ownerText) lines.push(wrapUntrusted(vault, `Waits on the owner for: ${item.ownerText}`));
   if (item.kind === 'owner' && item.wait?.refusal?.reason) lines.push(wrapUntrusted(vault, `Refused because: ${item.wait.refusal.reason}`));
+  if (shells.length) lines.push(wrapUntrusted(vault, `Still open in the background: ${shells.length} shell${shells.length === 1 ? '' : 's'}: ${shells.map((b) => (b.command || b.description || b.id).replace(/\s+/g, ' ').slice(0, 120)).join(' | ')}`));
   if (item.kind === 'stuck' && ch?.startError) lines.push(wrapUntrusted(vault, `It never started: ${ch.startError}`));
   // Only beside a `done`: a question, a permission, an owner wait, stuck or gone asks it to act.
   const handed = item.kind === 'done' ? childHandoffLine(rootOf(root), sid, now) : null;
@@ -2499,6 +2505,7 @@ export function superBatchText(contextRoot: string, state: SuperState, items: re
     ...(items.some((it) => itemSent(state, it).length > 0) ? [SENT_LINE] : []),
     ...(items.some((it) => it.kind === 'done' && awaitedItem(state, it) && planQuestion(state, it.sessionId)) ? [PLAN_DONE_LINE] : []),
     ...(items.some((it) => firstReadDoneItem(state, it)) ? [FIRST_READ_DONE_LINE] : []),
+    ...(items.some((it) => it.kind === 'done' && openShellCount(getChat(it.sessionId), now) > 0) ? [BACKGROUND_DONE_LINE] : []),
     ...(items.some((it) => it.kind === 'done' && it.reviewStale) ? [REVIEW_STALE_LINE] : []),
     ...(items.some((it) => it.kind === 'done' && it.reviewNudgeFailed) ? [REVIEW_NUDGE_FAILED_LINE] : []),
     ...(items.some((it) => it.kind === 'question' && !it.team && planQuestion(state, it.sessionId)) ? [PLAN_QUESTION_LINE] : []),
@@ -4864,40 +4871,29 @@ function clearTimer(map: Map<string, ReturnType<typeof setTimeout>>, sid: string
   map.delete(sid);
 }
 
-/** Background work with no turn and no roster change for this long no longer holds the row unless
- *  the roster lists a JOB (`persistentBackground`: a script, a test run, an agent, a Monitor); a
- *  server or a follow left running (a dev server, a `tail -f`) does not. */
-export const BACKGROUND_QUIET_MS = 10 * 60_000;
-/** The outer bar for a background JOB the roster still lists with no turn and no roster change:
- *  past this it is left running, not awaited (a script that hangs must not hold a row forever). */
-export const BACKGROUND_JOB_MAX_MS = 3 * 60 * 60_000;
-/** How long a child whose background work just ended may stay silent before it reads done: the
+/** How long a child whose background work just ENDED may stay silent before it reads done: the
  *  CLI owes a turn for that work's notification, and the turn shows here only at its first
  *  output, after the prompt hooks and the first token (measured 14-21 s on a cold cache). Past
- *  this with no turn, it is done. A plain turn end keeps DONE_SETTLE_MS. */
+ *  this with no turn, it is done. A plain turn end keeps DONE_SETTLE_MS. This is the ONE wait a
+ *  background job buys: its result is already there and its turn is on the way. A job still
+ *  RUNNING buys none (below). */
 export const BACKGROUND_WAKE_MS = 60_000;
 
-/** The quiet bar; the verify run shortens it (`DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS`) to watch
- *  a job outlast it on screen. */
-function backgroundQuietMs(): number {
-  const n = Number(process.env.DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS);
-  return Number.isFinite(n) && n > 0 ? n : BACKGROUND_QUIET_MS;
+/**
+ * Background work the child still runs and waits on (`openBackground`: the roster minus what it
+ * stopped itself, a server or a follow, and a shell silent for BACKGROUND_SILENT_MS). It shows on
+ * the child's line (`super state` status `background` until the row is done, the count on every
+ * event), and it never holds the child's `done` (owner 2026-12-03, Tilki e387893b: a finished
+ * child whose shells were still open was `background` for good, no `done` came and `super end`
+ * refused it). A turn that work wakes later is a new turn, and its end a new `done`.
+ */
+export function backgroundBusy(e: ChatEntry | null, now = Date.now()): boolean {
+  return !!e && openBackground(e, now).length > 0;
 }
 
-/** Background work the child's CLI still runs (the registry's roster: a `run_in_background`
- *  shell, a Monitor, a background agent). Its turn ended, its job did not: a child checking in
- *  on a long test run is working, not done (Tilki 2026-10-21: six `done` in 18 minutes). Past
- *  BACKGROUND_QUIET_MS of silence it no longer holds the row. */
-export function backgroundBusy(e: ChatEntry | null, now = Date.now()): boolean {
-  if (!e || (e.backgroundTasks ?? 0) <= 0) return false;
-  const quiet = now - quietSince(e);
-  if (quiet < backgroundQuietMs()) return true;
-  if (quiet >= BACKGROUND_JOB_MAX_MS) return false;
-  // Past the quiet bar the roster still decides (ask the subject): a job with an end (a script,
-  // a test run, a background agent) holds the row for as long as the CLI runs it (field
-  // 2026-10-22: a 10-minute exploration script showed `done`). A server or a watch does not, and
-  // no wording does: a reply that says it goes on with nothing running has nothing to wake it.
-  return (e.backgroundJobs ?? 0) > 0;
+/** How many background shells are open in a child now (the `done` event's count). */
+export function openShellCount(e: ChatEntry | null, now = Date.now()): number {
+  return e ? openBackground(e, now).length : 0;
 }
 
 /** When the child went quiet: its last turn's end, or its background work's end when that is
@@ -4908,10 +4904,10 @@ function quietSince(e: ChatEntry): number {
   return Math.max(Number.isFinite(ended) ? ended : -Infinity, Number.isFinite(bg) ? bg : -Infinity);
 }
 
-/** The settle test: the child is idle by the clock (`idle`, or `starting` past its grace) and no
- *  background work of its own still runs. */
+/** The settle test: the child is idle by the clock (`idle`, or `starting` past its grace). Its
+ *  open background shells do not hold it (owner 2026-12-03): the `done` says how many are open. */
 function settledIdle(e: ChatEntry | null, now: number): boolean {
-  return !!e && activityOf(e, now) === 'idle' && !backgroundBusy(e, now);
+  return !!e && activityOf(e, now) === 'idle';
 }
 
 /** An error turn that was neither interrupted nor a limit switch (D6). */
@@ -5019,7 +5015,10 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string, gat
     if (setRow(ch, 'working', undefined, now)) changed = true;
     return { added: false, changed };
   }
-  setRow(ch, stuck ? 'stuck' : 'done', stuck ? 'error' : undefined, now);
+  // A newer end settled over a row already done (`newerEnd`: the turn started and ended before its
+  // `working` write landed) is stamped too: that late `working` write reads the stamp as "this end
+  // is settled" and must not take the new done back (a codex wake turn read three dones).
+  if (!setRow(ch, stuck ? 'stuck' : 'done', stuck ? 'error' : undefined, now)) ch.rowAt = now;
   const added = pushRowItem(s, sid, stuck ? 'stuck' : 'done', now);
   if (!stuck) {
     if (stale) {
@@ -5173,10 +5172,6 @@ export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) 
         setRow(ch, 'stuck', 'stale', now);
         changed = true;
         if (pushRowItem(s, sid, 'stuck', now)) added = true;
-      } else if (act === 'idle' && backgroundBusy(e, now)) {
-        // Its turn ended, its background work did not: still working, no window yet. The CLI's
-        // next turn (the work's notification) or this sweep moves it once the work ends.
-        if (setRow(ch, 'working', undefined, now)) changed = true;
       } else if (act === 'idle' && !armed(sid)) {
         const ended = quietSince(e);
         const window = settleWindow(e);
@@ -5198,7 +5193,7 @@ export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) 
       }
     }
     // The "bitiyor" chip is true only while a window really runs (r2-C2).
-    const settling = ch.row !== 'waiting' && !backgroundBusy(e, now) && (armed(sid) || arm.some((a) => a.sid === sid));
+    const settling = ch.row !== 'waiting' && (armed(sid) || arm.some((a) => a.sid === sid));
     if (!!ch.settling !== settling) { if (settling) ch.settling = true; else delete ch.settling; changed = true; }
   }
   if (closeStaleEscalations(s)) changed = true;
@@ -5461,7 +5456,7 @@ function progressItemLines(root: string, vault: string, s: SuperState, item: Sup
       if (Number.isFinite(lastAt)) head += ` last=${owedClock(lastAt)}`;
       if (e && activityOf(e, now) === 'idle' && backgroundBusy(e, now)) {
         const ended = e.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
-        head += ` background=${e.backgroundTasks ?? 0}${Number.isFinite(ended) ? ` since=${owedClock(ended)}` : ''}`;
+        head += ` background=${openShellCount(e, now)}${Number.isFinite(ended) ? ` since=${owedClock(ended)}` : ''}`;
       }
       lines.push(head);
       const brief = ch?.brief || (e ? chatTopic(e) : '');
@@ -5610,9 +5605,8 @@ async function onMoved(root: string, sid: string, status: 'working' | 'starting'
       if (ch.settling) { delete ch.settling; changed = true; }
     } else if (ch && status === 'idle' && (ch.row === undefined || ch.row === 'working' || ch.row === 'asking' || ch.row === 'waiting')) {
       if (setRow(ch, 'working')) changed = true;
-      // "bitiyor" only while a settle window runs: none while its background work runs.
-      const settling = !backgroundBusy(live);
-      if (!!ch.settling !== settling) { if (settling) ch.settling = true; else delete ch.settling; changed = true; }
+      // "bitiyor": its settle window runs (open background shells do not hold it, owner 2026-12-03).
+      if (!ch.settling) { ch.settling = true; changed = true; }
     }
     return { changed, resolved };
   };
@@ -5651,7 +5645,11 @@ async function addGone(root: string, sid: string, seenExit = false): Promise<voi
   // a cut, never a result, and never reopened a second time (review 2026-11-23: a job that kills
   // its own process would loop).
   const again = reopenedAt !== undefined && Date.now() - reopenedAt < CUT_REOPEN_WINDOW_MS;
-  const cut = (cutAtGone.delete(sid) || again) && !parked && !ended;
+  // A reopened child that ended a turn of its own since came back: only its roster at this exit
+  // says whether work died (`cutAtGone`), never the reopen alone (review r2: a finished child).
+  const lastEnd = Date.parse(getChat(sid)?.lastTurn?.endedAt ?? '');
+  const cameBack = again && Number.isFinite(lastEnd) && lastEnd > reopenedAt!;
+  const cut = (cutAtGone.delete(sid) || (again && !cameBack)) && !parked && !ended;
   let reopen = false;
   let plainCut = false;
   let dropped: Array<{ kind: OwnerWaitKind; id: string; postingSession?: string }> = [];
@@ -5698,7 +5696,9 @@ async function addGone(root: string, sid: string, seenExit = false): Promise<voi
     // and nothing of it is a result. The server reopens it as a relaunch does (`restarted`, said
     // without a word to the owner), with a turn that says the work stopped. Once: a child cut again
     // before a turn of its own ended since takes the plain path below.
-    if (cut && !again && cutResumer && ch.endedAt === undefined && ch.resuming === undefined && ch.row !== 'done') {
+    // A `done` row no longer says its work ended (owner 2026-12-03: a turn that ends over open
+    // shells is done): the live roster at the exit decides (`cutAtGone`), not the row.
+    if (cut && !again && cutResumer && ch.endedAt === undefined && ch.resuming === undefined) {
       const now = Date.now();
       ch.resuming = now;
       setRow(ch, 'working', undefined, now);
@@ -5719,8 +5719,9 @@ async function addGone(root: string, sid: string, seenExit = false): Promise<voi
     setRow(s.children[sid], 'gone');
     if (doneWaits) return;
     if (s.queue.some((q) => q.sessionId === sid && q.kind === 'gone' && q.state === 'pending')) return;
-    // A finished child is no cut, whatever its roster said (review r2: its job would run twice).
-    plainCut = cut && !wasDone && ch.endedAt === undefined;
+    // A finished child is no cut (review r2: its job would run twice): its roster at the exit held
+    // no open job (stopped, silent past the bar), so `cut` is false for it.
+    plainCut = cut && ch.endedAt === undefined;
     s.queue.push({ id: newQueueId(), sessionId: sid, kind: 'gone', state: 'pending', createdAt: Date.now(), ...(plainCut ? { cut: true as const } : {}), ...(afterDone ? { afterDone: true as const } : {}) });
     countEvent(s);
     added = true;
@@ -5980,8 +5981,9 @@ function onChange({ entry, from }: ChatChange): void {
       void track(onMoved(root, sid, 'idle'));
       // A live edge (K6): what is held for it (the owner's card results, a cut-off notice) goes in.
       void track(ownerCardLiveEdge(sid));
-      // Background work still running: no window yet (the sweep or its next turn starts one).
-      if (!backgroundBusy(entry)) armSettle(root, sid);
+      // Its settle window starts now, open background shells or not (owner 2026-12-03): the
+      // `done` says how many are open, and a turn they wake later ends in a `done` of its own.
+      armSettle(root, sid);
       // A child resting with its live browser open: the browser card settles (S2).
       armBrowserIdle(root, sid);
       break;
@@ -5991,7 +5993,9 @@ function onChange({ entry, from }: ChatChange): void {
       // Its own background work still ran at the exit (or had just ended with no turn after it):
       // that work died with the process (owner 2026-11-23).
       // A JOB, never a server or a follow left running (a finished child with its dev server up).
-      if ((entry.backgroundJobs ?? 0) > 0) cutAtGone.add(sid); else cutAtGone.delete(sid);
+      // Counted as `openBackground` counts it: a job it stopped itself or one silent past the bar is
+      // no work that died (owner 2026-12-03), whatever the roster still listed.
+      if (openBackground(entry).some((b) => !persistentBackground({ task_type: b.type, description: b.description, command: b.command }))) cutAtGone.add(sid); else cutAtGone.delete(sid);
       armGone(root, sid, GONE_DEBOUNCE_MS, goneTimers, true);
       // A process of this project ended or was parked: a seat is free for a result held at the
       // live-children cap (K6 `held:cap`).
