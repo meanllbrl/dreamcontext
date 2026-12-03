@@ -32,7 +32,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  BACKGROUND_SILENT_MS, _resetChatRegistry, dropOwnerWait, getChat, onOwnerWaitChange, openBackground, persistentBackground, registerChat, type ChatHandle,
+  BACKGROUND_SILENT_MS, _resetChatRegistry, dropOwnerWait, getChat, onOwnerWaitChange, openBackground, parkBackgroundCount, persistentBackground, registerChat, type ChatHandle,
 } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
@@ -633,6 +633,26 @@ describe('a child whose turn ended with shells still open is done, and says so (
     // A Monitor with no output file counts while a turn is recent (its events wake turns).
     const recent = { ...e, lastTurn: { ...e.lastTurn, endedAt: at(60_000) } };
     expect(openBackground(recent, now, (p) => mtimes[p] ?? Number.NaN).map((b) => b.id)).toEqual(['fresh', 'monitor', 'agent']);
+  });
+
+  // Review r1: park read the CLI's raw roster, so a finished child over a `tail -f` Monitor or a
+  // silent shell was never parked. Park reads the same count, plus a server still up (the page the
+  // owner may be looking at was never parked over).
+  it('parkBackgroundCount: a follow, a silent or stopped shell keep no done child alive; a job, an agent and a server do', () => {
+    const now = Date.parse('2026-12-03T19:00:00Z');
+    const at = (ms: number) => new Date(now - ms).toISOString();
+    const lastTurn = { endedAt: at(BACKGROUND_SILENT_MS + 60_000), interrupted: false, resultSeq: 1 };
+    const mt = (p: string) => (p === '/t/fresh.output' ? now - 60_000 : now - BACKGROUND_SILENT_MS - 1);
+    const of = (shells: Array<Record<string, unknown>>) => parkBackgroundCount({ backgroundTasks: shells.length, lastTurn, backgroundShells: shells as never }, shells.length, now, mt);
+    expect(of([{ id: 'm', type: 'monitor', command: 'tail -n 0 -f /t/log', since: at(BACKGROUND_SILENT_MS + 120_000) }])).toBe(0);
+    expect(of([{ id: 's', type: 'local_bash', command: 'bash long.sh', output: '/t/silent.output', since: at(30 * 60_000) }])).toBe(0);
+    expect(of([{ id: 'x', type: 'local_bash', command: 'bash x.sh', since: at(60_000), stopped: true }])).toBe(0);
+    expect(of([{ id: 'f', type: 'local_bash', command: 'npx vitest run', output: '/t/fresh.output', since: at(30 * 60_000) }])).toBe(1);
+    expect(of([{ id: 'a', type: 'local_agent', description: 'reviewer', since: at(5 * 60 * 60_000) }])).toBe(1);
+    expect(of([{ id: 'v', type: 'local_bash', command: 'npm run dev', output: '/t/silent.output', since: at(30 * 60_000) }])).toBe(1);
+    // No shells seen through the registry: the raw roster, as before.
+    expect(parkBackgroundCount(null, 2)).toBe(2);
+    expect(parkBackgroundCount({ backgroundTasks: 1, lastTurn }, 1)).toBe(1);
   });
 
   it('super state shows the open count, and `background` only until its done went', async () => {

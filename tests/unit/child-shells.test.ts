@@ -56,7 +56,7 @@ describe('child-shells', () => {
 
   it('no pid for the child (or this server\'s own): lists the shells, signals nothing', () => {
     expect(findChildShells(undefined, [{ id: 'b1', command: 'bash /tmp/cds/pass2.sh' }], { table: () => TABLE }))
-      .toEqual({ closed: [{ id: 'b1', command: 'bash /tmp/cds/pass2.sh', pid: null }], targets: [] });
+      .toMatchObject({ closed: [{ id: 'b1', command: 'bash /tmp/cds/pass2.sh', pid: null }], targets: [] });
     expect(findChildShells(process.pid, [{ id: 'b1', command: 'bash /tmp/cds/pass2.sh' }], { table: () => TABLE }).targets).toEqual([]);
   });
 
@@ -75,6 +75,20 @@ describe('child-shells', () => {
     expect(sent.filter(([, s]) => s === 'SIGTERM').map(([p]) => p)).toEqual([5101, 5102, 5103]);
     expect(sent.filter(([, s]) => s === 'SIGKILL').map(([p]) => p)).toEqual([5101, 5102, 5103]);
     expect(sent.some(([p]) => p === process.pid)).toBe(false);
+  });
+
+  // Review r1: the pids are found before the park and signalled after it; a pid freed and taken
+  // by another process in between is never signalled.
+  it('signalShells with the found lines: a pid whose command line changed (or that is gone) is not signalled', async () => {
+    const sent: Array<[number, NodeJS.Signals | 0]> = [];
+    const expectArgs = new Map([[5101, 'bash /tmp/x/pass2.sh'], [5102, 'node build.mjs'], [5103, 'tail -f /t/log']]);
+    await signalShells([5101, 5102, 5103], {
+      graceMs: 0,
+      expect: expectArgs,
+      table: () => [{ pid: 5101, ppid: 1, args: 'bash /tmp/x/pass2.sh' }, { pid: 5102, ppid: 1, args: '/usr/sbin/someone-else' }],
+      kill: (pid, sig) => { sent.push([pid, sig]); if (sig === 0) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }); },
+    });
+    expect(sent.filter(([, s]) => s === 'SIGTERM').map(([p]) => p)).toEqual([5101]);
   });
 });
 

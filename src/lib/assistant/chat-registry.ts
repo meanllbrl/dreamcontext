@@ -542,6 +542,18 @@ export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroun
   });
 }
 
+/** The count park reads (AC7): {@link openBackground}'s, plus a server still up (parking would
+ *  take down the page the owner may be looking at; it was never parked over before). A stopped
+ *  shell, a silent job and a follow (`tail -f`, a Monitor) keep nothing alive. The CLI's raw
+ *  roster length when the registry holds no shells for this chat. */
+export function parkBackgroundCount(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'> | null | undefined, raw: number, now = Date.now(), mtime?: (path: string) => number): number {
+  if (!e?.backgroundShells) return raw;
+  const servers = e.backgroundShells.filter((b) => !b.stopped && !/agent|monitor/i.test(b.type ?? '')
+    && !/\btail\s+-[fF]\b/.test(b.command ?? '')
+    && persistentBackground({ task_type: b.type, description: b.description, command: b.command })).length;
+  return openBackground(e, now, mtime).length + servers;
+}
+
 /** A command segment (start, or after `&&`, `;`, `|`, `nohup`/`exec`, env assignments) whose
  *  program is a server or a follow. */
 const SERVER_PROGRAM = /(?:^|[;&|(]\s*|\b(?:nohup|exec)\s+)\s*(?:[A-Za-z_][\w]*=\S*\s+)*(?:python3?\s+-m\s+http\.server\b|(?:npx\s+)?(?:http-server|serve|live-server)(?:\s|$)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)(?=\s|$|[;&|)])|(?:npx\s+)?vite(?:\s+(?:dev|preview|serve)\b|\s+--|\s*(?:$|[;&|]))|(?:npx\s+)?next\s+(?:dev|start)\b|tail\s+-[fF]\b|ngrok\b|cloudflared\s+tunnel\b)/;

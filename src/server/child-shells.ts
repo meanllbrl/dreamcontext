@@ -26,6 +26,9 @@ export interface CloseShellDeps {
   kill?: (pid: number, sig: NodeJS.Signals | 0) => void;
   sleep?: (ms: number) => Promise<void>;
   graceMs?: number;
+  /** The command line each target had when it was found: a pid whose line changed since (it
+   *  exited and the pid was reused) is never signalled. */
+  expect?: ReadonlyMap<number, string>;
 }
 
 const CLOSE_GRACE_MS = 1500;
@@ -67,7 +70,7 @@ export function descendants(rows: readonly ProcRow[], root: number): Map<number,
 }
 
 /** The shells found in the child's tree, and the pids to signal for them. */
-export interface FoundShells { closed: ClosedShell[]; targets: number[] }
+export interface FoundShells { closed: ClosedShell[]; targets: number[]; args?: Map<number, string> }
 
 /**
  * Find the child's open background shells in its process tree. `root` = the child's `claude`
@@ -98,13 +101,20 @@ export function findChildShells(root: number | undefined, shells: readonly Shell
     }
     closed.push({ id: s.id, command: label(s), pid });
   }
-  return { closed, targets: [...taken] };
+  return { closed, targets: [...taken], args: new Map([...taken].map((pid) => [pid, tree.get(pid)?.args ?? ''])) };
 }
 
 /** SIGTERM the found targets, SIGKILL what is left after the grace. Never throws. */
 export async function signalShells(targets: readonly number[], deps: CloseShellDeps = {}): Promise<void> {
-  const list = targets.filter((p) => Number.isSafeInteger(p) && p > 1 && p !== process.pid);
+  let list = targets.filter((p) => Number.isSafeInteger(p) && p > 1 && p !== process.pid);
   if (!list.length) return;
+  // Read again just before the signal (the park ran in between): only a pid still running the
+  // same command line is signalled, never a process that took a freed pid.
+  if (deps.expect) {
+    const now = new Map((deps.table ?? readTable)().map((r) => [r.pid, r.args]));
+    list = list.filter((p) => deps.expect!.has(p) && now.get(p) === deps.expect!.get(p));
+    if (!list.length) return;
+  }
   const kill = deps.kill ?? ((pid: number, sig: NodeJS.Signals | 0) => killPortable(pid, sig));
   const signal = (sig: NodeJS.Signals): void => { for (const p of list) { try { kill(p, sig); } catch { /* gone */ } } };
   const alive = (p: number): boolean => { try { kill(p, 0); return true; } catch { return false; } };

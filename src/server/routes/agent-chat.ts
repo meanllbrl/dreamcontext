@@ -144,7 +144,7 @@ import { assistantContextRoot, assistantExists, isAssistantVault, readAssistantC
 import { listCards, onCardsChange } from '../../lib/cards/records.js';
 import { flushHeldReports } from '../runs/delivery.js';
 import { ensureCards } from './run-terminal.js';
-import { assistantText, getChat, registerChat, isDelegatedConversation, listChats, registerChatInjector, registerCrewHandle, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
+import { assistantText, getChat, parkBackgroundCount, registerChat, isDelegatedConversation, listChats, registerChatInjector, registerCrewHandle, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
 import { openCrewSeat } from './crew-binding.js';
 import { parseTelegramPrefix, withTelegramRef, type HubResult, type InjectedSource } from '../../lib/telegram/contract.js';
 import { appendOwnerTurn, newOwnerTurnId, type OwnerTurnLine, type OwnerTurnVia } from '../../lib/owner-words.js';
@@ -4226,7 +4226,10 @@ export function startChatSession(
     // An owner CARD waits on the owner (sahip-karti-yerinde K3): the registry's open card waits,
     // or the Super record's open card item (a resumed child before its wait is re-adopted).
     ownerWait: () => !!registry && ((getChat(chatRegistryId)?.ownerWaits ?? []).some((w) => isOwnerCardKind(w.kind)) || childHasOpenCard(chatRegistryId)),
-    backgroundTasks: () => backgroundTasks,
+    // Parking reads the count the Super reads (owner 2026-12-03, AC7): a shell the child stopped,
+    // one silent past BACKGROUND_SILENT_MS and a server never keep a finished child alive. The
+    // CLI's raw roster stays the guard of the detached reap and the account move (`quiet()`).
+    backgroundTasks: () => parkBackgroundCount(registry ? getChat(chatRegistryId) : null, backgroundTasks),
     backgroundAgents: () => backgroundAgents,
     idleSince: () => Math.max(spawnedAt, live.lastTurnEndedAt ?? 0),
     focusedAt: () => focusedAt,
