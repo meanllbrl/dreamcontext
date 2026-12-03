@@ -216,9 +216,15 @@
 .super-page-tab-name { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .super-page-tab-name[data-cut] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
 /* A crowded row (the phone): unselected card tabs fall back to their glyph; Today and the selected tab keep their names. */
-.super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) { min-width: 0; padding-right: 0; }
+.super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) { flex: none; min-width: 40px; padding-right: 0; }
 .super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) > .super-page-tab { min-width: 40px; padding-right: var(--space-3); justify-content: center; }
 .super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) :is(.super-page-tab-name, .super-page-tab-count, .super-page-tab-x) { display: none; }
+/* A crowded row also draws the end's buttons closer (28 px, no gaps, no rule), so Today's six
+   actions leave the glyph tabs their 40 px beside them in the 360 px column. */
+.super-page-tabs[data-tight] :is(.super-page-tabs-end, .today-acts:not(.today-acts--find), .super-panel-acts) { gap: 0; }
+.super-page-tabs[data-tight] .super-page-tabs-end { padding-left: 0; }
+.super-page-tabs[data-tight] .super-page-tabs-end .super-page-tabs-btn { width: 28px; }
+.super-page-tabs[data-tight] .super-page-tabs-sep { display: none; }
 /* Chrome's narrow tab has no ×: it is selected first (then its × shows), or closed by middle click or its menu. */
 /* A browser tab's ×, by Jakob's law (owner 26 Nov, "çarpı daha efektif olmalı"): a 24px round
    target inside the tab's box, always shown on the selected tab, on the others when the pointer is
