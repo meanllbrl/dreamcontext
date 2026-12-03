@@ -698,7 +698,6 @@ function settle(sessionId: string, w: Waiter, r: WatchResult): void {
   w.resolve(r);
 }
 
-/** Pull the plain text out of an `assistant` frame's content blocks. */
 /** The thinking an `assistant` frame carries (its `thinking` blocks), trimmed; '' when none or
  *  redacted (the CLI may send an empty thinking with only a signature). */
 export function assistantThinking(frame: Record<string, unknown>): string {
@@ -711,6 +710,7 @@ export function assistantThinking(frame: Record<string, unknown>): string {
     .trim();
 }
 
+/** Pull the plain text out of an `assistant` frame's content blocks. */
 export function assistantText(frame: Record<string, unknown>): string {
   const msg = frame.message as { content?: unknown } | undefined;
   if (!msg || !Array.isArray(msg.content)) return '';
