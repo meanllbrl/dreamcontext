@@ -479,7 +479,12 @@ const bodyText = (p) => p.locator('body').innerText().catch(() => '');
 const isOff = async (p) => (await bodyText(p)).includes('Bu app şu an açılamıyor');
 const isOpenOnce = async (p) => (await bodyText(p)).includes('Bu cihazda bu app henüz açılmadı');
 const isPassword = async (p) => (await p.locator('input#p[type=password]').count()) > 0;
-const appTitle = async (p, app) => (await p.locator('#title').innerText().catch(() => '')) === app.name;
+// Never waits for #title: a page without it (the off page) would hold innerText() for Playwright's
+// 30 s default, spending a whole until() budget on one try (measured in run 7).
+const appTitle = async (p, app) => {
+  const t = p.locator('#title');
+  return (await t.count()) > 0 && (await t.first().innerText({ timeout: 2000 }).catch(() => '')) === app.name;
+};
 async function openApp(p, app, ms = 15000) { return until(async () => (await appTitle(p, app)) && new URL(p.url()).pathname === '/', ms); }
 
 /** D19 Z3: App code on `/` sees no door credential in history, activation or referrer. */
