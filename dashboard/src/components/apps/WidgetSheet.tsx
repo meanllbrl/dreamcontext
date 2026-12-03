@@ -54,6 +54,9 @@ function clock(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
+/** As the phone prints a ring or bar value (phone-script.ts n1): whole, or one decimal. */
+const n1 = (v: number) => String(Math.round(v * 10) / 10);
+
 const toneClass = (tone: Tone | undefined, fallback: Tone = 'accent') => `widget-tone--${tone ?? fallback}`;
 
 /** A ring as the phone draws it (phone-script.ts drawBlocks): a track and an arc from the top. */
@@ -68,7 +71,7 @@ function Ring({ b }: { b: Extract<Block, { type: 'ring' | 'bar' }> }) {
         <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round"
           strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 20 20)" />
       </svg>
-      <span><strong>{b.value}{b.unit ? ` ${b.unit}` : ''}</strong>{b.label && <span className="widget-tone--muted"> {b.label}</span>}</span>
+      <span><strong>{n1(b.value)}{b.unit ? ` ${b.unit}` : ''}</strong>{b.label && <span className="widget-tone--muted"> {b.label}</span>}</span>
     </div>
   );
 }
@@ -77,7 +80,7 @@ function Bar({ b }: { b: Extract<Block, { type: 'ring' | 'bar' }> }) {
   const f = b.max > 0 ? Math.max(0, Math.min(1, b.value / b.max)) : 0;
   return (
     <div className="widget-prev__bar">
-      <div className="widget-prev__barhead"><span>{b.label}</span><span>{b.value}{b.unit ? ` ${b.unit}` : ''}</span></div>
+      <div className="widget-prev__barhead"><span>{b.label}</span><span>{n1(b.value)}{b.unit ? ` ${b.unit}` : ''}</span></div>
       <div className={`widget-prev__track ${toneClass(b.tone)}`}><span style={{ width: `${f * 100}%` }} /></div>
     </div>
   );
@@ -221,6 +224,7 @@ export function WidgetSheet({ slug, name, onClose }: { slug: string; name: strin
         <button type="button" className={liveLink ? 'share-link' : 'app-card__launch'} disabled={busy !== null || !on || addr !== 'on'} onClick={() => void mint()}>
           {busy === 'qr' ? t('share.checking') : t(st?.installed || liveLink ? 'widget.qr.new' : 'widget.qr.show')}
         </button>
+        {st && !on && <span className="app-card__muted">{t('widget.qr.needOn')}</span>}
         {st?.needsReinstall && <span className="app-card__muted">{t('widget.reinstall')}</span>}
       </div>
     }>
@@ -249,9 +253,10 @@ export function WidgetSheet({ slug, name, onClose }: { slug: string; name: strin
                       onChange={(next) => void (next ? preview(w.id) : off(w.id))}
                     />
                   </div>
+                  {(busy === `preview:${w.id}` || busy === `off:${w.id}`) && <p className="app-card__muted" role="status">{t('share.checking')}</p>}
                   {w.state === 'on' && !p && (
                     <div className="widget-sheet__status">
-                      <span className={`widget-sheet__dot widget-sheet__dot--${w.error ? 'bad' : 'ok'}`} aria-hidden="true" />
+                      <span className={`widget-sheet__dot widget-sheet__dot--${w.error || addr === 'error' ? 'bad' : addr === 'starting' ? 'busy' : 'ok'}`} aria-hidden="true" />
                       <span>{w.error ? w.error.text : t('widget.last', { when: clock(w.lastAt) })}</span>
                     </div>
                   )}
@@ -283,12 +288,16 @@ export function WidgetSheet({ slug, name, onClose }: { slug: string; name: strin
           </ul>
           {on && addr === 'starting' && <p className="app-card__muted">{t('widget.addr.starting')}</p>}
           {on && addr === 'error' && <p className="app-card__note app-card__note--bad">{t('widget.addr.error', { why: st.address.error ?? '' })}</p>}
-          {on && addr === 'on' && liveLink && (
+          {/* The steps stay once a QR was made here: the phone opening it ends the QR, not the owner's setup. */}
+          {on && addr === 'on' && (liveLink || link || st.address.temporary) && (
             <section className="widget-sheet__phone">
-              <div className="widget-sheet__qr">
-                <HandsfreeQr value={liveLink.url} label={t('widget.qr.label')} />
-                <p className="app-card__muted">{t('widget.qr.hint')}</p>
-              </div>
+              {liveLink && (
+                <div className="widget-sheet__qr">
+                  <HandsfreeQr value={liveLink.url} label={t('widget.qr.label')} />
+                  <p className="app-card__muted">{t('widget.qr.hint')}</p>
+                </div>
+              )}
+              {(liveLink || link) && (
               <ol className="widget-sheet__steps">
                 <li>{t('widget.step.1')}</li>
                 <li>{t('widget.step.2')}</li>
@@ -297,7 +306,8 @@ export function WidgetSheet({ slug, name, onClose }: { slug: string; name: strin
                 <li>{t('widget.step.5', { name })}</li>
                 {many && <li>{t('widget.step.6')}</li>}
               </ol>
-              {st.installed && <p className="app-card__muted">{t('widget.qr.newNote')}</p>}
+              )}
+              {st.installed && (liveLink || link) && <p className="app-card__muted">{t('widget.qr.newNote')}</p>}
               {st.address.temporary && <p className="app-card__note app-card__note--warn">{t('widget.temporary')}</p>}
             </section>
           )}

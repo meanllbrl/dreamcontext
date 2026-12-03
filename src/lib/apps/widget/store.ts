@@ -147,12 +147,19 @@ export function servable(entry: WidgetEntry | undefined, decl: DeclState): Serva
   return decl.legacy === true && decl.id === 'main' ? 'on' : 'off';
 }
 
-/** The map as it stands, the legacy `main` written out (consent = `since`) when the entry has none. */
-function mapOf(entry: WidgetEntry | undefined, decls: readonly DeclState[]): Record<string, WidgetConsent> {
+/**
+ * The map as it stands, the legacy `main` written out (consent = `since`) when the entry has none.
+ * null = an entry on the legacy arm whose declarations carry no legacy `main` (the manifest failed
+ * to load, or the author moved to `widgets[]`): no map can be written from it without dropping the
+ * owner's consent and the phone key, so every writer leaves such an entry as it is.
+ */
+function mapOf(entry: WidgetEntry | undefined, decls: readonly DeclState[]): Record<string, WidgetConsent> | null {
   if (entry && own(entry, 'widgets')) return { ...(entry.widgets ?? {}) };
   const map: Record<string, WidgetConsent> = {};
+  if (!entry?.on) return map;
   const legacy = decls.find((d) => d.legacy && d.id === 'main');
-  if (entry?.on && legacy) map.main = { on: true, consentAt: entry.since ?? new Date(0).toISOString(), declSha: legacy.declSha };
+  if (!legacy) return null;
+  map.main = { on: true, consentAt: entry.since ?? new Date(0).toISOString(), declSha: legacy.declSha };
   return map;
 }
 
@@ -179,7 +186,9 @@ export function materializeWidgetMap(home: string, hash: string, decls: readonly
   const store = readWidgetStore(home);
   const prev = store[hash];
   if (!prev?.on || own(prev, 'widgets')) return;
-  put(store, hash, prev, mapOf(prev, decls), new Date());
+  const map = mapOf(prev, decls);
+  if (!map) return;
+  put(store, hash, prev, map, new Date());
   write(home, store);
 }
 
@@ -188,24 +197,31 @@ export function setWidgetConsent(home: string, hash: string, decl: DeclState, de
   assertAppHash(hash);
   const store = readWidgetStore(home);
   const prev = store[hash];
-  const map = mapOf(prev, decls);
+  // A legacy entry no map can be written from starts an empty one: the key stays, the new widget is the only one on.
+  const map = mapOf(prev, decls) ?? {};
   map[decl.id] = { on: true, consentAt: now.toISOString(), declSha: decl.declSha };
   const entry = put(store, hash, prev, map, now)!;
   write(home, store);
   return entry;
 }
 
-/** Turn one widget off; the last one off removes the entry and its key (as before). */
-export function setOneWidgetOff(home: string, hash: string, id: string, decls: readonly DeclState[], now: Date = new Date()): void {
+/**
+ * Turn one widget off; the last one off removes the entry and its key (as before).
+ * false = nothing to turn off (no entry, an id the map does not hold, or a legacy entry no map can
+ * be written from): the store is not touched.
+ */
+export function setOneWidgetOff(home: string, hash: string, id: string, decls: readonly DeclState[], now: Date = new Date()): boolean {
   assertAppHash(hash);
   const store = readWidgetStore(home);
   const prev = store[hash];
-  if (!prev) return;
+  if (!prev) return false;
   const map = mapOf(prev, decls);
+  if (!map || !own(map, id)) return false;
   // Turning off keeps nothing for later: the next on asks for consent again.
-  if (own(map, id)) delete map[id];
+  delete map[id];
   put(store, hash, prev, map, now);
   write(home, store);
+  return true;
 }
 
 /** Turn every widget of an App off: the entry and its key go, so a phone that still asks gets the same 404 as a stranger. */

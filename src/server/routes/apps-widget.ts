@@ -79,7 +79,10 @@ export async function handleWidgetToggle(req: IncomingMessage, res: ServerRespon
     const id = idOf(body, res);
     if (!id) return;
     if (body.on) { sendError(res, 400, 'use_consent', 'Turn a widget on with its preview and "Telefona gönder" (POST /widget/consent).'); return; }
-    setOneWidgetOff(home, rec.hash, id, declStates(a));
+    if (!setOneWidgetOff(home, rec.hash, id, declStates(a)) && !(a?.widgets ?? []).some((w) => w.decl.id === id)) {
+      sendError(res, 404, 'unknown_widget', `${rec.name} has no widget "${id}" (dreamcontext apps widget ${rec.slug}).`);
+      return;
+    }
     await syncWidgets();
     status(res, rec);
     return;

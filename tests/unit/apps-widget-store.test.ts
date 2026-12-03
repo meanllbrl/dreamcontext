@@ -126,6 +126,32 @@ describe('the store', () => {
     expect(e).toBeUndefined();
   });
 
+  it('a legacy entry is never rewritten from declarations without a legacy main (failed manifest, or moved to widgets[])', () => {
+    writeRaw({ [H]: { on: true, since: '2026-12-02T20:00:00.000Z', keySha256: 'a'.repeat(64) } });
+    const before = readFileSync(widgetStorePath(home), 'utf-8');
+    const authoredMain = { id: 'main', declSha: shaOf('main', {}) };
+    for (const decls of [[], [authoredMain], [kilo, mutfak]]) {
+      materializeWidgetMap(home, H, decls);
+      expect(setOneWidgetOff(home, H, 'main', decls)).toBe(false);
+      expect(setOneWidgetOff(home, H, 'kilo', decls)).toBe(false);
+      expect(readFileSync(widgetStorePath(home), 'utf-8')).toBe(before);
+    }
+    // The owner's "Telefona gönder" on the moved App: the key stays, only the consented widget is on.
+    setWidgetConsent(home, H, authoredMain, [authoredMain], new Date('2026-12-04T10:00:00Z'));
+    const e = readWidgetStore(home)[H];
+    expect(e.keySha256).toBe('a'.repeat(64));
+    expect(e.since).toBe('2026-12-02T20:00:00.000Z');
+    expect(e.widgets).toEqual({ main: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: authoredMain.declSha } });
+  });
+
+  it('turning off an id the map does not hold writes nothing', () => {
+    setWidgetConsent(home, H, kilo, [kilo, mutfak]);
+    const before = readFileSync(widgetStorePath(home), 'utf-8');
+    expect(setOneWidgetOff(home, H, 'mutfak', [kilo, mutfak])).toBe(false);
+    expect(setOneWidgetOff(home, H, 'nope', [kilo, mutfak])).toBe(false);
+    expect(readFileSync(widgetStorePath(home), 'utf-8')).toBe(before);
+  });
+
   it('a legacy entry: turning main off removes it', () => {
     writeRaw({ [H]: { on: true, since: '2026-12-02T20:00:00.000Z' } });
     setOneWidgetOff(home, H, 'main', [legacyMain]);
