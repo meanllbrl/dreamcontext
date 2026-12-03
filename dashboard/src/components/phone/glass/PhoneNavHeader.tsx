@@ -1,0 +1,51 @@
+import type { ReactNode } from 'react';
+import { GlassButton } from './GlassButton';
+import { PgIcon } from './icons';
+
+/**
+ * The glass chat header (pwa-01 `nav-header`): a back capsule with the count of chats waiting
+ * elsewhere, the chat's identity capsule (tap = the info sheet), search on the right. Search mode
+ * morphs the row into the search field and a round X. At `tablet-portrait` there is no back.
+ */
+export function PhoneNavHeader({
+  back, avatar, title, sub, state, onIdentity, onSearch, search, labels,
+}: {
+  back?: { count: number; onBack: () => void } | null;
+  avatar: ReactNode;
+  title: string;
+  sub: string;
+  state: 'working' | 'asking' | 'idle' | 'asleep' | 'typing';
+  onIdentity?: () => void;
+  onSearch?: () => void;
+  /** Search mode: its field and close. */
+  search?: { field: ReactNode; onClose: () => void } | null;
+  labels: { back: string; search: string; closeSearch: string; info: string };
+}) {
+  return (
+    <header className={`pg-nav-header pg-nav-header--${state}${search ? ' pg-nav-header--search' : ''}`} data-testid="pg-nav-header">
+      {search ? (
+        <div className="pg-nav-header-row">
+          <div className="pg-nav-header-field">{search.field}</div>
+          <GlassButton icon="close" label={labels.closeSearch} onClick={search.onClose} />
+        </div>
+      ) : (
+        <div className="pg-nav-header-row">
+          {back ? (
+            <button type="button" className="pg-nav-back" aria-label={labels.back} onClick={back.onBack} data-testid="pg-nav-back">
+              <PgIcon name="back" stroke={2.2} />
+              {back.count > 0 ? <b>{back.count}</b> : null}
+            </button>
+          ) : null}
+          <button type="button" className="pg-nav-id" aria-label={labels.info} onClick={onIdentity}>
+            {avatar}
+            <span className="pg-nav-id-tx">
+              <b>{title}</b>
+              <small><i aria-hidden="true" />{sub}</small>
+            </span>
+          </button>
+          {onSearch ? <GlassButton icon="search" label={labels.search} onClick={onSearch} /> : null}
+        </div>
+      )}
+    </header>
+  );
+}

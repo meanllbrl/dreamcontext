@@ -7,6 +7,8 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource-variable/jetbrains-mono';
 import { App } from './App';
+// The phone's liquid glass (pwa-liquid-glass): every rule is scoped under body[data-phone-glass].
+import './styles/phoneGlass.css';
 import { installExternalLinkHandler } from './lib/externalLinks';
 import { installAppLinkListener } from './lib/appLink';
 import { sweepExpiredPins } from './lib/pinStore';

@@ -1,0 +1,505 @@
+/*
+ * The phone's liquid glass (plan pwa-liquid-glass D3-D5, C4): the tokens' use and the glass
+ * primitives (pwa-01-components masters). EVERY rule is scoped under body[data-phone-glass], which
+ * WindowChrome writes only at `phone` and `tablet-portrait` (C1): at the desktop nothing here
+ * matches. Colours come from tokens.css only (`--pg-*` and the Mac tokens).
+ *
+ * Light mode (`:root[data-light='true']`) turns every backdrop-filter off (global.css), so each
+ * glass surface swaps to the opaque `--pg-glass-fade` there and its contrast holds (D5).
+ */
+
+body[data-phone-glass] {
+  --pg-surface: var(--pg-glass);
+  --pg-surface-thin: var(--pg-glass-thin);
+  --pg-ink: var(--color-text);
+  --pg-ink-muted: var(--color-text-secondary);
+  --pg-ink-faint: var(--color-text-tertiary);
+  --pg-line: var(--color-border);
+  --pg-fill: var(--color-bg-tertiary);
+  --pg-primary: var(--color-vivid-purple);
+  --pg-on-primary: var(--color-text-on-brand);
+  --pg-waiting: var(--mood-waiting);
+  --pg-success: var(--color-success);
+  --pg-danger: var(--color-error);
+  --pg-edge-shadow: inset 0 1px 0 var(--pg-glass-edge), inset 0 0 0 0.5px var(--pg-glass-line), var(--pg-glass-shadow);
+}
+
+:root[data-light='true'] body[data-phone-glass] {
+  --pg-surface: var(--pg-glass-fade);
+  --pg-surface-thin: var(--pg-glass-fade);
+}
+
+/* The dot stage the glass floats over. */
+body[data-phone-glass] .pg-stage {
+  background-color: var(--color-bg);
+  background-image: radial-gradient(var(--pg-stage-dot) 1.2px, transparent 1.3px);
+  background-size: 14px 14px;
+}
+
+body[data-phone-glass] .pg-glass {
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+}
+
+body[data-phone-glass] .pg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ─── GlassButton (icon-button glass, glass-accent, glass-primary) ─── */
+body[data-phone-glass] .pg-glass-btn {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-full);
+  color: var(--pg-ink);
+  cursor: pointer;
+  background: var(--pg-surface-thin);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  transition: transform var(--pg-dur-fast) var(--pg-ease), background var(--pg-dur-fast) var(--pg-ease);
+}
+body[data-phone-glass] .pg-glass-btn:active { transform: scale(0.97); background: var(--pg-surface); }
+body[data-phone-glass] .pg-glass-btn:disabled { opacity: 0.35; cursor: default; }
+body[data-phone-glass] .pg-glass-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+body[data-phone-glass] .pg-glass-btn--glass-accent { background: var(--pg-surface); color: var(--pg-primary-ink); }
+body[data-phone-glass] .pg-glass-btn--glass-accent:active { background: var(--color-accent-soft); }
+body[data-phone-glass] .pg-glass-btn--glass-primary {
+  background: var(--pg-primary);
+  color: var(--pg-on-primary);
+  box-shadow: inset 0 1px 0 var(--pg-glass-edge), var(--pg-glass-shadow);
+}
+body[data-phone-glass] .pg-glass-btn--glass-primary:active { background: var(--pg-primary); }
+
+/* ─── PhoneAppHeader (app-header) ─── */
+body[data-phone-glass] .pg-app-header {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: calc(env(safe-area-inset-top, 0px) + 4px) 16px 8px;
+  background: linear-gradient(var(--pg-glass-fade) 55%, transparent);
+}
+body[data-phone-glass] .pg-app-header-row { display: flex; align-items: center; gap: 8px; height: 48px; min-width: 0; }
+body[data-phone-glass] .pg-app-header-search { flex: 1; min-width: 0; }
+
+/* ─── The glass search field (text-field glass-search) ─── */
+body[data-phone-glass] .pg-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink-faint);
+  box-sizing: border-box;
+}
+body[data-phone-glass] .pg-search:focus-within { box-shadow: 0 0 0 3px var(--color-accent-soft), inset 0 0 0 1px var(--color-accent); }
+body[data-phone-glass] .pg-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: 400 16px/1.4 var(--font-family-text);
+  color: var(--pg-ink);
+}
+body[data-phone-glass] .pg-search input::placeholder { color: var(--pg-ink-faint); }
+
+/* ─── PhoneStrip (filter-chip in a glass strip) ─── */
+body[data-phone-glass] .pg-strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 4px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-sizing: border-box;
+}
+body[data-phone-glass] .pg-strip::-webkit-scrollbar { display: none; }
+body[data-phone-glass] .pg-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  font: 600 13px/1 var(--font-family-text);
+  color: var(--pg-ink-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--pg-dur-fast) var(--pg-ease);
+}
+body[data-phone-glass] .pg-filter-chip--on { background: var(--pg-glass-sel); color: var(--pg-ink); }
+body[data-phone-glass] .pg-filter-chip-n {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--pg-danger);
+  color: var(--pg-on-primary);
+  font-size: 11px;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
+/* ─── PhoneTabBar (tab-bar, tab-item) ─── */
+body[data-phone-glass] .pg-tab-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  padding: 0 0 calc(env(safe-area-inset-bottom, 0px) + 8px);
+  pointer-events: none;
+  background: linear-gradient(transparent, var(--pg-glass-fade) 70%);
+}
+body[data-phone-glass] .pg-tab-bar-cap {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  pointer-events: auto;
+}
+body[data-phone-glass] .pg-tab-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 88px;
+  height: 54px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink);
+  font: 500 11px/1.2 var(--font-family-text);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-tab-item--on { background: var(--pg-glass-sel); color: var(--pg-primary-ink); }
+body[data-phone-glass] .pg-tab-item-i { position: relative; display: grid; }
+body[data-phone-glass] .pg-tab-item-n {
+  position: absolute;
+  top: -6px;
+  left: 15px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--pg-danger);
+  color: var(--pg-on-primary);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
+/* ─── PhoneNavHeader (nav-header) ─── */
+body[data-phone-glass] .pg-nav-header {
+  position: relative;
+  z-index: 3;
+  padding: calc(env(safe-area-inset-top, 0px) + 4px) 12px 14px;
+  background: linear-gradient(var(--pg-glass-fade) 50%, transparent);
+}
+body[data-phone-glass] .pg-nav-header-row { display: flex; align-items: center; gap: 8px; height: 48px; min-width: 0; }
+body[data-phone-glass] .pg-nav-header-field { flex: 1; min-width: 0; }
+body[data-phone-glass] .pg-nav-back,
+body[data-phone-glass] .pg-nav-id {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  color: var(--pg-ink);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  cursor: pointer;
+  font-family: var(--font-family-text);
+}
+body[data-phone-glass] .pg-nav-back { gap: 2px; padding: 0 12px 0 8px; flex: none; }
+body[data-phone-glass] .pg-nav-back b {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--pg-glass-sel);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+  box-sizing: border-box;
+}
+body[data-phone-glass] .pg-nav-id { flex: 1; min-width: 0; gap: 10px; padding: 0 16px 0 6px; text-align: left; }
+body[data-phone-glass] .pg-nav-id-tx { min-width: 0; display: flex; flex-direction: column; }
+body[data-phone-glass] .pg-nav-id-tx b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--pg-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+body[data-phone-glass] .pg-nav-id-tx small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--pg-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body[data-phone-glass] .pg-nav-id-tx small i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); flex: none; }
+body[data-phone-glass] .pg-nav-header--working .pg-nav-id-tx small i { background: var(--pg-success); }
+body[data-phone-glass] .pg-nav-header--asking .pg-nav-id-tx small i { background: var(--pg-waiting); }
+body[data-phone-glass] .pg-nav-header--asleep .pg-nav-id-tx small i { background: var(--pg-ink-faint); }
+body[data-phone-glass] .pg-nav-header--typing .pg-nav-id-tx small { color: var(--pg-primary-ink); }
+body[data-phone-glass] .pg-nav-header--typing .pg-nav-id-tx small i { display: none; }
+
+/* ─── PhoneNotice (notice) ─── */
+body[data-phone-glass] .pg-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 10px;
+  border-radius: var(--radius-xl);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  font-family: var(--font-family-text);
+}
+body[data-phone-glass] .pg-notice-i {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--pg-fill);
+  color: var(--pg-ink-muted);
+}
+body[data-phone-glass] .pg-notice--waking .pg-notice-i { color: var(--pg-primary-ink); }
+body[data-phone-glass] .pg-notice--error .pg-notice-i { color: var(--pg-danger); }
+body[data-phone-glass] .pg-notice-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+body[data-phone-glass] .pg-notice-t b { font-size: 14px; font-weight: 600; color: var(--pg-ink); }
+body[data-phone-glass] .pg-notice-t small { font-size: 12.5px; line-height: 17px; color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-notice-bar { display: block; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--pg-fill); overflow: hidden; }
+body[data-phone-glass] .pg-notice-bar i { display: block; height: 100%; background: var(--color-accent); }
+body[data-phone-glass] .pg-notice-a {
+  flex: none;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-primary);
+  color: var(--pg-on-primary);
+  font: 600 13px/1 var(--font-family-text);
+  cursor: pointer;
+}
+
+/* ─── Avatar ─── */
+body[data-phone-glass] .pg-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--pg-fill);
+  color: var(--pg-ink-muted);
+  font-weight: 600;
+  font-family: var(--font-family-text);
+}
+body[data-phone-glass] .pg-avatar--chat { font-family: var(--font-mono); font-weight: 500; }
+body[data-phone-glass] .pg-avatar--super { background: var(--color-accent-soft); }
+body[data-phone-glass] .pg-avatar svg { width: 55%; height: 55%; }
+body[data-phone-glass] .pg-avatar svg path { fill: var(--gem-body-hi, var(--color-accent-soft)); stroke: var(--pg-primary-ink); stroke-width: 1.6; stroke-linejoin: round; }
+
+/* ─── PhoneChatRow (chat-row) ─── */
+body[data-phone-glass] .pg-chat-row-wrap { position: relative; overflow: hidden; }
+body[data-phone-glass] .pg-chat-row-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 72px;
+  border: 0;
+  background: var(--pg-danger);
+  color: var(--pg-on-primary);
+  font: 600 14px/1 var(--font-family-text);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-chat-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 16px 0;
+  border: 0;
+  background: var(--color-bg);
+  color: inherit;
+  text-align: left;
+  font-family: var(--font-family-text);
+  cursor: pointer;
+  box-sizing: border-box;
+  touch-action: pan-y;
+  transition: transform var(--pg-dur-fast) var(--pg-ease);
+}
+body[data-phone-glass] .pg-chat-row:active { background: var(--pg-glass-sel); }
+body[data-phone-glass] .pg-chat-row--hl { background: var(--pg-glass-sel); }
+body[data-phone-glass] .pg-chat-row-b {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 9px;
+  border-bottom: 0.5px solid var(--pg-line);
+}
+body[data-phone-glass] .pg-chat-row-t { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+body[data-phone-glass] .pg-chat-row-n {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--pg-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body[data-phone-glass] .pg-chat-row-p::before { content: ' · '; }
+body[data-phone-glass] .pg-chat-row-p { font-weight: 600; color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-chat-row-tm { flex: none; font-size: 13px; color: var(--pg-ink-faint); font-variant-numeric: tabular-nums; }
+body[data-phone-glass] .pg-chat-row-m { display: flex; align-items: flex-end; gap: 8px; }
+body[data-phone-glass] .pg-chat-row-x {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  font-size: 14.5px;
+  line-height: 20px;
+  color: var(--pg-ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+body[data-phone-glass] .pg-chat-row-x mark { background: var(--color-highlight, var(--color-accent-soft)); color: inherit; border-radius: 2px; }
+body[data-phone-glass] .pg-chat-row-s { font-weight: 600; margin-right: 4px; }
+body[data-phone-glass] .pg-chat-row-s::after { content: ' · '; color: var(--pg-ink-faint); font-weight: 400; }
+body[data-phone-glass] .pg-chat-row-s i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+body[data-phone-glass] .pg-chat-row--working .pg-chat-row-s { color: var(--color-success-ink); }
+body[data-phone-glass] .pg-chat-row--working .pg-chat-row-s i { background: var(--pg-success); box-shadow: 0 0 7px var(--pg-success); }
+body[data-phone-glass] .pg-chat-row--asking .pg-chat-row-s { color: var(--pg-ink); }
+body[data-phone-glass] .pg-chat-row--asking .pg-chat-row-s i { background: var(--pg-waiting); box-shadow: 0 0 7px var(--pg-waiting); }
+body[data-phone-glass] .pg-chat-row-u {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--pg-primary);
+  color: var(--pg-on-primary);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
+/* ─── PhoneInstallSheet (install-sheet) ─── */
+body[data-phone-glass] .pg-install-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px calc(env(safe-area-inset-bottom, 0px) + 20px); font-family: var(--font-family-text); }
+body[data-phone-glass] .pg-install-sheet-h { display: flex; gap: 14px; align-items: center; }
+body[data-phone-glass] .pg-install-sheet-h div { display: flex; flex-direction: column; gap: 4px; }
+body[data-phone-glass] .pg-install-sheet-h b { font-size: 17px; line-height: 22px; font-weight: 600; color: var(--pg-ink); }
+body[data-phone-glass] .pg-install-sheet-h small { font-size: 14px; line-height: 20px; color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-install-sheet-s {
+  list-style: none;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: inset 0 0 0 1px var(--pg-line);
+}
+body[data-phone-glass] .pg-install-sheet-s li { position: relative; padding-left: 34px; line-height: 24px; font-size: 14.5px; color: var(--pg-ink); }
+body[data-phone-glass] .pg-install-sheet-s li > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-hover);
+  font: 600 12px/1 var(--font-mono);
+  color: var(--pg-ink-muted);
+  box-sizing: border-box;
+}
+body[data-phone-glass] .pg-install-sheet-s em { font-style: normal; font-weight: 600; white-space: nowrap; margin: 0 2px; }
+body[data-phone-glass] .pg-install-sheet-s em .pg-icon { display: inline-block; vertical-align: -3px; margin-right: 3px; color: var(--color-electric-blue); }
+body[data-phone-glass] .pg-install-sheet-b {
+  height: 50px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-primary);
+  color: var(--pg-on-primary);
+  font: 600 16px/1 var(--font-family-text);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-install-sheet-c {
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--pg-primary-ink);
+  font: 500 15px/1 var(--font-family-text);
+  cursor: pointer;
+}
+
+/* ─── Motion (D20): press 0.97 in fast, reduced motion = instant ─── */
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-glass-btn,
+  body[data-phone-glass] .pg-filter-chip,
+  body[data-phone-glass] .pg-chat-row { transition: none; }
+}

@@ -10,7 +10,7 @@ import { heldIds, type StackTab } from './phoneStack';
  */
 
 export type OpenRow =
-  | { kind: 'tab'; key: string; id: string; paneId: string; title: string; dot: string; stateKey: string | null; label: string; waiting: boolean; rank: number }
+  | { kind: 'tab'; key: string; id: string; paneId: string; title: string; dot: string; stateKey: string | null; label: string; waiting: boolean; rank: number; cids?: string[] }
   | { kind: 'mac'; key: string; id: string; chat: LiveChatWire; title: string | null; dot: string; stateKey: string; waiting: boolean; rank: number; lastLine: string };
 
 /** 0 waiting, 1 working, 2 anything else. */
@@ -30,6 +30,8 @@ export function openRows(i: { tabs: readonly StackTab[]; live: readonly LiveChat
     return {
       kind: 'tab', key: `tab:${t.id}`, id: t.id, paneId: t.paneId, title: t.title, dot: kind,
       stateKey: asksThere ? liveStateKey('asking') : activeStateKey(t.info), label: t.info.label, waiting: kind === 'asking', rank: rankOf(kind),
+      // The conversation(s) it holds: the phone's All list matches a Mac live chat by them (C2).
+      ...(t.claudeId || t.altClaudeId ? { cids: [t.claudeId, t.altClaudeId].filter((x): x is string => !!x) } : {}),
     };
   });
   const openClaudeIds = heldIds(i.tabs);
