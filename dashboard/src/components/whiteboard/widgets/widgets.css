@@ -857,3 +857,10 @@
   width: 100%;
   height: 100%;
 }
+
+/* Excalidraw's dark theme inverts every canvas under it (`.excalidraw.theme--dark canvas`, its own
+   scene drawing). A still is the design's own pixels in its own theme, as the live frame shows
+   them: inverted, a white card drew dark with white text (owner 2026-12-02, "bu neden böyle?"). */
+.excalidraw.theme--dark .wb-design-still > canvas {
+  filter: none;
+}
