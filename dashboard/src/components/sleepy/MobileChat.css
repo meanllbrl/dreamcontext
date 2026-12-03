@@ -412,3 +412,5 @@ body[data-phone] .agent-dock { display: none; }
    (the remote screens share one roster) comes back here as its active pane alone, full width. */
 .agent-surface[data-mobile] .agent-pane:not(.active) { display: none; }
 .agent-surface[data-mobile] .agent-pane.active { flex: 1 1 auto; width: 100%; max-width: none; }
+/* The member chat head's Rate (MemberRateHead) sits on the bar's centre line, like Agenda. */
+.mchat-head-title ~ .sc-rate-anchor { align-self: center; flex: none; }

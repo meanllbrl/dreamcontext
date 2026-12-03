@@ -520,7 +520,7 @@ describe('the free Rate entry on every member surface (owner 3 Dec: the panel ha
   it('the panel Overview and the Learned tab are wired to it', () => {
     const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf8');
     expect(read('dashboard/src/components/sleepy/super/MemberPanel.tsx')).toMatch(/extra: info\.card\?\.\('scorecard', 'notebox'\)/);
-    expect(read('dashboard/src/components/aiteam/member/MemberLearned.tsx')).toMatch(/<RateRow slug=\{slug\} name=\{name\} data=\{l\.score\} phone=\{phone\} \/>/);
+    expect(read('dashboard/src/components/aiteam/member/MemberLearned.tsx')).toMatch(/<RateRow slug=\{slug\} name=\{firstName\(name\)\} data=\{l\.score\} phone=\{phone\} \/>/);
     // The phone's member chat head (a mirror draws no score area) carries the same Rate.
     expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/\{mobileMemberSlug && <MemberRateHead key=\{mobileMemberSlug\} slug=\{mobileMemberSlug\} name=\{mobileMemberName\} \/>\}/);
   });
