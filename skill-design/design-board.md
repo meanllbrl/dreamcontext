@@ -32,6 +32,36 @@ edit and `whiteboard update` leave them alone.
      never pasted markup.
    - Tokens live only in themes; a literal colour or duration in a master is reported.
    - Dark is a theme, never a copy: `use --theme light,dark` places both.
+
+## One real part, one master
+
+A part of the product (the side menu, the phone tab bar, the "+" button, the page header, the logo)
+is ONE master, on one board. Everything that varies is a setting of that master, never a second one:
+
+- **Theme**: never a master. No `-dark`, `-light`, `-koyu`: place it with `--theme dark`.
+- **Screen width**: the instance's `--size`, or a variant when the layout really changes
+  (`nav-arti`, not `nav-arti-390` and `nav-arti-1440`).
+- **Audience, page, state** (bireysel/kurum, Finans/Öğrenciler, open/narrow): a variant or a prop
+  (`page-header --variant finans`, `--prop title=Finans`), not a master per page.
+- **Try-out rounds and options**: the round the owner picks updates the master in place. Options
+  not picked and older rounds go to an archive board, never into the library. Make one with
+  `whiteboard create "<name> · archive" --design`, then `design archive <archive> --of <board>`: the
+  duplicate checks skip a marked archive (an unmarked one is checked like any board).
+- **The real asset wins**: when the real part exists (the real logo master), use it; never keep a
+  placeholder (a "T" box) beside it.
+
+Before writing a NEW master, `design list <board>` (and the library's) and look for the part. The
+CLI checks it too: `design master` refuses a new name that shares a stem with an existing master
+(a theme, width, device or round suffix), names a theme, or has almost the same HTML, and prints
+the master to extend. Extend that one (add the variant to its meta block, `design master` it, then
+`design use ... --variant v`). Pass `--new` only when it truly is another part.
+
+`design list` ends with **Possible duplicates** (groups by name stem and by almost-the-same HTML,
+theme-named masters, unused ones), and `doctor` reports the same per board. Fold a
+group with `design merge <board> <keep> <drop…>`: it previews by default (every use it will re-point,
+on this board and on every board using it as a library), refuses what it cannot map (add the
+variant to `<keep>` first, or `--map drop=variant`), and with `--apply` copies the dropped masters to
+an archive board, re-points every use (a `-dark` copy gets `--theme dark`), then removes them.
 4. **Every state on the sheet.** An interactive master gets a states sheet: `design use <board>
    button --state default,hover,pressed,focus,disabled,loading`.
 
@@ -100,5 +130,6 @@ in text with what you changed; never resolve a comment (the owner does).
 ## Never
 
 - Never copy a master's HTML into a screen or another master.
+- Never make a second master for a theme, a width, a page or a try-out round of one part.
 - Never write a design card with `whiteboard update`/`add --html`; never edit the board file.
 - Never draw a product screen from kit boxes; a guest on a live link sees the same cards.

@@ -358,10 +358,13 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
 - `design theme <board> <name> --file theme.json [--css shared.css]`: `{ "scheme", "extends",
   "default", "tokens" }`; missing standard keys are filled from the preset of its scheme.
 - `design token <board> primary=#0a7 dur-fast=120ms [--theme dark]`; `key=` removes an override.
-- `design master <board> <name> --file m.html [--level atom|component|screen|frame] [--ux "..."]`:
+- `design master <board> <name> --file m.html [--level atom|component|screen|frame] [--ux "..."] [--new]`:
   upsert; the card keeps its id, position and size. The source is an optional
   `<script type="application/json" data-dc-master>{level, props, variants, size, states, ux}</script>`
-  then the HTML.
+  then the HTML. A NEW master is refused (nothing written) when it repeats one on the board or a
+  library it uses: the same name stem plus a theme, width, device or round suffix (`-dark`, `-koyu`,
+  `-390`, `-v2`, `-telefon`), a theme in its name, or almost the same HTML. The refusal names the
+  master to extend with a variant or prop; `--new` passes it when it really is another part.
 - `design use <board> <master> [--variant v] [--theme light,dark] [--prop k=v] [--state hover,pressed]
   [--replace <id>]`: one instance per theme and per state.
 - Reads (any board): `whiteboard design list|show|pick <board>`. `show <board> <name> --raw` prints the
@@ -370,6 +373,24 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
 - `design relink <board> <master…> --to <library> [--dry-run]`: move masters to a library (Libraries).
 - `design theme-source <board> --from <theme-board> [--dry-run] [--force]` / `--clear`: take the
   board's themes and shared CSS from another design board (Theme source).
+- `design list` ends with **Possible duplicates**: groups by name stem or almost-the-same HTML (each
+  with its merge line), theme-named masters, unused masters (no instance, nested nowhere, no library
+  user). `dreamcontext doctor` warns per design board with the same groups.
+- `design archive <board> --of <home>` (or `--clear`): mark a design board as `<home>`'s archive (old
+  rounds, unpicked options, merged masters). Only this mark makes an archive.
+- `design merge <board> <keep> <drop…> [--map drop[/variant]=variant] [--archive <board>] [--apply]`:
+  fold repeated masters into `<keep>`. A preview by default: every use it re-points (instances and
+  nested `<dc-use>` here and on every board using this one as a library) and what each becomes. A
+  drop's extra name part must be a variant of `<keep>` (`menu-kurum` -> variant `kurum`) or be given
+  with `--map` (`--map x=` draws it plain); a theme part sets the instance's theme; a width or round
+  part draws plain. Refused, writing nothing: an unmapped difference, a missing dark theme, `<keep>`
+  drawing a drop (a cycle), a board that does not parse but names this one. `--apply` copies the drops
+  to the archive board first (`--archive <board>`, else the board marked `archive-of: <board>`, else a
+  new "<name> · arşiv/archive" board, marked), then re-points every board, then removes the drops.
+  Restore one with `design show <archive> <name> --raw`. An archive board is known only by its
+  `archive-of` frontmatter mark (a board named "... archive" is ordinary): the duplicate checks and
+  the repeat guard skip it; a merge re-points its refs like any board's. `--archive X` makes X this board's archive.
+  A board agent can only preview a merge (it never writes other boards or an archive).
 
 **Masters.** Tokens only (`var(--primary)`); a literal colour or duration is a reported problem.
 Props are `{{name}}`, always escaped. A master nests another with `<dc-use master="button"

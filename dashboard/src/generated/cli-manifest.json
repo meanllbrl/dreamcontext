@@ -6075,6 +6075,16 @@
       "group": true
     },
     {
+      "path": "whiteboard design archive",
+      "desc": "Mark a design board as an archive (old rounds, options not picked, merged masters): repeats are expected there, so doctor, design list and the design master repeat guard skip it, and design merge on <home> keeps its copies there",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--of"
+      ]
+    },
+    {
       "path": "whiteboard design init",
       "desc": "Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites",
       "args": [
@@ -6112,6 +6122,19 @@
         "--tag",
         "--lang",
         "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design merge",
+      "desc": "Fold repeated masters into the one that stays: every use of a dropped master (on this board and on every board using it as a library) is pointed at <keep> with the matching variant (a -dark/-light copy gets the theme), the dropped masters are copied to an archive board, then removed. Previews by default; --apply writes",
+      "args": [
+        "<slug>",
+        "<keep>",
+        "<drops...>"
+      ],
+      "valueFlags": [
+        "--map",
+        "--archive"
       ]
     },
     {

@@ -1207,8 +1207,8 @@ export function instanceBox(master: DesignMaster | undefined): { w: number; h: n
  * value rule with entities decoded, the first `master` wins), and where that attribute sits. The one
  * scan behind {@link directUses} and {@link rewriteUses}, so no reader sees another ref than the page.
  */
-function useHeads(html: string): Array<{ master: string; at: [number, number] }> {
-  const out: Array<{ master: string; at: [number, number] }> = [];
+function useHeads(html: string): UseHead[] {
+  const out: UseHead[] = [];
   const open = new RegExp(OPEN_RE.source, 'gi');
   let i = 0;
   while (i < html.length) {
@@ -1221,13 +1221,19 @@ function useHeads(html: string): Array<{ master: string; at: [number, number] }>
     const head = html.slice(from, te).replace(/\/\s*$/, '');
     const attr = new RegExp(ATTR_RE.source, 'g');
     let a: RegExpExecArray | null;
+    let found: UseHead | null = null;
+    let variant: { value: string; at: [number, number] } | null = null;
+    let sawMaster = false;
     while ((a = attr.exec(head))) {
-      if (a[1] !== 'master') continue;
+      // The renderer's rule (parseAttrs): the first attribute of a name wins.
+      if (a[1] === 'variant' && !variant) variant = { value: decodeEntities(a[2] ?? a[3] ?? a[4] ?? ''), at: [from + a.index, from + a.index + a[0].length] };
+      if (a[1] !== 'master' || sawMaster) continue;
+      sawMaster = true;
       if (a[2] !== undefined || a[3] !== undefined || a[4] !== undefined) {
-        out.push({ master: decodeEntities(a[2] ?? a[3] ?? a[4] ?? ''), at: [from + a.index, from + a.index + a[0].length] });
+        found = { master: decodeEntities(a[2] ?? a[3] ?? a[4] ?? ''), at: [from + a.index, from + a.index + a[0].length] };
       }
-      break;
     }
+    if (found) out.push(variant ? { ...found, variant: variant.value || undefined, variantAt: variant.at } : found);
     i = te + 1;
   }
   return out;
@@ -1252,6 +1258,45 @@ export function rewriteUses(html: string, to: (name: string) => string | null): 
     last = u.at[1];
   }
   return out + html.slice(last);
+}
+
+/**
+ * Design merge: every `<dc-use>` for which `to(master, variant)` returns a target gets that master
+ * and, when `variant` is given, that variant (a string sets it, null drops the attribute; absent
+ * leaves it as written). The same tag scan as {@link directUses}, so it rewrites exactly the refs the
+ * page draws.
+ */
+export function rewriteUseRefs(
+  html: string,
+  to: (master: string, variant: string | undefined) => { master: string; variant?: string | null } | null,
+): string {
+  const edits: { at: [number, number]; text: string }[] = [];
+  for (const u of useHeads(html)) {
+    const next = to(u.master, u.variant);
+    if (next === null) continue;
+    let masterText = `master="${escapeHtml(next.master)}"`;
+    if (next.variant !== undefined) {
+      if (u.variantAt) edits.push({ at: u.variantAt, text: next.variant === null ? '' : `variant="${escapeHtml(next.variant)}"` });
+      else if (next.variant !== null) masterText += ` variant="${escapeHtml(next.variant)}"`;
+    }
+    edits.push({ at: u.at, text: masterText });
+  }
+  edits.sort((x, y) => x.at[0] - y.at[0]);
+  let out = '';
+  let last = 0;
+  for (const e of edits) {
+    out += html.slice(last, e.at[0]) + e.text;
+    last = e.at[1];
+  }
+  return out + html.slice(last);
+}
+
+/** One `<dc-use>` start tag's master ref and variant, as the renderer reads them. */
+interface UseHead { master: string; at: [number, number]; variant?: string; variantAt?: [number, number] }
+
+/** Every `<dc-use>` of `html` with its master and variant as the renderer reads them (design merge's scan). */
+export function useRefsOf(html: string): { master: string; variant?: string }[] {
+  return useHeads(html).map((u) => (u.variant !== undefined ? { master: u.master, variant: u.variant } : { master: u.master }));
 }
 
 function canonical(v: unknown): string {

@@ -70,6 +70,8 @@ import {
   upsertTheme,
 } from '../../lib/whiteboards/design-ops.js';
 import { designWithLibraries, libraryUsers, loadLibrary, reachLine, type LibraryUser } from '../../lib/whiteboards/design-libraries.js';
+import { boardDuplicates, duplicateLines, hasDuplicates, isArchiveBoard, repeatMessage, similarMasters, themeInName } from '../../lib/whiteboards/design-duplicates.js';
+import { registerDesignMerge } from './whiteboard-design-merge.js';
 
 /** What `whiteboard.ts` lends this group (its module-local guards). */
 export interface DesignCliHelpers {
@@ -365,10 +367,11 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
     .option('--title <text>', 'Card title')
     .option('--tag <tag>', 'The section it sits in (default: by level)')
     .option('--lang <en|tr>', 'A new section\'s title language (default: the board\'s titles, else en)')
+    .option('--new', 'A NEW master that looks like one that exists (same name stem, a theme in its name, or almost the same HTML) is refused unless you say it really is another part')
     .option('--shot', 'Photograph every section the master reaches and print the PNG paths')
     .option('--out <dir>', 'Where --shot writes')
     .option('--json', 'Machine-readable output')
-    .action(h.run(async (slug: string, name: string, opts: { file: string; level?: string; ux?: string; title?: string; tag?: string; lang?: string } & ShotOpts) => {
+    .action(h.run(async (slug: string, name: string, opts: { file: string; level?: string; ux?: string; title?: string; tag?: string; lang?: string; new?: boolean } & ShotOpts) => {
       h.assertBoardInScope(slug);
       const root = ensureContextRoot();
       let parsed;
@@ -379,7 +382,15 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       const level = parseLevel(opts.level);
       const master: DesignMaster = { name, ...parsed.meta, ...(level ? { level } : {}), ...(opts.ux !== undefined ? { ux: opts.ux } : {}) };
       const lang = optionalLang(opts.lang);
-      assertMarked(readWhiteboard(root, slug).board, slug);
+      const before = readWhiteboard(root, slug).board;
+      assertMarked(before, slug);
+      // master-tekrar: a NEW master that repeats one (a theme, width, round or page copy) is refused
+      // before the write, naming the master to extend instead; --new passes it in one step.
+      const known = designWithLibraries(root, before, slug);
+      if (!known.masters.has(name) && !opts.new && !isArchiveBoard(before.frontmatter)) {
+        const why = repeatMessage(slug, name, similarMasters(known, name, parsed.html), themeInName(name));
+        if (why) throw new WhiteboardValidationError(why);
+      }
       let out: ReturnType<typeof upsertMaster> | null = null;
       const res = await mutateWhiteboard(root, slug, (board) => {
         assertMarked(board, slug);
@@ -469,6 +480,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       // T1: where the themes above come from, and this board's own theme cards it keeps.
       const themeSource = d.themeSource;
       const ownThemes = themeSource?.borrowed ? [...d.local.themes.keys()] : [];
+      const dupes = boardDuplicates(root, slug, board, d, usedBy);
       const masters = [...d.masters.values()].map((m) => ({
         name: m.master.name, id: m.id, level: m.master.level ?? 'component', props: Object.keys(m.master.props ?? {}),
         variants: Object.keys(m.master.variants ?? {}), states: m.master.states ?? [], size: m.master.size ?? null,
@@ -478,7 +490,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       if (opts.json) {
         console.log(JSON.stringify({
           slug, design: marked, defaultTheme: d.defaultTheme, themes, ...(themeSource ? { themeSource, ownThemes } : {}), masters, libraries,
-          usedBy: usedBy.boards, ...(usedBy.theme.length ? { themeUsedBy: usedBy.theme } : {}), instances: d.uses.length, problems,
+          usedBy: usedBy.boards, ...(usedBy.theme.length ? { themeUsedBy: usedBy.theme } : {}), instances: d.uses.length, problems, possibleDuplicates: dupes,
         }, null, 2));
         return;
       }
@@ -525,6 +537,12 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         console.log(chalk.yellow(`Problems (${problems.length}):`));
         for (const p of problems) console.log(`  - ${p.message}${p.ids?.length ? chalk.dim(`  [${p.ids.slice(0, 4).join(', ')}]`) : ''}`);
       } else console.log(chalk.green('No problems.'));
+      if (hasDuplicates(dupes)) {
+        const n = dupes.groups.length + (dupes.themeNamed.length ? 1 : 0) + (dupes.unused.length ? 1 : 0);
+        console.log(chalk.yellow(`Possible duplicates (${n}): one real part is one master; a theme, a width, a round or a page is a variant, a prop or an instance's --theme/--size`));
+        for (const l of duplicateLines(dupes)) console.log(l.startsWith('    ') ? chalk.dim(l) : `  - ${l}`);
+        if (dupes.groups.length) console.log(chalk.dim('  A merge previews first (nothing is written without --apply); the merged masters are copied to an archive board.'));
+      }
     }));
 
   // --- show ---
@@ -862,6 +880,8 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         console.log(`  the card uses: ${used.join(', ')}`);
       }
     }));
+
+  registerDesignMerge(design, h);
 
   void success; void info; void boardSections;
 }

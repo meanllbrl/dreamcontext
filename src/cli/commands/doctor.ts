@@ -54,6 +54,8 @@ import { resolveBudget, HOOK_OUTPUT_MAX_CHARS, SNAPSHOT_DELIVERY_CHAR_LIMIT, HAR
 import { sessionStartPartsInstalled } from '../../lib/hook-delivery.js';
 import { scanContextDelivery } from '../../lib/context-delivery-audit.js';
 import type { NeverEvictSectionId } from '../../lib/snapshot-caps.js';
+import { listWhiteboards, readWhiteboard } from '../../lib/whiteboards/store.js';
+import { boardDuplicates, duplicateLines, hasDuplicates } from '../../lib/whiteboards/design-duplicates.js';
 
 /**
  * Remove content that represents documented mentions of placeholder syntax
@@ -1688,6 +1690,35 @@ function checkTaskFeatureLinks(root: string): CheckResult[] {
 }
 
 /**
+ * Design boards whose masters repeat one part (master-tekrar): one warning per board, naming the
+ * groups, the theme-named masters and the unused ones, with the merge preview to run. No design
+ * board: no line.
+ */
+export function checkDesignDuplicates(root: string): CheckResult[] {
+  let rows;
+  try { rows = listWhiteboards(root).filter((r) => r.kind === 'design' && !r.corrupt); } catch { return []; }
+  if (!rows.length) return [];
+  const out: CheckResult[] = [];
+  for (const row of rows) {
+    let report;
+    try { report = boardDuplicates(root, row.slug, readWhiteboard(root, row.slug).board); } catch { continue; }
+    if (!hasDuplicates(report)) continue;
+    const masters = report.groups.reduce((n, g) => n + g.masters.length, 0);
+    out.push({
+      name: `Design duplicates: ${row.slug}`,
+      status: 'warn',
+      code: 'doctor/design-duplicates',
+      message: `${row.slug}: ${report.groups.length} possible duplicate group(s) over ${masters} masters, ${report.themeNamed.length} with a theme in the name, ${report.unused.length} unused. One real part is one master.\n    ${duplicateLines(report).join('\n    ')}`,
+      subject: { board: row.slug },
+      evidence: { groups: report.groups, themeNamed: report.themeNamed, unused: report.unused },
+      supportedFixes: [`dreamcontext whiteboard design list ${row.slug}`, ...report.groups.slice(0, 3).map((g) => g.merge)],
+    });
+  }
+  if (!out.length) out.push({ name: 'Design duplicates', status: 'ok', code: 'doctor/design-duplicates', message: `${rows.length} design board(s): no repeated masters` });
+  return out;
+}
+
+/**
  * The machine report as doctor checks (machine scope only): ok stays ok, a required check
  * that is not done is an error, anything else not done is a warning. Codes are
  * `doctor/machine-<id>`; a manual fix travels as the supported fix.
@@ -1852,6 +1883,7 @@ export function registerDoctorCommand(program: Command): void {
         ...checkTmpSize(root),
         checkNodeVersion(),
         ...checkTaskSyncQueue(root),
+        ...checkDesignDuplicates(root),
 
         // Taxonomy vocabulary (non-fatal: absent means DEFAULT_VOCABULARY used)
         ...(!existsSync(join(root, 'core', 'taxonomy.json'))
