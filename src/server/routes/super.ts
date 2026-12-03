@@ -5764,7 +5764,7 @@ export const SUPER_OWNER_HANDLERS: Record<SuperOwnerVerb, SuperOwnerHandler> = {
     await writeSuper(contextRoot, superId, (s) => {
       if (!s.enabled || !s.session || s.away.events < 1) return;
       if (!s.queue.some((q) => q.kind === 'recap' && q.state === 'pending')) {
-        s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'recap', state: 'pending', createdAt: Date.now() });
+        s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'recap', state: 'pending', createdAt: Date.now(), ...(s.away.since !== null ? { awaySince: s.away.since } : {}) });
       }
       s.away = { since: null, events: 0 };
       queued = true;
