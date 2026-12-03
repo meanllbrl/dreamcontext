@@ -390,8 +390,10 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
     }
     if (state === 'unknown' || !s) {
       req.resume();
-      // A home-screen launch arrives with Sec-Fetch-Site none: the open-once page; anything else the closed page.
-      if (isNavigation(req) && header(req, 'sec-fetch-site') === 'none') sendOpenOncePage(req, res);
+      // A home-screen launch arrives with Sec-Fetch-Site none, or same-origin once our service worker
+      // forwards it (Z4): the open-once page. A link from another site, or no navigation: the closed page.
+      const site = header(req, 'sec-fetch-site');
+      if (isNavigation(req) && (site === 'none' || site === 'same-origin')) sendOpenOncePage(req, res);
       else sendClosedPage(req, res, 401);
       return;
     }

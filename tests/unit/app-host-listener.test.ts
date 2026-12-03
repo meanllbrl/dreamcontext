@@ -287,6 +287,11 @@ describe('sessionState: valid, paused, unknown', () => {
     expect(gone.text).toContain('Bu paylaşım kapandı');
     // A home-screen launch (Sec-Fetch-Site: none) gets the open-once page instead.
     expect((await send({ host: a.h, path: '/', headers: { ...NAV, cookie: a.cookie } })).text).toContain('Bu cihazda bu app henüz açılmadı');
+    // The same launch forwarded by our service worker (mode navigate, dest empty, site same-origin): open-once too.
+    const fwd = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'empty', 'sec-fetch-site': 'same-origin', cookie: a.cookie };
+    expect((await send({ host: a.h, path: '/', headers: fwd })).text).toContain('Bu cihazda bu app henüz açılmadı');
+    // A fetch (not a navigation) of a gone session stays refused.
+    expect((await send({ host: a.h, path: '/', headers: { ...FETCH(), cookie: a.cookie } })).status).toBe(401);
   });
 
   it('owner: paused when the project is not exposed or the App is stopped, unknown when the device is not kept; touches the device', async () => {

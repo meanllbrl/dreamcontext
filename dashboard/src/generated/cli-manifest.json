@@ -4208,7 +4208,7 @@
     },
     {
       "path": "shares",
-      "desc": "Live links (one app or one whiteboard over its own tunnel): list and close them. Opening one is the owner's click in the app",
+      "desc": "Live links (an app on its permanent address, or a whiteboard over its own tunnel): list, close and renew them. Opening one is the owner's click in the app",
       "args": [],
       "group": true
     },
@@ -4244,6 +4244,13 @@
       "path": "shares list",
       "desc": "List live links: what is shared, the guests' level, state, people connected (named guests labelled), password yes/no (never the link)",
       "args": []
+    },
+    {
+      "path": "shares renew",
+      "desc": "\"Linki yenile\" for a permanent App link: a new link, every guest device out (the password stays). The new link is shown only in the app",
+      "args": [
+        "<id>"
+      ]
     },
     {
       "path": "shots",
