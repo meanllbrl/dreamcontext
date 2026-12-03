@@ -66,7 +66,39 @@ export const ROOM_LINES = {
   unshowable: 'Bu isteği iletemedim: içinde gösterilemeyen bir parça var. Gizli bilgi olmadan yeniden yazın.',
   /** A group voice note longer than one turn can hear. */
   voiceTooLong: 'Bu ses kaydı çok uzun; 5 dakikadan kısa bir kayıt gönderin.',
+  // ── Person profiles (slack-izin-profili D8, D11) ──
+  /** A new person, or a question outside their profile: the owner is asked first (once per card). */
+  askingOwner: (owner: string) => `${dative(owner)} soruyorum.`,
+  /** A question a refusal line covers, or a draft the owner chose not to send. */
+  cannotShare: 'Bunu paylaşamıyorum.',
+  /** A silenced person hears this once per room, then nothing. */
+  silent: 'Sana şu an cevap veremiyorum.',
+  /** A Slack room cannot take a file: it went to the owner privately. */
+  fileToOwner: (owner: string) => `Dosyayı ${dative(owner)} ilettim.`,
+  // To the owner, in his private chat:
+  accessNew: 'ilk kez yazıyor',
+  accessTopic: 'Konu',
+  accessPublic: 'Kanalda verilen cevabı odadaki herkes görür.',
+  accessLines: (person: string) => `${possessive(person)} izni`,
+  accessTyped: (person: string) => `«Kendim yazayım»a bastın. ${person} için kuralı yaz ya da söyle.`,
+  accessSaved: (line: string, person: string) => `Kaydettim: «${line}». ${dative(person)} cevap veriyorum.`,
+  accessTypedLate: '«Kendim yazayım» süresi doldu; kart yeniden açık.',
+  draftHead: (person: string, room: string, carrier: string) => `Taslak · ${person} · ${room} (${carrier})`,
+  draftWhy: (person: string, why: string) => `${possessive(person)} izninin dışına çıkıyor olabilir: ${why}`,
+  /** A room holds too many unanswered people: new ones wait until he answers some. */
+  tooManyCards: (room: string) => `«${room}» odasında senden cevap bekleyen çok kişi var; sen bunları cevaplayana kadar yeni kişilerin mesajları düşürülüyor.`,
+  /** The profiles file changed outside this app: nobody is answered until he looks. */
+  accessTamper: 'Kişi izinleri dosyası bu uygulamanın dışında değişmiş; herkes yeniden sana sorulacak. Ayarlar › People & permissions.',
 } as const;
+
+/** Turkish genitive after a name: Can'ın, Ayşe'nin, Mehmet'in, Ali'nin. */
+export function possessive(name: string): string {
+  const vowels = [...name.toLocaleLowerCase('tr')].filter((c) => 'aeıioöuü'.includes(c));
+  const last = vowels[vowels.length - 1] ?? 'e';
+  const endsVowel = 'aeıioöuü'.includes(name.slice(-1).toLocaleLowerCase('tr'));
+  const v = 'aı'.includes(last) ? 'ı' : 'ei'.includes(last) ? 'i' : 'ou'.includes(last) ? 'u' : 'ü';
+  return `${name}'${endsVowel ? 'n' : ''}${v}n`;
+}
 
 /** Turkish dative after a name: Mehmet'e, Can'a, Ali'ye, Ayşe'ye. */
 export function dative(name: string): string {
@@ -174,7 +206,15 @@ export function redactPaths(text: string, paths: readonly string[]): string {
 }
 
 /** One addressed message of a room turn. */
-export interface RoomLine { authorId: number; author: string; text: string }
+export interface RoomLine {
+  authorId: number;
+  author: string;
+  text: string;
+  /** The person (`tg:<id>` | `slack:<team>:<user>`), slack-izin-profili D7. */
+  personId?: string;
+  /** A Slack message's thread (`thread_ts ?? ts`). */
+  thread?: string;
+}
 
 /** The most a folded batch carries (a quality bound, never a count, owner rule). */
 export const ROOM_BATCH_MAX_CHARS = 6000;
@@ -212,7 +252,37 @@ export function requestIdFrom(bytes: Uint8Array): string {
  * approved, the request id, and the words EXACTLY as his card showed them, fenced as data (never a
  * prefix the Super parses as an instruction from him).
  */
-export function approvedTurnText(o: { group: string; author: string; owner: string; requestId: string; words: string; summary: string; own?: boolean }): string {
+export function approvedTurnText(o: {
+  group: string; author: string; owner: string; requestId: string; words: string; summary: string; own?: boolean;
+  /** slack-izin-profili G1b: a non-owner's lines; the answer stays inside them. */
+  lines?: readonly { kind: 'grant' | 'refusal'; text: string }[];
+  /** A Slack channel: "kanalında", the answer lands in the thread. */
+  slack?: boolean;
+}): string {
+  const text = approvedTelegramText(o);
+  const fence = '~~~~';
+  const owner = oneLine(o.owner);
+  const extra = o.lines && !o.own
+    ? [
+      `${oneLine(o.author)} kişisinin izni (${owner}'in sözleri):`,
+      fence,
+      ...(o.lines.length ? o.lines.map((l) => `${l.kind === 'grant' ? '+ verilebilir' : '- verilmez'}: ${stripHidden(l.text).replace(/[\r\n]+/g, ' ').split(fence).join('~ ~ ~ ~')}`) : ['(satır yok)']),
+      fence,
+      `Gruba yazacağın cevap yalnız bu satırların içinde kalır; dışında kalanı yalnız ${dative(owner || 'Sahip')} özelden yaz. Dosya ya da resim bu kişiye ancak ${owner} taslağı görüp gönderirse gider.`,
+    ].join('\n')
+    : '';
+  const all = extra ? `${text}\n${extra}` : text;
+  if (!o.slack) return all;
+  return all
+    .replace(`${oneLine(o.group)} grubunda`, `${oneLine(o.group)} Slack kanalında`)
+    .replace('Cevabı gruba', 'Cevabı kanala (isteğin konusuna)')
+    .replace('Grupta yazılanlar', 'Kanalda yazılanlar').replace('Grupta yazdıkları', 'Kanalda yazdıkları')
+    .replace('Resim, ekran görüntüsü, PDF ya da dosya gruba gidebilir', 'Slack kanalına dosya gitmez; dosya yalnız sahibe özelden gider')
+    .replace('Grupta başkaları da okur', 'Kanalda başkaları da okur')
+    .replace('Gruba yazacağın cevap', 'Kanala yazacağın cevap');
+}
+
+function approvedTelegramText(o: { group: string; author: string; owner: string; requestId: string; words: string; summary: string; own?: boolean }): string {
   const fence = '~~~~';
   const words = stripHidden(o.words).split(fence).join('~ ~ ~ ~');
   const owner = oneLine(o.owner);

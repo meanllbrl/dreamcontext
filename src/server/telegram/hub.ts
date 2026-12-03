@@ -1029,6 +1029,9 @@ export class TelegramHub implements TelegramHubApi {
     // A reply to a rating prompt is his note (W3 E7): taken before any run or session lookup.
     if (this.rateHook && await this.rateHook.onReply(ab, Number(u.update_id), msg)) return 'accepted';
     const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+    // "Kendim yazayım" waiting (slack-izin-profili D11): his next private text or voice note, never
+    // a reply to something else and never a command, is the person's line.
+    if (this.captureHook && !msg.reply_to_message && !text.startsWith('/') && await this.captureHook(ab, msg)) return 'accepted';
     // A reply to a live run's output goes to that run's stdin before anything else (W4, H6).
     if (this.messageHook && await this.messageHook(ab, msg)) return 'accepted';
     if (text.startsWith('/')) {
@@ -1119,6 +1122,14 @@ export class TelegramHub implements TelegramHubApi {
     }
     if (!html.trim()) return false;
     return took(ab.transport.sendMessage(chatId, html, {}));
+  }
+
+  /** A file to the owner's PRIVATE chat (a Slack room takes no file: slack-izin-profili D4). */
+  async sendPrivateFile(ab: ActiveBinding, file: UploadFile, photo: boolean): Promise<boolean> {
+    if (this.active.get(ab.key) !== ab || ab.disabled || ab.halted) return false;
+    const took = (p: Promise<unknown>): Promise<boolean> => p.then(() => true, () => false);
+    if (photo && await took(ab.transport.sendPhoto(ab.binding.chatId, file))) return true;
+    return took(ab.transport.sendDocument(ab.binding.chatId, file));
   }
 
   /** Writes the binding's groups (hub only, C2) and makes the live binding the one written. */
@@ -1643,6 +1654,8 @@ export class TelegramHub implements TelegramHubApi {
   answerAlbum: ((ab: ActiveBinding, text: string, sessionId: string) => Promise<number | null>) | null = null;
   /** A text that answers the hub itself (a rich ask's "Not ekle", W5): never a turn. */
   interceptText: ((ab: ActiveBinding, msg: Obj) => Promise<boolean>) | null = null;
+  /** "Kendim yazayım" (slack-izin-profili D11): the room runner's capture of his next private message. */
+  captureHook: ((ab: ActiveBinding, msg: Obj) => Promise<boolean>) | null = null;
   /** A prompt richer than one single-select question (multi-select, several questions, M3). */
   richQuestion: ((ab: ActiveBinding, sessionId: string, q: PendingQuestion) => Promise<boolean>) | null = null;
   /** W5: the drawings a rich send already put on Telegram (by request id), for a text fallback. */
@@ -2784,6 +2797,7 @@ export class TelegramHub implements TelegramHubApi {
     if (rec.kind === 'handsfree') return this.deps.handsfree?.onCallback?.(this, ab.key, rec, idx) ?? LINES.stale;
     if (rec.kind === 'voice-retry') return this.voiceRetryTap(ab, rec);
     if (rec.kind === 'room-request') return this.rooms ? this.rooms.onButton(ab, rec, idx) : LINES.stale;
+    if (rec.kind === 'access') return this.rooms ? this.rooms.onAccessButton(ab, rec, idx) : LINES.stale;
     if ((rec.kind === 'permission' || rec.kind === 'question') && rec.data?.queue !== true) {
       const sessionId = rec.sessionId ?? '';
       const entry = getChat(sessionId);
