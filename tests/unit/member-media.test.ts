@@ -155,6 +155,18 @@ describe('collectMemberMedia with the real list gate', () => {
     expect(paths(collect())).toEqual(['out/chart.png']);
   });
 
+  it('a deleted scratch file never credits the member with a project file of the same name (review r1)', () => {
+    file('README.md');
+    file('index.html');
+    file('_dream_context/assets/shot.png');
+    transcript([
+      asst([tool('Write', { file_path: join(outside, 'scratch', 'README.md') })]),
+      asst([tool('Write', { file_path: join(outside, 'scratch', 'index.html') })]),
+      asst([text('Here: ![](shot.png)')]),
+    ]);
+    expect(paths(collect())).toEqual([]);
+  });
+
   it('drops inferred brain-internal writes and owner drops, keeps a delivered knowledge document', () => {
     file('_dream_context/state/x.md');
     file('_dream_context/knowledge/report.md');

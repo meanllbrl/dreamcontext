@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, relative, sep } from 'node:path';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { transcriptsOf } from './work-trace.js';
 import { listAgentHistory } from './history.js';
 import { listTaskHeads } from './task-jobs.js';
@@ -344,6 +344,10 @@ export function collectMemberMedia(
     const raw = s.brain && !isAbsolute(ref) && !ref.startsWith('_dream_context/') ? `_dream_context/${ref}` : ref;
     const hit = deps.listable(raw);
     if (!hit) continue;
+    // An inferred sighting (a write, an edit, a picture in text) counts only for the file it names: the
+    // resolver recovers a missing file by its name alone, which would credit the member with another
+    // file of the same name (review r1: tail-recovery attribution).
+    if (s.inferred && !sameFile(resolve(roots.projectRoot, raw), hit.abs)) continue;
     const rel = relative(roots.projectRoot, hit.abs).split(sep).join('/');
     if (!rel || rel.startsWith('../') || rel === '..' || isAbsolute(rel)) continue;
     if (excluded(rel, s.inferred)) continue;
@@ -356,6 +360,12 @@ export function collectMemberMedia(
   const counts: Record<MediaBucket, number> = { media: 0, docs: 0, boards: 0, pages: 0, links: 0 };
   for (const it of items) counts[it.bucket] += 1;
   return { items, counts };
+}
+
+/** Whether the path a sighting names is the file the gate resolved (both through realpath). */
+function sameFile(literal: string, abs: string): boolean {
+  if (literal === abs) return true;
+  try { return realpathSync(literal) === realpathSync(abs); } catch { return false; }
 }
 
 function hostOf(url: string): string {
