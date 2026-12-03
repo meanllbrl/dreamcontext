@@ -61,8 +61,10 @@
 }
 .super-page-tab-glyph { display: inline-grid; place-items: center; color: var(--color-text-tertiary); }
 .super-page-tab[aria-selected='true'] .super-page-tab-glyph { color: var(--color-text); }
+.super-page-tab-glyph > svg { width: 15px; height: 15px; }
 .super-page-tab-dot--new { background: var(--color-accent); }
-.super-page-tabs-end { margin-left: auto; display: flex; align-items: center; gap: var(--space-1); position: sticky; right: 0; padding-left: var(--space-2); background: var(--color-bg); }
+/* The row's end sits on the strip (its bottom line included) and stays put while the tabs scroll. */
+.super-page-tabs-end { margin-left: auto; align-self: stretch; display: flex; align-items: center; gap: var(--space-1); position: sticky; right: 0; z-index: 3; padding-left: var(--space-2); background: linear-gradient(to top, var(--color-border) 1px, var(--color-tabstrip) 1px); }
 .super-page-tabs-btn {
   width: 32px; height: 32px; display: inline-grid; place-items: center; border: 0; border-radius: var(--radius-sm);
   background: transparent; color: var(--color-text-secondary); cursor: pointer; padding: 0;

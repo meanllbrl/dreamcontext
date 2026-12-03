@@ -162,27 +162,88 @@
 /* While the panel slides back to Today's narrower column (pageSlide.ts), its background runs on to
    the page's right edge, so no empty strip opens behind it; the stage clips the rest. */
 .super-page-panel::after { content: ''; position: absolute; top: 0; bottom: 0; left: 100%; width: 100vw; background: inherit; pointer-events: none; }
-.super-page-tabs { height: 48px; flex: 0 0 48px; display: flex; align-items: stretch; gap: var(--space-5); padding: 0 var(--space-4) 0 var(--space-5); border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
-.super-page-tab { position: relative; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); cursor: pointer; white-space: nowrap; max-width: 220px; padding: 0; }
-.super-page-tab > .super-page-tab-name { overflow: hidden; text-overflow: ellipsis; }
+/* The tab strip, Chrome's way (owner 3 Dec, option A): each tab its own box with round top
+   corners on a strip a tone under the page; the selected tab wears the page colour and flares into
+   the body at its feet. The strip's bottom line is drawn in its background (not a border), so the
+   selected tab covers it inside the scrolling row. Separator, focus ring and the narrowest widths
+   come from the old board tab strip (BoardTabs.css, before ceab429c). */
+.super-page-tabs {
+  height: 48px; flex: 0 0 48px; box-sizing: border-box; display: flex; align-items: flex-end; gap: 0;
+  padding: 0 var(--space-2) 0 var(--space-3); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  background: linear-gradient(to top, var(--color-border) 1px, var(--color-tabstrip) 1px);
+}
+.super-page-tabs::-webkit-scrollbar { display: none; }
+.super-page-tabwrap {
+  position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 72px; max-width: 280px; height: 40px;
+  box-sizing: border-box; padding: 0 var(--space-1) 0 0; border: 1px solid transparent; border-bottom: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+.super-page-tabwrap[data-today] { flex: none; min-width: 0; padding-right: var(--space-1); }
+.super-page-tabwrap > * { position: relative; z-index: 1; }
+.super-page-tabwrap[data-active='true'] { min-width: 132px; z-index: 2; background: var(--color-bg); border-color: var(--color-border); }
+.super-page-tabwrap[data-today][data-active='true'] { min-width: 0; }
+/* Chrome's feet: the selected tab's bottom corners curve out into the body. */
+.super-page-tabwrap[data-active='true']::before,
+.super-page-tabwrap[data-active='true']::after { content: ''; position: absolute; bottom: 0; width: 9px; height: 9px; pointer-events: none; }
+.super-page-tabwrap[data-active='true']::before { left: -10px; background: radial-gradient(circle at 0 0, transparent 8.5px, var(--color-border) 8.5px, var(--color-border) 9.5px, var(--color-bg) 9.5px); }
+.super-page-tabwrap[data-active='true']::after { right: -10px; background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--color-border) 8.5px, var(--color-border) 9.5px, var(--color-bg) 9.5px); }
+/* Under the pointer an unselected tab gets a soft fill (inset, like Chrome's). */
+.super-page-tabwrap:not([data-active]):hover::after {
+  content: ''; position: absolute; inset: 4px 2px; z-index: 0; border-radius: var(--radius-sm); pointer-events: none;
+  background: color-mix(in srgb, var(--color-bg) 55%, var(--color-tabstrip));
+}
+:is([data-theme='dark'], .surface-night) .super-page-tabwrap:not([data-active]):hover::after { background: color-mix(in srgb, var(--color-bg-tertiary) 55%, var(--color-tabstrip)); }
+/* The quiet line between two tabs that are neither selected nor under the pointer. */
+.super-page-tabwrap:not([data-active]):not(:hover) + .super-page-tabwrap:not([data-active]):not(:hover)::before {
+  content: ''; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 1px; background: var(--color-border-hover);
+}
+.super-page-tab {
+  display: flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; height: 100%;
+  padding: 0 var(--space-1) 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent;
+  font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-tertiary);
+  cursor: pointer; white-space: nowrap;
+}
+.super-page-tabwrap[data-today] > .super-page-tab { padding-right: var(--space-2); }
 .super-page-tab[aria-selected='true'] { color: var(--color-text); font-weight: var(--font-weight-semibold); }
-.super-page-tab[aria-selected='true']::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--color-text); }
-.super-page-tabwrap { display: flex; align-items: stretch; gap: 2px; flex: none; }
+.super-page-tab:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-border-focus); }
+/* The kind's glyph at the left; the waiting and new dots sit on its corner, the live ring in its place. */
+.super-page-tab-ico { position: relative; flex: none; width: 16px; height: 16px; display: grid; place-items: center; color: var(--color-text-tertiary); }
+.super-page-tab[aria-selected='true'] .super-page-tab-ico { color: var(--color-text); }
+.super-page-tab-kind { font-size: 13px; line-height: 1; }
+.super-page-tab-ico > .super-page-tab-dot { position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--color-tabstrip); }
+.super-page-tab[aria-selected='true'] .super-page-tab-ico > .super-page-tab-dot { box-shadow: 0 0 0 2px var(--color-bg); }
+/* The name is as wide as it is (up to the tab's 280 px); only a cut one fades at its end. */
+.super-page-tab-name { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.super-page-tab-name[data-cut] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+/* A crowded row (the phone): unselected card tabs fall back to their glyph; Today and the selected tab keep their names. */
+.super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) { min-width: 0; padding-right: 0; }
+.super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) > .super-page-tab { min-width: 40px; padding-right: var(--space-3); justify-content: center; }
+.super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) :is(.super-page-tab-name, .super-page-tab-count, .super-page-tab-x) { display: none; }
+/* Chrome's narrow tab has no ×: it is selected first (then its × shows), or closed by middle click or its menu. */
 /* A browser tab's ×, by Jakob's law (owner 26 Nov, "çarpı daha efektif olmalı"): a 24px round
-   target, always shown on the active tab, on the others when the pointer is over the tab (always
-   on a touch screen); a round fill under the pointer. Middle click and ⌘W close too. */
+   target inside the tab's box, always shown on the selected tab, on the others when the pointer is
+   over the tab (always on a touch screen); a round fill under the pointer. Middle click and ⌘W close too. */
 .super-page-tab-x {
   flex: none; align-self: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
   display: inline-grid; place-items: center; background: transparent; color: var(--color-text-secondary);
-  cursor: pointer; opacity: 0; transition: opacity 120ms ease, background-color 120ms ease;
+  cursor: pointer; opacity: 0; transition: opacity var(--transition-fast), background-color var(--transition-fast);
 }
 .super-page-tabwrap:hover .super-page-tab-x,
 .super-page-tabwrap[data-active='true'] .super-page-tab-x,
 .super-page-tab-x:focus-visible { opacity: 1; }
 .super-page-tab-x:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
 .super-page-tab-x:active { background: var(--color-border-hover); }
+.super-page-tab-x:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
 @media (hover: none) { .super-page-tab-x { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .super-page-tab-x { transition: none; } }
 .super-page-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mood-waiting, #ff5fc4); flex: none; }
+/* Option A: "Read only. Talk to Claude" in one line above a job's chat, never in its tab. */
+.super-page-band {
+  height: 32px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2);
+  padding: 0 var(--space-4); background: var(--color-bg); border-bottom: 1px solid var(--color-border);
+  font-size: var(--font-size-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden;
+}
+.super-page-band > svg { flex: none; }
 .super-page-body { flex: 1 1 auto; min-height: 0; position: relative; }
 
 /* Phone: Chat · Today, one switch at the top (iOS segmented control). */
@@ -262,10 +323,8 @@
 .super-page-tabs-end { flex: none; }
 .super-panel-acts { display: flex; align-items: center; gap: 2px; flex: none; }
 .super-panel-acts .super-page-tabs-btn:focus-visible, .super-page-tabs-end > .super-page-tabs-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
-.super-page-tabwrap { min-width: 82px; flex: 0 1 auto; }
-/* In a narrow panel a card tab keeps a few letters and its ellipsis (never 0 px); past that the row scrolls. */
-.super-page-tabwrap > .super-page-tab { min-width: 56px; }
-.super-page-tab-note { flex: none; font-size: 11px; font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); padding: 1px 6px; border-radius: var(--radius-full); background: var(--color-bg-tertiary); }
+/* In a narrow panel a card tab keeps a few letters (never 0 px); past that its name drops to the glyph or the row scrolls. */
+.super-page-tabwrap:not([data-today]) > .super-page-tab { min-width: 56px; }
 .super-page-note { position: absolute; left: var(--space-4); right: var(--space-4); bottom: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-sm); z-index: 3; }
 
 /* The line between the chat and the panel (C15, D17): a 9 px hit area over the panel's left

@@ -173,6 +173,8 @@
   --color-bg-secondary: var(--color-snow);     /* #ffffff cards */
   --color-bg-tertiary: var(--color-fog);       /* #e9ebf0 chips / inputs on card */
   --color-bg-elevated: var(--color-snow);      /* modals / popovers */
+  /* The panel's tab strip (Chrome tabs): a tone under the page, so the open tab, drawn in --color-bg, joins the body. */
+  --color-tabstrip: color-mix(in srgb, var(--color-bg-tertiary) 70%, var(--color-bg));
 
   --color-text: var(--color-ink);              /* #292d34 primary */
   --color-text-secondary: var(--color-graphite); /* #646464 captions — AA on white */
@@ -449,6 +451,7 @@
   --color-bg-secondary: #1c1f2a;               /* card surface */
   --color-bg-tertiary: #2a2f3d;                /* chip / tag / input on card */
   --color-bg-elevated: #1c1f2a;                /* modals / popovers */
+  --color-tabstrip: color-mix(in srgb, #000 32%, var(--color-bg));
 
   --color-text: #f5f6fa;                       /* primary */
   --color-text-secondary: #c8ccd9;             /* high-contrast secondary */
