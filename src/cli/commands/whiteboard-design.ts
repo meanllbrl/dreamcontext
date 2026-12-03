@@ -388,7 +388,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       // before the write, naming the master to extend instead; --new passes it in one step.
       const known = designWithLibraries(root, before, slug);
       if (!known.masters.has(name) && !opts.new && !isArchiveBoard(before.frontmatter)) {
-        const why = repeatMessage(slug, name, similarMasters(known, name, parsed.html), themeInName(name));
+        const why = repeatMessage(slug, name, similarMasters(known, name, parsed.html, master), themeInName(name));
         if (why) throw new WhiteboardValidationError(why);
       }
       let out: ReturnType<typeof upsertMaster> | null = null;

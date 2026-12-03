@@ -8,7 +8,7 @@ import { designShotHooks } from '../../src/cli/commands/whiteboard-design.js';
 import { checkDesignDuplicates } from '../../src/cli/commands/doctor.js';
 import { BoardShotError } from '../../src/lib/whiteboards/board-shots.js';
 import { boardDesignOf, rewriteUseRefs, useRefsOf } from '../../src/lib/whiteboards/design.js';
-import { duplicateReport, htmlLikeness, nameStem, similarMasters, suffixKind, themeInName } from '../../src/lib/whiteboards/design-duplicates.js';
+import { duplicateLines, duplicateReport, htmlLikeness, isScreenMaster, nameKey, nameStem, placeholderKind, similarMasters, suffixKind, themeInName } from '../../src/lib/whiteboards/design-duplicates.js';
 
 /**
  * Repeated masters (master-tekrar): the name and HTML likeness rules, the `design master` guard,
@@ -129,7 +129,7 @@ describe('names and markup', () => {
     put('baslik-ogrenciler', BAR_BODY('Öğrenciler'));
     put('loner', OTHER);
     const r = duplicateReport('x', d, new Map([['nav-arti-390', 5]]));
-    // nav-arti and baslik-* share markup too, so they are one group; the plainest name stays over the most drawn.
+    // The plainest name stays over the most drawn.
     const g = r.groups.find((x) => x.masters.includes('nav-arti-390'))!;
     expect(g.keep).toBe('nav-arti');
     expect(g.reasons).toContain('name');
@@ -137,6 +137,96 @@ describe('names and markup', () => {
     expect(r.themeNamed).toEqual([{ master: 'nav-arti-dark', theme: 'dark' }]);
     expect(r.unused).toContain('loner');
     expect(r.unused).not.toContain('nav-arti-390');
+  });
+});
+
+describe('fewer false alarms: chains, screens, steps, shared sheets, stand-in logos', () => {
+  const words = (from: number, n: number) => Array.from({ length: n }, (_, i) => `<i>w${from + i}</i>`).join('');
+  const blank = () => boardDesignOf([], null, 'x');
+  const put = (d: ReturnType<typeof blank>, name: string, html: string, meta: Record<string, unknown> = {}) =>
+    d.masters.set(name, { id: name, master: { name, ...meta }, html });
+
+  it('never grows a group along a chain: a~b and b~c but a not ~c stay apart', () => {
+    // 100 words each, sliding by 8: neighbours are alike, the two ends are not.
+    const d = blank();
+    put(d, 'alfa', `<div>${words(0, 100)}</div>`);
+    put(d, 'beta', `<div>${words(8, 100)}</div>`);
+    put(d, 'gama', `<div>${words(16, 100)}</div>`);
+    expect(htmlLikeness(d.masters.get('alfa')!.html, d.masters.get('beta')!.html)).toBeGreaterThanOrEqual(0.8);
+    expect(htmlLikeness(d.masters.get('alfa')!.html, d.masters.get('gama')!.html)).toBeLessThan(0.8);
+    const r = duplicateReport('x', d, new Map());
+    expect(r.groups).toHaveLength(1);
+    expect(r.groups[0].masters).toHaveLength(2);
+    expect(r.groups[0].masters).toContain('beta');
+  });
+
+  it('compares screens by name only: two pages with one shell are not one part', () => {
+    const d = blank();
+    put(d, 'takvim-sayfasi', `<main>${words(0, 60)}<p>Takvim</p></main>`, { level: 'screen' });
+    put(d, 'finans-sayfasi', `<main>${words(0, 60)}<p>Finans</p></main>`, { level: 'screen' });
+    put(d, 'ogrenci-sayfasi', `<main>${words(0, 60)}<p>Ogrenci</p></main>`, { size: [390, 844] });
+    put(d, 'takvim-sayfasi-1440', `<main>${words(0, 60)}<p>Takvim</p></main>`, { level: 'screen' });
+    expect(isScreenMaster({ size: [390, 844] })).toBe(true);
+    expect(isScreenMaster({ level: 'component', size: [1440, 72] })).toBe(false);
+    const r = duplicateReport('x', d, new Map());
+    expect(r.groups.map((g) => g.masters.sort())).toEqual([['takvim-sayfasi', 'takvim-sayfasi-1440']]);
+    expect(r.groups[0].reasons).toEqual(['name']);
+    // A new screen is never refused for its markup either.
+    expect(similarMasters(d, 'odev-sayfasi', `<main>${words(0, 60)}<p>Odev</p></main>`, { level: 'screen' })).toEqual([]);
+    expect(similarMasters(d, 'odev-parcasi', `<main>${words(0, 60)}<p>Odev</p></main>`)).toEqual([]);
+  });
+
+  it('reads a bare number as a step of a flow, the same step at two widths as one part', () => {
+    expect(nameKey('ekran-yol-odeme-1')).not.toBe(nameKey('ekran-yol-odeme-2'));
+    expect(nameKey('ekran-yol-odeme-1')).toBe(nameKey('ekran-yol-odeme-1-390'));
+    expect(nameKey('bar-dark')).toBe(nameKey('bar'));
+    const d = blank();
+    for (const n of ['ekran-yol-1', 'ekran-yol-2', 'ekran-yol-3', 'ekran-yol-1-390']) put(d, n, `<p>${n}</p>`, { level: 'screen' });
+    put(d, 'frame-phone', '<div></div>', { level: 'frame' });
+    put(d, 'frame-desktop', '<div></div>', { level: 'frame' });
+    const r = duplicateReport('x', d, new Map());
+    // The shipped presets are never a repeat; only step 1 at two widths is.
+    expect(r.groups.map((g) => g.masters.sort())).toEqual([['ekran-yol-1', 'ekran-yol-1-390']]);
+  });
+
+  it('does not count one pasted stylesheet as the same markup', () => {
+    const sheet = `<style>${Array.from({ length: 40 }, (_, i) => `.c${i}{color:red;padding:${i}px}`).join('')}</style>`;
+    const badge = `<script type="application/json" data-dc-master>{"level":"component"}</script>${sheet}<div class="rozet" style="width:98px;height:28px;outline:3px solid orange">Yeni</div>`;
+    const strip = `<script type="application/json" data-dc-master>{"level":"component"}</script>${sheet}<div style="position:absolute;left:0;top:0;bottom:0;width:212px;background:#fff"></div>`;
+    expect(htmlLikeness(badge, strip)).toBe(0);
+  });
+
+  const LOGO = '<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>';
+  const navWith = (brand: string, tail: string, from = 0) => `<style>.na__fox{width:24px;height:24px;border-radius:50%}</style><nav class="na"><div class="na__brand">${brand}<b>Tilki</b></div>${words(from, 40)}<p>${tail}</p></nav>`;
+
+  it('tells a stand-in logo from a real one', () => {
+    expect(placeholderKind('nav-glass-a', navWith('<span class="na__fox">T</span>', 'x'))).toBe('logo');
+    expect(placeholderKind('nav', '<header><span class="logo">LOGO</span></header>')).toBe('logo');
+    expect(placeholderKind('nav-tilki', navWith('<dc-use master="tilki-maskot" w="24"></dc-use>', 'x'))).toBeNull();
+    // A single letter that is not the brand (an avatar, a tab) is content.
+    expect(placeholderKind('profil', '<div class="avatar"><span class="ini">M</span></div>')).toBeNull();
+    expect(placeholderKind('kart-placeholder', '<div>Kart</div>')).toBe('other');
+  });
+
+  it('keeps the real part over a stand-in, and names the real logo for an all-stand-in group', () => {
+    const d = blank();
+    put(d, 'tilki-maskot', `<img alt="Tilki" src="data:image/png;base64,AAAA">${LOGO}`, { level: 'atom' });
+    // The stand-in has the plainest name; the real one carries a width tail and still stays.
+    put(d, 'nav-ust', navWith('<span class="na__fox">T</span>', 'x'));
+    put(d, 'nav-ust-1440', navWith('<dc-use master="tilki-maskot" w="24"></dc-use>', 'x'));
+    put(d, 'nav-glass-a', navWith('<span class="na__fox">T</span>', 'glass', 500));
+    put(d, 'nav-glass-a-telefon', navWith('<span class="na__fox">T</span>', 'glass', 500));
+    const r = duplicateReport('x', d, new Map());
+    const ust = r.groups.find((g) => g.masters.includes('nav-ust'))!;
+    expect(ust.keep).toBe('nav-ust-1440');
+    expect(ust.placeholder).toBeUndefined();
+    const glass = r.groups.find((g) => g.masters.includes('nav-glass-a'))!;
+    expect(glass.masters.sort()).toEqual(['nav-glass-a', 'nav-glass-a-telefon']);
+    expect(glass.placeholder).toBe(true);
+    expect(glass.realPart).toBe('tilki-maskot');
+    const lines = duplicateLines(r).join('\n');
+    expect(lines).toContain('placeholder logo (a letter); real part: tilki-maskot');
+    expect(lines).toContain('nest the real logo <dc-use master="tilki-maskot">');
   });
 });
 

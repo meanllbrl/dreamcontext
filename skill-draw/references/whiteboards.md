@@ -375,7 +375,10 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
   board's themes and shared CSS from another design board (Theme source).
 - `design list` ends with **Possible duplicates**: groups by name stem or almost-the-same HTML (each
   with its merge line), theme-named masters, unused masters (no instance, nested nowhere, no library
-  user). `dreamcontext doctor` warns per design board with the same groups.
+  user). `dreamcontext doctor` warns per design board with the same groups. HTML groups need every
+  pair alike (no chains), read the markup without its stylesheet, and leave screens to their names;
+  a bare number is a flow step. A real part is kept over a stand-in logo, and a group of stand-ins
+  names the real logo master (`real part: <master>`).
 - `design archive <board> --of <home>` (or `--clear`): mark a design board as `<home>`'s archive (old
   rounds, unpicked options, merged masters). Only this mark makes an archive.
 - `design merge <board> <keep> <drop…> [--map drop[/variant]=variant] [--archive <board>] [--apply]`:

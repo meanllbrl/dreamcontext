@@ -7,7 +7,7 @@
  * Every function but {@link boardDuplicates} is pure: it reads a design the caller loaded.
  */
 
-import { boardDesignOf, directUses, parseRef, type BoardDesign, type MasterEntry } from './design.js';
+import { boardDesignOf, directUses, parseRef, type BoardDesign, type DesignLevel, type MasterEntry } from './design.js';
 import { masterUsage } from './design-ops.js';
 import { PRESET_ATOMS, PRESET_FRAMES } from './design-presets.js';
 import { designWithLibraries, libraryUsers, type LibraryUsers } from './design-libraries.js';
@@ -60,6 +60,18 @@ export function nameStem(name: string): { stem: string; tail: string[] } {
   return { stem: parts.join('-'), tail };
 }
 
+/**
+ * The key two names must share to be one part by name: the stem and the bare step numbers of the
+ * tail. `ekran-yol-1` and `ekran-yol-2` are two steps of a flow (different keys), while `ekran-yol-1`
+ * and `ekran-yol-1-390` are one step at two widths (one key). A copy numbered `-2` is still caught
+ * by its HTML.
+ */
+export function nameKey(name: string): string {
+  const { stem, tail } = nameStem(name);
+  const steps = tail.filter((t) => /^\d{1,2}$/.test(t));
+  return steps.length ? `${stem}#${steps.join('.')}` : stem;
+}
+
 /** The scheme a master's name claims (`-dark`, `-koyu`, `-light`), or null. */
 export function themeInName(name: string): 'dark' | 'light' | null {
   for (const t of nameStem(name).tail) if (THEME_WORDS[t]) return THEME_WORDS[t];
@@ -86,8 +98,17 @@ function tokensOf(html: string): string[] {
 
 interface Shape { tokens: number; shingles: Set<string> }
 
+/**
+ * The markup a master draws: without its meta block and its `<style>` sheets. One stylesheet is
+ * often pasted into every master of a board, and it alone made a badge and a background strip
+ * "98% the same".
+ */
+function bodyOf(html: string): string {
+  return html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+}
+
 function shapeOf(html: string): Shape {
-  const t = tokensOf(html);
+  const t = tokensOf(bodyOf(html));
   const shingles = new Set<string>();
   for (let i = 0; i + SHINGLE <= t.length; i++) shingles.add(t.slice(i, i + SHINGLE).join(' '));
   return { tokens: t.length, shingles };
@@ -107,6 +128,56 @@ function alike(a: Shape, b: Shape): number {
 /** How alike two masters' markups are (0..1), 0 when either is too small to tell. */
 export function htmlLikeness(a: string, b: string): number {
   return alike(shapeOf(a), shapeOf(b));
+}
+
+/** Below this width and height a master is a part, not a whole phone or desktop screen. */
+const SCREEN_MIN_W = 360;
+const SCREEN_MIN_H = 600;
+
+/**
+ * A screen (or frame) is compared by its name only, never by markup: screens share their shell
+ * (bars, grid, background), so two different pages read as "the same HTML" and chain whole boards
+ * into one group. A screen is a `screen`/`frame` level master, or one drawn at a screen's size.
+ */
+export function isScreenMaster(m: { level?: DesignLevel; size?: readonly number[] }): boolean {
+  if (m.level === 'screen' || m.level === 'frame') return true;
+  const [w, h] = Array.isArray(m.size) ? m.size : [];
+  return typeof w === 'number' && typeof h === 'number' && w >= SCREEN_MIN_W && h >= SCREEN_MIN_H;
+}
+
+// ─── placeholders ───────────────────────────────────────────────────────────
+
+/** Name parts that mark a stand-in (`logo-placeholder`, `kart-yer-tutucu`, `nav-tmp`). */
+const PLACEHOLDER_NAME = /(^|-)(placeholder|tmp|yer-tutucu|dummy)(-|$)/;
+/** A class, id or tag word that names the brand slot. */
+const LOGO_SLOT = /logo|brand|maskot|mascot|wordmark/i;
+/** A master name that names a real logo part. */
+const LOGO_NAME = /(^|-)(logo|maskot|mascot|brand|wordmark)(-|$)/;
+
+/**
+ * What kind of stand-in a master is, or null when it is real. `logo`: its brand slot shows a single
+ * letter (`<span class="nav__logo">T</span>`) or the word "logo" instead of a picture or a nested
+ * logo master. `other`: its name or only text says placeholder.
+ */
+export function placeholderKind(name: string, html: string): 'logo' | 'other' | null {
+  if (PLACEHOLDER_NAME.test(name)) return 'other';
+  // A master that nests a real logo part shows the logo, whatever else it writes.
+  if (directUses(html).some((raw) => LOGO_NAME.test(parseRef(raw)?.master ?? ''))) return null;
+  // A single letter (or the word "logo") as a whole element, sitting in or under a brand/logo slot.
+  for (const m of html.matchAll(/<([a-z][\w-]*)([^>]*)>\s*(\p{L}|logo|LOGO|Logo)\s*<\/\1>/gu)) {
+    const before = html.slice(Math.max(0, (m.index ?? 0) - 80), m.index ?? 0);
+    if (LOGO_SLOT.test(m[2]) || /<[^>]*(logo|brand|maskot|mascot|wordmark)[^>]*>\s*$/i.test(before)) return 'logo';
+  }
+  if (/>\s*(placeholder|yer tutucu)\s*</i.test(html)) return 'other';
+  return null;
+}
+
+/** A real logo part on the board or a library it uses (a logo name, a picture, no stand-in), or null. */
+export function realLogoOf(design: BoardDesign): string | null {
+  const found = pool(design)
+    .filter((p) => LOGO_NAME.test(p.entry.master.name) && /<img|<svg/i.test(p.entry.html) && !placeholderKind(p.entry.master.name, p.entry.html))
+    .sort((a, b) => +!!a.lib - +!!b.lib || a.ref.length - b.ref.length || a.ref.localeCompare(b.ref));
+  return found[0]?.ref ?? null;
 }
 
 // ─── a new master against what exists ──────────────────────────────────────
@@ -133,16 +204,19 @@ function pool(design: BoardDesign): { ref: string; lib?: string; entry: MasterEn
 /**
  * The masters a NEW master `name` with `html` would repeat: the same name stem (a theme, width,
  * device or round suffix on either side) or almost the same markup, on the board or on a library
- * it uses. Empty when it is a part of its own.
+ * it uses. Empty when it is a part of its own. A screen (`meta`: its level and size) is matched by
+ * name only, and is never an HTML match for a part.
  */
-export function similarMasters(design: BoardDesign, name: string, html: string): SimilarMaster[] {
-  const stem = nameStem(name).stem;
-  const shape = shapeOf(html);
+export function similarMasters(design: BoardDesign, name: string, html: string, meta: { level?: DesignLevel; size?: readonly number[] } = {}): SimilarMaster[] {
+  const key = nameKey(name);
+  const byHtml = !isScreenMaster(meta);
+  const shape = byHtml ? shapeOf(html) : null;
   const out: SimilarMaster[] = [];
   for (const p of pool(design)) {
     const other = p.entry.master.name;
     if (!p.lib && other === name) continue;
-    if (nameStem(other).stem === stem) { out.push({ ref: p.ref, reason: 'name' }); continue; }
+    if (nameKey(other) === key) { out.push({ ref: p.ref, reason: 'name' }); continue; }
+    if (!shape || isScreenMaster(p.entry.master)) continue;
     const l = alike(shape, shapeOf(p.entry.html));
     if (l >= HTML_ALIKE) out.push({ ref: p.ref, reason: 'html', likeness: l });
   }
@@ -186,6 +260,10 @@ export interface DuplicateGroup {
   /** The highest markup likeness between two members, when the HTML gave it. */
   likeness?: number;
   keep: string;
+  /** Every master of the group shows a stand-in (a letter) where the logo goes. */
+  placeholder?: boolean;
+  /** For a stand-in group: the real logo master to nest instead (`design use` ref), when one exists. */
+  realPart?: string;
   /** The command that previews folding the rest into `keep`. */
   merge: string;
 }
@@ -210,35 +288,58 @@ export function duplicateReport(
 ): DuplicateReport {
   const names = [...design.masters.keys()];
   const reach = (n: string) => (uses.get(n) ?? 0) + (libraryCards[n] ?? 0);
-  // Union-find over the two kinds of likeness.
-  const parent = new Map(names.map((n) => [n, n]));
-  const find = (n: string): string => { let r = n; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(n, r); return r; };
-  const join = (a: string, b: string) => { const x = find(a); const y = find(b); if (x !== y) parent.set(y, x); };
+  // Name stems seed the groups whole. HTML then joins two groups only when EVERY pair across them is
+  // alike (complete linkage): with a single shared pair, a chain a~b~c~... grew one group over a
+  // whole board. Screens never join by HTML.
+  const root = new Map(names.map((n) => [n, n]));
+  const members = new Map(names.map((n) => [n, [n]]));
+  const join = (a: string, b: string) => {
+    const x = root.get(a)!; const y = root.get(b)!;
+    if (x === y) return;
+    const moved = members.get(y)!;
+    for (const n of moved) root.set(n, x);
+    members.get(x)!.push(...moved);
+    members.delete(y);
+  };
   const byName = new Set<string>();
-  const htmlEdges: { a: string; b: string; l: number }[] = [];
   const stems = new Map<string, string[]>();
-  for (const n of names) { const s = nameStem(n).stem; stems.set(s, [...(stems.get(s) ?? []), n]); }
+  for (const n of names) { if (PRESET_NAMES.has(n)) continue; const s = nameKey(n); stems.set(s, [...(stems.get(s) ?? []), n]); }
   for (const list of stems.values()) {
     if (list.length < 2) continue;
     for (const n of list) { byName.add(n); join(list[0], n); }
   }
-  const shapes = new Map(names.map((n) => [n, shapeOf(design.masters.get(n)!.html)]));
-  for (let i = 0; i < names.length; i++) {
-    for (let j = i + 1; j < names.length; j++) {
-      const l = alike(shapes.get(names[i])!, shapes.get(names[j])!);
-      if (l >= HTML_ALIKE) { htmlEdges.push({ a: names[i], b: names[j], l }); join(names[i], names[j]); }
+  const comparable = new Set(names.filter((n) => !PRESET_NAMES.has(n) && !isScreenMaster(design.masters.get(n)!.master)));
+  const shapes = new Map([...comparable].map((n) => [n, shapeOf(design.masters.get(n)!.html)]));
+  const like = new Map<string, number>();
+  const pair = (a: string, b: string) => (a < b ? `${a}\n${b}` : `${b}\n${a}`);
+  const htmlEdges: { a: string; b: string; l: number }[] = [];
+  const cmp = [...comparable];
+  for (let i = 0; i < cmp.length; i++) {
+    for (let j = i + 1; j < cmp.length; j++) {
+      const l = alike(shapes.get(cmp[i])!, shapes.get(cmp[j])!);
+      if (l >= HTML_ALIKE) { htmlEdges.push({ a: cmp[i], b: cmp[j], l }); like.set(pair(cmp[i], cmp[j]), l); }
     }
   }
-  const members = new Map<string, string[]>();
-  for (const n of names) { const r = find(n); members.set(r, [...(members.get(r) ?? []), n]); }
+  // Closest pairs first, so a master joins the group it is most like.
+  htmlEdges.sort((x, y) => y.l - x.l || x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
+  for (const e of htmlEdges) {
+    const A = members.get(root.get(e.a)!)!; const B = members.get(root.get(e.b)!)!;
+    if (A === B) continue;
+    if (A.every((a) => B.every((b) => (like.get(pair(a, b)) ?? 0) >= HTML_ALIKE))) join(e.a, e.b);
+  }
+  const placeholder = new Map(names.map((n) => [n, placeholderKind(n, design.masters.get(n)!.html)]));
+  const realLogo = realLogoOf(design);
   const groups: DuplicateGroup[] = [];
   for (const list of members.values()) {
     if (list.length < 2) continue;
-    // Keep: no theme in its name, then the plainest name (fewest theme/width/round tails, then fewest
-    // parts: `bar` over `bar-kurum`, the general part over one of its cases), the most drawn, the shortest.
+    // Keep: a real part over a stand-in (a letter where the logo goes), then no theme in its name,
+    // then the plainest name (fewest theme/width/round tails, then fewest parts: `bar` over
+    // `bar-kurum`, the general part over one of its cases), the most drawn, the shortest.
     const tails = (n: string) => nameStem(n).tail.length;
     const parts = (n: string) => n.split('-').length;
-    const keep = [...list].sort((a, b) => (+!!themeInName(a) - +!!themeInName(b)) || tails(a) - tails(b) || parts(a) - parts(b) || reach(b) - reach(a) || a.length - b.length || a.localeCompare(b))[0];
+    const stand = (n: string) => +!!placeholder.get(n);
+    const keep = [...list].sort((a, b) => stand(a) - stand(b) || (+!!themeInName(a) - +!!themeInName(b)) || tails(a) - tails(b) || parts(a) - parts(b) || reach(b) - reach(a) || a.length - b.length || a.localeCompare(b))[0];
+    const allLogoStandIns = list.every((n) => placeholder.get(n) === 'logo');
     const inGroup = new Set(list);
     const edges = htmlEdges.filter((e) => inGroup.has(e.a) && inGroup.has(e.b));
     const named = list.filter((n) => byName.has(n));
@@ -249,6 +350,7 @@ export function duplicateReport(
       masters: ordered, reasons, keep,
       ...(stem && named.length === list.length ? { stem } : {}),
       ...(edges.length ? { likeness: Math.max(...edges.map((e) => e.l)) } : {}),
+      ...(allLogoStandIns ? { placeholder: true, ...(realLogo ? { realPart: realLogo } : {}) } : {}),
       merge: `dreamcontext whiteboard design merge ${slug} ${keep} ${ordered.slice(1).join(' ')}`,
     });
   }
@@ -292,8 +394,10 @@ export function duplicateLines(r: DuplicateReport): string[] {
   const out: string[] = [];
   for (const g of r.groups) {
     const why = [g.reasons.includes('name') ? (g.stem ? `name stem '${g.stem}'` : 'shared name stems') : null, g.likeness !== undefined ? `HTML ${Math.round(g.likeness * 100)}% the same` : null].filter(Boolean).join(', ');
-    out.push(`${g.masters.length} masters, one part? ${g.masters.join(', ')} (${why})`);
-    out.push(`    preview folding them into ${g.keep}: ${g.merge}`);
+    const stand = g.placeholder ? `; placeholder logo (a letter)${g.realPart ? `; real part: ${g.realPart}` : ''}` : '';
+    out.push(`${g.masters.length} masters, one part? ${g.masters.join(', ')} (${why}${stand})`);
+    const swap = g.realPart ? `, then nest the real logo <dc-use master="${g.realPart}"> where the letter is` : '';
+    out.push(`    preview folding them into ${g.keep}${swap}: ${g.merge}`);
   }
   if (r.themeNamed.length) out.push(`theme in the name (a theme is never a master; use --theme): ${r.themeNamed.map((t) => t.master).join(', ')}`);
   if (r.unused.length) out.push(`unused (no instance, nested nowhere, no library user): ${r.unused.join(', ')}`);

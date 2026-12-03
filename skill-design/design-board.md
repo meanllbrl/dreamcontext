@@ -57,7 +57,12 @@ the master to extend. Extend that one (add the variant to its meta block, `desig
 `design use ... --variant v`). Pass `--new` only when it truly is another part.
 
 `design list` ends with **Possible duplicates** (groups by name stem and by almost-the-same HTML,
-theme-named masters, unused ones), and `doctor` reports the same per board. Fold a
+theme-named masters, unused ones), and `doctor` reports the same per board. HTML joins masters
+only when every pair in the group is alike, compares the drawn markup (not a pasted stylesheet),
+and skips screens (a screen is matched by name only). A bare number is a step (`yol-1`, `yol-2` are
+two steps; `yol-1-390` is step 1 at another width). The suggested keep is a real part over a
+stand-in logo (a letter in the brand slot); a group of stand-ins names the real logo master to nest
+instead. Fold a
 group with `design merge <board> <keep> <drop…>`: it previews by default (every use it will re-point,
 on this board and on every board using it as a library), refuses what it cannot map (add the
 variant to `<keep>` first, or `--map drop=variant`), and with `--apply` copies the dropped masters to
