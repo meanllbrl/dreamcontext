@@ -323,7 +323,7 @@ describe('the member page wiring', () => {
     expect(surface).toContain('onPadAdd={memberPage ? undefined : props.onPadAdd}');
     const slots = panel.slice(panel.indexOf('export function memberPanelSlots'));
     // Overview: what needs him (review tasks), then the scorecard's parts, after Up next.
-    expect(slots).toContain("afterWork: <>{place !== 'global' && tasks('overview')}{info.card?.('scorecard', 'section')}</>");
+    expect(slots).toContain("afterWork: <>{place !== 'global' && tasks('overview')}<MemberFilesRow slug={info.slug} member={member} onTask={(task) => info.onTask(task)} />{info.card?.('scorecard', 'section')}</>");
     expect(slots).toContain("<MemberTabBar slug={info.slug} member={member} tab={tab} waiting={waiting} place={place} />");
     // From another tab, a dot on Overview says Waiting on you has something (review r7).
     expect(panel).toContain("k === 'overview' && tab !== 'overview' && waiting > 0 &&");

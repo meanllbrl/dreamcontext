@@ -12,7 +12,8 @@ import { useMemberRoutineCount, useMemberRoutines } from './MemberCardBody';
 import type { MemberStageInfo } from './MemberStage';
 import { memberKey } from './memberDrafts';
 import { memberTasks, stripRound } from './memberStageModel';
-import { memberTabsOf, setMemberTab, type MemberPlace, type MemberTab } from './memberTabs';
+import { MEMBER_SUBPAGES, memberTabsOf, setMemberTab, type MemberPlace, type MemberTab } from './memberTabs';
+import { FilesBackBar, MemberFilesRow, MemberFilesView } from './MemberFiles';
 import { tabOfSection, useMemberEdit } from '../../aiteam/member/MemberEditProvider';
 import { useLearnedCount } from '../../aiteam/member/learnedModel';
 import { ReadFailedLine, TodaySection } from './TodaySection';
@@ -241,7 +242,9 @@ export function MemberTabBar({ slug, member, tab, waiting = 0, place = 'project'
 
 /** The tab the panel shows: the stored one when the place has it, else Overview. */
 export function shownTab(tab: MemberTab, place: MemberPlace = 'project'): MemberTab {
-  return memberTabsOf(place).includes(tab) ? tab : 'overview';
+  // Files and media (Overview's full view) is open in every place, never a tab of the bar.
+  if (tab === 'files') return 'files';
+  return memberTabsOf(place).includes(tab) || MEMBER_SUBPAGES.includes(tab) ? tab : 'overview';
 }
 
 /**
@@ -263,6 +266,9 @@ export function memberPanelSlots(info: MemberStageInfo & { spawn: { model: strin
     <MemberPanelTasks slug={info.slug} member={member} selected={info.task} onPick={(task) => info.onTask(task)} mode={mode} />
   );
   const panel = (body: ReactNode) => <div role="tabpanel" id="member-tabpanel" aria-labelledby={`member-tab-${tab}`} className="member-tabpanel" data-tab={tab}>{body}</div>;
+  if (tab === 'files') {
+    return { head: <FilesBackBar member={member} />, afterWork: null, extra: null, only: <MemberFilesView slug={info.slug} onTask={(task) => info.onTask(task)} /> };
+  }
   if (tab === 'tasks') return { head: withTabs, afterWork: null, extra: null, only: panel(tasks('all')) };
   if (tab === 'routines') return { head: withTabs, afterWork: null, extra: null, only: panel(info.routines ?? info.card?.('routines', 'section')) };
   if (tab === 'learned') return { head: withTabs, afterWork: null, extra: null, only: panel(info.learned ?? null) };
@@ -273,7 +279,7 @@ export function memberPanelSlots(info: MemberStageInfo & { spawn: { model: strin
     // goal), what it does now and next (the agenda's own lists), what needs him, its recent jobs,
     // then a line to leave it a note.
     beforeWork: info.card?.('scorecard', 'goal'),
-    afterWork: <>{place !== 'global' && tasks('overview')}{info.card?.('scorecard', 'section')}</>,
+    afterWork: <>{place !== 'global' && tasks('overview')}<MemberFilesRow slug={info.slug} member={member} onTask={(task) => info.onTask(task)} />{info.card?.('scorecard', 'section')}</>,
     extra: info.card?.('scorecard', 'notebox'),
   };
 }

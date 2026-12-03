@@ -215,7 +215,7 @@ import {
   handleAgentsSetEnabled,
   handleAgentsPlace,
   handleAgentsSummary,
-  handleAgentsPhotoGet, handleAgentsStage, handleAgentsHistory,
+  handleAgentsPhotoGet, handleAgentsStage, handleAgentsHistory, handleAgentsMedia,
   handleAgentsPhotoUpload,
   handleAgentsPhotoRemove,
 } from './routes/agents.js';
@@ -1157,6 +1157,8 @@ export function buildRouter(): Router {
   router.get('/api/agents/:slug/photo', handleAgentsPhotoGet);
   router.get('/api/agents/:slug/stage', handleAgentsStage);
   router.get('/api/agents/:slug/history', handleAgentsHistory);
+  // What one member made (plan uye-medya-gecmisi C2).
+  router.get('/api/agents/:slug/media', handleAgentsMedia);
   // The member scorecard (plan uye-karnesi C5).
   router.get('/api/agents/:slug/scorecard', handleScorecardGet);
   router.post('/api/agents/:slug/scorecard/rate', handleScorecardRate);

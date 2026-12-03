@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useI18n } from '../../../context/I18nContext';
 import { defaultToolId, isDefaultTool } from '../../../lib/runtimeTools';
 import { findAgent, useAgent, useAgents, useSetMemberSummary, useUpdateAgentIdentity, type AgentSummary } from '../../../hooks/useAgents';
-import type { FeedMessage } from '../../../hooks/useAutomations';
 import { rowOf, useTelegramStatus } from '../../../api/telegram';
 import { formFromAgent, ModelFields, AutonomyField, BoardFields, type IdentityForm } from '../../agents/identityFields';
 import { AgentPermissionsSection } from '../../agents/AgentPermissionsSection';
@@ -11,7 +10,6 @@ import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { ModelChip } from '../../settings/window/ModelChip';
 import { PlaceInTeam } from '../PlaceInTeam';
 import { TeamApproval } from '../TeamApproval';
-import { teamFiles } from '../TeamPanel';
 import { pendingApprovals } from '../teamModel';
 import { profileSections, sectionFields } from '../teamWindowModel';
 import { sameTarget } from '../teamDrafts';
@@ -25,10 +23,10 @@ const SUMMARY_MAX = 200;
 import { useEdit } from './windowEdit';
 import { useMemberPhoto } from './MemberPhoto';
 import { AgentAvatar } from '../../agents/AgentAvatar';
-import { FilesSection, LearningSection, ModelView, modelForm, toDraft } from './MemberProfile';
+import { LearningSection, ModelView, modelForm, toDraft } from './MemberProfile';
 
 /** A Profile sub-page: one row of the list opened in the panel. */
-export type ProfileSub = 'instructions' | 'soul' | 'autonomy' | 'learning' | 'place' | 'telegram' | 'permissions' | 'files';
+export type ProfileSub = 'instructions' | 'soul' | 'autonomy' | 'learning' | 'place' | 'telegram' | 'permissions';
 
 /** The edit section each sub-page holds (an open form elsewhere lands on its page). */
 export const SUB_OF_SECTION: Partial<Record<FieldSectionName, ProfileSub>> = {
@@ -40,14 +38,12 @@ export const SUB_OF_SECTION: Partial<Record<FieldSectionName, ProfileSub>> = {
  * chip), About (its one line), then two short grouped lists, label left and value right, each row
  * opening its sub-page in the panel; Delete apart at the bottom.
  */
-export function ProfileBody({ agent, place, pending, messages, onSelect, onDelete, onOpenFile, onToast }: {
+export function ProfileBody({ agent, place, pending, onSelect, onDelete, onToast }: {
   agent: AgentSummary;
   place: 'project' | 'global';
   pending: ReturnType<typeof pendingApprovals>;
-  messages: readonly FeedMessage[];
   onSelect?(slug: string): void;
   onDelete(): void;
-  onOpenFile(path: string): void;
   onToast(msg: string): void;
 }) {
   const { t } = useI18n();
@@ -84,15 +80,14 @@ export function ProfileBody({ agent, place, pending, messages, onSelect, onDelet
   if (sub) {
     return (
       <div ref={top}>
-        <SubPage sub={sub} agent={agent} name={name} common={common} detail={detail.data ?? null} messages={messages}
+        <SubPage sub={sub} agent={agent} name={name} common={common} detail={detail.data ?? null}
           onBack={() => { if (edit.editing && edit.editing.target.slug === slug) edit.finish(); setSub(null); }}
-          onSelect={onSelect} onOpenFile={onOpenFile} />
+          onSelect={onSelect} />
       </div>
     );
   }
   const prompt = form?.prompt ?? '';
   const heads = mdHeadings(prompt).length;
-  const files = teamFiles(messages).length;
   return (
     <div className="mpg" ref={top} data-testid="member-profile-list">
       {has('approval') && <div className="tw-sect tw-sect--approval" data-section="approval"><TeamApproval agentTitle={agent.title} pending={pending} onToast={onToast} /></div>}
@@ -126,7 +121,6 @@ export function ProfileBody({ agent, place, pending, messages, onSelect, onDelet
           {has('place') && <PlaceRow agent={agent} onOpen={() => setSub('place')} />}
           {has('telegram') && <TelegramRow slug={slug} onOpen={() => setSub('telegram')} />}
           {has('permissions') && <Row k={t('memberProfile.boardAndPermissions')} v={agent.whiteboard ?? ''} onOpen={() => setSub('permissions')} id="permissions" />}
-          <Row k={t('aiteam.window.sectionName.files')} v={files > 0 ? String(files) : ''} onOpen={() => setSub('files')} id="files" />
         </div>
         {has('projectLine') && <p className="mpg-hint" data-section="project-line" data-testid="member-profile-project-line">{t('aiteam.profile.projectLine')}</p>}
       </section>
@@ -272,21 +266,18 @@ const SUB_TITLE: Record<ProfileSub, string> = {
   place: 'aiteam.window.sectionName.place',
   telegram: 'aiteam.window.sectionName.telegram',
   permissions: 'memberProfile.boardAndPermissions',
-  files: 'aiteam.window.sectionName.files',
 };
 
 const SUB_SECTION: Partial<Record<ProfileSub, FieldSectionName>> = { instructions: 'instructions', soul: 'soul', autonomy: 'model' };
 
-function SubPage({ sub, agent, name, common, detail, messages, onBack, onSelect, onOpenFile }: {
+function SubPage({ sub, agent, name, common, detail, onBack, onSelect }: {
   sub: ProfileSub;
   agent: AgentSummary;
   name: string;
   common: Common;
   detail: Parameters<typeof LearningSection>[0]['detail'];
-  messages: readonly FeedMessage[];
   onBack(): void;
   onSelect?(slug: string): void;
-  onOpenFile(path: string): void;
 }) {
   const { t } = useI18n();
   const edit = useEdit();
@@ -366,9 +357,6 @@ function SubPage({ sub, agent, name, common, detail, messages, onBack, onSelect,
             )} />
         </div>
       );
-      break;
-    case 'files':
-      body = <FilesSection messages={messages} onOpenFile={onOpenFile} />;
       break;
     default:
       body = null;

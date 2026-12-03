@@ -7792,7 +7792,7 @@ function appChatRoots(contextRoot: string, session: string): string[] {
   return rec ? [rec.root, appDataDir(rec.projectRoot, rec.slug)] : [];
 }
 
-function resolveServablePath(
+export function resolveServablePath(
   contextRoot: string,
   rawPath: string,
   /** A phone socket passes false: project root only, grants refused. */
