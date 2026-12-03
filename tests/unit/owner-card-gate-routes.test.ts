@@ -180,6 +180,24 @@ describe('Gate G1: one row per action, with proof and in the Super\'s-Bash shape
     expect(ptys).toHaveLength(0);
   });
 
+  it('a fast command: an attach to its run once it ENDED mints no ticket (409 run_ended), never a 403 at the upgrade; while it runs an attach is minted', async () => {
+    const run = startRun(SID, refOf('login'), 'mac', { root: project });
+    if ('refused' in run) throw new Error('refused');
+    const live = await call(handleCardTicket, 'POST', '/api/agent/card-ticket', { session: SID, card: refOf('login'), action: 'attach', shown: RUN.command, root: project }, OWNER_PAGE);
+    expect(live.status).toBe(200);
+    expect(typeof live.body.ticket).toBe('string');
+    ptys[0].pty.end(0);
+    const after = await call(handleCardTicket, 'POST', '/api/agent/card-ticket', { session: SID, card: refOf('login'), action: 'attach', shown: RUN.command, root: project }, OWNER_PAGE);
+    expect(after.status).toBe(409);
+    expect(after.body).toMatchObject({ error: 'run_ended' });
+    expect(after.body.ticket).toBeUndefined();
+    // Owner proof still comes first: the same request without it is the owner-only 403.
+    expect((await call(handleCardTicket, 'POST', '/api/agent/card-ticket', { session: SID, card: refOf('login'), action: 'attach', shown: RUN.command, root: project }, CURL)).status).toBe(403);
+    // A Run again of the finished card is still minted as before.
+    const again = await call(handleCardTicket, 'POST', '/api/agent/card-ticket', { session: SID, card: refOf('login'), action: 'rerun', shown: RUN.command, root: project }, OWNER_PAGE);
+    expect(again.status).toBe(200);
+  });
+
   it('a remote-access browser is told it is done on this Mac', async () => {
     const r = await call(handleCardTicket, 'POST', '/api/agent/card-ticket', { session: SID, card: refOf('login'), action: 'start', shown: RUN.command, root: project }, OWNER_PAGE, '100.64.1.2');
     expect(r.status).toBe(403);

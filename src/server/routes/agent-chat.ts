@@ -145,7 +145,7 @@ import { listCards, onCardsChange } from '../../lib/cards/records.js';
 import { flushHeldReports } from '../runs/delivery.js';
 import { ensureCards } from './run-terminal.js';
 import { assistantText, getChat, parkBackgroundCount, registerChat, isDelegatedConversation, listChats, registerChatInjector, registerCrewHandle, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
-import { openCrewSeat } from './crew-binding.js';
+import { openCrewSeat, serverTurnNotes } from './crew-binding.js';
 import { parseTelegramPrefix, withTelegramRef, type HubResult, type InjectedSource } from '../../lib/telegram/contract.js';
 import { appendOwnerTurn, newOwnerTurnId, type OwnerTurnLine, type OwnerTurnVia } from '../../lib/owner-words.js';
 import { takeSuperReactionBlock } from '../../lib/telegram/reactions.js';
@@ -3730,11 +3730,17 @@ export function startChatSession(
   // How the server writes ITS OWN turn into any live crew process, window or not (the owner's
   // Allow once, K3): the injector's path, the turn noted as the server's so it is never read as
   // his words (it clears no other wait).
-  const unregisterCrewHandle = crewSeat && registry
+  // A chat with no crew seat that the Super may still ADOPT while it runs (a hand-over or
+  // `super adopt`) gets the handle too: it was spawned before it was a child, and without one its
+  // card results (a Run's `[ran in chat]`) stayed held until a restart. Only server code that
+  // already holds a child id reaches a handle, so a plain chat that is never adopted is untouched.
+  const turnNotes = crewSeat ?? serverTurnNotes();
+  const handleable = !!registry && (!!crewSeat || (!isSuper && !app && !scopedCard && !card && !isAssistant));
+  const unregisterCrewHandle = handleable
     ? registerCrewHandle(chatRegistryId, {
       sendServerTurn: (text) => {
         if (!alive || stdinEnding() || handedOff || !text.trim()) return false;
-        crewSeat.noteServerTurn(text);
+        turnNotes.noteServerTurn(text);
         onWsMessage(serverBuiltFrame({ type: 'user', text }, 'crew-server-turn'));
         return true;
       },
@@ -3754,11 +3760,11 @@ export function startChatSession(
           let timer = arm();
           const settle = (ok: boolean): void => { clearTimeout(timer); resolve(ok); };
           ownerReceiptTurns.set(text, { mark, resolve: settle, pause: () => clearTimeout(timer), rearm: () => { clearTimeout(timer); timer = arm(); } });
-          crewSeat.noteServerTurn(text);
+          turnNotes.noteServerTurn(text);
           onWsMessage(serverBuiltFrame({ type: 'user', text }, 'owner-receipt'));
         });
       },
-      sessionPath: () => crewSeat.sessionPath(),
+      sessionPath: () => crewSeat?.sessionPath() ?? null,
       // An open request answered by the server (`super allow`/`super answer` when no window
       // answers): the window's own `answer` frame, so the registry and the replay set settle
       // the same way.
@@ -3774,7 +3780,7 @@ export function startChatSession(
     : () => { /* not a crew process */ };
   // Live edge (K6): what is held for this crew child (a card result, a cut-off notice) goes in
   // now that its process runs; every turn end is an edge too (inbox.ts onChange).
-  if (crewSeat && registry) {
+  if (handleable) {
     const t = setTimeout(() => { void ownerCardLiveEdge(chatRegistryId).catch(() => undefined); }, 0);
     t.unref?.();
   }
@@ -4786,7 +4792,7 @@ export function startChatSession(
     // registry, which closes that card's wait by its id and nothing else.
     const receipt = !tgSource ? ownerReceiptTurns.get(text) : undefined;
     if (receipt) ownerReceiptTurns.delete(text);
-    const serverTurn = !tgSource && !!crewSeat?.takeServerTurn(text);
+    const serverTurn = !tgSource && turnNotes.takeServerTurn(text);
     // Words the server wrote itself (an Allow's turn, through the crew handle or the outbox): no
     // message of his, so no owner ref, no debt, no origin (field 2026-11-13: an Allow turn sat in
     // `<super-owed>` under its own hash after the Super had answered it).

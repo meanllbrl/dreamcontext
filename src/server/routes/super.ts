@@ -15,7 +15,7 @@ import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receip
 import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
-import { setCutChildResumer } from '../../lib/super/inbox.js';
+import { ownerCardLiveEdge, setCutChildResumer } from '../../lib/super/inbox.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
 import { crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
@@ -4246,6 +4246,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       container = adoptChat(s, sid, brief);
     });
     void pumpSuper(root, c.superId);
+    // Its live edge now (K6): its crew handle has been up since its spawn, so what is held goes in.
+    void ownerCardLiveEdge(sid).catch(() => undefined);
     ok(res, { child: sid, adopted: true, ...cardOutcome(container, sid, after) });
   },
 

@@ -5,7 +5,7 @@ import { holdsIdentity, isReservedId, peekSuperNote, phoneHeld, superEntry, supe
 import { clearFresh } from './fresh-session.js';
 import { MAX_BRIEF, MAX_FORMER_CHILDREN, SESSION_ID_RE, type SuperChild, type SuperState } from './types.js';
 import {
-  clearOwnerLease, showAgendaCard, ensureChatContainer, newQueueId, pumpSuper, reconcileRows, resolveAnswered, stopSweep, superVaultName, syncAllMemberMirrors, writeSuper,
+  clearOwnerLease, showAgendaCard, ensureChatContainer, newQueueId, ownerCardLiveEdge, pumpSuper, reconcileRows, resolveAnswered, stopSweep, superVaultName, syncAllMemberMirrors, writeSuper,
 } from './inbox.js';
 
 /**
@@ -133,6 +133,9 @@ export async function enableSuper(
     for (const sid of adopt) queueWhatItAsks(s, sid, now);
   }, { onDemoted: (ids) => { for (const id of ids) skip(id, 'phone_held'); } });
   await reconcileRows(contextRoot);
+  // Each adopted child gets its live edge now (K6): anything held for it (a card result) goes in
+  // through the crew handle it has had since its spawn, never only after a restart.
+  for (const sid of Object.keys(state.children)) if (state.children[sid].adopted && state.children[sid].endedAt === undefined) void ownerCardLiveEdge(sid).catch(() => undefined);
   // What a member asked him while nobody was handed over (no mirror is made then) reaches him now.
   await syncAllMemberMirrors(contextRoot).catch(() => undefined);
   void pumpSuper(contextRoot);
