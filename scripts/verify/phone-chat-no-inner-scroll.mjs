@@ -209,6 +209,7 @@ try {
     const opened = await until(async () => (await input.count()) > 0, 20000);
     if (!opened) await page.screenshot({ path: join(SHOTS, `${size.name}-no-chat.png`) });
     report.check('"New chat" opens a chat', opened);
+    report.check('…on the glass phone (the pen, the glass header)', await page.evaluate(() => document.body.dataset.phoneGlass === 'phone') && (await page.locator('[data-testid="pg-nav-header"]:visible').count()) > 0);
     await page.waitForTimeout(800);
     await input.click(); await input.fill('RICH'); await submit(page);
     report.check('the rich turn arrived (its last line is on screen)', await until(async () => (await page.locator('.chat-scroll:visible').innerText()).includes('tests pass'), 30000));

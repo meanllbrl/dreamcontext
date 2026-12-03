@@ -528,7 +528,13 @@ async function gotoApps(page) {
   if (await tab.isVisible().catch(() => false)) { await tab.click(); return; }
   const more = page.getByTestId('ns-tab-more');
   if (await more.isVisible().catch(() => false)) { await more.click(); await page.getByRole('menuitem', { name: /^(Apps|Uygulamalar)/ }).first().click({ timeout: 10000 }); return; }
-  // The phone's bottom bar: More → Apps.
+  // The glass phone (pwa-liquid-glass): its tab bar's Apps tab, the list [data-testid=pg-apps].
+  if (await page.evaluate(() => !!document.body.dataset.phoneGlass).catch(() => false)) {
+    await page.getByTestId('pg-tab-apps').click({ timeout: 10000 });
+    await page.locator('[data-testid="pg-apps"]').waitFor({ state: 'visible', timeout: 10000 });
+    return;
+  }
+  // The old phone's bottom bar: More → Apps.
   await page.getByTestId('ns-rail-more').click({ timeout: 10000 });
   await page.getByTestId('ns-more-apps').click({ timeout: 10000 });
 }

@@ -16,7 +16,12 @@
  * UNCHOSEN project, `zanzibar`, with a live chat on the Mac. The unchosen name must appear in no
  * DOM, response body or storage of the phone.
  *
- * PHONE (390x844 touch): F1 the drawer is open at full height over the chosen projects only, the
+ * THE GLASS FACE (plan pwa-liquid-glass, owner 3 Dec): the phone's drawer, title bar and bottom bar
+ * gave way to the glass home; every F-check below is moved to it (the strip for the picker, Chats +
+ * Apps for the bottom bar with Tasks/AI Team/Insights/More proven absent, the search's Earlier
+ * chats for History, the Mac disc's sheet for the drawer foot and the title-bar chip).
+ *
+ * PHONE (390x844 touch), as first written: F1 the drawer is open at full height over the chosen projects only, the
  * waiting chat marked; F2 a tap closes it and the chat fills the frame, one chat, no tab strip;
  * F3 the keyboard (visualViewport emulated) hides the bottom bar, the composer never zooms; F4 the
  * back gesture returns to the drawer and stays in the app; F5 the bottom bar, More without
@@ -88,14 +93,16 @@ process.stdin.on('data', (c) => {
     row({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
     // The two-screen check needs a chat waiting for you and one working: ASK raises a question card and
     // waits; WORK <s> says one line and finishes after <s> seconds.
-    if (text === 'ASK') {
+    // The server may append its notes to the owner's words (the browser note): the command is the first line.
+    const first = text.trim().split('\\n')[0].trim();
+    if (first === 'ASK') {
       const said = { role: 'assistant', content: [{ type: 'text', text: '14 webhooks found, none fired in 90 days.' }] };
       row({ type: 'assistant', message: said }); out({ type: 'assistant', message: said });
       out({ type: 'control_request', request_id: 'ask-' + sid.slice(0, 8), request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', requires_user_interaction: true,
         input: { questions: [{ question: 'Delete the old webhooks?', header: 'Webhooks', multiSelect: false, options: [{ label: 'Delete', description: 'remove all 14' }, { label: 'Archive', description: 'keep a copy' }] }] } } });
       continue;
     }
-    const work = /^WORK (\\d+)$/.exec(text);
+    const work = /^WORK (\\d+)$/.exec(first);
     if (work) {
       const said = { role: 'assistant', content: [{ type: 'text', text: 'Running npm test 412/895' }] };
       row({ type: 'assistant', message: said }); out({ type: 'assistant', message: said });
@@ -473,167 +480,163 @@ try {
   const { c: ctx, p: ph, w: phw, ws: phSockets } = await signIn({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, 'phone 390', { keyboard: true });
   report.check('the page is a phone (narrow AND coarse pointer)', await ph.evaluate(() => matchMedia('(max-width: 768px)').matches && matchMedia('(pointer: coarse)').matches));
 
-  // F1: the drawer open at full height over the chosen projects only, the waiting chat marked.
-  report.check('F1 the phone opens with the drawer open', await until(() => drawerShown(ph), 15000));
-  await until(async () => (await projRow(ph, 'proj').locator('[data-testid="drawer-chat-row"][data-state="asking"]').count()) > 0, 25000);
+  // THE GLASS FACE (plan pwa-liquid-glass, owner 3 Dec): the phone's first screen is the glass
+  // home (All chats, the project strip, Chats + Apps), not the drawer under a title bar over a
+  // bottom bar. Every old check is moved to it: the drawer's rows are the home's rows, the picker
+  // is the strip, the bottom bar's Chat/Tasks/More round trips are the tab bar's Chats/Apps (Tasks,
+  // AI Team, Insights and More are proven absent), History is the search's Earlier chats.
+  const glassFace = (p) => p.evaluate(() => document.body.dataset.phoneGlass ?? null);
+  const homeShown = (p) => p.locator('[data-testid="pg-home"]').isVisible().catch(() => false);
+  const gRow = (p, key) => p.locator(`[data-testid="pg-row-${key}"]`);
+  const gRows = (p, v) => p.locator(`[data-testid="pg-list"] [data-testid^="pg-row-${v}:"], [data-testid="pg-list"] [data-testid="pg-row-super:${v}"]`);
+  const stripKeys = (p) => p.locator('.pg-strip .pg-filter-chip').evaluateAll((els) => els.map((e) => e.getAttribute('data-key')));
+  const strip = async (p, key) => { await p.locator(`.pg-strip .pg-filter-chip[data-key="${key}"]`).click(); await p.waitForTimeout(400); };
+  const gChatShown = async (p) => !(await homeShown(p)) && (await p.locator('[data-testid="pg-nav-header"]:visible').count()) > 0;
+  const gBack = async (p) => { await p.locator('[data-testid="pg-nav-back"]:visible').first().click(); return until(() => homeShown(p), 5000); };
+  /** Every visible control of the glass home's header and tab bar under 44 px (F6). The strip's
+   *  chips are the board's 36 px pills inside its 44 px bar (pwa-01 filter-chip): each must be
+   *  36 px tall and at least 40 px wide, and the bar itself 44. */
+  const smallGlass = (p) => p.evaluate(() => [...document.querySelectorAll('[data-testid="pg-home"] .pg-app-header button, [data-testid="pg-home"] .pg-strip, [data-testid="pg-home"] .pg-strip button, [data-testid="pg-home"] .pg-tab-bar button')]
+    .filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; })
+    .filter((e) => { const b = e.getBoundingClientRect(); return e.classList.contains('pg-filter-chip') ? (b.height < 35.5 || b.width < 39.5) : (b.height < 43.5 || b.width < 43.5); })
+    .map((e) => { const b = e.getBoundingClientRect(); return `${e.dataset.testid ?? e.className}:${Math.round(b.width)}x${Math.round(b.height)}`; }));
+  const REMOVED = '[data-testid="ns-titlebar"], [data-testid="ns-rail"], [data-testid="ns-more-menu"], [data-testid="ns-picker-btn"], [data-testid="chat-drawer"]';
+  const removedShown = (p) => p.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0).map((e) => e.dataset.testid), REMOVED);
+
+  // F1: the glass home over the chosen projects only, the waiting chat marked.
+  report.check('F1 the phone opens on the glass home (All chats)', await until(async () => (await glassFace(ph)) === 'phone' && (await homeShown(ph)), 15000), String(await glassFace(ph)));
+  await until(async () => (await gRows(ph, 'proj').locator('.pg-chat-row--asking').count()) > 0, 25000);
   let f = await frame(ph);
-  report.check(`F1 the new shell, the title bar on top, the drawer at full height between it and the bottom bar (drawer ${f.drawer?.top}-${f.drawer?.bottom}, title bar to ${f.tb?.bottom}, bar from ${f.rail?.top})`,
-    f.shell === 'new' && f.home === 'true' && !!f.tb && !!f.drawer && !!f.rail && f.tb.top <= 1 && Math.abs(f.drawer.top - f.tb.bottom) <= 2 && Math.abs(f.drawer.bottom - f.rail.top) <= 2 && f.drawer.w >= f.w - 1 && f.rail.bottom >= f.h - 1, JSON.stringify(f));
-  const names = await drawerNames(ph);
-  report.check('F1 the drawer lists the chosen projects only', JSON.stringify([...names].sort()) === JSON.stringify([...CHOSEN].sort()), JSON.stringify(names));
-  const askRow = projRow(ph, 'proj').locator('[data-testid="drawer-chat-row"][data-state="asking"]');
-  report.check('F1 the waiting chat is visibly marked (its row reads asking, its dot painted)', (await askRow.count()) === 1 && await askRow.locator('.ns-dr-cdot').isVisible(), String(await askRow.count()));
-  report.check('F1 the idle chat the Mac keeps is a row too', await until(async () => (await projRow(ph, 'proj').locator(`[data-testid="drawer-chat-row"][data-chat-id="${IDLE_ID}"]`).count()) === 1, 10000));
-  if (!LOCAL) report.check('the drawer\'s foot holds the notifications row ("needs the fixed address" on a quick tunnel)', (await ph.locator('[data-testid="drawer-foot"] [data-testid="push-optin"]').getAttribute('data-state').catch(() => null)) === 'quick');
+  report.check('F1 no title bar, no bottom bar, no drawer: the home fills the screen', (await removedShown(ph)).length === 0 && f.overflow <= 1, JSON.stringify({ removed: await removedShown(ph), f }));
+  const names = (await stripKeys(ph)).filter((k) => k !== '*all');
+  // --local has no Mac-mode choice (the main listener dressed as the phone): every project shows there.
+  report.check(LOCAL ? 'F1 the strip names the chosen projects (--local: every project, no choice made)' : 'F1 the strip names the chosen projects only',
+    LOCAL ? CHOSEN.every((v) => names.includes(v)) : JSON.stringify([...names].sort()) === JSON.stringify([...CHOSEN].sort()), JSON.stringify(names));
+  const askRow = gRows(ph, 'proj').filter({ has: ph.locator('.pg-chat-row--asking') });
+  const rowDump = () => gRows(ph, 'proj').evaluateAll((els) => els.map((e) => `${e.dataset.testid} ${e.querySelector('.pg-chat-row')?.className} ${(e.textContent || '').slice(0, 60)}`));
+  report.check('F1 the waiting chat is visibly marked (its row reads asking, its word painted)', (await askRow.count()) === 1 && await askRow.locator('.pg-chat-row-s').isVisible(), JSON.stringify(await rowDump()));
+  report.check('F1 the idle chat the Mac keeps is a row too', await until(async () => (await gRow(ph, `proj:mac:${IDLE_ID}`).count()) === 1, 10000));
+  if (!LOCAL) {
+    await ph.getByTestId('pg-mac-disc').click();
+    report.check('the Mac disc\'s sheet holds the notifications row ("needs the fixed address" on a quick tunnel)', await until(async () => (await ph.locator('[data-testid="pg-disc-sheet"] [data-testid="push-optin"]').getAttribute('data-state').catch(() => null)) === 'quick', 5000));
+    await ph.keyboard.press('Escape');
+    await until(async () => (await ph.locator('[data-testid="pg-disc-sheet"]').count()) === 0, 3000);
+  }
   await ph.screenshot({ path: join(SHOTS, '390-light-first-screen.png') });
   await ph.emulateMedia({ colorScheme: 'dark' });
   await ph.waitForTimeout(500);
   await ph.screenshot({ path: join(SHOTS, '390-dark-first-screen.png') });
   await ph.emulateMedia({ colorScheme: 'light' });
 
-  // F5: the bottom bar and the chrome.
-  const barIds = await ph.locator('[data-testid="ns-rail"] [data-testid^="ns-rail-"]').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.dataset.testid));
-  report.check('F5 the bottom bar is Chat, Tasks, AI Team, Insights, More', JSON.stringify(barIds) === JSON.stringify(['ns-rail-chat', 'ns-rail-tasks', 'ns-rail-automations', 'ns-rail-lab', 'ns-rail-more']), JSON.stringify(barIds));
-  report.check('F5 no Hands-free button; the Mac chip sits in the title bar', (await ph.locator('[data-testid="hf-button"]:visible').count()) === 0 && await ph.locator('[data-testid="ns-titlebar"] [data-testid="ns-phone-chip"]').isVisible());
-  report.check('F5 no New project, no Relations in the drawer', (await ph.locator('[data-testid="drawer-new-project"], [data-testid="drawer-new-project-row"], [data-testid="drawer-relations"]').count()) === 0);
-  await ph.getByTestId('ns-picker-btn').click();
-  await ph.waitForTimeout(400);
-  const pickerNames = await ph.locator('[data-testid^="ns-picker-"]').evaluateAll((els) => els.map((e) => e.dataset.testid).filter((t) => t !== 'ns-picker-btn' && t !== 'ns-picker'));
-  report.check('F5 the project picker offers the chosen projects and no New project', JSON.stringify([...pickerNames].sort()) === JSON.stringify(CHOSEN.map((v) => `ns-picker-${v}`).sort()), JSON.stringify(pickerNames));
-  await ph.screenshot({ path: join(SHOTS, '390-picker.png') });
-  await ph.keyboard.press('Escape');
-  await ph.waitForTimeout(300);
-  if (await ph.getByTestId('ns-picker').isVisible().catch(() => false)) await ph.getByTestId('ns-picker-btn').click();
-  report.check('F6 every target in the title bar, the bottom bar and the drawer is 44 px', await until(async () => (await smallTargets(ph)).length === 0, 1500), JSON.stringify(await smallTargets(ph)));
+  // F5: the tab bar and the chrome.
+  const barIds = await ph.locator('.pg-tab-bar [data-testid^="pg-tab-"]').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.dataset.testid));
+  report.check('F5 the tab bar is Chats and Apps only (no Tasks, AI Team, Insights, More)', JSON.stringify(barIds) === JSON.stringify(['pg-tab-chats', 'pg-tab-apps']) && (await ph.locator('[data-testid^="ns-rail-"]:visible').count()) === 0, JSON.stringify(barIds));
+  report.check('F5 no Hands-free button; the Mac disc sits in the header', (await ph.locator('[data-testid="hf-button"]:visible').count()) === 0 && await ph.locator('[data-testid="pg-home"] .pg-app-header [data-testid="pg-mac-disc"]').isVisible());
+  report.check('F5 no New project, no Relations on the phone', (await ph.locator('[data-testid="drawer-new-project"], [data-testid="drawer-new-project-row"], [data-testid="drawer-relations"]').count()) === 0);
+  report.check('F5 the strip (the picker\'s place) offers All and the chosen projects, no New project', JSON.stringify(await stripKeys(ph)) === JSON.stringify(['*all', ...names]) && (await ph.locator('[data-testid="ns-picker-btn"]').count()) === 0, JSON.stringify(await stripKeys(ph)));
+  await ph.screenshot({ path: join(SHOTS, '390-strip.png') });
+  report.check('F6 every target in the header, the strip and the tab bar is 44 px', await until(async () => (await smallGlass(ph)).length === 0, 1500), JSON.stringify(await smallGlass(ph)));
 
-  // F5: from the first screen, Tasks shows the page with the drawer closed; Chat shows the chat.
-  await ph.getByTestId('ns-rail-tasks').click();
-  report.check('F5 first screen → Tasks: the page, the drawer closed', await until(async () => (await railOn(ph, 'ns-rail-tasks')) && !(await drawerShown(ph)), 5000));
+  // F5 + 17: the Apps tab and back (the bottom bar's page round trips); every view fits.
+  await ph.getByTestId('pg-tab-apps').click();
+  report.check('F5 home → Apps: the Apps view, still the home', await until(async () => (await ph.locator('[data-testid="pg-home"][data-tab="apps"]').count()) === 1, 5000));
   await ph.waitForTimeout(800);
-  await ph.screenshot({ path: join(SHOTS, '390-tasks.png') });
-  await ph.getByTestId('ns-rail-chat').click();
-  report.check('F5 …then Chat: the chat, the drawer closed', await until(async () => (await railOn(ph, 'ns-rail-chat')) && (await chatShown(ph)), 5000), JSON.stringify(await frame(ph)));
-  // …and the same from a page with the drawer opened by the toggle.
-  await ph.getByTestId('ns-rail-tasks').click();
-  await until(() => railOn(ph, 'ns-rail-tasks'), 4000);
-  await openDrawer(ph);
-  report.check('the toggle opens the drawer over a page', await drawerShown(ph));
-  await ph.getByTestId('ns-rail-chat').click();
-  report.check('F5 toggled drawer on a page → Chat: the chat, the drawer closed', await until(async () => (await railOn(ph, 'ns-rail-chat')) && (await chatShown(ph)), 5000));
-  await openDrawer(ph);
-  await ph.getByTestId('ns-rail-tasks').click();
-  report.check('F5 toggled drawer over the chat → Tasks: the page, the drawer closed', await until(async () => (await railOn(ph, 'ns-rail-tasks')) && !(await drawerShown(ph)), 5000));
+  report.check('17 Apps fits (no sideways overflow)', (await frame(ph)).overflow <= 1);
+  await ph.screenshot({ path: join(SHOTS, '390-apps.png') });
+  await ph.getByTestId('pg-tab-chats').click();
+  report.check('F5 …then Chats: the list again', await until(async () => (await ph.locator('[data-testid="pg-home"][data-tab="chats"]').count()) === 1 && (await gRows(ph, 'proj').count()) > 0, 5000));
+  report.check('F5 no More menu and no Tasks page reachable on the phone', (await ph.locator('[data-testid="ns-rail-more"], [data-testid="ns-rail-tasks"], [data-testid="ns-more-menu"]').count()) === 0);
 
-  // F5 + 17: More, without Settings; every More page fits.
-  await ph.getByTestId('ns-rail-more').click();
-  await until(() => ph.getByTestId('ns-more-menu').isVisible(), 4000);
-  const more = await ph.locator('[data-testid="ns-more-menu"] [data-testid^="ns-more-"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('ns-more-', '')));
-  report.check('F5 More holds no Settings and no Relations', more.length > 0 && !more.includes('settings') && !more.includes('relations'), JSON.stringify(more));
-  await ph.screenshot({ path: join(SHOTS, '390-more.png') });
-  await ph.keyboard.press('Escape');
-  for (const pg of more) {
-    if (!(await ph.getByTestId('ns-more-menu').isVisible().catch(() => false))) await ph.getByTestId('ns-rail-more').click();
-    await ph.getByTestId(`ns-more-${pg}`).click();
-    await ph.waitForTimeout(1600);
-    await dismiss(ph);
-    const m = await pageMetrics(ph);
-    const fr = await frame(ph);
-    await ph.screenshot({ path: join(SHOTS, `390-more-${pg}.png`) });
-    report.check(`17 More → ${pg}: fits (no sideways overflow), the drawer closed`, m.ok && !m.docOverflow && !m.mainOverflow && m.wide.length === 0 && fr.overflow <= 1 && !(await drawerShown(ph)), JSON.stringify({ m, overflow: fr.overflow }));
-  }
-
-  // F2: tap the waiting chat: the drawer closes, the chat fills the frame, one chat, no tab strip.
-  await ph.getByTestId('ns-rail-chat').click();
-  await openDrawer(ph);
-  await expand(ph, 'proj');
-  await projRow(ph, 'proj').locator('[data-testid="drawer-chat-row"][data-state="asking"]').click();
-  report.check('F2 a tap closes the drawer and shows that chat (its question on screen)', await until(async () => (await chatShown(ph)) && (await ph.locator('.agent-surface[data-mobile] .chat-pane:visible').first().innerText().catch(() => '')).includes('Delete the old webhooks?'), 20000));
+  // F2: tap the waiting chat: the home goes, the chat fills the frame under the glass header.
+  await askRow.locator('.pg-chat-row').click();
+  report.check('F2 a tap shows that chat (its question on screen)', await until(async () => (await gChatShown(ph)) && (await ph.locator('.agent-surface[data-mobile] .chat-pane:visible').first().innerText().catch(() => '')).includes('Delete the old webhooks?'), 20000));
   await ph.waitForTimeout(800);
   f = await frame(ph);
-  report.check(`F2 the chat fills edge to edge between the title bar and the bottom bar (${f.surface?.left}..${f.surface?.right} x ${f.surface?.top}..${f.surface?.bottom}), no tab strip (${f.tabs})`,
-    !!f.surface && f.surface.left <= 0 && f.surface.right >= f.w && Math.abs(f.surface.top - f.tb.bottom) <= 2 && Math.abs(f.surface.bottom - f.rail.top) <= 2 && f.tabs === 0 && f.overflow <= 1, JSON.stringify(f));
+  report.check(`F2 the chat fills edge to edge, top to bottom (${f.surface?.left}..${f.surface?.right} x ${f.surface?.top}..${f.surface?.bottom}), no tab strip (${f.tabs}), no title or bottom bar`,
+    !!f.surface && f.surface.left <= 0 && f.surface.right >= f.w && f.surface.top <= 1 && f.surface.bottom >= f.h - 1 && f.tabs === 0 && f.overflow <= 1 && !f.tb && !f.rail, JSON.stringify(f));
   await ph.screenshot({ path: join(SHOTS, '390-light-chat.png') });
   await ph.emulateMedia({ colorScheme: 'dark' });
   await ph.waitForTimeout(500);
   await ph.screenshot({ path: join(SHOTS, '390-dark-chat.png') });
   await ph.emulateMedia({ colorScheme: 'light' });
 
-  // F3: the keyboard up (visualViewport shrunk): the bottom bar goes, the composer never zooms.
+  // F3: the keyboard up (visualViewport shrunk): the composer stays on screen and never zooms.
   const input = ph.locator('.agent-surface[data-mobile] .chat-cmp-input:visible').first();
   await input.click();
   await ph.evaluate(() => window.__kb?.(500));
   await ph.waitForTimeout(500);
   f = await frame(ph);
   const fontPx = await input.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
-  report.check(`F3 keyboard up: the bottom bar is gone, the composer stays on screen, its text is ${fontPx}px (>= 16: no zoom)`, f.keyboard === 'true' && !f.rail && !!f.cmp && fontPx >= 16, JSON.stringify({ keyboard: f.keyboard, rail: f.rail, cmp: f.cmp, fontPx }));
+  report.check(`F3 keyboard up: no bottom bar, the composer stays on screen, its text is ${fontPx}px (>= 16: no zoom)`, f.keyboard === 'true' && !f.rail && !!f.cmp && fontPx >= 16, JSON.stringify({ keyboard: f.keyboard, rail: f.rail, cmp: f.cmp, fontPx }));
   await ph.screenshot({ path: join(SHOTS, '390-keyboard.png') });
   await ph.evaluate(() => { window.__kb?.(null); document.activeElement?.blur?.(); });
   await ph.waitForTimeout(400);
-  report.check('F3 keyboard down: the bottom bar is back', !!(await frame(ph)).rail);
+  report.check('F3 keyboard down: the composer is still on screen', !!(await frame(ph)).cmp);
 
-  // F4: the back gesture returns to the drawer and never leaves the app.
+  // F4: the back gesture returns to the home and never leaves the app.
   const url = ph.url();
   await ph.goBack();
-  report.check('F4 the back gesture returns to the drawer, in the app', await until(() => drawerShown(ph), 6000) && ph.url().includes('vault='), `${url} -> ${ph.url()}`);
+  report.check('F4 the back gesture returns to the home, in the app', await until(() => homeShown(ph), 6000) && ph.url().includes('vault='), `${url} -> ${ph.url()}`);
 
-  // 17: the close confirm. Only this phone's own chat closes from the phone (a Mac chat it never
-  // adopted has no close); the adopted chat is waiting for an answer, so it asks first.
-  await expand(ph, 'proj');
-  const askChat = projRow(ph, 'proj').locator('.ns-dr-chat.is-closable', { has: ph.locator('[data-testid="drawer-chat-row"][data-state="asking"]') });
-  const closeBtn = askChat.locator('[data-testid="drawer-chat-close"]');
-  report.check('the adopted chat\'s close is a visible target on touch', await closeBtn.isVisible().catch(() => false));
+  // 17: the close confirm. Only this phone's own chat closes from the phone (a swipe on its row);
+  // a Mac chat it never opened has no close; the adopted chat is waiting, so it asks first.
+  const tabRow = gRows(ph, 'proj').filter({ has: ph.locator('.pg-chat-row-close') }).filter({ has: ph.locator('.pg-chat-row--asking') });
+  report.check('the opened chat is this phone\'s row, with a swipe Close', await until(async () => (await tabRow.count()) === 1, 6000));
+  const rb = await tabRow.locator('.pg-chat-row').boundingBox();
+  if (rb) {
+    await ph.mouse.move(rb.x + rb.width - 30, rb.y + rb.height / 2);
+    await ph.mouse.down();
+    for (let i = 1; i <= 6; i++) await ph.mouse.move(rb.x + rb.width - 30 - i * 25, rb.y + rb.height / 2);
+    await ph.mouse.up();
+  }
+  const closeBtn = tabRow.locator('.pg-chat-row-close');
+  report.check('the swipe shows its Close as a visible target', await until(async () => (await tabRow.evaluate((w) => w.classList.contains('is-open'))) && await closeBtn.isVisible(), 3000));
   await closeBtn.click().catch(() => {});
   const dialog = ph.getByRole('alertdialog');
   report.check('17 a chat waiting for an answer asks before it closes, in the app\'s own dialog', await dialog.waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false));
   await ph.screenshot({ path: join(SHOTS, '390-close-confirm.png') });
   await dialog.getByRole('button', { name: 'Keep it open' }).click().catch(() => {});
   await ph.waitForTimeout(500);
-  report.check('…Keep keeps it', (await askChat.count()) === 1);
-  const macRowClose = await projRow(ph, 'proj').locator(`.ns-dr-chat:has([data-chat-id="${IDLE_ID}"]) [data-testid="drawer-chat-close"]`).count();
+  report.check('…Keep keeps it', (await tabRow.count()) === 1);
+  const macRowClose = await gRow(ph, `proj:mac:${IDLE_ID}`).locator('.pg-chat-row-close').count();
   report.check('a Mac chat this phone never opened has no close on the phone', macRowClose === 0, String(macRowClose));
 
-  // F7: the quiet project: a New chat row, and a one-line empty state, not the setup screen.
-  await expand(ph, 'quiet');
-  report.check('F7 the quiet project offers New window on its header', await until(async () => (await projRow(ph, 'quiet').locator('[data-testid="drawer-project-add"]').count()) === 1, 6000));
-  await pick(ph, 'quiet');
-  if (await drawerShown(ph)) await ph.getByTestId('ns-drawer-toggle').click();
-  const empty = ph.locator('.project-instance:not([hidden]) [data-testid="chat-empty"]');
-  report.check('F7 its Chat page is the one-line empty state with New chat', await until(async () => (await empty.isVisible()) && (await empty.locator('[data-testid="chat-empty-new"]').isVisible()), 10000));
-  const lineH = await empty.locator('.mchat-empty-line').evaluate((e) => Math.round(e.getBoundingClientRect().height)).catch(() => -1);
-  report.check(`F7 …one line (${lineH}px), no desktop setup screen`, lineH > 0 && lineH <= 48 && (await ph.locator('.project-instance:not([hidden]) .agent-setup:visible, .project-instance:not([hidden]) .chat-setup:visible').count()) === 0);
+  // F7: the quiet project: its tab is the one-line empty list and the pen starts a chat there.
+  await strip(ph, 'quiet');
+  const empty = ph.locator('[data-testid="pg-list-empty"]');
+  report.check('F7 the quiet project\'s tab says it has no chat yet, with the pen', await until(async () => (await empty.isVisible()) && (await ph.getByTestId('pg-pen').isVisible()), 6000));
+  const lineH = await empty.evaluate((e) => Math.round(e.getBoundingClientRect().height)).catch(() => -1);
+  report.check(`F7 …a short note (${lineH}px), no desktop setup screen`, lineH > 0 && lineH <= 240 && (await ph.locator('.agent-setup:visible, .chat-setup:visible').count()) === 0);
   await ph.screenshot({ path: join(SHOTS, '390-quiet-empty.png') });
+  await ph.getByTestId('pg-pen').click();
+  report.check('F7 the pen opens a new chat in the quiet project', await until(async () => (await gChatShown(ph)) && ph.url().includes('vault=quiet'), 10000), ph.url());
+  await gBack(ph);
 
-  // F7 + 11 + 12: the handed-over project.
-  await pick(ph, 'other');
-  if (await drawerShown(ph)) await ph.getByTestId('ns-drawer-toggle').click();
-  const oEmpty = ph.locator('.project-instance:not([hidden]) [data-testid="chat-empty"]');
-  report.check('F7 the handed-over project offers New chat beside its Super row', await until(async () => (await oEmpty.isVisible()) && (await oEmpty.locator('[data-testid="chat-empty-super"]').isVisible()) && (await oEmpty.locator('[data-testid="chat-empty-new"]').isVisible()), 10000));
-  await ph.screenshot({ path: join(SHOTS, '390-handed-over-empty.png') });
-  await openDrawer(ph);
-  await expand(ph, 'other');
-  const otherRows = await projRow(ph, 'other').locator('[data-testid="drawer-chat-row"] .ns-dr-t').allTextContents();
-  report.check('11 the handed-over project lists its Super Agent row and offers New chat in the drawer', (await projRow(ph, 'other').locator('[data-testid="drawer-project-add"]').count()) === 1
-    && otherRows[0] === 'Super Agent', JSON.stringify(otherRows));
+  // F7 + 11: the handed-over project: its Super row, and the pen beside it.
+  await strip(ph, 'other');
+  const otherKeys = await gRows(ph, 'other').evaluateAll((els) => els.map((e) => e.dataset.testid));
+  report.check('11 the handed-over project lists its Super Agent row and offers the pen', otherKeys.includes('pg-row-super:other') && await ph.getByTestId('pg-pen').isVisible(), JSON.stringify(otherKeys));
   report.check('11 no hand-over anywhere on the phone', (await ph.locator('[data-testid="super-handover-btn"]:visible').count()) === 0);
-  // 12: History with the handed-over project ACTIVE: its own past chats are listed like any.
-  await ph.getByTestId('drawer-history').click();
-  const histOpen = await until(async () => (await ph.locator('.chp-row', { hasText: 'Proj past fixture' }).count()) > 0, 20000);
-  report.check('12 History opens (proj\'s past chat listed)', histOpen);
-  const histProjects = await ph.getByTestId('chp-projects').innerText().catch(() => '');
-  report.check('12 …the handed-over project is offered and its past chat listed, no surface picker of its own', /\bother\b/.test(histProjects) && await until(async () => (await ph.locator('.chp-row', { hasText: 'Other past fixture' }).count()) > 0, 10000), histProjects);
-  await ph.screenshot({ path: join(SHOTS, '390-history.png') });
-  // A pick opens that chat (review W2 C1: with 2+ chosen
-  // projects the guard's read must name the project, or every pick is refused with a 400).
+  await ph.screenshot({ path: join(SHOTS, '390-handed-over.png') });
+
+  // 12: past chats (the old History) are the search's Earlier chats, across the chosen projects.
+  await strip(ph, '*all');
+  await ph.getByTestId('pg-search').fill('past fixture');
+  const earlier = ph.locator('[data-testid="pg-earlier"]');
+  report.check('12 the search lists earlier chats (proj\'s past chat)', await until(async () => (await earlier.locator('.pg-chat-row', { hasText: 'Proj past fixture' }).count()) > 0, 20000));
+  report.check('12 …the handed-over project\'s past chat too', await until(async () => (await earlier.locator('.pg-chat-row', { hasText: 'Other past fixture' }).count()) > 0, 10000), await earlier.innerText().catch(() => ''));
+  await ph.screenshot({ path: join(SHOTS, '390-earlier.png') });
   const pickBad = phw.bad.length;
-  await ph.locator('.chp-row', { hasText: 'Proj past fixture' }).first().click();
-  report.check('12 a History pick in proj opens that past chat, the drawer closed', await until(async () => (await chatShown(ph)) && (await ph.locator('.project-instance:not([hidden]) .chat-pane:visible').first().innerText().catch(() => '')).includes('Proj past fixture'), 20000));
+  await earlier.locator('.pg-chat-row', { hasText: 'Proj past fixture' }).first().click();
+  report.check('12 an earlier chat in proj opens that past chat', await until(async () => (await gChatShown(ph)) && (await ph.locator('.project-instance:not([hidden]) .chat-pane:visible').first().innerText().catch(() => '')).includes('Proj past fixture'), 20000));
   report.check('12 …with no 4xx/5xx on the way', phw.bad.length === pickBad, JSON.stringify(phw.bad.slice(pickBad)));
-  await ph.screenshot({ path: join(SHOTS, '390-history-pick.png') });
-  await pick(ph, 'other');
+  await ph.screenshot({ path: join(SHOTS, '390-earlier-pick.png') });
+  await gBack(ph);
+  await ph.getByTestId('pg-search').fill('');
   // F7: the Super row opens the Super Agent (a mirror of the window's session).
-  await openDrawer(ph);
-  await projRow(ph, 'other').locator('[data-testid="drawer-chat-row"]', { hasText: 'Super Agent' }).click();
-  report.check('F7 the Super row opens the Super Agent\'s chat (the phone\'s socket names its session)', await until(async () => phSockets.some((u) => u.includes(SUPER)) && (await chatShown(ph)), 15000), JSON.stringify(phSockets.slice(-3)));
+  await strip(ph, 'other');
+  await gRow(ph, 'super:other').locator('.pg-chat-row').click();
+  report.check('F7 the Super row opens the Super Agent\'s chat (the phone\'s socket names its session)', await until(async () => phSockets.some((u) => u.includes(SUPER)) && (await gChatShown(ph)), 15000), JSON.stringify(phSockets.slice(-3)));
   report.check('11 the window keeps its Super socket (a mirror, never a takeover)', win.closed === null, String(win.closed));
   await ph.screenshot({ path: join(SHOTS, '390-super.png') });
 
@@ -647,12 +650,11 @@ try {
   // ── PHONE 375x667 ────────────────────────────────────────────────────────────────
   console.log('\n── phone 375x667 (touch)');
   const se = await signIn({ ...devices['iPhone SE'], viewport: { width: 375, height: 667 } }, 'phone 375');
-  report.check('375: the drawer is open at full height', await until(() => drawerShown(se.p), 15000) && (await frame(se.p)).home === 'true');
-  await until(async () => (await projRow(se.p, 'proj').locator('[data-testid="drawer-chat-row"]').count()) > 0, 20000);
+  report.check('375: the glass home fills the screen', await until(async () => (await glassFace(se.p)) === 'phone' && (await homeShown(se.p)), 15000) && (await removedShown(se.p)).length === 0);
+  await until(async () => (await gRows(se.p, 'proj').count()) > 0, 20000);
   await se.p.screenshot({ path: join(SHOTS, '375-first-screen.png') });
-  await expand(se.p, 'proj');
-  await projRow(se.p, 'proj').locator('[data-testid="drawer-chat-row"]').first().click();
-  report.check('375: a tap shows the chat, the drawer closed', await until(() => chatShown(se.p), 15000));
+  await gRows(se.p, 'proj').first().locator('.pg-chat-row').click();
+  report.check('375: a tap shows the chat, the home gone', await until(() => gChatShown(se.p), 15000));
   await se.p.waitForTimeout(600);
   f = await frame(se.p);
   report.check(`375: the chat fills the frame, no sideways overflow (${f.overflow})`, !!f.surface && f.surface.right >= f.w && f.overflow <= 1 && f.tabs === 0, JSON.stringify(f));
@@ -770,8 +772,9 @@ try {
     await ep.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
     await ep.waitForTimeout(3000);
     await dismiss(ep);
-    // The notifications row is in the drawer's foot (the drawer is open on the first screen).
-    await until(async () => (await ep.locator('[data-testid="chat-drawer"]:visible').count()) > 0, 20000);
+    // The notifications row is in the Mac disc's sheet on the glass home (it was the drawer's foot).
+    await until(async () => (await ep.locator('[data-testid="pg-mac-disc"]:visible').count()) > 0, 20000);
+    await ep.getByTestId('pg-mac-disc').click();
     await until(async () => (await ep.locator('[data-testid="push-optin"]').count()) > 0, 8000);
     await ep.waitForTimeout(600);
     const st = await ep.locator('[data-testid="push-optin"]').getAttribute('data-state');
@@ -936,15 +939,22 @@ try {
       await dismiss(p);
       return { c, p };
     };
-    const chipText = (p) => p.locator('[data-testid="phone-live-badge"]:visible').first().textContent().catch(() => '');
+    // The glass phone has no title-bar chip: the Mac's state is the first line of the disc's sheet.
+    const chipText = async (p) => {
+      if (!(await p.locator('[data-testid="pg-disc-state"]:visible').count())) await p.getByTestId('pg-mac-disc').click().catch(() => {});
+      const t = await p.locator('[data-testid="pg-disc-state"]:visible').first().textContent().catch(() => '');
+      await p.keyboard.press('Escape').catch(() => {});
+      await p.waitForTimeout(250);
+      return t;
+    };
     let ph = await signInPhone('phone-heat');
     const phoneNote = ph.p.locator('[data-testid="phone-bag-note"]:visible');
-    report.check('Heat: phone 390: the chip reads "Mac · in the bag"', await until(async () => ((await chipText(ph.p)) ?? '').includes('Mac · in the bag'), 20000), await chipText(ph.p));
+    report.check('Heat: phone 390: the Mac disc\'s state line reads "Mac · in the bag"', await until(async () => ((await chipText(ph.p)) ?? '').includes('Mac · in the bag'), 20000), await chipText(ph.p));
     report.check('Heat: phone 390: the Bag note shows under the header', await until(async () => (await phoneNote.count()) === 1, 10000));
     const pm = await ph.p.evaluate(() => ({ overflowX: document.documentElement.scrollWidth > window.innerWidth + 1 }));
     report.check('Heat: phone 390: no horizontal overflow', !pm.overflowX, JSON.stringify(pm));
     await ph.p.screenshot({ path: join(SHOTS, '390-phone-bag.png') });
-    await ph.p.locator('[data-testid="phone-bag-note-ok"]:visible').click();
+    await ph.p.locator('[data-testid="phone-bag-note"]:visible .pg-notice-a').click();
     report.check('Heat: phone: OK hides the note', await until(async () => (await phoneNote.count()) === 0, 3000));
     await ph.p.reload({ waitUntil: 'domcontentloaded' });
     await ph.p.waitForTimeout(3000);
@@ -957,7 +967,7 @@ try {
       await until(async () => ((await hotLine.textContent().catch(() => '')) ?? '').includes('Mac got very hot · heavy steps run one at a time'), 20000));
     await desk.screenshot({ path: join(SHOTS, '1440-mac-panel-hot.png') });
     await ph.p.reload({ waitUntil: 'domcontentloaded' });
-    report.check('Heat: phone 390: the chip reads "Mac very hot"', await until(async () => ((await chipText(ph.p)) ?? '').includes('Mac very hot'), 20000), await chipText(ph.p));
+    report.check('Heat: phone 390: the Mac disc\'s state line reads "Mac very hot"', await until(async () => ((await chipText(ph.p)) ?? '').includes('Mac very hot'), 20000), await chipText(ph.p));
     await ph.p.screenshot({ path: join(SHOTS, '390-phone-hot.png') });
     const hotNarrowCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const hotNarrow = await hotNarrowCtx.newPage();
