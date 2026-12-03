@@ -280,22 +280,39 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
   const cutGuests = (appKey: string): number => cutWhere(appKey, (id) => deps.store.sessionById(appKey, id)?.kind !== 'owner');
 
   /** G-HOST: the App this Host names, if it came through Cloudflare and is live. */
+  /** Why the last {@link targetOf} found no live App (the not-live line names it). */
+  let missWhy = '';
+  const miss = (why: string): null => { missWhy = why; return null; };
   const targetOf = (req: IncomingMessage): Target | null => {
-    if (!clientIp(req)) return null;
+    if (!clientIp(req)) return miss('no Cloudflare client address');
     const host = String(req.headers.host ?? '').toLowerCase();
     const slug = deps.macSlug();
-    if (!slug || !deps.liveHosts().has(host)) return null;
+    if (!slug) return miss('no fixed address');
+    if (!deps.liveHosts().has(host)) return miss('host not in the lease');
     const prefix = `${slug}-`;
     const suffix = `.${EDGE_ZONE}`;
-    if (!host.startsWith(prefix) || !host.endsWith(suffix)) return null;
+    if (!host.startsWith(prefix) || !host.endsWith(suffix)) return miss('host of another Mac');
     const key = host.slice(prefix.length, host.length - suffix.length);
     const record = deps.store.read(key);
-    if (!record) return null;
+    if (!record) return miss('no App for this host');
     return { key, host, origin: `https://${host}`, record, widgetOnly: deps.stoppedByOwner(record.appHash) };
   };
 
+  /** One server line per host and reason a minute: a "Bu app şu an açılamıyor" can be told apart. */
+  const notLiveSaid = new Map<string, number>();
+  const sayNotLive = (req: IncomingMessage, why: string): void => {
+    const host = String(req.headers.host ?? '').toLowerCase().slice(0, 120);
+    const k = `${host}|${why}`;
+    const now = deps.now();
+    if ((notLiveSaid.get(k) ?? 0) > now - 60_000) return;
+    if (notLiveSaid.size > 256) notLiveSaid.clear();
+    notLiveSaid.set(k, now);
+    deps.log(`[app-host] not live: ${host || 'no host'} (${why})`);
+  };
+
   /** G-HOST's not-live answer. */
-  const notLive = (req: IncomingMessage, res: ServerResponse, path: string | null): void => {
+  const notLive = (req: IncomingMessage, res: ServerResponse, path: string | null, why = missWhy): void => {
+    sayNotLive(req, why);
     req.resume();
     if (isNavigation(req) || (header(req, 'sec-fetch-mode') === undefined && wantsPage(req))) {
       if (path && isDoorDocument(path) && path !== '/__share/off') {
@@ -375,7 +392,7 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
     }
     if (path.startsWith('/__widget/')) { req.resume(); sendClosedPage(req, res, 404); return; }
     // W-HOST: a stopped App's host is live only for its widget.
-    if (t.widgetOnly) { notLive(req, res, path); return; }
+    if (t.widgetOnly) { notLive(req, res, path, 'the owner stopped the App'); return; }
     const cookie = cookieOf(req, SESSION_COOKIE);
     const s = sessionOf(t, req);
     const state = sessionStateOf(t.record, s);

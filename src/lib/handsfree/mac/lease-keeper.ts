@@ -165,6 +165,9 @@ export class LeaseKeeper {
   }
 
   private emit<K extends keyof KeeperEvents>(event: K, e: KeeperEvents[K]): void {
+    // One line per lease change (never the reason bookkeeping): the server log says when a host came and went.
+    if (event === 'down') console.warn(`[lease-keeper] down (${(e as KeeperEvents['down']).reason})`);
+    else if (event === 'up' || event === 'hostsChanged') console.warn(`[lease-keeper] ${event}: ${(e as KeeperEvents['hostsChanged']).hosts.length} host(s)`);
     for (const fn of [...this.subs[event]]) {
       try { fn(e); } catch (err) { console.warn(`[lease-keeper] a ${event} listener failed: ${(err as Error)?.message ?? String(err)}`); }
     }

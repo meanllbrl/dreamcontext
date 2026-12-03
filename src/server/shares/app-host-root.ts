@@ -151,6 +151,7 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
       d.log(`[app-hosts] could not read the App host inputs: ${(e as Error).message}`);
       return;
     }
+    if (next.keys.join(',') !== last.keys.join(',')) d.log(`[app-hosts] set: ${next.keys.map((k) => `${k}(${next.reasons[k]})`).join(' ') || 'none'}`);
     last = next;
     applyHolds(next);
     try { await d.keeper.setAppHosts(next.keys); }
@@ -237,6 +238,7 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     waitLive,
     openForPhone,
     ownerStopChanged(appHash, isStopped) {
+      d.log(`[app-hosts] ${keyOf(appHash) ?? 'no key'}: the owner ${isStopped ? 'stopped' : 'started'} the App`);
       stoppedNow.set(appHash, isStopped);
       const rec = byHash.get(appHash);
       if (rec) byHash.set(appHash, { ...rec, stoppedByOwner: isStopped || undefined });

@@ -38,7 +38,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,9 +81,20 @@ async function until(fn, ms = 15000, every = 150) {
   return false;
 }
 const children = [];
+/** Every line a child printed, kept in SHOTS/<tag>.log and in memory (a red check quotes it). */
+const CHILD_LOG = [];
 function track(child, tag) {
   children.push(child);
-  child.stderr?.on('data', (d) => { const s = String(d); if (/error|uncaught/i.test(s) && !/ExperimentalWarning/.test(s)) process.stderr.write(`[${tag}] ${s}`); });
+  mkdirSync(SHOTS, { recursive: true });
+  const file = join(SHOTS, `${tag}.log`);
+  writeFileSync(file, '');
+  const keep = (d) => {
+    const s = String(d);
+    appendFileSync(file, s);
+    for (const line of s.split('\n')) if (line.trim()) CHILD_LOG.push({ tag, at: Date.now(), line });
+  };
+  child.stdout?.on('data', keep);
+  child.stderr?.on('data', (d) => { keep(d); const s = String(d); if (/error|uncaught/i.test(s) && !/ExperimentalWarning/.test(s)) process.stderr.write(`[${tag}] ${s}`); });
   return child;
 }
 function freePort() {
@@ -357,7 +368,7 @@ async function standInFor(host, engine) {
     const up = http.request({ host: '127.0.0.1', port: target, method: req.method, path: req.url, headers }, (r) => {
       const out = { ...r.headers };
       if (typeof out.location === 'string' && out.location.startsWith(appOrigin)) out.location = own + out.location.slice(appOrigin.length);
-      HOST_LOG.push({ via: own, method: req.method, path: req.url, status: r.statusCode, headers: r.headers, origin: req.headers.origin ?? null });
+      HOST_LOG.push({ at: Date.now(), via: own, method: req.method, path: req.url, status: r.statusCode, headers: r.headers, origin: req.headers.origin ?? null });
       res.writeHead(r.statusCode ?? 502, out);
       r.pipe(res);
     });
@@ -904,11 +915,29 @@ async function main() {
     watch(stopped, 'owner-stopped');
     report.check('6 owner Stop: the installed App shows the off page', await until(async () => { await stopped.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' }); return isOff(stopped); }, 10000, 1000), (await bodyText(stopped)).slice(0, 160));
     const startLog = HOST_LOG.length;
+    const startAt = Date.now();
     const started = await api(port, 'POST', `/api/apps/${APP_A.slug}/launch?vault=proj`, { owner: true });
-    const reopened = await until(async () => { await stopped.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' }); return appTitle(stopped, APP_A); }, 30000, 1500);
-    // Evidence on a red: what Start answered, whether A's host is back in the lease, what the host answered.
-    const startSeen = HOST_LOG.slice(startLog).filter((e) => e.via === sA.origin).slice(-4).map((e) => `${e.method} ${e.path} ${e.status}`);
-    report.check('6 owner Start: it opens again', reopened, `${(await bodyText(stopped)).slice(0, 80)} | start ${started.status} ${JSON.stringify(started.json).slice(0, 120)} | lease ${JSON.stringify(leaseHosts())} | listener ${appListenerPort()} | host ${JSON.stringify(startSeen)}`);
+    let reopenedAfter = null;
+    // Each try: when it began, how long the navigation took, how it ended.
+    const tries = [];
+    const reopened = await until(async () => {
+      const t0 = Date.now();
+      let end = 'ok';
+      try { await stopped.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' }); } catch (e) { end = String(e).split('\n')[0].slice(0, 60); }
+      const ok = end === 'ok' && await appTitle(stopped, APP_A);
+      tries.push(`+${t0 - startAt}ms ${Date.now() - t0}ms ${ok ? 'app' : end === 'ok' ? 'not app' : end}`);
+      if (ok) reopenedAfter = Date.now() - startAt;
+      return ok;
+    }, 30000, 1500);
+    // Evidence on a red: what Start answered, whether A's host is back in the lease, what the host
+    // answered (with when), the App's own state and log, and the server's App host and keeper lines.
+    const startSeen = HOST_LOG.slice(startLog).filter((e) => e.via === sA.origin).slice(-8).map((e) => `+${e.at - startAt}ms ${e.method} ${e.path} ${e.status}`);
+    const appState = reopened ? null : await api(port, 'GET', `/api/apps/${APP_A.slug}/status?vault=proj`, null);
+    const appLog = reopened ? null : await api(port, 'GET', `/api/apps/${APP_A.slug}/logs?vault=proj&n=15`, null);
+    const serverSeen = CHILD_LOG.filter((e) => e.tag === 'server' && e.at >= startAt && /\[(app-hosts|lease-keeper|app-host)\]/.test(e.line)).slice(0, 12).map((e) => `+${e.at - startAt}ms ${e.line.slice(0, 160)}`);
+    // The same navigation without our service worker in between (the owner's own cookies).
+    const direct = reopened ? null : await rawGet(`${sA.origin}/`, { cookie: await cookieHeader(ownerAppCtx, sA.origin), 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none', accept: 'text/html' });
+    report.check('6 owner Start: it opens again', reopened, `${(await bodyText(stopped)).slice(0, 80)} | after ${reopenedAfter}ms | tries ${JSON.stringify(tries)} | app ${JSON.stringify({ state: appState?.json?.state, error: appState?.json?.lastError ?? appState?.json?.error })} | app log ${JSON.stringify((appLog?.json?.lines ?? []).map((l) => String(typeof l === 'string' ? l : l?.text ?? JSON.stringify(l)).slice(0, 140)))} | direct ${JSON.stringify(direct)} | start ${started.status} ${JSON.stringify(started.json).slice(0, 120)} | A ${hostA} in lease ${leaseHosts().includes(hostA)} | lease ${JSON.stringify(leaseHosts())} | listener ${appListenerPort()} | host ${JSON.stringify(startSeen)} | server ${JSON.stringify(serverSeen)}`);
     await stopped.close();
     // Renew cuts.
     gApp = await gAppCtx.newPage();
