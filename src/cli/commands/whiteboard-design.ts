@@ -19,10 +19,13 @@ import { liveElements } from '../../lib/whiteboards/ops.js';
 import { boardSections, type BoardSection } from '../../lib/whiteboards/sections.js';
 import { BoardShotError, pickInDesignPage, shootBoard, type PickResult, type ShootOptions, type BoardShots } from '../../lib/whiteboards/board-shots.js';
 import {
+  BOARD_SOURCE_ID,
   DESIGN_STATES,
   affectedBy,
   affectedByLibrary,
   boardDesignOf,
+  designElementsOf,
+  directUses,
   libraryName,
   libraryUsage,
   masterEntryOf,
@@ -54,6 +57,7 @@ import {
   inheritedKeys,
   initDesign,
   isDesignBoard,
+  markDesign,
   masterUsage,
   notDesignBoard,
   parseThemeFile,
@@ -69,7 +73,7 @@ import {
   upsertMaster,
   upsertTheme,
 } from '../../lib/whiteboards/design-ops.js';
-import { designWithLibraries, libraryUsers, loadLibrary, reachLine, type LibraryUser } from '../../lib/whiteboards/design-libraries.js';
+import { chainUsers, cyclingLibraries, designWithLibraries, libraryUsers, loadLibrary, reachLine, type LibraryUser } from '../../lib/whiteboards/design-libraries.js';
 import { boardDuplicates, duplicateLines, hasDuplicates, isArchiveBoard, repeatMessage, similarMasters, themeInName } from '../../lib/whiteboards/design-duplicates.js';
 import { registerDesignMerge } from './whiteboard-design-merge.js';
 
@@ -201,9 +205,23 @@ function printShots(r: { files: string[]; skipped?: string; ms: number }, opts: 
  * token change reaches only the boards taking their themes from it (T1; D3 otherwise).
  */
 function libraryReach(root: string, lib: string, change: DesignChange): LibraryUser[] {
-  const users = libraryUsers(root, lib);
-  if ('theme' in change) return users.theme;
-  return 'master' in change ? users.masters[change.master] ?? [] : users.boards;
+  // Atomik zincir: down the whole chain (an atom reaches molecules, organisms and the screens).
+  return chainUsers(root, lib, change);
+}
+
+/**
+ * Atomik zincir: `slug` may name a library only when that library does not already reach `slug`
+ * (a chain goes one way: tokens -> atoms -> molecules -> organisms -> screens). Refused before any
+ * write, naming the library and the way out.
+ */
+function assertNoLibraryCycle(root: string, slug: string, libs: Iterable<string>): void {
+  const back = cyclingLibraries(root, slug, libs);
+  if (back.length) throw new WhiteboardValidationError(`${back.join(', ')} already use${back.length === 1 ? 's' : ''} ${slug} (directly or down its chain): drawing ${back.length === 1 ? 'it' : 'them'} here would be a library cycle. A chain goes one way (tokens -> atoms -> molecules -> organisms -> screens); move the shared part down the chain`);
+}
+
+/** The library slugs a master's HTML names (`<dc-use master="lib/x">`), its own board left out. */
+function htmlLibraries(html: string, slug: string): string[] {
+  return directUses(html).map((raw) => parseRef(raw)?.lib).filter((l): l is string => !!l && l !== slug);
 }
 
 /** On one using board: the sections holding a card a library change reaches. */
@@ -267,8 +285,9 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
 
   // --- init ---
   design.command('init <slug>')
-    .description('Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites')
-    .option('--preset <starter|none>', 'starter: every preset frame and atom (default); none: themes and sections only', 'starter')
+    .description('Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites. With --theme-from the board takes its themes from that board: no theme section, no note, no preset parts (its parts come from libraries)')
+    .option('--preset <starter|none>', 'starter: every preset frame and atom (default without --theme-from); none: themes and sections only (default with --theme-from)')
+    .option('--theme-from <board>', 'Take the themes from this design board (atomik zincir: the tokens board, or any board taking its themes from it); same as design theme-source --from')
     .option('--theme-file <file>', 'The project\'s light theme: JSON { "tokens": {…} } (missing standard keys are filled from the preset)')
     .option('--dark-file <file>', 'The project\'s dark theme: JSON { "tokens": {…} } with only what differs; it extends the light theme')
     .option('--theme-name <name>', 'Name of the light theme', 'light')
@@ -277,23 +296,34 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
     .option('--shot', 'Photograph every section after the write and print the PNG paths')
     .option('--out <dir>', 'Where --shot writes (default $TMPDIR/dc-design-<board>/)')
     .option('--json', 'Machine-readable output')
-    .action(h.run(async (slug: string, opts: { preset: string; themeFile?: string; darkFile?: string; themeName: string; darkName: string; lang?: string } & ShotOpts) => {
+    .action(h.run(async (slug: string, opts: { preset?: string; themeFrom?: string; themeFile?: string; darkFile?: string; themeName: string; darkName: string; lang?: string } & ShotOpts) => {
       h.assertBoardInScope(slug);
       const root = ensureContextRoot();
-      if (opts.preset !== 'starter' && opts.preset !== 'none') throw new WhiteboardValidationError(`--preset is starter or none (got '${opts.preset}')`);
+      const preset = opts.preset ?? (opts.themeFrom ? 'none' : 'starter');
+      if (preset !== 'starter' && preset !== 'none') throw new WhiteboardValidationError(`--preset is starter or none (got '${preset}')`);
+      if (opts.themeFrom !== undefined) {
+        if (!parseRef(`${opts.themeFrom}/x`)) throw new WhiteboardValidationError(`--theme-from names a board slug (got '${opts.themeFrom}')`);
+        if (opts.themeFile || opts.darkFile) throw new WhiteboardValidationError('--theme-from and --theme-file/--dark-file go one at a time: the themes live on the source board');
+        h.assertBoardInScope(opts.themeFrom);
+      }
+      const themeFrom = opts.themeFrom;
       const lang = parseLang(opts.lang);
       const light = opts.themeFile ? parseThemeFile(readDesignFile(h, opts.themeFile, '--theme-file'), opts.themeName) : undefined;
       const dark = opts.darkFile ? parseThemeFile(readDesignFile(h, opts.darkFile, '--dark-file'), opts.darkName) : undefined;
       let result: ReturnType<typeof initDesign> | null = null;
+      let preMarked = false;
       const res = await mutateWhiteboard(root, slug, (board) => {
-        result = initDesign(board, { preset: opts.preset as 'starter' | 'none', lang, light, dark });
+        // The source first (checked under the lock), so init lays out no theme section at all.
+        if (themeFrom) { preMarked = markDesign(board); setThemeSource(board, themeSourcePlan(board, slug, themeFrom, loadLibrary(root, themeFrom))); }
+        result = initDesign(board, { preset: preset as 'starter' | 'none', lang, light, dark });
       });
-      const r = result as unknown as ReturnType<typeof initDesign>;
+      const done = result as unknown as ReturnType<typeof initDesign>;
+      const r = { ...done, marked: done.marked || preMarked };
       h.noteOwnWrite(root, slug, res, r.created);
       const lines: string[] = [];
       if (!res.changed) lines.push(`${slug} is already a design board with everything init places; nothing written.`);
       else {
-        lines.push(chalk.green('✓') + ` ${slug} is a design board${r.marked ? ' (marked now)' : ''}: ${r.created.length} card${r.created.length === 1 ? '' : 's'} placed`);
+        lines.push(chalk.green('✓') + ` ${slug} is a design board${r.marked ? ' (marked now)' : ''}: ${r.created.length} card${r.created.length === 1 ? '' : 's'} placed${themeFrom ? `; themes from ${themeFrom} (no theme section)` : ''}`);
         for (const [name, keys] of Object.entries(r.filled)) lines.push(chalk.dim(`  theme ${name}: filled ${keys.length} standard key${keys.length === 1 ? '' : 's'} from the preset (${keys.slice(0, 12).join(', ')}${keys.length > 12 ? ', …' : ''})`));
       }
       lines.push(chalk.dim(`  Next: dreamcontext whiteboard design list ${slug}`));
@@ -384,6 +414,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       const lang = optionalLang(opts.lang);
       const before = readWhiteboard(root, slug).board;
       assertMarked(before, slug);
+      assertNoLibraryCycle(root, slug, htmlLibraries(parsed.html, slug));
       // master-tekrar: a NEW master that repeats one (a theme, width, round or page copy) is refused
       // before the write, naming the master to extend instead; --new passes it in one step.
       const known = designWithLibraries(root, before, slug);
@@ -438,6 +469,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       // A library is only READ (D10): its own path checks, never this board's scope assert.
       const library = lib ? loadLibrary(root, lib) : undefined;
       assertMarked(readWhiteboard(root, slug).board, slug);
+      if (lib) assertNoLibraryCycle(root, slug, [lib]);
       let out: ReturnType<typeof placeUses> | null = null;
       const res = await mutateWhiteboard(root, slug, (board) => {
         assertMarked(board, slug);
@@ -562,7 +594,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       const ref = parseRef(name);
       const lib = ref?.lib && ref.lib !== slug ? ref.lib : undefined;
       let d = designWithLibraries(root, board, slug);
-      if (lib && !d.libraries.has(lib)) d = boardDesignOf(board.elements, new Map([...d.libraries, [lib, loadLibrary(root, lib)]]), slug);
+      if (lib && !d.libraries.has(lib)) d = boardDesignOf(designElementsOf(board), new Map([...d.libraries, [lib, loadLibrary(root, lib)]]), slug);
       if (lib) {
         // A library master (D10: read through this board, drawn in its theme).
         const L = d.libraries.get(lib)!;
@@ -684,7 +716,11 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       const libRead = readWhiteboard(root, lib);
       assertMarked(libRead.board, lib);
       // The comparison is read and computed outside every lock (D15); each write re-checks under its own.
-      const plan = relinkPlan(board, slug, names, lib, boardDesignOf(libRead.board.elements, null, lib));
+      // Atomik zincir: the library may not already use this board, and the masters moving into it
+      // may use other libraries only when those do not use it (a chain goes one way).
+      assertNoLibraryCycle(root, slug, [lib]);
+      const cycling = new Set(cyclingLibraries(root, lib, [...boardDesignOf(board.elements, null, slug).masters.values()].flatMap((e) => htmlLibraries(e.html, slug))));
+      const plan = relinkPlan(board, slug, names, lib, boardDesignOf(libRead.board.elements, null, lib), cycling);
       // After the write, the closure is reported as planned (copy/reuse before the copy), the counts as done.
       const report = (p: RelinkPlan, done = false): string[] => [
         `${chalk.bold(`${slug} → ${lib}`)}: ${plan.closure.length} master${plan.closure.length === 1 ? '' : 's'}`,
@@ -715,7 +751,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       let final: RelinkPlan = plan;
       const res = await mutateWhiteboard(root, slug, (b) => {
         assertMarked(b, slug);
-        final = relinkPlan(b, slug, names, lib, libNow);
+        final = relinkPlan(b, slug, names, lib, libNow, cycling);
         changed = relinkBoard(b, slug, final);
       });
       h.noteOwnWrite(root, slug, res, changed);
@@ -727,14 +763,14 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       await finishWrite(h, root, slug, { ids: changed }, opts, { lib, added, changed, closure: final.closure }, lines);
     }));
 
-  // --- theme-source (T1) ---
+  // --- theme-source (T1, atomik zincir) ---
   design.command('theme-source <slug>')
-    .description('Take this board\'s themes (light/dark tokens and the shared CSS) from another design board, as masters come from a library: a token change there redraws every card here. --clear takes them back. No flag: print where they come from')
-    .option('--from <board>', 'The board holding the themes (its slug)')
+    .description('Take this board\'s themes (light/dark tokens and the shared CSS) from another design board, as masters come from a library: a token change there redraws every card here. It is a property of the board (frontmatter theme-from), drawn as no card: the board needs no theme section. A source may take its own themes from another board (followed; a cycle is refused). Re-run on an older board to tidy its theme section away. --clear takes them back. No flag: print where they come from')
+    .option('--from <board>', 'The board holding the themes (its slug), or any board that takes them from it')
     .option('--clear', 'Stop taking them: the board draws its own themes again (with none, the source\'s are copied in first)')
-    .option('--force', 'Set it even when other boards take their themes from this one (they would fall back to their own)')
+    .option('--force', 'Accepted for older scripts; a chain of sources is followed now, so nothing needs forcing')
     .option('--dry-run', 'Print what would change; write nothing')
-    .option('--lang <en|tr>', 'A new theme section\'s title language (default: the board\'s titles, else en)')
+    .option('--lang <en|tr>', 'With --clear: a new theme section\'s title language (default: the board\'s titles, else en)')
     .option('--shot', 'Photograph the changed sections after the write')
     .option('--out <dir>', 'Where --shot writes')
     .option('--json', 'Machine-readable output')
@@ -749,7 +785,10 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       if (opts.from === undefined && !opts.clear) {
         if (opts.json) { console.log(JSON.stringify({ slug, themeSource: current }, null, 2)); return; }
         if (!current) console.log(`${slug} draws its own themes (set a source with --from <board>).`);
-        else console.log(`${slug} takes its themes from ${chalk.bold(current.name)} ${chalk.dim(current.slug)}${current.borrowed ? '' : chalk.red(`  ${current.state}: its own themes are drawn meanwhile`)}`);
+        else {
+          console.log(`${slug} takes its themes from ${chalk.bold(current.name)} ${chalk.dim(current.path.join(' -> '))}${current.borrowed ? '' : chalk.red(`  ${current.state}: its own themes are drawn meanwhile`)}`);
+          if (current.id !== BOARD_SOURCE_ID) console.log(chalk.yellow('  an older board: its source is a card in a theme section. Tidy it away: ') + `dreamcontext whiteboard design theme-source ${slug} --from ${current.slug}`);
+        }
         return;
       }
       h.assertBoardInScope(slug);
@@ -764,7 +803,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
           console.log(opts.json ? JSON.stringify({ dryRun: true, slug, from: current.slug, ownThemes: [...d.local.themes.keys()] }, null, 2) : `Dry run: ${slug} stops taking its themes from ${current.slug}; ${what}. Nothing written.`);
           return;
         }
-        let out: ReturnType<typeof clearThemeSource> = { removed: [], copied: [] };
+        let out: ReturnType<typeof clearThemeSource> = { removed: [], copied: [], cleared: false };
         const res = await mutateWhiteboard(root, slug, (b) => {
           assertMarked(b, slug);
           out = clearThemeSource(b, copy, lang);
@@ -776,18 +815,12 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       }
       const from = opts.from!;
       h.assertBoardInScope(from);
-      const library = loadLibrary(root, from);
-      // One level (D6): a board others take their themes from cannot take its own from elsewhere.
-      // The same check runs again under the lock (a board that became a source meanwhile).
-      const planFor = (b: typeof board, L: typeof library) => {
-        const p = themeSourcePlan(b, slug, from, L);
-        const dependents = libraryUsers(root, slug).theme;
-        if (dependents.length && !opts.force) p.refused.push(`${reachLine(dependents)} take${dependents.length === 1 ? 's' : ''} their themes from ${slug}: they would fall back to their own. Point them at ${from} first, or re-run with --force`);
-        return p;
-      };
-      const plan = planFor(board, library);
+      // Re-checked under the lock against the source as read then (a cycle that appeared meanwhile).
+      const planFor = (b: typeof board) => themeSourcePlan(b, slug, from, loadLibrary(root, from));
+      const plan = planFor(board);
+      const libName = (loadLibrary(root, from) as { name?: string }).name ?? from;
       const report = (done: boolean): string[] => [
-        `${chalk.bold(`${slug} ← ${from}`)}: ${done ? 'takes' : 'would take'} its themes and shared CSS from ${library.name ?? from}`,
+        `${chalk.bold(`${slug} ← ${plan.path.join(' ← ')}`)}: ${done ? 'takes' : 'would take'} its themes and shared CSS from ${libName}`,
         ...plan.shadowed.map((s) => chalk.dim(`  own theme ${s.name}: kept, not used${s.inSource ? (s.differs.length ? `; differs from ${from}'s in ${s.differs.slice(0, 10).join(', ')}${s.differs.length > 10 ? ', …' : ''}` : `; same as ${from}'s`) : `; ${from} has no theme of that name`}`)),
         ...plan.refused.map((r) => chalk.red(`  refused: ${r}`)),
       ];
@@ -798,20 +831,20 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         if (!opts.json) console.log(chalk.dim('  Dry run: nothing written. Run it again without --dry-run.'));
         return;
       }
-      let out: ReturnType<typeof setThemeSource> = { id: '', created: false, changed: false };
+      let out: ReturnType<typeof setThemeSource> = { changed: false, previous: null, tidied: [] };
       const res = await mutateWhiteboard(root, slug, (b) => {
         assertMarked(b, slug);
-        // Re-checked under the lock against the library as read now.
-        out = setThemeSource(b, planFor(b, loadLibrary(root, from)), lang);
+        out = setThemeSource(b, planFor(b));
       });
-      h.noteOwnWrite(root, slug, res, [out.id]);
+      h.noteOwnWrite(root, slug, res, []);
       const lines = [
         ...report(true),
-        out.changed ? chalk.green('✓') + ` ${slug} takes its themes from ${from} (card ${out.id})` : `${slug} already takes its themes from ${from}; nothing written.`,
-        chalk.dim(`  Change tokens on ${from} (design token ${from} key=value --shot reaches ${slug} too). Own theme cards stay until you remove them.`),
+        out.changed ? chalk.green('✓') + ` ${slug} takes its themes from ${from} (frontmatter theme-from; no card on the board)` : `${slug} already takes its themes from ${from}; nothing written.`,
+        ...(out.tidied.length ? [chalk.dim(`  tidied the old theme section away: ${out.tidied.length} element${out.tidied.length === 1 ? '' : 's'} (the source card, the stock note, an empty title); own theme cards are kept`)] : []),
+        chalk.dim(`  Change tokens on ${plan.path[plan.path.length - 1]} (design token ${plan.path[plan.path.length - 1]} key=value --shot reaches ${slug} too). Own theme cards stay until you remove them.`),
       ];
       const reached = affectedBy(designWithLibraries(root, readWhiteboard(root, slug).board, slug), { css: true });
-      await finishWrite(h, root, slug, { ids: reached }, opts, { slug, from, ...out, shadowed: plan.shadowed }, lines);
+      await finishWrite(h, root, slug, { ids: reached }, opts, { slug, from, ...out, path: plan.path, shadowed: plan.shadowed }, lines);
     }));
 
   // --- pick ---

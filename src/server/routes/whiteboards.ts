@@ -24,7 +24,7 @@ import {
   trashedEntryOf,
   GUEST_SHARE_ID_RE,
 } from '../../lib/whiteboards/store.js';
-import { boardDesignOf, designRoleOf, libraryRefs } from '../../lib/whiteboards/design.js';
+import { boardDesignOf, definitionRefs, designElementsOf, designRoleOf, libraryRefs, themeFromOf } from '../../lib/whiteboards/design.js';
 import { libraryUsers } from '../../lib/whiteboards/design-libraries.js';
 import { WhiteboardCorruptError, WhiteboardNotFoundError } from '../../lib/whiteboards/errors.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
@@ -183,7 +183,10 @@ export async function handleWhiteboardsCreate(
   }
 }
 
-/** GET /api/whiteboards/:slug → `{slug, name, description, elements, rev}`; 422 when the file does not parse (D12). */
+/**
+ * GET /api/whiteboards/:slug → `{slug, name, description, elements, rev, themeFrom?}`; 422 when the
+ * file does not parse (D12). `themeFrom`: the board its themes come from (frontmatter, atomik zincir).
+ */
 export async function handleWhiteboardGet(
   _req: IncomingMessage,
   res: ServerResponse,
@@ -194,7 +197,8 @@ export async function handleWhiteboardGet(
     const { slug, board, rev } = readWhiteboard(contextRoot, params.slug);
     const description = typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '';
     // Tombstones included: the client needs them so a stale local copy cannot resurrect a delete.
-    sendJson(res, 200, { slug, name: boardName(board, slug), description, elements: board.elements, rev, bytes: whiteboardBytes(contextRoot, slug) });
+    const themeFrom = themeFromOf(board.frontmatter);
+    sendJson(res, 200, { slug, name: boardName(board, slug), description, elements: board.elements, rev, bytes: whiteboardBytes(contextRoot, slug), ...(themeFrom ? { themeFrom } : {}) });
   } catch (err) {
     sendWhiteboardError(res, err);
   }
@@ -259,38 +263,50 @@ export async function handleWhiteboardRev(
 /** At most this many libraries ride one poll (a board can hold more refs only by hand). */
 const MAX_POLL_LIBS = 64;
 
-/** Per board slug: the library slugs its elements reference, keyed by the board's rev (parsed once per change). */
-const libraryRefCache = new Map<string, { rev: string; refs: string[] }>();
+/** Per board slug: the library slugs it reaches by itself, keyed by the board's rev (parsed once per change). */
+const libraryRefCache = new Map<string, { rev: string; refs: string[]; asLibrary: string[] }>();
 
-/**
- * L5/D7: the rev of each library the board references, or `missing` / `trashed`. The list is the
- * SERVER's, derived from the board itself (never from the request), so a poll can never be used
- * to probe arbitrary slugs. Null when the board references no library.
- */
-function libraryRevs(root: string, slug: string, rev: string): Record<string, string> | null {
+/** A board's own library refs (as a page: instances too) and as a library (theme and master cards only). */
+function refsAt(root: string, slug: string, rev: string): { refs: string[]; asLibrary: string[] } {
   let hit = libraryRefCache.get(slug);
   if (!hit || hit.rev !== rev) {
     let refs: string[] = [];
+    let asLibrary: string[] = [];
     try {
       const { board } = readWhiteboard(root, slug);
-      refs = [...libraryRefs(board.elements, slug)].sort().slice(0, MAX_POLL_LIBS);
+      const elements = designElementsOf(board);
+      refs = [...libraryRefs(elements, slug)].sort();
+      asLibrary = [...definitionRefs(elements, slug)].sort();
     } catch (err) {
       if (!(err instanceof WhiteboardError)) throw err;
     }
-    hit = { rev, refs };
+    hit = { rev, refs, asLibrary };
     libraryRefCache.set(slug, hit);
   }
-  if (hit.refs.length === 0) return null;
+  return hit;
+}
+
+/**
+ * L5/D7: the rev of each library the board reaches, at ANY depth (atomik zincir: an atom edited on
+ * the Atoms board moves the rev a screen's poll sees), or `missing` / `trashed`. The list is the
+ * SERVER's, derived from the boards themselves (never from the request), so a poll can never be
+ * used to probe arbitrary slugs. Null when the board reaches no library.
+ */
+function libraryRevs(root: string, slug: string, rev: string): Record<string, string> | null {
   const out: Record<string, string> = {};
-  for (const lib of hit.refs) {
+  const todo = [...refsAt(root, slug, rev).refs];
+  while (todo.length && Object.keys(out).length < MAX_POLL_LIBS) {
+    const lib = todo.shift()!;
+    if (lib === slug || lib in out) continue;
     try {
       out[lib] = whiteboardRev(root, lib);
+      todo.push(...refsAt(root, lib, out[lib]).asLibrary);
     } catch (err) {
       if (!(err instanceof WhiteboardNotFoundError)) throw err;
       out[lib] = trashedEntryOf(root, lib) ? 'trashed' : 'missing';
     }
   }
-  return out;
+  return Object.keys(out).length ? out : null;
 }
 
 /**
@@ -308,7 +324,9 @@ export async function handleWhiteboardDesign(
 ): Promise<void> {
   try {
     const { slug, board, rev } = readWhiteboard(contextRoot, params.slug);
-    const elements = board.elements
+    // The frontmatter theme source rides along as its (virtual) source card: a board using this one
+    // follows its theme chain (atomik zincir).
+    const elements = designElementsOf(board)
       .filter((el) => el.isDeleted !== true)
       .filter((el) => { const r = designRoleOf(el); return r === 'theme' || r === 'master'; })
       .map((el) => ({ id: el.id, index: el.index ?? null, isDeleted: false, customData: { dc: (el.customData as { dc: unknown }).dc } }));

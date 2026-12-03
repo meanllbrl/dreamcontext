@@ -87,8 +87,12 @@ export const MAX_VARIANTS = 32;
 export const MAX_UX = 600;
 export const SIZE_MIN = 40;
 export const SIZE_MAX = 4000;
-/** Expansion bounds (C4.5). */
-export const MAX_DEPTH = 8;
+/**
+ * Expansion bounds (C4.5). A master cycle is caught by name long before these; they only stop a
+ * runaway page. Nesting runs through a library chain (atoms in molecules in organisms in a
+ * screen), so the depth bound leaves room for every level of it.
+ */
+export const MAX_DEPTH = 32;
 export const MAX_EXPANSIONS = 5000;
 export const MAX_OUTPUT = 1024 * 1024;
 
@@ -236,6 +240,37 @@ export function isDesignBoard(frontmatter: Record<string, unknown> | null | unde
   return !!frontmatter && frontmatter[DESIGN_KIND_KEY] === DESIGN_KIND;
 }
 
+/**
+ * A board's theme source (T1, atomik zincir) is a property of the BOARD, never a card on it:
+ * frontmatter `theme-from: <slug>`. The board draws no theme section of its own; the app names
+ * the source in the board's header. An older board's source CARD is still read (see below).
+ */
+export const THEME_FROM_KEY = 'theme-from';
+/** The id the frontmatter source stands under in the design (never an element on the canvas). */
+export const BOARD_SOURCE_ID = 'dc-theme-from';
+
+/** The frontmatter's theme source slug, or null (absent, or not a board slug). */
+export function themeFromOf(frontmatter: Record<string, unknown> | null | undefined): string | null {
+  const v = frontmatter?.[THEME_FROM_KEY];
+  return typeof v === 'string' && LIB_SLUG_RE.test(v) && !RESERVED_LIB_SLUGS.includes(v) ? v : null;
+}
+
+/**
+ * The elements the design reads: the board's own, with the frontmatter source first as a
+ * virtual source card (lowest index, so it wins over an older source card on the canvas). The
+ * result is READ-ONLY: it is never written back to a board.
+ */
+export function withThemeFrom<T extends DesignElementLike>(elements: readonly T[], themeFrom: string | null | undefined): readonly (T | DesignElementLike)[] {
+  if (!themeFrom) return elements;
+  const virtual: DesignElementLike = { id: BOARD_SOURCE_ID, index: '', customData: { dc: { kind: 'html', theme: { name: 'source', tokens: {}, from: themeFrom } } } };
+  return [virtual, ...elements];
+}
+
+/** A board's design elements (its own + its frontmatter source): `{ elements, frontmatter }` of a board. */
+export function designElementsOf(board: { elements: readonly DesignElementLike[]; frontmatter?: Record<string, unknown> | null }): readonly DesignElementLike[] {
+  return withThemeFrom(board.elements, themeFromOf(board.frontmatter));
+}
+
 /** The one line an agent opened on a design board gets (C11), never on a plain board. */
 export const DESIGN_POINTER = 'Design board: load skill-design/design-board.md and run `dreamcontext whiteboard kit --topic design-mode`; change design cards only through `dreamcontext whiteboard design` (theme, token, master, use).';
 
@@ -288,10 +323,11 @@ export interface BoardDesign {
 
 /**
  * Where a board's themes come from (T1). `ok`: `themes`, `defaultTheme` and `css` are the source
- * board's (`borrowed`). Any other state draws with the board's own themes and names why:
- * `unloaded` (read without libraries: nothing to say), `loading`, a library state, `self`,
- * `chain` (the source takes its theme from another board; `cycle` when that is this board) or
- * `empty` (the source has no theme).
+ * board's (`borrowed`), followed down a chain of sources to the board that holds them (`path`).
+ * Any other state draws with the board's own themes and names why: `unloaded` (read without
+ * libraries: nothing to say), `loading`, a library state, `self`, `chain` (a board further down the
+ * chain cannot be drawn), `cycle` (the chain comes back to a board on it) or `empty` (the board at
+ * the end of the chain has no theme).
  */
 export interface ThemeSource {
   id: string;
@@ -301,11 +337,13 @@ export interface ThemeSource {
   borrowed: boolean;
   /** `chain`/`cycle`: the board the source itself takes its theme from. */
   via?: string;
+  /** The boards the themes come through, the source first and the board holding them last. */
+  path: string[];
 }
 
 /** A library board as the using board sees it (L3). */
 export type LibraryState =
-  | { slug: string; name: string; state: 'ok'; design: BoardDesign }
+  | { slug: string; name: string; state: 'ok'; design: BoardDesign; cycle?: string[] }
   | { slug: string; name?: string; state: 'missing' | 'trashed' | 'corrupt' | 'unreachable' | 'loading' };
 
 /** A master reference as written: `name` or `<library-slug>/name` (L2). */
@@ -359,6 +397,77 @@ export function libraryRefs(elements: readonly DesignElementLike[], self: string
     }
   }
   return out;
+}
+
+/**
+ * The library slugs a board reaches AS A LIBRARY (atomik zincir): what its theme and master cards
+ * name (a theme source, a `<dc-use master="lib/x">` inside a master). Its instances are its own
+ * page's business; a board using it never draws them.
+ */
+export function definitionRefs(elements: readonly DesignElementLike[], self: string | null = null): Set<string> {
+  return libraryRefs(elements.filter((el) => { const r = designRoleOf(el); return r === 'theme' || r === 'master'; }), self);
+}
+
+/** One library board as read, before it is linked: its design elements, or why it cannot be drawn. */
+export type RawLibrary =
+  | { slug: string; name: string; state: 'ok'; elements: readonly DesignElementLike[] }
+  | { slug: string; name?: string; state: 'missing' | 'trashed' | 'corrupt' | 'unreachable' | 'loading' };
+
+/**
+ * Atomik zincir: every library a board reaches, at any depth (Tokens -> Atoms -> Molecules ->
+ * Organisms -> a screen), FLAT by slug, each one's design built with its own libraries linked.
+ * `top`: the slugs the board itself names; `raw`: what was read (a slug not in it is `loading`).
+ * A board met again on the way down is not followed (a cycle: the expansion's name check and the
+ * theme chain report it); the depth is never capped, only cycles stop it. Pure.
+ */
+export function linkLibraries(raw: ReadonlyMap<string, RawLibrary>, top: Iterable<string>, self: string | null): Map<string, LibraryState> {
+  const done = new Map<string, LibraryState>();
+  const build = (slug: string, path: ReadonlySet<string>): { state: LibraryState; cut: boolean } => {
+    const hit = done.get(slug);
+    if (hit) return { state: hit, cut: false };
+    const r = raw.get(slug);
+    if (!r) return { state: { slug, state: 'loading' }, cut: false };
+    if (r.state !== 'ok') return { state: r.name !== undefined ? { slug, name: r.name, state: r.state } : { slug, state: r.state }, cut: false };
+    const inner = new Set([...path, slug]);
+    const sub = new Map<string, LibraryState>();
+    const back: string[] = [];
+    let cut = false;
+    for (const ref of definitionRefs(r.elements, slug)) {
+      if (inner.has(ref)) { back.push(ref); cut = true; continue; }
+      const b = build(ref, inner);
+      cut ||= b.cut;
+      sub.set(ref, b.state);
+    }
+    const state: LibraryState = { slug, name: r.name, state: 'ok', design: boardDesignOf(r.elements, sub, slug), ...(back.length ? { cycle: back } : {}) };
+    // A design built with a board cut off (a cycle on this path) is not reused on another path.
+    if (!cut) done.set(slug, state);
+    return { state, cut };
+  };
+  const out = new Map<string, LibraryState>();
+  const root = new Set(self ? [self] : []);
+  const visit = (states: Iterable<LibraryState>) => {
+    for (const s of states) {
+      if (s.slug === self || out.has(s.slug)) continue;
+      out.set(s.slug, s);
+      if (s.state === 'ok') visit(s.design.libraries.values());
+    }
+  };
+  visit([...new Set(top)].filter((s) => s !== self).map((s) => build(s, root).state));
+  return out;
+}
+
+/** The slugs `linkLibraries` will want read next: every one reached from what `raw` holds, not read yet. */
+export function unreadLibraries(raw: ReadonlyMap<string, RawLibrary>, top: Iterable<string>, self: string | null): string[] {
+  const want = new Set<string>();
+  const todo = [...top];
+  while (todo.length) {
+    const s = todo.pop()!;
+    if (s === self || want.has(s)) continue;
+    want.add(s);
+    const r = raw.get(s);
+    if (r?.state === 'ok') todo.push(...definitionRefs(r.elements, s));
+  }
+  return [...want].filter((s) => !raw.has(s)).sort();
 }
 
 function payloadOf(el: DesignElementLike): Record<string, unknown> | null {
@@ -465,19 +574,21 @@ export function boardDesignOf(elements: readonly DesignElementLike[], libs?: Rea
 }
 
 /**
- * T1/T3: a theme source card's state against the loaded libraries. One level, as masters (D6): a
- * source that takes its own theme from another board is refused here (a chain, or a cycle when
- * it points back), never followed. Every state but `ok` leaves the board on its own themes, with
- * a problem saying why; nothing is ever locked.
+ * T1/T3: a theme source's state against the loaded libraries. A source that takes its own themes
+ * from another board is FOLLOWED (atomik zincir: tokens -> atoms -> molecules -> screens): the
+ * source's design was built with its own libraries, so a borrowed source already holds the themes
+ * at the end of the chain. A chain that comes back to a board on it is a cycle, refused with a
+ * problem. Every state but `ok` leaves the board on its own themes, with a problem saying why;
+ * nothing is ever locked.
  */
 function themeSourceOf(
   src: { id: string; slug: string; name: string }, libs: ReadonlyMap<string, LibraryState> | null, self: string | null, hasLocal: boolean, problems: DesignProblem[],
 ): ThemeSource {
-  const base = { id: src.id, slug: src.slug, name: src.slug, borrowed: false };
+  const base = { id: src.id, slug: src.slug, name: src.slug, borrowed: false, path: [src.slug] };
   const fallsBack = hasLocal ? 'this board\'s own themes are used meanwhile' : 'preset tokens are used meanwhile';
   const say = (code: string, message: string) => problems.push({ code, message: `${message}; ${fallsBack}`, ids: [src.id] });
   if (src.slug === self) {
-    say('theme-source-self', `the theme source card names this board itself (${src.slug})`);
+    say('theme-source-self', `the theme source names this board itself (${src.slug})`);
     return { ...base, state: 'self' };
   }
   if (!libs) return { ...base, state: 'unloaded' };
@@ -491,18 +602,26 @@ function themeSourceOf(
   }
   const theirs = L.design.themeSource;
   if (theirs) {
-    const cycle = self !== null && theirs.slug === self;
+    const path = [src.slug, ...theirs.path];
+    if (theirs.borrowed && !(self !== null && path.includes(self))) return { ...base, name, state: 'ok', borrowed: true, path, ...(hasLocal ? shadowed(problems, src, name) : {}) };
+    if (theirs.state === 'loading') return { ...base, name, state: 'loading', path };
+    const cycle = (self !== null && path.includes(self)) || theirs.state === 'cycle' || theirs.state === 'self';
     say(cycle ? 'theme-source-cycle' : 'theme-source-chain', cycle
-      ? `theme source board '${name}' (${src.slug}) takes its theme from this board: a cycle. Keep the theme on one board and point the other at it`
-      : `theme source board '${name}' (${src.slug}) takes its own theme from '${theirs.slug}': point this board at '${theirs.slug}' instead (a source is never followed further)`);
-    return { ...base, name, state: cycle ? 'cycle' : 'chain', via: theirs.slug };
+      ? `theme source board '${name}' (${src.slug}) leads back round a cycle (${[self ?? 'this board', ...path].join(' -> ')}): keep the themes on one board and point the others at it`
+      : `theme source board '${name}' (${src.slug}) takes its themes from '${theirs.slug}', which cannot be drawn (${theirs.state})`);
+    return { ...base, name, state: cycle ? 'cycle' : 'chain', via: theirs.slug, path };
   }
   if (L.design.themes.size === 0) {
     say('theme-source-empty', `theme source board '${name}' (${src.slug}) has no theme yet`);
     return { ...base, name, state: 'empty' };
   }
-  if (hasLocal) problems.push({ code: 'theme-shadowed', message: `this board's own theme cards are not used: its themes come from '${name}' (${src.slug}); remove them when you no longer need them`, ids: [src.id] });
-  return { ...base, name, state: 'ok', borrowed: true };
+  return { ...base, name, state: 'ok', borrowed: true, ...(hasLocal ? shadowed(problems, src, name) : {}) };
+}
+
+/** A board with its own theme cards AND a working source: they are kept, not used (a problem says so). */
+function shadowed(problems: DesignProblem[], src: { id: string; slug: string }, name: string): Record<string, never> {
+  problems.push({ code: 'theme-shadowed', message: `this board's own theme cards are not used: its themes come from '${name}' (${src.slug}); remove them when you no longer need them`, ids: [src.id] });
+  return {};
 }
 
 // ─── themes (C3) ───────────────────────────────────────────────────────────
@@ -762,7 +881,7 @@ type Resolved = { entry: MasterEntry; scope: string | null; key: string } | { bo
 
 /**
  * L4: where a name resolves. Home scope: a bare name is this board's, `lib/x` the library's.
- * Inside a library: a bare name is that library's; another library's name is refused (D6).
+ * Inside a library: a bare name is that library's, `x/y` names library x (atomik zincir).
  */
 function resolveMaster(ctx: ExpandCtx, scope: string | null, ref: MasterRef, top: boolean): Resolved {
   const self = ctx.design.self;
@@ -773,11 +892,10 @@ function resolveMaster(ctx: ExpandCtx, scope: string | null, ref: MasterRef, top
     if (top) ctx.top = { code, master: ref.master, ...(lib ?? scope ? { lib: (lib ?? scope)! } : {}) };
     return { box };
   };
-  if (scope !== null && lib !== undefined) {
-    pushProblem(ctx, { code: 'library-chain', message: `a master of library '${scope}' uses '${lib}/${ref.master}': a library master cannot use another library` });
-    return { box: missingBox(`a library master cannot use another library: ${lib}/${ref.master}`) };
-  }
-  const target = lib ?? scope;
+  // Atomik zincir: a library master may use another library's (molecules use atoms). Every
+  // library the board reaches, at any depth, is in its flat `libraries`; a name that comes back to
+  // this board draws this board's master, and a master cycle is stopped by name below.
+  const target = scope !== null && lib !== undefined && lib === self ? null : lib ?? scope;
   if (target === null) {
     const entry = ctx.design.masters.get(ref.master);
     if (!entry) return issue('unknown-master', { code: 'unknown-master', message: `no master named '${ref.master}' on this board` }, missingBox(`unknown master: ${ref.master}`));
@@ -1314,15 +1432,30 @@ export function sameMasterDefinition(a: MasterEntry, b: MasterEntry): boolean {
   return def(a) === def(b);
 }
 
-/** Every master reaching any of `seeds` (them included), through any depth of nesting on this board. Keys are home keys. */
+/**
+ * Every master reaching any of `seeds` (them included), through any depth of nesting on this
+ * board AND through its loaded libraries (atomik zincir: an atom reaches the molecule nesting it,
+ * the organism nesting that, and the screen's instance of the organism). Keys are home keys.
+ */
 export function mastersReaching(design: BoardDesign, seeds: Iterable<string>): Set<string> {
   const users = new Map<string, Set<string>>();
+  const edge = (c: string, u: string) => { let s = users.get(c); if (!s) users.set(c, (s = new Set())); s.add(u); };
   for (const [n, e] of design.masters) {
     for (const raw of directUses(e.html)) {
       const r = parseRef(raw);
-      if (!r) continue;
-      const c = homeKey(design, r);
-      users.set(c, new Set([...(users.get(c) ?? []), n]));
+      if (r) edge(homeKey(design, r), n);
+    }
+  }
+  for (const [slug, L] of design.libraries) {
+    if (L.state !== 'ok') continue;
+    for (const [n, e] of L.design.masters) {
+      for (const raw of directUses(e.html)) {
+        const r = parseRef(raw);
+        if (!r) continue;
+        // Inside library `slug`: a bare name is its own; `x/y` names library x (or this board).
+        const lib = r.lib === undefined || r.lib === slug ? slug : r.lib;
+        edge(lib === design.self ? r.master : `${lib}/${r.master}`, `${slug}/${n}`);
+      }
     }
   }
   const out = new Set(seeds);
@@ -1380,13 +1513,14 @@ export function affectedBy(design: BoardDesign, change: DesignChange): string[] 
  * then a theme or shared-CSS change reaches every card drawn in it, as a local change would.
  */
 export function affectedByLibrary(design: BoardDesign, lib: string, change: DesignChange): string[] {
-  const sourced = design.themeSource?.borrowed === true && design.themeSource.slug === lib;
+  // Atomik zincir: a board anywhere down this board's theme chain is its theme source too.
+  const sourced = design.themeSource?.borrowed === true && design.themeSource.path.includes(lib);
   if (sourced && !('master' in change)) return affectedBy(design, change);
   if ('theme' in change) return [];
   const L = design.libraries.get(lib);
   const libDesign = L?.state === 'ok' ? L.design : null;
   let names: Set<string>;
-  if ('master' in change) names = libDesign ? mastersReaching(libDesign, [change.master]) : new Set([change.master]);
+  if ('master' in change) names = libDesign ? new Set([...mastersReaching(libDesign, [change.master])].filter((n) => !n.includes('/'))) : new Set([change.master]);
   else names = new Set(libDesign ? libDesign.masters.keys() : []);
   const seeds = [...names].map((n) => `${lib}/${n}`);
   if (seeds.length === 0) return [];
@@ -1402,7 +1536,7 @@ export function libraryUsage(design: BoardDesign): Map<string, string[]> {
   const out = new Map<string, string[]>();
   const per = new Map<string, Set<string>>();
   const memo = new Map<string, Set<string>>();
-  // The library refs a home master reaches, through home nesting only (one level, D6).
+  // The library refs a home master reaches, through home nesting (a library's own refs count for its own users).
   const refsOf = (name: string, seen: Set<string>): Set<string> => {
     const hit = memo.get(name);
     if (hit) return hit;
@@ -1513,6 +1647,13 @@ function missingStateSelectors(master: DesignMaster, html: string): string[] {
 export function problemsOf(design: BoardDesign, fallback?: { scheme: 'light' | 'dark'; tokens: Record<string, string> }): DesignProblem[] {
   const out: DesignProblem[] = [...design.problems];
   const add = (p: DesignProblem) => { if (!out.some((q) => q.code === p.code && q.message === p.message)) out.push(p); };
+  // Atomik zincir: a library chain that comes back to a board on it (never followed twice).
+  for (const L of design.libraries.values()) {
+    if (L.state !== 'ok' || !L.cycle?.length) continue;
+    for (const back of L.cycle) {
+      add({ code: 'library-cycle', message: `library '${L.name}' (${L.slug}) uses '${back}', which already uses it: a cycle. A library chain goes one way (tokens -> atoms -> molecules -> organisms -> screens); move the shared part down the chain` });
+    }
+  }
   // T1: borrowed themes and shared CSS are linted on their own board, not on every user.
   const borrowed = design.themeSource?.borrowed === true;
   if (!borrowed) for (const [name, t] of design.themes) for (const p of resolveTheme(design, name, fallback).problems) add({ ...p, ids: [t.id] });

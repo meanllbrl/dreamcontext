@@ -2,7 +2,7 @@ import { listComments, type BoardComment, type CommentBy } from './comments.js';
 import { boardFileRelPath } from './files.js';
 import { readWhiteboard } from './store.js';
 import { cleanName } from './text-guard.js';
-import { DESIGN_POINTER, boardDesignOf, designRoleOf, directUses, isDesignBoard, libraryName, masterEntryOf, parseRef, resolveTheme, useKey, type BoardDesign, type DesignUse } from './design.js';
+import { DESIGN_POINTER, boardDesignOf, designElementsOf, designRoleOf, directUses, isDesignBoard, libraryName, masterEntryOf, parseRef, resolveTheme, useKey, type BoardDesign, type DesignUse } from './design.js';
 import { loadLibraries } from './design-libraries.js';
 
 export { DESIGN_POINTER };
@@ -91,14 +91,16 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
   const picked = all.filter((c) => want.has(c.id));
   const unknown = [...want].filter((id) => !n.has(id));
   let elements: El[] = [];
+  let frontmatter: Record<string, unknown> = {};
   let marked = false;
   try {
     const { board } = readWhiteboard(root, slug);
     elements = board.elements as unknown as El[];
+    frontmatter = board.frontmatter;
     marked = isDesignBoard(board.frontmatter);
   } catch { /* comments without a readable board */ }
   let design: BoardDesign | null = null;
-  const designOf = () => (design ??= boardDesignOf(elements as never, loadLibraries(root, elements as never, slug), slug));
+  const designOf = () => { const els = designElementsOf({ elements: elements as never, frontmatter }); return (design ??= boardDesignOf(els, loadLibraries(root, els, slug), slug)); };
   const byId = new Map(elements.map((e) => [e.id, e]));
   const onOf = (c: BoardComment): AskOn | null => {
     const el = c.elementId ? byId.get(c.elementId) : undefined;

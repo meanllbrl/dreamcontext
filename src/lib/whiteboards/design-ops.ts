@@ -14,6 +14,9 @@ import {
   affectedBy,
   boardDesignOf,
   cleanUx,
+  designElementsOf,
+  themeFromOf,
+  THEME_FROM_KEY,
   designFieldsProblem,
   designRoleOf,
   directUses,
@@ -74,7 +77,7 @@ export const notDesignBoard = (slug: string): string =>
 export const PRESET_FALLBACK = { scheme: 'light' as const, tokens: presetTokens('light') };
 
 export function designOf(board: Whiteboard): BoardDesign {
-  return boardDesignOf(board.elements);
+  return boardDesignOf(designElementsOf(board));
 }
 
 /** The board's problems; pass the design with its libraries loaded to include theirs (L4). */
@@ -361,35 +364,42 @@ export function setTokens(board: Whiteboard, name: string | undefined, pairs: re
   return { id: entry.id, theme: target, missingBase };
 }
 
-// ─── theme source (T1) ──────────────────────────────────────────────────────
+// ─── theme source (T1, atomik zincir) ───────────────────────────────────────
 
-/** The label a theme source card carries (its name; the board it names is `from`). */
+/** The label an older theme source CARD carries (its name; the board it names is `from`). */
 export const THEME_SOURCE_NAME = 'source';
 
 export interface ThemeSourcePlan {
   from: string;
-  /** Why it cannot be set (self, a source that cannot be drawn, a chain or a cycle). Empty = it can. */
+  /** Why it cannot be set (self, a source that cannot be drawn, a cycle). Empty = it can. */
   refused: string[];
   /** This board's own themes, kept but not used while the source is set, each with the token keys that differ from the source's namesake. */
   shadowed: { name: string; differs: string[]; inSource: boolean }[];
+  /** The boards the themes will come through, the source first (a chain is followed). */
+  path: string[];
 }
 
 /**
- * T1's check, pure: may `self` take its themes from `from` (as `library` is loaded)? One level,
- * as masters (D6): a source that takes its own themes from a board is refused (a cycle when that
- * board is `self`). Writes nothing.
+ * T1's check, pure: may `self` take its themes from `from` (as `library` is loaded, its own
+ * libraries linked)? A source that takes its themes from another board is FOLLOWED (atomik
+ * zincir); a chain that comes back to `self` is a cycle and refused, and so is a source whose own
+ * chain cannot be drawn. Writes nothing.
  */
 export function themeSourcePlan(board: Whiteboard, self: string, from: string, library: LibraryState): ThemeSourcePlan {
   const refused: string[] = [];
   const name = library.name ?? from;
+  let path = [from];
   if (from === self) refused.push(`a board cannot take its themes from itself (${from})`);
   else if (library.state !== 'ok') {
     refused.push(library.state === 'trashed' ? `board '${name}' (${from}) is in the trash: restore it first` : library.state === 'corrupt' ? `board '${name}' (${from}) does not parse` : `no board '${from}' (dreamcontext whiteboard list)`);
   } else if (library.design.themeSource) {
-    const via = library.design.themeSource.slug;
-    refused.push(via === self
-      ? `'${name}' (${from}) takes its themes from this board: that would be a cycle. Keep the themes on one board and point the other at it`
-      : `'${name}' (${from}) takes its own themes from '${via}': point this board at '${via}' instead (a theme source is never followed further)`);
+    const theirs = library.design.themeSource;
+    path = [from, ...theirs.path];
+    if (path.includes(self)) {
+      refused.push(`'${name}' (${from}) takes its themes ${theirs.slug === self ? 'from this board' : `through ${path.slice(1, path.indexOf(self)).join(' -> ')} from this board`}: that would be a cycle. Keep the themes on one board and point the others at it`);
+    } else if (!theirs.borrowed) {
+      refused.push(`'${name}' (${from}) takes its themes from '${theirs.slug}', which cannot be drawn (${theirs.state}): fix that board first, or point this one at the board holding the themes`);
+    }
   } else if (library.design.themes.size === 0) {
     refused.push(`'${name}' (${from}) has no theme yet (dreamcontext whiteboard design theme ${from} <name> --file …)`);
   }
@@ -402,42 +412,64 @@ export function themeSourcePlan(board: Whiteboard, self: string, from: string, l
     const differs = o ? [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).sort() : [];
     return { name: t.theme.name, differs, inSource: !!o };
   });
-  return { from, refused, shadowed };
+  return { from, refused, shadowed, path };
+}
+
+/** The generated "how this board works" note, as `design init` wrote it (either language), untouched. */
+function isStockNote(e: WhiteboardElement): boolean {
+  const dc = widgetPayloadOf(e);
+  if (dc?.kind !== 'note' || dc.tag !== 'theme') return false;
+  return (['en', 'tr'] as const).some((l) => { const n = howItWorksNote(l); return dc.title === n.title && dc.markdown === n.markdown; });
 }
 
 /**
- * T1's write (the board's lock): the board's one theme source card names `from` (an existing one
- * is re-pointed in place). The board's own theme cards stay as they are, unused while it is set.
+ * The theme section a board with a theme source no longer needs (atomik zincir): every theme
+ * source CARD (what it said now lives in the frontmatter), the stock "how this board works" note
+ * (only when nobody edited it), and the section's title once nothing else is in it. The board's
+ * own theme cards (real tokens) and anything else someone placed there are never touched.
+ * Returns the ids it removed.
  */
-export function setThemeSource(board: Whiteboard, plan: ThemeSourcePlan, lang?: 'en' | 'tr'): { id: string; created: boolean; changed: boolean } {
-  if (plan.refused.length) throw new WhiteboardValidationError(`theme-source refused:\n- ${plan.refused.join('\n- ')}`);
-  const theme: DesignTheme = { name: THEME_SOURCE_NAME, tokens: {}, from: plan.from };
-  check({ theme });
-  const cur = designOf(board).themeSource;
-  if (cur) {
-    // Every source card (a twin included) names the new board, so no stale twin is left behind.
-    let changed = false;
-    for (const e of liveElements(board.elements)) {
-      if (designRoleOf(e) !== 'theme') continue;
-      const t = (e.customData as { dc: { theme: DesignTheme } }).dc.theme;
-      if (typeof t.from !== 'string' || t.from === plan.from) continue;
-      replaceAt(board, e.id, (el, dc) => withDc(el, { ...dc, theme: { ...(dc.theme as DesignTheme), from: plan.from } }));
-      changed = true;
-    }
-    return { id: cur.id, created: false, changed };
+export function tidyThemeSection(board: Whiteboard): string[] {
+  const drop = new Set<string>();
+  for (const e of liveElements(board.elements)) {
+    if (designRoleOf(e) === 'theme' && typeof (e.customData as { dc: { theme: DesignTheme } }).dc.theme.from === 'string') drop.add(e.id);
+    else if (isStockNote(e)) drop.add(e.id);
   }
-  ensureSection(board, 'theme', sectionTitle(board.elements, 'theme', lang));
-  const pos = placeInSection(board, 'theme', THEME_BOX);
-  const el = pushCard(board, { html: '', theme, tag: 'theme', title: 'Theme source' }, { ...pos, ...THEME_BOX });
-  return { id: el.id, created: true, changed: true };
+  const rest = taggedLive(board.elements, 'theme').filter((e) => !drop.has(e.id));
+  if (rest.length && rest.every((e) => e.type === 'text' && !widgetPayloadOf(e))) for (const e of rest) drop.add(e.id);
+  if (!drop.size) return [];
+  board.elements = board.elements.map((e) => (drop.has(e.id) && e.isDeleted !== true ? tombstone(e) : e));
+  return [...drop];
 }
 
 /**
- * T1's undo (the board's lock): every theme source card goes. A board left with no theme of its
- * own gets a copy of the source's themes (`copy`, the loaded source's design), so it never loses
- * its look; one with its own themes draws them again. Returns the removed and added card ids.
+ * T1's write (the board's lock): the board's frontmatter names `from` (`theme-from`); nothing is
+ * drawn for it on the canvas (the app names the source in the board's header). An older theme
+ * source card and the theme section it opened are tidied away ({@link tidyThemeSection}). The
+ * board's own theme cards stay as they are, unused while it is set.
  */
-export function clearThemeSource(board: Whiteboard, copy: BoardDesign | null, lang?: 'en' | 'tr'): { removed: string[]; copied: string[] } {
+export function setThemeSource(board: Whiteboard, plan: ThemeSourcePlan): { changed: boolean; previous: string | null; tidied: string[] } {
+  if (plan.refused.length) throw new WhiteboardValidationError(`theme-source refused:\n- ${plan.refused.join('\n- ')}`);
+  check({ theme: { name: THEME_SOURCE_NAME, tokens: {}, from: plan.from } });
+  const previous = themeFromOf(board.frontmatter);
+  if (previous !== plan.from) board.frontmatter = { ...board.frontmatter, [THEME_FROM_KEY]: plan.from };
+  const tidied = tidyThemeSection(board);
+  return { changed: previous !== plan.from || tidied.length > 0, previous, tidied };
+}
+
+/**
+ * T1's undo (the board's lock): the frontmatter source and every older source card go. A board
+ * left with no theme of its own gets a copy of the source's themes (`copy`, the loaded source's
+ * design), so it never loses its look; one with its own themes draws them again. Returns the
+ * removed card ids, the added ones and whether the frontmatter named a source.
+ */
+export function clearThemeSource(board: Whiteboard, copy: BoardDesign | null, lang?: 'en' | 'tr'): { removed: string[]; copied: string[]; cleared: boolean } {
+  const cleared = THEME_FROM_KEY in board.frontmatter;
+  if (cleared) {
+    const fm = { ...board.frontmatter };
+    delete fm[THEME_FROM_KEY];
+    board.frontmatter = fm;
+  }
   const removed: string[] = [];
   board.elements = board.elements.map((e) => {
     if (e.isDeleted === true || designRoleOf(e) !== 'theme') return e;
@@ -447,14 +479,14 @@ export function clearThemeSource(board: Whiteboard, copy: BoardDesign | null, la
     return tombstone(e);
   });
   const copied: string[] = [];
-  if (removed.length && copy && designOf(board).themes.size === 0) {
+  if ((cleared || removed.length) && copy && designOf(board).themes.size === 0) {
     for (const t of copy.themes.values()) {
       const theme = { ...t.theme, tokens: { ...t.theme.tokens } };
       delete theme.from;
       copied.push(upsertTheme(board, theme, t.theme.name === copy.defaultTheme ? copy.css || undefined : undefined, lang).id);
     }
   }
-  return { removed, copied };
+  return { removed, copied, cleared };
 }
 
 // ─── masters ────────────────────────────────────────────────────────────────
@@ -605,7 +637,8 @@ export interface InitResult {
 
 /**
  * `design init` (C8, C11): the mark, the five sections, the themes, the "how this board works"
- * note and (starter) every preset frame and atom. Idempotent: a re-run only fills what is missing,
+ * note and (starter) every preset frame and atom. A board taking its themes from another board
+ * (frontmatter `theme-from`) gets neither themes nor the note: no theme section at all. Idempotent: a re-run only fills what is missing,
  * never overwrites a master or a theme; nothing missing = the board's bytes do not change.
  */
 export function initDesign(board: Whiteboard, opts: InitOptions): InitResult {
@@ -644,12 +677,14 @@ export function initDesign(board: Whiteboard, opts: InitOptions): InitResult {
     design = designOf(board);
   }
 
+  // Atomik zincir: the note explains the board system once, on the board holding the themes; a
+  // board taking its themes from another gets no theme section at all.
   const note = howItWorksNote(opts.lang);
   const hasNote = liveElements(board.elements).some((e) => {
     const dc = widgetPayloadOf(e);
     return dc?.kind === 'note' && dc.tag === 'theme' && dc.title === note.title;
   });
-  if (!hasNote) {
+  if (!hasNote && !design.themeSource) {
     const size = { w: 560, h: 300 };
     const pos = placeInSection(board, 'theme', size);
     const [index] = nextIndices(board.elements, 1);
@@ -714,7 +749,7 @@ export interface RelinkPlan {
   lib: string;
   /** The named masters and every master they reach on the board, each against the library's namesake. */
   closure: { name: string; class: RelinkClass }[];
-  /** Why the run cannot go ahead (a conflict, a name that is not on the board, another library, D6). Empty = it can. */
+  /** Why the run cannot go ahead (a conflict, a name that is not on the board, a library cycle). Empty = it can. */
   refused: string[];
   /** Instances on the board that will draw from the library (`use.lib` set). */
   instances: string[];
@@ -726,7 +761,7 @@ export interface RelinkPlan {
  * D15's comparison, pure: the closure of `names` on `board`, each master classed absent / equal /
  * conflict against `library`, and what re-pointing the board would change. Writes nothing.
  */
-export function relinkPlan(board: Whiteboard, self: string, names: readonly string[], lib: string, library: BoardDesign): RelinkPlan {
+export function relinkPlan(board: Whiteboard, self: string, names: readonly string[], lib: string, library: BoardDesign, cycling?: ReadonlySet<string>): RelinkPlan {
   const design = boardDesignOf(board.elements, null, self);
   const refused: string[] = [];
   if (lib === self) refused.push(`a board cannot be its own library (${lib})`);
@@ -741,8 +776,10 @@ export function relinkPlan(board: Whiteboard, self: string, names: readonly stri
     for (const raw of directUses(entry.html)) {
       const r = parseRef(raw);
       if (!r) continue;
+      // Atomik zincir: a library master may use another library's, unless that library already
+      // uses `lib` (a cycle: a chain goes one way).
       if (r.lib && r.lib !== self && r.lib !== lib) {
-        refused.push(`master '${name}' uses '${raw}' from another library: a library master cannot use another library (D6)`);
+        if (cycling?.has(r.lib)) refused.push(`master '${name}' uses '${raw}', and '${r.lib}' already uses ${lib}: that would be a library cycle (a chain goes one way)`);
         continue;
       }
       if (!r.lib || r.lib === self) queue.push(r.master);

@@ -1,4 +1,4 @@
-import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, isDesignBoard, libraryUsage } from './design.js';
+import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, designElementsOf, isDesignBoard, libraryUsage } from './design.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -281,7 +281,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     try {
       const board = parseWhiteboard(readFileSync(file, 'utf-8'));
       // D14: the library masters this board's instances draw, read in the same parse.
-      const design = boardDesignOf(board.elements, null, slug);
+      const design = boardDesignOf(designElementsOf(board), null, slug);
       designRefs = Object.fromEntries(libraryUsage(design));
       // T1: the board its themes come from, and how many of its cards draw in them.
       if (design.themeSource && design.themeSource.slug !== slug) themeFrom = { slug: design.themeSource.slug, cards: design.masters.size + design.uses.length + 1 };
