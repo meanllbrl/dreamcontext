@@ -53,6 +53,59 @@ describe('move core (unit)', () => {
     const both = shiftMoves(els, { below: 100, dy: 50, rightOf: 300, dx: 20 });
     expect(both).toEqual([{ id: 'on', dx: 0, dy: 50 }, { id: 'below', dx: 20, dy: 50 }, { id: 'right', dx: 20, dy: 0 }]);
   });
+
+  it('a moved frame carries its children once; a child the batch names keeps its own move', () => {
+    const els = [
+      el('f', 0, 100, { type: 'frame', width: 400, height: 400 }),
+      el('k1', 10, 50, { frameId: 'f' }),
+      el('k2', 10, 300, { frameId: 'f' }),
+      el('kt', 20, 310, { type: 'text', containerId: 'k2' }),
+      el('k3', 10, 400, { frameId: 'f' }),
+    ];
+    const r = moveElements(els, [{ id: 'f', dx: 0, dy: 100 }, { id: 'k3', dx: 5, dy: 0 }]);
+    const by = new Map(r.elements.map((e) => [e.id, e]));
+    expect(by.get('k1')!.y).toBe(150);
+    expect(by.get('k2')!.y).toBe(400);
+    expect(by.get('kt')!.y).toBe(410);
+    expect([by.get('k3')!.x, by.get('k3')!.y]).toEqual([15, 400]);
+    // shift: the frame is below the line, so every child rides with it (k1 sits above the line),
+    // and no child is listed on its own (it would move twice).
+    const sh = shiftMoves(els, { below: 100, dy: 50 });
+    expect(sh).toEqual([{ id: 'f', dx: 0, dy: 50 }]);
+    const after = new Map(moveElements(els, sh).elements.map((e) => [e.id, e]));
+    expect(['f', 'k1', 'k2', 'kt', 'k3'].map((id) => after.get(id)!.y)).toEqual([150, 100, 350, 360, 450]);
+  });
+
+  it('an arrow bound to moved elements follows them: whole when both ends move alike, else by its ends', () => {
+    const arrow = (id: string, x: number, y: number, pts: number[][], s?: string, e?: string) => el(id, x, y, {
+      type: 'arrow', points: pts, width: 0, height: 0,
+      ...(s ? { startBinding: { elementId: s, focus: 0, gap: 1 } } : {}),
+      ...(e ? { endBinding: { elementId: e, focus: 0, gap: 1 } } : {}),
+    } as Partial<WhiteboardElement>);
+    const els = [
+      el('a', 0, 0), el('b', 0, 300), el('c', 300, 300),
+      arrow('ab', 50, 50, [[0, 0], [0, 250]], 'a', 'b'),
+      arrow('bc', 100, 325, [[0, 0], [100, 10], [200, 0]], 'b', 'c'),
+      arrow('free', 500, 500, [[0, 0], [10, 10]]),
+    ];
+    // b moves down 100: ab's end stretches, bc's start moves (its middle and end points stay put).
+    const r = moveElements(els, [{ id: 'b', dx: 0, dy: 100 }]);
+    const by = new Map(r.elements.map((x) => [x.id, x]));
+    expect([by.get('ab')!.x, by.get('ab')!.y, by.get('ab')!.points]).toEqual([50, 50, [[0, 0], [0, 350]]]);
+    expect(by.get('ab')!.height).toBe(350);
+    expect([by.get('bc')!.x, by.get('bc')!.y, by.get('bc')!.points]).toEqual([100, 425, [[0, 0], [100, -90], [200, -100]]]);
+    expect(by.get('free')!.version).toBe(1);
+    expect(r.moved.sort()).toEqual(['ab', 'b', 'bc']);
+    // b and c move alike: bc moves whole, its shape unchanged.
+    const w = new Map(moveElements(els, [{ id: 'b', dx: 0, dy: 100 }, { id: 'c', dx: 0, dy: 100 }]).elements.map((x) => [x.id, x]));
+    expect([w.get('bc')!.y, w.get('bc')!.points]).toEqual([425, [[0, 0], [100, 10], [200, 0]]]);
+    // shift leaves bound arrows to their bindings: below 200 moves b and c, and bc moves whole once.
+    const sh = shiftMoves(els, { below: 200, dy: 100 });
+    expect(sh.map((m) => m.id)).toEqual(['b', 'c', 'free']); // free is unbound: its own rule
+    const s = new Map(moveElements(els, sh).elements.map((x) => [x.id, x]));
+    expect([s.get('bc')!.y, s.get('bc')!.points]).toEqual([425, [[0, 0], [100, 10], [200, 0]]]);
+    expect(s.get('ab')!.points).toEqual([[0, 0], [0, 350]]);
+  });
 });
 
 let project: string;

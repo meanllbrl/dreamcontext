@@ -2,9 +2,9 @@
  * `dreamcontext whiteboard design merge <board> <keep> <drop…>` (master-tekrar): fold repeated
  * masters into the one that stays. A preview by default; `--apply` writes, in this order, each
  * under its own lock: (1) the folded masters are copied to the archive board, (2) every other
- * board's uses are pointed at the kept master, (3) the home board's own uses are pointed and the
- * folded masters removed. A failure at any step leaves every use drawing something; a rerun
- * finishes the job.
+ * board's uses are pointed at the kept master, (3) the home board, in ONE write: the --auto-props
+ * fold of the kept master, its own uses pointed and the folded masters removed. A failure at any
+ * step leaves every use drawing something and the home board whole; a rerun finishes the job.
  */
 import type { Command } from 'commander';
 import { readFileSync } from 'node:fs';
@@ -198,23 +198,12 @@ export function registerDesignMerge(design: Command, h: DesignCliHelpers): void 
       // A new archive's slug is not known before it is made: a board agent (one board in scope) is refused here.
       h.assertBoardInScope(archive ?? `${slug}-${tr ? 'arsiv' : 'archive'}`);
       const keepMaster = fold ? fold.master : homeDesign.masters.get(keep)!.master;
-      // (0) --auto-props: the kept master takes its new props and variants first (its own
-      // instances draw the same: every new prop defaults to what it drew), so every later step
-      // points uses at variants that exist. Refused when the masters changed since the read.
-      if (fold) {
-        const f = fold;
-        const res0 = await mutateWhiteboard(root, slug, (board) => {
-          if (!isDesignBoard(board.frontmatter)) throw new WhiteboardValidationError(notDesignBoard(slug));
-          const now = boardDesignOf(board.elements, null, slug);
-          for (const n of [keep, ...drops]) {
-            const was = homeDesign.masters.get(n);
-            const is = now.masters.get(n);
-            if (!was || !is || !sameMasterDefinition(was, is)) throw new WhiteboardValidationError(`'${n}' changed on ${slug} since this merge read it; nothing was written. Run the merge again`);
-          }
-          upsertMaster(board, f.master, f.html);
-        });
-        h.noteOwnWrite(root, slug, res0, [homeDesign.masters.get(keep)!.id]);
-      }
+      // The home board is written ONCE, last (step 3): the --auto-props fold of <keep>, its own
+      // uses re-pointed and the folded masters removed, all in one callback under its lock. A
+      // failure before it (archive, another board) leaves the home board untouched. A failure after
+      // step 2 and before step 3 leaves other boards pointing at <keep> variants the fold has not
+      // added yet: they draw <keep>'s defaults (an unknown variant), never a missing box, and a
+      // rerun of the same merge adds them (the fold is deterministic) and finishes the job.
       // (1) The archive, before anything changes; a new one is marked so the next merge finds it.
       const archiveBoard = archive ?? createWhiteboard(root, newArchiveName, tr ? 'Birleştirilen masterlerin kopyaları' : 'Copies of merged masters', { design: true }).slug;
       h.assertBoardInScope(archiveBoard);
@@ -236,11 +225,23 @@ export function registerDesignMerge(design: Command, h: DesignCliHelpers): void 
         h.noteOwnWrite(root, b, res, ids);
         written[b] = ids;
       }
-      // (3) The home board: its own uses, then the folded masters leave unless something still draws them.
+      // (3) The home board, one write: --auto-props folds <keep> first (its own instances draw the
+      // same: every new prop defaults to what it drew; refused when a master changed since the
+      // read), then its own uses, then the folded masters leave unless something still draws them.
+      // Any refusal in here throws before the write: the home board stays as it was.
       let removed: string[] = [];
       const kept: string[] = [];
       const res = await mutateWhiteboard(root, slug, (board) => {
         if (!isDesignBoard(board.frontmatter)) throw new WhiteboardValidationError(notDesignBoard(slug));
+        if (fold) {
+          const read = boardDesignOf(board.elements, null, slug);
+          for (const n of [keep, ...drops]) {
+            const was = homeDesign.masters.get(n);
+            const is = read.masters.get(n);
+            if (!was || !is || !sameMasterDefinition(was, is)) throw new WhiteboardValidationError(`'${n}' changed on ${slug} since this merge read it; nothing was written on ${slug}. Run the merge again`);
+          }
+          upsertMaster(board, fold.master, fold.html);
+        }
         const now = boardDesignOf(board.elements, null, slug);
         const again = mergeRefusals(now, req);
         // A board that stopped parsing since the plan may draw a folded master: nothing leaves.
@@ -262,7 +263,7 @@ export function registerDesignMerge(design: Command, h: DesignCliHelpers): void 
           removed = drops.filter((d) => ids.includes(after.masters.get(d)?.id ?? ''));
         }
       });
-      h.noteOwnWrite(root, slug, res, written[slug] ?? []);
+      h.noteOwnWrite(root, slug, res, [...(fold ? [homeDesign.masters.get(keep)!.id] : []), ...(written[slug] ?? [])]);
       if (opts.json) {
         console.log(JSON.stringify({ ...summary, preview: false, archive: archiveBoard, archived, written, removed, kept }, null, 2));
         return;

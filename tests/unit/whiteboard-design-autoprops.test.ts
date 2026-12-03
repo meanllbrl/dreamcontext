@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createProgram } from '../../src/cli/program.js';
-import { createWhiteboard, readWhiteboard } from '../../src/lib/whiteboards/store.js';
+import { createWhiteboard, readWhiteboard, resolveWhiteboardPath } from '../../src/lib/whiteboards/store.js';
 import { designShotHooks } from '../../src/cli/commands/whiteboard-design.js';
 import { BoardShotError } from '../../src/lib/whiteboards/board-shots.js';
 import { boardDesignOf, expandUse, type BoardDesign, type DesignMaster, type MasterEntry } from '../../src/lib/whiteboards/design.js';
@@ -502,6 +502,31 @@ describe('design merge --auto-props (CLI)', () => {
     }
     expect(d1.masters.get('panel')!.html).toContain('master="lesson" variant="done"');
     expect(draws(d1, 'panel')).toBe(panelBefore);
+  });
+
+  it('--apply never leaves the home board half-written: a step after the fold fails and the kept master is unchanged', async () => {
+    const slug = await setup();
+    const { slug: arch } = createWhiteboard(root, 'Cal archive', '', { design: true });
+    await ok(['whiteboard', 'design', 'init', arch, '--preset', 'none']);
+    const homeFile = resolveWhiteboardPath(root, slug).file;
+    const before = readFileSync(homeFile, 'utf-8');
+    // The archive board cannot be written (its folder is read-only): step 1 fails after the fold.
+    const archDir = dirname(resolveWhiteboardPath(root, arch).file);
+    chmodSync(archDir, 0o555);
+    let r;
+    try {
+      r = await run(['whiteboard', 'design', 'merge', slug, 'lesson', 'lesson-done', 'lesson-late', '--auto-props', '--apply', '--archive', arch]);
+    } finally {
+      chmodSync(archDir, 0o755);
+    }
+    expect(r.code).toBe(1);
+    expect(readFileSync(homeFile, 'utf-8')).toBe(before);
+    const d = boardDesign(slug);
+    expect(d.masters.get('lesson')!.master.variants ?? {}).toEqual({});
+    expect(d.masters.has('lesson-done') && d.masters.has('lesson-late')).toBe(true);
+    // The same merge then runs whole once the archive can be written.
+    const ok2 = await json(['whiteboard', 'design', 'merge', slug, 'lesson', 'lesson-done', 'lesson-late', '--auto-props', '--apply', '--archive', arch]);
+    expect(ok2.removed.sort()).toEqual(['lesson-done', 'lesson-late']);
   });
 
   it('a board using this one as a library: its sheet reaches the fold\'s CSS guards', async () => {

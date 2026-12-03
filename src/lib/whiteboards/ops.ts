@@ -368,7 +368,13 @@ export function moveElements(
     const d = 'dx' in m ? { dx: m.dx, dy: m.dy } : { dx: m.x - num(el.x), dy: m.y - num(el.y) };
     delta.set(m.id, d);
   }
-  // Bound text follows its container (a label never splits from its box).
+  // A moved frame carries its children (a child the batch names keeps its own move: never twice).
+  for (const e of elements) {
+    if (e.isDeleted === true || delta.has(e.id)) continue;
+    const f = typeof e.frameId === 'string' ? delta.get(e.frameId) : undefined;
+    if (f) delta.set(e.id, f);
+  }
+  // Bound text follows its container (a label never splits from its box), frame children included.
   for (const e of elements) {
     if (e.isDeleted === true || delta.has(e.id)) continue;
     const c = typeof e.containerId === 'string' ? delta.get(e.containerId) : undefined;
@@ -383,24 +389,77 @@ export function moveElements(
     out[i] = bumpVersion({ ...el, x: num(el.x) + d.dx, y: num(el.y) + d.dy }, now);
     moved.push(id);
   }
+  // An arrow bound to a moved element keeps touching it: when both ends move by the same delta the
+  // arrow moves whole, else each bound end point moves by its element's delta. An arrow the batch
+  // moved itself (or that rode along) is left as moved.
+  const zero = { dx: 0, dy: 0 };
+  const endOf = (b: unknown) => {
+    const id = b && typeof b === 'object' ? (b as { elementId?: unknown }).elementId : undefined;
+    return typeof id === 'string' ? delta.get(id) : undefined;
+  };
+  for (let i = 0; i < out.length; i++) {
+    const a = out[i];
+    if (a.isDeleted === true || delta.has(a.id) || !Array.isArray(a.points) || a.points.length < 2) continue;
+    const ds = endOf(a.startBinding);
+    const de = endOf(a.endBinding);
+    if ((!ds || (ds.dx === 0 && ds.dy === 0)) && (!de || (de.dx === 0 && de.dy === 0))) continue;
+    if (ds && de && ds.dx === de.dx && ds.dy === de.dy) {
+      out[i] = bumpVersion({ ...a, x: num(a.x) + ds.dx, y: num(a.y) + ds.dy }, now);
+      moved.push(a.id);
+      continue;
+    }
+    const s = ds ?? zero;
+    const e = de ?? zero;
+    // The start point is the origin: move the origin by s and every other point back by s (they
+    // stay put), then the last point by e.
+    const pts = (a.points as unknown[]).map((p, k) => {
+      const [px, py] = [num((p as number[])[0]), num((p as number[])[1])];
+      return k === 0 ? [px, py] : [px - s.dx, py - s.dy];
+    });
+    const last = pts.length - 1;
+    pts[last] = [pts[last][0] + e.dx, pts[last][1] + e.dy];
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    out[i] = bumpVersion({
+      ...a, x: num(a.x) + s.dx, y: num(a.y) + s.dy, points: pts,
+      width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys),
+    }, now);
+    moved.push(a.id);
+  }
   return { elements: out, moved };
 }
 
 /**
  * The moves of a shift: every live element whose top is at or below `below` moves by `dy`; with
  * `rightOf`, every element whose left edge is at or right of it moves by `dx` (both given: an
- * element meeting either rule moves on the axis it met). Bound text is left to its container.
+ * element meeting either rule moves on the axis it met). Bound text is left to its container, a
+ * child of a moving frame to its frame (it moves with the frame, even when it sits above the line),
+ * and an arrow bound to an element to its bindings (its ends follow what they touch).
  */
 export function shiftMoves(
   elements: readonly WhiteboardElement[],
   opts: { below?: number; dy?: number; rightOf?: number; dx?: number },
 ): ElementMove[] {
-  const out: ElementMove[] = [];
-  for (const e of liveElements(elements)) {
-    if (typeof e.containerId === 'string' && e.containerId) continue;
+  const live = liveElements(elements);
+  const liveIds = new Set(live.map((e) => e.id));
+  const moveOf = (e: WhiteboardElement): ElementMove | null => {
     const dy = opts.below !== undefined && num(e.y) >= opts.below ? opts.dy ?? 0 : 0;
     const dx = opts.rightOf !== undefined && num(e.x) >= opts.rightOf ? opts.dx ?? 0 : 0;
-    if (dx !== 0 || dy !== 0) out.push({ id: e.id, dx, dy });
+    return dx !== 0 || dy !== 0 ? { id: e.id, dx, dy } : null;
+  };
+  const framesMoving = new Set<string>();
+  for (const e of live) if ((e.type === 'frame' || e.type === 'magicframe') && moveOf(e)) framesMoving.add(e.id);
+  const bound = (b: unknown) => {
+    const id = b && typeof b === 'object' ? (b as { elementId?: unknown }).elementId : undefined;
+    return typeof id === 'string' && liveIds.has(id);
+  };
+  const out: ElementMove[] = [];
+  for (const e of live) {
+    if (typeof e.containerId === 'string' && e.containerId) continue;
+    if (typeof e.frameId === 'string' && framesMoving.has(e.frameId)) continue;
+    if (Array.isArray(e.points) && (bound(e.startBinding) || bound(e.endBinding))) continue;
+    const m = moveOf(e);
+    if (m) out.push(m);
   }
   return out;
 }
