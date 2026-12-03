@@ -257,6 +257,27 @@ describe('the finding comes before the card (2026-12-02)', { timeout: 30_000 }, 
     expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask' && q.state === 'escalated')).toBe(true);
   });
 
+  it('a finding written only as THINKING is refused, and the refusal says it went into thinking (field 2026-12-03)', async () => {
+    const superThinks = (thinking: string) => handles.get(SUPER)!.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking }] } } as never);
+    // An earlier turn's thinking is never quoted in this turn's refusal.
+    superThinks('Old turn thought.');
+    handles.get(SUPER)!.observe({ type: 'result' });
+    const plain = await superAsk();
+    expect(plain.status).toBe(400);
+    expect(JSON.stringify(plain.json)).not.toContain('thinking only');
+    superThinks('Sağ panel şeridi için üç yöntem hazırladım ve önerim A.');
+    const thought = await superAsk();
+    expect(thought.status).toBe(400);
+    const body = JSON.stringify(thought.json);
+    expect(body).toContain('finding_missing');
+    expect(body).toContain('thinking only');
+    expect(body).toContain('Sağ panel şeridi için üç yöntem');
+    expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask')).toBe(false);
+    superSays(FINDING);
+    const ok = await superAsk();
+    expect(ok.status).toBe(200);
+  });
+
   it('a reply mark alone is no finding', async () => {
     superSays('<!-- re:abc123 -->');
     const bare = await superAsk();
@@ -267,6 +288,9 @@ describe('the finding comes before the card (2026-12-02)', { timeout: 30_000 }, 
     expect(findingFirstRefusal(null)).toBeNull();
     expect(findingFirstRefusal(true)).toBeNull();
     expect(findingFirstRefusal(false)).toBe(FINDING_FIRST_REFUSAL);
+    expect(findingFirstRefusal(true, 'thought')).toBeNull();
+    expect(findingFirstRefusal(false, 'A  long\nthought')).toMatch(/^This turn wrote thinking only, no text: "A long thought…".*he never sees thinking/);
+    expect(findingFirstRefusal(false, 'x')).toContain(FINDING_FIRST_REFUSAL);
     expect(FINDING_FIRST_REFUSAL).toMatch(/2-4 plain sentences/);
     expect(FINDING_FIRST_REFUSAL).toMatch(/Not the question, not its options, not that a card waits/);
     expect(FINDING_FIRST_REFUSAL).toMatch(/event turn/);

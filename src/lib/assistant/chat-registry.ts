@@ -567,6 +567,13 @@ export function ownerWaitAnswered(sessionId: string, kind: string, id: string): 
   return !!entries.get(sessionId)?.ownerAnswered?.includes(`${kind}:${id}`);
 }
 
+/** The newest thinking a chat's turn wrote (`turn` as in `textTurn`), head only. Never on the
+ *  entry: `getChat` clones go to windows, and thinking is never drawn. Field 2026-12-03 (Super
+ *  845e04d2, 17:55): the finding a card rests on went into thinking twice, the gate refused
+ *  rightly, and the agent, sure it had written it, asked again three times (`thoughtInTurn`). */
+const turnThoughts = new Map<string, { turn: number; text: string }>();
+const THOUGHT_CHARS = 160;
+
 /** His messages to a chat that arrived while it held no wait (head of each, when, newest last). */
 const unheard = new Map<string, Array<{ text: string; at: number }>>();
 const UNHEARD_MAX = 4;
@@ -692,6 +699,18 @@ function settle(sessionId: string, w: Waiter, r: WatchResult): void {
 }
 
 /** Pull the plain text out of an `assistant` frame's content blocks. */
+/** The thinking an `assistant` frame carries (its `thinking` blocks), trimmed; '' when none or
+ *  redacted (the CLI may send an empty thinking with only a signature). */
+export function assistantThinking(frame: Record<string, unknown>): string {
+  const msg = frame.message as { content?: unknown } | undefined;
+  if (!msg || !Array.isArray(msg.content)) return '';
+  return msg.content
+    .filter((b): b is { type: string; thinking: string } => !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'thinking' && typeof (b as { thinking?: unknown }).thinking === 'string')
+    .map((b) => b.thinking)
+    .join('\n')
+    .trim();
+}
+
 export function assistantText(frame: Record<string, unknown>): string {
   const msg = frame.message as { content?: unknown } | undefined;
   if (!msg || !Array.isArray(msg.content)) return '';
@@ -1048,6 +1067,8 @@ export function registerChat(init: {
       if (frame.type === 'assistant' && topLevel) {
         for (const id of blockIds(frame, 'tool_use')) openTools.add(id);
         syncTools();
+        const thought = assistantThinking(frame);
+        if (thought) turnThoughts.set(e.sessionId, { turn: e.lastTurn?.resultSeq ?? 0, text: thought.slice(0, THOUGHT_CHARS) });
         const text = assistantText(frame);
         if (text) {
           // The server's own run/secret card records (plan H1): keyed by this message's uuid.
@@ -1214,7 +1235,7 @@ export function registerChat(init: {
         // Only THIS entry's death drops its refs: an old child exiting after its successor
         // registered under the same id never deletes the successor's (F5).
         if (entries.get(init.sessionId) === e) {
-          entries.delete(init.sessionId); unheard.delete(init.sessionId); dropAllRefs(init.sessionId);
+          entries.delete(init.sessionId); unheard.delete(init.sessionId); turnThoughts.delete(init.sessionId); dropAllRefs(init.sessionId);
           for (const k of [...waitOrigins.keys()]) if (k.startsWith(`${init.sessionId}\n`)) waitOrigins.delete(k);
         }
       }, GONE_TTL_MS);
@@ -1255,6 +1276,18 @@ export function wroteInTurn(sessionId: string): boolean | null {
   const e = entries.get(sessionId);
   if (!e) return null;
   return e.textTurn !== undefined && e.textTurn === (e.lastTurn?.resultSeq ?? 0);
+}
+
+/**
+ * The head of the thinking this chat's running turn wrote, or null (none, or not held here).
+ * Lets the finding-first refusal say WHERE the finding went: a model sure it wrote it, when it
+ * only thought it, otherwise retries the same card (field 2026-12-03, three refusals in a row).
+ */
+export function thoughtInTurn(sessionId: string): string | null {
+  const e = entries.get(sessionId);
+  const t = turnThoughts.get(sessionId);
+  if (!e || !t || t.turn !== (e.lastTurn?.resultSeq ?? 0)) return null;
+  return t.text;
 }
 
 export function getChat(sessionId: string): ChatEntry | null {

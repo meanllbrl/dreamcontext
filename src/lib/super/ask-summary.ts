@@ -83,6 +83,17 @@ export const FINDING_FIRST_REFUSAL = 'Not sent: a question reaches the owner onl
  * Refuse a question to the owner when the asking turn wrote no text yet. Pure. `wrote`: the
  * registry's answer (`wroteInTurn`); null = this process does not hold the chat, never refused.
  */
-export function findingFirstRefusal(wrote: boolean | null): string | null {
-  return wrote === false ? FINDING_FIRST_REFUSAL : null;
+export function findingFirstRefusal(wrote: boolean | null, thought: string | null = null): string | null {
+  if (wrote !== false) return null;
+  return thought ? `${thoughtOnlyNote(thought)} ${FINDING_FIRST_REFUSAL}` : FINDING_FIRST_REFUSAL;
+}
+
+/**
+ * Field 2026-12-03 (Super 845e04d2, 17:55): the finding went into the agent's THINKING, twice; it
+ * read as written to the agent, so it asked again unchanged and was refused three times. Naming
+ * where the words went (their head, quoted) breaks that loop: thinking never reaches the owner.
+ */
+function thoughtOnlyNote(thought: string): string {
+  const head = thought.replace(/\s+/g, ' ').trim().slice(0, 120);
+  return `This turn wrote thinking only, no text: "${head}…" is in your thinking, and he never sees thinking. Write the finding as your reply text, outside thinking.`;
 }
