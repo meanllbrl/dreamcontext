@@ -13,16 +13,19 @@ import { ensureContextRoot } from '../../lib/context-path.js';
 import { WhiteboardValidationError } from '../../lib/whiteboards/errors.js';
 import { boardDesignOf, parseRef } from '../../lib/whiteboards/design.js';
 import { boardLang, isDesignBoard, notDesignBoard } from '../../lib/whiteboards/design-ops.js';
-import { libraryUsers } from '../../lib/whiteboards/design-libraries.js';
+import { designWithLibraries, libraryUsers } from '../../lib/whiteboards/design-libraries.js';
 import { ARCHIVE_KEY } from '../../lib/whiteboards/design-duplicates.js';
 import { applyRewire, archiveMasters, mergeRefusals, parseMergeMap, planRewire, type BoardRewire, type MergeRequest } from '../../lib/whiteboards/design-merge.js';
+import { foldMasters, pageCssOf, type FoldResult } from '../../lib/whiteboards/design-autoprops.js';
+import { upsertMaster } from '../../lib/whiteboards/design-ops.js';
+import { sameMasterDefinition } from '../../lib/whiteboards/design.js';
 import { removeElements } from '../../lib/whiteboards/ops.js';
 import { boardName, createWhiteboard, listWhiteboards, mutateWhiteboard, readWhiteboard, resolveWhiteboardPath } from '../../lib/whiteboards/store.js';
 import type { DesignCliHelpers } from './whiteboard-design.js';
 
 const collect = (v: string, prev: string[]) => [...prev, v];
 
-interface MergeOpts { map: string[]; apply?: boolean; dryRun?: boolean; archive?: string; json?: boolean }
+interface MergeOpts { map: string[]; apply?: boolean; dryRun?: boolean; archive?: string; autoProps?: boolean; json?: boolean }
 
 /**
  * True when a board that could not be parsed may still name `home` (its raw text holds the slug):
@@ -80,6 +83,7 @@ export function registerDesignMerge(design: Command, h: DesignCliHelpers): void 
     .option('--map <drop[/variant]=variant>', 'What a dropped master (or one of its variants) becomes on <keep>: a variant of <keep>, or empty for none (repeatable)', collect, [])
     .option('--apply', 'Write it (without it nothing is written: a preview)')
     .option('--dry-run', 'Preview only (the default)')
+    .option('--auto-props', 'Masters whose HTML differs fold too: both are read as trees; a text or attribute that differs becomes a prop of <keep>, a part only one side has a show/hide prop, and each folded master becomes a variant that draws it the same. A master that cannot fold is skipped with the reason')
     .option('--archive <board>', 'An existing design board to keep the dropped masters on; it becomes this board\'s archive (marked archive-of <board>, skipped by the duplicate checks). Default: the board already marked archive-of <board>, else a new "<name> · arşiv/archive" board made at --apply')
     .option('--json', 'Machine-readable output')
     .action(h.run(async (slug: string, keep: string, drops: string[], opts: MergeOpts) => {
@@ -89,8 +93,25 @@ export function registerDesignMerge(design: Command, h: DesignCliHelpers): void 
       const home = readWhiteboard(root, slug).board;
       if (!isDesignBoard(home.frontmatter)) throw new WhiteboardValidationError(notDesignBoard(slug));
       const homeDesign = boardDesignOf(home.elements, null, slug);
-      const req: MergeRequest = { home: slug, keep, drops, map: parseMergeMap(opts.map, drops) };
+      const userMap = parseMergeMap(opts.map, drops);
+      // --auto-props: fold the HTML differences into <keep> first; a master that cannot fold is
+      // skipped (with its reason) and the merge goes on with the rest.
+      let fold: FoldResult | null = null;
+      if (opts.autoProps && homeDesign.masters.has(keep) && !drops.includes(keep)) {
+        // The fold and its draw check see the libraries, as the board draws them; its CSS guards
+        // also read every board that uses this one as a library (their pages draw <keep> too).
+        const outerCss: string[] = [];
+        for (const u of libraryUsers(root, slug, homeDesign).boards) {
+          try { outerCss.push(pageCssOf(designWithLibraries(root, readWhiteboard(root, u.slug).board, u.slug))); } catch { /* an unreadable user refuses the merge at --apply */ }
+        }
+        fold = foldMasters(designWithLibraries(root, home, slug), keep, drops.filter((d, i) => homeDesign.masters.has(d) && drops.indexOf(d) === i), outerCss.join('\n'));
+        const folded = new Set(fold.folded);
+        drops = drops.filter((d) => folded.has(d) || !homeDesign.masters.has(d));
+        for (const k of Object.keys(userMap)) if (!folded.has(k.split('/')[0])) delete userMap[k];
+      }
+      const req: MergeRequest = { home: slug, keep, drops, map: { ...(fold?.map ?? {}), ...userMap } };
       const refused = mergeRefusals(homeDesign, req);
+      if (fold && drops.length === 0) refused.push(`no master could be folded into '${keep}' (each reason is listed under skipped)`);
       // The archive: --archive (an existing design board), else the board marked archive-of this
       // one, else a new board made at --apply (and marked). Its real slug is what every line names.
       const tr = boardLang(home.elements) === 'tr';
@@ -111,7 +132,7 @@ export function registerDesignMerge(design: Command, h: DesignCliHelpers): void 
       // one may draw a folded master: the merge waits for it.
       const plans: BoardRewire[] = [];
       if (!refused.length) {
-        const keepMaster = homeDesign.masters.get(keep)!.master;
+        const keepMaster = fold ? fold.master : homeDesign.masters.get(keep)!.master;
         plans.push(planRewire(home, slug, req, keepMaster));
         for (const row of listWhiteboards(root)) {
           if (row.slug === slug) continue;
@@ -136,13 +157,20 @@ export function registerDesignMerge(design: Command, h: DesignCliHelpers): void 
       const preview = !opts.apply || !!opts.dryRun;
       const summary = {
         slug, keep, drops, archive, preview, changes,
+        ...(fold ? { autoProps: { folded: fold.folded, skipped: fold.skipped, added: fold.added, variants: fold.variants } } : {}),
         boards: [...new Set(changes.map((c) => c.board))],
         refused: errors, notes,
       };
       let archiveDone: string | null = null;
       let archivedAs: Record<string, string> = {};
       const printPlan = (done: boolean) => {
-        console.log(`${chalk.bold(`merge on ${slug}`)}: keep ${chalk.bold(keep)}; fold ${drops.join(', ')}`);
+        console.log(`${chalk.bold(`merge on ${slug}`)}: keep ${chalk.bold(keep)}; fold ${drops.join(', ') || 'none'}`);
+        if (fold) {
+          const vs = Object.entries(fold.variants);
+          console.log(`  auto-props: ${fold.folded.length} folded${fold.added.length ? `; ${keep} ${done ? 'gained' : 'would gain'} ${fold.added.length} prop${fold.added.length === 1 ? '' : 's'} (${fold.added.slice(0, 8).join(', ')}${fold.added.length > 8 ? ', …' : ''})` : ''}`);
+          for (const [d, v] of vs) console.log(chalk.dim(`    ${d} -> ${keep}/${v}`));
+          for (const s of fold.skipped) console.log(chalk.yellow(`  skipped ${s.drop}: ${s.reason}`));
+        }
         const byBoard = new Map<string, typeof changes>();
         for (const c of changes) byBoard.set(c.board, [...(byBoard.get(c.board) ?? []), c]);
         for (const [b, list] of byBoard) {
@@ -169,7 +197,24 @@ export function registerDesignMerge(design: Command, h: DesignCliHelpers): void 
       for (const b of summary.boards) h.assertBoardInScope(b);
       // A new archive's slug is not known before it is made: a board agent (one board in scope) is refused here.
       h.assertBoardInScope(archive ?? `${slug}-${tr ? 'arsiv' : 'archive'}`);
-      const keepMaster = homeDesign.masters.get(keep)!.master;
+      const keepMaster = fold ? fold.master : homeDesign.masters.get(keep)!.master;
+      // (0) --auto-props: the kept master takes its new props and variants first (its own
+      // instances draw the same: every new prop defaults to what it drew), so every later step
+      // points uses at variants that exist. Refused when the masters changed since the read.
+      if (fold) {
+        const f = fold;
+        const res0 = await mutateWhiteboard(root, slug, (board) => {
+          if (!isDesignBoard(board.frontmatter)) throw new WhiteboardValidationError(notDesignBoard(slug));
+          const now = boardDesignOf(board.elements, null, slug);
+          for (const n of [keep, ...drops]) {
+            const was = homeDesign.masters.get(n);
+            const is = now.masters.get(n);
+            if (!was || !is || !sameMasterDefinition(was, is)) throw new WhiteboardValidationError(`'${n}' changed on ${slug} since this merge read it; nothing was written. Run the merge again`);
+          }
+          upsertMaster(board, f.master, f.html);
+        });
+        h.noteOwnWrite(root, slug, res0, [homeDesign.masters.get(keep)!.id]);
+      }
       // (1) The archive, before anything changes; a new one is marked so the next merge finds it.
       const archiveBoard = archive ?? createWhiteboard(root, newArchiveName, tr ? 'Birleştirilen masterlerin kopyaları' : 'Copies of merged masters', { design: true }).slug;
       h.assertBoardInScope(archiveBoard);

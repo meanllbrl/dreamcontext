@@ -4,7 +4,7 @@
  * asserts as `add`; `--shot` photographs every section a write reached AFTER the lock is released.
  */
 import type { Command } from 'commander';
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsc, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
@@ -48,6 +48,8 @@ import {
   type DesignMaster,
   type DesignUse,
   DESIGN_LEVELS,
+  MASTER_NAME_RE,
+  THEME_NAME_RE,
 } from '../../lib/whiteboards/design.js';
 import {
   PRESET_FALLBACK,
@@ -275,6 +277,58 @@ async function finishWrite(
     for (const p of problems.slice(0, 8)) console.log(`    - ${p.message}`);
     if (problems.length > 8) console.log(`    … ${problems.length - 8} more`);
   }
+}
+
+// ─── show --all ──────────────────────────────────────────────────────────────
+
+/**
+ * `design show <board> --all --raw --out <dir>`: every master (`<name>.html`, the same text as
+ * `show --raw`) and theme (`<name>.theme.json`) of the board, from ONE read. The folder passes the
+ * same check as every `--out` folder (never a symlink, a board agent only in its own folders);
+ * a file that is already there is overwritten only when it is a plain file, never through a link.
+ */
+function dumpAll(h: DesignCliHelpers, root: string, slug: string, name: string | undefined, opts: { raw?: boolean; out?: string; expanded?: boolean; json?: boolean }): void {
+  if (name !== undefined) throw new WhiteboardValidationError('--all takes no name');
+  if (!opts.raw || opts.out === undefined) throw new WhiteboardValidationError('--all writes source files: give --raw --out <dir>');
+  if (opts.expanded) throw new WhiteboardValidationError('--all goes with --raw, not --expanded');
+  const t0 = Date.now();
+  const { board } = readWhiteboard(root, slug);
+  const d = boardDesignOf(board.elements, null, slug);
+  const dir = h.assertOutDirInScope(opts.out);
+  // A file name comes from board content (a hand-edited or synced board is never re-checked on
+  // read): only a name the name rule accepts becomes a file, so a file never lands outside `dir`.
+  // Every check runs before the first write: a refusal leaves no half-written folder.
+  const plan: { name: string; kind: 'master' | 'theme'; file: string; text: string }[] = [];
+  const skipped: { name: string; kind: 'master' | 'theme' }[] = [];
+  for (const [n, m] of d.masters) {
+    if (!MASTER_NAME_RE.test(n)) { skipped.push({ name: n.slice(0, 80), kind: 'master' }); continue; }
+    const text = printMasterSource(m.master, m.html);
+    plan.push({ name: n, kind: 'master', file: join(dir, `${n}.html`), text: text + (text.endsWith('\n') ? '' : '\n') });
+  }
+  for (const [n, t] of d.themes) {
+    if (!THEME_NAME_RE.test(n)) { skipped.push({ name: n.slice(0, 80), kind: 'theme' }); continue; }
+    const { name: _n, ...rest } = t.theme;
+    plan.push({ name: n, kind: 'theme', file: join(dir, `${n}.theme.json`), text: JSON.stringify(rest, null, 2) + '\n' });
+  }
+  for (const p of plan) {
+    let st;
+    try { st = lstatSync(p.file); } catch { st = null; }
+    if (st && (st.isSymbolicLink() || !st.isFile())) throw new WhiteboardValidationError(`--out: '${p.file.slice(dir.length + 1)}' is already there and is not a plain file; nothing was written`);
+  }
+  const files: { name: string; kind: 'master' | 'theme'; file: string }[] = [];
+  for (const p of plan) {
+    // O_NOFOLLOW: a link planted after the check is refused, never followed.
+    const fd = openSync(p.file, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_TRUNC | fsc.O_NOFOLLOW, 0o644);
+    try { writeFileSync(fd, p.text); } finally { closeSync(fd); }
+    files.push({ name: p.name, kind: p.kind, file: p.file });
+  }
+  const masters = files.filter((f) => f.kind === 'master').length;
+  const themes = files.length - masters;
+  const ms = Date.now() - t0;
+  if (opts.json) { console.log(JSON.stringify({ slug, dir, masters, themes, files, skipped, ms }, null, 2)); return; }
+  console.log(chalk.green('✓') + ` Wrote ${masters} master${masters === 1 ? '' : 's'} and ${themes} theme${themes === 1 ? '' : 's'} of ${slug} to ${dir} (${ms} ms)`);
+  for (const s of skipped) console.log(chalk.yellow('!') + ` Skipped ${s.kind} '${s.name}': not a valid ${s.kind} name (it could not be a file name inside --out)`);
+  console.log(chalk.dim(`  Edit one, then: dreamcontext whiteboard design master ${slug} <name> --file ${join(dir, '<name>.html')} --shot`));
 }
 
 // ─── the commands ────────────────────────────────────────────────────────────
@@ -578,17 +632,22 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
     }));
 
   // --- show ---
-  design.command('show <slug> <name>')
-    .description('One master or theme: its meta and UX note; --raw prints the source file (edit it, then `design master --file`); --expanded prints the page an instance draws')
+  design.command('show <slug> [name]')
+    .description('One master or theme: its meta and UX note; --raw prints the source file (edit it, then `design master --file`); --expanded prints the page an instance draws; --all --raw --out <dir> writes every master and theme source in one read')
     .option('--raw', 'The source as a file: the meta block, then the HTML (a theme: its JSON)')
+    .option('--all', 'Every master and theme of the board (with --raw --out <dir>): <name>.html per master, <name>.theme.json per theme, one board read')
+    .option('--out <dir>', 'With --all: the folder the sources go to (made if missing; never a symlink)')
     .option('--expanded', 'The resolved page (theme tokens + shared CSS + expanded HTML)')
     .option('--variant <v>', 'With --expanded')
     .option('--theme <t>', 'With --expanded')
     .option('--prop <k=v>', 'With --expanded (repeatable)', collect, [])
     .option('--state <s>', 'With --expanded: a state, or several comma-separated')
     .option('--json', 'Machine-readable output')
-    .action(h.run((slug: string, name: string, opts: { raw?: boolean; expanded?: boolean; variant?: string; theme?: string; prop: string[]; state?: string; json?: boolean }) => {
+    .action(h.run((slug: string, name: string | undefined, opts: { raw?: boolean; all?: boolean; out?: string; expanded?: boolean; variant?: string; theme?: string; prop: string[]; state?: string; json?: boolean }) => {
       const root = ensureContextRoot();
+      if (opts.all) { dumpAll(h, root, slug, name, opts); return; }
+      if (opts.out !== undefined) throw new WhiteboardValidationError('--out goes with --all --raw');
+      if (name === undefined) throw new WhiteboardValidationError(`name a master or theme (design list ${slug}), or give --all --raw --out <dir> for every one`);
       const { board } = readWhiteboard(root, slug);
       if (!isDesignBoard(board.frontmatter) && !opts.json && !opts.raw && !opts.expanded) console.log(chalk.yellow('⚠') + ` ${slug} is not a design board.`);
       const ref = parseRef(name);

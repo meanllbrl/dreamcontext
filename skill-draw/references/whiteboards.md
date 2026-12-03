@@ -131,6 +131,8 @@ and the commands for more. Nothing is written to the board for this: sections ar
 ```bash
 dreamcontext whiteboard update <slug> <id> --title "…" --text "…" --url https://… --ref <slug> \
   --item "append this" --check 2 --uncheck <item-id> --at x,y --size s|m|l|xl --color blue|none
+dreamcontext whiteboard shift <slug> --below <y> --dy <n> [--right-of <x> --dx <n>]   # make room: one write
+dreamcontext whiteboard update <slug> --moves moves.json   # many moves, one write: [{"id","x","y"} | {"id","dx","dy"}]
 dreamcontext whiteboard rename <slug> "New name"       # display name only; the slug stays
 dreamcontext whiteboard remove <slug> <id>…          # or: remove <slug> --tag <tag>
 dreamcontext whiteboard draw <slug> --spec spec.json [--at x,y | --below <tag> | --right-of <tag>] [--tag t]   # or --file x.excalidraw.md
@@ -368,7 +370,9 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
 - `design use <board> <master> [--variant v] [--theme light,dark] [--prop k=v] [--state hover,pressed]
   [--replace <id>]`: one instance per theme and per state.
 - Reads (any board): `whiteboard design list|show|pick <board>`. `show <board> <name> --raw` prints the
-  source as a file; `--expanded` the resolved page. `pick <board> <comment>` names the master and
+  source as a file; `--expanded` the resolved page; `show <board> --all --raw --out <dir>` writes
+  every master (`<name>.html`) and theme (`<name>.theme.json`) in one read (never a loop of
+  `show --raw`). `pick <board> <comment>` names the master and
   variant under a comment pin and crops it. `whiteboard design users <library> [master]`: who uses a board as a library.
 - `design relink <board> <master…> --to <library> [--dry-run]`: move masters to a library (Libraries).
 - `design theme-source <board> --from <theme-board> [--dry-run]` / `--clear`: take the board's
@@ -395,6 +399,11 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
   `archive-of` frontmatter mark (a board named "... archive" is ordinary): the duplicate checks and
   the repeat guard skip it; a merge re-points its refs like any board's. `--archive X` makes X this board's archive.
   A board agent can only preview a merge (it never writes other boards or an archive).
+  `--auto-props` folds masters whose HTML differs (never a script of your own): both are read as
+  trees and aligned; a differing text or attribute becomes a prop of `<keep>`, a part only one
+  side has a show/hide prop, each drop a variant drawing it the same (checked by expanding both).
+  A drop that cannot fold is skipped with its reason (another size or level, other CSS, a
+  one-sided attribute, the 64-prop cap, a draw that would differ); the merge goes on with the rest.
 
 **Masters.** Tokens only (`var(--primary)`); a literal colour or duration is a reported problem.
 Props are `{{name}}`, always escaped. A master nests another with `<dc-use master="button"

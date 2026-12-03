@@ -39,6 +39,7 @@ A number (MRR, signups, a trend) is a live `insight` widget (`whiteboard add <bo
 
 A design board (themes, masters, copies): `skill-design/design-board.md` and
 `kit --topic design-mode`; its cards change only through `whiteboard design`.
+Bulk is one command, never a loop: `shift`, `update --moves`, `design show --all`, `design merge --auto-props`.
 
 ## 3. Five design rules
 

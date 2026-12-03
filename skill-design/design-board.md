@@ -67,6 +67,11 @@ group with `design merge <board> <keep> <drop…>`: it previews by default (ever
 on this board and on every board using it as a library), refuses what it cannot map (add the
 variant to `<keep>` first, or `--map drop=variant`), and with `--apply` copies the dropped masters to
 an archive board, re-points every use (a `-dark` copy gets `--theme dark`), then removes them.
+Masters whose HTML differs fold with `--auto-props` (texts and attributes become props, a
+one-sided part a show/hide prop, each drop a variant; what cannot fold is skipped with its
+reason): never write your own diff script. Bulk work is one command: `design show <board> --all
+--raw --out <dir>` dumps every master, `whiteboard shift <board> --below <y> --dy <n>` makes room,
+`whiteboard update <board> --moves moves.json` re-lays out many elements in one write.
 4. **Every state on the sheet.** An interactive master gets a states sheet: `design use <board>
    button --state default,hover,pressed,focus,disabled,loading`.
 

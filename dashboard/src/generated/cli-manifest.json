@@ -6171,12 +6171,13 @@
     },
     {
       "path": "whiteboard design show",
-      "desc": "One master or theme: its meta and UX note; --raw prints the source file (edit it, then `design master --file`); --expanded prints the page an instance draws",
+      "desc": "One master or theme: its meta and UX note; --raw prints the source file (edit it, then `design master --file`); --expanded prints the page an instance draws; --all --raw --out <dir> writes every master and theme source in one read",
       "args": [
         "<slug>",
-        "<name>"
+        "[name]"
       ],
       "valueFlags": [
+        "--out",
         "--variant",
         "--theme",
         "--prop",
@@ -6486,6 +6487,19 @@
       ]
     },
     {
+      "path": "whiteboard shift",
+      "desc": "Make room in ONE write: every element whose top is at or below --below moves by --dy (and/or whose left is at or right of --right-of moves by --dx); bound text rides with its box",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--below",
+        "--dy",
+        "--right-of",
+        "--dx"
+      ]
+    },
+    {
       "path": "whiteboard show",
       "desc": "Show a board: its whole listing when it fits 6 KB, else an outline of its sections (--section <id> for one, --all for everything); one element with <id>. Opens with what changed since this session last ran show",
       "args": [
@@ -6498,10 +6512,10 @@
     },
     {
       "path": "whiteboard update",
-      "desc": "Update a widget (or a text element's text)",
+      "desc": "Update a widget (or a text element's text); --moves <file> moves many elements in one write",
       "args": [
         "<slug>",
-        "<id>"
+        "[id]"
       ],
       "valueFlags": [
         "--title",
@@ -6515,7 +6529,8 @@
         "--at",
         "--size",
         "--color",
-        "--image"
+        "--image",
+        "--moves"
       ]
     },
     {

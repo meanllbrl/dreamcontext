@@ -309,6 +309,102 @@ export function applyUpdate(el: WhiteboardElement, u: WidgetUpdate, now = Date.n
   return bumpVersion(next, now);
 }
 
+// ─── batch moves (one lock, one write) ─────────────────────────────────────
+
+/** One move of a batch: to `x,y`, or by `dx,dy`. */
+export type ElementMove = { id: string; x: number; y: number } | { id: string; dx: number; dy: number };
+
+export const MAX_MOVES = 20000;
+
+/**
+ * Parse a moves file: a JSON array of `{ "id", "x", "y" }` (to) or `{ "id", "dx", "dy" }` (by).
+ * Every row is checked before anything moves.
+ */
+export function parseMoves(text: string): ElementMove[] {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch (err) { throw new WhiteboardValidationError(`the moves file is not JSON: ${(err as Error).message}`); }
+  if (!Array.isArray(raw)) throw new WhiteboardValidationError('the moves file is a JSON array of { "id", "x", "y" } or { "id", "dx", "dy" }');
+  if (raw.length === 0) throw new WhiteboardValidationError('the moves file names no element');
+  if (raw.length > MAX_MOVES) throw new WhiteboardValidationError(`the moves file names over ${MAX_MOVES} elements`);
+  const seen = new Set<string>();
+  return raw.map((row, i) => {
+    const r = row as Record<string, unknown> | null;
+    const where = `moves[${i}]`;
+    if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id) throw new WhiteboardValidationError(`${where}: needs an "id"`);
+    if (seen.has(r.id)) throw new WhiteboardValidationError(`${where}: '${r.id}' is named twice`);
+    seen.add(r.id);
+    const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+    const to = r.x !== undefined || r.y !== undefined;
+    const by = r.dx !== undefined || r.dy !== undefined;
+    if (to === by) throw new WhiteboardValidationError(`${where} (${r.id}): give "x","y" (to) or "dx","dy" (by), not both or neither`);
+    if (to) {
+      if (!fin(r.x) || !fin(r.y)) throw new WhiteboardValidationError(`${where} (${r.id}): "x" and "y" are numbers`);
+      return { id: r.id, x: r.x as number, y: r.y as number };
+    }
+    const dx = r.dx === undefined ? 0 : r.dx;
+    const dy = r.dy === undefined ? 0 : r.dy;
+    if (!fin(dx) || !fin(dy)) throw new WhiteboardValidationError(`${where} (${r.id}): "dx" and "dy" are numbers`);
+    return { id: r.id, dx: dx as number, dy: dy as number };
+  });
+}
+
+/**
+ * Move many elements in one pass. Text bound inside a moved container rides along by the same
+ * delta (unless the batch names it itself). Every id is checked first: one unknown id refuses the
+ * whole batch, nothing moved. Returns the new list and the ids that actually moved.
+ */
+export function moveElements(
+  elements: readonly WhiteboardElement[],
+  moves: readonly ElementMove[],
+  now = Date.now(),
+): { elements: WhiteboardElement[]; moved: string[] } {
+  const index = new Map<string, number>();
+  elements.forEach((e, i) => { if (e.isDeleted !== true) index.set(e.id, i); });
+  const missing = moves.filter((m) => !index.has(m.id)).map((m) => m.id);
+  if (missing.length) throw new WhiteboardValidationError(`no live element ${missing.slice(0, 10).map((id) => `'${id}'`).join(', ')}${missing.length > 10 ? ` (+${missing.length - 10} more)` : ''} on this board; nothing moved`);
+  const delta = new Map<string, { dx: number; dy: number }>();
+  for (const m of moves) {
+    const el = elements[index.get(m.id)!];
+    const d = 'dx' in m ? { dx: m.dx, dy: m.dy } : { dx: m.x - num(el.x), dy: m.y - num(el.y) };
+    delta.set(m.id, d);
+  }
+  // Bound text follows its container (a label never splits from its box).
+  for (const e of elements) {
+    if (e.isDeleted === true || delta.has(e.id)) continue;
+    const c = typeof e.containerId === 'string' ? delta.get(e.containerId) : undefined;
+    if (c) delta.set(e.id, c);
+  }
+  const out = elements.slice();
+  const moved: string[] = [];
+  for (const [id, d] of delta) {
+    if (d.dx === 0 && d.dy === 0) continue;
+    const i = index.get(id)!;
+    const el = out[i];
+    out[i] = bumpVersion({ ...el, x: num(el.x) + d.dx, y: num(el.y) + d.dy }, now);
+    moved.push(id);
+  }
+  return { elements: out, moved };
+}
+
+/**
+ * The moves of a shift: every live element whose top is at or below `below` moves by `dy`; with
+ * `rightOf`, every element whose left edge is at or right of it moves by `dx` (both given: an
+ * element meeting either rule moves on the axis it met). Bound text is left to its container.
+ */
+export function shiftMoves(
+  elements: readonly WhiteboardElement[],
+  opts: { below?: number; dy?: number; rightOf?: number; dx?: number },
+): ElementMove[] {
+  const out: ElementMove[] = [];
+  for (const e of liveElements(elements)) {
+    if (typeof e.containerId === 'string' && e.containerId) continue;
+    const dy = opts.below !== undefined && num(e.y) >= opts.below ? opts.dy ?? 0 : 0;
+    const dx = opts.rightOf !== undefined && num(e.x) >= opts.rightOf ? opts.dx ?? 0 : 0;
+    if (dx !== 0 || dy !== 0) out.push({ id: e.id, dx, dy });
+  }
+  return out;
+}
+
 // ─── remove ───────────────────────────────────────────────────────────────
 
 /**

@@ -944,11 +944,13 @@ function expandMaster(
   if (stack.length >= MAX_DEPTH) throw new ExpansionBound('depth');
   if (++ctx.count > MAX_EXPANSIONS) throw new ExpansionBound('expansions');
   const res = resolveMaster(ctx, scope, ref, stack.length === 0);
-  if ('box' in res) return res.box;
+  // A box keeps the instance's own style: a hidden use (style="display:none") of a missing master stays hidden.
+  const boxed = (box: string) => (extra.style && box ? box.replace('<div class="dc-use-missing"', `<div class="dc-use-missing" style="${escapeHtml(extra.style)}"`) : box);
+  if ('box' in res) return boxed(res.box);
   const { entry, key } = res;
   if (stack.includes(key)) {
     pushProblem(ctx, { code: 'cycle', message: `master '${key}' uses itself (${[...stack, key].join(' > ')})`, ids: res.scope === null ? [entry.id] : [] });
-    return missingBox(`cycle: ${[...stack, key].join(' > ')}`);
+    return boxed(missingBox(`cycle: ${[...stack, key].join(' > ')}`));
   }
   const master = entry.master;
   ctx.used.add(key);
