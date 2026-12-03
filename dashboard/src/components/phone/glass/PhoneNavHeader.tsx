@@ -8,7 +8,7 @@ import { PgIcon } from './icons';
  * morphs the row into the search field and a round X. At `tablet-portrait` there is no back.
  */
 export function PhoneNavHeader({
-  back, avatar, title, sub, state, onIdentity, onSearch, search, labels,
+  back, avatar, title, sub, state, onIdentity, onSearch, action, search, labels,
 }: {
   back?: { count: number; onBack: () => void } | null;
   avatar: ReactNode;
@@ -17,6 +17,8 @@ export function PhoneNavHeader({
   state: 'working' | 'asking' | 'idle' | 'asleep' | 'typing';
   onIdentity?: () => void;
   onSearch?: () => void;
+  /** One control of the shown chat before search (a member's Rate). */
+  action?: ReactNode;
   /** Search mode: its field and close. */
   search?: { field: ReactNode; onClose: () => void } | null;
   labels: { back: string; search: string; closeSearch: string; info: string };
@@ -43,6 +45,7 @@ export function PhoneNavHeader({
               <small><i aria-hidden="true" />{sub}</small>
             </span>
           </button>
+          {action}
           {onSearch ? <GlassButton icon="search" label={labels.search} onClick={onSearch} /> : null}
         </div>
       )}

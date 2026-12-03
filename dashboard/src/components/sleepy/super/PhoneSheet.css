@@ -1,0 +1,64 @@
+/* ── The phone's bottom sheet (PhoneSheet.tsx) and the member card it holds ───────────────
+   (PhoneMemberStage.tsx). Moved here from PhoneAgenda.css when the agenda left the phone
+   (plan pwa-liquid-glass D22). Tokens only; the entrance is one-shot and rests under reduced
+   motion. */
+.phone-agenda-layer { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; justify-content: flex-end; }
+.phone-agenda-backdrop { position: absolute; inset: 0; /* Dims in both themes: the palette's charcoal, never the (light in dark) text colour. */
+  background: color-mix(in srgb, var(--color-ink) 55%, transparent); }
+.phone-agenda-sheet {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-height: 82vh;
+  max-height: 82dvh;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: var(--shadow-lg);
+  animation: phone-agenda-in 200ms var(--ease-out, ease-out);
+}
+@keyframes phone-agenda-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .phone-agenda-sheet { animation: none; } }
+
+.phone-agenda-grip { flex: 0 0 auto; padding: var(--space-2) var(--space-2) 0 var(--space-4); touch-action: none; }
+.phone-agenda-grip-bar { display: block; width: 36px; height: 4px; margin: 0 auto var(--space-2); border-radius: var(--radius-full); background: var(--color-border); }
+.phone-agenda-head { display: flex; align-items: center; gap: var(--space-2); }
+.phone-agenda-titles { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.phone-agenda-title { margin: 0; font-size: var(--font-size-base); font-weight: var(--font-weight-semibold); }
+.phone-agenda-sub { font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.phone-agenda-close {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.phone-agenda-close:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.phone-agenda-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) var(--space-2) var(--space-3); }
+
+.phone-job-head { display: flex; align-items: center; gap: var(--space-2); }
+.phone-job-back { margin-left: calc(var(--space-2) * -1); }
+.phone-job-card { padding: var(--space-2) var(--space-2) var(--space-3); }
+.phone-job-label { margin: 0 0 var(--space-1); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--color-text-tertiary); }
+.phone-job-last { margin: 0 0 var(--space-3); font-size: var(--font-size-sm); line-height: 1.5; color: var(--color-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.phone-job-last[data-empty] { color: var(--color-text-tertiary); }
+.phone-job-open {
+  width: 100%;
+  min-height: var(--touch-target, 44px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+.phone-job-open:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }

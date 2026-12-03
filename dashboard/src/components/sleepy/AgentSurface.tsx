@@ -101,7 +101,7 @@ import { useChrome } from '../layout/WindowChrome';
 import { ChatHistoryPicker, type PastSession } from './ChatHistoryPicker';
 import { carriedUnrestored, generationOf, mergeStoredRoster, phoneRestorable, putOutcome, seededRoster, withBaseGeneration, type DesktopSeedTab } from '../handsfree/rosterRehydrate';
 import { PhoneBagNote } from '../handsfree/phone/PhoneBagNote';
-import { MAC_MODE_ENDED_EVENT, type LiveChatWire, type LiveChatsWire, type SuperChatWire, type SuperJobWire } from '../handsfree/macContract';
+import { MAC_MODE_ENDED_EVENT, type LiveChatWire, type LiveChatsWire, type SuperChatWire } from '../handsfree/macContract';
 import { isSuperMirrorId, rememberSuperMirrorIds } from './superMirrorIds';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { clearPending } from '../handsfree/phone/phoneRecord';
@@ -109,7 +109,7 @@ import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { dropSurveyDraftsFor } from './chat/surveyDrafts';
 import { isLightMode } from '../../lib/lightMode';
 import { onWindowActivity, useWindowActivity } from '../../lib/windowActivity';
-import { MAX_FILMSTRIP, groupPresentCards, readSuperStateView, type MemberCardRef, type PadStatus, type SuperDigestWire, type SuperId, type SuperQueueItem, type SuperStateView } from '../../lib/superTypes';
+import { MAX_FILMSTRIP, groupPresentCards, readSuperStateView, type MemberCardRef, type PadStatus, type SuperId, type SuperQueueItem, type SuperStateView } from '../../lib/superTypes';
 import { MAIN_SUPER, dropSuperRecords, readSuperRecord, subscribeSuperRecords, superIdOf, useVaultSuperRecords, writeSuperRecord, type SuperRecordUpdate } from './super/superRecordStore';
 import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, withMissingMemberCards, newRoutineCardId, memberSuperId, memberSuperSpawn, openMemberSuper, readMemberHeld, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
 import { heldUntilPolled, NO_HELD_IDS, useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
@@ -128,10 +128,9 @@ import type { MemberCardVariant } from './super/MemberStage';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { cardTitle } from './super/superTitles';
 import type { SurveyRead } from './chat/SurveyCard';
-import { PhoneAgenda, phoneEventContext } from './super/PhoneAgenda';
-import { pressThread, threadFilterOf, clearThreadFilter, useThreadFilter } from './super/superThreadFilter';
+import { phoneEventContext } from './super/phoneDigest';
+import { pressThread, threadFilterOf, clearThreadFilter } from './super/superThreadFilter';
 import type { ThreadPress } from './super/SuperAgenda';
-import { PhoneSuperJobs } from './super/PhoneSuperJobs';
 import { holdSidebarCollapsed as holdClassicSidebar } from '../../hooks/useSidebarCollapse';
 import { readDeviceShell, readShellModeFrozen, useIsNewShell } from '../../lib/uxMode';
 import { superTap } from './phoneList';
@@ -143,12 +142,15 @@ import {
 } from './chatWindows';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { chatOnScreen } from './chatOnScreen';
-import { deviceRefusesIntent, historyPickRefused, openChatPlan } from '../layout/newshell/drawerModel';
+import { deviceRefusesIntent, deviceWaitingCount, historyPickRefused, openChatPlan } from '../layout/newshell/drawerModel';
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
+import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
+import { openChatFind, openChatInfo, PHONE_CHAT_STATE, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { markClosed } from './phoneClosed';
 import type { HomeRow } from './phoneHome';
 import { arrivalCovers, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
-const NO_JOBS: readonly SuperJobWire[] = [];
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
 const FIRST_READ_REASONS = new Set(['limited', 'claude_not_ready', 'cap_full', 'super_off', 'in_flight']);
 /** How often a "Reading started" with no child seen yet asks whether the start really opened. */
@@ -640,6 +642,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const narrowTouch = useIsMobile();
   const newShell = useIsNewShell();
   const isMobile = narrowTouch && newShell;
+  // The glass face (plan pwa-liquid-glass C1): `phone` / `tablet-portrait` draw the glass header.
+  const phoneLayout = usePhoneLayout();
   // Mac mode's phone: the tunnel's trust (`isMacPhoneSurface`) on the phone layout. Every branch
   // keyed on `isMobile` is LAYOUT, every one keyed on `isMacPhoneSurface()` TRUST.
   const macPhone = isMobile && isMacPhoneSurface();
@@ -2019,7 +2023,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       cs.applyZoom(currentZoom());
       sessions.current.set(cs.id, cs);
       // The phone's mirror of the Super Agent folds its event turns like the stage does, from
-      // the digest the Mac pushes (it has no record; PhoneAgenda.tsx `phoneEventContext`).
+      // the digest the Mac pushes (it has no record; super/phoneDigest.ts `phoneEventContext`).
       if (mirror) {
         cs.onSuperDigest((d) => {
           if (!d) return;
@@ -6861,26 +6865,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // Whether this phone's chat is the thing on screen (chatOnScreen.ts): the Chat page up in the
   // project in front, the window shown, no drawer over it.
   const phoneChatShown = macPhone && chatOnScreen({ expanded, active: isActive, drawerVisible: stageBesideDrawer, visible: !windowActivity.hidden });
-  // A sheet over the chat stays while the phone is locked or in another app; only the chat leaving
-  // this window's screen takes it down.
-  const phoneSheetsOn = macPhone && chatOnScreen({ expanded, active: isActive, drawerVisible: stageBesideDrawer, visible: true });
-  // The phone's Super chat on the Chat page: its agenda strip reads the digest the Mac pushes to
-  // it. Kept while the drawer covers it, so the digest is not dropped and re-read on every peek.
+  // The phone's Super chat on the Chat page (its glass header draws the Super's gem).
   const phoneSuperChat = (() => {
     if (!macPhone || !expanded || !mobileActive) return undefined;
     const s = sessions.current.get(mobileActive.id);
     return s && s.kind === 'chat' && (s as ChatSession).superMirror ? s as ChatSession : undefined;
   })();
-  const [phoneDigest, setPhoneDigest] = useState<SuperDigestWire | null>(null);
-  useEffect(() => {
-    if (!phoneSuperChat) { setPhoneDigest(null); return undefined; }
-    return phoneSuperChat.onSuperDigest(setPhoneDigest);
-  }, [phoneSuperChat]);
-  // A row's ↩ on the phone: the About chip goes into THIS phone's composer (the desktop's
-  // `writeAboutRow` writes into the Mac's Super chat, which the phone does not hold).
-  const writePhoneAboutRow = useCallback((row: AgendaRow) => writeAboutInto(phoneSuperChat, row), [phoneSuperChat, writeAboutInto]);
-  const threadPhoneRow = useCallback((p: ThreadPress) => threadInto(phoneSuperChat, p), [phoneSuperChat, threadInto]);
-  const phoneThreadKey = useThreadFilter(phoneSuperChat?.claudeId)?.rowKey ?? null;
   // Phone (Mac mode): tell each chat whether it is the one on screen, so the server does not
   // push a question or a finished turn for the chat the owner is looking at (D2). Behind the open
   // drawer, on another page or in another project no chat is on screen, so every chat may push.
@@ -6929,8 +6919,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     activeClaude: mobileActive ? (sessions.current.get(mobileActive.id)?.claudeId || claudeIdOf.get(mobileActive.id)) : undefined,
     hostRef, openChatRow: windowChrome.openChatRow,
   });
-  // What this project's Super Agent gave out, from the Mac's record (`live-chats`).
-  const phoneJobs = windowChrome.deviceChats.rows.find((r): r is Extract<HomeRow, { kind: 'super' }> => r.kind === 'super' && r.vault === vault)?.row.jobs ?? NO_JOBS;
   // A Super taken back ended this phone's mirror for good: the Mac refuses that conversation here,
   // so its tab would say "Connecting…" forever with the composer shut. The tab goes (the Super
   // chat is not the phone's to close, only its own view of it) and the project starts chats as any.
@@ -7644,6 +7632,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     return cid ? memberMirrorsRef.current.get(cid) ?? null : null;
   })();
   const mobileMemberName = mobileMemberSlug ? (findAgent(memberRoster.data, mobileMemberSlug)?.title || mobileMemberSlug) : '';
+  // The glass header's facts (D14): the chat's state word and what waits on the owner elsewhere.
+  const phoneHeadState = PHONE_CHAT_STATE(mobileActive?.info.kind);
+  const phoneIdentity: PhoneChatIdentity = {
+    avatar: phoneSuperChat ? 'super' : mobileMemberSlug ? 'member' : 'chat',
+    initial: mobileMemberName,
+    title: mobileMemberSlug ? mobileMemberName : (phoneSuperChat ? t('phone.row.super') : (mobileActive?.title ?? t('nav.chat'))),
+  };
+  const phoneBackCount = phoneLayout === 'phone' ? deviceWaitingCount(windowChrome.deviceChats, vault ? { vault, chatId: mobileActive?.id } : null) : 0;
   const phoneMemberShown = isMobile && isMacPhoneSurface() && superView === 'super' && !!stageMember
     && phoneMirror?.slug !== stageMember;
   // A parked TERMINAL tab has no transcript a pane can draw: it comes back the moment it is on
@@ -8076,7 +8072,23 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               are 20px affordances no thumb can hit, and a hidden-but-mounted strip would still
               run its drag handlers over the transcript. Chats are switched in the window's
               drawer; the title bar's toggle carries what waits elsewhere. */}
-          {isMobile && (
+          {/* The glass face (plan pwa-liquid-glass D14): back capsule with what waits elsewhere,
+              the chat's identity capsule (tap = the info sheet), search. At tablet-portrait the
+              list stays beside the chat, so there is no back. */}
+          {isMobile && phoneLayout !== 'desktop' && (
+            <PhoneNavHeader
+              back={phoneLayout === 'phone' ? { count: phoneBackCount, onBack: () => window.history.back() } : null}
+              avatar={<PhoneAvatar kind={phoneIdentity.avatar} initial={phoneIdentity.initial} size={32} />}
+              title={phoneIdentity.title}
+              sub={phoneHeadState === 'working' ? t('phone.row.working') : phoneHeadState === 'asking' ? t('phone.row.asking') : (vault ?? '')}
+              state={phoneHeadState}
+              onIdentity={mobileActive ? () => openChatInfo(mobileActive.id, phoneIdentity) : undefined}
+              onSearch={mobileActive ? () => openChatFind(mobileActive.id) : undefined}
+              action={mobileMemberSlug ? <MemberRateHead key={mobileMemberSlug} slug={mobileMemberSlug} name={mobileMemberName} /> : null}
+              labels={{ back: t('phone.nav.back'), search: t('phone.nav.search'), closeSearch: t('phone.nav.closeSearch'), info: t('phone.nav.info') }}
+            />
+          )}
+          {isMobile && phoneLayout === 'desktop' && (
             <>
               <span className="mchat-head-title" data-testid="chat-head-title">
                 {mobileActive && <span className="mchat-dot" data-kind={mobileActive.info.kind} aria-hidden />}
@@ -8087,9 +8099,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
                 {mobileMemberSlug ? <span data-testid="super-member-name">{mobileMemberName}</span> : (mobileActive?.title ?? t('nav.chat'))}
               </span>
               {mobileMemberSlug && <MemberRateHead key={mobileMemberSlug} slug={mobileMemberSlug} name={mobileMemberName} />}
-              {/* The phone's Super chat: the bar stays one line and the chat keeps the screen. */}
-              {phoneSuperChat && <PhoneAgenda digest={phoneDigest} onWriteAbout={writePhoneAboutRow} onThread={threadPhoneRow} threadRowKey={phoneThreadKey} onScreen={phoneSheetsOn} />}
-              {phoneSuperChat && <PhoneSuperJobs jobs={phoneJobs} onScreen={phoneSheetsOn} />}
               <button
                 className="mchat-head-btn"
                 onClick={() => addSession(claudeKind)}

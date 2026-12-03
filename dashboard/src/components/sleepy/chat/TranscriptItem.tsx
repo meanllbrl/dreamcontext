@@ -36,6 +36,8 @@ import { pageChipName } from '../../../lib/pageContext';
 import { PAGE_LABEL_KEY } from '../../../lib/pageLabels';
 import type { Page } from '../../layout/Sidebar';
 import { useI18n } from '../../../context/I18nContext';
+import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
+import { PhoneBubbleMeta, PhoneVoiceBubble, useTakeAudio } from '../../phone/PhoneVoiceBubble';
 import type { AgentRoleId } from '../../../lib/agentRoles';
 import type {
   ChatItem, ChatUserItem, ChatTextItem, ChatThinkingItem, ChatCompactItem, ChatSession,
@@ -142,6 +144,10 @@ function UserMessage({
   const [confirming, setConfirming] = useState(false);
   const { t } = useI18n();
   const superView = !!session && (session.mode === 'super' || session.superMirror);
+  // The phone's glass face (C5): time and tick inside the bubble, and the own voice bubble when
+  // this phone holds the take's audio. Off the phone neither is drawn.
+  const glass = usePhoneGlass();
+  const takeAudio = useTakeAudio(item, session?.claudeId ?? '', glass);
   // What was attached is drawn; what was typed stays in the bubble. Copy/quote/rewind all
   // keep `item.text` — the real message, paths and all, is what was sent.
   const { text, media, refs, about, parts, page, boardComments } = useMemo(() => {
@@ -196,9 +202,10 @@ function UserMessage({
       )}
       {parts
         ? <PartsBubble preamble={text} parts={parts} itemId={item.id} superSid={superView && session ? session.claudeId : null} onReplyJump={onReplyJump} onOpenFile={onOpenFile} />
+        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} />
         : text && (inlineRuns(text)
-          ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} /></div>
-          : <div className="chat-msg-user-bubble">{text}</div>)}
+          ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} />}</div>
+          : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} />}</div>)}
       </>);
       // A message from Telegram is his normal bubble under a Telegram chip; its answer links under it by ref.
       return item.source === 'telegram' ? <TelegramTurnCard>{content}</TelegramTurnCard> : content; })()}

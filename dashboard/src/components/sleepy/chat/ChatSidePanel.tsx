@@ -5,6 +5,8 @@ import { tr } from '../../../lib/assignToAgent';
 import { agentFileUrl } from '../../../api/client';
 import { openPresentWindow } from '../../../lib/desktop';
 import { useIsMobile } from '../../../hooks/useIsMobile';
+import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
+import { PhonePresent } from '../../phone/PhonePresent';
 import type { PanelBrowserState } from '../../../lib/chatProtocol';
 import { DocumentReader } from '../../appLink/DocumentReader';
 import type { ChatSession } from '../chatSession';
@@ -181,6 +183,8 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const stage = useStage(key);
   const frame = useHasFrame(frameKey);
   const isMobile = useIsMobile();
+  // The glass phone and portrait tablet show a presentation in the full-screen viewer (D17).
+  const glass = usePhoneGlass();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -576,7 +580,14 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
               browser={browserTab} terminal={terminalTab} noToday slot="chat" cardBody={cardBody} />
           </div>
         )}
-        {sheetP && (
+        {sheetP && glass && (
+          <PhonePresent ref={sheetRef} p={sheetP} vault={vault} session={key}
+            slide={slides[sheetP.id] ?? sheetP.cards[0].path} pair={pairOf(sheetP)}
+            onSlide={(id) => setSlides((s) => ({ ...s, [sheetP.id]: id }))}
+            onPair={(on) => setPairs((s) => ({ ...s, [sheetP.id]: on }))}
+            onClose={() => closeTab(sheetP.id)} />
+        )}
+        {sheetP && !glass && (
           <div ref={sheetRef} className="chat-panel-sheet" data-testid="chat-panel-sheet" role="dialog" aria-modal="true" aria-label={sheetP.title}>
             {sheetP.cards.length < 2 && (
               <div className="chat-panel-sheet-head">

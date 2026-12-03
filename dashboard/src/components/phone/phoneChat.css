@@ -1,0 +1,374 @@
+/*
+ * The phone chat in glass (plan pwa-liquid-glass lane B, pwa-04): the header over the transcript,
+ * the info sheet and Shared, the sticky day chip, the own bubble's time and tick, the voice
+ * bubble, the one-row composer with hold-to-record, and the full-screen viewer. Every rule is
+ * scoped under body[data-phone-glass] (C1): at the desktop nothing here matches. Tokens only.
+ */
+
+/* ─── The header: glass over the transcript, no border, no Mac head ─── */
+body[data-phone-glass] .agent-surface[data-mobile] .pg-nav-header { flex: 0 0 auto; }
+body[data-phone-glass] .agent-surface[data-mobile] .agent-overlay-head { display: none; }
+
+/* ─── Sticky day chip (D15) ─── */
+body[data-phone-glass] .pg-day-chip {
+  position: sticky;
+  top: 6px;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 6px;
+  pointer-events: none;
+}
+body[data-phone-glass] .pg-day-chip span {
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface-thin);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+/* ─── The own bubble: tinted, its time and tick inside bottom right ─── */
+body[data-phone-glass] .chat-msg-user-bubble {
+  background: var(--pg-bubble-own);
+  border-radius: 20px 20px 6px 20px;
+}
+body[data-phone-glass] .pg-bubble-meta {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 6px 0 -4px 10px;
+  color: var(--pg-ink-faint);
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+body[data-phone-glass] .pg-bubble-meta svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--pg-primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ─── Voice bubble (D16) ─── */
+body[data-phone-glass] .pg-voice-bubble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  max-width: 280px;
+}
+body[data-phone-glass] .pg-voice-play {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-primary);
+  color: var(--pg-on-primary);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-voice-play svg { width: 18px; height: 18px; fill: currentColor; }
+body[data-phone-glass] .pg-voice-wave { flex: 1; min-width: 0; height: 26px; display: flex; align-items: center; gap: 2px; }
+body[data-phone-glass] .pg-voice-wave i { flex: 1; min-height: 3px; border-radius: 2px; background: var(--pg-ink-faint); }
+body[data-phone-glass] .pg-voice-wave i[data-on] { background: var(--pg-primary); }
+body[data-phone-glass] .pg-voice-len { flex: none; color: var(--pg-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+body[data-phone-glass] .pg-voice-bubble .pg-bubble-meta { margin: 0 0 0 auto; }
+body[data-phone-glass] .pg-voice-bubble audio { display: none; }
+
+/* ─── The composer: one glass row (D15) ─── */
+body[data-phone-glass] .agent-surface[data-mobile] .chat-cmp { padding: 6px 10px calc(env(safe-area-inset-bottom, 0px) + 8px); background: transparent; }
+body[data-phone-glass] .chat-cmp-card {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px;
+  border: 0;
+  border-radius: 26px;
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+}
+body[data-phone-glass] .chat-cmp-card > .chat-cmp-handle { display: none; }
+body[data-phone-glass] .chat-cmp-card > .chat-cmp-body { order: 2; flex: 1 1 auto; min-width: 0; align-self: center; }
+body[data-phone-glass] .chat-cmp-card > .chat-cmp-toolbar,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-right { display: contents; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-toolbar > * { order: 1; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-right > * { order: 3; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-modetrigger,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-perm-wrap,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-model-wrap > .chat-cmp-modeltrigger,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-usagebtn,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-spacer,
+body[data-phone-glass] .chat-cmp-card .pin-inline,
+body[data-phone-glass] .chat-cmp-card [data-testid='chat-cmp-browser'],
+body[data-phone-glass] .chat-cmp-card .chat-cmp-micsplit-caret,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-compact-btn { display: none; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-iconbtn,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-send {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-full);
+}
+body[data-phone-glass] .chat-cmp-card .chat-cmp-send.is-enabled { background: var(--pg-primary); color: var(--pg-on-primary); }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-input,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-hl { font-size: 16px; line-height: 22px; padding-top: 9px; padding-bottom: 9px; }
+/* Text in the field: the send arrow; an empty field: the mic (a non-stop send is hidden). */
+body[data-phone-glass] .chat-cmp-card[data-glass-text='1'] .chat-cmp-mic { display: none; }
+body[data-phone-glass] .chat-cmp-card[data-glass-text='0'] .chat-cmp-send:not(.is-stop):not(.pg-rec-send) { display: none; }
+
+/* Recording strip over the row (D16): timer, hint, Cancel and Send once locked. */
+body[data-phone-glass] .pg-rec {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 16px;
+  border-radius: 26px;
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+}
+body[data-phone-glass] .chat-cmp-card { position: relative; }
+body[data-phone-glass] .pg-rec-dot { width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--pg-danger); animation: pg-rec-pulse 1.2s ease-in-out infinite; }
+body[data-phone-glass] .pg-rec-time { font-variant-numeric: tabular-nums; color: var(--pg-ink); font-size: 15px; }
+body[data-phone-glass] .pg-rec-hint { flex: 1; min-width: 0; color: var(--pg-ink-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-rec-cancel {
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--pg-danger);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-mic-off { display: block; padding: 4px 14px 0; color: var(--pg-ink-muted); font-size: 12px; }
+@keyframes pg-rec-pulse { 50% { opacity: 0.35; } }
+
+/* The find bar (the Mac's ⌘F bar) sits as a glass bar under the header. */
+body[data-phone-glass] .chat-find {
+  margin: 0 10px 6px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+}
+
+/* Survey cards: a 44 px footer for the thumb. */
+body[data-phone-glass] .chat-surveycard-foot button { min-height: 44px; }
+
+/* ─── Info sheet and Shared (D14, D24) ─── */
+body[data-phone-glass] .pg-info-body { display: flex; flex-direction: column; gap: 16px; padding: 8px 16px 20px; }
+body[data-phone-glass] .pg-info-id { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0; }
+body[data-phone-glass] .pg-info-id b { font-size: 19px; color: var(--pg-ink); }
+body[data-phone-glass] .pg-info-list { display: flex; flex-direction: column; border-radius: var(--radius-xl); overflow: hidden; background: var(--color-bg-secondary); }
+body[data-phone-glass] .pg-info-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--pg-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-info-row + .pg-info-row { box-shadow: inset 0 0.5px 0 var(--pg-line); }
+body[data-phone-glass] .pg-info-row--static { cursor: default; }
+body[data-phone-glass] .pg-info-row-l { flex: none; font-size: 15px; }
+body[data-phone-glass] .pg-info-row-v { flex: 1; min-width: 0; text-align: right; color: var(--pg-ink-muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-info-chev { flex: none; width: 8px; height: 8px; border-right: 2px solid var(--pg-ink-faint); border-top: 2px solid var(--pg-ink-faint); transform: rotate(45deg); }
+body[data-phone-glass] .pg-shared-seg { align-self: stretch; }
+body[data-phone-glass] .pg-shared-empty { margin: 24px 0; text-align: center; color: var(--pg-ink-muted); font-size: 14px; }
+body[data-phone-glass] .pg-shared-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+body[data-phone-glass] .pg-shared-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--pg-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-shared-list li + li .pg-shared-row { box-shadow: inset 0 0.5px 0 var(--pg-line); }
+body[data-phone-glass] .pg-shared-row b { font-size: 15px; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-phone-glass] .pg-shared-row small { color: var(--pg-ink-faint); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ─── Inline presentation preview (D17): pictures as themselves ─── */
+body[data-phone-glass] .chat-present-row[data-glass] { flex-wrap: wrap; border: 0; background: transparent; padding: 0; }
+body[data-phone-glass] .chat-present-row[data-glass]:has(.pg-present-preview) .chat-present-thumb { display: none; }
+body[data-phone-glass] .pg-present-preview {
+  flex: 1 0 100%;
+  display: grid;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  background: var(--pg-fill);
+  cursor: pointer;
+  max-height: 420px;
+}
+body[data-phone-glass] .pg-present-preview[data-count='2'],
+body[data-phone-glass] .pg-present-preview[data-count='3'],
+body[data-phone-glass] .pg-present-preview[data-count='4'] { grid-template-columns: 1fr 1fr; aspect-ratio: 1; }
+body[data-phone-glass] .pg-present-preview-cell { position: relative; min-height: 0; overflow: hidden; }
+body[data-phone-glass] .pg-present-preview-cell img { display: block; width: 100%; height: 100%; max-height: 420px; object-fit: cover; }
+body[data-phone-glass] .pg-present-preview[data-count='1'] img { object-fit: contain; height: auto; }
+body[data-phone-glass] .pg-present-more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--pg-glass-fade);
+  color: var(--pg-ink);
+  font-size: 22px;
+  font-weight: 700;
+}
+body[data-phone-glass] .chat-present-row[data-glass] .chat-present-show { height: 36px; border-radius: var(--radius-full); }
+
+/* ─── Full-screen viewer (D17) ─── */
+body[data-phone-glass] .pg-present {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+  animation: pg-present-in var(--pg-dur-base) var(--pg-ease);
+}
+body[data-phone-glass] .pg-present-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) 12px 14px;
+  background: linear-gradient(var(--pg-glass-fade) 50%, transparent);
+}
+body[data-phone-glass] .pg-present-bar-gap { width: 44px; flex: none; }
+body[data-phone-glass] .pg-present-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+body[data-phone-glass] .pg-present-name { max-width: 100%; color: var(--pg-ink); font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-present-count { color: var(--pg-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+body[data-phone-glass] .pg-present-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: calc(env(safe-area-inset-top, 0px) + 72px) 0 8px;
+  touch-action: pan-y pinch-zoom;
+}
+body[data-phone-glass] .pg-present-slide { position: relative; flex: 1 1 0; min-height: 0; }
+body[data-phone-glass] .pg-present-strip {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+body[data-phone-glass] .pg-present-thumb {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--pg-fill);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-present-thumb[aria-current='true'] { border-color: var(--pg-primary); }
+body[data-phone-glass] .pg-present-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+body[data-phone-glass] .pg-present-glyph { display: grid; place-items: center; height: 100%; color: var(--pg-ink-muted); font-size: 12px; font-weight: 700; }
+body[data-phone-glass] .pg-present-modes {
+  flex: none;
+  align-self: center;
+  display: flex;
+  gap: 2px;
+  margin: 4px 0 calc(env(safe-area-inset-bottom, 0px) + 10px);
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+}
+body[data-phone-glass] .pg-present-mode {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-present-mode[aria-pressed='true'] { background: var(--color-bg-secondary); color: var(--pg-ink); }
+@keyframes pg-present-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-present { animation: none; }
+  body[data-phone-glass] .pg-rec-dot { animation: none; }
+}
+
+/* ─── A member's stage: the glass header carries its face and name ─── */
+body[data-phone-glass] .phone-member-head { display: none; }
+body[data-phone-glass] .phone-member-note {
+  margin: 6px 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-xl);
+  background: var(--pg-surface-thin);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink-muted);
+  font-size: 13px;
+}
+
+/* ─── "X is waiting for you" toast: a glass capsule ─── */
+body[data-phone-glass] .mchat-toast {
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink);
+}
+body[data-phone-glass] .mchat-toast-dot { background: var(--pg-waiting); }
+body[data-phone-glass] .mchat-toast-go { color: var(--pg-primary); }

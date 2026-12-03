@@ -1,0 +1,31 @@
+/**
+ * Send while the Mac is asleep (plan pwa-liquid-glass D13): on the glass phone a message written
+ * while the chat's socket is down is parked in the chat's own queue with `steerWhenPossible`,
+ * drawn as the queued row (which the disc's "unsent" count reads), and drained on reconnect by
+ * the existing queue. The Mac's composer is unchanged: parking is the glass phone's only.
+ */
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+
+const composer = readFileSync('dashboard/src/components/sleepy/chat/Composer.tsx', 'utf8');
+const queued = readFileSync('dashboard/src/components/sleepy/chat/QueuedMessages.tsx', 'utf8');
+const disc = readFileSync('dashboard/src/components/phone/PhoneMacDisc.tsx', 'utf8');
+
+describe('parking a message while the Mac is away', () => {
+  it('only the glass phone parks, and only with the socket down and the chat not gone', () => {
+    expect(composer).toMatch(/const parkable = glass && !connected && !unavailable;/);
+    expect(composer).toMatch(/const canWrite = canCompose \|\| parkable;/);
+  });
+  it('Send while parked goes to the queue with steerWhenPossible, then the field clears', () => {
+    expect(composer).toMatch(/if \(parked && !isConnected\) \{ deliver\(\(\) => enqueue\(\{ steerWhenPossible: true \}\)\); sent\(\); return; \}/);
+    expect(composer).toMatch(/const enqueue = \(opts\?: \{ steerWhenPossible: true \}\): void => \{ session\.enqueue\(message, opts\); onQueued\?\.\(\); \};/);
+  });
+  it('the field and Send stay usable while parked (canWrite), the Mac keeps canCompose', () => {
+    expect(composer).toMatch(/const disabled = !canWrite;/);
+    expect(composer).toMatch(/disabled=\{!canWrite \|\| !hasSendableContent \|\| awaitingUpload\}/);
+  });
+  it('the queued row carries its text for the disc\'s unsent count', () => {
+    expect(queued).toMatch(/<li className="chat-queue-row" data-queued-text=\{text\}>/);
+    expect(disc).toMatch(/\[data-queued-text\]/);
+  });
+});

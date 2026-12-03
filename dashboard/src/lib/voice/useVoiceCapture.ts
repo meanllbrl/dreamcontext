@@ -384,7 +384,14 @@ export interface VoiceCapture {
   device: string;
   start: () => void;
   stop: () => void;
+  /** Throw the take away: nothing is uploaded, nothing is sent (the phone's slide-left cancel,
+   *  plan pwa-liquid-glass D16). A no-op at rest and for a native (desktop shell) take. */
+  cancel: () => void;
 }
+
+/** The recorded audio of a take, beside its transcript: the phone keeps it to play its own
+ *  voice bubble (plan pwa-liquid-glass C7). */
+export interface TakeAudio { blob: Blob; ms: number }
 
 /**
  * The hands-free phone's longest take, ended and sent like a release. Under the Mac's own cap
@@ -398,7 +405,7 @@ export interface VoiceCaptureOptions {
   vault: string | null;
   /** Called with a non-empty transcript and its take ref (when the server kept one). Never
    *  called for a rejected, empty or garbled take. */
-  onTranscript: (text: string, take?: string) => void;
+  onTranscript: (text: string, take?: string, audio?: TakeAudio) => void;
   /** The conversation the take is dictated into: one of the server's language-context signals. */
   conv?: string | null;
   /**
@@ -568,7 +575,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
             turnTrace.mark(vault, 'stt');
             turnTrace.sttAttempts(vault, n + 1);
             setState('idle');
-            onTranscript(text, typeof body.take === 'string' ? body.take : undefined);
+            onTranscript(text, typeof body.take === 'string' ? body.take : undefined, { blob, ms: meta?.capturedMs ?? 0 });
             return;
           }
         } catch {
@@ -965,6 +972,16 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
   }, [vault, teardown, finishTake, finishNativeTake]);
   stopRef.current = stop;
 
+  const cancel = useCallback(() => {
+    if (phaseRef.current === 'idle' || nativeTakeRef.current || nativeIdRef.current !== null) return;
+    takeRef.current += 1;
+    phaseRef.current = 'idle';
+    teardown();
+    inFlightRef.current = false;
+    setElapsed(0);
+    setState('idle');
+  }, [teardown]);
+
   return {
     state,
     attempt,
@@ -975,6 +992,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
     device,
     start,
     stop,
+    cancel,
   };
 }
 

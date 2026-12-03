@@ -15,7 +15,11 @@ import { busyNote, isDefaultTool, missingTitle, toolLabel } from '../../lib/runt
 import { normalizeGoalLive } from '../../lib/goalLive';
 import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
-import type { ModelConfig } from '../../lib/agentComposer';
+import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
+import { usePhoneGlass } from '../../hooks/usePhoneLayout';
+import { PhoneChatInfo, openComposerModel, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
+import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
+import { dayKeyOf, phoneDayLabel } from '../phone/phoneDays';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ToolPick } from './chat/ComposerMenus';
 import { isJudgeRole } from '../../lib/agentRoles';
@@ -2189,6 +2193,17 @@ export function ChatPane({
     setFindSignal(0);
     session.focus();
   }, [session]);
+  // The phone's glass face (plan pwa-liquid-glass D11, D14): the header's search opens this
+  // pane's find bar, its identity capsule this pane's info sheet (the pane holds the items, the
+  // model and the checkout the sheet reads). Nothing fires these on the Mac.
+  const glass = usePhoneGlass();
+  const [phoneInfo, setPhoneInfo] = useState<PhoneChatIdentity | null>(null);
+  usePhonePaneEvent('find', session.id, () => setFindSignal((n) => n + 1));
+  usePhonePaneEvent('info', session.id, (who) => setPhoneInfo(who ?? { title: '', avatar: 'chat', initial: '' }));
+  const showItemInThread = useCallback((itemId: string) => {
+    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
+    row?.scrollIntoView({ block: 'center' });
+  }, []);
   /** A find jump is the reader moving the view — release stick-to-bottom so the next
    *  streamed token does not drag it straight back down. */
   const onFindJump = useCallback(() => {
@@ -2968,10 +2983,23 @@ export function ChatPane({
     ...noticeProbes(liveSegments.length),
     ...inlineProbesOf(inlineTail),
   ]);
-  const historyNodes = historySegments.flatMap((seg) => [...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, false, stretches), ...questionNodes(seg)]);
+  // The phone's sticky day chip (plan pwa-liquid-glass C5): before the first segment of each local
+  // day, glass only; the Mac draws none. Walked in render order, history first.
+  let lastDay = '';
+  const dayNodes = (seg: RunSegment<ChatItem>): React.ReactNode[] => {
+    if (!glass) return [];
+    const first = seg.kind === 'single' ? seg.item : seg.items[0];
+    const ts = (first as { ts?: number } | undefined)?.ts;
+    if (typeof ts !== 'number' || !(ts > 0)) return [];
+    const day = dayKeyOf(ts);
+    if (day === lastDay) return [];
+    lastDay = day;
+    return [<div key={`day-${day}`} className="pg-day-chip" data-testid="pg-day-chip"><span>{phoneDayLabel(ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
+  };
+  const historyNodes = historySegments.flatMap((seg) => [...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, false, stretches), ...questionNodes(seg)]);
   const noticeNodes = (i: number) => (noticesAt.get(i) ?? []).map((n) => n.node);
   const liveNodes = [
-    ...liveSegments.flatMap((seg, i) => [...noticeNodes(i), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, accruingAt(i), stretches), ...questionNodes(seg)]),
+    ...liveSegments.flatMap((seg, i) => [...noticeNodes(i), ...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, accruingAt(i), stretches), ...questionNodes(seg)]),
     ...noticeNodes(liveSegments.length),
     ...inlineNodesOf(inlineTail),
   ];
@@ -3548,6 +3576,19 @@ export function ChatPane({
             peers={peers}
             onJump={jumpToSubAgent}
             onWheel={forwardWheelToTranscript}
+          />
+        )}
+        {glass && phoneInfo && (
+          <PhoneChatInfo
+            title={phoneInfo.title}
+            avatar={<PhoneAvatar kind={phoneInfo.avatar} initial={phoneInfo.initial} size={56} />}
+            modelLabel={bare ? undefined : modelLabelFor(modelConfig, model)}
+            onModel={bare ? undefined : () => openComposerModel(session.claudeId)}
+            branch={bare ? null : <CheckoutChips shelf={shelf} onOpenUrl={openExternalUrl} />}
+            items={conv.items}
+            onClose={() => setPhoneInfo(null)}
+            onShow={showItemInThread}
+            onLink={(url) => { void openExternalUrl(url); }}
           />
         )}
         {findSignal > 0 && (

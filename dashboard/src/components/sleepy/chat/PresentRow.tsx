@@ -6,6 +6,7 @@ import { tr } from '../../../lib/assignToAgent';
 import { hostOf, type PresentRow as Row } from '../../../lib/presentRow';
 import { readBrowserLive, subscribeBrowserLive } from './browserLiveStore';
 import { useChatPanelBus } from './ChatSidePanel';
+import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import './PresentRow.css';
 
 /**
@@ -17,6 +18,7 @@ export function PresentRow({ row, session }: { row: Row; session: string }) {
   const { t } = useI18n();
   const { vault } = useVaultId();
   const bus = useChatPanelBus();
+  const glass = usePhoneGlass();
   if (row.kind === 'browser') {
     // "Live on the right" only while the panel hosts a live page; otherwise what happened, no dead Show.
     if (bus?.hostsBrowser && bus.browserLive) return <LiveRightLine host={hostOf(row.url)} onShow={bus.showBrowser} />;
@@ -28,10 +30,23 @@ export function PresentRow({ row, session }: { row: Row; session: string }) {
   const onScreen = !!bus?.isShown(row.id);
   const parts = [
     images >= 2 ? tr(t, 'chat.panel.images', '{n} images').replace('{n}', String(images)) : '',
-    onScreen ? tr(t, 'chat.panel.shownRight', 'shown on the right') : tr(t, 'chat.panel.shownEarlier', 'shown earlier'),
+    // The glass phone has no right panel: Show opens the full-screen viewer (D17).
+    glass ? '' : onScreen ? tr(t, 'chat.panel.shownRight', 'shown on the right') : tr(t, 'chat.panel.shownEarlier', 'shown earlier'),
   ].filter(Boolean);
+  const imagePaths = row.paths.filter((_, i) => row.kinds[i] === 'image');
   return (
-    <div className="chat-present-row" data-testid="chat-present-row" data-id={row.id}>
+    <div className="chat-present-row" data-testid="chat-present-row" data-id={row.id} data-glass={glass ? 'true' : undefined}>
+      {glass && imagePaths.length > 0 && (
+        <button type="button" className="pg-present-preview" data-count={Math.min(imagePaths.length, 4)} data-testid="chat-present-preview"
+          aria-label={row.title} onClick={() => bus?.show(row)}>
+          {imagePaths.slice(0, imagePaths.length > 1 ? 4 : 1).map((p, i) => (
+            <span key={p} className="pg-present-preview-cell">
+              <img src={agentFileUrl(vault ?? null, p, { raw: true, session })} alt="" loading="lazy" />
+              {i === 3 && imagePaths.length > 4 && <span className="pg-present-more">+{imagePaths.length - 4}</span>}
+            </span>
+          ))}
+        </button>
+      )}
       <span className="chat-present-thumb" aria-hidden="true">
         {firstImage
           ? <img src={agentFileUrl(vault ?? null, firstImage, { raw: true, session })} alt="" loading="lazy" />

@@ -110,6 +110,9 @@ export interface ChatUserItem {
    *  stage held as the phone joined, not a new open. */
   stageMedia?: Array<{ ref: string; title?: string }>;
   stageSnapshot?: true;
+  /** A dictated message sent with its take (plan pwa-liquid-glass C5): the phone finds the take's
+   *  audio by this ref. Live sends only; a history-seeded item has none (the replay drops it). */
+  voiceTake?: { ref: string };
   /** A Telegram turn (W3, plan C1/E1): its ref, from the history item, the live `owner_echo` or
    *  a resubmitted text's leading sentinel pair. Every ref resolver reads `it.ref ?? msgRef(text)`,
    *  so the Super's `re:<ref>` answer links under this message. `text` never holds the sentinel. */
@@ -2872,6 +2875,7 @@ export function createChatSession(
         ...(opts.steered ? { steered: true as const } : {}),
         ...(draining ? { queued: true as const } : {}),
         ...(claim.ref ? { ref: claim.ref, source: 'telegram' as const } : {}),
+        ...(take ? { voiceTake: { ref: take } } : {}),
       };
       conv = {
         ...conv,

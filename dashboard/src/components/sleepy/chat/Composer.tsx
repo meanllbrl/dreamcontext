@@ -3,7 +3,12 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
 import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
-import { useVoiceCapture, PHONE_MAX_TAKE_MS, STT_RETRIES } from '../../../lib/voice/useVoiceCapture';
+import { useVoiceCapture, PHONE_MAX_TAKE_MS, STT_RETRIES, type TakeAudio } from '../../../lib/voice/useVoiceCapture';
+import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
+import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
+import { putTake } from '../../phone/phoneVoiceStore';
+import { recGesture, recRelease } from '../../phone/recGesture';
+import { noteTakeStored } from '../../phone/PhoneVoiceBubble';
 import { publishVoiceActivity, publishVoiceLevel } from '../../../lib/voice/voiceActivity';
 import { VoiceMeter } from './VoiceMeter';
 import {
@@ -395,6 +400,8 @@ const UsageRingButton = memo(function UsageRingButton({ ctx, nudgeAt, hardAt, ed
     </button>
   );
 });
+
+/** The phone take's slide distances (px): left this far cancels, up this far locks. */
 
 /** Instance-bus event: `{text}` seeds an empty, visible composer (see the listener below). */
 export const COMPOSER_PREFILL_EVENT = 'dc-composer-prefill';
@@ -1490,6 +1497,12 @@ export function Composer({
    * surface's own reason is no reason to stop reading the account's caps.
    */
   const canCompose = connected && !unavailable;
+  // The phone's glass face (plan pwa-liquid-glass D13): with the chat's socket down (the Mac
+  // asleep, the link waking) a message is still written and parked in the chat's own queue,
+  // which sends it when the socket returns. The Mac keeps its gate: nothing changes there.
+  const glass = usePhoneGlass();
+  const parkable = glass && !connected && !unavailable;
+  const canWrite = canCompose || parkable;
 
   // Polled only until the stream has supplied usage of its own (`lastResult`): from then on
   // the stream is fresher than the transcript, and every 5 s poll was a full transcript read.
@@ -1613,8 +1626,8 @@ export function Composer({
   /** Everything `commit` builds the message from, re-read AFTER the await below — this
    *  render's closure would be stale by then (the user keeps typing; the turn can flip
    *  busy) and the message has to be the one that was actually in the box. */
-  const liveRef = useRef({ draft, busy, connected: canCompose, quote });
-  liveRef.current = { draft, busy, connected: canCompose, quote };
+  const liveRef = useRef({ draft, busy, connected: canCompose, quote, parkable });
+  liveRef.current = { draft, busy, connected: canCompose, quote, parkable };
 
   // ── The kept draft (composerDrafts.ts) ──────────────────────────────────────────────
   // What is in the box outlives the box: a restart, a closed tab reopened, the Super Agent.
@@ -1662,6 +1675,8 @@ export function Composer({
   /** The dictated take the draft IS, word for word: sent unchanged, its frame names the take
    *  (`voiceTake`) so the agent can retranscribe it. Any edit and the text no longer matches. */
   const voiceTakeRef = useRef<{ text: string; ref: string } | null>(null);
+  /** The last take's audio, by its ref: the phone keeps it to play its own voice bubble (C7). */
+  const takeAudioRef = useRef<(TakeAudio & { ref: string }) | null>(null);
   // A respawned session (an account switch) carries no take from the one before.
   useEffect(() => { voiceTakeRef.current = null; }, [session]);
   const [awaitingUpload, setAwaitingUpload] = useState(false);
@@ -1790,8 +1805,9 @@ export function Composer({
    * (owner, 2026-09-27: the correction pass is gone; whisper is primed with the project's own
    * vocabulary instead, which is how Handy gets the same words right with the same model).
    */
-  const onTranscript = useCallback((text: string, take?: string) => {
+  const onTranscript = useCallback((text: string, take?: string, audio?: TakeAudio) => {
     const typed = liveRef.current.draft;
+    takeAudioRef.current = take && audio ? { ...audio, ref: take } : null;
     // PASTE mode (owner, 2026-11-22): the take is inserted at the caret, whatever is in the box
     // stays, and nothing is sent: the owner fixes the words and sends them.
     if (takeModeRef.current === 'paste') {
@@ -1959,6 +1975,35 @@ export function Composer({
     voice.stop();
   }, [voiceEnabled, voice]);
 
+  // ── The phone's hold-to-record (plan pwa-liquid-glass D16) ─────────────────────────────
+  // Hold = record; slide up = lock (then Send and Cancel); slide left = cancel; let go (or Send
+  // when locked) = the take goes as it does today: the Mac makes it text and it is sent at once
+  // with its take ref. The pointer is captured, so a finger leaving the disc never ends the take.
+  const [glassRec, setGlassRec] = useState<{ x: number; y: number; locked: boolean } | null>(null);
+  const glassRecRef = useRef(glassRec);
+  glassRecRef.current = glassRec;
+  useEffect(() => { if (voice.state !== 'recording' && glassRecRef.current) setGlassRec(null); }, [voice.state]);
+  const glassMicDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+    setGlassRec({ x: e.clientX, y: e.clientY, locked: false });
+    startTake();
+  }, [startTake]);
+  const glassMicMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    const r = glassRecRef.current;
+    if (!r || r.locked) return;
+    const move = recGesture(e.clientX - r.x, e.clientY - r.y);
+    if (move === 'cancel') { setGlassRec(null); voice.cancel(); return; }
+    if (move === 'lock') setGlassRec({ ...r, locked: true });
+  }, [voice]);
+  const glassMicUp = useCallback(() => {
+    const r = glassRecRef.current;
+    if (!r || recRelease(r.locked) === 'wait') return;
+    setGlassRec(null);
+    endTake();
+  }, [endTake]);
+  const glassCancel = useCallback(() => { setGlassRec(null); voice.cancel(); }, [voice]);
+  const glassLockedSend = useCallback(() => { setGlassRec(null); endTake(); }, [endTake]);
+
   // ── The keyboard half of push-to-talk ───────────────────────────────────────────────
   //
   // Window-level, because the owner's hands may be nowhere near the textarea — the whole
@@ -2089,11 +2134,11 @@ export function Composer({
     if (gate === 'refused') return;
     // A picture dropped while the send waited for an earlier upload: wait for it too.
     if (gate === 'wait') { submitRef.current(mode); return; }
-    const { draft: text, busy: isBusy, connected: isConnected, quote: liveQuote } = liveRef.current;
+    const { draft: text, busy: isBusy, connected: isConnected, quote: liveQuote, parkable: parked } = liveRef.current;
     const spoken = spokenRef.current;
     spokenRef.current = false;
     const take = voiceTakeRef.current;
-    if (!isConnected) return;
+    if (!isConnected && !parked) return;
     voiceTakeRef.current = null;
     // A `ref` chip's path is a token the server matches (`dcref:wb/<board>/<id>`), not a
     // filesystem path: it goes out as written, never shell-quoted.
@@ -2200,6 +2245,12 @@ export function Composer({
     if (spoken) session.armSpoken?.(message);
     // The dictated take, only when the draft is still exactly what was heard.
     if (take && take.text === text) session.armVoiceTake?.(message, take.ref);
+    // The phone keeps the take's audio on this phone, found again by its ref or by this chat and
+    // the message's text after a reload (C7). A failed write leaves the bubble showing text.
+    if (glass && take && take.text === text && takeAudioRef.current?.ref === take.ref) {
+      const a = takeAudioRef.current;
+      void putTake(take.ref, { blob: a.blob, ms: a.ms, conversationId: session.claudeId, text: message.trim() }).then((ok) => { if (ok) noteTakeStored(); });
+    }
     // A slash command's card words went out with it (its chip is unstaged): its token leaves too.
     const left = slash ? tokensOnly(text, (s) => !cardIds.has(s.id)) : tokensOnly(text, (s) => unsent.has(s.id));
     const sent = () => {
@@ -2238,6 +2289,8 @@ export function Composer({
       try { fn(); } finally { disarmTypedSend(); }
     };
     if (sendVia) { if (sendVia(message)) sent(); return; }
+    // The socket is down on the phone (D13): parked, drawn as the queued row, sent on reconnect.
+    if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true })); sent(); return; }
     // A remote screen's tab whose chat the Mac's window holds (hands-free sekmeler W2, D3): the
     // first send takes the chat, then sends, once. A take that fails leaves the text here.
     if (session.takenOver && session.takeBack) {
@@ -2271,7 +2324,7 @@ export function Composer({
     if (sendingRef.current) return;
     // A box holding a picture that is not attached says so on every press, even with no words.
     if (canCompose && unattachedInText(liveRef.current.draft, readScratch(convId).attachments).lost) { unattachedGate(); return; }
-    if (!canCompose || !hasSendableContent) { spokenRef.current = false; return; }
+    if (!canWrite || !hasSendableContent) { spokenRef.current = false; return; }
     // Nothing in flight — the common case, and it stays synchronous. Every upload (a paste, a
     // drop, a phone photo, a picked element's picture) is tracked per conversation in
     // composerScratch (`trackUpload`), so a respawned pane still waits for it.
@@ -2294,7 +2347,7 @@ export function Composer({
 
   // ONLY disconnection disables the textarea — it must stay focusable while Claude
   // works (a disabled textarea drops focus to <body>, killing surface-level chords).
-  const disabled = !canCompose;
+  const disabled = !canWrite;
   const modelLabel = modelLabelFor(modelConfig, model);
   // This Mac's Eco Plus, live (Settings → Chat → Tasarruf modu): the chip's tag and the menu's line.
   const [ecoPlus, setEcoPlus] = useState(() => readAgentSettings().ecoPlus);
@@ -2313,6 +2366,8 @@ export function Composer({
   // useAnchoredMenu.ts for why these are not `Popover`s (the Attach menu still is: it clamps
   // to its trigger rather than spanning the card).
   const menu = useAnchoredMenu();
+  // The phone's info sheet: its Model row opens this composer's model menu (its trigger is hidden).
+  usePhonePaneEvent('model', session.claudeId, () => { if (showModel && menu.open !== 'model') menu.toggle('model'); });
   // "Saved as default" is a receipt, so it is only ever shown for a write that HAPPENED. Any
   // subsequent model/effort change clears it: a receipt next to a value you have since
   // changed is a false one.
@@ -2538,7 +2593,7 @@ export function Composer({
       {/* `data-voice` is the WHOLE state machine as far as the card is concerned: the left
           rail is an inset shadow keyed off it, so changing state costs no element, no
           layout and no re-flow of anything below the composer. */}
-      <div className={`chat-cmp-card${shelved ? ' is-shelved' : ''}`} data-voice={voiceEnabled ? voiceState : undefined}>
+      <div className={`chat-cmp-card${shelved ? ' is-shelved' : ''}`} data-voice={voiceEnabled ? voiceState : undefined} data-glass-text={glass ? (hasSendableContent ? '1' : '0') : undefined}>
       <div
         className="chat-cmp-handle"
         role="separator"
@@ -2965,6 +3020,22 @@ export function Composer({
         {voiceEnabled && !voiceNotice && voice.state === 'garbled' && voice.heard && (
           <span className="chat-cmp-voice-heard" title={voice.heard}>{voice.heard}</span>
         )}
+        {voiceEnabled && glass && !connected && (
+          <span className="chat-cmp-voice-note pg-mic-off" data-testid="pg-mic-off">{t('phone.chat.micOff')}</span>
+        )}
+        {voiceEnabled && glass && voice.state === 'recording' && (
+          <span className="pg-rec" data-testid="pg-rec" data-locked={glassRec?.locked ? '' : undefined}>
+            <i className="pg-rec-dot" aria-hidden="true" />
+            <b className="pg-rec-time">{`${Math.floor(voice.elapsed / 60)}:${String(voice.elapsed % 60).padStart(2, '0')}`}</b>
+            <span className="pg-rec-hint">{glassRec?.locked ? t('phone.chat.locked') : t('phone.chat.slideCancel')}</span>
+            {glassRec?.locked ? (
+              <>
+                <button type="button" className="pg-rec-cancel" onClick={glassCancel} data-testid="pg-rec-cancel">{t('phone.chat.cancel')}</button>
+                <button type="button" className="chat-cmp-send is-enabled pg-rec-send" aria-label={t('phone.chat.send')} onClick={glassLockedSend} data-testid="pg-rec-send"><span aria-hidden>↑</span></button>
+              </>
+            ) : null}
+          </span>
+        )}
         {voiceEnabled && (voiceNotice || voice.state === 'error' || voice.state === 'unconfigured') && (
           // Said in the row rather than only in a tooltip: a take that was refused looks
           // exactly like one that was never recorded, and the owner needs to know which. The
@@ -2992,10 +3063,11 @@ export function Composer({
                 // `onPointerLeave` and `onPointerCancel` close the take when the finger slides off
                 // the button or the OS takes the pointer away, so the recorder cannot be left open
                 // with the macOS mic indicator lit.
-                onPointerDown={startTake}
-                onPointerUp={endTake}
-                onPointerLeave={endTake}
-                onPointerCancel={endTake}
+                onPointerDown={glass ? glassMicDown : startTake}
+                onPointerMove={glass ? glassMicMove : undefined}
+                onPointerUp={glass ? glassMicUp : endTake}
+                onPointerLeave={glass ? undefined : endTake}
+                onPointerCancel={glass ? glassMicUp : endTake}
                 // A real gesture is required for autoplay, and a context menu on a long press
                 // would swallow the pointerup that ends the take.
                 onContextMenu={(e) => e.preventDefault()}
@@ -3049,10 +3121,10 @@ export function Composer({
             type="button"
             // Empty-handed it is an outline; with something to send it fills in — "can I send
             // this?" answered by the button's weight rather than by a disabled label.
-            className={`chat-cmp-send${!canCompose || !hasSendableContent || awaitingUpload ? '' : ' is-enabled'}`}
+            className={`chat-cmp-send${!canWrite || !hasSendableContent || awaitingUpload ? '' : ' is-enabled'}`}
             // Held (not dropped) while a pasted image finishes attaching — `submit` is
             // already waiting on it, so a second press would only be a double-send.
-            disabled={!canCompose || !hasSendableContent || awaitingUpload}
+            disabled={!canWrite || !hasSendableContent || awaitingUpload}
             onClick={() => submit('auto')}
             title={awaitingUpload ? 'Attaching the pasted image…'
               : busy ? 'Send into the running turn (⏎), picked up at the next step · ⌥⏎ holds it for the next turn'
