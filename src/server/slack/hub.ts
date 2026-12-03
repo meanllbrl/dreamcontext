@@ -12,7 +12,7 @@
 import { homedir } from 'node:os';
 import { readSlackApp, readCursor, updateCursor, listSlackScopes, tsAfter, tsOf } from '../../lib/slack/store.js';
 import { admitChannelMessage, admitSlack, mentionsApp, pairingCodeOf, type Admitted, type SlackEventPayload } from '../../lib/slack/events.js';
-import { SLACK_CATCHUP_MS, SLACK_LABEL_TTL_MS, slackRoomKey, type SlackApp, type SlackKind } from '../../lib/slack/contract.js';
+import { SLACK_CATCHUP_MS, SLACK_DEAD_CHANNEL_ERRORS, SLACK_DEAD_THREAD_ERRORS, SLACK_LABEL_TTL_MS, slackRoomKey, type SlackApp, type SlackKind } from '../../lib/slack/contract.js';
 import { SlackPairing } from '../../lib/slack/pairing.js';
 import { SlackWeb, type FetchLike } from '../../lib/slack/web.js';
 import { cleanLabel } from '../../lib/access/profiles.js';
@@ -32,6 +32,8 @@ export const SLACK_LINES = {
 const SEEN_MAX = 2000;
 /** A catch-up window whose read failed is tried again after this long (and on every reconnect). */
 const CATCHUP_RETRY_MS = 60_000;
+/** The handled record outlives the catch-up floor by this much (a clock step, a late retry). */
+const HANDLED_MARGIN_MS = 60 * 60 * 1000;
 
 type Found = { channel: string; m: Parameters<typeof admitChannelMessage>[2] };
 const DM_LINE_EVERY_MS = 60 * 60 * 1000;
@@ -172,22 +174,26 @@ export class SlackHub {
     }, this.home);
   }
 
-  /** The newest message seen per channel moves forward (never back). */
-  private advance(channel: string, ts: string): void {
-    const was = readCursor(this.scope, this.home).channels[channel];
-    if (was && !tsAfter(ts, was)) return;
-    updateCursor(this.scope, (cur) => {
-      const now = cur.channels[channel];
-      if (!now || tsAfter(ts, now)) cur.channels[channel] = ts;
-    }, this.home);
-  }
-
-  /** Once per channel+ts, live or caught up. */
+  /**
+   * THE once-per-message gate, live or caught up, across restarts: a message is handed to a room
+   * turn only if neither this process (`seen`) nor the cursor's `handled` record has it. Handing
+   * it over records it in the cursor and moves the channel's newest-seen forward (never back),
+   * in one write. A re-read window (a kept gap, a merged one, a restart) therefore never answers
+   * twice, whatever it overlaps.
+   */
   private firstTime(channel: string, ts: string): boolean {
     const k = `${channel}:${ts}`;
     if (this.seen.has(k)) return false;
     this.seen.add(k);
     if (this.seen.size > SEEN_MAX) { const first = this.seen.values().next().value; if (first !== undefined) this.seen.delete(first); }
+    if (readCursor(this.scope, this.home).handled[k] !== undefined) return false;
+    const keep = this.now() - SLACK_CATCHUP_MS - HANDLED_MARGIN_MS;
+    updateCursor(this.scope, (cur) => {
+      cur.handled[k] = this.now();
+      for (const [h, at] of Object.entries(cur.handled)) if (at < keep) delete cur.handled[h];
+      const was = cur.channels[channel];
+      if (!was || tsAfter(ts, was)) cur.channels[channel] = ts;
+    }, this.home);
     return true;
   }
 
@@ -201,7 +207,11 @@ export class SlackHub {
 
   private async room(app: SlackApp, a: Extract<Admitted, { kind: 'room' }>): Promise<void> {
     if (!this.firstTime(a.channel, a.ts)) return;
-    this.advance(a.channel, a.ts);
+    await this.roomAfterGate(app, a);
+  }
+
+  /** A message the once gate let through goes to its room's turn when the room is live. */
+  private async roomAfterGate(app: SlackApp, a: Extract<Admitted, { kind: 'room' }>): Promise<void> {
     const ab = this.bindingOf(a.target);
     const runner = this.tg.rooms;
     if (!ab || !runner) return;
@@ -243,22 +253,35 @@ export class SlackHub {
   // ── Catch-up (D5) ──
 
   /**
-   * One window (from, to] of a channel, read whole or not at all (null): its history and the
-   * replies of the threads the app answered; only mentions of the app.
+   * One window (from, to] of a channel: its history and the replies of the threads the app
+   * answered; only mentions of the app. Everything read is kept even when another part failed
+   * (the once gate makes a re-read harmless); `whole` says whether the window must be read again.
+   * A thread that will never read again is listed in `deadThreads`; a channel that will never read
+   * again (`dead`) stops the read.
    */
-  private async readWindow(app: SlackApp, channel: string, from: string, to: string | undefined, threads: Record<string, number>, floor: number): Promise<Found[] | null> {
-    const out: Found[] = [];
+  private async readWindow(app: SlackApp, channel: string, from: string, to: string | undefined, threads: Record<string, number>, floor: number): Promise<{ found: Found[]; whole: boolean; dead: boolean; deadThreads: string[] }> {
+    const found: Found[] = [];
+    const deadThreads: string[] = [];
+    let whole = true;
     const h = await this.web.history(app.botToken, channel, from, to);
-    if (!h.ok) return null;
-    for (const m of h.messages) if (mentionsApp(m.text, app.botUserId)) out.push({ channel, m });
+    if (!h.ok) {
+      if (SLACK_DEAD_CHANNEL_ERRORS.has(h.error)) return { found, whole: false, dead: true, deadThreads };
+      whole = false;
+    } else {
+      for (const m of h.messages) if (mentionsApp(m.text, app.botUserId)) found.push({ channel, m });
+    }
     for (const [k, answered] of Object.entries(threads)) {
       const [c, thread] = k.split(':');
       if (c !== channel || answered < floor) continue;
       const r = await this.web.replies(app.botToken, channel, thread, from, to);
-      if (!r.ok) return null;
-      for (const m of r.messages) if (m.ts !== thread && mentionsApp(m.text, app.botUserId)) out.push({ channel, m });
+      if (!r.ok) {
+        if (SLACK_DEAD_CHANNEL_ERRORS.has(r.error)) return { found, whole: false, dead: true, deadThreads };
+        if (SLACK_DEAD_THREAD_ERRORS.has(r.error)) deadThreads.push(k); else whole = false;
+        continue;
+      }
+      for (const m of r.messages) if (m.ts !== thread && mentionsApp(m.text, app.botUserId)) found.push({ channel, m });
     }
-    return out;
+    return { found, whole, dead: false, deadThreads };
   }
 
   /** One retry of what a catch-up could not read (the next reconnect tries too). */
@@ -272,9 +295,12 @@ export class SlackHub {
    * Every ticked channel of every ON agent read back from its cursor (at most 24 h), plus the
    * threads the app answered in those 24 h; only mentions of the app, oldest first, each once
    * (a live event and its caught-up copy make one turn). A channel with no cursor yet starts now.
-   * Every page of a window is read; a window whose read failed is kept in the cursor as a gap
-   * (to its end: what came after arrived live) and read again later, so the live cursor moving
-   * on never skips it.
+   * Every page of a window is read; a window not read whole is kept in the cursor as a gap and
+   * read again later (a minute on, and on every reconnect), so the live cursor moving on never
+   * skips it. Re-reading is safe by construction: the cursor's `handled` record (firstTime) lets
+   * each message start one turn, ever, and nothing at or before a channel's `starts` moment (it
+   * became live then) is answered, even when the channel was switched OFF and ON mid-read.
+   * A channel that will never read again (the app is out of it) drops its window and starts now.
    */
   async catchUp(): Promise<number> {
     const app = this.app();
@@ -286,6 +312,8 @@ export class SlackHub {
     const clamp = (ts: string): string => (tsAfter(ts, floorTs) ? ts : floorTs);
     const found: Found[] = [];
     const started: string[] = [];
+    const dead: string[] = [];
+    const deadThreads: string[] = [];
     const gaps = new Map<string, { from: string; to: string } | null>();
     for (const [target, a] of Object.entries(app.agents)) {
       if (!a.on || !this.bindingOf(target)) continue;
@@ -294,31 +322,51 @@ export class SlackHub {
         const gap = cur.gaps[ch.id];
         if (!at && !gap) { started.push(ch.id); continue; }
         let missed: { from: string; to: string } | null = null;
+        let isDead = false;
         if (gap && tsAfter(gap.to, floorTs)) {
           const r = await this.readWindow(app, ch.id, clamp(gap.from), gap.to, cur.threads, floor);
-          if (r) found.push(...r); else missed = gap;
+          found.push(...r.found); deadThreads.push(...r.deadThreads);
+          if (r.dead) isDead = true; else if (!r.whole) missed = gap;
         }
-        if (at) {
+        if (at && !isDead) {
           const from = clamp(at);
           const r = await this.readWindow(app, ch.id, from, undefined, cur.threads, floor);
-          if (r) found.push(...r); else missed = { from: missed ? missed.from : from, to: nowTs };
+          found.push(...r.found); deadThreads.push(...r.deadThreads);
+          // One kept window from the older gap's start to now: it may cover what the live path
+          // answered meanwhile, which the once gate keeps from a second turn.
+          if (r.dead) isDead = true; else if (!r.whole) missed = { from: missed ? missed.from : from, to: nowTs };
         }
+        if (isDead) { dead.push(ch.id); missed = null; }
         gaps.set(ch.id, missed);
       }
     }
     updateCursor(this.scope, (c) => {
       for (const ch of started) if (!c.channels[ch]) c.channels[ch] = nowTs;
-      for (const [ch, g] of gaps) { if (g) c.gaps[ch] = g; else delete c.gaps[ch]; }
+      for (const ch of dead) { c.channels[ch] = nowTs; c.starts[ch] = nowTs; }
+      for (const k of deadThreads) delete c.threads[k];
+      for (const [ch, g] of gaps) {
+        // A channel that became live after this read began keeps only what follows its start.
+        const start = c.starts[ch];
+        const kept = g && start && !tsAfter(g.from, start) ? (tsAfter(g.to, start) ? { from: start, to: g.to } : null) : g;
+        if (kept) c.gaps[ch] = kept; else delete c.gaps[ch];
+      }
     }, this.home);
     if ([...gaps.values()].some(Boolean)) this.retryLater();
+    const starts = readCursor(this.scope, this.home).starts;
     found.sort((x, y) => (tsAfter(String(x.m.ts), String(y.m.ts)) ? 1 : -1));
     let n = 0;
+    const once = new Set<string>();
     for (const f of found) {
       const a = admitChannelMessage(app, f.channel, f.m);
       if (a.kind !== 'room') continue;
-      if (this.seen.has(`${a.channel}:${a.ts}`)) continue;
+      const k = `${a.channel}:${a.ts}`;
+      if (once.has(k) || this.seen.has(k)) continue;
+      once.add(k);
+      const start = starts[a.channel];
+      if (start && !tsAfter(a.ts, start)) continue;
+      if (!this.firstTime(a.channel, a.ts)) continue;
       n++;
-      await this.room(app, a);
+      await this.roomAfterGate(app, a);
     }
     return n;
   }

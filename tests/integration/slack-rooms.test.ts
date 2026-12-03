@@ -241,6 +241,96 @@ describe('catch-up (criterion 11)', () => {
     expect(readCursor(scope, home).gaps[CH]).toBeUndefined();
   });
 
+  it('reads that keep failing merge into one kept window; after a restart it is read once and nothing the live path answered is answered again', async () => {
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.socket.emit('close');
+    const past = (n: number) => `${base - 100 + n}.000100`;
+    updateCursor(scope, (c) => { c.channels[CH] = `${base - 100}.000000`; }, home);
+    slack.failAlways.set('conversations.history', 'ratelimited');
+    expect(await sh.catchUp()).toBe(0);
+    // A live mention is answered while the window stays unread, then a second read fails too.
+    answers.push({ say: 'Canlı.' });
+    const live = mention('U0CAN', 'canlı', past(3));
+    slack.envelope(live);
+    await vi.waitFor(() => expect(posts().map((p) => p.text)).toContain('Canlı.'), { timeout: 5000 });
+    expect(await sh.catchUp()).toBe(0);
+    expect(readCursor(scope, home).gaps[CH]).toMatchObject({ from: `${base - 100}.000000` });
+    // Restart: a fresh hub with no memory of this process reads the merged window.
+    slack.failAlways.clear();
+    slack.history[CH] = [live, mention('U0CAN', 'kaçan', past(2))];
+    answers.push({ say: 'Kaçan.' });
+    const fresh = new SlackHubs(hub, { fetch: slack.fetch, ws: slack.ws, backoff: () => 5 }).of(scope);
+    expect(await fresh.catchUp()).toBe(1);
+    await vi.waitFor(() => expect(posts().map((p) => p.text)).toContain('Kaçan.'), { timeout: 5000 });
+    expect(posts().filter((p) => p.text === 'Canlı.')).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    expect(readCursor(scope, home).gaps[CH]).toBeUndefined();
+    // And again: nothing new.
+    expect(await fresh.catchUp()).toBe(0);
+  });
+
+  it('a thread that can no longer be read is dropped; the channel\'s own mentions are still answered and no window is kept', async () => {
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.socket.emit('close');
+    const past = (n: number) => `${base - 100 + n}.000100`;
+    updateCursor(scope, (c) => { c.channels[CH] = `${base - 100}.000000`; c.threads[`${CH}:${past(1)}`] = Date.now(); }, home);
+    slack.failAlways.set(`conversations.replies:${CH}:${past(1)}`, 'thread_not_found');
+    slack.history[CH] = [mention('U0CAN', 'kanalda', past(2))];
+    answers.push({ say: 'Kanalda.' });
+    expect(await sh.catchUp()).toBe(1);
+    const cur = readCursor(scope, home);
+    expect(cur.threads[`${CH}:${past(1)}`]).toBeUndefined();
+    expect(cur.gaps[CH]).toBeUndefined();
+  });
+
+  it('a thread read that fails for now keeps the window, but the channel\'s mentions read meanwhile are answered now, once', async () => {
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.socket.emit('close');
+    const past = (n: number) => `${base - 100 + n}.000100`;
+    updateCursor(scope, (c) => { c.channels[CH] = `${base - 100}.000000`; c.threads[`${CH}:${past(1)}`] = Date.now(); }, home);
+    slack.failAlways.set(`conversations.replies:${CH}:${past(1)}`, 'ratelimited');
+    slack.history[CH] = [mention('U0CAN', 'kanalda', past(2))];
+    answers.push({ say: 'Kanalda.' }, { say: 'Threadde.' });
+    expect(await sh.catchUp()).toBe(1);
+    expect(readCursor(scope, home).gaps[CH]).toBeDefined();
+    slack.failAlways.clear();
+    slack.replies[`${CH}:${past(1)}`] = [mention('U0CAN', 'kök', past(1)), mention('U0CAN', 'threadde', past(4), { thread_ts: past(1) })];
+    expect(await sh.catchUp()).toBe(1);
+    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 5000 });
+    expect(readCursor(scope, home).gaps[CH]).toBeUndefined();
+    await quiet();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a channel the app was removed from drops its window and starts now: a re-invite brings back no old mention', async () => {
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.socket.emit('close');
+    const past = (n: number) => `${base - 100 + n}.000100`;
+    updateCursor(scope, (c) => { c.channels[CH] = `${base - 100}.000000`; }, home);
+    slack.failAlways.set('conversations.history', 'not_in_channel');
+    expect(await sh.catchUp()).toBe(0);
+    expect(readCursor(scope, home).gaps[CH]).toBeUndefined();
+    slack.failAlways.clear();
+    slack.history[CH] = [mention('U0CAN', 'çıkarılmışken', past(2))];
+    expect(await sh.catchUp()).toBe(0);
+    expect(calls).toEqual([]);
+  });
+
+  it('nothing at or before the moment a channel became live is answered, even from a window kept before it', async () => {
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.socket.emit('close');
+    const past = (n: number) => `${base - 100 + n}.000100`;
+    // A slow catch-up wrote back a window from before the owner switched the agent OFF and ON at past(5).
+    updateCursor(scope, (c) => { c.channels[CH] = past(5); c.starts[CH] = past(5); c.gaps[CH] = { from: `${base - 100}.000000`, to: past(8) }; }, home);
+    slack.history[CH] = [mention('U0CAN', 'sonra', past(7)), mention('U0CAN', 'kapalıyken', past(3))];
+    answers.push({ say: 'Sonra.' });
+    expect(await sh.catchUp()).toBe(1);
+    await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 5000 });
+    await quiet();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args.join(' ')).toContain('sonra');
+  });
+
   it('a channel with no cursor starts now: older history is never answered', async () => {
     allow('U0CAN', 'Can', ['uygulama metrikleri']);
     writeSlackApp(scope, app({ agents: { super: { on: true, channels: [{ id: CH, name: 'urun' }, { id: 'C0YENI', name: 'yeni' }] } } }), home);

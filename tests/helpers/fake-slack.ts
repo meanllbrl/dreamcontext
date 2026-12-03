@@ -39,6 +39,11 @@ export class FakeSlack {
   pageSize = 200;
   /** Methods that fail once on a page with a cursor (a read failing midway). */
   failOnPage = new Set<string>();
+  /**
+   * Calls that fail every time with this error until removed: keyed by `<method>`,
+   * `<method>:<channel>` or `<method>:<channel>:<ts>` (one thread's replies).
+   */
+  failAlways = new Map<string, string>();
   private n = 0;
 
   /** (oldest, latest] as Slack reads a window. */
@@ -66,6 +71,8 @@ export class FakeSlack {
 
   private answer(method: string, p: Record<string, string>): Record<string, unknown> {
     if (this.refuse.has(method)) return { ok: false, error: 'invalid_auth' };
+    const always = this.failAlways.get(`${method}:${p.channel}:${p.ts}`) ?? this.failAlways.get(`${method}:${p.channel}`) ?? this.failAlways.get(method);
+    if (always) return { ok: false, error: always };
     if (p.cursor && this.failOnPage.has(method)) { this.failOnPage.delete(method); return { ok: false, error: 'ratelimited' }; }
     switch (method) {
       case 'auth.test': return { ok: true, team_id: this.team.id, team: this.team.name, user_id: this.bot.userId, bot_id: this.bot.botId };

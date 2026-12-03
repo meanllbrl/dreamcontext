@@ -6351,6 +6351,7 @@ const translations: Record<string, Record<string, string>> = {
     // A route's refusal by its `error` code (lib/failureText.ts): Slack setup, People & permissions, cards.
     'err.owner_key_required': 'Only your own click in the Mac app can do this.',
     'err.owner_page_only': 'This works only in the Mac app.',
+    'err.owner_reopen': 'dreamcontext has to be reopened before it can do this for you: quit it (⌘Q), open it again and try once more.',
     'err.phone_unavailable': 'Not available on the phone.',
     'err.slack_unavailable': 'Slack works only in the Mac app.',
     'err.telegram_unavailable': 'Telegram works only in the Mac app.',
@@ -11859,6 +11860,7 @@ const TR_PARTIAL: Record<string, string> = {
   'slack.error.generic': 'Olmadı. Yeniden dene.',
   'err.owner_key_required': 'Bunu yalnız Mac uygulamasındaki kendi tıklaman yapabilir.',
   'err.owner_page_only': 'Bu yalnız Mac uygulamasında çalışır.',
+  'err.owner_reopen': 'Bunu senin için yapabilmesi için dreamcontext yeniden açılmalı: kapat (⌘Q), yeniden aç ve bir kez daha dene.',
   'err.phone_unavailable': 'Telefonda kullanılamıyor.',
   'err.slack_unavailable': 'Slack yalnız Mac uygulamasında çalışır.',
   'err.telegram_unavailable': 'Telegram yalnız Mac uygulamasında çalışır.',

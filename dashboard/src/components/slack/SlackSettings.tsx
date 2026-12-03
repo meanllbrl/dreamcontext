@@ -124,7 +124,7 @@ function KeysForm() {
       // The keys leave the page's memory as soon as the server kept them.
       setBot('');
       setApp('');
-      invalidate();
+      await invalidate();
     } catch (err) {
       setError(failureText(err, t, t('slack.error.save')));
     } finally {
@@ -190,7 +190,7 @@ function PairingStep({ appName, onDone }: { appName: string; onDone: () => void 
     setError(null);
     try {
       await slackRoutes(api).confirmPairing(code.pairingId, preview.pending.userId);
-      invalidate();
+      await invalidate();
       onDone();
     } catch (e) {
       setError(failureText(e, t, t('slack.error.generic')));
@@ -343,7 +343,7 @@ export function SlackAgentBlock({ status: s, target, name, variant, footer }: {
     if (busy) return;
     setBusy(key);
     setError(null);
-    try { await call(); invalidate(); } catch (e) { setError(failureText(e, t, t('slack.error.generic'))); } finally { setBusy(null); }
+    try { await call(); await invalidate(); } catch (e) { setError(failureText(e, t, t('slack.error.generic'))); } finally { setBusy(null); }
   };
   const flip = (on: boolean) => void run('switch', () => slackRoutes(api).switchAgent(target, on));
   const tick = (channel: string, on: boolean) => void run(channel, () => slackRoutes(api).tickChannel(target, channel, on));

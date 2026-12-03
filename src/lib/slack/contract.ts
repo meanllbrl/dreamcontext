@@ -82,9 +82,30 @@ export interface SlackCursor {
   threads: Record<string, number>;
   /** channel → the window (from, to] a catch-up could not read yet (Slack ts). */
   gaps: Record<string, { from: string; to: string }>;
+  /**
+   * `<channel>:<message ts>` → when it was handed to a room turn (ms), kept past the catch-up
+   * floor: THE once-per-message record. A window read again (a kept gap, overlapping the live
+   * path, after a restart) never starts a second turn for a message already handed over.
+   */
+  handled: Record<string, number>;
+  /**
+   * channel → the moment it last became live (Slack ts): nothing at or before it is ever answered
+   * by a catch-up, so a slow catch-up that began before an OFF/ON never brings back the off time.
+   */
+  starts: Record<string, string>;
 }
 
-export const emptyCursor = (): SlackCursor => ({ v: 1, channels: {}, threads: {}, gaps: {} });
+export const emptyCursor = (): SlackCursor => ({ v: 1, channels: {}, threads: {}, gaps: {}, handled: {}, starts: {} });
+
+/**
+ * A channel read that will never succeed by trying again (the app is out of it, it is gone or
+ * archived): catch-up drops its window and starts the channel now, so a later re-invite never
+ * brings back a day of old mentions.
+ */
+export const SLACK_DEAD_CHANNEL_ERRORS: ReadonlySet<string> = new Set(['not_in_channel', 'channel_not_found', 'is_archived', 'missing_scope', 'not_authed', 'invalid_auth', 'account_inactive']);
+
+/** A thread read that will never succeed (deleted or out of reach): the thread is dropped, the channel still read. */
+export const SLACK_DEAD_THREAD_ERRORS: ReadonlySet<string> = new Set(['thread_not_found', ...SLACK_DEAD_CHANNEL_ERRORS]);
 
 /** The agent a channel belongs to, or null. */
 export function agentOfChannel(app: SlackApp, channel: string): string | null {

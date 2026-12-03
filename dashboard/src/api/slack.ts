@@ -99,9 +99,11 @@ export function useRoutineTargets(enabled = true) {
   });
 }
 
-export function useInvalidateSlack(): () => void {
+/** Refetches the Slack state; the promise settles when the new state has landed (a control
+ *  stays busy until then, so it never re-enables on the copy from before its own change). */
+export function useInvalidateSlack(): () => Promise<void> {
   const qc = useQueryClient();
-  return () => { void qc.invalidateQueries({ queryKey: SLACK_KEY }); };
+  return () => qc.invalidateQueries({ queryKey: SLACK_KEY }).catch(() => undefined);
 }
 
 /** The agent that owns a channel, or null (one channel, one agent). */

@@ -141,6 +141,15 @@ export function readCursor(scope: string, home: string = homedir()): SlackCursor
       if (SLACK_CHANNEL_RE.test(c) && g && typeof g.from === 'string' && typeof g.to === 'string' && SLACK_TS_RE.test(g.from) && SLACK_TS_RE.test(g.to)) out.gaps[c] = { from: g.from, to: g.to };
     }
   }
+  if (v.handled && typeof v.handled === 'object') {
+    for (const [k, at] of Object.entries(v.handled)) {
+      const [c, ts] = k.split(':');
+      if (c && ts && SLACK_CHANNEL_RE.test(c) && SLACK_TS_RE.test(ts) && typeof at === 'number') out.handled[k] = at;
+    }
+  }
+  if (v.starts && typeof v.starts === 'object') {
+    for (const [c, ts] of Object.entries(v.starts)) if (SLACK_CHANNEL_RE.test(c) && typeof ts === 'string' && SLACK_TS_RE.test(ts)) out.starts[c] = ts;
+  }
   return out;
 }
 
@@ -173,7 +182,7 @@ export function tsOf(ms: number): string {
 export function startChannelsNow(scope: string, channels: readonly string[], nowMs: number, home: string = homedir()): void {
   if (!channels.length) return;
   updateCursor(scope, (cur) => {
-    for (const c of channels) { cur.channels[c] = tsOf(nowMs); delete cur.gaps[c]; }
+    for (const c of channels) { cur.channels[c] = tsOf(nowMs); cur.starts[c] = tsOf(nowMs); delete cur.gaps[c]; }
   }, home);
 }
 
