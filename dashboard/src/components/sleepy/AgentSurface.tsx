@@ -93,7 +93,7 @@ import { cleanTabTitle } from '../../lib/chatViewSpec';
 import { CLAUDE_SIGNIN_EVENT } from '../../lib/claudeAuth';
 import { useAgentModelConfig, useAgentCapabilities, useAgentTools } from '../../hooks/useAgentCapabilities';
 import { useServerHealth } from '../../hooks/useServerHealth';
-import { pickFiles, pickFolders, confirmAction, spendChecklistNonce, isDesktop } from '../../lib/desktop';
+import { pickFiles, pickFolders, confirmAction, spendChecklistNonce, isDesktop, ownerKey } from '../../lib/desktop';
 import { listenForChecklistSubmits, relayChecklistSubmit, type ChecklistSubmitPayload } from '../../lib/checklistBridge';
 import { useAssistantDoorbell } from '../assistant/useAssistantDoorbell';
 import { pastDeadline, runWindowVerb, type WindowVerbDeps } from './windowVerbs';
@@ -7480,12 +7480,19 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   useEffect(() => { setFirstReadStarted(false); }, [vault]);
   useEffect(() => {
     setFirstReadPending(false); setFirstReadRefused(null);
-    // The Global team's window has no main Super, so no first read to offer (C6).
-    if (!vault || isMobile || !canSpawn || memberOnly !== null) return undefined;
+    // The Global team's window has no main Super, so no first read to offer (C6). Nor does a
+    // device over Mac mode at any width: starting a Super is the Mac's, and the route is not the
+    // phone's (a computer over the tunnel asked it and was refused).
+    if (!vault || isMobile || isMacPhoneSurface() || !canSpawn || memberOnly !== null) return undefined;
     let live = true;
-    scopedApi.ownerGet<{ pending?: boolean }>('/super/first-read')
-      .then((r) => { if (live) setFirstReadPending(r?.pending === true); })
-      .catch(() => undefined);
+    // Only the app's own window holds the owner key the route asks for; a browser tab would be
+    // refused (a 403 on every project load), so it does not ask.
+    void ownerKey().then((key) => {
+      if (!key || !live) return;
+      scopedApi.ownerGet<{ pending?: boolean }>('/super/first-read')
+        .then((r) => { if (live) setFirstReadPending(r?.pending === true); })
+        .catch(() => undefined);
+    });
     return () => { live = false; };
   }, [vault, isMobile, canSpawn, scopedApi, memberOnly]);
   const firstReadLive = useMemo(() => Object.values(mainSuperState?.children ?? {}).some((c) =>

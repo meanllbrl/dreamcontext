@@ -58,10 +58,15 @@ export function PhoneChatRow({
       setDx(Math.max(-SWIPE_OPEN, Math.min(0, s.base + mx)));
     }
   };
+  // A mouse or trackpad drag (an iPad with a pointer) ends in a click on the same row: that click
+  // belongs to the swipe, never to the row (it would shut the Close the swipe just showed).
+  const swiped = useRef(false);
   const onUp = () => {
     const s = start.current;
     start.current = null;
     if (!s?.moved) return;
+    swiped.current = true;
+    window.setTimeout(() => { swiped.current = false; }, 0);
     setDx((d) => (d <= -SWIPE_OPEN / 2 ? -SWIPE_OPEN : 0));
   };
   return (
@@ -80,6 +85,7 @@ export function PhoneChatRow({
         onPointerUp={onUp}
         onPointerCancel={onUp}
         onClick={(e) => {
+          if (swiped.current) { swiped.current = false; e.preventDefault(); return; }
           if (dx !== 0) { e.preventDefault(); setDx(0); return; }
           onOpen();
         }}
