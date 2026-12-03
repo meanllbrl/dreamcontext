@@ -2,6 +2,7 @@ import { basename, dirname } from 'node:path';
 import {
   bm25Search,
   isFederated,
+  isKnowledgeArchive,
   type CorpusDoc,
   type CorpusType,
   type RecallHit,
@@ -54,6 +55,8 @@ export interface CrossVaultRecallOptions {
   now?: Date;
   /** Peers serve curated docs only: no session digests, and no changelog unless `types` names it ({@link isPeerNoise}). */
   curatedPeers?: boolean;
+  /** A peer's `knowledge/archive/` copies stay out (the prompt hook's peer block; `memory recall` keeps them). */
+  peerNoArchive?: boolean;
 }
 
 /**
@@ -154,7 +157,10 @@ export function crossVaultRecall(
       // slots were digests, 0 of 579 peer hits used). The per-turn paths (the prompt hook, `memory recall`)
       // ask for a peer's curated docs only; its changelog only when asked for by type. The Assistant's
       // cross-brain search keeps them: "what happened in X" is answered by X's digests.
-      .filter((doc) => isCurrent || opts.curatedPeers !== true || !isPeerNoise(doc, opts.types));
+      .filter((doc) => isCurrent || opts.curatedPeers !== true || !isPeerNoise(doc, opts.types))
+      // `peerNoArchive`: the hook's peer block read a peer's archived pre-split copy on 17 turns in 7 days
+      // (same root as the vault's own candidate list, recall.ts `isKnowledgeArchive`).
+      .filter((doc) => isCurrent || opts.peerNoArchive !== true || !isKnowledgeArchive(doc.relPath));
 
     const label = target.label ?? target.name;
     const vaultHits = bm25Search(query, corpus, topK, { now });
