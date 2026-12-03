@@ -161,7 +161,7 @@ import { levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agen
 import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
-import { isFirstReadChild, isSleepChild, superFirstReadRunning } from '../../lib/super/store.js';
+import { isFirstReadChild, isSleepChild, isSuperChild, superFirstReadRunning } from '../../lib/super/store.js';
 import { crewBridgeMode, crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
 import { ordinaryWorkAllows, ordinaryWorkMode } from '../../lib/super/ordinary-work.js';
 import { clearSuperNote, delegatedChildMcp, handedOverChildRoot, isHandedOverChild, keyOfRef, mainRootOf, memberOfSuperId, peekSuperNote, readSuperState, setPhoneHoldsProbe, superEntry, superIdOfMember, superIndex, superOfChild, superOfEnded, superOfSession } from '../../lib/super/store.js';
@@ -4226,10 +4226,11 @@ export function startChatSession(
     // An owner CARD waits on the owner (sahip-karti-yerinde K3): the registry's open card waits,
     // or the Super record's open card item (a resumed child before its wait is re-adopted).
     ownerWait: () => !!registry && ((getChat(chatRegistryId)?.ownerWaits ?? []).some((w) => isOwnerCardKind(w.kind)) || childHasOpenCard(chatRegistryId)),
-    // Parking reads the count the Super reads (owner 2026-12-03, AC7): a shell the child stopped,
-    // one silent past BACKGROUND_SILENT_MS and a server never keep a finished child alive. The
-    // CLI's raw roster stays the guard of the detached reap and the account move (`quiet()`).
-    backgroundTasks: () => parkBackgroundCount(registry ? getChat(chatRegistryId) : null, backgroundTasks),
+    // A Super child's park reads the count the Super reads (owner 2026-12-03, AC7): a shell it
+    // stopped, a silent job and a follow never keep a finished child alive. Any other chat (the
+    // owner's own) keeps the CLI's raw roster: a quiet long job of his is never parked over (review
+    // r2). The raw roster also stays the guard of the detached reap and the account move (`quiet()`).
+    backgroundTasks: () => (registry && isSuperChild(chatRegistryId) ? parkBackgroundCount(getChat(chatRegistryId), backgroundTasks) : backgroundTasks),
     backgroundAgents: () => backgroundAgents,
     idleSince: () => Math.max(spawnedAt, live.lastTurnEndedAt ?? 0),
     focusedAt: () => focusedAt,

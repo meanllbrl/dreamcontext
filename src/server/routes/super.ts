@@ -4932,7 +4932,10 @@ async function endChildHeld(c: SuperCaller, sid: string, force: boolean): Promis
     if (!closing && !(force && outcome === 'no_answer')) {
       return { child: sid, ended: false, reason: outcome, message: END_REFUSALS[outcome] ?? 'the child was not ended' };
     }
-    await signalShells(found.targets, { expect: found.args });
+    // A shell whose process was no longer the same one is not signalled: it is listed without a pid
+    // (it ends with the child), never as closed by a signal it did not get.
+    const signalled = await signalShells(found.targets, { expect: found.args });
+    found = { ...found, closed: found.closed.map((x) => (x.pid !== null && !signalled.has(x.pid) ? { ...x, pid: null } : x)) };
     if (!await stopLiveChat(sid, { graceMs: force ? 0 : END_EXIT_GRACE_MS })) {
       // Its shells were already closed: say which, even though the child itself was not ended.
       return { child: sid, ended: false, reason: 'still_running', message: 'its process survived the kill and it was not recorded as ended; check `dreamcontext super state` and try once more', ...(found.closed.length ? { closedShells: found.closed } : {}) };

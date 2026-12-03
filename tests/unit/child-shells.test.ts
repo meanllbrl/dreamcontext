@@ -82,13 +82,15 @@ describe('child-shells', () => {
   it('signalShells with the found lines: a pid whose command line changed (or that is gone) is not signalled', async () => {
     const sent: Array<[number, NodeJS.Signals | 0]> = [];
     const expectArgs = new Map([[5101, 'bash /tmp/x/pass2.sh'], [5102, 'node build.mjs'], [5103, 'tail -f /t/log']]);
-    await signalShells([5101, 5102, 5103], {
+    const signalled = await signalShells([5101, 5102, 5103], {
       graceMs: 0,
       expect: expectArgs,
       table: () => [{ pid: 5101, ppid: 1, args: 'bash /tmp/x/pass2.sh' }, { pid: 5102, ppid: 1, args: '/usr/sbin/someone-else' }],
       kill: (pid, sig) => { sent.push([pid, sig]); if (sig === 0) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }); },
     });
     expect(sent.filter(([, s]) => s === 'SIGTERM').map(([p]) => p)).toEqual([5101]);
+    // Only what got the signal is reported closed (super end lists the others without a pid).
+    expect([...signalled]).toEqual([5101]);
   });
 });
 

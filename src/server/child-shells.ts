@@ -104,16 +104,17 @@ export function findChildShells(root: number | undefined, shells: readonly Shell
   return { closed, targets: [...taken], args: new Map([...taken].map((pid) => [pid, tree.get(pid)?.args ?? ''])) };
 }
 
-/** SIGTERM the found targets, SIGKILL what is left after the grace. Never throws. */
-export async function signalShells(targets: readonly number[], deps: CloseShellDeps = {}): Promise<void> {
+/** SIGTERM the found targets, SIGKILL what is left after the grace. Never throws. Returns the
+ *  pids it signalled (a target skipped as no longer the same process is not among them). */
+export async function signalShells(targets: readonly number[], deps: CloseShellDeps = {}): Promise<Set<number>> {
   let list = targets.filter((p) => Number.isSafeInteger(p) && p > 1 && p !== process.pid);
-  if (!list.length) return;
+  if (!list.length) return new Set();
   // Read again just before the signal (the park ran in between): only a pid still running the
   // same command line is signalled, never a process that took a freed pid.
   if (deps.expect) {
     const now = new Map((deps.table ?? readTable)().map((r) => [r.pid, r.args]));
     list = list.filter((p) => deps.expect!.has(p) && now.get(p) === deps.expect!.get(p));
-    if (!list.length) return;
+    if (!list.length) return new Set();
   }
   const kill = deps.kill ?? ((pid: number, sig: NodeJS.Signals | 0) => killPortable(pid, sig));
   const signal = (sig: NodeJS.Signals): void => { for (const p of list) { try { kill(p, sig); } catch { /* gone */ } } };
@@ -123,4 +124,5 @@ export async function signalShells(targets: readonly number[], deps: CloseShellD
   const until = Date.now() + (deps.graceMs ?? CLOSE_GRACE_MS);
   while (list.some(alive) && Date.now() < until) await sleep(50);
   if (list.some(alive)) signal('SIGKILL');
+  return new Set(list);
 }
