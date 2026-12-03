@@ -236,3 +236,44 @@ describe('D16: what only the owner\'s own tap on the Mac page may do (AC4)', () 
     expect(owner.body.openedBy).toBe('pairing');
   });
 });
+
+const { handsfreeAppOpenRoute, configurePhoneAppOpen } = await import('../../src/server/routes/handsfree-mac.js');
+const { DEVICE_COOKIE, sha256Hex } = await import('../../src/server/handsfree-auth.js');
+
+describe('Telefonda aç: POST /api/handsfree/apps/:hash/open (app-sabit-pwa C5)', () => {
+  const open = async (id: string | null, hash: string, socket: object) => {
+    const { r, done } = res();
+    // A real request has resume() (the route drains the empty body); the fake gets a no-op one.
+    const q = Object.assign(req('POST', `/api/handsfree/apps/${hash}/open`, { socket, headers: id ? { cookie: `${DEVICE_COOKIE}=${id}` } : {} }), { resume: () => undefined });
+    await handsfreeAppOpenRoute(q as never, r, { hash });
+    return done;
+  };
+  afterEach(() => { configurePhoneAppOpen(null); });
+
+  it('a kept device gets the install URL; a session device is 403 not_kept; no device, a desktop socket or a bad hash is 404', async () => {
+    auth.store.setPassphrase(await hashPassphrase('a b c d e f'));
+    const phone = { remoteAddress: '127.0.0.1' };
+    markPhoneSocket(phone);
+    const kept = auth.store.createDevice('iPhone', { kept: true });
+    const plain = auth.store.createDevice('Safari');
+    const asked: Array<[string, string]> = [];
+    configurePhoneAppOpen(async (hash, device) => {
+      asked.push([hash, device]);
+      return hash === 'stopped'
+        ? { ok: false, status: 409, code: 'app_stopped', message: 'stopped' }
+        : { ok: true, url: 'https://demo-mac-abcdefghij.dreamcontext.app/__share/install?i=t' };
+    });
+    const ok = await open(kept, 'apphash1', phone);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ url: 'https://demo-mac-abcdefghij.dreamcontext.app/__share/install?i=t' });
+    expect(asked).toEqual([['apphash1', sha256Hex(kept)]]);
+    expect((await open(kept, 'stopped', phone))).toMatchObject({ status: 409, body: { error: 'app_stopped' } });
+    expect((await open(plain, 'apphash1', phone)).status).toBe(403);
+    expect((await open(null, 'apphash1', phone)).status).toBe(404);
+    expect((await open(kept, 'apphash1', { remoteAddress: '127.0.0.1' })).status).toBe(404);
+    expect((await open(kept, 'bad hash!', phone)).status).toBe(404);
+    configurePhoneAppOpen(null);
+    expect((await open(kept, 'apphash1', phone)).status).toBe(404);
+    expect(asked).toHaveLength(2);
+  });
+});

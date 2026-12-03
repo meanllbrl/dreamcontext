@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import type { AppRecord } from '../../src/lib/apps/registry.js';
 import { readWidgetStore, setWidgetOff, setWidgetOn, widgetStorePath } from '../../src/lib/apps/widget/store.js';
-import { forgetWidget, mintInstallLink, startWidgetService, stopWidgetService, syncWidgets, widgetStateForTests, widgetStatus, refreshWidgetNow, type WidgetDeps, type ToolAnswer, type ToolFailure } from '../../src/server/apps/widget-service.js';
+import { forgetWidget, mintInstallLink, setWidgetAddress, widgetInstallPage, widgetSummary, startWidgetService, stopWidgetService, syncWidgets, widgetStateForTests, widgetStatus, refreshWidgetNow, type WidgetDeps, type ToolAnswer, type ToolFailure } from '../../src/server/apps/widget-service.js';
 
 const HOST = 'abc-def.trycloudflare.com';
 let home: string;
@@ -88,6 +88,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setWidgetAddress(null);
   await stopWidgetService();
   rmSync(home, { recursive: true, force: true });
 });
@@ -252,5 +253,95 @@ describe('widget service', () => {
     const slow = await get(`/w/${rec.hash}.json`);
     expect(slow.status).toBe(429);
     expect(slow.headers['retry-after']).toBe('600');
+  });
+});
+
+// ─── W-ADDR, W-ROWS: the widget on the App's permanent host (app-sabit-pwa) ──────────────
+
+const FIXED = 'demo-mac-abcdefghij.dreamcontext.app';
+
+/** A request to the App host rows as the App host listener hands it over (its own server here). */
+async function onFixedHost(handle: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>, headers: Record<string, string> = {}): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
+  const server = http.createServer((req, res) => { void handle(req, res); });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  const port = (server.address() as { port: number }).port;
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: '/', method: 'GET', agent: false, headers: { host: FIXED, 'cf-connecting-ip': '203.0.113.9', ...headers } }, (res) => {
+        let body = '';
+        res.on('data', (d) => { body += d; });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+describe('the widget on the permanent host (W-ADDR, W-ROWS)', () => {
+  it('a live permanent host: no quick tunnel, temporary false, the QR and the summary are on that host', async () => {
+    const changed: string[][] = [];
+    setWidgetAddress({ liveHost: () => FIXED, widgetsChanged: (h) => { changed.push([...h]); }, prepare: async () => FIXED });
+    setWidgetOn(home, rec.hash);
+    startWidgetService({ deps: deps() });
+    await until(() => widgetStatus(rec).doc !== null);
+    await syncWidgets();
+    expect(children).toHaveLength(0);
+    expect(widgetStateForTests()!.listener).toBeNull();
+    expect(changed.some((h) => h.includes(rec.hash))).toBe(true);
+    expect(widgetStatus(rec).address).toEqual({ state: 'on', url: `https://${FIXED}`, temporary: false });
+
+    const link = mintInstallLink(rec.hash);
+    if ('error' in link) throw new Error(link.error);
+    const url = new URL(link.url);
+    expect(url.host).toBe(FIXED);
+    expect(url.pathname).toBe('/__widget/install');
+    const ticket = url.searchParams.get('t')!;
+    const page = await onFixedHost((q, r) => widgetInstallPage(rec.hash, ticket, q, r));
+    expect(page.status).toBe(200);
+    expect(page.headers['referrer-policy']).toBe('strict-origin');
+    expect(page.headers['cache-control']).toBe('no-store');
+    expect(page.body).toContain(`https://${FIXED}/__widget/summary.json`);
+    const key = /&quot;key&quot;:&quot;([A-Za-z0-9_-]+)&quot;/.exec(page.body)?.[1];
+    expect(key).toBeTruthy();
+    // Single use.
+    expect((await onFixedHost((q, r) => widgetInstallPage(rec.hash, ticket, q, r))).status).toBe(410);
+
+    const sum = await onFixedHost((q, r) => widgetSummary(rec.hash, q, r), { authorization: `Bearer ${key}` });
+    expect(sum.status).toBe(200);
+    expect(JSON.parse(sum.body)).toMatchObject({ v: 1, app: { name: 'Halo Lamba' }, doc: { big: { value: '07:30' } } });
+    expect(sum.headers['set-cookie']).toBeUndefined();
+    expect((await onFixedHost((q, r) => widgetSummary(rec.hash, q, r))).status).toBe(404);
+  });
+
+  it('no live permanent host: the quick tunnel carries it (temporary), and a quick ticket never opens on the App host', async () => {
+    let live: string | null = null;
+    setWidgetAddress({ liveHost: () => live, widgetsChanged: () => {}, prepare: async () => null });
+    setWidgetOn(home, rec.hash);
+    startWidgetService({ deps: deps() });
+    await until(() => widgetStatus(rec).address.state === 'on');
+    expect(children).toHaveLength(1);
+    expect(widgetStatus(rec).address).toMatchObject({ url: `https://${HOST}`, temporary: true });
+    const link = mintInstallLink(rec.hash);
+    if ('error' in link) throw new Error(link.error);
+    expect(new URL(link.url).host).toBe(HOST);
+    const ticket = new URL(link.url).pathname.split('/').pop()!;
+    live = FIXED;
+    expect((await onFixedHost((q, r) => widgetInstallPage(rec.hash, ticket, q, r))).status).toBe(410);
+    // The host came up: the next QR is on it.
+    const next = mintInstallLink(rec.hash);
+    if ('error' in next) throw new Error(next.error);
+    expect(new URL(next.url).host).toBe(FIXED);
+  });
+
+  it('an App whose widget is off answers 404 and the gone page on its host', async () => {
+    setWidgetAddress({ liveHost: () => FIXED, widgetsChanged: () => {}, prepare: async () => FIXED });
+    startWidgetService({ deps: deps() });
+    await syncWidgets();
+    expect(mintInstallLink(rec.hash)).toEqual({ error: 'widget_off' });
+    expect((await onFixedHost((q, r) => widgetSummary(rec.hash, q, r), { authorization: `Bearer ${'x'.repeat(43)}` })).status).toBe(404);
+    expect((await onFixedHost((q, r) => widgetInstallPage(rec.hash, 'ab'.repeat(16), q, r))).status).toBe(410);
   });
 });

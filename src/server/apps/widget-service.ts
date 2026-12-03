@@ -12,9 +12,12 @@
  * bearer key (one identical 404 for an unknown key, App or a widget that is off), and the one-time
  * install page `GET /w/install/<ticket>`. Nothing else answers; no path reaches the dashboard.
  *
- * The address is a trycloudflare quick tunnel for now (it changes when dreamcontext restarts, and
- * the status says `temporary`); the fixed dreamcontext.app host replaces it later behind
- * {@link WidgetDeps.startTunnel} and nothing else changes.
+ * The address (app-sabit-pwa W-ADDR): an App whose permanent host `<slug>-<key>.dreamcontext.app`
+ * is live is reached there (`/__widget/summary.json` and `/__widget/install?t=`, served by the App
+ * host listener through {@link widgetSummary} and {@link widgetInstallPage}; the status then says
+ * `temporary: false`). The trycloudflare quick tunnel starts only while some widget-on App has no
+ * live permanent host, and once a phone was given its address it runs until no widget is on (a
+ * widget installed there keeps working until dreamcontext restarts, as before).
  */
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { ChildProcess } from 'node:child_process';
@@ -86,14 +89,43 @@ export interface WidgetStatus {
   installed: boolean;
   /** The QR the owner minted last can still be opened (unused, unexpired, same address). */
   installPending: boolean;
-  address: { state: AddressState; url: string | null; temporary: true; error?: string };
+  /** `temporary: false` on the App's permanent host (W-ADDR); the quick tunnel's is temporary. */
+  address: { state: AddressState; url: string | null; temporary: boolean; error?: string };
   lastAt: string | null;
   error: { code: string; text: string } | null;
   doc: WidgetDoc | null;
   stoppedByOwner: boolean;
 }
 
-interface Ticket { hash: string; exp: number }
+/** `via`: the address the install page was minted on (its page is served only there). */
+interface Ticket { hash: string; exp: number; via: 'fixed' | 'quick' }
+
+/**
+ * The App's permanent host as the widget needs it (W-ADDR); index.ts wires the App host root.
+ * Absent (a test, a server with no App hosts): the quick tunnel alone, as before.
+ */
+export interface WidgetAddress {
+  /** The App's live permanent host (`<slug>-<key>.dreamcontext.app`), or null. */
+  liveHost(hash: string): string | null;
+  /** The widget-on Apps changed: each gets its key and the App host set is decided again (W-D3). */
+  widgetsChanged(onHashes: readonly string[]): void;
+  /** Wait (bounded, ≤ 5 s) until the App's permanent host answers; the host, or null. */
+  prepare(hash: string): Promise<string | null>;
+}
+
+let address: WidgetAddress | null = null;
+
+export function setWidgetAddress(next: WidgetAddress | null): void {
+  address = next;
+}
+
+/** Apps whose widget is on AND still declared (W-D3 input c), whether or not the service runs. */
+export function widgetOnHashes(home: string, apps: readonly AppRecord[]): Set<string> {
+  const store = readWidgetStore(home);
+  const out = new Set<string>();
+  for (const rec of apps) if (store[rec.hash]?.on && declOf(rec)) out.add(rec.hash);
+  return out;
+}
 
 interface State {
   running: boolean;
@@ -109,6 +141,10 @@ interface State {
   summaries: Map<string, WidgetSummary>;
   lastRun: Map<string, number>;
   holds: Map<string, { release: () => void; on: unknown }>;
+  /** A phone was given the quick address in this run: it then stays until no widget is on (W-ADDR). */
+  quickUsed: boolean;
+  /** The widget-on Apps the last pass saw (a change is a recompute event of the App host set). */
+  lastOn: string;
   /** A failed address is tried again from this time on (backoff), while any widget is on. */
   retryAt: number;
   retryDelay: number;
@@ -139,7 +175,7 @@ let st: State | null = null;
 function fresh(deps: WidgetDeps): State {
   return {
     running: false, deps, listener: null, tunnel: null, addressState: 'off', addressError: null, starting: null, gen: 0, restarts: [],
-    summaries: new Map(), lastRun: new Map(), holds: new Map(), retryAt: 0, retryDelay: RETRY_FIRST_MS, tickets: new Map(), fails: new Map(), timer: null, ticking: null,
+    summaries: new Map(), lastRun: new Map(), holds: new Map(), quickUsed: false, lastOn: '', retryAt: 0, retryDelay: RETRY_FIRST_MS, tickets: new Map(), fails: new Map(), timer: null, ticking: null,
   };
 }
 
@@ -222,7 +258,15 @@ async function reconcile(s: State, now = false): Promise<void> {
   }
   for (const hash of [...s.summaries.keys()]) if (!on.has(hash)) { s.summaries.delete(hash); s.lastRun.delete(hash); }
   for (const [ticket, t] of s.tickets) if (!on.has(t.hash)) s.tickets.delete(ticket);
+  const onKey = [...on.keys()].sort().join(',');
+  if (onKey !== s.lastOn) {
+    s.lastOn = onKey;
+    try { address?.widgetsChanged([...on.keys()]); } catch (e) { s.deps.log(`[widgets] the App host set was not told: ${(e as Error).message}`); }
+  }
   if (!on.size) { await stopAddress(s); return; }
+  // W-ADDR: the quick tunnel only while some widget-on App has no live permanent host (or a phone already holds its address).
+  const needQuick = s.quickUsed || [...on.keys()].some((hash) => !address?.liveHost(hash));
+  if (!needQuick) { if (s.tunnel || s.starting || s.listener) await stopAddress(s); return; }
   if (s.addressState === 'error' && !s.tunnel && !s.starting) {
     if (!now && s.deps.now() < s.retryAt) return;
     s.restarts = [];
@@ -340,8 +384,8 @@ function onTunnelExit(s: State, child: ChildProcess): void {
   if (s.tunnel?.child !== child) return;
   try { s.tunnel.watchdog?.kill('SIGTERM'); } catch { /* gone */ }
   s.tunnel = null;
-  // Every pending install page named the dead address.
-  s.tickets.clear();
+  // Every pending install page on the quick address named the dead one.
+  for (const [k, t] of s.tickets) if (t.via === 'quick') s.tickets.delete(k);
   if (!s.running) return;
   const now = s.deps.now();
   s.restarts = s.restarts.filter((t) => now - t < RESTART_WINDOW_MS);
@@ -367,7 +411,7 @@ async function stopAddress(s: State): Promise<void> {
     l.release();
     await new Promise<void>((r) => { l.server.close(() => r()); l.server.closeAllConnections?.(); });
   }
-  s.tickets.clear();
+  for (const [k, t] of s.tickets) if (t.via === 'quick') s.tickets.delete(k);
   s.addressState = 'off';
   s.addressError = null;
 }
@@ -440,28 +484,18 @@ export async function handleWidgetRequest(s: State, req: IncomingMessage, res: S
     res.end();
     return;
   }
-  if (blocked(s, ip)) { res.setHeader('Retry-After', String(FAIL_WINDOW_MS / 1000)); send(res, 429, { error: 'slow_down' }); return; }
+  if (blocked(s, ip)) { slowDown(res); return; }
   const summary = /^\/w\/([0-9a-f]{16})\.json$/.exec(path);
-  if (summary) {
-    const hash = summary[1];
-    const auth = String(req.headers.authorization ?? '');
-    const key = /^Bearer ([A-Za-z0-9_-]{20,128})$/.exec(auth)?.[1] ?? '';
-    const entry = readWidgetStore(s.deps.home())[hash];
-    const a = key && keyMatches(entry, key) ? onApps(s).get(hash) : undefined;
-    if (!a) { failed(s, ip); notFound(res); return; }
-    const sum = s.summaries.get(hash) ?? { v: 1, app: { name: a.name }, every: a.every, fetchedAt: null, doc: null, error: { code: 'starting', text: 'Hazırlanıyor' } };
-    if (!s.summaries.has(hash)) void tick(s, hash);
-    send(res, 200, sum);
-    return;
-  }
+  if (summary) { answerSummary(s, summary[1], req, res, ip); return; }
   const install = /^\/w\/install\/([0-9a-f]{32})$/.exec(path);
   if (install) {
     const t = s.tickets.get(install[1]);
-    s.tickets.delete(install[1]);
-    const a = t && t.exp > s.deps.now() ? onApps(s).get(t.hash) : undefined;
+    if (t?.via === 'quick') s.tickets.delete(install[1]);
+    const a = t && t.via === 'quick' && t.exp > s.deps.now() ? onApps(s).get(t.hash) : undefined;
     if (!t || !a) { failed(s, ip); sendPage(res, 404, gonePage()); return; }
     const key = newWidgetKey();
     if (!setWidgetKey(s.deps.home(), t.hash, key)) { sendPage(res, 404, gonePage()); return; }
+    s.quickUsed = true;
     const script = phoneScript({ url: `${s.tunnel.url}/w/${t.hash}.json`, key, every: a.every, name: a.name, appKey: t.hash });
     sendPage(res, 200, installPage(a.name, script));
     return;
@@ -470,15 +504,79 @@ export async function handleWidgetRequest(s: State, req: IncomingMessage, res: S
   notFound(res);
 }
 
+function slowDown(res: ServerResponse): void {
+  res.setHeader('Retry-After', String(FAIL_WINDOW_MS / 1000));
+  send(res, 429, { error: 'slow_down' });
+}
+
+/** The keyed summary of one App: one identical 404 for an unknown key, an App or a widget that is off. */
+function answerSummary(s: State, hash: string, req: IncomingMessage, res: ServerResponse, ip: string): void {
+  const auth = String(req.headers.authorization ?? '');
+  const key = /^Bearer ([A-Za-z0-9_-]{20,128})$/.exec(auth)?.[1] ?? '';
+  const entry = readWidgetStore(s.deps.home())[hash];
+  const a = key && keyMatches(entry, key) ? onApps(s).get(hash) : undefined;
+  if (!a) { failed(s, ip); notFound(res); return; }
+  const sum = s.summaries.get(hash) ?? { v: 1, app: { name: a.name }, every: a.every, fetchedAt: null, doc: null, error: { code: 'starting', text: 'Hazırlanıyor' } };
+  if (!s.summaries.has(hash)) void tick(s, hash);
+  send(res, 200, sum);
+}
+
+// ─── The rows on an App's permanent host (W-ROWS; the App host listener calls these) ──────
+
+/**
+ * `GET /__widget/summary.json` on THIS App's permanent host: the same key check, summary cache and
+ * per-IP fail limiter as the quick address; JSON only, no cookie read or set.
+ */
+export async function widgetSummary(hash: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  req.resume();
+  const s = st;
+  const ip = ipOf(req);
+  if (!s?.running || !ip) { notFound(res); return; }
+  if (blocked(s, ip)) { slowDown(res); return; }
+  answerSummary(s, hash, req, res, ip);
+}
+
+/**
+ * `GET /__widget/install?t=<ticket>` on THIS App's permanent host: the one-time page with the
+ * widget's read-only key (the one GET that consumes a ticket; it gives no session). A ticket of
+ * another App or of the quick address, a used or an expired one gets the gone page.
+ */
+export async function widgetInstallPage(hash: string, ticket: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  req.resume();
+  const s = st;
+  const ip = ipOf(req);
+  if (!s?.running || !ip) { sendPage(res, 410, gonePage(), true); return; }
+  if (blocked(s, ip)) { slowDown(res); return; }
+  const t = s.tickets.get(ticket);
+  const mine = !!t && t.hash === hash && t.via === 'fixed';
+  if (mine) s.tickets.delete(ticket);
+  const a = mine && t!.exp > s.deps.now() ? onApps(s).get(hash) : undefined;
+  const host = address?.liveHost(hash) ?? null;
+  if (!a || !host) { failed(s, ip); sendPage(res, 410, gonePage(), true); return; }
+  const key = newWidgetKey();
+  if (!setWidgetKey(s.deps.home(), hash, key)) { sendPage(res, 410, gonePage(), true); return; }
+  let script: string;
+  try {
+    script = phoneScript({ url: `https://${host}/__widget/summary.json`, key, every: a.every, name: a.name, appKey: hash });
+  } catch (e) {
+    s.deps.log(`[widgets] the install page of ${hash} could not be built: ${(e as Error).message}`);
+    sendPage(res, 410, gonePage(), true);
+    return;
+  }
+  sendPage(res, 200, installPage(a.name, script), true);
+}
+
 // ─── Install page ───────────────────────────────────────────────────────────
 
 function esc(v: string): string {
   return v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 }
 
-function sendPage(res: ServerResponse, status: number, page: { html: string; nonce: string }): void {
+/** `fixedHost`: a door document of the App host (D19 Z2: `Referrer-Policy: strict-origin`). */
+function sendPage(res: ServerResponse, status: number, page: { html: string; nonce: string }, fixedHost = false): void {
   res.writeHead(status, {
     ...SEC_HEADERS,
+    ...(fixedHost ? { 'Referrer-Policy': 'strict-origin' } : {}),
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${page.nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     'Content-Length': String(Buffer.byteLength(page.html)),
@@ -523,17 +621,58 @@ function gonePage(): { html: string; nonce: string } {
 
 // ─── The owner's side (routes) ──────────────────────────────────────────────
 
-/** Mint a one-time install link for an App whose widget is on and whose address is up. */
+/**
+ * Mint a one-time install link for an App whose widget is on: on its permanent host when that is
+ * live (W-ADDR), else on the quick address once it is up.
+ */
 export function mintInstallLink(hash: string): { url: string; expiresAt: string } | { error: string } {
   const s = st;
   if (!s?.running) return { error: 'not_running' };
   if (!onApps(s).has(hash)) return { error: 'widget_off' };
-  if (!s.tunnel || s.addressState !== 'on') return { error: 'address_not_ready' };
+  const host = address?.liveHost(hash) ?? null;
+  const tunnel = s.tunnel;
+  if (!host && (!tunnel || s.addressState !== 'on')) return { error: 'address_not_ready' };
   for (const [k, t] of s.tickets) if (t.hash === hash || t.exp <= s.deps.now()) s.tickets.delete(k);
   const ticket = randomBytes(16).toString('hex');
   const exp = s.deps.now() + TICKET_TTL_MS;
-  s.tickets.set(ticket, { hash, exp });
-  return { url: `${s.tunnel.url}/w/install/${ticket}`, expiresAt: new Date(exp).toISOString() };
+  s.tickets.set(ticket, { hash, exp, via: host ? 'fixed' : 'quick' });
+  const url = host ? `https://${host}/__widget/install?t=${ticket}` : `${tunnel!.url}/w/install/${ticket}`;
+  return { url, expiresAt: new Date(exp).toISOString() };
+}
+
+/** A QR that falls back to the quick address waits at most this for it (W-ADDR). */
+const QUICK_FALLBACK_MS = 8_000;
+
+/**
+ * The owner's "Yeni QR": the App's permanent host is brought up first (≤ 5 s, like "Telefonda aç");
+ * when it does not answer, this QR falls back to the quick address.
+ */
+export async function mintInstallLinkReady(hash: string): Promise<{ url: string; expiresAt: string } | { error: string }> {
+  const s = st;
+  if (s?.running && address && !address.liveHost(hash) && onApps(s).has(hash)) {
+    let host: string | null = null;
+    try { host = await address.prepare(hash); } catch (e) { s.deps.log(`[widgets] the permanent host did not come up: ${(e as Error).message}`); }
+    if (!host && !s.tunnel) {
+      const up = ensureAddress(s);
+      await Promise.race([up, new Promise((r) => { const t = setTimeout(r, QUICK_FALLBACK_MS); t.unref?.(); })]);
+    }
+  }
+  return mintInstallLink(hash);
+}
+
+/**
+ * A widget was just turned on (W-ADDR): the App host set hears it first and its permanent host is
+ * waited for (≤ 5 s), so the pass that follows starts no quick tunnel when that host is live.
+ */
+export async function prepareWidgetAddress(hash: string): Promise<void> {
+  const s = st;
+  if (!s?.running || !address) return;
+  const on = [...onApps(s).keys()];
+  s.lastOn = [...on].sort().join(',');
+  try {
+    address.widgetsChanged(on);
+    if (on.includes(hash)) await address.prepare(hash);
+  } catch (e) { s.deps.log(`[widgets] the permanent host did not come up: ${(e as Error).message}`); }
 }
 
 /**
@@ -563,16 +702,23 @@ export function widgetStatus(rec: AppRecord): WidgetStatus {
     on,
     installed: on && !!entry?.keySha256,
     installPending: on && !!st && [...st.tickets.values()].some((t) => t.hash === rec.hash && t.exp > st!.deps.now()),
-    address: {
-      state: on && st ? st.addressState : 'off',
-      url: on && st?.tunnel && st.addressState === 'on' ? st.tunnel.url : null,
-      temporary: true,
-      ...(on && st?.addressError ? { error: st.addressError } : {}),
-    },
+    address: addressOf(rec.hash, on),
     lastAt: sum?.fetchedAt ?? null,
     error: sum?.error ?? null,
     doc: sum?.doc ?? null,
     stoppedByOwner: !!rec.stoppedByOwner,
+  };
+}
+
+/** The address an App's widget is reached at now: its permanent host when live (not temporary), else the quick one. */
+function addressOf(hash: string, on: boolean): WidgetStatus['address'] {
+  const host = on && st ? address?.liveHost(hash) ?? null : null;
+  if (host) return { state: 'on', url: `https://${host}`, temporary: false };
+  return {
+    state: on && st ? st.addressState : 'off',
+    url: on && st?.tunnel && st.addressState === 'on' ? st.tunnel.url : null,
+    temporary: true,
+    ...(on && st?.addressError ? { error: st.addressError } : {}),
   };
 }
 

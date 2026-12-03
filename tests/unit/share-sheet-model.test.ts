@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   clock, clockMs, closedRounds, connectedNames, copyLine, copyWanted, dayOf, edgeErrorKey, edgeHost, errorKey, levelKey, levelOf, minutesOpen,
-  newLevel, openRound, passwordOk, pendingFor, pillState, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, EDGE_TOKEN_PAGE, PASSWORD_MIN,
+  linkNoticeKey, linkNoticeTestId, newLevel, openRound, passwordOk, pendingFor, pillState, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, EDGE_TOKEN_PAGE, PASSWORD_MIN,
 } from '../../dashboard/src/components/shares/shareSheetModel.js';
 import type { EdgeStatus, GuestRound, LiveShare } from '../../dashboard/src/lib/sharesApi.js';
 
@@ -200,5 +200,51 @@ describe('share sheet model: the Cloudflare copy', () => {
     expect(pendingFor(s, 'plan')).toEqual([{ board: 'plan', since: 1 }]);
     expect(pendingFor(s, 'none')).toEqual([]);
     expect(pendingFor(undefined, 'plan')).toEqual([]);
+  });
+});
+
+describe('the one notice line under an App link (r2 screen-tells-the-truth)', () => {
+  it('only a fixed link says "trying again"; a quick link opened while the pool is full says it is for this opening', () => {
+    expect(linkNoticeKey({ kind: 'app', fixed: true, reason: 'edge_full' })).toBe('liveShare.fixed.poolFull');
+    expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'edge_full' })).toBe('liveShare.fixed.quickPoolFull');
+    expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'no_fixed_address' })).toBe('liveShare.fixed.quickReason');
+    expect(linkNoticeKey({ kind: 'app', fixed: true, reason: 'edge_unreachable' })).toBe('liveShare.fixed.edgeRetrying');
+    expect(linkNoticeKey({ kind: 'app', fixed: true })).toBeNull();
+    expect(linkNoticeKey({ kind: 'board', fixed: false, reason: 'edge_full' } as never)).toBeNull();
+  });
+
+  it('each notice has its own test id', () => {
+    const keys = ['liveShare.fixed.poolFull', 'liveShare.fixed.quickPoolFull', 'liveShare.fixed.quickReason', 'liveShare.fixed.edgeRetrying'];
+    expect(new Set(keys.map(linkNoticeTestId)).size).toBe(keys.length);
+    expect(linkNoticeTestId('liveShare.fixed.quickReason')).toBe('live-share-notice-quickReason');
+  });
+});
+
+describe('every quick reason has its own true line (r3 screen-tells-the-truth)', async () => {
+  const { QUICK_REASONS } = await import('../../src/server/shares/registry.js');
+  const { QUICK_REASON_NOTICE } = await import('../../dashboard/src/components/shares/shareSheetModel.js');
+  const { formatShareRow } = await import('../../src/cli/commands/shares.js');
+  const { readFileSync } = await import('node:fs');
+  const i18n = readFileSync(new URL('../../dashboard/src/context/I18nContext.tsx', import.meta.url), 'utf-8');
+
+  it('the sheet table covers exactly the server\'s quick reasons, each with its own key in EN and TR', () => {
+    expect(Object.keys(QUICK_REASON_NOTICE).sort()).toEqual([...QUICK_REASONS].sort());
+    expect(new Set(Object.values(QUICK_REASON_NOTICE)).size).toBe(QUICK_REASONS.length);
+    for (const key of Object.values(QUICK_REASON_NOTICE)) expect(i18n.split(`'${key}':`).length - 1, key).toBe(2);
+  });
+
+  it('a quick App link names its own cause; the 10-App cap is never "no permanent address"', () => {
+    for (const reason of QUICK_REASONS) expect(linkNoticeKey({ kind: 'app', fixed: false, reason })).toBe(QUICK_REASON_NOTICE[reason]);
+    expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'host_cap' })).toBe('liveShare.fixed.quickHostCap');
+    expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'toString' })).toBe('liveShare.fixed.quickReason');
+    expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'something_new' })).toBe('liveShare.fixed.quickReason');
+  });
+
+  it('the CLI row names every quick reason as a quick link, never "retrying"', () => {
+    for (const reason of QUICK_REASONS) {
+      const line = formatShareRow({ id: 'a1', kind: 'app', name: 'N', vault: 'v', slug: 's', state: 'open', people: 0, fixed: false, reason } as never);
+      expect(line, reason).toContain('quick link');
+      expect(line, reason).not.toContain('retrying');
+    }
   });
 });

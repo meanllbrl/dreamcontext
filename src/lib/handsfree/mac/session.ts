@@ -24,7 +24,8 @@ import {
 import { chooseAddress, reasonOfEdgeCode, type FallbackReason } from './address.js';
 import { EdgeClient, EdgeError, type WakeKeyPublic } from './edge-client.js';
 import { deleteEdgeRecord, deleteIdentity, EDGE_FILE, ensureIdentity, IDENTITY_FILE, readEdgeRecord, readIdentity, removeStoreFile, writeEdgeRecord } from './identity.js';
-import { acquireLease, dropLease, readLeaseRecord, removeLeaseFiles, type LeaseTunnel } from './lease.js';
+import { removeLeaseFiles } from './lease.js';
+import { KEEPER_PROBE_BUDGET_MS, LeaseKeeper } from './lease-keeper.js';
 import * as power from './power.js';
 import { readMacPrefs, writeMacPrefs } from './prefs.js';
 import { StandbySocket, type StandbyOptions } from './standby.js';
@@ -39,7 +40,7 @@ export class MacModeError extends Error {
 }
 
 /** The lease tunnel must reach the phone listener within this (D9 `lease_unreachable`). */
-export const LEASE_PROBE_BUDGET_MS = 30_000;
+export const LEASE_PROBE_BUDGET_MS = KEEPER_PROBE_BUDGET_MS;
 /** How often a `pairing` run whose Mac-message fire is held looks at its QR token (C7). */
 export const PAIRING_HOLD_POLL_MS = 2_000;
 
@@ -114,6 +115,10 @@ export interface MacSessionDeps {
   listProjects?: () => string[];
   /** The edge client (edge-client.ts); the verify seam points it at a local fake edge. */
   edgeClient?: () => EdgeClient;
+  /** The process's lease keeper (C2). Absent = the session builds one from its own seams
+   *  (`edgeClient`, `ensureBinary`, `makeSupervisor`, `probe`, the pid seams); read it back with
+   *  {@link MacSession.leaseKeeper} so the process still has exactly one. */
+  keeper?: LeaseKeeper;
   makeStandby?: (o: StandbyOptions) => StandbyLike;
   /** The phone listener's host mode (the login page's branch, C5): null while off. */
   setHostMode?: (mode: MacTunnelMode | null) => void;
@@ -302,8 +307,12 @@ export class MacSession {
   private pairingPoll: NodeJS.Timeout | null = null;
   private standby: StandbyLike | null = null;
   private edge: EdgeClient | null = null;
-  /** The phone listener's port (the lease re-lease writes its config for it). */
+  /** The phone listener's port while a run is up. */
   private phonePort: number | null = null;
+  /** The keeper (C2): it owns the dreamcontext.app lease and its cloudflared. */
+  private keeperInst: LeaseKeeper | null = null;
+  /** This run holds the keeper's `handsfree` reason (its address is the lease). */
+  private leaseHeld = false;
 
   constructor(private readonly d: MacSessionDeps) {
     this.home = d.home ?? homedir();
@@ -315,6 +324,29 @@ export class MacSession {
   }
 
   get macDir(): string { return macDirOf(this.home); }
+
+  /** The process's lease keeper (C2): the one owner of the dreamcontext.app lease. */
+  leaseKeeper(): LeaseKeeper {
+    if (this.keeperInst) return this.keeperInst;
+    const probe = this.d.probe;
+    const k = this.d.keeper ?? new LeaseKeeper({
+      home: this.home, serverPid: this.d.serverPid ?? process.pid, client: () => this.client(),
+      ensureBinary: this.d.ensureBinary, makeSupervisor: this.d.makeSupervisor,
+      ...(probe ? { probe: (t: tunnel.ProbeTarget) => probe(t.url, t.nonce, { mode: 'lease' }) } : {}),
+      isAlive: this.d.isAlive, commandOf: this.d.commandOf, kill: this.d.kill,
+    });
+    this.keeperInst = k;
+    // The lease of a hands-free run ended under it (the tunnel gave up): as the supervisor's give-up.
+    k.on('down', () => { if (this.leaseHeld) { this.leaseHeld = false; this.tunnelGaveUp(); } });
+    // cloudflared restarted inside the lease (an ingress change): the address is the same.
+    k.on('up', (e) => {
+      if (!this.leaseHeld || !e.restarted) return;
+      this.d.setPublicOrigin(new URL(e.url).origin);
+      if (this.state) { this.state = { ...this.state, url: e.url }; writeState(this.home, this.state); }
+      if (this.state?.startedVia) this.emit({ type: 'url', origin: new URL(e.url).origin, startedVia: this.state.startedVia });
+    });
+    return k;
+  }
   isOn(): boolean { return this.phase !== 'off'; }
 
   /** The live run's `startedVia`, only while it is ON (F3): never read from disk. */
@@ -634,20 +666,23 @@ export class MacSession {
         // A lease or an own domain keeps its hostname across a restart: nothing to sign in again.
         if (restarted && this.state?.mode === 'quick') this.d.notify('Hands-free: new address', 'The tunnel restarted. Show the new QR on your Mac to sign the phone in again.');
       },
-      onGiveUp: () => {
-        this.lastError = 'mac_tunnel_failed';
-        this.d.setPublicOrigin(null);
-        if (this.state) { this.state = { ...this.state, url: null, tunnelPid: null }; writeState(this.home, this.state); }
-        // Left armed, the Mac would stay sleepless with Low Power Mode forced and the
-        // governor running, and the phone that could press Return can no longer reach it.
-        // An upgraded run falls back to the power-only run it was (C7 build note).
-        if (this.upgrading || this.phase === 'starting') this.gaveUpWhileStarting = true;
-        else if (this.phase === 'on') {
-          if (this.upgradedFrom) this.fallBackToPowerOnly();
-          else this.endAfterGiveUp();
-        }
-      },
+      onGiveUp: () => this.tunnelGaveUp(),
     };
+  }
+
+  /** The run's tunnel (its own, or the keeper's lease) gave up for good. */
+  private tunnelGaveUp(): void {
+    this.lastError = 'mac_tunnel_failed';
+    this.d.setPublicOrigin(null);
+    if (this.state) { this.state = { ...this.state, url: null, tunnelPid: null }; writeState(this.home, this.state); }
+    // Left armed, the Mac would stay sleepless with Low Power Mode forced and the
+    // governor running, and the phone that could press Return can no longer reach it.
+    // An upgraded run falls back to the power-only run it was (C7 build note).
+    if (this.upgrading || this.phase === 'starting') this.gaveUpWhileStarting = true;
+    else if (this.phase === 'on') {
+      if (this.upgradedFrom) this.fallBackToPowerOnly();
+      else this.endAfterGiveUp();
+    }
   }
 
   /**
@@ -670,52 +705,45 @@ export class MacSession {
     let choice = chooseAddress({ fixed, edge });
     let reason: FallbackReason | null = null;
     if (choice.kind === 'lease' && identity) {
+      // The keeper owns the lease and its cloudflared (C2): this run only holds its reason.
       try {
-        const lease = await acquireLease({ home: this.home, client: this.client(), identity, edge: choice.edge, phonePort: port });
-        const url = await this.runTunnel({ bin, port, fixed: null, lease }, nonce, 'lease');
+        this.d.setPublicOrigin(`https://${choice.edge.hostname}`);
+        const url = await this.leaseKeeper().want('handsfree', { phonePort: port, probeNonce: nonce });
+        this.leaseHeld = true;
+        this.d.setPublicOrigin(new URL(url).origin);
         return { url, mode: 'lease', bin, reason: null };
       } catch (e) {
         reason = e instanceof EdgeError ? reasonOfEdgeCode(e.code, e.status) : 'lease_unreachable';
         // The edge's code is logged, never shown raw (address.ts).
         console.warn(`[handsfree-mac] the dreamcontext.app address did not open (${e instanceof EdgeError ? e.code : (e as Error).message}); a quick tunnel instead`);
-        await this.stopSupervisor();
-        await this.dropLeaseNow();
+        this.d.setPublicOrigin(null);
+        await this.releaseLease(true);
         this.gaveUpWhileStarting = false;
         choice = chooseAddress({ fixed, edge, failed: reason });
       }
     }
     const own = choice.kind === 'own' ? choice.fixed : null;
     const mode: MacTunnelMode = own ? 'fixed' : 'quick';
-    const url = await this.runTunnel({ bin, port, fixed: own, lease: null }, nonce, mode);
+    const url = await this.runTunnel({ bin, port, fixed: own }, nonce, mode);
     return { url, mode, bin, reason };
   }
 
-  /** One supervised cloudflared and the reachability probe; throws a {@link MacModeError}. */
-  private async runTunnel(o: { bin: string; port: number; fixed: tunnel.FixedTunnelRecord | null; lease: LeaseTunnel | null }, nonce: string, mode: MacTunnelMode): Promise<string> {
+  /** One supervised cloudflared of the run's own (quick, or the owner's domain) and the
+   *  reachability probe; throws a {@link MacModeError}. A lease's tunnel is the keeper's. */
+  private async runTunnel(o: { bin: string; port: number; fixed: tunnel.FixedTunnelRecord | null }, nonce: string, mode: MacTunnelMode): Promise<string> {
     const make = this.d.makeSupervisor ?? ((so, e) => new tunnel.TunnelSupervisor(so, e));
     this.supervisor = make({
-      bin: o.bin, macDir: this.macDir, phonePort: o.port, fixed: o.fixed, lease: o.lease, serverPid: this.d.serverPid ?? process.pid,
-      ...(o.lease ? { refreshLease: () => this.refreshLease() } : {}),
+      bin: o.bin, macDir: this.macDir, phonePort: o.port, fixed: o.fixed, lease: null, serverPid: this.d.serverPid ?? process.pid,
     }, this.supervisorEvents());
     let url: string;
     try { url = (await this.supervisor.start()).url; }
     catch (e) { throw new MacModeError('mac_tunnel_failed', `The tunnel did not start: ${(e as Error).message}`); }
-    // An own domain's record exists since setup; a quick one appears seconds after its URL; a
-    // lease's name always resolves (the wildcard) and must answer within the lease budget.
+    // An own domain's record exists since setup; a quick one appears seconds after its URL.
     const quick = { firstAskAfterMs: tunnel.QUICK_DNS_GRACE_MS, budgetMs: tunnel.QUICK_PROBE_BUDGET_MS };
-    const budget = mode === 'quick' ? quick : mode === 'lease' ? { budgetMs: LEASE_PROBE_BUDGET_MS } : {};
+    const budget = mode === 'quick' ? quick : {};
     const probe = this.d.probe ?? ((u: string, n: string) => tunnel.probeReachable(u, n, { header: MAC_PROBE_HEADER, ...budget }));
     if (!(await probe(url, nonce, { mode }))) throw new MacModeError('mac_probe_failed', 'The tunnel did not reach the phone listener.');
     return url;
-  }
-
-  /** The supervisor's one re-lease of a run (D2): a fresh lease for the same address, or null. */
-  private async refreshLease(): Promise<LeaseTunnel | null> {
-    const identity = readIdentity(this.home);
-    const edge = readEdgeRecord(this.home);
-    if (!identity || !edge || this.phonePort === null) return null;
-    try { return await acquireLease({ home: this.home, client: this.client(), identity, edge, phonePort: this.phonePort }); }
-    catch (e) { console.warn(`[handsfree-mac] re-lease failed (${e instanceof EdgeError ? e.code : (e as Error).message})`); return null; }
   }
 
   private async stopSupervisor(): Promise<void> {
@@ -723,11 +751,18 @@ export class MacSession {
     this.supervisor = null;
   }
 
-  /** The lease, if any, ended at the edge (bounded, best effort) and its files gone. Never rejects. */
-  private async dropLeaseNow(): Promise<void> {
-    if (!readLeaseRecord(this.home)) return;
-    try { await dropLease({ home: this.home, client: this.client(), identity: readIdentity(this.home), edge: readEdgeRecord(this.home) }); }
-    catch { try { removeLeaseFiles(this.home); } catch { /* the next boot retries */ } }
+  /**
+   * This run lets go of the keeper's `handsfree` reason (D4): the base record goes at the edge
+   * (bounded, the Return AC); the tunnel and every App host stay while Apps want them, else the
+   * whole lease ends as before. `force` drops it even before the run held it (a failed start).
+   * Never rejects.
+   */
+  private async releaseLease(force = false): Promise<void> {
+    if (!this.leaseHeld && !force) return;
+    this.leaseHeld = false;
+    if (!this.keeperInst && !force) return;
+    try { await this.leaseKeeper().drop('handsfree'); }
+    catch (e) { console.warn(`[handsfree-mac] letting go of the lease failed (${(e as Error)?.message ?? String(e)})`); }
   }
 
   /** What `bringUpPhone` added (the power half untouched): the listener, the tunnel, the exposure. */
@@ -803,7 +838,7 @@ export class MacSession {
     } catch (e) {
       const code = e instanceof MacModeError ? e.code : 'mac_tunnel_failed';
       await this.teardownPhone();
-      await this.dropLeaseNow();
+      await this.releaseLease();
       this.upgradedFrom = null;
       this.lastError = code;
       // The power-only run stays exactly as it was, `auto` restored.
@@ -823,7 +858,7 @@ export class MacSession {
       try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeSessionDevices(); } catch { /* best-effort */ }
       try { await this.d.landPhoneTabs?.(this.vaults, { waitMs: 2_000 }); } catch { /* best-effort */ }
       await this.teardownPhone();
-      await this.dropLeaseNow();
+      await this.releaseLease();
       const via = this.upgradedFrom;
       this.upgradedFrom = null;
       if (this.state) {
@@ -987,6 +1022,8 @@ export class MacSession {
       throw new MacModeError('mac_register_failed', 'The permanent address could not be had right now.', code);
     }
     writeEdgeRecord(this.home, r.slug, r.hostname);
+    // App hosts wanted before the address existed can be leased now.
+    void this.leaseKeeper().addressChanged().catch(() => undefined);
     // Their cookies belong to a quick host and are dead anyway.
     try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeAll(); } catch { /* the passphrase change below signs them out too */ }
     // Once the edge answered 201 the address stays even if this step fails (its own error).
@@ -1001,20 +1038,27 @@ export class MacSession {
     if (this.phase !== 'off' || this.openingBy) throw new MacModeError('mac_already_on', 'Press Return before changing the address.');
     const identity = readIdentity(this.home);
     const edge = readEdgeRecord(this.home);
-    if (identity && edge) {
-      try { await this.client().release(identity, edge.slug); }
-      catch (e) {
-        const code = e instanceof EdgeError ? e.code : 'edge_error';
-        // Already gone at the edge (released or banned): nothing left to release there.
-        if (code !== 'banned' && code !== 'not_found') throw new MacModeError('mac_release_failed', 'The address could not be released right now.', code);
+    // App hosts live on this address: their lease ends first, and nothing re-leases until it is decided again.
+    const keeper = this.leaseKeeper();
+    await keeper.suspend();
+    try {
+      if (identity && edge) {
+        try { await this.client().release(identity, edge.slug); }
+        catch (e) {
+          const code = e instanceof EdgeError ? e.code : 'edge_error';
+          // Already gone at the edge (released or banned): nothing left to release there.
+          if (code !== 'banned' && code !== 'not_found') throw new MacModeError('mac_release_failed', 'The address could not be released right now.', code);
+        }
       }
+      this.shutdownStandby();
+      removeLeaseFiles(this.home);
+      removeStoreFile(this.home, WAKE_NONCES_FILE);
+      deleteEdgeRecord(this.home);
+      deleteIdentity(this.home);
+      try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeAll(); } catch { /* best-effort */ }
+    } finally {
+      void keeper.addressChanged().catch(() => undefined);
     }
-    this.shutdownStandby();
-    removeLeaseFiles(this.home);
-    removeStoreFile(this.home, WAKE_NONCES_FILE);
-    deleteEdgeRecord(this.home);
-    deleteIdentity(this.home);
-    try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeAll(); } catch { /* best-effort */ }
   }
 
   /**
@@ -1120,7 +1164,7 @@ export class MacSession {
     this.upgradedFrom = null;
     // The lease ends at the edge beside the power restore, never ahead of it: a shutdown does
     // not wait for it (the next boot, or the edge's cron, ends what is left).
-    const leaseDrop = this.dropLeaseNow();
+    const leaseDrop = this.releaseLease();
     this.bagMode = null;
     let powerRestored = true;
     if (sleepDisabled || prior) {
@@ -1164,7 +1208,12 @@ export class MacSession {
     if (!s) return false;
     const alive = this.d.isAlive ?? defaultAlive;
     if (s.serverPid !== (this.d.serverPid ?? process.pid) && alive(s.serverPid)) return false;
-    if (s.tunnelPid && alive(s.tunnelPid) && tunnel.isOurCloudflared((this.d.commandOf ?? defaultCommandOf)(s.tunnelPid), this.home)) {
+    // The keeper's own record first (keeper.json: the fixed tunnel and its lease, C2); state.json's
+    // tunnelPid is the quick fallback's. One recovery per record: a pid is never ended twice.
+    let keeperKilled: number[] = [];
+    try { keeperKilled = (await this.leaseKeeper().recoverOnBoot()).killedPids; }
+    catch (e) { console.warn(`[handsfree-mac] the lease keeper's boot recovery failed (${(e as Error)?.message ?? String(e)})`); }
+    if (s.tunnelPid && !keeperKilled.includes(s.tunnelPid) && alive(s.tunnelPid) && tunnel.isOurCloudflared((this.d.commandOf ?? defaultCommandOf)(s.tunnelPid), this.home)) {
       try { (this.d.kill ?? ((p, sig) => process.kill(p, sig)))(s.tunnelPid, 'SIGTERM'); } catch { /* gone */ }
     }
     let revoked = true;
@@ -1173,8 +1222,6 @@ export class MacSession {
       this.d.auth().store.revokeSessionDevices();
       keptStay = this.d.auth().store.listDevices().some((x) => x.kept);
     } catch { revoked = false; }
-    // The crashed run's lease: ended at the edge (best effort, bounded), its files gone.
-    await this.dropLeaseNow();
     // The crashed run's phone tabs land too: the next launch resumes them on the desktop.
     try { await this.d.landPhoneTabs?.(s.exposedVaults ?? [], { waitMs: 2_000 }); } catch { /* best-effort */ }
     let powerRestored = true;
@@ -1204,8 +1251,9 @@ export class MacSession {
     const bin = await (this.d.ensureBinary ?? (() => tunnel.ensureCloudflared({ home: this.home })))();
     try {
       const rec = await (this.d.setupFixedTunnel ?? tunnel.setupFixedTunnel)({ bin, macDir: this.macDir, hostname, onLoginUrl, overwriteDns: opts.overwriteDns === true });
-      // An own domain has no Wake (D7): the standby goes.
+      // An own domain has no Wake (D7): the standby goes; and no App hosts (D13): their lease ends.
       this.syncStandby();
+      void this.leaseKeeper().addressChanged().catch(() => undefined);
       return rec;
     } catch (e) {
       if (e instanceof tunnel.HostnameInUseError) throw new MacModeError('mac_hostname_in_use', `${e.hostname} already points somewhere. Setting it up would replace that DNS record.`);
@@ -1217,6 +1265,7 @@ export class MacSession {
     if (this.phase !== 'off') throw new MacModeError('mac_already_on', 'Press Return before changing the address.');
     tunnel.removeFixedTunnel(this.macDir);
     this.syncStandby();
+    void this.leaseKeeper().addressChanged().catch(() => undefined);
   }
 
   /** Uninstall: Return if on, remove the drop-in (one admin prompt), then the Mac dir, sparing

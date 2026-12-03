@@ -7,7 +7,7 @@
  */
 
 export interface PhoneScriptInput {
-  /** `https://<host>/w/<appKey>.json` */
+  /** `https://<host>/w/<appKey>.json` (the quick address) or `https://<host>/__widget/summary.json` (the App's permanent host, app-sabit-pwa W-ROWS). */
   url: string;
   /** The phone key (base64url). */
   key: string;
@@ -19,6 +19,9 @@ export interface PhoneScriptInput {
   appKey: string;
 }
 
+/** The two widget addresses: the quick tunnel's keyed path, or the App host's own summary row. */
+const WIDGET_URL_RE = /^https:\/\/[a-z0-9.-]+(:\d+)?\/(w\/[0-9a-f]{16}\.json|__widget\/summary\.json)$/;
+
 /** The script's name in Scriptable, as the install page tells the owner to save it. */
 export function phoneScriptName(name: string): string {
   return `DC ${name}`.replace(/[/\\:]/g, ' ').slice(0, 60);
@@ -26,7 +29,7 @@ export function phoneScriptName(name: string): string {
 
 /** The whole script text. Every value goes in as one JSON literal, so nothing in a name or a URL can break out of it. */
 export function phoneScript(i: PhoneScriptInput): string {
-  if (!/^https:\/\/[a-z0-9.-]+(:\d+)?\/w\/[0-9a-f]{16}\.json$/.test(i.url)) throw new Error('bad widget url');
+  if (!WIDGET_URL_RE.test(i.url)) throw new Error('bad widget url');
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(i.key)) throw new Error('bad widget key');
   if (!/^[0-9a-f]{16}$/.test(i.appKey)) throw new Error('bad app key');
   const cfg = JSON.stringify({ url: i.url, key: i.key, every: i.every, name: i.name, cache: `dc-widget-${i.appKey}.json` })

@@ -6,7 +6,8 @@
  *
  *   GET  /api/apps/:slug/widget          → WidgetStatus
  *   POST /api/apps/:slug/widget {on}     → WidgetStatus
- *   POST /api/apps/:slug/widget/install  → {url, expiresAt}   (one-time, 10 min)
+ *   POST /api/apps/:slug/widget/install  → {url, expiresAt}   (one-time, 10 min; on the App's
+ *                                         permanent host when it is live, else the quick address)
  *   POST /api/apps/:slug/widget/refresh  → WidgetStatus       (read the App now)
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -16,7 +17,7 @@ import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { appsHomeDir, projectRootOf } from './apps.js';
 import { getApp, type AppRecord } from '../../lib/apps/registry.js';
 import { setWidgetOff, setWidgetOn } from '../../lib/apps/widget/store.js';
-import { mintInstallLink, refreshWidgetNow, syncWidgets, widgetStatus } from '../apps/widget-service.js';
+import { mintInstallLinkReady, prepareWidgetAddress, refreshWidgetNow, syncWidgets, widgetStatus } from '../apps/widget-service.js';
 
 type Params = Record<string, string>;
 
@@ -52,6 +53,8 @@ export async function handleWidgetToggle(req: IncomingMessage, res: ServerRespon
     if (!st.declared) { sendError(res, 409, 'no_widget', `${rec.name} declares no widget (dreamcontext-app.json "widget").`); return; }
     if (rec.stoppedByOwner) { sendError(res, 409, 'app_stopped', `${rec.name} is stopped. Start it first, then turn its widget on.`); return; }
     setWidgetOn(appsHomeDir(), rec.hash);
+    // W-ADDR: the App's permanent host comes up first (bounded), so no quick tunnel starts for it.
+    await prepareWidgetAddress(rec.hash);
   } else {
     setWidgetOff(appsHomeDir(), rec.hash);
   }
@@ -66,7 +69,7 @@ export async function handleWidgetInstall(req: IncomingMessage, res: ServerRespo
   const rec = appOf(contextRoot, params.slug, res);
   if (!rec) return;
   if (!ownerOnly(req, res)) return;
-  const out = mintInstallLink(rec.hash);
+  const out = await mintInstallLinkReady(rec.hash);
   res.setHeader('Cache-Control', 'no-store');
   if ('error' in out) {
     const msg = out.error === 'widget_off' ? 'Turn the widget on first.' : out.error === 'address_not_ready' ? 'The phone address is still starting; try again in a few seconds.' : 'The widget service is not running.';

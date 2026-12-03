@@ -365,7 +365,21 @@ import {
   handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart, runAppReadTool, appRuntimeOf,
 } from './routes/apps.js';
 import { handleWidgetInstall, handleWidgetRefresh, handleWidgetStatus, handleWidgetToggle } from './routes/apps-widget.js';
-import { startWidgetService, stopWidgetService } from './apps/widget-service.js';
+import { setWidgetAddress, startWidgetService, stopWidgetService, syncWidgets, widgetInstallPage, widgetOnHashes, widgetSummary } from './apps/widget-service.js';
+import { APP_HOSTS_PER_SLUG as APP_HOSTS_CAP, AppHostStore } from './shares/app-hosts.js';
+import { createAppHostListener, type AppHostListener } from './shares/app-host-listener.js';
+import { createAppHostRoot, exposedProjects, OPEN_WAIT_MS, type AppHostRoot } from './shares/app-host-root.js';
+import { configureFixedShares, restoreFixedShares } from './shares/registry.js';
+import { appsHomeDir, configureAppHostHooks } from './routes/apps.js';
+import { gatewayFor } from './apps/gateway.js';
+import { appLogoPath } from '../lib/apps/app-logo.js';
+import { listApps, projectOfRecord } from '../lib/apps/registry.js';
+import { readEdgeRecord } from '../lib/handsfree/mac/identity.js';
+import { appHostname } from '../lib/handsfree/mac/edge-client.js';
+import { probeReachable } from '../lib/handsfree/mac/tunnel.js';
+import { SHARE_PROBE_HEADER, SHARE_PROBE_PATH } from '../lib/shares/edge/contract.js';
+import { homedir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { closeAllGateways, configureGateways } from './apps/gateway.js';
 import {
   handleSharedList, handleSharedWaiting, handleInstallStatus, handleSharedAccept, handleInstallPreview, handleInstall, handleTrashList, handleTrashRestore,
@@ -377,7 +391,7 @@ import { setAppRequestDelivery } from '../lib/apps/share/app-request.js';
 import { relayCommand } from '../lib/assistant/relay.js';
 import { isSuperManaged } from '../lib/super/inbox.js';
 import './apps/gateway-w3.js';
-import { existingRuntime, stopAllRuntimes } from '../lib/apps/supervisor.js';
+import { existingRuntime, onOwnerStopChange, stopAllRuntimes } from '../lib/apps/supervisor.js';
 import { closeMcpClients } from '../lib/apps/mcp-bridge.js';
 import { readLauncherTheme } from './routes/launcher.js';
 import { startParentDeathWatch, startVersionDriftWatch, startUpgradeReadyWatch, registerShutdownHandler, killTrackedChildren, publishDesktopServer } from './lifecycle.js';
@@ -391,14 +405,14 @@ import { startCodexEnsureJob } from './codex-ensure-job.js';
 import { warmLoginPath } from '../lib/tool-finder.js';
 import { startProjectCatchUpJob } from './project-catch-up-job.js';
 import { startBrainAutoSyncJob } from './brain-auto-sync-job.js';
-import { configureMacListener, macSession, registerHandsfreeMacRoutes, writeMacServerHint } from './routes/handsfree-mac.js';
+import { configureMacListener, configurePhoneAppOpen, macSession, registerHandsfreeMacRoutes, verifyAppHostProbeSeam, writeMacServerHint } from './routes/handsfree-mac.js';
 import { registerShareRoutes } from './routes/shares.js';
 import { registerShareEdgeRoutes } from './routes/shares-edge.js';
 import { edgeCopies } from '../lib/shares/edge/publish.js';
 import { closeAllShares, sweepShareDirs } from './shares/registry.js';
 import { sweepLaunchSettings } from '../lib/claude-launch.js';
 import { setThermalSource } from '../lib/voice/whisperPressure.js';
-import { authFor, handleHandsfreeLogin, handleHandsfreeLogout } from './handsfree-auth.js';
+import { authFor, handleHandsfreeLogin, handleHandsfreeLogout, macHandsfreeAuth, onDeviceRevoked, onKeptDevicesChanged } from './handsfree-auth.js';
 import { handleHandsfreePhone, handlePhonePages } from './handsfree-login.js';
 import { handleAdminShutdown } from './routes/admin.js';
 import { dreamcontextVersion, readDreamcontextVersionFromDisk } from '../lib/manifest.js';
@@ -1834,7 +1848,7 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
           // Phone widgets: Apps whose widget is on stay awake while this server runs (owner, 2 Dec).
           // Only the desktop app's own server: a terminal `dreamcontext dashboard` beside it would open a
           // second tunnel and a second backend of the same App on the same data.
-          if (isDesktop()) startWidgetService({
+          const startWidgets = (): void => startWidgetService({
             runTool: async (rec, tool) => {
               const r = await runAppReadTool(rec, tool);
               return r.ok ? { ok: true, status: r.status, text: r.text } : { ok: false, code: r.code, message: r.message };
@@ -1843,6 +1857,13 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
             // Only looks: a check never brings back a runtime a removal just forgot.
             holder: (rec) => existingRuntime(rec.hash) ?? null,
           });
+          // App hosts (app-sabit-pwa): the desktop server on macOS. The widget service starts once the
+          // first App host set is decided, so a widget App already on its permanent host opens no quick tunnel (W-ADDR).
+          if (isDesktop() && process.platform === 'darwin') {
+            void bootAppHosts(dashboardDir)
+              .catch((err) => console.warn(`[app-hosts] boot failed: ${(err as Error).message}`))
+              .finally(startWidgets);
+          } else if (isDesktop()) startWidgets();
           // A team pull of app data this Mac left half done is finished first (K5, under the brain lock).
           recoverAppPullsAtStart();
         }
@@ -1886,7 +1907,10 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         stopTelegramHub();
         // Mac mode: a graceful shutdown is a Return — the tunnel closes, phones are signed out,
         // sleep and Low Power Mode are restored. Bounded by the 5 s exit below.
-        const macDone = isDesktop() && macSession().isOn() ? macSession().stop({ shutdown: true }).catch(() => undefined) : Promise.resolve();
+        const macStopped = isDesktop() && macSession().isOn() ? macSession().stop({ shutdown: true }).catch(() => undefined) : Promise.resolve();
+        // Then the lease keeper drops the lease and the App host listener closes (C2); no fixed
+        // share's `open` flag changes (D15: the next boot reopens them).
+        const macDone = macStopped.then(() => stopAppHosts()).catch(() => undefined);
         void Promise.all([macDone, sharesDone]).finally(() => {
           // A child tracked while the Mac-mode stop ran is reaped too (no-op otherwise).
           killTrackedChildren();
@@ -1997,4 +2021,189 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       })
       .finally(() => server.listen(port, host, onListening));
   });
+}
+
+// ─── App hosts (app-sabit-pwa): the composition root ────────────────────────
+//
+// One lease keeper (`macSession().leaseKeeper()`), one App host store, one App host listener and
+// the one App host root, wired here and nowhere else. Boot order (C2, lane B): the keeper's crash
+// record first, then the App host listener (up for the whole process before any App host is
+// leased), then the open fixed shares come back, then the set is decided. Every input's change
+// event (store writes, share open/close/renew, a device revoked or kept, the exposed projects, the
+// owner's Stop and Start, a widget turned on or off, an App removed) reaches the root.
+
+/** The App host set's pieces, live while this server runs on a Mac desktop. */
+interface AppHostsRuntime {
+  root: AppHostRoot;
+  listener: AppHostListener;
+  offs: Array<() => void>;
+  shutdown: () => Promise<void>;
+}
+
+let appHostsRuntime: AppHostsRuntime | null = null;
+
+/** The exposed projects are re-read this often (a hands-free start or stop changes them, D3 b). */
+const EXPOSURE_CHECK_MS = 1_000;
+/** The first App host set is awaited at most this long before the widget service starts. */
+const FIRST_SET_WAIT_MS = 15_000;
+
+/** The dreamcontext icon an App with no logo gets (C6 icon routes), read once. */
+function dreamcontextIcon(dashboardDir: string): Buffer | null {
+  try { return readFileSync(join(dashboardDir, 'icons', 'icon-512.png')); } catch { return null; }
+}
+
+/** Every registered project whose folder exists (D18's default exposure). */
+function registeredProjects(): string[] {
+  return listVaults().filter((v) => existsSync(v.path)).map((v) => v.name);
+}
+
+/** Wire the App hosts (desktop on macOS only). Resolves once the first App host set was handed to the keeper (bounded). */
+async function bootAppHosts(dashboardDir: string): Promise<void> {
+  const home = homedir();
+  const appsHome = appsHomeDir();
+  const log = (line: string): void => console.warn(line);
+  const keeper = macSession().leaseKeeper();
+  await keeper.recoverOnBoot();
+  let root: AppHostRoot | null = null;
+  const store = new AppHostStore({ home: () => home, now: () => Date.now(), onChange: () => root?.schedule() });
+  const appOf = (hash: string) => listApps(appsHome).find((a) => a.hash === hash) ?? null;
+  const auth = () => macHandsfreeAuth().store;
+  const icon = dreamcontextIcon(dashboardDir);
+  let probeNonce: string | null = null;
+  const listener = createAppHostListener({
+    store,
+    // routedHosts, not hosts: the keeper's own probe of a starting lease must pass G-HOST.
+    liveHosts: () => new Set(keeper.routedHosts().map((h) => h.toLowerCase())),
+    macSlug: () => readEdgeRecord(home)?.slug ?? null,
+    probeNonce: () => probeNonce,
+    stoppedByOwner: (hash) => root?.stopped(hash) ?? !!appOf(hash)?.stoppedByOwner,
+    appExposed: (hash) => root?.exposed(hash) ?? false,
+    touchDevice: (id) => {
+      try { auth().touchDevice(id); } catch (e) { log(`[app-hosts] the owner's device was not touched: ${(e as Error).message}`); }
+    },
+    deviceKept: (id) => auth().isKeptDeviceHash(id),
+    appName: (hash) => appOf(hash)?.name ?? null,
+    logoPath: (hash) => { const rec = appOf(hash); return rec ? appLogoPath(appsHome, rec.configId) : null; },
+    defaultIcon: () => icon,
+    widgetSummary,
+    widgetInstallPage,
+    serveGuest: async (hash, req, res, ctx) => {
+      const rec = appOf(hash);
+      if (!rec) { req.resume(); res.writeHead(410, { 'Content-Length': '0' }); res.end(); return; }
+      await (await gatewayFor(appRuntimeOf(rec))).serveGuest(req, res, ctx);
+    },
+    upgradeGuest: async (hash, req, sock, head, ctx) => {
+      const rec = appOf(hash);
+      if (!rec) { sock.destroy(); return; }
+      (await gatewayFor(appRuntimeOf(rec))).upgradeGuest(req, sock, head, ctx);
+    },
+    now: () => Date.now(),
+    log,
+  });
+  await listener.start();
+  await keeper.setAppListener({ port: listener.port, probeHeader: SHARE_PROBE_HEADER, setProbeNonce: (n) => { probeNonce = n; } });
+
+  const verifyProbe = verifyAppHostProbeSeam();
+  const r = createAppHostRoot({
+    store,
+    keeper,
+    apps: () => listApps(appsHome),
+    projectOf: (rec) => projectOfRecord(appsHome, rec)?.vault ?? null,
+    projectExposed: (name) => exposedProjects(macExposedVaults(), registeredProjects)(name),
+    widgetOn: () => widgetOnHashes(appsHome, listApps(appsHome)),
+    keptDevices: () => auth().keptDeviceHashes(),
+    phoneHold: (rec) => appRuntimeOf(rec).acquirePhone(),
+    holder: (rec) => existingRuntime(rec.hash) ?? null,
+    cutInvalid: (key) => listener.cutInvalid(key),
+    probeHost: verifyProbe ?? ((host, budgetMs) => (probeNonce
+      ? probeReachable(`https://${host}`, probeNonce, { header: SHARE_PROBE_HEADER, path: SHARE_PROBE_PATH, budgetMs, stepMs: 250 })
+      : Promise.resolve(false))),
+    now: () => Date.now(),
+    log,
+  });
+  root = r;
+
+  configureFixedShares({
+    store,
+    available: () => { const st = keeper.state(); return st.available && st.phase !== 'retrying' && st.lastError !== 'edge_full'; },
+    hasAddress: () => keeper.available(),
+    poolFull: () => Object.keys(keeper.state().refused).length > 0,
+    refusal: (key) => keeper.refusal(key),
+    capReached: (appHash) => store.list().filter((x) => x.appHash !== appHash && x.share?.open && !r.stopped(x.appHash)).length >= APP_HOSTS_CAP,
+    originOf: (key) => { const edge = readEdgeRecord(home); return edge ? `https://${appHostname(edge.slug, key)}` : null; },
+    hostLive: (key) => keeper.appHost(key) !== null,
+    retrying: () => { const st = keeper.state(); return st.phase === 'retrying' || st.lastError !== null; },
+    cutInvalid: (key) => { listener.cutInvalid(key); },
+    cutGuests: (key) => { listener.cutGuests(key); },
+    changed: () => r.schedule(),
+    appOf: (hash) => {
+      const rec = appOf(hash);
+      const vault = rec ? projectOfRecord(appsHome, rec)?.vault : null;
+      return rec && vault ? { vault, slug: rec.slug } : null;
+    },
+  });
+  configureAppHostHooks({
+    canOpen: () => keeper.available(),
+    removed: (hash) => { const key = store.remove(hash); if (key) listener.cutInvalid(key); },
+  });
+  configurePhoneAppOpen((hash, deviceId) => r.openForPhone(hash, deviceId));
+  setWidgetAddress({
+    liveHost: (hash) => r.liveHostOf(hash),
+    widgetsChanged: (hashes) => {
+      for (const h of hashes) { try { store.ensureKey(h); } catch (e) { log(`[app-hosts] no host key for a widget App: ${(e as Error).message}`); } }
+      r.schedule();
+    },
+    prepare: (hash) => r.waitLive(hash, OPEN_WAIT_MS),
+  });
+
+  let exposure = macExposedVaults();
+  const exposureTimer = setInterval(() => {
+    const now = macExposedVaults();
+    if (now === exposure) return;
+    exposure = now;
+    // A project left (or joined) the exposed set: owner sessions there change state (C5).
+    r.cutAll();
+    r.schedule();
+  }, EXPOSURE_CHECK_MS);
+  exposureTimer.unref?.();
+  const offs: Array<() => void> = [
+    () => clearInterval(exposureTimer),
+    onDeviceRevoked((deviceHash) => {
+      for (const key of store.revokeDevice(deviceHash)) listener.cutInvalid(key);
+      r.schedule();
+    }),
+    onKeptDevicesChanged(() => { r.cutAll(); r.schedule(); }),
+    onOwnerStopChange((hash, stopped) => r.ownerStopChanged(hash, stopped)),
+    // A widget's quick address follows whether its App's permanent host is live (W-ADDR).
+    keeper.on('hostsChanged', () => { void syncWidgets(); }),
+  ];
+
+  // Widget Apps of an earlier run get their host key before the first decision (W-D3).
+  for (const h of widgetOnHashes(appsHome, listApps(appsHome))) {
+    try { store.ensureKey(h); } catch (e) { log(`[app-hosts] no host key for a widget App: ${(e as Error).message}`); }
+  }
+  // D15: every App whose fixed share was open opens again on its own.
+  restoreFixedShares();
+  appHostsRuntime = {
+    root: r,
+    listener,
+    offs,
+    shutdown: async () => {
+      for (const off of offs) { try { off(); } catch { /* gone */ } }
+      r.stop();
+      configurePhoneAppOpen(null);
+      setWidgetAddress(null);
+      // The lease drops (the App hosts go dark, the off page shows); `open` flags stay (D15).
+      await keeper.shutdown().catch((e) => log(`[app-hosts] the lease did not drop: ${(e as Error).message}`));
+      await listener.close().catch(() => undefined);
+    },
+  };
+  await Promise.race([r.recompute(), new Promise((res) => { const t = setTimeout(res, FIRST_SET_WAIT_MS); t.unref?.(); })]);
+}
+
+/** Server shutdown: after the hands-free stop, the keeper and the App host listener go. */
+function stopAppHosts(): Promise<void> {
+  const rt = appHostsRuntime;
+  appHostsRuntime = null;
+  return rt ? rt.shutdown() : Promise.resolve();
 }

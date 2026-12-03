@@ -188,6 +188,22 @@ function notifyWakeKeysChanged(): void {
   }
 }
 
+/**
+ * The set of kept devices changed (one paired as kept, or a kept one signed out): the owner's App
+ * sessions on fixed hosts are bound to kept devices (app-sabit-pwa D6, C2), so the App host set is
+ * decided again and their sockets checked.
+ */
+const keptListeners = new Set<() => void>();
+export function onKeptDevicesChanged(listener: () => void): () => void {
+  keptListeners.add(listener);
+  return () => { keptListeners.delete(listener); };
+}
+function notifyKeptDevicesChanged(): void {
+  for (const l of keptListeners) {
+    try { l(); } catch (err) { console.warn(`[handsfree-auth] kept-device listener failed: ${(err as Error).message}`); }
+  }
+}
+
 export interface AuthStoreOptions {
   dir: string;
   now?: () => number;
@@ -325,6 +341,7 @@ export class HandsfreeAuthStore {
       if (evicted.some((d) => d.wakeKey)) notifyWakeKeysChanged();
       notifyDeviceSessionsChanged(); // the oldest device was signed out
     }
+    if (o.kept === true || evicted.some((d) => d.kept === true)) notifyKeptDevicesChanged();
     return id;
   }
 
@@ -338,6 +355,12 @@ export class HandsfreeAuthStore {
       if (timingSafeEqual(h, Buffer.from(d.idSha256, 'hex'))) found = d;
     }
     return found;
+  }
+
+  /** The sha256 of every known, kept, unexpired device (app-sabit-pwa: the owner's App sessions bind to these). */
+  keptDeviceHashes(): Set<string> {
+    const now = this.now();
+    return new Set(this.state.devices.filter((d) => d.kept === true && this.live(d, now)).map((d) => d.idSha256));
   }
 
   /** Is this device kept (D5)? False for an unknown or expired one. */
@@ -424,6 +447,7 @@ export class HandsfreeAuthStore {
     notifyDeviceSessionsChanged();
     notifyDeviceRevoked(h);
     if (gone.wakeKey) notifyWakeKeysChanged();
+    if (gone.kept === true) notifyKeptDevicesChanged();
   }
 
   deviceCount(): number {

@@ -9,11 +9,14 @@ import { homedir, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { realPath } from '../../real-path.js';
 import { dreamcontextVersion } from '../../manifest.js';
-import { EDGE_ERROR_CODES, EDGE_ORIGIN, LEASE_ID_RE, SIG_HEADERS, SLUG_RE, macSigString, type EdgeErrorCode } from './edge-contract.js';
+import {
+  APP_KEY_RE, appHostLabel, EDGE_ERROR_CODES, EDGE_ORIGIN, HOST_POOLS, EDGE_ZONE, LEASE_ID_RE, LIMITS, SIG_HEADERS, SLUG_RE, macSigString, type EdgeErrorCode, type HostPool,
+} from './edge-contract.js';
 import type { MacIdentity } from './identity.js';
 
 export class EdgeError extends Error {
-  constructor(readonly code: EdgeErrorCode | 'edge_unreachable', readonly status: number, readonly retryAfter?: number) {
+  /** `pool`: which record pool an `edge_full` answer names (C1, D11); absent otherwise. */
+  constructor(readonly code: EdgeErrorCode | 'edge_unreachable', readonly status: number, readonly retryAfter?: number, readonly pool?: HostPool) {
     super(`edge: ${code}`);
     this.name = 'EdgeError';
   }
@@ -47,7 +50,43 @@ export function edgeOrigin(env: NodeJS.ProcessEnv = process.env, home: string = 
   return EDGE_ORIGIN;
 }
 
-export interface LeaseGrant { leaseId: string; hostname: string; accountTag: string; tunnelId: string; tunnelSecret: string }
+/**
+ * A lease grant. `hostname` is always the base `<slug>` hostname, even for a `base: false` lease
+ * (C1); `hosts` is every hostname the edge made live for it, present when the edge sent it.
+ */
+export interface LeaseGrant { leaseId: string; hostname: string; accountTag: string; tunnelId: string; tunnelSecret: string; hosts?: string[] }
+
+/** What a lease asks the edge to make live (C1): the base `<slug>` record and the App hosts. */
+export interface LeaseHostsWant { base: boolean; apps: readonly string[] }
+
+/** `<slug>-<key>.dreamcontext.app`: an App's own origin (D1). */
+export function appHostname(slug: string, key: string): string { return `${appHostLabel(slug, key)}.${EDGE_ZONE}`; }
+
+/** The hostnames `want` stands for, in the edge's order (base first, then the App keys as given). */
+export function hostsOf(slug: string, want: LeaseHostsWant): string[] {
+  return [...(want.base ? [`${slug}.${EDGE_ZONE}`] : []), ...want.apps.map((k) => appHostname(slug, k))];
+}
+
+/** A `{base, apps}` body is well formed: unique App keys of {@link APP_KEY_RE}, at most the per-Mac cap. */
+export function assertHostsWant(want: LeaseHostsWant): void {
+  if (typeof want.base !== 'boolean' || !Array.isArray(want.apps)) throw new TypeError('lease hosts: {base, apps} expected');
+  if (want.apps.length > LIMITS.appHostsPerSlug) throw new RangeError(`lease hosts: at most ${LIMITS.appHostsPerSlug} App hosts`);
+  if (new Set(want.apps).size !== want.apps.length || !want.apps.every((k) => typeof k === 'string' && APP_KEY_RE.test(k))) throw new TypeError('lease hosts: bad App key');
+}
+
+/** The edge's `hosts` answer, checked: every name this slug's, none repeated. Null when malformed. */
+function parseHosts(v: unknown, slug: string): string[] | null {
+  if (!Array.isArray(v) || v.length > LIMITS.appHostsPerSlug + 1) return null;
+  const base = `${slug}.${EDGE_ZONE}`;
+  const out: string[] = [];
+  for (const h of v) {
+    if (typeof h !== 'string') return null;
+    const key = h.startsWith(`${slug}-`) && h.endsWith(`.${EDGE_ZONE}`) ? h.slice(slug.length + 1, -(EDGE_ZONE.length + 1)) : null;
+    if (h !== base && !(key && APP_KEY_RE.test(key))) return null;
+    out.push(h);
+  }
+  return new Set(out).size === out.length ? out : null;
+}
 export interface WakeKeyPublic { kid: string; jwk: { kty: 'EC'; crv: 'P-256'; x: string; y: string } }
 
 const isCode = (v: unknown): v is EdgeErrorCode => typeof v === 'string' && (EDGE_ERROR_CODES as readonly string[]).includes(v);
@@ -82,7 +121,7 @@ export class EdgeClient {
     } catch { return false; }
   }
 
-  private async signed<T>(id: MacIdentity, method: 'POST' | 'DELETE', path: string, slug: string, body: unknown): Promise<{ status: number; json: T | null }> {
+  private async signed<T>(id: MacIdentity, method: 'POST' | 'PUT' | 'DELETE', path: string, slug: string, body: unknown, timeoutMs = this.timeoutMs): Promise<{ status: number; json: T | null }> {
     const raw = JSON.stringify(body ?? {});
     const ts = this.nowS();
     const nonce = randomBytes(18).toString('base64url');
@@ -98,7 +137,7 @@ export class EdgeClient {
           [SIG_HEADERS.version]: this.version,
         },
         body: raw,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new EdgeError('edge_unreachable', 0);
@@ -106,8 +145,9 @@ export class EdgeClient {
     let json: T | null = null;
     if (res.status !== 204) { try { json = await res.json() as T; } catch { json = null; } }
     if (res.status >= 400) {
-      const err = (json as { error?: unknown; retryAfter?: unknown } | null) ?? {};
-      throw new EdgeError(isCode(err.error) ? err.error : 'bad_request', res.status, typeof err.retryAfter === 'number' ? err.retryAfter : undefined);
+      const err = (json as { error?: unknown; retryAfter?: unknown; pool?: unknown } | null) ?? {};
+      const pool = (HOST_POOLS as readonly unknown[]).includes(err.pool) ? err.pool as HostPool : undefined;
+      throw new EdgeError(isCode(err.error) ? err.error : 'bad_request', res.status, typeof err.retryAfter === 'number' ? err.retryAfter : undefined, pool);
     }
     return { status: res.status, json };
   }
@@ -121,16 +161,36 @@ export class EdgeClient {
     return { slug, hostname };
   }
 
-  /** A fresh lease (D2): the tunnel credentials, returned once. */
-  async lease(id: MacIdentity, slug: string): Promise<LeaseGrant> {
-    const { json } = await this.signed<Partial<LeaseGrant>>(id, 'POST', '/v1/lease', slug, {});
+  /**
+   * A fresh lease (D2): the tunnel credentials, returned once. `want` (C1) names the records it
+   * makes live; omitted = the edge's default (the base record only).
+   */
+  async lease(id: MacIdentity, slug: string, want?: LeaseHostsWant): Promise<LeaseGrant> {
+    if (want) assertHostsWant(want);
+    const { json } = await this.signed<Partial<LeaseGrant>>(id, 'POST', '/v1/lease', slug, want ? { base: want.base, apps: [...want.apps] } : {});
     const g = json ?? {};
     if (typeof g.leaseId !== 'string' || !LEASE_ID_RE.test(g.leaseId) || g.hostname !== undefined && typeof g.hostname !== 'string'
       || typeof g.tunnelId !== 'string' || !/^[0-9a-f-]{36}$/i.test(g.tunnelId) || typeof g.tunnelSecret !== 'string' || typeof g.accountTag !== 'string') {
       throw new EdgeError('bad_request', 502);
     }
     if (!g.hostname?.startsWith(`${slug}.`)) throw new EdgeError('bad_request', 502);
-    return { leaseId: g.leaseId, hostname: g.hostname, accountTag: g.accountTag, tunnelId: g.tunnelId, tunnelSecret: g.tunnelSecret };
+    const hosts = g.hosts === undefined ? undefined : parseHosts(g.hosts, slug);
+    if (hosts === null) throw new EdgeError('bad_request', 502);
+    return { leaseId: g.leaseId, hostname: g.hostname, accountTag: g.accountTag, tunnelId: g.tunnelId, tunnelSecret: g.tunnelSecret, ...(hosts ? { hosts } : {}) };
+  }
+
+  /**
+   * Reconcile a live lease's records to exactly `want` (C1 `PUT /v1/lease/hosts`, idempotent):
+   * the hostnames now live. Refusals throw the {@link EdgeError} (`not_found`, `edge_full` with its
+   * `pool`, `rate_limited`, `bad_request`).
+   */
+  async putHosts(id: MacIdentity, slug: string, leaseId: string, want: LeaseHostsWant, o: { timeoutMs?: number } = {}): Promise<string[]> {
+    assertHostsWant(want);
+    if (!LEASE_ID_RE.test(leaseId)) throw new TypeError('lease hosts: bad lease id');
+    const { json } = await this.signed<{ hosts?: unknown }>(id, 'PUT', '/v1/lease/hosts', slug, { leaseId, base: want.base, apps: [...want.apps] }, o.timeoutMs);
+    const hosts = parseHosts(json?.hosts, slug);
+    if (!hosts) throw new EdgeError('bad_request', 502);
+    return hosts;
   }
 
   async unlease(id: MacIdentity, slug: string, leaseId: string): Promise<void> {

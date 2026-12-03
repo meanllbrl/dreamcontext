@@ -137,6 +137,9 @@ describe('phone script (Scriptable)', () => {
     // The whole script still parses as one body (nothing escaped into code).
     expect(() => new vm.Script(`(async () => {\n${evil}\n})`)).not.toThrow();
     expect(() => phoneScript({ ...input, url: 'javascript:alert(1)' })).toThrow();
+    // The App's permanent host carries the summary on its own row (app-sabit-pwa W-ROWS); nothing else on it.
+    expect(() => phoneScript({ ...input, url: 'https://demo-mac-abcdefghij.dreamcontext.app/__widget/summary.json' })).not.toThrow();
+    expect(() => phoneScript({ ...input, url: 'https://demo-mac-abcdefghij.dreamcontext.app/__widget/install' })).toThrow();
     expect(() => phoneScript({ ...input, key: 'a"b' })).toThrow();
   });
 });

@@ -116,9 +116,54 @@ function guestDropped(name: string): boolean {
 export function guestUpstreamHeaders(headers: http.IncomingHttpHeaders, share: { origin: string; cookiePrefix: string }, port: number, secret: string): Record<string, string | string[]> {
   const out = upstreamHeaders(headers, share.origin, '127.0.0.1', port, { identity: false, prefix: share.cookiePrefix });
   for (const k of Object.keys(out)) if (guestDropped(k.toLowerCase())) delete out[k];
+  // D19 Z5: the upstream never sees a door URL (the link token or a ticket) as its Referer.
+  if (typeof out.referer === 'string' && refersToDoor(out.referer, share.origin)) delete out.referer;
   out['x-dc-guest'] = '1';
   out[GATEWAY_SECRET_HEADER] = secret;
   return out;
+}
+
+/** The door's reserved paths on a live-link or fixed App host (D19): the gateway never serves them. */
+export function isDoorPath(path: string): boolean {
+  return path.startsWith('/k/') || path.startsWith('/__share/') || path.startsWith('/__widget/');
+}
+
+/** True when a Referer's path is a door path (D19 Z5). An unparsable Referer counts as a door. */
+function refersToDoor(referer: string, origin: string): boolean {
+  try {
+    const u = new URL(referer, origin);
+    return u.pathname.startsWith('/k/') || u.pathname.startsWith('/__share/') || u.pathname.startsWith('/__widget/');
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Who a guest request is, as the gateway sees it (app-sabit-pwa C5): a live-link session of a
+ * quick share, or a session (guest or the owner's phone) on an App's fixed host. `upstream` is the
+ * set that tracks this chain's upstream sockets, so `cutInvalid` can cut them; `live()` is read
+ * again before an upgrade is piped.
+ */
+export interface GuestContext {
+  id: string;
+  chain: string;
+  origin: string;
+  cookiePrefix: string;
+  access: 'view' | 'edit';
+  upstream: Set<Duplex>;
+  live: () => boolean;
+}
+
+/** A quick share's guest as a {@link GuestContext} (its origin must be set). */
+function contextOf(g: Share | GuestContext): GuestContext | null {
+  if ('chain' in g) return g;
+  const share = g;
+  const origin = share.origin;
+  if (!origin) return null;
+  return {
+    id: share.id, chain: '', origin, cookiePrefix: share.cookiePrefix,
+    access: share.access === 'view' ? 'view' : 'edit', upstream: share.upstream, live: () => share.state === 'open',
+  };
 }
 
 /** Track an upstream socket in every set that must be able to cut it (the gateway's, the share's). */
@@ -603,7 +648,7 @@ export class AppGateway {
    * origin, cookie prefix and filtered headers, redirects back to the share origin, its upstream
    * sockets tracked in the share so a close cuts them, and no error detail.
    */
-  private async toApp(req: IncomingMessage, res: ServerResponse, guest: Share | null = null): Promise<void> {
+  private async toApp(req: IncomingMessage, res: ServerResponse, guest: GuestContext | null = null): Promise<void> {
     const rt = this.runtime;
     if (guest && rt.rec.stoppedByOwner) { req.resume(); this.stoppedPage(res); return; }
     if (!rt.manifest?.backend && rt.state !== 'stopped') { this.serveStatic(req, res); return; }
@@ -663,12 +708,15 @@ export class AppGateway {
    * checked. The identity is fixed here, never read from a header; every gateway path it reaches
    * passes the closed guest table; it never goes through {@link handle}.
    */
-  async serveGuest(req: IncomingMessage, res: ServerResponse, share: Share): Promise<void> {
-    if (!share.origin) { req.resume(); send(res, 503, { error: 'not_ready' }); return; }
+  async serveGuest(req: IncomingMessage, res: ServerResponse, guest: Share | GuestContext): Promise<void> {
+    const share = contextOf(guest);
+    if (!share) { req.resume(); send(res, 503, { error: 'not_ready' }); return; }
     const ident: Identity = { kind: 'guest', shareId: share.id, origin: share.origin };
     let url: URL;
     try { url = new URL(req.url ?? '/', share.origin); } catch { req.resume(); send(res, 400, { error: 'bad_url' }); return; }
     const path = url.pathname;
+    // D19 Z5: door dispatch comes first; the gateway never serves a door path.
+    if (isDoorPath(path)) { req.resume(); send(res, 404, { error: 'not_found' }); return; }
     const method = (req.method ?? 'GET').toUpperCase();
     const write = !GUEST_METHODS.has(method);
     if (write && share.access === 'view') { viewOnly(req, res); return; }
@@ -702,13 +750,15 @@ export class AppGateway {
   }
 
   /** A guest's WebSocket upgrade (the listener checked the session and the share's Origin). */
-  upgradeGuest(req: IncomingMessage, sock: Duplex, head: Buffer, share: Share): void {
+  upgradeGuest(req: IncomingMessage, sock: Duplex, head: Buffer, guest: Share | GuestContext): void {
     const deny = (code: number, text: string) => { try { sock.write(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`); } catch { /* gone */ } sock.destroy(); };
     sock.on('error', () => { /* the guest went away */ });
-    if (!share.origin) { deny(503, 'Service Unavailable'); return; }
+    const share = contextOf(guest);
+    if (!share) { deny(503, 'Service Unavailable'); return; }
+    if (!share.live()) { deny(403, 'Forbidden'); return; }
     const ident: Identity = { kind: 'guest', shareId: share.id, origin: share.origin };
     if (!this.originOk(req, ident, true)) { deny(403, 'Forbidden'); return; }
-    if ((req.url ?? '').startsWith('/__dc')) { deny(404, 'Not Found'); return; }
+    if ((req.url ?? '').startsWith('/__dc') || isDoorPath((req.url ?? '').split('?')[0])) { deny(404, 'Not Found'); return; }
     // View only: a WebSocket and nothing else (its guest -> backend frames are filtered below).
     const viewOnlyLink = share.access === 'view';
     if (viewOnlyLink && ((req.method ?? 'GET').toUpperCase() !== 'GET' || String(req.headers.upgrade ?? '').toLowerCase() !== 'websocket')) { deny(400, 'Bad Request'); return; }

@@ -45,7 +45,7 @@ import { closeGateway, existingGateway, gatewayFor, runningWindowCount } from '.
 import { forgetWidget } from '../apps/widget-service.js';
 import { readLauncherTheme } from './launcher.js';
 import { APP_ID_HEADER, APP_ID_RE, appRef, callerProjectRoot, getApp, getAppById, listApps, projectOfRecord, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
-import { existingRuntime, forgetRuntime, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
+import { existingRuntime, forgetRuntime, noteOwnerStop, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
 import { readManifest, ACTION_METHODS, effectOf, toolTimeoutSec, type AppAction, type ToolEffect } from '../../lib/apps/manifest.js';
 import { decodeClaim, RUN_HEADER, type CallClaim } from '../../lib/apps/call-claim.js';
 import { handedOverChildRoot, isSuperChild, isSuperSessionId, superOfSession } from '../../lib/super/store.js';
@@ -371,11 +371,32 @@ function memberState(rec: AppRecord, member: string): 'ready' | 'needs_approval'
 /** Who talks in this app, for the card and the frame. */
 export const findAppFor = (contextRoot: string, slug: string, res: ServerResponse): AppRecord | null => findApp(contextRoot, slug, res);
 
+// ─── App hosts (app-sabit-pwa): index.ts wires the App host store ───────────
+
+export interface AppHostHooks {
+  /** This Mac can open an App on its permanent address (C5 `phone.canOpen`). */
+  canOpen(rec: AppRecord): boolean;
+  /** The App was removed: its host store goes, its sockets are cut (C3, the two removal sites only). */
+  removed(hash: string): void;
+}
+
+let appHostHooks: AppHostHooks | null = null;
+
+export function configureAppHostHooks(next: AppHostHooks | null): void {
+  appHostHooks = next;
+}
+
+function forgetAppHost(hash: string): void {
+  try { appHostHooks?.removed(hash); } catch (e) { console.warn(`[apps] the App host of ${hash} was not removed: ${(e as Error).message}`); }
+}
+
 /** Stop everything an app runs before its folder moves (uninstall). The record stays. */
 export async function retireAppRuntime(rec: AppRecord): Promise<void> {
   // First: its live links close and its phone widget goes, so no guest request and no widget
   // refresh can start the backend of an app going away (a restored app asks the owner again).
   void closeSharesFor(appShareKey(rec.hash), 'removed');
+  // Its permanent host and every session on it go (a restore from the trash gets a new key, D5).
+  forgetAppHost(rec.hash);
   await forgetWidget(rec.hash, home);
   for (const id of stampAppRemoved(rec.hash, home)) void stopLiveChat(id).catch(() => { /* already gone */ });
   // Its folder (and with "delete data", its data folder) moves next: the backend's last save
@@ -812,7 +833,8 @@ export async function handleAppsList(req: IncomingMessage, res: ServerResponse, 
     // of projects the owner exposed to it, by the project's name NOW (apps-tek-yer C2, G1, D10).
     const apps = listApps(home).filter((a) => isMacExposed(projectOfRecord(home, a)?.vault)).map((a) => {
       const s = publicStatus(a);
-      return { slug: s.slug, name: s.name, state: s.state, agent: s.agent, hasIcon: s.hasIcon, hash: s.hash, vault: s.vault, projectName: s.projectName };
+      // C5: "Telefonda aç" only where this Mac can put the App on its permanent address (no host, no key).
+      return { slug: s.slug, name: s.name, state: s.state, agent: s.agent, hasIcon: s.hasIcon, hash: s.hash, vault: s.vault, projectName: s.projectName, phone: { canOpen: appHostHooks?.canOpen(a) ?? false } };
     });
     sendJson(res, 200, { apps, macOnly: true });
     return;
@@ -1011,6 +1033,8 @@ export async function handleAppStop(req: IncomingMessage, res: ServerResponse, p
   const next = updateApp(home, rec.projectRoot, rec.slug, { stoppedByOwner: true }) ?? rec;
   const rt = existingRuntime(rec.hash);
   if (rt) { rt.setRecord(next); rt.stop(); }
+  // With no runtime the Stop is still an event: its App host leaves the set and its sockets are cut (C2, C5).
+  noteOwnerStop(next);
   await closeMcpClients(rec.hash);
   sendJson(res, 200, { ok: true, state: 'stopped' });
 }
@@ -1412,6 +1436,8 @@ export async function handleAppDelete(req: IncomingMessage, res: ServerResponse,
   // First: its live links close and its phone widget goes (before the stamp, the stop and
   // forgetRuntime), so nothing starts its backend again; a re-registered app asks the owner again.
   void closeSharesFor(appShareKey(rec.hash), 'removed');
+  // Its permanent host and every session on it go (a restore from the trash gets a new key, D5).
+  forgetAppHost(rec.hash);
   await forgetWidget(rec.hash, home);
   // Its conversations read from now on and spawn nothing; the ones running end here.
   for (const id of stampAppRemoved(rec.hash, home)) void stopLiveChat(id).catch(() => { /* already gone */ });

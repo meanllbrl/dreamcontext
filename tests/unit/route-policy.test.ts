@@ -59,7 +59,9 @@ describe('the route policy is exhaustive', () => {
       // the RECORD's project with isMacExposed, never the request's.
       'GET /api/agent/cards', 'GET /api/agents/:slug/scorecard', 'GET /api/brain/team/updates', 'GET /api/connections', 'GET /api/federation/inbox', 'GET /api/peer/logo',
       'GET /api/peer/peers', 'GET /api/vaults', 'POST /api/agent/prompt', 'POST /api/agent/secret',
-    ]);
+      // app-sabit-pwa C5: "Telefonda aç" checks the App record's project with isMacExposed.
+      'POST /api/handsfree/apps/:hash/open',
+    ].sort());
     for (const k of ['POST /api/brain/team/fetch', 'GET /api/launcher/status', 'GET /api/launcher/federation-graph', 'GET /api/launcher/logo']) {
       expect(ROUTE_POLICY[k].allow, k).toBe(false);
     }
@@ -106,6 +108,13 @@ describe('the route policy is exhaustive', () => {
     expect(classifyMacRoute('GET', '/login', match)).toBe('public');
     expect(classifyMacRoute('GET', '/somewhere/in/the/spa', match)).toBe('device');
     expect(routePolicyFor('HEAD', '/api/tasks')?.allow).toBe(true);
+  });
+
+  it('app-sabit-pwa C5: the phone may ask to open an App on its own address; every App window route stays laptop-only', () => {
+    expect(registered).toContain('POST /api/handsfree/apps/:hash/open');
+    expect(ROUTE_POLICY['POST /api/handsfree/apps/:hash/open']).toMatchObject({ allow: true, body: 'json', scope: 'cross:filter' });
+    expect(classifyMacRoute('POST', '/api/handsfree/apps/0123456789abcdef/open', (m, p) => router.match(m, p))).toBe('device');
+    for (const k of ['POST /api/apps/launch-window', 'POST /api/apps/:slug/launch', 'POST /api/apps/:slug/stop', 'POST /api/apps/:slug/call']) expect(ROUTE_POLICY[k].allow, k).toBe(false);
   });
 
   it('the router and the gate read the same first match: a static route beats the param route after it', () => {

@@ -38,7 +38,7 @@ export const BOTTOM_BAR: readonly (Page | 'chat' | 'more')[] = ['chat', 'tasks',
 
 /** The phone's More (a device shell's bottom bar): the pages worth opening on a phone, and only
  *  these. The one line to change that list. */
-export const DEVICE_MORE_PAGES: readonly Page[] = ['roadmap', 'whiteboards', 'knowledge'];
+export const DEVICE_MORE_PAGES: readonly Page[] = ['apps', 'roadmap', 'whiteboards', 'knowledge'];
 
 /** More's rows on the bottom bar: the rail pages the bar has no room for, then More's own, then
  *  Settings. A device shell has its own short list. */
