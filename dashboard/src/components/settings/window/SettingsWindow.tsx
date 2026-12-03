@@ -5,7 +5,7 @@ import { applySettingsSearch, paintSettingsSearch } from '../settingsSearch';
 import { SW_GROUPS, groupOf, pageTitleKey, swTarget, type SwModelsTab, type SwPageId } from './sections';
 import { SwIcon } from './icons';
 import {
-  ChatPage, ConnectedPage, GeneralPage, HandsfreePage, TelegramPage, ReposPage, SleepPage, SuperPage, SystemPage, TasksPage,
+  ChatPage, ConnectedPage, GeneralPage, HandsfreePage, PeoplePage, TelegramPage, ReposPage, SleepPage, SuperPage, SystemPage, TasksPage,
   type PageProps,
 } from './pages/SimplePages';
 import { GitHubPage, McpPage, MemoryPage, MirrorPage, TeamSyncPage, VoicePage } from './pages/TopicPages';
@@ -32,6 +32,7 @@ const PAGES: Record<SwPageId, (p: WindowPageProps) => ReactNode> = {
   models: ModelsPage,
   mcp: McpPage,
   super: SuperPage,
+  people: PeoplePage,
   assistant: AssistantPage,
   memory: MemoryPage,
   sleep: SleepPage,

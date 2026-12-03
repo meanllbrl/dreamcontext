@@ -1,0 +1,93 @@
+import { useState, type FormEvent } from 'react';
+import { useI18n } from '../../context/I18nContext';
+import { useApi } from '../../context/VaultContext';
+import { RequestError } from '../../api/client';
+import { accessRoutes, useInvalidateAccess, type AccessCardView, type CardChoice } from '../../api/access';
+import './access.css';
+
+/**
+ * The Mac copy of the access and draft cards (slack-izin-profili C4, approved drawing A), in the
+ * Super's Waiting on you. The same card sits in the owner's Telegram: the first answer wins and
+ * closes the other. Answering goes with the owner key; nothing else (phone page, queue, dismiss)
+ * answers it. A person's words and a draft are shown as text, never as markup.
+ */
+export function AccessCards({ cards }: { cards: readonly AccessCardView[] }) {
+  if (!cards.length) return null;
+  return (
+    <ul className="acc-cards" data-testid="acc-cards">
+      {cards.map((c) => <AccessCard key={c.id} card={c} />)}
+    </ul>
+  );
+}
+
+function AccessCard({ card }: { card: AccessCardView }) {
+  const { t } = useI18n();
+  const api = useApi();
+  const invalidate = useInvalidateAccess();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [typing, setTyping] = useState(false);
+  const [text, setText] = useState('');
+  const first = card.personLabel.split(/\s+/)[0] || card.personLabel;
+  const where = `${card.roomTitle} (${t(`access.carrier.${card.carrier}`)})`;
+
+  const answer = async (choice: CardChoice, typed?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await accessRoutes(api).answer(card, choice, typed);
+      invalidate();
+    } catch (e) {
+      setError(e instanceof RequestError && e.message ? e.message : t('access.error.save'));
+      if (e instanceof RequestError && e.status === 409) invalidate();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submitTyped = (e: FormEvent) => { e.preventDefault(); if (text.trim()) void answer('typed', text.trim()); };
+  const desc = (c: CardChoice): string => {
+    if (c === 'deny') return t(card.isNew ? 'access.card.deny.new' : card.topic ? 'access.card.deny.known' : 'access.card.deny.plain').replace('{name}', first).replace('{topic}', card.topic);
+    return t(`access.card.${c}`).replace('{name}', first).replace('{topic}', card.topic);
+  };
+
+  return (
+    <li className="acc-card" data-testid={`acc-card-${card.id}`}>
+      <p className="acc-card-who">
+        {card.card === 'draft' ? `${t('access.card.draft')} · ${card.personLabel}` : card.personLabel}
+        <span>{` · ${where}${card.isNew && card.card === 'access' ? ` · ${t('access.card.firstTime')}` : ''}`}</span>
+      </p>
+      {card.words.length > 0 && <p className="acc-card-words">{card.words.join('\n')}</p>}
+      {card.card === 'access' && card.topic && <p className="acc-card-topic">{t('access.card.topic').replace('{topic}', card.topic)}</p>}
+      {card.card === 'draft' && (
+        <>
+          <p className="acc-card-draft" data-testid="acc-card-draft">{card.draft ?? ''}</p>
+          {card.voice && <p className="acc-card-topic">{t('access.card.voice').replace('{text}', card.voice)}</p>}
+          {card.files?.length ? <p className="acc-card-topic">{t('access.card.files').replace('{files}', card.files.join(', '))}</p> : null}
+          {card.why && <p className="acc-card-why">{card.why}</p>}
+        </>
+      )}
+      {typing ? (
+        <form className="acc-add" onSubmit={submitTyped}>
+          <label className="acc-field-label" htmlFor={`acc-typed-${card.id}`}>{t('access.card.typedLabel').replace('{name}', first)}</label>
+          <input id={`acc-typed-${card.id}`} className="acc-input" value={text} maxLength={300} autoFocus onChange={(e) => setText(e.target.value)} placeholder={t('access.add.grantPh')} />
+          <div className="acc-actions">
+            <button type="button" className="acc-btn" onClick={() => setTyping(false)}>{t('access.cancel')}</button>
+            <button type="submit" className="acc-btn acc-btn--primary" disabled={busy || !text.trim()}>{t('access.save')}</button>
+          </div>
+        </form>
+      ) : (
+        <div className="acc-choices" role="group" aria-label={t('access.card.choose')}>
+          {card.choices.map((c) => (
+            <button key={c.choice} type="button" className="acc-choice" disabled={busy}
+              onClick={() => (c.choice === 'typed' ? setTyping(true) : void answer(c.choice))} data-testid={`acc-choice-${c.choice}`}>
+              <span className="acc-choice-label">{c.label}</span>
+              <span className="acc-choice-desc">{desc(c.choice)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <p className="acc-error" role="alert">{error}</p>}
+      <p className="acc-card-foot">{t('access.card.foot')}</p>
+    </li>
+  );
+}

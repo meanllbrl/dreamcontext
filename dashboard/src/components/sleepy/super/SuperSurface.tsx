@@ -75,6 +75,8 @@ import { readPanelWant, writePanelWant, type PanelWant } from './panelWidthStore
 import { pageOf, panelActionsOf } from './panelActions';
 import { localDay } from './agendaGroups';
 import { TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
+import { AccessCards } from '../../access/AccessCards';
+import { useAccessCards } from '../../../api/access';
 import { usePageTabs } from './usePageTabs';
 import { presentName, slideLabel, stepIndex, type PageTab } from './presentTabs';
 import { PresentBar, PresentThumbs, type Slide, type TabMenuItem } from './PresentTabParts';
@@ -1489,7 +1491,11 @@ export function SuperSurface(props: SuperSurfaceProps) {
     const id = window.setTimeout(() => setApprovalNote(''), 4000);
     return () => window.clearTimeout(id);
   }, [approvalNote]);
-  const approvalsTop = !member && (approvals.length > 0 || appCards.length > 0 || approvalNote !== '');
+  // A person waiting on his word in a group or channel (slack-izin-profili C4): the Mac copy of
+  // the access and draft cards, in the band over the main Super's chat (never a member's stage,
+  // never a remote screen), whatever layout the agenda has.
+  const accessCards = useAccessCards(!props.remote && !member).data?.cards ?? [];
+  const approvalsTop = !member && (approvals.length > 0 || appCards.length > 0 || approvalNote !== '' || accessCards.length > 0);
   useEffect(() => {
     slotsChangedRef.current();
     const el = memberTopRef.current;
@@ -1826,7 +1832,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const pageTerms = remote ? [] : props.terminals;
   const termsAsking = pageTerms.filter(terminalAsks);
   const termsWorking = pageTerms.filter((term) => !terminalAsks(term));
-  const todayWaiting = state.queue.filter((q) => q.state !== 'done').filter(waitingNow(state)).length + termsAsking.length;
+  const todayWaiting = state.queue.filter((q) => q.state !== 'done').filter(waitingNow(state)).length + termsAsking.length + accessCards.length;
   const toggleOthers = () => setOpenGroup((o) => (o === 'others' ? null : 'others'));
   // The live jobs with no room on the stage: beside a page or a presentation, or beside Others.
   const moreItems: OthersItem[] = (plan.more?.ids ?? []).filter((id) => byId.has(id)).map(pillItem);
@@ -1926,7 +1932,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
             />
             {approvalsTop && (
               <div className="super-member-top" ref={memberTopRef} data-testid="super-approvals-top">
-                <SuperApprovalBand items={approvals} appCards={appCards} onOpenApp={appPopup.reopen} superId={superId} toast={approvalNote} onToast={setApprovalNote} />
+                <AccessCards cards={accessCards} />
+                {(approvals.length > 0 || appCards.length > 0 || approvalNote !== '') && <SuperApprovalBand items={approvals} appCards={appCards} onOpenApp={appPopup.reopen} superId={superId} toast={approvalNote} onToast={setApprovalNote} />}
               </div>
             )}
             {appPopup.shown && (

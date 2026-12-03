@@ -18,6 +18,7 @@ import { LoopbackPorts } from '../../LoopbackPorts';
 import { LinkedRepos } from '../../../brain/LinkedRepos';
 import { HandsfreeSettingsCard } from '../../../handsfree/HandsfreeSettingsCard';
 import { TelegramSettings } from '../../TelegramSettings';
+import { PeopleAccess } from '../../../access/PeopleAccess';
 import { isDesktop } from '../../../../lib/desktop';
 import { useTheses, useSetLearningEnabled } from '../../../../hooks/useTheses';
 import { useLightMode } from '../../../../lib/lightMode';
@@ -309,6 +310,12 @@ export function HandsfreePage() {
 }
 
 /** Settings → Telegram: the device's manager bot (plan X2). The page itself says when it is Mac-only. */
+// ─── People & permissions ───────────────────────────────────────────────────
+
+export function PeoplePage() {
+  return (<><Head id="people" /><PeopleAccess /></>);
+}
+
 export function TelegramPage() {
   return (<><Head id="telegram" /><TelegramSettings /></>);
 }
