@@ -364,10 +364,10 @@ import {
   handleAppsList, handleAppsLaunchWindow, handleAppsRunning, handleAppsEmbedCheck, handleAppSay, handleAppChats, handleAppChatClose, handleAppChatTitle, handleAppLaunch, handleAppStop, handleAppStatus,
   handleAppLogs, handleAppSnapshot, handleAppCall, handleAppDelete, handleAppIcon, startAppsSweeper,
   handleAppMcpRequest, handleAppScheduleToggle,
-  handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart, runAppReadTool, appRuntimeOf,
+  handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart, runAppReadTool, runAppReadBinary, appRuntimeOf,
 } from './routes/apps.js';
-import { handleWidgetInstall, handleWidgetRefresh, handleWidgetStatus, handleWidgetToggle } from './routes/apps-widget.js';
-import { setWidgetAddress, startWidgetService, stopWidgetService, syncWidgets, widgetInstallPage, widgetOnHashes, widgetSummary } from './apps/widget-service.js';
+import { handleWidgetConsent, handleWidgetInstall, handleWidgetPreview, handleWidgetRefresh, handleWidgetStatus, handleWidgetToggle } from './routes/apps-widget.js';
+import { setWidgetAddress, startWidgetService, stopWidgetService, syncWidgets, widgetImage, widgetInstallPage, widgetOnHashes, widgetSummary } from './apps/widget-service.js';
 import { APP_HOSTS_PER_SLUG as APP_HOSTS_CAP, AppHostStore } from './shares/app-hosts.js';
 import { createAppHostListener, type AppHostListener } from './shares/app-host-listener.js';
 import { createAppHostRoot, exposedProjects, OPEN_WAIT_MS, type AppHostRoot } from './shares/app-host-root.js';
@@ -678,6 +678,8 @@ export function buildRouter(): Router {
   router.post('/api/apps/:slug/widget', handleWidgetToggle);
   router.post('/api/apps/:slug/widget/install', handleWidgetInstall);
   router.post('/api/apps/:slug/widget/refresh', handleWidgetRefresh);
+  router.post('/api/apps/:slug/widget/preview', handleWidgetPreview);
+  router.post('/api/apps/:slug/widget/consent', handleWidgetConsent);
   router.post('/api/apps/:slug/mcp-request', handleAppMcpRequest);
   router.post('/api/apps/:slug/schedules/:id', handleAppScheduleToggle);
   // Team data (app-veri-ortak K3, K7): the owner's consent, and a team pull's pause.
@@ -1856,10 +1858,11 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
           // Only the desktop app's own server: a terminal `dreamcontext dashboard` beside it would open a
           // second tunnel and a second backend of the same App on the same data.
           const startWidgets = (): void => startWidgetService({
-            runTool: async (rec, tool) => {
-              const r = await runAppReadTool(rec, tool);
+            runTool: async (rec, tool, params) => {
+              const r = await runAppReadTool(rec, tool, params);
               return r.ok ? { ok: true, status: r.status, text: r.text } : { ok: false, code: r.code, message: r.message };
             },
+            fetchImage: (rec, path) => runAppReadBinary(rec, path),
             hold: (rec) => appRuntimeOf(rec).acquireShare(),
             // Only looks: a check never brings back a runtime a removal just forgot.
             holder: (rec) => existingRuntime(rec.hash) ?? null,
@@ -2093,6 +2096,7 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     logoPath: (hash) => { const rec = appOf(hash); return rec ? appLogoPath(appsHome, rec.configId) : null; },
     defaultIcon: () => icon,
     widgetSummary,
+    widgetImage,
     widgetInstallPage,
     serveGuest: async (hash, req, res, ctx) => {
       const rec = appOf(hash);

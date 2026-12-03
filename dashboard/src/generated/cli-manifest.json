@@ -699,12 +699,13 @@
     },
     {
       "path": "apps widget",
-      "desc": "The app's phone widget: status (default) or off. Turning it on is the owner's click on the app's card",
+      "desc": "The app's phone widgets: status (default; each widget's state and warnings) or off (all, or one with --id). Sending one to the phone is the owner's click on the app's card",
       "args": [
         "<slug>",
         "[what]"
       ],
       "valueFlags": [
+        "--id",
         "--project"
       ]
     },

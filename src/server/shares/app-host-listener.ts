@@ -38,6 +38,9 @@ import {
 export const WIDGET_SUMMARY_PATH = '/__widget/summary.json';
 export const WIDGET_INSTALL_PATH = '/__widget/install';
 const WIDGET_TICKET_RE = /^[0-9a-f]{32}$/;
+/** widget-coklu-gorsel D2: one widget's summary, and a converted image (the service checks id, key and name again). */
+const WIDGET_ONE_RE = /^\/__widget\/([a-z][a-z0-9-]{0,23})\.json$/;
+const WIDGET_IMG_PATH_RE = /^\/__widget\/img\/([0-9a-f]{16}\.jpg)$/;
 
 /** What G-RES does to an answer. */
 export type AnswerMode = 'door' | 'asset' | 'sw' | 'widget' | 'app';
@@ -56,8 +59,10 @@ export interface AppHostListenerDeps extends Omit<AppDoorDeps, 'store' | 'now' |
   appExposed: (appHash: string) => boolean;
   /** An owner App request touched its device (hands-free `touchDevice`). */
   touchDevice: (deviceId: string) => void;
-  /** W-ROWS: the widget service's summary for THIS host's App. JSON only, no cookies. */
-  widgetSummary: (appHash: string, req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+  /** W-ROWS: the widget service's summary for THIS host's App (`id` null = summary.json). JSON only, no cookies. */
+  widgetSummary: (appHash: string, req: IncomingMessage, res: ServerResponse, id?: string | null) => void | Promise<void>;
+  /** A converted widget image of THIS host's App (G4). No cookies. */
+  widgetImage: (appHash: string, name: string, req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
   /** W-ROWS: the widget install page for THIS host's App (a ticket of another App gets the gone page). */
   widgetInstallPage: (appHash: string, ticket: string, req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
   /** The App's gateway: a guest request (the gateway's `serveGuest`). */
@@ -388,6 +393,18 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
       res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
       res.setHeader('Referrer-Policy', 'strict-origin');
       await deps.widgetInstallPage(t.record.appHash, ticket, req, res);
+      return;
+    }
+    const one = isRead(req) ? WIDGET_ONE_RE.exec(path) : null;
+    if (one && one[1] !== 'summary' && one[1] !== 'install' && one[1] !== 'img') {
+      f.mode = 'widget';
+      await deps.widgetSummary(t.record.appHash, req, res, one[1]);
+      return;
+    }
+    const img = isRead(req) ? WIDGET_IMG_PATH_RE.exec(path) : null;
+    if (img) {
+      f.mode = 'widget';
+      await deps.widgetImage(t.record.appHash, img[1], req, res);
       return;
     }
     if (path.startsWith('/__widget/')) { req.resume(); sendClosedPage(req, res, 404); return; }

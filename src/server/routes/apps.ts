@@ -53,6 +53,7 @@ import { isSuperEventTurn } from '../../lib/super/inbox.js';
 import { getAutomation } from '../../lib/automations/store.js';
 import { jobStartedByOwner, runStartedByApp } from '../automation-job.js';
 import { safeAppPath } from '../../lib/apps/safe-path.js';
+import { WIDGET_LIMITS } from '../../lib/apps/widget/doc.js';
 import { appBundlePath, appHash, bundleIsStale, bundlePid, bundleRunState, ensureAppBundle, mayBuildBundle, mayRetireRunner, removeAppBundle, runnerBundleId, shellRunnerPath, shouldRefreshIdleBundle, type BundleInput } from '../../lib/apps/bundle.js';
 import { removeShots, pruneShots } from '../../lib/apps/shots.js';
 import { notifierIconPath, notifyViaBundle } from '../../lib/automations/notifier.js';
@@ -472,7 +473,9 @@ function publicStatus(rec: AppRecord): Record<string, unknown> {
     schedules: m.ok ? scheduleViews(home, rec) : [],
     mcp: m.ok ? mcpStates(rec, m.manifest.mcp) : [],
     // It declares a phone widget (telefon-widget D7): the page shows its "Phone widget" button.
-    widget: m.ok && !!m.manifest.widget,
+    widget: m.ok && !!m.manifest.widgets?.length,
+    // How many (the card's button says "Telefon widget'ları (5)"; widget-coklu-gorsel W3).
+    widgets: m.ok ? m.manifest.widgets?.length ?? 0 : 0,
     ...shareStatus(rec),
   };
 }
@@ -1362,21 +1365,90 @@ type BackendCall =
  * D2): the same checks as {@link handleAppCall} after its HTTP layer (`project_gone`,
  * `app_stopped`, the tool listed and reading, the gate with the app's own project as caller) and
  * the same {@link callBackend} with its call lease. A change tool is refused, never run.
+ * `params` (widget-coklu-gorsel D5): the App author's, from the manifest, sent as the GET query
+ * exactly as `apps do` sends a GET's input.
  */
-export async function runAppReadTool(rec: AppRecord, toolId: string): Promise<BackendCall> {
+export async function runAppReadTool(rec: AppRecord, toolId: string, params?: Readonly<Record<string, string | number | boolean>>): Promise<BackendCall> {
   if (!projectOfRecord(home, rec)) return { ok: false, http: 409, code: 'project_gone', message: "The app's project is not on this Mac any more." };
   if (rec.stoppedByOwner) return { ok: false, http: 409, code: 'app_stopped', message: 'The owner stopped this app.' };
   const m = readManifest(rec.root);
   if (!m.ok) return { ok: false, http: 409, code: 'bad_manifest', message: 'The app manifest has errors.' };
   const action = m.manifest.actions.find((a) => a.id === toolId);
   if (!action) return { ok: false, http: 404, code: 'unknown_action', message: `No tool "${toolId}".` };
-  const p = safeAppPath(action.path);
+  let path = action.path;
+  const qs = params ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : '';
+  if (qs) path += (path.includes('?') ? '&' : '?') + qs;
+  const p = safeAppPath(path);
   if (!p.ok) return { ok: false, http: 400, code: 'bad_path', message: p.reason };
   const verdict = gateAppCall(join(rec.projectRoot, '_dream_context'), rec, m.manifest.actions, {
     method: action.method, path: p.path, tool: action.id, confirm: false, claim: { class: 'spawned' } satisfies CallClaim, sessions: [], schedule: false,
   }, { home });
   if (!verdict.ok || verdict.effect !== 'read') return { ok: false, http: 403, code: 'not_a_read', message: 'A widget runs only a tool that reads.' };
   return callBackend(rec, action.method, p.path, undefined, verdict.timeoutMs);
+}
+
+/** A widget image the Mac fetches: at most this many bytes, counted while streaming (D13). */
+export const WIDGET_IMAGE_MAX_BYTES = WIDGET_LIMITS.image.sourceMb * 1024 * 1024;
+const WIDGET_IMAGE_TIMEOUT_MS = 15_000;
+const WIDGET_IMAGE_TYPES = /^image\/(png|jpeg|webp|heic)$/i;
+
+export type BinaryRead = { ok: true; bytes: Buffer; type: string } | { ok: false; code: string };
+
+/**
+ * A widget doc's image (widget-coklu-gorsel D13, G5): a GET of the App's own backend through the
+ * gate, whose verdict must be a READ (an unlisted GET reads; a listed change tool on that route is
+ * refused, never run). Raw bytes, not {@link callBackend}'s text: an image content type only,
+ * at most 5 MB counted while streaming, 15 s (or the gate's shorter timeout), no redirect followed.
+ */
+export async function runAppReadBinary(rec: AppRecord, rawPath: string): Promise<BinaryRead> {
+  if (!projectOfRecord(home, rec)) return { ok: false, code: 'project_gone' };
+  if (rec.stoppedByOwner) return { ok: false, code: 'app_stopped' };
+  const m = readManifest(rec.root);
+  if (!m.ok) return { ok: false, code: 'bad_manifest' };
+  const p = safeAppPath(rawPath);
+  if (!p.ok) return { ok: false, code: 'bad_path' };
+  const verdict = gateAppCall(join(rec.projectRoot, '_dream_context'), rec, m.manifest.actions, {
+    method: 'GET', path: p.path, confirm: false, claim: { class: 'spawned' } satisfies CallClaim, sessions: [], schedule: false,
+  }, { home });
+  if (!verdict.ok || verdict.effect !== 'read') return { ok: false, code: 'not_a_read' };
+  const timeoutMs = Math.min(WIDGET_IMAGE_TIMEOUT_MS, verdict.timeoutMs);
+  const rt = runtime(rec);
+  await gatewayFor(rt);
+  const release = rt.acquireCall();
+  try {
+    await rt.ensureRunning();
+    const b = rt.backend;
+    if (!rt.manifest?.backend || !b) return { ok: false, code: 'backend_down' };
+    return await new Promise<BinaryRead>((resolve) => {
+      let done = false;
+      const end = (r: BinaryRead): void => { if (!done) { done = true; resolve(r); } };
+      const up = http.request({
+        host: '127.0.0.1', port: b.port, method: 'GET', path: p.path, agent: false, timeout: timeoutMs,
+        headers: { host: `127.0.0.1:${b.port}`, [GATEWAY_SECRET_HEADER]: rt.gatewaySecret, accept: 'image/*' },
+      }, (ur) => {
+        const type = String(ur.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+        // A redirect is not followed; anything but 200 with an image type is no image.
+        if (ur.statusCode !== 200 || !WIDGET_IMAGE_TYPES.test(type)) { ur.resume(); up.destroy(); end({ ok: false, code: ur.statusCode !== 200 ? `http_${ur.statusCode ?? 0}` : 'not_an_image' }); return; }
+        const chunks: Buffer[] = [];
+        let n = 0;
+        ur.on('data', (c: Buffer) => {
+          n += c.length;
+          if (n > WIDGET_IMAGE_MAX_BYTES) { up.destroy(); end({ ok: false, code: 'too_big' }); return; }
+          chunks.push(c);
+        });
+        ur.on('end', () => end({ ok: true, bytes: Buffer.concat(chunks), type }));
+        ur.on('error', () => end({ ok: false, code: 'backend_error' }));
+      });
+      const kill = setTimeout(() => { up.destroy(); end({ ok: false, code: 'call_timeout' }); }, timeoutMs);
+      kill.unref?.();
+      up.on('timeout', () => { up.destroy(); end({ ok: false, code: 'call_timeout' }); });
+      up.on('error', () => end({ ok: false, code: 'backend_error' }));
+      up.on('close', () => clearTimeout(kill));
+      up.end();
+    });
+  } finally {
+    release();
+  }
 }
 
 /** One request to an app's backend under a call lease: `apps call`, `apps do`, the Assistant's `app-do`. */

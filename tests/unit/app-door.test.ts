@@ -53,6 +53,7 @@ beforeEach(async () => {
     defaultIcon: () => Buffer.from('DEFAULT'),
     resize: async (src, size) => { resized.push({ src, size }); return Buffer.from(`LOGO${size}`); },
     widgetSummary: (_h, req, res) => { req.resume(); res.writeHead(404); res.end(); },
+    widgetImage: (_h, _n, req, res) => { req.resume(); res.writeHead(404); res.end(); },
     widgetInstallPage: (_h, _t, req, res) => { req.resume(); res.writeHead(410); res.end(); },
     serveGuest: async (_h, req, res) => { served.push(req.url ?? ''); req.resume(); res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('APP'); },
     upgradeGuest: (_h, _r, sock) => { sock.destroy(); },

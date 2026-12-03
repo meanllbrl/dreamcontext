@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import type { AppRecord } from '../../src/lib/apps/registry.js';
-import { readWidgetStore, setWidgetOff, setWidgetOn, widgetStorePath } from '../../src/lib/apps/widget/store.js';
-import { forgetWidget, mintInstallLink, setWidgetAddress, widgetInstallPage, widgetSummary, startWidgetService, stopWidgetService, syncWidgets, widgetStateForTests, widgetStatus, refreshWidgetNow, type WidgetDeps, type ToolAnswer, type ToolFailure } from '../../src/server/apps/widget-service.js';
+import { readWidgetStore, setOneWidgetOff, setWidgetConsent, setWidgetOff, widgetImgDir, widgetStorePath } from '../../src/lib/apps/widget/store.js';
+import { existsSync } from 'node:fs';
+import { appWidgets, declStates, previewWidget, widgetImage, forgetWidget, mintInstallLink, setWidgetAddress, widgetInstallPage, widgetSummary, startWidgetService, stopWidgetService, syncWidgets, widgetStateForTests, widgetStatus, refreshWidgetNow, type WidgetDeps, type ToolAnswer, type ToolFailure } from '../../src/server/apps/widget-service.js';
 
 const HOST = 'abc-def.trycloudflare.com';
 let home: string;
@@ -31,11 +32,23 @@ function fakeChild(): ChildProcess {
   return c as unknown as ChildProcess;
 }
 
+/**
+ * A widget turned on by the code before multi-widget (AC2): `{on, since}`, no `widgets` map. The
+ * legacy arm of `servable` serves its `main` with no owner action.
+ */
+function setWidgetOn(h: string, hash: string): void {
+  mkdirSync(dirname(widgetStorePath(h)), { recursive: true, mode: 0o700 });
+  const prev = (() => { try { return readWidgetStore(h); } catch { return {}; } })();
+  writeFileSync(widgetStorePath(h), JSON.stringify({ ...prev, [hash]: { on: true, since: '2026-12-02T10:00:00.000Z' } }), { mode: 0o600 });
+}
+
 function deps(): WidgetDeps {
   return {
     home: () => home,
     apps: () => [rec],
     runTool: async (r, tool) => { calls.push(`${r.slug}/${tool}`); return answer; },
+    fetchImage: async () => ({ ok: false, code: 'not_an_image' }),
+    storeImage: async () => ({ ok: false, code: 'not_an_image' }),
     hold: () => { holds++; holdCalls++; return () => { holds--; }; },
     holder: () => runtime,
     ensureBinary: async () => '/bin/false',
@@ -163,9 +176,10 @@ describe('widget service', () => {
     setWidgetOn(home, rec.hash);
     startWidgetService({ deps: deps() });
     await until(() => widgetStatus(rec).doc !== null);
-    answer = { ok: true, status: 200, text: JSON.stringify({ big: { value: 'x'.repeat(40) } }) };
+    // A long field is cut now (widget-coklu-gorsel D8); only a non-doc answer is refused.
+    answer = { ok: true, status: 200, text: '<html>oops' };
     await refreshWidgetNow(rec.hash);
-    expect(widgetStatus(rec)).toMatchObject({ doc: { big: { value: '07:30' } }, error: { code: 'widget_bad_shape:big.value', text: 'Okunamadı' } });
+    expect(widgetStatus(rec)).toMatchObject({ doc: { big: { value: '07:30' } }, error: { code: 'widget_bad_shape:json', text: 'Okunamadı' } });
   });
 
   it("the owner's Stop wins: no hold, no call, the phone reads Durduruldu", async () => {
@@ -343,5 +357,246 @@ describe('the widget on the permanent host (W-ADDR, W-ROWS)', () => {
     expect(mintInstallLink(rec.hash)).toEqual({ error: 'widget_off' });
     expect((await onFixedHost((q, r) => widgetSummary(rec.hash, q, r), { authorization: `Bearer ${'x'.repeat(43)}` })).status).toBe(404);
     expect((await onFixedHost((q, r) => widgetInstallPage(rec.hash, 'ab'.repeat(16), q, r))).status).toBe(410);
+  });
+});
+
+// ─── widget-coklu-gorsel: several widgets per App, consent, images (AC2, AC4, AC7) ─────────
+
+/** An App with three widgets on one tool, told apart by `gorunum` (Ege's shape, D17). */
+function multiApp(extra: Record<string, unknown> = {}): void {
+  writeFileSync(join(rec.root, 'dreamcontext-app.json'), JSON.stringify({
+    slug: 'halo', name: 'Ege', backend: { command: 'node s.mjs', health: '/health' },
+    actions: [{ id: 'widget', title: 'Widget', method: 'GET', path: '/widget', does: 'Widget doc.', params: { gorunum: { type: 'enum', choices: ['bugun', 'kilo', 'mutfak'] } } }],
+    widgets: [
+      { id: 'bugun', title: 'Bugün <b>', tool: 'widget', params: { gorunum: 'bugun' }, sizes: ['medium', 'large'] },
+      { id: 'kilo', title: 'Kilo', tool: 'widget', params: { gorunum: 'kilo' }, every: 30 },
+      { id: 'mutfak', title: 'Mutfak', tool: 'widget', params: { gorunum: 'mutfak' }, sizes: ['small'] },
+    ],
+    ...extra,
+  }));
+}
+
+function consent(...ids: string[]): void {
+  for (const id of ids) {
+    const a = appWidgets(rec, readWidgetStore(home)[rec.hash])!;
+    setWidgetConsent(home, rec.hash, a.widgets.find((w) => w.decl.id === id)!.ds, declStates(a));
+  }
+}
+
+/** Each gorunum answers its own doc; the call log keeps the params. */
+function multiDeps(): WidgetDeps {
+  const d = deps();
+  d.runTool = async (r, tool, params) => {
+    calls.push(`${r.slug}/${tool}?${new URLSearchParams(Object.entries(params ?? {}).map(([k, v]) => [k, String(v)])).toString()}`);
+    const g = String(params?.gorunum ?? '');
+    return { ok: true, status: 200, text: JSON.stringify({ title: g, big: { value: g.toUpperCase() } }) };
+  };
+  return d;
+}
+
+async function installKey(): Promise<string> {
+  const link = mintInstallLink(rec.hash);
+  if ('error' in link) throw new Error(link.error);
+  const page = await get(new URL(link.url).pathname);
+  expect(page.status).toBe(200);
+  return /&quot;key&quot;:&quot;([A-Za-z0-9_-]+)&quot;/.exec(page.body)![1];
+}
+
+describe('several widgets per App (widget-coklu-gorsel)', () => {
+  it('AC2: an entry written before multi-widget serves the same doc on summary.json and /w/<appKey>.json, no owner action', async () => {
+    setWidgetOn(home, rec.hash);
+    startWidgetService({ deps: deps() });
+    await until(() => widgetStatus(rec).address.state === 'on' && widgetStatus(rec).doc !== null);
+    const key = await installKey();
+    const quick = JSON.parse((await get(`/w/${rec.hash}.json`, { authorization: `Bearer ${key}` })).body);
+    const one = JSON.parse((await get(`/w/${rec.hash}/main.json`, { authorization: `Bearer ${key}` })).body);
+    expect(quick.doc).toEqual({ v: 1, big: { value: '07:30', label: 'Sonraki alarm' }, rows: [{ label: 'Işık', value: 'Kapalı' }] });
+    expect(one.doc).toEqual(quick.doc);
+    expect(quick.widget).toEqual({ id: 'main', title: 'Halo Lamba', sizes: ['small', 'medium', 'large'], every: 15 });
+    // The store still has no map: nothing was migrated behind the owner's back.
+    expect(Object.prototype.hasOwnProperty.call(readWidgetStore(home)[rec.hash], 'widgets')).toBe(false);
+  });
+
+  it('AC4: one key, different docs per id; wrong key, unknown id and off answer the identical 404; summary.json is the first on widget', async () => {
+    multiApp();
+    consent('kilo', 'mutfak');
+    startWidgetService({ deps: multiDeps() });
+    await until(() => widgetStatus(rec).address.state === 'on' && widgetStatus(rec).widgets.filter((w) => w.doc).length === 2);
+    expect(calls.sort()).toEqual(['halo/widget?gorunum=kilo', 'halo/widget?gorunum=mutfak']);
+    const key = await installKey();
+    const auth = { authorization: `Bearer ${key}` };
+    const kilo = JSON.parse((await get(`/w/${rec.hash}/kilo.json`, auth)).body);
+    const mutfak = JSON.parse((await get(`/w/${rec.hash}/mutfak.json`, auth)).body);
+    expect(kilo).toMatchObject({ v: 1, app: { name: 'Ege' }, widget: { id: 'kilo', title: 'Kilo', every: 30 }, every: 30, doc: { big: { value: 'KILO' } } });
+    expect(mutfak).toMatchObject({ widget: { id: 'mutfak', sizes: ['small'] }, doc: { big: { value: 'MUTFAK' } } });
+    expect(JSON.parse((await get(`/w/${rec.hash}.json`, auth)).body).widget.id).toBe('kilo');
+
+    const wrongKey = await get(`/w/${rec.hash}/kilo.json`, { authorization: `Bearer ${'x'.repeat(43)}` });
+    const unknown = await get(`/w/${rec.hash}/nope.json`, auth);
+    const off = await get(`/w/${rec.hash}/bugun.json`, auth);
+    const traversal = await get(`/w/${rec.hash}/..%2Fx.json`, auth);
+    for (const r of [wrongKey, unknown, off, traversal]) {
+      expect(r.status).toBe(404);
+      expect(r.body).toBe(wrongKey.body);
+    }
+    expect(off.headers['cache-control']).toBe('no-store');
+  });
+
+  it('a changed declaration answers consent_needed only with a valid key; summary.json falls to it when nothing else is on', async () => {
+    multiApp();
+    consent('kilo');
+    startWidgetService({ deps: multiDeps() });
+    await until(() => widgetStatus(rec).address.state === 'on' && widgetStatus(rec).widgets.some((w) => w.doc));
+    const key = await installKey();
+    // The App changes kilo's params: the owner's consent was for the old one.
+    multiApp({ widgets: [{ id: 'kilo', title: 'Kilo', tool: 'widget', params: { gorunum: 'mutfak' } }] });
+    await syncWidgets();
+    expect(widgetStatus(rec).widgets[0].state).toBe('changed');
+    const ok = await get(`/w/${rec.hash}/kilo.json`, { authorization: `Bearer ${key}` });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toMatchObject({ v: 1, doc: null, error: { code: 'consent_needed', text: "Mac'te onay bekliyor" } });
+    expect(JSON.parse((await get(`/w/${rec.hash}.json`, { authorization: `Bearer ${key}` })).body).error.code).toBe('consent_needed');
+    expect((await get(`/w/${rec.hash}/kilo.json`, { authorization: `Bearer ${'y'.repeat(43)}` })).status).toBe(404);
+    // No doc of the changed widget is served from memory either.
+    expect(widgetStateForTests()!.summaries.has(`${rec.hash}:kilo`)).toBe(false);
+  });
+
+  it('one widget off keeps the key and the others; the install page lists only on widgets, escaped, with a copy button each', async () => {
+    multiApp();
+    consent('bugun', 'kilo');
+    startWidgetService({ deps: multiDeps() });
+    await until(() => widgetStatus(rec).address.state === 'on');
+    const link = mintInstallLink(rec.hash);
+    if ('error' in link) throw new Error(link.error);
+    const page = await get(new URL(link.url).pathname);
+    expect(page.body).toContain("Ege widget'ları");
+    expect(page.body).toContain('Bugün &lt;b&gt;');
+    expect(page.body).not.toContain('Bugün <b>');
+    expect(page.body).toContain('<code>kilo</code>');
+    expect(page.body).not.toContain('<code>mutfak</code>');
+    expect(page.body.match(/class="cp"/g)).toHaveLength(2);
+    expect(readWidgetStore(home)[rec.hash]).toMatchObject({ scriptV: 2 });
+    expect(widgetStatus(rec)).toMatchObject({ scriptV: 2, needsReinstall: false });
+
+    setOneWidgetOff(home, rec.hash, 'bugun', declStates(appWidgets(rec, readWidgetStore(home)[rec.hash])));
+    expect(readWidgetStore(home)[rec.hash].keySha256).toBeTruthy();
+    expect(widgetStatus(rec).widgets.map((w) => w.state)).toEqual(['off', 'on', 'off']);
+  });
+
+  it('D14: a phone with the v1 script is told to reinstall only when the App has several widgets or blocks', async () => {
+    setWidgetOn(home, rec.hash);
+    const raw = readWidgetStore(home);
+    writeFileSync(widgetStorePath(home), JSON.stringify({ [rec.hash]: { ...raw[rec.hash], keySha256: 'a'.repeat(64) } }), { mode: 0o600 });
+    startWidgetService({ deps: deps() });
+    await until(() => widgetStatus(rec).doc !== null);
+    expect(widgetStatus(rec)).toMatchObject({ scriptV: 1, needsReinstall: false });
+    answer = { ok: true, status: 200, text: JSON.stringify({ blocks: [{ type: 'ring', value: 3, max: 5, label: 'Su' }] }) };
+    await refreshWidgetNow(rec.hash);
+    expect(widgetStatus(rec)).toMatchObject({ scriptV: 1, needsReinstall: true });
+  });
+});
+
+describe('widget images (AC7, D13, G4)', () => {
+  const NAME = '0123456789abcdef.jpg';
+
+  function imageDeps(stored: string[]): WidgetDeps {
+    const d = multiDeps();
+    d.runTool = async (_r, _t, params) => ({ ok: true, status: 200, text: JSON.stringify({ title: String(params?.gorunum), blocks: [{ type: 'ring', value: 1, max: 2 }, { type: 'image', url: '/foto/x.jpg', alt: 'Tarif' }] }) });
+    d.fetchImage = async (_r, path) => { stored.push(path); return { ok: true, bytes: Buffer.from('png'), type: 'image/png' }; };
+    d.storeImage = async (h) => { mkdirSync(widgetImgDir(h), { recursive: true }); writeFileSync(join(widgetImgDir(h), NAME), 'JPEGDATA'); return { ok: true, src: NAME, bytes: 8 }; };
+    return d;
+  }
+
+  it('an image is served only with the key, only while a servable widget names it, no-store; a small-only widget fetches none', async () => {
+    multiApp();
+    consent('bugun', 'mutfak');
+    const fetched: string[] = [];
+    startWidgetService({ deps: imageDeps(fetched) });
+    await until(() => widgetStatus(rec).address.state === 'on' && widgetStatus(rec).widgets.filter((w) => w.doc).length === 2);
+    // mutfak is small only: no fetch, a warning instead.
+    expect(fetched).toEqual(['/foto/x.jpg']);
+    const mutfak = widgetStatus(rec).widgets.find((w) => w.id === 'mutfak')!;
+    expect(mutfak.warnings).toEqual([{ field: 'blocks[1]', problem: 'image: this widget is small only; dropped' }]);
+    const bugun = widgetStatus(rec).widgets.find((w) => w.id === 'bugun')!;
+    expect(bugun.doc!.blocks).toContainEqual({ type: 'image', src: NAME, alt: 'Tarif' });
+    expect(JSON.stringify(bugun.doc)).not.toContain('/foto/x.jpg');
+
+    const key = await installKey();
+    const img = await get(`/w/${rec.hash}/img/${NAME}`, { authorization: `Bearer ${key}` });
+    expect(img.status).toBe(200);
+    expect(img.headers['content-type']).toBe('image/jpeg');
+    expect(img.headers['cache-control']).toBe('no-store');
+    expect(img.body).toBe('JPEGDATA');
+    expect((await get(`/w/${rec.hash}/img/${NAME}`)).status).toBe(404);
+    expect((await get(`/w/${rec.hash}/img/ffffffffffffffff.jpg`, { authorization: `Bearer ${key}` })).status).toBe(404);
+    expect((await get(`/w/${rec.hash}/img/..%2Fapps.json`, { authorization: `Bearer ${key}` })).status).toBe(404);
+    // The widget that names it goes off: the file is no longer served.
+    setOneWidgetOff(home, rec.hash, 'bugun', declStates(appWidgets(rec, readWidgetStore(home)[rec.hash])));
+    await syncWidgets();
+    expect((await get(`/w/${rec.hash}/img/${NAME}`, { authorization: `Bearer ${key}` })).status).toBe(404);
+  });
+
+  it('a failed image is dropped with a warning and the rest of the doc still draws', async () => {
+    multiApp();
+    consent('bugun');
+    const d = imageDeps([]);
+    d.fetchImage = async () => ({ ok: false, code: 'not_a_read' });
+    startWidgetService({ deps: d });
+    await until(() => widgetStatus(rec).widgets[0].doc !== null);
+    const w = widgetStatus(rec).widgets[0];
+    expect(w.doc!.blocks).toEqual([{ type: 'ring', value: 1, max: 2 }]);
+    expect(w.warnings).toEqual([{ field: 'blocks[1].url', problem: 'image: not_a_read; dropped' }]);
+  });
+
+  it('a restart deletes no image before every on widget was read once', async () => {
+    multiApp();
+    consent('bugun', 'kilo');
+    mkdirSync(widgetImgDir(home), { recursive: true });
+    const stale = join(widgetImgDir(home), 'ffffffffffffffff.jpg');
+    writeFileSync(stale, 'old');
+    let release!: () => void;
+    const d = imageDeps([]);
+    const first = d.runTool;
+    d.runTool = async (r, t, params) => {
+      if (params?.gorunum === 'kilo') await new Promise<void>((res) => { release = res; });
+      return first(r, t, params);
+    };
+    startWidgetService({ deps: d });
+    await until(() => widgetStatus(rec).widgets[0].doc !== null && typeof release === 'function');
+    expect(existsSync(stale)).toBe(true);
+    release();
+    await until(() => !existsSync(stale));
+    expect(existsSync(join(widgetImgDir(home), NAME))).toBe(true);
+  });
+
+  it('the sheet preview reads once, whatever the state, and returns the declSha and the image as a data URL', async () => {
+    multiApp();
+    startWidgetService({ deps: imageDeps([]) });
+    const p = await previewWidget(rec, 'bugun');
+    if (!p.ok) throw new Error(p.code);
+    expect(p.declSha).toBe(appWidgets(rec, undefined)!.widgets[0].ds.declSha);
+    expect(p.image).toBe(`data:image/jpeg;base64,${Buffer.from('JPEGDATA').toString('base64')}`);
+    expect(widgetStateForTests()!.summaries.size).toBe(0);
+    expect(await previewWidget(rec, 'nope')).toMatchObject({ ok: false, code: 'unknown_widget' });
+  });
+
+  it('the permanent host: /__widget/<id>.json and /__widget/img/<name> carry the same checks', async () => {
+    setWidgetAddress({ liveHost: () => FIXED, widgetsChanged: () => {}, prepare: async () => FIXED });
+    multiApp();
+    consent('bugun');
+    startWidgetService({ deps: imageDeps([]) });
+    await until(() => widgetStatus(rec).widgets[0].doc !== null);
+    const link = mintInstallLink(rec.hash);
+    if ('error' in link) throw new Error(link.error);
+    const page = await onFixedHost((q, r) => widgetInstallPage(rec.hash, new URL(link.url).searchParams.get('t')!, q, r));
+    const key = /&quot;key&quot;:&quot;([A-Za-z0-9_-]+)&quot;/.exec(page.body)![1];
+    expect(page.body).toContain(`https://${FIXED}/__widget/`);
+    const auth = { authorization: `Bearer ${key}` };
+    expect(JSON.parse((await onFixedHost((q, r) => widgetSummary(rec.hash, q, r, 'bugun'), auth)).body).widget.id).toBe('bugun');
+    expect((await onFixedHost((q, r) => widgetSummary(rec.hash, q, r, 'kilo'), auth)).status).toBe(404);
+    const img = await onFixedHost((q, r) => widgetImage(rec.hash, NAME, q, r), auth);
+    expect(img.status).toBe(200);
+    expect(img.headers['cache-control']).toBe('no-store');
+    expect((await onFixedHost((q, r) => widgetImage(rec.hash, NAME, q, r))).status).toBe(404);
   });
 });

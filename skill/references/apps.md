@@ -89,6 +89,48 @@ few things hold there that a local window does not need:
 - The phone widget rides the same fixed address (`/__widget/summary.json`) once the app's host is
   live; a widget QR made while it is live never changes address again.
 
+## Phone widgets
+
+An app gives the owner's iPhone home screen one or more widgets (Scriptable). Declare them in
+`dreamcontext-app.json`:
+
+```json
+"widgets": [
+  { "id": "bugun", "title": "Bugün", "tool": "widget", "params": { "gorunum": "bugun" }, "every": 15, "sizes": ["medium", "large"] },
+  { "id": "kilo", "tool": "widget", "params": { "gorunum": "kilo" } }
+]
+```
+
+- `id`: a-z, 0-9 and - (at most 24, not `summary`, `install`, `img`): the phone's **Parameter**.
+  `tool`: one of the app's own GET tools; `params`: its declared inputs (checked like `apps do`,
+  sent as the query). `every` 5-360 minutes (15); `sizes` of `small|medium|large` (all). No count
+  limit. The old `"widget": {"tool", "every"}` still works as one widget `main`; never both.
+- The tool answers a **WidgetDoc**: `{ "v": 1, "title", "status": {text, tone}, "big": {value,
+  label, sub, tone}, "rows": [{label, value, tone}], "icon": "<SF Symbol>", "theme":
+  "auto|light|dark|neon", "accent": ["#hex", "#hex"], "blocks": [...] }`. Tones: `ok warn bad muted
+  accent accent2`. Blocks: `{"type":"ring"|"bar", value, max, label, unit, tone}`,
+  `{"type":"dots", items:[{label, on, tone}] (3-14), label}`, `{"type":"spark", points:[7-30
+  numbers], tone, label}`, `{"type":"image", url:"/app/relative.jpg", alt}`.
+- **Limits** (all in `WIDGET_LIMITS`, `src/lib/apps/widget/doc.ts`): title 24, status 28, big value
+  14, labels 22-24, row value 16, 6 rows, one image, 4 KB. **Cut, drop, warn:** a long text is cut,
+  extra rows or points are dropped, a bad block is dropped, each with a warning the owner sees
+  under the widget and in `dreamcontext apps widget <slug> status`; only a non-object, not JSON or
+  nothing drawable is refused. Send `big`/`rows` too when you can: blocks-only docs get a text
+  fallback for old phones.
+- **Sizes draw differently**: small 2 rows and one visual, medium 3 rows (ring or image left),
+  large 6 rows, ring + bars + spark + image. A widget put in a size it does not list says so.
+- **Image**: an app-relative GET path that only READS (a change tool's path is refused). The Mac
+  fetches it (PNG, JPEG, WebP, HEIC, at most 5 MB), makes a JPEG of at most 480 px and 50 KB and
+  serves it only with the phone's key. Small-only widgets fetch no image.
+- **The owner sends each widget to the phone** (App card → Telefon widget'ları: a preview, then
+  **Telefona gönder**). A widget whose tool, method, path or params change waits for his new
+  consent; the phone shows "Mac'te onay bekliyor". Moving an app from the old `widget` to
+  `widgets[]` also needs one Telefona gönder in the sheet.
+- **One script per app**: the phone installs it once from the QR's page; each home-screen widget
+  picks its widget with Parameter = the id (empty = the first one). New widgets need no reinstall;
+  a phone that has the pre-multi-widget script reinstalls once (the sheet says when).
+- Turning off is open to anyone: `dreamcontext apps widget <slug> off [--id <widget>]`.
+
 **Shared apps.** An app installed from someone else lives in `<project>-apps/installed/<slug>/` and
 runs like the owner's own apps; the install screen says who wrote it. Its settings are on this Mac
 (`~/.dreamcontext/apps/config/`), its keys in its own `.env`. A publish is the agent's job once the

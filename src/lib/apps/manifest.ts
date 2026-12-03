@@ -19,7 +19,7 @@ import { parseScheduleDetailed } from '../automations/schedule.js';
 import { readToolsOf } from '../agents/read-tools.js';
 import { parseDataDecl, type DataDecl } from './data-share.js';
 import { realPath } from '../real-path.js';
-import { WIDGET_EVERY_DEFAULT, WIDGET_EVERY_MAX, WIDGET_EVERY_MIN, type WidgetDecl } from './widget/doc.js';
+import { WIDGET_EVERY_DEFAULT, WIDGET_EVERY_MAX, WIDGET_EVERY_MIN, WIDGET_ID_RE, WIDGET_RESERVED_IDS, WIDGET_SIZES, type WidgetDecl, type WidgetParamValue, type WidgetSize } from './widget/doc.js';
 
 export const MANIFEST_FILE = 'dreamcontext-app.json';
 /** The app assistant's role: this literal name at the app root, never configurable, so an edit to
@@ -139,8 +139,11 @@ export interface AppManifest {
    * personal and secret data `local`. null = the field is absent: "undecided", nothing shared.
    */
   data: DataDecl | null;
-  /** Its phone widget (telefon-widget D1): one of its read tools and how often. Absent = none. */
-  widget?: WidgetDecl | null;
+  /**
+   * Its phone widgets (widget-coklu-gorsel C1), always normalised: the legacy `widget` object
+   * becomes `[{ id: 'main', legacy: true, ... }]`. Absent = none.
+   */
+  widgets?: WidgetDecl[];
 }
 
 /** The app has not declared which data is shared (`apps validate`: `data_undeclared`). */
@@ -389,29 +392,97 @@ export function parseManifest(text: string, appRoot: string | null): ManifestRes
     err('backend', 'actions and schedules need a backend', 'Add a backend (they call its routes), or remove the actions and schedules.');
   }
 
-  let widget: WidgetDecl | null = null;
-  if (raw.widget !== undefined && raw.widget !== null) {
-    const w = raw.widget;
-    const fix = 'Write widget as {"tool": "widget", "every": 15}: "tool" is the id of one of this app\'s GET tools that answers a widget doc, "every" minutes between refreshes (5-360).';
-    if (!isObj(w)) err('widget', 'not an object', fix);
-    else {
-      const tool = typeof w.tool === 'string' ? w.tool : '';
-      const a = actions.find((x) => x.id === tool);
-      if (!tool) err('widget.tool', 'missing', fix);
-      else if (!a) err('widget.tool', `no tool "${cleanText(tool, 64)}" in actions`, 'Add the widget tool to actions (a GET), then name its id here.');
-      else if (effectOf(a) !== 'read') err('widget.tool', `"${a.id}" changes something`, 'A widget only reads: name a GET tool that is not marked danger.');
-      let every = WIDGET_EVERY_DEFAULT;
-      if (w.every !== undefined) {
-        if (typeof w.every !== 'number' || !Number.isInteger(w.every) || w.every < WIDGET_EVERY_MIN || w.every > WIDGET_EVERY_MAX) err('widget.every', 'not a whole number of minutes from 5 to 360', fix);
-        else every = w.every;
-      }
-      if (w.buttons !== undefined) warnings.push({ field: 'widget.buttons', problem: 'buttons are not supported yet', fix: 'Remove them; the widget shows its tool\'s answer only (buttons come later).' });
-      if (a && effectOf(a) === 'read') widget = { tool: a.id, every };
-    }
-  }
+  const widgets = parseWidgets(raw, actions, name, err, warnings);
 
   if (errors.length) return { ok: false, errors, warnings };
-  return { ok: true, manifest: { slug, name, icon, backend, build, watch, agent, mcp, schedules, actions, config, share, data, ...(widget ? { widget } : {}) }, warnings };
+  return { ok: true, manifest: { slug, name, icon, backend, build, watch, agent, mcp, schedules, actions, config, share, data, ...(widgets.length ? { widgets } : {}) }, warnings };
+}
+
+/**
+ * The App's phone widgets (C1, D4, D5): `widgets[]`, or the legacy `widget` object normalised to
+ * one widget `main`. Each names a READ tool; its `params` are checked against that tool's declared
+ * params here, so the server sends exactly what the author wrote and the gate's named-tool check
+ * holds. No count limit (the owner: no count caps); ids are unique.
+ */
+function parseWidgets(raw: Record<string, unknown>, actions: AppAction[], appName: string, err: (f: string, p: string, x: string) => void, warnings: ManifestProblem[]): WidgetDecl[] {
+  const hasLegacy = raw.widget !== undefined && raw.widget !== null;
+  const hasList = raw.widgets !== undefined && raw.widgets !== null;
+  if (hasLegacy && hasList) { err('widgets', 'both "widget" and "widgets"', 'Keep one: move the old "widget" into "widgets" as {"id": "main", "tool": …}, then delete "widget".'); return []; }
+  const toolOf = (tool: unknown, f: string, fix: string): AppAction | null => {
+    const id = typeof tool === 'string' ? tool : '';
+    const a = actions.find((x) => x.id === id);
+    if (!id) err(`${f}.tool`, 'missing', fix);
+    else if (!a) err(`${f}.tool`, `no tool "${cleanText(id, 64)}" in actions`, 'Add the widget tool to actions (a GET), then name its id here.');
+    else if (effectOf(a) !== 'read') err(`${f}.tool`, `"${a.id}" changes something`, 'A widget only reads: name a GET tool that is not marked danger.');
+    return a && effectOf(a) === 'read' ? a : null;
+  };
+  const everyOf = (v: unknown, f: string, fix: string): number => {
+    if (v === undefined) return WIDGET_EVERY_DEFAULT;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < WIDGET_EVERY_MIN || v > WIDGET_EVERY_MAX) { err(`${f}.every`, 'not a whole number of minutes from 5 to 360', fix); return WIDGET_EVERY_DEFAULT; }
+    return v;
+  };
+  const buttons = (w: Record<string, unknown>, f: string): void => {
+    if (w.buttons !== undefined) warnings.push({ field: `${f}.buttons`, problem: 'buttons are not supported yet', fix: 'Remove them; the widget shows its tool\'s answer only (buttons come later).' });
+  };
+
+  if (hasLegacy) {
+    const w = raw.widget;
+    const fix = 'Write widget as {"tool": "widget", "every": 15}: "tool" is the id of one of this app\'s GET tools that answers a widget doc, "every" minutes between refreshes (5-360). Several widgets: "widgets": [{"id": "today", "tool": …}].';
+    if (!isObj(w)) { err('widget', 'not an object', fix); return []; }
+    const a = toolOf(w.tool, 'widget', fix);
+    const every = everyOf(w.every, 'widget', fix);
+    buttons(w, 'widget');
+    return a ? [{ id: 'main', title: cleanText(appName, 24), tool: a.id, every, sizes: [...WIDGET_SIZES], legacy: true }] : [];
+  }
+  if (!hasList) return [];
+  const fix = 'Write widgets as [{"id": "today", "title": "Bugün", "tool": "widget", "params": {"view": "today"}, "every": 15, "sizes": ["medium", "large"]}]: "id" a-z, 0-9 and - (the phone\'s Parameter), "tool" one of this app\'s GET tools, "params" its declared inputs.';
+  if (!Array.isArray(raw.widgets)) { err('widgets', 'not a list', fix); return []; }
+  const out: WidgetDecl[] = [];
+  const seen = new Set<string>();
+  raw.widgets.forEach((w, i) => {
+    const f = `widgets[${i}]`;
+    if (!isObj(w)) { err(f, 'not an object', fix); return; }
+    const id = typeof w.id === 'string' ? w.id : '';
+    let idOk = true;
+    if (!WIDGET_ID_RE.test(id)) { err(`${f}.id`, id ? `"${cleanText(id, 30)}" is not a widget id` : 'missing', 'Use 1-24 of a-z, 0-9 and -, starting with a letter (the phone\'s Parameter, e.g. "kilo").'); idOk = false; }
+    else if ((WIDGET_RESERVED_IDS as readonly string[]).includes(id)) { err(`${f}.id`, `"${id}" is reserved`, `Pick another id (not ${WIDGET_RESERVED_IDS.join(', ')}).`); idOk = false; }
+    else if (seen.has(id)) { err(`${f}.id`, `"${id}" twice`, 'Give every widget its own id.'); idOk = false; }
+    seen.add(id);
+    let title = id;
+    if (w.title !== undefined) {
+      const t = typeof w.title === 'string' ? cleanText(w.title, 25) : '';
+      if (!t || Array.from(t).length > 24) err(`${f}.title`, 'not one line of at most 24 characters', fix);
+      else title = t;
+    }
+    const a = toolOf(w.tool, f, fix);
+    const every = everyOf(w.every, f, fix);
+    let sizes: WidgetSize[] = [...WIDGET_SIZES];
+    if (w.sizes !== undefined) {
+      const ok = Array.isArray(w.sizes) && w.sizes.length > 0 && w.sizes.every((s) => (WIDGET_SIZES as readonly unknown[]).includes(s)) && new Set(w.sizes).size === w.sizes.length;
+      if (!ok) err(`${f}.sizes`, 'not a list of small, medium, large (each once, at least one)', fix);
+      else sizes = WIDGET_SIZES.filter((s) => (w.sizes as unknown[]).includes(s));
+    }
+    let params: Record<string, WidgetParamValue> | undefined;
+    if (w.params !== undefined && w.params !== null) {
+      if (!isObj(w.params)) err(`${f}.params`, 'not an object', fix);
+      else if (a) {
+        const entries = Object.entries(w.params);
+        const bad = entries.find(([, v]) => typeof v !== 'string' && typeof v !== 'boolean' && !(typeof v === 'number' && Number.isFinite(v)));
+        if (bad) err(`${f}.params.${cleanText(bad[0], 40)}`, 'not a string, number or boolean', fix);
+        else if (entries.length && !a.params) err(`${f}.params`, `tool "${a.id}" declares no params`, `Declare each input on the tool ("params": {"${cleanText(entries[0][0], 40)}": {"type": "enum", "choices": […]}}), then use it here.`);
+        else {
+          const problem = checkToolInput(a, w.params);
+          if (problem) {
+            const k = problem.indexOf(': ');
+            err(`${f}.params${k > 0 && !problem.startsWith('(') ? `.${problem.slice(0, k)}` : ''}`, k > 0 ? problem.slice(k + 2) : problem, `Use the inputs tool "${a.id}" declares.`);
+          } else if (entries.length) params = Object.fromEntries(entries) as Record<string, WidgetParamValue>;
+        }
+      }
+    }
+    buttons(w, f);
+    if (a && idOk) out.push({ id, title, tool: a.id, ...(params ? { params } : {}), every, sizes });
+  });
+  return out;
 }
 
 const PARAM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;

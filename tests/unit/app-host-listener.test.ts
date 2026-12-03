@@ -20,7 +20,7 @@ interface World {
   home: string; now: number; store: AppHostStore; live: Set<string>; stopped: Set<string>; exposed: Set<string>; kept: Set<string>;
   served: Array<{ hash: string; path: string; ctx: GuestContext; headers: http.IncomingHttpHeaders }>;
   upgrades: Array<{ hash: string; ctx: GuestContext; sock: Duplex }>;
-  widget: Array<{ hash: string; ticket?: string }>;
+  widget: Array<{ hash: string; ticket?: string; id?: string | null; img?: string }>;
   touched: string[];
   appHeaders: Record<string, string | string[]>;
   listener: AppHostListener;
@@ -45,11 +45,17 @@ beforeEach(async () => {
     appName: () => 'Yük İzleme',
     logoPath: () => null,
     defaultIcon: () => Buffer.from('PNG'),
-    widgetSummary: (hash, req, res) => {
-      w.widget.push({ hash });
+    widgetSummary: (hash, req, res, id) => {
+      w.widget.push(id ? { hash, id } : { hash });
       req.resume();
       res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'x=1' });
       res.end(JSON.stringify({ v: 1, error: w.stopped.has(hash) ? { code: 'app_stopped' } : undefined }));
+    },
+    widgetImage: (hash, img, req, res) => {
+      w.widget.push({ hash, img });
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Set-Cookie': 'x=1', 'Cache-Control': 'public, max-age=3600' });
+      res.end('JPEG');
     },
     widgetInstallPage: (hash, ticket, req, res) => {
       w.widget.push({ hash, ticket });
@@ -397,6 +403,23 @@ describe('W-ROWS and W-HOST (the widget on the App host)', () => {
     const k = await send({ host: a.h, path: `/k/${a.token}`, headers: NAV });
     expect(k.status).toBe(303);
     expect(k.headers.location).toBe('/__share/off');
+    expect(w.served).toEqual([]);
+  });
+
+  it('widget-coklu-gorsel D2: /__widget/<id>.json and /__widget/img/<sha16>.jpg reach the service with no cookie, no-store; anything else under /__widget/ is 404', async () => {
+    const a = liveApp();
+    const one = await send({ host: a.h, path: '/__widget/kilo.json', headers: { authorization: 'Bearer k' } });
+    expect(one.status).toBe(200);
+    expect(one.headers['set-cookie']).toBeUndefined();
+    const img = await send({ host: a.h, path: '/__widget/img/0123456789abcdef.jpg', headers: { authorization: 'Bearer k' } });
+    expect(img.status).toBe(200);
+    expect(img.headers['set-cookie']).toBeUndefined();
+    expect(img.headers['cache-control']).toBe('no-store');
+    expect(w.widget).toEqual([{ hash: 'app1', id: 'kilo' }, { hash: 'app1', img: '0123456789abcdef.jpg' }]);
+    for (const path of ['/__widget/Kilo.json', '/__widget/../x.json', '/__widget/img/x.jpg', '/__widget/img/0123456789abcdef.png', '/__widget/a/b.json', '/__widget/install.json']) {
+      expect((await send({ host: a.h, path, headers: { authorization: 'Bearer k' } })).status).toBe(404);
+    }
+    expect(w.widget).toHaveLength(2);
     expect(w.served).toEqual([]);
   });
 

@@ -448,20 +448,26 @@ export function registerAppsCommand(program: Command): void {
 
   apps
     .command('widget <slug> [what]')
-    .description("The app's phone widget: status (default) or off. Turning it on is the owner's click on the app's card")
+    .description("The app's phone widgets: status (default; each widget's state and warnings) or off (all, or one with --id). Sending one to the phone is the owner's click on the app's card")
+    .option('--id <widget>', 'Only this widget (its id in dreamcontext-app.json "widgets")')
     .option(PROJECT_FLAG, PROJECT_HELP)
-    .action(async (slug: string, what: string | undefined, opts: { project?: string }) => {
+    .action(async (slug: string, what: string | undefined, opts: { id?: string; project?: string }) => {
       try {
         const w = what ?? 'status';
-        if (w === 'on') throw new AppsClientError('owner_page_only', "Only the owner turns a phone widget on: App card → Telefon widget'ı → Telefonda göster.");
-        if (w !== 'status' && w !== 'off') throw new AppsClientError('bad_args', 'Use: dreamcontext apps widget <slug> [status|off]');
+        if (w === 'on') throw new AppsClientError('owner_page_only', "Only the owner sends a widget to the phone: App card → Telefon widget'ları → Telefona gönder.");
+        if (w !== 'status' && w !== 'off') throw new AppsClientError('bad_args', 'Use: dreamcontext apps widget <slug> [status|off] [--id <widget>]');
+        if (opts.id !== undefined && !/^[a-z][a-z0-9-]{0,23}$/.test(opts.id)) throw new AppsClientError('bad_args', '--id is a widget id: a-z, 0-9 and -, starting with a letter.');
         const { ref: p } = target(project(), slug, opts.project);
         const path = `/api/apps/${encodeURIComponent(slug)}/widget`;
         const r = w === 'off'
-          ? await appsApi(p, 'POST', path, { on: false }, { launch: false })
+          ? await appsApi(p, 'POST', path, opts.id ? { id: opts.id, on: false } : { on: false }, { launch: false })
           : await appsApi(p, 'GET', path, undefined, { launch: false });
-        console.log(fenced('widget', pretty(r)));
-        if (w === 'off') success(`${slug}: phone widget off (the phone now shows its last copy)`);
+        const view = opts.id && r && typeof r === 'object' && Array.isArray((r as { widgets?: unknown }).widgets)
+          ? (r as { widgets: Array<{ id: string }> }).widgets.find((x) => x.id === opts.id) ?? null
+          : r;
+        if (opts.id && !view) throw new AppsClientError('unknown_widget', `${slug} declares no widget "${opts.id}".`);
+        console.log(fenced('widget', pretty(view)));
+        if (w === 'off') success(`${slug}: ${opts.id ? `widget ${opts.id}` : 'phone widgets'} off (the phone now shows its last copy)`);
       } catch (e) { fail(e); }
     });
 

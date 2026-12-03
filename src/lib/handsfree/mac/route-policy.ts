@@ -796,6 +796,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/apps/:slug/widget': deny(SECRET),
   'POST /api/apps/:slug/widget/install': deny(SECRET),
   'POST /api/apps/:slug/widget/refresh': deny(LIVE_LINK),
+  'POST /api/apps/:slug/widget/preview': deny(LIVE_LINK),
+  'POST /api/apps/:slug/widget/consent': deny(SECRET),
   'DELETE /api/apps/:slug': deny(WINDOW),
   'GET /api/apps/shared': deny(WINDOW),
   'POST /api/apps/shared/accept': deny(WINDOW),

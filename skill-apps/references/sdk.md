@@ -118,3 +118,11 @@ stderr at start. Answer the manifest's health route with `json(res, 200, dc.heal
 reads the first 4 KB of that answer on every start and shows "N tools · M change" on the app card,
 with a warning when a listed tool is not served (`actions_drift`). An app whose health answers no
 `dcActions` shows "not checked".
+
+### Phone widgets
+
+A widget is not an SDK call: it is a GET tool of this backend that answers a WidgetDoc, listed in
+the manifest's `widgets[]` (several per app, each with its own `params`, `every` and `sizes`;
+blocks `ring`, `bar`, `dots`, `spark`, `image`; themes; limits and the cut, drop, warn rule). The
+whole contract is in the dreamcontext skill's `references/apps.md`, section "Phone widgets". Keep
+the tool a pure read: an image path behind a change tool is refused.
