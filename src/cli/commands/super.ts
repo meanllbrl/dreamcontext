@@ -131,6 +131,8 @@ function print(r: CallResult): void {
   }
   // `super end` that ended nothing, or not all: said on stderr, a refusal inside an ok answer is easy to miss.
   if (result && typeof result.warning === 'string' && result.notEnded === true) process.stderr.write(`END REFUSED: ${result.warning}\n`);
+  // `room say` of a member's request whose result left their profile: held for the owner, not posted.
+  if (result && result.pendingReview === true) process.stderr.write('NOT POSTED: the result goes beyond what the owner lets this person see; it waits on his draft card (he sends or drops it). Never say it again.\n');
   // A start still waiting for the window is NOT started, and not failed either: said as such.
   if (result && result.started === false && result.pending === true) process.stderr.write(`CHILD NOT STARTED YET: waiting for the window to open it (by ${typeof result.until === 'number' ? new Date(result.until).toLocaleTimeString() : 'its deadline'}); never tell the owner it started\n`);
   else if (result && result.started === false) process.stderr.write(`CHILD DID NOT START: ${String(result.startError)}\n`);

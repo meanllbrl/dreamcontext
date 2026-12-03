@@ -3632,7 +3632,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!rooms) { refuse(res, 503, 'telegram_unavailable', 'Telegram works only in the Mac app'); return; }
     const r = await rooms.say({ root: resolve(c.who.contextRoot), superId: c.superId }, request, text, files as string[]);
     if (!r.ok) { refuse(res, r.status, r.error, r.message); return; }
-    ok(res, { group: r.group, ...(r.notSent ? { notSent: r.notSent } : {}) });
+    // A member's result the egress judge did not pass (slack-izin-profili G1b): nothing reached
+    // the room; the owner holds it as a draft card.
+    ok(res, { group: r.group, ...(r.notSent ? { notSent: r.notSent } : {}), ...(r.pendingReview ? { pendingReview: true } : {}) });
   },
   schedule: async (c, b, res) => {
     if (c.superId !== 'main') { refuse(res, 403, 'main_only', 'only the project\'s Super Agent sets the owner\'s scheduled jobs'); return; }

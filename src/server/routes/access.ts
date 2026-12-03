@@ -1,0 +1,146 @@
+/**
+ * People & permissions routes (slack-izin-profili C2, G2, C4). Page-called, vault-scoped
+ * (`/api/access…`): the desktop page only, never a window token (a Super or a member run never
+ * reaches a profile). A change that lets more leave (a new line, a removed refusal, allowing a
+ * silent person, a ticked tool) needs the owner key the shell holds (`fromOwnerPage`); one that
+ * narrows (removing a grant, silencing, deleting) needs only the page's own headers. Answering an
+ * access or draft card from the Mac needs the owner key. Every row is `deny(SECRET)` on the phone.
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { dirname } from 'node:path';
+import { parseJsonBody, sendError, sendJson } from '../middleware.js';
+import { isDesktop } from '../desktop.js';
+import { isCrossSiteRequest, isLoopback, isLoopbackHostHeader } from './agent-spawn-shared.js';
+import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
+import { fromPageHeaders } from './telegram.js';
+import { telegramHub } from '../telegram/hub.js';
+import { scopeOfContextRoot } from '../../lib/telegram/config.js';
+import {
+  LINE_ID_RE, PERSON_ID_RE, TOOL_NAME_RE, readAccess, writeAccess, type AccessChange, type AccessProof, type PersonStatus,
+} from '../../lib/access/profiles.js';
+import { listMcpTools } from '../../lib/access/mcp-list.js';
+import { knownMcpServers } from '../../lib/super/lean-mcp.js';
+import { CARD_ID_RE, openCards, type AccessCard, type CardChoice } from '../access/cards.js';
+import { CHOICE_LABELS, accessCardButtons, denyLabel, draftCardButtons } from '../../lib/access/card-text.js';
+import type { Router } from '../router.js';
+
+type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string) => Promise<void>;
+
+const WINDOW_TOKEN_HEADER = 'x-dreamcontext-window-token';
+
+/** A run's call (a Super, a member, a child) carries its window key: never a profile reader or writer. */
+const fromRun = (req: IncomingMessage) => req.headers[WINDOW_TOKEN_HEADER] !== undefined;
+
+function pageReadOk(req: IncomingMessage): boolean {
+  return isDesktop() && isLoopback(req) && isLoopbackHostHeader(req) && !isCrossSiteRequest(req) && !fromRun(req);
+}
+
+/** `?scope=global`: a global AI Team member's people; else this project's. */
+function scopeOf(req: IncomingMessage, contextRoot: string): string {
+  const q = new URL(req.url ?? '/', 'http://x').searchParams.get('scope');
+  return q === 'global' ? 'global' : scopeOfContextRoot(contextRoot);
+}
+
+const people: Handler = async (req, res, _p, contextRoot) => {
+  if (!pageReadOk(req)) { sendError(res, 403, 'owner_page_only', 'People and permissions are shown in the Mac app only.'); return; }
+  const r = readAccess(scopeOf(req, contextRoot));
+  const rows = Object.values(r.store.people).sort((a, b) => b.since - a.since);
+  sendJson(res, 200, { people: rows, tools: r.store.tools, tamper: r.tamper });
+};
+
+const mcpTools: Handler = async (req, res, _p, contextRoot) => {
+  if (!pageReadOk(req)) { sendError(res, 403, 'owner_page_only', 'People and permissions are shown in the Mac app only.'); return; }
+  const fresh = new URL(req.url ?? '/', 'http://x').searchParams.get('fresh') === '1';
+  const projectRoot = dirname(contextRoot);
+  let servers: Map<string, Record<string, unknown>>;
+  try { servers = knownMcpServers(projectRoot); } catch { servers = new Map(); }
+  const rows = await listMcpTools(projectRoot, servers, {}, fresh);
+  sendJson(res, 200, { servers: rows });
+};
+
+/** The page's change, read strictly: one op, its own fields, nothing else. */
+export function changeOf(b: Record<string, unknown>): AccessChange | null {
+  const person = typeof b.person === 'string' && PERSON_ID_RE.test(b.person) ? b.person : null;
+  switch (b.op) {
+    case 'add-line':
+      if (!person || (b.kind !== 'grant' && b.kind !== 'refusal') || typeof b.text !== 'string' || !b.text.trim()) return null;
+      return { op: 'add-line', person, kind: b.kind, text: b.text };
+    case 'remove-line':
+      if (!person || typeof b.line !== 'string' || !LINE_ID_RE.test(b.line)) return null;
+      return { op: 'remove-line', person, line: b.line };
+    case 'status':
+      if (!person || !['asked', 'allowed', 'silent'].includes(String(b.status))) return null;
+      return { op: 'status', person, status: b.status as PersonStatus };
+    case 'delete':
+      return person ? { op: 'delete', person } : null;
+    case 'tools':
+      if (!Array.isArray(b.tools) || b.tools.length > 200 || !b.tools.every((t) => typeof t === 'string' && TOOL_NAME_RE.test(t))) return null;
+      return { op: 'tools', tools: b.tools as string[] };
+    default:
+      return null;
+  }
+}
+
+const change: Handler = async (req, res, _p, contextRoot) => {
+  if (fromRun(req) || !fromPageHeaders(req)) { sendError(res, 403, 'owner_page_only', 'Only the owner, in the app, changes who sees what.'); return; }
+  const body = (await parseJsonBody(req).catch(() => null)) as Record<string, unknown> | null;
+  const c = body ? changeOf(body) : null;
+  if (!c) { sendError(res, 400, 'bad_body', 'Malformed change.'); return; }
+  const proof: AccessProof = fromOwnerPage(req) ? { owner: true, via: 'page' } : { owner: false, via: 'page' };
+  const r = writeAccess(scopeOf(req, contextRoot), c, proof);
+  if (!r.ok) {
+    if (r.error === 'owner_required') { sendError(res, 403, 'owner_key_required', ownerRefusalMessage(req, 'This change lets more be shared: only the owner\'s own click in the app makes it.')); return; }
+    sendError(res, r.error === 'not_found' ? 404 : 400, r.error, r.error === 'not_found' ? 'No such person or line.' : 'Malformed change.');
+    return;
+  }
+  sendJson(res, 200, { ok: true, ...(r.line ? { line: r.line } : {}) });
+};
+
+/** A card as the Mac shows it: the words, the topic or the draft, and its choices with their labels. */
+export function cardView(c: AccessCard): Record<string, unknown> {
+  const b = c.card === 'access' ? accessCardButtons({ topic: c.topic, isNew: c.isNew }) : draftCardButtons(true);
+  return {
+    id: c.id, card: c.card, target: c.target, roomTitle: c.roomTitle, carrier: c.carrier, person: c.person, personLabel: c.personLabel,
+    isNew: c.isNew, firstInRoom: c.firstInRoom, words: c.words, topic: c.topic, kind: c.kind, at: c.at,
+    ...(c.draft !== undefined ? { draft: c.draft, why: c.why ?? '' } : {}),
+    ...(c.files?.length ? { files: c.files } : {}),
+    ...(c.voice?.text ? { voice: c.voice.text } : {}),
+    choices: b.choices.map((choice) => ({ choice, label: choice === 'deny' ? denyLabel(c.isNew) : CHOICE_LABELS[choice] })),
+  };
+}
+
+const cards: Handler = async (req, res, _p, contextRoot) => {
+  if (!pageReadOk(req)) { sendError(res, 403, 'owner_page_only', 'These cards are shown in the Mac app only.'); return; }
+  const out: Record<string, unknown>[] = [];
+  for (const scope of [scopeOfContextRoot(contextRoot), 'global']) for (const c of openCards(scope)) out.push({ ...cardView(c), scope: scope === 'global' ? 'global' : 'project' });
+  out.sort((a, b) => Number(a.at) - Number(b.at));
+  sendJson(res, 200, { cards: out });
+};
+
+const CHOICES = new Set<CardChoice>(['always', 'once', 'typed', 'deny', 'send', 'drop']);
+
+const answer: Handler = async (req, res, params, contextRoot) => {
+  if (fromRun(req) || !isDesktop() || !isLoopback(req) || !fromOwnerPage(req)) {
+    sendError(res, 403, 'owner_key_required', ownerRefusalMessage(req, 'Only the owner\'s own click in the app answers this card.'));
+    return;
+  }
+  if (!CARD_ID_RE.test(params.id ?? '')) { sendError(res, 400, 'bad_id', 'Malformed id.'); return; }
+  const body = (await parseJsonBody(req).catch(() => null)) as Record<string, unknown> | null;
+  const choice = body?.choice as CardChoice;
+  if (!CHOICES.has(choice)) { sendError(res, 400, 'bad_body', 'Body must be { choice, text? }.'); return; }
+  const text = typeof body?.text === 'string' ? body.text : undefined;
+  const rooms = telegramHub()?.rooms;
+  if (!rooms) { sendError(res, 503, 'telegram_unavailable', 'Telegram works only in the Mac app.'); return; }
+  const scope = new URL(req.url ?? '/', 'http://x').searchParams.get('scope') === 'global' ? 'global' : scopeOfContextRoot(contextRoot);
+  const r = await rooms.answerCard(scope, params.id, choice, 'mac', text);
+  if (!r.ok) { sendError(res, r.error === 'stale' ? 409 : 400, r.error, r.error === 'stale' ? 'Bu istek artık geçerli değil.' : 'Kendim yazayım needs the line you write.'); return; }
+  sendJson(res, 200, { ok: true, label: r.label });
+};
+
+export function registerAccessRoutes(router: Router): void {
+  router.get('/api/access/mcp-tools', mcpTools);
+  router.get('/api/access/cards', cards);
+  router.post('/api/access/cards/:id', answer);
+  router.post('/api/access/change', change);
+  router.get('/api/access', people);
+}

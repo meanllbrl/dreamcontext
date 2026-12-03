@@ -162,6 +162,7 @@ import {
 import { sweepBoardStaging } from '../lib/lab/boards.js';
 import { removeLegacyTelegramFiles } from '../lib/telegram/legacy.js';
 import { registerTelegramRoutes } from './routes/telegram.js';
+import { registerAccessRoutes } from './routes/access.js';
 import { startTelegramHub, stopTelegramHub } from './telegram/start.js';
 import {
   handleAutomationsList,
@@ -457,6 +458,8 @@ export function buildRouter(): Router {
   registerShareEdgeRoutes(router);
   // Telegram bindings (W2): page-called under /api/telegram, Rust-called under their own prefixes.
   registerTelegramRoutes(router);
+  // People & permissions (slack-izin-profili C2): page-called, vault-scoped.
+  registerAccessRoutes(router);
   // Version-skew heal: ensure-dashboard shuts a stale server down through this.
   router.post('/api/admin/shutdown', handleAdminShutdown);
 

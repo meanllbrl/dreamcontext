@@ -27,7 +27,8 @@ import { readJsonUnder, writeJsonUnder } from '../telegram/config.js';
 import { HIDDEN_CHARS } from '../hidden-chars.js';
 
 export const PERSON_ID_RE = /^(?:tg:\d{1,20}|slack:[TE][A-Z0-9]{2,20}:[UW][A-Z0-9]{2,20})$/;
-export const ACCESS_SCOPE_RE = /^[0-9a-f]{16}$/;
+/** A project scope, or `global` (a global AI Team member's bot keeps its own people), as Telegram's. */
+export const ACCESS_SCOPE_RE = /^(?:[0-9a-f]{16}|global)$/;
 export const LINE_ID_RE = /^[a-z0-9]{8}$/;
 /** A data tool by its full Claude Code name: `mcp__<server>__<tool>`. Never a wildcard. */
 export const TOOL_NAME_RE = /^mcp__[a-z0-9_-]{1,40}__[A-Za-z0-9_.-]{1,80}$/;
