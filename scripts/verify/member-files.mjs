@@ -168,7 +168,6 @@ async function run(browser, base) {
   for (const width of [360, 390]) {
     for (const theme of ['light', 'dark']) {
       const panel = await openPanel(page, SLUG, width, theme);
-      const row = panel.locator('[data-section="files"], [data-testid="member-files-strip"]').first();
       const strip = panel.getByTestId('member-files-strip');
       const has = await until(page, async () => (await strip.count()) === 1, 15000);
       ok(`(a) ${width}/${theme}: Overview row with tiles`, has);
@@ -181,7 +180,6 @@ async function run(browser, base) {
       await strip.scrollIntoViewIfNeeded().catch(() => {});
       await calm(page);
       await shot(page, `${nn()}-overview-${width}-${theme}`);
-      void row;
 
       await panel.getByTestId('member-files-all').click();
       const view = panel.getByTestId('member-files-view');
