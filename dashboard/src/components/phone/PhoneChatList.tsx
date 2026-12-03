@@ -1,0 +1,136 @@
+import { useI18n } from '../../context/I18nContext';
+import { highlight, queryTokens } from '../sleepy/phoneList';
+import { phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
+import { PhoneAvatar, PhoneChatRow } from './glass/PhoneChatRow';
+
+/** One past chat the header search found ("Earlier chats", D11). */
+export interface EarlierHit { id: string; vault: string; title: string; preview: string; updatedAt: number }
+
+export interface EarlierState {
+  loading: boolean;
+  hits: readonly EarlierHit[];
+  /** Projects whose search failed: one quiet line each. */
+  failed: readonly string[];
+}
+
+/**
+ * The row's time (pwa-01 `chat-row`): HH:MM today, the word for yesterday, a short weekday this
+ * week, else the day and month. Pure, the clock passed in (tested without a browser).
+ */
+export function rowTimeLabel(ts: number | null, now: number, yesterday: string, locale = 'en'): string {
+  if (typeof ts !== 'number' || !(ts > 0)) return '';
+  const d = new Date(ts);
+  const n = new Date(now);
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(n) - day(d)) / 86_400_000);
+  if (diff <= 0) return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (diff === 1) return yesterday;
+  try {
+    if (diff < 7) return d.toLocaleDateString(locale, { weekday: 'short' });
+    return d.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+  } catch {
+    return `${d.getDate()}.${d.getMonth() + 1}`;
+  }
+}
+
+const rowState = (r: PhoneRow): 'asking' | 'working' | 'idle' =>
+  (r.section === 'waiting' ? 'asking' : r.section === 'working' ? 'working' : 'idle');
+
+/** The text with every query word marked (the phone list's own highlight, never innerHTML). */
+function Marked({ text, words }: { text: string; words: readonly string[] }) {
+  if (!words.length) return <>{text}</>;
+  return <>{highlight(text, words).map((p, i) => (p.hit ? <mark key={i} className="pg-hit">{p.text}</mark> : <span key={i}>{p.text}</span>))}</>;
+}
+
+/**
+ * The phone's chat list (pwa-02 `all-chats`, pwa-03 `project-tab`): the rows newest first, each a
+ * `PhoneChatRow`; a project name beside the title only on All. Loading = skeleton rows of the
+ * real height; empty only after an answered, empty read (an error is never drawn as empty). While
+ * searching, "Earlier chats" lists past chats under the hits.
+ */
+export function PhoneChatList({
+  rows, showProject, loading, query, earlier, now, onOpen, onClose, onOpenSession,
+}: {
+  rows: readonly PhoneRow[];
+  showProject: boolean;
+  loading: boolean;
+  query: string;
+  earlier?: EarlierState | null;
+  now: number;
+  onOpen: (row: PhoneRow) => void;
+  onClose: (row: PhoneRow) => void;
+  onOpenSession: (vault: string, id: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const words = queryTokens(query);
+  const searching = words.length > 0;
+  const superTitle = t('phone.row.super');
+  const untitled = t('phone.row.untitled');
+  if (loading && !rows.length && !searching) {
+    return (
+      <div className="pg-list" data-testid="pg-list-loading" aria-busy="true">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="pg-skel-row" aria-hidden="true"><span className="pg-skel-c" /><span className="pg-skel-b"><i /><i /></span></div>
+        ))}
+      </div>
+    );
+  }
+  if (!rows.length && !searching) {
+    return (
+      <div className="pg-list pg-list--empty" data-testid="pg-list-empty">
+        <div className="pg-empty">
+          <b>{t('phone.empty.title')}</b>
+          <p>{t('phone.empty.body')}</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="pg-list" data-testid="pg-list">
+      {rows.map((r) => {
+        const title = phoneRowTitle(r, superTitle, untitled);
+        const state = rowState(r);
+        const tab = r.kind === 'open' && r.row.kind === 'tab';
+        return (
+          <PhoneChatRow
+            key={r.key}
+            testId={`pg-row-${r.key}`}
+            avatar={<PhoneAvatar kind={r.kind === 'super' ? 'super' : r.kind === 'member' ? 'member' : 'chat'} initial={title} />}
+            name={<Marked text={title} words={words} />}
+            {...(showProject ? { project: r.vault } : {})}
+            time={rowTimeLabel(r.updatedAt, now, t('phone.row.yesterday'), locale)}
+            line={<Marked text={r.line} words={words} />}
+            state={state}
+            stateWord={state === 'asking' ? t('phone.row.asking') : state === 'working' ? t('phone.row.working') : undefined}
+            unread={r.kind === 'member' ? r.unread : 0}
+            onOpen={() => onOpen(r)}
+            {...(tab ? { onClose: () => onClose(r), closeLabel: t('phone.row.close') } : {})}
+          />
+        );
+      })}
+      {searching && !rows.length ? <p className="pg-list-note" data-testid="pg-search-none">{t('phone.search.none')}</p> : null}
+      {searching && earlier ? (
+        <section className="pg-earlier" data-testid="pg-earlier">
+          <h3 className="pg-section-h">{t('phone.search.earlier')}</h3>
+          {earlier.hits.map((h) => (
+            <PhoneChatRow
+              key={`${h.vault}:${h.id}`}
+              testId={`pg-earlier-${h.id}`}
+              avatar={<PhoneAvatar kind="chat" />}
+              name={<Marked text={h.title.trim() || untitled} words={words} />}
+              project={h.vault}
+              time={rowTimeLabel(h.updatedAt, now, t('phone.row.yesterday'), locale)}
+              line={<Marked text={h.preview} words={words} />}
+              state="idle"
+              onOpen={() => onOpenSession(h.vault, h.id)}
+            />
+          ))}
+          {earlier.loading ? <div className="pg-skel-row" aria-hidden="true"><span className="pg-skel-c" /><span className="pg-skel-b"><i /><i /></span></div> : null}
+          {earlier.failed.map((v) => (
+            <p key={v} className="pg-list-note" data-testid="pg-earlier-failed">{t('phone.search.failed').replace('{project}', () => v)}</p>
+          ))}
+        </section>
+      ) : null}
+    </div>
+  );
+}

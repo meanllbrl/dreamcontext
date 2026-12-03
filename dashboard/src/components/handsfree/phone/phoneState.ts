@@ -149,7 +149,7 @@ function macGoneNow(): boolean {
 /** The second look before the hand-over: a phone's network often wakes a moment after the app. */
 export const RESUME_RECHECK_MS = 2_000;
 
-function handOffToOffPage(): void {
+export function handOffToOffPage(): void {
   try { sessionStorage.setItem(PHONE_WAKE_ON_LOAD_KEY, String(Date.now())); } catch { /* private mode: the off page still offers Uyandır */ }
   try { location.reload(); } catch { /* not a browser */ }
 }

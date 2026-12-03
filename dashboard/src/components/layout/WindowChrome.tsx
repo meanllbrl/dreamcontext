@@ -39,6 +39,9 @@ import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { COARSE_POINTER_QUERY, readIsMobile, useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
 import { PhoneDrawerFoot } from '../handsfree/phone/PhoneDrawerFoot';
 import { PendingSend } from '../handsfree/phone/PendingSend';
+import { phoneGlassAttr, usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { PhoneHome } from '../phone/PhoneHome';
+import { PhoneNotice } from '../phone/glass/PhoneNotice';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
 import { ChromeSlotsProvider, type ChromeSlots } from './chromeSlots';
@@ -380,6 +383,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   // never a navigation of its own.
   const narrowTouch = useIsMobile();
   const isMobile = newShell && narrowTouch;
+  // The phone's liquid-glass face (plan pwa-liquid-glass C1, D2): `phone` and `tablet-portrait`
+  // draw the glass home instead of the title bar, the drawer and the bottom bar; the desktop
+  // (a mouse, a tablet held sideways) is untouched.
+  const phoneLayout = usePhoneLayout();
+  const glass = deviceShell && phoneLayout !== 'desktop';
+  const homeDocked = glass && phoneLayout === 'tablet-portrait';
   const newShellRef = useRef(newShell);
   // The new shell's one switch wrapper (navigation B), set once it is built below.
   const switchToRef = useRef<(vault: string) => void>(() => {});
@@ -1281,6 +1290,16 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     document.body.dataset.phone = 'true';
     return () => { delete document.body.dataset.phone; };
   }, [isMobile]);
+  // The glass face's page-wide switch (C1): the same one writer, removed at the desktop, so no
+  // `pg-*` rule can match there.
+  const glassAttr = glass ? phoneGlassAttr(phoneLayout) : null;
+  useLayoutEffect(() => {
+    if (!glassAttr) return undefined;
+    document.body.dataset.phoneGlass = glassAttr;
+    return () => { delete document.body.dataset.phoneGlass; };
+  }, [glassAttr]);
+  // An upright tablet docks the home beside the chat: nothing floats over the page there.
+  useEffect(() => { if (homeDocked) setFloatingOpen(false); }, [homeDocked]);
   // The on-screen keyboard is up: a phone's bottom bar steps aside so the composer sits on it.
   const keyboardUp = useKeyboardUp(isMobile);
   // Esc closes a floating or peeking drawer (its menus own their Esc first).
@@ -1419,7 +1438,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     newShell && !deviceShell && !navMode ? sidebarOpen : [], mountedNames, drawerVisible,
     newShell && !deviceShell ? (navMode ? projectOrder : drawerFolded) : [], drawerHidden);
   // The Mac's running chats, for the chat rows of projects this window has not mounted.
-  const { live: liveChats, answered: liveAnswered } = useDrawerChats({ activeVault, drawerVisible, enabled: newShell });
+  const { live: liveChats, answered: liveAnswered } = useDrawerChats({ activeVault, drawerVisible: drawerVisible || homeDocked, enabled: newShell });
   // A device shell's one published fact: memoized on the read and the tabs, a constant elsewhere.
   const deviceChats = useMemo<DeviceChats>(() => {
     if (!deviceShell) return NO_DEVICE_CHATS;
@@ -1845,6 +1864,19 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const openChatRow = useCallback((vault: string, row: HomeRow) => {
     void trackedIntent(vault, { kind: 'open-chat', row });
   }, [trackedIntent]);
+  /** The glass home's intents: the same queue the drawer uses; on a phone a pick lands the chat
+   *  and the home steps away (a row's Close keeps it). */
+  const phoneIntent = useCallback((vault: string, intent: DrawerIntent) => {
+    void trackedIntent(vault, intent);
+    if (!homeDocked && intent.kind !== 'close-chat') closeOverlay();
+  }, [trackedIntent, homeDocked, closeOverlay]);
+  /** Members' names from the mounted projects' rosters, for the phone's member rows. */
+  const memberNames = useMemo(() => {
+    if (!glass) return undefined;
+    const out: Record<string, string> = {};
+    for (const [v, f] of Object.entries(drawerFacts)) for (const id of f.identities ?? []) out[`${v}/${id.slug}`] = id.title;
+    return out;
+  }, [glass, drawerFacts]);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const openHistory = useCallback(() => {
@@ -1860,7 +1892,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   useEffect(() => {
     if (isMobile && window.history.state?.phoneChat) window.history.replaceState(null, '');
   }, [isMobile]);
-  const backMarkOn = isMobile && activeOnChat && !drawerVisible && !historyOpen;
+  // An upright tablet has no way back to take: its home stays beside the chat.
+  const backMarkOn = isMobile && activeOnChat && !drawerVisible && !historyOpen && !homeDocked;
   useEffect(() => {
     if (!backMarkOn) return undefined;
     const mark = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -2068,7 +2101,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             <UpgradeRelaunchBanner />
             <StaleServerBanner />
           </div>
-          <TitleBar
+          {/* The glass face draws no title bar (D2): its jobs live in the glass headers. */}
+          {!glass && <TitleBar
             activeVault={activeVault}
             globalShown={globalShown}
             rows={pickerRows}
@@ -2090,7 +2124,11 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             setRightSlot={setRightSlot}
             setTabsSlot={setTabsSlot}
             {...(deviceShell ? { device: { tunnel, remote } } : {})}
-          />
+          />}
+          {/* The window's refusal over an open chat (the home carries it under its header). */}
+          {glass && notice && !(homeDocked || drawerVisible) && (
+            <div className="pg-shell-notice"><PhoneNotice tone="error" icon="close" title={notice} /></div>
+          )}
           {newProjectOpen && <NewProjectFlow onClose={() => setNewProjectOpen(false)} onLand={landNewProject} />}
           {/* The phone's pending send (C5): mounted outside the drawer, which unmounts while closed. */}
           {tunnel && <PendingSend queue={trackedIntent} exposed={launcherStatus ? (launcherStatus.vaults ?? []).filter((v) => v.exists).map((v) => v.name) : null} onScreen={activeVault ?? null} />}
@@ -2098,11 +2136,26 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
               chat overlay bounded to it (D4) never covers the rail or the drawer. */}
           <div className="ns-body" data-drawer={drawerVisible ? 'open' : 'closed'}>
             {/* The local new shell has no rail: its pages are the title bar's tabs (tek-kenar C7). */}
-            {deviceShell && <div className="ns-rail-slot" ref={setRailSlot} />}
-            {drawerVisible && drawerFloating && !peekOnly && (
+            {/* The glass face has no rail and no bottom bar: its tab bar is the home's (D2). */}
+            {deviceShell && !glass && <div className="ns-rail-slot" ref={setRailSlot} />}
+            {glass && (homeDocked || drawerVisible) && (
+              <div className="pg-home-host" data-layout={phoneLayout}>
+                <PhoneHome
+                  chats={deviceChats}
+                  live={liveChats}
+                  projects={projectOrder.length ? projectOrder : (activeVault ? [activeVault] : [])}
+                  layout={phoneLayout}
+                  readVault={activeVault}
+                  memberNames={memberNames}
+                  shellNotice={notice}
+                  onIntent={phoneIntent}
+                />
+              </div>
+            )}
+            {!glass && drawerVisible && drawerFloating && !peekOnly && (
               <div className="ns-drawer-scrim" data-sidebar-toggle="true" onClick={closeOverlay} aria-hidden="true" />
             )}
-            {(drawerVisible || drawerGhost) && (
+            {!glass && (drawerVisible || drawerGhost) && (
               <ChatDrawer
                 rows={drawerRows}
                 width={drawerWidth}

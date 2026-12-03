@@ -1,0 +1,191 @@
+/**
+ * The phone's glass home (plan pwa-liquid-glass W2 lane A, criteria 1, 3, 11, 15): the order
+ * (newest activity first), the strip's waiting counts, the tab switch, the pen per tab (D9), the
+ * swipe Close only on rows this phone holds as tabs (D10), loading never drawn as empty, and the
+ * window draws no title bar and no bottom bar at `phone`/`tablet-portrait`.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createElement } from '../../dashboard/node_modules/react/index.js';
+import { renderToStaticMarkup } from '../../dashboard/node_modules/react-dom/server.node.js';
+
+const S = vi.hoisted(() => ({ link: { state: null as unknown, reachable: false }, apps: undefined as unknown }));
+
+vi.mock('../../dashboard/src/context/I18nContext.js', () => {
+  const t = (k: string) => k;
+  return { useI18n: () => ({ t, locale: 'en', setLocale: () => {} }), useOwnerCardT: () => t };
+});
+vi.mock('../../dashboard/src/context/ThemeContext.js', () => ({ useTheme: () => ({ theme: 'system', resolved: 'light', setTheme: () => {} }) }));
+vi.mock('../../dashboard/src/components/handsfree/phone/phoneState.js', () => ({
+  usePhoneLink: () => S.link,
+  handOffToOffPage: vi.fn(),
+}));
+vi.mock('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js', async (orig) => ({
+  ...(await orig<object>()),
+  useQuery: () => ({ data: S.apps, error: null, isLoading: false, refetch: async () => {} }),
+  useQueryClient: () => ({ invalidateQueries: async () => {} }),
+}));
+vi.mock('../../dashboard/src/lib/phoneSurface.js', () => ({
+  phoneAllows: () => true,
+  isMacPhoneSurface: () => true,
+  isPhoneSurface: () => true,
+}));
+
+const store = new Map<string, string>();
+(globalThis as { sessionStorage?: unknown }).sessionStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => { store.set(k, v); },
+  removeItem: (k: string) => { store.delete(k); },
+};
+
+const { PhoneHome, penProject, stripStep, rowIntent, STRIP_ALL } = await import('../../dashboard/src/components/phone/PhoneHome.js');
+const { rowTimeLabel } = await import('../../dashboard/src/components/phone/PhoneChatList.js');
+const { phoneAppsOf } = await import('../../dashboard/src/components/phone/PhoneApps.js');
+const { homeRows } = await import('../../dashboard/src/components/sleepy/phoneHome.js');
+
+const live = (conversationId: string, vault: string, state: 'idle' | 'working' | 'asking', updatedAt: number) => ({
+  conversationId, vault, title: conversationId, busy: state === 'working', state, lastLine: `${conversationId} said`, updatedAt,
+});
+const LIVE = { chats: [live('old', 'acme', 'idle', 100), live('new', 'beta', 'asking', 900), live('mid', 'acme', 'working', 500)], draining: [] };
+const TABS = [{ id: 't1', paneId: 'p1', title: 'My tab', attention: false, info: { kind: 'ready', label: 'ready' } }] as never[];
+const rows = homeRows({ vault: 'acme', tabs: TABS, projects: ['acme', 'beta'], live: LIVE as never });
+const chats = (over: Record<string, unknown> = {}) => ({ rows, liveAnswered: true, hiddenIds: new Set<string>(), ...over });
+
+const render = (props: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(PhoneHome, {
+  chats: chats() as never, live: LIVE as never, projects: ['acme', 'beta'], layout: 'phone', readVault: 'acme', onIntent: () => {}, now: 1_000, ...props,
+} as never));
+
+beforeEach(() => { store.clear(); S.link = { state: null, reachable: false }; S.apps = undefined; });
+
+describe('the All list (pwa-02, D6)', () => {
+  it('lists every chosen project newest activity first, the undated tab last, a project beside each title', () => {
+    const html = render();
+    const at = (k: string) => html.indexOf(`data-testid="pg-row-${k}"`);
+    expect(at('beta:mac:new')).toBeGreaterThan(-1);
+    expect(at('beta:mac:new')).toBeLessThan(at('acme:mac:mid'));
+    expect(at('acme:mac:mid')).toBeLessThan(at('acme:mac:old'));
+    expect(at('acme:mac:old')).toBeLessThan(at('acme:tab:t1'));
+    expect(html).toContain('class="pg-chat-row-p">beta</span>');
+    expect(html).toContain('phone.row.asking');
+  });
+
+  it('the strip: All first, then each project with its waiting count; zero draws nothing', () => {
+    const html = render();
+    expect(html.indexOf('phone.strip.all')).toBeLessThan(html.indexOf('>acme<'));
+    expect(html).toMatch(/data-key="beta"[^>]*>.*?<span class="pg-filter-chip-n">1<\/span>/);
+    expect(html).not.toMatch(/data-key="acme"[^>]*><span class="pg-filter-chip-l">acme<\/span><span class="pg-filter-chip-n">/);
+  });
+
+  it('a project tab shows only that project\'s rows and no project label', () => {
+    store.set('dc-phone-strip', 'acme');
+    const html = render();
+    expect(html).not.toContain('pg-row-beta:mac:new');
+    expect(html).toContain('pg-row-acme:mac:mid');
+    expect(html).not.toContain('pg-chat-row-p');
+  });
+
+  it('only a tab this phone holds can be swiped to Close (D10)', () => {
+    const html = render();
+    const closes = html.match(/class="pg-chat-row-close"/g) ?? [];
+    expect(closes).toHaveLength(1);
+    expect(html).toMatch(/data-testid="pg-row-acme:tab:t1"><button type="button" class="pg-chat-row-close"/);
+  });
+
+  it('before the live read answers: skeleton rows, never the empty state', () => {
+    const html = render({ chats: chats({ rows: [], liveAnswered: false }) });
+    expect(html).toContain('pg-list-loading');
+    expect(html).not.toContain('pg-list-empty');
+    expect(render({ chats: chats({ rows: [], liveAnswered: true }) })).toContain('pg-list-empty');
+  });
+
+  it('two tabs only: Chats (with the waiting total) and Apps; no title bar inside', () => {
+    const html = render();
+    expect(html).toContain('data-testid="pg-tab-chats"');
+    expect(html).toContain('data-testid="pg-tab-apps"');
+    expect(html).toMatch(/pg-tab-chats.*?<b class="pg-tab-item-n">1<\/b>/);
+    expect(html).not.toMatch(/Tasks|Roadmap|ns-titlebar|ns-rail/);
+  });
+});
+
+describe('the pen (D9) and the intents (D2)', () => {
+  it('a project tab: that project; All: the last opened, else the first chosen', () => {
+    expect(penProject('beta', 'acme', ['acme', 'beta'])).toBe('beta');
+    expect(penProject(STRIP_ALL, 'beta', ['acme', 'beta'])).toBe('beta');
+    expect(penProject(STRIP_ALL, 'gone', ['acme', 'beta'])).toBe('acme');
+    expect(penProject(STRIP_ALL, null, [])).toBeNull();
+  });
+
+  it('the pen shows on Chats only', () => {
+    expect(render()).toContain('data-testid="pg-pen"');
+    store.set('dc-phone-tab', 'apps');
+    expect(render()).not.toContain('data-testid="pg-pen"');
+  });
+
+  it('a member row opens its stage, every other row open-chat', () => {
+    const member = { kind: 'member', key: 'member:acme:atlas', vault: 'acme', slug: 'atlas', name: 'Atlas', line: '', updatedAt: null, unread: 0, state: 'idle', section: 'idle' } as const;
+    expect(rowIntent(member)).toEqual({ kind: 'member', slug: 'atlas', title: 'Atlas' });
+    expect(rowIntent(rows[0])).toEqual({ kind: 'open-chat', row: rows[0] });
+  });
+
+  it('a sideways swipe steps the strip and stops at either end', () => {
+    const keys = [STRIP_ALL, 'acme', 'beta'];
+    expect(stripStep(keys, STRIP_ALL, 1)).toBe('acme');
+    expect(stripStep(keys, 'beta', 1)).toBeNull();
+    expect(stripStep(keys, 'acme', -1)).toBe(STRIP_ALL);
+  });
+});
+
+describe('Apps (pwa-06, D18)', () => {
+  const app = (over: Record<string, unknown>) => ({ slug: 's', hash: Math.random().toString(16).slice(2), name: 'Funnel desk', vault: 'acme', projectName: 'acme', state: 'running', ...over });
+
+  it('the chosen projects\' Apps, the strip\'s project, the search by name; never an orphan', () => {
+    const list = [app({ name: 'Funnel desk' }), app({ name: 'Load monitor', vault: 'beta' }), app({ name: 'Old', vault: 'gone' }), app({ name: 'Orphan', orphan: true })] as never[];
+    expect(phoneAppsOf(list, { projects: ['acme', 'beta'], vault: null, query: '' }).map((a) => a.name)).toEqual(['Funnel desk', 'Load monitor']);
+    expect(phoneAppsOf(list, { projects: ['acme', 'beta'], vault: 'beta', query: '' }).map((a) => a.name)).toEqual(['Load monitor']);
+    expect(phoneAppsOf(list, { projects: ['acme', 'beta'], vault: null, query: 'fun' }).map((a) => a.name)).toEqual(['Funnel desk']);
+  });
+
+  it('the tab shows the Mac tiles with ⋯ and Open on the phone', () => {
+    store.set('dc-phone-tab', 'apps');
+    S.apps = { apps: [app({ phone: { canOpen: true } })] };
+    const html = render();
+    expect(html).toContain('data-testid="pg-apps"');
+    expect(html).toContain('class="app-tile"');
+    expect(html).toContain('data-testid="app-phone-more"');
+    expect(html).toContain('data-testid="app-phone-open"');
+  });
+
+  it('asleep: the tiles stay and say they open when the Mac wakes', () => {
+    store.set('dc-phone-tab', 'apps');
+    S.apps = { apps: [app({ phone: { canOpen: true } })] };
+    S.link = { state: { battery: { percent: 80, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null, fixedHost: true, wake: true }, reachable: false };
+    const html = render();
+    expect(html).toContain('phone.apps.asleep');
+    expect(html).toContain('phone.notice.asleepTitle');
+  });
+});
+
+describe('the row time', () => {
+  const day = new Date(2026, 11, 4, 15, 30).getTime();
+  it('HH:MM today, the word for yesterday, else a date', () => {
+    expect(rowTimeLabel(new Date(2026, 11, 4, 9, 5).getTime(), day, 'Yesterday')).toBe('09:05');
+    expect(rowTimeLabel(new Date(2026, 11, 3, 22, 0).getTime(), day, 'Yesterday')).toBe('Yesterday');
+    expect(rowTimeLabel(null, day, 'Yesterday')).toBe('');
+    expect(rowTimeLabel(new Date(2026, 10, 1).getTime(), day, 'Yesterday')).not.toBe('');
+  });
+});
+
+describe('the window at phone and tablet-portrait (D2, criterion 15)', () => {
+  const src = readFileSync(join(__dirname, '../../dashboard/src/components/layout/WindowChrome.tsx'), 'utf8');
+  it('draws no title bar, no rail slot (the bottom bar) and no drawer under the glass face', () => {
+    expect(src).toContain('{!glass && <TitleBar');
+    expect(src).toContain('{deviceShell && !glass && <div className="ns-rail-slot"');
+    expect(src).toContain('{!glass && (drawerVisible || drawerGhost) && (');
+    expect(src).toMatch(/glass && \(homeDocked \|\| drawerVisible\) && \(\s*<div className="pg-home-host"/);
+  });
+  it('is the one writer of body[data-phone-glass], removed at the desktop', () => {
+    expect(src).toContain('document.body.dataset.phoneGlass = glassAttr;');
+    expect(src).toContain('delete document.body.dataset.phoneGlass;');
+  });
+});

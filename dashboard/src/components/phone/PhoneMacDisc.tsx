@@ -1,0 +1,168 @@
+import { useState } from 'react';
+import { useI18n } from '../../context/I18nContext';
+import { useTheme } from '../../context/ThemeContext';
+import { hasUnsentText } from '../../lib/unsentText';
+import { fill } from '../handsfree/HandsfreeParts';
+import { InstallApp } from '../handsfree/phone/InstallApp';
+import { PhoneLogSend } from '../handsfree/phone/PhoneLogSend';
+import { phoneChipView } from '../handsfree/phone/PhoneChip';
+import { usePushOptIn, type PushOptInState } from '../handsfree/phone/PushOptIn';
+import { handOffToOffPage, usePhoneLink, type PhoneLink } from '../handsfree/phone/phoneState';
+import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
+import { PgIcon } from './glass/icons';
+
+export type MacDiscState = 'checking' | 'awake' | 'asleep' | 'waking';
+
+/**
+ * The disc's state (D12), pure: neutral "checking" before the link's first Mac answer (the link
+ * starts unreachable with no state, `phoneState.ts`), green while the last poll reached the Mac,
+ * grey once a Mac that answered stopped answering, the turning ring while this phone wakes it.
+ */
+export function macDiscState(link: PhoneLink, waking: boolean): MacDiscState {
+  if (waking) return 'waking';
+  if (link.reachable) return 'awake';
+  return link.state ? 'asleep' : 'checking';
+}
+
+/** The words in the composers and queues on screen: what a wake's reload would lose. Read from
+ *  the page (the unsent-text registry answers yes/no only, and it stays as it is). */
+export function unsentWords(root: ParentNode = document): string {
+  const parts: string[] = [];
+  root.querySelectorAll<HTMLTextAreaElement>('textarea').forEach((el) => { const v = el.value.trim(); if (v) parts.push(v); });
+  root.querySelectorAll<HTMLElement>('[data-queued-text]').forEach((el) => { const v = (el.getAttribute('data-queued-text') ?? '').trim(); if (v) parts.push(v); });
+  return parts.join('\n\n');
+}
+
+const PUSH_KEY: Record<Exclude<PushOptInState, 'hidden' | 'off'>, string> = {
+  on: 'handsfree.push.statusOn',
+  quick: 'handsfree.push.statusOff',
+  install: 'handsfree.push.statusOff',
+  blocked: 'handsfree.push.statusBlocked',
+};
+
+/** Notifications in the disc's sheet: the state, or the one button that turns them on (the
+ *  drawer foot's row, moved here unchanged in what it does). */
+function PushRow() {
+  const { t } = useI18n();
+  const push = usePushOptIn();
+  const { state } = push;
+  if (state === 'hidden') return null;
+  return (
+    <div className="pg-disc-row" data-testid="push-optin" data-state={state}>
+      <span className="pg-disc-row-l">{t('phone.disc.notifications')}</span>
+      {state === 'off' ? (
+        <button type="button" className="pg-disc-btn" onClick={() => void push.turnOn()} disabled={push.busy} data-testid="push-enable">
+          {push.busy ? t('handsfree.push.enabling') : t('handsfree.push.enable')}
+        </button>
+      ) : <span className="pg-disc-row-v">{t(PUSH_KEY[state])}</span>}
+      {state === 'quick' ? <p className="pg-disc-note" data-testid="push-needs-fixed">{t('handsfree.push.needsFixed')}</p> : null}
+      {state === 'off' && push.quick ? <p className="pg-disc-note" data-testid="push-quick-note">{t('handsfree.push.quickNote')}</p> : null}
+      {push.failed ? <p className="pg-disc-note" role="alert">{t('handsfree.push.failed')}</p> : null}
+    </div>
+  );
+}
+
+/**
+ * The Mac disc (D12, pwa-01 `app-header` left): a 44 px glass disc, the laptop glyph and its state
+ * dot. Awake: a tap opens the sheet (the Mac's state line, Theme, Notifications, Install the app,
+ * Send connection log, where voice notes live). Asleep: a tap hands over to the off page, which
+ * wakes the Mac; with unsent words it asks first and copies them (the tap is the gesture the
+ * clipboard needs). Before the first answer a tap only says it is checking.
+ */
+/** One line under the header the disc raises (the checking tap, the ask before a wake). */
+export interface DiscNotice { text: string; action?: { label: string; run: () => void } }
+
+export interface MacDisc {
+  link: PhoneLink;
+  state: MacDiscState;
+  /** The disc's tap: the sheet when awake, the wake when asleep (asking first over unsent words). */
+  tap: () => void;
+  /** The wake itself (the notice's Wake, an asleep App tile). */
+  wakeTap: () => void;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  notice: DiscNotice | null;
+  clearNotice: () => void;
+}
+
+/** The disc's state and taps, shared by the disc, the asleep notice and the asleep App tiles. */
+export function useMacDisc(): MacDisc {
+  const { t } = useI18n();
+  const link = usePhoneLink();
+  const [waking, setWaking] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState<DiscNotice | null>(null);
+  const state = macDiscState(link, waking);
+  const wake = () => {
+    const words = unsentWords();
+    setWaking(true);
+    setNotice(null);
+    const go = () => handOffToOffPage();
+    if (words && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(words).then(go, go);
+      return;
+    }
+    go();
+  };
+  const wakeTap = () => {
+    if (state === 'checking') { setNotice({ text: t('phone.mac.checking') }); return; }
+    if (state === 'waking') return;
+    if (hasUnsentText()) { setNotice({ text: t('phone.notice.unsent'), action: { label: t('phone.notice.wake'), run: wake } }); return; }
+    wake();
+  };
+  const tap = () => {
+    if (state === 'awake') { setOpen(true); return; }
+    wakeTap();
+  };
+  return { link, state, tap, wakeTap, open, setOpen, notice, clearNotice: () => setNotice(null) };
+}
+
+export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
+  const { t } = useI18n();
+  const { theme, setTheme } = useTheme();
+  const { link, state, tap, open, setOpen } = disc;
+  const label = state === 'awake' ? t('phone.mac.awake') : state === 'asleep' ? t('phone.mac.asleep') : state === 'waking' ? t('phone.mac.waking') : t('phone.mac.checking');
+  const chip = link.state ? phoneChipView(link.state) : null;
+  const line = chip ? (chip.pct !== null ? fill(t(chip.key), { pct: chip.pct }) : t(chip.key)) : label;
+  const close = () => setOpen(false);
+  return (
+    <>
+      <button type="button" className={`pg-glass-btn pg-mac-disc pg-mac-disc--${state}`} aria-label={`${t('phone.mac.label')}: ${label}`} title={label} onClick={tap} data-testid="pg-mac-disc" data-state={state}>
+        <PgIcon name="laptop" stroke={1.9} />
+        <i className="pg-mac-disc-dot" aria-hidden="true" />
+      </button>
+      {open ? (
+        <PhoneSheet
+          testId="pg-disc-sheet"
+          className="pg-disc-sheet"
+          label={t('phone.disc.more')}
+          onClose={close}
+          handle={(
+            <div className="phone-agenda-head">
+              <div className="phone-agenda-titles"><h2 className="phone-agenda-title">{t('phone.mac.label')}</h2></div>
+              <PhoneSheetClose testId="pg-disc-close" label={t('phone.present.close')} onClick={close} />
+            </div>
+          )}
+        >
+          <div className="pg-disc-body">
+            <div className="pg-disc-state" data-testid="pg-disc-state"><i className={`pg-disc-state-dot pg-disc-state-dot--${chip?.mac ?? 'ok'}`} aria-hidden="true" />{line}</div>
+            <div className="pg-disc-row">
+              <span className="pg-disc-row-l">{t('phone.disc.theme')}</span>
+              <span className="pg-seg" role="radiogroup" aria-label={t('phone.disc.theme')}>
+                {(['system', 'light', 'dark'] as const).map((k) => (
+                  <button key={k} type="button" role="radio" aria-checked={theme === k} className={`pg-seg-b${theme === k ? ' pg-seg-b--on' : ''}`} onClick={() => setTheme(k)} data-testid={`pg-theme-${k}`}>
+                    {t(`phone.disc.${k}`)}
+                  </button>
+                ))}
+              </span>
+            </div>
+            <PushRow />
+            <InstallApp />
+            <div className="pg-disc-row pg-disc-row--log"><PhoneLogSend /></div>
+            <p className="pg-disc-note" data-testid="pg-disc-voice">{t('phone.disc.voice')}</p>
+          </div>
+        </PhoneSheet>
+      ) : null}
+    </>
+  );
+}

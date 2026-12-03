@@ -1,0 +1,234 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ApiClient } from '../../api/client';
+import { useI18n } from '../../context/I18nContext';
+import type { PhoneLayout } from '../../hooks/usePhoneLayout';
+import type { DrawerIntent } from '../../lib/drawerIntents';
+import type { LiveChatsWire } from '../handsfree/macContract';
+import type { DeviceChats } from '../layout/newshell/drawerModel';
+import { fanOutHistory, historyPath, HISTORY_DEBOUNCE_MS, HISTORY_PER_VAULT } from '../layout/newshell/historyFanout';
+import { queryTokens } from '../sleepy/phoneList';
+import { activityRows, projectWaiting, rowsOf, searchRows, type PhoneMemberInput, type PhoneRow } from '../sleepy/phoneHome';
+import { GlassButton } from './glass/GlassButton';
+import { PgIcon } from './glass/icons';
+import { PhoneAppHeader } from './glass/PhoneAppHeader';
+import { PhoneNotice } from './glass/PhoneNotice';
+import { PhoneStrip } from './glass/PhoneStrip';
+import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
+import { PhoneApps } from './PhoneApps';
+import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
+import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
+import './phoneHome.css';
+
+/** The strip's `All` key (a project is never named this: project names are folder names). */
+export const STRIP_ALL = '*all';
+const STRIP_KEY = 'dc-phone-strip';
+const TAB_KEY = 'dc-phone-tab';
+const PEN_KEY = 'dc-phone-pen';
+/** A sideways move this far, and 1.5x the vertical, changes the strip (D7). */
+export const SWIPE_STRIP_PX = 24;
+
+const readSession = (key: string): string | null => {
+  try { return sessionStorage.getItem(key); } catch { return null; }
+};
+const writeSession = (key: string, value: string): void => {
+  try { sessionStorage.setItem(key, value); } catch { /* private mode: kept for this visit only */ }
+};
+
+/** The project the pen starts a chat in (D9), pure: the project on screen; on All, the project of
+ *  the chat most recently opened on this phone, else the first chosen project. */
+export function penProject(selected: string, lastOpened: string | null, projects: readonly string[]): string | null {
+  if (selected !== STRIP_ALL && projects.includes(selected)) return selected;
+  if (lastOpened && projects.includes(lastOpened)) return lastOpened;
+  return projects[0] ?? null;
+}
+
+/** The strip item a sideways swipe lands on (D7), pure: `1` the next (a swipe left), `-1` the
+ *  previous; null at either end. */
+export function stripStep(keys: readonly string[], selected: string, dir: 1 | -1): string | null {
+  const at = keys.indexOf(selected);
+  if (at < 0) return keys[0] ?? null;
+  return keys[at + dir] ?? null;
+}
+
+/** The intent a row opens with (D2, C2): a member row its stage, every other row `open-chat`. */
+export function rowIntent(r: PhoneRow): DrawerIntent {
+  return r.kind === 'member' ? { kind: 'member', slug: r.slug, title: r.name } : { kind: 'open-chat', row: r };
+}
+
+/**
+ * The phone's home (C3, pwa-02/03/06): the glass header (the Mac disc, search, the pen), the
+ * notice, the project strip, the chat list or the Apps tab, and the floating tab bar. It opens
+ * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
+ * and the pen's last project.
+ */
+export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, now: nowProp }: {
+  chats: DeviceChats;
+  live: LiveChatsWire | undefined;
+  projects: readonly string[];
+  layout: PhoneLayout;
+  /** The project `GET /api/apps` is read through. */
+  readVault: string;
+  /** Members' names by `vault/slug` (the mounted projects' rosters). */
+  memberNames?: Readonly<Record<string, string>>;
+  /** The window's own notice (a cap, an eviction, an open error). */
+  shellNotice?: string | null;
+  onIntent: (vault: string, intent: DrawerIntent) => void;
+  now?: number;
+}) {
+  const { t } = useI18n();
+  const disc = useMacDisc();
+  const [tab, setTabState] = useState<PhoneTab>(() => (readSession(TAB_KEY) === 'apps' ? 'apps' : 'chats'));
+  const setTab = (next: PhoneTab) => { setTabState(next); writeSession(TAB_KEY, next); };
+  const [stored, setStored] = useState<string>(() => readSession(STRIP_KEY) ?? STRIP_ALL);
+  const selected = stored === STRIP_ALL || projects.includes(stored) ? stored : STRIP_ALL;
+  const select = (key: string) => { setStored(key); writeSession(STRIP_KEY, key); };
+  const [query, setQuery] = useState('');
+  const [focused, setFocused] = useState(false);
+  const searching = focused || query.trim().length > 0;
+  const now = nowProp ?? Date.now();
+
+  const members = useMemo(() => (chats.members ?? []).map(({ vault, members: list }) => ({
+    vault,
+    members: list.map((m): PhoneMemberInput => ({ ...m, title: memberNames?.[`${vault}/${m.slug}`] })),
+  })), [chats.members, memberNames]);
+  const all = useMemo(() => activityRows(chats.rows, live, members), [chats.rows, live, members]);
+  const waiting = useMemo(() => projectWaiting(all), [all]);
+  const totalWaiting = useMemo(() => Object.values(waiting).reduce((a, b) => a + b, 0), [waiting]);
+  const superTitle = t('phone.row.super');
+  const shown = useMemo(() => {
+    const scoped = searching && query.trim() ? all : rowsOf(all, selected === STRIP_ALL ? null : selected);
+    return searchRows(scoped, query, superTitle);
+  }, [all, selected, query, searching, superTitle]);
+
+  // "Earlier chats" (D11): the past chats of every chosen project, debounced, a stale answer dropped.
+  const [earlier, setEarlier] = useState<EarlierState | null>(null);
+  const seq = useRef(0);
+  const projectsKey = projects.join('\n');
+  useEffect(() => {
+    const q = query.trim();
+    const id = ++seq.current;
+    if (tab !== 'chats' || !queryTokens(q).length) { setEarlier(null); return undefined; }
+    setEarlier((prev) => ({ loading: true, hits: prev?.hits ?? [], failed: [] }));
+    const timer = window.setTimeout(() => {
+      const vaults = projectsKey ? projectsKey.split('\n') : [];
+      void fanOutHistory<{ id: string; updatedAt: number; title: string; preview: string; match?: string }>(
+        vaults,
+        (v) => new ApiClient(v).get(historyPath(q, false, HISTORY_PER_VAULT)),
+        () => seq.current === id,
+      ).then((r) => {
+        if (seq.current !== id) return;
+        const hits: EarlierHit[] = r.sessions
+          .filter((s) => !chats.hiddenIds.has(s.id))
+          .map((s) => ({ id: s.id, vault: s.vault, title: s.title, preview: s.match ?? s.preview, updatedAt: s.updatedAt }));
+        setEarlier({ loading: false, hits, failed: r.failed });
+      });
+    }, HISTORY_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [query, tab, projectsKey, chats.hiddenIds]);
+
+  const [lastOpened, setLastOpened] = useState<string | null>(() => readSession(PEN_KEY));
+  const noteOpened = (vault: string) => { setLastOpened(vault); writeSession(PEN_KEY, vault); };
+  const open = (r: PhoneRow) => { noteOpened(r.vault); onIntent(r.vault, rowIntent(r)); };
+  const close = (r: PhoneRow) => { if (r.kind === 'open' && r.row.kind === 'tab') onIntent(r.vault, { kind: 'close-chat', id: r.row.id }); };
+  const openSession = (vault: string, id: string) => { noteOpened(vault); onIntent(vault, { kind: 'open-session', sessionId: id }); };
+  const pen = penProject(selected, lastOpened, projects);
+  const newChat = () => { if (pen) { noteOpened(pen); onIntent(pen, { kind: 'new-tab' }); } };
+
+  const keys = useMemo(() => [STRIP_ALL, ...projects], [projects]);
+  const strip = (
+    <PhoneStrip
+      label={t('phone.strip.label')}
+      selected={selected}
+      onSelect={select}
+      items={keys.map((k) => (k === STRIP_ALL ? { key: k, label: t('phone.strip.all') } : { key: k, label: k, count: waiting[k] ?? 0 }))}
+    />
+  );
+
+  // A sideways swipe on the list moves the strip (D7); a row's own swipe (Close) stops it first.
+  const swipe = useRef<{ x: number; y: number; done: boolean } | null>(null);
+  const onDown = (e: React.PointerEvent) => { swipe.current = { x: e.clientX, y: e.clientY, done: false }; };
+  const onMove = (e: React.PointerEvent) => {
+    const s = swipe.current;
+    if (!s || s.done) return;
+    const dx = e.clientX - s.x;
+    const dy = e.clientY - s.y;
+    if (Math.abs(dx) > SWIPE_STRIP_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      s.done = true;
+      const next = stripStep(keys, selected, dx < 0 ? 1 : -1);
+      if (next) select(next);
+    }
+  };
+  const onUp = () => { swipe.current = null; };
+
+  const notice = disc.notice
+    ? <PhoneNotice tone="info" icon="laptop" title={disc.notice.text} {...(disc.notice.action ? { action: disc.notice.action.label, onAction: disc.notice.action.run } : {})} />
+    : shellNotice
+      ? <PhoneNotice tone="error" icon="close" title={shellNotice} />
+      : disc.state === 'asleep'
+        ? <PhoneNotice tone="asleep" title={t('phone.notice.asleepTitle')} body={t('phone.notice.asleepBody')} action={t('phone.notice.wake')} onAction={disc.wakeTap} />
+        : disc.state === 'waking'
+          ? <PhoneNotice tone="waking" title={t('phone.mac.waking')} />
+          : null;
+
+  const searchField = (
+    <label className="pg-search">
+      <PgIcon name="search" size={18} />
+      <input
+        type="search"
+        value={query}
+        placeholder={tab === 'apps' ? t('phone.search.apps') : t('phone.search.chats')}
+        aria-label={tab === 'apps' ? t('phone.search.apps') : t('phone.search.chats')}
+        onChange={(e) => setQuery(e.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        enterKeyHint="search"
+        data-testid="pg-search"
+      />
+      {query ? (
+        <button type="button" className="pg-search-x" aria-label={t('phone.search.clear')} onMouseDown={(e) => e.preventDefault()} onClick={() => setQuery('')}>
+          <PgIcon name="close" size={16} />
+        </button>
+      ) : null}
+    </label>
+  );
+
+  return (
+    <div className="pg-home pg-stage" data-layout={layout} data-tab={tab} data-testid="pg-home">
+      <PhoneAppHeader
+        mac={<PhoneMacDisc disc={disc} />}
+        search={searchField}
+        pen={tab === 'chats' && pen ? <GlassButton icon="compose" label={t('phone.pen')} variant="glass-accent" onClick={newChat} testId="pg-pen" /> : <span className="pg-pen-gap" aria-hidden="true" />}
+        notice={notice}
+        strip={strip}
+        searching={searching && tab === 'chats'}
+      />
+      <div className="pg-home-scroll" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+        <div className="pg-home-pane" key={`${tab}:${selected}`}>
+          {tab === 'chats' ? (
+            <PhoneChatList
+              rows={shown}
+              showProject={selected === STRIP_ALL || searching}
+              loading={!chats.liveAnswered}
+              query={query}
+              earlier={earlier}
+              now={now}
+              onOpen={open}
+              onClose={close}
+              onOpenSession={openSession}
+            />
+          ) : (
+            <PhoneApps
+              readVault={readVault}
+              projects={projects}
+              vault={selected === STRIP_ALL ? null : selected}
+              query={query}
+              asleep={disc.state === 'asleep'}
+              onAsleep={disc.wakeTap}
+            />
+          )}
+        </div>
+      </div>
+      <PhoneTabBar tab={tab} onTab={setTab} waiting={totalWaiting} labels={{ chats: t('phone.tabs.chats'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') }} />
+    </div>
+  );
+}

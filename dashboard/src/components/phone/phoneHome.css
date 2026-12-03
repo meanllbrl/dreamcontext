@@ -1,0 +1,243 @@
+/*
+ * The phone's home (plan pwa-liquid-glass W2 lane A, pwa-02/03/06/07): the host the window draws
+ * it in, the list, the skeleton, the empty state, Earlier chats, the Apps grid, the Mac disc and
+ * its sheet. EVERY rule is scoped under body[data-phone-glass] (C1): at the desktop nothing here
+ * matches. Colours come from tokens.css only.
+ */
+
+/* ─── The host: the whole screen on a phone, a 360 px column on an upright tablet ─── */
+body[data-phone-glass] .pg-home-host {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+}
+body[data-phone-glass='tablet'] .pg-home-host {
+  position: relative;
+  inset: auto;
+  z-index: 2;
+  flex: 0 0 360px;
+  width: 360px;
+  min-height: 0;
+  border-right: 1px solid var(--pg-line);
+}
+body[data-phone-glass] .pg-home {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--pg-ink);
+}
+body[data-phone-glass] .pg-home-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+}
+body[data-phone-glass] .pg-home-pane { animation: pg-fade var(--pg-dur-base) var(--pg-ease); }
+@keyframes pg-fade { from { opacity: 0; } to { opacity: 1; } }
+body[data-phone-glass] .pg-pen-gap { width: 44px; height: 44px; flex: none; }
+
+/* The search field's clear. */
+body[data-phone-glass] .pg-search-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+  color: var(--pg-ink-muted);
+}
+body[data-phone-glass] .pg-search input[type='search']::-webkit-search-cancel-button { display: none; }
+
+/* ─── The list ─── */
+body[data-phone-glass] .pg-list { display: flex; flex-direction: column; padding: 4px 0 0; }
+body[data-phone-glass] .pg-hit {
+  background: var(--color-accent-soft);
+  color: inherit;
+  border-radius: 3px;
+}
+body[data-phone-glass] .pg-list-note {
+  margin: 12px 16px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--pg-ink-muted);
+}
+body[data-phone-glass] .pg-section-h {
+  margin: 16px 16px 4px;
+  font: 600 13px/18px var(--font-family-text);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--pg-ink-faint);
+}
+
+/* Skeleton rows: the real row's height, so nothing jumps when the list lands. */
+body[data-phone-glass] .pg-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 76px;
+  padding: 0 16px;
+}
+body[data-phone-glass] .pg-skel-c {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .pg-skel-b { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+body[data-phone-glass] .pg-skel-b i { display: block; height: 14px; width: 70%; border-radius: 7px; background: var(--pg-fill); }
+body[data-phone-glass] .pg-skel-b i + i { height: 12px; width: 45%; }
+body[data-phone-glass] .pg-skel-c,
+body[data-phone-glass] .pg-skel-b i,
+body[data-phone-glass] .pg-app-skel { animation: pg-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes pg-pulse { from { opacity: 0.55; } to { opacity: 1; } }
+
+/* The empty state (pwa-01 `empty-state`): only after an answered, empty read. */
+body[data-phone-glass] .pg-list--empty { display: flex; justify-content: center; }
+body[data-phone-glass] .pg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 32px;
+}
+body[data-phone-glass] .pg-empty b { font: 600 17px/22px var(--font-family-text); color: var(--pg-ink); }
+body[data-phone-glass] .pg-empty p { margin: 8px 0 0; font-size: 15px; line-height: 21px; color: var(--pg-ink-muted); }
+
+/* ─── Apps (pwa-06): the Mac's tiles, two columns ─── */
+body[data-phone-glass] .pg-apps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 8px 16px 0;
+}
+body[data-phone-glass='tablet'] .pg-apps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body[data-phone-glass] .pg-apps .app-tile {
+  position: relative;
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-secondary);
+}
+body[data-phone-glass] .pg-app-skel {
+  height: 170px;
+  border-radius: var(--radius-xl);
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .app-tile__more {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink-muted);
+}
+body[data-phone-glass] .app-tile__more:active { background: var(--pg-fill); }
+
+/* ─── The Mac disc (D12) ─── */
+body[data-phone-glass] .pg-mac-disc { position: relative; }
+body[data-phone-glass] .pg-mac-disc-dot {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-full);
+  background: var(--pg-ink-faint);
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+body[data-phone-glass] .pg-mac-disc--awake .pg-mac-disc-dot { background: var(--pg-success); }
+body[data-phone-glass] .pg-mac-disc--checking .pg-mac-disc-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--pg-ink-faint), 0 0 0 2px var(--color-bg); }
+body[data-phone-glass] .pg-mac-disc--waking::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: var(--radius-full);
+  border: 2px solid transparent;
+  border-top-color: var(--pg-primary);
+  animation: pg-spin 0.9s linear infinite;
+}
+@keyframes pg-spin { to { transform: rotate(360deg); } }
+
+/* The disc's sheet. */
+body[data-phone-glass] .pg-disc-body { display: flex; flex-direction: column; gap: 4px; padding: 0 16px 16px; }
+body[data-phone-glass] .pg-disc-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font: 600 15px/20px var(--font-family-text);
+  color: var(--pg-ink);
+}
+body[data-phone-glass] .pg-disc-state-dot { width: 9px; height: 9px; border-radius: var(--radius-full); background: var(--pg-success); }
+body[data-phone-glass] .pg-disc-state-dot--warm { background: var(--pg-waiting); }
+body[data-phone-glass] .pg-disc-state-dot--low { background: var(--pg-danger); }
+body[data-phone-glass] .pg-disc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  border-top: 1px solid var(--pg-line);
+  font-size: 15px;
+}
+body[data-phone-glass] .pg-disc-row-l { color: var(--pg-ink); }
+body[data-phone-glass] .pg-disc-row-v { color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-disc-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+  color: var(--pg-ink);
+  font: 600 15px/20px var(--font-family-text);
+}
+body[data-phone-glass] .pg-disc-note { flex-basis: 100%; margin: 4px 0; font-size: 13px; line-height: 18px; color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .pg-seg-b {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink-muted);
+  font: 500 14px/18px var(--font-family-text);
+}
+body[data-phone-glass] .pg-seg-b--on { background: var(--color-bg-secondary); color: var(--pg-ink); box-shadow: var(--pg-glass-shadow); }
+
+/* The window's refusal over an open chat. */
+body[data-phone-glass] .pg-shell-notice {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  z-index: 45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-home-pane,
+  body[data-phone-glass] .pg-skel-c,
+  body[data-phone-glass] .pg-skel-b i,
+  body[data-phone-glass] .pg-app-skel,
+  body[data-phone-glass] .pg-mac-disc--waking::after { animation: none; }
+}

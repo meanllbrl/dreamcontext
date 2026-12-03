@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
+import { isMacPhoneSurface } from '../lib/phoneSurface';
 
 type Theme = 'light' | 'dark' | 'system';
 type ResolvedTheme = 'light' | 'dark';
@@ -35,13 +36,16 @@ export function ThemeProvider({ children, forced }: { children: ReactNode; /** A
     setThemeState(newTheme);
     localStorage.setItem('dreamcontext-theme', newTheme);
     // App-global too: the desktop app opens on a fresh port (an empty localStorage) every launch,
-    // and dreamcontext App windows follow this file (src/server/routes/launcher.ts).
+    // and dreamcontext App windows follow this file (src/server/routes/launcher.ts). The phone
+    // keeps its own pick (the phone gate refuses this write: it is the Mac's setting).
+    if (isMacPhoneSurface()) return;
     void api.post('/launcher/ui-settings', { theme: newTheme }).catch(() => { /* a server without it */ });
   };
 
   // Hydrate from the app-global file, only when it holds a theme (a fresh origin has none).
   useEffect(() => {
-    if (forced) return undefined;
+    // The phone keeps its own pick (its disc's Theme), so the Mac's file never overrides it.
+    if (forced || isMacPhoneSurface()) return undefined;
     let live = true;
     api.get<{ theme?: unknown }>('/launcher/ui-settings').then((raw) => {
       const t = raw?.theme;

@@ -17,6 +17,8 @@ import { LiveShareButton } from '../shares/ShareSheet';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { WidgetSheet } from './WidgetSheet';
 import { revealPath } from '../../lib/reveal';
+import { PhoneInstallSheet } from '../phone/glass/PhoneInstallSheet';
+import { PgIcon } from '../phone/glass/icons';
 
 /** One app as `GET /api/apps` returns it (src/server/routes/apps.ts `publicStatus`). */
 export interface AppRow {
@@ -250,7 +252,12 @@ function usePhoneOpen(hash: string) {
  * one line (its state, or who it came from), at most one badge, and Open. The tile opens the app's
  * own page, where everything else lives.
  */
-export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onChanged }: { app: AppRow; vault: string; canLaunch: boolean; onOpen: () => void; onChanged: () => void }) {
+export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onChanged, glass }: {
+  app: AppRow; vault: string; canLaunch: boolean; onOpen: () => void; onChanged: () => void;
+  /** The phone's glass Apps tab (pwa-liquid-glass D18, decision A): a tap opens the App on its own
+   *  address, ⋯ raises the install sheet, and with the Mac asleep the tap wakes it. */
+  glass?: { asleep: boolean; onAsleep: () => void };
+}) {
   // An orphan (its project is not on this Mac) is shown, never acted on: nothing here sends a request.
   const canLaunch = surfaceCanLaunch && !app.orphan;
   const { t } = useI18n();
@@ -260,13 +267,35 @@ export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onCha
   const { busy, err, run } = useRun(app.slug, onChanged);
   const phone = usePhoneOpen(app.hash);
   const onPhone = canOpenOnPhone(app, isMacPhoneSurface());
+  const [installOpen, setInstallOpen] = useState(false);
   const badge = tileBadge(app);
   const shared = sharedLine(app);
-  const sub = app.orphan ? t('apps.orphan')
+  const sub = glass?.asleep ? t('phone.apps.asleep') : app.orphan ? t('apps.orphan')
     : app.origin === 'installed' && app.source ? ts('store.by', { who: app.source.owner }) : shared && !live && state !== 'running' && state !== 'error' ? t(shared) : `${t(`apps.state.${state}`)}${live ? ` · ${t('apps.windowOpen')}` : ''}`;
+  const tileTap = !glass ? onOpen
+    : () => { if (glass.asleep) glass.onAsleep(); else if (onPhone) void phone.open(); else onOpen(); };
   return (
     <article className="app-tile" data-state={state}>
-      <button type="button" className="app-tile__open" onClick={onOpen} aria-label={ts('store.openPage', { name: app.name })}>
+      {glass && onPhone ? (
+        <>
+          <button type="button" className="app-tile__more" aria-label={t('phone.apps.more')} onClick={() => setInstallOpen(true)} data-testid="app-phone-more">
+            <PgIcon name="more" size={20} stroke={2.4} />
+          </button>
+          <PhoneInstallSheet
+            open={installOpen}
+            name={app.name}
+            onOpen={() => { setInstallOpen(false); if (glass.asleep) glass.onAsleep(); else void phone.open(); }}
+            onClose={() => setInstallOpen(false)}
+            labels={{
+              title: t('phone.install.title').replace('{name}', () => app.name), sub: t('phone.install.sub'), step1: t('phone.install.step1'),
+              step2a: t('phone.install.step2a'), step2b: t('phone.install.step2b'), step2c: t('phone.install.step2c'),
+              step3a: t('phone.install.step3a'), step3b: t('phone.install.step3b'), step3c: t('phone.install.step3c'),
+              open: t('phone.install.open'), notNow: t('phone.install.notNow'),
+            }}
+          />
+        </>
+      ) : null}
+      <button type="button" className="app-tile__open" onClick={tileTap} aria-label={ts('store.openPage', { name: app.name })}>
         <AppIcon src={appIconSrc(app, vault, canLaunch)} name={app.name} slug={app.slug} size={64} running={state === 'running'} />
         <span className="app-tile__text">
           <span className="app-tile__name">{app.name}</span>
@@ -280,7 +309,7 @@ export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onCha
             {busy === 'launch' ? t('apps.opening') : live ? t('apps.focus') : t('store.open')}
           </button>
         ) : onPhone ? (
-          <button type="button" className="app-tile__btn app-tile__btn--primary" disabled={phone.busy} onClick={() => void phone.open()} data-testid="app-phone-open">
+          <button type="button" className="app-tile__btn app-tile__btn--primary" disabled={phone.busy} onClick={() => { if (glass?.asleep) glass.onAsleep(); else void phone.open(); }} data-testid="app-phone-open">
             {phone.busy ? t('apps.opening') : t('apps.phone.open')}
           </button>
         ) : <span className="app-card__mac-only">{t('apps.macOnly')}</span>}
