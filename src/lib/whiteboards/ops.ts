@@ -391,8 +391,11 @@ export function moveElements(
   }
   // An arrow bound to a moved element keeps touching it: when both ends move by the same delta the
   // arrow moves whole, else each bound end point moves by its element's delta. An arrow the batch
-  // moved itself (or that rode along) is left as moved.
+  // moved itself (or that rode along) is left as moved. Its label (text bound inside it) moves by
+  // the arrow's own delta when it moves whole, else halfway (its ends' mean), as the label sits
+  // near the arrow's middle.
   const zero = { dx: 0, dy: 0 };
+  const label = new Map<string, { dx: number; dy: number }>();
   const endOf = (b: unknown) => {
     const id = b && typeof b === 'object' ? (b as { elementId?: unknown }).elementId : undefined;
     return typeof id === 'string' ? delta.get(id) : undefined;
@@ -406,6 +409,7 @@ export function moveElements(
     if (ds && de && ds.dx === de.dx && ds.dy === de.dy) {
       out[i] = bumpVersion({ ...a, x: num(a.x) + ds.dx, y: num(a.y) + ds.dy }, now);
       moved.push(a.id);
+      label.set(a.id, ds);
       continue;
     }
     const s = ds ?? zero;
@@ -425,6 +429,15 @@ export function moveElements(
       width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys),
     }, now);
     moved.push(a.id);
+    label.set(a.id, { dx: (s.dx + e.dx) / 2, dy: (s.dy + e.dy) / 2 });
+  }
+  for (let i = 0; i < out.length; i++) {
+    const t = out[i];
+    if (t.isDeleted === true || delta.has(t.id) || typeof t.containerId !== 'string') continue;
+    const d = label.get(t.containerId);
+    if (!d) continue;
+    out[i] = bumpVersion({ ...t, x: num(t.x) + d.dx, y: num(t.y) + d.dy }, now);
+    moved.push(t.id);
   }
   return { elements: out, moved };
 }

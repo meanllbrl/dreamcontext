@@ -504,7 +504,8 @@ describe('design merge --auto-props (CLI)', () => {
     expect(draws(d1, 'panel')).toBe(panelBefore);
   });
 
-  it('--apply never leaves the home board half-written: a step after the fold fails and the kept master is unchanged', async () => {
+  // root ignores a read-only folder, so the archive write would not fail there.
+  it.skipIf(process.getuid?.() === 0)('--apply never leaves the home board half-written: a step after the fold fails and the kept master is unchanged', async () => {
     const slug = await setup();
     const { slug: arch } = createWhiteboard(root, 'Cal archive', '', { design: true });
     await ok(['whiteboard', 'design', 'init', arch, '--preset', 'none']);

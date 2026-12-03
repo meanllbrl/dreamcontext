@@ -106,6 +106,19 @@ describe('move core (unit)', () => {
     expect([s.get('bc')!.y, s.get('bc')!.points]).toEqual([425, [[0, 0], [100, 10], [200, 0]]]);
     expect(s.get('ab')!.points).toEqual([[0, 0], [0, 350]]);
   });
+
+  it('an arrow label rides with its arrow: by the same delta when the arrow moves whole, halfway when one end moves', () => {
+    const els = [
+      el('a', 0, 0), el('b', 0, 300), el('c', 300, 300),
+      el('ab', 50, 50, { type: 'arrow', points: [[0, 0], [0, 250]], startBinding: { elementId: 'a', focus: 0, gap: 1 }, endBinding: { elementId: 'b', focus: 0, gap: 1 } } as Partial<WhiteboardElement>),
+      el('abt', 40, 170, { type: 'text', containerId: 'ab' }),
+      el('bc', 100, 325, { type: 'arrow', points: [[0, 0], [200, 0]], startBinding: { elementId: 'b', focus: 0, gap: 1 }, endBinding: { elementId: 'c', focus: 0, gap: 1 } } as Partial<WhiteboardElement>),
+      el('bct', 190, 315, { type: 'text', containerId: 'bc' }),
+    ];
+    const s = new Map(moveElements(els, shiftMoves(els, { below: 200, dy: 100 })).elements.map((x) => [x.id, x]));
+    expect([s.get('bct')!.x, s.get('bct')!.y]).toEqual([190, 415]);
+    expect([s.get('abt')!.x, s.get('abt')!.y]).toEqual([40, 220]);
+  });
 });
 
 let project: string;
