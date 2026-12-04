@@ -23,11 +23,11 @@
    rather than a tray of pills, and the session's context/cost readout sits in that
    toolbar's middle rather than on a line of its own. */
 .chat-cmp {
-  /* The field's type, read by the textarea, its mirror and the two-line fallback alike (owner
-     2026-10-30: inline chips sit between the lines with room above and below, never touching
-     the line next to them; the words read easier). */
+  /* The field's type, read by the textarea, its mirror and the two-line fallback alike. Plain
+     text sits on a normal line (owner 2026-12-04: at 1.75 each new line looked like a double
+     one, and the Mac app draws the caret as tall as the line). Only a chip opens it up, below. */
   --chat-cmp-fs: var(--font-size-md, 15px);
-  --chat-cmp-lh: 1.75;
+  --chat-cmp-lh: 1.45;
   position: relative;   /* anchors the slash-command menu, which must escape the card */
   flex: 0 0 auto;
   display: flex;

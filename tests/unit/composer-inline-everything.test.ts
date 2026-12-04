@@ -191,12 +191,12 @@ describe('the mirror draws each chip in the picture room', () => {
   });
 });
 
-describe('the field type (owner 2026-10-30: chips between the lines, never touching)', () => {
+describe('the field type (owner 2026-12-04: a normal line, a caret as tall as the words)', () => {
   const css = readFileSync(join(import.meta.dirname, '../../dashboard/src/components/sleepy/chat/composer.css'), 'utf8');
   const rule = (sel: string) => new RegExp(`\\n${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`).exec(css)?.[1] ?? '';
-  it('the textarea and its mirror read ONE line height and size, roomier than 1.45', () => {
+  it('the textarea and its mirror read ONE line height and size, a normal line', () => {
     const lh = Number(/--chat-cmp-lh: ([\d.]+);/.exec(css)?.[1]);
-    expect(lh).toBeGreaterThanOrEqual(1.6);
+    expect(lh).toBe(1.45);
     for (const sel of ['.chat-cmp-input', '.chat-cmp-hl']) {
       expect(rule(sel)).toMatch(/font-size: var\(--chat-cmp-fs\);/);
       expect(rule(sel)).toMatch(/line-height: var\(--chat-cmp-lh\);/);
