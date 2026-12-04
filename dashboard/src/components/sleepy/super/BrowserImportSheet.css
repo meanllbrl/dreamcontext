@@ -79,8 +79,8 @@
   font: inherit; font-size: var(--font-size-sm); cursor: pointer;
 }
 .bimport-btn:hover:not(:disabled) { background: var(--color-bg-tertiary); }
-.bimport-btn--primary { border-color: transparent; background: var(--color-accent); color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
-.bimport-btn--primary:hover:not(:disabled) { background: var(--color-accent-strong); }
+.bimport-btn--primary { border-color: transparent; background: var(--color-accent-strong); color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
+.bimport-btn--primary:hover:not(:disabled) { filter: brightness(1.08); }
 .bimport-btn:disabled { opacity: 0.5; cursor: default; }
 .bimport-btn:focus-visible, .bimport-link:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
 .bimport-link { flex: none; padding: 0; border: 0; background: none; color: var(--color-accent-ink); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
