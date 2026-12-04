@@ -205,6 +205,15 @@ describe('the judge refuses a job instruction, a narrowing --replaces, and a sil
     expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
   });
 
+  it('his own shell with no verdict stores as before, waiting for his Tut, never refused (AC-A2)', async () => {
+    const off = await learnJudged('Reports open with the number', { scope: 'project', quote: ['from now on reports open with the number'] }, ctx([], { DREAMCONTEXT_LEARN_JUDGE: '0' }));
+    expect(off.code).toBe(0);
+    expect(rule(off.id!).status).toBe('proposed');
+    const down = await learnJudged('Mails go out in the morning', { scope: 'project', quote: ['mails go out in the morning'] }, ctx([], {}), async () => ({ verdict: null, cause: 'timeout', usd: 0, ms: 1 }));
+    expect(down.code).toBe(0);
+    expect(rule(down.id!).status).toBe('proposed');
+  });
+
   it('refines a same-scope rule: nothing stored, the printed step is learn edit with its base (D4)', async () => {
     const t1 = turn(LIVE_OWN);
     const id = seedLive([t1]);

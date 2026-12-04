@@ -94,10 +94,11 @@ export function LearnedCard({ spec, session, report }: {
       setPhase(err instanceof RequestError && err.code === 'owner_page_only' ? 'refused' : 'failed');
       // The rule may have moved under the card (undone in another window): show its real state,
       // and drop the "try again" line once there is nothing left to retry.
-      const before = q.data.card.status;
+      const before = q.data.card;
       await queryClient.invalidateQueries({ queryKey: key });
-      const now = queryClient.getQueryData<{ card: LearnedCardFacts }>(key)?.card.status;
-      if (now && now !== before) setPhase('idle');
+      const now = queryClient.getQueryData<{ card: LearnedCardFacts }>(key)?.card;
+      // A revert no longer offered (a later change, already undone) has nothing left to retry either.
+      if (now && (now.status !== before.status || (op === 'revert' && !now.change?.revertable))) setPhase('idle');
     }
     // `key` is rebuilt every render from the id; the id is what it depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -157,7 +158,8 @@ function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase;
   const scope = f.scope === 'member' && f.member
     ? SLOT(t('chat.learned.scope.memberNamed'), { member: f.member })
     : t(f.scope === 'me' ? 'chat.learned.scope.me' : f.scope === 'member' ? 'chat.learned.scope.member' : 'chat.learned.scope.project');
-  const state: string = !c || f.status === 'proposed' ? f.status : c.reverted ? 'undone' : 'changed';
+  // The rule's own state first: "Güncellendi" only while the rule is in force and the change stands.
+  const state: string = !c || f.status !== 'active' ? f.status : c.reverted || c.op === 'revert' ? 'undone' : 'changed';
   const stateLabel = state === 'changed' && c?.op === 'replace' ? t('chat.learned.state.replacedNew') : t(`chat.learned.state.${state}`);
   const live = f.status === 'active' || f.status === 'proposed';
   const canRevert = !!c && c.revertable && live;
@@ -173,8 +175,9 @@ function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase;
       />
       {c ? (
         <div className="chat-learnedcard-diff">
-          <div className="chat-learnedcard-diffrow" data-side="from"><span className="chat-learnedcard-sign" aria-hidden="true">−</span><span><Marked segs={c.diff.from} /></span></div>
-          <div className="chat-learnedcard-diffrow" data-side="to"><span className="chat-learnedcard-sign" aria-hidden="true">+</span><span><Marked segs={c.diff.to} /></span></div>
+          {c.field === 'headline' && <div className="chat-learnedcard-difflabel">{t('chat.learned.headline')}</div>}
+          <div className="chat-learnedcard-diffrow" data-side="from"><span className="chat-learnedcard-sign" aria-hidden="true">−</span><span className="chat-learnedcard-sr">{t('chat.learned.before')}: </span><span><Marked segs={c.diff.from} /></span></div>
+          <div className="chat-learnedcard-diffrow" data-side="to"><span className="chat-learnedcard-sign" aria-hidden="true">+</span><span className="chat-learnedcard-sr">{t('chat.learned.after')}: </span><span><Marked segs={c.diff.to} /></span></div>
         </div>
       ) : (
         <p className="chat-learnedcard-rule">{f.text || f.headline || t('chat.learned.title')}</p>

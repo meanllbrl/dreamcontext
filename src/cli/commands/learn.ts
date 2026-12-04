@@ -482,8 +482,9 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
   const base = resolveQuotes();
   // D3: sleep's one occasion waits for the next sleep (a `--same` still joins his words to its rule).
   if (bySleep && base.gate === 'proposed' && !flags.same) return refuse(learnNextStep({ kind: 'sleep-one' }));
-  // I1: no judge verdict and his words not typed here: nothing is recorded, never a proposal.
-  if (flags.refuseIfProposed !== undefined && base.gate === 'proposed' && !flags.same) {
+  // I1: no judge verdict and an AGENT's quote not typed here: nothing is recorded, never a proposal.
+  // His own shell is no agent: it stores as before (waiting for his Tut), never refused (AC-A2).
+  if (flags.refuseIfProposed !== undefined && base.gate === 'proposed' && !flags.same && !(ownerProcess(ctx.env) && !bySleep)) {
     return refuse(learnNextStep({ kind: 'no-judge-unverified', cause: flags.refuseIfProposed || undefined }));
   }
 
@@ -891,7 +892,7 @@ export async function learnJudged(rawText: string, flags: LearnFlags, ctx: Learn
     if (bySleep && !sleepInProgress(ctx)) return refuse('--by sleep is for a sleep run: no sleep is in progress in this vault (`dreamcontext sleep start` holds it)');
     const g = writeGate((flags.quote ?? []).map(oneLine).filter(Boolean), ctx, { bySleep });
     if (bySleep && g.gate === 'proposed') return refuse(learnNextStep({ kind: 'sleep-one' }));
-    if (g.gate === 'proposed') {
+    if (g.gate === 'proposed' && !ownerProcess(ctx.env)) {
       // An agent's words not found here: today's path, beside it, waiting for his word under G1.
       return learn(rawText, { ...flags, new: flags.replaces ? undefined : true }, ctx);
     }
@@ -1092,7 +1093,10 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
     // Daralt (D2): an agent never edits or moves a member's rule; his shell (or his `run` card) does.
     const touchesMember = found.ref.scope === 'member' || flags.scope === 'member';
     if (touchesMember && !actor.owner) return refuse(MEMBER_EDIT_REFUSAL);
-    let quotes: RuleQuote[] | undefined;
+    // His shell: his --quote words are his own, typed there (no ledger turn); an agent's go through the gate below.
+    let quotes: RuleQuote[] | undefined = actor.owner && flags.by !== 'sleep' && (flags.quote ?? []).length
+      ? (flags.quote ?? []).map(oneLine).filter(Boolean).map((q) => ({ text: cleanQuote(redactSecrets(q)), turn: '', via: 'terminal', occasion: '' }))
+      : undefined;
     let headlineIn = flags.headline !== undefined ? oneLine(flags.headline) : undefined;
     const textIn = flags.text !== undefined ? oneLine(flags.text) : undefined;
     // A sleep run is held to the same gate from any process (5a).

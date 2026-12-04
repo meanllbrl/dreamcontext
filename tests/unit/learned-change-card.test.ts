@@ -14,6 +14,7 @@ import {
 } from '../../src/lib/rules-store.js';
 import { handleLearnedGet, handleLearnedRevert, wordDiff } from '../../src/server/routes/learned.js';
 import { changeMessage, learnedMessage } from '../../src/server/telegram/blocks.js';
+import { learnEdit } from '../../src/cli/commands/learn.js';
 import { parseViewBlock } from '../../dashboard/src/lib/chatViewSpec.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
 import { isGlobalTeamWrite } from '../../src/server/routes/global-team.js';
@@ -136,6 +137,18 @@ describe('POST revert/:eid', () => {
     expect(Object.keys(ROUTE_POLICY)).toContain('POST /api/learned/:id/revert/:eid');
     expect(isGlobalTeamWrite('/api/learned/k7m2q6xw4b/revert/abcdefghijk2', home)).toBe(true);
     expect(isGlobalTeamWrite('/api/learned/k7m2q6xw4b/revert/../x', home)).toBe(false);
+  });
+});
+
+describe('his shell keeps his words on an edit', () => {
+  it('learn edit --quote from his shell: the change card folds his words', async () => {
+    const { id } = seedEdit();
+    const r = learnEdit(id, { text: OLD, quote: ['eski haline dönsün'], why: 'he asked' }, { contextRoot: ctx, home, env: {}, now: new Date(), turns: [], gitEmail: 'gardener@example.com' });
+    expect(r.code).toBe(0);
+    const eid = /edited \w+ (\w{12})/.exec(r.lines[0]!)![1]!;
+    const out = res();
+    await handleLearnedGet(req(`/api/learned/${id}?eid=${eid}`), out, { id }, ctx);
+    expect((out.json.card as { change: { quote: { text: string } } }).change.quote.text).toBe('eski haline dönsün');
   });
 });
 

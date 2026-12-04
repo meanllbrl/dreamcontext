@@ -487,7 +487,6 @@
 }
 .chat-learnedcard-state[data-state='active'] { color: var(--color-success-ink); }
 .chat-learnedcard-state[data-state='proposed'] { color: var(--color-warning-ink); }
-.chat-learnedcard-scope,
 .chat-learnedcard-note,
 .chat-learnedcard-error {
   margin: 0;
@@ -495,7 +494,6 @@
   font-size: var(--font-size-xs);
   line-height: 1.5;
 }
-.chat-learnedcard-scope { color: var(--color-text-secondary); }
 .chat-learnedcard-note { color: var(--color-text-tertiary); overflow-wrap: anywhere; }
 .chat-learnedcard-error { color: var(--color-error-ink); }
 .chat-learnedcard-quote {
@@ -510,10 +508,6 @@
   line-height: 1.5;
   color: var(--color-text);
   overflow-wrap: anywhere;
-}
-.chat-learnedcard-date {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
 }
 .chat-learnedcard-foot {
   display: flex;
@@ -532,7 +526,7 @@
   padding: 0 var(--space-4);
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--color-text);
   overflow-wrap: anywhere;
 }
@@ -546,6 +540,7 @@
   line-height: 1.5;
   color: var(--color-text);
 }
+.chat-learnedcard-difflabel { padding: var(--space-1) var(--space-3); font-size: var(--font-size-xs); color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); }
 .chat-learnedcard-diffrow {
   display: flex;
   gap: var(--space-2);
@@ -557,7 +552,9 @@
 .chat-learnedcard-sign { font-weight: var(--font-weight-semibold); flex: none; }
 .chat-learnedcard-diffrow[data-side='from'] .chat-learnedcard-sign { color: var(--color-error-ink); }
 .chat-learnedcard-diffrow[data-side='to'] .chat-learnedcard-sign { color: var(--color-success-ink); }
-.chat-learnedcard-mark { color: inherit; border-radius: 2px; padding: 0 1px; }
+/* Before / After for a screen reader: the − / + signs and the colours are not read. */
+.chat-learnedcard-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.chat-learnedcard-mark { color: inherit; border-radius: var(--radius-sm); }
 .chat-learnedcard-diffrow[data-side='from'] .chat-learnedcard-mark { background: color-mix(in srgb, var(--color-error) 26%, transparent); }
 .chat-learnedcard-diffrow[data-side='to'] .chat-learnedcard-mark { background: color-mix(in srgb, var(--color-success) 26%, transparent); }
 /* His words, folded under the rule. */
