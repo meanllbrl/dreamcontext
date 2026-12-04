@@ -99,6 +99,7 @@ import { JOB_REFUSAL, TWIN_REFUSAL, learnNextStep, type NextStep } from '../../l
 import { deriveChanges, revertEdit, revertedEid, type RuleChange } from '../../lib/rules-store.js';
 import { inspectSleepLock, type SleepState } from '../../lib/sleep-consolidation.js';
 import { realPath } from '../../lib/real-path.js';
+import { fallbackShown } from '../../lib/rules-delivery.js';
 
 // ─── Context ────────────────────────────────────────────────────────────────
 
@@ -225,7 +226,10 @@ export function ownerLine(v: RuleView, replacedHeadline?: string, memberTitle?: 
       return `Kaydedildi: "${v.headline}" · ${where}${old} · yanlışsa "geri al" de`;
     }
     case 'proposed':
-      return `Önerildi: "${v.headline}" · onaylarsan geçerli olur`;
+      // D7: a replacement still waiting keeps the old rule in force until his Tut.
+      return v.replaces
+        ? `Önerildi: "${v.headline}" · eskisinin yerine geçecek, onaylarsan geçerli olur`
+        : `Önerildi: "${v.headline}" · onaylarsan geçerli olur`;
     case 'undone':
       return `Geri alınmış bir kural: "${v.headline}" · sözün eklendi, kural kapalı kalıyor`;
     case 'superseded':
@@ -1044,26 +1048,91 @@ export function learnDrop(id: string, ctx: LearnContext, quote?: string): LearnO
   } catch (e) { return storeFailure(e); }
 }
 
-export interface EditFlags { headline?: string; text?: string; says?: string; at?: string; doc?: string; when?: string; scope?: string; member?: string }
+export interface EditFlags {
+  headline?: string; text?: string; says?: string; at?: string; doc?: string; when?: string; scope?: string; member?: string;
+  /** The rule's base the editor read (`learn show` prints it); an agent must pass it. */
+  base?: string;
+  /** His words behind the change (repeatable); an agent must pass them. */
+  quote?: string[];
+  /** What his words add, one line; an agent must pass it. */
+  why?: string;
+  /** `sleep`: a sleep run improving a rule from his words. */
+  by?: string;
+}
+
+/** Trimmed, case-insensitive: a headline "differs" only when its words do (plan r5). */
+function sameHeadline(a: string, b: string): boolean {
+  return oneLine(a).toLocaleLowerCase('tr') === oneLine(b).toLocaleLowerCase('tr');
+}
+
+/**
+ * The edit receipt (D7): line 1 names the change's eid, line 2 the delivered form before and after,
+ * then the block that draws its change card.
+ */
+function editReceipt(ctx: LearnContext, before: RuleView, after: RuleView, eid: string, notice: string | null | undefined): LearnOutcome {
+  const waits = after.status === 'proposed' ? ' · hâlâ onayını bekliyor' : '';
+  const shown = sameHeadline(before.headline, after.headline) && before.text !== after.text
+    ? `Güncellendi: "${fallbackShown(after)}" · metni değişti${waits}`
+    : `Güncellendi: "${fallbackShown(before)}" → "${fallbackShown(after)}"${waits}`;
+  const lines = [`LEARNED ${after.id} edited ${after.scope} ${eid}`, shown];
+  if (notice) lines.push(notice);
+  lines.push(JSON.stringify({ type: 'learned', id: after.id, eid }));
+  return { code: 0, lines, id: after.id, status: after.status, scope: after.scope };
+}
 
 export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): LearnOutcome {
   try {
     const found = locateRule(ctx, id);
     if (!found) return refuse(`no rule ${id}`);
     if (flags.at !== undefined && !AT_TAGS.includes(flags.at as AtTag)) return refuse(`--at must be one of ${AT_TAGS.join(', ')}`);
+    if (flags.by !== undefined && flags.by !== 'sleep') return refuse('--by takes only "sleep"');
+    const bySleep = flags.by === 'sleep';
+    const actor = actorOf(ctx, bySleep ? 'sleep' : undefined);
+    const v = found.view;
+    // Daralt (D2): an agent never edits or moves a member's rule; his shell (or his `run` card) does.
+    const touchesMember = found.ref.scope === 'member' || flags.scope === 'member';
+    if (touchesMember && !actor.owner) return refuse(MEMBER_EDIT_REFUSAL);
+    let quotes: RuleQuote[] | undefined;
+    let headlineIn = flags.headline !== undefined ? oneLine(flags.headline) : undefined;
+    const textIn = flags.text !== undefined ? oneLine(flags.text) : undefined;
+    if (!actor.owner) {
+      // D5: an agent changes only the text and the headline, naming what it read, his words and why.
+      const his = (['says', 'when', 'at', 'doc', 'scope'] as const).filter((k) => flags[k] !== undefined);
+      if (his.length > 0) return refuse(learnNextStep({ kind: 'edit-his-field', rule: v, fields: his }));
+      const rawQuotes = (flags.quote ?? []).map(oneLine).filter(Boolean);
+      const missing = [
+        ...(flags.base ? [] : ['--base']),
+        ...(rawQuotes.length ? [] : ['--quote']),
+        ...(flags.why && oneLine(flags.why) ? [] : ['--why']),
+      ];
+      if (missing.length) return refuse(learnNextStep({ kind: 'edit-needs', rule: v, missing }));
+      if (textIn === undefined && headlineIn === undefined) return refuse('nothing to edit: pass --text (and --headline when it is over 60 characters)');
+      if (bySleep && !sleepInProgress(ctx)) return refuse('--by sleep is for a sleep run: no sleep is in progress in this vault (`dreamcontext sleep start` holds it)');
+      const g = writeGate(rawQuotes, ctx, { bySleep });
+      if (g.gate === 'proposed') return refuse(learnNextStep({ kind: bySleep ? 'edit-sleep-one' : 'edit-unverified', rule: v }));
+      quotes = g.quotes;
+      // 5b: the delivered form must carry the change.
+      if (textIn !== undefined && textIn.length > TEXT_LIMITS.headline && textIn !== v.text) {
+        if (headlineIn === undefined || sameHeadline(headlineIn, v.headline)) return refuse(learnNextStep({ kind: 'headline-needed', rule: v }));
+      }
+    }
+    // A short text is its own headline (reuses `headlineFrom`); a given headline wins.
+    if (headlineIn === undefined && textIn !== undefined && textIn.length <= TEXT_LIMITS.headline && textIn !== v.text) {
+      const derived = headlineFrom(textIn);
+      if (!sameHeadline(derived, v.headline)) headlineIn = derived;
+    }
     const edit: RuleEdit = {
-      headline: flags.headline !== undefined ? oneLine(flags.headline) : undefined,
-      text: flags.text !== undefined ? oneLine(flags.text) : undefined,
+      headline: headlineIn,
+      text: textIn,
       says: flags.says !== undefined ? flags.says.split('|').map(oneLine).filter(Boolean) : undefined,
       when: flags.when !== undefined ? oneLine(flags.when) : undefined,
       at_tag: flags.at as AtTag | undefined,
       doc: flags.doc !== undefined ? (ctx.contextRoot ? containedVaultFile(ctx.contextRoot, flags.doc).rel : undefined) : undefined,
+      ...(quotes ? { quotes } : {}),
+      ...(flags.why ? { why: oneLine(flags.why) } : {}),
+      ...(flags.base ? { base: flags.base } : {}),
     };
     if (flags.doc !== undefined && !ctx.contextRoot) return refuse('--doc names a file in a vault: run inside one');
-    const actor = actorOf(ctx);
-    // Daralt (D2): an agent never edits or moves a member's rule; his shell (or his `run` card) does.
-    const touchesMember = found.ref.scope === 'member' || flags.scope === 'member';
-    if (touchesMember && !actor.owner) return refuse(MEMBER_EDIT_REFUSAL);
     if (flags.member !== undefined && flags.scope !== 'member') return refuse('--member goes with --scope member');
     let r: StatusChange;
     if (flags.scope !== undefined && flags.scope !== found.ref.scope) {
@@ -1085,11 +1154,115 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
     } else if (found.ref.scope === 'member' && flags.member !== undefined && flags.member !== found.ref.member?.slug) {
       return refuse('a rule moves from one member to another only as a new rule on his words (`--replaces <id>`)');
     } else {
-      r = editRule(found.ref, id, edit, actor);
+      const e = editRule(found.ref, id, edit, actor);
+      if (!e.ok) return refuse(e.reason);
+      return e.eid ? editReceipt(ctx, v, e.rule, e.eid, e.notice) : receipt(ctx, e.rule, { notice: e.notice });
     }
     if (!r.ok) return refuse(r.reason);
     return receipt(ctx, r.rule, { notice: r.notice });
   } catch (e) { return storeFailure(e); }
+}
+
+// ─── log / tidy (plan kural-oneri-kok D7, D10) ──────────────────────────────
+
+function shownValue(v: unknown): string {
+  if (Array.isArray(v)) return v.length ? v.join(' | ') : '(none)';
+  return v === null || v === undefined || v === '' ? '(none)' : String(v);
+}
+
+/** One change as `learn log` prints it: a header, one `field: old → new` line per field, why, his words. */
+export function changeLines(c: RuleChange): string[] {
+  const head = c.op === 'revert' ? `revert of ${c.reverts}` : c.op;
+  const lines = [`  ${c.at.slice(0, 16).replace('T', ' ')}  ${head.padEnd(8)} ${c.eid}  by ${c.by}`];
+  for (const [k, d] of Object.entries(c.fields)) {
+    if (!d) continue;
+    lines.push(c.op === 'create' || (c.op === 'replace' && d.from === '')
+      ? `      ${k}: ${JSON.stringify(shownValue(d.to))}`
+      : `      ${k}: ${JSON.stringify(shownValue(d.from))} → ${JSON.stringify(shownValue(d.to))}`);
+  }
+  if (c.why) lines.push(`      why: ${c.why}`);
+  if (c.quote) lines.push(`      his words: "${c.quote}"`);
+  return lines;
+}
+
+/** `learn log <id>`: every change of a rule, newest first. */
+export function learnLog(id: string, ctx: LearnContext): LearnOutcome & { changes?: RuleChange[] } {
+  try {
+    const loc = locator(ctx);
+    const found = locateIn(loc, id, ctx.now);
+    if (!found) return refuse(`no rule ${id}`);
+    const changes = deriveChanges(found.rec, loc, ctx.now).reverse();
+    const lines = [`${id}  ${found.view.status}  ${found.ref.scope}  "${found.view.headline}"  base ${found.view.base}`];
+    for (const c of changes) lines.push(...changeLines(c));
+    return { code: 0, lines, id, status: found.view.status, scope: found.ref.scope, changes };
+  } catch (e) { return storeFailure(e); }
+}
+
+/** His clean-up word, beside the drop word (plan build note; his 4 Dec "bunu fixle"). */
+const CLEAN_WORD = /(?<![a-zçğıöşü])(temizle|temizleyelim|temizlik|fixle|düzelt|duzelt)(?![a-zçğıöşü])|\bclean (it )?up\b/iu;
+
+export interface TidyRow { id: string; scope: RuleScope; text: string; verdict: string; action: 'dropped' | 'would drop' | 'left'; why: string }
+
+/**
+ * `learn tidy` (D10): the pending proposals of this vault's project store and his `me` store, each
+ * read by the judge against the active rules and the other proposals (never itself). A sure job, or a
+ * sure same as an ACTIVE rule whose scope covers it, is dropped with why; everything else is left
+ * and listed. Active rules are never written. Without `dryRun`: his own shell, or his clean-up or drop
+ * word typed in this conversation (covering every proposal made before that turn).
+ */
+export async function learnTidy(ctx: LearnContext, opts: { dryRun?: boolean; quote?: string } = {}, judge: LearnJudgeFn | null = judgeRule): Promise<LearnOutcome & { rows?: TidyRow[] }> {
+  let before = Number.POSITIVE_INFINITY;
+  if (!opts.dryRun && !ownerProcess(ctx.env)) {
+    const how = 'tidy drops proposals only on his word: --quote "<his words>" from this chat where he asks to clean them ("temizle", "at", "fixle"), or run it from his own shell; `--dry-run` only lists';
+    const q = oneLine(opts.quote ?? '');
+    const keys = gateKeys(ctx);
+    if (!q || keys.length === 0) return refuse(how);
+    const hit = findQuoteTurn(q, ledger(ctx), keys);
+    if (!hit.turn || !hit.here) return refuse(how);
+    if (!DROP_WORD.test(hit.turn.own) && !CLEAN_WORD.test(hit.turn.own)) return refuse(how);
+    before = Date.parse(hit.turn.at);
+  }
+  if (!judge || !learnJudgeEnabled(ctx.env)) return refuse('learn tidy needs the rule judge, and it is off here: nothing was changed');
+  const refs = refsOf(ctx).filter((r) => r.scope === 'project' || r.scope === 'me');
+  const views: { ref: StoreRef; v: RuleView }[] = [];
+  for (const ref of refs) {
+    let all: RuleView[];
+    try { all = deriveAll(readStore(ref), ctx.now); } catch (e) { return storeFailure(e); }
+    for (const v of all) if ((v.status === 'active' || v.status === 'proposed') && !v.moved_to) views.push({ ref, v });
+  }
+  const rows: TidyRow[] = [];
+  const actor = actorOf(ctx);
+  for (const { ref, v } of views) {
+    if (v.status !== 'proposed') continue;
+    const words = v.sayings.map((s) => s.text).filter(Boolean);
+    const row: TidyRow = { id: v.id, scope: v.scope, text: v.text, verdict: '-', action: 'left', why: '' };
+    rows.push(row);
+    if (words.length === 0) { row.why = 'no words of his'; continue; }
+    if (Date.parse(v.created.at) >= before) { row.why = 'made after his word'; continue; }
+    const others = views.filter((o) => o.v.id !== v.id).map((o) => o.v);
+    const out = await judge({
+      words, text: v.text, scope: v.scope as 'me' | 'project',
+      rules: others.map((o) => ({ id: o.id, scope: o.scope, status: o.status as 'active' | 'proposed', text: o.text, says: o.says })),
+    });
+    if (!out.verdict) { row.verdict = 'no verdict'; row.why = out.cause ?? ''; continue; }
+    const vd = out.verdict;
+    row.verdict = `${vd.kind}${vd.id ? ` ${vd.id}` : ''}${vd.sure ? '' : ' (unsure)'}`;
+    let why = '';
+    if (vd.sure && vd.kind === 'job') why = `not a rule: ${vd.why || 'an instruction for that job'}`;
+    if (vd.sure && vd.kind === 'same') {
+      const t = others.find((o) => o.id === vd.id);
+      if (t && t.status === 'active' && (t.scope === v.scope || t.scope === 'me')) why = `already a rule: ${t.id}`;
+    }
+    if (!why) { row.why = vd.why; continue; }
+    row.why = why;
+    if (opts.dryRun) { row.action = 'would drop'; continue; }
+    const r = dropRule(ref, v.id, actor, { locate: locator(ctx), why });
+    if (r.ok) row.action = 'dropped';
+    else row.why = `${why} (not dropped: ${r.reason})`;
+  }
+  const lines = [opts.dryRun ? `TIDY dry run: ${rows.length} proposal(s), nothing written` : `TIDY ${rows.filter((r) => r.action === 'dropped').length} of ${rows.length} proposal(s) dropped`];
+  for (const r of rows) lines.push(`  ${r.id}  ${r.scope.padEnd(7)} ${r.verdict.padEnd(22)} ${r.action.padEnd(10)} "${r.text}"${r.why ? `  · ${r.why}` : ''}`);
+  return { code: 0, lines, rows };
 }
 
 // ─── list / show / stats / import / export ──────────────────────────────────
@@ -1279,6 +1452,7 @@ export function registerLearnCommand(program: Command): void {
       if (opts.json) { console.log(JSON.stringify(v, null, 2)); return; }
       for (const l of describe(v, ctx.contextRoot)) console.log(l);
       if (v.text !== v.headline) console.log(`  ${v.text}`);
+      console.log(`  base ${v.base}`);
       for (const s of v.sayings) console.log(`    ${s.at.slice(0, 10)}  "${s.text}"  (${s.via || 'no ledger turn'}, by ${s.by})`);
     });
 
@@ -1303,7 +1477,29 @@ export function registerLearnCommand(program: Command): void {
     .option('--doc <path>', 'New linked pattern')
     .option('--scope <scope>', 'Move to me, project or member (his shell only for a member rule)')
     .option('--member <slug>', 'With --scope member: the member whose store it moves to')
+    .option('--base <eid>', 'The rule\'s base you read (`learn show` prints it); an agent must pass it')
+    .option('--quote <words>', 'His words behind the change, verbatim (repeatable); an agent must pass them', collect, [])
+    .option('--why <line>', 'What his words add, one line; an agent must pass it')
+    .option('--by <who>', 'sleep (a sleep run improving a rule from his words)')
     .action((id: string, opts: EditFlags) => print(learnEdit(id, opts, liveContext())));
+
+  learnCmd
+    .command('log')
+    .argument('<id>', 'Rule id')
+    .description('Every change of a rule, newest first: old -> new, why and his words')
+    .option('--json', 'Machine-readable')
+    .action((id: string, opts: { json?: boolean }, cmd: { parent?: { opts(): { json?: boolean } } | null }) => {
+      const out = learnLog(id, liveContext());
+      if (wantsJson(opts, cmd) && out.code === 0) { console.log(JSON.stringify(out.changes ?? [], null, 2)); return; }
+      print(out);
+    });
+
+  learnCmd
+    .command('tidy')
+    .description('Drop the waiting proposals that are no rule (an instruction for a job) or already a rule; never touches active rules')
+    .option('--dry-run', 'Only list what it would drop')
+    .option('--quote <words>', 'His words in this chat asking to clean them (an agent must pass them)')
+    .action(async (opts: { dryRun?: boolean; quote?: string }) => print(await learnTidy(liveContext(), opts)));
 
   learnCmd
     .command('import')

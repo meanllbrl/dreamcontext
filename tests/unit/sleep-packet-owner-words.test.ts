@@ -75,6 +75,21 @@ describe('sleep packet: his words since the last sleep (C5)', () => {
     expect(b.turns[0]!.text).toMatch(/chars not shown/);
     expect(b.turns[0]!.text.endsWith('SON')).toBe(true);
   });
+
+  it('also the last 7 days\' turns no rule cites yet, so a rule said two sleeps apart stays reachable (D3)', () => {
+    const old = turn('raporlar tek sayfa olsun', '2026-11-01T09:00:00.000Z');
+    const citedOld = turn('bunu unutma: Opus kullan', '2026-11-02T09:00:00.000Z');
+    const tooOld = turn('eski bir söz', '2026-10-20T09:00:00.000Z');
+    const fresh = turn('yine söylüyorum raporlar tek sayfa', '2026-11-05T09:00:00.000Z');
+    writeStore(personalStoreRef(home), { version: 1, rules: [rec('Opus for helpers', citedOld.turn, '2026-11-02T10:00:00.000Z')] });
+    const b = ownerWordsBlock(ctx, '2026-11-04T00:00:00.000Z', { home, now: new Date('2026-11-06T00:00:00.000Z') });
+    const ids = b.turns.map((t) => t.turn);
+    expect(ids).toContain(old.turn);
+    expect(ids).toContain(fresh.turn);
+    expect(ids).not.toContain(citedOld.turn);
+    expect(ids).not.toContain(tooOld.turn);
+    expect(renderOwnerWords(b)[0]).toMatch(/last 7 days' turns no rule cites yet/);
+  });
 });
 
 describe('sleep done: learned this sleep (C5, C9)', () => {

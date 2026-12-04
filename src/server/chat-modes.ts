@@ -801,7 +801,7 @@ ${member ? '' : `- A text he approved that has not gone out yet (a message, a po
   (\`me\` only for how to work with him in general; a word about one product or project is \`project\`).
   ${LEARN_CORE}
   Never stricter than his words. Paste its
-  receipt card (\`{"type":"learned","id":"<id>"}\`; Telegram shows it with Geri al); never Claude's or Codex's own memory.
+  receipt card (\`{"type":"learned","id":"<id>"}\`, or the edit block with its \`"eid"\` whole; Telegram shows it with Geri al); never Claude's or Codex's own memory.
 ${member ? '' : `- A global agent (this Mac's; \`agents list\` marks it) is an AI Team member too: \`super team ask\`
   it, never a child or a sub-agent.
 - His correction of how a member works is its own rule: relay it in his words (\`super team ask <member> "…"\`;

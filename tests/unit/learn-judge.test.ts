@@ -88,14 +88,16 @@ describe('the judge turns a reminder into --same, whatever flag the agent chose 
     expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
   });
 
-  it('a gray same on a flagless call is refused with that rule in full, reminder first', async () => {
+  it('an unsure same on a flagless call records nothing and names that rule for a --same (I1)', async () => {
     const t1 = turn(LIVE_OWN);
     const id = seedLive([t1]);
     const t2 = turn('keep an eye on the release');
     const r = await learnJudged('Releases are watched', { scope: 'project', quote: ['keep an eye on the release'] }, ctx([t1, t2]), judging({ kind: 'same', id, sure: false, why: '' }));
     expect(r.code).toBe(1);
-    expect(r.lines[0]).toMatch(/^REFUSED: this reads like a rule already stored\. He reminded you of it/);
+    expect(r.lines[0]).toMatch(/^REFUSED: the rule judge is unsure: record nothing\. If he only said/);
     expect(r.lines.join('\n')).toContain(LIVE);
+    expect(r.lines.join('\n')).toContain(`--same ${id}`);
+    expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(1);
   });
 });
 
@@ -159,54 +161,94 @@ describe('the judge refuses a job instruction, a narrowing --replaces, and a sil
     expect(LEARN_CORE_SHORT).toContain('this job\'s things or a design note is the job\'s');
   });
 
-  it('job (gray): stored, but proposed and waiting for his word', async () => {
+  // I1 (owner 2026-12-04, "kural değil ki bu"): every unsure verdict writes nothing, whatever the flag.
+  const UNSURE: { name: string; flags: (id: string) => Record<string, unknown>; verdict: (id: string) => RuleVerdict; flag?: string }[] = [
+    { name: 'job, flagless', flags: () => ({}), verdict: () => ({ kind: 'job', id: '', sure: false, why: '' }) },
+    { name: 'new, --new', flags: () => ({ new: true }), verdict: () => ({ kind: 'new', id: '', sure: false, why: '' }) },
+    { name: 'same, --new', flags: () => ({ new: true }), verdict: (id) => ({ kind: 'same', id, sure: false, why: '' }) },
+    { name: 'same, --replaces <same id>', flags: (id) => ({ replaces: id }), verdict: (id) => ({ kind: 'same', id, sure: false, why: '' }), flag: '--replaces' },
+    { name: 'replaces, --replaces <same id>', flags: (id) => ({ replaces: id }), verdict: (id) => ({ kind: 'replaces', id, sure: false, why: '' }), flag: '--replaces' },
+    { name: 'replaces, flagless', flags: () => ({}), verdict: (id) => ({ kind: 'replaces', id, sure: false, why: '' }) },
+    { name: 'refines, flagless', flags: () => ({}), verdict: (id) => ({ kind: 'refines', id, sure: false, why: '' }) },
+    { name: 'job, no target', flags: () => ({ new: true }), verdict: () => ({ kind: 'job', id: '', sure: false, why: '' }) },
+  ];
+  for (const c of UNSURE) {
+    it(`unsure ${c.name}: no write, a final refusal${c.flag ? ` that never repeats ${c.flag}` : ''}`, async () => {
+      const t1 = turn(LIVE_OWN);
+      const id = seedLive([t1]);
+      const own = 'build this screen as an app';
+      const t2 = turn(own);
+      const r = await learnJudged('Screens are built as apps', { scope: 'project', quote: [own], ...c.flags(id) }, ctx([t1, t2]), judging(c.verdict(id)));
+      expect(r.code, r.lines.join('\n')).toBe(1);
+      expect(r.lines[0]).toMatch(/unsure/);
+      if (c.flag) expect(r.lines.join('\n')).not.toContain(`${c.flag} ${id}`);
+      expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(1);
+      expect(rule(id).status).toBe('active');
+      expect(rule(id).sayings).toHaveLength(1);
+    });
+  }
+
+  it('the synchronous core still holds an unverified agent quote under G1 (only the judged CLI path refuses it)', () => {
     const t1 = turn('build this screen as an app');
-    const r = await learnJudged('Screens are built as apps', { scope: 'project', quote: ['build this screen as an app'] }, ctx([t1]), judging({ kind: 'job', id: '', sure: false, why: '' }));
+    const r = learn('Screens are built as apps', { scope: 'project', quote: ['build this screen as an app'] }, ctx([t1], {}));
     expect(r.code, r.lines.join('\n')).toBe(0);
-    expect(r.status).toBe('proposed');
-    expect(r.lines.join('\n')).toMatch(/Proposed, not in force: .*waits for his "tut"/);
+    expect(rule(r.id!).status).toBe('proposed');
   });
 
-  it('a gray hold lasts: a re-run or a later --same never puts it in force, only his keep (review r1)', async () => {
-    const own = 'build this screen as an app';
-    const t1 = turn(own);
-    const first = await learnJudged('Screens are built as apps', { scope: 'project', quote: [own] }, ctx([t1]), judging({ kind: 'job', id: '', sure: false, why: '' }));
-    expect(first.status).toBe('proposed');
-    const id = first.id!;
-    // The identical call again: the judge now sees the stored twin and says same.
-    const again = await learnJudged('Screens are built as apps', { scope: 'project', quote: [own] }, ctx([t1]), judging({ kind: 'same', id, sure: true, why: '' }));
-    expect(again.code, again.lines.join('\n')).toBe(0);
-    expect(rule(id).status).toBe('proposed');
-    expect(again.lines.join('\n')).not.toContain('zaten vardı');
-    // His words on another occasion, merged by the judge: his words join it, it still waits for his keep.
-    const other = 'screens of this kind are apps, I said it before';
-    const t2 = turn(other);
-    const later = await learnJudged('Screens of this kind are apps', { scope: 'project', quote: [other] }, ctx([t1, t2]), judging({ kind: 'same', id, sure: true, why: '' }));
-    expect(later.code, later.lines.join('\n')).toBe(0);
-    expect(rule(id).status).toBe('proposed');
-    expect(rule(id).sayings.map((s) => s.text)).toContain(other);
+  it('no verdict and his words not found here: nothing recorded (I1)', async () => {
+    const r = await learnJudged('Reports open with the number', { scope: 'project', quote: ['from now on reports open with the number'] }, ctx([]), async () => ({ verdict: null, cause: 'timeout', usd: 0, ms: 1 }));
+    expect(r.code).toBe(1);
+    expect(r.lines[0]).toMatch(/did not answer \(timeout\) and his words were not found in this conversation: nothing recorded/);
+    expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
+    const off = await learnJudged('Reports open with the number', { scope: 'project', quote: ['from now on reports open with the number'] }, ctx([], { ...ENV, DREAMCONTEXT_LEARN_JUDGE: '0' }));
+    expect(off.code).toBe(1);
+    expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
   });
 
-  it('a gray --replaces leaves the old rule in force until his card (review r1)', async () => {
-    const t1 = turn(LIVE_OWN);
-    const id = seedLive([t1]);
-    const remind = 'not one finished job stays off live, this is about the new pages';
-    const t2 = turn(remind);
-    const r = await learnJudged('On the new pages finished work is followed until live', { scope: 'project', replaces: id, quote: [remind] }, ctx([t1, t2]), judging({ kind: 'same', id, sure: false, why: '' }));
-    expect(r.code, r.lines.join('\n')).toBe(0);
-    expect(r.status).toBe('proposed');
-    expect(rule(id).status).toBe('active');
-    expect(r.lines.join('\n')).toContain(`The rule it replaces (${id}) stays in force until his card keeps this one.`);
-  });
-
-  it('narrower + --replaces of that rule: refused, the old rule untouched', async () => {
+  it('refines a same-scope rule: nothing stored, the printed step is learn edit with its base (D4)', async () => {
     const t1 = turn(LIVE_OWN);
     const id = seedLive([t1]);
     const t2 = turn('funnels too: follow them until live');
-    const r = await learnJudged('Funnels are followed until live', { scope: 'project', replaces: id, quote: ['funnels too: follow them until live'] }, ctx([t1, t2]), judging({ kind: 'narrower', id, sure: true, why: '' }));
+    const r = await learnJudged('Funnels are followed until live', { scope: 'project', replaces: id, quote: ['funnels too: follow them until live'] }, ctx([t1, t2]), judging({ kind: 'refines', id, sure: true, why: '' }));
     expect(r.code).toBe(1);
-    expect(r.lines[0]).toMatch(/only narrows .*never --replaces it/);
+    expect(r.lines[0]).toContain(`dreamcontext learn edit ${id} --base ${rule(id).base}`);
     expect(rule(id).status).toBe('active');
+    expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(1);
+  });
+
+  it('refines his me rule from a project call: rides beside as a project rule; a --replaces of it is refused', async () => {
+    const own = 'always show designs as mockups';
+    const t1 = turn(own);
+    const me = learn('Designs are shown as mockups', { scope: 'me', quote: [own] }, ctx([t1]));
+    const words = 'in this project the mockups are drawn at phone width';
+    const t2 = turn(words);
+    const no = await learnJudged('Mockups drawn at phone width', { scope: 'project', replaces: me.id, quote: [words] }, ctx([t1, t2]), judging({ kind: 'refines', id: me.id!, sure: true, why: '' }));
+    expect(no.code).toBe(1);
+    expect(no.lines[0]).toMatch(/never --replaces it/);
+    const ok = await learnJudged('Mockups drawn at phone width', { scope: 'project', quote: [words] }, ctx([t1, t2]), judging({ kind: 'refines', id: me.id!, sure: true, why: '' }));
+    expect(ok.code, ok.lines.join('\n')).toBe(0);
+    expect(ok.scope).toBe('project');
+    expect(ok.lines.join('\n')).not.toContain('learn edit');
+  });
+
+  it('the old narrower verdict is read as refines', () => {
+    expect(parseVerdict('{"verdict":"narrower","id":"aaaaaaaaa1","sure":true,"why":""}', new Set(['aaaaaaaaa1']))?.kind).toBe('refines');
+  });
+
+  it('a question is refused before the judge; a rhetorical correction is not a question text', async () => {
+    let calls = 0;
+    const spy: LearnJudgeFn = async () => { calls += 1; return { verdict: null, usd: 0, ms: 0 }; };
+    const t1 = turn('these tests take 10% right?');
+    for (const text of ['Tests take ten percent?', 'Tests take ten percent？ ', 'Is this the agent\'s job?"']) {
+      const r = await learnJudged(text, { scope: 'project', quote: ['these tests take 10% right?'] }, ctx([t1]), spy);
+      expect(r.code).toBe(1);
+      expect(r.lines[0]).toMatch(/a question he asks is never a rule/);
+    }
+    expect(calls).toBe(0);
+    const t2 = turn('Her zaman Türkçe yaz');
+    const ok = learn('Her zaman Türkçe yaz', { scope: 'me', quote: ['Her zaman Türkçe yaz'] }, ctx([t2]));
+    expect(ok.code, ok.lines.join('\n')).toBe(0);
+    expect(ok.status).toBe('active');
   });
 
   it('replaces (sure) on a flagless call: refused, naming --replaces <id>', async () => {
@@ -258,15 +300,18 @@ describe('the judge refuses a job instruction, a narrowing --replaces, and a sil
 
 describe('applyVerdict is the one mapping', () => {
   const views = [{ id: 'aaaaaaaaa1', scope: 'project', text: 'x', status: 'active' } as RuleView];
-  it('new with a --replaces is gray (proposed), new without one passes', () => {
+  it('new on a --replaces the judge finds unrelated is refused; new without one passes', () => {
     const a = applyVerdict({ scope: 'project', replaces: 'aaaaaaaaa1' }, { kind: 'new', id: '', sure: true, why: '' }, views);
-    expect('flags' in a && a.flags.proposedWhy).toMatch(/unrelated/);
+    expect('refuse' in a && a.refuse.lines[0]).toMatch(/unrelated/);
     const b = applyVerdict({ scope: 'project' }, { kind: 'new', id: '', sure: true, why: '' }, views);
-    expect('flags' in b && b.flags.proposedWhy).toBeFalsy();
+    expect('flags' in b).toBe(true);
   });
-  it('narrower without --replaces is a new rule beside it', () => {
-    const a = applyVerdict({ scope: 'project' }, { kind: 'narrower', id: 'aaaaaaaaa1', sure: true, why: '' }, views);
-    expect('flags' in a && !a.flags.replaces && !a.flags.same).toBe(true);
+  it('refines a same-scope rule is the improve step; refines a broader rule rides beside as --new', () => {
+    const a = applyVerdict({ scope: 'project' }, { kind: 'refines', id: 'aaaaaaaaa1', sure: true, why: '' }, views);
+    expect('refine' in a && a.refine.id).toBe('aaaaaaaaa1');
+    const me = [{ id: 'bbbbbbbbb2', scope: 'me', text: 'y', status: 'active' } as RuleView];
+    const b = applyVerdict({ scope: 'project' }, { kind: 'refines', id: 'bbbbbbbbb2', sure: true, why: '' }, me);
+    expect('flags' in b && b.flags.new).toBe(true);
   });
 });
 

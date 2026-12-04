@@ -92,6 +92,9 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
 
 /** Ledgered to the reference file, under the same heading the full text has (it IS the full text). */
 export const TO_REFERENCE: readonly string[] = [
+  // Plan kural-oneri-kok D11 (4 Dec): the refine and question lines ride the reference a lean child reads.
+  "his word adds a detail to a rule you hav",
+  "a question he asks is never a rule.",
   "on telegram a link to a local picture, v",
   "use it.",
   "test: delete the block and keep the pros",
