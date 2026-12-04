@@ -4854,8 +4854,9 @@ interface EndResult { child: string; ended: boolean; reason?: string; message?: 
  * ended: its card goes, its open queue items close, a done `ended` item records who, when and its
  * last brief. Closing the tab alone only drains: a running turn goes on for up to
  * CLOSE_LINGER_MS (field 2026-10-31: "ended" twice while the child kept editing its worktree).
- * A forced end also stops a child whose window never answered (its tab stays, showing the
- * exit). A child with no process is only recorded (a dormant tab of it is closed by the window when the
+ * A child whose window never answers (a socket the page abandoned, field 2026-12-04) is ended
+ * without it when it is idle, or forced: the chat process drains itself (agent-chat.ts
+ * `endUnanswered`) and its tab, if any, stays showing the exit. A child with no process is only recorded (a dormant tab of it is closed by the window when the
  * record arrives).
  */
 async function endChild(c: SuperCaller, sid: string, force: boolean): Promise<EndResult> {
