@@ -526,7 +526,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       `  ${LEARN_CORE}`,
       // rev 44 (2026-11-13, ogrenme-dongusu W2 L3): the receipt is its card; Telegram draws it with Geri al.
       '  Never stricter than his words. Paste its',
-      "  receipt card (`{\"type\":\"learned\",\"id\":\"<id>\"}`; Telegram shows it with Geri al); never Claude's or Codex's own memory.",
+      "  receipt card (`{\"type\":\"learned\",\"id\":\"<id>\"}`, or the edit block with its `\"eid\"` whole; Telegram shows it with Geri al); never Claude's or Codex's own memory.",
       '- A global agent (this Mac\'s; `agents list` marks it) is an AI Team member too: `super team ask`',
       '  it, never a child or a sub-agent.',
       // 2026-11-21 (global-uye-ogrenme D7/D8): a correction of a member is relayed, never amended into a global one.
