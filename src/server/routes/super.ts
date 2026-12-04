@@ -2579,7 +2579,7 @@ async function askMainSuper(c: SuperCaller, res: ServerResponse, spec: SuperAskS
  * word keeps waiting for it on his card). A child's question, a permission or a card only he can
  * act on is his: refused with where it waits.
  */
-async function answerMemberMirror(c: SuperCaller, res: ServerResponse, mirror: SuperQueueItem, text: string): Promise<void> {
+async function answerMemberMirror(c: SuperCaller, res: ServerResponse, mirror: SuperQueueItem, text: string, after: string | null): Promise<void> {
   if (mirror.state === 'done') { refuse(res, 409, 'already_done', 'that question is already answered'); return; }
   if (mirror.of !== 'ask' || !mirror.member || !mirror.answers) {
     refuse(res, 409, 'owner_only', 'only the owner answers this one (a child\'s question, a permission or a card only he can act on): it waits on his bar (a permission or a card only he can act on is also on Telegram while he is away; the question of a job never is). Tell him in one line which member waits and why');
@@ -2587,6 +2587,21 @@ async function answerMemberMirror(c: SuperCaller, res: ServerResponse, mirror: S
   }
   const root = c.who.contextRoot;
   const memberId = superIdOfMember(mirror.member);
+  // `--after` needs the job of the member's ask: its request from main, and main's team job of it.
+  let link: { child: string; team: string; request: string } | null = null;
+  if (after !== null) {
+    let request = '';
+    try {
+      const ms = await readSuperState(root, memberId, superSanitizeOpts());
+      const ask = ms.queue.find((q) => q.id === mirror.answers && q.kind === 'ask');
+      request = ask?.workOrigin?.startsWith('main:') ? ask.workOrigin.slice('main:'.length) : '';
+    } catch { request = ''; }
+    const job = request ? c.state.team.find((j) => j.member === mirror.member && j.request === request) : undefined;
+    if (!job) { refuse(res, 409, 'not_your_job', '--after links a child to a job you gave this member; this question is not about one. Answer without --after and tell it the result yourself when it comes'); return; }
+    const child = afterChildRefusal(c, res, after);
+    if (!child) return;
+    link = { child, team: job.id, request };
+  }
   let replied = false;
   await writeSuper(root, memberId, (s) => {
     const ask = s.queue.find((q) => q.id === mirror.answers && q.kind === 'ask' && q.state !== 'done');
@@ -2595,15 +2610,47 @@ async function answerMemberMirror(c: SuperCaller, res: ServerResponse, mirror: S
     s.queue.push({
       id: newQueueId(), sessionId: s.session, kind: 'reply', state: 'pending', createdAt: Date.now(),
       text: text.slice(0, MAX_REQUEST_TEXT), answers: ask.id, ...(ask.workOrigin && ask.workOrigin !== 'owner' ? { workOrigin: ask.workOrigin } : {}),
+      ...(link ? { promise: 'after' as const } : {}),
     });
+    if (link) markAwaitsMain(s, link.request);
     replied = true;
   });
   if (!replied) { refuse(res, 409, 'already_done', 'the member\'s question is already closed'); return; }
   // Answered inside its window: it never rings on any surface (K9).
   superAnsweredFirst(mirror.id, mirror.answers);
-  await writeSuper(root, c.superId, (s) => { const q = s.queue.find((x) => x.id === mirror.id); if (q) q.state = 'done'; });
+  await writeSuper(root, c.superId, (s) => {
+    const q = s.queue.find((x) => x.id === mirror.id); if (q) q.state = 'done';
+    if (link) linkChildReport(s, link.child, { member: mirror.member as string, request: link.request, team: link.team, at: Date.now() });
+  });
   void pumpSuper(root, memberId);
-  ok(res, { item: mirror.id, answered: true, member: mirror.member });
+  ok(res, { item: mirror.id, answered: true, member: mirror.member, ...(link ? { after: link.child } : {}) });
+}
+
+/**
+ * `team answer --after <child>` (uye-bekleme-haber, owner 2026-12-05): the child whose result the
+ * answer promises. One of main's own children that still runs, and not already promised to
+ * another job; else refused (the answer is not sent), and null.
+ */
+function afterChildRefusal(c: SuperCaller, res: ServerResponse, after: string): string | null {
+  const ch = after ? c.state.children[after] : undefined;
+  if (!after || !ch || after === c.state.session) { refuse(res, 404, 'unknown_child', `--after names one of your children (\`dreamcontext super state\`); nothing was sent`); return null; }
+  if (ch.endedAt !== undefined || ch.row === 'done' || ch.row === 'stuck') {
+    refuse(res, 409, 'child_finished', 'that child already finished: put its result in the answer itself (`super read <child>`), without --after; nothing was sent');
+    return null;
+  }
+  if (ch.reportTo) { refuse(res, 409, 'already_linked', `that child's result is already promised to ${ch.reportTo.member}'s job; nothing was sent`); return null; }
+  return after;
+}
+
+/** The member's request waits on main's child from now (its turn ending is no stall). */
+function markAwaitsMain(s: SuperState, request: string): void {
+  const req = s.queue.find((q) => q.id === request && q.kind === 'request' && q.state !== 'done');
+  if (req) req.awaitsMain = Date.now();
+}
+
+function linkChildReport(s: SuperState, child: string, to: { member: string; request: string; team: string; at: number }): void {
+  const ch = s.children[child];
+  if (ch && !ch.reportTo) ch.reportTo = to;
 }
 
 /** Verbs only the project's own Super may run, and verbs only a member's Super may run. */
@@ -2686,28 +2733,38 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     // A member's question to the OWNER, mirrored into this queue (owner 2026-11-10): the Super may
     // answer it like a child's, as its own words; what only he decides stays his.
+    // `--after <child>`: the child of yours whose result this answer promises (uye-bekleme-haber).
+    const after = b.after === undefined || b.after === null || b.after === '' ? null : (str(b.after) ?? '');
     const mirror = c.state.queue.find((q) => q.id === id && q.kind === 'member');
-    if (mirror) { await answerMemberMirror(c, res, mirror, text); return; }
+    if (mirror) { await answerMemberMirror(c, res, mirror, text, after); return; }
     const item = c.state.queue.find((q) => q.id === id && q.kind === 'question' && !!q.team && !!q.answers);
     const job = item ? c.state.team.find((j) => j.id === item.team && !!j.request) : undefined;
     if (!item || !job) { refuse(res, 404, 'unknown_item', 'no member question with that id waits in your queue'); return; }
     if (item.state === 'done') { refuse(res, 409, 'already_done', 'that question is already answered'); return; }
+    const child = after === null ? null : afterChildRefusal(c, res, after);
+    if (after !== null && !child) return;
     const root = c.who.contextRoot;
     const memberId = superIdOfMember(job.member);
+    const request = job.request as string;
     let replied = false;
     // The reply goes to the MEMBER's queue (never a user message there); main's question closes.
     await writeSuper(root, memberId, (s) => {
       if (!s.session) return;
       s.queue.push({
         id: newQueueId(), sessionId: s.session, kind: 'reply', state: 'pending', createdAt: Date.now(),
-        text: text.slice(0, MAX_REQUEST_TEXT), answers: item.answers as string, workOrigin: `main:${job.request}`,
+        text: text.slice(0, MAX_REQUEST_TEXT), answers: item.answers as string, workOrigin: `main:${request}`,
+        ...(child ? { promise: 'after' as const } : {}),
       });
+      if (child) markAwaitsMain(s, request);
       replied = true;
     });
     if (!replied) { refuse(res, 409, 'member_gone', 'that member has no Super record any more'); return; }
-    await writeSuper(root, c.superId, (s) => { const q = s.queue.find((x) => x.id === id); if (q) q.state = 'done'; });
+    await writeSuper(root, c.superId, (s) => {
+      const q = s.queue.find((x) => x.id === id); if (q) q.state = 'done';
+      if (child) linkChildReport(s, child, { member: job.member, request, team: job.id, at: Date.now() });
+    });
     void pumpSuper(root, memberId);
-    ok(res, { item: id, answered: true, member: job.member });
+    ok(res, { item: id, answered: true, member: job.member, ...(child ? { after: child } : {}) });
   },
   state: async (c, _b, res) => {
     const root = c.who.contextRoot;

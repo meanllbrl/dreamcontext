@@ -2158,7 +2158,12 @@ export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[]): 
 /** Beside a `done` whose child still has background shells open (owner 2026-12-03). */
 export const BACKGROUND_DONE_LINE = 'background=N on event=done: its turn ended with its last reply and N background shells it started are still open (listed under it). The done is real: act on its reply now. Whatever those shells still produce is NOT in that reply; if it wakes the child, you get a new event when that turn ends. Ending it with `dreamcontext super end` closes them.';
 /** Added to a batch that carries a team job's item (`super team ask`): no child, no row. */
-export const TEAM_LINE = `An item whose own server line says team=<job> is a job you gave an AI Team member with \`dreamcontext super team ask\`, not a child: it has no row to set and nothing to send it, and \`dreamcontext super state\` shows it. event=question on a line WITHOUT from=member-super means the member's run stopped to ask the owner and waits on his answer on that member's card, where only he can give it: tell him in one sentence which member asks what (${OWNER_VOICE}); this is an exception to the no-text rule. event=question on a line WITH from=member-super is that member's own Super asking YOU about the job you gave it, never the owner's: answer it with \`dreamcontext super team answer <item> "<answer>"\`, or, when only the owner can say, ask him with your own \`super ask\`; never tell him the member asks and never forward it. event=answer is an answer of a job that has not ended, or a late one: it goes on, so say what it said and that it still works when status=running; a later event never repeats it. followup=owner means the owner himself wrote to that member on its card: stay silent unless it changes something you run. event=done carries the member's Answer (\`dreamcontext super read <team-id>\` gives it whole when it is cut): use it; when the owner waits on it (awaited=owner), relay it in 1-2 sentences and say which member answered. Never give the same job to a child or the member again.`;
+/** A result promised to a member is kept by the server, never by memory (uye-bekleme-haber, owner
+ *  2026-12-05: Micheal waited 1-2 h for "bitince deploy sonucunu bu işe yeni mesajla vereceğim"). */
+export const PROMISE_RULE = 'When your answer says a child of yours is doing that part and its result comes later, link it: `super team answer <item> "<answer>" --after <child>`; the server sends that child\'s last reply to the member\'s job when it ends, and the member is not nudged meanwhile. Never promise a later message without it: nothing else carries it.';
+/** Beside a linked child's done, stuck or gone: what already went to the member. */
+export const PROMISED_LINE = 'Its last reply already went to <member>\'s job by itself (your `--after` promise): do not relay it again; give that member more only when it needs more (`super team ask`).';
+export const TEAM_LINE = `An item whose own server line says team=<job> is a job you gave an AI Team member with \`dreamcontext super team ask\`, not a child: it has no row to set and nothing to send it, and \`dreamcontext super state\` shows it. event=question on a line WITHOUT from=member-super means the member's run stopped to ask the owner and waits on his answer on that member's card, where only he can give it: tell him in one sentence which member asks what (${OWNER_VOICE}); this is an exception to the no-text rule. event=question on a line WITH from=member-super is that member's own Super asking YOU about the job you gave it, never the owner's: answer it with \`dreamcontext super team answer <item> "<answer>"\`, or, when only the owner can say, ask him with your own \`super ask\`; never tell him the member asks and never forward it. ${PROMISE_RULE} event=answer is an answer of a job that has not ended, or a late one: it goes on, so say what it said and that it still works when status=running; a later event never repeats it. followup=owner means the owner himself wrote to that member on its card: stay silent unless it changes something you run. event=done carries the member's Answer (\`dreamcontext super read <team-id>\` gives it whole when it is cut): use it; when the owner waits on it (awaited=owner), relay it in 1-2 sentences and say which member answered. Never give the same job to a child or the member again.`;
 
 /** Added to a batch that carries an `owner` item: a child stopped on something only he can do. */
 export const OWNER_WAIT_LINE = `An item whose own server line says event=owner is a child that stopped on something ONLY the owner can do (wait=run: a command he must run himself, such as a browser sign-in; wait=secret: a key he must type into its card; wait=checklist: steps in another app). It is NOT done and will not move until he acts; it is already first on his Waiting on you list, with a button that opens its card. Tell him now, in one or two sentences, which job needs him and what to do (${OWNER_VOICE}); this is an exception to the no-text rule. Never do it for him, and never steer the child to work around it: his answer reaches the child by itself and it goes on. Only when he tells you he did it another way: close it with \`dreamcontext super queue done <item>\`, then tell the child.`;
@@ -2460,7 +2465,11 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   if (item.kind === 'question' && item.direct) head += ' shown=owner';
   const perm = item.kind === 'permission' ? permissionStillAsked(item) : null;
   if (perm && /^[A-Za-z0-9_.:-]{1,120}$/.test(perm.requestId)) head += ` request=${perm.requestId} tool=${/^[A-Za-z0-9_.:-]{1,80}$/.test(perm.toolName) ? perm.toolName : 'tool'}`;
+  // Its result was promised to a member's job (`team answer --after`): the server sends it there.
+  const promisedTo = (item.kind === 'done' || item.kind === 'stuck' || item.kind === 'gone') ? ch?.reportTo : undefined;
+  if (promisedTo) head += ` promised=${promisedTo.member} for-job=${promisedTo.team}`;
   const lines = [head];
+  if (promisedTo) lines.push(PROMISED_LINE.replace('<member>', promisedTo.member));
   const brief = ch?.brief || (e ? chatTopic(e) : '');
   if (brief) lines.push(wrapUntrusted(vault, `Brief: ${brief}`));
   if (item.kind === 'owner' && item.ownerText) lines.push(wrapUntrusted(vault, `Waits on the owner for: ${item.ownerText}`));
@@ -2581,9 +2590,18 @@ function requestItemLines(vault: string, item: SuperQueueItem): string[] {
       wrapUntrusted(vault, `${REQUEST_FROM}, cancelled: ${item.text ?? ''}`),
     ];
   }
+  if (item.kind === 'reply' && item.promise === 'result') {
+    const req = item.workOrigin?.startsWith('main:') ? item.workOrigin.slice(5) : '';
+    // `event=reply ... from=super` and the `<REQUEST_FROM>: ` fence keep the member's stage drawing
+    // it as the Super Agent's block (superHandover.ts superRequestOf), with no screen change.
+    return [
+      `- item=${item.id} event=reply promise=result request=${req} from=super`,
+      wrapUntrusted(vault, `${REQUEST_FROM}: ${item.text ?? ''}`),
+    ];
+  }
   if (item.kind === 'reply') {
     return [
-      `- item=${item.id} event=reply${item.answers ? ` answers=${item.answers}` : ''} from=super`,
+      `- item=${item.id} event=reply${item.answers ? ` answers=${item.answers}` : ''} from=super${item.promise === 'after' ? ' after=child' : ''}`,
       wrapUntrusted(vault, `${REQUEST_FROM}, the answer to your question: ${item.text ?? ''}`),
     ];
   }
@@ -2599,6 +2617,10 @@ function requestItemLines(vault: string, item: SuperQueueItem): string[] {
 export const REQUEST_LAST_LINE = `This is work the Super Agent gave you (main Super), not the owner's: it is shown on your stage as "${REQUEST_FROM}". Do it through your children when it is real work (\`super delegate --for <item>\`, passing any model= and effort= above to them; at most two at once, more wait in your pool), and answer in text as you go. A question about it goes to the Super Agent (\`super ask --for <item>\`), never the owner. When it is finished, close it: \`dreamcontext super team done <item> "<the result in a few lines>"\`.`;
 export const CANCEL_LAST_LINE = `The Super Agent cancelled that request: it is closed. Stop its work now (\`super end\` each child you opened for it), start nothing more for it and do not \`team done\` it. When something it did matters to the Super Agent (a change already made, a send already gone), tell it with \`super team tell "<what>"\`.`;
 export const REPLY_LAST_LINE = `The Super Agent answered your question about its request. Go on with that request (its item is named in your question), and close it with \`dreamcontext super team done <item> "<result>"\` when it is finished.`;
+/** A reply whose part a child of the Super Agent still does (`team answer --after`, uye-bekleme-haber). */
+export const REPLY_AFTER_LINE = `The Super Agent answered your question about its request, and one of its own children is doing that part now (after=child). Its result comes to you here by itself, as a promise=result turn, when that child ends: do what you can without it, then end your turn. Record nothing and ask nothing to wait for it; you are not nudged while it works. Close the request with \`dreamcontext super team done <item> "<result>"\` only once it is finished.`;
+/** The promised result itself: the child the Super Agent linked ended. */
+export const REPLY_RESULT_LINE = `This is the result the Super Agent promised you about its request (request= above): its child ended and the server sent its last reply, which may report a failure. Go on with that request from here, and close it with \`dreamcontext super team done <request> "<result>"\` when it is finished; when the part failed and you need something only the Super Agent can do, ask it with \`super ask --for <request>\`.`;
 /** A reply to a question the member put to the OWNER (`super team answer` on its mirror). */
 export const REPLY_OWNER_ASK_LINE = `The Super Agent answered the question you asked the owner, from what he already told it: these are the Super Agent's words, not his. Go on when that settles it; when your instructions need HIS own word (an approval only he gives), ask him again with \`super ask\`.`;
 
@@ -2614,7 +2636,7 @@ export function superEventText(contextRoot: string, state: SuperState, item: Sup
   }
   if (item.kind === 'request' || item.kind === 'reply') {
     // A request turn shows the full text framed (exempt from the one-line BATCH_LAST_LINE rule).
-    return [`[super events] batch=${batch} items=1`, ...requestItemLines(vault, item), item.kind === 'request' ? REQUEST_LAST_LINE : item.cancels ? CANCEL_LAST_LINE : isMainWork(item.workOrigin) ? REPLY_LAST_LINE : item.workOrigin === 'owner' ? REPLY_FROM_OWNER_LINE : REPLY_OWNER_ASK_LINE].join('\n');
+    return [`[super events] batch=${batch} items=1`, ...requestItemLines(vault, item), item.kind === 'request' ? REQUEST_LAST_LINE : item.cancels ? CANCEL_LAST_LINE : item.promise === 'result' ? REPLY_RESULT_LINE : item.promise === 'after' ? REPLY_AFTER_LINE : isMainWork(item.workOrigin) ? REPLY_LAST_LINE : item.workOrigin === 'owner' ? REPLY_FROM_OWNER_LINE : REPLY_OWNER_ASK_LINE].join('\n');
   }
   if (item.kind === 'handover') {
     const ids = Object.keys(state.children);
@@ -3817,9 +3839,17 @@ export function notStalledReason(s: SuperState, e: ChatEntry | null, now = Date.
   if (s.queue.some((q) => q.kind === 'schedule' && q.state !== 'done')) return 'a schedule of its own is pending';
   const origin = memberTurnOrigin(s.session);
   if (!isMainWork(origin)) return 'a reply to the owner';
-  if (!jobOfTurn(s, origin, now)) return 'it handed back its answer';
+  const job = jobOfTurn(s, origin, now);
+  if (!job) return 'it handed back its answer';
+  // Main promised it a child's result (`team answer --after`): it waits on main, not stalled. The
+  // server sends that result when the child ends; past AWAITS_MAIN_MAX_MS the hold lapses.
+  if (job.awaitsMain !== undefined && now - job.awaitsMain < AWAITS_MAIN_MAX_MS) return "a child of the Super Agent's does its part";
   return null;
 }
+
+/** How long a promised child result holds a member's nudge (uye-bekleme-haber): a child stuck or
+ *  gone sends its result too, so this is only the floor for a promise lost on the way. */
+export const AWAITS_MAIN_MAX_MS = 4 * 60 * 60_000;
 
 /**
  * The job of main's that a member's ended turn worked on, or null when it handed that job back
@@ -4297,9 +4327,13 @@ async function pumpOnce(key: string): Promise<void> {
     const fresh = solo && items[0].kind === 'fresh';
     // Every turn that carried the agenda lines marks them told: a batch, a recap, a handover.
     const toldPad = fresh ? [] : padNotice(state, now).ids;
+    let promised: PromisedResult[] = [];
     await writeSuper(key, (s) => {
       markPadTold(s, toldPad, now);
       for (const it of s.queue) if (ids.has(it.id) && it.state === 'pending') { it.state = 'delivered'; it.batch = batch; }
+      // A child whose result main promised a member ended, and main has now heard it: the
+      // member gets it too, from the server, whatever main writes (uye-bekleme-haber).
+      promised = takePromisedResults(s, batch);
       // The first read's done item spends its one-message allowance here (C16): only this item
       // keeps it, a later done of the same child carries none.
       for (const it of s.queue) {
@@ -4327,7 +4361,61 @@ async function pumpOnce(key: string): Promise<void> {
       // A member Super's turn for main Super: the owner's unread skips it (`mainBatches`).
       if (isMainWork(turnOrigin)) noteMainBatch(s, batch);
     });
+    for (const p of promised) await track(sendPromisedResult(rootOf(key), p).catch(() => false));
   } catch { /* the record could not be written: the next event pumps again */ }
+}
+
+// ─── A result main promised a member (uye-bekleme-haber, owner 2026-12-05) ──────
+
+/** One promised child result on its way to the member's job. */
+export interface PromisedResult { member: string; request: string; child: string; event: 'done' | 'stuck' | 'gone'; text: string }
+
+/** The line a promised result opens with, then the child's own last reply (data, fenced there). */
+export function promisedResultText(p: Pick<PromisedResult, 'child' | 'event' | 'text'>): string {
+  const how = p.event === 'done' ? 'finished' : p.event === 'stuck' ? 'stopped on an error or went silent' : 'ended without finishing';
+  const head = `The Super Agent's child ${p.child.slice(0, 8)}, doing the part it promised you, ${how}. Its last reply:`;
+  return `${head}\n${p.text || '(it left no reply)'}`.slice(0, MAX_REQUEST_TEXT);
+}
+
+/**
+ * Inside the write that marks `batch` delivered: each delivered done, stuck or gone item of a
+ * child linked with `team answer --after` gives one promised result, and the link is spent (one
+ * result per promise, never twice). A done item closed before delivery (the child moved on) is
+ * never in a batch, so only a real end is sent.
+ */
+export function takePromisedResults(s: SuperState, batch: string): PromisedResult[] {
+  const out: PromisedResult[] = [];
+  for (const it of s.queue) {
+    if (it.batch !== batch || it.state !== 'delivered' || it.team) continue;
+    if (it.kind !== 'done' && it.kind !== 'stuck' && it.kind !== 'gone') continue;
+    const ch = s.children[it.sessionId];
+    const to = ch?.reportTo;
+    if (!ch || !to) continue;
+    const e = getChat(it.sessionId);
+    const last = (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim();
+    out.push({ member: to.member, request: to.request, child: it.sessionId, event: it.kind, text: last });
+    delete ch.reportTo;
+  }
+  return out;
+}
+
+/** Write one promised result into the member's queue as a `reply` on its request, and wake it.
+ *  A request it already closed gets nothing (it went on without it). */
+export async function sendPromisedResult(root: string, p: PromisedResult): Promise<boolean> {
+  const memberKey = superKey(root, superIdOfMember(p.member));
+  let sent = false;
+  await writeSuper(memberKey, (s) => {
+    const req = s.queue.find((q) => q.id === p.request && q.kind === 'request');
+    if (!s.session || !req || req.state === 'done') return;
+    delete req.awaitsMain;
+    s.queue.push({
+      id: newQueueId(), sessionId: s.session, kind: 'reply', state: 'pending', createdAt: Date.now(),
+      text: promisedResultText(p), workOrigin: `main:${p.request}`, promise: 'result',
+    });
+    sent = true;
+  });
+  if (sent) void pumpSuper(memberKey);
+  return sent;
 }
 
 

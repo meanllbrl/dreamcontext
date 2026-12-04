@@ -1306,6 +1306,8 @@ export const TEST_TMP_PREFIXES: readonly string[] = [
   'super-multi-',
   'super-multi-req-',
   'super-multi-req-home-',
+  'super-team-promise-',
+  'super-team-promise-home-',
   'super-one-wt-',
   'super-one-wt-home-',
   'super-open-board-export-',
