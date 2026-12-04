@@ -5,8 +5,10 @@ import { ensureContextRoot } from '../../lib/context-path.js';
 import { error, header, success } from '../../lib/format.js';
 import { isAgentSession } from '../../lib/owner-guard-cli.js';
 import {
-  addCriterion, clearGoal, incidentLine, lessonIncident, moveRating, rateRun, rateableRuns, removeCriterion, setGoal, trendOf, undoLesson, useLesson,
+  addCriterion, clearGoal, incidentLine, lessonIncident, moveRating, rateRun, rateableRuns, removeCriterion, setGoal, trendOf, undoLesson, unwatchInsight, useLesson,
+  watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
+import { NO_CAPS, renderWatchBlock, watchCard } from '../../lib/agents/watch-block.js';
 import { ScorecardRefused, activeCriteria, readScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
 import { checkRun, draftLesson, spawnScorecardJob } from '../../lib/agents/scorecard-judge.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
@@ -42,6 +44,19 @@ function ownerOnly(what: string): boolean {
   error(`${what} is the owner's step: he does it on the member's Scorecard card. (invalid_args)`);
   process.exitCode = 1;
   return true;
+}
+
+/**
+ * Who acts on a watch list (plan uye-insight-izleme D7): the owner at his own shell, or, inside an
+ * agent session, only the member that session is, on itself. Null after a refusal was printed.
+ */
+export function watchActor(contextRoot: string, member: string, env: NodeJS.ProcessEnv = process.env): 'owner' | 'member' | null {
+  if (!isAgentSession(env)) return 'owner';
+  const self = sessionMember(env, contextRoot)?.slug;
+  if (self && self === member) return 'member';
+  error(`Only ${member} itself binds its insights; the owner binds them on its Overview. (watch_not_yours)`);
+  process.exitCode = 1;
+  return null;
 }
 
 function stars(n: number | null): string {
@@ -205,6 +220,48 @@ export function registerScorecardCommands(agents: Command): void {
     if (ownerOnly('Removing the goal')) return;
     try { clearGoal(dirname(ensureContextRoot()), member); success('Goal removed.'); } catch (err) { refuse(err); }
   });
+
+  // What the member watches (plan uye-insight-izleme C6): secondary Lab insights; the goal keeps its own verbs.
+  const ins = agents.command('insights').description('The Lab insights a member watches: their cached values reach every wake of it');
+  ins.command('list <member>')
+    .description('Its main goal and the insights it watches, with their cached values and sync times')
+    .option('--json', 'Machine-readable rows')
+    .action((member: string, opts: { json?: boolean }) => {
+      try {
+        const projectRoot = dirname(ensureContextRoot());
+        const card = watchCard({ projectRoot, member });
+        if (!card) throw new ScorecardRefused('scorecard_unreadable', 409, `${member} has no readable scorecard here: the owner starts it fresh on its Overview.`);
+        const view = watchView(projectRoot, card);
+        if (opts.json) { console.log(JSON.stringify(view, null, 2)); return; }
+        const text = renderWatchBlock(view, { member, caps: NO_CAPS });
+        console.log(text || `${member} watches nothing yet.`);
+      } catch (err) { refuse(err); }
+    });
+  ins.command('add <member> <insight>')
+    .description("Watch one of this project's Lab insights (create it first with `dreamcontext lab create`). From an agent session: only yourself")
+    .action((member: string, insight: string) => {
+      try {
+        const contextRoot = ensureContextRoot();
+        const actor = watchActor(contextRoot, member);
+        if (!actor) return;
+        const r = watchInsight(dirname(contextRoot), member, insight, actor);
+        if (r.alreadyGoal) success(`${insight} is already ${member}'s main goal.`);
+        else if (r.unchanged) success(`${member} already watches ${insight}.`);
+        else success(`${member} now watches ${insight}: it shows with its value on every wake.`);
+      } catch (err) { refuse(err); }
+    });
+  ins.command('remove <member> <insight>')
+    .description('Stop watching one. From an agent session: only one you added yourself')
+    .option('--project <key>', "The binding's project key, for one from another project (`insights list --json` shows it)")
+    .action((member: string, insight: string, opts: { project?: string }) => {
+      try {
+        const contextRoot = ensureContextRoot();
+        const actor = watchActor(contextRoot, member);
+        if (!actor) return;
+        const r = unwatchInsight(dirname(contextRoot), member, insight, actor, opts.project ?? null);
+        success(r.removed ? `${member} no longer watches ${insight}.` : `${member} was not watching ${insight}.`);
+      } catch (err) { refuse(err); }
+    });
 
   sc.command('fresh <member>').description('Move an unreadable scorecard file aside and start fresh').action((member: string) => {
     if (ownerOnly('Starting fresh')) return;

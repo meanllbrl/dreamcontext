@@ -195,7 +195,7 @@ import {
   handleAutomationsSay,
 } from './routes/automations.js';
 import {
-  handleScorecardCheck, handleScorecardCriteria, handleScorecardDraft, handleScorecardFresh, handleScorecardGet, handleScorecardGoal,
+  handleScorecardCheck, handleScorecardCriteria, handleScorecardDraft, handleScorecardFresh, handleScorecardGet, handleScorecardGoal, handleScorecardWatch,
   handleScorecardLessonUndo, handleScorecardLessonUse, handleScorecardMove, handleScorecardRate, handleScorecardVerdict,
 } from './routes/agent-scorecard.js';
 import { handleLearnedDrop, handleLearnedEdit, handleLearnedGet, handleLearnedKeep, handleLearnedUndo, handleMemberRules } from './routes/learned.js';
@@ -1137,6 +1137,7 @@ export function buildRouter(): Router {
   router.post('/api/agents/:slug/scorecard/lessons/:id/undo', handleScorecardLessonUndo);
   router.post('/api/agents/:slug/scorecard/lessons/:id/use', handleScorecardLessonUse);
   router.post('/api/agents/:slug/scorecard/goal', handleScorecardGoal);
+  router.post('/api/agents/:slug/scorecard/watch', handleScorecardWatch);
   router.post('/api/agents/:slug/scorecard/check', handleScorecardCheck);
   router.post('/api/agents/:slug/scorecard/draft', handleScorecardDraft);
   router.post('/api/agents/:slug/scorecard/fresh', handleScorecardFresh);

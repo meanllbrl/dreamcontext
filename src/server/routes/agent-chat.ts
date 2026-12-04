@@ -60,6 +60,7 @@ import { isGlobalAgentHere, listGlobalAgentSlugs } from '../../lib/agents/scope.
 import { agentChatLevelArgs, agentLevelToFollow, parseCardRef, parseChatAgent, prepareAgentChat, prepareCardChat, type CardRef } from '../../lib/whiteboards/card-chat.js';
 import { onAgentLevel } from '../../lib/agents/level-follow.js';
 import { briefingOwnerFp, ownerBlockTurn, ownerCard, ownerEverSet, ownerHolding, renderOwnerBlock, type OwnerHeld, type OwnerRef } from '../../lib/agents/owner-block.js';
+import { briefingWatchFp, buildWatchBlock, watchBlockTurn, watchCard, watchEverSet, watchHolding, type WatchHeld } from '../../lib/agents/watch-block.js';
 import { agentPath } from '../../lib/agents/store.js';
 import { globalAgentPath } from '../../lib/agents/scope.js';
 import { automationsRegistryPath } from '../../lib/automations/registry.js';
@@ -2808,9 +2809,12 @@ export function startChatSession(
   // Decided HERE, from disk, at every spawn (Resume and account switch included): the agent's
   // approval is checked, its board resolved, and a home-board agent gets the run's own scope.
   // A refusal ends the open with a named reason; nothing is spawned.
+  // The engine the member speaks through, for what its WATCH block may name (plan uye-insight-izleme D8).
+  const watchTool = bridgeTool ?? opts.adapterTool ?? null;
+  const watchEngine = !watchTool || claudeEngineTool(watchTool) ? 'claude' : watchTool;
   let card: Extract<ReturnType<typeof prepareCardChat>, { ok: true }> | null = null;
   if (opts.card) {
-    const prep = prepareCardChat(contextRoot, opts.card);
+    const prep = prepareCardChat(contextRoot, opts.card, undefined, { engine: watchEngine, paneMode: permissionModeFor(bypass) });
     // The rules ride the login-shell script in double quotes, so a `$` or backtick in a real
     // path would be expanded there; forbiddenPathReason already refuses `"`, `\` and `!`.
     const unsafe = prep.ok && prep.permissionArgs?.some((a) => /[$`]/.test(a));
@@ -2827,7 +2831,7 @@ export function startChatSession(
   // ── An agent in a Chat tab: the same envelope, decided the same way at every spawn ──────
   let agentChat: Extract<ReturnType<typeof prepareAgentChat>, { ok: true }> | null = null;
   if (opts.agent && !opts.card) {
-    const prep = prepareAgentChat(contextRoot, opts.agent, undefined, { excludeSession: sessionId || resumeId || null });
+    const prep = prepareAgentChat(contextRoot, opts.agent, undefined, { excludeSession: sessionId || resumeId || null, engine: watchEngine });
     const unsafe = prep.ok && prep.permissionArgs?.some((a) => /[$`]/.test(a));
     if (!prep.ok || unsafe) {
       if (prep.ok) prep.dispose();
@@ -2853,6 +2857,9 @@ export function startChatSession(
   const ownerHold: { inPrompt: OwnerHeld; held: OwnerHeld } = { inPrompt: 'none', held: 'none' };
   /** The owner block's fingerprint this spawn's briefing file really carried ('none' without). */
   let spawnOwnerFp: OwnerHeld = 'none';
+  // What the member watches (plan uye-insight-izleme D6): the same machinery, its own header and tag.
+  const watchHold: { inPrompt: WatchHeld; held: WatchHeld } = { inPrompt: 'none', held: 'none' };
+  let spawnWatchFp: WatchHeld = 'none';
   // The project's Playwright MCP, re-declared headless with a loopback CDP port so its browser
   // never takes the screen and the pane can show it live (browser-override.ts). Not for a
   // scoped card (no MCP at all).
@@ -3171,6 +3178,8 @@ export function startChatSession(
     if (spawnToolsFp && !resumeTarget) superTools.inPrompt = superTools.delivered = spawnToolsFp;
     if (ownerRef) spawnOwnerFp = briefingOwnerFp(briefing) ?? 'none';
     if (ownerRef && !resumeTarget) ownerHold.inPrompt = ownerHold.held = spawnOwnerFp;
+    if (ownerRef) spawnWatchFp = briefingWatchFp(briefing) ?? 'none';
+    if (ownerRef && !resumeTarget) watchHold.inPrompt = watchHold.held = spawnWatchFp;
     // Born with the table it holds: `plus` with the block, `off` without (the briefing's rows).
     if (spawnEcoState) spawnModelsState = spawnEcoState;
     if (spawnModelsState && !resumeTarget) superModels.inPrompt = superModels.delivered = spawnModelsState;
@@ -3204,6 +3213,12 @@ export function startChatSession(
       if (transcript) Object.assign(ownerHold, ownerHolding(readFileSync(transcript, 'utf-8')));
       else ownerHold.inPrompt = ownerHold.held = 'unknown';
     } catch { ownerHold.inPrompt = ownerHold.held = 'unknown'; }
+    // ...and of the watch block: a resumed session's prompt is its first spawn's (D6).
+    try {
+      const transcript = findFirstTranscriptPath([resumeTarget]);
+      if (transcript) Object.assign(watchHold, watchHolding(readFileSync(transcript, 'utf-8')));
+      else watchHold.inPrompt = watchHold.held = 'unknown';
+    } catch { watchHold.inPrompt = watchHold.held = 'unknown'; }
   }
   if (resumeTarget && !isAssistant && !card) {
     try {
@@ -4799,6 +4814,16 @@ export function startChatSession(
       } catch { ownerTurn = null; }
     }
     if (ownerTurn) content.push(...ownerTurn.blocks);
+    // ...and what it watches: a value, a state word, a binding or the goal changed since (D6). Once.
+    let watchTurn: ReturnType<typeof watchBlockTurn> | null = null;
+    if (ownerRef && envelope) {
+      try {
+        const wc = watchCard(ownerRef);
+        const block = buildWatchBlock(ownerRef, { caps: envelope.watchCaps, nonce: null });
+        watchTurn = wc ? watchBlockTurn({ text, block, held: watchHold.held, everSet: watchEverSet(wc) }) : null;
+      } catch { watchTurn = null; }
+    }
+    if (watchTurn) content.push(...watchTurn.blocks);
     // The model table (eco-plus D5): when the briefing rides, its Model rows are the default ones
     // again, so the current block rides the SAME turn, after it.
     if (isSuper && brief) superModels.delivered = null;
@@ -4871,6 +4896,8 @@ export function startChatSession(
     if (toolsTurn && wrote) superTools.delivered = toolsTurn.delivered;
     if (ownerTurn && wrote) ownerHold.held = ownerTurn.held;
     if (ownerRef && wrote && text.trim() === '/clear') ownerHold.inPrompt = ownerHold.held = spawnOwnerFp;
+    if (watchTurn && wrote) watchHold.held = watchTurn.held;
+    if (ownerRef && wrote && text.trim() === '/clear') watchHold.inPrompt = watchHold.held = spawnWatchFp;
     browserNoteCleared(text, wrote);
     if (wrote) modelsTurn.commit();
     if (browserTurn && wrote && browserVariant !== 'none') browserHeld = browserVariant;
@@ -5437,6 +5464,7 @@ export function startChatSession(
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') superTools.delivered = superTools.inPrompt;
       // A member's own chat keeps only its birth prompt's owner block after a compaction.
       if (ownerRef && obj.type === 'system' && obj.subtype === 'compact_boundary') ownerHold.held = ownerHold.inPrompt;
+      if (ownerRef && obj.type === 'system' && obj.subtype === 'compact_boundary') watchHold.held = watchHold.inPrompt;
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') superModels.delivered = superModels.inPrompt;
       // ...and the browser note a message carried: it rides again on the next owner message.
       if (browserIdentity && obj.type === 'system' && obj.subtype === 'compact_boundary') browserHeld = null;
@@ -5626,6 +5654,7 @@ export function startChatSession(
               // spawn's team block, whatever an earlier message delivered.
               if (isSuper && text === '/clear' && wroteTurn) superTeamCleared();
               if (ownerRef && text === '/clear' && wroteTurn) ownerHold.inPrompt = ownerHold.held = spawnOwnerFp;
+              if (ownerRef && text === '/clear' && wroteTurn) watchHold.inPrompt = watchHold.held = spawnWatchFp;
               browserNoteCleared(text, wroteTurn);
             },
             // Its own frame, not the branch notice's one-liner: the chat draws the run as it

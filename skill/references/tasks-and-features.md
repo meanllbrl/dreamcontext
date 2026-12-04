@@ -296,6 +296,8 @@ An **insight** is a named, curated **metric backed by an external source** — "
 
 **Where it lives:** manifest at `_dream_context/lab/insights/<slug>.md` (frontmatter config + a `## Meaning` prose section that makes it recallable), cached series at `lab/cache/<slug>.json`, custom scripts at `lab/scripts/<slug>.mjs`, secrets in gitignored `lab/credentials.json`. Manifests + caches sync in the brain repo; only credentials stay local.
 
+**Bound to a member:** an AI Team member can watch insights (`agents insights add <member> <slug>`, its main goal via `agents scorecard goal set`): their cached values reach every wake of that member. A member may create one with `lab create` and bind it to itself.
+
 **How agents READ it — the ladder, before reaching anywhere else:**
 
 1. **Snapshot.** The SessionStart hook renders a **Lab** section (title / latest value / staleness / group). "What's our MRR?" is answered from it with **zero tool calls**.
