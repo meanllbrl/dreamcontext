@@ -24,12 +24,35 @@ class El {
   parent: El | null = null;
   constructor(public tagName: string) {}
   appendChild<T extends El | TextNode>(c: T): T { c.parent = this; this.children.push(c); return c; }
-  replaceChildren(...cs: Array<El | TextNode>) { this.children = []; for (const c of cs) this.appendChild(c); }
+  replaceChildren(...cs: Array<El | TextNode>) { for (const c of this.children) c.parent = null; this.children = []; for (const c of cs) this.appendChild(c); }
   setAttribute(k: string, v: string) { this.attrs[k] = v; if (k === 'disabled') this.disabled = true; }
   removeAttribute(k: string) { delete this.attrs[k]; }
+  getAttribute(k: string): string | null {
+    if (k in this.attrs) return this.attrs[k];
+    if (k.startsWith('data-')) { const c = k.slice(5).replace(/-([a-z])/g, (_, x) => x.toUpperCase()); if (c in this.dataset) return this.dataset[c]; }
+    return null;
+  }
+  hasAttribute(k: string) { return this.getAttribute(k) !== null; }
+  // Selectors the kit uses: `tag`, `[attr]`, `tag[attr]`, comma lists.
+  matches(sel: string) {
+    return sel.split(',').some((one) => {
+      const m = /^([a-z]*)(?:\[([\w-]+)\])?$/.exec(one.trim());
+      return !!m && (!m[1] || m[1] === this.tagName) && (!m[2] || this.hasAttribute(m[2]));
+    });
+  }
+  querySelectorAll(sel: string): El[] {
+    const out: El[] = [];
+    const walk = (e: El) => { for (const c of e.children) if (c instanceof El) { if (c.matches(sel)) out.push(c); walk(c); } };
+    walk(this);
+    return out;
+  }
+  querySelector(sel: string) { return this.querySelectorAll(sel)[0] ?? null; }
+  closest(sel: string) { let e: El | null = this; while (e) { if (e.matches(sel)) return e; e = e.parent; } return null; }
+  contains(x: El | TextNode | null) { let e = x; while (e) { if (e === this) return true; e = e.parent; } return false; }
+  focus() { (document as unknown as { activeElement: El }).activeElement = this; }
   addEventListener(t: string, f: (e: unknown) => void) { (this.listeners[t] ||= []).push(f); }
   click() { for (const f of this.listeners.click || []) f({}); }
-  remove() { if (this.parent) this.parent.children = this.parent.children.filter((x) => x !== this); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((x) => x !== this); this.parent = null; }
   get isConnected() { return true; }
   get textContent(): string { return this.children.map((c) => c.textContent).join(''); }
   set textContent(v: string) { this.children = [new TextNode(v)]; }
@@ -506,6 +529,40 @@ describe('end review r1 fixes', () => {
     const before = (document as unknown as { body: El }).body.all('kit-toast').length;
     await kit.mutate(async () => { throw new kit.KitError('bad', 'no', 400); }, { toast: false });
     expect((document as unknown as { body: El }).body.all('kit-toast').length).toBe(before);
+  });
+
+  it('an optimistic delete of the focused row moves focus to the row now at its place, never to body', async () => {
+    const kit = await freshKit();
+    const { dc } = await import(/* @vite-ignore */ `${DC_URL}?kitfocus`);
+    let rows = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    const s = kit.pages('del', async (p: { cursor: string | null; limit: number }) => dc.page(rows, p), { size: 50 });
+    const host = new El('div');
+    kit.list(host, s, { item: (r: { id: number }) => kit.h('button', { type: 'button', 'data-kit-write': String(r.id) }, `Sil ${r.id}`) });
+    await flush();
+    const doc = document as unknown as { activeElement: El | null; body: El };
+    const target = host.querySelectorAll('[data-kit-write]')[1];
+    target.focus();
+    let finish!: () => void;
+    const p = kit.mutate(() => new Promise<void>((r) => { finish = r; }), {
+      button: target,
+      optimistic: (set: (k: string, u: (d: { items: Array<{ id: number }> }) => unknown) => void) => set('del', (d) => ({ ...d, items: d.items.filter((r) => r.id !== 2) })),
+    });
+    await flush();
+    expect(host.querySelectorAll('[data-kit-write]').map((b) => b.getAttribute('data-kit-write'))).toEqual(['1', '3']);
+    expect(doc.activeElement).not.toBe(doc.body);
+    expect(host.contains(doc.activeElement)).toBe(true);
+    expect(doc.activeElement!.getAttribute('data-kit-write')).toBe('3');
+    rows = rows.filter((r) => r.id !== 2);
+    finish();
+    await p;
+    await flush();
+    expect(host.contains(doc.activeElement)).toBe(true);
+    // The last row deleted: the row before it takes the focus.
+    const last = host.querySelectorAll('[data-kit-write]')[1];
+    last.focus();
+    await kit.mutate(async () => { rows = rows.filter((r) => r.id !== 3); }, { button: last, optimistic: (set: (k: string, u: (d: { items: Array<{ id: number }> }) => unknown) => void) => set('del', (d) => ({ ...d, items: d.items.filter((r) => r.id !== 3) })) });
+    await flush();
+    expect(doc.activeElement!.getAttribute('data-kit-write')).toBe('1');
   });
 
   it('h: links by the parsed scheme, formaction too, style through the CSSOM; view drops null', async () => {
