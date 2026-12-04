@@ -4197,12 +4197,35 @@ export function startChatSession(
     const id = randomUUID();
     let settle!: (o: ParkOutcome) => void;
     const promise = new Promise<ParkOutcome>((res) => { settle = res; });
-    const timer = setTimeout(() => { if (parkAsk?.id === id) { parkAsk = null; settle('no_answer'); } }, PARK_ANSWER_MS);
+    const timer = setTimeout(() => { if (parkAsk?.id === id) { parkAsk = null; settle(endUnanswered(reason, opts)); } }, PARK_ANSWER_MS);
     timer.unref?.();
     parkAsk = { id, promise, settle: (o) => { clearTimeout(timer); parkAsk = null; settle(o); } };
     try { ws.send(JSON.stringify({ type: '_meta', subtype: 'park', id, reason, focusGraceMs: parkFocusGraceMs(), ...(opts.end ? { end: true } : {}), ...(opts.force ? { force: true } : {}) })); }
-    catch { parkAsk.settle('no_answer'); }
+    catch { parkAsk.settle(endUnanswered(reason, opts)); }
     return promise;
+  };
+  /**
+   * The window never answered a park frame. A socket the server sees OPEN is no proof a window
+   * reads it: the browser answers pings below the page, so a socket the page abandoned without
+   * closing (field 2026-12-04: two idle Super children after a context handoff, `super end`
+   * failing `no_answer` all night while their processes ran on) keeps the child bound to a peer
+   * that never replies. A plain park (the load sweep) stays `no_answer`: nothing is lost by
+   * keeping the tab. An END (`super end`, retire, succession) of a child this side knows idle
+   * ends without the window: the process drains like a socket-less end and the ended record is
+   * written; a tab of it, if any, stays showing the exit. A turn, a question, background work or a recent
+   * focus frame still keep it (a forced end only the turn's own `force` overrides).
+   */
+  const endUnanswered = (reason: string, opts: ParkOptions): ParkOutcome => {
+    if (!opts.end || !alive || lingerTimer || lingerKillTimer) return 'no_answer';
+    if (!opts.force) {
+      if (turnsInFlight > 0 || outstandingAsks.size > 0 || backgroundTasks > 0) return 'no_answer';
+      if (registry && getChat(chatRegistryId)?.status === 'asking') return 'no_answer';
+      if (focusedAt > 0 && Date.now() - focusedAt < parkFocusGraceMs()) return 'no_answer';
+    }
+    if (registry) appendOpenLog('park_unanswered_end', { session: chatRegistryId.slice(0, 8), reason, force: opts.force === true, socket: ws.readyState });
+    unregisterPark();
+    drain('end');
+    return 'drained';
   };
   /** The window answered a park frame. Parked: the tab is dormant and its socket is closing;
    *  that close ends the child (never a detach), and a socket that lingers is drained anyway. */
