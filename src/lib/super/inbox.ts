@@ -2163,6 +2163,10 @@ export const BACKGROUND_DONE_LINE = 'background=N on event=done: its turn ended 
 export const PROMISE_RULE = 'When your answer says a child of yours is doing that part and its result comes later, link it: `super team answer <item> "<answer>" --after <child>`; the server sends that child\'s last reply to the member\'s job when it ends, and the member is not nudged meanwhile. Never promise a later message without it: nothing else carries it.';
 /** Beside a linked child's done, stuck or gone: what already went to the member. */
 export const PROMISED_LINE = 'Its last reply already went to <member>\'s job by itself (your `--after` promise): do not relay it again; give that member more only when it needs more (`super team ask`).';
+/** A linked child's done with background shells open: its reply went, the link stays. */
+export const PROMISED_PARTIAL_LINE = 'Its last reply went to <member>\'s job by itself (your `--after` promise); its background work still runs, so its next end goes there too: do not relay it.';
+/** A linked child's item that is no end (a long tool past the stale bar, a resumed cut): still owed. */
+export const PROMISED_OWED_LINE = 'Its result is promised to <member>\'s job (your `--after` promise): the server sends it when this child really ends; nothing went yet.';
 export const TEAM_LINE = `An item whose own server line says team=<job> is a job you gave an AI Team member with \`dreamcontext super team ask\`, not a child: it has no row to set and nothing to send it, and \`dreamcontext super state\` shows it. event=question on a line WITHOUT from=member-super means the member's run stopped to ask the owner and waits on his answer on that member's card, where only he can give it: tell him in one sentence which member asks what (${OWNER_VOICE}); this is an exception to the no-text rule. event=question on a line WITH from=member-super is that member's own Super asking YOU about the job you gave it, never the owner's: answer it with \`dreamcontext super team answer <item> "<answer>"\`, or, when only the owner can say, ask him with your own \`super ask\`; never tell him the member asks and never forward it. ${PROMISE_RULE} event=answer is an answer of a job that has not ended, or a late one: it goes on, so say what it said and that it still works when status=running; a later event never repeats it. followup=owner means the owner himself wrote to that member on its card: stay silent unless it changes something you run. event=done carries the member's Answer (\`dreamcontext super read <team-id>\` gives it whole when it is cut): use it; when the owner waits on it (awaited=owner), relay it in 1-2 sentences and say which member answered. Never give the same job to a child or the member again.`;
 
 /** Added to a batch that carries an `owner` item: a child stopped on something only he can do. */
@@ -2466,10 +2470,13 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   const perm = item.kind === 'permission' ? permissionStillAsked(item) : null;
   if (perm && /^[A-Za-z0-9_.:-]{1,120}$/.test(perm.requestId)) head += ` request=${perm.requestId} tool=${/^[A-Za-z0-9_.:-]{1,80}$/.test(perm.toolName) ? perm.toolName : 'tool'}`;
   // Its result was promised to a member's job (`team answer --after`): the server sends it there.
+  // One rule with the forward (promiseEnd): a final end went, a partial one went and more may follow,
+  // anything else is still owed.
   const promisedTo = (item.kind === 'done' || item.kind === 'stuck' || item.kind === 'gone') ? ch?.reportTo : undefined;
-  if (promisedTo) head += ` promised=${promisedTo.member} for-job=${promisedTo.team}`;
+  const pend = promisedTo ? promiseEnd(item, ch, e, now) : null;
+  if (promisedTo) head += ` promised=${promisedTo.member} for-job=${promisedTo.team}${pend ? '' : ' promise=owed'}`;
   const lines = [head];
-  if (promisedTo) lines.push(PROMISED_LINE.replace('<member>', promisedTo.member));
+  if (promisedTo) lines.push((pend?.end === 'final' ? PROMISED_LINE : pend ? PROMISED_PARTIAL_LINE : PROMISED_OWED_LINE).replace('<member>', promisedTo.member));
   const brief = ch?.brief || (e ? chatTopic(e) : '');
   if (brief) lines.push(wrapUntrusted(vault, `Brief: ${brief}`));
   if (item.kind === 'owner' && item.ownerText) lines.push(wrapUntrusted(vault, `Waits on the owner for: ${item.ownerText}`));
@@ -4361,40 +4368,58 @@ async function pumpOnce(key: string): Promise<void> {
       // A member Super's turn for main Super: the owner's unread skips it (`mainBatches`).
       if (isMainWork(turnOrigin)) noteMainBatch(s, batch);
     });
-    for (const p of promised) await track(sendPromisedResult(rootOf(key), p).catch(() => false));
+    for (const p of promised as PromisedResult[]) await track(sendPromisedResult(rootOf(key), p).catch(() => false));
   } catch { /* the record could not be written: the next event pumps again */ }
 }
 
 // ─── A result main promised a member (uye-bekleme-haber, owner 2026-12-05) ──────
 
 /** One promised child result on its way to the member's job. */
-export interface PromisedResult { member: string; request: string; child: string; event: 'done' | 'stuck' | 'gone'; text: string }
+export interface PromisedResult { member: string; request: string; child: string; event: 'done' | 'stuck' | 'gone'; text: string; more?: number }
 
 /** The line a promised result opens with, then the child's own last reply (data, fenced there). */
-export function promisedResultText(p: Pick<PromisedResult, 'child' | 'event' | 'text'>): string {
-  const how = p.event === 'done' ? 'finished' : p.event === 'stuck' ? 'stopped on an error or went silent' : 'ended without finishing';
+export function promisedResultText(p: Pick<PromisedResult, 'child' | 'event' | 'text' | 'more'>): string {
+  const how = p.event === 'done' ? 'finished' : p.event === 'stuck' ? 'stopped on an error' : 'ended without finishing';
   const head = `The Super Agent's child ${p.child.slice(0, 8)}, doing the part it promised you, ${how}. Its last reply:`;
-  return `${head}\n${p.text || '(it left no reply)'}`.slice(0, MAX_REQUEST_TEXT);
+  const tail = p.more ? `\n(Its turn ended with ${p.more} background shell${p.more === 1 ? '' : 's'} still open: when that work ends with more, it comes here too.)` : '';
+  return `${head}\n${(p.text || '(it left no reply)').slice(0, MAX_REQUEST_TEXT - head.length - tail.length - 2)}${tail}`;
 }
 
 /**
- * Inside the write that marks `batch` delivered: each delivered done, stuck or gone item of a
- * child linked with `team answer --after` gives one promised result, and the link is spent (one
- * result per promise, never twice). A done item closed before delivery (the child moved on) is
- * never in a batch, so only a real end is sent.
+ * What a linked child's done, stuck or gone item means for main's promise (one rule for main's line
+ * and the forward): `final` = its real end, the result goes and the link is spent; `partial` = a
+ * done whose turn ended with background shells open (the owner's 2026-12-03 rule: the done goes),
+ * so its reply goes and the link stays for the next end; `null` = not an end at all (a `stale`
+ * stuck while one long tool runs, a gone the server resumes, a gone after a done told).
  */
-export function takePromisedResults(s: SuperState, batch: string): PromisedResult[] {
+export function promiseEnd(item: SuperQueueItem, ch: SuperChild | undefined, e: ChatEntry | null, now = Date.now()): { end: 'final' | 'partial'; shells: number } | null {
+  if (!ch?.reportTo || item.team) return null;
+  if (item.kind === 'done') {
+    const shells = e ? openBackground(e, now).length : 0;
+    return { end: shells ? 'partial' : 'final', shells };
+  }
+  if (item.kind === 'stuck') return ch.stuckReason === 'stale' ? null : { end: 'final', shells: 0 };
+  if (item.kind === 'gone') return item.cut || item.afterDone ? null : { end: 'final', shells: 0 };
+  return null;
+}
+
+/**
+ * Inside the write that marks `batch` delivered: each delivered item of a linked child that
+ * `promiseEnd` calls an end gives one promised result; a final one spends the link (never twice).
+ * A done item closed before delivery (the child moved on) is never in a batch.
+ */
+export function takePromisedResults(s: SuperState, batch: string, now = Date.now()): PromisedResult[] {
   const out: PromisedResult[] = [];
   for (const it of s.queue) {
-    if (it.batch !== batch || it.state !== 'delivered' || it.team) continue;
+    if (it.batch !== batch || it.state !== 'delivered') continue;
     if (it.kind !== 'done' && it.kind !== 'stuck' && it.kind !== 'gone') continue;
     const ch = s.children[it.sessionId];
-    const to = ch?.reportTo;
-    if (!ch || !to) continue;
     const e = getChat(it.sessionId);
+    const end = promiseEnd(it, ch, e, now);
+    if (!end || !ch?.reportTo) continue;
     const last = (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim();
-    out.push({ member: to.member, request: to.request, child: it.sessionId, event: it.kind, text: last });
-    delete ch.reportTo;
+    out.push({ member: ch.reportTo.member, request: ch.reportTo.request, child: it.sessionId, event: it.kind, text: last, ...(end.shells ? { more: end.shells } : {}) });
+    if (end.end === 'final') delete ch.reportTo;
   }
   return out;
 }
@@ -4845,6 +4870,8 @@ export function checkQuietRequests(key: string, s: SuperState, now = Date.now())
   for (const q of s.queue) {
     if (q.kind !== 'request' || q.state === 'done' || q.acceptedAt === undefined) continue;
     if (now - q.acceptedAt < REQUEST_QUIET_MS) continue;
+    // It waits on main's own child (`team answer --after`): quiet is no stall of its own.
+    if (q.awaitsMain !== undefined && now - q.awaitsMain < AWAITS_MAIN_MAX_MS) continue;
     const mark = `${key}\u0000${q.id}`;
     if (staleTold.has(mark)) continue;
     staleTold.add(mark);

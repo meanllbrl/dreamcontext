@@ -33,7 +33,7 @@ import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } 
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import {
   AWAITS_MAIN_MAX_MS, PROMISED_LINE, PROMISE_RULE, REPLY_AFTER_LINE, REPLY_RESULT_LINE, TEAM_LINE, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
-  notStalledReason, promisedResultText, pumpSuper, setMemberGateForTest, superBatchText, superEventText, superTurnEnded, takePromisedResults, wireSuperInbox, writeSuper,
+  PROMISED_OWED_LINE, PROMISED_PARTIAL_LINE, notStalledReason, promiseEnd, promisedResultText, pumpSuper, setMemberGateForTest, superBatchText, superEventText, superTurnEnded, takePromisedResults, wireSuperInbox, writeSuper,
   type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
@@ -41,6 +41,8 @@ import { handleSuperVerb, setTeamAskRouteForTest } from '../../src/server/routes
 import { createAgent } from '../../src/lib/agents/store.js';
 import { _resetDelegating } from '../../src/lib/super/delegating.js';
 import { _resetOwnerQuestions } from '../../src/lib/super/owner-question.js';
+import { succeedChild } from '../../src/lib/super/succession.js';
+import type { ChatEntry } from '../../src/lib/assistant/chat-registry.js';
 import { superRequestOf } from '../../dashboard/src/components/sleepy/super/superHandover.js';
 
 let dir: string;
@@ -263,7 +265,7 @@ describe('main hears the child end: the server keeps the promise', () => {
   });
 
   it('a stuck or gone child is told too, as what it is; a request the member already closed gets nothing', () => {
-    expect(promisedResultText({ child: CHILD, event: 'stuck', text: 'Error: 403 from the CDN' })).toContain('stopped on an error or went silent');
+    expect(promisedResultText({ child: CHILD, event: 'stuck', text: 'Error: 403 from the CDN' })).toContain('stopped on an error');
     expect(promisedResultText({ child: CHILD, event: 'gone', text: '' })).toContain('(it left no reply)');
     const s: SuperState = {
       ...emptySuperState(), session: MAIN, enabled: true,
@@ -276,5 +278,83 @@ describe('main hears the child end: the server keeps the promise', () => {
     const out = takePromisedResults(s, 'b-1');
     expect(out).toEqual([{ member: 'micheal', request: 'q-r-1', child: CHILD, event: 'gone', text: '' }]);
     expect(s.children[CHILD].reportTo).toBeUndefined();
+  });
+});
+
+describe('review r1: the promise is spent only on the child\'s real end, and never dropped', () => {
+  const LINK = { member: 'micheal', request: 'q-r-1', team: 'team-x-1', at: 1 };
+  const child = (over: Record<string, unknown> = {}) => ({ sessionId: CHILD, brief: 'deploy', adopted: false, startedAt: 1, reportTo: { ...LINK }, ...over });
+  const entry = (shells: number): ChatEntry => ({
+    sessionId: CHILD, conversationId: null, vault: 'acme', mode: 'basic', title: '', status: 'idle', lastAssistantText: ['Deploy started in the background.'], pendingQuestion: null,
+    updatedAt: new Date().toISOString(), lastFrameAt: new Date().toISOString(), toolsInFlight: 0,
+    lastTurn: { endedAt: new Date().toISOString(), interrupted: false, resultSeq: 1 },
+    ...(shells ? { backgroundTasks: shells, backgroundJobs: shells, backgroundAt: new Date().toISOString(), backgroundShells: Array.from({ length: shells }, (_, i) => ({ id: `b${i}`, type: 'local_bash', description: 'npm run deploy:staging', since: new Date().toISOString() })) } : {}),
+  } as ChatEntry);
+
+  it('a done with background shells open is partial: its reply goes, says more may follow, and the link stays', () => {
+    const item = { id: 'q-d', sessionId: CHILD, kind: 'done' as const, state: 'delivered' as const, createdAt: 1, batch: 'b-1' };
+    expect(promiseEnd(item, child(), entry(1))).toEqual({ end: 'partial', shells: 1 });
+    expect(promiseEnd(item, child(), entry(0))).toEqual({ end: 'final', shells: 0 });
+    expect(promisedResultText({ child: CHILD, event: 'done', text: 'Deploy started.', more: 1 })).toContain('1 background shell still open');
+  });
+
+  it('a stale stuck (one long tool) and a resumed cut are no end: nothing goes, the link stays, main reads it as still owed', () => {
+    const stale: SuperState = {
+      ...emptySuperState(), session: MAIN, enabled: true,
+      children: { [CHILD]: { ...child({ row: 'stuck', stuckReason: 'stale' }) } as SuperState['children'][string] },
+      queue: [
+        { id: 'q-s-1', sessionId: CHILD, kind: 'stuck', state: 'delivered', createdAt: 1, batch: 'b-1' },
+        { id: 'q-g-1', sessionId: CHILD, kind: 'gone', state: 'delivered', createdAt: 1, batch: 'b-1', cut: true },
+      ],
+    };
+    expect(takePromisedResults(stale, 'b-1')).toEqual([]);
+    expect(stale.children[CHILD].reportTo).toEqual(LINK);
+    const line = superBatchText(root, stale, [stale.queue[0]], 'b-y');
+    expect(line).toContain(' promise=owed');
+    expect(line).toContain(PROMISED_OWED_LINE.replace('<member>', 'micheal'));
+    expect(PROMISED_PARTIAL_LINE).toContain('next end goes there too');
+    // A real error stuck is an end.
+    stale.children[CHILD].stuckReason = 'error';
+    expect(takePromisedResults(stale, 'b-1').map((p) => p.event)).toEqual(['stuck']);
+    expect(stale.children[CHILD].reportTo).toBeUndefined();
+  });
+
+  it('a successor (`delegate --succeeds`) owes the promise; the old child no longer does', () => {
+    const s: SuperState = {
+      ...emptySuperState(), session: MAIN, enabled: true,
+      children: {
+        [CHILD]: child() as SuperState['children'][string],
+        'sess-child-next-0002': { sessionId: 'sess-child-next-0002', brief: 'deploy, take 2', adopted: false, startedAt: 2 },
+      },
+    };
+    succeedChild(s, CHILD, 'sess-child-next-0002');
+    expect(s.children['sess-child-next-0002'].reportTo).toEqual(LINK);
+    expect(s.children[CHILD].reportTo).toBeUndefined();
+  });
+
+  it('`super end` of a linked child keeps the promise at once: the member gets its last reply and stops waiting', W, async () => {
+    const h = await mainChild();
+    const { request, question } = await michealAsks();
+    expect((await verb(tokenFor(MAIN), 'team-answer', { item: question, text: PROMISE, after: CHILD })).status).toBe(200);
+    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'Covers uploaded; staging push blocked by a failing check.' }] } });
+    h.observe({ type: 'result', subtype: 'success', is_error: false });
+    const r = await verb(tokenFor(MAIN), 'end', { child: CHILD, force: true });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    await vi.waitFor(async () => {
+      const mm = await micheal();
+      const got = mm.queue.find((q) => q.kind === 'reply' && q.promise === 'result');
+      expect(got?.text).toContain('staging push blocked');
+      expect(mm.queue.find((q) => q.id === request)?.awaitsMain).toBeUndefined();
+    }, W);
+    expect((await main()).children[CHILD].reportTo).toBeUndefined();
+  });
+
+  it('`team cancel` drops the link: nothing is owed to a closed job', W, async () => {
+    await mainChild();
+    const { job, question } = await michealAsks();
+    expect((await verb(tokenFor(MAIN), 'team-answer', { item: question, text: PROMISE, after: CHILD })).status).toBe(200);
+    const r = await verb(tokenFor(MAIN), 'team-cancel', { job, why: 'not needed' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect((await main()).children[CHILD].reportTo).toBeUndefined();
   });
 });

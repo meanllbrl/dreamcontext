@@ -58,7 +58,7 @@ import { claimDelegatedChild, claimJob, expectDelegatedChild, jobKeyOf, releaseJ
 import { HEADLESS_START_MS } from '../headless-super.js';
 import {
   agendaMissing, openShellCount, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
-  ownerHead, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
+  ownerHead, sendPromisedResult, type PromisedResult, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
 import { memberAskReach, pinnedMemberCard, planQuestion, superAnsweredFirst } from '../../lib/super/inbox.js';
@@ -4357,7 +4357,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       return;
     }
     let cancelled = false;
-    await writeSuper(root, c.superId, (s) => { if (cancelTeamJob(s, j.id)) cancelled = true; });
+    await writeSuper(root, c.superId, (s) => {
+      if (cancelTeamJob(s, j.id)) cancelled = true;
+      // A child result promised to this job (`team answer --after`) is owed to nobody now.
+      if (cancelled) for (const ch of Object.values(s.children)) if (ch.reportTo?.team === j.id) delete ch.reportTo;
+    });
     if (!cancelled) { refuse(res, 409, 'already_closed', 'that job already ended: its done or stuck was told'); return; }
     // The member's own request closes too (with what waits on it). A member already working on it
     // hears the cancel as its own event, so it stops; what it already did it tells main itself.
@@ -5320,11 +5324,18 @@ async function recordEnded(contextRoot: string, sid: string, guard?: (s: SuperSt
   /** The card items the end closes (sahip-karti-yerinde K2): their held results go to the Super. */
   let endedCards: SuperQueueItem[] = [];
   let worktree: string | undefined;
+  let promised: PromisedResult | null = null;
   await writeSuper(contextRoot, (s) => {
     const x = s.children[sid];
     if (!x || (guard && !guard(s))) return;
     done = true;
     worktree = x.worktree;
+    // A result it owed a member (`team answer --after`) is kept now: no done of it will come.
+    if (x.reportTo) {
+      const e = getChat(sid);
+      promised = { member: x.reportTo.member, request: x.reportTo.request, child: sid, event: x.row === 'done' ? 'done' : 'gone', text: (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim() };
+      delete x.reportTo;
+    }
     x.endedAt = now;
     // Its job-list row rests in done (Bitti), never stuck or gone.
     setRow(x, 'done', undefined, now);
@@ -5348,6 +5359,8 @@ async function recordEnded(contextRoot: string, sid: string, guard?: (s: SuperSt
   // its kept form only; the receipts and their full forms leave with the item.
   // `contextRoot` is the record's own key here (a root names main, a member's key its record).
   if (endedCards.length) await ownerCardItemsLeft(contextRoot, endedCards).catch(() => undefined);
+  const kept = promised as PromisedResult | null;
+  if (kept) await sendPromisedResult(parseSuperKey(contextRoot).root, kept).catch(() => false);
   // K5: its clean worktree goes now (the branch stays); never awaited, never thrown to the end.
   if (done && worktree) void sweepEnded({ root: superWorktreeRoot(), contextRoot: parseSuperKey(contextRoot).root, only: worktree, trigger: 'end' });
   return done;
