@@ -115,10 +115,13 @@ refreshes it.
 backend fetched from elsewhere in `DC_DATA_DIR/cache/<key>.json` (declare `cache/` local). Fresh within
 `ttlSec`; one fetch in flight per key; a fetch that fails or outlasts `timeoutMs` serves the old copy
 with `stale: true` and keeps serving it for 30 s before trying again; with no old copy it throws
-`DcError` `cache_fetch_failed` or `timeout`. A key is 1-64 characters of `a-z 0-9 -`.
+`DcError` `cache_fetch_failed` or `timeout`. `{stale: false}` is for a value that must never be old
+(an exchange rate that converts money): a failed fetch throws instead of serving the old copy. A copy
+that cannot be written (a full disk) still returns the fresh answer. A key is 1-64 characters of `a-z 0-9 -`.
 
 `dc.page(rows, req.url)` → `{items, next, total}`: one page of an array for the kit's `pages()`.
-`?cursor=` is opaque (an offset; a bad one gives page one), `?limit=` is 1..200, default 50.
+`?cursor=` is opaque (an offset; a bad one gives page one, one past the end gives the end), `?limit=`
+is 1..200, default 50.
 
 ### dc.actions and dc.health (backend only)
 

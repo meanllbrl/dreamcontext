@@ -176,14 +176,16 @@ async function cacheGet(key, ttlSec, fetcher, opts = {}) {
   const old = await cacheRead(file);
   const t = Date.now();
   if (old && t - old.fetchedAt < Number(ttlSec) * 1000) return { data: old.data, fetchedAt: old.fetchedAt, stale: false };
-  if (old && (cacheHold.get(file) || 0) > t) return { data: old.data, fetchedAt: old.fetchedAt, stale: true };
+  const serveStale = opts.stale !== false;
+  if (serveStale && old && (cacheHold.get(file) || 0) > t) return { data: old.data, fetchedAt: old.fetchedAt, stale: true };
   let run = cacheInflight.get(file);
   if (!run) {
     run = (async () => {
       try {
         const data = await withTimeout(Promise.resolve().then(fetcher), timeoutMs);
         const entry = { fetchedAt: Date.now(), data };
-        await cacheWrite(dir, file, key, entry);
+        // A full disk or a read-only folder loses the copy, never the answer the fetch just gave.
+        await cacheWrite(dir, file, key, entry).catch((e) => { console.error(`dc.cache ${key}: not stored: ${(e && e.message) || e}`); });
         cacheHold.delete(file);
         return entry;
       } finally {
@@ -196,7 +198,7 @@ async function cacheGet(key, ttlSec, fetcher, opts = {}) {
     const entry = await run;
     return { data: entry.data, fetchedAt: entry.fetchedAt, stale: false };
   } catch (e) {
-    if (old) {
+    if (old && serveStale) {
       cacheHold.set(file, Date.now() + CACHE_HOLD_MS);
       return { data: old.data, fetchedAt: old.fetchedAt, stale: true };
     }
@@ -217,7 +219,8 @@ function pageOf(rows, params) {
   const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 50;
   const rawCursor = q.get('cursor');
   let start = rawCursor !== null && /^\d{1,9}$/.test(rawCursor) ? Number(rawCursor) : 0;
-  if (start > list.length) start = 0;
+  // A cursor past the end (rows deleted since it was handed out) is the end, never page one again.
+  if (start > list.length) start = list.length;
   const items = list.slice(start, start + limit);
   const end = start + items.length;
   return { items, next: end < list.length ? String(end) : null, total: list.length };
@@ -228,7 +231,8 @@ export const dc = {
   isBrowser,
   /**
    * A backend cache in DC_DATA_DIR/cache/<key>.json: `dc.cache(key, ttlSec, fetcher, {timeoutMs=10000})`
-   * → {data, fetchedAt, stale}. Fresh within ttlSec; one fetch in flight per key; a fetch that fails
+   * → {data, fetchedAt, stale}. `{stale: false}`: a value that must never be old (a price that converts
+   * money) throws on a failed fetch instead of serving the old copy. Fresh within ttlSec; one fetch in flight per key; a fetch that fails
    * or outlasts timeoutMs serves the old copy with stale: true (and keeps serving it for 30 s before
    * trying again); with no old copy it throws DcError cache_fetch_failed or timeout. Backend only.
    */

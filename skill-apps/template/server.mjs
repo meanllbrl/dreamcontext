@@ -43,8 +43,18 @@ async function readBody(req) {
 const ITEMS = join(DATA, 'items.json');
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 
+// Only a missing file is an empty list. A file that cannot be read or parsed (a hand edit with a
+// trailing comma, a non-array) refuses: an add over it would wipe every row.
 async function readItems() {
-  try { const list = JSON.parse(await readFile(ITEMS, 'utf-8')); return Array.isArray(list) ? list : []; } catch { return []; }
+  let text;
+  try { text = await readFile(ITEMS, 'utf-8'); } catch (e) {
+    if (e && e.code === 'ENOENT') return [];
+    throw Object.assign(new Error('items.json could not be read.'), { status: 500, code: 'items_unreadable' });
+  }
+  let list;
+  try { list = JSON.parse(text); } catch { list = null; }
+  if (!Array.isArray(list)) throw Object.assign(new Error('items.json is not a list; fix the file before adding.'), { status: 500, code: 'items_unreadable' });
+  return list;
 }
 
 // One write at a time, so two adds never overwrite each other.
@@ -124,6 +134,7 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     if (err && err.code === 'ENOENT') { res.writeHead(404); res.end('not found'); return; }
     if (err instanceof SyntaxError) { json(res, 400, { error: 'bad_json' }); return; }
+    if (err && err.code === 'items_unreadable') { json(res, 500, { error: err.code, message: err.message }); return; }
     console.error(err);
     json(res, 500, { error: 'internal' });
   }

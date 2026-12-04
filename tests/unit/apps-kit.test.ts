@@ -20,6 +20,7 @@ class El {
   dataset: Record<string, string> = {};
   className = '';
   disabled = false;
+  style: Record<string, string> = {};
   parent: El | null = null;
   constructor(public tagName: string) {}
   appendChild<T extends El | TextNode>(c: T): T { c.parent = this; this.children.push(c); return c; }
@@ -264,7 +265,7 @@ describe('pages + dc.page (D9)', () => {
     expect(dc.page(rows, '/api/items?cursor=100&limit=50')).toMatchObject({ next: null, total: 120 });
     expect(dc.page(rows, '/api/items?cursor=100&limit=50').items).toHaveLength(20);
     expect(dc.page(rows, '/api/items?cursor=zzz').items[0].id).toBe('r0'); // bad cursor = page one
-    expect(dc.page(rows, '/api/items?cursor=999').items[0].id).toBe('r0');
+    expect(dc.page(rows, '/api/items?cursor=999')).toMatchObject({ items: [], next: null }); // past the end = the end
     expect(dc.page(rows, { limit: 9999 }).items).toHaveLength(200 > rows.length ? rows.length : 200);
     expect(dc.page(rows, new URLSearchParams('limit=0')).items).toHaveLength(1);
 
@@ -356,7 +357,7 @@ describe('pieces: view, list, h, fmt (D6, D12)', () => {
     kit.view(host, s, { render: (d: Array<{ t: string }>) => kit.h('p', null, d.map((x) => x.t).join(',')) });
     expect(host.textContent).toContain('Yükleniyor');
     await flush();
-    expect(host.textContent).toContain('down');
+    expect(host.textContent).toContain('Sunucuya ulaşılamadı.'); // the kit's words, never the engine's
     mode = 'ok';
     host.all('kit-button')[0].click();
     await flush();
@@ -411,5 +412,122 @@ describe('pieces: view, list, h, fmt (D6, D12)', () => {
     (document as unknown as { documentElement: { lang: string } }).documentElement.lang = 'en';
     expect(kit.fmt.upper('istanbul')).toBe('ISTANBUL');
     expect(kit.fmt.num(12345.5)).toBe('12,345.5');
+  });
+});
+
+describe('end review r1 fixes', () => {
+  it('error words: an HTML page or engine text never reaches the screen; a JSON message or sentence does; body is kept', async () => {
+    const kit = await freshKit();
+    const html = new Response('<!doctype html><title>x</title><body style="font:14px">down</body>', { status: 502, headers: { 'content-type': 'text/html' } });
+    vi.stubGlobal('fetch', vi.fn(async () => html));
+    const e1 = await kit.api('POST', '/api/x', {}).catch((e: unknown) => e);
+    expect(e1.message).not.toContain('<');
+    expect(kit.say(e1)).toBe('Sunucuda bir hata oldu.');
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'stale_price', message: 'Fiyat eskidi.', price_usd: 3 }, 409)));
+    const e2 = await kit.api('POST', '/api/x', {}).catch((e: unknown) => e);
+    expect(kit.say(e2)).toBe('Fiyat eskidi.');
+    expect(e2.body.price_usd).toBe(3);
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'Başlık boş olamaz.' }, 400)));
+    expect(kit.say(await kit.api('POST', '/api/x', {}).catch((e: unknown) => e))).toBe('Başlık boş olamaz.');
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'forbidden' }, 403)));
+    expect(kit.say(await kit.api('POST', '/api/x', {}).catch((e: unknown) => e))).toBe('Bunun için izin yok.');
+    expect(kit.say(new kit.KitError('timeout', 'No answer in 15 s.'))).toBe('Sunucu zamanında cevap vermedi.');
+    expect(kit.say(new kit.KitError('network', 'Load failed'))).toBe('Sunucuya ulaşılamadı.');
+  });
+
+  it('a write that settles while an older read runs gets a NEW read: its change never flips back', async () => {
+    const kit = await freshKit();
+    let server: string[] = [];
+    const reads: Array<() => void> = [];
+    const s = kit.query('rows', () => { const snap = [...server]; return new Promise((r) => reads.push(() => r(snap))); });
+    reads.shift()!();
+    await flush();
+    let finishB!: () => void;
+    const pb = kit.mutate(() => new Promise<void>((r) => { finishB = () => { server.push('b'); r(); }; }), { optimistic: (set: (k: string, u: (d: string[]) => string[]) => void) => set('rows', (d) => (d.includes('b') ? d : [...d, 'b'])), invalidate: ['rows'] });
+    void s.refresh(); // a read that starts before b lands (a poll, a focus, another write's invalidate)
+    finishB();
+    await flush();
+    expect(reads.length).toBe(2); // the old read and a new one after b settled
+    reads[1](); // the new read answers ['b']
+    reads[0](); // the old read answers [] late
+    await pb;
+    await flush();
+    expect(s.data).toEqual(['b']);
+  });
+
+  it('an error stays on screen while its retry runs (no flicker to loading); a string error slot keeps Tekrar dene', async () => {
+    const kit = await freshKit();
+    let fail = true;
+    let release!: () => void;
+    const s = kit.query('e', () => (fail ? Promise.reject(new kit.KitError('network', 'x')) : new Promise((r) => { release = () => r([1]); })));
+    const host = new El('div');
+    kit.view(host, s, { error: 'Veriler alınamadı.', render: () => 'ok' });
+    await flush();
+    expect(host.textContent).toContain('Veriler alınamadı.');
+    const box = host.all('kit-error')[0];
+    expect(box.attrs.role).toBe('alert');
+    fail = false;
+    host.all('kit-button')[0].click();
+    await flush();
+    expect(s.state).toBe('error');
+    expect(host.textContent).toContain('Veriler alınamadı.');
+    expect(host.all('kit-button')[0].attrs['aria-busy']).toBe('true');
+    release();
+    await flush();
+    expect(host.textContent).toBe('ok');
+  });
+
+  it('the stamp names the day when the copy is not from today', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-05T09:00:00').getTime() });
+    ls.setItem('kit:app:old', JSON.stringify({ v: 0, at: new Date('2026-12-04T14:32:00').getTime(), data: [1] }));
+    ls.setItem('kit:app:older', JSON.stringify({ v: 0, at: new Date('2026-12-01T14:32:00').getTime(), data: [1] }));
+    const kit = await freshKit();
+    for (const [key, want] of [['old', 'dün 14:32 verisi · alınamadı'], ['older', '1 Ara 14:32 verisi · alınamadı']]) {
+      const s = kit.query(key, async () => { throw new kit.KitError('network', 'x'); });
+      const host = new El('div');
+      kit.view(host, s, { render: () => 'x' });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(host.textContent).toContain(want);
+    }
+  });
+
+  it('a write key refuses a second press on a redrawn button; toast: false stays quiet', async () => {
+    const kit = await freshKit();
+    let finish!: () => void;
+    const run = vi.fn(() => new Promise<void>((r) => { finish = r; }));
+    const b1 = new El('button'); b1.dataset.kitWrite = 'row-7';
+    const b2 = new El('button'); b2.dataset.kitWrite = 'row-7'; // the same row's button after a redraw
+    const p = kit.mutate(run, { button: b1 });
+    expect(await kit.mutate(run, { button: b2 })).toBeUndefined();
+    expect(run).toHaveBeenCalledTimes(1);
+    finish();
+    await p;
+    expect(await kit.mutate(async () => 2, { key: 'row-7' })).toBe(2);
+    const before = (document as unknown as { body: El }).body.all('kit-toast').length;
+    await kit.mutate(async () => { throw new kit.KitError('bad', 'no', 400); }, { toast: false });
+    expect((document as unknown as { body: El }).body.all('kit-toast').length).toBe(before);
+  });
+
+  it('h: links by the parsed scheme, formaction too, style through the CSSOM; view drops null', async () => {
+    const kit = await freshKit();
+    for (const bad of ['java\tscript:x', '\u0001javascript:x', 'JAVASCRIPT:x', 'data:text/html,x']) expect(kit.h('a', { href: bad }).attrs.href, bad).toBeUndefined();
+    expect(kit.h('button', { formaction: 'javascript:x' }).attrs.formaction).toBeUndefined();
+    expect(kit.h('a', { href: '/rows/1' }).attrs.href).toBe('/rows/1');
+    expect(kit.h('a', { href: 'https://example.com' }).attrs.href).toBe('https://example.com');
+    const bar = kit.h('div', { style: 'height: 12px' });
+    expect(bar.style.cssText).toBe('height: 12px');
+    expect(bar.attrs.style).toBeUndefined();
+    const s = kit.query('n', async () => [1]);
+    const host = new El('div');
+    kit.view(host, s, { render: () => ['a', null, false, ['b', undefined]] });
+    await flush();
+    expect(host.textContent).toBe('ab');
+  });
+
+  it('fmt.in fixes the language for code with no page', async () => {
+    const kit = await freshKit();
+    (document as unknown as { documentElement: { lang: string } }).documentElement.lang = 'en';
+    expect(kit.fmt.in('tr').num(5.5)).toBe('5,5');
+    expect(kit.fmt.num(5.5)).toBe('5.5');
   });
 });

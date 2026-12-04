@@ -9,8 +9,8 @@
  * The scratch App's backend is the template plus a test switch the template never ships: a
  * `fixture.json` in its data folder says `slow`, `empty`, `fail` or `ok`, and `ok` seeds 120 rows.
  * Per width and theme it shows: loading, empty, an error whose "Tekrar dene" recovers, 120 rows
- * where "Daha fazla" loads page two, an add that shows at once, and a reload with the backend
- * refusing that keeps the stored numbers with the time stamp and a "Tekrar dene" that recovers.
+ * where "Daha fazla" loads page two, an add that shows at once, and a reload a day later with the backend
+ * refusing that keeps the stored numbers with a stamp naming the day and a "Tekrar dene" that recovers.
  * The fixture's own 500s are expected and left out of the findings; any other console error,
  * failed request or sideways overflow is one. Fixtures are fictional.
  */
@@ -59,7 +59,11 @@ const ITEMS_FIXTURE = "  'GET /api/items': async (req, res, url) => { const s = 
 const SUMMARY_START = "  'GET /api/summary': async (_req, res) => {";
 const SUMMARY_FIXTURE = "  'GET /api/summary': async (_req, res) => { const s = await fixtureGate(res); if (s !== null) json(res, 200, { items: (await fixtureRows(s)).length, tasks: 3 }); },\n  'GET /api/summary-template': async (_req, res) => {";
 
+// A 500 is expected only from a GET the fixture failed on purpose, and only while it was failing.
 const EXPECTED = /\b500: \/api\/(?:items|summary)\b|status of 500/;
+const failing = []; // [from, to) ranges of app.findings indexes written while the fixture failed
+const failFrom = () => failing.push([app.findings.length, Infinity]);
+const failTo = () => { const last = failing[failing.length - 1]; if (last && last[1] === Infinity) last[1] = app.findings.length; };
 const THEMES = ['light', 'dark'];
 
 try {
@@ -86,6 +90,8 @@ try {
       // The launch URL carries a one-open token: ask for a fresh one per width.
       const url = await windowUrl();
       const where = `${theme}@${w.name}`;
+      // Every width and theme starts from the same 120 seed rows: the last run's add is dropped.
+      writeFileSync(join(dataDir, 'items.json'), '[]');
       const shot = async (state) => { const f = join(app.shots, `kit-${state}-${theme}-${w.name}.png`); await p.screenshot({ path: f }); app.taken.push(f); };
       const see = async (text, state) => {
         const ok = await p.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false);
@@ -111,6 +117,7 @@ try {
       await shot('empty');
 
       // Error with no data, and its Tekrar dene recovering.
+      failFrom();
       setState('fail');
       await p.evaluate(() => localStorage.clear());
       await p.reload({ waitUntil: 'domcontentloaded' });
@@ -120,6 +127,9 @@ try {
       setState('ok');
       await p.locator('#items .kit-button').first().click();
       await see('Örnek kayıt 1', 'error-recovered');
+      await p.locator('#summary .kit-button').first().click().catch(() => {});
+      await see('120 items', 'summary-recovered');
+      failTo();
 
       // Data: 50 rows, "Daha fazla · 70 kaldı", then page two.
       await see('Daha fazla · 70 kaldı', 'data');
@@ -146,20 +156,23 @@ try {
           const k = localStorage.key(i);
           if (!k || !k.startsWith('kit:')) continue;
           const e = JSON.parse(localStorage.getItem(k));
-          e.at -= 10 * 60_000;
+          e.at -= 24 * 3600_000; // yesterday: the stamp must carry the day, not only the time
           localStorage.setItem(k, JSON.stringify(e));
         }
       });
+      failFrom();
       setState('fail');
       await p.reload({ waitUntil: 'domcontentloaded' });
       await themed();
       await see('verisi · alınamadı', 'stale');
+      await see('dün', 'stale-day');
       await see('Örnek kayıt 1', 'stale-data');
       await shot('stale');
       setState('ok');
       await p.locator('#summary .kit-link').first().click();
       await p.waitForTimeout(1500);
       const stampLeft = await p.locator('#summary .kit-stamp').count();
+      failTo();
       if (stampLeft) app.findings.push(`${where} stale: Tekrar dene did not recover the summary`);
     }, { name: `kit-final-${theme}` });
   }
@@ -168,7 +181,7 @@ try {
 }
 
 // The fixture's deliberate 500s are the point of the error and stale states, not findings.
-const kept = app.findings.filter((f) => !EXPECTED.test(f));
+const kept = app.findings.filter((f, i) => !(EXPECTED.test(f) && failing.some(([a, b]) => i >= a && i < b)));
 app.findings.length = 0;
 app.findings.push(...kept);
 process.exit(await app.finish());

@@ -24,11 +24,13 @@ form.addEventListener('submit', (e) => {
   const text = form.elements.text.value.trim();
   if (!text) return;
   const row = { id: crypto.randomUUID(), text, at: new Date().toISOString() };
-  form.reset();
   mutate(() => api('POST', '/api/items', row), {
     button: form.querySelector('button'),
     // Runs again over every refetch until the save lands: add the row only when it is missing.
     optimistic: (set) => set('items', (d) => (!d || d.items.some((r) => r.id === row.id) ? d : { ...d, items: [row, ...d.items], total: (d.total ?? d.items.length) + 1 })),
     invalidate: ['items', 'summary'],
+  }).then((saved) => {
+    // Clear the box only once the save landed: a failed add keeps what was typed.
+    if (saved !== undefined && form.elements.text.value.trim() === text) form.reset();
   });
 });

@@ -74,6 +74,28 @@ describe('dc.cache', () => {
     expect(existsSync(join(dir, 'x'))).toBe(false);
   });
 
+  it('stale: false never serves the old copy; a copy that cannot be written still returns the answer', async () => {
+    vi.useFakeTimers({ now: 3_000_000, toFake: ['Date'] });
+    const dc = await freshDc();
+    await dc.cache('fx', 1, async () => 30);
+    vi.setSystemTime(3_000_000 + 5_000);
+    await expect(dc.cache('fx', 1, async () => { throw new Error('down'); }, { stale: false })).rejects.toMatchObject({ code: 'cache_fetch_failed' });
+    // the cache folder is a file: the write fails, the fetched value is still the answer
+    writeFileSync(join(dir, 'blocked'), 'x');
+    vi.stubEnv('DC_DATA_DIR', join(dir, 'blocked'));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(dc.cache('ok', 60, async () => 'fresh')).resolves.toMatchObject({ data: 'fresh', stale: false });
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('dc.page: a cursor past the end is the end, never page one again', async () => {
+    const dc = await freshDc();
+    const rows = Array.from({ length: 10 }, (_, i) => ({ id: i }));
+    expect(dc.page(rows, { cursor: '50', limit: 5 })).toEqual({ items: [], next: null, total: 10 });
+    expect(dc.page(rows, { cursor: 'x', limit: 5 }).items[0]).toEqual({ id: 0 });
+  });
+
   it('the page import never touches node:fs: it is loaded inside the call', () => {
     const src = readFileSync(resolve('src/lib/apps/sdk/dc.mjs'), 'utf-8');
     expect(src).not.toMatch(/^import .*node:/m);
