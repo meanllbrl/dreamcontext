@@ -95,8 +95,11 @@ import {
 } from '../../lib/rules-store.js';
 import { redactSecrets } from '../../lib/telegram/format.js';
 import { judgeRule, learnJudgeEnabled, type JudgeInput, type JudgeOutcome, type RuleVerdict } from '../../lib/learn-judge.js';
+import { JOB_REFUSAL, TWIN_REFUSAL, learnNextStep, type NextStep } from '../../lib/learn-next-step.js';
+import { deriveChanges, revertEdit, revertedEid, type RuleChange } from '../../lib/rules-store.js';
 import { inspectSleepLock, type SleepState } from '../../lib/sleep-consolidation.js';
 import { realPath } from '../../lib/real-path.js';
+import { fallbackShown } from '../../lib/rules-delivery.js';
 
 // ─── Context ────────────────────────────────────────────────────────────────
 
@@ -134,8 +137,11 @@ export interface LearnFlags {
   member?: string;
   by?: string;
   when?: string;
-  /** Set by {@link learnJudged}, never a command flag: the judge found it gray, so it waits for his word. */
-  proposedWhy?: string;
+  /**
+   * Set by {@link learnJudged}, never a command flag: no judge verdict, so a rule whose words were not
+   * typed here is refused instead of proposed (invariant I1: doubt and silence never write a proposal).
+   */
+  refuseIfProposed?: string;
 }
 
 /** A near-twin: this share of the smaller rule's content terms, and at least two terms, in common. */
@@ -220,7 +226,10 @@ export function ownerLine(v: RuleView, replacedHeadline?: string, memberTitle?: 
       return `Kaydedildi: "${v.headline}" · ${where}${old} · yanlışsa "geri al" de`;
     }
     case 'proposed':
-      return `Önerildi: "${v.headline}" · onaylarsan geçerli olur`;
+      // D7: a replacement still waiting keeps the old rule in force until his Tut.
+      return v.replaces
+        ? `Önerildi: "${v.headline}" · eskisinin yerine geçecek, onaylarsan geçerli olur`
+        : `Önerildi: "${v.headline}" · onaylarsan geçerli olur`;
     case 'undone':
       return `Geri alınmış bir kural: "${v.headline}" · sözün eklendi, kural kapalı kalıyor`;
     case 'superseded':
@@ -282,8 +291,17 @@ export function instructionLinesNotice(ctx: LearnContext, slug: string, headline
 
 // ─── Twins ──────────────────────────────────────────────────────────────────
 
-/** The refusal of a near-twin in the same store: the reminder first, since it is the common case. */
-export const TWIN_REFUSAL = 'this reads like a rule already stored. He reminded you of it, scolded you for breaking it or said it in other words: --same <id> (his words join it; tell him "this rule was already there, your words are added"). His new word changes or contradicts what it says: --replaces <id> (never to narrow it to this job, never across scopes). A different standing rule: --new. A word about this job only is no rule: do it, record nothing.';
+export { TWIN_REFUSAL, JOB_REFUSAL, learnNextStep };
+
+/**
+ * The input check every write path runs before the judge (D2): a rule text that is itself a question
+ * ("…değil mi?") is never a rule. Trailing quotes and spaces are folded first.
+ */
+export function learnInputRefusal(rawText: string): LearnOutcome | null {
+  const t = oneLine(rawText ?? '').replace(/["'“”‘’«»\s]+$/u, '');
+  if (/[?？]$/u.test(t)) return refuse(learnNextStep({ kind: 'question' }));
+  return null;
+}
 
 function termSet(...parts: string[]): Set<string> {
   return new Set(tokenize(parts.join(' ')));
@@ -342,6 +360,59 @@ export function cleanQuote(q: string): string {
   return `${(space > TEXT_LIMITS.quote * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.\-]+$/, '')}…`;
 }
 
+/** The quotes as stored, and what the write gate says about them. */
+export interface GateResult {
+  quotes: RuleQuote[];
+  allResolved: boolean;
+  /** active: his words typed here (or, for sleep, on two occasions or with "remember"); else proposed. */
+  gate: 'active' | 'proposed';
+  cited: string[];
+  allHere: boolean;
+}
+
+/** The conversation keys a quote must be typed in: this session's plus the Super's that delegated it (D3). */
+function gateKeys(ctx: LearnContext): string[] {
+  const ownKeys = conversationKeysFromEnv(ctx.env);
+  return [...new Set([...ownKeys, ...delegatingKeys(ctx.contextRoot, ownKeys)])];
+}
+
+/** The ledger a gate reads: for sleep, only this vault's turns. */
+function gateTurns(ctx: LearnContext, bySleep: boolean): OwnerTurnLine[] {
+  let turns = ledger(ctx);
+  if (bySleep && ctx.contextRoot) {
+    const vault = dirname(ctx.contextRoot);
+    turns = turns.filter((t) => !t.vault || t.vault === vault || sameRealPath(t.vault, vault));
+  }
+  return turns;
+}
+
+/**
+ * The ONE write gate (plan kural-oneri-kok D5a), for `learn`, the `refines` branch and `learn edit`:
+ * G1 (an agent's quotes resolve to turns typed in this conversation) and sleep's occasions (two
+ * occasions, or an explicit "remember"). `prefer`: turns to look past first (a `--same` cites a turn
+ * its rule does not cite yet).
+ */
+export function writeGate(rawQuotes: readonly string[], ctx: LearnContext, o: { bySleep: boolean; prefer?: ReadonlySet<string>; turns?: OwnerTurnLine[] }): GateResult {
+  const turns = o.turns ?? gateTurns(ctx, o.bySleep);
+  const set = resolveOwnerQuotes([...rawQuotes], { keys: o.bySleep ? [] : gateKeys(ctx), turns, prefer: o.prefer ?? new Set<string>() });
+  const quotes: RuleQuote[] = set.quotes.map((r) => ({
+    text: cleanQuote(r.text),
+    turn: r.turn?.turn ?? '',
+    via: r.turn?.via ?? '',
+    occasion: r.occasion,
+  }));
+  let gate: 'active' | 'proposed';
+  if (o.bySleep) {
+    const occasions = new Set(set.quotes.map((r) => r.occasion).filter(Boolean));
+    const explicit = set.quotes.some((r) => r.turn && detectRememberIntent(r.turn.own));
+    gate = set.allResolved && (occasions.size >= 2 || explicit) ? 'active' : 'proposed';
+  } else {
+    gate = set.allHere ? 'active' : 'proposed';
+  }
+  const cited = [...new Set(quotes.map((q) => q.turn).filter(Boolean))];
+  return { quotes, allResolved: set.allResolved, gate, cited, allHere: set.allHere };
+}
+
 export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): LearnOutcome {
   const scope = flags.scope;
   if (scope !== 'me' && scope !== 'project' && scope !== 'member') {
@@ -349,6 +420,8 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
   }
   const text = oneLine(rawText ?? '');
   if (!text) return refuse('the rule text is empty');
+  const asked = learnInputRefusal(text);
+  if (asked) return asked;
 
   let member: { slug: string; scope: 'global' | 'project' } | undefined;
   if (scope === 'member') {
@@ -381,10 +454,6 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
     return refuse('--by sleep is for a sleep run: no sleep is in progress in this vault (`dreamcontext sleep start` holds it)');
   }
   const actor = actorOf(ctx, bySleep ? 'sleep' : undefined);
-  // D3: a Super child's own ids plus the Super conversation that delegated it, so a quote of
-  // his words in the Super's chat counts as typed here. A session that is no child adds none.
-  const ownKeys = conversationKeysFromEnv(ctx.env);
-  const keys = [...new Set([...ownKeys, ...delegatingKeys(ctx.contextRoot, ownKeys)])];
 
   let supersedes: RuleSupersedes[] | undefined;
   let doc: string | undefined;
@@ -407,36 +476,17 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
     }
   }
 
-  // G1: where each quote was typed.
-  let turns = ledger(ctx);
-  if (bySleep && ctx.contextRoot) {
-    const vault = dirname(ctx.contextRoot);
-    turns = turns.filter((t) => !t.vault || t.vault === vault || sameRealPath(t.vault, vault));
-  }
-  /**
-   * Resolve every quote to its ledger turn (owner-quote.ts, D13) and run the gate. `prefer`: turns
-   * to look past first (`--same` cites a turn its rule does not cite yet).
-   */
-  const resolveQuotes = (prefer: ReadonlySet<string> = new Set<string>()) => {
-    const set = resolveOwnerQuotes(rawQuotes, { keys: bySleep ? [] : keys, turns, prefer });
-    const quotes: RuleQuote[] = set.quotes.map((r) => ({
-      text: cleanQuote(r.text),
-      turn: r.turn?.turn ?? '',
-      via: r.turn?.via ?? '',
-      occasion: r.occasion,
-    }));
-    let gate: 'active' | 'proposed';
-    if (bySleep) {
-      const occasions = new Set(set.quotes.map((r) => r.occasion).filter(Boolean));
-      const explicit = set.quotes.some((r) => r.turn && detectRememberIntent(r.turn.own));
-      gate = set.allResolved && (occasions.size >= 2 || explicit) ? 'active' : 'proposed';
-    } else {
-      gate = set.allHere ? 'active' : 'proposed';
-    }
-    const cited = [...new Set(quotes.map((q) => q.turn).filter(Boolean))];
-    return { quotes, allResolved: set.allResolved, gate, cited, allHere: set.allHere };
-  };
+  // G1: where each quote was typed (the one write gate).
+  const turns = gateTurns(ctx, bySleep);
+  const resolveQuotes = (prefer: ReadonlySet<string> = new Set<string>()): GateResult => writeGate(rawQuotes, ctx, { bySleep, prefer, turns });
   const base = resolveQuotes();
+  // D3: sleep's one occasion waits for the next sleep (a `--same` still joins his words to its rule).
+  if (bySleep && base.gate === 'proposed' && !flags.same) return refuse(learnNextStep({ kind: 'sleep-one' }));
+  // I1: no judge verdict and an AGENT's quote not typed here: nothing is recorded, never a proposal.
+  // His own shell is no agent: it stores as before (waiting for his Tut), never refused (AC-A2).
+  if (flags.refuseIfProposed !== undefined && base.gate === 'proposed' && !flags.same && !(ownerProcess(ctx.env) && !bySleep)) {
+    return refuse(learnNextStep({ kind: 'no-judge-unverified', cause: flags.refuseIfProposed || undefined }));
+  }
 
   let ref: StoreRef;
   try { ref = storeRef(ctx, scope, member); } catch (e) { return refuse((e as Error).message); }
@@ -570,8 +620,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       events: [{
         ...stamp(),
         op,
-        status: flags.proposedWhy ? 'proposed' : gate,
-        ...(flags.proposedWhy ? { held: true } : {}),
+        status: gate,
         headline,
         text,
         ...(says ? { says } : {}),
@@ -657,7 +706,6 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
   if (done.result.outcome) return done.result.outcome;
   const view = deriveRule(done.result.rec!, ctx.now);
   const extra: string[] = done.gated.filter((g) => g.id === view.id).map((g) => `Proposed, not in force: ${g.reason}.`);
-  if (flags.proposedWhy && view.status === 'proposed' && !flags.same) extra.push(`Proposed, not in force: ${flags.proposedWhy}. It waits for his "tut" on its card.`);
 
   // The cross-store supersede, in the old rule's own store (D11). If it fails, the old rule stays
   // active beside the new one and the receipt says so: nothing is lost.
@@ -741,52 +789,56 @@ export function judgeStoreViews(ctx: LearnContext, scope: RuleScope, member?: { 
   return out;
 }
 
-// ─── The judge (Doc 2026-11-25, §4 b) ───────────────────────────────────────
-
-/** What the judge's verdict does to the agent's call: new flags, or a refusal; plus the lines it adds. */
-export type VerdictStep = { flags: LearnFlags; lines: string[] } | { refuse: LearnOutcome };
-
-const JOB_REFUSAL = 'his words are an instruction for the job at hand, not a standing rule: do it, record nothing (no rule, no card). A design note (a colour, a button, a layout of what is being built) is that work\'s note: pass it to that work (its task: `dreamcontext tasks log <slug> "..."`). A filter on one report or list is that work\'s too; a lasting fact about the data goes to knowledge, never into the rules. A rule is what he says to hold beyond this job (always, never, from now on).';
+// ─── The judge (Doc 2026-11-25, §4 b; plan kural-oneri-kok 2026-12-04) ──────
 
 /**
- * The one place a verdict meets the agent's flags. `same` (sure) turns the call into `--same <id>`
- * in that rule's own store, whatever flag the agent chose: a reminder never becomes a new rule or a
- * `--replaces`. `job` (sure) refuses. A `--replaces` of the rule it only narrows refuses. A flagless
- * or `--new` call whose word changes a stored rule refuses with `--replaces <id>`. Gray: the rule is
- * stored as the agent asked, but proposed, waiting for his word.
+ * What the judge's verdict does to the agent's call: new flags, a refusal, or (for `refines` of a rule
+ * in the call's own scope) the improve step, which {@link learnJudged} prints after the write gate.
+ */
+export type VerdictStep = { flags: LearnFlags; lines: string[] } | { refuse: LearnOutcome } | { refine: RuleView };
+
+/**
+ * The one place a verdict meets the agent's flags (C-apply). Invariant I1: an unsure verdict never
+ * writes, whatever the kind (owner 2026-12-04: "kural değil ki bu"); its refusal never repeats the
+ * flag the agent used. Sure: `same` turns the call into `--same <id>` in that rule's own store; `job`
+ * refuses; `replaces` goes on only as the agent's own `--replaces <that id>`; `refines` of a rule in
+ * the same scope (not a member's) is an improvement in place, anything else rides beside as `--new`;
+ * `new` on a `--replaces` the judge finds unrelated refuses.
  */
 export function applyVerdict(flags: LearnFlags, verdict: RuleVerdict, rules: readonly RuleView[]): VerdictStep {
   const byId = new Map(rules.map((r) => [r.id, r]));
   const target = verdict.id ? byId.get(verdict.id) : undefined;
-  const named = target ? `${target.id} (${target.scope}${target.member ? ` ${target.member}` : ''}): "${target.text}"` : '';
-  const gray = (why: string): VerdictStep => ({ flags: { ...flags, proposedWhy: why }, lines: [] });
+  const no = (step: NextStep): VerdictStep => ({ refuse: refuse(learnNextStep(step)) });
+  if (!verdict.sure) {
+    // A twin he may have said again: name it, unless that IS the flag used (a --same never reaches the judge).
+    if (verdict.kind === 'same' && target) return no({ kind: 'unsure', twin: target });
+    if (verdict.kind === 'replaces' && target && !flags.replaces) return no({ kind: 'unsure-changes', rule: target });
+    return no({ kind: 'unsure' });
+  }
   switch (verdict.kind) {
     case 'job':
-      return verdict.sure ? { refuse: refuse(JOB_REFUSAL) } : gray('the judge read his words as possibly this job\'s instruction');
+      return no({ kind: 'job' });
     case 'same': {
-      if (!target) return { flags, lines: [] };
-      if (!verdict.sure) {
-        if (flags.replaces || flags.new) return gray(`it may only repeat ${target.id}`);
-        return { refuse: refuse(TWIN_REFUSAL, `  ${target.id}  ${target.status}  ${target.scope}  "${target.text}"`) };
-      }
+      if (!target) return no({ kind: 'unsure' });
+      const named = `${target.id} (${target.scope}${target.member ? ` ${target.member}` : ''}): "${target.text}"`;
       const next: LearnFlags = { ...flags, same: target.id, replaces: undefined, new: undefined, scope: target.scope, member: target.scope === 'member' ? target.member : undefined };
       return { flags: next, lines: [`Judged a reminder of ${named}: recorded as --same ${target.id}, his words joined it. Tell him: this rule was already there, his words are added. Then do what his words ask for this job.`] };
     }
     case 'replaces': {
-      if (!target) return { flags, lines: [] };
+      if (!target) return no({ kind: 'unsure' });
       if (flags.replaces === target.id) return { flags, lines: [] };
-      if (!verdict.sure) return gray(`it may change ${target.id}`);
-      const scopeFlag = target.scope !== flags.scope ? ` --scope ${target.scope}` : '';
-      if (flags.replaces) return { refuse: refuse(`his words change ${named}, not ${flags.replaces}: --replaces ${target.id}${scopeFlag}.`) };
-      return { refuse: refuse(`his words change or contradict ${named}: two rules saying opposite things cannot both stand. --replaces ${target.id}${scopeFlag} (the old one stays in the history), or --same ${target.id} if he only said it again.`) };
+      if (flags.replaces) return no({ kind: 'replaces-other', rule: target, flagScope: flags.scope as RuleScope, given: flags.replaces });
+      return no({ kind: 'replaces-flagless', rule: target, flagScope: flags.scope as RuleScope });
     }
-    case 'narrower':
-      if (target && flags.replaces === target.id) {
-        return { refuse: refuse(`it only narrows ${named}, which stays true as it is: never --replaces it. A standing narrower rule: --new (it rides beside it). His word about this job only: do it, record nothing.`) };
-      }
-      return { flags, lines: [] };
+    case 'refines': {
+      if (!target) return { flags: { ...flags, new: flags.replaces ? undefined : true }, lines: [] };
+      if (target.scope === flags.scope && target.scope !== 'member') return { refine: target };
+      // A broader rule (his `me` from a project call) or a member's: the detail rides beside it, in the call's own scope.
+      if (flags.replaces === target.id) return no({ kind: 'refine-replaces', rule: target });
+      return { flags: { ...flags, new: flags.replaces ? undefined : true }, lines: [] };
+    }
     case 'new':
-      if (flags.replaces && verdict.sure) return gray(`the judge found it unrelated to ${flags.replaces}`);
+      if (flags.replaces) return no({ kind: 'new-unrelated', given: flags.replaces });
       return { flags, lines: [] };
   }
 }
@@ -797,25 +849,30 @@ export type LearnJudgeFn = (input: JudgeInput) => Promise<JudgeOutcome>;
 /**
  * `learn` with the judge in front (the command's path; `learn` itself stays the synchronous core
  * every test and in-process caller uses). The judge runs on every flagless, `--new` and `--replaces`
- * call; `--same` is already the answer it would give. Judge down (timeout, not signed in,
- * `DREAMCONTEXT_LEARN_JUDGE=0`): the call goes on with the term matcher, as before.
+ * call; `--same` is already the answer it would give. No verdict (judge down, off, a member that does
+ * not resolve, a store that cannot be read): his words typed here go on with the term check; words
+ * not found here record nothing (I1).
  */
 export async function learnJudged(rawText: string, flags: LearnFlags, ctx: LearnContext, judge: LearnJudgeFn | null = judgeRule): Promise<LearnOutcome> {
   const scope = flags.scope;
   const text = oneLine(rawText ?? '');
+  const asked = text ? learnInputRefusal(text) : null;
+  if (asked) return asked;
   const quotes = (flags.quote ?? []).map((q) => redactSecrets(oneLine(q))).filter(Boolean); // redacted like the stored quote
-  if (!judge || flags.same || !text || quotes.length === 0 || !learnJudgeEnabled(ctx.env)
-    || (scope !== 'me' && scope !== 'project' && scope !== 'member')) {
+  const silent = (cause: string): LearnOutcome => learn(rawText, { ...flags, refuseIfProposed: cause }, ctx);
+  if (flags.same || !text || quotes.length === 0 || (scope !== 'me' && scope !== 'project' && scope !== 'member')) {
     return learn(rawText, flags, ctx);
   }
+  if (!judge) return silent('');
+  if (!learnJudgeEnabled(ctx.env)) return silent('off');
   let member: { slug: string } | undefined;
   if (scope === 'member') {
     const m = resolveMember(ctx, flags.member);
-    if (typeof m === 'string') return learn(rawText, flags, ctx);
+    if (typeof m === 'string') return silent('');
     member = m;
   }
   let rules: RuleView[];
-  try { rules = judgeStoreViews(ctx, scope, member); } catch { return learn(rawText, flags, ctx); }
+  try { rules = judgeStoreViews(ctx, scope, member); } catch { return silent('store unreadable'); }
   const input: JudgeInput = {
     words: quotes,
     text,
@@ -824,11 +881,23 @@ export async function learnJudged(rawText: string, flags: LearnFlags, ctx: Learn
   };
   const out = await judge(input);
   if (!out.verdict) {
-    const r = learn(rawText, flags, ctx);
-    return out.cause ? { ...r, lines: [...r.lines, `(The rule judge did not answer: ${out.cause}; the term check ran alone.)`] } : r;
+    const r = silent(out.cause ?? '');
+    return out.cause && r.code === 0 ? { ...r, lines: [...r.lines, `(The rule judge did not answer: ${out.cause}; the term check ran alone.)`] } : r;
   }
   const step = applyVerdict(flags, out.verdict, rules);
   if ('refuse' in step) return step.refuse;
+  if ('refine' in step) {
+    // The improve step only when the edit would pass the same gate `learn` applies (D4).
+    const bySleep = flags.by === 'sleep';
+    if (bySleep && !sleepInProgress(ctx)) return refuse('--by sleep is for a sleep run: no sleep is in progress in this vault (`dreamcontext sleep start` holds it)');
+    const g = writeGate((flags.quote ?? []).map(oneLine).filter(Boolean), ctx, { bySleep });
+    if (bySleep && g.gate === 'proposed') return refuse(learnNextStep({ kind: 'sleep-one' }));
+    if (g.gate === 'proposed' && !ownerProcess(ctx.env)) {
+      // An agent's words not found here: today's path, beside it, waiting for his word under G1 (a detail never replaces the rule).
+      return learn(rawText, { ...flags, replaces: undefined, new: true }, ctx);
+    }
+    return refuse(learnNextStep({ kind: 'refine', rule: step.refine, bySleep }));
+  }
   const r = learn(rawText, step.flags, ctx);
   return r.code === 0 ? { ...r, lines: [...r.lines, ...step.lines] } : r;
 }
@@ -980,26 +1049,102 @@ export function learnDrop(id: string, ctx: LearnContext, quote?: string): LearnO
   } catch (e) { return storeFailure(e); }
 }
 
-export interface EditFlags { headline?: string; text?: string; says?: string; at?: string; doc?: string; when?: string; scope?: string; member?: string }
+export interface EditFlags {
+  headline?: string; text?: string; says?: string; at?: string; doc?: string; when?: string; scope?: string; member?: string;
+  /** The rule's base the editor read (`learn show` prints it); an agent must pass it. */
+  base?: string;
+  /** His words behind the change (repeatable); an agent must pass them. */
+  quote?: string[];
+  /** What his words add, one line; an agent must pass it. */
+  why?: string;
+  /** `sleep`: a sleep run improving a rule from his words. */
+  by?: string;
+}
+
+/** Trimmed, case-insensitive: a headline "differs" only when its words do (plan r5). */
+function sameHeadline(a: string, b: string): boolean {
+  return foldText(a) === foldText(b);
+}
+
+/**
+ * The edit receipt (D7): line 1 names the change's eid, line 2 the delivered form before and after,
+ * then the block that draws its change card.
+ */
+function editReceipt(ctx: LearnContext, before: RuleView, after: RuleView, eid: string, notice: string | null | undefined): LearnOutcome {
+  const waits = after.status === 'proposed' ? ' · hâlâ onayını bekliyor' : '';
+  const FIELD_TR: Record<string, string> = { text: 'metni', says: 'tetikleyen sözleri', when: 'ne zaman geçerli olduğu', at_tag: 'yeri', doc: 'belgesi' };
+  const changed = (['text', 'says', 'when', 'at_tag', 'doc'] as const)
+    .filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)).map((k) => FIELD_TR[k]);
+  const shown = sameHeadline(before.headline, after.headline)
+    ? `Güncellendi: "${fallbackShown(after)}" · ${changed.length ? changed.join(', ') : 'metni'} değişti${waits}`
+    : `Güncellendi: "${fallbackShown(before)}" → "${fallbackShown(after)}"${waits}`;
+  const lines = [`LEARNED ${after.id} edited ${after.scope} ${eid}`, shown];
+  if (notice) lines.push(notice);
+  lines.push(JSON.stringify({ type: 'learned', id: after.id, eid }));
+  return { code: 0, lines, id: after.id, status: after.status, scope: after.scope };
+}
 
 export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): LearnOutcome {
   try {
     const found = locateRule(ctx, id);
     if (!found) return refuse(`no rule ${id}`);
     if (flags.at !== undefined && !AT_TAGS.includes(flags.at as AtTag)) return refuse(`--at must be one of ${AT_TAGS.join(', ')}`);
+    if (flags.by !== undefined && flags.by !== 'sleep') return refuse('--by takes only "sleep"');
+    // "reverted <eid>" marks a Geri al; only revertEdit writes it.
+    if (flags.why !== undefined && /^\s*reverted\b/i.test(flags.why)) return refuse('--why cannot start with "reverted": that marks a Geri al, which only the card writes');
+    const bySleep = flags.by === 'sleep';
+    const actor = actorOf(ctx, bySleep ? 'sleep' : undefined);
+    const v = found.view;
+    // Daralt (D2): an agent never edits or moves a member's rule; his shell (or his `run` card) does.
+    const touchesMember = found.ref.scope === 'member' || flags.scope === 'member';
+    if (touchesMember && !actor.owner) return refuse(MEMBER_EDIT_REFUSAL);
+    // His shell: his --quote words are his own, typed there (no ledger turn); an agent's go through the gate below.
+    let quotes: RuleQuote[] | undefined = actor.owner && flags.by !== 'sleep' && (flags.quote ?? []).length
+      ? (flags.quote ?? []).map(oneLine).filter(Boolean).map((q) => ({ text: cleanQuote(redactSecrets(q)), turn: '', via: 'terminal', occasion: '' }))
+      : undefined;
+    let headlineIn = flags.headline !== undefined ? oneLine(flags.headline) : undefined;
+    const textIn = flags.text !== undefined ? oneLine(flags.text) : undefined;
+    // A sleep run is held to the same gate from any process (5a).
+    if (!actor.owner || bySleep) {
+      // D5: an agent changes only the text and the headline, naming what it read, his words and why.
+      const his = (['says', 'when', 'at', 'doc', 'scope'] as const).filter((k) => flags[k] !== undefined);
+      if (his.length > 0) return refuse(learnNextStep({ kind: 'edit-his-field', rule: v, fields: his }));
+      const rawQuotes = (flags.quote ?? []).map(oneLine).filter(Boolean);
+      const missing = [
+        ...(flags.base ? [] : ['--base']),
+        ...(rawQuotes.length ? [] : ['--quote']),
+        ...(flags.why && oneLine(flags.why) ? [] : ['--why']),
+      ];
+      if (missing.length) return refuse(learnNextStep({ kind: 'edit-needs', rule: v, missing }));
+      if (textIn === undefined && headlineIn === undefined) return refuse('nothing to edit: pass --text (and --headline when it is over 60 characters)');
+      if (bySleep && !sleepInProgress(ctx)) return refuse('--by sleep is for a sleep run: no sleep is in progress in this vault (`dreamcontext sleep start` holds it)');
+      const g = writeGate(rawQuotes, ctx, { bySleep });
+      if (g.gate === 'proposed') return refuse(learnNextStep({ kind: bySleep ? 'edit-sleep-one' : 'edit-unverified', rule: v }));
+      quotes = g.quotes;
+      // 5b: the delivered form must carry the change.
+      if (textIn !== undefined && textIn.length > TEXT_LIMITS.headline && textIn !== v.text) {
+        if (headlineIn === undefined || sameHeadline(headlineIn, v.headline)) return refuse(learnNextStep({ kind: 'headline-needed', rule: v }));
+      }
+      // An agent's headline differing only in case or spaces is no change (the store then refuses a no-op with --same).
+      if (headlineIn !== undefined && sameHeadline(headlineIn, v.headline)) headlineIn = v.headline;
+    }
+    // A short text is its own headline (reuses `headlineFrom`); a given headline wins.
+    if (headlineIn === undefined && textIn !== undefined && textIn.length <= TEXT_LIMITS.headline && textIn !== v.text) {
+      const derived = headlineFrom(textIn);
+      if (!sameHeadline(derived, v.headline)) headlineIn = derived;
+    }
     const edit: RuleEdit = {
-      headline: flags.headline !== undefined ? oneLine(flags.headline) : undefined,
-      text: flags.text !== undefined ? oneLine(flags.text) : undefined,
+      headline: headlineIn,
+      text: textIn,
       says: flags.says !== undefined ? flags.says.split('|').map(oneLine).filter(Boolean) : undefined,
       when: flags.when !== undefined ? oneLine(flags.when) : undefined,
       at_tag: flags.at as AtTag | undefined,
       doc: flags.doc !== undefined ? (ctx.contextRoot ? containedVaultFile(ctx.contextRoot, flags.doc).rel : undefined) : undefined,
+      ...(quotes ? { quotes } : {}),
+      ...(flags.why ? { why: oneLine(flags.why) } : {}),
+      ...(flags.base ? { base: flags.base } : {}),
     };
     if (flags.doc !== undefined && !ctx.contextRoot) return refuse('--doc names a file in a vault: run inside one');
-    const actor = actorOf(ctx);
-    // Daralt (D2): an agent never edits or moves a member's rule; his shell (or his `run` card) does.
-    const touchesMember = found.ref.scope === 'member' || flags.scope === 'member';
-    if (touchesMember && !actor.owner) return refuse(MEMBER_EDIT_REFUSAL);
     if (flags.member !== undefined && flags.scope !== 'member') return refuse('--member goes with --scope member');
     let r: StatusChange;
     if (flags.scope !== undefined && flags.scope !== found.ref.scope) {
@@ -1021,11 +1166,119 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
     } else if (found.ref.scope === 'member' && flags.member !== undefined && flags.member !== found.ref.member?.slug) {
       return refuse('a rule moves from one member to another only as a new rule on his words (`--replaces <id>`)');
     } else {
-      r = editRule(found.ref, id, edit, actor);
+      const e = editRule(found.ref, id, edit, actor);
+      // A repeat of what the rule already says is a saying, never an edit: an agent or sleep gets the --same step.
+      if (!e.ok && e.unchanged) {
+        return refuse(actor.owner && !bySleep ? `nothing changed: ${id} already says this` : learnNextStep({ kind: 'edit-no-change', rule: e.unchanged }));
+      }
+      if (!e.ok) return refuse(e.reason);
+      return e.eid ? editReceipt(ctx, v, e.rule, e.eid, e.notice) : receipt(ctx, e.rule, { notice: e.notice });
     }
     if (!r.ok) return refuse(r.reason);
     return receipt(ctx, r.rule, { notice: r.notice });
   } catch (e) { return storeFailure(e); }
+}
+
+// ─── log / tidy (plan kural-oneri-kok D7, D10) ──────────────────────────────
+
+function shownValue(v: unknown): string {
+  if (Array.isArray(v)) return v.length ? v.join(' | ') : '(none)';
+  return v === null || v === undefined || v === '' ? '(none)' : String(v);
+}
+
+/** One change as `learn log` prints it: a header, one `field: old → new` line per field, why, his words. */
+export function changeLines(c: RuleChange): string[] {
+  const head = c.op === 'revert' ? `revert of ${c.reverts}` : c.op;
+  const lines = [`  ${c.at.slice(0, 16).replace('T', ' ')}  ${head.padEnd(8)} ${c.eid}  by ${c.by}`];
+  for (const [k, d] of Object.entries(c.fields)) {
+    if (!d) continue;
+    lines.push(c.op === 'create' || (c.op === 'replace' && d.from === '')
+      ? `      ${k}: ${JSON.stringify(shownValue(d.to))}`
+      : `      ${k}: ${JSON.stringify(shownValue(d.from))} → ${JSON.stringify(shownValue(d.to))}`);
+  }
+  if (c.why) lines.push(`      why: ${c.why}`);
+  if (c.quote) lines.push(`      his words: "${c.quote}"`);
+  return lines;
+}
+
+/** `learn log <id>`: every change of a rule, newest first. */
+export function learnLog(id: string, ctx: LearnContext): LearnOutcome & { changes?: RuleChange[] } {
+  try {
+    const loc = locator(ctx);
+    const found = locateIn(loc, id, ctx.now);
+    if (!found) return refuse(`no rule ${id}`);
+    const changes = deriveChanges(found.rec, loc, ctx.now).reverse();
+    const lines = [`${id}  ${found.view.status}  ${found.ref.scope}  "${found.view.headline}"  base ${found.view.base}`];
+    for (const c of changes) lines.push(...changeLines(c));
+    return { code: 0, lines, id, status: found.view.status, scope: found.ref.scope, changes };
+  } catch (e) { return storeFailure(e); }
+}
+
+/** His clean-up word, beside the drop word (plan build note; his 4 Dec "bunu fixle"). */
+const CLEAN_WORD = /(?<![a-zçğıöşü])(temizle|temizleyelim|temizlik|fixle|düzelt|duzelt)(?![a-zçğıöşü])|\bclean (it )?up\b/iu;
+
+export interface TidyRow { id: string; scope: RuleScope; text: string; verdict: string; action: 'dropped' | 'would drop' | 'left'; why: string }
+
+/**
+ * `learn tidy` (D10): the pending proposals of this vault's project store and his `me` store, each
+ * read by the judge against the active rules and the other proposals (never itself). A sure job, or a
+ * sure same as an ACTIVE rule whose scope covers it, is dropped with why; everything else is left
+ * and listed. Active rules are never written. Without `dryRun`: his own shell, or his clean-up or drop
+ * word typed in this conversation (covering every proposal made before that turn).
+ */
+export async function learnTidy(ctx: LearnContext, opts: { dryRun?: boolean; quote?: string } = {}, judge: LearnJudgeFn | null = judgeRule): Promise<LearnOutcome & { rows?: TidyRow[] }> {
+  let before = Number.POSITIVE_INFINITY;
+  if (!opts.dryRun && !ownerProcess(ctx.env)) {
+    const how = 'tidy drops proposals only on his word: --quote "<his words>" from this chat where he asks to clean them ("temizle", "at", "fixle"), or run it from his own shell; `--dry-run` only lists';
+    const q = oneLine(opts.quote ?? '');
+    const keys = gateKeys(ctx);
+    if (!q || keys.length === 0) return refuse(how);
+    const hit = findQuoteTurn(q, ledger(ctx), keys);
+    if (!hit.turn || !hit.here) return refuse(how);
+    if (!DROP_WORD.test(hit.turn.own) && !CLEAN_WORD.test(hit.turn.own)) return refuse(how);
+    before = Date.parse(hit.turn.at);
+  }
+  if (!judge || !learnJudgeEnabled(ctx.env)) return refuse('learn tidy needs the rule judge, and it is off here: nothing was changed');
+  const refs = refsOf(ctx).filter((r) => r.scope === 'project' || r.scope === 'me');
+  const views: { ref: StoreRef; v: RuleView }[] = [];
+  for (const ref of refs) {
+    let all: RuleView[];
+    try { all = deriveAll(readStore(ref), ctx.now); } catch (e) { return storeFailure(e); }
+    for (const v of all) if ((v.status === 'active' || v.status === 'proposed') && !v.moved_to) views.push({ ref, v });
+  }
+  const rows: TidyRow[] = [];
+  const actor = actorOf(ctx);
+  for (const { ref, v } of views) {
+    if (v.status !== 'proposed') continue;
+    const words = v.sayings.map((s) => s.text).filter(Boolean);
+    const row: TidyRow = { id: v.id, scope: v.scope, text: v.text, verdict: '-', action: 'left', why: '' };
+    rows.push(row);
+    if (words.length === 0) { row.why = 'no words of his'; continue; }
+    if (Date.parse(v.created.at) >= before) { row.why = 'made after his word'; continue; }
+    const others = views.filter((o) => o.v.id !== v.id).map((o) => o.v);
+    const out = await judge({
+      words, text: v.text, scope: v.scope as 'me' | 'project',
+      rules: others.map((o) => ({ id: o.id, scope: o.scope, status: o.status as 'active' | 'proposed', text: o.text, says: o.says })),
+    });
+    if (!out.verdict) { row.verdict = 'no verdict'; row.why = out.cause ?? ''; continue; }
+    const vd = out.verdict;
+    row.verdict = `${vd.kind}${vd.id ? ` ${vd.id}` : ''}${vd.sure ? '' : ' (unsure)'}`;
+    let why = '';
+    if (vd.sure && vd.kind === 'job') why = `not a rule: ${vd.why || 'an instruction for that job'}`;
+    if (vd.sure && vd.kind === 'same') {
+      const t = others.find((o) => o.id === vd.id);
+      if (t && t.status === 'active' && (t.scope === v.scope || t.scope === 'me')) why = `already a rule: ${t.id}`;
+    }
+    if (!why) { row.why = vd.why; continue; }
+    row.why = why;
+    if (opts.dryRun) { row.action = 'would drop'; continue; }
+    const r = dropRule(ref, v.id, actor, { locate: locator(ctx), why });
+    if (r.ok) row.action = 'dropped';
+    else row.why = `${why} (not dropped: ${r.reason})`;
+  }
+  const lines = [opts.dryRun ? `TIDY dry run: ${rows.length} proposal(s), nothing written` : `TIDY ${rows.filter((r) => r.action === 'dropped').length} of ${rows.length} proposal(s) dropped`];
+  for (const r of rows) lines.push(`  ${r.id}  ${r.scope.padEnd(7)} ${r.verdict.padEnd(22)} ${r.action.padEnd(10)} "${r.text}"${r.why ? `  · ${r.why}` : ''}`);
+  return { code: 0, lines, rows };
 }
 
 // ─── list / show / stats / import / export ──────────────────────────────────
@@ -1182,8 +1435,8 @@ export function registerLearnCommand(program: Command): void {
     .option('--json', 'Machine-readable receipt')
     .action(async (text: string | undefined, opts: LearnFlags & { json?: boolean }) => {
       if (!text) { learnCmd.help(); return; }
-      // `proposedWhy` is the judge's, never a flag a caller passes.
-      print(await learnJudged(text, { ...opts, proposedWhy: undefined }, liveContext()), opts.json);
+      // `refuseIfProposed` is the judge path's, never a flag a caller passes.
+      print(await learnJudged(text, { ...opts, refuseIfProposed: undefined }, liveContext()), opts.json);
     });
 
   learnCmd
@@ -1215,6 +1468,7 @@ export function registerLearnCommand(program: Command): void {
       if (opts.json) { console.log(JSON.stringify(v, null, 2)); return; }
       for (const l of describe(v, ctx.contextRoot)) console.log(l);
       if (v.text !== v.headline) console.log(`  ${v.text}`);
+      console.log(`  base ${v.base}`);
       for (const s of v.sayings) console.log(`    ${s.at.slice(0, 10)}  "${s.text}"  (${s.via || 'no ledger turn'}, by ${s.by})`);
     });
 
@@ -1239,7 +1493,29 @@ export function registerLearnCommand(program: Command): void {
     .option('--doc <path>', 'New linked pattern')
     .option('--scope <scope>', 'Move to me, project or member (his shell only for a member rule)')
     .option('--member <slug>', 'With --scope member: the member whose store it moves to')
+    .option('--base <eid>', 'The rule\'s base you read (`learn show` prints it); an agent must pass it')
+    .option('--quote <words>', 'His words behind the change, verbatim (repeatable); an agent must pass them', collect, [])
+    .option('--why <line>', 'What his words add, one line; an agent must pass it')
+    .option('--by <who>', 'sleep (a sleep run improving a rule from his words)')
     .action((id: string, opts: EditFlags) => print(learnEdit(id, opts, liveContext())));
+
+  learnCmd
+    .command('log')
+    .argument('<id>', 'Rule id')
+    .description('Every change of a rule, newest first: old -> new, why and his words')
+    .option('--json', 'Machine-readable')
+    .action((id: string, opts: { json?: boolean }, cmd: { parent?: { opts(): { json?: boolean } } | null }) => {
+      const out = learnLog(id, liveContext());
+      if (wantsJson(opts, cmd) && out.code === 0) { console.log(JSON.stringify(out.changes ?? [], null, 2)); return; }
+      print(out);
+    });
+
+  learnCmd
+    .command('tidy')
+    .description('Drop the waiting proposals that are no rule (an instruction for a job) or already a rule; never touches active rules')
+    .option('--dry-run', 'Only list what it would drop')
+    .option('--quote <words>', 'His words in this chat asking to clean them (an agent must pass them)')
+    .action(async (opts: { dryRun?: boolean; quote?: string }) => print(await learnTidy(liveContext(), opts)));
 
   learnCmd
     .command('import')

@@ -289,7 +289,7 @@ No \`dreamcontext window\` (a card, the Assistant): answer a plan request in pro
  *  citation. In the app's chat the receipt is its card (the `learned` view reads the record). */
 const BRIEFING_LEARN = `## His rules: \`dreamcontext learn\`
 
-${LEARN_WHEN}: run \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` in that turn. ${LEARN_CORE} \`me\` only for how to work with him in general (every project on this Mac); a word about one product or project is \`project\`; \`member\` a member's own job. When it refuses a near-twin, answer by id the same way (\`--new\` only for a different rule). Never stricter than his words. Then paste its receipt card, the id from its LEARNED line; the card shows his words and his Undo:
+${LEARN_WHEN}: run \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` in that turn. ${LEARN_CORE} \`me\` only for how to work with him in general (every project on this Mac); a word about one product or project is \`project\`; \`member\` a member's own job. When it refuses a near-twin, answer by id the same way (\`--new\` only for a different rule). Never stricter than his words. Then paste its receipt card, the id from its LEARNED line (an edit prints its block with \`"eid"\`: paste that one whole); the card shows his words and his Undo:
 
 \`\`\`dream-view
 {"type":"learned","id":"k7m2q6xw4b"}

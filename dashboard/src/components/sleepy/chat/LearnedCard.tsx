@@ -25,9 +25,24 @@ export interface LearnedCardFacts {
   lang: 'tr' | 'en';
   by: string;
   hot: boolean;
+  change: LearnedChangeFacts | null;
 }
 
-type Tap = 'undo' | 'keep' | 'drop';
+/** MIRROR of `LearnedChangeFacts` (src/server/routes/learned.ts). */
+export interface LearnedChangeFacts {
+  eid: string;
+  op: 'edit' | 'replace' | 'revert';
+  field: 'text' | 'headline';
+  from: string;
+  to: string;
+  diff: { from: Array<{ t: string; m: boolean }>; to: Array<{ t: string; m: boolean }> };
+  why: string;
+  quote: { text: string; at: string } | null;
+  reverted: boolean;
+  revertable: boolean;
+}
+
+type Tap = 'undo' | 'keep' | 'drop' | 'revert';
 type Phase = 'idle' | 'busy' | 'failed' | 'refused';
 
 /** One glyph per state: a check only where the rule is in force. */
@@ -38,6 +53,7 @@ const SLOT = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g
 /** The line the agent reads after his tap (English, like every receipt a card posts). */
 export function tapReport(f: LearnedCardFacts, tap: Tap): string {
   if (tap === 'undo') return `[learned rule undone · ${f.id}] The owner undid "${f.headline}" on its card.${f.restored ? ` The rule it replaced is back: "${f.restored}".` : ''} Do not learn it again from the same words.`;
+  if (tap === 'revert') return `[learned change undone · ${f.id}] The owner undid one change of "${f.headline}" on its card: the rule is in force as it was before that change. Do not make the same change again from the same words.`;
   if (tap === 'keep') return `[learned rule kept · ${f.id}] The owner kept "${f.headline}" on its card: it is in force now.`;
   return `[learned rule dropped · ${f.id}] The owner dropped "${f.headline}" on its card: it is not in force.`;
 }
@@ -57,10 +73,10 @@ export function LearnedCard({ spec, session, report }: {
   const api = useApi();
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  const key = ['learned', spec.id];
+  const key = ['learned', spec.id, spec.eid ?? ''];
   const q = useQuery({
     queryKey: key,
-    queryFn: () => api.get<{ card: LearnedCardFacts }>(`/learned/${encodeURIComponent(spec.id)}`),
+    queryFn: () => api.get<{ card: LearnedCardFacts }>(`/learned/${encodeURIComponent(spec.id)}${spec.eid ? `?eid=${encodeURIComponent(spec.eid)}` : ''}`),
     retry: false,
   });
   const [phase, setPhase] = useState<Phase>('idle');
@@ -69,7 +85,8 @@ export function LearnedCard({ spec, session, report }: {
     if (phase === 'busy' || !q.data) return;
     setPhase('busy');
     try {
-      const res = await api.post<{ card: LearnedCardFacts }>(`/learned/${encodeURIComponent(spec.id)}/${op}`, { sessionId: session?.claudeId });
+      const path = op === 'revert' && q.data.card.change ? `revert/${encodeURIComponent(q.data.card.change.eid)}` : op;
+      const res = await api.post<{ card: LearnedCardFacts }>(`/learned/${encodeURIComponent(spec.id)}/${path}`, { sessionId: session?.claudeId });
       queryClient.setQueryData(key, res);
       setPhase('idle');
       report?.(tapReport(res.card, op));
@@ -77,14 +94,15 @@ export function LearnedCard({ spec, session, report }: {
       setPhase(err instanceof RequestError && err.code === 'owner_page_only' ? 'refused' : 'failed');
       // The rule may have moved under the card (undone in another window): show its real state,
       // and drop the "try again" line once there is nothing left to retry.
-      const before = q.data.card.status;
+      const before = q.data.card;
       await queryClient.invalidateQueries({ queryKey: key });
-      const now = queryClient.getQueryData<{ card: LearnedCardFacts }>(key)?.card.status;
-      if (now && now !== before) setPhase('idle');
+      const now = queryClient.getQueryData<{ card: LearnedCardFacts }>(key)?.card;
+      // A revert no longer offered (a later change, already undone) has nothing left to retry either.
+      if (now && (now.status !== before.status || (op === 'revert' && !now.change?.revertable))) setPhase('idle');
     }
     // `key` is rebuilt every render from the id; the id is what it depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, phase, q.data, queryClient, report, session, spec.id]);
+  }, [api, phase, q.data, queryClient, report, session, spec.id, spec.eid]);
 
   if (q.isLoading) {
     return <div className="chat-viewcard chat-learnedcard" data-view-kind="learned"><CardHeader glyph="✓" title={t('chat.learned.loading')} /></div>;
@@ -106,48 +124,93 @@ export function LearnedCard({ spec, session, report }: {
   );
 }
 
-/** The card itself, inside its own language (his words', from the server). */
+/** Words with the changed runs marked, one space between runs. */
+function Marked({ segs }: { segs: Array<{ t: string; m: boolean }> }) {
+  return (
+    <>
+      {segs.map((s, i) => (
+        <span key={i}>
+          {i > 0 ? ' ' : ''}
+          {s.m ? <mark className="chat-learnedcard-mark">{s.t}</mark> : s.t}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/**
+ * The card itself, inside its own language (his words', from the server). The rule card leads with
+ * the whole rule text, scope and state on top, his words folded (owner 4 Dec, "Evet, böyle yap"). A
+ * change card (an edit receipt's eid) draws old -> new with the changed words marked, why, his words
+ * and Geri al of that one change.
+ */
 function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase; tap: (op: Tap) => Promise<void> }) {
   const { t, locale } = useI18n();
+  const c = f.change;
   // Keep and Drop are laptop-only routes: on the phone they are never drawn, the card says where.
   const decideHere = phoneAllows('POST', `/api/learned/${encodeURIComponent(f.id)}/keep`);
-  const when = f.quote ? new Date(f.quote.at) : null;
+  const revertHere = !c || phoneAllows('POST', `/api/learned/${encodeURIComponent(f.id)}/revert/${encodeURIComponent(c.eid)}`);
+  const said = c ? c.quote : f.quote;
+  const when = said ? new Date(said.at) : null;
   const date = when && !Number.isNaN(when.getTime())
     ? when.toLocaleDateString(locale === 'tr' ? 'tr-TR' : undefined, { day: 'numeric', month: 'short' })
     : '';
+  const scope = f.scope === 'member' && f.member
+    ? SLOT(t('chat.learned.scope.memberNamed'), { member: f.member })
+    : t(f.scope === 'me' ? 'chat.learned.scope.me' : f.scope === 'member' ? 'chat.learned.scope.member' : 'chat.learned.scope.project');
+  // The rule's own state first: "Güncellendi" only while the rule is in force and the change stands.
+  const state: string = !c || f.status !== 'active' ? f.status : c.reverted || c.op === 'revert' ? 'undone' : 'changed';
+  const stateLabel = state === 'changed' && c?.op === 'replace' ? t('chat.learned.state.replacedNew') : t(`chat.learned.state.${state}`);
+  const live = f.status === 'active' || f.status === 'proposed';
+  const canRevert = !!c && c.revertable && live;
+  // A replacement's Geri al is the rule's own Undo (the old rule comes back).
+  const undoRule = (!c || c.op === 'replace') && f.status === 'active' && !f.again;
+  const decide = f.status === 'proposed';
   return (
-    <div className="chat-viewcard chat-learnedcard" data-view-kind="learned" data-state={f.status}>
+    <div className="chat-viewcard chat-learnedcard" data-view-kind="learned" data-state={state}>
       <CardHeader
-        glyph={GLYPH[f.status] ?? '✓'}
-        title={f.headline || t('chat.learned.title')}
-        aside={<span className="chat-learnedcard-state" data-state={f.status}>{t(`chat.learned.state.${f.status}`)}</span>}
+        glyph={c ? '±' : (GLYPH[f.status] ?? '✓')}
+        title={<span className="chat-learnedcard-where">{c ? `${scope} · ${SLOT(t('chat.learned.rule'), { id: f.id })}` : scope}</span>}
+        aside={<span className="chat-learnedcard-state" data-state={state}>{stateLabel}</span>}
       />
-      <p className="chat-learnedcard-scope">{f.scope === 'member' && f.member
-        ? SLOT(t('chat.learned.scope.memberNamed'), { member: f.member })
-        : t(f.scope === 'me' ? 'chat.learned.scope.me' : f.scope === 'member' ? 'chat.learned.scope.member' : 'chat.learned.scope.project')}</p>
-      {f.quote && (
-        <blockquote className="chat-learnedcard-quote">
-          <span>“{f.quote.text}”</span>
-          {date && <span className="chat-learnedcard-date">{date}</span>}
-        </blockquote>
+      {c ? (
+        <div className="chat-learnedcard-diff">
+          {c.field === 'headline' && <div className="chat-learnedcard-difflabel">{t('chat.learned.headline')}</div>}
+          <div className="chat-learnedcard-diffrow" data-side="from"><span className="chat-learnedcard-sign" aria-hidden="true">−</span><span className="chat-learnedcard-sr">{t('chat.learned.before')}: </span><span><Marked segs={c.diff.from} /></span></div>
+          <div className="chat-learnedcard-diffrow" data-side="to"><span className="chat-learnedcard-sign" aria-hidden="true">+</span><span className="chat-learnedcard-sr">{t('chat.learned.after')}: </span><span><Marked segs={c.diff.to} /></span></div>
+        </div>
+      ) : (
+        <p className="chat-learnedcard-rule">{f.text || f.headline || t('chat.learned.title')}</p>
       )}
-      {f.again && f.status === 'active' && <p className="chat-learnedcard-note">{t('chat.learned.again')}</p>}
-      {f.restored
+      {c?.why && <p className="chat-learnedcard-note">{SLOT(t('chat.learned.why'), { why: c.why })}</p>}
+      {said && (
+        <details className="chat-learnedcard-words">
+          <summary>{t('chat.learned.yourWords')}{date ? ` · ${date}` : ''}</summary>
+          <blockquote className="chat-learnedcard-quote">“{said.text}”</blockquote>
+        </details>
+      )}
+      {!c && f.again && f.status === 'active' && <p className="chat-learnedcard-note">{t('chat.learned.again')}</p>}
+      {!c && (f.restored
         ? <p className="chat-learnedcard-note">{SLOT(t('chat.learned.restored'), { old: f.restored })}</p>
-        : f.replaced && <p className="chat-learnedcard-note">{SLOT(t('chat.learned.replaced'), { old: f.replaced })}</p>}
+        : f.replaced && <p className="chat-learnedcard-note">{SLOT(t('chat.learned.replaced'), { old: f.replaced })}</p>)}
+      {c?.reverted && <p className="chat-learnedcard-note">{t('chat.learned.reverted')}</p>}
       {phase === 'refused' && <p className="chat-learnedcard-error">{t('chat.learned.refused')}</p>}
       {phase === 'failed' && <p className="chat-learnedcard-error">{t('chat.learned.failed')}</p>}
-      {((f.status === 'active' && !f.again) || f.status === 'proposed') && (
+      {(undoRule || decide || canRevert) && (
         <div className="chat-learnedcard-foot">
-          {f.status === 'active' && !f.again && (
+          {canRevert && !revertHere && <span className="chat-learnedcard-note">{t('chat.learned.revertOnMac')}</span>}
+          {canRevert && revertHere && (
+            <button type="button" className="chat-btn pill" disabled={phase === 'busy'} onClick={() => { void tap('revert'); }}>
+              {t('chat.learned.revert')}
+            </button>
+          )}
+          {undoRule && (
             <button type="button" className="chat-btn pill" disabled={phase === 'busy'} onClick={() => { void tap('undo'); }}>
               {t('chat.learned.undo')}
             </button>
           )}
-          {f.status === 'proposed' && !decideHere && (
-            <span className="chat-learnedcard-note">{t('chat.learned.onMac')}</span>
-          )}
-          {f.status === 'proposed' && decideHere && (
+          {decide && !decideHere && <span className="chat-learnedcard-note">{t('chat.learned.onMac')}</span>}
+          {decide && decideHere && (
             <>
               <button type="button" className="chat-btn pill" disabled={phase === 'busy'} onClick={() => { void tap('drop'); }}>
                 {t('chat.learned.drop')}

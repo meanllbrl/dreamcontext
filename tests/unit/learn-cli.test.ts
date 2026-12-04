@@ -288,7 +288,9 @@ describe('learn --replaces, undo, sleep after undo, --supersedes (criterion 1)',
     const t1 = turn('Never attach screenshots larger than two megabytes to a report.', { session: 's1' });
     const a = run('No screenshots over 2 MB in reports', { scope: 'project', quote: ['Never attach screenshots larger than two megabytes'] }, ctx(SUPER_ENV, [t1]));
     learnUndo(a.id!, ctx(SUPER_ENV, [t1]));
-    const r = run('Keep report images small', { scope: 'project', by: 'sleep', new: true, quote: ['Never attach screenshots larger than two megabytes'] }, ctx({}, [t1]));
+    // Two occasions, so the sleep gate passes and the undone guard is what refuses (one occasion is refused before it).
+    const t2 = turn('Again: never attach screenshots larger than two megabytes.', { session: 's2' });
+    const r = run('Keep report images small', { scope: 'project', by: 'sleep', new: true, quote: ['Never attach screenshots larger than two megabytes', 'never attach screenshots larger than two megabytes'] }, ctx({}, [t1, t2]));
     expect(r.code).toBe(1);
     expect(r.lines[0]).toMatch(/he undid/);
   });
@@ -359,9 +361,12 @@ describe('G1 (criterion 3, the learn half)', () => {
     expect(r.status).toBe('proposed');
   });
 
-  it('--by sleep: one non-explicit quote proposed; two occasions active; one explicit turn active', () => {
+  it('--by sleep: one non-explicit quote refused (waits); two occasions active; one explicit turn active', () => {
     const one = [turn('Keep the weekly report to one page.', { session: 'o1' })];
-    expect(run('Weekly report on one page', { scope: 'project', by: 'sleep', quote: ['Keep the weekly report to one page'] }, ctx({}, one)).status).toBe('proposed');
+    const waits = run('Weekly report on one page', { scope: 'project', by: 'sleep', quote: ['Keep the weekly report to one page'] }, ctx({}, one));
+    expect(waits.code).toBe(1);
+    expect(waits.lines[0]).toMatch(/one occasion waits for the next sleep/);
+    expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
     const two = [turn('Name every branch after its task slug.', { session: 'o1' }), turn('Again: name every branch after its task slug.', { session: 'o2' })];
     expect(run('Branches named after task slugs', { scope: 'project', by: 'sleep', quote: ['Name every branch after its task slug', 'name every branch after its task slug'] }, ctx({}, two)).status).toBe('active');
     const explicit = [turn('bunu hatırla: deploy notlarını sade dille yaz', { session: 'o3' })];

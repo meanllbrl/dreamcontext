@@ -201,7 +201,7 @@ import {
   handleScorecardCheck, handleScorecardCriteria, handleScorecardDraft, handleScorecardFresh, handleScorecardGet, handleScorecardGoal,
   handleScorecardLessonUndo, handleScorecardLessonUse, handleScorecardMove, handleScorecardRate, handleScorecardVerdict,
 } from './routes/agent-scorecard.js';
-import { handleLearnedDrop, handleLearnedEdit, handleLearnedGet, handleLearnedKeep, handleLearnedUndo, handleMemberRules } from './routes/learned.js';
+import { handleLearnedDrop, handleLearnedEdit, handleLearnedGet, handleLearnedKeep, handleLearnedRevert, handleLearnedUndo, handleMemberRules } from './routes/learned.js';
 import {
   handleAgentsList,
   handleAgentsShow,
@@ -1242,6 +1242,7 @@ export function buildRouter(): Router {
   router.post('/api/learned/:id/keep', handleLearnedKeep);
   router.post('/api/learned/:id/drop', handleLearnedDrop);
   router.post('/api/learned/:id/edit', handleLearnedEdit);
+  router.post('/api/learned/:id/revert/:eid', handleLearnedRevert);
   router.get('/api/agents/:slug/rules', handleMemberRules);
   router.post('/api/automations/:slug/enable', handleAutomationsEnable);
   router.post('/api/automations/:slug/disable', handleAutomationsDisable);

@@ -297,6 +297,8 @@ export interface AutomationViewSpec {
 export interface LearnedViewSpec {
   type: 'learned';
   id: string;
+  /** The change an edit receipt names (`learn edit` prints it): the card draws old -> new. */
+  eid?: string;
 }
 
 /**
@@ -955,6 +957,8 @@ function validateAppRequest(obj: Record<string, unknown>, notices: string[]): { 
 
 /** MIRROR of `RULE_ID_RE` (`src/lib/rules-store.ts`): 10 base-32 characters. */
 const LEARNED_ID_RE = /^[a-z2-7]{10}$/;
+/** MIRROR of `newEventId` (`src/lib/rules-store.ts`): 12 base-32 characters. */
+const LEARNED_EID_RE = /^[a-z2-7]{12}$/;
 /** Keys that would mean the agent is DESCRIBING the rule instead of naming it. */
 const ASSERTED_LEARNED_KEYS = ['headline', 'text', 'title', 'quote', 'status', 'scope'] as const;
 
@@ -967,7 +971,9 @@ function validateLearned(obj: Record<string, unknown>, notices: string[]): { vie
   if (ASSERTED_LEARNED_KEYS.some((k) => obj[k] !== undefined)) {
     notices.push('A learned block described the rule itself — that was ignored. The card reads it from the rules store.');
   }
-  return { view: { type: 'learned', id }, notices };
+  const eid = typeof obj.eid === 'string' ? obj.eid.trim() : '';
+  // A malformed eid only loses the change: the rule card still draws.
+  return { view: LEARNED_EID_RE.test(eid) ? { type: 'learned', id, eid } : { type: 'learned', id }, notices };
 }
 
 /**

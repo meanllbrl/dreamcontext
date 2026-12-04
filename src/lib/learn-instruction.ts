@@ -16,7 +16,7 @@
 export const LEARN_WHEN = 'He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat that no rule covers yet), "remember" said or not';
 
 /** Which flag, and what is never a rule. */
-export const LEARN_CORE = 'A reminder or a scolding about a rule you have is `--same <id>` (his words join it; tell him "this rule was already there, your words are added"), never a new rule or `--replaces <id>`; that only when his word changes or contradicts the old rule, never to narrow it to the job at hand, never across scopes. A word naming this job\'s things (this page, PR) or a design note (colour, layout) is the job\'s: do it, never record it. Unsure: do not record. Pass his words whole; learn trims.';
+export const LEARN_CORE = 'A reminder or a scolding about a rule you have is `--same <id>` (his words join it; tell him "this rule was already there, your words are added"), never a new rule or `--replaces <id>`; that only when his word changes or contradicts the old rule, never to narrow it to the job at hand, never across scopes. A word naming this job\'s things (this page, PR) or a design note (colour, layout) is the job\'s: do it, never record it. Unsure: do not record. His word adds a detail to a rule you have: improve it with the `learn edit` command learn prints, never a second rule. A question he asks is never a rule. Pass his words whole; learn trims.';
 
 /**
  * {@link LEARN_CORE} for the lean surface a Super child reads (its size is pinned under half of the

@@ -158,6 +158,19 @@ export function shortForm(v: RuleView): string {
   return `- ${v.headline} [${v.id}${where}]`;
 }
 
+/**
+ * The line every session receives for a rule that is not hot (plan kural-oneri-kok 5b): the form an
+ * edit must carry its change in. `shortForm` stays the delivery itself.
+ */
+export function fallbackForm(v: RuleView): string {
+  return shortForm({ ...v, hot: false });
+}
+
+/** {@link fallbackForm} without its list dash and `[id…]` tail: what a card and a receipt show him. */
+export function fallbackShown(v: Pick<RuleView, 'id' | 'headline'>): string {
+  return v.headline;
+}
+
 /** The full text of a rule, for the `act` opening. */
 function fullForm(v: RuleView): string {
   return v.text && v.text !== v.headline ? `- ${v.headline} [${v.id}]: ${v.text}` : `- ${v.headline} [${v.id}]`;
