@@ -275,7 +275,8 @@ function createStore(key, opts, load, fetchFn) {
       const shown = overBase();
       store.data = shown;
       store._rev = (store._rev || 0) + 1;
-      if (store.state !== 'loading' && store.state !== 'error') store.state = isEmpty(shown) ? 'empty' : 'ready';
+      // An App's `empty` that throws never breaks a rollback (mutate's toast and refetch still run).
+      if (store.state !== 'loading' && store.state !== 'error') { try { store.state = isEmpty(shown) ? 'empty' : 'ready'; } catch (e) { console.error(e); } }
       notify();
     },
     get _base() { return hasBase ? base : undefined; },
@@ -632,26 +633,33 @@ function rememberFocus(host) {
   const scope = keyed && host.contains(keyed) ? keyed : host;
   return {
     key: scope === host ? null : scope.getAttribute('data-kit-key'),
+    row: scope === host ? -1 : [...host.querySelectorAll('[data-kit-key]')].indexOf(scope),
     tag: a.getAttribute('data-kit-focus'),
     index: [...scope.querySelectorAll(FOCUSABLE)].indexOf(a),
   };
 }
+/**
+ * Put the focus back after a redraw, never on <body>: the same kit piece; else the same control in
+ * the same row; else that row's first control; when the row is gone (a delete), the row now at its
+ * place, else the one before; else the host itself.
+ */
 function restoreFocus(host, f) {
   if (!f) return;
-  let scope = host;
-  if (f.key !== null) {
-    scope = [...host.querySelectorAll('[data-kit-key]')].find((e) => e.getAttribute('data-kit-key') === f.key);
-    if (!scope) return;
+  const rows = [...host.querySelectorAll('[data-kit-key]')];
+  const first = (row) => (row ? row.querySelector(FOCUSABLE) : null);
+  let el = null;
+  const scope = f.key !== null ? rows.find((e) => e.getAttribute('data-kit-key') === f.key) : host;
+  if (scope) {
+    el = f.tag ? [...scope.querySelectorAll('[data-kit-focus]')].find((e) => e.getAttribute('data-kit-focus') === f.tag) || null : null;
+    if (!el && f.index >= 0) el = scope.querySelectorAll(FOCUSABLE)[f.index] || null;
+    if (!el && scope !== host) el = first(scope);
+  } else if (rows.length) {
+    const at = Math.min(Math.max(f.row, 0), rows.length - 1);
+    el = first(rows[at]) || first(rows[at - 1]) || null;
   }
-  let el = f.tag ? [...scope.querySelectorAll('[data-kit-focus]')].find((e) => e.getAttribute('data-kit-focus') === f.tag) : null;
-  if (!el && f.index >= 0) el = scope.querySelectorAll(FOCUSABLE)[f.index];
-  if (!el) {
-    const rows = host.querySelectorAll('[data-kit-key]');
-    const lastRow = rows.length ? rows[rows.length - 1] : null;
-    el = (lastRow && lastRow.querySelector(FOCUSABLE)) || null;
-    if (!el) { if (!host.hasAttribute('tabindex')) host.setAttribute('tabindex', '-1'); el = host; }
-  }
-  if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
+  if (!el && f.key === null && f.tag && rows.length) el = first(rows[rows.length - 1]); // the more button left: the last row
+  if (!el) { if (!host.hasAttribute('tabindex')) host.setAttribute('tabindex', '-1'); el = host; }
+  if (typeof el.focus === 'function') el.focus({ preventScroll: true });
 }
 
 /**
