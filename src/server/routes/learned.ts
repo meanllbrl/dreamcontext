@@ -315,6 +315,8 @@ export async function handleLearnedEdit(
     const found = locateRule(contextRoot, params.id!);
     if (!found) { sendError(res, 404, 'not_found', `No rule ${params.id} here.`); return; }
     const change = editRule(found.ref, params.id!, { text, headline: headlineFrom(text) }, { by: 'owner', conversation: 'card', owner: true });
+    // Saving the words it already has writes nothing: the card stays as it is.
+    if (!change.ok && change.unchanged) { sendJson(res, 200, { card: learnedCardFacts(change.unchanged, found.replacedHeadline, null, found.replacedView) }); return; }
     if (!change.ok) { sendError(res, 409, 'refused', change.reason); return; }
     sendJson(res, 200, { card: learnedCardFacts(change.rule, found.replacedHeadline, null, found.replacedView) });
   } catch (err) { storeError(res, err); }

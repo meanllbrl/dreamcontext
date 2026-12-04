@@ -35,6 +35,7 @@ export type NextStep =
   | { kind: 'edit-his-field'; rule: V; fields: string[] }
   | { kind: 'edit-unverified'; rule: V }
   | { kind: 'edit-sleep-one'; rule: V }
+  | { kind: 'edit-no-change'; rule: V }
   | { kind: 'twin'; rules: V[] }
   | { kind: 'unsure'; twin?: V }
   | { kind: 'unsure-changes'; rule: V }
@@ -83,6 +84,8 @@ export function learnNextStep(step: NextStep): string {
       return `an agent changes only a rule's text and headline; ${step.fields.join(', ')} is his to change. ${runCard(step.rule, step.fields.map((f) => `--${f} "<new value>"`).join(' '), 'a rule\'s scope, situation, tag or link is changed by its owner')}`;
     case 'edit-unverified':
       return `his words were not found in this conversation: pass them verbatim (--quote ${q(SLOT_QUOTE)}), or give him the change as a \`run\` card. Run: ${editCommand(step.rule)}`;
+    case 'edit-no-change':
+      return `nothing changed: ${named(step.rule)} already says this, so no edit was written. If he only said it again, record it as a saying: --scope ${step.rule.scope} --same ${step.rule.id} (his words join it; tell him "this rule was already there, your words are added").`;
     case 'edit-sleep-one':
       return `one occasion waits for the next sleep: nothing was changed on ${step.rule.id}. A word he said on two occasions, or with "remember", improves it then.`;
     case 'twin':

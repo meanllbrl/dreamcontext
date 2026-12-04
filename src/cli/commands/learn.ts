@@ -893,8 +893,8 @@ export async function learnJudged(rawText: string, flags: LearnFlags, ctx: Learn
     const g = writeGate((flags.quote ?? []).map(oneLine).filter(Boolean), ctx, { bySleep });
     if (bySleep && g.gate === 'proposed') return refuse(learnNextStep({ kind: 'sleep-one' }));
     if (g.gate === 'proposed' && !ownerProcess(ctx.env)) {
-      // An agent's words not found here: today's path, beside it, waiting for his word under G1.
-      return learn(rawText, { ...flags, new: flags.replaces ? undefined : true }, ctx);
+      // An agent's words not found here: today's path, beside it, waiting for his word under G1 (a detail never replaces the rule).
+      return learn(rawText, { ...flags, replaces: undefined, new: true }, ctx);
     }
     return refuse(learnNextStep({ kind: 'refine', rule: step.refine, bySleep }));
   }
@@ -1072,8 +1072,11 @@ function sameHeadline(a: string, b: string): boolean {
  */
 function editReceipt(ctx: LearnContext, before: RuleView, after: RuleView, eid: string, notice: string | null | undefined): LearnOutcome {
   const waits = after.status === 'proposed' ? ' · hâlâ onayını bekliyor' : '';
-  const shown = sameHeadline(before.headline, after.headline) && before.text !== after.text
-    ? `Güncellendi: "${fallbackShown(after)}" · metni değişti${waits}`
+  const FIELD_TR: Record<string, string> = { text: 'metni', says: 'tetikleyen sözleri', when: 'ne zaman geçerli olduğu', at_tag: 'yeri', doc: 'belgesi' };
+  const changed = (['text', 'says', 'when', 'at_tag', 'doc'] as const)
+    .filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)).map((k) => FIELD_TR[k]);
+  const shown = sameHeadline(before.headline, after.headline)
+    ? `Güncellendi: "${fallbackShown(after)}" · ${changed.length ? changed.join(', ') : 'metni'} değişti${waits}`
     : `Güncellendi: "${fallbackShown(before)}" → "${fallbackShown(after)}"${waits}`;
   const lines = [`LEARNED ${after.id} edited ${after.scope} ${eid}`, shown];
   if (notice) lines.push(notice);
@@ -1087,6 +1090,8 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
     if (!found) return refuse(`no rule ${id}`);
     if (flags.at !== undefined && !AT_TAGS.includes(flags.at as AtTag)) return refuse(`--at must be one of ${AT_TAGS.join(', ')}`);
     if (flags.by !== undefined && flags.by !== 'sleep') return refuse('--by takes only "sleep"');
+    // "reverted <eid>" marks a Geri al; only revertEdit writes it.
+    if (flags.why !== undefined && /^\s*reverted\b/i.test(flags.why)) return refuse('--why cannot start with "reverted": that marks a Geri al, which only the card writes');
     const bySleep = flags.by === 'sleep';
     const actor = actorOf(ctx, bySleep ? 'sleep' : undefined);
     const v = found.view;
@@ -1160,6 +1165,10 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
       return refuse('a rule moves from one member to another only as a new rule on his words (`--replaces <id>`)');
     } else {
       const e = editRule(found.ref, id, edit, actor);
+      // A repeat of what the rule already says is a saying, never an edit: an agent or sleep gets the --same step.
+      if (!e.ok && e.unchanged) {
+        return refuse(actor.owner && !bySleep ? `nothing changed: ${id} already says this` : learnNextStep({ kind: 'edit-no-change', rule: e.unchanged }));
+      }
       if (!e.ok) return refuse(e.reason);
       return e.eid ? editReceipt(ctx, v, e.rule, e.eid, e.notice) : receipt(ctx, e.rule, { notice: e.notice });
     }

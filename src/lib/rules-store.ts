@@ -1039,6 +1039,20 @@ export interface RuleEdit {
 const editFields = (edit: RuleEdit): Partial<RuleFields> =>
   Object.fromEntries(RULE_FIELD_KEYS.filter((k) => edit[k] !== undefined).map((k) => [k, edit[k]])) as Partial<RuleFields>;
 
+/** The headline is compared folded (trimmed, case-insensitive), every other field by value. */
+const sameField = (k: RuleFieldKey, a: unknown, b: unknown): boolean =>
+  k === 'headline' ? foldText(String(a ?? '')) === foldText(String(b ?? '')) : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Only the fields whose value actually changes: an edit records a change only when the rule changes. */
+export function changedFields(edit: RuleEdit, now: RuleView): Partial<RuleFields> {
+  const f = editFields(edit) as Record<RuleFieldKey, unknown>;
+  for (const k of Object.keys(f) as RuleFieldKey[]) if (sameField(k, f[k], now[k])) delete f[k];
+  return f as Partial<RuleFields>;
+}
+
+/** The refusal of an edit that changes nothing (no event is written). */
+export const NO_CHANGE = 'nothing changed';
+
 /** The hint of an invalid rule: fixed at his own shell (an agent fixing it has none of his words). */
 export function invalidRuleHint(v: RuleView): string {
   return learnNextStep({ kind: 'invalid', rule: v, reason: v.invalid_reason ?? 'invalid' });
@@ -1048,21 +1062,23 @@ export function invalidRuleHint(v: RuleView): string {
 /** An agent never edits nor moves a member's rule (owner, 21 Nov "Daralt"): one line saying what to do. */
 export const MEMBER_EDIT_REFUSAL = 'an agent does not edit or move a member\'s rule: write a new rule on his words with `--replaces <id>` (it replaces the old one, in any store), or give him the change as a `run` card';
 
-export function editRule(ref: StoreRef, id: string, edit: RuleEdit, actor: Actor & { owner?: boolean }): StatusChange & { eid?: string; stale?: RuleView } {
+export function editRule(ref: StoreRef, id: string, edit: RuleEdit, actor: Actor & { owner?: boolean }): StatusChange & { eid?: string; stale?: RuleView; unchanged?: RuleView } {
   const bad = validateRuleText({ headline: edit.headline, text: edit.text, says: edit.says, when: edit.when });
   if (bad) return { ok: false, reason: bad };
   if (ref.scope === 'member' && !actor.owner) return { ok: false, reason: MEMBER_EDIT_REFUSAL };
-  type EditStep = Step & { eid?: string; stale?: RuleView };
+  type EditStep = Step & { eid?: string; stale?: RuleView; unchanged?: RuleView };
   const { result, notice } = storeWrite<EditStep>(ref, (store) => {
     const rec = findRecord(store, id);
     if (!rec) return { result: { ok: false, reason: `no rule ${id} in the ${ref.scope} store` }, changed: false };
-    const fields = editFields(edit);
-    if (Object.keys(fields).length === 0) return { result: { ok: false, reason: 'nothing to edit' }, changed: false };
+    if (Object.keys(editFields(edit)).length === 0) return { result: { ok: false, reason: 'nothing to edit' }, changed: false };
     // Compare-and-set under the store lock: another writer changed it since the editor read it.
     const now = deriveRule(rec, actor.now);
     if (edit.base !== undefined && edit.base !== now.base) {
       return { result: { ok: false, reason: learnNextStep({ kind: 'stale-base', rule: now, given: edit.base }), stale: now }, changed: false };
     }
+    // A value equal to the current one is no change: no event, no receipt, no card.
+    const fields = changedFields(edit, now);
+    if (Object.keys(fields).length === 0) return { result: { ok: false, reason: NO_CHANGE, unchanged: now }, changed: false };
     const ev: RuleEvent = {
       ...stamp(actor), op: 'edit', ...fields,
       ...(edit.quotes && edit.quotes.length ? { quotes: edit.quotes } : {}),
@@ -1216,7 +1232,8 @@ export function moveRule(from: StoreRef, to: StoreRef, id: string, edit: RuleEdi
     if (existing) {
       for (const e of eventsOf(taken)) if (!eventsOf(existing).some((x) => x.eid === e.eid)) existing.events.push(e);
     } else store.rules.push(rec);
-    rec.events.push({ ...stamp(actor), op: 'edit', ...editFields(edit) });
+    const fields = changedFields(edit, deriveRule(rec, actor.now));
+    if (Object.keys(fields).length) rec.events.push({ ...stamp(actor), op: 'edit', ...fields });
     return { result: deriveRule(rec, actor.now), changed: true };
   }, actor.now, ownerGate);
   storeWrite<null>(from, (store) => {

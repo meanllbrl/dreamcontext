@@ -169,6 +169,38 @@ describe('an agent improves a rule in place (D5, 5a, 5b)', () => {
     expect(view(id).text).toBe('Reports open with the big bold number');
   });
 
+  it('an edit that changes nothing writes no event: an agent gets the --same step, his shell a plain refusal', () => {
+    const t1 = turn(RULE_OWN);
+    const id = seed([t1]);
+    const t2 = turn('reports open with the number, I said it');
+    const events = rec(id).events.length;
+    const agent = learnEdit(id, { text: RULE, base: view(id).base, quote: ['reports open with the number, I said it'], why: 'he said it again' }, ctx([t1, t2]));
+    expect(agent.code).toBe(1);
+    expect(agent.lines[0]).toMatch(/^REFUSED: nothing changed/);
+    expect(agent.lines[0]).toContain(`--same ${id}`);
+    expect(agent.lines.join('\n')).not.toMatch(/Güncellendi/);
+    // A headline that differs only in case and spaces is no change either.
+    const caseOnly = learnEdit(id, { headline: `  ${RULE.toUpperCase()} `, base: view(id).base, quote: ['reports open with the number, I said it'], why: 'same' }, ctx([t1, t2]));
+    expect(caseOnly.code).toBe(1);
+    expect(caseOnly.lines[0]).toContain(`--same ${id}`);
+    const his = learnEdit(id, { text: RULE }, ctx([t1], {}));
+    expect(his.code).toBe(1);
+    expect(his.lines[0]).toBe(`REFUSED: nothing changed: ${id} already says this`);
+    expect(rec(id).events.length).toBe(events);
+    expect(view(id).repeats).toBe(0);
+  });
+
+  it('his shell edit of --when says what changed; a --why that fakes a revert marker is refused', () => {
+    const t1 = turn(RULE_OWN);
+    const id = seed([t1]);
+    const ok = learnEdit(id, { when: 'in weekly reports' }, ctx([t1], {}));
+    expect(ok.code, ok.lines.join('\n')).toBe(0);
+    expect(ok.lines[1]).toBe(`Güncellendi: "${RULE}" · ne zaman geçerli olduğu değişti`);
+    const fake = learnEdit(id, { text: 'Reports open with the number in bold', base: view(id).base, quote: [RULE_OWN], why: 'reverted abcdefghijkl' }, ctx([t1]));
+    expect(fake.code).toBe(1);
+    expect(fake.lines[0]).toMatch(/cannot start with "reverted"/);
+  });
+
   it('his fields, an unverified quote and a scope move are refused; his fields with a run card', () => {
     const t1 = turn(RULE_OWN);
     const id = seed([t1]);
