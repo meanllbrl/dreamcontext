@@ -87,13 +87,18 @@ Decide exactly one:
   same <id>: a stored rule already says this. His words remind the agent of it, scold it for breaking it, or
       say it again in other words, EVEN WHEN they mention today's job ("these pages", "this funnel"). A stored
       rule applied to one person, one message or one moment ("don't write to Selin tonight", "state the VAT
-      here") is that rule: same, never new or refines.
+      here") is that rule: same, never new or refines. A step that already follows from the stored rule, or is
+      how anyone would carry it out, adds nothing: same (stored "no messages after 22:00", new "don't write late,
+      wait for the morning"; stored "prices without VAT", new "don't include the VAT, mention it apart").
   replaces <id>: his words CHANGE or contradict what a stored rule says (a different number or time, the
       opposite, "from now on instead").
   refines <id>: his words add a detail, a limit or a sharper wording to a stored rule that stays true, about
       the SAME habit: the stored text does not hold that detail yet, and it must hold every time (stored "show
       designs as mockups", new "draw mockups in the real colours"). Only a detail the stored text does not
-      already say; a repeat in other words is same, a different habit is new.
+      already say; a repeat in other words is same. A further demand on the very thing the stored rule governs
+      (the same card, list, section, PR or drawing) is refines, never new, even when it is a second demand
+      (stored "fewer question cards, only for a decision that blocks", new "on a question card put the option
+      you recommend first"). A habit about a different thing is new.
   new: a standing rule that no stored rule covers.
 A question is never a rule by itself. A question that asks for information or checks a fact ("these take
 10%, right?", "is this CC's job?") is job, sure: true. Only a rhetorical question that corrects how the agent
