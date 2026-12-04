@@ -138,15 +138,43 @@ describe('the /apps template', () => {
     expect(rt.status().warnings).toEqual([]);
   }, 30_000);
 
-  it('carries no look of its own: no stylesheet, no style, no color, a page that still runs', () => {
+  it('the page and its backend use the kit: paged list, cached number, an add that repeats as a no-op', async () => {
+    const add = (id: string, text: string) => call('starter', { method: 'POST', path: '/api/items', body: { id, text }, confirm: true });
+    const first = await add('a-1', 'bir');
+    expect(first.status).toBe(200);
+    expect(JSON.parse(first.json.body)).toMatchObject({ id: 'a-1', text: 'bir' });
+    const again = await add('a-1', 'iki'); // the same id: a repeated save, never a second row
+    expect(JSON.parse(again.json.body)).toMatchObject({ id: 'a-1', text: 'bir' });
+    await add('a-2', 'üç');
+    const page = JSON.parse((await call('starter', { method: 'GET', path: '/api/items?limit=1' })).json.body);
+    expect(page).toMatchObject({ total: 2, next: '1' });
+    expect(page.items.map((r: { id: string }) => r.id)).toEqual(['a-2']);
+    expect((await call('starter', { method: 'POST', path: '/api/items', body: { id: '../x', text: 'x' }, confirm: true })).json.body).toContain('bad_item');
+    const sum = JSON.parse((await call('starter', { method: 'GET', path: '/api/summary' })).json.body);
+    expect(sum.items).toBe(2);
+  }, 30_000);
+
+  it('carries no look of its own: one link to the kit, no own stylesheet, no style, no colour', () => {
     expect(existsSync(resolve('skill-apps/template/public/style.css'))).toBe(false);
     const html = readFileSync(resolve('skill-apps/template/public/index.html'), 'utf-8');
-    expect(html).not.toMatch(/<style|<link|\bstyle=|class=/);
+    expect(html).not.toMatch(/<style|\bstyle=/);
+    expect([...html.matchAll(/<link\b[^>]*>/g)].map((m) => m[0])).toEqual(['<link rel="stylesheet" href="/__dc/kit.css">']);
     const js = readFileSync(resolve('skill-apps/template/public/app.js'), 'utf-8');
-    expect(js).toContain("from '/__dc/sdk.js'");
-    expect(js).toContain('/api/hello');
+    expect(js).toContain("from '/__dc/kit.js'");
+    expect(js).not.toMatch(/\bfetch\s*\(/);
+    const server = readFileSync(resolve('skill-apps/template/server.mjs'), 'utf-8');
+    expect(server).toContain('dc.page(');
+    expect(server).toContain('dc.cache(');
+    expect(server).toContain("'GET /api/hello'");
+    // No literal colour anywhere in the template or the kit's styles: the look is the App's.
+    const colour = /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|\boklch\(|\boklab\(/i;
+    const css = readFileSync(resolve('src/lib/apps/sdk/kit.css'), 'utf-8');
+    for (const [name, text] of [['index.html', html], ['app.js', js], ['kit.css', css]] as const) expect(text, name).not.toMatch(colour);
+    expect(css).toContain('color-scheme: light dark');
+    expect(css).toContain('Canvas');
     // The fallback page for an install with no template says the same.
     expect(readFileSync(resolve('src/cli/commands/apps.ts'), 'utf-8')).not.toMatch(/#6d4aff|<style>/);
+    expect(css).not.toMatch(/6d4aff/i);
   });
 
   it("keeps every page script in a file: the template's own CSP refuses inline script", () => {

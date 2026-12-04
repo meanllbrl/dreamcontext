@@ -2,8 +2,9 @@
 //   1. listen on process.env.PORT at process.env.HOST (127.0.0.1);
 //   2. refuse anything without the gateway secret (dcGuard);
 //   3. keep data in process.env.DC_DATA_DIR, secrets in .env (never committed).
+// Paging is dc.page, a cache of anything fetched from elsewhere is dc.cache: never hand-roll them.
 import http from 'node:http';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dc } from './lib/dc.mjs';
@@ -38,6 +39,31 @@ async function readBody(req) {
   return text ? JSON.parse(text) : {};
 }
 
+// ─── the items: one JSON file, newest first, written whole and atomically ──────────
+const ITEMS = join(DATA, 'items.json');
+const ID = /^[A-Za-z0-9-]{1,64}$/;
+
+async function readItems() {
+  try { const list = JSON.parse(await readFile(ITEMS, 'utf-8')); return Array.isArray(list) ? list : []; } catch { return []; }
+}
+
+// One write at a time, so two adds never overwrite each other.
+let writing = Promise.resolve();
+function addItem(row) {
+  const run = writing.then(async () => {
+    const list = await readItems();
+    const known = list.find((r) => r.id === row.id);
+    if (known) return { item: known, added: false }; // the same id again: a repeated save, no-op
+    await mkdir(DATA, { recursive: true });
+    const tmp = `${ITEMS}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(tmp, JSON.stringify([row, ...list]));
+    await rename(tmp, ITEMS);
+    return { item: row, added: true };
+  });
+  writing = run.catch(() => {});
+  return run;
+}
+
 const routes = {
   // dc.health() tells dreamcontext which actions this backend serves (dc.actions below):
   // a tool in the manifest with no route here shows as drift on the app card.
@@ -49,6 +75,28 @@ const routes = {
     try { n = JSON.parse(await readFile(file, 'utf-8')).n; } catch { /* first visit */ }
     await writeFile(file, JSON.stringify({ n: n + 1 }));
     json(res, 200, { hello: 'from the backend', visits: n + 1 });
+  },
+  // One page of the items for the kit's pages(): {items, next, total}.
+  'GET /api/items': async (req, res, url) => json(res, 200, dc.page(await readItems(), url)),
+  'POST /api/items': async (req, res) => {
+    const body = await readBody(req);
+    const text = typeof body.text === 'string' ? body.text.trim().slice(0, 200) : '';
+    if (typeof body.id !== 'string' || !ID.test(body.id) || !text) { json(res, 400, { error: 'bad_item', message: 'An item needs an id (letters, digits, -) and a text.' }); return; }
+    const at = typeof body.at === 'string' && !Number.isNaN(Date.parse(body.at)) ? body.at : new Date().toISOString();
+    const { item, added } = await addItem({ id: body.id, text, at });
+    json(res, added ? 201 : 200, item);
+  },
+  // A number fetched from elsewhere (here: the project's task count), cached for 60 s in DC_DATA_DIR/cache/.
+  'GET /api/summary': async (_req, res) => {
+    let tasks = null;
+    try {
+      const r = await dc.cache('task-count', 60, async () => {
+        const t = await dc.tasks.list();
+        return Array.isArray(t) ? t.length : (t.tasks || []).length;
+      });
+      tasks = r.data;
+    } catch { /* no number: the page shows a dash */ }
+    json(res, 200, { items: (await readItems()).length, tasks });
   },
   'POST /api/note': async (req, res) => {
     const body = await readBody(req);
@@ -65,7 +113,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://app');
   try {
     const route = routes[`${req.method} ${url.pathname}`];
-    if (route) { await route(req, res); return; }
+    if (route) { await route(req, res, url); return; }
     // Static files from public/ (no directory escape).
     const rel = normalize(url.pathname === '/' ? '/index.html' : url.pathname).replace(/^(\.\.[/\\])+/, '');
     const file = join(PUBLIC, rel);
@@ -75,6 +123,7 @@ const server = http.createServer(async (req, res) => {
     res.end(data);
   } catch (err) {
     if (err && err.code === 'ENOENT') { res.writeHead(404); res.end('not found'); return; }
+    if (err instanceof SyntaxError) { json(res, 400, { error: 'bad_json' }); return; }
     console.error(err);
     json(res, 500, { error: 'internal' });
   }

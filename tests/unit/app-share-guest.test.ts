@@ -116,12 +116,12 @@ describe('guest route table (C6)', () => {
     for (const p of Object.keys(GUEST_GATEWAY_ROUTES)) expect(registered, `stale guest row ${p}`).toContain(p);
   });
 
-  it('allows the app and four gateway paths only, default deny', () => {
+  it('allows the app and the page-runtime gateway paths only, default deny', () => {
     expect(guestRoute('/')).toEqual({ kind: 'app' });
     expect(guestRoute('/api/board')).toEqual({ kind: 'app' });
     expect(guestRoute('/__dc/theme')).toEqual({ kind: 'theme' });
-    for (const p of ['/__dc/sdk.js', '/__dc/config', '/__dc/data/read']) expect(guestRoute(p).kind).toBe('gateway');
-    for (const p of ['/__dc/api/tasks', '/__dc/embed/chat', '/__dc/notify', '/__dc/schedules', '/__dc/enter', '/__dc/runner/heartbeat', '/__dc/mcp/a/b', '/__dc/ask', '/__dc/team/say', '/__dc/automations', '/__dc/learn', '/__dc/unknown', '/__dc', '/__dc/sdk.jsx']) {
+    for (const p of ['/__dc/sdk.js', '/__dc/kit.js', '/__dc/kit.css', '/__dc/config', '/__dc/data/read']) expect(guestRoute(p).kind).toBe('gateway');
+    for (const p of ['/__dc/api/tasks', '/__dc/embed/chat', '/__dc/notify', '/__dc/schedules', '/__dc/enter', '/__dc/runner/heartbeat', '/__dc/mcp/a/b', '/__dc/ask', '/__dc/team/say', '/__dc/automations', '/__dc/learn', '/__dc/unknown', '/__dc', '/__dc/sdk.jsx', '/__dc/kit.jsx']) {
       expect(guestRoute(p), p).toEqual({ kind: 'deny' });
     }
   });
@@ -181,6 +181,11 @@ describe('app guest end to end (C6)', () => {
     // A new link is Kullanabilir (owner, 2026-11-26): the guest's write is not view-only, it is the backend's alone.
     expect(JSON.parse(write.body).error).toBe('backend_only');
     expect((await viaTunnel(share, 'GET', '/__dc/sdk.js', { cookie })).status).toBe(200);
+    // A shared kit App opens for its guest too (app-kiti D15).
+    const kitJs = await viaTunnel(share, 'GET', '/__dc/kit.js', { cookie });
+    expect(kitJs.status).toBe(200);
+    expect(kitJs.body.startsWith('const KIT_APP = ')).toBe(true);
+    expect((await viaTunnel(share, 'GET', '/__dc/kit.css', { cookie })).status).toBe(200);
     expect(JSON.parse((await viaTunnel(share, 'GET', '/__dc/theme', { cookie })).body)).toEqual({ theme: 'dark' });
     expect((await viaTunnel(share, 'GET', '/__dc/config', { cookie })).status).toBe(200);
     expect((await viaTunnel(share, 'GET', '/__dc/data/status', { cookie })).status).toBe(200);

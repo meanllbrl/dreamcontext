@@ -1,0 +1,148 @@
+/* dreamcontext App kit styles (app-kiti plan r2). Behaviour and states, never a look:
+   every default is a CSS system colour, so with no override the pieces look like plain browser
+   controls in the system's light or dark. An App sets its own look by overriding the --kit-*
+   variables in its own CSS, e.g.  :root { --kit-accent: <its colour>; --kit-font: <its font>; }
+   No literal colour lives in this file. Sizes sit on a 4px grid. */
+
+:root {
+  color-scheme: light dark;
+  --kit-bg: Canvas;
+  --kit-surface: Canvas;
+  --kit-text: CanvasText;
+  --kit-muted: GrayText;
+  --kit-line: GrayText;
+  --kit-accent: LinkText;
+  --kit-good: CanvasText;
+  --kit-bad: CanvasText;
+  --kit-radius: 4px;
+  --kit-font: system-ui, sans-serif;
+  --kit-space: 4px;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+body {
+  margin: 0;
+  background: var(--kit-bg);
+  color: var(--kit-text);
+  font-family: var(--kit-font);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* page frame and a one-line form: layout only */
+.kit-page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: calc(var(--kit-space) * 4);
+  box-sizing: border-box;
+}
+.kit-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--kit-space) * 2);
+  margin-bottom: calc(var(--kit-space) * 4);
+}
+.kit-form label { flex-basis: 100%; font-size: 14px; color: var(--kit-muted); }
+.kit-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: calc(var(--kit-space) * 2) calc(var(--kit-space) * 3);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--kit-radius);
+  background: var(--kit-surface);
+  color: var(--kit-text);
+  font: inherit;
+}
+.kit-input:focus-visible { outline: 2px solid var(--kit-accent); outline-offset: 2px; }
+
+/* states: loading, empty, error */
+.kit-state {
+  padding: calc(var(--kit-space) * 6) calc(var(--kit-space) * 4);
+  color: var(--kit-muted);
+}
+.kit-state-text { margin: 0 0 calc(var(--kit-space) * 3); }
+.kit-error { color: var(--kit-bad); }
+
+/* the stamp line over stale data: "12:04 verisi · yenileniyor" */
+.kit-stamp {
+  margin: 0 0 calc(var(--kit-space) * 2);
+  font-size: 13px;
+  color: var(--kit-muted);
+}
+
+/* lists */
+.kit-list { list-style: none; margin: 0; padding: 0; }
+.kit-row {
+  padding: calc(var(--kit-space) * 3) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--kit-line) 40%, transparent);
+  min-width: 0;
+}
+
+/* controls */
+.kit-button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: calc(var(--kit-space) * 2) calc(var(--kit-space) * 4);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--kit-radius);
+  background: var(--kit-surface);
+  color: var(--kit-text);
+  font: inherit;
+  cursor: pointer;
+}
+.kit-button:disabled { cursor: default; opacity: 0.6; }
+.kit-more { display: block; width: 100%; margin-top: calc(var(--kit-space) * 3); }
+.kit-link {
+  min-height: 44px;
+  padding: 0 calc(var(--kit-space) * 1);
+  border: 0;
+  background: none;
+  color: var(--kit-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.kit-button:focus-visible,
+.kit-link:focus-visible {
+  outline: 2px solid var(--kit-accent);
+  outline-offset: 2px;
+}
+
+/* toasts */
+.kit-toasts {
+  position: fixed;
+  left: calc(var(--kit-space) * 4);
+  right: calc(var(--kit-space) * 4);
+  bottom: calc(var(--kit-space) * 4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--kit-space) * 2);
+  pointer-events: none;
+  z-index: 1000;
+}
+.kit-toast {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--kit-space) * 3);
+  max-width: 560px;
+  padding: calc(var(--kit-space) * 3) calc(var(--kit-space) * 4);
+  border: 1px solid var(--kit-line);
+  border-radius: var(--kit-radius);
+  background: var(--kit-surface);
+  color: var(--kit-text);
+  pointer-events: auto;
+  animation: kit-in 200ms ease-out;
+}
+.kit-toast[data-tone="bad"] { border-color: var(--kit-bad); }
+.kit-toast[data-tone="good"] { border-color: var(--kit-good); }
+
+@keyframes kit-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .kit-toast { animation: none; }
+}

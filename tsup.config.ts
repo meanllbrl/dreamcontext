@@ -138,6 +138,9 @@ export default defineConfig({
     // The dreamcontext App SDK is served as a file (`/__dc/sdk.js`) and copied into new apps
     // (`lib/dc.mjs`), never bundled: src/server/apps/gateway-w3.ts resolves dist/apps/dc.mjs.
     cpSync('src/lib/apps/sdk/dc.mjs', 'dist/apps/dc.mjs');
+    // The page kit (`/__dc/kit.js`, `/__dc/kit.css`) is served the same way, never copied into an app.
+    cpSync('src/lib/apps/sdk/kit.mjs', 'dist/apps/kit.mjs');
+    cpSync('src/lib/apps/sdk/kit.css', 'dist/apps/kit.css');
     // cpSync preserves the SOURCE mode — enforce the executable bit instead of
     // inheriting it. git execs GIT_ASKPASS directly; a non-executable helper
     // fails every authenticated fetch/push with a bare "Permission denied".

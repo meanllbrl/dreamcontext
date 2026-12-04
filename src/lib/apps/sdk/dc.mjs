@@ -129,9 +129,115 @@ async function manifestActionIds() {
   } catch { return null; }
 }
 
+// ─── backend cache and paging (app-kiti K3) ─────────────────────────────────────────
+
+const CACHE_KEY = /^[a-z0-9-]{1,64}$/;
+const CACHE_HOLD_MS = 30_000;
+const cacheInflight = new Map();
+const cacheHold = new Map();
+
+/** The cache file's {fetchedAt, data}, or null on a miss (absent or corrupt). node:fs loads lazily. */
+async function cacheRead(file) {
+  const { readFile } = await import('node:fs/promises');
+  try {
+    const e = JSON.parse(await readFile(file, 'utf-8'));
+    return e && typeof e === 'object' && typeof e.fetchedAt === 'number' && 'data' in e ? e : null;
+  } catch { return null; }
+}
+
+async function cacheWrite(dir, file, key, entry) {
+  const { mkdir, writeFile, rename, rm } = await import('node:fs/promises');
+  await mkdir(dir, { recursive: true });
+  const tmp = `${dir}/${key}.${typeof process !== 'undefined' ? process.pid : 0}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    await writeFile(tmp, JSON.stringify(entry));
+    await rename(tmp, file);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new DcError('timeout', `The fetch took longer than ${Math.round(ms / 1000)} s.`, 504)), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function cacheGet(key, ttlSec, fetcher, opts = {}) {
+  if (isBrowser) throw new DcError('backend_only', 'dc.cache works only in the app backend.', 403);
+  if (typeof key !== 'string' || !CACHE_KEY.test(key)) throw new DcError('bad_key', 'A cache key is 1-64 characters of a-z, 0-9 and -.', 400);
+  if (typeof fetcher !== 'function') throw new DcError('bad_fetcher', 'dc.cache needs a fetcher function.', 400);
+  const timeoutMs = opts.timeoutMs ?? 10_000;
+  const dir = `${env.DC_DATA_DIR || 'data'}/cache`;
+  const file = `${dir}/${key}.json`;
+  const old = await cacheRead(file);
+  const t = Date.now();
+  if (old && t - old.fetchedAt < Number(ttlSec) * 1000) return { data: old.data, fetchedAt: old.fetchedAt, stale: false };
+  if (old && (cacheHold.get(file) || 0) > t) return { data: old.data, fetchedAt: old.fetchedAt, stale: true };
+  let run = cacheInflight.get(file);
+  if (!run) {
+    run = (async () => {
+      try {
+        const data = await withTimeout(Promise.resolve().then(fetcher), timeoutMs);
+        const entry = { fetchedAt: Date.now(), data };
+        await cacheWrite(dir, file, key, entry);
+        cacheHold.delete(file);
+        return entry;
+      } finally {
+        cacheInflight.delete(file);
+      }
+    })();
+    cacheInflight.set(file, run);
+  }
+  try {
+    const entry = await run;
+    return { data: entry.data, fetchedAt: entry.fetchedAt, stale: false };
+  } catch (e) {
+    if (old) {
+      cacheHold.set(file, Date.now() + CACHE_HOLD_MS);
+      return { data: old.data, fetchedAt: old.fetchedAt, stale: true };
+    }
+    if (e instanceof DcError && e.code === 'timeout') throw e;
+    throw new DcError('cache_fetch_failed', (e && e.message) || String(e), 502);
+  }
+}
+
+/** One page of `rows` by `?cursor=&limit=` (a URL, a URLSearchParams or {cursor, limit}). */
+function pageOf(rows, params) {
+  const list = Array.isArray(rows) ? rows : [];
+  let q;
+  if (params instanceof URLSearchParams) q = params;
+  else if (params instanceof URL) q = params.searchParams;
+  else if (params && typeof params === 'object') q = { get: (k) => (params[k] === undefined || params[k] === null ? null : String(params[k])) };
+  else q = new URL(String(params ?? ''), 'http://app').searchParams;
+  const rawLimit = Number.parseInt(q.get('limit') ?? '', 10);
+  const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 50;
+  const rawCursor = q.get('cursor');
+  let start = rawCursor !== null && /^\d{1,9}$/.test(rawCursor) ? Number(rawCursor) : 0;
+  if (start > list.length) start = 0;
+  const items = list.slice(start, start + limit);
+  const end = start + items.length;
+  return { items, next: end < list.length ? String(end) : null, total: list.length };
+}
+
 export const dc = {
   /** True in the page, false in the backend. */
   isBrowser,
+  /**
+   * A backend cache in DC_DATA_DIR/cache/<key>.json: `dc.cache(key, ttlSec, fetcher, {timeoutMs=10000})`
+   * → {data, fetchedAt, stale}. Fresh within ttlSec; one fetch in flight per key; a fetch that fails
+   * or outlasts timeoutMs serves the old copy with stale: true (and keeps serving it for 30 s before
+   * trying again); with no old copy it throws DcError cache_fetch_failed or timeout. Backend only.
+   */
+  cache: cacheGet,
+  /**
+   * One page of an array for the kit's `pages()`: `dc.page(rows, req.url)` → {items, next, total}.
+   * `cursor` is opaque (an offset); a bad cursor gives page one; `limit` 1..200, default 50.
+   */
+  page: pageOf,
   /**
    * Say which manifest actions this backend serves: `dc.actions(['snapshot', 'ask'])`, or an
    * object keyed by action id (`{snapshot: handler}`; only the keys are read). Backend only.

@@ -177,12 +177,70 @@ function starterPage(name: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc}</title>
+<link rel="stylesheet" href="/__dc/kit.css">
 </head>
 <body>
 <h1>${esc}</h1>
 </body>
 </html>
 `;
+}
+
+// ─── the page kit advice (app-kiti K6) ──────────────────────────────────────────────
+
+export type KitAdvice = { code: 'kit_unused' | 'theme_ignored' | 'page_lang'; file?: string; message: string };
+
+/** Every text file under public/ (no node_modules, no lib/, no symlink), for the kit advice. */
+function publicTextFiles(root: string, max = 400): Array<{ rel: string; text: string }> {
+  const out: Array<{ rel: string; text: string }> = [];
+  const walk = (rel: string, depth: number): void => {
+    if (out.length >= max || depth > 8) return;
+    let names: string[];
+    try { names = readdirSync(join(root, rel)).sort(); } catch { return; }
+    for (const n of names) {
+      if (n.startsWith('.') || n === 'node_modules' || n === 'lib') continue;
+      const r = `${rel}/${n}`;
+      let st;
+      try { st = lstatSync(join(root, r)); } catch { continue; }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) walk(r, depth + 1);
+      else if (st.isFile() && /\.(m?js|jsx|ts|tsx|html?|css|vue|svelte)$/i.test(n) && st.size <= 1024 * 1024 && out.length < max) {
+        try { out.push({ rel: r, text: readFileSync(join(root, r), 'utf-8') }); } catch { /* unreadable */ }
+      }
+    }
+  };
+  walk('public', 1);
+  return out;
+}
+
+/**
+ * Advice, never a red check (K6): the page fetches by hand and never imports the kit; the App's CSS
+ * ignores light/dark; `<html lang="en">` over Turkish text. Reads `public/**` only.
+ */
+export function kitAdvice(root: string): KitAdvice[] {
+  const files = publicTextFiles(root);
+  const out: KitAdvice[] = [];
+  const code = files.filter((f) => /\.(m?js|jsx|ts|tsx|html?|vue|svelte)$/i.test(f.rel));
+  const usesKit = files.some((f) => f.text.includes('/__dc/kit.js'));
+  const fetcher = code.find((f) => /\bfetch\s*\(/.test(f.text));
+  if (fetcher && !usesKit) {
+    out.push({ code: 'kit_unused', file: fetcher.rel, message: `${fetcher.rel} calls fetch( and the page never imports /__dc/kit.js. Fix: use the kit's api, query, pages and mutate instead of a hand-rolled fetch, cache, refresh loop or paging (references/kit.md, "Moving an App over")` });
+  }
+  const css = files.filter((f) => /\.css$/i.test(f.rel)).map((f) => f.text);
+  for (const f of files) if (/\.html?$/i.test(f.rel)) for (const m of f.text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) css.push(m[1]);
+  const themed = /data-theme|prefers-color-scheme|color-scheme/;
+  const linksKitCss = files.some((f) => /\.html?$/i.test(f.rel) && f.text.includes('/__dc/kit.css'));
+  if (css.some((t) => t.trim()) && !linksKitCss && !css.some((t) => themed.test(t)) && !code.some((f) => themed.test(f.text))) {
+    out.push({ code: 'theme_ignored', message: "the App's CSS has no data-theme, prefers-color-scheme or color-scheme, so it ignores light and dark. Fix: follow <html data-theme> or prefers-color-scheme, or say it is one theme on purpose with color-scheme (references/kit.md)" });
+  }
+  for (const f of files) {
+    if (!/\.html?$/i.test(f.rel)) continue;
+    const lang = /<html\b[^>]*\blang\s*=\s*["']?([A-Za-z-]+)/i.exec(f.text);
+    if (lang && /^en\b/i.test(lang[1]) && /[çğıİöşüÇĞÖŞÜ]/.test(f.text.replace(/<script\b[\s\S]*?<\/script>/gi, ''))) {
+      out.push({ code: 'page_lang', file: f.rel, message: `${f.rel} says <html lang="${lang[1]}"> over Turkish text, so dates, numbers and capitals come out in English. Fix: <html lang="tr"> (references/kit.md)` });
+    }
+  }
+  return out;
 }
 
 // ─── team data (app-veri-ortak r6, K2, K7, K10) ─────────────────────────────────────
@@ -361,7 +419,7 @@ export function registerAppsCommand(program: Command): void {
         const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
         if (template && existsSync(template)) {
           // The full template (skill-apps/template): zero-dependency backend with dcGuard, HOST,
-          // DC_DATA_DIR, a CSP and esc(), plus an unstyled page that uses the SDK: the look is the app's own.
+          // DC_DATA_DIR, a CSP and esc(), plus a page on the kit (/__dc/kit.js): behaviour and states, never a look.
           cpSync(template, root, { recursive: true });
           renameSync(join(root, 'gitignore.txt'), join(root, '.gitignore'));
           const manifestText = readFileSync(join(root, MANIFEST_FILE), 'utf-8').replace('__SLUG__', slug).replace('__NAME__', name.replace(/["\\]/g, ''));
@@ -524,6 +582,8 @@ export function registerAppsCommand(program: Command): void {
         for (const w of checkAppDataChain(p.projectRoot, m.manifest.slug).ok ? dataFolderWithoutSlash(appDataDir(p.projectRoot, m.manifest.slug), m.manifest.data) : []) {
           console.log(`warning data_path_is_folder: "${w}" is a folder in the data folder but is written without a trailing slash, so it shares nothing. Fix: write "${w}/"`);
         }
+        // The page kit (app-kiti K6): advice only, the exit code never changes.
+        for (const k of kitAdvice(root)) console.log(`warning ${k.code}: ${k.message}`);
         for (const h of dataHtmlSinks(root, m.manifest.data)) {
           console.log(`warning data_html_sink: ${h.file}:${h.line} writes raw HTML (${h.sink}) in an app that shares data. Fix: draw shared data with textContent; another person wrote it`);
         }
