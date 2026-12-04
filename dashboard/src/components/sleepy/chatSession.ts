@@ -25,6 +25,7 @@ import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
+import { readParked, saveParked } from './chat/parkedQueueStore';
 import { typedOwnFor } from './chat/composerScratch';
 import { dropBrowserLive, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
 import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
@@ -1444,6 +1445,23 @@ export function createChatSession(
     turnStartedAt: serverSubmitsPrompt ? Date.now() : undefined,
   };
 
+  // The phone keeps its queue across a reload (r1 A): a message parked while the Mac sleeps waits
+  // hours, and iOS may close the page meanwhile. The rows come back here and are mirrored on every
+  // change (`persistParked`). The Mac's own window keeps today's memory-only queue.
+  const parkDurable = isMacPhoneSurface();
+  if (parkDurable) {
+    const back = readParked(vault, claudeId, Date.now());
+    if (back.length > 0) {
+      conv = { ...conv, queued: back.map((r) => ({ id: `q-${id}-${++queuedSeq}`, text: r.text, ts: r.ts, ...(r.steerWhenPossible ? { steerWhenPossible: true as const } : {}) })) };
+    }
+  }
+  let parkedSaved: QueuedMessage[] = conv.queued;
+  function persistParked(): void {
+    if (!parkDurable || conv.queued === parkedSaved) return;
+    parkedSaved = conv.queued;
+    saveParked(vault, claudeId, conv.queued);
+  }
+
   /** A message queued behind a running turn lives only here: a self-started reload asks first. */
   const unregisterUnsent = registerUnsentSource(() => conv.queued.length > 0);
 
@@ -1604,6 +1622,7 @@ export function createChatSession(
   function applyAndNotify(mutate: () => void, coalesce = false): void {
     const before = snapshot();
     mutate();
+    persistParked();
     // The turn clock starts on the busy edge and stops when the turn settles. Derived here
     // rather than in each reducer arm so EVERY path that flips busy (send, block-start, an
     // assistant frame with no deltas, result, exit, error, socket close) gets it for free.
@@ -3153,6 +3172,7 @@ export function createChatSession(
     conv = { ...conv, queued: remaining };
     if (send(next.text, ownOfQueued(next.id))) queuedOwn.delete(next.id);
     else conv = { ...conv, queued: [next, ...conv.queued] };
+    persistParked();
     if (resubmitTimer && !conv.queued.some((q) => q.resubmit)) { clearTimeout(resubmitTimer); resubmitTimer = null; }
   }
 

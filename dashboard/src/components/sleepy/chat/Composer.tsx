@@ -1984,9 +1984,15 @@ export function Composer({
   // Hold = record; slide up = lock (then Send and Cancel); slide left = cancel; let go (or Send
   // when locked) = the take goes as it does today: the Mac makes it text and it is sent at once
   // with its take ref. The pointer is captured, so a finger leaving the disc never ends the take.
-  const [glassRec, setGlassRec] = useState<{ x: number; y: number; locked: boolean } | null>(null);
+  const [glassRec, setGlassRecState] = useState<{ x: number; y: number; locked: boolean } | null>(null);
   const glassRecRef = useRef(glassRec);
   glassRecRef.current = glassRec;
+  // The ref follows at once, not on the next render: a slide that locks and a lift in the same
+  // frame must read "locked", or the take would be sent instead of held.
+  const setGlassRec = useCallback((next: { x: number; y: number; locked: boolean } | null) => {
+    glassRecRef.current = next;
+    setGlassRecState(next);
+  }, []);
   useEffect(() => { if (voice.state !== 'recording' && glassRecRef.current) setGlassRec(null); }, [voice.state]);
   const glassMicDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }

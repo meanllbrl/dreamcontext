@@ -1226,7 +1226,10 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, [activeOnChat, activeVault, isMobile, closeOverlay]);
   // The local new shell (tek-kenar C3): ONE sidebar docked on every page, floating only ≤900. A
   // device shell keeps dev's rule: docked beside Chat, floating over any other page.
-  const drawerFloats = narrow || (deviceShell && !activeOnChat);
+  // The glass face never docks the desktop drawer (r1 B): on `phone` the home always floats over the
+  // chat (a row tap closes it, back reopens it), even sideways on a Plus or Pro Max wider than 900;
+  // on `tablet-portrait` the home is drawn beside the chat by `homeDocked`, never over it.
+  const drawerFloats = narrow || (deviceShell && !activeOnChat) || glass;
   const docked = !drawerFloats && drawerOpen;
   const drawerVisible = newShell && (docked || (drawerFloats && floatingOpen) || peek);
   const drawerFloating = !docked;

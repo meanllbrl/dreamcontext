@@ -94,6 +94,12 @@ describe('pickByChat', () => {
     expect(pickByChat(takes, 'c1', 'hello', 500)).toBeNull();
     expect(pickByChat(takes, 'c2', 'hello there', 0)?.ref).toBe('c');
   });
+
+  it('a typed message with the same words much later is not that voice note (r1)', () => {
+    const spoken = [t('v', 'c1', 'devam', 1_000_000)];
+    expect(pickByChat(spoken, 'c1', 'devam', 1_000_000 + 30_000)?.ref).toBe('v');
+    expect(pickByChat(spoken, 'c1', 'devam', 1_000_000 + 3 * 60 * 60 * 1000)).toBeNull();
+  });
 });
 
 describe('the IndexedDB store', () => {

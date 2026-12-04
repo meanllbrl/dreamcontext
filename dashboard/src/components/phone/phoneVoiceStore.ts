@@ -52,12 +52,18 @@ export function evictionPlan(takes: readonly Pick<VoiceTake, 'ref' | 'at' | 'blo
   return drop;
 }
 
-/** The take for a history item (pure): same chat, exactly the same trimmed text; nearest `ts`
- *  when two match. Never another chat's. */
+/** How far a message's time may sit from its take's: a typed "devam" hours after a spoken one is
+ *  not that voice note. */
+export const VOICE_MATCH_MS = 2 * 60 * 1000;
+
+/** The take for a history item (pure): same chat, exactly the same trimmed text, and (when the
+ *  message's time is known) within {@link VOICE_MATCH_MS} of it; nearest `ts` when two match.
+ *  Never another chat's. */
 export function pickByChat(takes: readonly VoiceTake[], conversationId: string, text: string, ts?: number): VoiceTake | null {
   const want = text.trim();
   if (!conversationId || !want) return null;
-  const hits = takes.filter((t) => t.conversationId === conversationId && t.text === want);
+  const hits = takes.filter((t) => t.conversationId === conversationId && t.text === want
+    && (typeof ts !== 'number' || Math.abs(t.at - ts) <= VOICE_MATCH_MS));
   if (!hits.length) return null;
   if (hits.length === 1 || typeof ts !== 'number') return hits[hits.length - 1];
   return hits.reduce((best, t) => (Math.abs(t.at - ts) < Math.abs(best.at - ts) ? t : best));

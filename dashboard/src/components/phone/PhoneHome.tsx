@@ -118,13 +118,18 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
       ).then((r) => {
         if (seq.current !== id) return;
         const hits: EarlierHit[] = r.sessions
-          .filter((s) => !chats.hiddenIds.has(s.id))
           .map((s) => ({ id: s.id, vault: s.vault, title: s.title, preview: s.match ?? s.preview, updatedAt: s.updatedAt }));
         setEarlier({ loading: false, hits, failed: r.failed });
       });
     }, HISTORY_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [query, tab, projectsKey, chats.hiddenIds]);
+  }, [query, tab, projectsKey]);
+  // Hidden chats are filtered at render: the hidden set is rebuilt on every live poll, and keying the
+  // search on it re-ran the whole past-chat search every 3 s (r1 D).
+  const earlierShown = useMemo(
+    () => (earlier ? { ...earlier, hits: earlier.hits.filter((h) => !chats.hiddenIds.has(h.id)) } : null),
+    [earlier, chats.hiddenIds],
+  );
 
   const [lastOpened, setLastOpened] = useState<string | null>(() => readSession(PEN_KEY));
   const noteOpened = (vault: string) => { setLastOpened(vault); writeSession(PEN_KEY, vault); };
@@ -160,10 +165,11 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   };
   const onUp = () => { swipe.current = null; };
 
-  const notice = disc.notice
-    ? <PhoneNotice tone="info" icon="laptop" title={disc.notice.text} {...(disc.notice.action ? { action: disc.notice.action.label, onAction: disc.notice.action.run } : {})} />
-    : shellNotice
-      ? <PhoneNotice tone="error" icon="close" title={shellNotice} />
+  // The window's error comes first: a disc notice never hides it (r1 E).
+  const notice = shellNotice
+    ? <PhoneNotice tone="error" icon="close" title={shellNotice} />
+    : disc.notice
+      ? <PhoneNotice tone="info" icon="laptop" title={disc.notice.text} {...(disc.notice.action ? { action: disc.notice.action.label, onAction: disc.notice.action.run } : {})} />
       : disc.state === 'asleep'
         ? <PhoneNotice tone="asleep" title={t('phone.notice.asleepTitle')} body={t('phone.notice.asleepBody')} action={t('phone.notice.wake')} onAction={disc.wakeTap} />
         : disc.state === 'waking'
@@ -210,7 +216,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
               showProject={selected === STRIP_ALL || searching}
               loading={!chats.liveAnswered}
               query={query}
-              earlier={earlier}
+              earlier={earlierShown}
               now={now}
               onOpen={open}
               onClose={close}

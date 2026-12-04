@@ -22,14 +22,14 @@ body[data-phone-glass] .pg-bag-note .pg-notice { min-width: 0; max-width: 100%; 
 
 /* ─── Sticky day chip (D15) ─── */
 body[data-phone-glass] .pg-day-chip {
-  position: sticky;
-  top: 6px;
-  z-index: 2;
+  position: relative;
   display: flex;
   justify-content: center;
   margin: 10px 0 6px;
   pointer-events: none;
 }
+/* Only the newest day's chip sticks: all chips share one parent, so several sticky ones would pile up. */
+body[data-phone-glass] .pg-day-chip--current { position: sticky; top: 6px; z-index: 2; }
 body[data-phone-glass] .pg-day-chip span {
   padding: 4px 12px;
   border-radius: var(--radius-full);

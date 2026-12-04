@@ -2984,17 +2984,33 @@ export function ChatPane({
     ...inlineProbesOf(inlineTail),
   ]);
   // The phone's sticky day chip (plan pwa-liquid-glass C5): before the first segment of each local
-  // day, glass only; the Mac draws none. Walked in render order, history first.
-  let lastDay = '';
-  const dayNodes = (seg: RunSegment<ChatItem>): React.ReactNode[] => {
-    if (!glass) return [];
+  // day, glass only; the Mac draws none. Walked in render order, history first. Every chip sits in
+  // the one transcript, so only the LAST chip is sticky: earlier chips scroll away instead of piling
+  // up under it (r1 C). The key carries the chip's order, so a day seen twice (clocks apart across
+  // midnight) never repeats a key.
+  const segDay = (seg: RunSegment<ChatItem>): { ts: number; day: string } | null => {
     const first = seg.kind === 'single' ? seg.item : seg.items[0];
     const ts = (first as { ts?: number } | undefined)?.ts;
-    if (typeof ts !== 'number' || !(ts > 0)) return [];
-    const day = dayKeyOf(ts);
-    if (day === lastDay) return [];
-    lastDay = day;
-    return [<div key={`day-${day}`} className="pg-day-chip" data-testid="pg-day-chip"><span>{phoneDayLabel(ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
+    return typeof ts === 'number' && ts > 0 ? { ts, day: dayKeyOf(ts) } : null;
+  };
+  let lastChipSeg: RunSegment<ChatItem> | null = null;
+  if (glass) {
+    let walk = '';
+    for (const seg of [...historySegments, ...liveSegments]) {
+      const d = segDay(seg);
+      if (d && d.day !== walk) { walk = d.day; lastChipSeg = seg; }
+    }
+  }
+  let lastDay = '';
+  let chipN = 0;
+  const dayNodes = (seg: RunSegment<ChatItem>): React.ReactNode[] => {
+    if (!glass) return [];
+    const d = segDay(seg);
+    if (!d || d.day === lastDay) return [];
+    lastDay = d.day;
+    chipN += 1;
+    const current = seg === lastChipSeg;
+    return [<div key={`day-${d.day}-${chipN}`} className={current ? 'pg-day-chip pg-day-chip--current' : 'pg-day-chip'} data-testid="pg-day-chip"><span>{phoneDayLabel(d.ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
   };
   const historyNodes = historySegments.flatMap((seg) => [...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, false, stretches), ...questionNodes(seg)]);
   const noticeNodes = (i: number) => (noticesAt.get(i) ?? []).map((n) => n.node);

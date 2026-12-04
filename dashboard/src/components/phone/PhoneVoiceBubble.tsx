@@ -76,8 +76,15 @@ export function PhoneVoiceBubble({ take, ts }: { take: VoiceTake; ts: number }) 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
-  const url = useMemo(() => (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(take.blob) : ''), [take.blob]);
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  // Made and revoked by the same effect: StrictMode's second mount gets a fresh URL instead of a
+  // revoked one.
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return undefined;
+    const made = URL.createObjectURL(take.blob);
+    setUrl(made);
+    return () => { URL.revokeObjectURL(made); };
+  }, [take.blob]);
   const wave = useMemo(() => bars(take.ref), [take.ref]);
   const toggle = () => {
     const a = audioRef.current;

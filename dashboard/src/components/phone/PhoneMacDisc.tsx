@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useTheme } from '../../context/ThemeContext';
 import { hasUnsentText } from '../../lib/unsentText';
@@ -12,6 +12,9 @@ import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
 import { PgIcon } from './glass/icons';
 
 export type MacDiscState = 'checking' | 'awake' | 'asleep' | 'waking';
+
+/** How long a disc notice (checking, the unsent-text question) stays before it ends by itself. */
+export const DISC_NOTICE_MS = 8_000;
 
 /**
  * The disc's state (D12), pure: neutral "checking" before the link's first Mac answer (the link
@@ -91,8 +94,17 @@ export function useMacDisc(): MacDisc {
   const link = usePhoneLink();
   const [waking, setWaking] = useState(false);
   const [open, setOpen] = useState(false);
-  const [notice, setNotice] = useState<DiscNotice | null>(null);
+  // A disc notice belongs to the state it answered: it ends when the state moves on, and ends by
+  // itself after a short while, so it never hides a later state or error notice (r1 E).
+  const [held, setHeld] = useState<{ notice: DiscNotice; at: MacDiscState } | null>(null);
   const state = macDiscState(link, waking);
+  const notice = held && held.at === state ? held.notice : null;
+  const setNotice = (next: DiscNotice | null) => setHeld(next ? { notice: next, at: state } : null);
+  useEffect(() => {
+    if (!held) return undefined;
+    const timer = window.setTimeout(() => setHeld(null), DISC_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [held]);
   const wake = () => {
     const words = unsentWords();
     setWaking(true);
