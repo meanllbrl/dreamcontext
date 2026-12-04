@@ -9,7 +9,7 @@ import {
   watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
 import { NO_CAPS, renderWatchBlock, watchCard } from '../../lib/agents/watch-block.js';
-import { ScorecardRefused, activeCriteria, readScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
+import { ScorecardRefused, activeCriteria, readScorecard, resolveScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
 import { checkRun, draftLesson, spawnScorecardJob } from '../../lib/agents/scorecard-judge.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 import { getAgent } from '../../lib/agents/store.js';
@@ -229,6 +229,7 @@ export function registerScorecardCommands(agents: Command): void {
     .action((member: string, opts: { json?: boolean }) => {
       try {
         const projectRoot = dirname(ensureContextRoot());
+        resolveScorecard(projectRoot, member); // an unknown member says so (never "start it fresh")
         const card = watchCard({ projectRoot, member });
         if (!card) throw new ScorecardRefused('scorecard_unreadable', 409, `${member} has no readable scorecard here: the owner starts it fresh on its Overview.`);
         const view = watchView(projectRoot, card);

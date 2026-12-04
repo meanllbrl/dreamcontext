@@ -337,10 +337,20 @@ export function GoalForm({ ctx, current, onDone, preselect, lede }: {
   const w = useSend(ctx.slug);
   // Only an insight with a single number and a dated series can be a goal (D16).
   const cands = useMemo(() => ctx.data.candidates.filter((c): c is typeof c & { latest: number } => c.numeric && typeof c.latest === 'number'), [ctx.data.candidates]);
-  const [insight, setInsight] = useState(preselect ?? current?.insight ?? cands[0]?.slug ?? '');
+  // The baseline and target he set belong to the current goal's insight only: another insight
+  // (picked here, in the picker or from a watched row) starts empty, its latest as the hint.
+  const numbersFor = (slug: string) => (current && slug === current.insight
+    ? { baseline: current.baseline !== undefined ? String(current.baseline) : '', target: current.target !== undefined ? String(current.target) : '' }
+    : { baseline: '', target: '' });
+  const first = preselect ?? current?.insight ?? cands[0]?.slug ?? '';
+  const [insight, setInsightRaw] = useState(first);
   const pick = cands.find((c) => c.slug === insight);
-  const [baseline, setBaseline] = useState(current?.baseline !== undefined ? String(current.baseline) : '');
-  const [target, setTarget] = useState(current?.target !== undefined ? String(current.target) : '');
+  const [baseline, setBaseline] = useState(() => numbersFor(first).baseline);
+  const [target, setTarget] = useState(() => numbersFor(first).target);
+  const setInsight = (slug: string) => {
+    const n = numbersFor(slug);
+    setInsightRaw(slug); setBaseline(n.baseline); setTarget(n.target);
+  };
   const tNum = parseAmount(target);
   const bNum = baseline.trim() === '' ? (pick?.latest ?? NaN) : parseAmount(baseline);
   const why = !pick ? null

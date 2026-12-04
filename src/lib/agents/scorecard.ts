@@ -386,12 +386,15 @@ export function isProjectKey(v: unknown): v is string {
 
 /**
  * Insight-authored text as data (plan uye-insight-izleme D10): one line, every frame-marker
- * lookalike (`---`) stripped, cut to 80 characters. Every title, unit and project name a watch
+ * lookalike (`---`, a `<watch-block>` tag) stripped, cut to 80 characters. Every title, unit and project name a watch
  * surface interpolates goes through it.
  */
 export function safeLabel(v: unknown, max = 80): string {
   if (typeof v !== 'string') return '';
-  const flat = v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/-{3,}|[\u2014\u2015\u2500]{2,}/g, ' ').replace(/\s+/g, ' ').trim();
+  const flat = v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/-{3,}|[\u2014\u2015\u2500]{2,}/g, ' ')
+    // The chat carries the block inside a <watch-block> tag: a title never opens or closes one.
+    .replace(/<\s*\/?\s*watch-block/gi, 'watch-block')
+    .replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 

@@ -24,7 +24,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 }));
 vi.mock('../../dashboard/src/components/aiteam/RunDocumentTile.js', () => ({ RunDocumentTile: () => null }));
 
-const { ScorecardCard } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
+const { ScorecardCard, GoalForm } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
 const { WatchPicker } = await import('../../dashboard/src/components/sleepy/super/WatchList.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
@@ -146,6 +146,31 @@ describe('Also watching card', () => {
     expect(html).not.toContain('data-testid="sc-watch-more"');
     expect(html).not.toContain('data-testid="sc-watch-refresh"');
     expect(render(base([], false), true)).not.toContain('data-testid="sc-watch-card"');
+  });
+});
+
+describe('the main-goal form from the watch list', () => {
+  const form = (preselect: string) => {
+    const d = base();
+    const ctx = { slug: SLUG, data: d, phone: false, can: () => true };
+    const client = new QueryClient();
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(I18nProvider, null,
+      createElement(GoalForm, { ctx, current: d.goal, preselect, lede: 'Main goal: Meta is judged against it.', onDone: () => {} }))));
+  };
+  it('another insight starts with empty numbers (never the current goal\'s target and start)', () => {
+    const html = form('wau');
+    expect(html).toMatch(/<option value="wau" selected="">/);
+    expect(html).toMatch(/data-testid="sc-goal-target"[^>]*value=""|value=""[^>]*data-testid="sc-goal-target"/);
+    expect(html).toMatch(/placeholder="1240"/);
+    expect(html).not.toContain('value="35"');
+    expect(html).not.toContain('value="50.1"');
+    expect(html).toContain('Main goal: Meta is judged against it.');
+  });
+  it('the current goal keeps its numbers; a non-numeric insight is never offered', () => {
+    const html = form('cac');
+    expect(html).toContain('value="35"');
+    expect(html).toContain('value="50.1"');
+    expect(html).not.toContain('value="funnel"');
   });
 });
 

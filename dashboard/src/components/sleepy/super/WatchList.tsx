@@ -141,7 +141,7 @@ function WatchRow({ row, slug, name, phone, canWrite, canGoal, onStop, onGoal, b
         <span className="mw-right">
           {row.here && !row.gone && row.points.length >= 2 && <span className="mw-spark" aria-hidden="true"><Sparkline points={row.points} width={56} height={18} color="var(--color-accent)" /></span>}
           {value !== null ? <span className="mw-value" data-testid="sc-watch-value">{value}</span>
-            : row.here && !row.gone && state !== 'never' ? <span className="mw-value mw-value--none">{t('scorecard.watch.noNumber')}</span>
+            : row.here && !row.gone && state !== 'never' && !(state === 'failed' && !row.fetchedAt) ? <span className="mw-value mw-value--none">{t('scorecard.watch.noNumber')}</span>
               : row.here && !row.gone ? <span className="mw-value mw-value--none">—</span> : null}
           {canWrite && <RowMenu row={row} canGoal={canGoal} onStop={onStop} onGoal={onGoal} busy={busy} />}
         </span>
@@ -189,10 +189,13 @@ function Refresh({ slug, insight }: { slug: string; insight: string }) {
   }, [reading, running, start.isPending, qc, slug]);
   if (!phoneAllows('POST', '/api/lab/sync-jobs')) return null;
   return (
-    <button type="button" className="mcb-link" data-testid="sc-watch-refresh" disabled={reading || running}
-      onClick={() => { setReading(true); start.mutate({ force: 'user', slugs: [insight] }, { onError: () => setReading(false) }); }}>
-      {reading || running ? t('scorecard.reading') : t('scorecard.watch.refresh')}
-    </button>
+    <>
+      <button type="button" className="mcb-link" data-testid="sc-watch-refresh" disabled={reading || running}
+        onClick={() => { setReading(true); start.mutate({ force: 'user', slugs: [insight] }, { onError: () => setReading(false) }); }}>
+        {reading || running ? t('scorecard.reading') : t('scorecard.watch.refresh')}
+      </button>
+      {start.error && <span className="mw-refresh-error" role="alert" data-testid="sc-watch-refresh-error"> · {(start.error as Error).message || t('scorecard.writeFailed')}</span>}
+    </>
   );
 }
 
@@ -212,17 +215,17 @@ function RowMenu({ row, canGoal, onStop, onGoal, busy }: { row: WatchRowData; ca
   const here = row.here && !row.gone;
   return (
     <span className="mw-menu-anchor" ref={ref}>
-      <button type="button" className="mw-more" aria-haspopup="menu" aria-expanded={open} aria-label={t('scorecard.watch.more')}
+      <button type="button" className="mw-more" aria-expanded={open} aria-label={t('scorecard.watch.more')}
         data-testid="sc-watch-more" onClick={() => setOpen((o) => !o)}>⋯</button>
       {open && (
-        <span className="mw-menu" role="menu" data-testid="sc-watch-menu">
-          {canGoal && <button type="button" role="menuitem" data-testid="sc-watch-make-goal" onClick={() => { setOpen(false); onGoal(); }}>{t('scorecard.watch.makeGoal')}</button>}
+        <span className="mw-menu" data-testid="sc-watch-menu">
+          {canGoal && <button type="button" data-testid="sc-watch-make-goal" onClick={() => { setOpen(false); onGoal(); }}>{t('scorecard.watch.makeGoal')}</button>}
           {here && bus && (
-            <button type="button" role="menuitem" data-testid="sc-watch-open" onClick={() => { setOpen(false); emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'lab', id: row.insight }); }}>
+            <button type="button" data-testid="sc-watch-open" onClick={() => { setOpen(false); emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'lab', id: row.insight }); }}>
               {t('scorecard.watch.open')}
             </button>
           )}
-          <button type="button" role="menuitem" className="is-danger" disabled={busy} data-testid="sc-watch-stop" onClick={() => { setOpen(false); onStop(); }}>{t('scorecard.watch.stop')}</button>
+          <button type="button" className="is-danger" disabled={busy} data-testid="sc-watch-stop" onClick={() => { setOpen(false); onStop(); }}>{t('scorecard.watch.stop')}</button>
         </span>
       )}
     </span>
@@ -270,7 +273,7 @@ function PickRow({ c, canGoal, busy, onWatch, onGoal }: { c: WatchCandidate; can
         <span className="mw-name">{c.title}</span>
         <span className="mcb-muted mw-pick-val">{typeof c.latest === 'number' ? valueOf(c.latest, c.unit) : t('scorecard.watch.noNumber')}</span>
       </span>
-      <button type="button" className="sc-btn mw-pick-watch" disabled={busy} data-testid="sc-watch-pick-watch" onClick={onWatch}>{t('scorecard.watch.watchBtn')}</button>
+      <button type="button" className="mcb-link mw-pick-watch" disabled={busy} data-testid="sc-watch-pick-watch" onClick={onWatch}>{t('scorecard.watch.watchBtn')}</button>
       {canGoal && c.numeric
         ? <button type="button" className="mcb-link mw-pick-goal" data-testid="sc-watch-pick-goal" onClick={onGoal}>{t('scorecard.watch.mainGoal')}</button>
         : <span className="mw-pick-goal" aria-hidden="true" />}
