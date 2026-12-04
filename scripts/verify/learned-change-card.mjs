@@ -23,8 +23,8 @@ import { distIndex } from './lib/measure.mjs';
 
 const REPO = join(import.meta.dirname, '..', '..');
 const app = await openApp({ suite: 'learned-change-card', build: true });
-const env = { ...process.env, HOME: app.home, DREAMCONTEXT_LEARN_JUDGE: '0' };
-for (const k of Object.keys(env)) if (/^CLAUDE/.test(k)) delete env[k];
+// His own shell, built from scratch: a session's DREAMCONTEXT_* / agent vars would make the seed an agent.
+const env = { PATH: process.env.PATH, HOME: app.home, DREAMCONTEXT_LEARN_JUDGE: '0' };
 const run = (...args) => spawnSync('node', [distIndex(REPO), ...args], { cwd: app.proj, env, encoding: 'utf-8' });
 const dc = (...args) => {
   const r = run(...args);
