@@ -52,6 +52,10 @@ const judge: AccessJudge = {
 /** The egress judge a real one would be for "gelir hariç": any revenue figure, in digits or words, fails. */
 const revenueFails = (a: EgressAsk): EgressResult => (/gelir|ciro|bin lira|TL/i.test(a.draft) ? { pass: false, why: 'gelir rakamı var' } : { pass: true, why: '' });
 
+/** A message's Telegram date, stamped when it is sent, as Telegram does. A poller drains what was
+ *  sent before its start (H10): a `date: 1` message pushed right after a bind was dropped whenever
+ *  that drain ran late under load (cut F: 2-8 of these tests red in the full suite only). */
+const sentAt = () => Math.floor(Date.now() / 1000);
 const drained = () => new Promise((r) => setTimeout(r, 40));
 const quiet = () => new Promise((r) => setTimeout(r, 80));
 const ab = () => hub.active.get(keyOf(scope, 'super'))!;
@@ -66,7 +70,7 @@ function fakeExec(args: string[], opts: ClaudeExecOptions): Promise<ClaudeExecut
 function groupMsg(fromId: number, text: string): Record<string, unknown> {
   return {
     message: {
-      message_id: Math.floor(Math.random() * 1e6), date: 1,
+      message_id: Math.floor(Math.random() * 1e6), date: sentAt(),
       chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' },
       from: { id: fromId, is_bot: false, first_name: fromId === OWNER ? 'Deniz' : fromId === ECE ? 'Ece' : 'Can' },
       text: `@${BOT} ${text}`,
@@ -130,11 +134,11 @@ beforeEach(async () => {
   await readSuperState(root);
   const start = await hub.beginPairing({ scope, target: 'super', token: TOKEN, projectName: 'acme', contextRoot: root });
   await drained();
-  tg.push(TOKEN, textUpdate(OWNER, `/start ${new URL(start.deepLink).searchParams.get('start')}`));
+  tg.push(TOKEN, textUpdate(OWNER, `/start ${new URL(start.deepLink).searchParams.get('start')}`, { date: sentAt() }));
   await vi.waitFor(() => expect(hub.pairingPreview(start.pairingId)).not.toBeNull(), { timeout: 5000 });
   expect(await hub.confirmPairing(start.pairingId, { botId: 123456, userId: OWNER })).toBe('ok');
   await drained();
-  tg.push(TOKEN, { message: { message_id: 1, date: 1, chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: OWNER, is_bot: false, first_name: 'Deniz' }, text: `/bagla@${BOT}` } });
+  tg.push(TOKEN, { message: { message_id: 1, date: sentAt(), chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: OWNER, is_bot: false, first_name: 'Deniz' }, text: `/bagla@${BOT}` } });
   await vi.waitFor(() => expect(hub.status()[0]?.groupAsks?.length).toBe(1), { timeout: 5000 });
   expect(await hub.confirmGroupBind(hub.status()[0].groupAsks![0].id, { botId: 123456, chatId: GROUP })).toBe('ok');
 });
@@ -221,10 +225,10 @@ describe('the four choices (criterion 3)', () => {
     await vi.waitFor(() => expect(rooms.captureOf(ab())).not.toBeNull(), { timeout: 5000 });
     expect(tg.calls.some((c) => c.method === 'editMessageText' && c.params.message_id === card.result!.message_id && String(c.params.text).includes('Kendim yazayım'))).toBe(true);
     // A reply to something else and a command are not taken.
-    tg.push(TOKEN, { message: { message_id: 50, date: 1, chat: { id: OWNER, type: 'private' }, from: { id: OWNER, is_bot: false }, text: 'bu değil', reply_to_message: { message_id: 3, from: { id: 123456, is_bot: true } } } });
+    tg.push(TOKEN, { message: { message_id: 50, date: sentAt(), chat: { id: OWNER, type: 'private' }, from: { id: OWNER, is_bot: false }, text: 'bu değil', reply_to_message: { message_id: 3, from: { id: 123456, is_bot: true } } } });
     await quiet();
     expect(rooms.captureOf(ab())).not.toBeNull();
-    tg.push(TOKEN, textUpdate(OWNER, 'DAU ve WAU, gelir hariç'));
+    tg.push(TOKEN, textUpdate(OWNER, 'DAU ve WAU, gelir hariç', { date: sentAt() }));
     await vi.waitFor(() => expect(groupTexts()).toContain('WAU 5.000.'), { timeout: 5000 });
     expect(rooms.captureOf(ab())).toBeNull();
     expect(personOf(scope, `tg:${CAN}`, home).person?.lines).toEqual([expect.objectContaining({ kind: 'grant', text: 'DAU ve WAU, gelir hariç', source: 'typed' })]);
