@@ -1359,7 +1359,7 @@ export function Composer({
   // (also `draft`, via the draftEpoch adoption above), submit (draft → ''), and the quote /
   // attachment rows appearing or disappearing. Only a draft that GREW by insertion skips the
   // collapse measure; a chip row change is the only thing that re-reads the body's chrome.
-  const prevMeasuredRef = useRef({ draft, quote, attachments, chips: parseRefTokens(draft).length > 0 });
+  const prevMeasuredRef = useRef({ draft, quote, attachments });
   // Before any keystroke reaches React: the field's text child is never rewritten, so the
   // measure below resolves the field's style, not the pane's (composerHeight.ts).
   useLayoutEffect(() => { if (taRef.current) keepFieldTextChildless(taRef.current); });
@@ -1370,14 +1370,8 @@ export function Composer({
       needChromeRef.current = true;
       needFullRef.current = true;
     }
-    // A chip in the box opens the lines up (`data-chips`, composer.css): the cached line height
-    // is stale the moment the first chip comes in or the last one goes.
     const chips = parseRefTokens(draft).length > 0;
-    if (chips !== prev.chips) {
-      metricsRef.current = null;
-      needFullRef.current = true;
-    }
-    prevMeasuredRef.current = { draft, quote, attachments, chips };
+    prevMeasuredRef.current = { draft, quote, attachments };
     resize();
     // The board's box opens up for a new chip and rests at the bottom, so the last line and the
     // caret show (the chip stands above, the words below).
@@ -2468,7 +2462,6 @@ export function Composer({
     <div
       className="chat-cmp"
       ref={rootRef}
-      data-chips={hlSegments.some((x) => x.kind === 'ref') ? '' : undefined}
       // An open menu hangs off this composer and something typed is about to be sent: neither
       // folds out from under the finger, whatever the transcript behind them does.
       data-folded={folded && menu.open === null && !hasSendableContent && !quote ? '' : undefined}

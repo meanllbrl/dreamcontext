@@ -23,11 +23,11 @@
    rather than a tray of pills, and the session's context/cost readout sits in that
    toolbar's middle rather than on a line of its own. */
 .chat-cmp {
-  /* The field's type, read by the textarea, its mirror and the two-line fallback alike (owner
-     2026-10-30: inline chips sit between the lines with room above and below, never touching
-     the line next to them; the words read easier). */
+  /* The field's type, read by the textarea, its mirror and the two-line fallback alike. Plain
+     text sits on a normal line (owner 2026-12-04: at 1.75 each new line looked like a double
+     one, and the Mac app draws the caret as tall as the line). A chip in the box keeps it. */
   --chat-cmp-fs: var(--font-size-md, 15px);
-  --chat-cmp-lh: 1.75;
+  --chat-cmp-lh: 1.45;
   position: relative;   /* anchors the slash-command menu, which must escape the card */
   flex: 0 0 auto;
   display: flex;
@@ -45,9 +45,6 @@
      descendants — every menu and hover card in here must portal to <body>. */
   container: chatcmp / inline-size;
 }
-/* A chip in the box: a little more room between the lines (owner 2026-10-30), so a chip never
-   crowds the line above or below. The textarea and its mirror read the same variable. */
-.chat-cmp[data-chips] { --chat-cmp-lh: 1.95; }
 
 .chat-cmp-card {
   display: flex;
@@ -515,8 +512,8 @@
 .chat-cmp-hl-ref[data-slot="4"] { --ref-slot: var(--ref-slot-4); }
 .chat-cmp-hl-ref[data-slot="5"] { --ref-slot: var(--ref-slot-5); }
 .chat-cmp-hl-ref {
-  /* Paints only (inline): the tint reaches a little above and below the letters, inside the
-     room the line height leaves, so a chip never meets the line next to it. */
+  /* Paints only (inline): the tint reaches a little above and below the letters, so the line
+     box and the textarea's caret are untouched. */
   padding-block: 0.12em;
   color: transparent;
   background: color-mix(in srgb, var(--ref-slot) 18%, transparent);
