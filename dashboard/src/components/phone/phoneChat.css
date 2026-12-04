@@ -156,7 +156,7 @@ body[data-phone-glass] .pg-rec {
   -webkit-backdrop-filter: var(--pg-glass-filter);
 }
 body[data-phone-glass] .chat-cmp-card { position: relative; }
-body[data-phone-glass] .pg-rec-dot { width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--pg-danger); animation: pg-rec-pulse 1.2s ease-in-out infinite; }
+body[data-phone-glass] .pg-rec-dot { width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--pg-danger); animation: var(--dc-motion-status-name, pg-rec-pulse) 1.2s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
 body[data-phone-glass] .pg-rec-time { font-variant-numeric: tabular-nums; color: var(--pg-ink); font-size: 15px; }
 body[data-phone-glass] .pg-rec-hint { flex: 1; min-width: 0; color: var(--pg-ink-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-rec-cancel {

@@ -122,7 +122,8 @@ describe('the Global team window', () => {
     // The window's answer: a landing again (Decision 8), through the list's one landing function.
     expect(instance).toMatch(/onNoMember: \(\) => \{ seq\.current \+= 1; setFocus\(\{ nonce: seq\.current \}\); \}/);
     // No main Super there, so no first read to ask about (the home refuses it: no 403 in its log).
-    expect(surface).toMatch(/if \(!vault \|\| isMobile \|\| !canSpawn \|\| memberOnly !== null\) return undefined;\s*let live = true;\s*scopedApi\.ownerGet<\{ pending\?: boolean \}>\('\/super\/first-read'\)/);
+    // Nor a phone over Mac mode, and only the app's own window (the owner key) asks (pwa-liquid-glass).
+    expect(surface).toMatch(/if \(!vault \|\| isMobile \|\| isMacPhoneSurface\(\) \|\| !canSpawn \|\| memberOnly !== null\) return undefined;\s*let live = true;(?:\s*\/\/[^\n]*)*\s*void ownerKey\(\)\.then\(\(key\) => \{\s*if \(!key \|\| !live\) return;\s*scopedApi\.ownerGet<\{ pending\?: boolean \}>\('\/super\/first-read'\)/);
   });
 
   it('the stage clips but can never be scrolled sideways (a focus scroll cut the chat head)', () => {

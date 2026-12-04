@@ -77,7 +77,7 @@ describe('wiring (source pins)', () => {
   const chrome = src('components/layout/WindowChrome.tsx');
   const drawer = src('components/layout/newshell/ChatDrawer.tsx');
   it('docks the local sidebar on every page and floats it only when narrow', () => {
-    expect(chrome).toContain('const drawerFloats = narrow || (deviceShell && !activeOnChat);');
+    expect(chrome).toContain('const drawerFloats = narrow || (deviceShell && !activeOnChat) || glass;');
   });
   it('the local new shell has no rail slot; a device shell keeps it, except under the phone glass (its own tab bar)', () => {
     expect(chrome).toContain('{deviceShell && !glass && <div className="ns-rail-slot" ref={setRailSlot} />}');

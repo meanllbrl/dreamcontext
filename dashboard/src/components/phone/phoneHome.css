@@ -99,7 +99,7 @@ body[data-phone-glass] .pg-skel-b i { display: block; height: 14px; width: 70%; 
 body[data-phone-glass] .pg-skel-b i + i { height: 12px; width: 45%; }
 body[data-phone-glass] .pg-skel-c,
 body[data-phone-glass] .pg-skel-b i,
-body[data-phone-glass] .pg-app-skel { animation: pg-pulse 1.2s ease-in-out infinite alternate; }
+body[data-phone-glass] .pg-app-skel { animation: var(--dc-motion-status-name, pg-pulse) 1.2s ease-in-out infinite alternate; animation-play-state: var(--dc-motion-play, running); }
 @keyframes pg-pulse { from { opacity: 0.55; } to { opacity: 1; } }
 
 /* The empty state (pwa-01 `empty-state`): only after an answered, empty read. */
@@ -169,7 +169,8 @@ body[data-phone-glass] .pg-mac-disc--waking::after {
   border-radius: var(--radius-full);
   border: 2px solid transparent;
   border-top-color: var(--pg-primary);
-  animation: pg-spin 0.9s linear infinite;
+  animation: var(--dc-motion-status-name, pg-spin) 0.9s linear infinite;
+  animation-play-state: var(--dc-motion-play, running);
 }
 @keyframes pg-spin { to { transform: rotate(360deg); } }
 

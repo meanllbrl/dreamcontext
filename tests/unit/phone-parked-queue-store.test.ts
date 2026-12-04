@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  PARKED_MAX_AGE_MS, claimParked, dropParked, parkedKey, parkedRowsOf, readParked, resetParkedClaimsForTests, saveParked,
+  PARKED_MAX_AGE_MS, claimParked, dropParked, parkedKey, parkedRowsOf, readParked, releaseParked, resetParkedClaimsForTests, saveParked,
 } from '../../dashboard/src/components/sleepy/chat/parkedQueueStore.js';
 
 /** A minimal localStorage. */
@@ -40,12 +40,40 @@ describe('the phone parked queue store (r1 parked-message-not-durable, r2 restor
     expect(store.map.has(parkedKey('proj', 'chat-1'))).toBe(false);
   });
 
-  it('only the first session of a chat in a page load takes the rows back: a respawn carries its own queue', () => {
+  it('the live session owns the entry: a second live session for the chat gets nothing and may not write', () => {
     const now = 1_000;
     saveParked('proj', 'chat-1', [{ id: 'q1', text: 'push it', ts: now }]);
-    expect(claimParked('proj', 'chat-1', now).rows).toHaveLength(1);
-    expect(claimParked('proj', 'chat-1', now).rows).toEqual([]);
-    expect(claimParked('proj', 'chat-2', now).rows).toEqual([]);
+    const a = claimParked('proj', 'chat-1', 'chat-1a', now);
+    expect(a.owned).toBe(true);
+    expect(a.rows).toHaveLength(1);
+    const b = claimParked('proj', 'chat-1', 'chat-1b', now);
+    expect(b).toEqual({ rows: [], owned: false });
+    expect(claimParked('proj', 'chat-2', 'chat-2a', now)).toEqual({ rows: [], owned: true });
+  });
+
+  it('a respawn that does not carry the queue (mode switch, terminal round trip, remount) gets the rows back once the old session releases', () => {
+    const now = 1_000;
+    saveParked('proj', 'chat-1', [{ id: 'q1', text: 'push it', ts: now }]);
+    expect(claimParked('proj', 'chat-1', 'old', now).rows).toHaveLength(1);
+    releaseParked('proj', 'chat-1', 'old');
+    const next = claimParked('proj', 'chat-1', 'new', now);
+    expect(next.owned).toBe(true);
+    expect(next.rows.map((r) => r.text)).toEqual(['push it']);
+  });
+
+  it('the respawn that carries its queue drops the entry first, so each row arrives exactly once', () => {
+    const now = 1_000;
+    saveParked('proj', 'chat-1', [{ id: 'q1', text: 'push it', ts: now }]);
+    claimParked('proj', 'chat-1', 'old', now);
+    releaseParked('proj', 'chat-1', 'old');
+    dropParked('proj', 'chat-1');
+    expect(claimParked('proj', 'chat-1', 'new', now).rows).toEqual([]);
+  });
+
+  it('a release by a non-owner changes nothing', () => {
+    claimParked('proj', 'chat-1', 'owner', 1);
+    releaseParked('proj', 'chat-1', 'someone-else');
+    expect(claimParked('proj', 'chat-1', 'third', 1).owned).toBe(false);
   });
 
   it('a paused queue comes back paused', () => {
@@ -85,13 +113,21 @@ describe('the phone parked queue store (r1 parked-message-not-durable, r2 restor
     expect(readParked('p', 'c', now)).toEqual({ rows: [] });
   });
 
-  it('wiring: the session claims (never plain-reads) and mirrors the paused state; the one close path drops', () => {
+  it('wiring: the session claims as itself, writes only as owner, releases on dispose; close and the carrying respawn drop after dispose', () => {
     const root = join(__dirname, '../../dashboard/src/components/sleepy');
     const session = readFileSync(join(root, 'chatSession.ts'), 'utf8');
-    expect(session).toContain('claimParked(vault, claudeId, Date.now())');
+    expect(session).toContain('claimParked(vault, claudeId, id, Date.now())');
+    expect(session).toContain('if (!back.owned) parkDurable = false;');
     expect(session).not.toMatch(/readParked\(/);
     expect(session).toContain('saveParked(vault, claudeId, conv.queued, paused)');
+    expect(session).toContain('releaseParked(vault, claudeId, id)');
     const surface = readFileSync(join(root, 'AgentSurface.tsx'), 'utf8');
-    expect(surface).toContain('dropParked(vault, claudeId)');
+    // closeSessionById: dispose, then drop.
+    expect(surface).toMatch(/sessions\.current\.get\(sid\)\?\.dispose\(\); \} catch \{ \/\* best-effort \*\/ \}\n(?:\s*\/\/.*\n)*\s*if \(kind === 'chat' && vault && claudeId\) dropParked\(vault, claudeId\);/);
+    // resumeChatSession (the one respawn with carryQueueInto): dispose, then drop, before spawn.
+    const resume = surface.slice(surface.indexOf('const oldQueued = cs.getModel().queued;'));
+    expect(resume.indexOf('cs.dispose()')).toBeLessThan(resume.indexOf('if (vault) dropParked(vault, cs.claudeId)'));
+    expect(resume.indexOf('if (vault) dropParked(vault, cs.claudeId)')).toBeLessThan(resume.indexOf('carryQueueInto('));
+    expect((surface.match(/carryQueueInto\(s/g) ?? []).length).toBe(1);
   });
 });

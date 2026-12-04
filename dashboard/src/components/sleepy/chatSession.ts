@@ -25,7 +25,7 @@ import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
-import { claimParked, saveParked } from './chat/parkedQueueStore';
+import { claimParked, releaseParked, saveParked } from './chat/parkedQueueStore';
 import { typedOwnFor } from './chat/composerScratch';
 import { dropBrowserLive, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
 import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
@@ -1447,13 +1447,14 @@ export function createChatSession(
 
   // The phone keeps its queue across a reload (r1 A): a message parked while the Mac sleeps waits
   // hours, and iOS may close the page meanwhile. The store mirrors the live queue, rows and paused
-  // state together (`persistParked`); only the chat's first session in a page load takes the rows
-  // back (`claimParked`): a respawn carries its own queue. The Mac's own window keeps today's
-  // memory-only queue.
-  const parkDurable = isMacPhoneSurface();
+  // state together (`persistParked`). The live session OWNS the entry (`claimParked`): it gets the
+  // rows back and is the only writer; `dispose` releases it, the entry keeping this queue for the
+  // chat's next session. The Mac's own window keeps today's memory-only queue.
+  let parkDurable = isMacPhoneSurface();
   if (parkDurable) {
-    const back = claimParked(vault, claudeId, Date.now());
-    if (back.rows.length > 0) {
+    const back = claimParked(vault, claudeId, id, Date.now());
+    if (!back.owned) parkDurable = false;
+    else if (back.rows.length > 0) {
       conv = {
         ...conv,
         queued: back.rows.map((r) => ({ id: `q-${id}-${++queuedSeq}`, text: r.text, ts: r.ts, ...(r.steerWhenPossible ? { steerWhenPossible: true as const } : {}) })),
@@ -3754,6 +3755,9 @@ export function createChatSession(
     speech?.dispose();
     unlendCue?.();
     dropBrowserLive(session.id);
+    // The stored queue (phone) keeps this session's last rows for the chat's next session; this
+    // one stops writing it.
+    if (parkDurable) { persistParked(); parkDurable = false; releaseParked(vault, claudeId, id); }
     if (panelHeld) clearPanelBrowser(vault);
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     clearConnectTimer();

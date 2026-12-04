@@ -8,10 +8,12 @@ import type { QueuedMessage } from './chatQueue';
  * iOS closing the backgrounded app lost it. The store is a MIRROR of one chat's live queue, rows
  * and paused state together (r2 restored-queue-diverges-from-live-queue):
  *
- * - every queue change writes it; an empty queue removes it, so a sent row never comes back;
- * - only the FIRST session of a chat in a page load takes the rows back ({@link claimParked}).
- *   A respawn in the same page (Resume, Sign in, a mode or account switch) carries its queue
- *   itself, so restoring there too would send each row twice;
+ * - every queue change of the OWNING session writes it; an empty queue removes it, so a sent row
+ *   never comes back;
+ * - the live session owns it ({@link claimParked}); when it ends the entry keeps its last queue
+ *   and the next session of the chat takes the rows back ({@link releaseParked}). The one respawn
+ *   that carries its queue itself (`resumeChatSession`) drops the entry before it spawns, so no
+ *   row arrives twice;
  * - a paused queue (Stop, pause) comes back paused, never drained by the socket's open edge;
  * - closing the chat drops the entry ({@link dropParked}): a closed tab's rows never return.
  *
@@ -27,8 +29,8 @@ const MAX_TEXT = 100_000;
 export interface ParkedRow { text: string; ts: number; steerWhenPossible?: true }
 export interface ParkedQueue { rows: ParkedRow[]; paused?: true }
 
-/** Chats whose stored rows a session of this page load already took back. */
-const claimed = new Set<string>();
+/** The live session that owns each chat's stored queue (by entry key). */
+const owners = new Map<string, string>();
 
 function storage(): Storage | null {
   try { return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null; } catch { return null; }
@@ -83,13 +85,25 @@ export function readParked(vault: string, claudeId: string, now: number): Parked
   return { rows, ...((raw as { paused?: unknown }).paused === true ? { paused: true as const } : {}) };
 }
 
-/** {@link readParked} for the FIRST session of this chat in this page load; every later session
- *  (a respawn that carries its own queue) gets nothing. */
-export function claimParked(vault: string, claudeId: string, now: number): ParkedQueue {
+/**
+ * Take ownership of a chat's stored queue: the rows come back to the ONE live session that owns
+ * the entry, and only the owner writes it. A second live session for the same chat gets nothing
+ * and writes nothing (`owned: false`). Ownership ends with the session ({@link releaseParked}),
+ * the entry then holding its last queue, so whichever session opens the chat next (a mode
+ * switch, a terminal round trip, a remount, a reload) shows those rows again.
+ */
+export function claimParked(vault: string, claudeId: string, owner: string, now: number): ParkedQueue & { owned: boolean } {
   const key = parkedKey(vault, claudeId);
-  if (claimed.has(key)) return { rows: [] };
-  claimed.add(key);
-  return readParked(vault, claudeId, now);
+  const held = owners.get(key);
+  if (held && held !== owner) return { rows: [], owned: false };
+  owners.set(key, owner);
+  return { ...readParked(vault, claudeId, now), owned: true };
+}
+
+/** The owning session ended (disposed): the entry stays as its last queue, free to claim. */
+export function releaseParked(vault: string, claudeId: string, owner: string): void {
+  const key = parkedKey(vault, claudeId);
+  if (owners.get(key) === owner) owners.delete(key);
 }
 
 /** The owner closed the chat: its stored rows go with it. */
@@ -99,7 +113,7 @@ export function dropParked(vault: string, claudeId: string | null | undefined): 
   try { s.removeItem(parkedKey(vault, claudeId)); } catch { /* nothing to drop */ }
 }
 
-/** Tests only: forget which chats this page already claimed. */
+/** Tests only: forget every owner. */
 export function resetParkedClaimsForTests(): void {
-  claimed.clear();
+  owners.clear();
 }

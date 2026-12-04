@@ -2216,9 +2216,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // composer deliberately does NOT revoke them on unmount, because a respawn unmounts a pane
     // whose chips are still wanted.
     if (kind === 'chat' && claudeId) dropScratch(claudeId);
-    // The phone's stored queue (parkedQueueStore) ends with the conversation too: a closed tab's
-    // parked rows never come back when the chat is reopened later.
-    if (kind === 'chat' && vault && claudeId) dropParked(vault, claudeId);
     // The super chat's event-line context lives as long as its conversation (superJobsStore).
     if (kind === 'chat' && claudeId) publishSuperEventContext(claudeId, null);
     // A question card's kept picks (chat/surveyDrafts.ts) end with the conversation, not with a
@@ -2230,6 +2227,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // dispose is hardened, but NEVER let a teardown throw block the actual removal —
     // one click must always make the tab disappear.
     try { sessions.current.get(sid)?.dispose(); } catch { /* best-effort */ }
+    // The phone's stored queue (parkedQueueStore) ends with the conversation too, AFTER dispose
+    // (whose last write keeps it for a respawn): a closed tab's parked rows never come back.
+    if (kind === 'chat' && vault && claudeId) dropParked(vault, claudeId);
     sessions.current.delete(sid);
     setSessionList((prev) => prev.filter((s) => s.id !== sid));
     setPanes((prev) => prev.map((p) => removeFromPane(p, sid)).filter((p) => p.tabs.length > 0));
@@ -2523,6 +2523,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       detail: { targetBypass, targetAccountId, fromAccountId: cs.accountId, mode: cs.mode, exited: cs.getModel().exited },
     });
     try { cs.dispose(); } catch { /* best-effort */ }
+    // This respawn carries the queue itself (`carryQueueInto` below): the phone's stored copy
+    // goes first, so the new session restores nothing and each row arrives exactly once. The
+    // carry then writes it again from the new session.
+    if (vault) dropParked(vault, cs.claudeId);
     sessions.current.delete(cs.id);
     // `targetBypass` is the ONE thing this path does not carry over when it is passed: the
     // caller is asking for a mode this conversation is NOT running under yet (see the
@@ -2568,7 +2572,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // Returned so the auto-switch arm can resubmit the turn the server held — without it the
     // user's message would be lost at exactly the moment the feature promises not to lose it.
     return s as ChatSession;
-  }, [spawn, modelForSession, effortForSession]);
+  }, [spawn, modelForSession, effortForSession, vault]);
   // The account watcher's restart path calls this through a ref — see `resumeChatRef`'s note
   // for why it can't call it directly. Assigned on every render so the ref never holds a
   // closure over a stale `spawn`.
