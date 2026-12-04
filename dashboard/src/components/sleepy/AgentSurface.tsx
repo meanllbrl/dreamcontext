@@ -4778,6 +4778,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // `super resume <child>`: the same conversation (`--resume <id>`), as a child again. A
       // parked tab resumes in place; an ended child (no tab) gets a new one, opened like a
       // delegate's. A child already running is only reported.
+      // Past its deadline the server reopened it itself (a hidden window wakes late): a second
+      // process for the same conversation would end the server's.
+      if (pastDeadline(args)) return { ok: false, error: 'expired' };
       const child = typeof args.child === 'string' ? args.child : '';
       if (!hasOwnKey(st.children, child) || child === st.session) return { ok: false, error: 'not_a_child' };
       const existing = sessionListRef.current.find((m) => m.claudeId === child);

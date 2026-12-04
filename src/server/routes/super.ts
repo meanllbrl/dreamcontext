@@ -4074,12 +4074,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         await seedChildDeps(co.repo.path, co.worktree, co.branch);
       }
     }
-    let r = await sendSuperCommand(c.token, 'resume', { child, mode, model: model ?? '', effort: effort ?? '', title: ch.brief });
-    // No window at all: the server reopens its own recorded child itself (plan sirket-yavaslik D12).
-    if (!r.ok && r.error === 'no_window' && r.sent === false && ch.endedAt === undefined && windowGone(c.token)) {
-      const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model, effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(c.superId), sleep: ch.sleep === true });
-      if (h.ok) r = { ok: true, result: undefined };
-    }
+    const r = await reopenChild(c.token, { root, superId: c.superId, child, mode, model, effort, brief: ch.brief, mcp: ch.mcp ?? [], tool: ch.tool, sleep: ch.sleep === true });
       if (!r.ok) { refuse(res, r.error === 'no_window' ? 409 : 502, r.error, 'the window could not reopen the child'); return; }
       // What the window ACTUALLY started it with: a parked tab comes back as it was parked, so
       // the record holds that, never a request the window did not apply. An older window that
@@ -6230,6 +6225,42 @@ export function resumeChildAtReset(key: string, child: string): Promise<'ok' | '
   return reopenRecordedChild(key, child, { members: true });
 }
 
+/**
+ * THE reopen of a recorded child's conversation (`super resume` and the server's own reopens):
+ * the window's `resume` command, else the server's own start without a window.
+ *
+ * Field 2026-12-04: `super resume` on two headless children answered `no_window` ("the window
+ * could not reopen the child") while the app was open. Its window was HIDDEN: WebKit suspends the
+ * page, the frame is written (`sent: true`) and read minutes later, and only a window with NO
+ * socket (`sent: false`) fell back to the server's start. Like a delegate (`quick`), a resume the
+ * server can start itself now waits a few seconds for the window, then starts it; the frame
+ * carries a deadline, so a window that wakes past it opens nothing (`expired`).
+ * A `--tool` child rides only on the window's spawn: it keeps the long wait.
+ */
+async function reopenChild(token: string | null, o: {
+  root: string; superId: SuperId; child: string; mode: string; model?: string; effort?: string; brief: string; mcp: string[]; tool?: string; sleep?: boolean;
+}): Promise<WindowResult> {
+  const quick = delegateQuickOn && !o.tool;
+  const answerMs = Math.min(delegateQuickMs, delegateAnswerMs);
+  const sentAt = Date.now();
+  const r: WindowResult = token
+    ? await sendSuperCommand(token, 'resume', {
+      child: o.child, mode: o.mode, model: o.model ?? '', effort: o.effort ?? '', title: o.brief,
+      ...(quick ? { deadline: sentAt + answerMs } : {}),
+    }, quick ? { timeoutMs: answerMs + Math.min(delegateQuickGraceMs, delegateGraceMs) } : {})
+    : { ok: false, error: 'no_window', sent: false };
+  if (r.ok) return r;
+  // No window at all (plan sirket-yavaslik D12), or one asleep past the quick wait.
+  const noWindow = r.error === 'no_window' && r.sent === false && (!token || windowGone(token));
+  const asleep = quick && ((r.error === 'no_window' && r.sent === true) || r.error === 'expired');
+  if (!noWindow && !asleep) return r;
+  // The window began reopening it just before its deadline: that process is the child.
+  if (isLiveChat(o.child)) return { ok: true, result: undefined };
+  const h = await startChildHeadless({ contextRoot: o.root, resumeId: o.child, mode: o.mode, model: o.model, effort: o.effort, mcp: o.mcp, tool: o.tool, member: memberOfSuperId(o.superId), sleep: o.sleep === true });
+  appendOpenLog('resume_headless', { superId: o.superId, child: o.child.slice(0, 8), waitedMs: Date.now() - sentAt, window: r.error, sent: r.sent ?? null, ok: h.ok, ...(h.ok ? {} : { why: h.why }) });
+  return h.ok ? { ok: true, result: undefined } : r;
+}
+
 async function reopenRecordedChild(key: string, child: string, opts: { members: boolean }): Promise<'ok' | 'retry' | 'drop'> {
   if (isLiveChat(child)) return 'ok';
   const { root, superId } = parseSuperKey(key);
@@ -6248,13 +6279,7 @@ async function reopenRecordedChild(key: string, child: string, opts: { members: 
   const mode = ch.mode ?? 'basic';
   noteResuming(child, true);
   try {
-    let r: WindowResult = token
-      ? await sendSuperCommand(token, 'resume', { child, mode, model: ch.model ?? '', effort: ch.effort ?? '', title: ch.brief })
-      : { ok: false, error: 'no_window', sent: false } as WindowResult;
-    if (!r.ok && r.error === 'no_window' && r.sent === false && (!token || windowGone(token))) {
-      const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model: ch.model, effort: ch.effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(superId), sleep: ch.sleep === true });
-      if (h.ok) r = { ok: true, result: undefined } as WindowResult;
-    }
+    const r = await reopenChild(token, { root, superId, child, mode, model: ch.model, effort: ch.effort, brief: ch.brief, mcp: ch.mcp ?? [], tool: ch.tool, sleep: ch.sleep === true });
     if (!r.ok) return 'retry';
     if (superId === 'main' && !isLiveChat(child)) expectChild(root, child);
     return 'ok';
