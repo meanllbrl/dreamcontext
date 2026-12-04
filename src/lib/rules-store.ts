@@ -37,6 +37,7 @@ import { quoteCoversChange } from './owner-quote.js';
 import { readPeople } from './people-store.js';
 import { resolveActivePerson } from './people-resolve.js';
 import { keyPath, realPath } from './real-path.js';
+import { learnNextStep } from './learn-next-step.js';
 
 // ─── Shape ──────────────────────────────────────────────────────────────────
 
@@ -83,9 +84,14 @@ export interface RuleEvent {
   text?: string;
   says?: string[];
   when?: string;
-  at_tag?: AtTag;
+  /** edit: null clears it (a revert of the edit that first set it). */
+  at_tag?: AtTag | null;
   doc?: string;
   quotes?: RuleQuote[];
+  /** edit (an agent's or sleep's improvement, a revert) and drop (`learn tidy`): why, in one line. */
+  why?: string;
+  /** edit: the base the editor read (the eid of the newest change of a rule field). */
+  base?: string;
   /** replace: the rule replaced; supersede: the rule that replaced this one; restore: the undone rule that gave it back. */
   ref?: string;
   supersedes?: RuleSupersedes[];
@@ -422,7 +428,7 @@ export function writeStore(ref: StoreRef, store: RulesStoreFile, opts: { now?: D
     const stamp = (opts.now ?? new Date()).toISOString().replace(/[:.]/g, '-');
     const copy = join(ref.editedDir, `${basename(ref.view, '.md')}.${stamp}.md`);
     writeFileSync(copy, onDisk, personal ? { encoding: 'utf-8', mode: 0o600 } : 'utf-8');
-    notice = `The view ${ref.view} was edited by hand. The edit is not applied; it is kept at ${copy}. Change a rule with \`dreamcontext learn edit <id>\`.`;
+    notice = learnNextStep({ kind: 'hand-edit', view: ref.view, copy });
   }
 
   store.view_hash = sha(view);
@@ -607,6 +613,8 @@ export interface RuleView {
   status_by: RuleBy;
   /** When the record last changed (its newest event): "new since this session started" reads it. */
   changed_at: string;
+  /** The eid of the newest event that set a rule field ({@link RULE_FIELD_KEYS}): an edit names it as `--base`. */
+  base: string;
 }
 
 function isEvent(e: unknown): e is RuleEvent {
@@ -616,6 +624,19 @@ function isEvent(e: unknown): e is RuleEvent {
 /** A record's well-formed events, in order: what every read sees (a malformed one is kept, never read). */
 export function eventsOf(rec: RuleRecord): RuleEvent[] {
   return rec.events.filter(isEvent).sort(eventOrder);
+}
+
+/**
+ * The fields of a rule every edit path reads, records, shows and reverts (plan kural-oneri-kok D5):
+ * one set, so a change is always one object over all of them.
+ */
+export const RULE_FIELD_KEYS = ['text', 'headline', 'says', 'when', 'at_tag', 'doc'] as const;
+export type RuleFieldKey = typeof RULE_FIELD_KEYS[number];
+export interface RuleFields { text: string; headline: string; says: string[]; when: string; at_tag: AtTag | null; doc: string }
+
+/** True when the event sets at least one rule field (a pure scope move sets none). */
+export function setsRuleField(e: RuleEvent): boolean {
+  return RULE_FIELD_KEYS.some((k) => e[k] !== undefined);
 }
 
 /** True when the rule judge held this record for his word (its create carries `held`): only his keep puts it in force. */
@@ -659,13 +680,15 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
     supersedes: [],
     status_by: first?.by ?? rec.created.by,
     changed_at: events.at(-1)?.at ?? rec.created.at,
+    base: '',
   };
   const apply = (e: RuleEvent): void => {
+    if (setsRuleField(e)) v.base = e.eid;
     if (e.headline !== undefined) v.headline = e.headline;
     if (e.text !== undefined) v.text = e.text;
     if (e.says !== undefined) v.says = [...e.says];
     if (e.when !== undefined) v.when = e.when;
-    if (e.at_tag !== undefined) v.at_tag = e.at_tag;
+    if (e.at_tag !== undefined) v.at_tag = e.at_tag ?? null;
     if (e.doc !== undefined) v.doc = e.doc;
     if (e.supersedes !== undefined) for (const s of e.supersedes) {
       if (!v.supersedes.some((x) => x.path === s.path && x.excerpt === s.excerpt)) v.supersedes.push(s);
@@ -692,6 +715,12 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
     switch (e.op) {
       case 'edit':
         apply(e);
+        // His words behind an edit join the cited turns and the seen occasions (so sleep never learns
+        // the same sentence again), never the sayings: an edit is not his saying it again.
+        for (const q of e.quotes ?? []) {
+          if (q.turn && !v.cited_turns.includes(q.turn)) v.cited_turns.push(q.turn);
+          if (q.occasion) seen.add(q.occasion);
+        }
         if (e.moved_to) { v.moved_to = e.moved_to; v.status = 'undone'; v.status_by = e.by; }
         break;
       case 'same':
@@ -819,7 +848,7 @@ export type StatusOp = 'keep' | 'undo' | 'drop' | 'supersede';
  * - drop: a rule waiting for his word (or an invalid one) to undone.
  * - supersede: `ref` replaces this rule; refused when it is already replaced or moved.
  */
-export function applyStatusOp(store: RulesStoreFile, id: string, op: StatusOp, actor: Actor, opts: { ref?: string; scope?: RuleScope } = {}): Step {
+export function applyStatusOp(store: RulesStoreFile, id: string, op: StatusOp, actor: Actor, opts: { ref?: string; scope?: RuleScope; why?: string } = {}): Step {
   const rec = findRecord(store, id);
   if (!rec) return { ok: false, reason: `no rule ${id} in the ${opts.scope ?? store.rules[0]?.scope ?? 'rules'} store` };
   const v = deriveRule(rec, actor.now);
@@ -828,14 +857,14 @@ export function applyStatusOp(store: RulesStoreFile, id: string, op: StatusOp, a
   switch (op) {
     case 'keep':
       if (v.status === 'active') return { ok: false, reason: `${id} is already active` };
-      if (v.status === 'invalid') return { ok: false, reason: `${id} is invalid (${v.invalid_reason}): fix it with \`learn edit\`` };
+      if (v.status === 'invalid') return { ok: false, reason: invalidRuleHint(v) };
       rec.events.push({ ...stamp(actor), op: 'keep' });
       return done();
     case 'drop':
       if (v.status !== 'proposed' && v.status !== 'invalid') {
         return { ok: false, reason: `${id} is ${v.status}: drop is for a rule waiting for his word${v.status === 'active' ? ' (use undo)' : ''}` };
       }
-      rec.events.push({ ...stamp(actor), op: 'drop' });
+      rec.events.push({ ...stamp(actor), op: 'drop', ...(opts.why ? { why: opts.why.slice(0, 200) } : {}) });
       return done();
     case 'supersede':
       if (!opts.ref) return { ok: false, reason: 'supersede needs the replacing rule' };
@@ -909,6 +938,8 @@ export function locateIn(locator: RuleLocator, id: string, now?: Date): { ref: S
 export interface StatusOpts {
   locate: RuleLocator;
   gate?: MemberGate;
+  /** drop: why (`learn tidy`). */
+  why?: string;
 }
 
 const NARROWING_GATE: MemberGate = { actor: { owner: false }, quote: { text: '', here: false } };
@@ -960,7 +991,7 @@ function supersedeReplaced(locate: RuleLocator, rule: RuleView, actor: Actor): s
 
 function statusChange(ref: StoreRef, id: string, op: StatusOp, actor: Actor, opts: StatusOpts): StatusChange {
   const { result, notice } = storeWrite<Step>(ref, (store) => {
-    const step = applyStatusOp(store, id, op, actor, { scope: ref.scope });
+    const step = applyStatusOp(store, id, op, actor, { scope: ref.scope, ...(opts.why ? { why: opts.why } : {}) });
     return { result: step, changed: step.ok };
   }, actor.now, opts.gate);
   if (!result.ok) return result;
@@ -994,28 +1025,171 @@ export interface RuleEdit {
   text?: string;
   says?: string[];
   when?: string;
-  at_tag?: AtTag;
+  at_tag?: AtTag | null;
   doc?: string;
+  /** His words behind the change (resolved to their turns). */
+  quotes?: RuleQuote[];
+  /** Why, in one line. */
+  why?: string;
+  /** Compare-and-set: the edit lands only while this is still the rule's {@link RuleView.base}. */
+  base?: string;
 }
 
-const editFields = (edit: RuleEdit): RuleEdit =>
-  Object.fromEntries(Object.entries(edit).filter(([, val]) => val !== undefined)) as RuleEdit;
+/** The rule fields an edit sets (never its quotes, why or base). */
+const editFields = (edit: RuleEdit): Partial<RuleFields> =>
+  Object.fromEntries(RULE_FIELD_KEYS.filter((k) => edit[k] !== undefined).map((k) => [k, edit[k]])) as Partial<RuleFields>;
+
+/** The hint of an invalid rule: fixed at his own shell (an agent fixing it has none of his words). */
+export function invalidRuleHint(v: RuleView): string {
+  return learnNextStep({ kind: 'invalid', rule: v, reason: v.invalid_reason ?? 'invalid' });
+}
 
 /** Edit a rule by id (never a twin). Status is untouched. */
 /** An agent never edits nor moves a member's rule (owner, 21 Nov "Daralt"): one line saying what to do. */
 export const MEMBER_EDIT_REFUSAL = 'an agent does not edit or move a member\'s rule: write a new rule on his words with `--replaces <id>` (it replaces the old one, in any store), or give him the change as a `run` card';
 
-export function editRule(ref: StoreRef, id: string, edit: RuleEdit, actor: Actor & { owner?: boolean }): StatusChange {
-  const bad = validateRuleText(edit);
+export function editRule(ref: StoreRef, id: string, edit: RuleEdit, actor: Actor & { owner?: boolean }): StatusChange & { eid?: string; stale?: RuleView } {
+  const bad = validateRuleText({ headline: edit.headline, text: edit.text, says: edit.says, when: edit.when });
   if (bad) return { ok: false, reason: bad };
   if (ref.scope === 'member' && !actor.owner) return { ok: false, reason: MEMBER_EDIT_REFUSAL };
-  const { result, notice } = storeWrite<Step>(ref, (store) => {
+  type EditStep = Step & { eid?: string; stale?: RuleView };
+  const { result, notice } = storeWrite<EditStep>(ref, (store) => {
     const rec = findRecord(store, id);
     if (!rec) return { result: { ok: false, reason: `no rule ${id} in the ${ref.scope} store` }, changed: false };
     const fields = editFields(edit);
     if (Object.keys(fields).length === 0) return { result: { ok: false, reason: 'nothing to edit' }, changed: false };
-    rec.events.push({ ...stamp(actor), op: 'edit', ...fields });
-    return { result: { ok: true, rule: deriveRule(rec, actor.now) }, changed: true };
+    // Compare-and-set under the store lock: another writer changed it since the editor read it.
+    const now = deriveRule(rec, actor.now);
+    if (edit.base !== undefined && edit.base !== now.base) {
+      return { result: { ok: false, reason: learnNextStep({ kind: 'stale-base', rule: now, given: edit.base }), stale: now }, changed: false };
+    }
+    const ev: RuleEvent = {
+      ...stamp(actor), op: 'edit', ...fields,
+      ...(edit.quotes && edit.quotes.length ? { quotes: edit.quotes } : {}),
+      ...(edit.why ? { why: oneLine(edit.why).slice(0, 200) } : {}),
+      ...(edit.base ? { base: edit.base } : {}),
+    };
+    rec.events.push(ev);
+    return { result: { ok: true, rule: deriveRule(rec, actor.now), eid: ev.eid }, changed: true };
+  }, actor.now, { actor: { owner: !!actor.owner }, quote: { text: '', here: false } });
+  return result.ok ? { ...result, notice } : result;
+}
+
+// ─── The changelog of a rule (plan kural-oneri-kok D7, invariant I3) ────────
+
+export type RuleChangeOp = 'create' | 'edit' | 'replace' | 'same' | 'revert';
+
+/**
+ * One change of a rule, derived from its append-only events over the whole {@link RuleFields} set.
+ * Every surface (the card, the receipt, `learn log`, Telegram, `sleep done`) renders this and nothing
+ * else; Geri al restores exactly the fields it set.
+ */
+export interface RuleChange {
+  eid: string;
+  at: string;
+  by: RuleBy;
+  op: RuleChangeOp;
+  fields: Partial<Record<RuleFieldKey, { from: unknown; to: unknown }>>;
+  /** The line every session receives when the rule is not hot (its headline), before and after. */
+  delivered: { from: string; to: string };
+  why: string;
+  /** His words behind it (the first quote), '' when none. */
+  quote: string;
+  /** For a revert: the eid it reverted. */
+  reverts?: string;
+}
+
+const emptyFields = (): RuleFields => ({ text: '', headline: '', says: [], when: '', at_tag: null, doc: '' });
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** The rule fields as they stood before the event at `index` (in {@link eventsOf} order). */
+function fieldsBefore(events: readonly RuleEvent[], index: number, start: RuleFields): RuleFields {
+  const f: RuleFields = { ...start, says: [...start.says] };
+  for (let i = 0; i < index; i++) {
+    const e = events[i]!;
+    if (e.op !== 'create' && e.op !== 'replace' && e.op !== 'edit' && !(e.op === 'supersede' && e.supersedes)) continue;
+    for (const k of RULE_FIELD_KEYS) if (e[k] !== undefined) (f as unknown as Record<string, unknown>)[k] = k === 'at_tag' ? (e[k] ?? null) : e[k];
+  }
+  return f;
+}
+
+/** The eid a revert edit names (`why: "reverted <eid>"`), or ''. */
+export function revertedEid(e: Pick<RuleEvent, 'why'>): string {
+  const m = /^reverted ([a-z2-7]{12})$/.exec(e.why ?? '');
+  return m ? m[1]! : '';
+}
+
+/**
+ * Every change of `rec`, oldest first. `locate` reads the rule a replacement replaced (any store), so
+ * a replace shows the old rule's text as its old side.
+ */
+export function deriveChanges(rec: RuleRecord, locate?: RuleLocator | null, now?: Date): RuleChange[] {
+  const events = eventsOf(rec);
+  const out: RuleChange[] = [];
+  const firstIdx = events.findIndex((e) => e.op === 'create' || e.op === 'replace');
+  let start = emptyFields();
+  if (firstIdx >= 0 && events[firstIdx]!.op === 'replace' && events[firstIdx]!.ref && locate) {
+    try {
+      const old = locateIn(locate, events[firstIdx]!.ref!, now);
+      if (old) start = { text: old.view.text, headline: old.view.headline, says: old.view.says, when: old.view.when, at_tag: old.view.at_tag, doc: old.view.doc };
+    } catch { /* the old side stays empty */ }
+  }
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i]!;
+    const isFirst = i === firstIdx;
+    if (!isFirst && e.op !== 'edit' && e.op !== 'same') continue;
+    if (e.op === 'edit' && (e.moved_to || !setsRuleField(e))) continue;
+    if (e.op === 'same' && !(e.quotes ?? []).some((x) => x.text)) continue;
+    const before = isFirst ? start : fieldsBefore(events, i, emptyFields());
+    const after = fieldsBefore(events, i + 1, emptyFields());
+    const fields: RuleChange['fields'] = {};
+    if (e.op !== 'same') {
+      for (const k of RULE_FIELD_KEYS) {
+        if (isFirst ? e[k] !== undefined || !sameValue(before[k], after[k]) : e[k] !== undefined) {
+          if (!sameValue(before[k], after[k])) fields[k] = { from: before[k], to: after[k] };
+        }
+      }
+    }
+    const rev = e.op === 'edit' ? revertedEid(e) : '';
+    const op: RuleChangeOp = isFirst ? (e.op === 'replace' ? 'replace' : 'create') : e.op === 'same' ? 'same' : rev ? 'revert' : 'edit';
+    out.push({
+      eid: e.eid, at: e.at, by: e.by, op, fields,
+      delivered: { from: before.headline, to: after.headline },
+      why: e.why ?? '',
+      quote: (e.quotes ?? []).find((x) => x.text)?.text ?? '',
+      ...(rev ? { reverts: rev } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Geri al of one edit (D9): one more `edit` that puts back, for every rule field `eid` set, the value
+ * it had just before `eid`. Refused when a later change of a rule field (or a replace of the rule)
+ * exists; a `same` never blocks it. "already reverted" when that later change is its own revert.
+ */
+export function revertEdit(ref: StoreRef, id: string, eid: string, actor: Actor & { owner?: boolean }): StatusChange & { eid?: string } {
+  if (ref.scope === 'member' && !actor.owner) return { ok: false, reason: MEMBER_EDIT_REFUSAL };
+  type R = Step & { eid?: string };
+  const { result, notice } = storeWrite<R>(ref, (store) => {
+    const rec = findRecord(store, id);
+    if (!rec) return { result: { ok: false, reason: `no rule ${id} in the ${ref.scope} store` }, changed: false };
+    const events = eventsOf(rec);
+    const at = events.findIndex((e) => e.eid === eid);
+    const target = events[at];
+    if (!target || target.op !== 'edit' || target.moved_to || !setsRuleField(target)) return { result: { ok: false, reason: `${eid} is not an edit of ${id}` }, changed: false };
+    const later = events.slice(at + 1).filter((e) => (e.op === 'edit' && setsRuleField(e)) || e.op === 'supersede' || e.op === 'replace');
+    if (later.length > 0) {
+      const own = later.some((e) => revertedEid(e) === eid);
+      return { result: { ok: false, reason: own ? `${eid} is already reverted` : `${id} changed again after ${eid}: undo that change first` }, changed: false };
+    }
+    if (deriveRule(rec, actor.now).moved_to) return { result: { ok: false, reason: `${id} moved to another store` }, changed: false };
+    const before = fieldsBefore(events, at, emptyFields());
+    const back: Partial<Record<RuleFieldKey, unknown>> = {};
+    for (const k of RULE_FIELD_KEYS) if (target[k] !== undefined) back[k] = before[k];
+    const ev: RuleEvent = { ...stamp(actor), op: 'edit', ...(back as Partial<RuleFields>), why: `reverted ${eid}` };
+    rec.events.push(ev);
+    return { result: { ok: true, rule: deriveRule(rec, actor.now), eid: ev.eid }, changed: true };
   }, actor.now, { actor: { owner: !!actor.owner }, quote: { text: '', here: false } });
   return result.ok ? { ...result, notice } : result;
 }
