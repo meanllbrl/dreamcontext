@@ -216,14 +216,9 @@ describe('the room around a chip (owner 2026-10-30, round 2)', () => {
     expect(segs[i].text.startsWith(GLYPH_IMAGE)).toBe(true);
   });
 
-  it('a chip in the box opens the lines up; the measured height re-reads the line height', () => {
+  it('a chip in the box keeps the plain line height (owner 2026-12-04)', () => {
     const css = readFileSync(join(import.meta.dirname, '../../dashboard/src/components/sleepy/chat/composer.css'), 'utf8');
-    const base = Number(/--chat-cmp-lh: ([\d.]+);/.exec(css)?.[1]);
-    const withChips = Number(/\.chat-cmp\[data-chips\] \{ --chat-cmp-lh: ([\d.]+); \}/.exec(css)?.[1]);
-    expect(withChips).toBeGreaterThan(base);
-    const src = readFileSync(join(import.meta.dirname, '../../dashboard/src/components/sleepy/chat/Composer.tsx'), 'utf8');
-    expect(src).toMatch(/data-chips=\{hlSegments\.some\(\(x\) => x\.kind === 'ref'\) \? '' : undefined\}/);
-    expect(src).toMatch(/if \(chips !== prev\.chips\) \{\n\s+metricsRef\.current = null;/);
+    expect(css.match(/--chat-cmp-lh:/g)).toHaveLength(1);
   });
 });
 

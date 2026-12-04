@@ -115,9 +115,9 @@ export interface FieldMetrics { lineHeight: number; fieldChrome: number; border:
 export function readFieldMetrics(ta: HTMLTextAreaElement): FieldMetrics {
   const cs = getComputedStyle(ta);
   const px = (v: string) => parseFloat(v) || 0;
-  // `line-height: normal` computes to the keyword in some engines — fall back to the ratio
-  // the stylesheet actually sets rather than to a hardcoded pixel count.
-  const lineHeight = px(cs.lineHeight) || px(cs.fontSize) * 1.75 || 26;
+  // The stylesheet sets a number, which computes to pixels; the constant only covers a field
+  // with no computed style at all.
+  const lineHeight = px(cs.lineHeight) || 20;
   const border = px(cs.borderTopWidth) + px(cs.borderBottomWidth);
   return { lineHeight, fieldChrome: px(cs.paddingTop) + px(cs.paddingBottom) + border, border };
 }
