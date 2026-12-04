@@ -109,7 +109,7 @@ export function say(e) {
   if (st === 404) return w.notFound;
   if (st >= 500) return w.server;
   if (st >= 400) return w.refused;
-  return w.broken;
+  return w.error;
 }
 
 /**
@@ -269,6 +269,17 @@ function createStore(key, opts, load, fetchFn) {
     /** Optimistic updaters of a running write: applied now and over every server answer until removed. */
     hold(updater) { pending.add(updater); store.set(updater); },
     release(updater) { pending.delete(updater); },
+    /** Redraw from the last server answer with the still-running writes' changes on top (a failed write's rollback). */
+    rebase() {
+      if (!hasBase) return;
+      const shown = overBase();
+      store.data = shown;
+      store._rev = (store._rev || 0) + 1;
+      if (store.state !== 'loading' && store.state !== 'error') store.state = isEmpty(shown) ? 'empty' : 'ready';
+      notify();
+    },
+    get _base() { return hasBase ? base : undefined; },
+    set _base(v) { base = v; hasBase = true; },
     /** Drop the stored copy (a render threw on it) and fetch again. */
     discard() {
       disk.drop(key);
@@ -288,9 +299,14 @@ function createStore(key, opts, load, fetchFn) {
     _fetch: fetchFn,
   };
   function notify() { for (const fn of [...subs]) { try { fn(store); } catch (e) { console.error(e); } } }
+  // The last answer the server gave (or the stored copy): a failed write rolls back to it without the network.
+  let base;
+  let hasBase = false;
+  const overBase = () => { let shown = base; for (const u of pending) { try { shown = u(shown); } catch { /* an updater that cannot apply is skipped */ } } return shown; };
   function accept(data, meta) {
-    let shown = data;
-    for (const u of pending) { try { shown = u(shown); } catch { /* an updater that cannot apply is skipped */ } }
+    base = data;
+    hasBase = true;
+    const shown = overBase();
     store.data = shown;
     store.meta = meta ?? null;
     store.error = null;
@@ -314,6 +330,8 @@ function createStore(key, opts, load, fetchFn) {
     const e = disk.read(key);
     if (e && (e.v ?? 0) === (opts.v ?? 0)) {
       store.data = e.data;
+      base = e.data;
+      hasBase = true;
       store.meta = e.meta ?? null;
       store.updatedAt = e.at;
       store.state = isEmpty(e.data) ? 'empty' : 'ready';
@@ -401,7 +419,10 @@ export function pages(key, fetchPage, opts = {}) {
         const total = p && typeof p.total === 'number' ? p.total : s.data.total;
         s.meta = { next, pages: (s.meta.pages || 1) + 1 };
         s.data = { items, total, hasMore: next !== null };
-        if (opts.keep !== 'memory') disk.write(k, { v: opts.v ?? 0, at: s.updatedAt, data: s.data, meta: s.meta });
+        const b = s._base;
+        if (b && Array.isArray(b.items)) s._base = { items: merge([...b.items], p && p.items), total, hasMore: next !== null };
+        // Only what the server sent goes on disk, never a row a running write added.
+        if (opts.keep !== 'memory') disk.write(k, { v: opts.v ?? 0, at: s.updatedAt, data: s._base ?? s.data, meta: s.meta });
       } catch (e) {
         s.moreError = e;
       } finally {
@@ -427,17 +448,25 @@ export function invalidate(keys) {
 const busyButtons = new WeakSet();
 const busyKeys = new Set();
 const writeKeyOf = (btn) => (btn && btn.dataset && btn.dataset.kitWrite) || null;
-/** Every button drawn for a write still running stays disabled, even one a redraw just made. */
+/**
+ * Every button drawn for a write still running stays busy, even one a redraw just made. Busy is
+ * aria-disabled, never the native `disabled`: a disabled button drops the keyboard focus to <body>.
+ * The press itself is refused by the busy key / busy button sets.
+ */
+const setBusy = (b, on) => {
+  if (!b || typeof b.setAttribute !== 'function') return;
+  if (on) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-busy', 'true'); } else { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-busy'); }
+};
 function markBusy(root) {
   if (!root || typeof root.querySelectorAll !== 'function' || busyKeys.size === 0) return;
   for (const b of root.querySelectorAll('[data-kit-write]')) {
-    if (busyKeys.has(b.dataset.kitWrite)) { b.disabled = true; b.setAttribute('aria-busy', 'true'); }
+    if (busyKeys.has(b.dataset.kitWrite)) setBusy(b, true);
   }
 }
 function unmarkBusy(key) {
   if (!hasDoc || typeof document.querySelectorAll !== 'function') return;
   for (const b of document.querySelectorAll('[data-kit-write]')) {
-    if (b.dataset.kitWrite === key) { b.disabled = false; b.removeAttribute('aria-busy'); }
+    if (b.dataset.kitWrite === key) setBusy(b, false);
   }
 }
 
@@ -459,8 +488,7 @@ export async function mutate(run, opts = {}) {
   if (btn) {
     if (busyButtons.has(btn)) return undefined;
     busyButtons.add(btn);
-    btn.disabled = true;
-    if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-busy', 'true');
+    setBusy(btn, true);
   }
   if (wkey !== null) busyKeys.add(wkey);
   const held = [];
@@ -477,11 +505,14 @@ export async function mutate(run, opts = {}) {
     }
     const out = await run();
     for (const [s, u] of held) s.release(u);
-    await invalidate([...keys]);
+    // A refetch that throws (an App's `empty` that fails) never turns a landed save into "Kaydedilemedi".
+    await invalidate([...keys]).catch((e) => console.error(e));
     return out;
   } catch (e) {
     for (const [s, u] of held) s.release(u);
-    void invalidate([...keys]);
+    // Roll back at once from the last server answer, whatever the network does next; then refetch.
+    for (const s of new Set(held.map(([st]) => st))) s.rebase();
+    void invalidate([...keys]).catch((e) => console.error(e));
     if (opts.toast !== false) {
       const w = words();
       const unknown = e && (e.code === 'timeout' || e.code === 'network');
@@ -493,8 +524,7 @@ export async function mutate(run, opts = {}) {
     if (wkey !== null) { busyKeys.delete(wkey); unmarkBusy(wkey); }
     if (btn) {
       busyButtons.delete(btn);
-      btn.disabled = false;
-      if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-busy');
+      setBusy(btn, false);
     }
   }
 }
@@ -615,6 +645,12 @@ function restoreFocus(host, f) {
   }
   let el = f.tag ? [...scope.querySelectorAll('[data-kit-focus]')].find((e) => e.getAttribute('data-kit-focus') === f.tag) : null;
   if (!el && f.index >= 0) el = scope.querySelectorAll(FOCUSABLE)[f.index];
+  if (!el) {
+    const rows = host.querySelectorAll('[data-kit-key]');
+    const lastRow = rows.length ? rows[rows.length - 1] : null;
+    el = (lastRow && lastRow.querySelector(FOCUSABLE)) || null;
+    if (!el) { if (!host.hasAttribute('tabindex')) host.setAttribute('tabindex', '-1'); el = host; }
+  }
   if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
 }
 

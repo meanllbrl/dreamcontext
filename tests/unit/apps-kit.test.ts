@@ -310,7 +310,7 @@ describe('mutate (D8)', () => {
     let finishA!: () => void;
     const runA = vi.fn(() => new Promise<void>((r) => { finishA = () => { server.push({ id: 'a' }); r(); }; }));
     const pa = kit.mutate(runA, { optimistic: add({ id: 'a' }), invalidate: ['rows'], button: btn });
-    expect(btn.disabled).toBe(true);
+    expect(btn.attrs['aria-disabled']).toBe('true'); // busy but focusable
     const second = await kit.mutate(runA, { button: btn });
     expect(second).toBeUndefined();
     expect(runA).toHaveBeenCalledTimes(1);
@@ -325,7 +325,7 @@ describe('mutate (D8)', () => {
 
     finishA();
     await pa;
-    expect(btn.disabled).toBe(false);
+    expect(btn.attrs['aria-disabled']).toBeUndefined();
     expect(s.data).toEqual([{ id: 'a' }]); // the server's row, once
   });
 
@@ -529,5 +529,21 @@ describe('end review r1 fixes', () => {
     (document as unknown as { documentElement: { lang: string } }).documentElement.lang = 'en';
     expect(kit.fmt.in('tr').num(5.5)).toBe('5,5');
     expect(kit.fmt.num(5.5)).toBe('5.5');
+  });
+  it('a failed write rolls back from the last server answer even when the refetch fails too', async () => {
+    const kit = await freshKit();
+    let down = false;
+    const s = kit.query('t', async () => { if (down) throw new kit.KitError('http_502', 'HTTP 502', 502); return [{ id: 'a', on: false }]; });
+    await flush();
+    down = true;
+    const out = await kit.mutate(async () => { throw new kit.KitError('http_502', 'HTTP 502', 502); }, {
+      optimistic: (set: (k: string, u: (d: Array<{ id: string; on: boolean }>) => unknown) => void) => set('t', (d) => d.map((r) => ({ ...r, on: true }))),
+      invalidate: ['t'],
+    });
+    expect(out).toBeUndefined();
+    expect(s.data).toEqual([{ id: 'a', on: false }]); // back at once, no network needed
+    await flush();
+    expect(s.data).toEqual([{ id: 'a', on: false }]);
+    expect(s.stale).toBe(true);
   });
 });

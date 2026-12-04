@@ -165,7 +165,8 @@ try {
       await p.reload({ waitUntil: 'domcontentloaded' });
       await themed();
       await see('verisi · alınamadı', 'stale');
-      await see('dün', 'stale-day');
+      const dayStamp = await p.locator('.kit-stamp', { hasText: /dün .* verisi/ }).count();
+      if (!dayStamp) app.findings.push(`${where} stale: the stamp does not name the day (dün ... verisi)`);
       await see('Örnek kayıt 1', 'stale-data');
       await shot('stale');
       setState('ok');

@@ -91,10 +91,13 @@ and have the backend treat a repeated id as a no-op (the template's `POST /api/i
 `mutate` resolves to `run()`'s result, or `undefined` when it failed or the same write was busy
 (`{rethrow: true}` to get the error; `{toast: false}` when the page shows the error itself, e.g.
 inside a dialog). Clear a form only when it resolves to a result: a failed save keeps what was typed.
+The id belongs to the attempt, not the press: keep it while the same text is unsaved, so pressing
+again after "could not be confirmed" sends the same id and never saves a twin (the template does this).
+A failed write rolls back at once from the last server answer, even when the refetch fails too.
 After a write settles its `invalidate` keys start a NEW read (never one that began before the write
 landed), so a saved change never flips back.
 
-A button drawn inside a `view` or `list` row is replaced by the optimistic redraw. Mark it with the
+A button drawn inside a `view` or `list` row is replaced by the optimistic redraw (busy is shown with `aria-disabled`, so the keyboard focus stays on it). Mark it with the
 row it writes, `h('button', {'data-kit-write': row.id, onclick: (e) => mutate(run, {button: e.currentTarget, …})})`
 (or pass `key: row.id`): every button with that key stays disabled until the write settles, so a
 second press on the redrawn button is refused too.

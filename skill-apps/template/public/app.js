@@ -17,13 +17,16 @@ list(document.getElementById('items'), items, {
   empty: 'No items yet: add the first one above.',
 });
 
-// An add that shows its row at once. The id is made here, so a repeated save is a no-op on the server.
+// An add that shows its row at once. The id is made here and belongs to the ATTEMPT, not the press:
+// pressing again after an unconfirmed save sends the same id, which the server treats as a no-op.
 const form = document.getElementById('add');
+let attempt = null; // {id, text, at} until a save of that text is confirmed
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   const text = form.elements.text.value.trim();
   if (!text) return;
-  const row = { id: crypto.randomUUID(), text, at: new Date().toISOString() };
+  if (!attempt || attempt.text !== text) attempt = { id: crypto.randomUUID(), text, at: new Date().toISOString() };
+  const row = attempt;
   mutate(() => api('POST', '/api/items', row), {
     button: form.querySelector('button'),
     // Runs again over every refetch until the save lands: add the row only when it is missing.
@@ -31,6 +34,8 @@ form.addEventListener('submit', (e) => {
     invalidate: ['items', 'summary'],
   }).then((saved) => {
     // Clear the box only once the save landed: a failed add keeps what was typed.
-    if (saved !== undefined && form.elements.text.value.trim() === text) form.reset();
+    if (saved === undefined) return;
+    if (attempt === row) attempt = null;
+    if (form.elements.text.value.trim() === text) form.reset();
   });
 });
