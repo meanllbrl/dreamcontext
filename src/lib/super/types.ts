@@ -1175,9 +1175,9 @@ export interface SuperQueueItem {
   cancels?: true;
   /** A `reply` about main's own child (uye-bekleme-haber): `after` = the answer linked a child
    *  whose result comes later by itself (end the turn, record nothing); `result` = that child
-   *  ended and `text` is its last reply. A `request`: `awaitsMain` = epoch ms since main's
+   *  ended and `text` is its last reply; `partial` = its turn ended with background work still running, so more comes and the request still waits on main. A `request`: `awaitsMain` = epoch ms since main's
    *  linked child works on its part; the member's turn ending meanwhile is no stall. */
-  promise?: 'after' | 'result';
+  promise?: 'after' | 'result' | 'partial';
   awaitsMain?: number;
   /** Whose work this item is about (plan-r10 1, owner `wnfvtj`): absent = the owner's (as today). */
   workOrigin?: SuperWorkOrigin;

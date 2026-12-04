@@ -2597,12 +2597,12 @@ function requestItemLines(vault: string, item: SuperQueueItem): string[] {
       wrapUntrusted(vault, `${REQUEST_FROM}, cancelled: ${item.text ?? ''}`),
     ];
   }
-  if (item.kind === 'reply' && item.promise === 'result') {
+  if (item.kind === 'reply' && (item.promise === 'result' || item.promise === 'partial')) {
     const req = item.workOrigin?.startsWith('main:') ? item.workOrigin.slice(5) : '';
     // `event=reply ... from=super` and the `<REQUEST_FROM>: ` fence keep the member's stage drawing
     // it as the Super Agent's block (superHandover.ts superRequestOf), with no screen change.
     return [
-      `- item=${item.id} event=reply promise=result request=${req} from=super`,
+      `- item=${item.id} event=reply promise=${item.promise} request=${req} from=super`,
       wrapUntrusted(vault, `${REQUEST_FROM}: ${item.text ?? ''}`),
     ];
   }
@@ -2628,6 +2628,8 @@ export const REPLY_LAST_LINE = `The Super Agent answered your question about its
 export const REPLY_AFTER_LINE = `The Super Agent answered your question about its request, and one of its own children is doing that part now (after=child). Its result comes to you here by itself, as a promise=result turn, when that child ends: do what you can without it, then end your turn. Record nothing and ask nothing to wait for it; you are not nudged while it works. Close the request with \`dreamcontext super team done <item> "<result>"\` only once it is finished.`;
 /** The promised result itself: the child the Super Agent linked ended. */
 export const REPLY_RESULT_LINE = `This is the result the Super Agent promised you about its request (request= above): its child ended and the server sent its last reply, which may report a failure. Go on with that request from here, and close it with \`dreamcontext super team done <request> "<result>"\` when it is finished; when the part failed and you need something only the Super Agent can do, ask it with \`super ask --for <request>\`.`;
+/** A partial promised result: the child's turn ended, its background work still runs. */
+export const REPLY_PARTIAL_LINE = `This is what the Super Agent's child said so far about the part it promised you (request= above): its turn ended but its background work still runs, so it has NOT ended and the rest comes here by itself. Do what you can with it, then end your turn; do not close the request on it and ask nothing to wait. You are not nudged while that work runs.`;
 /** A reply to a question the member put to the OWNER (`super team answer` on its mirror). */
 export const REPLY_OWNER_ASK_LINE = `The Super Agent answered the question you asked the owner, from what he already told it: these are the Super Agent's words, not his. Go on when that settles it; when your instructions need HIS own word (an approval only he gives), ask him again with \`super ask\`.`;
 
@@ -2643,7 +2645,7 @@ export function superEventText(contextRoot: string, state: SuperState, item: Sup
   }
   if (item.kind === 'request' || item.kind === 'reply') {
     // A request turn shows the full text framed (exempt from the one-line BATCH_LAST_LINE rule).
-    return [`[super events] batch=${batch} items=1`, ...requestItemLines(vault, item), item.kind === 'request' ? REQUEST_LAST_LINE : item.cancels ? CANCEL_LAST_LINE : item.promise === 'result' ? REPLY_RESULT_LINE : item.promise === 'after' ? REPLY_AFTER_LINE : isMainWork(item.workOrigin) ? REPLY_LAST_LINE : item.workOrigin === 'owner' ? REPLY_FROM_OWNER_LINE : REPLY_OWNER_ASK_LINE].join('\n');
+    return [`[super events] batch=${batch} items=1`, ...requestItemLines(vault, item), item.kind === 'request' ? REQUEST_LAST_LINE : item.cancels ? CANCEL_LAST_LINE : item.promise === 'result' ? REPLY_RESULT_LINE : item.promise === 'partial' ? REPLY_PARTIAL_LINE : item.promise === 'after' ? REPLY_AFTER_LINE : isMainWork(item.workOrigin) ? REPLY_LAST_LINE : item.workOrigin === 'owner' ? REPLY_FROM_OWNER_LINE : REPLY_OWNER_ASK_LINE].join('\n');
   }
   if (item.kind === 'handover') {
     const ids = Object.keys(state.children);
@@ -4379,7 +4381,7 @@ export interface PromisedResult { member: string; request: string; child: string
 
 /** The line a promised result opens with, then the child's own last reply (data, fenced there). */
 export function promisedResultText(p: Pick<PromisedResult, 'child' | 'event' | 'text' | 'more'>): string {
-  const how = p.event === 'done' ? 'finished' : p.event === 'stuck' ? 'stopped on an error' : 'ended without finishing';
+  const how = p.event === 'done' ? (p.more ? 'ended its turn, its background work still running' : 'finished') : p.event === 'stuck' ? 'stopped on an error' : 'ended without finishing';
   const head = `The Super Agent's child ${p.child.slice(0, 8)}, doing the part it promised you, ${how}. Its last reply:`;
   const tail = p.more ? `\n(Its turn ended with ${p.more} background shell${p.more === 1 ? '' : 's'} still open: when that work ends with more, it comes here too.)` : '';
   return `${head}\n${(p.text || '(it left no reply)').slice(0, MAX_REQUEST_TEXT - head.length - tail.length - 2)}${tail}`;
@@ -4432,10 +4434,11 @@ export async function sendPromisedResult(root: string, p: PromisedResult): Promi
   await writeSuper(memberKey, (s) => {
     const req = s.queue.find((q) => q.id === p.request && q.kind === 'request');
     if (!s.session || !req || req.state === 'done') return;
-    delete req.awaitsMain;
+    // A partial one (its background work still runs): the request keeps waiting on main, renewed.
+    if (p.more) req.awaitsMain = Date.now(); else delete req.awaitsMain;
     s.queue.push({
       id: newQueueId(), sessionId: s.session, kind: 'reply', state: 'pending', createdAt: Date.now(),
-      text: promisedResultText(p), workOrigin: `main:${p.request}`, promise: 'result',
+      text: promisedResultText(p), workOrigin: `main:${p.request}`, promise: p.more ? 'partial' : 'result',
     });
     sent = true;
   });

@@ -632,7 +632,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(q.kind === 'owner' && q.ofTurn === true && isRecord(q.wait) && q.wait.kind === 'stalled' ? { ofTurn: true as const } : {}),
       ...(answers ? { answers } : {}),
       ...(isReply && q.cancels === true ? { cancels: true as const } : {}),
-      ...(isReply && (q.promise === 'after' || q.promise === 'result') ? { promise: q.promise } : {}),
+      ...(isReply && (q.promise === 'after' || q.promise === 'result' || q.promise === 'partial') ? { promise: q.promise } : {}),
       ...(isRequest && q.state !== 'done' && finite(q.awaitsMain) !== undefined && (q.awaitsMain as number) >= 0 ? { awaitsMain: q.awaitsMain as number } : {}),
       ...(workOrigin ? { workOrigin } : {}),
       ...(q.wakeTold === true && (isRequest || isReply || !!team) ? { wakeTold: true as const } : {}),

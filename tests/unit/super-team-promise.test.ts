@@ -33,7 +33,7 @@ import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } 
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import {
   AWAITS_MAIN_MAX_MS, PROMISED_LINE, PROMISE_RULE, REPLY_AFTER_LINE, REPLY_RESULT_LINE, TEAM_LINE, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
-  PROMISED_OWED_LINE, PROMISED_PARTIAL_LINE, notStalledReason, promiseEnd, promisedResultText, pumpSuper, setMemberGateForTest, superBatchText, superEventText, superTurnEnded, takePromisedResults, wireSuperInbox, writeSuper,
+  PROMISED_OWED_LINE, PROMISED_PARTIAL_LINE, REPLY_PARTIAL_LINE, sendPromisedResult, notStalledReason, promiseEnd, promisedResultText, pumpSuper, setMemberGateForTest, superBatchText, superEventText, superTurnEnded, takePromisedResults, wireSuperInbox, writeSuper,
   type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
@@ -347,6 +347,30 @@ describe('review r1: the promise is spent only on the child\'s real end, and nev
       expect(mm.queue.find((q) => q.id === request)?.awaitsMain).toBeUndefined();
     }, W);
     expect((await main()).children[CHILD].reportTo).toBeUndefined();
+  });
+
+  it('review r2: a partial result keeps the member waiting (no close, no nudge), and the final end still reaches it', W, async () => {
+    await mainChild();
+    const { request, question } = await michealAsks();
+    expect((await verb(tokenFor(MAIN), 'team-answer', { item: question, text: PROMISE, after: CHILD })).status).toBe(200);
+    expect(await sendPromisedResult(root, { member: 'micheal', request, child: CHILD, event: 'done', text: 'Deploy started in the background.', more: 1 })).toBe(true);
+    let mm = await micheal();
+    const partial = mm.queue.find((q) => q.kind === 'reply' && q.promise === 'partial')!;
+    expect(partial.text).toContain('its background work still running');
+    expect(partial.text).not.toMatch(/, finished\./);
+    expect(mm.queue.find((q) => q.id === request)?.awaitsMain).toBeTypeOf('number');
+    const turn = superEventText(root, mm, partial);
+    expect(turn).toContain(`event=reply promise=partial request=${request} from=super`);
+    expect(turn).toContain(REPLY_PARTIAL_LINE);
+    expect(turn).not.toContain(REPLY_RESULT_LINE);
+    expect(superRequestOf(turn)?.text).toContain('Deploy started');
+    // The request stays open and held: a turn end on it now is no stall.
+    expect(mm.queue.find((q) => q.id === request)?.state).not.toBe('done');
+    // The final end still goes, and only then the wait ends.
+    expect(await sendPromisedResult(root, { member: 'micheal', request, child: CHILD, event: 'done', text: 'Staging green.' })).toBe(true);
+    mm = await micheal();
+    expect(mm.queue.filter((q) => q.kind === 'reply' && q.promise === 'result').map((q) => q.text)).toEqual([expect.stringContaining('Staging green.')]);
+    expect(mm.queue.find((q) => q.id === request)?.awaitsMain).toBeUndefined();
   });
 
   it('`team cancel` drops the link: nothing is owed to a closed job', W, async () => {
