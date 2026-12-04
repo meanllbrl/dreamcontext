@@ -4644,7 +4644,7 @@
     },
     {
       "path": "super end",
-      "desc": "End idle children for good: the process exits, the tab and card go, the transcript stays (`super resume` reopens it). Refused while one works, asks or runs background tasks: the answer then carries `refused: true` (several children: `notEnded` and a `warning`), and nothing was ended",
+      "desc": "End idle children for good: the process exits, the tab and card go, the transcript stays (`super resume` reopens it). Background shells it left open are closed with it and listed under `closedShells` (command + pid). Refused while one works, asks or runs a background agent: the answer then carries `refused: true` (several children: `notEnded` and a `warning`), and nothing was ended",
       "args": [
         "[children...]"
       ]

@@ -1366,6 +1366,8 @@ export const TEST_TMP_PREFIXES: readonly string[] = [
   'super-ref-home-',
   'super-remote-',
   'super-reply-',
+  'super-resume-quick-',
+  'super-resume-quick-home-',
   'super-retire-',
   'super-retire-home-',
   'super-returns-',
