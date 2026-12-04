@@ -12,6 +12,7 @@ import {
 } from '../../../lib/scorecardModel';
 import { FREE_NOTE, memberDrafts, useMemberDrafts, type HeldRun } from './memberDrafts';
 import { ReadFailedLine, TodaySection } from './TodaySection';
+import { WatchList } from './WatchList';
 import './ScorecardCard.css';
 
 /**
@@ -120,7 +121,7 @@ export function ScorecardCard({ slug, variant, phone, member, onOpen, name }: Sc
   if (variant === 'headline') return data ? <ScoreHeadline data={data} /> : null;
   // The goal card and the note box draw nothing until the read lands, and say nothing of a
   // failed read: Recent jobs (the section) carries the one retry line for the card.
-  if (variant === 'goal') return data && !data.damaged ? <GoalCard ctx={ctxOf(slug, data, !!phone || data.phone)} /> : null;
+  if (variant === 'goal') return data && !data.damaged ? <GoalAndWatch ctx={ctxOf(slug, data, !!phone || data.phone)} name={firstName(name || slug)} /> : null;
   if (variant === 'notebox') return data && !data.damaged ? <NoteBox ctx={ctxOf(slug, data, !!phone || data.phone)} member={member ?? slug} name={firstName(name || slug)} /> : null;
   if (variant === 'section') {
     if (!data && q.isError) {
@@ -325,11 +326,18 @@ export function parseAmount(s: string): number {
   return Number(/^-?\d+,\d+$/.test(v) ? v.replace(',', '.') : v);
 }
 
-function GoalForm({ ctx, current, onDone }: { ctx: Ctx; current: ScoreGoal | null; onDone: () => void }) {
+export function GoalForm({ ctx, current, onDone, preselect, lede }: {
+  ctx: Ctx; current: ScoreGoal | null; onDone: () => void;
+  /** The insight the picker or a row's "Make it the main goal" chose (plan uye-insight-izleme C9). */
+  preselect?: string;
+  /** One line above the fields ("Main goal: … moves to Also watching"). */
+  lede?: string;
+}) {
   const { t } = useI18n();
   const w = useSend(ctx.slug);
-  const cands = ctx.data.candidates;
-  const [insight, setInsight] = useState(current?.insight ?? cands[0]?.slug ?? '');
+  // Only an insight with a single number and a dated series can be a goal (D16).
+  const cands = useMemo(() => ctx.data.candidates.filter((c): c is typeof c & { latest: number } => c.numeric && typeof c.latest === 'number'), [ctx.data.candidates]);
+  const [insight, setInsight] = useState(preselect ?? current?.insight ?? cands[0]?.slug ?? '');
   const pick = cands.find((c) => c.slug === insight);
   const [baseline, setBaseline] = useState(current?.baseline !== undefined ? String(current.baseline) : '');
   const [target, setTarget] = useState(current?.target !== undefined ? String(current.target) : '');
@@ -348,6 +356,7 @@ function GoalForm({ ctx, current, onDone }: { ctx: Ctx; current: ScoreGoal | nul
   };
   return (
     <form className="sc-goal sc-goal-form" data-testid="sc-goal-form" onSubmit={submit}>
+      {lede && <p className="mcb-muted sc-goal-lede" data-testid="sc-goal-lede">{lede}</p>}
       {cands.length === 0 ? (
         <p className="mcb-muted">{t('scorecard.noCandidates')}</p>
       ) : (
@@ -1293,6 +1302,22 @@ function GoalCard({ ctx }: { ctx: Ctx }) {
       </div>
       {start.error && <WriteError error={(start.error as Error).message || t('scorecard.writeFailed')} />}
     </section>
+  );
+}
+
+/**
+ * Overview's goal card and, under it, what the member also watches (plan uye-insight-izleme C9,
+ * owner layout A). With no goal and nothing watched the watch card's empty band ("+ Watch an
+ * insight") stands alone, replacing "+ Add a goal".
+ */
+function GoalAndWatch({ ctx, name }: { ctx: Ctx; name: string }) {
+  const nothing = !ctx.data.goal && (ctx.data.watch ?? []).length === 0;
+  return (
+    <>
+      {!nothing && <GoalCard ctx={ctx} />}
+      <WatchList slug={ctx.slug} data={ctx.data} phone={ctx.phone} name={name}
+        goalForm={(insight, lede, onDone) => <GoalForm ctx={ctx} current={ctx.data.goal} preselect={insight} lede={lede} onDone={onDone} />} />
+    </>
   );
 }
 
