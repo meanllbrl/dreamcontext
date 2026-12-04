@@ -201,7 +201,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
     else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
   }, [selKey, r.width]);
   // Names fade only when cut; a crowded row drops the unselected names to their glyphs.
-  const fitKey = tabs.tabs.map((x) => `${x.key}\u0001${nameOf(x)}`).join('\u0002') + `|${selKey}|${browser?.open ? browser.name : ''}|${todayLabel}`;
+  const fitKey = tabs.tabs.map((x) => `${x.key}\u0001${nameOf(x)}`).join('\u0002') + `|${selKey}|${browser?.open ? browser.name : ''}|${terminal?.open ? terminal.name : ''}|${todayLabel}`;
   useLayoutEffect(() => {
     const row = tabsRef.current;
     if (!row) return;
