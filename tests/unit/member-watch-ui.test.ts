@@ -147,6 +147,23 @@ describe('Also watching card', () => {
     expect(html).not.toContain('data-testid="sc-watch-refresh"');
     expect(render(base([], false), true)).not.toContain('data-testid="sc-watch-card"');
   });
+  it('the phone\'s scorecard sheet (it has no Overview) shows the watch list read-only; the Mac\'s full card does not repeat it', () => {
+    const full = (phone: boolean, rows: WatchRowData[]) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      client.setQueryData(['scorecard', SLUG], { ...base(rows), phone });
+      return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(I18nProvider, null,
+        createElement(ScorecardCard, { slug: SLUG, variant: 'full', phone, name: 'Meta Paid ads' }))));
+    };
+    const html = full(true, [row('roas', 'ROAS', { freshness: 'stale', fetchedAt: OLD }), row('funnel', 'Funnel', {}, 'member')]);
+    expect(count(html, 'data-testid="sc-watch-row"')).toBe(2);
+    expect(html).toContain('data-phone="true"');
+    expect(html).toContain('Added by Meta');
+    expect(html).not.toContain('data-testid="sc-watch-add"');
+    expect(html).not.toContain('data-testid="sc-watch-more"');
+    expect(html).not.toContain('data-testid="sc-watch-refresh"');
+    expect(full(true, [])).not.toContain('data-testid="sc-watch-card"');
+    expect(full(false, [row('roas', 'ROAS')])).not.toContain('data-testid="sc-watch-card"');
+  });
 });
 
 describe('the main-goal form from the watch list', () => {

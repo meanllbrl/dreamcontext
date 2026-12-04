@@ -602,6 +602,8 @@ function ScoreFull({ slug, data, phone, name }: { slug: string; data: ScorecardD
       {!phone && (goalEdit && ctx.can('goal')
         ? <GoalForm ctx={ctx} current={data.goal} onDone={() => setGoalEdit(false)} />
         : data.goal ? <GoalBand ctx={ctx} /> : null)}
+      {/* The phone has no Overview: its scorecard sheet shows what the member watches, read-only. */}
+      {phone && (data.watch ?? []).length > 0 && <WatchList slug={slug} data={data} phone name={name} goalForm={() => null} />}
       {done.length > 0 && (
         <div className="sc-filters" role="group" aria-label={t('scorecard.work.filters')} data-testid="sc-filters">
           {filters.map((k) => (
