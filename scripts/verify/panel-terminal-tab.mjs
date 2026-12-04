@@ -106,7 +106,7 @@ async function openPage(browser, port) {
 }
 
 async function typeInTerminal(page, line) {
-  await page.locator('[data-testid="super-page-terminal-body"]:visible').first().click();
+  await page.locator('[data-testid="super-page-terminal-body"]:visible').first().click(); await page.waitForTimeout(6000);
   await page.keyboard.type(line);
   await page.keyboard.press('Enter');
 }
@@ -150,6 +150,8 @@ async function superRun(browser) {
     ok('the button opens a fresh one after', await until(page, async () => (await tab.count()) === 1, 10000));
     await page.locator('[data-testid="super-page-tab-today"]:visible').click();
     await page.waitForTimeout(400);
+    // In a crowded row an unselected tab is its glyph with no ✕ (Chrome tabs): select it first.
+    if (!(await page.locator('[data-testid="super-page-tab-terminal-close"]:visible').count())) await tab.click();
     await page.locator('[data-testid="super-page-tab-terminal-close"]:visible').click();
     ok('its ✕ closes the tab, Today shows', await until(page, async () => (await tab.count()) === 0 && (await page.locator('[data-testid="super-page-tab-today"]:visible').getAttribute('aria-selected')) === 'true', 8000));
     await context.close();

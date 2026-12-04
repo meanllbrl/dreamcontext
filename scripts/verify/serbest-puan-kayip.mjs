@@ -161,6 +161,12 @@ async function phone(browser, base, pw) {
     await p.getByText('Ada', { exact: true }).first().click().catch(() => {});
     await p.waitForTimeout(1500);
   }
+  // The glass phone opens on All chats, which covers the stage: tap the member's row first.
+  const home = p.locator('.pg-home-host:visible');
+  if (await home.count()) {
+    await home.getByText('Ada').last().click();
+    await p.waitForTimeout(1500);
+  }
   // The phone reaches a member two ways: its mirror chat (head: face, name, Rate) or, while no
   // chat is up, the member stage (the Scorecard chip's sheet has Rate). Whichever is on screen.
   const headRate = p.locator('[data-testid="sc-rate-head"]:visible').first();
