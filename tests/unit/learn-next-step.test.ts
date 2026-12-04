@@ -121,6 +121,19 @@ describe('every printed step runs (I2)', () => {
     });
   }
 
+  it('edit-no-change -> its printed --same lands as a saying', () => {
+    const t1 = turn(RULE_OWN); const id = seed([t1]);
+    const again = 'reports open with the number, I said it';
+    const t2 = turn(again);
+    const base = deriveRule(readStore(projectStoreRef(root, home)).rules[0]!, NOW).base;
+    const r = learnEdit(id, { text: 'Reports open with the number', base, quote: [again], why: 'again' }, ctx([t1, t2]));
+    expect(r.code).toBe(1);
+    expect(r.lines[0]).toMatch(/nothing changed/);
+    const ok = learn('Reports open with the number', { scope: 'project', quote: [again], ...flagsIn(r.lines[0]!) }, ctx([t1, t2]));
+    expect(ok.code, ok.lines.join('\n')).toBe(0);
+    expect(deriveRule(readStore(projectStoreRef(root, home)).rules[0]!, NOW).repeats).toBeGreaterThan(0);
+  });
+
   it('the twin refusal names --same <id>, and that lands', () => {
     const t1 = turn(RULE_OWN); const id = seed([t1]); const t2 = turn('reports open with the number, as I said');
     const r = learn('Reports open with the number first', { scope: 'project', quote: ['reports open with the number, as I said'] }, ctx([t1, t2]));

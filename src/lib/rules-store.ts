@@ -1039,9 +1039,9 @@ export interface RuleEdit {
 const editFields = (edit: RuleEdit): Partial<RuleFields> =>
   Object.fromEntries(RULE_FIELD_KEYS.filter((k) => edit[k] !== undefined).map((k) => [k, edit[k]])) as Partial<RuleFields>;
 
-/** The headline is compared folded (trimmed, case-insensitive), every other field by value. */
+/** Every field by value (the headline trimmed): his fix of a capital letter is a change. */
 const sameField = (k: RuleFieldKey, a: unknown, b: unknown): boolean =>
-  k === 'headline' ? foldText(String(a ?? '')) === foldText(String(b ?? '')) : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  k === 'headline' ? oneLine(String(a ?? '')) === oneLine(String(b ?? '')) : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** Only the fields whose value actually changes: an edit records a change only when the rule changes. */
 export function changedFields(edit: RuleEdit, now: RuleView): Partial<RuleFields> {

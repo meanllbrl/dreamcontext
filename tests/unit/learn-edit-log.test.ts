@@ -188,6 +188,10 @@ describe('an agent improves a rule in place (D5, 5a, 5b)', () => {
     expect(his.lines[0]).toBe(`REFUSED: nothing changed: ${id} already says this`);
     expect(rec(id).events.length).toBe(events);
     expect(view(id).repeats).toBe(0);
+    // His fix of a capital letter is a change.
+    const capital = learnEdit(id, { headline: RULE.toLowerCase() }, ctx([t1], {}));
+    expect(capital.code, capital.lines.join('\n')).toBe(0);
+    expect(view(id).headline).toBe(RULE.toLowerCase());
   });
 
   it('his shell edit of --when says what changed; a --why that fakes a revert marker is refused', () => {

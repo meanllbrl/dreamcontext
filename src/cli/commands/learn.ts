@@ -1125,6 +1125,8 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
       if (textIn !== undefined && textIn.length > TEXT_LIMITS.headline && textIn !== v.text) {
         if (headlineIn === undefined || sameHeadline(headlineIn, v.headline)) return refuse(learnNextStep({ kind: 'headline-needed', rule: v }));
       }
+      // An agent's headline differing only in case or spaces is no change (the store then refuses a no-op with --same).
+      if (headlineIn !== undefined && sameHeadline(headlineIn, v.headline)) headlineIn = v.headline;
     }
     // A short text is its own headline (reuses `headlineFrom`); a given headline wins.
     if (headlineIn === undefined && textIn !== undefined && textIn.length <= TEXT_LIMITS.headline && textIn !== v.text) {
