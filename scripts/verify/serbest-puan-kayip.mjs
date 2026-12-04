@@ -171,6 +171,19 @@ async function phone(browser, base, pw) {
   // chat is up, the member stage (the Scorecard chip's sheet has Rate). Whichever is on screen.
   const headRate = p.locator('[data-testid="sc-rate-head"]:visible').first();
   const chip = p.locator('[data-testid="phone-member-chip"][data-ref="scorecard"]:visible').first();
+  // The glass phone (pwa-liquid-glass) lands on its chat list, which covers the chat: open Ada's
+  // row whose head carries Rate (her mirror chat; another row named Ada is a plain chat).
+  const home = p.locator('[data-testid="pg-home"]');
+  if (await home.isVisible().catch(() => false)) {
+    const rows = p.locator('[data-testid="pg-list"] [data-testid^="pg-row-"]').filter({ hasText: 'Ada' });
+    for (let i = 0; i < await rows.count(); i++) {
+      await rows.nth(i).locator('.pg-chat-row').click().catch(() => {});
+      await p.waitForTimeout(1200);
+      if (!(await home.isVisible().catch(() => false)) && (await headRate.count()) === 1) break;
+      await p.locator('[data-testid="pg-nav-back"]:visible').first().click().catch(() => {});
+      await until(p, () => home.isVisible().catch(() => false), 5000);
+    }
+  }
   const which = await until(p, async () => (await headRate.count()) === 1 || (await chip.count()) === 1, 20000);
   ok('(3) the phone shows the member with a way to Rate', which);
   if (!which) { await shot(p, 'debug-phone'); await pctx.close(); return; }
@@ -179,6 +192,21 @@ async function phone(browser, base, pw) {
     ok('(3) the member chat head has Rate', true);
     await p.waitForTimeout(800);
     await shot(p, 'phone-390-head');
+    // (3b) The head's Rate is one of the head's glass buttons: Search's size, shape and centre
+    // line, in both themes (kesim F: it sat higher, a bordered box among round glass).
+    const search = p.locator('[data-testid="pg-nav-header"] .pg-glass-btn:not([data-testid="sc-rate-head"]):visible').last();
+    for (const theme of ['dark', 'light']) {
+      await applyTheme(p, theme);
+      await calm(p, 700);
+      await shot(p, `phone-390-head-${theme}`);
+      const boxOf = (loc) => loc.evaluate((el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return { w: r.width, h: r.height, mid: r.top + r.height / 2, radius: s.borderTopLeftRadius, bg: s.backgroundColor, filter: s.backdropFilter || s.webkitBackdropFilter || '' }; });
+      const r = await boxOf(headRate);
+      const s = await boxOf(search);
+      ok(`(3b) ${theme}: Rate is Search's size`, Math.abs(r.w - s.w) < 0.5 && Math.abs(r.h - s.h) < 0.5, JSON.stringify({ r, s }));
+      ok(`(3b) ${theme}: Rate sits on Search's centre line`, Math.abs(r.mid - s.mid) < 0.5, JSON.stringify({ r: r.mid, s: s.mid }));
+      ok(`(3b) ${theme}: Rate is the same glass (radius, fill, blur)`, r.radius === s.radius && r.bg === s.bg && r.filter === s.filter, JSON.stringify({ r, s }));
+    }
+    await applyTheme(p, 'dark');
   } else {
     await chip.click();
     const card = p.locator('[data-testid="phone-member-card-sheet"]:visible [data-testid="sc-full"]').first();

@@ -529,4 +529,14 @@ describe('the free Rate entry on every member surface (owner 3 Dec: the panel ha
     const html = render(empty([]), createElement(MemberRateHead, { slug: SLUG, name: 'Conor' }));
     expect(count(html, 'data-testid="sc-rate-head"')).toBe(1);
   });
+
+  it('on the glass phone head it is one of the head\'s round glass buttons, named for the member (kesim F)', () => {
+    const html = render(empty([]), createElement(MemberRateHead, { slug: SLUG, name: 'Conor', glass: true }));
+    expect(count(html, 'data-testid="sc-rate-head"')).toBe(1);
+    expect(html).toMatch(/class="pg-glass-btn pg-glass-btn--glass"[^>]*aria-label="Rate Conor"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
+    expect(html).toContain('sc-rate-anchor--glass');
+    expect(html).not.toContain('sc-rate-btn');
+    const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf8');
+    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/action=\{mobileMemberSlug \? <MemberRateHead key=\{mobileMemberSlug\} slug=\{mobileMemberSlug\} name=\{mobileMemberName\} glass \/> : null\}/);
+  });
 });

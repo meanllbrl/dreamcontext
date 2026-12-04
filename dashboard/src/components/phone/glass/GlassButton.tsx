@@ -7,7 +7,7 @@ import { PgIcon, type PgIconName } from './icons';
  * filled accent (Send). Never carries text: its name is the accessibility label.
  */
 export function GlassButton({
-  icon, label, variant = 'glass', onClick, disabled, className, children, pressed, testId,
+  icon, label, variant = 'glass', onClick, disabled, className, children, pressed, expanded, testId,
 }: {
   icon?: PgIconName;
   label: string;
@@ -17,6 +17,8 @@ export function GlassButton({
   className?: string;
   children?: ReactNode;
   pressed?: boolean;
+  /** Opens a dialog (a sheet): announced as such, with its open state. */
+  expanded?: boolean;
   testId?: string;
 }) {
   return (
@@ -28,6 +30,7 @@ export function GlassButton({
       onClick={onClick}
       disabled={disabled}
       {...(pressed !== undefined ? { 'aria-pressed': pressed } : {})}
+      {...(expanded !== undefined ? { 'aria-haspopup': 'dialog' as const, 'aria-expanded': expanded } : {})}
       {...(testId ? { 'data-testid': testId } : {})}
     >
       {icon ? <PgIcon name={icon} stroke={variant === 'glass-primary' ? 2.4 : variant === 'glass-accent' ? 2.2 : 2} /> : null}

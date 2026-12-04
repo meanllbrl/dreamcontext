@@ -256,6 +256,8 @@ button.sc-chip { cursor: pointer; }
 
 /* The Rate button and window (plan serbest-puan: App Store "Write a Review", made simpler) */
 .sc-rate-anchor { position: relative; align-self: flex-start; }
+/* The glass phone head's Rate: a round glass button on the head row's centre line (kesim F). */
+.sc-rate-anchor--glass { align-self: center; flex: none; display: inline-flex; }
 .sc-rate-btn {
   display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent;

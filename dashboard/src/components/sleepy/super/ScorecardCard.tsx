@@ -13,6 +13,7 @@ import {
 import { FREE_NOTE, memberDrafts, useMemberDrafts, type HeldRun } from './memberDrafts';
 import { ReadFailedLine, TodaySection } from './TodaySection';
 import './ScorecardCard.css';
+import { GlassButton } from '../../phone/glass/GlassButton';
 
 /**
  * A member's Scorecard (plan uye-karnesi D1, approved drawings maket-birlesik + bos-jakob):
@@ -677,15 +678,25 @@ function WorkHead({ ctx, critOpen, onCrit, goalEditing, onAddGoal, name }: { ctx
  * The one free "Rate" entry (owner 28 Nov: a Rate button, General by default, a job or a chat reply
  * pickable). Every place that shows a member's score or what it learned draws this same button
  * (the full card's head, the panel's Overview, the Learned tab), so none of them can lose it.
+ * `glass`: the glass phone's chat head, where it is one of the head's round glass buttons (the
+ * Search beside it: same size, fill and centre line), its name read out instead of written.
  */
-export function RateButton({ slug, name, data, phone, testId = 'sc-rate-open' }: {
-  slug: string; name: string; data: ScorecardData; phone: boolean; testId?: string;
+export function RateButton({ slug, name, data, phone, testId = 'sc-rate-open', glass = false }: {
+  slug: string; name: string; data: ScorecardData; phone: boolean; testId?: string; glass?: boolean;
 }) {
   const { t } = useI18n();
   const [rating, setRating] = useState(false);
   const rateBtn = useRef<HTMLButtonElement>(null);
   const canRate = phoneAllows('POST', `/api/agents/${encodeURIComponent(slug)}/scorecard/rate`);
   if (!canRate || data.damaged) return null;
+  if (glass) {
+    return (
+      <span className="sc-rate-anchor sc-rate-anchor--glass">
+        <GlassButton icon="star" label={t('scorecard.rate.title').replace('{name}', name)} expanded={rating} testId={testId} onClick={() => setRating((v) => !v)} />
+        {rating && <RateDialog slug={slug} name={name} data={data} placement="sheet" onClose={() => setRating(false)} />}
+      </span>
+    );
+  }
   return (
     <span className="sc-rate-anchor">
       <button ref={rateBtn} type="button" className="sc-rate-btn" aria-haspopup="dialog" aria-expanded={rating} data-testid={testId} onClick={() => setRating((v) => !v)}>
@@ -1402,10 +1413,10 @@ function ScoreSection({ slug, data, member, onOpen, phone }: SectionProps) {
 }
 
 /** The phone's member chat head (a member's mirror shows no score area): the same Rate, as a sheet. */
-export function MemberRateHead({ slug, name }: { slug: string; name: string }) {
+export function MemberRateHead({ slug, name, glass = false }: { slug: string; name: string; glass?: boolean }) {
   const q = useScorecard(slug);
   if (!q.data) return null;
-  return <RateButton slug={slug} name={firstName(name || slug)} data={q.data} phone testId="sc-rate-head" />;
+  return <RateButton slug={slug} name={firstName(name || slug)} data={q.data} phone glass={glass} testId="sc-rate-head" />;
 }
 
 /** One line on a member's Overview or Learned tab: the ask in words, the Rate button at its end. */

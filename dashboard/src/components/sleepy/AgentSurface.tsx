@@ -8100,7 +8100,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               state={phoneHeadState}
               onIdentity={mobileActive ? () => openChatInfo(mobileActive.id, phoneIdentity) : undefined}
               onSearch={mobileActive ? () => openChatFind(mobileActive.id) : undefined}
-              action={mobileMemberSlug ? <MemberRateHead key={mobileMemberSlug} slug={mobileMemberSlug} name={mobileMemberName} /> : null}
+              action={mobileMemberSlug ? <MemberRateHead key={mobileMemberSlug} slug={mobileMemberSlug} name={mobileMemberName} glass /> : null}
               labels={{ back: t('phone.nav.back'), search: t('phone.nav.search'), closeSearch: t('phone.nav.closeSearch'), info: t('phone.nav.info') }}
             />
           )}
