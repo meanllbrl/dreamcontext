@@ -1284,6 +1284,8 @@ interface LauncherUiSettings {
   drawerOpen?: boolean;
   /** The Team list's dragged width (72 = photos only); the dashboard draws it. */
   teamListWidth?: number;
+  /** Projects whose Team list hides teammates' members. */
+  teamHideTeammates?: string[];
   /** The dashboard theme, kept app-global so dreamcontext App windows (their own processes and
    *  origins) follow it, also when no dashboard window is open (dreamcontext-apps plan r19). */
   theme?: 'light' | 'dark' | 'system';
@@ -1344,6 +1346,8 @@ export function coerceLauncherUiPartial(raw: Record<string, unknown>): Partial<L
     out.drawerWidth = Math.min(DRAWER_WIDTH_MAX, Math.max(DRAWER_WIDTH_MIN, Math.round(raw.drawerWidth)));
   }
   if (typeof raw.drawerOpen === 'boolean') out.drawerOpen = raw.drawerOpen;
+  const hideMates = projectNames(raw.teamHideTeammates);
+  if (hideMates) out.teamHideTeammates = hideMates;
   if (typeof raw.teamListWidth === 'number' && Number.isFinite(raw.teamListWidth)) {
     out.teamListWidth = Math.min(TEAM_LIST_WIDTH_MAX, Math.max(TEAM_LIST_WIDTH_MIN, Math.round(raw.teamListWidth)));
   }

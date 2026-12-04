@@ -109,9 +109,11 @@ export interface LayoutPrefs {
   drawerOpen: boolean | null;
   /** The Team list's dragged width (null = never dragged); `teamWindowModel.teamListWidthOf` reads it. */
   teamListWidth: number | null;
+  /** Projects whose Team list leaves out teammates' members (view only, this Mac). */
+  teamHideTeammates: string[];
 }
 
-const NO_LAYOUT: LayoutPrefs = { lastVault: null, projectOrder: [], drawerExpanded: [], hiddenProjects: [], drawerWidth: null, drawerOpen: null, teamListWidth: null };
+const NO_LAYOUT: LayoutPrefs = { lastVault: null, projectOrder: [], drawerExpanded: [], hiddenProjects: [], drawerWidth: null, drawerOpen: null, teamListWidth: null, teamHideTeammates: [] };
 
 /** What "never chosen" means since W3: the new shell. Re-exported by `uxMode.ts` as
  *  `DEFAULT_SHELL`; kept here so the Settings row and the gate cannot disagree. */
@@ -145,6 +147,7 @@ export function initLauncherPrefsFromServer(): Promise<void> {
         drawerWidth: typeof raw.drawerWidth === 'number' ? raw.drawerWidth : null,
         drawerOpen: typeof raw.drawerOpen === 'boolean' ? raw.drawerOpen : null,
         teamListWidth: typeof raw.teamListWidth === 'number' ? raw.teamListWidth : null,
+        teamHideTeammates: names(raw.teamHideTeammates),
       };
     }, () => { /* older backend or offline: nothing stored */ });
   }
