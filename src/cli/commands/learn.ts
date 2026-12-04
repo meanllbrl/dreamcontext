@@ -1062,7 +1062,7 @@ export interface EditFlags {
 
 /** Trimmed, case-insensitive: a headline "differs" only when its words do (plan r5). */
 function sameHeadline(a: string, b: string): boolean {
-  return oneLine(a).toLocaleLowerCase('tr') === oneLine(b).toLocaleLowerCase('tr');
+  return foldText(a) === foldText(b);
 }
 
 /**
@@ -1095,7 +1095,8 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
     let quotes: RuleQuote[] | undefined;
     let headlineIn = flags.headline !== undefined ? oneLine(flags.headline) : undefined;
     const textIn = flags.text !== undefined ? oneLine(flags.text) : undefined;
-    if (!actor.owner) {
+    // A sleep run is held to the same gate from any process (5a).
+    if (!actor.owner || bySleep) {
       // D5: an agent changes only the text and the headline, naming what it read, his words and why.
       const his = (['says', 'when', 'at', 'doc', 'scope'] as const).filter((k) => flags[k] !== undefined);
       if (his.length > 0) return refuse(learnNextStep({ kind: 'edit-his-field', rule: v, fields: his }));
