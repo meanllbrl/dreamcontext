@@ -101,7 +101,9 @@ export function useMacDisc(): MacDisc {
   const notice = held && held.at === state ? held.notice : null;
   const setNotice = (next: DiscNotice | null) => setHeld(next ? { notice: next, at: state } : null);
   useEffect(() => {
-    if (!held) return undefined;
+    // A notice with an action (the unsent-text question and its Wake) stays until the state moves
+    // on: a slow reader never loses the button mid-read.
+    if (!held || held.notice.action) return undefined;
     const timer = window.setTimeout(() => setHeld(null), DISC_NOTICE_MS);
     return () => window.clearTimeout(timer);
   }, [held]);

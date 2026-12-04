@@ -25,7 +25,7 @@ import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
-import { readParked, saveParked } from './chat/parkedQueueStore';
+import { claimParked, saveParked } from './chat/parkedQueueStore';
 import { typedOwnFor } from './chat/composerScratch';
 import { dropBrowserLive, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
 import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
@@ -1446,20 +1446,28 @@ export function createChatSession(
   };
 
   // The phone keeps its queue across a reload (r1 A): a message parked while the Mac sleeps waits
-  // hours, and iOS may close the page meanwhile. The rows come back here and are mirrored on every
-  // change (`persistParked`). The Mac's own window keeps today's memory-only queue.
+  // hours, and iOS may close the page meanwhile. The store mirrors the live queue, rows and paused
+  // state together (`persistParked`); only the chat's first session in a page load takes the rows
+  // back (`claimParked`): a respawn carries its own queue. The Mac's own window keeps today's
+  // memory-only queue.
   const parkDurable = isMacPhoneSurface();
   if (parkDurable) {
-    const back = readParked(vault, claudeId, Date.now());
-    if (back.length > 0) {
-      conv = { ...conv, queued: back.map((r) => ({ id: `q-${id}-${++queuedSeq}`, text: r.text, ts: r.ts, ...(r.steerWhenPossible ? { steerWhenPossible: true as const } : {}) })) };
+    const back = claimParked(vault, claudeId, Date.now());
+    if (back.rows.length > 0) {
+      conv = {
+        ...conv,
+        queued: back.rows.map((r) => ({ id: `q-${id}-${++queuedSeq}`, text: r.text, ts: r.ts, ...(r.steerWhenPossible ? { steerWhenPossible: true as const } : {}) })),
+        ...(back.paused ? { queuePaused: true } : {}),
+      };
     }
   }
-  let parkedSaved: QueuedMessage[] = conv.queued;
+  let parkedSaved: { queued: QueuedMessage[]; paused: boolean } = { queued: conv.queued, paused: !!conv.queuePaused };
   function persistParked(): void {
-    if (!parkDurable || conv.queued === parkedSaved) return;
-    parkedSaved = conv.queued;
-    saveParked(vault, claudeId, conv.queued);
+    if (!parkDurable) return;
+    const paused = !!conv.queuePaused;
+    if (conv.queued === parkedSaved.queued && paused === parkedSaved.paused) return;
+    parkedSaved = { queued: conv.queued, paused };
+    saveParked(vault, claudeId, conv.queued, paused);
   }
 
   /** A message queued behind a running turn lives only here: a self-started reload asks first. */

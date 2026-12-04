@@ -1993,7 +1993,7 @@ export function Composer({
     glassRecRef.current = next;
     setGlassRecState(next);
   }, []);
-  useEffect(() => { if (voice.state !== 'recording' && glassRecRef.current) setGlassRec(null); }, [voice.state]);
+  useEffect(() => { if (voice.state !== 'recording' && glassRecRef.current) setGlassRec(null); }, [voice.state, setGlassRec]);
   const glassMicDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
     setGlassRec({ x: e.clientX, y: e.clientY, locked: false });

@@ -148,6 +148,7 @@ import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
 import { openChatFind, openChatInfo, PHONE_CHAT_STATE, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { markClosed } from './phoneClosed';
+import { dropParked } from './chat/parkedQueueStore';
 import type { HomeRow } from './phoneHome';
 import { arrivalCovers, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
@@ -2215,6 +2216,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // composer deliberately does NOT revoke them on unmount, because a respawn unmounts a pane
     // whose chips are still wanted.
     if (kind === 'chat' && claudeId) dropScratch(claudeId);
+    // The phone's stored queue (parkedQueueStore) ends with the conversation too: a closed tab's
+    // parked rows never come back when the chat is reopened later.
+    if (kind === 'chat' && vault && claudeId) dropParked(vault, claudeId);
     // The super chat's event-line context lives as long as its conversation (superJobsStore).
     if (kind === 'chat' && claudeId) publishSuperEventContext(claudeId, null);
     // A question card's kept picks (chat/surveyDrafts.ts) end with the conversation, not with a
