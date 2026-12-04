@@ -7,6 +7,7 @@ import { startPulsedPoll, type PulsedPoll } from '../../lib/pulsedPoll';
 import { buildEkip, ekipPulseKey, memberWaitCounts, projectEkip, type EkipMember, type EkipSummary } from './teamModel';
 import { useVaultSuperRecords } from '../sleepy/super/superRecordStore';
 import { fetchSuperState } from '../sleepy/super/superApi';
+import { rereadOnMemberSeen } from '../sleepy/super/superUnreadStore';
 import { DRAWER_POLL_MS } from '../layout/newshell/drawerModel';
 
 /**
@@ -44,8 +45,10 @@ export function useProjectEkip(): EkipMember[] {
     poller.current = p;
     // Back in front: read at once (plan r4 D8).
     const offFocus = onWindowActivity((next, prev) => { if (next.focused && !prev.focused) p.poke(); });
-    return () => { p.stop(); if (poller.current === p) poller.current = null; offFocus(); };
-  }, [api]);
+    // A member's stage was just read: its number in the list goes now, not at the next poll.
+    const offSeen = rereadOnMemberSeen(vaultId, () => p.poke());
+    return () => { p.stop(); if (poller.current === p) poller.current = null; offFocus(); offSeen(); };
+  }, [api, vaultId]);
   const firstPulse = useRef(true);
   useEffect(() => {
     // The mount's own read already covers the first key.

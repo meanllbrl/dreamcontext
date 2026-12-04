@@ -75,6 +75,14 @@ export function onMemberSeen(fn: (vault: string) => void): () => void {
   return () => { seenListeners.delete(fn); };
 }
 
+/** EVERY reader of the member summary (the side menu's Team row, the Team window's list, the
+ *  classic rail) re-reads through this: a stage read in `vault` reads the summary again now. The
+ *  Team window's list once skipped it and kept a read member's number for a whole poll, 15 s and
+ *  up to 2 min off focus (owner 2026-12-04: "bastığımda da geçmiyor"). */
+export function rereadOnMemberSeen(vault: string | null | undefined, reread: () => void): () => void {
+  return onMemberSeen((v) => { if (vault && v === vault) reread(); });
+}
+
 /** Tests only. */
 export function _superUnreadSize(): number { return counts.size; }
 
