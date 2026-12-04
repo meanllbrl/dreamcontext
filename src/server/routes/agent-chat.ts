@@ -4035,6 +4035,8 @@ export function startChatSession(
    *  Super takes new event turns (owner 2026-11-22), so the cap counts one busy run, never the
    *  time since its socket went. */
   let detachBusyFrom = 0;
+  /** A detached child's reap was held for an open card: its busy run starts again at the answer. */
+  let waitingOnAnswer = false;
   /** The next socket-gone ends the child instead of detaching it: the client said goodbye
    *  (`end`, a closed tab). A respawn's supersede is counted apart (`pendingSupersedes`). */
   let endOnSocketGone = false;
@@ -4057,14 +4059,18 @@ export function startChatSession(
    *  read "asking", held the Super's sends "until the first opening" and refused `super end`
    *  (owner 2026-11-22, four children). Assigned once `sendMeta` exists. */
   let tellOpenRequests = (): void => { /* no socket yet */ };
+  /** A detached child's reap follows its open cards (`armDetachReap`, a no-op while attached). */
+  const asksChanged = (): void => { armDetachReap(); };
   const dropAsk = (requestId: string): void => {
-    if (outstandingAsks.delete(requestId)) tellOpenRequests();
+    if (outstandingAsks.delete(requestId)) { tellOpenRequests(); asksChanged(); }
   };
   /** A turn end or a Stop: nothing is open any more. Told even when nothing was held here, so
    *  a card the window kept from an earlier miss goes at the next turn end. */
   const dropAllAsks = (): void => {
+    const had = outstandingAsks.size > 0;
     outstandingAsks.clear();
     tellOpenRequests();
+    if (had) asksChanged();
   };
 
   // ── Parking under load (chat-park.ts) ───────────────────────────────────────────────
@@ -5150,6 +5156,16 @@ export function startChatSession(
     // An owed account move with no window to perform it: the server performs it once quiet.
     moveOnServer();
     if (handedOff) return;
+    // Waiting on an answer (an AskUserQuestion card, a permission): the turn is open but nothing
+    // of its own runs, so it is never reaped while the card waits (field 2026-12-04: three
+    // headless children were ended by the busy cap at 4 h, each with its question still waiting on
+    // the owner, and his answer had no process to reach). The cap counts again from the answer.
+    if (outstandingAsks.size > 0) {
+      clearDetachTimers();
+      waitingOnAnswer = true;
+      return;
+    }
+    if (waitingOnAnswer) { waitingOnAnswer = false; detachBusyFrom = Date.now(); }
     // Its background work runs on after the turn: busy, bounded by the same 4 h cap.
     if (!quiet()) {
       if (detachIdleTimer) { clearTimeout(detachIdleTimer); detachIdleTimer = null; }
@@ -5457,6 +5473,7 @@ export function startChatSession(
             tool: typeof req.tool_name === 'string' ? req.tool_name : 'tool',
             ...(typeof req.tool_use_id === 'string' && req.tool_use_id ? { toolUseId: req.tool_use_id } : {}),
           });
+          asksChanged();
         } else if (obj.type === 'control_cancel_request') dropAsk(obj.request_id);
       }
       // A tool_result (top level or a sub-agent's) for a prompt's tool call: the CLI is done with
