@@ -29,7 +29,7 @@ import { secretPending } from './present.js';
 import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
 import { RULE_ID_RE, undoRule } from '../../lib/rules-store.js';
 import { ownerLine, saidAgain } from '../../cli/commands/learn.js';
-import { locateRule } from '../routes/learned.js';
+import { changeFacts, locateRule } from '../routes/learned.js';
 import { sendAutomationCard } from './automation-approvals.js';
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
@@ -111,10 +111,21 @@ export function learnedMessage(contextRoot: string, body: string, home?: string)
   if (!v || v.type !== 'learned' || typeof v.id !== 'string' || !RULE_ID_RE.test(v.id)) return null;
   const found = locateRule(contextRoot, v.id, home);
   if (!found) return { line: 'Bu kural bu projede yok.', id: v.id, undo: false };
+  // An edit receipt names its change: old and new, why, and no button (Geri al of one edit is the Mac's).
+  const change = typeof v.eid === 'string' ? changeFacts(found.rec, v.eid, found.locate) : null;
+  if (change) return { line: changeMessage(change), id: v.id, undo: false };
   const active = found.view.status === 'active';
   const line = ownerLine(found.view, found.replacedHeadline ?? undefined).replace(/ · yanlışsa "geri al" de$/, '');
   // A rule he said again (`--same`, or the judge's merge): Undo would take the whole older rule out of force.
   return { line: found.view.status === 'proposed' ? `${line} · Mac'te tut ya da bırak` : line, id: v.id, undo: active && !saidAgain(found.view) };
+}
+
+/** One change of a rule as Telegram shows it: `− old` / `+ new` / `Neden:`. */
+export function changeMessage(c: { from: string; to: string; why: string; reverted: boolean }): string {
+  const lines = [`− ${c.from}`, `+ ${c.to}`];
+  if (c.why) lines.push(`Neden: ${c.why}`);
+  if (c.reverted) lines.push('↩ Geri alındı');
+  return lines.join('\n');
 }
 
 /** The "Geri al" tap on a learned rule's Telegram line: his own chat, his tap. */

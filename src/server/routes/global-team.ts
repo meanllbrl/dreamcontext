@@ -58,10 +58,10 @@ const GLOBAL_TEAM_WRITE_PATHS: ReadonlySet<string> = new Set([
   '/api/agent/grant',
 ]);
 
-/** The owner's Undo / Keep / Drop on a LEARNED card a member posts in its general chat, and Undo /
+/** The owner's Undo / Keep / Drop / Geri al of one change on a LEARNED card a member posts in its general chat, and Undo /
  *  Edit on a rule in the member panel's Learned tab. The rule stores it reaches from the home are
  *  the home's own, his personal ones and the member's. */
-const LEARNED_TAP_RE = /^\/api\/learned\/[A-Za-z0-9_-]{1,64}\/(?:undo|keep|drop|edit)$/;
+const LEARNED_TAP_RE = /^\/api\/learned\/[A-Za-z0-9_-]{1,64}\/(?:undo|keep|drop|edit|revert\/[a-z2-7]{12})$/;
 
 /** A global member's own manifest writes (`/api/agents/<slug>/<verb>`), for a GLOBAL slug only.
  *  Never place, board scope, bring-here or permissions: those are a project's. */

@@ -652,6 +652,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/automations/:slug/card': allow(READ),
   'GET /api/learned/:id': allow(READ),
   'POST /api/learned/:id/undo': allow('the owner undoes a rule an agent learned from him, from its chat card, as on the laptop'),
+  'POST /api/learned/:id/revert/:eid': allow('the owner puts back one change of a rule from its chat card, like Undo on the laptop'),
   'POST /api/learned/:id/keep': deny('laptop-only: a rule waiting for his word is kept on the Mac, where he reads the whole card'),
   'POST /api/learned/:id/edit': deny('laptop-only: a rule is rewritten on the Mac, where he reads the whole rule'),
   'GET /api/agents/:slug/rules': allow(READ),

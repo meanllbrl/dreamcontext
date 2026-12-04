@@ -2951,7 +2951,11 @@
         "--when",
         "--doc",
         "--scope",
-        "--member"
+        "--member",
+        "--base",
+        "--quote",
+        "--why",
+        "--by"
       ]
     },
     {
@@ -2985,6 +2989,13 @@
       ]
     },
     {
+      "path": "learn log",
+      "desc": "Every change of a rule, newest first: old -> new, why and his words",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "learn show",
       "desc": "One rule with its history",
       "args": [
@@ -2997,6 +3008,14 @@
       "args": [],
       "valueFlags": [
         "--weeks"
+      ]
+    },
+    {
+      "path": "learn tidy",
+      "desc": "Drop the waiting proposals that are no rule (an instruction for a job) or already a rule; never touches active rules",
+      "args": [],
+      "valueFlags": [
+        "--quote"
       ]
     },
     {
