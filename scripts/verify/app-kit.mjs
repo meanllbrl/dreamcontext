@@ -81,9 +81,10 @@ try {
   const kitAdvice = cli('apps', 'validate', 'demo');
   for (const code of ['kit_unused', 'theme_ignored', 'page_lang']) if (kitAdvice.includes(code)) app.findings.push(`apps validate on a new App warns ${code}`);
 
-  const url = await windowUrl();
   for (const theme of THEMES) {
     await app.look('/?vault=proj', async (p, w) => {
+      // The launch URL carries a one-open token: ask for a fresh one per width.
+      const url = await windowUrl();
       const where = `${theme}@${w.name}`;
       const shot = async (state) => { const f = join(app.shots, `kit-${state}-${theme}-${w.name}.png`); await p.screenshot({ path: f }); app.taken.push(f); };
       const see = async (text, state) => {
