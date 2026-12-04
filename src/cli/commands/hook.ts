@@ -41,6 +41,7 @@ import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { promptPictures } from '../../lib/media/prompt.js';
 import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
 import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
+import { judgeBudgetMs, takeLateRecall, writeLateRecall } from '../../lib/recall-late.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
 import { readSleepState, writeSleepState, resolveRecallMode, recallQuestionsOn, recallQuestionsWeight, type RecallMode } from './sleep.js';
 import {
@@ -944,6 +945,8 @@ export async function judgedPromptRecall(
     /** The dashboard's shortlist (tests inject; `null` = never ask it). */
     viaDashboard?: typeof shortlistViaDashboard | null;
     now?: Date;
+    /** Stop waiting for the judge after `afterMs` and leave it running (recall-late.ts). */
+    handOff?: { afterMs: number; dir: string };
   } = {},
 ): Promise<JudgedPromptRecall> {
   const env = o.env ?? process.env;
@@ -986,6 +989,7 @@ export async function judgedPromptRecall(
     judge: judgeOpts,
     about: o.about ?? null,
     ...(remote ? { shortlist: remote.shortlist } : {}),
+    ...(o.handOff ? { handOff: o.handOff } : {}),
   });
   const where = result.channel === 'voyage' ? 'cloud index' : result.channel === 'e5' ? 'local search' : 'keyword search';
   const label = `${judge === 'codex' ? 'Codex judge' : 'Haiku'} · ${where}`;
@@ -1001,6 +1005,9 @@ export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): st
   for (const h of hits) {
     const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.bodyChars)})`;
     lines.push(`  [${h.doc.type}${h.level >= 2 ? ' · must' : ''}] ${h.doc.relPath}${size}`);
+    // A task the judge only rated confident is named, never briefed: measured, it was opened on 5% of the
+    // turns it arrived on (must tasks 21%), and dropping it lost must files on the gold set (Unit 3).
+    if (isCompactPick(h)) continue;
     if (h.reason) lines.push(`    Why: ${capLine(h.reason, RECALL_SNIPPET_MAX_CHARS)}`);
     else if (h.doc.description) lines.push(`    ${capLine(h.doc.description, RECALL_SNIPPET_MAX_CHARS)}`);
     if (h.doc.type === 'insight') lines.push(insightReadDirective(h.doc.slug));
@@ -1017,7 +1024,47 @@ export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): st
  * saw the files and chose none decided; printing them as "not judged" would be false), `nothing_new`
  * or `no_candidates`.
  */
-export const UNJUDGED_OUTCOMES: ReadonlySet<JudgedRecall['outcome']> = new Set(['judge_timeout', 'judge_no_time', 'judge_failed', 'judge_unusable']);
+export const UNJUDGED_OUTCOMES: ReadonlySet<JudgedRecall['outcome']> = new Set(['judge_timeout', 'judge_no_time', 'judge_failed', 'judge_unusable', 'judge_late']);
+
+/** A pick printed as its path line only: a task the judge rated confident, not must. */
+export function isCompactPick(h: Pick<JudgedHit, 'level'> & { doc: Pick<JudgedHit['doc'], 'type'> }): boolean {
+  return h.doc.type === 'task' && h.level < 2;
+}
+
+/** The late answer's header label: what judged it, and that it came after the turn began. */
+export function lateRecallLabel(label: string, when: 'turn' | 'next'): string {
+  return when === 'turn'
+    ? `${label} · late answer to this message`
+    : `${label} · late answer to the previous message · still among this one's candidates`;
+}
+
+/**
+ * The late recall answer an allowed tool call of the main agent carries (recall-late.ts): this turn's,
+ * once its judge answered, never on a sub-agent's call (`agent_id`: it never saw his message). Null
+ * when there is none, it is not ready yet, or every pick is already in context. Marks what it delivers.
+ */
+export function lateRecallForCall(input: Record<string, unknown>, home?: string): string | null {
+  const sid = typeof input.session_id === 'string' ? input.session_id : '';
+  if (!sid || typeof input.agent_id === 'string') return null;
+  const promptId = typeof input.prompt_id === 'string' ? input.prompt_id : null;
+  const got = takeLateRecall(sid, { promptId, ...(home ? { home } : {}) });
+  if (got.status !== 'ready') return null;
+  const inContext = sessionRecall(sid, home).inContext;
+  const hits = got.hits.filter((h) => !inContext.has(h.key));
+  markSessionRecall(sid, hits.map((h) => h.key), got.shown, home);
+  if (hits.length === 0) return null;
+  return renderJudgedBlock(hits, lateRecallLabel(got.label, 'turn')).join('\n').trimStart();
+}
+
+/**
+ * The previous turn's late picks this turn still has a use for: among this turn's candidates (`shown`),
+ * not delivered by this turn's own judge, not already in context.
+ */
+export function stillRelevantLate(late: readonly JudgedHit[], shown: readonly string[], delivered: readonly string[], inContext: ReadonlySet<string>): JudgedHit[] {
+  const cand = new Set(shown);
+  const now = new Set(delivered);
+  return late.filter((h) => cand.has(h.key) && !now.has(h.key) && !inContext.has(h.key));
+}
 
 /**
  * The files a turn matches strongly on its words plus what it points at (`strongRecallHit`, the same rule
@@ -3615,14 +3662,18 @@ export function registerHookCommand(program: Command): void {
             nudge = watchRoot ? maybeNudge(watchRoot, input as Record<string, unknown>) : null;
           } catch { /* the nudge is advisory — never let it touch the tool call */ }
           const granted = agy ? null : grantGateAllow(input as Record<string, unknown>, toolName, toolInput);
+          // This turn's recall answer, when its judge finished after the prompt hook stopped waiting.
+          let late: string | null = null;
+          try { late = agy ? null : lateRecallForCall(input as Record<string, unknown>); } catch { /* advisory */ }
+          const context = [late, nudge].filter((x): x is string => !!x).join('\n\n');
           // A dispatch's prompt carries his always and hot rules (learning loop C7, D8): merged into
           // the one answer, an existing grant kept, none added for the append.
-          if (granted || nudge || (updatedInput && rewritesInput(input as Record<string, unknown>))) {
+          if (granted || context || (updatedInput && rewritesInput(input as Record<string, unknown>))) {
             console.log(JSON.stringify({
               hookSpecificOutput: {
                 hookEventName: 'PreToolUse',
                 ...(granted ? { permissionDecision: 'allow', permissionDecisionReason: granted.reason } : {}),
-                ...(nudge ? { additionalContext: nudge } : {}),
+                ...(context ? { additionalContext: context } : {}),
                 ...(updatedInput && rewritesInput(input as Record<string, unknown>) ? { updatedInput } : {}),
               },
             }));
@@ -4325,9 +4376,16 @@ export function registerHookCommand(program: Command): void {
 
               const judge = judgeFor(recallMode);
               let judged: JudgedPromptRecall | null = null;
+              // The judge's hand-off (recall-late.ts): Claude Code only (its PreToolUse and next prompt take
+              // the answer), with a session to key it on, and a shell for the watchdog.
+              const handOffOk = judge === 'claude' && !!recallSid && process.platform !== 'win32';
+              const promptId = typeof (input as Record<string, unknown>).prompt_id === 'string' ? (input as Record<string, unknown>).prompt_id as string : null;
+              // The previous turn's late answer: taken now (a judge still running for it is stopped, its turn is over).
+              const prevLate = handOffOk ? takeLateRecall(recallSid, { dropPending: true }) : { status: 'none' as const };
               if (judge !== null) {
                 judged = await judgedPromptRecall(recallTurnNow.words, prevOwner, root, recallMode, judge, {
                   seen, about: recallTurnNow.about, teamQuery: teamRoute ? teamFitQuery(teamPrompt) : null,
+                  ...(handOffOk ? { handOff: { afterMs: judgeBudgetMs(), dir: judgeCallDir() } } : {}),
                 });
                 serverTeamHits = judged.teamHits;
                 const r = judged.result;
@@ -4355,6 +4413,19 @@ export function registerHookCommand(program: Command): void {
                 // printed unjudged is never marked delivered: a later judge still has it as a candidate.
                 markSessionRecall(recallSid, r.hits.map((h) => h.key), r.outcome === 'picked' ? r.shown : []);
                 markSessionUnjudged(recallSid, unjudged.map((h) => docKey(h.doc)));
+                // Past the budget: the judge goes on alone; this session's next hook delivers its answer.
+                if (r.outcome === 'judge_late' && r.late) {
+                  writeLateRecall(recallSid, { promptId, label: judged.label, call: r.late.call, cands: r.late.cands });
+                }
+                // The previous turn's late picks that still fit this turn.
+                if (prevLate.status === 'ready') {
+                  const still = stillRelevantLate(prevLate.hits, r.shown, r.hits.map((h) => h.key), seen.inContext);
+                  if (still.length > 0) {
+                    emitPromptBlock('recall', renderJudgedBlock(still, lateRecallLabel(prevLate.label, 'next')).join('\n'));
+                    hadRecallHits = true;
+                    markSessionRecall(recallSid, still.map((h) => h.key), []);
+                  }
+                }
                 if (unjudged.length === 0 && failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
               }
               if (judged === null) {
