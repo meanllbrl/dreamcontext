@@ -2228,8 +2228,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // one click must always make the tab disappear.
     try { sessions.current.get(sid)?.dispose(); } catch { /* best-effort */ }
     // The phone's stored queue (parkedQueueStore) ends with the conversation too, AFTER dispose
-    // (whose last write keeps it for a respawn): a closed tab's parked rows never come back.
-    if (kind === 'chat' && vault && claudeId) dropParked(vault, claudeId);
+    // (whose last write keeps it for a respawn): a closed tab's parked rows never come back,
+    // whatever kind the tab is now (a chat turned terminal still holds its conversation's entry).
+    if (vault && claudeId) dropParked(vault, claudeId);
     sessions.current.delete(sid);
     setSessionList((prev) => prev.filter((s) => s.id !== sid));
     setPanes((prev) => prev.map((p) => removeFromPane(p, sid)).filter((p) => p.tabs.length > 0));

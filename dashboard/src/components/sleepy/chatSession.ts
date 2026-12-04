@@ -3751,13 +3751,17 @@ export function createChatSession(
     // A queued trailing flush would otherwise fire into subscribers whose component is on
     // its way out — and, worse, keep this whole closure alive for a frame after the pane
     // that owned it stopped existing.
+    // The stored queue (phone) keeps this session's last rows for the chat's next session; this
+    // one stops writing it. FIRST, before any teardown step that could throw, so a dead session
+    // never keeps owning the entry.
+    if (parkDurable) {
+      parkDurable = false;
+      try { saveParked(vault, claudeId, conv.queued, !!conv.queuePaused); } finally { releaseParked(vault, claudeId, id); }
+    }
     renderFlush.cancel();
     speech?.dispose();
     unlendCue?.();
     dropBrowserLive(session.id);
-    // The stored queue (phone) keeps this session's last rows for the chat's next session; this
-    // one stops writing it.
-    if (parkDurable) { persistParked(); parkDurable = false; releaseParked(vault, claudeId, id); }
     if (panelHeld) clearPanelBrowser(vault);
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     clearConnectTimer();

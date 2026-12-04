@@ -70,6 +70,15 @@ describe('the phone parked queue store (r1 parked-message-not-durable, r2 restor
     expect(claimParked('proj', 'chat-1', 'new', now).rows).toEqual([]);
   });
 
+  it('chat queue -> terminal (released, never claimed by the terminal) -> close drops -> the next claim gets nothing', () => {
+    const now = 1_000;
+    saveParked('proj', 'chat-1', [{ id: 'q1', text: 'push it', ts: now }]);
+    claimParked('proj', 'chat-1', 'chat-session', now);
+    releaseParked('proj', 'chat-1', 'chat-session');
+    dropParked('proj', 'chat-1');
+    expect(claimParked('proj', 'chat-1', 'reopened', now)).toEqual({ rows: [], owned: true });
+  });
+
   it('a release by a non-owner changes nothing', () => {
     claimParked('proj', 'chat-1', 'owner', 1);
     releaseParked('proj', 'chat-1', 'someone-else');
@@ -120,10 +129,18 @@ describe('the phone parked queue store (r1 parked-message-not-durable, r2 restor
     expect(session).toContain('if (!back.owned) parkDurable = false;');
     expect(session).not.toMatch(/readParked\(/);
     expect(session).toContain('saveParked(vault, claudeId, conv.queued, paused)');
-    expect(session).toContain('releaseParked(vault, claudeId, id)');
+    // dispose releases FIRST, in a finally, before any teardown step that could throw.
+    const dispose = session.slice(session.indexOf('function dispose(): void {'));
+    expect(dispose.indexOf('finally { releaseParked(vault, claudeId, id); }')).toBeGreaterThan(0);
+    expect(dispose.indexOf('finally { releaseParked(vault, claudeId, id); }')).toBeLessThan(dispose.indexOf('renderFlush.cancel()'));
     const surface = readFileSync(join(root, 'AgentSurface.tsx'), 'utf8');
-    // closeSessionById: dispose, then drop.
-    expect(surface).toMatch(/sessions\.current\.get\(sid\)\?\.dispose\(\); \} catch \{ \/\* best-effort \*\/ \}\n(?:\s*\/\/.*\n)*\s*if \(kind === 'chat' && vault && claudeId\) dropParked\(vault, claudeId\);/);
+    // closeSessionById: dispose, then drop, for ANY tab kind (a chat turned terminal too).
+    const close = surface.slice(surface.indexOf('const closeSessionById = useCallback('));
+    const disposeAt = close.indexOf('sessions.current.get(sid)?.dispose()');
+    const dropAt = close.indexOf('if (vault && claudeId) dropParked(vault, claudeId);');
+    expect(disposeAt).toBeGreaterThan(0);
+    expect(dropAt).toBeGreaterThan(disposeAt);
+    expect(dropAt).toBeLessThan(close.indexOf('}, [vault]);'));
     // resumeChatSession (the one respawn with carryQueueInto): dispose, then drop, before spawn.
     const resume = surface.slice(surface.indexOf('const oldQueued = cs.getModel().queued;'));
     expect(resume.indexOf('cs.dispose()')).toBeLessThan(resume.indexOf('if (vault) dropParked(vault, cs.claudeId)'));
