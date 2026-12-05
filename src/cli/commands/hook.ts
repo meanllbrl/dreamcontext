@@ -31,7 +31,8 @@ import { resolveContextRoot } from '../../lib/context-path.js';
 import { detectDrawIntent, drawDirective, excalidrawHandWriteRefusal } from '../../lib/draw-intent.js';
 import {
   enterHookProject, firstActInSession, firstInSession, fitPromptContext, markShownBlocks, hookContextRoot, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput,
-  resetSessionOnce, takeSessionStartPart, writePromptOverflow, writeSessionStartParts, writeStdoutSync, readStdinSync,
+  resetSessionOnce, takeSessionStartPart, writePromptOverflow, writeSessionStartParts,
+  markSnapshotBegun, markSnapshotDelivered, takeMissedSnapshot, MISSED_SNAPSHOT_NOTE, writeStdoutSync, readStdinSync,
   markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
@@ -2757,8 +2758,10 @@ function beginAntigravityHookFormat(name: string): void {
  */
 function beginSessionStartDelivery(sessionId: string, parts: boolean): void {
   const lines: string[] = [];
+  markSnapshotBegun(sessionId);
   console.log = (...args: unknown[]) => { lines.push(formatArgs(...args)); };
   process.once('exit', () => {
+    markSnapshotDelivered(sessionId);
     const pieces = lines.length ? splitHookOutput(`${lines.join('\n')}\n`, parts ? SESSION_START_PARTS : 1) : [];
     // Every start with an id leaves its slots, even with no part hooks expected: settings this hook
     // misread would otherwise hold the session's start for a part hook's whole wait.
@@ -3987,6 +3990,10 @@ export function registerHookCommand(program: Command): void {
       const brainNote = hookTool() === 'codex' ? null : enterHookProject();
       if (hookTool() !== 'codex') beginPromptDelivery(typeof input.session_id === 'string' ? input.session_id : '');
       if (brainNote) console.log(brainNote);
+      // A start cut at its time limit left this session with no snapshot: say so once, first.
+      if (hookTool() !== 'codex' && typeof input.session_id === 'string' && takeMissedSnapshot(input.session_id)) {
+        console.log(MISSED_SNAPSHOT_NOTE);
+      }
 
       // ── Deferred first-message context ─────────────────────────────────────
       // The embedded terminal can park an initial prompt in a tmp file instead of

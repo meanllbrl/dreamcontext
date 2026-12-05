@@ -238,6 +238,56 @@ export function writeSessionStartParts(sessionId: string, later: readonly string
   }
 }
 
+/**
+ * A start whose snapshot never reached the agent. Claude Code cuts a SessionStart hook at its
+ * timeout (10 s) and drops whatever it printed, and the part hooks wait on the first piece, so a cut
+ * first piece is a session with no brain at all, and nothing tells the agent. The start leaves a
+ * mark when it begins and clears it once its first piece is written; a mark still there on the
+ * session's first prompt means the start was cut, and that prompt says so once.
+ */
+function startMarkFile(sessionId: string, home: string): string {
+  return join(partsDir(home), `${sessionId.replace(/[^\w-]/g, '')}.start`);
+}
+
+/** A start still running this long after its mark is past Claude Code's SessionStart cut. */
+export const START_CUT_MS = 10_000;
+
+export function markSnapshotBegun(sessionId: string, home: string = homedir()): void {
+  if (!sessionId) return;
+  try {
+    mkdirSync(partsDir(home), { recursive: true, mode: 0o700 });
+    writeFileSync(startMarkFile(sessionId, home), '', { encoding: 'utf-8', mode: 0o600 });
+  } catch { /* a mark is a safety net only: the start goes on without it */ }
+}
+
+export function markSnapshotDelivered(sessionId: string, home: string = homedir()): void {
+  if (!sessionId) return;
+  try { rmSync(startMarkFile(sessionId, home), { force: true }); } catch { /* best effort */ }
+}
+
+/**
+ * True once, on the first prompt after a start that was cut: the mark is still there and older
+ * than the cut. A start still inside its time is not a miss yet; the mark is taken either way so
+ * the note never repeats.
+ */
+export function takeMissedSnapshot(sessionId: string, opts: { home?: string; now?: number } = {}): boolean {
+  if (!sessionId) return false;
+  const file = startMarkFile(sessionId, opts.home ?? homedir());
+  try {
+    if (!existsSync(file)) return false;
+    const age = (opts.now ?? Date.now()) - statSync(file).mtimeMs;
+    if (age < START_CUT_MS) return false;
+    rmSync(file, { force: true });
+    return age < PART_FILE_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** What the agent reads on that first prompt (English: it is a line for the agent, not the owner). */
+export const MISSED_SNAPSHOT_NOTE =
+  '[dreamcontext] This session started WITHOUT its project context: the start hook was cut at its time limit (the machine was busy). Run `dreamcontext snapshot` and read it before you act.';
+
 /** Wait for piece `n` of this session's start, take it and return it; '' when there is none. */
 export async function takeSessionStartPart(
   sessionId: string,
