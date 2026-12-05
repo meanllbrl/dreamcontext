@@ -443,7 +443,7 @@ export function Composer({
   showModel = true,
   modelMenu,
   activeAccountId = '', onAccountChange, superView = false, onRefJump,
-  contextHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued,
+  contextHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued, onSent,
   leadSlot, modelSlot, quietRefs = false,
 }: {
   session: ComposerHost;
@@ -464,6 +464,9 @@ export function Composer({
   /** A message went to the queue at his press (⌥⏎, or a turn that could not take it): the
    *  moment the Super view moves for it, never its later drain. */
   onQueued?: () => void;
+  /** A message left this box (sent, steered, queued or parked): the phone's agenda view closes
+   *  on it so he lands in the chat with his message in view (owner 2026-12-05). */
+  onSent?: () => void;
   model: string;
   effort: string;
   modelConfig: ModelConfig;
@@ -2305,6 +2308,7 @@ export function Composer({
       persistDraft(vault, convId, { text: left, attachments: readScratch(convId).attachments, quote: readScratch(convId).quote });
       // The phone remembers the chat it last wrote in (C5): the off page's message goes there.
       if (phonePhotos && !slash) rememberPhoneChat(vault, session.claudeId, superView, session.getModel(), message);
+      onSent?.();
     };
     // The Composer's own mark (C3, contract D): his own words, without any chip's block, quote or
     // path, beside the message, on all three deliveries below. Never for a host's own routing

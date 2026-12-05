@@ -12,6 +12,8 @@ import { teamLiveRows } from '../../lib/super/team.js';
 import { CONTAINER_SIZES, MAX_CONTAINERS, MAX_PRESENT, PRESENT_LAYOUTS, type SuperState } from '../../lib/super/types.js';
 import type { SuperRemoteView } from '../../lib/handsfree/mac/contract.js';
 import { applyOwnerLayout, applyOwnerSeen, ownerSeenMarks, readQueueStep } from './super.js';
+import { padMove } from '../../lib/super/pad-move.js';
+import { PAD_ID_RE, PAD_STATUSES, type PadStatus } from '../../lib/super/types.js';
 
 /**
  * The Super Agent's stage for a REMOTE screen (hands-free sekmeler W1, D5): the computer or
@@ -26,6 +28,8 @@ import { applyOwnerLayout, applyOwnerSeen, ownerSeenMarks, readQueueStep } from 
  *        `chat`, `exit` (with an empty `closing`), `agenda`, and `view` only in the shapes the
  *        stage sends, rebuilt here. Any other key is 400 and changes nothing.
  *   POST /api/agent/super-stage/seen    — the agenda's "seen", as the owner's own door applies it.
+ *   POST /api/agent/super-stage/pad     — his status on an agenda line from the phone (`{ id, status }`),
+ *        the same move Telegram's /gundem Bitti makes, marked for his next message.
  *
  * Phone sockets only (the phone listener's gate already checked the device session, the
  * tunnel's Origin and the chosen project). Every answer is the allowlisted view; a refusal is a
@@ -213,4 +217,28 @@ export async function handleSuperStageSeen(req: IncomingMessage, res: ServerResp
   const marks = ownerSeenMarks(body ?? {});
   if ('error' in marks) { sendError(res, 400, 'invalid_body', marks.error); return; }
   await remoteWrite(res, contextRoot, (s) => { applyOwnerSeen(s, marks.marks); }, seenSuper);
+}
+
+/** POST /api/agent/super-stage/pad (phone agenda, direction B): the owner sets an agenda line's
+ *  status. A phone socket is his signed-in device, so the change is marked for his next message
+ *  to the Super, as the Mac's owner key and the Telegram owner are (pad-move.ts). Only `{ id,
+ *  status }` with one of the five statuses; a closed line is 404. Answers the allowlisted view. */
+export async function handleSuperStagePad(req: IncomingMessage, res: ServerResponse, _params: unknown, contextRoot: string): Promise<void> {
+  if (!remoteOnly(req, res)) return;
+  const padSuper = querySuperId(req, res, contextRoot);
+  if (!padSuper) return;
+  const body = rec(await parseJsonBody(req));
+  const id = typeof body?.id === 'string' ? body.id : '';
+  const status = (PAD_STATUSES as readonly unknown[]).includes(body?.status) ? body!.status as PadStatus : null;
+  if (!body || !onlyKeys(body, ['id', 'status']) || !PAD_ID_RE.test(id) || !status) {
+    sendError(res, 400, 'invalid_body', `give { id: <note id>, status: ${PAD_STATUSES.join(' | ')} }`);
+    return;
+  }
+  try {
+    const now = await readSuperState(contextRoot, padSuper, superSanitizeOpts());
+    if (!now.enabled || !now.session) { sendError(res, NOT_HANDED_OVER.status, NOT_HANDED_OVER.code, NOT_HANDED_OVER.message); return; }
+    const { found, state } = await padMove(contextRoot, id, status, padSuper, { mark: true });
+    if (!found || !state) { sendError(res, 404, 'unknown_note', 'This line is closed and saved in its day.'); return; }
+    sendJson(res, 200, { state: remoteViewOf(contextRoot, state) });
+  } catch (err) { refusal(res, err); }
 }
