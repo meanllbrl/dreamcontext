@@ -48,7 +48,7 @@ import { resolveAuthors } from '../../lib/people-resolve.js';
 import { today } from '../../lib/id.js';
 import { randomUUID } from 'node:crypto';
 import { isDesktop } from '../desktop.js';
-import { isPhoneSocket } from '../phone-origin.js';
+import { isPhoneSocket, macExposedVaults } from '../phone-origin.js';
 import { SUPER_AGENT_DEFAULT } from '../../lib/model-facts.js';
 import {
   listGitHubRepos,
@@ -1386,8 +1386,37 @@ function withLauncherUiLock<T>(fn: () => T): Promise<T> {
   return run;
 }
 
+/**
+ * The phone's project-chip drag written into the Mac's one `projectOrder` (telefon-proje-sirala):
+ * a phone sees only the projects Mac mode serves (`allowed`), so it sends their order alone. The
+ * served projects take the slots they already hold in the full order, in the phone's new order;
+ * every other project keeps its exact place. A served name the full order lacks is appended
+ * first, so the slots always match. Pure.
+ */
+export function mergeServedOrder(stored: readonly string[], sent: readonly string[], allowed: readonly string[]): string[] {
+  const allow = new Set(allowed);
+  const full = [...stored];
+  for (const n of allowed) if (!full.includes(n)) full.push(n);
+  const want = [...new Set(sent.filter((n) => allow.has(n)))];
+  const queue = [...want, ...full.filter((n) => allow.has(n) && !want.includes(n))];
+  return full.map((n) => (allow.has(n) ? queue.shift() ?? n : n)).slice(0, MAX_LAYOUT_PROJECTS);
+}
+
+/** What a phone socket may read of the settings: no project name beyond the ones it is served. */
+function phoneLauncherUi(settings: LauncherUiSettings): Partial<LauncherUiSettings> {
+  const served = new Set(macExposedVaults());
+  const order = (settings.projectOrder ?? []).filter((n) => served.has(n));
+  return {
+    view: settings.view,
+    ...(settings.shell ? { shell: settings.shell } : {}),
+    ...(settings.theme ? { theme: settings.theme } : {}),
+    ...(order.length ? { projectOrder: order } : {}),
+  };
+}
+
 /** GET /api/launcher/ui-settings — the stored settings over the defaults. A phone socket gets
- *  only `{view, shell}`: the layout fields name projects, and this route is phone-readable. */
+ *  only `{view, shell}` plus the order of the projects Mac mode serves it: the other layout
+ *  fields name projects, and this route is phone-readable. */
 export async function handleLauncherUiGet(
   req: IncomingMessage,
   res: ServerResponse,
@@ -1395,11 +1424,7 @@ export async function handleLauncherUiGet(
   _contextRoot: string | null,
 ): Promise<void> {
   const settings: LauncherUiSettings = { ...LAUNCHER_UI_DEFAULTS, ...readLauncherUiStored() };
-  if (isPhoneSocket(req)) {
-    sendJson(res, 200, { view: settings.view, ...(settings.shell ? { shell: settings.shell } : {}), ...(settings.theme ? { theme: settings.theme } : {}) });
-    return;
-  }
-  sendJson(res, 200, settings);
+  sendJson(res, 200, isPhoneSocket(req) ? phoneLauncherUi(settings) : settings);
 }
 
 /** POST /api/launcher/ui-settings — merge the keys sent over the stored file. STRICT-PICK. */
@@ -1416,8 +1441,14 @@ export async function handleLauncherUiSet(
   }
   const patch = coerceLauncherUiPartial(body as Record<string, unknown>);
   try {
+    const phone = isPhoneSocket(req);
+    // A phone writes no other list of project names: it never sees them, so it must not replace them.
+    if (phone) { delete patch.lastVault; delete patch.drawerExpanded; delete patch.hiddenProjects; delete patch.teamHideTeammates; }
     const merged = await withLauncherUiLock(() => {
-      const next = { ...readLauncherUiStored(), ...patch };
+      const stored = readLauncherUiStored();
+      const next = { ...stored, ...patch };
+      // A phone names only the projects it is served: their order lands in their own slots.
+      if (phone && patch.projectOrder) next.projectOrder = mergeServedOrder(stored.projectOrder ?? [], patch.projectOrder, macExposedVaults());
       mkdirSync(join(homedir(), '.dreamcontext'), { recursive: true });
       const p = launcherUiPath();
       const tmp = `${p}.${process.pid}.${randomUUID()}.tmp`;
@@ -1425,7 +1456,8 @@ export async function handleLauncherUiSet(
       renameSync(tmp, p);
       return next;
     });
-    sendJson(res, 200, { ...LAUNCHER_UI_DEFAULTS, ...merged });
+    const answer: LauncherUiSettings = { ...LAUNCHER_UI_DEFAULTS, ...merged };
+    sendJson(res, 200, phone ? phoneLauncherUi(answer) : answer);
   } catch (err) {
     console.error('[launcher] ui-settings write failed:', err);
     sendError(res, 500, 'write_failed', 'Failed to persist launcher preferences.');

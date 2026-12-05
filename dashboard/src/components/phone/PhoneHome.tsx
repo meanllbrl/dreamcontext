@@ -12,6 +12,7 @@ import { GlassButton } from './glass/GlassButton';
 import { PgIcon } from './glass/icons';
 import { PhoneAppHeader } from './glass/PhoneAppHeader';
 import { PhoneNotice } from './glass/PhoneNotice';
+import { PhoneReorderSheet } from './glass/PhoneReorderSheet';
 import { PhoneStrip } from './glass/PhoneStrip';
 import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
 import { PhoneApps } from './PhoneApps';
@@ -61,7 +62,7 @@ export function rowIntent(r: PhoneRow): DrawerIntent {
  * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
  * and the pen's last project.
  */
-export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, now: nowProp }: {
+export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, now: nowProp }: {
   chats: DeviceChats;
   live: LiveChatsWire | undefined;
   projects: readonly string[];
@@ -73,6 +74,8 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   /** The window's own notice (a cap, an eviction, an open error). */
   shellNotice?: string | null;
   onIntent: (vault: string, intent: DrawerIntent) => void;
+  /** The chip strip's new project order (a drag or the Reorder sheet), saved on the Mac. */
+  onReorder?: (order: string[]) => void;
   now?: number;
 }) {
   const { t } = useI18n();
@@ -140,12 +143,15 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   const newChat = () => { if (pen) { noteOpened(pen); onIntent(pen, { kind: 'new-tab' }); } };
 
   const keys = useMemo(() => [STRIP_ALL, ...projects], [projects]);
+  const [sorting, setSorting] = useState(false);
+  const canReorder = !!onReorder && projects.length > 1;
   const strip = (
     <PhoneStrip
       label={t('phone.strip.label')}
       selected={selected}
       onSelect={select}
-      items={keys.map((k) => (k === STRIP_ALL ? { key: k, label: t('phone.strip.all') } : { key: k, label: k, count: waiting[k] ?? 0 }))}
+      items={keys.map((k) => (k === STRIP_ALL ? { key: k, label: t('phone.strip.all') } : { key: k, label: k, count: waiting[k] ?? 0, movable: canReorder }))}
+      {...(canReorder ? { onReorder, onOpenReorder: () => setSorting(true), reorderLabel: t('phone.strip.reorder') } : {})}
     />
   );
 
@@ -234,6 +240,14 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
           )}
         </div>
       </div>
+      {sorting && onReorder ? (
+        <PhoneReorderSheet
+          projects={projects}
+          onReorder={onReorder}
+          onClose={() => setSorting(false)}
+          labels={{ title: t('phone.strip.reorder'), hint: t('phone.strip.reorderHint'), up: t('phone.strip.moveUp'), down: t('phone.strip.moveDown'), done: t('phone.strip.done'), close: t('phone.row.close') }}
+        />
+      ) : null}
       <PhoneTabBar tab={tab} onTab={setTab} waiting={totalWaiting} labels={{ chats: t('phone.tabs.chats'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') }} />
     </div>
   );
