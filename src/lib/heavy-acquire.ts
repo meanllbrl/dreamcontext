@@ -6,23 +6,26 @@ import {
   HEAVY_DEFAULT_WAIT_S,
   acquireFastSlot,
   acquireHeavy,
-  clampHeavyLimit,
+  LIMIT_WHYS,
   fastSlotPaths,
   fastSlotsHeld,
   heavySlotPaths,
   heavySlotsHeld,
+  isHardStop,
+  limitOfReading,
   machineStepLimit,
   stepsHeld,
-  machineLoad,
   type HeavyHold,
+  type LimitReading,
+  type LimitWhy,
 } from './builder-tools.js';
-import { currentHeavyLimit, lightStepsAllowed } from './heat.js';
+import { lightStepsAllowed, readHeavyLimit } from './heat.js';
 import type { WaitParts } from './run-ledger.js';
 import { QUEUE_KEEP_MS, QueuePlace, fastSlotLimit, ordered, readTickets, ticketRow, type QueueLine } from './heavy-queue.js';
 
 /**
  * The heavy lock as `builder heavy` and `builder test` take it, with the one message both print
- * when nothing ran: the heat or memory limit (`./heat.ts`), the
+ * when nothing ran: the limit and its cause (`./heat.ts`: heat, memory, load), the
  * machine's slots, or this checkout's lock, whichever the wait actually ran out on.
  */
 
@@ -36,16 +39,14 @@ export interface HeavyAcquireOpts {
   slotDir: string;
   /** Seconds the caller asked for (`--max-wait`); undefined = the default for the heat. */
   maxWaitS?: number;
-  /** The machine's heavy-step limit right now (tests inject it). */
-  heavyLimit?: () => Promise<number>;
+  /** The machine's heavy-step limit right now (tests inject it): a bare number, or a reading with its cause. */
+  heavyLimit?: () => Promise<number | LimitReading>;
   ps: () => string;
   /** This check's place in line. Absent: no queue, the lock is raced as it always was. */
   job?: { key: string; size: number; label: string; line: QueueLine; shared?: boolean; /** False while the step cannot run now (its browser slot is busy): it then holds no one back. */ ready?: () => boolean };
   /** A line for the waiter, printed as it starts waiting and every {@link WAIT_NOTE_MS}. */
   note?: (line: string) => void;
-  /** Is the machine past its cores right now (tests inject it)? */
-  machineBusy?: () => boolean;
-  /** May light steps use their fast slots although the heavy limit is 1 (only the load is high, no hard stop)? Tests inject it. */
+  /** With a bare-number reader only: may light steps go on although the limit is 1 (no hard stop)? Tests inject it. */
   lightOk?: () => Promise<boolean>;
 }
 
@@ -73,51 +74,71 @@ export interface HeavyAcquired {
   waits?: WaitParts;
 }
 
+/** One limit reading as the line uses it: the limit, its cause when the reader names one, and whether it is a hard stop. */
+interface Reading { limit: number; why?: LimitWhy; hardStop: boolean }
+
+/**
+ * Read the limit once. A reading with a cause decides the hard stop itself (one reading, never a
+ * second probe that could disagree); a bare number at 1 asks `lightOk`. A thrown read falls back
+ * to the machine's static room with no cause: never "calm" on a guess.
+ */
+async function readOnce(o: HeavyAcquireOpts): Promise<Reading> {
+  let raw: unknown;
+  try { raw = await (o.heavyLimit ?? readHeavyLimit)(); } catch { return { limit: machineStepLimit(), hardStop: false }; }
+  const limit = limitOfReading(raw);
+  const named = raw !== null && typeof raw === 'object' ? (raw as { why?: unknown }).why : undefined;
+  const why = (LIMIT_WHYS as readonly unknown[]).includes(named) ? named as LimitWhy : undefined;
+  if (why) return { limit, why, hardStop: limit <= 1 && isHardStop(why) };
+  let light = false;
+  if (limit <= 1) { try { light = await (o.lightOk ?? lightStepsAllowed)(); } catch { light = false; } }
+  return { limit, hardStop: limit <= 1 && !light };
+}
+
+/** The limit fields of a ledger row, from one reading. */
+function limitParts(r: Reading): Pick<WaitParts, 'limit' | 'limitWhy'> {
+  return r.why ? { limit: r.limit, limitWhy: r.why } : { limit: r.limit };
+}
+
 export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyAcquired> {
-  const read = o.heavyLimit ?? currentHeavyLimit;
-  const safeRead = async () => { try { return clampHeavyLimit(await read()); } catch { return machineStepLimit(); } };
-  const first = await safeRead();
-  const waitS = o.maxWaitS ?? (first === 1 ? HEAVY_HOT_WAIT_S : HEAVY_DEFAULT_WAIT_S);
+  const first = await readOnce(o);
+  const waitS = o.maxWaitS ?? (first.limit === 1 ? HEAVY_HOT_WAIT_S : HEAVY_DEFAULT_WAIT_S);
   const started = Date.now();
   let fastMs = 0;
   let fellBack = false;
-  // A limit of 1 from the load alone does not stop a light step: it keeps its fast slots.
-  const loadOnly = first <= 1 && await (o.lightOk ?? lightStepsAllowed)();
-  const lightOnly = o.job?.line === 'fast' && loadOnly;
-  if (o.job?.line === 'fast' && (first > 1 || lightOnly)) {
-    const r = await tryFast(o, o.job, first, waitS, lightOnly);
+  // Outside a hard stop a light step has its own budget: the fast line, against fast holders only.
+  if (o.job?.line === 'fast' && !first.hardStop) {
+    const r = await tryFast(o, o.job, first, waitS);
     fastMs = Date.now() - started;
-    if (!r.hot) return { held: r.held, line: 'fast', waitS, busy: r.busy, waits: { lockMs: 0, slotFullMs: 0, slotLineMs: 0, limit: first, fastMs } };
-    fellBack = true; // the Mac turned hot while it waited: whatever was read before is out of date
+    if (!r.hot) return { held: r.held, line: 'fast', waitS, busy: r.busy, waits: { lockMs: 0, slotFullMs: 0, slotLineMs: 0, ...limitParts(r.reading), fastMs } };
+    fellBack = true; // a hard stop came while it waited: whatever was read before is out of date
   }
   const queued = Date.now();
   const shared = o.job?.shared === true;
   const place = o.job && !shared ? QueuePlace.enter(heavyQueueDir(o.lockPath), o.job, Date.now()) : null;
   const tell = waitNotes(o, place, o.lockPath, 'heavy');
-  let entry: number | null = fellBack ? null : first; // after a fall-back the limit is read afresh
-  let lastLimit = first;
+  let entry: Reading | null = fellBack ? null : first; // after a fall-back the limit is read afresh
+  let cur: Reading = first;
   let repoLocked = false;
   let slotPlace: QueuePlace | null = null;
   let slotNotes: (now: number) => void = () => {};
-  const waits: WaitParts = { lockMs: 0, slotFullMs: 0, slotLineMs: 0, limit: first, fastMs };
+  const waits: WaitParts = { lockMs: 0, slotFullMs: 0, slotLineMs: 0, ...limitParts(first), fastMs };
   let tick = queued;
-  let loadHeavyOnly = loadOnly && !fellBack;
   const undoPark = parkOnSignal(() => { place?.park(Date.now()); (slotPlace as QueuePlace | null)?.park(Date.now()); });
   const held = await acquireHeavy(o.cwd, {
     waitMs: Math.max(0, waitS * 1000 - (Date.now() - started)),
     slotDir: o.slotDir,
     repoLock: o.lockPath,
-    // The entry reading is the one just taken; later rechecks read afresh.
+    // The entry reading is the one just taken; later rechecks read afresh. The limit, its cause and
+    // the hard stop always come from one reading.
     limit: async () => {
-      if (entry !== null) { const n = entry; entry = null; return n; }
-      const n = await safeRead();
-      loadHeavyOnly = n <= 1 && await (o.lightOk ?? lightStepsAllowed)();
-      return n;
+      if (entry !== null) { cur = entry; entry = null; } else cur = await readOnce(o);
+      return cur.limit;
     },
     noRepoLock: shared,
-    onLimit: (n) => { lastLimit = n; waits.limit = n; },
-    // Under load alone the light line runs on its own budget: a heavy step is not held back by light ones.
-    held: () => (loadHeavyOnly ? heavySlotsHeld(o.slotDir) : stepsHeld(o.slotDir)),
+    onLimit: () => { waits.limit = cur.limit; if (cur.why) waits.limitWhy = cur.why; else delete waits.limitWhy; },
+    // Outside a hard stop the light line runs on its own budget: a heavy step is not held back by
+    // light ones. At a hard stop the whole machine is one budget (owner, 2026-11-29).
+    held: () => (cur.hardStop ? stepsHeld(o.slotDir) : heavySlotsHeld(o.slotDir)),
     onRepoLock: () => {
       repoLocked = true;
       tick = Date.now();
@@ -147,7 +168,7 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   if (!repoLocked) waits.lockMs = Date.now() - queued;
   place?.park(Date.now());
   (slotPlace as QueuePlace | null)?.park(Date.now());
-  const why = busyMessage(o, { waitS, lastLimit, repoLocked });
+  const why = busyMessage(o, { waitS, reading: cur, repoLocked });
   const kept = place ?? (slotPlace as QueuePlace | null);
   return { held: null, line: 'heavy', waitS, busy: kept ? `${why}${keptPlace(kept)}` : `${why} Run the same command again.`, waits };
 }
@@ -176,39 +197,33 @@ function turnOf(place: QueuePlace, now: number, ready: (() => boolean) | undefin
   return mine && can;
 }
 
-/** `hot`: the Mac turned very hot while waiting, the job goes to the one heavy line. */
-async function tryFast(o: HeavyAcquireOpts, job: NonNullable<HeavyAcquireOpts['job']>, first: number, waitS: number, lightOnly0: boolean = false): Promise<{ held: HeavyHold | null; hot: boolean; busy: string | null }> {
+/** `hot`: a hard stop came while waiting, the job goes to the one heavy line. `reading`: the last one taken. */
+async function tryFast(o: HeavyAcquireOpts, job: NonNullable<HeavyAcquireOpts['job']>, first: Reading, waitS: number): Promise<{ held: HeavyHold | null; hot: boolean; busy: string | null; reading: Reading }> {
   const place = QueuePlace.enter(fastQueueDir(o.slotDir), job, Date.now());
   const tell = waitNotes(o, place, null, 'fast');
-  const busyNow = o.machineBusy ?? (() => machineLoad().busy);
-  const read = o.heavyLimit ?? currentHeavyLimit;
-  let heat = first;
+  let cur = first;
   let hot = false;
-  let lightOnly = lightOnly0;
   let readAt = Date.now();
   const limit = (): number => {
     if (Date.now() - readAt >= HEAT_RECHECK_MS) {
       readAt = Date.now();
-      void Promise.resolve().then(read).then(async (n) => {
-        heat = clampHeavyLimit(n);
-        lightOnly = heat <= 1 && await (o.lightOk ?? lightStepsAllowed)();
-      }, () => {});
+      void readOnce(o).then((r) => { cur = r; }, () => {});
     }
-    // Only the load holds the heavy limit at 1: the light line keeps both its slots.
-    const n = lightOnly ? FAST_SLOTS : fastSlotLimit(heat, busyNow());
+    const n = fastSlotLimit(cur.hardStop);
     hot = n === 0;
     return n;
   };
   const undoPark = parkOnSignal(() => place.park(Date.now()));
   const held = await acquireFastSlot({
     waitMs: waitS * 1000, paths: fastSlotPaths(o.slotDir), limit,
-    room: () => lightOnly ? FAST_SLOTS - fastSlotsHeld(o.slotDir) : heat - stepsHeld(o.slotDir),
+    // The fast line's own budget: only fast holders count (a heavy step never holds a light one back).
+    room: () => FAST_SLOTS - fastSlotsHeld(o.slotDir),
     turn: (now) => { const mine = place.myTurn(now); if (!mine) tell(now); return mine; },
   });
   undoPark();
-  if (held || hot) { place.leave(); return { held, hot, busy: null }; }
+  if (held || hot) { place.leave(); return { held, hot, busy: null, reading: cur }; }
   place.park(Date.now());
-  return { held: null, hot: false, busy: `all fast slots of this machine stayed busy for ${waitS}s, held by ${fastHolders(o.slotDir, o.ps)}; NOTHING ran.${keptPlace(place)}` };
+  return { held: null, hot: false, busy: `all fast slots of this machine stayed busy for ${waitS}s, held by ${fastHolders(o.slotDir, o.ps)}; NOTHING ran.${keptPlace(place)}`, reading: cur };
 }
 
 /** Who holds the machine's heavy slots: every repo and worktree together. */
@@ -259,16 +274,29 @@ export function queueReport(lockPath: string, slotDir: string, ps: () => string,
   return out;
 }
 
-function busyMessage(o: HeavyAcquireOpts, r: { waitS: number; lastLimit: number; repoLocked: boolean }): string {
+const LIMIT_CAUSE: Record<LimitWhy, string> = {
+  heat: 'macOS reports serious or critical heat',
+  memory: 'macOS reports critical memory pressure',
+  saturated: 'the 1-minute load is past twice the cores',
+  busy: 'the 1-minute load is past the cores',
+  calm: '',
+};
+
+function busyMessage(o: HeavyAcquireOpts, r: { waitS: number; reading: Reading; repoLocked: boolean }): string {
   if (!r.repoLocked) {
     return `the heavy lock is held by ${holderOf(o.lockPath, o.ps)} and stayed busy for ${r.waitS}s; NOTHING ran.`;
   }
-  if (r.lastLimit === 1 && heavySlotsHeld(o.slotDir) >= 1) {
-    const slot = heavySlotPaths(o.slotDir).find((p) => heavySlotsHeldAt(p));
-    return `macOS reports critical heat or memory pressure, so this machine runs one heavy step at a time; slot held by ${slot ? holderOf(slot, o.ps) : 'another check'} for ${r.waitS}s; NOTHING ran.`;
+  const { limit, why, hardStop } = r.reading;
+  // A bare-number reader names no cause: a hard stop is heat or memory, anything else the slots.
+  const cause = why ? LIMIT_CAUSE[why] : hardStop ? 'macOS reports critical heat or memory pressure' : '';
+  if (limit === 1 && cause) {
+    const paths = hardStop ? [...heavySlotPaths(o.slotDir), ...fastSlotPaths(o.slotDir)] : heavySlotPaths(o.slotDir);
+    const slot = paths.find((p) => heavySlotsHeldAt(p));
+    const what = hardStop ? 'one step at a time (light checks included)' : 'one heavy step at a time';
+    return `${cause}, so this machine runs ${what}; slot held by ${slot ? holderOf(slot, o.ps) : 'another check'} for ${r.waitS}s; NOTHING ran.`;
   }
   const holders = heavySlotPaths(o.slotDir).filter((p) => existsSync(p)).map((p) => holderOf(p, o.ps)).join(', ');
-  return `all ${r.lastLimit} heavy slots of this machine stayed busy for ${r.waitS}s (other checkouts' checks${holders ? `: ${holders}` : ''}); NOTHING ran.`;
+  return `all ${limit} heavy slots of this machine stayed busy for ${r.waitS}s${cause ? ` (${cause}, so at most ${limit})` : ''} (other checkouts' checks${holders ? `: ${holders}` : ''}); NOTHING ran.`;
 }
 
 /** Does a live process hold this one slot file? */

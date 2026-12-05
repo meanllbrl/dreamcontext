@@ -38,10 +38,9 @@ export const QUEUE_AGE_MS = 10 * 60 * 1000;
 export const QUEUE_KEEP_MS = 15 * 60 * 1000;
 const HEARTBEAT_MS = 20_000;
 
-/** Machine-wide, every repo together: two when the Mac is calm, one when load passes the cores. 0 = none: very hot means one step machine-wide, whatever its size. */
-export function fastSlotLimit(heatLimit: number, machineBusy: boolean): number {
-  if (heatLimit <= 1) return 0;
-  return machineBusy ? 1 : FAST_SLOTS;
+/** Machine-wide, every repo together: the fast line's own {@link FAST_SLOTS} at any load. 0 = none at a hard stop (serious heat, critical memory): one step machine-wide, whatever its size. */
+export function fastSlotLimit(hardStop: boolean): number {
+  return hardStop ? 0 : FAST_SLOTS;
 }
 
 /** `shared`: only tests and type-checks, which need no turn on the checkout (the fast line never took one). */

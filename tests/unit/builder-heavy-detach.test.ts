@@ -27,7 +27,7 @@ describe('builder heavy --detach / --wait', () => {
   let runner: string;
   const deps = (): BuilderDeps => ({
     cwd: () => repo, print: (l) => out.push(l), printErr: (l) => err.push(l), ps: () => '', kill: () => {},
-    heavySlotDir: () => slots, heavyLimit: async () => 2, machineBusy: () => false,
+    heavySlotDir: () => slots, heavyLimit: async () => 2,
     selfArgv: () => [process.execPath, runner],
   });
   const idOf = () => /detached as (h[0-9a-z]+)/.exec(out.join('\n'))![1];
