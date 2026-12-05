@@ -368,8 +368,9 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       // rev 58 (2026-11-21, super-sessiz-kalmaz): while he waits, the step it is on and a time only from a real measurement; a deploy is watched.
       'what is still running and its step; while he waits, a time left ("~10 dk") ONLY from a real',
       "measurement (its earlier runs, a test count, a CI run's usual length): no measurement means no time.",
-      'A deploy a merge or push started: something watches that deploy (a child, a background `gh run',
-      expect.stringContaining('watch`) until he hears it is live or failed. A `background` child in `super state` still works.'),
+      // rev 68 (2026-12-05, hiz-teslim-zinciri): the child that pushed watches the deploy, one bounded wait.
+      'A deploy a merge or push started: the child that pushed watches it (one bounded `ci',
+      expect.stringContaining('wait`), never a new child, until he hears it is live or failed. A `background` child in `super state` still works.'),
       // rev 32 (2026-11-07): he sees text, never thinking; a reported gap is written, never blamed on his screen.
       'He sees your text, never your thinking: what he asked for (a summary, a list) is written in this',
       'turn\'s text, never only thought; never point him "above" at what you did not write there. He says it',
@@ -466,7 +467,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       expect.stringContaining('  analysis, content `medium`.'),
       // rev 42 (2026-11-12, super-push-red): a push, PR or deploy his own message named is the child's (`--outward`); a long brief is a file.
       "  `git push` and never merge into the default branch yourself. A push, PR or deploy HIS own message",
-      "  named is the child's: `delegate --outward \"<that step>\"` (outside his turn `--origin <ref>`); never a",
+      // rev 68 (2026-12-05, hiz-teslim-zinciri): on the SAME delegate as the code, never a second child for push, watch or shots.
+      "  named is the child's: `delegate --outward \"<that step>\"` (outside his turn `--origin <ref>`) on the code's own delegate, never a second child; never a",
       // 2026-11-22 (iyilesme-360 D5, D13): a PR merge his message names, a staging step his active rule covers.
       "  force-push; a PR merge only as `--outward \"gh pr merge <n> --squash\"` when his message names it; a staging push",
       "  his active rule covers: `--rule <id>`. A brief over a line is a file (`_dream_context/tmp/super-prompts/<slug>/brief.md`) made with the Write tool, never `cat <<EOF`,",

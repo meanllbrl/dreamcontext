@@ -409,10 +409,71 @@ export function ciWatchIn(command: string): string | null {
   return polls && loops ? 'a gh polling loop' : null;
 }
 
+/** The commands inside `$( … )` and backticks of a segment (not inside single quotes, where the
+ *  shell runs nothing): `[ "$(curl -s URL)" != 200 ]` polls as surely as a bare `curl`. */
+function substitutions(seg: string): string[] {
+  const out: string[] = [];
+  let single = false;
+  for (let i = 0; i < seg.length; i++) {
+    const c = seg[i];
+    if (c === "'" && !single) { single = true; continue; }
+    if (c === "'" && single) { single = false; continue; }
+    if (single) continue;
+    if (c === '$' && seg[i + 1] === '(' && seg[i + 2] !== '(') {
+      let depth = 1;
+      let j = i + 2;
+      for (; j < seg.length && depth > 0; j++) { if (seg[j] === '(') depth++; else if (seg[j] === ')') depth--; }
+      out.push(seg.slice(i + 2, j - 1));
+      i = j - 1;
+    } else if (c === '`') {
+      const j = seg.indexOf('`', i + 1);
+      if (j < 0) break;
+      out.push(seg.slice(i + 1, j));
+      i = j;
+    }
+  }
+  return out;
+}
+
+const LOOP_LEAD = /^(?:(?:do|then|else|[({])\s+)+/;
+const COND_LEAD = /^(?:(?:while|until|if|!|\[\[?|test|[A-Za-z_][A-Za-z0-9_]*=)\s*)+["']?/;
+const DEPLOY_CMD = /^(?:curl|wget|http|https|xh|(?:npx\s+)?(?:vercel|netlify|firebase|flyctl|fly|railway|wrangler))\b/;
+const LOOPBACK_URL = /^https?:\/\/(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])(?:[:/]|$)/;
+
+/**
+ * An open-ended `while`/`until` loop that sleeps and polls a deploy (curl, wget, a hosting CLI,
+ * bare or inside `$( )`): it never ends by itself when the deploy fails, and it held children for
+ * the 24.5 min of the kitUP 4 Dec staging push (slowness audit unit 7). `dreamcontext ci wait
+ * --url` is its bounded form. A `for` loop over a list is bounded and passes; so does a local wait
+ * (`until grep -q … log`, or a curl only of localhost: a dev server coming up).
+ */
+export function deployPollIn(command: string): string | null {
+  const bare = (x: string): string => x.replace(LOOP_LEAD, '').replace(ENV_PREFIX, '').replace(WRAPPER, '').trim();
+  const top = shellSegments(command);
+  if (!top.some((x) => /^(?:while|until)\b/.test(bare(x)))) return null;
+  const all: string[] = [];
+  // Substitutions are read from the RAW segment: `s=$(curl …)` loses its curl to ENV_PREFIX.
+  const walk = (segs: string[], depth: number): void => {
+    for (const x of segs) {
+      all.push(bare(x));
+      if (depth < 3) for (const inner of substitutions(x)) walk(shellSegments(inner), depth + 1);
+    }
+  };
+  walk(top, 0);
+  const sleeps = all.some((x) => /^(?:(?:while|until)\s+)?sleep\s+\d/.test(x));
+  const polls = all.map((x) => x.replace(COND_LEAD, '')).filter((x) => DEPLOY_CMD.test(x));
+  if (!sleeps || polls.length === 0) return null;
+  // Only localhost URLs and no hosting CLI: a local server coming up, not a deploy.
+  const urls = polls.flatMap((x) => x.match(/https?:\/\/[^\s"'`)]+/g) ?? []);
+  const cli = polls.some((x) => !/^(?:curl|wget|http|https|xh)\b/.test(x));
+  if (!cli && urls.length > 0 && urls.every((u) => LOOPBACK_URL.test(u))) return null;
+  return 'a deploy polling loop';
+}
+
 /** Any way of waiting on CI, `ci wait` included: a Super never waits on CI itself (D6). */
 export function ciWaitAny(command: string): string | null {
   if (shellSegments(command).some((x) => /^(?:\S+=\S*\s+)*(?:npx\s+)?dreamcontext\s+ci\s+wait\b/.test(x.replace(/^(?:(?:do|then|[({])\s+)+/, '')))) return 'dreamcontext ci wait';
-  return ciWatchIn(command);
+  return ciWatchIn(command) ?? deployPollIn(command);
 }
 
 /** Any browser run, through the lock or not, `dreamcontext shots` included: a Super takes none (D6). */

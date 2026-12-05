@@ -1633,13 +1633,15 @@
     },
     {
       "path": "ci wait",
-      "desc": "Wait for a CI run to finish, polling gh run view (never gh run watch): exit 0 = green, 1 = red (failed jobs and the failed log, as data), 4 = still running after the slice (run the same command again), 2 = bad input or no gh. In an agent session a call stops at 540s, before the 600 s tool ceiling. Never reruns a run",
+      "desc": "Wait for a CI run to finish, polling gh run view (never gh run watch): exit 0 = green, 1 = red (failed jobs and the failed log, as data), 4 = still running after the slice (run the same command again), 2 = bad input or no gh. In an agent session a call stops at 540s, before the 600 s tool ceiling. Never reruns a run. With --url: a deploy's one bounded wait, live or failed with the URL",
       "args": [
         "[run-id]"
       ],
       "valueFlags": [
         "--branch",
         "--sha",
+        "--url",
+        "--expect",
         "--slice"
       ]
     },

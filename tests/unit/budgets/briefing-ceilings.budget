@@ -139,3 +139,4 @@
 # recall`/`read`/`index` across every brain, delegate only what no brain holds and every action
 37300 super
 150 plan/hiz-plan-turu # audit fix #7: 3 review rounds then the planner settles, big work as child jobs (2026-12-05)
+50 super/hiz-teslim-zinciri # the child that pushed watches the deploy, his push rides on the code's own delegate (2026-12-05)

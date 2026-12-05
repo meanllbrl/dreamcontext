@@ -19,7 +19,19 @@ import { execFile } from 'node:child_process';
 export const AGENT_SLICE_S = 540;
 /** The ceiling at a plain terminal, where no tool kills the call. */
 export const TERMINAL_CEILING_S = 60 * 60;
-export const CI_WAIT_EXIT = { ok: 0, red: 1, usage: 2, running: 4 } as const;
+export const CI_WAIT_EXIT = { ok: 0, red: 1, usage: 2, unconfirmed: 3, running: 4 } as const;
+/**
+ * `ci wait --url`: a deploy's ONE bounded wait (slowness audit unit 7, 2026-12-05). Measured on the
+ * company Mac: staging-push, deploy-watch and screenshot children 4,699 active min, children
+ * polling their own background job 5,279 min (kitUP 4 Dec: code 3 min, then 69 min of push, an
+ * unbounded `until curl` and shots; the same push the same night took 7.8 min). The URL is polled
+ * every {@link URL_POLL_S} s until it answers 2xx (and holds `--expect`), and past the slice the
+ * wait ENDS as failed with the last answer: no rerun hint, so no agent loops on it.
+ */
+export const URL_SLICE_S = 300;
+export const URL_POLL_S = 10;
+const MAX_URL = 2000;
+const MAX_EXPECT = 200;
 const MAX_LOG_BYTES = 200 * 1024;
 
 const RUN_ID = /^\d{1,20}$/;
@@ -29,6 +41,8 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const OK_CONCLUSIONS = ['success', 'neutral', 'skipped'];
 
 export interface GhResult { code: number; stdout: string; stderr: string }
+/** One GET of a deploy URL: its status and the start of its body, or why it gave none. */
+export type UrlProbe = (url: string) => Promise<{ status: number; body: string } | { error: string }>;
 export interface CiWaitDeps {
   /** Runs `gh` with an argument array; null when there is no `gh` on this machine. */
   gh: ((args: string[]) => Promise<GhResult>) | null;
@@ -36,8 +50,10 @@ export interface CiWaitDeps {
   sleep: (ms: number) => Promise<void>;
   /** An agent, not the owner at a terminal, runs this (session-id.ts inAgentSession). */
   inAgent: boolean;
+  /** `--url`: one GET (the real one: {@link realProbe}). */
+  probe?: UrlProbe;
 }
-export interface CiWaitOpts { runId?: string; branch?: string; sha?: string; slice?: string }
+export interface CiWaitOpts { runId?: string; branch?: string; sha?: string; slice?: string; url?: string; expect?: string }
 export interface CiWaitResult { exit: number; lines: string[] }
 
 interface RunRow { databaseId?: number; headSha?: string; status?: string; conclusion?: string | null; name?: string; url?: string }
@@ -66,7 +82,59 @@ export function sliceSeconds(raw: string | undefined, inAgent: boolean): number 
   return Math.min(Number(raw), inAgent ? AGENT_SLICE_S : TERMINAL_CEILING_S);
 }
 
+/** Only http(s), no credentials in it, one line: the URL is the agent's, the GET is ours. */
+export function deployUrl(raw: string): URL | null {
+  if (raw.length > MAX_URL || /[\s]/.test(raw)) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (u.username || u.password) return null;
+    return u;
+  } catch { return null; }
+}
+
+/** `ci wait --url <url> [--expect <text>]`: live (exit 0) or failed (exit 1), always with the URL. */
+export async function urlWait(opts: CiWaitOpts, deps: CiWaitDeps): Promise<CiWaitResult> {
+  if (opts.runId !== undefined || opts.branch !== undefined || opts.sha !== undefined) return usage('--url waits on a deploy URL alone: no run id, --branch or --sha with it');
+  const u = deployUrl(opts.url ?? '');
+  if (!u) return usage(`"${(opts.url ?? '').slice(0, 80)}" is no http(s) URL (no spaces, no user:password, at most ${MAX_URL} characters)`);
+  if (opts.expect !== undefined && (opts.expect.length === 0 || opts.expect.length > MAX_EXPECT || /[\r\n]/.test(opts.expect))) return usage(`--expect is one line of 1-${MAX_EXPECT} characters the live page must hold`);
+  let slice = URL_SLICE_S;
+  if (opts.slice !== undefined) {
+    if (!/^\d{1,6}$/.test(opts.slice) || Number(opts.slice) <= 0) return usage(`--slice must be a whole number of seconds, got "${opts.slice}"`);
+    slice = Math.min(Number(opts.slice), deps.inAgent ? AGENT_SLICE_S : TERMINAL_CEILING_S);
+  }
+  const probe = deps.probe;
+  if (!probe) return usage('no way to reach the URL on this machine');
+  const url = u.toString();
+  const start = deps.now();
+  const deadline = start + slice * 1000;
+  let last = 'no answer yet';
+  let upNoText = false;
+  for (;;) {
+    const r = await probe(url);
+    const waited = Math.round((deps.now() - start) / 1000);
+    const up = !('error' in r) && r.status >= 200 && r.status < 300;
+    if ('error' in r) { last = r.error.split('\n')[0].slice(0, 200); upNoText = false; }
+    else if (up && opts.expect !== undefined && r.body.includes(opts.expect)) {
+      return { exit: CI_WAIT_EXIT.ok, lines: [`ci wait: live ${url} after ${waited}s (HTTP ${r.status}, the expected text is on the page). Report it live with this URL and stop waiting.`] };
+    } else if (up && opts.expect === undefined) {
+      // A fixed staging URL answers 200 from the OLD build too: up is all this proves.
+      return { exit: CI_WAIT_EXIT.ok, lines: [`ci wait: up ${url} after ${waited}s (HTTP ${r.status}). With no --expect this cannot tell the old build from the new one: confirm the new version in your shots before you report it live.`] };
+    } else { last = `HTTP ${r.status}`; upNoText = up; }
+    const left = deadline - deps.now();
+    if (left <= 0) {
+      // Up, but the text is not in the HTML: a page drawn by JS holds it only in the browser.
+      if (upNoText) return { exit: CI_WAIT_EXIT.unconfirmed, lines: [`ci wait: up ${url} after ${waited}s (${last}), but the expected text is not in its HTML: the new version is not confirmed (a page drawn by JS shows it only in a browser). Check it in your shots and report what they show; never loop on this wait.`] };
+      return { exit: CI_WAIT_EXIT.red, lines: [`ci wait: failed: ${url} is not live after ${waited}s (last: ${last}). Report it failed with this URL and that last answer, and stop: never loop on this wait (a host known to deploy slower: --slice up to ${AGENT_SLICE_S}, once).`] };
+    }
+    await deps.sleep(Math.min(left, URL_POLL_S * 1000));
+  }
+}
+
 export async function ciWait(opts: CiWaitOpts, deps: CiWaitDeps): Promise<CiWaitResult> {
+  if (opts.url !== undefined) return urlWait(opts, deps);
+  if (opts.expect !== undefined) return usage('--expect goes with --url');
   if (opts.runId !== undefined && opts.branch !== undefined) return usage('give a run id OR --branch, not both');
   if (opts.runId === undefined && opts.branch === undefined) return usage('give a run id, or --branch <branch> --sha <full sha>');
   if (opts.runId !== undefined && !RUN_ID.test(opts.runId)) return usage(`"${opts.runId.slice(0, 40)}" is no run id (digits only)`);
@@ -137,6 +205,39 @@ export async function ciWait(opts: CiWaitOpts, deps: CiWaitDeps): Promise<CiWait
     polls += 1;
     await deps.sleep(Math.min(left, Math.min(60, 15 * polls) * 1000));
   }
+}
+
+/** The real GET: 15 s per try, redirects followed, the first 256 KB of the body read. `login`: the
+ *  ops card's staging/preview login for its own origin (ops-card.ts credentialsFor, as `shots`
+ *  sends it); fetch drops it on a cross-origin redirect. */
+export function realProbe(login: { username: string; password: string; origin: string } | null = null): UrlProbe {
+  return async (url) => {
+    try {
+      const headers: Record<string, string> = { 'cache-control': 'no-cache' };
+      if (login && new URL(url).origin === login.origin) headers.authorization = `Basic ${Buffer.from(`${login.username}:${login.password}`).toString('base64')}`;
+      const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(15_000), headers });
+      const reader = r.body?.getReader();
+      let body = '';
+      if (reader) {
+        const dec = new TextDecoder();
+        let bytes = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done || !value) break;
+            bytes += value.length;
+            body += dec.decode(value, { stream: true });
+            if (bytes >= 256 * 1024) { void reader.cancel().catch(() => {}); break; }
+          }
+        } catch { /* a body cut by the 15 s limit: the status is already the answer */ }
+      }
+      return { status: r.status, body };
+    } catch (e) {
+      // undici says only "fetch failed": the cause (DNS, refused, TLS) is the useful part.
+      const cause = e instanceof Error && e.cause instanceof Error ? `: ${e.cause.message}` : '';
+      return { error: `${e instanceof Error ? e.message : String(e)}${cause}` };
+    }
+  };
 }
 
 /** The real `gh`, found like every tool this CLI starts. */

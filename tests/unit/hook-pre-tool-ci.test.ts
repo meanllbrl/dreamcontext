@@ -54,4 +54,27 @@ describe('ciGateRefusal', () => {
     expect(ciGateRefusal('git status', dir, SUPER)).toBeNull();
     expect(ciGateRefusal('gh run view 5 --json status', dir, SUPER)).toBeNull();
   });
+
+  it.each([
+    'until curl -sf https://staging.example.com | grep -q new-year; do sleep 15; done',
+    'while ! curl -s -o /dev/null -w "%{http_code}" https://x.vercel.app | grep -q 200; do sleep 10; done',
+    'while true; do npx vercel inspect abc; sleep 30; done',
+    'while [ "$(curl -s -o /dev/null -w %{http_code} https://x.example.com)" != "200" ]; do sleep 10; done',
+    'while true; do s=$(curl -s https://x.example.com); [ "$s" = 200 ] && break; sleep 10; done',
+    'until [ "$(curl -s https://x.example.com/version)" = "v2" ]; do sleep 15; done',
+    'while sleep 10; do curl -sf https://x.example.com && break; done',
+    'until [ "`curl -s https://x.example.com`" = ok ]; do sleep 5; done',
+  ])('an open deploy polling loop becomes ci wait --url: %s', (cmd) => {
+    expect(ciGateRefusal(cmd, dir, CHILD)).toMatch(/ci wait --url/);
+    expect(ciGateRefusal(cmd, dir, SUPER)).toMatch(/a Super does not wait on CI/);
+  });
+
+  it('bounded or local loops pass', () => {
+    expect(ciGateRefusal('for i in 1 2 3; do curl -sf https://x.com && break; sleep 5; done', dir, CHILD)).toBeNull();
+    expect(ciGateRefusal('until grep -q "Ready in" dev.log; do sleep 0.5; done', dir, CHILD)).toBeNull();
+    expect(ciGateRefusal('curl -sf https://x.com', dir, CHILD)).toBeNull();
+    expect(ciGateRefusal('git commit -m "until curl x; do sleep 5; done"', dir, CHILD)).toBeNull();
+    expect(ciGateRefusal('until curl -s http://localhost:5173; do sleep 1; done', dir, CHILD)).toBeNull();
+    expect(ciGateRefusal("echo '$(curl https://x.com)'; while true; do echo hi; sleep 1; done", dir, CHILD)).toBeNull();
+  });
 });

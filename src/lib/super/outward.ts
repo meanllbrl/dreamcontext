@@ -70,6 +70,15 @@ export function mergeCommand(m: OutwardMerge): string {
 export const RULE_GONE_LINE = 'The standing rule this step came from is no longer active: do not run it; ask the Super.';
 
 /**
+ * The delivery in the SAME session (slowness audit unit 7, 2026-12-05): kitUP 4 Dec, the code
+ * took 3 min and a second child started cold took 69 min to push it to staging, poll it and take
+ * shots; deploy and screenshot children cost 4,699 active min across both Macs. The step runs
+ * right after the commit, the deploy is waited on once with a bound, and the report says live or
+ * failed with the URL.
+ */
+export const DELIVERY_CLAUSE = 'Run the step in this session right after your commit, never left for another job. A deploy it starts: wait once, bounded, with the Bash tool\'s timeout 600000 (`dreamcontext ci wait --url <deployed url> --expect "<text only the new version has in its served HTML>"`, or `ci wait --branch <branch>` for a GitHub Actions deploy; never an until/sleep loop), take the shots the job asks for, then report "live <url>" or "failed <url>" with the last answer and stop. ';
+
+/**
  * The child's line for an outward step: what the server checked (his message, or his active
  * standing rule), the step, the limits, and a refused or failed command going to him as a run
  * card, never around the refusal. One line (team-roster's SERVER_LINE_RE strips it from the
@@ -89,6 +98,7 @@ export function outwardLine(o: OutwardGrant): string {
     + 'Nothing wider: no other remote, branch, environment or target. If his words plainly contradict the step, do not run it: ask. '
     + mergeClause
     + 'A pull request you open carries its migration decision in its body, one line: `Migration: src/migrations/<file>.ts` (one per migration file) or `Migration: none - <why an install made before it needs nothing>`; the release refuses a PR without it. '
+    + DELIVERY_CLAUSE
     + 'If a permission check refuses the command, or it cannot reach the network, never work around it: leave him a `dream-view` run card with that exact command, and say so in your report.';
 }
 
