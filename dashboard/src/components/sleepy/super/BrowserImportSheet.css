@@ -91,7 +91,8 @@
 .bimport-spinner {
   flex: none; width: 20px; height: 20px; box-sizing: border-box;
   border: 2px solid var(--color-accent-soft); border-top-color: var(--color-accent); border-radius: 50%;
-  animation: bimport-spin 900ms linear infinite;
+  animation: var(--dc-motion-status-name, bimport-spin) 900ms linear infinite;
+  animation-play-state: var(--dc-motion-play, running);
 }
 
 /* The address bar's key button and the Super empty state's link. */

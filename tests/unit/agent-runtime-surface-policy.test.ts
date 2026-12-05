@@ -48,7 +48,7 @@ const BYPASS = (surface: string): SurfacePolicy => pol({ surface, run: 'headless
 const ENV_ANYWHERE = { homeDirs: [], homeFiles: [], anywhere: ['**/.env*'] };
 
 const BOARD_READ_VERBS = [
-  'snapshot', 'memory recall', 'tasks list', 'knowledge index', 'lab list', 'lab show', 'whiteboard list', 'whiteboard show',
+  'snapshot', 'memory recall', 'tasks list', 'knowledge index', 'lab list', 'lab show', 'agents insights list', 'whiteboard list', 'whiteboard show',
   'whiteboard focus', 'whiteboard place', 'whiteboard kit', 'whiteboard nav list', 'whiteboard group list', 'whiteboard design list', 'whiteboard design show', 'whiteboard design pick', 'whiteboard design users', 'automations list', 'automations show',
   'automations thread', 'automations pattern', 'automations flow', 'agents list', 'agents show', 'apps list', 'apps tools', 'apps status',
 ];

@@ -55,7 +55,7 @@
 .mf-host { flex: none; }
 
 /* Loading: tiles in the grid's shape. */
-.mf-skel { display: block; aspect-ratio: 1 / 1; border-radius: var(--radius-md); background: var(--color-bg-tertiary); animation: mf-pulse 1.2s ease-in-out infinite; }
+.mf-skel { display: block; aspect-ratio: 1 / 1; border-radius: var(--radius-md); background: var(--color-bg-tertiary); animation: var(--dc-motion-status-name, mf-pulse) 1.2s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
 @keyframes mf-pulse { 50% { opacity: 0.5; } }
 @media (prefers-reduced-motion: reduce) { .mf-skel { animation: none; } }
 

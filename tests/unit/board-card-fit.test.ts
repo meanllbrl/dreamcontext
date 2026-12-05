@@ -89,7 +89,7 @@ describe('a whiteboard card loads its own pictures and widgets', () => {
     // Both the card and its full screen pass the whiteboard flag down.
     expect(embed.match(/whiteboard=\{whiteboard\}/g)?.length).toBe(2);
     const preview = read('components/core/ExcalidrawPreview.tsx');
-    expect(preview).toMatch(/whiteboard \? WhiteboardReadCanvas : ExcalidrawCanvas/);
+    expect(preview).toMatch(/\{whiteboard \? \(\s*<WhiteboardReadCanvas[\s\S]*?\) : \(\s*<ExcalidrawCanvas/);
     const reader = read('components/whiteboard/WhiteboardReadCanvas.tsx');
     expect(reader).toMatch(/validateEmbeddable: isWidgetLink/);
     // Never active: an active note/todo/wiki/HTML card opens an editor whose save the read-only

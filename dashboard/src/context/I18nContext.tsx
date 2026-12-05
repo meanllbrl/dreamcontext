@@ -5056,7 +5056,7 @@ const translations: Record<string, Record<string, string>> = {
     'aiteam.profile.projectLine': "Routines, Telegram and permissions are set in each project's Team.",
     'superStage.member.panel.needsYou': 'Needs you',
     'superStage.member.files.title': 'Files and media',
-    "superStage.member.files.failed": "Files couldn't load",
+    'superStage.member.files.failed': 'Files couldn\'t load',
     'superStage.member.files.emptyLine': 'Nothing made yet. What {name} makes in its chat and routines collects here.',
     'superStage.member.files.emptyTitle': 'Nothing made yet',
     'superStage.member.files.emptyLong': 'Files, boards, pages, pictures and links {name} makes in its chat and routines collect here.',
