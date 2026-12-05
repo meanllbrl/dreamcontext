@@ -99,7 +99,10 @@ button.sc-star:focus-visible { outline: 2px solid var(--color-border-focus); out
   .sc-goal-src { align-items: flex-start; text-align: left; }
 }
 .sc-goal-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
-.sc-field { display: flex; flex-direction: column; gap: var(--space-1); }
+.sc-goal-lede { flex-basis: 100%; margin: 0; font-size: 12px; }
+.sc-field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; max-width: 100%; }
+/* A long Lab card title never pushes the select past its card (a narrow panel, the watch card). */
+.sc-field select { max-width: 100%; text-overflow: ellipsis; }
 .sc-field select, .sc-field input, .sc-crit-add input, .sc-note-form textarea {
   padding: var(--space-1) var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   background: var(--color-bg); color: var(--color-text); font: inherit; font-size: var(--font-size-sm);

@@ -213,6 +213,7 @@ describe('boardScopeArgs: the pinned scoped envelope', () => {
       'Bash(dreamcontext knowledge index:*)',
       'Bash(dreamcontext lab list:*)',
       'Bash(dreamcontext lab show:*)',
+      'Bash(dreamcontext agents insights list:*)',
       'Bash(dreamcontext whiteboard list:*)',
       'Bash(dreamcontext whiteboard show:*)',
       'Bash(dreamcontext whiteboard focus:*)',

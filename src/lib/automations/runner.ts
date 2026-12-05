@@ -109,6 +109,7 @@ import { buildMemberRulesBlock } from '../member-rules-block.js';
 import { memberScope } from '../agents/scope.js';
 import { RUN_APP_ENV, RUN_MEMBER_ENV, sessionMember } from '../agents/session-member.js';
 import { buildOwnerBlock, ownerCard } from '../agents/owner-block.js';
+import { buildWatchBlock, headlessCaps, NO_CAPS, type SessionCaps } from '../agents/watch-block.js';
 import { activeCriteria } from '../agents/scorecard.js';
 import { spawnScorecardJob, type SpawnScorecardFn } from '../agents/scorecard-judge.js';
 import {
@@ -781,6 +782,9 @@ export function composePrompt(
   /** The member's past work that matches this run's ask (uye-gecmis-is D8): a fenced RECORD, beside
    *  the history block. Absent or '' ⇒ the prompt is exactly what it was. */
   pastWork?: string | null,
+  /** What this run's envelope can run of the WHAT YOU WATCH block's commands (plan
+   *  uye-insight-izleme D8). Absent: none, so the block names no command. */
+  watchCaps?: SessionCaps | null,
 ): string {
   const parts = [
     buildPreamble(m, projectRoot, fireAt, outputPath, board?.scope ?? null, board?.scope ? null : board?.home ?? null), '', m.prompt.trim(),
@@ -819,6 +823,10 @@ export function composePrompt(
   // `learning` says: read at spawn, so a run always holds the current block. '' when empty.
   const owned = buildOwnerBlock({ projectRoot, member: m.agent || m.slug }, board?.nonce);
   if (owned) parts.push('', owned);
+  // What the member watches (plan uye-insight-izleme C4): its goal and Lab insights, cached values
+  // read at spawn. '' when nothing is bound and this run cannot bind.
+  const watched = buildWatchBlock({ projectRoot, member: m.agent || m.slug }, { caps: watchCaps ?? NO_CAPS, nonce: board?.nonce });
+  if (watched) parts.push('', watched);
   // The agent's recent history goes right under its pattern: both are notes, both lose to
   // everything approved above, and the owner's live message still comes after them.
   const historyAt = parts.length;
@@ -3348,6 +3356,14 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         && routineReachesPhone({ contextRoot, slug, agent: manifest.agent, reply: (manifest as AutomationManifest).reply ?? null, approvalHash: manifestHash(manifest as AutomationManifest), ...(home ? { home } : {}) }),
       gate?.kind === 'wake' ? gate.data : null,
       pastWork,
+      // D8: from the envelope this run really spawns with (its tool, light flag, board allowlist and
+      // the env the child gets, built from the same values as `runVars` below).
+      headlessCaps({
+        tool: runTool, light: opts.override?.light === true, allowedTools: scopeArgs,
+        argv: taskStep ? taskStep.permissionArgs : null,
+        childEnv: { ...process.env, ...(runMember ? { [RUN_MEMBER_ENV]: runMember } : {}), ...scopeVars, ...(taskStep ? taskStep.env : {}) },
+        contextRoot, member: manifest.agent || slug, home: opts.home,
+      }),
     );
 
     // Steps 7–12 — spawn (detached, own process group), wire the host, collect,

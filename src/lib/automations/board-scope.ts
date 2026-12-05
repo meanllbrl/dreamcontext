@@ -133,6 +133,8 @@ export const BOARD_AGENT_READ_VERBS = [
   'knowledge index',
   'lab list',
   'lab show',
+  // Read-only: what the member watches, re-read (plan uye-insight-izleme D8).
+  'agents insights list',
   'whiteboard list',
   'whiteboard show',
   // What the owner pointed at (ids, a box, an area): read-only, records no `show`.

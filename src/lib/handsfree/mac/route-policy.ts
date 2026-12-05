@@ -637,6 +637,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agents/:slug/scorecard/lessons/:id/undo': allow('he rates a run, or takes a lesson out of the prompt, from the phone as on the laptop'),
   'POST /api/agents/:slug/scorecard/criteria': deny(SCORECARD_SETUP),
   'POST /api/agents/:slug/scorecard/goal': deny(SCORECARD_SETUP),
+  'POST /api/agents/:slug/scorecard/watch': deny(SCORECARD_SETUP),
   'POST /api/agents/:slug/scorecard/lessons/:id/use': deny(SCORECARD_SETUP),
   'POST /api/agents/:slug/scorecard/verdict': deny(SCORECARD_SETUP),
   'POST /api/agents/:slug/scorecard/fresh': deny(SCORECARD_SETUP),

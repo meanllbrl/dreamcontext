@@ -44,6 +44,7 @@ import { pendingInboxCount } from '../../lib/federation-inbox.js';
 import { listPending } from '../../lib/peer-mail.js';
 import { buildRoadmapModel, type RoadmapObjective } from '../../lib/roadmap-model.js';
 import { listInsights, readCache } from '../../lib/lab/store.js';
+import { insightFreshness, type Freshness } from '../../lib/lab/freshness.js';
 import { listTheses } from '../../lib/theses/store.js';
 import type { ThesisManifest } from '../../lib/theses/types.js';
 import { readPeerSummaryCache } from '../../lib/federation-peer-summary.js';
@@ -1015,7 +1016,7 @@ function renderObjectivesSection(root: string): { full: string; demotions: strin
 }
 
 /** How much one insight's cache can be trusted, for the snapshot's split. */
-type InsightFreshness = 'fresh' | 'stale' | 'never';
+type InsightFreshness = Freshness;
 
 /** A demo insight ships with the template: its slug or its title says so. */
 function isDemoInsight(slug: string, title: string): boolean {
@@ -1027,15 +1028,9 @@ function insightSnapshotLine(root: string, slug: string, title: string, group: s
   const cache = readCache(root, slug);
   const latest = cache?.latest !== null && cache?.latest !== undefined ? String(cache.latest) : 'no data yet';
   const unitStr = unit ? ` ${unit}` : '';
-  let staleness = 'never synced';
-  let freshness: InsightFreshness = 'never';
-  if (cache?.fetchedAt) {
-    const ageMin = (Date.now() - Date.parse(cache.fetchedAt)) / 60_000;
-    if (Number.isFinite(ageMin)) {
-      freshness = ageMin >= ttlMinutes ? 'stale' : 'fresh';
-      staleness = freshness === 'stale' ? `stale (${Math.round(ageMin / 60)}h old)` : 'fresh';
-    }
-  }
+  // The one freshness rule the member's WHAT YOU WATCH block shares (lab/freshness.ts).
+  const { freshness, ageMin } = insightFreshness(cache, ttlMinutes);
+  const staleness = freshness === 'never' ? 'never synced' : freshness === 'stale' ? `stale (${Math.round((ageMin ?? 0) / 60)}h old)` : 'fresh';
   const errBadge = cache?.error ? ' — ⚠ last sync failed' : '';
   const groupStr = group ? ` [${group}]` : '';
   return { line: `- ${title}${groupStr}: ${latest}${unitStr} · ${staleness}${errBadge}`, freshness };

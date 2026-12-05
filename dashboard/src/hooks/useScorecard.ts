@@ -47,6 +47,8 @@ export type ScorecardWrite =
   | { kind: 'use'; id: string }
   | { kind: 'goal'; insight: string; target: number; baseline?: number | null }
   | { kind: 'goalClear' }
+  /** Watch or stop watching one insight (plan uye-insight-izleme C7); `project` names another project's binding. */
+  | { kind: 'watch'; insight: string; op: 'add' | 'remove'; project?: string }
   | { kind: 'check'; run: string }
   | { kind: 'draft'; run: string; slot?: string }
   | { kind: 'fresh' };
@@ -67,6 +69,7 @@ export function useScorecardWrite(slug: string) {
         case 'use': return api.post(`${base}/lessons/${encodeURIComponent(w.id)}/use`, {});
         case 'goal': return api.post(`${base}/goal`, { insight: w.insight, target: w.target, ...(w.baseline !== undefined && w.baseline !== null ? { baseline: w.baseline } : {}) });
         case 'goalClear': return api.post(`${base}/goal`, { clear: true });
+        case 'watch': return api.post(`${base}/watch`, { insight: w.insight, op: w.op, ...(w.project ? { project: w.project } : {}) });
         case 'check': return api.post(`${base}/check`, { run: w.run });
         case 'draft': return api.post(`${base}/draft`, { run: w.run, ...(w.slot ? { slot: w.slot } : {}) });
         case 'fresh': return api.post(`${base}/fresh`, {});

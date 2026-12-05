@@ -96,6 +96,38 @@
       "args": []
     },
     {
+      "path": "agents insights",
+      "desc": "The Lab insights a member watches: their cached values reach every wake of it",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "agents insights add",
+      "desc": "Watch one of this project's Lab insights (create it first with `dreamcontext lab create`). From an agent session: only yourself",
+      "args": [
+        "<member>",
+        "<insight>"
+      ]
+    },
+    {
+      "path": "agents insights list",
+      "desc": "Its main goal and the insights it watches, with their cached values and sync times",
+      "args": [
+        "<member>"
+      ]
+    },
+    {
+      "path": "agents insights remove",
+      "desc": "Stop watching one. From an agent session: only one you added yourself",
+      "args": [
+        "<member>",
+        "<insight>"
+      ],
+      "valueFlags": [
+        "--project"
+      ]
+    },
+    {
       "path": "agents list",
       "desc": "List every agent, with whether it may chat and whether it may run on this machine",
       "args": []

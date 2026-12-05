@@ -88,6 +88,7 @@ import { renderPastWork, selectViaServer } from '../../lib/agents/work-index.js'
 import { HOOK_OUTPUT_MAX_CHARS } from '../../lib/snapshot-budget.js';
 import { stripSuperToolsBlocks } from '../../lib/super/tools-block.js';
 import { stripOwnerBlocks } from '../../lib/agents/owner-block.js';
+import { stripWatchBlocks } from '../../lib/agents/watch-block.js';
 import { stripSuperModelsBlocks } from '../../lib/super/models-block.js';
 import { buildCorpusCached, loadSkillDocsCached } from '../../lib/recall-corpus-cache.js';
 import {
@@ -3857,7 +3858,7 @@ export function registerHookCommand(program: Command): void {
       // line is what stops the agent recomputing what an installed app already answers.
       if (!isBackgroundAutoSleep()) {
         try {
-          const prompt = stripSuperModelsBlocks(stripOwnerBlocks(stripSuperToolsBlocks(stripSuperTeamBlocks(String((input as Record<string, unknown>).prompt ?? '')))));
+          const prompt = stripSuperModelsBlocks(stripWatchBlocks(stripOwnerBlocks(stripSuperToolsBlocks(stripSuperTeamBlocks(String((input as Record<string, unknown>).prompt ?? ''))))));
           const block = appToolsBlock(prompt, root, homedir());
           if (block) console.log(block);
         } catch (appErr) {

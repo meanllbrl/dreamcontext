@@ -12,11 +12,12 @@ import {
   sanitizeAutomationPrompt,
 } from '../automations/runner.js';
 import { AGENT_BOARD_ENV, AGENT_CHAT_ENV, AGENT_SELF_ENV, DEFAULT_AGENT_AUTONOMY, memberLevel, type AgentAutonomy, type MemberLevel, type AutomationManifest } from '../automations/types.js';
-import { levelBrief, levelChatMode, levelPermissionArgs } from '../agents/permission.js';
+import { levelBrief, levelChatMode, levelPermissionArgs, narrowerMode } from '../agents/permission.js';
 import { resolveWhiteboardPath } from './store.js';
 import { buildRecentHistoryBlock, HISTORY_MAX_BYTES } from '../automations/history.js';
 import { isValidWhiteboardSlug } from './validate.js';
 import { buildOwnerBlock, ownerBriefingSection, type OwnerRef } from '../agents/owner-block.js';
+import { buildWatchBlock, NO_CAPS, sessionCaps, watchBriefingSection, type SessionCaps } from '../agents/watch-block.js';
 import type { SurfaceSpec } from '../agent-runtime/index.js';
 
 /**
@@ -61,11 +62,13 @@ export function parseCardRef(agent: unknown, board: unknown): CardRef | null {
  * is and where it is talking, its scope, its approved instructions, then its notes (marked as
  * notes) and the learning directive last.
  */
-export function cardChatBriefing(m: AutomationManifest, board: string, scope: BoardScope | null, home: BoardScope | null = null, owner?: OwnerRef | null): string {
+export function cardChatBriefing(m: AutomationManifest, board: string, scope: BoardScope | null, home: BoardScope | null = null, owner?: OwnerRef | null, watchCaps?: SessionCaps | null): string {
   const soul = buildSoulBlock(m);
   const pattern = buildPatternBlock(m);
   // The owner's lines and lessons under their fingerprinted header (plan uye-karnesi D9).
   const owned = ownerBriefingSection(buildOwnerBlock(owner, null));
+  // What it watches, under its own fingerprinted header (plan uye-insight-izleme D6).
+  const watched = owner ? watchBriefingSection(buildWatchBlock(owner, { caps: watchCaps ?? NO_CAPS, nonce: null })) : '';
   const learning = buildTurnLearningDirective(m);
   return [
     'WHITEBOARD CARD CONVERSATION',
@@ -86,6 +89,7 @@ export function cardChatBriefing(m: AutomationManifest, board: string, scope: Bo
     ...(soul ? ['', soul] : []),
     ...(pattern ? ['', pattern] : []),
     ...(owned ? ['', owned] : []),
+    ...(watched ? ['', watched] : []),
     ...(learning ? ['', learning] : []),
   ].join('\n');
 }
@@ -114,10 +118,20 @@ export type CardChatPrep =
      */
     surfaceSpec?: Omit<SurfaceSpec, 'cwd' | 'projectRoot'> | null;
     env: Record<string, string>;
+    /** What this conversation's envelope can run of the WHAT YOU WATCH block's commands (D8): the
+     *  briefing was written with them, and the per-message block uses the same. */
+    watchCaps: SessionCaps;
     /** Removes the scratch folder a scoped session was given. Idempotent. */
     dispose: () => void;
   }
   | { ok: false; reason: string };
+
+/** What the chat layer knows of the session before the envelope is read (D8): its engine, and the
+ *  pane's own mode for a card (a Chat tab agent runs at its level, so it needs none). */
+export interface WatchEnvelope {
+  engine?: string;
+  paneMode?: string | null;
+}
 
 /**
  * The envelope both conversations share once the agent is read: its approval checked for the
@@ -134,8 +148,9 @@ function prepareEnvelope(
   contextRoot: string,
   target: AutomationManifest,
   cardEnv: (scope: BoardScope | null) => Record<string, string>,
-  briefing: (m: AutomationManifest, scope: BoardScope | null, homeView: BoardScope | null) => string,
+  briefing: (m: AutomationManifest, scope: BoardScope | null, homeView: BoardScope | null, caps: SessionCaps) => string,
   home?: string,
+  watch: WatchEnvelope = {},
 ): CardChatPrep {
   // A change waiting for the owner's card does not stop the conversation: it is built from the
   // last approved text (`approvedTarget`, owner 2026-11-08). Idempotent for an approved target.
@@ -147,26 +162,38 @@ function prepareEnvelope(
   // Every conversation with an agent is marked, scoped or not: an owner-only CLI verb (autonomy,
   // filing approval, assigning work) refuses it as it refuses a run (`insideAgentRun`).
   const marked = (scope: BoardScope | null): Record<string, string> => ({ [AGENT_CHAT_ENV]: target.slug, ...cardEnv(scope) });
+  // D8: the caps of the envelope this conversation spawns with, over the env the child inherits.
+  const capsOf = (env: Record<string, string>, allowedTools: string[] | null, mode: string): SessionCaps => sessionCaps({
+    engine: watch.engine ?? 'claude', mode, light: false, allowedTools,
+    childEnv: { ...process.env, ...env }, contextRoot, member: target.slug, unattended: false, ...(home ? { home } : {}),
+  });
   if (!scoped.scope) {
     // A home board that does not limit: shown with every message, never a permission.
     const homeView: BoardScope | null = scoped.homeBoard ? { board: scoped.homeBoard, self: target.slug } : null;
+    const env = { ...marked(homeView), ...(homeView ? { [CARD_HOME_ENV]: homeView.board } : {}) };
+    // A card runs at the narrower of the pane and its level; a Chat tab agent at its level.
+    const caps = capsOf(env, null, watch.paneMode ? narrowerMode(watch.paneMode, levelMode) : levelMode);
     return {
-      ok: true, manifest, briefing: briefing(manifest, null, homeView), permissionArgs: null, levelArgs: null, levelMode,
+      ok: true, manifest, briefing: briefing(manifest, null, homeView, caps), permissionArgs: null, levelArgs: null, levelMode,
       extraArgs: homeView ? ['--disallowedTools', ...OPEN_BOARD_READ_DENIES] : [],
       surfaceSpec: null,
-      env: { ...marked(homeView), ...(homeView ? { [CARD_HOME_ENV]: homeView.board } : {}) },
+      env,
+      watchCaps: caps,
       dispose: () => {},
     };
   }
   const prepared = prepareScopePaths(contextRoot, scoped.scope);
   if (!prepared.ok) return { ok: false, reason: `could not limit it to its board: ${prepared.reason}` };
+  // The owner is in this conversation: a step outside the board reaches him as a permission
+  // card (`default`), never a silent `dontAsk` denial (owner 2026-11-09). Same allow/deny lists.
+  const permissionArgs = boardScopeArgs(scoped.scope, prepared.paths, 'default');
+  const env = { ...marked(scoped.scope), ...scopeEnv(scoped.scope, prepared.paths) };
+  const caps = capsOf(env, permissionArgs, 'default');
   return {
     ok: true,
     manifest,
-    briefing: briefing(manifest, scoped.scope, null),
-    // The owner is in this conversation: a step outside the board reaches him as a permission
-    // card (`default`), never a silent `dontAsk` denial (owner 2026-11-09). Same allow/deny lists.
-    permissionArgs: boardScopeArgs(scoped.scope, prepared.paths, 'default'),
+    briefing: briefing(manifest, scoped.scope, null, caps),
+    permissionArgs,
     levelArgs: null,
     levelMode,
     extraArgs: [],
@@ -178,7 +205,8 @@ function prepareEnvelope(
         outputSelf: prepared.paths.outputSelf, scratch: prepared.paths.scratch, home: prepared.paths.userHome,
       },
     },
-    env: { ...marked(scoped.scope), ...scopeEnv(scoped.scope, prepared.paths) },
+    env,
+    watchCaps: caps,
     dispose: prepared.paths.dispose,
   };
 }
@@ -187,7 +215,7 @@ function prepareEnvelope(
  * Decide one card session's envelope right before its spawn: the manifest read from disk, its
  * approval checked, the board resolved, and for a home-board agent the run's own scope.
  */
-export function prepareCardChat(contextRoot: string, card: CardRef, home?: string): CardChatPrep {
+export function prepareCardChat(contextRoot: string, card: CardRef, home?: string, watch: WatchEnvelope = {}): CardChatPrep {
   const target = getRunTarget(contextRoot, card.agent, 'agent');
   if (!target) return { ok: false, reason: `no agent named "${card.agent}" in this project` };
   try {
@@ -199,8 +227,10 @@ export function prepareCardChat(contextRoot: string, card: CardRef, home?: strin
   return prepareEnvelope(
     contextRoot, target, () => cardEnv,
     // The home view counts only on the agent's OWN board: on another board it is a visitor there.
-    (m, scope, homeView) => cardChatBriefing(m, card.board, scope, homeView?.board === card.board ? homeView : null, { projectRoot: dirname(contextRoot), member: card.agent, home }),
+    (m, scope, homeView, caps) => cardChatBriefing(m, card.board, scope, homeView?.board === card.board ? homeView : null, { projectRoot: dirname(contextRoot), member: card.agent, home }, caps),
     home,
+    // A card with no pane mode named runs at most `auto` (the pane's default).
+    { engine: watch.engine, paneMode: watch.paneMode ?? 'auto' },
   );
 }
 
@@ -218,10 +248,11 @@ export function parseChatAgent(agent: unknown): string | null {
 }
 
 /** An agent's system-prompt append in a Chat tab. Same order as the card's, for the same reason. */
-export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | null, recent: string = '', home: BoardScope | null = null, owner?: OwnerRef | null, rules: string = ''): string {
+export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | null, recent: string = '', home: BoardScope | null = null, owner?: OwnerRef | null, rules: string = '', watchCaps?: SessionCaps | null): string {
   const soul = buildSoulBlock(m);
   const pattern = buildPatternBlock(m);
   const owned = ownerBriefingSection(buildOwnerBlock(owner, null));
+  const watched = owner ? watchBriefingSection(buildWatchBlock(owner, { caps: watchCaps ?? NO_CAPS, nonce: null })) : '';
   const learning = buildTurnLearningDirective(m);
   return [
     'AGENT CONVERSATION',
@@ -260,6 +291,7 @@ export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | nul
     ...(rules ? ['', rules] : []),
     ...(pattern ? ['', pattern] : []),
     ...(owned ? ['', owned] : []),
+    ...(watched ? ['', watched] : []),
     ...(learning ? ['', learning] : []),
     ...(recent ? ['', recent] : []),
   ].join('\n');
@@ -338,7 +370,7 @@ export function prepareAgentChat(
   contextRoot: string,
   slug: string,
   home?: string,
-  opts: { excludeSession?: string | null } = {},
+  opts: { excludeSession?: string | null; engine?: string } = {},
 ): CardChatPrep {
   const raw = getRunTarget(contextRoot, slug, 'agent');
   if (!raw) return { ok: false, reason: `no agent named "${slug}" in this project` };
@@ -348,8 +380,9 @@ export function prepareAgentChat(
     contextRoot,
     target,
     (scope): Record<string, string> => (scope ? { [CARD_AGENT_ENV]: slug, [CARD_BOARD_ENV]: scope.board } : {}),
-    (m, scope, homeView) => agentChatBriefing(m, scope, agentRecentBlock(contextRoot, slug, opts.excludeSession ?? null), homeView, { projectRoot: dirname(contextRoot), member: slug, home }, buildMemberRulesBlock(contextRoot, slug, home)),
+    (m, scope, homeView, caps) => agentChatBriefing(m, scope, agentRecentBlock(contextRoot, slug, opts.excludeSession ?? null), homeView, { projectRoot: dirname(contextRoot), member: slug, home }, buildMemberRulesBlock(contextRoot, slug, home), caps),
     home,
+    { engine: opts.engine },
   );
   // The level decides the mode, on the server, from the approved manifest: the pane's own
   // Auto/Bypass switch never reaches an agent's conversation. A home-board agent keeps its

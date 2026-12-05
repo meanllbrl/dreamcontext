@@ -6,6 +6,11 @@ import { buildPatternBlock, buildSoulBlock, buildTurnLearningDirective, sanitize
 import { nameOf, summaryOf } from '../agents/agent-summary.js';
 import type { AutomationManifest } from './types.js';
 import { buildOwnerBlock, type OwnerRef } from '../agents/owner-block.js';
+import { buildWatchBlock, type SessionCaps } from '../agents/watch-block.js';
+
+/** A sub-agent runs inside the calling Claude chat (D8): it may read, never bind (the session is
+ *  the caller, not the member), and a sync is the caller's call, so it reports a stale one. */
+export const SUBAGENT_WATCH_CAPS: SessionCaps = Object.freeze({ read: true, sync: false, bind: false });
 
 /**
  * THE PROJECT'S AGENTS AS SUB-AGENTS OF A CHAT (owner, 2026-10-07: "the Claude I talk to should
@@ -51,6 +56,8 @@ export function subagentPrompt(m: AutomationManifest, owner?: OwnerRef | null): 
   // The owner's lines and lessons as they stand at THIS calling tab's spawn (plan uye-karnesi D9:
   // the owner's accepted delay). No fingerprinted header: that belongs to the member's own chats.
   const owned = buildOwnerBlock(owner, null);
+  // What it watches, as it stood at this tab's spawn (the same accepted delay); no header either.
+  const watched = owner ? buildWatchBlock(owner, { caps: SUBAGENT_WATCH_CAPS, nonce: null }) : '';
   const learning = buildTurnLearningDirective(m);
   return [
     `You are "${nameOf(m)}" (the dreamcontext agent \`${m.slug}\`), called as a sub-agent by the owner's Claude in a dreamcontext Chat tab.`,
@@ -67,6 +74,7 @@ export function subagentPrompt(m: AutomationManifest, owner?: OwnerRef | null): 
     ...(soul ? ['', soul] : []),
     ...(pattern ? ['', pattern] : []),
     ...(owned ? ['', owned] : []),
+    ...(watched ? ['', watched] : []),
     ...(learning ? ['', learning] : []),
   ].join('\n');
 }

@@ -1,0 +1,59 @@
+/* What a member also watches (plan uye-insight-izleme C9, owner layout A): its own card under the
+   goal card. Tokens only, 4px grid. */
+.member-watch-card {
+  margin: 0 var(--space-2) var(--space-4); padding: var(--space-3) var(--space-4); background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border); border-radius: var(--radius-lg); display: flex; flex-direction: column; min-width: 0;
+}
+.member-watch-card--band { padding: var(--space-3); gap: var(--space-2); }
+.mw-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
+.mw-title { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-text-secondary); }
+.mw-add { font-size: 13px; }
+.mw-hint { margin: var(--space-1) 0 0; font-size: 12px; }
+
+.mw-rows { list-style: none; margin: 0; padding: 0; }
+.mw-row { padding: var(--space-2) 0; min-width: 0; }
+.mw-row + .mw-row { border-top: 1px solid var(--color-border); }
+.mw-line { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); min-width: 0; }
+.mw-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-size: var(--font-size-sm); }
+.mw-right { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); }
+.mw-spark { display: inline-flex; }
+.mw-value { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text); font-size: var(--font-size-sm); }
+.mw-value--none { font-weight: 400; color: var(--color-text-tertiary); font-size: 13px; }
+.mw-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: 2px; font-size: 12px; color: var(--color-text-tertiary); }
+.mw-sub.is-stale { color: var(--color-warning-ink, var(--color-warning)); }
+.mw-sub.is-failed { color: var(--color-error-ink, var(--color-error)); }
+.mw-sub .mcb-link { font-size: 12px; }
+.mw-chip { border-radius: var(--radius-full); padding: 0 var(--space-2); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 20px; }
+.mw-refresh-error { color: var(--color-error-ink, var(--color-error)); }
+
+.mw-menu-anchor { position: relative; display: inline-flex; }
+.mw-more {
+  min-width: 28px; min-height: 28px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--color-text-tertiary); font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
+}
+.mw-more:hover, .mw-more[aria-expanded='true'] { background: var(--color-bg-tertiary); color: var(--color-text); }
+.mw-menu {
+  position: absolute; right: 0; top: calc(100% + var(--space-1)); z-index: 20; min-width: 200px; display: flex; flex-direction: column;
+  padding: var(--space-1); background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-md);
+}
+.mw-menu button {
+  text-align: left; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--color-text); font: inherit; font-size: var(--font-size-sm); cursor: pointer;
+}
+.mw-menu button:hover { background: var(--color-bg-tertiary); }
+.mw-menu button.is-danger { color: var(--color-error-ink, var(--color-error)); }
+
+.mw-picker { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0; }
+.mw-search {
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-bg); color: var(--color-text); font: inherit; font-size: var(--font-size-sm);
+}
+.mw-pick-rows { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.mw-pick { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; }
+.mw-pick + .mw-pick { border-top: 1px solid var(--color-border); }
+.mw-pick-name { display: flex; flex-direction: column; min-width: 0; }
+.mw-pick-val { font-size: 12px; }
+.mw-pick-goal { min-width: 80px; text-align: right; }
+
+/* The phone reads only: 44px rows. */
+.member-watch-card[data-phone='true'] .mw-row { min-height: 44px; }

@@ -80,7 +80,12 @@ export interface ScorecardData {
   ownerBlockChars: number;
   blockWarnChars: number;
   goal: ScoreGoal | null;
-  candidates: Array<{ slug: string; title: string; latest: number; unit: string | null }>;
+  /** Every insight of this project (D16): `numeric` ones can be the main goal, any can be watched. */
+  candidates: WatchCandidate[];
+  /** The goal as the watch view reads it (plan uye-insight-izleme C7); absent on an older server. */
+  goalRow?: (WatchFactsData & { insight: string; project: WatchProject }) | ({ insight: string; project: WatchProject; here: false; title: string }) | null;
+  /** What the member watches besides its goal, in the order they were bound. */
+  watch?: WatchRowData[];
   phone: boolean;
   damaged?: string;
   /** W3 C9: runs that ask to be rated right now ("N to rate"), counted on the server. */
@@ -89,6 +94,36 @@ export interface ScorecardData {
   prefix?: string;
   /** The member's chat replies of the last two weeks (first page only), newest first. */
   replies?: ScoreReply[];
+}
+
+// ─── What the member watches (plan uye-insight-izleme C2/C9): MIRROR of scorecard-ops `WatchRow` ──
+
+export interface WatchCandidate { slug: string; title: string; latest: number | null; unit: string | null; numeric: boolean }
+export interface WatchProject { key: string; vault: string; name: string }
+export interface WatchFactsData {
+  here: true; gone: boolean; title: string; numeric: boolean; latest: number | null; unit: string | null;
+  fetchedAt: string | null; freshness: 'fresh' | 'stale' | 'never'; ttlMinutes: number;
+  error: string | null; errorAt: string | null; points: ScorePoint[];
+}
+interface WatchBase { insight: string; project: WatchProject; title: string; by: 'owner' | 'member'; at: string }
+export type WatchRowData = (WatchBase & WatchFactsData) | (WatchBase & { here: false });
+
+export type WatchRowState = 'fresh' | 'stale' | 'never' | 'failed' | 'gone' | 'elsewhere';
+
+/** The one state a watched row is drawn in: elsewhere and gone first, then a failed last sync, then
+ *  the Lab's own freshness. Whether it has a single number is separate (`numeric`). */
+export function watchRowState(row: WatchRowData): WatchRowState {
+  if (!row.here) return 'elsewhere';
+  if (row.gone) return 'gone';
+  if (row.error) return 'failed';
+  return row.freshness;
+}
+
+/** The picker's rows: this project's insights that are neither the goal nor already watched. */
+export function watchPickable(candidates: readonly WatchCandidate[], goal: { insight: string; here: boolean } | null, watch: readonly WatchRowData[]): WatchCandidate[] {
+  const taken = new Set(watch.filter((w) => w.here).map((w) => w.insight));
+  if (goal?.here) taken.add(goal.insight);
+  return candidates.filter((c) => !taken.has(c.slug));
 }
 
 // ─── Rating requests (W3 E2): MIRROR of src/lib/agents/scorecard.ts, held equal by a drift test ──
