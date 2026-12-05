@@ -98,7 +98,7 @@ interface EditorProps {
 const TWO_ROW_CANVAS_PX = 1100;
 /** The comments column (direction A): its width, and the board below which it floats instead. */
 const COMMENTS_COLUMN_PX = 344;
-const COMMENTS_MIN_BOARD_PX = 480;
+const COMMENTS_MIN_BOARD_PX = 400;
 
 // ── one board, full-bleed ────────────────────────────────────────────────────────────────────
 
@@ -128,7 +128,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
   const canvasBox = useCanvasBox(canvasEl);
   // The comments column (direction A): a slot beside the canvas that pushes it while open; the
-  // board keeps at least 480 px (a narrow window still gets a fixed place, so nothing overlaps),
+  // board keeps at least 400 px (a narrow window still gets a fixed place, so nothing overlaps),
   // else the panel floats over it as before.
   const [commentsDockEl, setCommentsDockEl] = useState<HTMLDivElement | null>(null);
   const [commentsDocked, setCommentsDocked] = useState(false);
@@ -136,6 +136,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const bodyBox = useCanvasBox(bodyEl);
   const commentsRoom = !compact && !!bodyBox && bodyBox.width >= COMMENTS_MIN_BOARD_PX + COMMENTS_COLUMN_PX;
   useRightColumn(commentsRoom && commentsDocked ? commentsDockEl : null);
+  useToolbarFit(canvasEl, canvasBox?.width ?? 0, commentsRoom && commentsDocked);
   // The save state and the Sync button ride Excalidraw's top-right row while it fits the
   // canvas, else their own corner group under it (useTopRowFit decides, and re-measures on every
   // width change of the row or its controls).
@@ -309,6 +310,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 runner={runner}
                 chatConv={compact ? chatConv : undefined}
                 ownWindow={ownWindow}
+                besideColumn={commentsRoom && commentsDocked && !presence?.dockOpen}
               />
             )}
           </div>
@@ -317,6 +319,30 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
       </div>
     </div>
   );
+}
+
+/**
+ * The comments column narrows the board: Excalidraw's toolbar (a fixed ~650 px) would run past
+ * the board's edges and under the column. While the column is open it is scaled down to fit the
+ * board (`--wbp-tool-zoom`), tools and their menus intact; closed, it is its own size again.
+ */
+function useToolbarFit(canvas: HTMLElement | null, width: number, on: boolean) {
+  useLayoutEffect(() => {
+    if (!canvas) return undefined;
+    const fit = () => {
+      const bar = canvas.querySelector<HTMLElement>('.App-toolbar');
+      if (!on || !bar || width <= 0) { canvas.style.removeProperty('--wbp-tool-zoom'); return; }
+      const zoom = parseFloat(getComputedStyle(bar).zoom || '1') || 1;
+      const natural = bar.getBoundingClientRect().width / zoom;
+      const scale = natural > 0 ? Math.min(1, (width - 24) / natural) : 1;
+      if (scale < 1) canvas.style.setProperty('--wbp-tool-zoom', scale.toFixed(3));
+      else canvas.style.removeProperty('--wbp-tool-zoom');
+    };
+    fit();
+    // The toolbar mounts with the lazy canvas: read again once it is there.
+    const id = window.setTimeout(fit, 600);
+    return () => { window.clearTimeout(id); canvas.style.removeProperty('--wbp-tool-zoom'); };
+  }, [canvas, width, on]);
 }
 
 /**

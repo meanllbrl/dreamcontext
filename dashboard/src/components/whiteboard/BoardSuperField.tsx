@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Key
 import { useI18n } from '../../context/I18nContext';
 import { publishFieldBox, useSuperPresence } from '../../lib/superPageBridge';
 import { selectionUnitIds, type DropElement, type SelectionRef } from './agentDrop';
-import { composeFieldMessage, fieldLayout, selectionSendable, type CanvasBox } from './superFieldLogic';
+import { composeFieldMessage, fieldLayout, PILL_BESIDE_PX, selectionSendable, type CanvasBox } from './superFieldLogic';
 import {
   effectiveMode, quickReady, readFieldMember, readFieldMode, readQuickModel, writeFieldMember, writeFieldMode,
   writeQuickModel, type FieldMode, type QuickModel, type QuickTool, type Region,
@@ -60,10 +60,13 @@ const storage = (): Storage | null => { try { return window.localStorage; } catc
 /** Shown in a queued row: each element block as its label, the words as written. */
 const heldDisplay = askLabel;
 
-export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner, chatConv, ownWindow = false }: {
+export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner, chatConv, ownWindow = false, besideColumn = false }: {
   bus: EventTarget;
   /** The board runs in its own window (PresentWindow): members are reached from the main window only. */
   ownWindow?: boolean;
+  /** The comments column is open on the canvas's right (direction A): the Super pill sits beside
+   *  the field in the bottom row, so the field leaves it room. */
+  besideColumn?: boolean;
   /** The canvas's measured box (the page measures it once for its controls and this field). */
   canvas: CanvasBox | null;
   board: string;
@@ -151,7 +154,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
     requestAnimationFrame(() => focusRef.current?.focus());
   }, [seed?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Where the box sits: one rule for every canvas width, with the dock window open or not.
-  const layout = fieldLayout(canvas, !!presence?.dockOpen);
+  const layout = fieldLayout(canvas, !!presence?.dockOpen, besideColumn && presence?.on ? PILL_BESIDE_PX : 0);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   // Excalidraw's "Scroll back to content" button sits bottom-centre too: lifted above the box.
   useEffect(() => {

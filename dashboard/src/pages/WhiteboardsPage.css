@@ -440,3 +440,8 @@
   background: var(--color-bg-primary);
 }
 .wbp-comments-col--on > .wbc-dock { flex: 1; min-width: 0; }
+/* With the column open the board is narrower: "Library" drops to its icon so the toolbar and
+   Share fit side by side. */
+.wbp-body:has(> .wbp-comments-col--on) .excalidraw .sidebar-trigger__label { display: none; }
+/* The toolbar scaled to the board while the column is open (useToolbarFit). */
+.wbp-canvas .wb-canvas-wrap .App-toolbar { zoom: var(--wbp-tool-zoom, 1); }

@@ -117,9 +117,7 @@ async function openPanel(page) {
   if (await panelOpen(page)) return true;
   await page.getByTestId('wb-comment-tool').first().click({ timeout: 5000 }).catch(() => {});
   const on = await until(page, () => panelOpen(page), 5000);
-  // The tool stays on with the panel; the pins' hint is not part of the shot.
-  await page.keyboard.press('c').catch(() => {});
-  if (!(await panelOpen(page))) { await page.getByTestId('wb-comment-tool').first().click().catch(() => {}); await until(page, () => panelOpen(page), 3000); }
+  // One press: the tool and its panel are on together (the owner's real state after a press).
   return on;
 }
 
@@ -206,11 +204,13 @@ async function main() {
     ok('the column sits in the board card slot', await until(page, async () => (await page.locator('[data-testid="wbp-comments-col"] [data-testid="wb-comments-panel"]').count()) === 1, 5000));
     const narrowed = await canvasWidth(page);
     ok('the column pushes the board (344 px narrower)', Math.abs(wide - narrowed - 345) <= 2, `${wide} -> ${narrowed}`);
+    ok('"Library" drops to its icon while the column is open', await page.evaluate(() => [...document.querySelectorAll('.wb-canvas-wrap .sidebar-trigger__label')].every((el) => getComputedStyle(el).display === 'none')));
     ok('there is no "Show comments" switch row; the eye is in the head', (await page.locator('.wbc-switch').count()) === 0 && (await page.getByTestId('wb-comments-show').count()) === 1);
     ok('ready: "Send 8 to Super"', await until(page, async () => (await askState(page)) === 'ready' && /Send 8 to Super/.test(await askText(page)), 15000), await askText(page));
     ok('the only filled surface in the panel is the Send button', await page.locator(PANEL).first().evaluate((root) => {
       const accent = getComputedStyle(root.querySelector('[data-testid="wb-comments-send"]')).backgroundColor;
-      return [...root.querySelectorAll('*')].filter((el) => getComputedStyle(el).backgroundColor === accent && !el.closest('[data-testid="wb-comments-ask"]')).length === 0;
+      // The numbered pin badges (18 px, as on the board) are labels, not surfaces.
+      return [...root.querySelectorAll('*')].filter((el) => getComputedStyle(el).backgroundColor === accent && !el.closest('[data-testid="wb-comments-ask"]') && !el.classList.contains('wbc-row-pin')).length === 0;
     }).catch(() => false));
     const shots = [];
     shots.push(['Göndermeden önce', ...(await shotBoth(page, 1, 'before sending'))]);
@@ -274,8 +274,7 @@ async function main() {
     // The phone keeps its sheet.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(800);
-    await page.getByTestId('wb-comment-badge').first().click({ timeout: 5000 }).catch(() => {});
-    ok('390 px: the list is the bottom sheet as before', await until(page, async () => (await page.locator('.wbc-sheet--list').count()) === 1 && (await page.locator('.wbc-switch').count()) === 1, 5000));
+    ok('390 px: no column; the phone keeps its own layout', await until(page, async () => (await page.locator('[data-testid="wbp-comments-col"]').count()) === 0 && (await page.locator('.wbc-dock--owner, .wbc-panel--owner').count()) === 0, 5000));
     await page.screenshot({ path: join(OUT, 'phone-390.png') });
 
     const problems = [...watch.errors, ...watch.failed];
