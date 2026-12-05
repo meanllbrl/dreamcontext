@@ -1513,6 +1513,10 @@ export function readSuperDigest(v: unknown): SuperDigestWire | null {
         id: p.id, section: p.section, text: p.text, at: p.at,
         ...(typeof p.for === 'string' && p.for ? { for: p.for } : {}),
         ...(p.by === 'auto' || p.by === 'owner' ? { by: p.by } : {}),
+        // The five statuses and the day (phone agenda B): a Now line's stage, its birth day, his own line.
+        ...(typeof p.bornAt === 'number' && Number.isFinite(p.bornAt) ? { bornAt: p.bornAt } : {}),
+        ...(oneOf(PAD_STAGES, p.stage) ? { stage: p.stage } : {}),
+        ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
         ...(refs ? { refs } : {}),
       };
     }),

@@ -27,7 +27,7 @@ import type { SuperState } from './types.js';
  */
 
 /** Container kinds whose ref is a slug or a project-relative path. */
-const PATH_KINDS = new Set(['image', 'task', 'knowledge', 'insight', 'whiteboard', 'board']);
+const PATH_KINDS = new Set(['image', 'pdf', 'video', 'task', 'knowledge', 'insight', 'whiteboard', 'board']);
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 /** A project-relative ref: not absolute, no `..`, no home, no scheme or drive, no backslash. */
@@ -118,8 +118,12 @@ function remoteContainer(c: SuperState['containers'][number], tunnelHost: string
     case 'member':
       // A member's own card (plan r4 K7): its sub-type only, nothing else rides.
       return { ...base, ref: c.ref };
-    case 'web':
-      return { ...base, ...remoteWeb(c.ref, tunnelHost) };
+    case 'web': {
+      // A page the Super presented from the project (`present plan.html`): a project-relative
+      // file the remote screen reads through its own file route, like a picture (phone stage B).
+      const file = relativeRef(c.ref);
+      return file ? { ...base, ref: file } : { ...base, ...remoteWeb(c.ref, tunnelHost) };
+    }
     case 'browser':
       return { ...base, blocked: 'mac_only' };
     default: {

@@ -431,6 +431,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agent/super-stage/layout': allow(`${STAGE}: an allowlist of arranging keys (no close, group or Others)`),
   'POST /api/agent/super-stage/seen': allow(`${STAGE}: the agenda's seen marks`),
   'POST /api/agent/super-wake': allow(`${CHAT}: starts a handed-over project's Super Agent that runs no process, the way a Telegram message does (the window's own gate; never a hand-over)`),
+  'POST /api/agent/super-stage/pad': allow(`${STAGE}: the owner's status on one agenda line ({ id, status }), marked for his next message`),
   'GET /api/agent/slash-commands': allow(`${CHAT}: the slash command list; side-effect free`),
   'GET /api/agent/chat-sessions': allow(`${CHAT}: this project's past chats; side-effect free`),
   'GET /api/agent/bg-output': allow(`${CHAT}: a background shell's output; side-effect free`),

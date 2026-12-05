@@ -44,7 +44,7 @@ const GLOBAL_TEAM_WRITE_PATHS: ReadonlySet<string> = new Set([
   '/api/super/pad', '/api/super/pad/add', '/api/super/pad/remove', '/api/super/seen', '/api/super/end',
   '/api/super/owed/drop', '/api/super/activity',
   '/api/agent/super-answer', '/api/agent/super-permission', '/api/agent/super-read',
-  '/api/agent/super-stage/layout', '/api/agent/super-stage/seen',
+  '/api/agent/super-stage/layout', '/api/agent/super-stage/seen', '/api/agent/super-stage/pad',
   '/api/agent/drop', '/api/agent/drop-path', '/api/agent/voice/stt',
   '/api/team-draft',
   // The window's open chats (its roster, `<home>/_dream_context/state/.agent-sessions.json`), so

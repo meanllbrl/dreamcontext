@@ -60,6 +60,9 @@ function fullRecord(): SuperState & Record<string, unknown> {
       { id: 'web-local', kind: 'web', ref: 'https://printer.local/', shape: 'square', place: 'float' },
       { id: 'web-tunnel', kind: 'web', ref: `${ORIGIN}/chat`, shape: 'square', place: 'float' },
       { id: 'browser-1', kind: 'browser', ref: 'http://localhost:9222/', shape: 'square', place: 'float' },
+      { id: 'page-1', kind: 'web', ref: '_dream_context/tmp/plan.html', shape: 'tall', place: 'float' },
+      { id: 'page-abs', kind: 'web', ref: '/Users/someone/plan.html', shape: 'tall', place: 'float' },
+      { id: 'pdf-1', kind: 'pdf', ref: 'docs/notes.pdf', shape: 'square', place: 'float' },
     ] as SuperState['containers'],
     view: { mode: 'present', cards: ['img-1', 'task-1'], layout: 'compare', layoutBy: 'owner', auto: true } as SuperState['view'],
     children: {
@@ -131,11 +134,14 @@ describe('superRemoteView is an allowlist (AC14)', () => {
     const by = (id: string) => v.containers.find((c) => c.id === id);
     expect(by('web-ok')).toMatchObject({ ref: 'https://example.com/page' });
     expect(by('web-ok')?.blocked).toBeUndefined();
-    for (const id of ['web-lo', 'web-127', 'web-10', 'web-172', 'web-192', 'web-v6', 'web-local', 'web-tunnel', 'browser-1', 'img-abs']) {
+    for (const id of ['web-lo', 'web-127', 'web-10', 'web-172', 'web-192', 'web-v6', 'web-local', 'web-tunnel', 'browser-1', 'img-abs', 'page-abs']) {
       expect(by(id)?.blocked, id).toBe('mac_only');
       expect(by(id)?.ref, id).toBeUndefined();
     }
     expect(by('img-1')?.ref).toBe('docs/shot.png');
+    // A page and a PDF the Super presented from the project open on the phone (stage B).
+    expect(by('page-1')?.ref).toBe('_dream_context/tmp/plan.html');
+    expect(by('pdf-1')?.ref).toBe('docs/notes.pdf');
     expect(by('task-1')?.ref).toBe('my-task');
     expect(by('chat-kid')).toMatchObject({ ref: 'kid', title: 'Fix login', size: 'large', sizeBy: 'owner', pos: { x: 1, y: 2 } });
     expect(v.children.kid).toEqual({ sessionId: 'kid', row: 'working', startedAt: 10, finishedAt: 20, seenAt: 21 });
@@ -414,6 +420,26 @@ describe('the remote stage routes', () => {
     // The child is named as the digest on the same socket names it, and nothing else of the record travels.
     expect(JSON.parse(r.body).state.names).toEqual({ kid: 'BRIEF-MARKER' });
     expect(JSON.parse(r.body).state.children.kid).toEqual({ sessionId: 'kid', startedAt: 1, finishedAt: 50, seenAt: 50 });
+  });
+
+  it('pad sets a line\'s status from the phone, marked for his next message; a bad body or a closed line changes nothing', async () => {
+    await seed({ enabled: true, pad: [{ id: 'n1', section: 'now', text: 'Fix the login', at: 1 }] } as never);
+    expect((await phone('POST', '/api/agent/super-stage/pad', { id: 'n1', status: 'sideways' })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/pad', { id: 'n1', status: 'done', extra: 1 })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/pad', { id: 'n9', status: 'done' })).status).toBe(404);
+    expect(record().pad?.[0].section).toBe('now');
+    const r = await phone('POST', '/api/agent/super-stage/pad', { id: 'n1', status: 'done' });
+    expect(r.status).toBe(200);
+    const line = record().pad?.find((p) => p.id === 'n1');
+    expect(line).toMatchObject({ section: 'done', by: 'owner' });
+    expect(JSON.stringify(record())).toContain('pad:n1');
+    expect(JSON.parse(r.body).state.pad.find((p: { id: string }) => p.id === 'n1').section).toBe('done');
+  });
+
+  it('pad is refused while not handed over', async () => {
+    await seed({ enabled: false, pad: [{ id: 'n1', section: 'now', text: 'Fix the login', at: 1 }] } as never);
+    expect((await phone('POST', '/api/agent/super-stage/pad', { id: 'n1', status: 'done' })).status).toBe(409);
+    expect(record().pad?.[0].section).toBe('now');
   });
 
   it('/api/super/* stays laptop-only on the phone', async () => {
