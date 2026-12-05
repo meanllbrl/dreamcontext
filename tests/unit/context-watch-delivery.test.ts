@@ -3,7 +3,7 @@
  *   - a nudge counts as given only once the transcript shows it delivered; a hook the harness
  *     cut at its timeout gets it again on a later hook
  *   - a compaction restarts the ladder (the drop, and the PreCompact hook's reset)
- *   - the ladder fits the window learned from this Mac's auto-compactions (~368k → 300k / 340k)
+ *   - the ladder fits the window learned from this Mac's auto-compactions (~368k → 300k / 323k)
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -24,6 +24,7 @@ import {
   SPAWN_MODEL_ENV,
   settlePendingNudge,
   provenWindow,
+  autoCompactionsInFile,
 } from '../../src/lib/context-watch.js';
 import { CONTEXT_HANDOFF_DEFAULTS, CHILD_HANDOFF_DEFAULTS } from '../../src/lib/setup-config.js';
 
@@ -137,13 +138,13 @@ describe('a compaction restarts the ladder', () => {
 });
 
 describe('the ladder fits the window this Mac learned', () => {
-  it('a ~368k compaction point gives 300k firm and 340k severe; a 1M reading keeps the ladder', () => {
+  it('a ~368k compaction point gives 300k firm and 323k severe; a 1M reading keeps the ladder', () => {
     const base = { ...CONTEXT_HANDOFF_DEFAULTS, enabled: true };
-    expect(windowAwareLadder(base, 200_000, [368_000])).toMatchObject({ nudgeAt: 300_000, hardAt: 340_000, remindEvery: 40_000 });
+    expect(windowAwareLadder(base, 200_000, [368_000])).toMatchObject({ nudgeAt: 300_000, hardAt: 323_000, remindEvery: 23_000 });
     expect(windowAwareLadder(base, 400_000, [368_000])).toEqual(base);
     expect(windowAwareLadder(base, 200_000, undefined)).toEqual(base);
     // A Super child's 250k / 400k / 50k ladder keeps its earlier first rung.
-    expect(windowAwareLadder({ ...CHILD_HANDOFF_DEFAULTS, enabled: true }, 200_000, [368_000])).toMatchObject({ nudgeAt: 250_000, hardAt: 340_000, remindEvery: 50_000 });
+    expect(windowAwareLadder({ ...CHILD_HANDOFF_DEFAULTS, enabled: true }, 200_000, [368_000])).toMatchObject({ nudgeAt: 250_000, hardAt: 323_000, remindEvery: 50_000 });
     // Two windows learned for one model: each reading takes the one it sits in.
     expect(windowAwareLadder(base, 500_000, [368_000, 950_000])).toMatchObject({ nudgeAt: 300_000, hardAt: 650_000 });
   });
@@ -171,15 +172,17 @@ describe('the ladder fits the window this Mac learned', () => {
     }
     return said;
   }
+  /** The fitted 368k ladder, 4k steps from 290k: firm at 300k, HAND OFF NOW at 323k and every 23k. */
+  const FITTED: Array<[number, string]> = [[302_000, 'firm'], [326_000, 'severe'], [350_000, 'severe']];
 
-  it('end to end: the Super (launched without [1m]) with a learned 368k window warns at 300k, then HAND OFF NOW at 340k, both before 368k', () => {
+  it('end to end: the Super (launched without [1m]) with a learned 368k window warns at 300k, then HAND OFF NOW at 323k and again, all before 368k', () => {
     const t0 = Date.now() - 600_000;
     // A past session's auto-compaction, seen in a tail, teaches the window.
     hook([turn(368_000, t0), boundary(368_000, t0 + 1)], '11111111-2222-3333-4444-555555555555');
-    expect(climb(SUPER_ENV)).toEqual([[302_000, 'firm'], [342_000, 'severe']]);
+    expect(climb(SUPER_ENV)).toEqual(FITTED);
   });
 
-  it('a session whose window is not proven (the owner\'s opus[1m] default, a terminal) keeps today\'s ladder at 340k', () => {
+  it('a session whose window is not proven (the owner\'s opus[1m] default, a terminal) keeps today\'s ladder', () => {
     learnCompactPoint(MODEL, 368_000);
     expect(provenWindow(null, MODEL, {})).toBeUndefined();
     expect(provenWindow(null, MODEL, { [SPAWN_MODEL_ENV]: 'opus[1m]' })).toBeUndefined();
@@ -192,12 +195,100 @@ describe('the ladder fits the window this Mac learned', () => {
     // Its own compaction at 368k, seen in its tail: kept on its ladder, then the climb.
     expect(hook([turn(368_000, t0), boundary(368_000, t0 + 1), turn(35_000, t0 + 2)])).toBeNull();
     expect(readNudgeState(contextRoot, SES)?.windowAt).toBe(368_000);
-    expect(climb({})).toEqual([[302_000, 'firm'], [342_000, 'severe']]);
+    expect(climb({})).toEqual(FITTED);
   });
 
   it('the PreCompact reset keeps an auto compaction\'s size as the window', () => {
     resetNudgeLadder(contextRoot, SES, 366_000);
     expect(readNudgeState(contextRoot, SES)).toMatchObject({ lastNudgedAt: 0, windowAt: 366_000 });
+  });
+
+  it('the PreCompact reset teaches this Mac the window, so the NEXT session of the model starts fitted', () => {
+    resetNudgeLadder(contextRoot, 'ffffffff-1111-2222-3333-444444444444', 369_370, MODEL);
+    expect(readCompactPoints()[MODEL]).toEqual([369_370]);
+    // A fresh Super after its handoff: no compaction of its own yet, launched `--model opus`.
+    // 369,370 → firm 300k, HAND OFF NOW from 324,370 and every 24,370.
+    expect(climb(SUPER_ENV)).toEqual([[302_000, 'firm'], [326_000, 'severe'], [354_000, 'severe']]);
+    // Without a launch model (a terminal, the owner's opus[1m]) the Mac's point is not proof.
+    expect(provenWindow(null, MODEL, {})).toBeUndefined();
+  });
+
+  /**
+   * The main Super of 5 Dec (read from its transcript): its 301k nudge of 4 Dec 22:35
+   * was written by a hook Claude Code cut at 5 s (an older hook set: no `pending`, no generation),
+   * then Claude Code auto-compacted it at 368,275 and 368,357 tokens with nothing resetting the
+   * ladder. The first hook of the new code read 229k with the compactions megabytes back, so the
+   * ladder stayed on its stale 301k rung (next: 401k) and Claude Code compacted again at 370,103.
+   */
+  it('the Super\'s 5 Dec shape: a stale pre-compaction nudge and compactions far back still warn before 368k', () => {
+    const t0 = Date.now() - 3_600_000;
+    const watch = join(contextRoot, 'state', '.context-watch');
+    mkdirSync(watch, { recursive: true });
+    writeFileSync(join(watch, `${SES}.json`), JSON.stringify({ lastNudgedAt: 301_113, nudges: 1, lastTone: 'firm' }), 'utf-8');
+    writeFileSync(join(watch, `${SES}.rung-first-firm`), '', 'utf-8');
+    // Two auto compactions, then over a tail's worth of later records, then the 229k reading.
+    const filler = { type: 'attachment', timestamp: iso(t0 + 10), attachment: { type: 'prompt_snapshot', systemPrompt: ['x'.repeat(64 * 1024)] } };
+    const head = [turn(368_275, t0), boundary(368_275, t0 + 1), turn(36_000, t0 + 2), turn(368_357, t0 + 3), boundary(368_357, t0 + 4), turn(35_000, t0 + 5)];
+    expect(hook([...head, ...Array(12).fill(filler), turn(229_881, t0 + 20)], SES, SUPER_ENV)).toBeNull();
+    // The drop under the stale rung restarted the ladder; the whole-file scan proved the window.
+    expect(readNudgeState(contextRoot, SES)).toMatchObject({ lastNudgedAt: 0, gen: 1, windowAt: 368_275 });
+    expect(readCompactPoints()[MODEL]).toEqual([368_275]);
+    // The climb that compacted at 370k is warned three times before 368k.
+    expect(climb(SUPER_ENV)).toEqual([[302_000, 'firm'], [326_000, 'severe'], [350_000, 'severe']]);
+  });
+
+  it('a stale rung met past the first rung of the restarted ladder is warned at once', () => {
+    const t0 = Date.now() - 60_000;
+    const watch = join(contextRoot, 'state', '.context-watch');
+    mkdirSync(watch, { recursive: true });
+    writeFileSync(join(watch, `${SES}.json`), JSON.stringify({ lastNudgedAt: 401_000, nudges: 2, lastTone: 'firm', windowAt: 368_000 }), 'utf-8');
+    expect(hook([turn(330_000, t0)], SES, SUPER_ENV)).toMatch(/^\[context handoff — HAND OFF NOW\]/);
+  });
+
+  it('a compaction under another model never becomes this model\'s window (a switch to Sonnet mid-conversation)', () => {
+    const t0 = Date.now() - 600_000;
+    const sonnet = (ctx: number, ms: number) => ({ type: 'assistant', timestamp: iso(ms), message: { model: 'claude-sonnet-5-5', usage: { cache_read_input_tokens: ctx } } });
+    const filler = { type: 'attachment', timestamp: iso(t0 + 10), attachment: { type: 'prompt_snapshot', systemPrompt: ['x'.repeat(64 * 1024)] } };
+    const recs = [sonnet(180_000, t0), boundary(180_000, t0 + 1), turn(40_000, t0 + 2), turn(368_000, t0 + 3), boundary(368_000, t0 + 4), turn(35_000, t0 + 5)];
+    expect(autoCompactionsInFile(transcript(recs))).toEqual([{ model: 'claude-sonnet-5-5', at: 180_000 }, { model: MODEL, at: 368_000 }]);
+    // Seen far back (the whole-file scan) and in the tail alike.
+    expect(hook([...recs, ...Array(12).fill(filler), turn(200_000, t0 + 20)], SES, SUPER_ENV)).toBeNull();
+    expect(readCompactPoints()).toEqual({ 'claude-sonnet-5-5': [180_000], [MODEL]: [368_000] });
+    expect(readNudgeState(contextRoot, SES)?.windowAt).toBe(368_000);
+    expect(hook(recs, '99999999-8888-7777-6666-555555555555')).toBeNull();
+    expect(readCompactPoints()[MODEL]).toEqual([368_000]);
+  });
+
+  it('a fresh Super on a Mac that learned nothing reads the window from this project\'s other conversations', () => {
+    const t0 = Date.now() - 600_000;
+    // An earlier conversation of this project compacted at 368k (its transcript sits beside ours).
+    transcript([turn(368_000, t0), boundary(368_000, t0 + 1), turn(35_000, t0 + 2)]);
+    expect(readCompactPoints()[MODEL]).toBeUndefined();
+    expect(hook([turn(100_000, t0 + 10)], SES, SUPER_ENV)).toBeNull();
+    expect(readCompactPoints()[MODEL]).toEqual([368_000]);
+    expect(climb(SUPER_ENV)).toEqual([[302_000, 'firm'], [326_000, 'severe'], [350_000, 'severe']]);
+  });
+
+  it('without a launch model (a terminal, the owner\'s opus[1m]) the other conversations are not read', () => {
+    const t0 = Date.now() - 600_000;
+    transcript([turn(368_000, t0), boundary(368_000, t0 + 1), turn(35_000, t0 + 2)]);
+    expect(hook([turn(100_000, t0 + 10)], SES, {})).toBeNull();
+    expect(hook([turn(100_000, t0 + 10)], SES, { [SPAWN_MODEL_ENV]: 'opus[1m]' })).toBeNull();
+    expect(readCompactPoints()[MODEL]).toBeUndefined();
+  });
+
+  it('a zero reading (an API error record) is not a compaction', () => {
+    const t0 = Date.now() - 600_000;
+    expect(hook([turn(301_000, t0)])).not.toBeNull();
+    expect(hook([turn(0, t0 + 1000)])).toBeNull();
+    expect(readNudgeState(contextRoot, SES)?.lastNudgedAt).toBe(301_000);
+  });
+
+  it('a reading a little under the last nudge is not a compaction', () => {
+    const t0 = Date.now() - 600_000;
+    expect(hook([turn(301_000, t0)])).not.toBeNull();
+    expect(hook([turn(290_000, t0 + 1000)])).toBeNull();
+    expect(readNudgeState(contextRoot, SES)?.lastNudgedAt).toBe(301_000);
   });
 });
 
