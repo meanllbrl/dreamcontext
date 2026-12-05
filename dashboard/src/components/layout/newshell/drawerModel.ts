@@ -279,6 +279,8 @@ export interface DeviceChats {
   hiddenIds: ReadonlySet<string>;
   /** Each project's members (`live-chats` `members`), for the phone's Ekip rows. */
   members?: Array<{ vault: string; members: EkipSummary[] }>;
+  /** `live-chats` `logos`: the projects that have a logo, by stamp (the phone's Super avatar). */
+  logos?: Record<string, number>;
 }
 
 export const NO_DEVICE_CHATS: DeviceChats = { rows: [], liveAnswered: true, hiddenIds: new Set() };
@@ -310,7 +312,16 @@ export function deviceChatsOf(o: {
     ...closed,
   ]);
   const members = liveMembersOf(o.live);
-  return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}) };
+  const logos = liveLogosOf(o.live);
+  return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}), ...(logos ? { logos } : {}) };
+}
+
+/** `live-chats` `logos`, each entry checked (it came over the wire). */
+export function liveLogosOf(live: unknown): Record<string, number> | undefined {
+  const raw = (live as { logos?: unknown } | null | undefined)?.logos;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const ok = Object.entries(raw).filter((e): e is [string, number] => typeof e[1] === 'number');
+  return ok.length ? Object.fromEntries(ok) : undefined;
 }
 
 /** `live-chats` `members` on a phone (plan-r10 2.4), each entry checked: it is another

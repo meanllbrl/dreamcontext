@@ -213,6 +213,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
           {tab === 'chats' ? (
             <PhoneChatList
               rows={shown}
+              logos={chats.logos}
               showProject={selected === STRIP_ALL || searching}
               loading={!chats.liveAnswered}
               query={query}

@@ -139,6 +139,11 @@ export function launcherLogoUrl(name: string): string {
   return `${BASE_URL}/launcher/logo?vault=${encodeURIComponent(name)}`;
 }
 
+/** The `vault` project's own logo, for the phone's `<img>` (`ts` = its stamp, cached for good). */
+export function projectLogoUrl(vault: string, stamp: number): string {
+  return `${BASE_URL}/project-logo?vault=${encodeURIComponent(vault)}&ts=${stamp}`;
+}
+
 /**
  * One project's view of the local API. The vault is bound at CONSTRUCTION and forwarded on
  * every request as `X-Dreamcontext-Vault`, which the server resolves per-request to that

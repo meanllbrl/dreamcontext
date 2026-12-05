@@ -16,6 +16,7 @@ import { exec } from 'node:child_process';
 import { Router, type RouteHandler } from './router.js';
 import { refreshAll, type CatalogTool } from '../lib/model-catalog.js';
 import { handleCors, isCrossSiteWrite, isOwnerCardWrite, refuseForeignFrame, sendError, macPhoneGate, macUpgradeRefusal, rejectMacUpgrade } from './middleware.js';
+import { handleProjectLogo } from './routes/project-logo.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
 import { checkNetworkAuth, generateNetworkToken } from './network-auth.js';
 import { remoteAccessEnabled } from './remote-access.js';
@@ -913,6 +914,8 @@ export function buildRouter(): Router {
   // Every chat child running in this process (names, never paths): the phone drawer's
   // "Mac'te açık" section. Gated by isAgentRequest like its neighbours.
   router.get('/api/agent/live-chats', handleAgentLiveChats);
+  // The request project's own logo, for the phone's Super rows (`<img>`, `?vault=`).
+  router.get('/api/project-logo', handleProjectLogo);
   router.get('/api/agent/super-questions', handleSuperPhoneQuestions);
   router.post('/api/agent/super-answer', handleSuperPhoneAnswer);
   router.post('/api/agent/super-permission', handleSuperPhonePermission);

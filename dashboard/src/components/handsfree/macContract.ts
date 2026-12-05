@@ -138,6 +138,8 @@ export interface LiveChatsWire {
   /** A parked Super session (taken back) of a chosen project: no chat a phone may open, so no
    *  list offers it. Absent when there is none. */
   parked?: string[];
+  /** Each project's own logo as a stamp (its mtime); absent = it has none. */
+  logos?: Record<string, number>;
 }
 
 /** The Super Agent row of a handed-over project; `live` false = the Mac runs no super chat now. */
