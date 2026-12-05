@@ -1603,7 +1603,8 @@
       "valueFlags": [
         "--wave",
         "--related",
-        "--also"
+        "--also",
+        "--merge"
       ]
     },
     {
