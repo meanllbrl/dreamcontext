@@ -135,12 +135,21 @@ const emptyShown = (p) => p.evaluate(() => [...document.querySelectorAll('[data-
   return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
 })).catch(() => false);
 
-/** Sample the screen every 100 ms for `ms`: how many samples showed the empty Chat page. */
-async function watchEmpty(p, ms) {
-  let seen = 0; let samples = 0;
+/** Sample the screen every 100 ms for `ms`: how many samples showed the empty Chat page, and
+ *  whether the Super chat's Starting line showed (the first time it does, `shot` is taken). */
+async function watchEmpty(p, ms, shot, untilStarting = false) {
+  let seen = 0; let samples = 0; let starting = false;
   const end = Date.now() + ms;
-  while (Date.now() < end) { samples++; if (await emptyShown(p)) seen++; await sleep(100); }
-  return { seen, samples };
+  while (Date.now() < end && !(untilStarting && starting)) {
+    samples++;
+    if (await emptyShown(p)) seen++;
+    if (!starting && await p.locator('[data-testid="mirror-starting"]:visible').count().catch(() => 0)) {
+      starting = true;
+      if (shot) await p.screenshot({ path: shot }).catch(() => {});
+    }
+    await sleep(100);
+  }
+  return { seen, samples, starting };
 }
 
 let server = null;
@@ -200,11 +209,11 @@ try {
 
   console.log('\n── 2. The Super\'s process ends under the open chat: the phone stays and starts it once');
   stopSuper(SUPER);
-  report.check('the Mac lists the Super as not running', await until(async () => (await wire()).supers?.[0]?.live === false, 20000), JSON.stringify(await wire()).slice(0, 200));
-  const w1 = await watchEmpty(phone, 3000);
+  // Sampled from the moment the process ends until the Starting line shows: the phone reads the
+  // Mac every 3 s, so the start goes out on the next read and the stand-in is back a second later.
+  const w1 = await watchEmpty(phone, 15000, join(SHOTS, 'restart-starting.png'), true);
   report.check(`no empty Chat page while the Super is away (${w1.seen}/${w1.samples} samples)`, w1.seen === 0);
-  report.check('the Super chat stays on screen, saying it is starting', await until(async () => (await chatShown(phone)) && (await vis('[data-testid="mirror-starting"]').count()) > 0, 15000), (await paneText()).slice(-120));
-  await phone.screenshot({ path: join(SHOTS, 'restart-starting.png') });
+  report.check('the Super chat stays on screen, saying it is starting', w1.starting && await chatShown(phone), (await paneText()).slice(-120));
   report.check('the phone asked the Mac to start it (POST /agent/super-wake)', await until(async () => wakes.length > 0, 25000), JSON.stringify(wakes));
   report.check('the Mac runs the Super again', await until(async () => (await wire()).supers?.[0]?.live === true, 40000), JSON.stringify(await wire()).slice(0, 200));
   report.check('the mirror joins: the Starting line goes, the composer is back', await until(async () => (await vis('[data-testid="mirror-starting"]').count()) === 0 && (await vis('.chat-cmp-input').count()) > 0, 40000));

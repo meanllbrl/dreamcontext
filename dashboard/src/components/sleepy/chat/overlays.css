@@ -418,16 +418,25 @@
   color: var(--color-accent-ink);
 }
 /* A start the Mac refused: it carries a tap, so it takes pointer events. */
+/* It floats over the transcript like the chip, so it carries its own edge and takes the width its
+   line needs (the chip's shrink-to-fit broke it into three cramped lines at 390 px). */
 .chat-banner-mirror-refused {
   pointer-events: auto;
-  max-width: calc(100% - 24px);
-  padding: 6px 12px;
-  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 6px 6px 6px 14px;
+  gap: 12px;
+  border-radius: var(--radius-lg, 16px);
   background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border, rgba(127, 127, 127, 0.2));
+  box-shadow: var(--shadow-md, 0 4px 16px rgba(0, 0, 0, 0.12));
   color: var(--color-text-secondary);
-  font-size: var(--font-size-xs, 12px);
+  font-size: var(--font-size-sm, 13px);
+  line-height: 1.35;
 }
+.chat-banner-mirror-refused > span { flex: 1 1 auto; min-width: 0; }
 .chat-banner-mirror-retry {
+  flex: none;
   min-height: 32px;
   padding: 0 12px;
   border: 0;
