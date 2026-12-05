@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   addWindow, adoptWindowOrder, dropWindow, freshenWindow, freshWindowName, initialWindows, landsOnSuper, moveBefore, moveWindow, neighbourOf, parkedHomes, placeTab, pruneParked, renameWindow, restoreWindows,
-  rowsByWindow, savePlacement, splitOut, joinInto, switchWindow, unparkPanes, windowOfTab, TAB_CAP,
+  rowsByWindow, savePlacement, splitOut, joinInto, switchWindow, syncMinimized, unparkPanes, windowOfTab, TAB_CAP,
   type WindowsState, type WinTab,
 } from '../../dashboard/src/components/sleepy/chatWindows.js';
 import { rollupProject, type SessionRow } from '../../dashboard/src/components/sleepy/agentStatus.js';
@@ -137,7 +137,7 @@ describe('new, rename, close', () => {
     expect(close).toContain('renameWindow(prev, id, DEFAULT_WINDOW_NAME)');
     // Both branches land: the check sits before the last-window return.
     expect(close.indexOf("setSuperView('super')")).toBeLessThan(close.indexOf('now.list.length <= 1'));
-    // A minimized chip belongs to no window: no window's close takes it, the last one included.
+    // A minimized chip is not a tab on screen: no window's close takes it, the last one included.
     expect(close).toContain('!minimizedIdsRef.current.includes(m.id)');
     expect(close).not.toMatch(/st\.list\.length <= 1 \|\|/);
   });
@@ -192,6 +192,56 @@ describe('the rollup per window', () => {
     const w2 = rollupProject(by.get('w2')!);
     expect([main.working, main.asking]).toEqual([1, 0]);
     expect([w2.working, w2.asking]).toEqual([0, 1]);
+  });
+});
+
+describe('a minimized chat stays in its own window', () => {
+  const two = () => ({ list: [{ id: 'main', name: 'Chat', panes: [], activePaneId: '' }, { id: 'w2', name: 'Two', panes: [], activePaneId: '' }], activeId: 'main' });
+  const tabs = [{ id: 's1', claudeId: 'c1' }];
+  const none = { panes: [], activePaneId: '' };
+
+  it('is homed in the window on screen and keeps that home through a switch and back', () => {
+    const min = syncMinimized(two(), ['c1']);
+    expect(windowOfTab(min, 'c1')).toBe('main');
+    const away = switchWindow(min, 'w2', none, tabs)!.state;
+    expect(windowOfTab(away, 'c1')).toBe('main');
+    expect(syncMinimized(away, ['c1'])).toBe(away);
+    const back = switchWindow(away, 'main', none, tabs)!.state;
+    expect(windowOfTab(back, 'c1')).toBe('main');
+    expect(parkedHomes(back).size).toBe(0);
+  });
+
+  it('survives a new window, and is saved in its own window', () => {
+    const added = addWindow(syncMinimized(two(), ['c1']), 'Three', none, tabs).state;
+    expect(windowOfTab(added, 'c1')).toBe('main');
+    expect(savePlacement(added, none, tabs).placement.get('s1')).toEqual({ window: 'main' });
+  });
+
+  it('a reload keeps the window the owner was on, the minimized chat a tab of its own window', () => {
+    const roster = [{ id: 'main', name: 'Chat', activePane: 0 }, { id: 'w2', name: 'Two', activePane: 1 }];
+    let n = 0;
+    const r = restoreWindows(roster, [
+      { id: 'a', claudeId: 'ca', window: 'main', pane: 0, active: true },
+      { id: 'min', claudeId: 'cm', window: 'w2' },
+      { id: 'b', claudeId: 'cb', window: 'w2', pane: 1, active: true },
+    ], 0, () => `p${n++}`);
+    expect(r.state.activeId).toBe('main');
+    expect(r.state.list[1].panes.map((p) => [p.tabs, p.active])).toEqual([[['cb', 'cm'], 'cb']]);
+  });
+
+  it('moves to the window on screen when its window closes, and is forgotten once restored', () => {
+    const away = switchWindow(syncMinimized(two(), ['c1']), 'w2', none, tabs)!.state;
+    const moved = syncMinimized(dropWindow(away, 'main'), ['c1']);
+    expect(windowOfTab(moved, 'c1')).toBe('w2');
+    expect(syncMinimized(moved, []).minimized).toEqual({});
+  });
+
+  it('draws only the chips of the window on screen, none over the Super stage', () => {
+    const src = readFileSync(join(process.cwd(), 'dashboard/src/components/sleepy/AgentSurface.tsx'), 'utf8');
+    const rows = src.slice(src.indexOf('const minimizedRows'), src.indexOf('const chatPanes'));
+    expect(rows).toContain('if (!windowed) return true;');
+    expect(rows).toContain('if (handedOver || arriving) return false;');
+    expect(rows).toContain('windowOfTab(chatWindows, key) === chatWindows.activeId');
   });
 });
 
