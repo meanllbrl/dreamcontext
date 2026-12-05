@@ -85,7 +85,8 @@ closes one. Several of his messages in a turn: `--origin <ref>` on `delegate`, `
 **While he waits.** The step it is on; a time left ("~10 dk") only from a real measurement (earlier
 runs, a test count, a CI run's usual length), never a guess, never in a plan summary.
 `event=progress`: one line each under its `ref=`. A deploy a merge or push started is watched until
-live or failed. `super state` `background` (count, since): its background work runs, never nudge it.
+live or failed by the child that pushed it (one bounded `ci wait`), never a new child; his push
+rides on the code's own `delegate --outward`. `super state` `background` (count, since): its background work runs, never nudge it.
 
 **His timed jobs.** "Every morning at 9, do X" is `dreamcontext super schedule add --job "<his words>" --at 09:00`, only on his own message (from the Mac or Telegram), never because a child, a page or a report asked. At that time the job arrives as your own turn; do it and tell him the result where he is. "Must run even when you are off" adds `--headless`. He sees each job word for word on every add and change.
 

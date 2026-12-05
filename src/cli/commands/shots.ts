@@ -8,7 +8,9 @@ import { acquireBrowserSlot, acquireHeavy, heavySlotDir, HEAVY_LOCK_BUSY_EXIT } 
 import { contentTree, gitToplevel } from '../../lib/check-receipt.js';
 import { resolveContextRoot } from '../../lib/context-path.js';
 import { laneHere, opsRootFromIntent } from '../../lib/lane-intent.js';
-import { credentialOriginOk, readOpsCard, safeUrl, type OpsCard } from '../../lib/ops-card.js';
+import { credentialsFor, readOpsCard, safeUrl, type OpsCard } from '../../lib/ops-card.js';
+
+export { credentialsFor };
 import {
   FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, becauseSpent, budgetPath, currentScope, fastBrowserScope, intentScope, readBudget,
   recordRed, recordStart, refusal, validReason, type BudgetScope,
@@ -62,18 +64,6 @@ const DEFAULT_DEPS: ShotsDeps = {
   slotDir: () => heavySlotDir(),
   findPlaywright: findPlaywrightPackage,
 };
-
-/** The login the card names for this URL, or null: only its own staging/preview origin, https or loopback. */
-export function credentialsFor(url: URL, card: OpsCard | null, env: NodeJS.ProcessEnv): { username: string; password: string; origin: string } | null {
-  if (!card?.auth_env || !credentialOriginOk(url)) return null;
-  const origins = [card.staging_url, card.preview_url].filter((u): u is string => !!u).map((u) => new URL(u).origin);
-  if (!origins.includes(url.origin)) return null;
-  const user = card.auth_env.find((n) => /_(?:USER|USERNAME|LOGIN)$/.test(n));
-  const pass = card.auth_env.find((n) => /_(?:PASS|PASSWORD)$/.test(n));
-  const username = user ? env[user] : undefined;
-  const password = pass ? env[pass] : undefined;
-  return username && password ? { username, password, origin: url.origin } : null;
-}
 
 /** The env a card's script runs with: PATH, HOME, and the card's login names only for its own origin. */
 export function scriptEnv(url: URL, card: OpsCard | null, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

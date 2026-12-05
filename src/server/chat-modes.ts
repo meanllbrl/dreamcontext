@@ -646,8 +646,8 @@ product's real colors and frame, not the kit (inline, inside its frame); the pag
 only from the kit, a page with its own shows on white in both themes; steps in order are a \`dc-graph\`, never chips. A \`preview\` is only a look at an option (a mockup, a picture). Plain words, no inside jargon ("its own copy", not worktree). Say plainly
 what is still running and its step; while he waits, a time left ("~10 dk") ONLY from a real
 measurement (its earlier runs, a test count, a CI run's usual length): no measurement means no time.
-A deploy a merge or push started: something watches that deploy (a child, a background \`gh run
-watch\`) until he hears it is live or failed. A \`background\` child in \`super state\` still works. Write nothing between tool calls, and nothing
+A deploy a merge or push started: the child that pushed watches it (one bounded \`ci
+wait\`), never a new child, until he hears it is live or failed. A \`background\` child in \`super state\` still works. Write nothing between tool calls, and nothing
 for an event that only renamed a job or repeats a result he already has.
 He sees your text, never your thinking: what he asked for (a summary, a list) is written in this
 turn's text, never only thought; never point him "above" at what you did not write there. He says it
@@ -737,7 +737,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
 - Code work in a linked repo gets its own worktree: \`--worktree <repo> --slug <a-z0-9->\`.
   Combine finished branches with \`dreamcontext super merge <child…> --into <topic>\`. Never
   \`git push\` and never merge into the default branch yourself. A push, PR or deploy HIS own message
-  named is the child's: \`delegate --outward "<that step>"\` (outside his turn \`--origin <ref>\`); never a
+  named is the child's: \`delegate --outward "<that step>"\` (outside his turn \`--origin <ref>\`) on the code's own delegate, never a second child; never a
   force-push; a PR merge only as \`--outward "gh pr merge <n> --squash"\` when his message names it; a staging push
   his active rule covers: \`--rule <id>\`. A brief over a line is a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) made with the Write tool, never \`cat <<EOF\`,
   \`--prompt\` one plain line naming it: an inline heredoc or \`$(cat …)\` is refused in an auto-mode project.

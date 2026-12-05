@@ -2,7 +2,7 @@ import { hookSnapshotProfile } from '../../lib/spawn-profile.js';
 import { noteRunSession } from '../../lib/automations/run-session.js';
 import { readIndexStop } from '../../lib/embeddings/index-stop.js';
 import { logHandoff } from '../../lib/usage-records.js';
-import { browserAny, chatBrowserRefusal, ciWaitAny, ciWatchIn, directHeavy, heavyRefusalLead, heavySuggestion } from '../../lib/run-budget.js';
+import { browserAny, chatBrowserRefusal, ciWaitAny, ciWatchIn, deployPollIn, directHeavy, heavyRefusalLead, heavySuggestion } from '../../lib/run-budget.js';
 import { suiteRedOpen } from '../../lib/suite-record.js';
 import { isCodexRollout, readTranscriptText } from '../../lib/codex-rollout.js';
 import { hookTool, setHookTool } from '../../lib/hook-tool.js';
@@ -2878,6 +2878,10 @@ export function ciGateRefusal(command: string, cwd: string, sessionId: string): 
   const watch = ciWatchIn(command);
   if (watch && ciWatchGated(cwd)) {
     return `Not run: ${watch} holds this session in the foreground and hits the tool's 600 s ceiling. Run: dreamcontext ci wait <run-id> (or --branch <branch>: every run of this checkout's HEAD) with the Bash tool's timeout 600000; it returns before the ceiling (exit 4 = still running: run the same command again).`;
+  }
+  const poll = deployPollIn(command);
+  if (poll && ciWatchGated(cwd)) {
+    return `Not run: ${poll} has no end when the deploy fails, in the foreground or the background. Wait once, bounded: dreamcontext ci wait --url <the deployed URL> [--expect "<text only the new version shows>"] (5 min, Bash timeout 600000; on a GitHub Actions deploy: ci wait --branch <branch>). It ends "live <url>", "up <url>" (not confirmed: check your shots) or "failed <url>" with the last answer: report that and stop.`;
   }
   return null;
 }
