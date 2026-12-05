@@ -228,6 +228,7 @@ export const TEST_TMP_PREFIXES: readonly string[] = [
   'dc-bs-',
   'dc-bs-home-',
   'dc-bt-',
+  'dc-bt-merge-',
   'dc-bt-plain-',
   'dc-bt-size-',
   'dc-bt-tsc-',

@@ -211,11 +211,12 @@ describe('the Super Agent speaks only while the switch is on', () => {
   });
 
   it('the briefing asks for a short reply only to a message carrying <owner-voice>', async () => {
-    const { SUPER_VOICE_SECTION, SUPER_BRIEF_REV } = await import('../../src/lib/super/types.js');
+    const { SUPER_VOICE_SECTION } = await import('../../src/lib/super/types.js');
+    const { SUPER_BRIEF_MARKER, SUPER_BRIEF_TEXT } = await import('../../src/server/chat-modes.js');
     expect(SUPER_VOICE_SECTION).toMatch(/Only a message carrying an `<owner-voice>` block is read aloud/);
     expect(SUPER_VOICE_SECTION).toMatch(/Every other message, typed or dictated, is only read on screen/);
     // The section changed, so the running super sessions are re-briefed once (K9).
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(2);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
   });
 });
 

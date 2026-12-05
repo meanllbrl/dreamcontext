@@ -175,6 +175,75 @@ export function ownerOf(file: string, lanes: { lane: string; owns: string[] }[])
   return null;
 }
 
+// ─── an integration branch checks only what its merges changed (speed audit unit 6) ───
+
+/**
+ * `builder test --merge <rev|range>…`: on an integration branch (a local cut, dev, beta) every
+ * merged branch was already checked green on its own branch, so the cut needs only what was made
+ * ON it: measured, 18% of all heavy-check time (2,182 of 17,201 min) re-ran on integration
+ * branches, mostly whole related sets and suites over code each branch had already tested.
+ *
+ * A range is walked along its FIRST-PARENT line, the cut's own history (a merge inside a merged
+ * branch was that branch's, checked there):
+ * - a merge: `own` gets the files it holds in a form NEITHER parent had (`git diff-tree --cc`: a
+ *   hand-resolved conflict, or a file both sides changed and git combined); nobody tested those
+ *   lines together. `brought` gets every file it brought into its first parent: their packages
+ *   are type-checked (whole packages, incremental), which catches one branch's change breaking a
+ *   caller the other branch added; their tests are not re-run.
+ * - a commit written straight on the cut (a `Cut-fit:` commit, the integrator's own fix): no branch
+ *   ever tested it, so its files are `own` too (`direct` names those commits).
+ * A single commit must be a merge. A file deleted since gets no tests (nothing to import), but its
+ * package is still type-checked (`deleted`): a deletion breaks whatever imported it. The full
+ * suite still runs once per cut; this is the per-merge check, not a replacement for it.
+ */
+export interface MergeScope { merges: string[]; direct: string[]; own: string[]; brought: string[]; deleted: string[] }
+
+export class MergeScopeError extends Error {}
+
+function gitLines(root: string, args: string[]): string[] {
+  const out = execFileSync('git', args, { cwd: root, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  return out.split('\n').map((l) => l.trim()).filter(Boolean);
+}
+
+/** The commits a spec names, each `{ sha, merge }`: a range's first-parent line, oldest first, or one merge commit. */
+export function commitsOf(root: string, spec: string): { sha: string; merge: boolean }[] {
+  if (!/^[\w./@^~:-]+$/.test(spec) || spec.startsWith('-')) throw new MergeScopeError(`--merge: "${spec}" is not a commit or a range`);
+  if (spec.includes('..')) {
+    let rows: string[];
+    try { rows = gitLines(root, ['rev-list', '--first-parent', '--reverse', '--parents', spec, '--']); } catch { throw new MergeScopeError(`--merge: git cannot read the range "${spec}"`); }
+    if (rows.length === 0) throw new MergeScopeError(`--merge: the range "${spec}" holds no commit`);
+    return rows.map((r) => { const p = r.split(/\s+/); return { sha: p[0], merge: p.length > 2 }; });
+  }
+  let line: string[];
+  try { line = gitLines(root, ['rev-list', '--parents', '-n', '1', spec, '--'])[0]?.split(/\s+/) ?? []; } catch { throw new MergeScopeError(`--merge: git cannot read "${spec}"`); }
+  if (line.length < 3) throw new MergeScopeError(`--merge: ${spec} is not a merge commit; check it with --related instead`);
+  return [{ sha: line[0], merge: true }];
+}
+
+export function mergeScope(root: string, specs: string[]): MergeScope {
+  const seen = new Set<string>();
+  const commits = specs.flatMap((s) => commitsOf(root, s)).filter((c) => !seen.has(c.sha) && seen.add(c.sha));
+  const own = new Set<string>();
+  const brought = new Set<string>();
+  const files = (args: string[]) => gitLines(root, ['-c', 'core.quotePath=false', ...args]);
+  for (const c of commits) {
+    if (c.merge) {
+      for (const f of files(['diff-tree', '--cc', '--name-only', '--no-commit-id', '-r', c.sha])) own.add(f);
+      for (const f of files(['diff', '--name-only', `${c.sha}^1`, c.sha, '--'])) brought.add(f);
+    } else {
+      for (const f of files(['diff-tree', '--name-only', '--no-commit-id', '-r', c.sha])) own.add(f);
+    }
+  }
+  const present = (f: string) => existsSync(join(root, f));
+  return {
+    merges: commits.filter((c) => c.merge).map((c) => c.sha),
+    direct: commits.filter((c) => !c.merge).map((c) => c.sha),
+    own: [...own].filter(present).sort(),
+    brought: [...brought].filter(present).sort(),
+    deleted: [...new Set([...own, ...brought])].filter((f) => !present(f)).sort(),
+  };
+}
+
 // ─── the related set is sized before it runs (audit OR-1) ───────────────────
 
 /**

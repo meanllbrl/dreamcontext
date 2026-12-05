@@ -65,7 +65,8 @@ children that finish fast. Verbs are in
    conflicting merge becomes a new worktree child off the topic branch. A new topic starts fresh from
    remote dev (`super merge --base <remote>/dev`), never from main; a merged topic is never rebased.
    ONE integrator child does it: its prompt names every commit to include, and it checks the result
-   with git diff --stat. A fix goes on its own branch, merged into the cut; only a cut-fit commit
+   with git diff --stat; its test is `builder test <run> --wave 1 --merge <base>..HEAD` (only what
+   the merges and the cut's own commits changed; each branch was checked on its own). A fix goes on its own branch, merged into the cut; only a cut-fit commit
    (`Cut-fit: <why>` trailer) is written on the cut. The merge reply's `returns` block lists the work
    not back in dev: non-empty, run `super returns ask --topic <topic>` (ONE card, never asked twice;
    "Hepsine aç" = an `--outward` child pushes and opens a draft PR per PR-less branch). A reverted commit

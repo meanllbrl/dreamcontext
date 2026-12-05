@@ -28,14 +28,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { readSuperStateView } from '../../dashboard/src/lib/superTypes.js';
-import { SUPER_BRIEF_REV, SUPER_SHOW_SECTION, emptySuperState } from '../../src/lib/super/types.js';
+import { SUPER_SHOW_SECTION, emptySuperState } from '../../src/lib/super/types.js';
 import { BATCH_LAST_LINE, _resetSuperInbox, superView, takeSuperEscalation } from '../../src/lib/super/inbox.js';
 import {
   _resetOwnerQuestions, announceOwnerHead, noteNotchPoll, ownerQuestionReach, seedOwnerHead, setOwnerQuestionSinks,
 } from '../../src/lib/super/owner-question.js';
 import { PushNotifier } from '../../src/lib/handsfree/mac/push-notifier.js';
 import { handleSuperVerb } from '../../src/server/routes/super.js';
-import { superBriefing } from '../../src/server/chat-modes.js';
+import { SUPER_BRIEF_MARKER, SUPER_BRIEF_TEXT, superBriefing } from '../../src/server/chat-modes.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 
 const SUPER = 'super-0001-aaaa';
@@ -281,7 +281,7 @@ describe('the briefing sends every owner question down the non-blocking path', (
   });
 
   it('a running super session is re-briefed (the revision moved)', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(3);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
   });
 });
 

@@ -66,6 +66,8 @@ import {
   planChecks,
   readTestState,
   statePath,
+  mergeScope,
+  MergeScopeError,
   testArgv,
   wideRelatedMessage,
   writeTestState,
@@ -795,7 +797,13 @@ export async function builderToolRun(deps: SessionDeps, slug: string, id: string
 
 // ─── wave-end checks ─────────────────────────────────────────────────────────
 
-export interface TestOptions { wave?: string; related?: string[]; failed?: boolean; also?: string[]; fresh?: boolean; wideRelated?: boolean }
+export interface TestOptions {
+  wave?: string; related?: string[]; failed?: boolean; also?: string[]; fresh?: boolean; wideRelated?: boolean;
+  /** `--merge <rev|range…>`: check only what these merges changed (lib/builder-test.ts mergeScope). */
+  merge?: string[];
+  /** Set from --merge: packages type-checked for what the merges brought, with no test run of their own. */
+  tscOnly?: string[];
+}
 
 const MAX_PRINTED_FAILURES = 25;
 
@@ -817,10 +825,38 @@ function refuseWideRelated(root: string, plan: TestPlan): void {
 }
 
 /**
+ * `--merge`: the related set becomes what the merges themselves changed, and the packages of
+ * everything they brought are type-checked (speed audit unit 6). Said out loud, so the lead sees
+ * which merges and how much it narrowed.
+ */
+function withMergeScope(deps: SessionDeps, slug: string | undefined, opts: TestOptions): TestOptions {
+  if (slug === undefined) throw new BuilderInputError('--merge needs the task slug (or run name) and --wave');
+  if (opts.failed) throw new BuilderInputError('--merge and --failed are two different checks: run one, then the other');
+  const root = deps.root();
+  let scope;
+  try { scope = mergeScope(root, opts.merge ?? []); } catch (err) {
+    if (err instanceof MergeScopeError) throw new BuilderInputError(err.message);
+    throw err;
+  }
+  const tscOnly = planChecks(root, [...scope.brought, ...scope.deleted]).tsc;
+  const short = (shas: string[]) => shas.map((m) => m.slice(0, 9)).join(', ');
+  const direct = scope.direct.length ? ` and ${scope.direct.length} commit(s) written on the cut itself (${short(scope.direct)})` : '';
+  deps.print(`--merge: ${scope.merges.length} merge(s) (${short(scope.merges)})${direct}: ${scope.own.length} file(s) they made themselves get their related tests, ${scope.brought.length} brought file(s) only their type-check (${tscOnly.length ? tscOnly.join(', ') : 'no TypeScript package'}); each branch's own tests ran on its branch, the full suite runs once per cut`);
+  return { ...opts, related: [...new Set([...(opts.related ?? []), ...scope.own])], tscOnly };
+}
+
+/**
  * The lead's wave-end check: type-check + related tests once, through the heavy lock. Exit 0
  * green, 1 failures (each with its key and owning lane), 75 when a check did not run at all.
  */
 export async function builderTest(deps: SessionDeps, slug: string | undefined, opts: TestOptions): Promise<number> {
+  if (opts.merge && opts.merge.length > 0) {
+    opts = withMergeScope(deps, slug, opts);
+    if ((opts.related?.length ?? 0) === 0 && (opts.also?.length ?? 0) === 0 && (opts.tscOnly?.length ?? 0) === 0) {
+      deps.print('--merge: nothing to check: the range made no file still present and touched no TypeScript package');
+      return 0;
+    }
+  }
   // Sized first, on every path, so "Nothing was run" is true (a --failed record rerun is a check too).
   if (!opts.wideRelated && (opts.related?.length ?? 0) > 0) {
     const root = deps.root();
@@ -850,10 +886,11 @@ async function builderTestWave(deps: SessionDeps, slug: string, wave: TestWave, 
   const state = readTestState(sp, wave);
   const related = normalizeOwns(root, opts.related ?? []);
   const also = normalizeOwns(root, opts.also ?? []);
-  if (!opts.failed && related.length === 0 && also.length === 0) throw new BuilderInputError('give --related <changed files...> (and/or --also <test files>), or --failed');
+  if (!opts.failed && related.length === 0 && also.length === 0 && (opts.tscOnly?.length ?? 0) === 0) throw new BuilderInputError('give --related <changed files...> (and/or --also <test files>), or --failed');
 
   markPhase(root, wave === 'final' ? 'end' : `w${wave}`, slug, deps.now());
   const plan: TestPlan = planChecks(root, related, also);
+  if (opts.tscOnly?.length) plan.tsc = [...new Set([...plan.tsc, ...opts.tscOnly])].sort();
   if (opts.failed) {
     plan.tsc = [...new Set([...plan.tsc, ...state.tscFailed])].sort();
     for (const [pkg, files] of Object.entries(state.failedTests)) {
@@ -1215,6 +1252,7 @@ export function registerBuilderSessionCommands(cmd: Command, deps: SessionDeps =
     .option('--also <tests...>', 'Test files related cannot see (they read files by path)')
     .option('--fresh', 'Run every check even when a green receipt for the same code exists (the run is recorded)')
     .option('--wide-related', 'Run --related even when it pulls in nearly the whole suite (a central file); the default refuses and names the file')
+    .option('--merge <revs...>', 'On an integration branch: check only what these merges changed (a merge commit or a range like dev..HEAD): related tests of the files the merge itself made, a type-check of what it brought')
     .description(`Wave-end check through the heavy lock: exit 0 green, 1 failures (key + owning lane), ${HEAVY_LOCK_BUSY_EXIT} a check did not run. With --failed and no task: 0 green (the record closes, kept), 1 still red, ${RECORD_INCOMPLETE_EXIT} incomplete or no record, ${RECORD_BUILD_FIRST_EXIT} build first`)
     .action((slug: string | undefined, opts: TestOptions) => run(deps, () => builderTest(deps, slug, opts)));
 
