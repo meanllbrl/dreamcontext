@@ -60,11 +60,22 @@ const NOT_SHOWN = new Set(['chat', 'team', 'agenda', 'member']);
 
 const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 
+/** A `web` card names any file the Mac shows; the phone opens it by what the file is. */
+function webKind(ref: string): ChatPanelCardKind {
+  const p = ref.split(/[?#]/)[0];
+  if (/\.pdf$/i.test(p)) return 'pdf';
+  if (/\.(png|jpe?g|gif|webp)$/i.test(p)) return 'image';
+  if (/\.(mp4|mov|webm)$/i.test(p)) return 'video';
+  if (/\.md$/i.test(p)) return 'md';
+  return 'html';
+}
+
 function cardOf(kind: string, ref: string, title: string | undefined): ChatPanelCard | null {
   if (!ref) return null;
+  // A `whiteboard` card's ref is a board slug, not a file: it opens on the Mac only.
   const k: ChatPanelCardKind | null = kind === 'image' ? 'image' : kind === 'pdf' ? 'pdf' : kind === 'video' ? 'video'
-    : kind === 'board' || kind === 'whiteboard' ? 'board'
-    : kind === 'web' ? (/\.md$/i.test(ref) ? 'md' : 'html') : null;
+    : kind === 'board' ? 'board'
+    : kind === 'web' ? webKind(ref) : null;
   return k ? { path: ref, kind: k, title: title || baseName(ref) } : null;
 }
 

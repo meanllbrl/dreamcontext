@@ -48,6 +48,29 @@ describe('stageEntries', () => {
     expect(D.stageCount(D.stageEntries(stage))).toBe(4);
     expect(D.stageEntries(null)).toEqual([]);
   });
+
+  it('opens a web card by what its file is', () => {
+    const rows = D.stageEntries({
+      containers: [
+        c('w-pdf', 'web', 'out/x.pdf'),
+        c('w-img', 'web', 'out/shot.PNG'),
+        c('w-vid', 'web', 'out/demo.mp4'),
+        c('w-md', 'web', 'notes/a.md'),
+      ],
+      groups: [],
+    } as never);
+    const kindOf = (id: string) => rows.find((r) => r.id === id)!.cards[0]?.kind;
+    expect(rows.find((r) => r.id === 'w-pdf')!.what).toBe('pdf');
+    expect(kindOf('w-pdf')).toBe('pdf');
+    expect(kindOf('w-img')).toBe('image');
+    expect(kindOf('w-vid')).toBe('video');
+    expect(kindOf('w-md')).toBe('md');
+  });
+
+  it('lists a whiteboard card as the Mac\'s, since its ref is a board slug', () => {
+    const rows = D.stageEntries({ containers: [c('wb-1', 'whiteboard', 'design-board', 'Design')], groups: [] } as never);
+    expect(rows).toEqual([{ id: 'wb-1', title: 'Design', what: 'mac', cards: [] }]);
+  });
 });
 
 describe('edgeBack', () => {
