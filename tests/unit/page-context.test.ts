@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as server from '../../src/lib/super/types.js';
+import { SUPER_BRIEF_MARKER, SUPER_BRIEF_TEXT } from '../../src/server/chat-modes.js';
 import * as client from '../../dashboard/src/lib/superTypes.js';
 import {
   __resetScratchForTests, composeOutgoing, countsAsContent, dropSentAttachments, readScratch, setAbout, setPageContext,
@@ -90,7 +91,7 @@ describe('the page block', () => {
     expect(chat).toMatch(/aboutHeads\(text\)/);
     expect(server.aboutHeads(msg).map((h) => h.id)).toEqual(['q-12']);
     // The briefing names the block (rev 13).
-    expect(server.SUPER_BRIEF_REV).toBeGreaterThanOrEqual(13);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     expect(read('src/server/chat-modes.ts')).toContain('A message ending \\`[On page <page> …]\\` was written from the dock');
   });
 });
