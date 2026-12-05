@@ -943,6 +943,8 @@ export interface HistoryEntry {
   /** A user entry written by the Telegram hub (`<owner-msg … via="telegram"/>`, plan B2). */
   source?: 'telegram';
   ref?: string;
+  /** A dictated user entry: its `<voice-take>` ref (the phone's voice bubble plays its audio). */
+  voiceTake?: string;
 }
 
 /** The index of the last compaction card `match` accepts, or -1. */
@@ -961,7 +963,8 @@ export function historyChatItem(h: HistoryEntry, idStr: string): ChatItem | null
   const endAt = typeof h.endAt === 'number' && h.endAt > 0 ? h.endAt : at;
   if (h.kind === 'user' && typeof h.text === 'string') {
     const telegram = h.source === 'telegram' && typeof h.ref === 'string' && TG_REF_SHAPE.test(h.ref);
-    return { kind: 'user', id: idStr, text: h.text, ts: at, uuid: h.uuid, ...(telegram ? { ref: h.ref, source: 'telegram' as const } : {}) };
+    const vt = typeof h.voiceTake === 'string' && /^vt_[0-9a-f]{32}$/.test(h.voiceTake) ? h.voiceTake : null;
+    return { kind: 'user', id: idStr, text: h.text, ts: at, uuid: h.uuid, ...(telegram ? { ref: h.ref, source: 'telegram' as const } : {}), ...(vt ? { voiceTake: { ref: vt } } : {}) };
   }
   if (h.kind === 'text' && typeof h.text === 'string') {
     return { kind: 'text', id: idStr, index: -1, text: h.text, done: true, ts: at };

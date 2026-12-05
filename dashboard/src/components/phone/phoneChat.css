@@ -97,6 +97,9 @@ body[data-phone-glass] .pg-voice-wave i[data-on] { background: var(--pg-primary)
 body[data-phone-glass] .pg-voice-len { flex: none; color: var(--pg-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 body[data-phone-glass] .pg-voice-bubble .pg-bubble-meta { margin: 0 0 0 auto; }
 body[data-phone-glass] .pg-voice-bubble audio { display: none; }
+body[data-phone-glass] .pg-voice-row { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* The words under the audio: what the agent read. */
+body[data-phone-glass] .pg-voice-text { flex: 1 1 100%; margin: 2px 0 0; color: var(--pg-ink); font-size: 15px; line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ─── The composer: the wide card (owner 2026-12-05) ───
    The text spans the card; the buttons sit on their own row under it (clip left; Stop, mic or
@@ -245,6 +248,15 @@ body[data-phone-glass] .pg-rec-more {
   cursor: pointer;
 }
 body[data-phone-glass] .pg-rec-cap { margin: 0 auto; color: var(--pg-ink-muted); font-size: 14px; }
+/* A streamed take's one line (saved on the Mac / no connection / iOS stopped the mic). */
+body[data-phone-glass] .pg-rec-link { padding-right: 10px; color: var(--pg-ink-muted); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-rec-link[data-warn] { color: var(--color-warning-ink); }
+/* A take left unfinished (a reload): its length and Send / Delete, in the composer's row. */
+body[data-phone-glass] .pg-rec-recovered { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px 0 14px; color: var(--pg-ink); font-size: 14px; }
+body[data-phone-glass] .pg-rec-recovered > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-rec-recovered button { height: 44px; padding: 0 10px; border: 0; background: transparent; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+body[data-phone-glass] .pg-rec-recovered .is-drop { color: var(--pg-danger); }
+body[data-phone-glass] .pg-rec-recovered .is-send { color: var(--pg-primary); }
 body[data-phone-glass] .pg-rec-more svg { width: 18px; height: 18px; }
 body[data-phone-glass] .pg-rec-send { flex: none; width: 40px; height: 40px; border-radius: var(--radius-full); }
 /* Holding: the big mic under the finger and the lock rail above it. */

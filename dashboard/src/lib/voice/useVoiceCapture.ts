@@ -71,7 +71,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { wavFromTake, TARGET_SAMPLE_RATE, mergeChunks, resample } from './wavEncoder';
 import {
-  LiveTakeUpload, pcm16Bytes, LIVE_CHUNK_MS, pendingLiveTake, takeAudioUrl, type LiveTakeStatus,
+  LiveTakeUpload, pcm16Bytes, LIVE_CHUNK_MS, pendingLiveTake, takeAudioUrl,
 } from './liveTake';
 import { turnTrace } from './turnTrace';
 import { unlock as unlockCue, play as playCue } from './cuePlayer';
@@ -546,6 +546,14 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   const [progress, setProgress] = useState<TakeProgress | null>(null);
   const [interrupted, setInterrupted] = useState(false);
   const [recovered, setRecovered] = useState<{ ms: number } | null>(null);
+  /** A take this phone left unfinished, adopted on mount (its unsent pieces already going). */
+  const recoveredRef = useRef<LiveTakeUpload | null>(null);
+  /** The take being delivered after Send (halted, never deleted, when the page goes away). */
+  const deliveringRef = useRef<LiveTakeUpload | null>(null);
+  const vaultRef = useRef(vault);
+  vaultRef.current = vault;
+  const convRef = useRef(conv);
+  convRef.current = conv;
   /** Read by the recording tick; `stopRef` is the stop below, which the tick cannot name yet. */
   const maxMsRef = useRef(maxMs);
   maxMsRef.current = maxMs;
@@ -744,12 +752,129 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     }
   }, [vault, onTranscript, conv]);
 
+  // ── THE STREAMED TAKE (the phone; `liveTake.ts`) ────────────────────────────────────────
+  // The tape (`chunksRef`) holds only what has not gone yet: every few seconds it is cut to
+  // 16 kHz PCM16 and handed to the uploader, which keeps it on the phone until the Mac has it.
+
+  /** Hand every frame not yet sent to the uploader (and to the phone's own copy). */
+  const flushLive = useCallback(() => {
+    const u = liveRef.current;
+    const frames = chunksRef.current;
+    if (!u || !frames.length) return;
+    chunksRef.current = [];
+    const rate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
+    const pcm = pcm16Bytes(resample(mergeChunks(frames), rate, TARGET_SAMPLE_RATE));
+    u.push(pcm);
+    if (localKeptRef.current) {
+      localPcmRef.current.push(pcm);
+      localBytesRef.current += pcm.length;
+      // Past ten minutes the phone keeps no copy: the preview and the bubble play the Mac's.
+      if ((localBytesRef.current / (TARGET_SAMPLE_RATE * 2)) * 1000 > LOCAL_COPY_MAX_MS) {
+        localKeptRef.current = false;
+        localPcmRef.current = [];
+        localBytesRef.current = 0;
+      }
+    }
+  }, []);
+
+  /**
+   * After Send: wait for every piece to reach the Mac, then for its parts, and hand the
+   * transcript (with the audio) to the composer. A take nobody understood and short enough to
+   * say again is "Anlayamadım", as a short take always was.
+   */
+  const deliverLive = useCallback(async (u: LiveTakeUpload, blob?: Blob) => {
+    const take = takeRef.current;
+    deliveringRef.current = u;
+    try {
+      const st = await u.finish((s) => {
+        if (takeRef.current !== take) return;
+        if (s.state === 'uploading') {
+          setProgress({ stage: 'uploading', leftMs: Math.round(Math.max(0, s.queued - s.confirmed) / (TARGET_SAMPLE_RATE * 2) * 1000) });
+        } else if (s.parts && s.parts.total > 1) {
+          setProgress({ stage: 'parts', done: s.parts.done, total: s.parts.total });
+        }
+      });
+      if (takeRef.current !== take) return;
+      setLink(null);
+      setProgress(null);
+      const v = vaultRef.current;
+      if (!st) {
+        turnTrace.drop(v, 'stt_failed');
+        setState('error');
+        setError('That recording is no longer on the Mac.');
+        return;
+      }
+      if (st.garbled) {
+        turnTrace.drop(v, 'silent');
+        setHeard(typeof st.heard === 'string' ? st.heard : '');
+        setState('garbled');
+        if (typeof st.cue?.b64 === 'string') void playCue(st.cue.b64);
+        return;
+      }
+      const text = (st.text ?? '').trim();
+      if (!text) {
+        turnTrace.drop(v, 'silent');
+        setState('silent');
+        return;
+      }
+      turnTrace.mark(v, 'stt');
+      setState('idle');
+      onTranscript(text, st.ref, {
+        ...(blob ? { blob } : { url: takeAudioUrl(st.ref, v) }),
+        ms: st.ms,
+        ...(st.failed?.length ? { failed: st.failed } : {}),
+      });
+    } finally {
+      if (deliveringRef.current === u) deliveringRef.current = null;
+      if (takeRef.current === take) {
+        inFlightRef.current = false;
+        phaseRef.current = 'idle';
+      }
+    }
+  }, [onTranscript]);
+
+  /** End a streamed take: the same gate as a short one, then the last pieces and the parts. */
+  const finishLive = useCallback(() => {
+    const durationMs = recordedMs(Date.now());
+    flushLive();
+    capturingRef.current = false;
+    teardown();
+    const u = liveRef.current;
+    liveRef.current = null;
+    const verdict = judgeCapture({
+      heldMs: durationMs,
+      durationMs,
+      frames: meteredFramesRef.current,
+      peak: peakRef.current,
+      floor: floorRef.current,
+    });
+    const blob = localKeptRef.current && localPcmRef.current.length ? wavBlobOf(localPcmRef.current) : undefined;
+    localPcmRef.current = [];
+    localBytesRef.current = 0;
+    if (verdict !== 'ok' || !u) {
+      // Silence or a dead input: nothing to keep, the Mac drops what it holds.
+      void u?.discard();
+      setLink(null);
+      inFlightRef.current = false;
+      phaseRef.current = 'idle';
+      if (verdict !== 'too-short' && verdict !== 'silent') { setError(noSignalMessage('')); setDevice(''); }
+      setState(verdict === 'too-short' || verdict === 'silent' ? verdict : 'no-signal');
+      turnTrace.drop(vaultRef.current, 'silent');
+      return;
+    }
+    phaseRef.current = 'uploading';
+    setInterrupted(false);
+    setState('transcribing');
+    void deliverLive(u, blob);
+  }, [teardown, flushLive, deliverLive]);
+
   /**
    * Close the tape and decide what happens to it. Called from `stop()` — there is no recorder
    * event to hang this on any more, which is a simplification: the release IS the end of the
    * take, rather than a request for one that arrives asynchronously later.
    */
   const finishTake = useCallback(() => {
+    if (liveRef.current) { finishLive(); return; }
     const durationMs = recordedMs(Date.now());
     const deviceRate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
     const frames = chunksRef.current;
@@ -789,7 +914,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       wallMs: durationMs,
     };
     void upload(new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }), meta);
-  }, [vault, teardown, upload]);
+  }, [vault, teardown, upload, finishLive]);
 
   /**
    * End a NATIVE take: fetch its samples from the shell, gate them exactly as the WebKit path
@@ -931,6 +1056,14 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     pausedAtRef.current = 0;
     pausedMsRef.current = 0;
     setPaused(false);
+    liveRef.current = null;
+    localPcmRef.current = [];
+    localBytesRef.current = 0;
+    localKeptRef.current = true;
+    levelsRef.current = [];
+    setLink(null);
+    setProgress(null);
+    setInterrupted(false);
     stopPendingRef.current = false;
     nativeTakeRef.current = nativeMicReady();
 
@@ -1047,6 +1180,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
           peakRef.current = Math.max(peakRef.current, level);
           floorRef.current = Math.min(floorRef.current, level);
           meteredFramesRef.current += 1;
+          if (liveRef.current) levelsRef.current.push(level);
           // ── THE LIVE METER, AND WHY IT IS A CALLBACK RATHER THAN STATE ────────────────
           // The meter is the mode's trust signal: a take that heard nothing must LOOK
           // different from one that was never recorded. But publishing a level through
@@ -1076,6 +1210,16 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         return;
       }
 
+      if (streamRef.current) {
+        // The take goes to the Mac while it is recorded (owner 2026-12-05, rule isme3ydlzb).
+        const u = new LiveTakeUpload({ vault: vaultRef.current, conv: convRef.current ?? null, ui: takeContext(convRef.current).ui });
+        u.onState = (st) => {
+          if (liveRef.current !== u) return;
+          setLink({ savedMs: Math.round((st.confirmed / (TARGET_SAMPLE_RATE * 2)) * 1000), offline: st.offline });
+        };
+        liveRef.current = u;
+        setLink({ savedMs: 0, offline: false });
+      }
       startedAtRef.current = Date.now();
       capturingRef.current = true;
       phaseRef.current = 'recording';
@@ -1083,13 +1227,19 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       tickRef.current = window.setInterval(() => {
         const ms = recordedMs(Date.now());
         setElapsed(Math.floor(ms / 1000));
+        if (liveRef.current) {
+          const rate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
+          let pending = 0;
+          for (const f of chunksRef.current) pending += f.length;
+          if ((pending / rate) * 1000 >= LIVE_CHUNK_MS) flushLive();
+        }
         if (maxMsRef.current && ms >= maxMsRef.current && !pausedAtRef.current) {
           if (atMaxRef.current === 'pause') pauseRef.current();
           else stopRef.current();
         }
       }, 250);
     })();
-  }, [teardown, finishTake, startNativeTake]);
+  }, [teardown, finishTake, startNativeTake, flushLive]);
 
   const stop = useCallback(() => {
     const verdict = stopVerdict(phaseRef.current);
@@ -1126,6 +1276,13 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     takeRef.current += 1;
     phaseRef.current = 'idle';
     teardown();
+    // A streamed take thrown away: nothing more goes, the Mac drops what it holds.
+    const u = liveRef.current;
+    liveRef.current = null;
+    void u?.discard();
+    localPcmRef.current = [];
+    setLink(null);
+    setInterrupted(false);
     inFlightRef.current = false;
     pausedAtRef.current = 0;
     setPaused(false);
@@ -1138,7 +1295,9 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     capturingRef.current = false;
     pausedAtRef.current = Date.now();
     setPaused(true);
-  }, []);
+    // What was recorded goes now, so the preview (and the Mac) holds all of it.
+    flushLive();
+  }, [flushLive]);
   pauseRef.current = pause;
 
   const resume = useCallback(() => {
@@ -1152,9 +1311,23 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     const ctx = audioCtxRef.current;
     if (ctx) keepRunning(ctx);
     setPaused(false);
+    setInterrupted(false);
   }, []);
 
   const preview = useCallback((bars = 48): TakePreview | null => {
+    const u = liveRef.current;
+    if (u) {
+      // A streamed take: the phone's copy (and what has not gone yet), or past ten minutes the
+      // Mac's. The bars come from one level per frame, kept for the whole take.
+      const rate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
+      const pend = chunksRef.current.length ? pcm16Bytes(resample(mergeChunks(chunksRef.current), rate, TARGET_SAMPLE_RATE)) : null;
+      const bytes = u.queuedBytes + (pend?.length ?? 0);
+      if (!bytes) return null;
+      const ms = Math.round((bytes / (TARGET_SAMPLE_RATE * 2)) * 1000);
+      const peaks = levelPeaks(levelsRef.current, bars);
+      if (localKeptRef.current) return { blob: wavBlobOf(pend ? [...localPcmRef.current, pend] : localPcmRef.current), ms, peaks };
+      return u.ref ? { url: takeAudioUrl(u.ref, vaultRef.current), ms, peaks } : { ms, peaks };
+    }
     const frames = chunksRef.current;
     const rate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
     if (!frames.length) return null;
@@ -1168,7 +1341,92 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     };
   }, []);
 
+  // iOS stops the microphone when the app leaves the screen: the take is paused there (what
+  // was recorded is kept and already on its way) and the recorder says so in one line. The
+  // connection coming back, or the app coming to the front, sends what waits at once.
+  useEffect(() => {
+    if (!stream) return;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        if (liveRef.current && phaseRef.current === 'recording' && !pausedAtRef.current) {
+          pauseRef.current();
+          setInterrupted(true);
+        }
+      } else {
+        liveRef.current?.nudge();
+        deliveringRef.current?.nudge();
+        recoveredRef.current?.nudge();
+      }
+    };
+    const onOnline = () => { liveRef.current?.nudge(); deliveringRef.current?.nudge(); recoveredRef.current?.nudge(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onVis);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onVis);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [stream]);
+
+  // A take this phone left unfinished (a reload, iOS killing the app): its unsent pieces go at
+  // once, and the composer offers it (send or delete; nothing goes without the arrow).
+  useEffect(() => {
+    if (!stream) return;
+    const p = pendingLiveTake();
+    if (!p || p.vault !== vault) return;
+    let gone = false;
+    void (async () => {
+      const u = await LiveTakeUpload.resume(p);
+      if (gone) { u.halt(); return; }
+      const st = await u.status();
+      if (gone || st === 'gone') { u.halt(); return; }
+      recoveredRef.current = u;
+      const bytes = Math.max(st?.bytes ?? 0, u.queuedBytes);
+      setRecovered({ ms: Math.round((bytes / (TARGET_SAMPLE_RATE * 2)) * 1000) });
+    })();
+    return () => {
+      gone = true;
+      recoveredRef.current?.halt();
+      recoveredRef.current = null;
+      setRecovered(null);
+    };
+  }, [stream, vault]);
+
+  // Leaving the page never deletes a take: every loop stops and the next launch picks it up.
+  useEffect(() => () => {
+    liveRef.current?.halt();
+    deliveringRef.current?.halt();
+  }, []);
+
+  const sendRecovered = useCallback(() => {
+    const u = recoveredRef.current;
+    if (!u || inFlightRef.current) return;
+    recoveredRef.current = null;
+    setRecovered(null);
+    inFlightRef.current = true;
+    takeRef.current += 1;
+    phaseRef.current = 'uploading';
+    setError('');
+    setHeard('');
+    setState('transcribing');
+    void deliverLive(u);
+  }, [deliverLive]);
+
+  const dropRecovered = useCallback(() => {
+    const u = recoveredRef.current;
+    recoveredRef.current = null;
+    setRecovered(null);
+    void u?.discard();
+  }, []);
+
   return {
+    link,
+    progress,
+    interrupted,
+    recovered,
+    sendRecovered,
+    dropRecovered,
     state,
     attempt,
     elapsed,

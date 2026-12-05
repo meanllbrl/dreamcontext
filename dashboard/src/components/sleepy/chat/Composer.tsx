@@ -3,7 +3,8 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
 import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
-import { useVoiceCapture, PHONE_MAX_TAKE_MS, STT_RETRIES, type TakeAudio, type TakePreview } from '../../../lib/voice/useVoiceCapture';
+import { useVoiceCapture, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakePreview } from '../../../lib/voice/useVoiceCapture';
+import { clockOf } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
 import { putTake } from '../../phone/phoneVoiceStore';
@@ -1805,7 +1806,12 @@ export function Composer({
    * (owner, 2026-09-27: the correction pass is gone; whisper is primed with the project's own
    * vocabulary instead, which is how Handy gets the same words right with the same model).
    */
-  const onTranscript = useCallback((text: string, take?: string, audio?: TakeAudio) => {
+  const onTranscript = useCallback((heardText: string, take?: string, audio?: TakeAudio) => {
+    // A long take whose parts did not all come out (each retried): the message still goes with
+    // its audio and says which minutes could not be written out (owner 2026-12-05).
+    const text = audio?.failed?.length
+      ? `${heardText}\n\n${t('voice.note.failedSpans').replace('{spans}', audio.failed.map((f) => `${clockOf(f.startMs)}–${clockOf(f.endMs)}`).join(', '))}`
+      : heardText;
     const typed = liveRef.current.draft;
     takeAudioRef.current = take && audio ? { ...audio, ref: take } : null;
     // PASTE mode (owner, 2026-11-22): the take is inserted at the caret, whatever is in the box
@@ -1854,7 +1860,7 @@ export function Composer({
       return;
     }
     setVoiceSubmitTick((n) => n + 1);
-  }, [session, superView]);
+  }, [session, superView, t]);
 
   /**
    * The live input level, fanned out to whoever is drawing it.
@@ -1876,7 +1882,15 @@ export function Composer({
   }, []);
 
   // The phone's glass face holds a take at its cap rather than sending it: only the arrow sends.
-  const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, ...(phoneVoice ? { maxMs: PHONE_MAX_TAKE_MS, atMax: glass ? 'pause' as const : 'stop' as const } : {}) });
+  // The glass face streams its take to the Mac while it is recorded (owner 2026-12-05, rule
+  // isme3ydlzb: "15 20 dk konuşuyorum", never lost): no practical length cap.
+  const phoneMaxMs = glass ? PHONE_LONG_TAKE_MS : PHONE_MAX_TAKE_MS;
+  const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, ...(phoneVoice ? { maxMs: phoneMaxMs, atMax: glass ? 'pause' as const : 'stop' as const, stream: glass } : {}) });
+  /** The recorder's one line for a streamed take. */
+  const recStatus = !voice.link ? null
+    : voice.interrupted ? { text: t('phone.rec.interrupted'), warn: true }
+      : voice.link.offline ? { text: t('phone.rec.offline'), warn: true }
+        : voice.link.savedMs > 0 ? { text: t('phone.rec.saved').replace('{t}', clockOf(voice.link.savedMs)) } : null;
 
   // The capture state, published for a surface that draws it bigger (lib/voice/voiceActivity.ts).
   useEffect(() => {
@@ -2275,8 +2289,9 @@ export function Composer({
     if (take && take.text === text) session.armVoiceTake?.(message, take.ref);
     // The phone keeps the take's audio on this phone, found again by its ref or by this chat and
     // the message's text after a reload (C7). A failed write leaves the bubble showing text.
-    if (glass && take && take.text === text && takeAudioRef.current?.ref === take.ref) {
-      const a = takeAudioRef.current;
+    if (glass && take && take.text === text && takeAudioRef.current?.ref === take.ref && takeAudioRef.current.blob && takeAudioRef.current.ms <= LOCAL_COPY_MAX_MS) {
+      // A long take kept no copy here: its bubble plays the Mac's file (by its ref).
+      const a = takeAudioRef.current as TakeAudio & { ref: string; blob: Blob };
       void putTake(take.ref, { blob: a.blob, ms: a.ms, conversationId: session.claudeId, text: message.trim() }).then((ok) => { if (ok) noteTakeStored(); });
     }
     // A slash command's card words went out with it (its chip is unstaged): its token leaves too.
@@ -3036,7 +3051,9 @@ export function Composer({
               : voice.state === 'no-signal' ? voice.error || undefined : undefined}>
             {voice.state === 'recording' ? t('voice.note.listening')
               : voice.state === 'transcribing'
-                ? (voice.attempt > 0 ? t('voice.note.retry').replace('{n}', String(voice.attempt)).replace('{max}', String(STT_RETRIES)) : t('voice.note.transcribing'))
+                ? (voice.progress?.stage === 'uploading' && voice.progress.leftMs > 0 ? t('voice.note.uploading').replace('{t}', clockOf(voice.progress.leftMs))
+                  : voice.progress?.stage === 'parts' ? t('voice.note.parts').replace('{done}', String(voice.progress.done)).replace('{n}', String(voice.progress.total))
+                  : voice.attempt > 0 ? t('voice.note.retry').replace('{n}', String(voice.attempt)).replace('{max}', String(STT_RETRIES)) : t('voice.note.transcribing'))
                 : voice.state === 'too-short' ? t('voice.note.tap')
                   : voice.state === 'silent' ? t('voice.note.silent')
                     : voice.state === 'no-signal' ? t('voice.note.noSignal')
@@ -3051,11 +3068,21 @@ export function Composer({
         {voiceEnabled && glass && !connected && (
           <span className="chat-cmp-voice-note pg-mic-off" data-testid="pg-mic-off">{t('phone.chat.micOff')}</span>
         )}
+        {/* A take this phone left unfinished (a reload, iOS closing the app): kept on the Mac,
+            offered here. Nothing goes without his Send. */}
+        {voiceEnabled && glass && voice.recovered && voice.state !== 'recording' && (
+          <div className="pg-rec-recovered" data-testid="pg-rec-recovered" role="group">
+            <span>{t('phone.rec.recovered').replace('{t}', clockOf(voice.recovered.ms))}</span>
+            <button type="button" className="is-drop" onClick={voice.dropRecovered} data-testid="pg-rec-recovered-drop">{t('phone.rec.delete')}</button>
+            <button type="button" className="is-send" onClick={voice.sendRecovered} disabled={voice.busy} data-testid="pg-rec-recovered-send">{t('phone.chat.send')}</button>
+          </div>
+        )}
         {voiceEnabled && glass && voice.state === 'recording' && (
           <PhoneRecorder
             face={voice.paused ? 'paused' : glassRec && !glassRec.locked ? 'holding' : 'locked'}
             elapsed={voice.elapsed}
-            maxS={Math.floor(PHONE_MAX_TAKE_MS / 1000)}
+            maxS={Math.floor(phoneMaxMs / 1000)}
+            status={recStatus}
             subscribeLevel={subscribeLevel}
             preview={recPreview}
             onDelete={glassCancel}

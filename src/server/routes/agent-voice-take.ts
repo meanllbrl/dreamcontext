@@ -36,6 +36,23 @@ import { readVoiceConfig } from '../../lib/voice/config.js';
 import { checkPressure } from '../../lib/voice/whisper.js';
 import { buildVoiceLexicon } from '../../lib/voice/lexicon.js';
 import { logVoiceEvent } from '../../lib/voice/voiceLog.js';
+import { cueAudio } from '../../lib/voice/cue.js';
+import type { LongRecord } from '../../lib/voice/longTake.js';
+
+/** How long a garbled answer waits for its cue (pre-rendered on warm), as the short take's does. */
+const CUE_WAIT_MS = 1500;
+
+/** What the phone is told, with the "Anlayamadım" cue spoken in the take's language when a short
+ *  take nobody understood is said again (the phone plays it, as it does for a short take). */
+async function statusBody(rec: LongRecord): Promise<Record<string, unknown>> {
+  const body = longTakeStatus(rec);
+  if (body.garbled !== true) return body;
+  const cue = await Promise.race([
+    cueAudio(rec.primary ?? rec.ui ?? 'en').catch(() => null),
+    new Promise<null>((r) => { const t = setTimeout(() => r(null), CUE_WAIT_MS); t.unref?.(); }),
+  ]);
+  return cue && cue.length < 400_000 ? { ...body, cue: { mime: 'audio/wav', b64: cue.toString('base64') } } : body;
+}
 
 /** Appends and reads: wide (a backlog after a reconnect goes in a burst), still a ceiling. */
 export const TAKE_ROUTE_LIMITS = { concurrency: 4, perWindow: 600, windowMs: 60_000 };
@@ -166,7 +183,7 @@ export async function handleTakeStatus(req: IncomingMessage, res: ServerResponse
     if (!rec) return;
     // A transcription a restart cut short goes on from the parts already done.
     if (rec.state === 'transcribing' && !longJobRunning(rec.ref)) void finishLongTake(rec.ref, { transcribe: partTranscriber });
-    sendJson(res, 200, longTakeStatus(rec));
+    sendJson(res, 200, await statusBody(rec));
   });
 }
 
@@ -185,7 +202,7 @@ export async function handleTakeFinish(req: IncomingMessage, res: ServerResponse
       new Promise<null>((r) => { const t = setTimeout(() => r(null), FINISH_WAIT_MS); t.unref?.(); }),
     ]);
     const now = settled ?? readLongRecord(rec.ref);
-    sendJson(res, 200, now ? longTakeStatus(now) : { ref: rec.ref, state: 'transcribing' });
+    sendJson(res, 200, now ? await statusBody(now) : { ref: rec.ref, state: 'transcribing' });
   });
 }
 

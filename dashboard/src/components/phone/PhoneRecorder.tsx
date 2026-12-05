@@ -31,6 +31,9 @@ export interface PhoneRecorderProps {
   onPause: () => void;
   onResume: () => void;
   onSend: () => void;
+  /** A streamed take's one line under the clock: saved on the Mac, the connection down, or
+   *  iOS having stopped the microphone (`warn`). Null on a take that is not streamed. */
+  status?: { text: string; warn?: boolean } | null;
 }
 
 function TrashIcon() {
@@ -71,11 +74,13 @@ function Preview({ preview }: { preview: TakePreview | null }) {
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
   useEffect(() => {
-    if (!preview) { setUrl(null); return undefined; }
-    const u = URL.createObjectURL(preview.blob);
-    setUrl(u);
+    if (!preview || (!preview.blob && !preview.url)) { setUrl(null); return undefined; }
     setAt(0);
     setPlaying(false);
+    // A long take past the phone's own copy plays the Mac's file (byte ranges, `takeAudioUrl`).
+    if (!preview.blob) { setUrl(preview.url ?? null); return undefined; }
+    const u = URL.createObjectURL(preview.blob);
+    setUrl(u);
     return () => URL.revokeObjectURL(u);
   }, [preview]);
   const totalS = (preview?.ms ?? 0) / 1000;
@@ -114,7 +119,7 @@ function Preview({ preview }: { preview: TakePreview | null }) {
   );
 }
 
-export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, onDelete, onPause, onResume, onSend }: PhoneRecorderProps) {
+export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, onDelete, onPause, onResume, onSend, status }: PhoneRecorderProps) {
   const { t } = useI18n();
   const warn = maxS - elapsed <= REC_WARN_LEFT_S;
   const atCap = elapsed >= maxS;
@@ -126,6 +131,9 @@ export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, on
           <b className="pg-rec-time" data-warn={warn ? '' : undefined} role="timer">{recClock(elapsed)}</b>
           <VoiceMeter className="pg-rec-meter" subscribe={subscribeLevel} phase="live" color="var(--pg-primary)" />
         </div>
+      )}
+      {status && face !== 'holding' && (
+        <span className="pg-rec-link" data-warn={status.warn ? '' : undefined} role="status" data-testid="pg-rec-link">{status.text}</span>
       )}
       <div className="pg-rec-bar">
         {face === 'holding' ? (

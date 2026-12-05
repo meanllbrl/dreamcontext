@@ -35,6 +35,8 @@ export interface LiveTakeStatus {
   failed?: Array<{ startMs: number; endMs: number }>;
   garbled?: boolean;
   heard?: string;
+  /** The "Anlayamadım" cue, spoken in the take's language (a garbled short take). */
+  cue?: { b64?: string };
 }
 
 /** The take this phone left unfinished (a reload, the app killed), as localStorage holds it. */
@@ -118,6 +120,8 @@ export class LiveTakeUpload {
   private pieces: Array<{ at: number; data: Uint8Array }> = [];
   private draining = false;
   private closed = false;
+  /** Stopped waiting (the page went away): nothing deleted, the next launch picks it up. */
+  private halted = false;
   private fails = 0;
   private wake: (() => void) | null = null;
   private opening: Promise<string | null> | null = null;
@@ -133,6 +137,23 @@ export class LiveTakeUpload {
   }
   /** Try again now (the connection came back, the app came to the front). */
   nudge(): void { this.wake?.(); }
+
+  /** Bytes recorded into this take so far (on the Mac or still on their way). */
+  get queuedBytes(): number { return this.queued; }
+
+  /** Stop every loop without throwing anything away: the take stays on the Mac and its unsent
+   *  pieces on the phone, for the next launch ({@link pendingLiveTake}). */
+  halt(): void { this.halted = true; this.closed = true; this.wake?.(); }
+
+  /** What the Mac holds of this take; 'gone' when it no longer knows it, null when unreachable. */
+  async status(): Promise<LiveTakeStatus | 'gone' | null> {
+    if (!this.ref) return null;
+    try {
+      const res = await this.f(`/api/agent/voice/take/${this.ref}`, { headers: headers(this.o.vault) });
+      if (res.status === 404) { rememberLive(null); return 'gone'; }
+      return res.ok ? await res.json() as LiveTakeStatus : null;
+    } catch { return null; }
+  }
 
   /** Adopt a take this phone left unfinished: its ref and the pieces still on the phone. */
   static async resume(p: PendingLiveTake, o: { fetchImpl?: FetchLike; sleep?: (ms: number) => Promise<void> } = {}): Promise<LiveTakeUpload> {
@@ -233,6 +254,7 @@ export class LiveTakeUpload {
    */
   async finish(onProgress?: (s: LiveTakeStatus | { state: 'uploading'; confirmed: number; queued: number }) => void): Promise<LiveTakeStatus | null> {
     for (let n = 1; !this.settled; n++) {
+      if (this.halted) return null;
       if (this.closed) break;
       onProgress?.({ state: 'uploading', confirmed: this.confirmed, queued: this.queued });
       void this.drain();
@@ -242,6 +264,7 @@ export class LiveTakeUpload {
     if (!ref) return null;
     let status: LiveTakeStatus | null = null;
     for (let n = 1; ; n++) {
+      if (this.halted) return null;
       try {
         const res = n === 1
           ? await this.f(`/api/agent/voice/take/${ref}/finish`, { method: 'POST', headers: headers(this.o.vault) })

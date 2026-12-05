@@ -391,6 +391,18 @@ export function failedSpans(parts: ReadonlyArray<Pick<LongPart, 'status' | 'star
 
 // ─── Transcribing ────────────────────────────────────────────────────────────────────────
 
+/** A part's level: the phone streams the raw microphone (no gain control, as the short take's
+ *  is raw before `normalizeTake`), so each part is brought to the same peak the short take's
+ *  WAV gets (0.89 of full scale, at most 6x), before the engine hears it. Pure. */
+export function levelPart(pcm: Int16Array): Buffer {
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) { const a = Math.abs(pcm[i]); if (a > peak) peak = a; }
+  const gain = peak > 32 ? Math.min(6, (0.89 * 32767) / peak) : 1;
+  const out = Buffer.alloc(pcm.length * 2);
+  for (let i = 0; i < pcm.length; i++) out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(pcm[i] * gain))), i * 2);
+  return out;
+}
+
 /** One pass over one part, by the owner's chosen engine. `null`: it did not answer (retried). */
 export type PartTranscriber = (wav: Buffer, ctx: { conv?: string; ui?: string; contextRoot: string }) =>
   Promise<{ text: string; verdict: 'clean' | 'suspect' | 'garbled'; language: string | null; primary?: string | null } | null>;
@@ -450,7 +462,7 @@ async function runJob(
   for (let i = 0; i < plan.length; i++) {
     if (parts[i].status !== 'pending') continue;
     const p = plan[i];
-    const wav = wavFromPcm16(Buffer.from(pcm.buffer, p.from * 2, (p.to - p.from) * 2), LONG_TAKE_RATE);
+    const wav = wavFromPcm16(levelPart(pcm.subarray(p.from, p.to)), LONG_TAKE_RATE);
     let got: Awaited<ReturnType<PartTranscriber>> = null;
     let tries = 0;
     for (; tries < PART_TRIES && !got; tries++) {
