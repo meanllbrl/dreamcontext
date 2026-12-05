@@ -27,6 +27,18 @@ beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'codex-mcp-')); resetMcpLiv
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 
 describe('codexStorePlan', () => {
+  it('a server\'s own timeout reaches Codex as tool_timeout_sec; with none, Codex keeps its 60 s default', () => {
+    store(computerStorePath(home), {
+      slow: { command: 'slow-mcp', timeout: 900_000 },
+      quick: { command: 'quick-mcp' },
+      hosted: { type: 'http', url: 'https://mcp.hosted.example/mcp', timeout: 120_000 },
+    });
+    const argv = planArgv(plan()).join(' ');
+    expect(argv).toContain('mcp_servers.slow.tool_timeout_sec=900');
+    expect(argv).toContain('mcp_servers.hosted.tool_timeout_sec=120');
+    expect(argv).not.toContain('mcp_servers.quick.tool_timeout_sec');
+  });
+
   it('starts a stdio server through lean-exec on the store file, so no value is an argument', () => {
     store(computerStorePath(home), { kettle: { command: 'kettle-mcp', args: [`--token=${SECRET}`], env: { KETTLE_KEY: SECRET } } });
     const p = plan();

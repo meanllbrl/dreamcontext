@@ -39,7 +39,7 @@ import { REVIEW_NUDGE_FAILED_LINE, REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcr
 import { settleAskShows } from './ask-show.js';
 import { laterKeyOf, laterKeys, seedLaterTick } from './later.js';
 import {
-  STARTING_GRACE_MS, activityOf, adoptOwnerWaits, allowedPassedBy, chatTopic, openBackground, persistentBackground, clearOwnerAllowed, crewHandle, dropOwnerWait, getChat, onChatChange, ownerActedOnCard, onChatUserSent, onOwnerWaitChange, ownerWaitAnswered, ownerWaitOrigin, pendingRequest, pendingRequestIds, setOutwardSink, startAllowTurn, superDecidesPermission,
+  STARTING_GRACE_MS, OPEN_TOOL_NAME_RE, activityOf, adoptOwnerWaits, allowedPassedBy, chatTopic, openBackground, persistentBackground, clearOwnerAllowed, crewHandle, dropOwnerWait, getChat, onChatChange, ownerActedOnCard, onChatUserSent, onOwnerWaitChange, ownerWaitAnswered, ownerWaitOrigin, pendingRequest, pendingRequestIds, setOutwardSink, startAllowTurn, superDecidesPermission,
   type ChatActivity, type ChatChange, type ChatEntry, type PendingQuestion,
 } from '../assistant/chat-registry.js';
 import { pushFrame, tokensOfSession } from '../window-control.js';
@@ -2442,6 +2442,9 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   const ch = s.children[sid];
   let head = `- item=${item.id} child=${sid} event=${item.kind}`;
   if (item.kind === 'stuck' && ch?.stuckReason) head += ` reason=${ch.stuckReason}`;
+  // Stale on ONE open tool call: which tool, and for how long (slowness audit unit 8).
+  const hung = item.kind === 'stuck' && ch?.stuckReason === 'stale' ? hungTool(e, now) : null;
+  if (hung) head += ` tool=${hung.name} waited=${hung.min}m`;
   if (item.kind === 'owner' && item.wait) head += ` wait=${item.wait.kind}`;
   if (item.kind === 'gone' && item.cut) head += ' background=cut';
   if (awaitedItem(s, item)) head += ` awaited=owner${ch?.origin ? ` origin=${ch.origin}` : ''}`;
@@ -2467,6 +2470,7 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   if (item.kind === 'owner' && item.wait?.refusal?.reason) lines.push(wrapUntrusted(vault, `Refused because: ${item.wait.refusal.reason}`));
   if (shells.length) lines.push(wrapUntrusted(vault, `Still open in the background: ${shells.length} shell${shells.length === 1 ? '' : 's'}: ${shells.map((b) => (b.command || b.description || b.id).replace(/\s+/g, ' ').slice(0, 120)).join(' | ')}`));
   if (item.kind === 'stuck' && ch?.startError) lines.push(wrapUntrusted(vault, `It never started: ${ch.startError}`));
+  if (hung) lines.push(hungToolLine(hung));
   // Only beside a `done`: a question, a permission, an owner wait, stuck or gone asks it to act.
   const handed = item.kind === 'done' ? childHandoffLine(rootOf(root), sid, now) : null;
   if (handed) lines.push(handed);
@@ -2819,6 +2823,27 @@ export function noteServerStopping(): void { serverStopping = true; }
 function wasParked(sid: string): boolean {
   if (serverStopping || parkingNoted.has(sid)) return true;
   try { return parkedProbe?.(sid) ?? false; } catch { return false; }
+}
+
+/**
+ * A stale child's oldest open tool call, when it is one the queue line may name: the tool and how
+ * many whole minutes it has waited. Null with none open (a stale turn with no tool is told as before).
+ */
+export function hungTool(e: Pick<ChatEntry, 'openTool' | 'toolsInFlight'> | null | undefined, now: number): { name: string; min: number } | null {
+  const t = e && e.toolsInFlight > 0 ? e.openTool : undefined;
+  if (!t || !OPEN_TOOL_NAME_RE.test(t.name)) return null;
+  const since = Date.parse(t.since);
+  if (!Number.isFinite(since)) return null;
+  return { name: t.name, min: Math.max(0, Math.floor((now - since) / 60_000)) };
+}
+
+/**
+ * What the Super reads under a child stale on an open tool call. An MCP call ends by itself at
+ * its limit (mcp-timeout.ts), so one still open this long is a tool with a longer limit or one
+ * that did not stop: the child is never ended behind the owner's back; he stops it, or says to.
+ */
+export function hungToolLine(h: { name: string; min: number }): string {
+  return `Its oldest open tool call (${h.name}) has had no answer for ${h.min} min. It is not ended for you: tell the owner which tool hangs; he presses Stop in its window, or says to and you run \`super end <child> --force\`, then \`super resume <child>\` with what to do instead.`;
 }
 
 /** The line a `parked` event ends with (K2): the Super never resumes a parked child for a card. */

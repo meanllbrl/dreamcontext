@@ -198,8 +198,33 @@ describe('chat registry — status derived at the agent-chat.ts parse point', ()
 
     line(child, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }] } });
     expect(registry.getChat(SID)?.toolsInFlight).toBe(0);
+    expect(registry.getChat(SID)?.openTool).toBeUndefined();
     vi.setSystemTime(t0 + registry.TOOL_STALE_MS + 1 + registry.STALE_MS + 1);
     expect(registry.activityOf(registry.getChat(SID)!)).toBe('stale');
+  });
+
+  it('names the OLDEST open tool call and since when, so a stale chat says what it waits on', async () => {
+    const { ws, child } = start();
+    ws.emit('message', JSON.stringify({ type: 'user', text: 'look the user up' }));
+    await vi.waitFor(() => expect(registry.getChat(SID)?.status).toBe('working'), { timeout: 4000 });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.parse('2026-12-05T09:00:00.000Z');
+    vi.setSystemTime(t0);
+    line(child, { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_a', name: 'mcp__slack__users_search', input: { q: 'ali' } }] } });
+    vi.setSystemTime(t0 + 1000);
+    line(child, { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_b', name: 'Read', input: {} }, { type: 'tool_use', id: 'toolu_c', name: 'bad name; rm -rf', input: {} }] } });
+    expect(registry.getChat(SID)?.toolsInFlight).toBe(3);
+    expect(registry.getChat(SID)?.openTool).toEqual({ name: 'mcp__slack__users_search', since: new Date(t0).toISOString() });
+    // A sub-agent's own tool call is not the chat's: it never names the open call.
+    line(child, { type: 'assistant', parent_tool_use_id: 'toolu_x', message: { content: [{ type: 'tool_use', id: 'toolu_sub', name: 'Grep', input: {} }] } });
+    expect(registry.getChat(SID)?.toolsInFlight).toBe(3);
+    // The oldest answers: the next one is named, with its own time; a name the CLI would not give reads `tool`.
+    line(child, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_a', content: 'timed out' }] } });
+    expect(registry.getChat(SID)?.openTool).toEqual({ name: 'Read', since: new Date(t0 + 1000).toISOString() });
+    line(child, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_b', content: 'ok' }] } });
+    expect(registry.getChat(SID)?.openTool?.name).toBe('tool');
+    line(child, { type: 'result' });
+    expect(registry.getChat(SID)?.openTool).toBeUndefined();
   });
 
   it('an asking chat never goes stale: it is waiting on the owner', () => {

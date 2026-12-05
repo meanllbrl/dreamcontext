@@ -52,6 +52,12 @@ import {
 export const CHAT_STATUSES = ['starting', 'working', 'asking', 'idle', 'gone'] as const;
 export type ChatStatus = typeof CHAT_STATUSES[number];
 
+/** One open top-level tool call: the tool's name (`mcp__slack__users_search`) and since when. */
+export interface OpenTool { name: string; since: string }
+
+/** A tool name the Super's queue line may carry as is: the CLI's own names, nothing else. */
+export const OPEN_TOOL_NAME_RE = /^[A-Za-z0-9_.:-]{1,120}$/;
+
 /** What a glance reports: `status` read against the clock (see the header). */
 export const CHAT_ACTIVITIES = ['starting', 'working', 'stale', 'asking', 'idle', 'gone'] as const;
 export type ChatActivity = typeof CHAT_ACTIVITIES[number];
@@ -145,6 +151,10 @@ export interface ChatEntry {
   lastFrameAt: string;
   /** Top-level tool calls asked for and not yet answered by a tool_result. */
   toolsInFlight: number;
+  /** The OLDEST of those open calls: its tool's name and when it was asked for. A stale child is
+   *  reported to the Super with it (slowness audit unit 8: a hung MCP call held sessions for
+   *  hours, and "stale" alone never said on what). Absent = no call open. */
+  openTool?: OpenTool;
   /** Background work the CLI still runs for this chat (`system:background_tasks_changed`: a
    *  `run_in_background` shell, a Monitor, a background agent), and when that roster last
    *  changed. A turn can end while it runs: the turn is over, the job is not. Absent until the
@@ -842,6 +852,21 @@ function blockIds(frame: Record<string, unknown>, type: 'tool_use' | 'tool_resul
     .filter((id): id is string => typeof id === 'string');
 }
 
+/** The tool_use blocks of an assistant frame: id and tool name (a name the CLI would not give
+ *  reads as `tool`). */
+function toolUseBlocks(frame: Record<string, unknown>): Array<{ id: string; name: string }> {
+  const msg = frame.message as { content?: unknown } | undefined;
+  if (!msg || !Array.isArray(msg.content)) return [];
+  const out: Array<{ id: string; name: string }> = [];
+  for (const b of msg.content) {
+    if (!b || typeof b !== 'object' || (b as { type?: unknown }).type !== 'tool_use') continue;
+    const { id, name } = b as { id?: unknown; name?: unknown };
+    if (typeof id !== 'string') continue;
+    out.push({ id, name: typeof name === 'string' && OPEN_TOOL_NAME_RE.test(name) ? name : 'tool' });
+  }
+  return out;
+}
+
 /** What a glance should say about a chat right now — see the header for the rules. */
 export function activityOf(e: Pick<ChatEntry, 'status' | 'lastFrameAt' | 'toolsInFlight'>, now = Date.now()): ChatActivity {
   const silentFor = now - Date.parse(e.lastFrameAt);
@@ -984,7 +1009,8 @@ export function registerChat(init: {
    *  turn's end (field 2026-11-08: `super update --effort` then `super send` gave a false `done`
    *  whose last reply was the effort echo, while the child had just started on the message). */
   let messagesOwed = 0;
-  const openTools = new Set<string>();
+  /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
+  const openTools = new Map<string, OpenTool>();
   const outwardOpen = new Map<string, string[]>();
   const outwardTold = new Set<string>();
   /** Every assistant frame (top level and a sub-agent's): an outward call is remembered; every
@@ -1096,7 +1122,12 @@ export function registerChat(init: {
     }
   };
   const alive = () => { e.lastFrameAt = new Date().toISOString(); };
-  const syncTools = () => { e.toolsInFlight = openTools.size; };
+  const syncTools = () => {
+    e.toolsInFlight = openTools.size;
+    // A Map keeps insertion order: the first entry is the oldest open call.
+    const oldest = openTools.values().next().value as OpenTool | undefined;
+    if (oldest) e.openTool = oldest; else delete e.openTool;
+  };
   const refusals = newTurnRefusals();
 
   /** A request left (answered or cancelled). Others still waiting: the chat keeps asking and the
@@ -1202,7 +1233,8 @@ export function registerChat(init: {
         syncTools();
       }
       if (frame.type === 'assistant' && topLevel) {
-        for (const id of blockIds(frame, 'tool_use')) openTools.add(id);
+        const at = new Date().toISOString();
+        for (const t of toolUseBlocks(frame)) if (!openTools.has(t.id)) openTools.set(t.id, { name: t.name, since: at });
         syncTools();
         const thought = assistantThinking(frame);
         if (thought) turnThoughts.set(e.sessionId, { turn: e.lastTurn?.resultSeq ?? 0, text: thought.slice(0, THOUGHT_CHARS) });
