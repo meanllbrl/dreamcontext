@@ -200,12 +200,53 @@ let pendingLayout: Partial<LayoutPrefs> = {};
 let layoutTimer: ReturnType<typeof setTimeout> | null = null;
 export const LAYOUT_WRITE_DEBOUNCE_MS = 400;
 
+/**
+ * The one layout key a device shell shares with the Mac (telefon-proje-sirala): the project
+ * order, so the phone's chip strip, a reload and every phone paired to this Mac keep the order
+ * the owner dragged. Read once per page; the server answers a phone with only the projects it
+ * serves. Resolves true when an order arrived (the caller re-reads `readLayoutPrefs()`).
+ */
+let deviceOrderRead: Promise<boolean> | null = null;
+/** Bumped by every order this page writes: a read that started before it never overwrites it. */
+let deviceOrderWrites = 0;
+let deviceOrderTimer: ReturnType<typeof setTimeout> | null = null;
+export function initDeviceProjectOrder(): Promise<boolean> {
+  if (!deviceOrderRead) {
+    const writesAtStart = deviceOrderWrites;
+    deviceOrderRead = api.get<{ projectOrder?: unknown }>('/launcher/ui-settings').then((raw) => {
+      const order = names(raw.projectOrder);
+      if (!order.length || deviceOrderWrites !== writesAtStart) return false;
+      layout = { ...layout, projectOrder: order };
+      return true;
+    }, () => {
+      deviceOrderRead = null; // a flaky first read is tried again by the next caller
+      return false;
+    });
+  }
+  return deviceOrderRead;
+}
+
+/** The device shell's order write: debounced like the Mac's, so the last of quick taps wins. */
+function writeDeviceProjectOrder(order: string[]): void {
+  deviceOrderWrites += 1;
+  if (deviceOrderTimer) clearTimeout(deviceOrderTimer);
+  deviceOrderTimer = setTimeout(() => {
+    deviceOrderTimer = null;
+    void api.post('/launcher/ui-settings', { projectOrder: order }).catch((err) => {
+      console.warn('[launcher-ui] project order write failed:', err);
+    });
+  }, LAYOUT_WRITE_DEBOUNCE_MS);
+}
+
 /** Persist part of the layout. Server only (localStorage would not survive the next launch's
  *  origin), debounced: a drawer drag or a run of project switches writes once. */
 export function writeLayoutPrefs(partial: Partial<LayoutPrefs>): void {
   layout = { ...layout, ...partial };
-  // A device shell keeps its layout in memory only: nothing reaches the Mac's file.
-  if (deviceShellPrefs) return;
+  // A device shell keeps its layout in memory only, except the project order (shared, above).
+  if (deviceShellPrefs) {
+    if (partial.projectOrder) writeDeviceProjectOrder(partial.projectOrder);
+    return;
+  }
   pendingLayout = { ...pendingLayout, ...partial };
   if (layoutTimer) clearTimeout(layoutTimer);
   layoutTimer = setTimeout(flushLayoutPrefs, LAYOUT_WRITE_DEBOUNCE_MS);

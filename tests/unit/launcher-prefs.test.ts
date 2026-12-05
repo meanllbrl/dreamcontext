@@ -10,11 +10,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import {
-  DRAWER_WIDTH_MAX, DRAWER_WIDTH_MIN, MAX_LAYOUT_PROJECTS, TEAM_LIST_WIDTH_MAX, TEAM_LIST_WIDTH_MIN, coerceLauncherUiPartial, handleLauncherUiGet, handleLauncherUiSet,
+  DRAWER_WIDTH_MAX, DRAWER_WIDTH_MIN, MAX_LAYOUT_PROJECTS, TEAM_LIST_WIDTH_MAX, TEAM_LIST_WIDTH_MIN, coerceLauncherUiPartial, handleLauncherUiGet, handleLauncherUiSet, mergeServedOrder,
 } from '../../src/server/routes/launcher.js';
 import * as client from '../../dashboard/src/lib/launcherPrefs.js';
 import * as teamModel from '../../dashboard/src/components/aiteam/teamWindowModel.js';
-import { markPhoneSocket } from '../../src/server/phone-origin.js';
+import { markPhoneSocket, setMacExposedVaults } from '../../src/server/phone-origin.js';
 
 let home = '';
 const realHome = process.env.HOME;
@@ -41,12 +41,12 @@ function res() {
   };
 }
 
-async function post(body: unknown) {
+async function post(body: unknown, socket: object = {}) {
   const req: any = Readable.from([Buffer.from(JSON.stringify(body))]);
   req.headers = { 'content-type': 'application/json', host: '127.0.0.1' };
   req.method = 'POST';
   req.url = '/api/launcher/ui-settings';
-  req.socket = {};
+  req.socket = socket;
   const r = res();
   await handleLauncherUiSet(req, r.res, {}, null);
   return r.out;
@@ -116,6 +116,43 @@ describe('launcher-ui.json', () => {
     expect(body).toEqual({ view: 'list', shell: 'new' });
     expect(JSON.stringify(body)).not.toMatch(/acme|globex/);
     expect((await get()).body.lastVault).toBe('acme');
+  });
+
+  it('a phone reads and writes the order of the projects it is served, and nothing else moves', async () => {
+    await post({ projectOrder: ['secret', 'acme', 'other', 'beta'], drawerExpanded: ['secret'] });
+    setMacExposedVaults(['acme', 'beta']);
+    try {
+      const socket = {};
+      markPhoneSocket(socket);
+      const read = (await get(socket)).body;
+      expect(read.projectOrder).toEqual(['acme', 'beta']);
+      expect(JSON.stringify(read)).not.toMatch(/secret|other/);
+      // The phone's drag: beta before acme. The served slots swap; secret and other keep theirs.
+      const wrote = await post({ projectOrder: ['beta', 'acme', 'secret'] }, socket);
+      expect(wrote.status).toBe(200);
+      expect(JSON.stringify(wrote.body)).not.toMatch(/secret|other/);
+      expect(wrote.body.projectOrder).toEqual(['beta', 'acme']);
+      expect(JSON.parse(readFileSync(file(), 'utf-8')).projectOrder).toEqual(['secret', 'beta', 'other', 'acme']);
+      // A phone never replaces the Mac's other lists of project names.
+      await post({ hiddenProjects: ['acme'], drawerExpanded: [], lastVault: 'acme', theme: 'dark' }, socket);
+      const kept = JSON.parse(readFileSync(file(), 'utf-8'));
+      expect(kept.drawerExpanded).toEqual(['secret']);
+      expect(kept.hiddenProjects).toBeUndefined();
+      expect(kept.lastVault).toBeUndefined();
+      expect(kept.theme).toBe('dark');
+      // The Mac's own window still writes the whole order.
+      await post({ projectOrder: ['acme', 'beta', 'other', 'secret'] });
+      expect((await get()).body.projectOrder).toEqual(['acme', 'beta', 'other', 'secret']);
+    } finally {
+      setMacExposedVaults([]);
+    }
+  });
+
+  it('mergeServedOrder: new served names append, unsent served names keep their order', () => {
+    expect(mergeServedOrder(['x', 'a', 'y', 'b'], ['b', 'a'], ['a', 'b'])).toEqual(['x', 'b', 'y', 'a']);
+    expect(mergeServedOrder(['x', 'a'], ['c', 'a'], ['a', 'c'])).toEqual(['x', 'c', 'a']);
+    expect(mergeServedOrder(['a', 'b', 'c'], ['c'], ['a', 'b', 'c'])).toEqual(['c', 'a', 'b']);
+    expect(mergeServedOrder(['a', 'b'], ['zz', 'b'], ['a', 'b'])).toEqual(['b', 'a']);
   });
 
   it('the dashboard mirrors the server limits (drift)', () => {

@@ -47,7 +47,7 @@ import { useKeyboardUp } from '../../hooks/useKeyboardUp';
 import { ChromeSlotsProvider, type ChromeSlots } from './chromeSlots';
 import { ProjectTabs, type ProjectChip } from './ProjectTabs';
 import { drawerTogglePanel, readDeviceShell, useIsNewShell, type NewProjectLanding } from '../../lib/uxMode';
-import { drawerWidthOf, readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
+import { drawerWidthOf, initDeviceProjectOrder, readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
 import { useShellProjects } from '../../hooks/useShellProjects';
 import { useUnregisterVault } from '../../hooks/useLauncher';
 import { confirmRemoveProject, nextProjectAfterRemove } from '../../lib/removeProject';
@@ -1147,6 +1147,13 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, [launcherStatus, open, orderRev]);
   const projectOrderRef = useRef(projectOrder);
   projectOrderRef.current = projectOrder;
+  // A device shell reads the Mac's one project order (the phone's chip strip keeps it).
+  useEffect(() => {
+    if (!deviceShell) return;
+    let live = true;
+    void initDeviceProjectOrder().then((got) => { if (got && live) setOrderRev((n) => n + 1); });
+    return () => { live = false; };
+  }, [deviceShell]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
 
@@ -2152,6 +2159,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   memberNames={memberNames}
                   shellNotice={notice}
                   onIntent={phoneIntent}
+                  onReorder={reorder}
                 />
               </div>
             )}
