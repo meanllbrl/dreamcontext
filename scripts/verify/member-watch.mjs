@@ -251,13 +251,24 @@ function routinePrompt() {
 async function phone(browser, base, pw) {
   const head = { 'X-Dreamcontext-Vault': VAULT, 'Content-Type': 'application/json' };
   // An off member opens on the phone as its stage with its card chips (switched off after the run).
-  const mctx = await browser.newContext();
+  // The phone shows a member's stage only under a running Super Agent: hand the main chat over first.
+  const mctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await markAnnouncementsSeen(mctx, base);
   const mpage = await mctx.newPage();
   await mpage.goto(`${base}/?vault=${VAULT}`, { waitUntil: 'domcontentloaded' });
-  await mpage.waitForTimeout(1500);
+  await mpage.waitForTimeout(3000);
+  for (let i = 0; i < 3; i++) { await mpage.keyboard.press('Escape'); await mpage.waitForTimeout(150); }
+  if (!(await mpage.locator('.chat-cmp-input:visible').count())) await mpage.getByRole('button', { name: /Start chat/ }).click().catch(() => {});
+  await until(mpage, async () => (await mpage.locator('.chat-cmp-input:visible').count()) > 0);
+  const input = mpage.locator('.chat-cmp-input:visible').first();
+  await input.click(); await input.fill('hello'); await mpage.keyboard.press('Enter');
+  await until(mpage, async () => existsSync(REPORTS) && readFileSync(REPORTS, 'utf-8').includes('"spawn"'), 20000);
+  await mpage.locator('aside, nav').getByText('Super Agent', { exact: true }).first().click();
+  await mpage.waitForTimeout(800);
+  if (await mpage.locator('[data-testid="super-handover-btn"]:visible').count()) await mpage.locator('[data-testid="super-handover-btn"]:visible').first().click();
+  ok('setup: the main Super is handed over', await until(mpage, async () => (await mpage.locator('[data-testid="super-surface"]:visible').count()) > 0, 60000));
   const off = await pageFetch(mpage, VAULT, 'POST', `/agents/${SLUG}/enabled`, { enabled: false });
   ok('setup: Meta is switched off so the phone opens its stage', off.status === 200, JSON.stringify(off).slice(0, 200));
-  await mctx.close();
   const setup = await fetch(`${base}/api/handsfree/mac/setup`, { method: 'POST', headers: head, body: '{}' });
   const start = await fetch(`${base}/api/handsfree/mac/start`, { method: 'POST', headers: head, body: JSON.stringify({ vaults: [VAULT] }) });
   const qr = (await (await fetch(`${base}/api/handsfree/mac/qr`, { method: 'POST', headers: { 'X-Dreamcontext-Vault': VAULT } })).json().catch(() => ({}))).url;
@@ -305,6 +316,7 @@ async function phone(browser, base, pw) {
   ok('phone: no console errors', watch.errors.length === 0, watch.errors.slice(0, 6).join('\n'));
   ok('phone: no failed requests', watch.failed.length === 0, watch.failed.slice(0, 8).join('\n'));
   await pctx.close();
+  await mctx.close();
 }
 
 async function main() {
