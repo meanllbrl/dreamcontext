@@ -321,6 +321,8 @@ export class MacSession {
   private leaseHeld = false;
   /** This run's phone probe nonce (the listener answers it), for a later lease try. */
   private runNonce: string | null = null;
+  /** Bumped by every phone bring-up: a lease try of an earlier run never touches a later one's reason. */
+  private runGen = 0;
   /** The next try of the permanent address while the run is on its quick fallback. */
   private leaseRetryTimer: NodeJS.Timeout | null = null;
   private leaseRetryDelay = 0;
@@ -711,6 +713,7 @@ export class MacSession {
     this.d.setExposedVaults?.(vaults);
     this.d.setProbeNonce(nonce);
     this.runNonce = nonce;
+    this.runGen += 1;
     const { port } = await this.d.startListener();
     this.phonePort = port;
     let bin: string;
@@ -831,15 +834,20 @@ export class MacSession {
   private async retryLease(): Promise<void> {
     if (!this.leaseRetryWanted()) return;
     const phonePort = this.phonePort!;
+    const gen = this.runGen;
     let url: string;
     try {
       url = await this.leaseKeeper().want('handsfree', { phonePort, probeNonce: this.runNonce });
     } catch (e) {
       console.warn(`[handsfree-mac] the dreamcontext.app address is still not open (${e instanceof EdgeError ? e.code : (e as Error)?.message ?? String(e)}); trying again later`);
+      // A newer run holds the keeper's one reason now: its own, never this try's to drop.
+      if (gen !== this.runGen) return;
       await this.releaseLease(true);
       this.scheduleLeaseRetry();
       return;
     }
+    // A newer run started meanwhile: the reason (and the lease) are its own now.
+    if (gen !== this.runGen) return;
     // Return (or anything else) came while the lease was being made: it is not this run's any more.
     if (!this.leaseRetryWanted() || this.phonePort !== phonePort) { await this.releaseLease(true); return; }
     this.leaseHeld = true;
