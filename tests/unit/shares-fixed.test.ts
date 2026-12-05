@@ -222,8 +222,12 @@ describe('renew and Çıkar (D5, C7)', () => {
     const a = guestThatReturned(key, 'iPhone');
     const b = guestThatReturned(key, 'Android');
     const { session: owner } = store.mintSession(key, { kind: 'owner', label: 'Telefon', deviceId: 'dev-1' });
+    // The registry's clock is the store's: the count used to pass only while the wall clock was
+    // still before the store's fixed date (a negative age reads as "here now").
+    world.now = storeNow;
     const row = publicShare(s);
-    expect(row.people).toBe(2);
+    // `people` is who was seen within the last minute: b just now, a two hours ago.
+    expect(row.people).toBe(1);
     expect((row.guests as Array<{ chain: string }>).map((g) => g.chain).sort()).toEqual([a, b].sort());
     expect(JSON.stringify(row)).not.toContain(tokenOf(s));
     cuts = [];

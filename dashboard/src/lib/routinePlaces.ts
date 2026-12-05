@@ -34,6 +34,29 @@ export function routinePlaces(post: readonly string[], places: PlacesRead | unde
   return { groups, channels, others };
 }
 
+/**
+ * One `post:` entry as a person reads it on an approval surface: the live group title or channel
+ * name when the read has it, else the kind and its id. Never the raw `tg-group:`/`slack:` key.
+ * `words` carries the surface's language: `{name}` / `{id}` slots.
+ */
+export function postPlaceName(
+  entry: string,
+  places: PlacesRead | undefined,
+  words: { group: string; groupId: string; channel: string; channelId: string },
+): string {
+  if (entry.startsWith('slack:')) {
+    const id = entry.slice('slack:'.length);
+    const c = places?.channels?.find((x) => x.id === id);
+    return c ? words.channel.replace('{name}', () => c.name) : words.channelId.replace('{id}', () => id);
+  }
+  if (entry.startsWith('tg-group:')) {
+    const id = entry.slice('tg-group:'.length);
+    const g = places?.groups.find((x) => String(x.chatId) === id);
+    return g ? words.group.replace('{name}', () => g.title) : words.groupId.replace('{id}', () => id);
+  }
+  return entry;
+}
+
 function stateOf(entry: string, places: PlacesRead | undefined, routineBot: string | null): OtherPlaceState {
   if (!places) return 'unchecked';
   if (entry.startsWith('slack:')) return places.channels === null ? 'unchecked' : 'goneChannel';

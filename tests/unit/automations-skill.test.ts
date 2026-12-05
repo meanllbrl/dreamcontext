@@ -369,6 +369,8 @@ describe('approval surface — seventeen hashed fields, everywhere it is claimed
       // The condition script and its wake switch (kosullu-otomasyon). LAST, omitted when none.
       'condition',
       'conditionWake',
+      // Where the ok summary is also posted (slack-izin-profili C5). LAST, omitted when empty.
+      'post',
     ]);
   });
 
