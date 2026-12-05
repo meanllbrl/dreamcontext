@@ -1,0 +1,234 @@
+/**
+ * The phone's live voice take (owner, 2026-12-05, rule isme3ydlzb: a voice message is never
+ * lost, whatever its length). The store, the cut and the transcription live in
+ * `lib/voice/longTake.ts`; these are its routes:
+ *
+ *   POST   /api/agent/voice/take                 open a live take        → { ref }
+ *   PUT    /api/agent/voice/take/:ref/chunk?at=N append PCM16 at byte N  → { bytes }
+ *   GET    /api/agent/voice/take/:ref            what the Mac holds, and the transcript when done
+ *   POST   /api/agent/voice/take/:ref/finish     close it and transcribe in parts (answers within
+ *                                                ~15 s; a longer job is polled with GET)
+ *   GET    /api/agent/voice/take/:ref/audio      the WAV, with byte ranges (iOS plays media only so)
+ *   DELETE /api/agent/voice/take/:ref            the owner threw a live take away
+ *
+ * POSTURE. Desktop-only like every voice route; vault-SCOPED (a take belongs to the vault it was
+ * opened in and every route checks it); reached from the phone through the tunnel's route policy
+ * (`route-policy.ts`). A ref is 128 random bits and never a path: `longTake.ts` validates it
+ * before anything is joined and refuses a symlink in the folder. The phone's per-socket gate
+ * bounds a loop (appends are cheap, one disk write each); the total is bounded by
+ * `LONG_TAKE_MAX_SECONDS` per take.
+ */
+
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createReadStream } from 'node:fs';
+import { sendJson, sendError, parseJsonBody } from '../middleware.js';
+import { isDesktop } from '../desktop.js';
+import { isPhoneSocket } from '../phone-origin.js';
+import { VoiceGate } from '../../lib/voice/limits.js';
+import {
+  openLongTake, appendChunk, readLongRecord, deleteLongTake, finishLongTake, longTakeStatus,
+  longJobRunning, longTakeAudioSize, LONG_CHUNK_MAX_BYTES, type PartTranscriber,
+} from '../../lib/voice/longTake.js';
+import { transcribeWithRetry } from '../../lib/voice/transcribe.js';
+import { transcribeCloud } from '../../lib/voice/openrouter.js';
+import { resolveDictation } from '../../lib/voice/dictationInstall.js';
+import { readVoiceConfig } from '../../lib/voice/config.js';
+import { checkPressure } from '../../lib/voice/whisper.js';
+import { buildVoiceLexicon } from '../../lib/voice/lexicon.js';
+import { logVoiceEvent } from '../../lib/voice/voiceLog.js';
+
+/** Appends and reads: wide (a backlog after a reconnect goes in a burst), still a ceiling. */
+export const TAKE_ROUTE_LIMITS = { concurrency: 4, perWindow: 600, windowMs: 60_000 };
+export const takeRouteGate = new VoiceGate(TAKE_ROUTE_LIMITS);
+
+/** How long `finish` waits for the transcript before answering "still working". */
+export const FINISH_WAIT_MS = 15_000;
+
+/** Under load, a part waits for the Mac to calm down this long before it counts as failed. */
+const PRESSURE_WAIT_MS = 120_000;
+
+/**
+ * One part, by the owner's chosen engine: local whisper through the same garble check and
+ * retry ladder as a short take, or the cloud when the cloud was chosen. Null when the engine did
+ * not answer (the caller retries); an unconfigured engine answers null too, so every part
+ * becomes a gap and the message still goes with its audio.
+ */
+export const transcribePart: PartTranscriber = async (wav, ctx) => {
+  const cfg = readVoiceConfig();
+  const route = resolveDictation();
+  if (route.engine === 'cloud') {
+    if (!route.ready) return null;
+    const cloud = await transcribeCloud(wav, { language: cfg.sttLanguage });
+    return cloud.ok ? { text: cloud.text, verdict: 'clean', language: cfg.sttLanguage || null } : null;
+  }
+  if (route.engine !== 'local' || !route.install || route.blocked) return null;
+  for (const started = Date.now(); ;) {
+    const pressure = await checkPressure();
+    if (!pressure.pressed) break;
+    if (Date.now() - started > PRESSURE_WAIT_MS) return null;
+    await new Promise((r) => { const t = setTimeout(r, 5000); t.unref?.(); });
+  }
+  const ladder = await transcribeWithRetry(wav, {
+    cfg, conv: ctx.conv ?? null, ui: ctx.ui, install: route.install, lexicon: buildVoiceLexicon(ctx.contextRoot),
+  });
+  if (!ladder) return null;
+  return { text: ladder.winner.pass.text, verdict: ladder.verdict, language: ladder.winner.pass.language ?? null, primary: ladder.context.primary };
+};
+
+/** The transcriber the routes use; swapped by tests. */
+let partTranscriber: PartTranscriber = transcribePart;
+export function setPartTranscriberForTests(t: PartTranscriber | null): void { partTranscriber = t ?? transcribePart; }
+
+function gated(res: ServerResponse): boolean {
+  if (!isDesktop()) { sendError(res, 403, 'desktop_only', 'Voice is only available in the desktop app.'); return false; }
+  return true;
+}
+
+function withGate<T>(req: IncomingMessage, res: ServerResponse, fn: () => Promise<T>): Promise<T | void> {
+  if (!isPhoneSocket(req)) return fn();
+  const v = takeRouteGate.acquire();
+  if (v !== 'ok') {
+    sendJson(res, 429, { error: 'take_busy', message: 'Too many voice requests at once.' });
+    return Promise.resolve();
+  }
+  return fn().finally(() => takeRouteGate.release());
+}
+
+/** The body, refused past `max` while it streams in (never buffered whole and then measured). */
+function readCapped(req: IncomingMessage, res: ServerResponse, max: number): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let done = false;
+    const finish = (v: Buffer | null) => { if (!done) { done = true; resolve(v); } };
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) {
+        sendError(res, 413, 'too_large', 'That piece of the recording is too large.');
+        req.destroy();
+        finish(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => finish(Buffer.concat(chunks)));
+    req.on('error', () => finish(null));
+  });
+}
+
+/** The take, if it exists and belongs to this request's vault; else a 404 is sent. */
+function ownTake(res: ServerResponse, ref: string | undefined, contextRoot: string) {
+  const rec = readLongRecord(ref);
+  if (!rec || rec.contextRoot !== contextRoot) {
+    sendError(res, 404, 'unknown_take', 'No such voice recording.');
+    return null;
+  }
+  return rec;
+}
+
+export async function handleTakeOpen(req: IncomingMessage, res: ServerResponse, _p: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!gated(res)) return;
+  await withGate(req, res, async () => {
+    const body = (await parseJsonBody(req).catch(() => null)) ?? {};
+    let ref: string;
+    try { ref = openLongTake({ contextRoot, conv: body.conv, ui: body.ui }); } catch {
+      sendError(res, 500, 'write_failed', 'The recording could not be stored on this Mac.');
+      return;
+    }
+    logVoiceEvent({ kind: 'long-take', event: 'open', ref, phone: isPhoneSocket(req) });
+    sendJson(res, 200, { ref, bytes: 0 });
+  });
+}
+
+export async function handleTakeChunk(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!gated(res)) return;
+  await withGate(req, res, async () => {
+    const at = Number(new URL(req.url || '/', 'http://localhost').searchParams.get('at'));
+    const data = await readCapped(req, res, LONG_CHUNK_MAX_BYTES);
+    if (!data) return;
+    let r;
+    try { r = appendChunk(params.ref, at, data, contextRoot); } catch {
+      sendError(res, 500, 'write_failed', 'The recording could not be stored on this Mac.');
+      return;
+    }
+    if (r.ok) { sendJson(res, 200, { bytes: r.bytes }); return; }
+    if (r.error === 'unknown' || r.error === 'not_yours') { sendError(res, 404, 'unknown_take', 'No such voice recording.'); return; }
+    if (r.error === 'too_large') { sendJson(res, 413, { error: 'too_large', message: 'The recording reached its three-hour limit.', bytes: r.bytes }); return; }
+    // A gap or an odd offset: the phone resends from what the Mac holds.
+    sendJson(res, 409, { error: r.error, bytes: r.bytes ?? 0 });
+  });
+}
+
+export async function handleTakeStatus(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!gated(res)) return;
+  await withGate(req, res, async () => {
+    const rec = ownTake(res, params.ref, contextRoot);
+    if (!rec) return;
+    // A transcription a restart cut short goes on from the parts already done.
+    if (rec.state === 'transcribing' && !longJobRunning(rec.ref)) void finishLongTake(rec.ref, { transcribe: partTranscriber });
+    sendJson(res, 200, longTakeStatus(rec));
+  });
+}
+
+export async function handleTakeFinish(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!gated(res)) return;
+  await withGate(req, res, async () => {
+    const rec = ownTake(res, params.ref, contextRoot);
+    if (!rec) return;
+    const started = Date.now();
+    const job = finishLongTake(rec.ref, { transcribe: partTranscriber }).then((done) => {
+      if (done) logVoiceEvent({ kind: 'long-take', event: 'done', ref: done.ref, ms: Date.now() - started, bytes: done.bytes, parts: done.parts?.length ?? 0, failed: done.parts?.filter((p) => p.status === 'failed').length ?? 0, quality: done.quality });
+      return done;
+    });
+    const settled = await Promise.race([
+      job,
+      new Promise<null>((r) => { const t = setTimeout(() => r(null), FINISH_WAIT_MS); t.unref?.(); }),
+    ]);
+    const now = settled ?? readLongRecord(rec.ref);
+    sendJson(res, 200, now ? longTakeStatus(now) : { ref: rec.ref, state: 'transcribing' });
+  });
+}
+
+export async function handleTakeDelete(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!gated(res)) return;
+  await withGate(req, res, async () => {
+    const rec = ownTake(res, params.ref, contextRoot);
+    if (!rec) return;
+    if (!deleteLongTake(rec.ref, contextRoot)) { sendError(res, 409, 'not_live', 'A sent voice message is kept.'); return; }
+    logVoiceEvent({ kind: 'long-take', event: 'deleted', ref: rec.ref });
+    sendJson(res, 200, { ok: true });
+  });
+}
+
+/**
+ * The audio, as a WAV, with single byte ranges: iOS Safari will not play (or seek) a media
+ * element whose server ignores `Range`. Private, never cached by an intermediary.
+ */
+export async function handleTakeAudio(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!gated(res)) return;
+  const rec = ownTake(res, params.ref, contextRoot);
+  if (!rec) return;
+  const size = longTakeAudioSize(rec.ref);
+  if (size === null) { sendError(res, 404, 'unknown_take', 'No such voice recording.'); return; }
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+  let start = 0;
+  let end = size - 1;
+  if (range && (range[1] || range[2])) {
+    if (range[1]) { start = Number(range[1]); end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1; } else { start = Math.max(0, size - Number(range[2])); }
+    if (!(start <= end) || start >= size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+      res.end();
+      return;
+    }
+  }
+  const headers: Record<string, string | number> = {
+    'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store',
+    'Content-Length': end - start + 1,
+  };
+  if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+  res.writeHead(range ? 206 : 200, headers);
+  if (req.method === 'HEAD') { res.end(); return; }
+  const stream = createReadStream(rec.wavPath, { start, end });
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
+}

@@ -532,6 +532,15 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // in the handler (4 MB, 2 minutes by the WAV header, 1 in flight, 12 a minute); the vocabulary
   // that primes whisper is the request project's. Read-aloud, warm, focus and setup stay here.
   'POST /api/agent/voice/stt': allow(`${CHAT}: a voice message from the phone, transcribed by this Mac's chosen dictation engine (phone caps: 4 MB, 2 min, 1 in flight, 12/min)`),
+  // The phone's live take (owner 2026-12-05, a voice message is never lost): appended while it
+  // is recorded, kept on this Mac as a file, transcribed in parts. Every route checks the take
+  // belongs to the request project; a ref is 128 random bits, never a path; a per-socket gate.
+  'POST /api/agent/voice/take': allow(`${CHAT}: open a live voice message on this Mac (kept as a file under ~/.dreamcontext/voice-notes)`),
+  'PUT /api/agent/voice/take/:ref/chunk': allow(`${CHAT}: the next few seconds of a live voice message, appended at a byte offset (2 MB a piece, 3 hours a take)`),
+  'GET /api/agent/voice/take/:ref': allow(`${CHAT}: what this Mac holds of a voice message and its transcript; side-effect free`),
+  'POST /api/agent/voice/take/:ref/finish': allow(`${CHAT}: close a voice message and transcribe it in parts with this Mac's chosen dictation engine`),
+  'GET /api/agent/voice/take/:ref/audio': allow(`${CHAT}: play back a voice message the owner sent from this project (audio/wav, byte ranges); side-effect free`, 'media'),
+  'DELETE /api/agent/voice/take/:ref': allow(`${CHAT}: throw away a voice message still being recorded (a sent one is kept)`),
   'POST /api/agent/voice/tts': deny(VOICE),
   'POST /api/agent/voice/summary': deny(VOICE),
   'POST /api/agent/voice/warm': deny(VOICE),

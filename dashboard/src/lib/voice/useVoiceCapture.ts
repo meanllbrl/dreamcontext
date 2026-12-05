@@ -69,7 +69,10 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { wavFromTake, TARGET_SAMPLE_RATE } from './wavEncoder';
+import { wavFromTake, TARGET_SAMPLE_RATE, mergeChunks, resample } from './wavEncoder';
+import {
+  LiveTakeUpload, pcm16Bytes, LIVE_CHUNK_MS, pendingLiveTake, takeAudioUrl, type LiveTakeStatus,
+} from './liveTake';
 import { turnTrace } from './turnTrace';
 import { unlock as unlockCue, play as playCue } from './cuePlayer';
 import {
@@ -397,10 +400,23 @@ export interface VoiceCapture {
   resume: () => void;
   /** The tape so far as audio and a waveform, for the phone's preview; null with nothing on it. */
   preview: (bars?: number) => TakePreview | null;
+  /** A streamed take: how much the Mac holds, and whether the connection is down. */
+  link: TakeLink | null;
+  /** A streamed take after Send: its last pieces going, then the Mac's parts. */
+  progress: TakeProgress | null;
+  /** iOS stopped the microphone (the app went to the background): the take was paused, kept. */
+  interrupted: boolean;
+  /** A take this phone left unfinished (a reload, the app killed), held on the Mac. */
+  recovered: { ms: number } | null;
+  /** Send the recovered take (the owner's ↑): transcribed like any other. */
+  sendRecovered: () => void;
+  /** Throw the recovered take away. */
+  dropRecovered: () => void;
 }
 
-/** What the phone's preview plays and draws: the tape so far, its length and one peak per bar (0..1). */
-export interface TakePreview { blob: Blob; ms: number; peaks: number[] }
+/** What the phone's preview plays and draws: the tape so far (as a blob, or, for a long live take,
+ *  the Mac's copy by URL), its length and one peak per bar (0..1). */
+export interface TakePreview { blob?: Blob; url?: string; ms: number; peaks: number[] }
 
 /**
  * The tape's waveform: one bar per equal slice of the samples, each the slice's RMS against
@@ -432,7 +448,24 @@ export function tapePeaks(frames: Float32Array[], bars: number): number[] {
 
 /** The recorded audio of a take, beside its transcript: the phone keeps it to play its own
  *  voice bubble (plan pwa-liquid-glass C7). */
-export interface TakeAudio { blob: Blob; ms: number }
+export interface TakeAudio {
+  blob?: Blob;
+  /** A long live take's audio on the Mac (`takeAudioUrl`), when the phone kept no copy. */
+  url?: string;
+  ms: number;
+  /** The spans the Mac could not write out (each part retried): the message says which minutes. */
+  failed?: Array<{ startMs: number; endMs: number }>;
+}
+
+/** What a streamed take's way to the Mac looks like right now (the recorder's one line). */
+export interface TakeLink { savedMs: number; offline: boolean }
+
+/** Where the end of a streamed take is: its last pieces still going, or the Mac's parts. */
+export type TakeProgress = { stage: 'uploading'; leftMs: number } | { stage: 'parts'; done: number; total: number };
+
+/** The streamed take keeps its own copy on the phone up to this length (the preview and the
+ *  voice bubble play it with no network); past it, both play the Mac's copy. */
+export const LOCAL_COPY_MAX_MS = 10 * 60 * 1000;
 
 /**
  * The hands-free phone's longest take, ended and sent like a release. Under the Mac's own cap
@@ -440,6 +473,13 @@ export interface TakeAudio { blob: Blob; ms: number }
  * the margin): a message held past it is sent, never recorded in full and then refused.
  */
 export const PHONE_MAX_TAKE_MS = 115_000;
+
+/**
+ * The phone's longest STREAMED take (owner 2026-12-05: "15 20 dk konuşuyorum", the brief: at
+ * least 30 minutes): a minute under the Mac's three-hour cap (`LONG_TAKE_MAX_SECONDS`), which is
+ * no practical cap. The take reaches the Mac while it is recorded (`liveTake.ts`).
+ */
+export const PHONE_LONG_TAKE_MS = 3 * 60 * 60 * 1000 - 60_000;
 
 export interface VoiceCaptureOptions {
   /** The vault this take belongs to — `/stt` is vault-scoped. */
@@ -462,9 +502,50 @@ export interface VoiceCaptureOptions {
   /** What the length cap does: `stop` ends and sends the take (default), `pause` holds it for
    *  the owner to hear and send (the phone: nothing goes without the send arrow). */
   atMax?: 'stop' | 'pause';
+  /** Stream the take to the Mac while it is recorded (the phone; `liveTake.ts`): no length cap
+   *  worth the name, a dropped connection or a reload loses at most the last few seconds. */
+  stream?: boolean;
 }
 
-export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atMax = 'stop' }: VoiceCaptureOptions): VoiceCapture {
+/** PCM16 bytes (16 kHz mono) as one WAV blob. */
+function wavBlobOf(pieces: Uint8Array[], rate = TARGET_SAMPLE_RATE): Blob {
+  let n = 0;
+  for (const p of pieces) n += p.length;
+  const h = new DataView(new ArrayBuffer(44));
+  const w = (o: number, t: string) => { for (let i = 0; i < t.length; i++) h.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); h.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true);
+  h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true);
+  h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, n, true);
+  return new Blob([h.buffer, ...(pieces as unknown as BlobPart[])], { type: 'audio/wav' });
+}
+
+/** Bars from per-frame levels (RMS), each bar the RMS of its slice. Pure. */
+export function levelPeaks(levels: readonly number[], bars: number): number[] {
+  if (!levels.length || bars <= 0) return [];
+  const per = Math.max(1, Math.floor(levels.length / bars));
+  const out: number[] = [];
+  for (let i = 0; i < levels.length && out.length < bars; i += per) {
+    let acc = 0;
+    let n = 0;
+    for (let j = i; j < Math.min(levels.length, i + per); j++) { acc += levels[j] * levels[j]; n += 1; }
+    out.push(Math.min(1, Math.sqrt(acc / n) / PREVIEW_FULL_SCALE));
+  }
+  return out;
+}
+
+export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atMax = 'stop', stream = false }: VoiceCaptureOptions): VoiceCapture {
+  const streamRef = useRef(stream);
+  streamRef.current = stream;
+  /** The streamed take's way to the Mac, its phone copy and its waveform (one level per frame). */
+  const liveRef = useRef<LiveTakeUpload | null>(null);
+  const localPcmRef = useRef<Uint8Array[]>([]);
+  const localBytesRef = useRef(0);
+  const localKeptRef = useRef(true);
+  const levelsRef = useRef<number[]>([]);
+  const [link, setLink] = useState<TakeLink | null>(null);
+  const [progress, setProgress] = useState<TakeProgress | null>(null);
+  const [interrupted, setInterrupted] = useState(false);
+  const [recovered, setRecovered] = useState<{ ms: number } | null>(null);
   /** Read by the recording tick; `stopRef` is the stop below, which the tick cannot name yet. */
   const maxMsRef = useRef(maxMs);
   maxMsRef.current = maxMs;

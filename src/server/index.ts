@@ -318,6 +318,7 @@ import {
 } from './routes/agent-voice.js';
 import { handleVoiceSummary } from './routes/voice-summary.js';
 import { pruneTakes } from '../lib/voice/voiceLog.js';
+import { handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete } from './routes/agent-voice-take.js';
 import { handleAgentDownload } from './routes/agent-download.js';
 import { handleAgentSessionsGet, handleAgentSessionsPut, handleAgentWindowOrderPut } from './routes/agent-sessions.js';
 import { handleContextHandoffDefaultGet } from './routes/agent-handoff-default.js';
@@ -1007,6 +1008,14 @@ export function buildRouter(): Router {
   // and `/config` are vault-AGNOSTIC: speech reads no project state, and the key and the
   // preferences belong to the MACHINE, not to any one project.
   router.post('/api/agent/voice/stt', handleVoiceStt);
+  // The phone's live take (owner 2026-12-05: a voice message is never lost, whatever its
+  // length): appended while it is recorded, kept as a file, transcribed in parts. Vault-scoped.
+  router.post('/api/agent/voice/take', handleTakeOpen);
+  router.put('/api/agent/voice/take/:ref/chunk', handleTakeChunk);
+  router.get('/api/agent/voice/take/:ref', handleTakeStatus);
+  router.post('/api/agent/voice/take/:ref/finish', handleTakeFinish);
+  router.get('/api/agent/voice/take/:ref/audio', handleTakeAudio);
+  router.delete('/api/agent/voice/take/:ref', handleTakeDelete);
   router.post('/api/agent/voice/tts', handleVoiceTts);
   // A `dream-voice` card's play button: the whole summary as one WAV, the same speech Telegram gets.
   router.post('/api/agent/voice/summary', handleVoiceSummary);
