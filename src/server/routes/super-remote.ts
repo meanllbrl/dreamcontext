@@ -2,7 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { isAgentRequest } from '../desktop.js';
 import { isPhoneSocket, macPublicOrigin } from '../phone-origin.js';
-import { readSuperState } from '../../lib/super/store.js';
+import { readSuperState, superEntry } from '../../lib/super/store.js';
+import { wakeSuperHeadlessDetail } from '../headless-super.js';
+import type { SuperWakeOutcome } from '../../lib/super/inbox.js';
 import type { SuperId } from '../../lib/super/types.js';
 import { querySuperId } from '../super-id-query.js';
 import { superSanitizeOpts, superVaultName, writeSuper } from '../../lib/super/inbox.js';
@@ -213,4 +215,43 @@ export async function handleSuperStageSeen(req: IncomingMessage, res: ServerResp
   const marks = ownerSeenMarks(body ?? {});
   if ('error' in marks) { sendError(res, 400, 'invalid_body', marks.error); return; }
   await remoteWrite(res, contextRoot, (s) => { applyOwnerSeen(s, marks.marks); }, seenSuper);
+}
+
+/** How long the phone's request waits for the Super to come up before it answers "starting" (the
+ *  start itself goes on, on its own deadline): under the client's 25 s request deadline. */
+export const PHONE_WAKE_WAIT_MS = 18_000;
+
+/**
+ * What the phone hears from its wake (`POST /api/agent/super-wake`). `live`: running (it was, or it
+ * just came up): the mirror opens now. `starting`: something still holds or starts it: the phone
+ * keeps its Starting line and its mirror keeps trying. A refusal names its reason in plain words
+ * (`off`: not handed over, the Mac turns it on; `start_failed`: it did not come up). Pure.
+ */
+export function phoneWakeAnswer(outcome: SuperWakeOutcome): { status: number; body: { state: 'live' | 'starting' } | { error: 'off' | 'start_failed'; message: string } } {
+  if (outcome === 'live' || outcome === 'started') return { status: 200, body: { state: 'live' } };
+  if (outcome === 'busy') return { status: 202, body: { state: 'starting' } };
+  if (outcome === 'gate') return { status: 409, body: { error: 'off', message: PHONE_WAKE_OFF } };
+  return { status: 503, body: { error: 'start_failed', message: 'The Super Agent did not start on the Mac. Try again.' } };
+}
+
+const PHONE_WAKE_OFF = 'The Super Agent is off for this project. Turn it on on the Mac.';
+
+/**
+ * POST /api/agent/super-wake: the phone opens a handed-over project's Super Agent that the Mac
+ * runs no process for (after an app restart, a reap, a crash). The server starts it with no window,
+ * exactly as a Telegram message does (headless-super.ts), and the phone's mirror joins it. The same
+ * gate a window's open passes; never a hand-over (that stays the Mac's, D4).
+ */
+export async function handleSuperWake(req: IncomingMessage, res: ServerResponse, _params: unknown, contextRoot: string): Promise<void> {
+  if (!remoteOnly(req, res)) return;
+  const idx = superEntry(contextRoot);
+  if (!idx.session || !idx.enabled) { sendError(res, NOT_HANDED_OVER.status, 'off', PHONE_WAKE_OFF); return; }
+  const wake = wakeSuperHeadlessDetail({ contextRoot, sessionId: idx.session, member: null, cause: 'phone', vault: superVaultName(contextRoot) })
+    .catch((err: unknown): SuperWakeOutcome => { console.warn(`[super-remote] a phone wake failed: ${(err as Error)?.message ?? err}`); return 'start_failed'; });
+  // A slow start is still a start: past the wait the phone hears `starting` and its mirror keeps trying.
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const outcome = await Promise.race([wake, new Promise<SuperWakeOutcome>((done) => { timer = setTimeout(() => done('busy'), PHONE_WAKE_WAIT_MS); })]);
+  if (timer) clearTimeout(timer);
+  const a = phoneWakeAnswer(outcome);
+  sendJson(res, a.status, a.body);
 }

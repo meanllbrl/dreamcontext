@@ -133,7 +133,8 @@ import { pressThread, threadFilterOf, clearThreadFilter } from './super/superThr
 import type { ThreadPress } from './super/SuperAgenda';
 import { holdSidebarCollapsed as holdClassicSidebar } from '../../hooks/useSidebarCollapse';
 import { readDeviceShell, readShellModeFrozen, useIsNewShell } from '../../lib/uxMode';
-import { superTap } from './phoneList';
+import { mirrorSweep, superTap } from './phoneList';
+import { mirrorWakeOf, setMirrorWake, wakeSuperOnMac } from './superWake';
 import {
   addWindow, adoptWindowOrder, cleanWindowName, dropWindow, freshenWindow, freshWindowName, historyPickPlan, landsOnSuper, moveWindow, renameWindow, initialWindows, joinInto, neighbourOf, parkedHomes, placeTab, pruneParked,
   restoreWindows, rowsByWindow, savePlacement, splitOut, switchWindow, unparkPanes, updateParked, windowOfTab,
@@ -3050,6 +3051,31 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // (plan-r10 AC9) is named by the member, so the owner never thinks he writes to main.
     resumePastSession({ id: row.conversationId, title: title || 'Super Agent', named: true, updatedAt: Date.now(), preview: '' } as unknown as PastSession, 'passive');
   }, [resumePastSession]);
+  // A Super the Mac runs no process for (an app restart, a reap): the phone asks the Mac to start
+  // it, as a Telegram message does (superWake.ts), while its mirror says Starting. Up: the mirror
+  // reconnects now instead of on its backoff. Refused: the mirror says why, with a tap to retry.
+  /** How long a recorded start may say Starting with no mirror up before it offers Start again. */
+  const PHONE_START_STALE_MS = 90_000;
+  /** Conversations the phone already started once on its own (the sweep's one auto-wake each). */
+  const autoWokeRef = useRef(new Set<string>());
+  const wakePhoneSuper = useCallback((conversationId: string) => {
+    const go = () => {
+      setMirrorWake(conversationId, { state: 'starting' });
+      void wakeSuperOnMac(scopedApi).then((r) => {
+        if (r === 'off' || r === 'failed') { setMirrorWake(conversationId, { state: r, retry: go }); return; }
+        // A start the Mac took that never brings the mirror up (it died on the way) does not say
+        // Starting for ever: the record is cleared once the mirror opens, so one still there is stale.
+        window.setTimeout(() => {
+          if (mirrorWakeOf(conversationId)?.state === 'starting') setMirrorWake(conversationId, { state: 'closed', retry: go });
+        }, PHONE_START_STALE_MS);
+        if (r !== 'live') return;
+        const meta = sessionListRef.current.find((m) => m.claudeId === conversationId);
+        const s = meta ? sessions.current.get(meta.id) : undefined;
+        if (s && s.kind === 'chat') (s as ChatSession).reconnectSoon();
+      });
+    };
+    go();
+  }, [scopedApi]);
   // ── Run sleep agent (from the header's Sleep-debt tracker) ────────────────────────
   // Spawn a dedicated "Sleep" agent that auto-runs the project's consolidation flow, and
   // leave the overlay COLLAPSED so it surfaces as a running chip in the bottom-right dock —
@@ -6532,14 +6558,15 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       else if (plan.kind === 'adopt') { setSuperView('panes'); adoptLiveChat(plan.chat); }
       else if (plan.kind === 'stage') setSuperView('super');
       else if (plan.kind === 'super') {
-        // A handed-over project's Super row (the tunnel only): the phone opens its mirror (a tab
-        // already holding it is selected), a tunnel computer shows the remote stage. An offline
-        // row stays disabled: nothing opens, nothing expands.
-        const tap = superTap(plan.row.row, stackTabsRef.current);
-        if (!tap && !remoteDesktop) return;
-        if (tap && !remoteDesktop) {
+        // A handed-over project's Super row (the tunnel only): the phone always lands in the Super
+        // chat, never on the empty Chat page (owner 2026-12-05). A tab already holding it is
+        // selected (one whose socket ended is replaced), else its mirror opens; a Super the Mac
+        // runs no process for is started from here (`wake`). A tunnel computer shows the remote stage.
+        const tap = superTap(plan.row.row, stackTabsRef.current, (id) => sessions.current.get(id)?.status === 'closed');
+        if (!remoteDesktop) {
           if ('select' in tap) selectTab(tap.select.paneId, tap.select.id);
-          else openSuperOnPhone(tap.open);
+          else { if (tap.replace) closeSessionById(tap.replace); openSuperOnPhone(tap.open); }
+          if (tap.wake) wakePhoneSuper(plan.row.row.conversationId);
         }
         setSuperView('super');
       }
@@ -6931,21 +6958,57 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     activeClaude: mobileActive ? (sessions.current.get(mobileActive.id)?.claudeId || claudeIdOf.get(mobileActive.id)) : undefined,
     hostRef, openChatRow: windowChrome.openChatRow,
   });
-  // A Super taken back ended this phone's mirror for good: the Mac refuses that conversation here,
-  // so its tab would say "Connecting…" forever with the composer shut. The tab goes (the Super
-  // chat is not the phone's to close, only its own view of it) and the project starts chats as any.
+  // A Super mirror the Mac's read no longer names (mirrorSweep, phoneList.ts). Taken back: the Mac
+  // refuses that conversation here, so its tab would say "Connecting…" forever with the composer
+  // shut; the tab goes and the project starts chats as any. Moved to a fresh session (a handoff):
+  // the tab is replaced by the new one's mirror, so the phone stays in the Super chat. A read that
+  // only lacks it (a restart): kept, never the empty Chat page while the Super comes back.
   const deviceRows = windowChrome.deviceChats.rows;
   const deviceAnswered = windowChrome.deviceChats.liveAnswered;
+  const deviceParked = windowChrome.deviceChats.parked;
   useEffect(() => {
     if (!isMacPhoneSurface() || !deviceAnswered) return;
-    const named = new Set(deviceRows.flatMap((r) => (r.kind === 'super' ? [r.row.conversationId] : [])));
+    const held = new Set(sessionList.flatMap((m) => [sessions.current.get(m.id)?.claudeId ?? m.claudeId].filter((x): x is string => !!x)));
     for (const m of sessionList) {
       const live = sessions.current.get(m.id);
       const cid = live?.claudeId ?? m.claudeId;
-      if (!cid || !isSuperMirrorId(cid) || named.has(cid) || live?.status === 'open') continue;
+      if (!cid || !isSuperMirrorId(cid) || live?.status === 'open') continue;
       // A member's mirror the phone opened (live-chats lists no member as a Super row): its own
       // watcher below closes it when the Mac does not take it.
-      if (memberMirrorsRef.current.has(cid) && live?.status !== 'closed') continue;
+      if (memberMirrorsRef.current.has(cid)) {
+        if (live?.status !== 'closed') continue;
+      } else {
+        const act = mirrorSweep({ cid, vault: vault ?? '', rows: deviceRows, parked: deviceParked ?? new Set(), heldIds: held });
+        if (act === 'keep') {
+          const row = deviceRows.find((r): r is Extract<HomeRow, { kind: 'super' }> => r.kind === 'super' && r.row.conversationId.toLowerCase() === cid.toLowerCase());
+          if (live?.kind === 'chat' && live.status === 'connecting' && row) {
+            // The Super is back (its row live): the mirror joins now, not on its 30 s backoff.
+            if (row.row.live) (live as ChatSession).reconnectSoon();
+            // Its process ended under the open chat (a crash, a reap): the phone starts it ONCE, as a
+            // tap would; after that the chat says it is not running, with a Start tap. Never a
+            // Starting line with nothing starting it, nor a phone that keeps it alive for ever.
+            else if (!mirrorWakeOf(cid)) {
+              if (!autoWokeRef.current.has(cid)) { autoWokeRef.current.add(cid); wakePhoneSuper(cid); }
+              else setMirrorWake(cid, { state: 'closed', retry: () => wakePhoneSuper(cid) });
+            }
+          }
+          continue;
+        }
+        if (act !== 'close') {
+          // The owner's unsent words follow the Super into its new conversation.
+          const draft = live?.kind === 'chat' ? (live as ChatSession).getModel().draft : '';
+          closeSessionById(m.id);
+          if (draft.trim() && vault) clearDraft(vault, cid);
+          held.add(act.replace.conversationId);
+          openSuperOnPhone(act.replace);
+          if (draft.trim()) {
+            const nm = sessionListRef.current.find((x) => x.claudeId === act.replace.conversationId);
+            if (nm) sessions.current.get(nm.id)?.sendText(draft);
+          }
+          if (!act.replace.live) wakePhoneSuper(act.replace.conversationId);
+          continue;
+        }
+      }
       // The owner's unsent words go with the tab into a fresh chat: its own composer is shut.
       const draft = live?.kind === 'chat' ? (live as ChatSession).getModel().draft : '';
       closeSessionById(m.id);
@@ -6956,7 +7019,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         if (id) sessions.current.get(id)?.sendText(draft);
       }
     }
-  }, [deviceRows, deviceAnswered, sessionList, closeSessionById, addSession, claudeKind, vault]);
+  }, [deviceRows, deviceAnswered, deviceParked, sessionList, closeSessionById, addSession, claudeKind, vault, openSuperOnPhone, wakePhoneSuper]);
   // The member mirror's first attach: kept once it opens; closed (and the read-only view shown)
   // when the Mac refuses it or it has not opened within PHONE_MIRROR_WAIT_MS.
   useEffect(() => {
@@ -7454,8 +7517,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   ) : null;
   // ── The phone's Chat page with no chat on it ──
   // One line and one button, never the desktop setup screen. A project handed over to its Super
-  // Agent starts chats like any other; its Super chat sits beside the button, disabled while the
-  // Mac runs no chat for it.
+  // Agent starts chats like any other; its Super chat sits beside the button and always opens it:
+  // a Super the Mac runs no process for is started from the phone (owner 2026-12-05: "Kapalı
+  // superi açamıyor"), never a button that looks dead.
   const phoneSuperRow = windowChrome.deviceChats.rows.find((r): r is Extract<HomeRow, { kind: 'super' }> => r.kind === 'super' && r.vault === vault);
   const phoneEmpty = (
     <div className="mchat-empty" data-testid="chat-empty">
@@ -7470,7 +7534,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           type="button"
           className="chat-btn"
           data-testid="chat-empty-super"
-          disabled={!phoneSuperRow.row.live}
+          data-live={phoneSuperRow.row.live ? '1' : '0'}
           onClick={() => { if (vault) windowChrome.openChatRow(vault, phoneSuperRow); }}
         >
           {t('handsfree.super.title')}

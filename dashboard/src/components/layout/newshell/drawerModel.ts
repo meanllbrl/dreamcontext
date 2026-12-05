@@ -279,6 +279,8 @@ export interface DeviceChats {
   hiddenIds: ReadonlySet<string>;
   /** Each project's members (`live-chats` `members`), for the phone's Ekip rows. */
   members?: Array<{ vault: string; members: EkipSummary[] }>;
+  /** Super conversations the Mac parked (taken back): a phone mirror of one closes (`mirrorSweep`). */
+  parked?: ReadonlySet<string>;
 }
 
 export const NO_DEVICE_CHATS: DeviceChats = { rows: [], liveAnswered: true, hiddenIds: new Set() };
@@ -310,7 +312,7 @@ export function deviceChatsOf(o: {
     ...closed,
   ]);
   const members = liveMembersOf(o.live);
-  return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}) };
+  return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}), ...(o.live?.parked?.length ? { parked: new Set(o.live.parked) } : {}) };
 }
 
 /** `live-chats` `members` on a phone (plan-r10 2.4), each entry checked: it is another

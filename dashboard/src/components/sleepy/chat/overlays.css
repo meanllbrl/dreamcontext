@@ -412,6 +412,32 @@
 }
 @keyframes chat-pulse-soft { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .chat-banner-reconnecting-dot { animation: none; } }
+/* The phone's Super mirror while its Super starts: the brand's calm line, not a warning. */
+.chat-banner-mirror-starting {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+}
+/* A start the Mac refused: it carries a tap, so it takes pointer events. */
+.chat-banner-mirror-refused {
+  pointer-events: auto;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  gap: 10px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs, 12px);
+}
+.chat-banner-mirror-retry {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
 
 /* ── Background-shell output (SlideOver mode='shell') ────────────────────────────────
    Terminal-flavoured, unnumbered: this is a live process's stdout/stderr stream, not a
