@@ -4157,7 +4157,10 @@ export function registerHookCommand(program: Command): void {
       try {
         const watchRoot = hookContextRoot();
         const sid = (input && typeof input.session_id === 'string') ? input.session_id : '';
-        if (watchRoot && sid) resetNudgeLadder(watchRoot, sid);
+        const tp = (input && typeof input.transcript_path === 'string') ? input.transcript_path : '';
+        // An AUTO compaction's size is this conversation's window (a manual /compact says nothing).
+        const autoAt = input?.trigger === 'auto' && tp ? lastMainChainContext(tp) : null;
+        if (watchRoot && sid) resetNudgeLadder(watchRoot, sid, autoAt);
       } catch { /* advisory: never block compaction */ }
 
       const root = resolveContextRoot();

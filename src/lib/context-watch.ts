@@ -281,6 +281,11 @@ export interface NudgeState {
    * `prev` is the rung to fall back to when the delivery never shows.
    */
   pending?: { writtenAt: number; prev: { lastNudgedAt: number; lastTone: NudgeTone } | null };
+  /**
+   * Where THIS conversation was auto-compacted (the lowest point seen): proof of its window, so
+   * the ladder can fit it ({@link windowAwareLadder}). Kept across ladder restarts.
+   */
+  windowAt?: number;
 }
 
 function nudgeStatePath(contextRoot: string, sessionId: string): string | null {
@@ -302,6 +307,7 @@ export function readNudgeState(contextRoot: string, sessionId: string): NudgeSta
     nudges: finite(parsed.nudges) ? parsed.nudges : 1,
     lastTone: parsed.lastTone === 'severe' ? 'severe' : 'firm',
     ...(finite(parsed.gen) && parsed.gen > 0 ? { gen: Math.floor(parsed.gen) } : {}),
+    ...(finite(parsed.windowAt) && parsed.windowAt > 0 ? { windowAt: parsed.windowAt } : {}),
     ...(p && typeof p === 'object' && finite(p.writtenAt)
       ? { pending: {
         writtenAt: p.writtenAt,
@@ -340,6 +346,7 @@ export function writeNudgeState(
     nudges: (prev?.nudges ?? 0) + 1,
     lastTone: tone,
     ...(prev?.gen ? { gen: prev.gen } : {}),
+    ...(prev?.windowAt ? { windowAt: prev.windowAt } : {}),
     ...(opts.pending
       ? { pending: {
         writtenAt: opts.now ?? Date.now(),
@@ -351,25 +358,48 @@ export function writeNudgeState(
 
 /**
  * Restart a conversation's ladder (its context was compacted): the next climb is warned again
- * from the first rung. Keeps the nudge count and bumps the generation. No state, or a ladder
- * already fresh: nothing written.
+ * from the first rung. Keeps the nudge count and bumps the generation. `autoAt`: an AUTO
+ * compaction at that size, kept as this conversation's window ({@link NudgeState.windowAt}).
+ * Nothing to restart and nothing new to keep: nothing written.
  */
-export function resetNudgeLadder(contextRoot: string, sessionId: string): void {
+export function resetNudgeLadder(contextRoot: string, sessionId: string, autoAt?: number | null): void {
+  updateLadder(contextRoot, sessionId, autoAt ?? null, true);
+}
+
+/** Keep an auto-compaction this conversation's transcript shows as its window, without
+ *  restarting the ladder (the compaction may be long past, the ladder climbed since). */
+export function noteOwnWindow(contextRoot: string, sessionId: string, autoAt: number): void {
+  updateLadder(contextRoot, sessionId, autoAt, false);
+}
+
+function updateLadder(contextRoot: string, sessionId: string, autoAt: number | null, restartIt: boolean): void {
   const prev = readNudgeState(contextRoot, sessionId);
-  if (!prev || prev.lastNudgedAt <= 0) return;
-  saveNudgeState(contextRoot, sessionId, { lastNudgedAt: 0, nudges: prev.nudges, lastTone: 'firm', gen: (prev.gen ?? 0) + 1 });
+  const at = typeof autoAt === 'number' && Number.isFinite(autoAt) && autoAt >= CONTEXT_HANDOFF_MIN_NUDGE_AT * 2 ? Math.floor(autoAt) : null;
+  const windowAt = at !== null && (!prev?.windowAt || at < prev.windowAt) ? at : prev?.windowAt;
+  const restart = restartIt && !!prev && prev.lastNudgedAt > 0;
+  if (!restart && windowAt === prev?.windowAt) return;
+  saveNudgeState(contextRoot, sessionId, {
+    lastNudgedAt: restart ? 0 : prev?.lastNudgedAt ?? 0,
+    nudges: prev?.nudges ?? 0,
+    lastTone: restart ? 'firm' : prev?.lastTone ?? 'firm',
+    ...(restart || prev?.gen ? { gen: (prev?.gen ?? 0) + (restart ? 1 : 0) } : {}),
+    ...(!restart && prev?.pending ? { pending: prev.pending } : {}),
+    ...(windowAt ? { windowAt } : {}),
+  });
 }
 
 /** Longer than any of our hooks' timeouts (PreToolUse 10 s, PostToolUse's type-check, the
  *  prompt hook), so a delivery still in flight is never taken for a lost one. */
 export const NUDGE_DELIVERY_GRACE_MS = 60_000;
 
-/** The text every nudge opens with ({@link renderNudge}): how its delivery is found. */
-const NUDGE_MARK = '[context handoff';
-
-/** Did Claude Code record a nudge delivered at or after `sinceMs`? `null` when the tail does
- *  not reach back that far (then nobody can tell, and the nudge stays given). */
-export function nudgeDeliveredSince(records: TranscriptRecord[], sinceMs: number): boolean | null {
+/**
+ * Did Claude Code record THIS nudge (the one written at `sinceMs` for `contextTokens`) delivered?
+ * Matched on its own opening, `This session is carrying ~301k context tokens`, so a recall
+ * injection that quotes some older nudge does not count. `null` when the tail does not reach
+ * back that far (then nobody can tell, and the nudge stays given).
+ */
+export function nudgeDeliveredSince(records: TranscriptRecord[], sinceMs: number, contextTokens: number): boolean | null {
+  const mark = `This session is carrying ~${k(contextTokens)} context tokens`;
   const from = sinceMs - 2_000;
   let reaches = false;
   for (const r of records) {
@@ -380,7 +410,7 @@ export function nudgeDeliveredSince(records: TranscriptRecord[], sinceMs: number
     if (!a || (a.type !== 'hook_additional_context' && a.type !== 'hook_success')) continue;
     // `hook_additional_context` carries it in `content` (an array), `hook_success` in `stdout`.
     const body = `${Array.isArray(a.content) ? a.content.join('\n') : typeof a.content === 'string' ? a.content : ''}\n${typeof a.stdout === 'string' ? a.stdout : ''}`;
-    if (body.includes(NUDGE_MARK)) return true;
+    if (body.includes('[context handoff') && body.includes(mark)) return true;
   }
   return reaches ? false : null;
 }
@@ -389,6 +419,10 @@ export function nudgeDeliveredSince(records: TranscriptRecord[], sinceMs: number
  * Settle an unconfirmed nudge against the transcript: delivered → confirmed; not delivered and
  * older than {@link NUDGE_DELIVERY_GRACE_MS} → taken back (the ladder returns to the rung before
  * it, a new generation, so the same rung is claimed and spoken again); otherwise left as it is.
+ *
+ * Parallel hooks read the same pending state: only the one that claims this settlement writes
+ * it, and only while the file still holds that same pending nudge, so a late settler can never
+ * write over a nudge another hook has spoken since. The others read what is on disk.
  */
 export function settlePendingNudge(
   contextRoot: string,
@@ -398,22 +432,42 @@ export function settlePendingNudge(
   now: number = Date.now(),
 ): NudgeState | null {
   if (!state?.pending) return state;
-  const delivered = nudgeDeliveredSince(records, state.pending.writtenAt);
-  if (delivered === true || delivered === null) {
-    const { pending: _p, ...confirmed } = state;
-    saveNudgeState(contextRoot, sessionId, confirmed);
-    return confirmed;
+  const writtenAt = state.pending.writtenAt;
+  const delivered = nudgeDeliveredSince(records, writtenAt, state.lastNudgedAt);
+  const settle = delivered !== false ? 'ok' : now - writtenAt >= NUDGE_DELIVERY_GRACE_MS ? 'back' : null;
+  if (!settle) return state;
+  if (!claimOnce(contextRoot, sessionId, `settle-${writtenAt}`)) return readNudgeState(contextRoot, sessionId);
+  const disk = readNudgeState(contextRoot, sessionId);
+  if (disk?.pending?.writtenAt !== writtenAt) return disk;
+  let next: NudgeState;
+  if (settle === 'ok') {
+    const { pending: _p, ...confirmed } = disk;
+    next = confirmed;
+  } else {
+    const prev = disk.pending.prev;
+    next = {
+      lastNudgedAt: prev?.lastNudgedAt ?? 0,
+      nudges: Math.max(0, disk.nudges - 1),
+      lastTone: prev?.lastTone ?? 'firm',
+      gen: (disk.gen ?? 0) + 1,
+      ...(disk.windowAt ? { windowAt: disk.windowAt } : {}),
+    };
   }
-  if (now - state.pending.writtenAt < NUDGE_DELIVERY_GRACE_MS) return state;
-  const prev = state.pending.prev;
-  const back: NudgeState = {
-    lastNudgedAt: prev?.lastNudgedAt ?? 0,
-    nudges: Math.max(0, state.nudges - 1),
-    lastTone: prev?.lastTone ?? 'firm',
-    gen: (state.gen ?? 0) + 1,
-  };
-  saveNudgeState(contextRoot, sessionId, back);
-  return back;
+  saveNudgeState(contextRoot, sessionId, next);
+  return next;
+}
+
+/** An exclusive create of `<session>.<name>` in the watch dir: true for exactly one caller.
+ *  Fails open (a dir that cannot be written answers true, as the ladder always did). */
+function claimOnce(contextRoot: string, sessionId: string, name: string): boolean {
+  const dir = ensureWatchDir(contextRoot);
+  if (!dir || !isSafeSessionId(sessionId)) return true;
+  try {
+    closeSync(openSync(join(dir, `${sessionId}.${name}`), 'wx'));
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code !== 'EEXIST';
+  }
 }
 
 /**
@@ -523,6 +577,26 @@ export function autoCompactionsIn(records: TranscriptRecord[]): Array<{ model: s
     out.push({ model, at: meta.preTokens });
   }
   return out;
+}
+
+/**
+ * The model the app launched this chat with (`--model`), set on the chat child's env by
+ * `agent-chat.ts`; empty when the launch named none (then Claude Code's settings decide).
+ */
+export const SPAWN_MODEL_ENV = 'DREAMCONTEXT_SPAWN_MODEL';
+
+/**
+ * The compaction points that PROVE this conversation's window, or undefined (today's ladder):
+ *   1. its own auto-compaction ({@link NudgeState.windowAt}): the window it really has;
+ *   2. a launch model the app named without `[1m]` (the Super runs `--model opus`, and every
+ *      such session on this Mac auto-compacted at 367-374k): this Mac's points for the model.
+ * Anything else (no launch model, a `[1m]` one, a terminal session) is not proof.
+ */
+export function provenWindow(state: NudgeState | null, model: string | null, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): number[] | undefined {
+  if (state?.windowAt) return [state.windowAt];
+  const launched = typeof env[SPAWN_MODEL_ENV] === 'string' ? env[SPAWN_MODEL_ENV]!.trim() : '';
+  if (!launched || /\[1m\]|-1m\b/i.test(launched) || !model) return undefined;
+  return readCompactPoints(home)[model];
 }
 
 /**
@@ -1061,17 +1135,26 @@ export function maybeNudge(
 
     const sessionId = typeof input.session_id === 'string' ? input.session_id : '';
     if (!sessionId) return null;
-    // An auto-compaction in this tail teaches this Mac where that model's window ends.
+    // An auto-compaction in this tail is this conversation's own window, and teaches this Mac
+    // where that model's smaller window ends.
+    let state = readNudgeState(contextRoot, sessionId);
     let model: string | null = null;
     if (records) {
-      for (const c of autoCompactionsIn(records)) learnCompactPoint(c.model, c.at);
+      const own = autoCompactionsIn(records);
+      for (const c of own) learnCompactPoint(c.model, c.at);
+      const lowest = own.length ? Math.min(...own.map((c) => c.at)) : null;
+      if (lowest !== null && (!state?.windowAt || lowest < state.windowAt)) {
+        noteOwnWindow(contextRoot, sessionId, lowest);
+        state = readNudgeState(contextRoot, sessionId);
+      }
       model = lastMainChainModel(records);
     }
     // The ladder for THIS pane (a Super child's once the reading is past the lower first rung),
-    // fitted to the window the model really has on this Mac.
+    // fitted to the window only when that window is PROVEN: the transcript names the bare model id
+    // whether the session runs its 1M variant or not (the owner's default is `opus[1m]`), so a
+    // point learned on this Mac alone would tell a 1M session "HAND OFF NOW" at 340k.
     const base = resolveHandoffFor(contextRoot, projectRoot, tab, { ctx, ids: [tab, sessionId] });
-    const cfg = model ? windowAwareLadder(base, ctx, readCompactPoints()[model]) : base;
-    let state = readNudgeState(contextRoot, sessionId);
+    const cfg = windowAwareLadder(base, ctx, provenWindow(state, model, env));
     // Context only shrinks on a compaction: a reading back under the first rung and under half the
     // last nudge restarts the ladder, so the next climb is warned again (the PreCompact hook does
     // the same, earlier). Half: a ladder whose rung moved up (a 1M session past a learned point)
@@ -1113,17 +1196,10 @@ export function maybeNudge(
  * dir that cannot be written still nudges, as before); the files go with the 7-day sweep.
  */
 function claimRung(contextRoot: string, sessionId: string, state: NudgeState | null, tone: NudgeTone): boolean {
-  const dir = ensureWatchDir(contextRoot);
-  if (!dir || !isSafeSessionId(sessionId)) return true;
   // A restarted or taken-back ladder is a new generation: its rungs are claimed afresh.
   const gen = state?.gen ? `g${state.gen}-` : '';
   const rung = state && state.lastNudgedAt > 0 ? `${gen}${state.lastNudgedAt}-${state.lastTone ?? 'firm'}-${tone}` : `${gen}first-${tone}`;
-  try {
-    closeSync(openSync(join(dir, `${sessionId}.rung-${rung}`), 'wx'));
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException)?.code !== 'EEXIST';
-  }
+  return claimOnce(contextRoot, sessionId, `rung-${rung}`);
 }
 
 /** The task this pane last handed off into, when it still exists: a Super child whose record

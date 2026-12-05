@@ -21,6 +21,9 @@ import {
   compactPointsPath,
   autoCompactionsIn,
   NUDGE_DELIVERY_GRACE_MS,
+  SPAWN_MODEL_ENV,
+  settlePendingNudge,
+  provenWindow,
 } from '../../src/lib/context-watch.js';
 import { CONTEXT_HANDOFF_DEFAULTS, CHILD_HANDOFF_DEFAULTS } from '../../src/lib/setup-config.js';
 
@@ -52,7 +55,7 @@ afterEach(() => {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const turn = (ctx: number, ms: number) => ({ type: 'assistant', timestamp: iso(ms), message: { model: MODEL, usage: { cache_read_input_tokens: ctx } } });
-const delivered = (ms: number) => ({ type: 'attachment', timestamp: iso(ms), attachment: { type: 'hook_additional_context', content: ['[context handoff] This session is carrying ~301k'] } });
+const delivered = (ms: number, ctx = 301_000) => ({ type: 'attachment', timestamp: iso(ms), attachment: { type: 'hook_additional_context', content: [`[context handoff] This session is carrying ~${Math.round(ctx / 1000)}k context tokens, past the 300k handoff threshold.`] } });
 const cancelled = (ms: number) => ({ type: 'attachment', timestamp: iso(ms), attachment: { type: 'hook_cancelled', hookName: 'PreToolUse:Bash', timedOut: true, timeoutMs: 5000 } });
 const boundary = (pre: number, ms: number, trigger = 'auto') => ({ type: 'system', subtype: 'compact_boundary', timestamp: iso(ms), compactMetadata: { trigger, preTokens: pre } });
 
@@ -61,7 +64,9 @@ function transcript(records: unknown[]): string {
   writeFileSync(p, records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf-8');
   return p;
 }
-const hook = (records: unknown[], session = SES) => maybeNudge(contextRoot, { transcript_path: transcript(records), session_id: session }, {} as never);
+const hook = (records: unknown[], session = SES, env: Record<string, string> = {}) => maybeNudge(contextRoot, { transcript_path: transcript(records), session_id: session }, env as never);
+/** The Super's launch: the app named `--model opus` (no [1m]). */
+const SUPER_ENV = { [SPAWN_MODEL_ENV]: 'opus' };
 
 /** Move the unconfirmed nudge's write time back, as if the hook ran `ms` ago. */
 function ageNudge(ms: number): void {
@@ -101,11 +106,13 @@ describe('a nudge counts as given only once delivered', () => {
   it('reads delivery from both attachment shapes Claude Code writes', () => {
     const at = Date.now() - 5000;
     const old = turn(1, at - 60_000);
-    expect(nudgeDeliveredSince([old, delivered(at + 10)], at)).toBe(true);
-    expect(nudgeDeliveredSince([old, { timestamp: iso(at + 10), attachment: { type: 'hook_success', content: '', stdout: '{"additionalContext":"[context handoff — HAND OFF NOW]"}' } }], at)).toBe(true);
-    expect(nudgeDeliveredSince([old, cancelled(at + 10)], at)).toBe(false);
+    expect(nudgeDeliveredSince([old, delivered(at + 10)], at, 301_000)).toBe(true);
+    expect(nudgeDeliveredSince([old, { timestamp: iso(at + 10), attachment: { type: 'hook_success', content: '', stdout: '{"additionalContext":"[context handoff — HAND OFF NOW] This session is carrying ~341k context tokens: past 340k"}' } }], at, 341_000)).toBe(true);
+    expect(nudgeDeliveredSince([old, cancelled(at + 10)], at, 301_000)).toBe(false);
+    // Another nudge's text (a recall injection quoting an older one) is not this delivery.
+    expect(nudgeDeliveredSince([old, delivered(at + 10, 250_000)], at, 301_000)).toBe(false);
     // A tail that does not reach back to the write cannot tell: null (the nudge stays given).
-    expect(nudgeDeliveredSince([turn(1, at + 5000)], at)).toBeNull();
+    expect(nudgeDeliveredSince([turn(1, at + 5000)], at, 301_000)).toBeNull();
   });
 });
 
@@ -150,20 +157,63 @@ describe('the ladder fits the window this Mac learned', () => {
     expect(compactPointsPath()).toBe(join(home, '.dreamcontext', 'compact-points.json'));
   });
 
-  it('end to end: a learned 368k window warns at 300k, then HAND OFF NOW at 340k, both before 368k', () => {
-    const t0 = Date.now() - 600_000;
-    // A past session's auto-compaction, seen in a tail, teaches the window.
-    hook([turn(368_000, t0), boundary(368_000, t0 + 1)], "11111111-2222-3333-4444-555555555555");
+  /** Climb 290k → 366k in 4k steps, every nudge delivered; what was said, at which reading. */
+  function climb(env: Record<string, string>): Array<[number, string]> {
     const said: Array<[number, string]> = [];
-    let ms = t0 + 10_000;
+    let ms = Date.now() - 300_000;
     for (let ctx = 290_000; ctx <= 366_000; ctx += 4_000) {
       const recs: unknown[] = [turn(ctx, ms)];
       const st = readNudgeState(contextRoot, SES);
-      if (st?.pending) recs.unshift(turn(1, st.pending.writtenAt - 5000), delivered(st.pending.writtenAt + 100));
-      const out = hook(recs);
+      if (st?.pending) recs.unshift(turn(1, st.pending.writtenAt - 5000), delivered(st.pending.writtenAt + 100, st.lastNudgedAt));
+      const out = hook(recs, SES, env);
       if (out) said.push([ctx, out.startsWith('[context handoff — HAND OFF NOW]') ? 'severe' : 'firm']);
       ms += 1000;
     }
-    expect(said).toEqual([[302_000, 'firm'], [342_000, 'severe']]);
+    return said;
+  }
+
+  it('end to end: the Super (launched without [1m]) with a learned 368k window warns at 300k, then HAND OFF NOW at 340k, both before 368k', () => {
+    const t0 = Date.now() - 600_000;
+    // A past session's auto-compaction, seen in a tail, teaches the window.
+    hook([turn(368_000, t0), boundary(368_000, t0 + 1)], '11111111-2222-3333-4444-555555555555');
+    expect(climb(SUPER_ENV)).toEqual([[302_000, 'firm'], [342_000, 'severe']]);
+  });
+
+  it('a session whose window is not proven (the owner\'s opus[1m] default, a terminal) keeps today\'s ladder at 340k', () => {
+    learnCompactPoint(MODEL, 368_000);
+    expect(provenWindow(null, MODEL, {})).toBeUndefined();
+    expect(provenWindow(null, MODEL, { [SPAWN_MODEL_ENV]: 'opus[1m]' })).toBeUndefined();
+    expect(provenWindow(null, MODEL, SUPER_ENV)).toEqual([368_000]);
+    expect(climb({})).toEqual([[302_000, 'firm']]);
+  });
+
+  it('a session\'s own auto-compaction proves its window, with no launch model', () => {
+    const t0 = Date.now() - 600_000;
+    // Its own compaction at 368k, seen in its tail: kept on its ladder, then the climb.
+    expect(hook([turn(368_000, t0), boundary(368_000, t0 + 1), turn(35_000, t0 + 2)])).toBeNull();
+    expect(readNudgeState(contextRoot, SES)?.windowAt).toBe(368_000);
+    expect(climb({})).toEqual([[302_000, 'firm'], [342_000, 'severe']]);
+  });
+
+  it('the PreCompact reset keeps an auto compaction\'s size as the window', () => {
+    resetNudgeLadder(contextRoot, SES, 366_000);
+    expect(readNudgeState(contextRoot, SES)).toMatchObject({ lastNudgedAt: 0, windowAt: 366_000 });
+  });
+});
+
+describe('parallel hooks settling one pending nudge', () => {
+  it('a late settler never writes over a nudge spoken since', () => {
+    const t0 = Date.now() - 600_000;
+    expect(hook([turn(301_000, t0)])).not.toBeNull();
+    const stale = readNudgeState(contextRoot, SES)!;
+    const seen = [turn(1, stale.pending!.writtenAt - 5000), delivered(stale.pending!.writtenAt + 100)];
+    // Hook A settles it and speaks the next rung (pending again)…
+    expect(settlePendingNudge(contextRoot, SES, stale, seen)?.pending).toBeUndefined();
+    expect(hook([...seen, turn(402_000, Date.now())])).not.toBeNull();
+    const spoken = readNudgeState(contextRoot, SES)!;
+    expect(spoken.lastNudgedAt).toBe(402_000);
+    // …hook B, holding the stale state, reads the disk instead of writing over it.
+    expect(settlePendingNudge(contextRoot, SES, stale, seen)).toEqual(spoken);
+    expect(readNudgeState(contextRoot, SES)).toEqual(spoken);
   });
 });
