@@ -216,7 +216,7 @@ describe('tests and type-checks take no turn on the checkout', () => {
       expect(r.held).toBeNull();
       expect(r.waits!.lockMs).toBeGreaterThanOrEqual(1000);
       for (const p of fastSlotPaths(slotDir)) expect(acquireFileLock(p, Date.now(), 60_000)).toBe(true);
-      const f = await acquireHeavyReporting({ cwd: root, lockPath, slotDir, maxWaitS: 1, heavyLimit: async () => 2, ps: () => '', machineBusy: () => false, job: { ...job, key: 'f', label: 'tsc', line: 'fast' } });
+      const f = await acquireHeavyReporting({ cwd: root, lockPath, slotDir, maxWaitS: 1, heavyLimit: async () => 2, ps: () => '', job: { ...job, key: 'f', label: 'tsc', line: 'fast' } });
       expect(f.waits).toMatchObject({ slotFullMs: 0, lockMs: 0 });
       expect(f.waits!.fastMs).toBeGreaterThanOrEqual(1000);
     } finally { rmSync(root, { recursive: true, force: true }); }

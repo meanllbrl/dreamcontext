@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { heavyRepoDir } from './builder-tools.js';
+import { heavyRepoDir, type LimitWhy } from './builder-tools.js';
 import { currentScope } from './run-budget.js';
 import { realPath } from './real-path.js';
 
@@ -23,7 +23,8 @@ import { realPath } from './real-path.js';
 export const NO_RUN = '-';
 
 /** Where a wait's time went. `lockMs` and `slotLineMs` passed with a machine slot possibly free. */
-export interface WaitParts { lockMs: number; slotFullMs: number; slotLineMs: number; limit: number; fastMs?: number }
+/** `limitWhy`: the cause of `limit`, from the same reading (absent on older rows and with a bare-number reader). */
+export interface WaitParts { lockMs: number; slotFullMs: number; slotLineMs: number; limit: number; limitWhy?: LimitWhy; fastMs?: number }
 
 export type LedgerMark = 'open' | 'review-start' | 'review-end' | 'close';
 
@@ -182,7 +183,7 @@ export function waitWhy(r: WaitRow, alive: (pid: number) => boolean = pidAlive):
   const parts = [
     (r.fastMs ?? 0) >= 1000 ? `${span(r.fastMs!)} for a fast slot` : '',
     r.lockMs >= 1000 ? `${span(r.lockMs)} behind this checkout's lock` : '',
-    (r.slotFullMs ?? 0) >= 1000 ? `${span(r.slotFullMs!)} all ${r.limit ?? '?'} slots full` : '',
+    (r.slotFullMs ?? 0) >= 1000 ? `${span(r.slotFullMs!)} all ${r.limit ?? '?'} slots full${r.limitWhy ? ` (${r.limitWhy})` : ''}` : '',
     (r.slotLineMs ?? 0) >= 1000 ? `${span(r.slotLineMs!)} behind others in the slot line` : '',
   ].filter(Boolean);
   return `${head}${parts.length ? `: ${parts.join(', ')}` : ''}${tail}`;

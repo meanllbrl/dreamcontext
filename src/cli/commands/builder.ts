@@ -10,15 +10,19 @@ import {
   TASK_ID_RE,
   classifyBuilderResult,
   findOrphanChecks,
+  findOrphanServers,
   formatLoad,
   heavyLockPath,
   heavyRepoDir,
   heavySlotDir,
   heavySpawnPlan,
+  listProcessGroups,
   listProcesses,
   machineLoad,
   repoToplevel,
+  type LimitReading,
   type OrphanCheck,
+  type OrphanServer,
 } from '../../lib/builder-tools.js';
 import { acquireHeavyReporting, queueReport } from '../../lib/heavy-acquire.js';
 import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
@@ -47,7 +51,8 @@ import { registerReviewLoopCommands } from './review-loop.js';
  * mean something and callers branch on them.
  *
  *   load [--reap]   one line: cores, 1-min load, busy|quiet; then any orphaned checker of this
- *                   repo (killed with --reap). Always exits 0: it informs, it never blocks.
+ *                   repo and any orphaned verify-harness server of the machine (2 h+, parent
+ *                   gone), both killed with --reap. Always exits 0: it informs, it never blocks.
  *   heavy -- <cmd>  runs <cmd> in its line (lib/heavy-queue.ts): a short check through a fast
  *                   slot, the rest holding the repo's heavy lock, smaller first. Exits with
  *                   <cmd>'s code, or 75 when the wait ran out, nothing ran and the place is kept.
@@ -78,10 +83,12 @@ export interface BuilderDeps {
   kill: (pid: number) => void;
   /** The machine-wide heavy slots' folder (tests pass a scratch one). */
   heavySlotDir?: () => string;
-  /** How many heavy steps the machine runs at once now (default: the heat limit, lib/heat.ts). */
-  heavyLimit?: () => Promise<number>;
-  /** Is the machine past its cores (default: the load average)? Fewer fast slots while it is. */
-  machineBusy?: () => boolean;
+  /** How many heavy steps the machine runs at once now (default: the heat and load limit with its cause, lib/heat.ts). */
+  heavyLimit?: () => Promise<number | LimitReading>;
+  /** The process table with process groups, for orphan verify servers (default: `ps`). */
+  psGroups?: () => string;
+  /** How long `load --reap` waits before it looks for survivors (default 1500 ms). */
+  reapPauseMs?: number;
   /** How `--detach` starts this CLI again (default: this node, this entry file). */
   selfArgv?: () => string[];
   /** Is a detached runner alive (default: signal 0)? */
@@ -98,14 +105,13 @@ const DEFAULT_DEPS: BuilderDeps = {
   kill: (pid) => process.kill(pid, 'SIGTERM'),
 };
 
-export function builderLoad(deps: BuilderDeps, opts: { reap?: boolean }): void {
+export async function builderLoad(deps: BuilderDeps, opts: { reap?: boolean }): Promise<void> {
   deps.print(formatLoad(machineLoad()));
   let orphans: OrphanCheck[] = [];
   try {
     orphans = findOrphanChecks(deps.ps(), repoToplevel(deps.cwd()));
   } catch (err) {
     deps.printErr(`orphans: not checked (${err instanceof Error ? err.message : String(err)})`);
-    return;
   }
   for (const o of orphans) {
     if (!opts.reap) {
@@ -119,6 +125,41 @@ export function builderLoad(deps: BuilderDeps, opts: { reap?: boolean }): void {
       deps.print(`orphan pid ${o.pid} up ${o.etime} ${o.command} (not reaped: ${(err as NodeJS.ErrnoException).code ?? 'error'})`);
     }
   }
+  await loadServers(deps, opts);
+}
+
+/**
+ * Verify-harness servers whose script is gone, machine-wide: listed, and with --reap ended by
+ * process group (a leader's whole tree: npm exec, tsx, node). Checked independently of the
+ * checkers above: one failing read never hides the other. Never automatic (plan hiz-agir-sira D6).
+ */
+async function loadServers(deps: BuilderDeps, opts: { reap?: boolean }): Promise<void> {
+  const read = deps.psGroups ?? listProcessGroups;
+  let servers: OrphanServer[];
+  try {
+    servers = findOrphanServers(read());
+  } catch (err) {
+    deps.printErr(`servers: not checked (${err instanceof Error ? err.message : String(err)})`);
+    return;
+  }
+  const sent: OrphanServer[] = [];
+  for (const o of servers) {
+    const row = `server pid ${o.pid} up ${o.etime} ${o.command.slice(0, 160)}`;
+    if (!opts.reap) { deps.print(`orphan ${row}`); continue; }
+    try {
+      deps.kill(o.pgid === o.pid ? -o.pid : o.pid);
+      sent.push(o);
+      deps.print(`reaped ${row}`);
+    } catch (err) {
+      deps.print(`orphan ${row} (not reaped: ${(err as NodeJS.ErrnoException).code ?? 'error'})`);
+    }
+  }
+  if (sent.length === 0) return;
+  await new Promise((r) => { setTimeout(r, deps.reapPauseMs ?? 1500); });
+  let after: string;
+  try { after = read(); } catch { return; }
+  const live = new Set(after.split('\n').map((l) => Number(/^\s*(\d+)\s/.exec(l)?.[1])).filter((n) => n > 0));
+  for (const o of sent) if (live.has(o.pid)) deps.print(`still alive: server pid ${o.pid} (SIGTERM sent; check it again or end it by hand)`);
 }
 
 export function builderReport(deps: BuilderDeps, file: string, taskId: string): number {
@@ -676,7 +717,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   const lineWaitS = handover ? Math.max(0, handover.budgetS - (started - handover.startedAt) / 1000) : maxWaitS;
   const { held, busy, line, waits } = await acquireHeavyReporting({
     cwd: deps.cwd(), lockPath: heavyLockPath(deps.cwd()), slotDir: deps.heavySlotDir?.() ?? heavySlotDir(),
-    maxWaitS: lineWaitS, heavyLimit: deps.heavyLimit, ps: deps.ps, machineBusy: deps.machineBusy,
+    maxWaitS: lineWaitS, heavyLimit: deps.heavyLimit, ps: deps.ps,
     job: { key: jobKey(deps.cwd(), command), size: pick.size, label, line: pick.line, shared: pick.shared, ...(kind === 'browser' ? { ready: () => browserSlotsFree(deps.heavySlotDir?.() ?? heavySlotDir()) > 0 } : {}) },
     note: (l) => deps.printErr(`builder heavy: ${l}`),
   });
@@ -837,9 +878,9 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
 
   cmd
     .command('load')
-    .option('--reap', 'Kill (SIGTERM) the orphaned type-checkers and test runners of this repo it lists')
-    .description('Print cores, the 1-min load average and busy|quiet, plus orphaned checkers of this repo (always exits 0)')
-    .action((opts: { reap?: boolean }) => builderLoad(deps, opts));
+    .option('--reap', 'Kill (SIGTERM) what it lists: the orphaned type-checkers and test runners of this repo, and the orphaned verify-harness servers of the machine (by process group)')
+    .description('Print cores, the 1-min load average and busy|quiet, plus orphaned checkers of this repo and orphaned verify-harness servers (parent gone, 2 h+) of the machine (always exits 0)')
+    .action(async (opts: { reap?: boolean }) => { await builderLoad(deps, opts); });
 
   cmd
     .command('heavy')
@@ -852,7 +893,7 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .option('--wait <id>', `Block on a detached check (at most ${HEAVY_WAIT_SLICE_S / 60} min a call; call again) and exit with its exit (${HEAVY_DIED_EXIT} = it died with no result, ${HEAVY_NOT_RUN_EXIT} = it ended without running: its wait in line ran out)`)
     .option('--max-run <minutes>', `Kill the check and its whole process group after this many minutes of running (default ${HEAVY_MAX_RUN_MIN})`)
     .addOption(new Option('--run-id <id>').hideHelp())
-    .description(`Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's steps (every repo together, the fast line counted in: at most 2 at once, fewer when its cores or memory are short, 1 at serious or critical heat, critical memory pressure or a load past the cores), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, ${HEAVY_LOCK_BUSY_EXIT} = the wait ran out, nothing ran, the place is kept, ${HEAVY_HANDED_OVER_EXIT} = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or ${HEAVY_OVER_BUDGET_EXIT} = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, ${HEAVY_BUILD_FIRST_EXIT} = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's ${VERIFY_HARNESS_EXIT} = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files`)
+    .description(`Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's heavy slots (every repo together: as many as its cores and free memory allow, at most 2 while the load is past the cores, 1 past twice the cores; short checks have their own 2 fast slots; serious or critical heat or critical memory pressure: one step for the whole machine, short checks included), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, ${HEAVY_LOCK_BUSY_EXIT} = the wait ran out, nothing ran, the place is kept, ${HEAVY_HANDED_OVER_EXIT} = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or ${HEAVY_OVER_BUDGET_EXIT} = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, ${HEAVY_BUILD_FIRST_EXIT} = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's ${VERIFY_HARNESS_EXIT} = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files`)
     .action(async (command: string[], opts: HeavyOptions) => {
       process.exitCode = await builderHeavy(deps, command, opts);
     });

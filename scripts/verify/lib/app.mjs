@@ -135,9 +135,13 @@ async function openAppInner({ suite = 'look', build = false, desktop = false, cl
   const shots = join(shotsDir(REPO, suite), String(process.pid));
   mkdirSync(shots, { recursive: true });
   const procs = [];
-  const killAll = () => { for (const p of procs) { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* gone */ } } };
+  // Emptied once signalled: the exit hook never signals a group id that may have been reused since.
+  const killAll = () => { for (const p of procs.splice(0)) { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* gone */ } } };
   // A killed check must not leave its detached servers behind.
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { killAll(); process.exit(1); });
+  // A script that throws, rejects or calls process.exit early must not leave them either (28 such
+  // servers found 2026-12-05, 2+ days old). Synchronous, so it runs on every exit; a second kill is a no-op.
+  process.once('exit', killAll);
   const start = (cmd, args, opts) => {
     const p = spawn(cmd, args, { stdio: 'ignore', detached: true, ...opts });
     // A failed spawn sets exitCode, which waitFor turns into a throw; unhandled, it would skip killAll.
