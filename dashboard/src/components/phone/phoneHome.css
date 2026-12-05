@@ -9,6 +9,7 @@
 body[data-phone-glass] .pg-home-host {
   position: fixed;
   inset: 0;
+  bottom: var(--app-bottom, 0px);
   z-index: 35;
   display: flex;
 }

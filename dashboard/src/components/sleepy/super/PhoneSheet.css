@@ -2,7 +2,7 @@
    (PhoneMemberStage.tsx). Moved here from PhoneAgenda.css when the agenda left the phone
    (plan pwa-liquid-glass D22). Tokens only; the entrance is one-shot and rests under reduced
    motion. */
-.phone-agenda-layer { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; justify-content: flex-end; }
+.phone-agenda-layer { position: fixed; inset: 0; bottom: var(--app-bottom, 0px); z-index: 40; display: flex; flex-direction: column; justify-content: flex-end; }
 .phone-agenda-backdrop { position: absolute; inset: 0; /* Dims in both themes: the palette's charcoal, never the (light in dark) text colour. */
   background: color-mix(in srgb, var(--color-ink) 55%, transparent); }
 .phone-agenda-sheet {

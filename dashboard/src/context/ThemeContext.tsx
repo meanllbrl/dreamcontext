@@ -22,6 +22,14 @@ function resolveTheme(theme: Theme): ResolvedTheme {
   return theme === 'system' ? getSystemTheme() : theme;
 }
 
+/** Paint the theme, and tell the phone's status bar: it takes its colour from `theme-color`. */
+function applyTheme(r: ResolvedTheme): void {
+  const root = document.documentElement;
+  root.setAttribute('data-theme', r);
+  const bg = getComputedStyle(root).getPropertyValue('--color-bg').trim();
+  if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
+}
+
 export function ThemeProvider({ children, forced }: { children: ReactNode; /** An app's frame: its own theme, never the app-global file's, never written to it. */ forced?: Theme }) {
   const [theme, setThemeState] = useState<Theme>(() => {
     if (forced) return forced;
@@ -60,7 +68,7 @@ export function ThemeProvider({ children, forced }: { children: ReactNode; /** A
   useEffect(() => {
     const r = resolveTheme(theme);
     setResolved(r);
-    document.documentElement.setAttribute('data-theme', r);
+    applyTheme(r);
   }, [theme]);
 
   useEffect(() => {
@@ -69,7 +77,7 @@ export function ThemeProvider({ children, forced }: { children: ReactNode; /** A
     const handler = () => {
       const r = getSystemTheme();
       setResolved(r);
-      document.documentElement.setAttribute('data-theme', r);
+      applyTheme(r);
     };
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);

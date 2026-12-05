@@ -172,16 +172,27 @@ body[data-phone-glass] .pg-rec-cancel {
 body[data-phone-glass] .pg-mic-off { display: block; padding: 4px 14px 0; color: var(--pg-ink-muted); font-size: 12px; }
 @keyframes pg-rec-pulse { 50% { opacity: 0.35; } }
 
-/* The find bar (the Mac's ⌘F bar) sits as a glass bar under the header. */
+/* The find bar (the Mac's ⌘F bar) is a glass row IN FLOW above the transcript: the column's
+   width, under the header, never over the messages or the day chip (owner, 2026-12-05: floating
+   at the desktop's top-right it ran off the left edge and covered the chip). */
+body[data-phone-glass] .chat-transcript:has(> .chat-find) { flex-direction: column; }
+body[data-phone-glass] .chat-transcript:has(> .chat-find) > .chat-scroll { min-height: 0; }
 body[data-phone-glass] .chat-find {
-  margin: 0 10px 6px;
+  order: -1;
+  position: static;
+  flex: none;
+  flex-wrap: wrap;
+  margin: 0 10px 8px;
+  padding: 0 4px 0 16px;
   border: 0;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-xl);
   background: var(--pg-surface);
-  backdrop-filter: var(--pg-glass-filter);
-  -webkit-backdrop-filter: var(--pg-glass-filter);
   box-shadow: var(--pg-edge-shadow);
 }
+body[data-phone-glass] .chat-find-input { flex: 1 1 96px; width: auto; min-width: 0; height: 44px; font-size: 16px; }
+body[data-phone-glass] .chat-find-count { min-width: 0; }
+body[data-phone-glass] .chat-find-btn { width: 44px; height: 44px; }
+body[data-phone-glass] .chat-find-more { flex: 1 0 100%; min-height: 44px; text-align: left; padding: 0; }
 
 /* Survey cards: a 44 px footer for the thumb. */
 body[data-phone-glass] .chat-surveycard-foot button { min-height: 44px; }
@@ -268,6 +279,7 @@ body[data-phone-glass] .chat-present-row[data-glass] .chat-present-show { height
 body[data-phone-glass] .pg-present {
   position: fixed;
   inset: 0;
+  bottom: var(--app-bottom, 0px);
   z-index: 60;
   display: flex;
   flex-direction: column;
