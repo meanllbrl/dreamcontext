@@ -93,7 +93,7 @@ async function attempt(method, path, body, timeoutMs, signal) {
 }
 
 /**
- * `say(error)` → one sentence for the screen in the page's language: a JSON answer's own `message`
+ * `say(error)` → one sentence for the screen in the page's language: the App's own `new Error(sentence)`, a JSON answer's own `message`
  * when the server sent one, else the kit's words for its kind (no network, timeout, no permission,
  * not found, a server fault). Never an HTML page, a status line or an engine's English.
  */
@@ -104,6 +104,8 @@ export function say(e) {
   if (e.code === 'timeout') return w.timeout;
   if (e.code === 'paused_for_sync') return w.paused;
   if (e.fromServer && typeof e.message === 'string' && e.message) return e.message;
+  // The App's own `throw new Error('Başlık gerekli.')` is its sentence; an engine's (TypeError, DOMException…) never is.
+  if (!(e instanceof KitError) && e instanceof Error && e.name === 'Error' && typeof e.message === 'string' && e.message.trim()) return e.message.trim();
   const st = Number(e.status) || 0;
   if (st === 401 || st === 403) return w.forbidden;
   if (st === 404) return w.notFound;

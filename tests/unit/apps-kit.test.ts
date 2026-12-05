@@ -456,6 +456,12 @@ describe('end review r1 fixes', () => {
     expect(kit.say(await kit.api('POST', '/api/x', {}).catch((e: unknown) => e))).toBe('Bunun için izin yok.');
     expect(kit.say(new kit.KitError('timeout', 'No answer in 15 s.'))).toBe('Sunucu zamanında cevap vermedi.');
     expect(kit.say(new kit.KitError('network', 'Load failed'))).toBe('Sunucuya ulaşılamadı.');
+    // The App's own sentence shows; an engine's error never does.
+    expect(kit.say(new Error('Başlık gerekli.'))).toBe('Başlık gerekli.');
+    class InputError extends Error {}
+    expect(kit.say(new InputError('Tutar sayı değil.'))).toBe('Tutar sayı değil.');
+    expect(kit.say(new TypeError("Cannot read properties of undefined (reading 'x')"))).toBe('Veri alınamadı.');
+    expect(kit.say(new Error('   '))).toBe('Veri alınamadı.');
   });
 
   it('a write that settles while an older read runs gets a NEW read: its change never flips back', async () => {

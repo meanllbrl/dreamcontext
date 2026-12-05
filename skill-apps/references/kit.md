@@ -26,9 +26,11 @@ await api('POST', '/api/rows', { id, text }, { timeoutMs: 20000 });
 Throws `KitError {status, code, message, body}`: `code` is the answer's JSON `error`, else `http_<status>`,
 `timeout` or `network`; `body` is the JSON answer (the fields a form needs, such as a 409's price).
 Answer errors as JSON `{error: '<code>', message: '<a sentence for the screen>'}`. `say(err)` gives the
-sentence to show: that `message`, else the kit's own words for the kind (no network, timeout, no
-permission, not found, a server fault) in the page's language. An HTML error page, a status line or a
-browser's English never reaches the screen; `view` and `mutate` already use `say`. A read (GET, HEAD) is retried twice (0.5 s, 1.5 s; a 429's `Retry-After` is
+sentence to show: that `message`, or the App's own `throw new Error('Başlık gerekli.')`, else the
+kit's own words for the kind (no network, timeout, no permission, not found, a server fault) in the
+page's language. An HTML error page, a status line, a `TypeError` or a browser's English never
+reaches the screen; `view` and `mutate` already use `say`. Every error the page writes itself goes
+through `say(err)` too, never `err.message` (that is `HTTP 500` for an HTML answer). A read (GET, HEAD) is retried twice (0.5 s, 1.5 s; a 429's `Retry-After` is
 honoured) on a network error, a timeout, 429 and 5xx, and a 503 `paused_for_sync` (a team pull
 landing) for up to 10 s; the whole chain stops at 30 s. A write is never retried: it could pay or
 send twice.
@@ -153,7 +155,9 @@ Touch targets are 44 px, focus rings visible, motion off under `prefers-reduced-
 3. Each screen's data becomes a `query` (a list: `pages` + `dc.page` on its route); delete the
    App's polling loop, `Promise.all` of everything and "last answer wins" counters.
 4. Each add/change/delete becomes a `mutate` with `optimistic` and `invalidate`, never `await load()`.
-5. Draw with `view`/`list` and `h`; delete copied `esc()`, `num()`, `money()`.
+5. Draw with `view`/`list` and `h`; delete copied `esc()`, `num()`, `money()`. A local named like
+   an import (`const h = …`, `fmt`, `api`) hides the kit's inside that function: rename it.
+   Every on-screen `err.message` becomes `say(err)`.
 6. A backend cache of its own (in memory, a JSON with a timestamp) becomes `dc.cache`.
 7. Keep the App's look: its CSS stays, setting `--kit-*` where the kit's pieces show.
 8. `apps validate` advice to clear: `kit_unused` (the page fetches by hand and never imports the kit),
