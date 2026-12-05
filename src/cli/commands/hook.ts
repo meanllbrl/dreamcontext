@@ -3761,7 +3761,7 @@ export function registerHookCommand(program: Command): void {
         const act = actKind(toolName, toolInput);
         const sid = typeof input.session_id === 'string' ? input.session_id : '';
         if (act && sid) {
-          const actRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
+          const actRoot = hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
           const reason = actRoot
             ? actRefusal(act, deliverForTurn(actRoot, { ...input, tool_name: toolName, tool_input: toolInput, surface: 'act' }, { member: sessionMember(process.env, actRoot) }))
             : null;
@@ -3827,14 +3827,14 @@ export function registerHookCommand(program: Command): void {
           // job is about (plan hiz-kural-cocuklara D2). Never throws.
           // Only inside a brain: a stash nobody's SubagentStart will read is a wasted write.
           if (typeof input.session_id === 'string' && typeof toolInput.prompt === 'string'
-            && resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()) !== null) {
+            && hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined) !== null) {
             stashDispatchJob(input.session_id, typeof toolInput.subagent_type === 'string' ? toolInput.subagent_type : null, toolInput.prompt);
           }
           return null;
         }
         let prompt: string | null = null;
         try {
-          const dRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
+          const dRoot = hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
           if (dRoot && typeof toolInput.prompt === 'string') {
             prompt = appendToDispatch(toolInput.prompt, deliverForTurn(dRoot, { ...input, surface: 'dispatch' }, { member: sessionMember(process.env, dRoot) })) || null;
           }
@@ -3861,7 +3861,7 @@ export function registerHookCommand(program: Command): void {
         try {
           // A kept-heavy tree (an escalated job) keeps its sub-agents too (ECO_PLUS_KEEP_ENV).
           if (ecoPlusInEffect()) {
-            const dRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
+            const dRoot = hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
             rewrite = ecoPlusDispatchModel(toolInput, true, {
               projectDir: process.env.CLAUDE_PROJECT_DIR || null,
               memberSlugs: () => { try { return dRoot ? listAgentTargets(dRoot).map((m) => m.slug) : []; } catch { return []; } },

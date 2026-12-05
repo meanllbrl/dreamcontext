@@ -15,6 +15,8 @@ import {
   helperLines, idsInRulesBlock, momentLines, relevantRules, rulesInForce, stashDispatchJob, takeDispatchJob,
 } from '../../src/lib/rules-delivery.js';
 import { promptOwnerText, recallQuery } from '../../src/lib/agents/team-roster.js';
+import { hookContextRoot } from '../../src/lib/hook-delivery.js';
+import { resolveContextRoot } from '../../src/lib/context-path.js';
 
 let tmp: string;
 let home: string;
@@ -196,6 +198,19 @@ describe('briefingBlock: a Super child\'s first prompt', () => {
     const prompt = `bunu düzelt lütfen\n\n${block}`;
     expect(promptOwnerText(prompt)).not.toContain('migration');
     expect(recallQuery(prompt) ?? '').not.toContain('migration');
+  });
+});
+
+describe('tool hooks find the brain where SubagentStart does (cwd, else the session project dir)', () => {
+  it('a code worktree with no brain falls back to CLAUDE_PROJECT_DIR; neither gives null', () => {
+    const worktree = join(tmp, 'worktree');
+    mkdirSync(worktree, { recursive: true });
+    const orchard = join(tmp, 'orchard');
+    const brain = resolveContextRoot(orchard);
+    expect(brain).not.toBeNull();
+    expect(hookContextRoot({ CLAUDE_PROJECT_DIR: orchard }, worktree)).toBe(brain);
+    expect(hookContextRoot({}, orchard)).toBe(brain);
+    expect(hookContextRoot({}, worktree)).toBeNull();
   });
 });
 
