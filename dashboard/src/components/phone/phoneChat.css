@@ -98,13 +98,17 @@ body[data-phone-glass] .pg-voice-len { flex: none; color: var(--pg-ink-muted); f
 body[data-phone-glass] .pg-voice-bubble .pg-bubble-meta { margin: 0 0 0 auto; }
 body[data-phone-glass] .pg-voice-bubble audio { display: none; }
 
-/* ─── The composer: one glass row (D15) ─── */
+/* ─── The composer: the wide card (owner 2026-12-05) ───
+   The text spans the card; the buttons sit on their own row under it (clip left; Stop, mic or
+   send right), so no button ever eats the text's width. Attachments stay chips inside the text. */
 body[data-phone-glass] .agent-surface[data-mobile] .chat-cmp { padding: 6px 10px calc(env(safe-area-inset-bottom, 0px) + 8px); background: transparent; }
+/* The keyboard is up: the home-indicator gap goes, so the card sits right on the keyboard. */
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp { padding-bottom: 6px; }
 body[data-phone-glass] .chat-cmp-card {
+  position: relative;
   display: flex;
-  flex-direction: row;
-  align-items: flex-end;
-  gap: 6px;
+  flex-direction: column;
+  gap: 0;
   padding: 4px;
   border: 0;
   border-radius: 26px;
@@ -112,18 +116,18 @@ body[data-phone-glass] .chat-cmp-card {
   backdrop-filter: var(--pg-glass-filter);
   -webkit-backdrop-filter: var(--pg-glass-filter);
   box-shadow: var(--pg-edge-shadow);
+  /* The recorder's lock rail rises above the card. */
+  overflow: visible;
 }
+body[data-phone-glass] .chat-cmp-card:focus-within { box-shadow: var(--pg-edge-shadow); }
 body[data-phone-glass] .chat-cmp-card > .chat-cmp-handle { display: none; }
-body[data-phone-glass] .chat-cmp-card > .chat-cmp-body { order: 2; flex: 1 1 auto; min-width: 0; align-self: center; }
-body[data-phone-glass] .chat-cmp-card > .chat-cmp-toolbar,
-body[data-phone-glass] .chat-cmp-card .chat-cmp-right { display: contents; }
-body[data-phone-glass] .chat-cmp-card .chat-cmp-toolbar > * { order: 1; }
-body[data-phone-glass] .chat-cmp-card .chat-cmp-right > * { order: 3; }
+body[data-phone-glass] .chat-cmp-card > .chat-cmp-body { flex: 1 1 auto; min-width: 0; padding: 2px 10px 0; gap: 4px; }
+body[data-phone-glass] .chat-cmp-card > .chat-cmp-toolbar { gap: 6px; padding: 0; min-height: 40px; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-right { gap: 8px; }
 body[data-phone-glass] .chat-cmp-card .chat-cmp-modetrigger,
 body[data-phone-glass] .chat-cmp-card .chat-cmp-perm-wrap,
 body[data-phone-glass] .chat-cmp-card .chat-cmp-model-wrap > .chat-cmp-modeltrigger,
 body[data-phone-glass] .chat-cmp-card .chat-cmp-usagebtn,
-body[data-phone-glass] .chat-cmp-card .chat-cmp-spacer,
 body[data-phone-glass] .chat-cmp-card .pin-inline,
 body[data-phone-glass] .chat-cmp-card [data-testid='chat-cmp-browser'],
 body[data-phone-glass] .chat-cmp-card .chat-cmp-micsplit-caret,
@@ -134,43 +138,159 @@ body[data-phone-glass] .chat-cmp-card .chat-cmp-send {
   height: 40px;
   border-radius: var(--radius-full);
 }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-photobtn svg { width: 20px; height: 20px; }
 body[data-phone-glass] .chat-cmp-card .chat-cmp-send.is-enabled { background: var(--pg-primary); color: var(--pg-on-primary); }
+/* The mic is the one filled button while the field is empty. */
+body[data-phone-glass] .chat-cmp-card .chat-cmp-mic { background: var(--pg-primary); color: var(--pg-on-primary); }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-mic:disabled { background: var(--pg-fill); color: var(--pg-ink-faint); }
 body[data-phone-glass] .chat-cmp-card .chat-cmp-input,
-body[data-phone-glass] .chat-cmp-card .chat-cmp-hl { font-size: 16px; line-height: 22px; padding-top: 9px; padding-bottom: 9px; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-hl { font-size: 16px; line-height: 22px; padding-top: 9px; padding-bottom: 6px; }
 /* Text in the field: the send arrow; an empty field: the mic (a non-stop send is hidden). */
 body[data-phone-glass] .chat-cmp-card[data-glass-text='1'] .chat-cmp-mic { display: none; }
 body[data-phone-glass] .chat-cmp-card[data-glass-text='0'] .chat-cmp-send:not(.is-stop):not(.pg-rec-send) { display: none; }
+/* Stop: a small red pill in the button row, never a second disc beside the text. */
+body[data-phone-glass] .chat-cmp-card .chat-cmp-send.is-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  background: color-mix(in srgb, var(--pg-danger) 16%, transparent);
+  /* The ink token, not the swatch: the swatch as text fails 4.5:1 on its own tint in light. */
+  color: var(--color-error-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+body[data-phone-glass] .chat-cmp-card .chat-cmp-send.is-stop > [aria-hidden] { font-size: 9px; line-height: 1; }
+body[data-phone-glass] .chat-cmp-photo-meta { padding: 0 2px 2px; }
 
-/* Recording strip over the row (D16): timer, hint, Cancel and Send once locked. */
+/* ─── The recorder (PhoneRecorder.tsx): drawn over the card the moment the mic is pressed ─── */
+/* What it covers is hidden, not just overlaid (the glass is see-through); the mic stays in the
+   tree, it holds the finger's pointer. A folded card (scrolled up) still makes room for it. */
+body[data-phone-glass] .chat-cmp-card:has(.pg-rec) { min-height: 100px; }
+body[data-phone-glass] .chat-cmp-card:has(.pg-rec) > .chat-cmp-body,
+body[data-phone-glass] .chat-cmp-card:has(.pg-rec) .chat-cmp-toolbar > :not(.chat-cmp-right),
+body[data-phone-glass] .chat-cmp-card:has(.pg-rec) .chat-cmp-right > :not(.pg-rec) { opacity: 0; }
+/* A slide on the mic is the lock and cancel gesture, never a scroll (a scroll fires pointercancel). */
+body[data-phone-glass] .chat-cmp-card .chat-cmp-mic { touch-action: none; }
 body[data-phone-glass] .pg-rec {
   position: absolute;
   inset: 0;
   z-index: 2;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px 0 16px;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 92px;
+  padding: 10px 4px 4px 14px;
   border-radius: 26px;
   background: var(--pg-surface);
   backdrop-filter: var(--pg-glass-filter);
   -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  animation: pg-rec-in 240ms ease-out;
 }
-body[data-phone-glass] .chat-cmp-card { position: relative; }
-body[data-phone-glass] .pg-rec-dot { width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--pg-danger); animation: var(--dc-motion-status-name, pg-rec-pulse) 1.2s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
-body[data-phone-glass] .pg-rec-time { font-variant-numeric: tabular-nums; color: var(--pg-ink); font-size: 15px; }
-body[data-phone-glass] .pg-rec-hint { flex: 1; min-width: 0; color: var(--pg-ink-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-rec-top { display: flex; align-items: center; gap: 10px; height: 32px; padding-right: 10px; min-width: 0; }
+body[data-phone-glass] .pg-rec-dot { flex: none; width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--pg-danger); animation: var(--dc-motion-status-name, pg-rec-pulse) 1.2s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+body[data-phone-glass] .pg-rec-time { flex: none; font-variant-numeric: tabular-nums; color: var(--pg-ink); font-size: 15px; font-weight: 600; }
+body[data-phone-glass] .pg-rec-time[data-warn] { color: var(--color-warning-ink); }
+body[data-phone-glass] .pg-rec-meter { position: relative; flex: 1 1 auto; min-width: 0; height: 28px; }
+body[data-phone-glass] .pg-rec-bar { position: relative; display: flex; align-items: center; gap: 8px; height: 44px; }
+body[data-phone-glass] .pg-rec-hint { flex: 1; min-width: 0; color: var(--pg-ink-muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-rec-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 44px;
-  padding: 0 12px;
+  margin-left: -6px;
+  padding: 0 8px;
   border: 0;
   background: transparent;
   color: var(--pg-danger);
+  font: inherit;
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
 }
+body[data-phone-glass] .pg-rec-round,
+body[data-phone-glass] .pg-rec-play {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+  color: var(--pg-ink);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-rec-play { width: 32px; height: 32px; margin-left: -6px; }
+body[data-phone-glass] .pg-rec-round { margin: 0 auto; }
+body[data-phone-glass] .pg-rec-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin: 0 auto;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-rec-cap { margin: 0 auto; color: var(--pg-ink-muted); font-size: 14px; }
+body[data-phone-glass] .pg-rec-more svg { width: 18px; height: 18px; }
+body[data-phone-glass] .pg-rec-send { flex: none; width: 40px; height: 40px; border-radius: var(--radius-full); }
+/* Holding: the big mic under the finger and the lock rail above it. */
+body[data-phone-glass] .pg-rec-bigmic {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-full);
+  background: var(--pg-primary);
+  color: var(--pg-on-primary);
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--pg-primary) 22%, transparent);
+  pointer-events: none;
+}
+body[data-phone-glass] .pg-rec-bigmic svg { width: 22px; height: 22px; }
+body[data-phone-glass] .pg-rec-lock {
+  position: absolute;
+  right: 2px;
+  bottom: 70px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 44px;
+  padding: 12px 0 10px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink);
+  pointer-events: none;
+}
+body[data-phone-glass] .pg-rec-lock-arrow { color: var(--pg-ink-muted); font-size: 14px; line-height: 1; animation: pg-rec-nudge 1.4s ease-in-out infinite; }
+/* The preview's waveform, from the take's own tape; played bars turn violet. */
+body[data-phone-glass] .pg-rec-peaks { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; height: 28px; overflow: hidden; }
+body[data-phone-glass] .pg-rec-peaks i { flex: 1 1 0; max-width: 3px; min-width: 2px; border-radius: 2px; background: var(--pg-ink-faint); }
+body[data-phone-glass] .pg-rec-peaks i[data-on] { background: var(--pg-primary); }
+body[data-phone-glass] .pg-rec audio { display: none; }
 body[data-phone-glass] .pg-mic-off { display: block; padding: 4px 14px 0; color: var(--pg-ink-muted); font-size: 12px; }
 @keyframes pg-rec-pulse { 50% { opacity: 0.35; } }
+@keyframes pg-rec-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pg-rec-nudge { 50% { transform: translateY(-3px); } }
 
 /* The find bar (the Mac's ⌘F bar) sits as a glass bar under the header. */
 body[data-phone-glass] .chat-find {
@@ -354,6 +474,8 @@ body[data-phone-glass] .pg-present-mode[aria-pressed='true'] { background: var(-
 @media (prefers-reduced-motion: reduce) {
   body[data-phone-glass] .pg-present { animation: none; }
   body[data-phone-glass] .pg-rec-dot { animation: none; }
+  body[data-phone-glass] .pg-rec,
+  body[data-phone-glass] .pg-rec-lock-arrow { animation: none; }
 }
 
 /* ─── A member's stage: the glass header carries its face and name ─── */

@@ -387,6 +387,47 @@ export interface VoiceCapture {
   /** Throw the take away: nothing is uploaded, nothing is sent (the phone's slide-left cancel,
    *  plan pwa-liquid-glass D16). A no-op at rest and for a native (desktop shell) take. */
   cancel: () => void;
+  /** The take is held, not ended: the device stays open, nothing is appended to the tape and the
+   *  clock stops (the phone's Pause, owner 2026-12-05). `state` stays `recording`, so the busy
+   *  guard still holds; `stop()` sends what was recorded, `cancel()` drops it. */
+  paused: boolean;
+  /** Hold the take. A no-op unless a WebKit take is recording. */
+  pause: () => void;
+  /** Go on recording onto the same tape. A no-op unless paused (and refused at the length cap). */
+  resume: () => void;
+  /** The tape so far as audio and a waveform, for the phone's preview; null with nothing on it. */
+  preview: (bars?: number) => TakePreview | null;
+}
+
+/** What the phone's preview plays and draws: the tape so far, its length and one peak per bar (0..1). */
+export interface TakePreview { blob: Blob; ms: number; peaks: number[] }
+
+/**
+ * The tape's waveform: one bar per equal slice of the samples, each the slice's RMS against
+ * {@link PREVIEW_FULL_SCALE}, clamped to 0..1. Pure, so it is tested without a microphone.
+ */
+export const PREVIEW_FULL_SCALE = 0.14;
+export function tapePeaks(frames: Float32Array[], bars: number): number[] {
+  let total = 0;
+  for (const f of frames) total += f.length;
+  if (!total || bars <= 0) return [];
+  const per = Math.max(1, Math.floor(total / bars));
+  const out: number[] = [];
+  let acc = 0;
+  let n = 0;
+  for (const f of frames) {
+    for (let i = 0; i < f.length; i++) {
+      acc += f[i] * f[i];
+      n += 1;
+      if (n === per && out.length < bars) {
+        out.push(Math.min(1, Math.sqrt(acc / n) / PREVIEW_FULL_SCALE));
+        acc = 0;
+        n = 0;
+      }
+    }
+  }
+  if (n > 0 && out.length < bars) out.push(Math.min(1, Math.sqrt(acc / n) / PREVIEW_FULL_SCALE));
+  return out;
 }
 
 /** The recorded audio of a take, beside its transcript: the phone keeps it to play its own
@@ -418,13 +459,31 @@ export interface VoiceCaptureOptions {
   onLevel?: (level: number) => void;
   /** End (and send) the take at this length, as letting go would. Unset: no limit (the laptop). */
   maxMs?: number;
+  /** What the length cap does: `stop` ends and sends the take (default), `pause` holds it for
+   *  the owner to hear and send (the phone: nothing goes without the send arrow). */
+  atMax?: 'stop' | 'pause';
 }
 
-export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: VoiceCaptureOptions): VoiceCapture {
+export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atMax = 'stop' }: VoiceCaptureOptions): VoiceCapture {
   /** Read by the recording tick; `stopRef` is the stop below, which the tick cannot name yet. */
   const maxMsRef = useRef(maxMs);
   maxMsRef.current = maxMs;
+  const atMaxRef = useRef(atMax);
+  atMaxRef.current = atMax;
   const stopRef = useRef<() => void>(() => {});
+  const pauseRef = useRef<() => void>(() => {});
+  const [paused, setPaused] = useState(false);
+  /** When the current pause began (0 = not paused) and how long earlier pauses lasted, so the
+   *  clock and the length cap count only recorded time. */
+  const pausedAtRef = useRef(0);
+  const pausedMsRef = useRef(0);
+  const skipFrameRef = useRef(false);
+  /** Recorded time at `now`: the wall clock since the first sample, less every pause. */
+  const recordedMs = (now: number) => {
+    if (!startedAtRef.current) return 0;
+    const held = pausedAtRef.current ? now - pausedAtRef.current : 0;
+    return Math.max(0, now - startedAtRef.current - pausedMsRef.current - held);
+  };
   const [state, setState] = useState<CaptureState>('idle');
   /** See {@link VoiceCaptureOptions.onLevel}: the audio callback reads the CURRENT listener,
    *  so a new closure each render never touches the graph. */
@@ -496,6 +555,8 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
   const teardown = useCallback(() => {
     if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = 0; }
     capturingRef.current = false;
+    pausedAtRef.current = 0;
+    setPaused(false);
     nativeLevelOffRef.current?.();
     nativeLevelOffRef.current = null;
     if (nativeIdRef.current !== null) {
@@ -608,7 +669,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
    * take, rather than a request for one that arrives asynchronously later.
    */
   const finishTake = useCallback(() => {
-    const durationMs = Date.now() - startedAtRef.current;
+    const durationMs = recordedMs(Date.now());
     const deviceRate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
     const frames = chunksRef.current;
     const device = inputRef.current?.label() ?? '';
@@ -786,6 +847,9 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
     chunksRef.current = [];
     pressedAtRef.current = Date.now();
     startedAtRef.current = 0;
+    pausedAtRef.current = 0;
+    pausedMsRef.current = 0;
+    setPaused(false);
     stopPendingRef.current = false;
     nativeTakeRef.current = nativeMicReady();
 
@@ -894,6 +958,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
         tapRef.current = tap;
         tap.onaudioprocess = (e) => {
           if (!capturingRef.current) return;
+          if (skipFrameRef.current) { skipFrameRef.current = false; return; }
           const frame = e.inputBuffer.getChannelData(0);
           // COPIED: the buffer belongs to the graph and is reused for the next callback.
           chunksRef.current.push(new Float32Array(frame));
@@ -935,9 +1000,12 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
       phaseRef.current = 'recording';
       setState('recording');
       tickRef.current = window.setInterval(() => {
-        const ms = Date.now() - startedAtRef.current;
+        const ms = recordedMs(Date.now());
         setElapsed(Math.floor(ms / 1000));
-        if (maxMsRef.current && ms >= maxMsRef.current) stopRef.current();
+        if (maxMsRef.current && ms >= maxMsRef.current && !pausedAtRef.current) {
+          if (atMaxRef.current === 'pause') pauseRef.current();
+          else stopRef.current();
+        }
       }, 250);
     })();
   }, [teardown, finishTake, startNativeTake]);
@@ -978,9 +1046,46 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
     phaseRef.current = 'idle';
     teardown();
     inFlightRef.current = false;
+    pausedAtRef.current = 0;
+    setPaused(false);
     setElapsed(0);
     setState('idle');
   }, [teardown]);
+
+  const pause = useCallback(() => {
+    if (phaseRef.current !== 'recording' || nativeTakeRef.current || pausedAtRef.current) return;
+    capturingRef.current = false;
+    pausedAtRef.current = Date.now();
+    setPaused(true);
+  }, []);
+  pauseRef.current = pause;
+
+  const resume = useCallback(() => {
+    if (phaseRef.current !== 'recording' || !pausedAtRef.current) return;
+    if (maxMsRef.current && recordedMs(Date.now()) >= maxMsRef.current) return;
+    pausedMsRef.current += Date.now() - pausedAtRef.current;
+    pausedAtRef.current = 0;
+    // The graph's next buffer was filled during the pause: it is dropped, never put on the tape.
+    skipFrameRef.current = true;
+    capturingRef.current = true;
+    const ctx = audioCtxRef.current;
+    if (ctx) keepRunning(ctx);
+    setPaused(false);
+  }, []);
+
+  const preview = useCallback((bars = 48): TakePreview | null => {
+    const frames = chunksRef.current;
+    const rate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
+    if (!frames.length) return null;
+    let captured = 0;
+    for (const f of frames) captured += f.length;
+    const wav = wavFromTake(frames, rate);
+    return {
+      blob: new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }),
+      ms: Math.round((captured / rate) * 1000),
+      peaks: tapePeaks(frames, bars),
+    };
+  }, []);
 
   return {
     state,
@@ -993,6 +1098,10 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv }: V
     start,
     stop,
     cancel,
+    paused,
+    pause,
+    resume,
+    preview,
   };
 }
 

@@ -3,11 +3,12 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
 import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
-import { useVoiceCapture, PHONE_MAX_TAKE_MS, STT_RETRIES, type TakeAudio } from '../../../lib/voice/useVoiceCapture';
+import { useVoiceCapture, PHONE_MAX_TAKE_MS, STT_RETRIES, type TakeAudio, type TakePreview } from '../../../lib/voice/useVoiceCapture';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
 import { putTake } from '../../phone/phoneVoiceStore';
 import { recGesture, recRelease } from '../../phone/recGesture';
+import { PhoneRecorder } from '../../phone/PhoneRecorder';
 import { noteTakeStored } from '../../phone/PhoneVoiceBubble';
 import { publishVoiceActivity, publishVoiceLevel } from '../../../lib/voice/voiceActivity';
 import { VoiceMeter } from './VoiceMeter';
@@ -1874,7 +1875,8 @@ export function Composer({
     return () => { levelSubsRef.current.delete(fn); };
   }, []);
 
-  const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, ...(phoneVoice ? { maxMs: PHONE_MAX_TAKE_MS } : {}) });
+  // The phone's glass face holds a take at its cap rather than sending it: only the arrow sends.
+  const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, ...(phoneVoice ? { maxMs: PHONE_MAX_TAKE_MS, atMax: glass ? 'pause' as const : 'stop' as const } : {}) });
 
   // The capture state, published for a surface that draws it bigger (lib/voice/voiceActivity.ts).
   useEffect(() => {
@@ -1974,40 +1976,61 @@ export function Composer({
     voice.stop();
   }, [voiceEnabled, voice]);
 
-  // ── The phone's hold-to-record (plan pwa-liquid-glass D16) ─────────────────────────────
-  // Hold = record; slide up = lock (then Send and Cancel); slide left = cancel; let go (or Send
-  // when locked) = the take goes as it does today: the Mac makes it text and it is sent at once
-  // with its take ref. The pointer is captured, so a finger leaving the disc never ends the take.
-  const [glassRec, setGlassRecState] = useState<{ x: number; y: number; locked: boolean } | null>(null);
+  // ── The phone's recorder (owner 2026-12-05, the wide card; recGesture.ts) ──────────────
+  // Press = record, and the card turns into the recorder at once. A tap keeps it recording hands
+  // free (locked); a hold records while held, slide up locks, slide left cancels, and letting go
+  // PAUSES into the preview. Nothing is sent except by the arrow: Send ends the take, the Mac
+  // makes it text and it goes with its take ref. The pointer is captured, so a finger leaving the
+  // disc never ends the take.
+  const [glassRec, setGlassRecState] = useState<{ x: number; y: number; locked: boolean; at: number } | null>(null);
   const glassRecRef = useRef(glassRec);
   glassRecRef.current = glassRec;
   // The ref follows at once, not on the next render: a slide that locks and a lift in the same
-  // frame must read "locked", or the take would be sent instead of held.
-  const setGlassRec = useCallback((next: { x: number; y: number; locked: boolean } | null) => {
+  // frame must read "locked".
+  const setGlassRec = useCallback((next: { x: number; y: number; locked: boolean; at: number } | null) => {
     glassRecRef.current = next;
     setGlassRecState(next);
   }, []);
   useEffect(() => { if (voice.state !== 'recording' && glassRecRef.current) setGlassRec(null); }, [voice.state, setGlassRec]);
+  /** A hold let go before the device opened: the pause it asked for, applied once recording starts. */
+  const pausePendingRef = useRef(false);
   const glassMicDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
-    setGlassRec({ x: e.clientX, y: e.clientY, locked: false });
+    // Every take starts with no pause waiting (one left by a take that never opened is dropped).
+    pausePendingRef.current = false;
+    setGlassRec({ x: e.clientX, y: e.clientY, locked: false, at: Date.now() });
     startTake();
-  }, [startTake]);
+  }, [startTake, setGlassRec]);
   const glassMicMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     const r = glassRecRef.current;
     if (!r || r.locked) return;
     const move = recGesture(e.clientX - r.x, e.clientY - r.y);
     if (move === 'cancel') { setGlassRec(null); voice.cancel(); return; }
     if (move === 'lock') setGlassRec({ ...r, locked: true });
-  }, [voice]);
+  }, [voice, setGlassRec]);
   const glassMicUp = useCallback(() => {
     const r = glassRecRef.current;
-    if (!r || recRelease(r.locked) === 'wait') return;
-    setGlassRec(null);
-    endTake();
-  }, [endTake]);
-  const glassCancel = useCallback(() => { setGlassRec(null); voice.cancel(); }, [voice]);
-  const glassLockedSend = useCallback(() => { setGlassRec(null); endTake(); }, [endTake]);
+    if (!r) return;
+    const release = recRelease(r.locked, Date.now() - r.at);
+    if (release === 'wait') return;
+    setGlassRec({ ...r, locked: true });
+    // A hold let go: the take pauses into its preview. Still opening (a slow device, a permission
+    // sheet), there is nothing to pause yet: the pause waits for the take to start.
+    if (release === 'pause') {
+      if (voice.state === 'recording') voice.pause();
+      else pausePendingRef.current = true;
+    }
+  }, [voice, setGlassRec]);
+  useEffect(() => {
+    if (voice.state !== 'recording') return;
+    if (pausePendingRef.current) { pausePendingRef.current = false; voice.pause(); }
+  }, [voice.state, voice]);
+  const glassCancel = useCallback(() => { pausePendingRef.current = false; setGlassRec(null); voice.cancel(); }, [voice, setGlassRec]);
+  const glassLockedSend = useCallback(() => { setGlassRec(null); endTake(); }, [endTake, setGlassRec]);
+  /** The preview of a paused take: its tape as audio and a waveform, taken once per pause. */
+  const [recPreview, setRecPreview] = useState<TakePreview | null>(null);
+  const voicePreview = voice.preview;
+  useEffect(() => { setRecPreview(voice.paused ? voicePreview() : null); }, [voice.paused, voicePreview]);
 
   // ── The keyboard half of push-to-talk ───────────────────────────────────────────────
   //
@@ -3029,17 +3052,17 @@ export function Composer({
           <span className="chat-cmp-voice-note pg-mic-off" data-testid="pg-mic-off">{t('phone.chat.micOff')}</span>
         )}
         {voiceEnabled && glass && voice.state === 'recording' && (
-          <span className="pg-rec" data-testid="pg-rec" data-locked={glassRec?.locked ? '' : undefined}>
-            <i className="pg-rec-dot" aria-hidden="true" />
-            <b className="pg-rec-time">{`${Math.floor(voice.elapsed / 60)}:${String(voice.elapsed % 60).padStart(2, '0')}`}</b>
-            <span className="pg-rec-hint">{glassRec?.locked ? t('phone.chat.locked') : t('phone.chat.slideCancel')}</span>
-            {glassRec?.locked ? (
-              <>
-                <button type="button" className="pg-rec-cancel" onClick={glassCancel} data-testid="pg-rec-cancel">{t('phone.chat.cancel')}</button>
-                <button type="button" className="chat-cmp-send is-enabled pg-rec-send" aria-label={t('phone.chat.send')} onClick={glassLockedSend} data-testid="pg-rec-send"><span aria-hidden>↑</span></button>
-              </>
-            ) : null}
-          </span>
+          <PhoneRecorder
+            face={voice.paused ? 'paused' : glassRec && !glassRec.locked ? 'holding' : 'locked'}
+            elapsed={voice.elapsed}
+            maxS={Math.floor(PHONE_MAX_TAKE_MS / 1000)}
+            subscribeLevel={subscribeLevel}
+            preview={recPreview}
+            onDelete={glassCancel}
+            onPause={voice.pause}
+            onResume={voice.resume}
+            onSend={glassLockedSend}
+          />
         )}
         {voiceEnabled && (voiceNotice || voice.state === 'error' || voice.state === 'unconfigured') && (
           // Said in the row rather than only in a tooltip: a take that was refused looks
@@ -3114,8 +3137,10 @@ export function Composer({
           />
         )}
         {busy && (
-          <button type="button" className="chat-cmp-send is-stop" title="Interrupt the in-flight turn (⌃C)" aria-label="Stop" onClick={() => { session.bargeInSpeech?.(); session.interrupt(); }}>
+          <button type="button" className="chat-cmp-send is-stop" title="Interrupt the in-flight turn (⌃C)" aria-label={glass ? t('phone.chat.stop') : 'Stop'} onClick={() => { session.bargeInSpeech?.(); session.interrupt(); }}>
             <span aria-hidden>■</span>
+            {/* The phone's wide card draws Stop as a small labelled pill in its button row. */}
+            {glass && <span className="pg-stop-label">{t('phone.chat.stop')}</span>}
           </button>
         )}
         {/* Two discs while a turn runs, Stop and Send: the hollow queue disc between them left

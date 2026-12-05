@@ -1,0 +1,81 @@
+/**
+ * The REAL chat composer in the phone's glass face (the wide card, owner 2026-12-05): the real
+ * Composer, its real CSS, the phone glass tokens and the phone chat sheet, inside the same
+ * `.window-chrome` / `.agent-surface[data-mobile]` frame the app gives it, under a short
+ * transcript so the card is seen where it lives. `?busy=1` puts the chat to work (Stop),
+ * `?theme=dark|light`. Drives nothing itself: scripts/verify/phone-composer-wide.mjs does.
+ */
+import './stubs';
+import { useMemo } from 'react';
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import '../../../../dashboard/src/styles/global.css';
+import '../../../../dashboard/src/styles/phoneGlass.css';
+import '../../../../dashboard/src/components/sleepy/ChatPane.css';
+import '../../../../dashboard/src/components/sleepy/AgentTerminal.css';
+import '../../../../dashboard/src/components/phone/phoneChat.css';
+import { ThemeProvider } from '../../../../dashboard/src/context/ThemeContext';
+import { I18nProvider } from '../../../../dashboard/src/context/I18nContext';
+import { VaultProvider } from '../../../../dashboard/src/context/VaultContext';
+import { Composer } from '../../../../dashboard/src/components/sleepy/chat/Composer';
+import type { ComposerHost } from '../../../../dashboard/src/components/sleepy/chat/composerHost';
+
+const params = new URLSearchParams(location.search);
+const busy = params.get('busy') === '1';
+const sent: string[] = [];
+(window as unknown as { __sent: string[] }).__sent = sent;
+
+const session: ComposerHost = {
+  claudeId: '00000000-0000-4000-8000-000000000002',
+  getModel: () => ({ draft: '', draftEpoch: 0, history: [], items: [] }),
+  syncDraft: () => {},
+  setFocusTarget: () => {},
+  send: (text) => { sent.push(text); },
+  steer: () => false,
+  enqueue: () => {},
+  interrupt: () => {},
+  bargeInSpeech: () => {},
+  onSpeaking: (fn) => { fn(false); return () => {}; },
+};
+
+function Harness() {
+  const modelConfig = useMemo(() => ({ models: [{ id: 'opus', label: 'Opus' }], efforts: ['medium', 'high'], defaultModel: 'opus', defaultEffort: 'high' }), []);
+  return (
+    <div className="window-chrome" data-shell="new" data-touch="true" style={{ position: 'fixed', inset: 0 }}>
+      <div className="agent-surface" data-mobile="true" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--pg-bg, var(--color-bg))' }}>
+        <div className="chat-pane" data-testid="pane" style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', minHeight: 0 }}>
+          <div style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 10, fontSize: 16, lineHeight: '24px', color: 'var(--pg-ink, var(--color-text))' }}>
+            <div style={{ alignSelf: 'flex-end', maxWidth: '80%', padding: '8px 14px', borderRadius: 18, background: 'var(--color-accent-soft, rgba(124,92,255,.18))' }}>Ses kaydı kaydetme içi kötü</div>
+            <div>Fix started. The fixed address reconnects first; if it drops again the app retries on its own.</div>
+          </div>
+          <Composer
+            session={session}
+            model="opus"
+            effort="high"
+            modelConfig={modelConfig as never}
+            onModelChange={() => {}}
+            onEffortChange={() => {}}
+            busy={busy}
+            connected
+            quote={null}
+            onClearQuote={() => {}}
+            onSignIn={() => {}}
+            mode="chat"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(
+  <ThemeProvider>
+    <QueryClientProvider client={new QueryClient()}>
+      <I18nProvider>
+        <VaultProvider vault="proj" instanceId="harness" isActive bus={new EventTarget()}>
+          <Harness />
+        </VaultProvider>
+      </I18nProvider>
+    </QueryClientProvider>
+  </ThemeProvider>,
+);
