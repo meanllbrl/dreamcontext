@@ -186,3 +186,18 @@ export function toolBefore(t: ToolState | null | undefined): { type: string } {
 export function leftCommentTool(seen: boolean, t: ToolState | null | undefined): boolean {
   return seen && !!t && !isCommentTool(t);
 }
+
+/** The Comment tool and the Comments panel, as the layer holds them. */
+export interface CommentUi { mode: boolean; panel: boolean }
+
+/**
+ * One press of the Comment button or C (owner, 5 Dec: one click must open the panel): both go on
+ * together and off together. The one half state, the tool on with its panel closed by X: the
+ * button brings the panel back (the tool stays), C still closes the tool. A phone's tool never
+ * opens the list (its sheet would cover the board to be tapped). Nothing here depends on how many
+ * comments there are, or whether they have loaded.
+ */
+export function commentPress(ui: CommentUi, via: 'button' | 'key', phone: boolean): CommentUi {
+  const off = ui.mode && (via === 'key' || phone || ui.panel);
+  return off ? { mode: false, panel: false } : { mode: true, panel: !phone };
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  authorSlot, centreOn, COMMENT_TOOL, commentTime, elementLabel, isCommentTool, leftCommentTool, pinNumbers, pinScenePos, placeAt, placeOnElement, sceneToScreen, screenToScene, toolBefore,
+  authorSlot, centreOn, COMMENT_TOOL, commentPress, commentTime, elementLabel, isCommentTool, leftCommentTool, pinNumbers, pinScenePos, placeAt, placeOnElement, sceneToScreen, screenToScene, toolBefore,
   type BoardComment, type CommentAction, type CommentAuthor, type CommentPlace, type PlaceElement, type ToolState, type View,
 } from './commentsLogic';
 import './BoardComments.css';
@@ -210,15 +210,14 @@ export function CommentsLayer({
     started.current = slug;
     setOpenId(first.id);
   }, [startThread, phone, slug, comments]);
-  const toggleMode = useCallback(() => {
-    setMode((m) => {
-      if (m) { setDraft(null); return false; }
-      setOpenId(null);
-      // The list opens with the tool when there is something in it (Figma).
-      if (comments.length && !phone) setPanel(true);
-      return true;
-    });
-  }, [comments.length, phone]);
+  // The tool and its panel move together (commentPress).
+  const press = useCallback((via: 'button' | 'key') => {
+    const next = commentPress({ mode, panel }, via, phone);
+    if (next.mode) setOpenId(null); else setDraft(null);
+    setMode(next.mode);
+    // A phone's list is its own button's: the tool leaves it alone.
+    if (!phone) setPanel(next.panel);
+  }, [mode, panel, phone]);
 
   // C toggles the tool; Esc steps back: the box, the thread, then the tool and the panel.
   useEffect(() => {
@@ -238,12 +237,12 @@ export function CommentsLayer({
         if (!wrapRef.current?.isConnected) return;
         e.preventDefault();
         e.stopPropagation();
-        toggleMode();
+        press('key');
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [draft, openId, mode, panel, toggleMode, wrapRef]);
+  }, [draft, openId, mode, panel, press, wrapRef]);
 
   // ── leaving a comment ──
   const onBoardClick = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -334,7 +333,7 @@ export function CommentsLayer({
       aria-pressed={mode}
       title={`${tx('whiteboard.comments.tool', 'Comment')} — C`}
       aria-label={tx('whiteboard.comments.tool', 'Comment')}
-      onClick={() => { toggleMode(); focusBoard(); }}
+      onClick={() => { press('button'); focusBoard(); }}
     >
       <BubbleIcon />
       {badge && open.length > 0 && <span className="wbc-tool-count" data-testid="wb-comment-count">{open.length}</span>}
