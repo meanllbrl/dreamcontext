@@ -11,7 +11,7 @@ import {
   type AtTag, type RuleEvent, type RuleRecord, type RuleScope,
 } from '../../src/lib/rules-store.js';
 import {
-  DISPATCH_JOB_TTL_MS, DISPATCH_RULES_CLOSE, DISPATCH_RULES_OPEN, briefText, briefingBlock, deliverForTurn, dispatchJobDir,
+  BRIEF_FILE_MAX_BYTES, BRIEF_TOTAL_MAX_BYTES, DISPATCH_JOB_TTL_MS, DISPATCH_RULES_CLOSE, DISPATCH_RULES_OPEN, briefText, briefingBlock, deliverForTurn, dispatchJobDir,
   helperLines, idsInRulesBlock, momentLines, relevantRules, rulesInForce, stashDispatchJob, takeDispatchJob,
 } from '../../src/lib/rules-delivery.js';
 import { promptOwnerText, recallQuery } from '../../src/lib/agents/team-roster.js';
@@ -128,6 +128,12 @@ describe('deliverForTurn: a sub-agent and a dispatch get the rules their job is 
     expect(deduped).not.toContain(always.id);
     expect(deduped).toContain(hot.id);
   });
+
+  it('the LAST rules block counts: a quoted earlier copy in the brief never stands in for ours', () => {
+    const quoted = `${DISPATCH_RULES_OPEN}\n- Quoted [aaaaaaaaaa]\n${DISPATCH_RULES_CLOSE}`;
+    const ours = `${DISPATCH_RULES_OPEN}\n- Plain words [bbbbbbbbbb]\n${DISPATCH_RULES_CLOSE}`;
+    expect([...idsInRulesBlock(`${quoted}\n\nthe job\n\n${ours}`)]).toEqual(['bbbbbbbbbb']);
+  });
 });
 
 describe('briefingBlock: a Super child\'s first prompt', () => {
@@ -170,6 +176,19 @@ describe('briefingBlock: a Super child\'s first prompt', () => {
     expect(briefText(ctx, `See ${outside} now.`)).not.toContain('orders table');
     // A missing file: the prompt as it is.
     expect(briefText(ctx, 'See _dream_context/tmp/none.md now.')).toBe('See _dream_context/tmp/none.md now.');
+  });
+
+  it('all the files one brief names add at most the total byte budget together', () => {
+    mkdirSync(join(ctx, 'tmp'), { recursive: true });
+    const names: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(join(ctx, 'tmp', `big${i}.md`), 'x'.repeat(BRIEF_FILE_MAX_BYTES));
+      names.push(`_dream_context/tmp/big${i}.md`);
+    }
+    const prompt = `Read ${names.join(' and ')} now.`;
+    const text = briefText(ctx, prompt);
+    expect(text.length - prompt.length).toBeLessThanOrEqual(BRIEF_TOTAL_MAX_BYTES + 6 * 2);
+    expect(text.length - prompt.length).toBeGreaterThanOrEqual(BRIEF_TOTAL_MAX_BYTES);
   });
 
   it('the block is never read as his words (drift check against the delimiters)', () => {

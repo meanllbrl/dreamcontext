@@ -327,10 +327,14 @@ export function textForm(v: RuleView): string {
   return `- ${body} [${v.id}${said}${where}]`;
 }
 
-/** The rule ids inside a prompt's own `<dreamcontext-owner-rules>` block (a child's first prompt). */
+/**
+ * The rule ids inside a prompt's own `<dreamcontext-owner-rules>` block (a child's first prompt).
+ * The LAST block counts: ours is appended at the end, so an earlier quoted copy in the brief's own
+ * text never stands in for it.
+ */
 export function idsInRulesBlock(prompt: string): Set<string> {
   const out = new Set<string>();
-  const a = prompt.indexOf(DISPATCH_RULES_OPEN);
+  const a = prompt.lastIndexOf(DISPATCH_RULES_OPEN);
   if (a < 0) return out;
   const b = prompt.indexOf(DISPATCH_RULES_CLOSE, a);
   const block = prompt.slice(a, b < 0 ? undefined : b);
@@ -421,6 +425,8 @@ export function appendToDispatch(prompt: string, d: Delivery): string | null {
 
 /** How much of each brain file a brief names is read for relevance. */
 export const BRIEF_FILE_MAX_BYTES = 64 * 1024;
+/** How much all the files one brief names may add together (bytes read, not a count of files). */
+export const BRIEF_TOTAL_MAX_BYTES = 256 * 1024;
 
 function readHead(file: string, max: number): string {
   const fd = openSync(file, 'r');
@@ -442,7 +448,9 @@ export function briefText(contextRoot: string, prompt: string): string {
   let top: string;
   try { top = realpathSync(dirname(contextRoot)); } catch { return prompt; }
   const seen = new Set<string>();
+  let left = BRIEF_TOTAL_MAX_BYTES;
   for (const m of prompt.matchAll(/(?:^|[\s`'"(\[<])((?:\/|_dream_context\/)[^\s`'"()<>\[\]]*?\.md)(?=$|[\s`'"()<>\[\],.;:!?])/g)) {
+    if (left <= 0) break;
     const named = m[1]!;
     const abs = isAbsolute(named) ? named : join(dirname(contextRoot), named);
     if (seen.has(abs)) continue;
@@ -452,7 +460,9 @@ export function briefText(contextRoot: string, prompt: string): string {
       if (st.isSymbolicLink() || !st.isFile()) continue;
       const real = realpathSync(abs);
       if (real !== top && !real.startsWith(top + sep)) continue;
-      parts.push(readHead(real, BRIEF_FILE_MAX_BYTES));
+      const head = readHead(real, Math.min(BRIEF_FILE_MAX_BYTES, left));
+      left -= Buffer.byteLength(head, 'utf-8');
+      parts.push(head);
     } catch { /* not there, not readable: skipped */ }
   }
   return parts.join('\n\n');

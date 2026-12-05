@@ -3825,7 +3825,9 @@ export function registerHookCommand(program: Command): void {
         if (!rewritesInput(input as Record<string, unknown>)) {
           // The prompt stays as it is: keep it for the sub-agent's start, which picks the rules its
           // job is about (plan hiz-kural-cocuklara D2). Never throws.
-          if (typeof input.session_id === 'string' && typeof toolInput.prompt === 'string') {
+          // Only inside a brain: a stash nobody's SubagentStart will read is a wasted write.
+          if (typeof input.session_id === 'string' && typeof toolInput.prompt === 'string'
+            && resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()) !== null) {
             stashDispatchJob(input.session_id, typeof toolInput.subagent_type === 'string' ? toolInput.subagent_type : null, toolInput.prompt);
           }
           return null;
@@ -3975,7 +3977,8 @@ export function registerHookCommand(program: Command): void {
         const room = HOOK_OUTPUT_MAX_CHARS - (briefing?.length ?? 0) - (brainNote?.length ?? 0) - 200;
         // Its dispatch prompt (kept by the PreToolUse hook in auto mode): the rules its job is about ride too.
         const sid = plain ? '' : String((input as Record<string, unknown> | null)?.session_id ?? '');
-        const job = sid ? takeDispatchJob(sid, typeof agentType === 'string' ? agentType : null) : null;
+        // Claimed only when the rules can ride: a claim with no room would lose the job for nothing.
+        const job = sid && room > 300 ? takeDispatchJob(sid, typeof agentType === 'string' ? agentType : null) : null;
         if (room > 300) rules = helperLines(deliverForTurn(root, { ...(input ?? {}), surface: 'child', job: job ?? '' }, { max: room, member: sessionMember(process.env, root) }));
       } catch { rules = null; }
       const body = [briefing, rules].filter(Boolean).join('\n\n');
