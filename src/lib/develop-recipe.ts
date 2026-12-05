@@ -84,9 +84,10 @@ verify script of your own. A SIMPLE job (\`builder lane\` adds a line: light wit
 tests aside, and 150 lines; fast keeps its before and after): ONE browser run this run, one
 screenshot set after the code PASS (a red browser run earns one more); the tests of its diff and the
 type-checks, never the full suite (\`builder heavy\` refuses both past that, whatever code changed);
-its end loop (\`builder review open\`) takes only \`--lenses reviewer\`, and after the review and ONE
-fix round a FAIL stops on the owner's card (his Devam lifts it). Money, security and migration paths
-are never simple. Full: the pick below.
+its end loop (\`builder review open\`) takes only \`--lenses reviewer\`; a FAIL after the review and
+ONE fix round means it was not simple: no card, the normal loop goes on, never capped. Money,
+security and migration paths are never simple; a cut or merge branch keeps its one full suite.
+Full: the pick below.
 
 CI: never \`gh run watch\`, \`gh pr checks --watch\` or a polling loop (refused). Wait with
 \`dreamcontext ci wait <run-id>\` (or \`--branch <b>\`: every run of HEAD): it stops before the shell tool's
@@ -169,7 +170,7 @@ next packet refuses without it. A Major counts only with a concrete harm written
 without is recorded as Minor and opens no round. A class in its 2nd counted round asks for a
 redesign (a \`redesign:\` line); in its 3rd the loop stops and \`builder review status\` prints
 the owner's stop card: ask it as an owner card (a Super Agent never answers it), then record
-his pick with \`builder review decide\`. Rounds are never capped. (A simple job's loop is the review and one fix round, then the owner's card.)`;
+his pick with \`builder review decide\`. Rounds are never capped. A simple job's loop neither: past its review and one fix round it is a normal loop.`;
 
 /**
  * After a judge (2026-10-31): 13 minutes an hour went to re-running everything, more than the

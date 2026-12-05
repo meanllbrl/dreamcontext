@@ -30,7 +30,7 @@ import {
 import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
-  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, recordedRunBase, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
+  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
   HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
 import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
@@ -157,6 +157,15 @@ export function builderReviewPick(deps: BuilderDeps, file: string): number {
   }
 }
 
+/** Is this checkout a cut or integration branch (`super/yerel-*`, or HEAD a merge commit)? Unreadable = no. */
+function cutOrIntegrationHere(cwd: string): boolean {
+  const top = gitToplevel(cwd);
+  if (!top) return false;
+  const r = spawnSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { cwd: top, encoding: 'utf-8' });
+  const parents = r.status === 0 ? Math.max(0, r.stdout.trim().split(/\s+/).length - 1) : 0;
+  return isCutOrIntegration(branchOf(top), parents);
+}
+
 /** `lane`: prints `fast: <why>`, `light: <why>` or `full: <why>`, plus what follows from it. Always exits 0. */
 export function builderLane(deps: BuilderDeps, opts: { from?: string; to?: string }): void {
   // A worktree with a recorded intent reads its own range (lane-intent.ts laneHere, contract C9).
@@ -172,7 +181,7 @@ export function builderLane(deps: BuilderDeps, opts: { from?: string; to?: strin
   deps.print(pick.lane === 'light'
     ? `one reviewer (it reads the security too), no router; browser: ${pick.visible ? 'yes, something visible changed' : 'no, nothing visible changed'}; no verify script of its own`
     : 'review-router, then builder review-pick');
-  if (pick.simple) deps.print(`a simple job (at most ${SIMPLE_MAX_FILES} files and ${SIMPLE_MAX_LINES} lines, no guarded path): ONE reviewer and at most one fix round (builder review counts it); ${pick.visible ? `${SIMPLE_BROWSER_LIMIT} browser run this run (one screenshot set, after the code PASS)` : 'no browser'}; the tests of its diff and the type-checks; no full suite (builder heavy refuses it)`);
+  if (pick.simple) deps.print(`a simple job (at most ${SIMPLE_MAX_FILES} files and ${SIMPLE_MAX_LINES} lines, no guarded path): ONE reviewer, its review and one fix round (a FAIL after that: not simple, the normal loop goes on); ${pick.visible ? `${SIMPLE_BROWSER_LIMIT} browser run this run (one screenshot set, after the code PASS)` : 'no browser'}; the tests of its diff and the type-checks; no full suite (builder heavy refuses it)`);
 }
 
 /** `why`: this repo's last waits, one line each, every run and no run alike. */
@@ -646,7 +655,11 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   // A worktree with a recorded intent (super delegate --fast|--full) is its own scope: the limit
   // holds even when no `builder open` ran there (plan sirket-yavaslik D4c).
   // An open run reads its lane from where `builder open` stood, never from the default branch.
-  const laned = kind ? laneHere(deps.cwd(), open?.base) : null;
+  const lanedRaw = kind ? laneHere(deps.cwd(), open?.base) : null;
+  // A cut or integration branch keeps its one full suite (run-budget.ts isCutOrIntegration).
+  const laned = lanedRaw && kind === 'suite' && lanedRaw.pick.simple && cutOrIntegrationHere(deps.cwd())
+    ? { ...lanedRaw, pick: { ...lanedRaw.pick, simple: false } }
+    : lanedRaw;
   const intentBase = laned?.intent?.base ?? null;
   // Repeats are counted per code tree (run-budget.ts, audit OR-8): changed code is new proof.
   const codeTop = open || intentBase ? gitToplevel(deps.cwd()) : null;

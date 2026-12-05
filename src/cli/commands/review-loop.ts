@@ -52,9 +52,9 @@ export interface ReviewDeps {
 }
 
 /**
- * A simple job's loop: the review and ONE fix round (slowness audit, 2026-12-05: simple jobs ran
- * up to 6 rounds). Past it the loop stops on the owner's card like a recurring class; his
- * "Devam" lifts the limit.
+ * A simple job's loop: one reviewer, the review and ONE fix round (slowness audit, 2026-12-05:
+ * simple jobs ran up to 6 rounds). A FAIL past it asks nobody: the job was not simple, and the
+ * loop goes on as a normal one, rounds never capped (owner, 2026-11-08; plan-ledger.ts simpleOutgrown).
  */
 export const SIMPLE_REVIEW_ROUNDS = 2;
 
@@ -162,7 +162,7 @@ export async function reviewOpen(deps: ReviewDeps, task: string, loop: string, o
     } catch { /* no brain reachable from here: --criteria-file says it */ }
   }
   if (!criteria) throw new PlanRefusal(`No criteria for "${task}" could be read here (no brain in ${deps.repo}, no such task, or a task with no criteria). Small work needs no task: pass --goal "<what the fix must do>" (the loop's name can be the branch's, without its prefix). Otherwise write the criteria to a file and pass --criteria-file <file>.`);
-  // Read once, before the lock: a simple job gets ONE reviewer and at most one fix round. Only
+  // Read once, before the lock: a simple job gets ONE reviewer, its review and one fix round. Only
   // the run's end loop (`end`, or the name a re-opened end review takes) judges it, on the whole
   // run: a fan-out wave's loop (--loop wN, the wave's
   // START) sees one slice of a job that may be big, and keeps uncapped rounds.
@@ -181,7 +181,7 @@ export async function reviewOpen(deps: ReviewDeps, task: string, loop: string, o
     s.write(ledger);
     return [
       simple
-        ? `Review loop ${loop} opened for ${task} (reviewer; a simple job: the review and ONE fix round, then a FAIL stops for the owner; a class in its 3rd round stops too).`
+        ? `Review loop ${loop} opened for ${task} (reviewer; a simple job: the review and ONE fix round; a FAIL after that means it was not simple, and the loop goes on as a normal one, never capped; a class in its 3rd round stops for the owner).`
         : `Review loop ${loop} opened for ${task} (${lenses.join(' + ')}; rounds are counted, never capped; a class in its 3rd round stops for the owner).`,
       `Folder: ${s.dir}`,
       renderNextAction(ledger, computePlanState(ledger)).replace('Next: review', 'Next: review (round 1 needs --tree <NOW> --paths <every path of the run>, a team member\'s own scope by --paths on its packet)'),

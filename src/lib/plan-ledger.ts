@@ -564,10 +564,10 @@ export function computePlanState(ledger: Ledger): PlanState {
       else if (counts[c] >= 3) standing.push({ kind: 'class', cls: c });
     }
     // Code mode counts rounds and never limits them (owner, 2026-11-08): the class stop is its
-    // brake. The one exception is a simple job's loop (review-loop.ts, a budget base above 0): the
-    // review and ONE fix round, then the owner's card (slowness audit, 2026-12-05).
+    // brake. A simple job's loop (a budget base above 0) is no exception: past its review and one
+    // fix round it is simply no longer simple and goes on as a normal loop (see simpleOutgrown).
     const limit = ledger.budget.base + extra;
-    if ((!code || ledger.budget.base > 0) && open.length > 0 && !unlimited && r.n >= limit) standing.push({ kind: 'budget' });
+    if (!code && open.length > 0 && !unlimited && r.n >= limit) standing.push({ kind: 'budget' });
     if (unlimited && !code) {
       churnRun = prevOpen !== null && open.length >= prevOpen && newClass ? churnRun + 1 : 0;
       if (churnRun >= 3) standing.push({ kind: 'churn' });
@@ -727,9 +727,7 @@ export function loopCommand(ledger: Ledger, verb: string, rest = ''): string {
 }
 
 function codeStopCard(ledger: Ledger, s: PlanState): string {
-  const why = s.stops.filter((x) => x.kind === 'class' || x.kind === 'budget').map((x) => x.kind === 'budget'
-    ? `Basit iş: inceleme ve tek düzeltme turu bitti (${s.latestComplete}. tur), hakem hâlâ geçirmedi; bu iş basit değilmiş.`
-    : `"${x.cls}" sınıfı ${s.classCounts[x.cls!]}. turunda hâlâ açık: düzeltmeler sınıfı kapatmıyor.`);
+  const why = s.stops.filter((x) => x.kind === 'class').map((x) => `"${x.cls}" sınıfı ${s.classCounts[x.cls!]}. turunda hâlâ açık: düzeltmeler sınıfı kapatmıyor.`);
   const byClass = new Map<string, OpenFinding[]>();
   for (const f of s.open) byClass.set(f.cls, [...(byClass.get(f.cls) ?? []), f]);
   const passed = Object.entries(s.verdicts).filter(([, v]) => v === 'PASS').map(([l]) => l);
@@ -742,9 +740,7 @@ function codeStopCard(ledger: Ledger, s: PlanState): string {
     `Sağlam olan: ${passed.length > 0 ? `${passed.join(', ')} PASS; ` : ''}açık sınıf dışındaki her şey incelemeden geçti.`,
     'Açık sınıflar:',
     ...[...byClass.keys()].map((c) => `- ${c}: ${byClass.get(c)!.length} bulgu (${byClass.get(c)!.map((f) => `${f.id} ${f.level}`).join(', ')}), ${s.classCounts[c] ?? 1}. tur`),
-    ledger.budget.base > 0 && !s.budget.unlimited
-      ? `Tur: ${s.latestComplete} / ${s.budget.limit} (basit iş; Devam derseniz tavan kalkar, sınıf tekrarı yine durdurur)`
-      : `Tur: ${s.latestComplete} (tavan yok; sınıf tekrarı durdurur)`,
+    `Tur: ${s.latestComplete} (tavan yok; sınıf tekrarı durdurur)`,
     '',
     'Seçenekler (öneri ilk sırada):',
     ...order.map((k, i) => `${i + 1}. ${CODE_STOP_CARD[k].label}${i === 0 ? ' (önerilen)' : ''}: ${CODE_STOP_CARD[k].detail}`),
@@ -754,6 +750,15 @@ function codeStopCard(ledger: Ledger, s: PlanState): string {
   }
   lines.push('', `Owner's pick → \`${loopCommand(ledger, 'decide', '<narrow|split|continue> --note "<his words>"')}\` (split also needs --task <follow-up> --class <c>).`);
   return lines.join('\n');
+}
+
+/**
+ * A simple job's loop (budget base above 0, review-loop.ts) that still has open findings after
+ * its review and one fix round: the job was not simple. No owner card (owner, 2026-11-08: code
+ * rounds are never capped; fewer question cards): the loop goes on as a normal one.
+ */
+export function simpleOutgrown(ledger: Ledger, s: PlanState): boolean {
+  return isCodeLedger(ledger) && ledger.budget.base > 0 && s.latestComplete >= ledger.budget.base && s.open.length > 0;
 }
 
 function codeNextAction(ledger: Ledger, s: PlanState): string {
@@ -774,6 +779,7 @@ function codeNextAction(ledger: Ledger, s: PlanState): string {
       const lenses = nextRoundLenses(ledger, s);
       const split = s.splitPending ? [`  split: ${s.splitPending.classes.join(', ')} | <what this run no longer carries>`] : [];
       return [
+        ...(simpleOutgrown(ledger, s) ? [`This job is no longer simple: round ${s.latestComplete} still FAILs after the review and one fix round. No owner card; the normal review loop goes on, rounds never capped (a class in its 3rd round still stops).`] : []),
         `Next: ${n.kind === 'redesign' ? `redesign. ${redesign.length === 1 ? 'This class is' : 'These classes are'} in a 2nd counted round, so the fix moves to the one place that covers the whole class` : 'fix by class'}, then write the fix note and re-review.`,
         `Write the fix note, changes.md in the loop folder (\`${loopCommand(ledger, 'status')}\` prints the folder); round ${s.round + 1} opens only when it carries:`,
         ...classes.map((c) => `  sweep: ${c} | <every sibling path you checked> | <the one place you fixed it>`),

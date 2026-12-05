@@ -648,6 +648,15 @@ export function browserBudgetScope(o: { pick: LanePick; intentBase: string | nul
   return { scope, target: o.target };
 }
 
+/**
+ * A release cut or an integration branch (`super/yerel-*`, or a HEAD with more than one parent:
+ * a merge commit) runs its one full suite whatever its diff looks like: the simple-job rule
+ * reads one job's diff, and a cut's diff since its run base can be as small as one.
+ */
+export function isCutOrIntegration(branch: string | null, headParents: number): boolean {
+  return (branch !== null && /^super\/yerel-/.test(branch)) || headParents > 1;
+}
+
 /** What a simple job runs instead of a full suite: the tests of its own diff. */
 export const SIMPLE_SUITE_NEXT = 'A simple job proves itself with the tests of its diff and the type-checks: dreamcontext builder test <run> --wave final --related <every path you changed>. The full suite runs once per release cut, never in a simple job.';
 

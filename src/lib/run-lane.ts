@@ -132,7 +132,7 @@ export interface LanePick {
   customScripts: string[];
   /**
    * A simple job ({@link isSimpleChange}): one browser run per run, its touched tests, no full
-   * suite, ONE reviewer and at most one fix round. Absent = not simple.
+   * suite, ONE reviewer, its review and one fix round (past that: a normal loop). Absent = not simple.
    */
   simple?: boolean;
 }

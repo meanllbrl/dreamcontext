@@ -7,13 +7,14 @@ import { builderHeavy, builderLane, runBase, type BuilderDeps } from '../../src/
 import { reviewOpen, reviewPacket, reviewRecord, reviewStatus, SIMPLE_REVIEW_ROUNDS, type ReviewDeps } from '../../src/cli/commands/review-loop.js';
 import { reviewLoopDir } from '../../src/lib/plan-store.js';
 import {
-  FAST_BROWSER_TARGET, HEAVY_OVER_BUDGET_EXIT, SIMPLE_BROWSER_LIMIT, browserBudgetScope, budgetPath, currentScope, markPhase, readBudget, recordRed, recordStart, refusal, type BudgetScope,
+  FAST_BROWSER_TARGET, HEAVY_OVER_BUDGET_EXIT, SIMPLE_BROWSER_LIMIT, browserBudgetScope, budgetPath, currentScope, isCutOrIntegration, markPhase, readBudget, recordRed, recordStart, refusal, type BudgetScope,
 } from '../../src/lib/run-budget.js';
 import { SIMPLE_MAX_FILES, SIMPLE_MAX_LINES, pickLane, type LanePick } from '../../src/lib/run-lane.js';
 
 /**
  * A simple job (slowness audit, 2026-12-05): one browser run per run, its own tests, no full
- * suite, ONE reviewer and at most one fix round, each counted by the command.
+ * suite, ONE reviewer and its review plus one fix round, each counted by the command; past
+ * that it is a normal job (no owner card), and a cut or merge branch keeps its full suite.
  */
 describe('a simple job is read off the diff', () => {
   it('light with at most 3 files and 150 lines is simple; tests and lockfiles do not count', () => {
@@ -157,10 +158,52 @@ describe('builder heavy counts a simple job in a real repo', () => {
     expect(Object.keys(readBudget(budgetPath(repo)).buckets)).toEqual([`work job simple ${FAST_BROWSER_TARGET}`]);
   });
 
+  it('a cut or integration branch is read by its name or a merge HEAD', () => {
+    expect(isCutOrIntegration('super/yerel-5aralik-g', 1)).toBe(true);
+    expect(isCutOrIntegration('super/hiz-basit-hat', 2)).toBe(true);
+    expect(isCutOrIntegration('super/hiz-basit-hat', 1)).toBe(false);
+    expect(isCutOrIntegration(null, 1)).toBe(false);
+    expect(isCutOrIntegration('feature/super/yerel-x', 1)).toBe(false);
+  });
+
+  const suiteNotRefused = async () => {
+    err.length = 0;
+    expect(await builderHeavy(deps, ['npm', 'test'], {})).not.toBe(HEAVY_OVER_BUDGET_EXIT);
+    expect(err.join('\n')).not.toMatch(/runs no full suite/);
+  };
+
+  it('a cut branch (super/yerel-*) keeps its one full suite though its diff is simple', async () => {
+    git('checkout', '-q', '-b', 'super/yerel-5aralik-z');
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf-8' }).trim();
+    markPhase(repo, 'final', 'cut', Date.now(), head);
+    put('dashboard/src/A.tsx', 'export const A = 2;\n');
+    await suiteNotRefused();
+  });
+
+  it('a HEAD that is a merge commit keeps its one full suite though its diff is simple', async () => {
+    const c = (...a: string[]) => git('-c', 'user.email=a@b.c', '-c', 'user.name=a', ...a);
+    git('checkout', '-q', '-b', 'side');
+    put('src/b.ts', 'export const b = 1;\n');
+    git('add', '-A'); c('commit', '-q', '-m', 'side');
+    git('checkout', '-q', 'work');
+    put('src/c.ts', 'export const c = 1;\n');
+    git('add', '-A'); c('commit', '-q', '-m', 'main side');
+    c('merge', '-q', '--no-ff', '-m', 'merge side', 'side');
+    const head = execFileSync('git', ['rev-parse', 'HEAD~1'], { cwd: repo, encoding: 'utf-8' }).trim();
+    markPhase(repo, 'final', 'job', Date.now(), head);
+    await suiteNotRefused();
+    // The same small diff on a plain commit is still refused (control).
+    git('reset', '-q', '--hard', 'HEAD~1');
+    put('src/c.ts', 'export const c = 2;\n');
+    err.length = 0;
+    expect(await builderHeavy(deps, ['npm', 'test'], {})).toBe(HEAVY_OVER_BUDGET_EXIT);
+    expect(err.join('\n')).toMatch(/runs no full suite/);
+  });
+
   it('`builder lane` says what a simple job gets', () => {
     put('src/a.ts', 'export const a = 1;\n');
     builderLane(deps, { from: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf-8' }).trim() });
-    expect(out.join('\n')).toMatch(/a simple job \(at most 3 files and 150 lines, no guarded path\): ONE reviewer and at most one fix round/);
+    expect(out.join('\n')).toMatch(/a simple job \(at most 3 files and 150 lines, no guarded path\): ONE reviewer, its review and one fix round \(a FAIL after that: not simple, the normal loop goes on\)/);
   });
 });
 
@@ -188,9 +231,9 @@ describe('the review of a simple job', () => {
     await expect(reviewOpen(deps, T, 'end', { lenses: 'reviewer,review-edge-cases', start: START, goal: 'x' })).rejects.toThrow(/simple job.*ONE reviewer/);
   });
 
-  it('the review and one fix round; a second FAIL stops for the owner, his Devam lifts it', async () => {
+  it('the review and one fix round; a second FAIL asks nobody: no longer simple, the normal loop goes on uncapped', async () => {
     const opened = await reviewOpen(deps, T, 'end', { lenses: 'reviewer', start: START, goal: 'the title typo is fixed' });
-    expect(opened).toMatch(/a simple job: the review and ONE fix round/);
+    expect(opened).toMatch(/a simple job: the review and ONE fix round; a FAIL after that means it was not simple/);
     expect(SIMPLE_REVIEW_ROUNDS).toBe(2);
     await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(1), paths: ['a.ts'] });
     await record(fail('first'));
@@ -198,8 +241,29 @@ describe('the review of a simple job', () => {
     await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['a.ts'] });
     await record(fail('second', 'r1-reviewer-1'));
     note('second');
-    await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(3), paths: ['a.ts'] })).rejects.toThrow(/Basit iş: inceleme ve tek düzeltme turu bitti \(2\. tur\)[\s\S]*Tur: 2 \/ 2/);
-    expect(reviewStatus(deps, T, 'end').text).toMatch(/Next: STOP/);
+    const status = reviewStatus(deps, T, 'end').text;
+    expect(status).not.toMatch(/Next: STOP/);
+    expect(status).toMatch(/This job is no longer simple: round 2 still FAILs after the review and one fix round\. No owner card/);
+    // Rounds 3 and 4 open: no cap; still ONE reviewer.
+    for (const n of [3, 4]) {
+      const p = await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(n), paths: ['a.ts'] });
+      expect(p.round).toBe(n);
+      await record(fail(`class ${n}`, `r${n - 1}-reviewer-1`));
+      note(`class ${n}`);
+    }
+    expect(reviewStatus(deps, T, 'end').text).not.toMatch(/Next: STOP/);
+  });
+
+  it('a simple loop that passes on the fix round is done, with no "no longer simple" line', async () => {
+    await reviewOpen(deps, T, 'end', { lenses: 'reviewer', start: START, goal: 'x' });
+    await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(1), paths: ['a.ts'] });
+    await record(fail('first'));
+    note('first');
+    await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['a.ts'] });
+    await record('PASS\n\nclosed: r1-reviewer-1 | fixed\n\nNon-blocking\n- none\n');
+    const status = reviewStatus(deps, T, 'end').text;
+    expect(status).toMatch(/Next: done/);
+    expect(status).not.toMatch(/no longer simple/);
   });
 
   it('a fan-out wave\'s loop sees one slice: it keeps a team and uncapped rounds', async () => {
