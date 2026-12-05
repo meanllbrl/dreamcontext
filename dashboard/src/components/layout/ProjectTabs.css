@@ -28,6 +28,18 @@ body[data-phone] .window-chrome {
   height: 100dvh;
 }
 
+/* An iOS Home Screen app has no URL bar, and one added under the old `black-translucent` status
+   bar reports `dvh`, `%` and a fixed `inset: 0` SHORT by the top safe area (62px on an iPhone Pro):
+   a dead strip under the composer and under the tab bar (owner, 2026-12-05). `vh` is the whole
+   screen there and equals the viewport everywhere else. A fixed full-screen layer ends at
+   `var(--app-bottom, 0px)`. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root { --app-bottom: calc(100% - 100vh); }
+    body[data-phone] .window-chrome { height: 100vh; }
+  }
+}
+
 .window-chrome-bar {
   position: relative;
   /* Above every project surface (agent overlay 20, its dock 25) so bar-anchored popovers —

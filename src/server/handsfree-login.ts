@@ -363,11 +363,12 @@ export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFaile
   const manifest = fixed && token ? `/manifest.webmanifest?t=${token}` : '/manifest.webmanifest';
   // The install tags the SPA's head has (iOS reads them when the page is added to the Home Screen).
   const head = `<link rel="manifest" href="${esc(manifest)}">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#14171f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="dreamcontext">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png">
 `;
   const body = `<header class="hf-hero">

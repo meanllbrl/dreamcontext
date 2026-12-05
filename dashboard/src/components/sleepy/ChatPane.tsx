@@ -694,6 +694,14 @@ interface PdfState { path: string; label?: string }
 
 // ─── Top level ──────────────────────────────────────────────────────────────────────
 
+/** Blur the composer's or the find bar's field when it holds the focus and the tap was elsewhere. */
+function blurTextField(target: Element): void {
+  const held = document.activeElement;
+  if (!(held instanceof HTMLElement) || !held.matches('.chat-cmp-input, .chat-find-input')) return;
+  if (held.matches('.chat-find-input') && target.closest('.chat-find')) return;
+  held.blur();
+}
+
 export function ChatPane({
   session, modelConfig, model, effort, onModelChange, onEffortChange, onAccountChange,
   taskSlug, onContinueInTerminal,
@@ -3332,7 +3340,13 @@ export function ChatPane({
       {thread && threadFilter && threadSid && (
         <SuperThreadChip sessionId={threadSid} label={threadFilter.key.label} count={thread.count} onClear={() => clearThreadFilter(threadSid, 'user')} onLabel={() => requestRowDetail(projectBus, threadFilter.rowKey)} />
       )}
-      <div className={superView ? 'chat-transcript chat-transcript--super' : 'chat-transcript'}>
+      <div
+        className={superView ? 'chat-transcript chat-transcript--super' : 'chat-transcript'}
+        // A touch screen: a tap outside the text field puts the keyboard away, on a button or a
+        // link too (owner, 2026-12-05). Capture, so an action that focuses the composer still wins;
+        // a scroll fires no click, and the draft stays where it is.
+        onClickCapture={(e) => { if (!window.matchMedia('(hover: hover)').matches) blurTextField(e.target as Element); }}
+      >
         <ReconnectingChipWhenDue connecting={session.status === 'connecting'} claudeId={session.claudeId} />
                 <div
           className="chat-scroll"
@@ -3479,7 +3493,8 @@ export function ChatPane({
             // An OPEN QUESTION CARD is exempt too (soru-karti C3): a click on its text focuses the
             // card so its number keys pick; handing the caret to the composer would type them there.
             if ((e.target as Element).closest(CLICK_KEEPS_FOCUS)) return;
-            session.focus();
+            // Not on a touch screen: there the focus is the on-screen keyboard.
+            refocusComposer();
           }}
         >
           {/* One wrapper the ResizeObserver can watch: the scroller's own box never changes

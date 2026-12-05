@@ -42,7 +42,7 @@ describe('the manifest and index.html (AC10)', () => {
     expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
     expect(html).toMatch(/<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon-180.png" \/>/);
     expect(pngSize(join(DASH, 'public', 'icons', 'apple-touch-icon-180.png'))).toEqual([180, 180]);
-    expect(html).toContain('<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />');
+    expect(html).toContain('<meta name="apple-mobile-web-app-status-bar-style" content="default" />');
     expect(existsSync(join(DASH, 'public', 'icons', 'icon-192.png'))).toBe(true);
   });
 });
