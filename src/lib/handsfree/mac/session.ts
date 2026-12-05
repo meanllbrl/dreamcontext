@@ -713,7 +713,6 @@ export class MacSession {
     this.d.setExposedVaults?.(vaults);
     this.d.setProbeNonce(nonce);
     this.runNonce = nonce;
-    this.runGen += 1;
     const { port } = await this.d.startListener();
     this.phonePort = port;
     let bin: string;
@@ -725,7 +724,9 @@ export class MacSession {
     let choice = chooseAddress({ fixed, edge });
     let reason: FallbackReason | null = null;
     if (choice.kind === 'lease' && identity) {
-      // The keeper owns the lease and its cloudflared (C2): this run only holds its reason.
+      // The keeper owns the lease and its cloudflared (C2): this run only holds its reason. From
+      // here the reason is this run's: an earlier run's lease try no longer drops it.
+      this.runGen += 1;
       try {
         this.d.setPublicOrigin(`https://${choice.edge.hostname}`);
         const url = await this.leaseKeeper().want('handsfree', { phonePort: port, probeNonce: nonce });

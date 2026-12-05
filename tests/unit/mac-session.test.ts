@@ -1161,5 +1161,26 @@ describe('the lease goes through the keeper (C2, D4)', () => {
       expect(s.status().phase).toBe('off');
       expect(s.leaseKeeper().state().reasons.handsfree).toBe(false);
     });
+
+    it('Return then a new start while an old try is in flight: the old try never drops the new run\'s reason', async () => {
+      refusals = [new EdgeError('cf_error', 502)];
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const base = leaseDeps({ leaseRetryMs: 10 });
+      let probes = 0;
+      const s = new MacSession({ ...base, probe: async () => { probes += 1; if (probes === 2) await gate; return true; } });
+      await s.start({ vaults: ['proj'] });
+      await vi.waitFor(() => expect(leases()).toBe(2), { timeout: 2000 });
+      await s.stop();
+      const again = s.start({ vaults: ['proj'] });
+      release();
+      const st = await again;
+      await s.settleLeaseRetry();
+      expect(st.mode).toBe('lease');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(s.status().mode).toBe('lease');
+      expect(s.leaseKeeper().state().reasons.handsfree).toBe(true);
+      await s.stop();
+    });
   });
 });
