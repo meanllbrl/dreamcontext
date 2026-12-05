@@ -3,6 +3,7 @@
  * The board's Comment tool is one of Excalidraw's tools (owner, 3 Dec, board pwa-02-all-chats):
  *  - normal: the select tool lit, the Comment tool not;
  *  - Comment on (its button or C): it alone is lit (no Excalidraw tool beside it), one hint only;
+ *  - one press on the button: tool AND Comments panel; the next press: both off (5 Dec);
  *  - every tool shortcut and every tool button closes it and moves to that tool;
  *  - Esc closes it and the select tool comes back; C opens and closes it.
  *
@@ -72,6 +73,32 @@ for (const theme of ['dark', 'light']) {
   const row = page.locator('.wbx-row', { hasText: 'All chats' }).first();
   if (await row.count()) { await row.click().catch(() => {}); await page.waitForTimeout(1500); }
   await page.getByTestId('wb-comment-tool').waitFor({ timeout: 20_000 });
+  // The first press, on a board that has a comment (owner, 5 Dec): one press = tool AND panel.
+  if (theme === 'dark') {
+    const made = await page.request.post(`${app.base}/api/whiteboards/all-chats/comments`, { headers: { 'X-Dreamcontext-Vault': 'proj' }, data: { text: 'Is this inbox right?', x: 100, y: 100 } });
+    check('seed: a comment posted', made.ok(), String(made.status()));
+  }
+  await page.getByTestId('wb-comment-count').waitFor({ timeout: 20_000 });
+  const panel = page.getByTestId('wb-comments-panel');
+  const press = async () => { await page.getByTestId('wb-comment-tool').click(); await page.waitForTimeout(400); return { ...(await state(page)), panel: await panel.isVisible() }; };
+  let p = await press();
+  check(`${theme} first press: tool on AND panel open`, p.comment && p.panel, JSON.stringify(p));
+  await page.screenshot({ path: join(OUT, `first-press-${theme}.png`) });
+  p = await press();
+  check(`${theme} second press: tool off AND panel closed`, !p.comment && !p.panel, JSON.stringify(p));
+  p = await press();
+  check(`${theme} third press: both on again`, p.comment && p.panel, JSON.stringify(p));
+  await panel.locator('.wbc-panel-head .wbc-icon-btn').click();
+  await page.waitForTimeout(300);
+  p = await press();
+  check(`${theme} panel closed by X, one press: panel back, tool on`, p.comment && p.panel, JSON.stringify(p));
+  await page.keyboard.press('r');
+  await page.waitForTimeout(300);
+  p = await press();
+  check(`${theme} left by another tool, one press: tool on AND panel open`, p.comment && p.panel, JSON.stringify(p));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('v');
+  await page.waitForTimeout(300);
   // Focus on the board, on an empty spot (the select tool).
   await page.mouse.click(700, 760);
   await page.waitForTimeout(300);
