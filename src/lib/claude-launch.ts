@@ -6,8 +6,15 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join, win32 } from 'node:path';
 import { claudeBinDirs, ensureClaudeOnShellPath, claudePathExportLine } from './claude-path.js';
 import { FLAG_EXTRA_DENY, SHARE_EDGE_DENY } from './claude-settings.js';
+import { applyMcpToolTimeoutDefault } from './mcp-timeout.js';
 import { win32AbsolutePathDirs } from './proc.js';
 import { findTool } from './tool-finder.js';
+
+// A per-call MCP tool limit for every Claude this process starts: set on its own env, which each
+// spawn passes on, so a hung server ends its call, never the session, and any limit the owner set
+// in a Claude settings file or his shell profile still wins (mcp-timeout.ts). Here, at load,
+// because a caller may copy process.env before it asks for a command.
+applyMcpToolTimeoutDefault();
 
 /**
  * The ONE place dreamcontext gets a command that runs Claude Code (plan tahta-uyku-kopya D12).

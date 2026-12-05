@@ -30,7 +30,7 @@ import {
   OWNER_LEASE_MS, READOPT_GRACE_MS, emptySuperState, type SuperQueueItem, type SuperState,
 } from '../../src/lib/super/types.js';
 import {
-  SUPER_DELIVER_TIMEOUT_MS, _resetSuperInbox, _superInboxDrained, attachSuperInbox, deliveryBlocker, expectChild, nextBatch, noteChildStartFailed, noteOwnerActivity, setRow, startFailedDraft, takeStartError,
+  SUPER_DELIVER_TIMEOUT_MS, _resetSuperInbox, _superInboxDrained, attachSuperInbox, deliveryBlocker, expectChild, hungTool, hungToolLine, nextBatch, noteChildStartFailed, noteOwnerActivity, setRow, startFailedDraft, takeStartError,
   pumpSuper, startSuperInbox, superAttentionRows, superEventText, superQueueHead, superTurnEnded, writeSuper, type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
@@ -548,6 +548,41 @@ describe('a delivered question never stalls (M1)', { timeout: 30_000 }, () => {
     // rejection would take the server down). A direct call and the ones already running alike.
     await expect(pumpSuper(root)).resolves.toBeUndefined();
     await expect(_superInboxDrained()).resolves.toBeUndefined();
+  });
+});
+
+describe('a child stale on one tool call (slowness audit unit 8)', { timeout: 30_000 }, () => {
+  it('reaches the Super as stuck with the tool and its wait, and is never ended for it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.parse('2026-12-05T09:00:00.000Z');
+    vi.setSystemTime(t0);
+    const c1 = reg('c1');
+    c1.userSent('find the user');
+    c1.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_1', name: 'mcp__slack__users_search', input: { q: 'ali' } }] } });
+    vi.setSystemTime(t0 + 47 * 60_000);
+    makeVault({ children: { c1: { ...child('c1'), row: 'stuck', stuckReason: 'stale' } }, queue: [item({ id: 'q-hung', kind: 'stuck', sessionId: 'c1' })] });
+    await startSuperInbox([root]);
+    settle(reg(SUPER, 'super'));
+    const { inbox, delivered } = fakeInbox();
+    attachSuperInbox(inbox);
+    await vi.waitFor(() => expect(delivered.some((d) => d.text.includes('event=stuck'))).toBe(true), W);
+    const stuck = delivered.find((d) => d.text.includes('event=stuck'))!;
+    expect(stuck.text).toContain('event=stuck reason=stale tool=mcp__slack__users_search waited=47m');
+    expect(stuck.text).toContain('Its oldest open tool call (mcp__slack__users_search) has had no answer for 47 min.');
+    expect(stuck.text).toContain('It is not ended for you');
+    const s = await readSuperState(root);
+    expect(s.children.c1).toMatchObject({ row: 'stuck', stuckReason: 'stale' });
+    expect(s.children.c1.endedAt).toBeUndefined();
+  });
+
+  it('hungTool names nothing with no open call, a name the queue may not carry, or a bad time', () => {
+    const now = Date.parse('2026-12-05T10:00:00.000Z');
+    expect(hungTool(null, now)).toBeNull();
+    expect(hungTool({ toolsInFlight: 0, openTool: { name: 'Bash', since: '2026-12-05T09:00:00.000Z' } }, now)).toBeNull();
+    expect(hungTool({ toolsInFlight: 1, openTool: { name: 'a b', since: '2026-12-05T09:00:00.000Z' } }, now)).toBeNull();
+    expect(hungTool({ toolsInFlight: 1, openTool: { name: 'Bash', since: 'yesterday-ish' } }, now)).toBeNull();
+    expect(hungTool({ toolsInFlight: 1, openTool: { name: 'Bash', since: '2026-12-05T09:00:00.000Z' } }, now)).toEqual({ name: 'Bash', min: 60 });
+    expect(hungToolLine({ name: 'Bash', min: 60 })).toContain('`super end <child> --force`');
   });
 });
 
