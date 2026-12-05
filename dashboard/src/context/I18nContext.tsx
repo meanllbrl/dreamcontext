@@ -9293,7 +9293,7 @@ const TR_PARTIAL: Record<string, string> = {
   'phone.rec.offline': 'Bağlantı yok · gelince gönderilecek',
   'phone.rec.interrupted': 'iPhone mikrofonu durdurdu · kayıt duruyor',
   'phone.rec.recovered': 'Yarım kalan kayıt · {t}',
-  'voice.note.parts': 'Yazıya çevriliyor {done}/{n}…',
+  'voice.note.parts': 'Yazıya geçiriliyor {done}/{n}…',
   'voice.note.uploading': 'Son {t} gönderiliyor…',
   'voice.note.failedSpans': '({spans} arası yazıya çevrilemedi; ses kaydı mesajda)',
   'phone.chat.attach': 'Ekle',

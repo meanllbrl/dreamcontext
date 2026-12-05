@@ -11,7 +11,8 @@
  *   • THE SCRIPT: þ ð æ ø å never occur in Turkish or English; one of them under a tr/en
  *     decision is the Icelandic spelling of a Turkish sentence.
  *   • NO SPEECH while text exists, and whisper's decode LOOP ("bir yürüyen bir yürüyen…"),
- *     caught from the text alone with whisper's own compression-ratio threshold.
+ *     caught from the text alone with whisper's own compression-ratio threshold, read per
+ *     ~30-second window as whisper reads it (a long take's whole text always compresses past it).
  *
  * whisper's `detected_language_probability` is deliberately NOT a signal: it was 0.97-0.99 on
  * every Icelandic misdetection.
@@ -98,6 +99,34 @@ export function compressionRatio(text: string): number {
   return raw.length / deflateSync(raw).length;
 }
 
+/** About 30 seconds of speech, as text: the span whisper applies its compression threshold to.
+ *  Turkish speech runs ~12-15 characters a second. */
+export const LOOP_WINDOW_CHARS = 500;
+
+/**
+ * The largest compression ratio over ~30-second windows of `text`. whisper's 2.4 threshold is a
+ * per-segment number; over a whole 3-minute part, ordinary speech that comes back to its own
+ * words compresses past it while no segment looped. A text up to two windows long is measured
+ * whole, as a short take always was. Windows end on a word.
+ */
+export function windowedCompressionRatio(text: string): number {
+  if (text.length <= LOOP_WINDOW_CHARS * 2) return compressionRatio(text);
+  let max = 0;
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + LOOP_WINDOW_CHARS);
+    if (end < text.length) {
+      const space = text.lastIndexOf(' ', end);
+      if (space > start + LOOP_WINDOW_CHARS / 2) end = space;
+    }
+    // A short tail is measured with the window before it, never alone (a tiny text compresses badly).
+    if (text.length - end < LOOP_WINDOW_CHARS / 2) end = text.length;
+    max = Math.max(max, compressionRatio(text.slice(start, end)));
+    start = end;
+  }
+  return max;
+}
+
 /** Any 1-5-word n-gram repeated {@link LOOP_REPEATS} times in a row. */
 export function hasRepeatedNgram(text: string): boolean {
   const words = text.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
@@ -134,7 +163,7 @@ export function score(pass: ScoredInput, ctx: { set: string[] }): Score {
   const noSpeech = Math.max(0, ...pass.segments.map((s) => (typeof s.no_speech_prob === 'number' ? s.no_speech_prob : 0)));
   if (text && noSpeech > NO_SPEECH_PROB) { verdict = 'garbled'; reasons.push('no-speech'); }
 
-  const loop = !!text && (compressionRatio(text) > COMPRESSION_RATIO || hasRepeatedNgram(text));
+  const loop = !!text && (windowedCompressionRatio(text) > COMPRESSION_RATIO || hasRepeatedNgram(text));
   if (loop) { verdict = 'garbled'; reasons.push('loop'); }
 
   const inContext = !ctx.set.length || (!!pass.language && ctx.set.includes(pass.language));

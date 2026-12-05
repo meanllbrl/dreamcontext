@@ -19,6 +19,8 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!path.startsWith('/api/')) return realFetch(input, init);
   if (path.startsWith('/api/agent/capabilities')) return json({ dictation: true });
   if (path.startsWith('/api/agent/drop')) return json({ path: `/tmp/phone-drop/${decodeURIComponent(String((init?.headers as Record<string, string>)?.['X-Dreamcontext-Filename'] ?? 'photo.jpg'))}` });
+  // `?mac=1`: a long take streams to the real (scratch) Mac the verify script proxies to.
+  if (params.get('mac') === '1' && path.startsWith('/api/agent/voice/take')) return realFetch(input, init);
   if (path.startsWith('/api/agent/voice/stt')) { (w as { __stt: number }).__stt += 1; return new Promise<Response>(() => {}); }
   return json({});
 }) as typeof fetch;

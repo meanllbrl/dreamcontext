@@ -62,6 +62,29 @@ describe('score', () => {
     expect(score(pass({ text: loop }), TR)).toMatchObject({ verdict: 'garbled', loop: true });
   });
 
+  it('a 3-minute part that comes back to its own sentences is clean; a loop inside it is still garbled', () => {
+    const said = [
+      'Bugün telefondan uzun bir ses kaydı gönderiyorum ve hiçbir kısmının kaybolmamasını istiyorum.',
+      'Toplantıdan sonra satış ekibiyle yeni fiyatları konuştuk, haftaya bir deneme başlatacağız.',
+      'Tasarım tarafında telefon ekranındaki kayıt kartını biraz daha sade yapmak istiyorum.',
+      'Ses dosyası Mac\'te saklanıyor, böylece ajan da ben de daha sonra dinleyebiliyoruz.',
+      'Çevrilemeyen bir parça olursa yeniden deneniyor ve hangi dakikaların yazılamadığı söyleniyor.',
+      'Kayıt parça parça gidiyor, bağlantı koparsa kalan kısım sonra gönderiliyor.',
+      'Mac sesi sessizliklerde bölüyor ve her parçayı ayrı ayrı yazıya çeviriyor.',
+    ].join(' ');
+    const long = Array.from({ length: 5 }, () => said).join(' ');
+    // Whole, it compresses past whisper's threshold; no ~30-second window does.
+    expect(compressionRatio(long)).toBeGreaterThan(2.4);
+    expect(score(pass({ text: long }), TR)).toMatchObject({ verdict: 'clean', loop: false });
+    // A six-word loop, past the n-gram check's reach: only the windowed ratio sees it.
+    const sixWords = 'sonra bunu da konuşuruz dedi ama ';
+    expect(hasRepeatedNgram(sixWords.repeat(25))).toBe(false);
+    const looped = `${said} ${sixWords.repeat(25)} ${said}`;
+    expect(score(pass({ text: looped }), TR)).toMatchObject({ verdict: 'garbled', loop: true });
+    // A short take is measured whole, as before.
+    expect(score(pass({ text: 'tamam '.repeat(40) }), TR).loop).toBe(true);
+  });
+
   it('AC5: no speech above 0.6 while text exists is garbled', () => {
     expect(score(pass({ segments: [seg(-0.1, 0.8)] }), TR).verdict).toBe('garbled');
   });

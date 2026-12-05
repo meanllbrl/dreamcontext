@@ -173,6 +173,9 @@ body[data-phone-glass] .chat-cmp-photo-meta { padding: 0 2px 2px; }
 /* What it covers is hidden, not just overlaid (the glass is see-through); the mic stays in the
    tree, it holds the finger's pointer. A folded card (scrolled up) still makes room for it. */
 body[data-phone-glass] .chat-cmp-card:has(.pg-rec) { min-height: 100px; }
+/* A streamed take's line under the clock needs its own 22 px: the recorder is drawn over the
+   card, so the card grows, or the line is squeezed under the buttons. */
+body[data-phone-glass] .chat-cmp-card:has(.pg-rec-link) { min-height: 122px; }
 body[data-phone-glass] .chat-cmp-card:has(.pg-rec) > .chat-cmp-body,
 body[data-phone-glass] .chat-cmp-card:has(.pg-rec) .chat-cmp-toolbar > :not(.chat-cmp-right),
 body[data-phone-glass] .chat-cmp-card:has(.pg-rec) .chat-cmp-right > :not(.pg-rec) { opacity: 0; }
@@ -249,7 +252,7 @@ body[data-phone-glass] .pg-rec-more {
 }
 body[data-phone-glass] .pg-rec-cap { margin: 0 auto; color: var(--pg-ink-muted); font-size: 14px; }
 /* A streamed take's one line (saved on the Mac / no connection / iOS stopped the mic). */
-body[data-phone-glass] .pg-rec-link { padding-right: 10px; color: var(--pg-ink-muted); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-rec-link { flex: none; padding-right: 10px; color: var(--pg-ink-muted); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-rec-link[data-warn] { color: var(--color-warning-ink); }
 /* A take left unfinished (a reload): its length and Send / Delete, in the composer's row. */
 body[data-phone-glass] .pg-rec-recovered { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px 0 14px; color: var(--pg-ink); font-size: 14px; }
