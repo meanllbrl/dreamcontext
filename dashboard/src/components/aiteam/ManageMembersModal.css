@@ -328,6 +328,33 @@
 .tw-tl-head .tw-menu { min-width: 184px; }
 .tw-tl-foot { flex: none; max-height: 45%; overflow-y: auto; padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
 .tw-dock .tw-grp { padding: var(--space-3) var(--space-2) var(--space-1); }
+/* Hide / show the teammates' members: the list's last row; a soft eye with the count when folded. */
+.tw-mates-foot { flex: none; padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
+.tw-mates {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.tw-mates:hover { background: var(--color-bg-tertiary); }
+.tw-mates:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.tw-mates svg { flex: none; }
+.tw-mates-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-mates-n { flex: none; font-variant-numeric: tabular-nums; }
+.tw-mates-show { flex: none; color: var(--color-accent); font-weight: var(--font-weight-semibold); }
+.tw-tl--compact .tw-mates-foot { border-top: 0; display: flex; justify-content: center; }
+.tw-tl--compact .tw-mates { flex-direction: column; justify-content: center; gap: 2px; width: 48px; font-size: var(--font-size-xs); }
+.tw-tl--compact .tw-mates.is-on { background: var(--color-accent-soft); color: var(--color-accent); }
 .tw-dock .tw-gcap { padding: 0 var(--space-2) var(--space-1); }
 .tw-mrow--chat { align-items: center; gap: var(--space-3); min-height: 52px; padding: var(--space-2) var(--space-2); }
 .tw-mrow--chat .tw-who { flex: 1; gap: 2px; }

@@ -82,6 +82,8 @@ describe('launcher-ui.json', () => {
     expect(coerceLauncherUiPartial({ teamListWidth: 0 }).teamListWidth).toBe(TEAM_LIST_WIDTH_MIN);
     expect(coerceLauncherUiPartial({ teamListWidth: 300.4 }).teamListWidth).toBe(300);
     expect(coerceLauncherUiPartial({ teamListWidth: "300" })).toEqual({});
+    expect(coerceLauncherUiPartial({ teamHideTeammates: ['acme', '../x', '__global__', 'acme'] }).teamHideTeammates).toEqual(['acme', '__global__']);
+    expect(coerceLauncherUiPartial({ teamHideTeammates: [] }).teamHideTeammates).toEqual([]);
     const many = Array.from({ length: 500 }, (_, i) => `p${i}`);
     expect(coerceLauncherUiPartial({ drawerExpanded: many }).drawerExpanded).toHaveLength(MAX_LAYOUT_PROJECTS);
     expect(coerceLauncherUiPartial({ evil: 1, __proto__: { x: 1 } } as never)).toEqual({});

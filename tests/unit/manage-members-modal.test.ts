@@ -53,7 +53,7 @@ describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
   });
 
   it('every request lands through ONE function; a member press is the open request, tagged', () => {
-    expect(modal).toMatch(/const landing = landTeamRequest\(focus, members, readLast\(vault\)\);\s*if \(!landing\) return;/);
+    expect(modal).toMatch(/const landing = landTeamRequest\(focus, members && !focus\.slug \? landable\(members\) : members, readLast\(vault\)\);\s*if \(!landing\) return;/);
     expect(modal).toMatch(/if \(!edit\.hydrated \|\| handled\.current === focus\.nonce\) return;/);
     expect(modal).toMatch(/void edit\.start\(landing\.edit, seed, focus\.global === true\);/);
     expect(modal).toMatch(/void go\(landing\.slot, landing\.panel\);/);
