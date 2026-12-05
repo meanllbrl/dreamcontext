@@ -181,9 +181,10 @@ export async function handleTakeStatus(req: IncomingMessage, res: ServerResponse
   await withGate(req, res, async () => {
     const rec = ownTake(res, params.ref, contextRoot);
     if (!rec) return;
-    // A transcription a restart cut short goes on from the parts already done.
-    if (rec.state === 'transcribing' && !longJobRunning(rec.ref)) void finishLongTake(rec.ref, { transcribe: partTranscriber });
-    sendJson(res, 200, await statusBody(rec));
+    // Read only. A transcription a restart cut short says `running: false`; the phone then asks
+    // `finish` again, which goes on from the parts already done.
+    const body = await statusBody(rec);
+    sendJson(res, 200, rec.state === 'transcribing' ? { ...body, running: longJobRunning(rec.ref) } : body);
   });
 }
 

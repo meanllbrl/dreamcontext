@@ -33,6 +33,8 @@ export interface LiveTakeStatus {
   quality?: string;
   language?: string;
   failed?: Array<{ startMs: number; endMs: number }>;
+  /** While transcribing: false when no job runs (a Mac restart cut it); `finish` resumes it. */
+  running?: boolean;
   garbled?: boolean;
   heard?: string;
   /** The "Anlayamadım" cue, spoken in the take's language (a garbled short take). */
@@ -301,7 +303,8 @@ export class LiveTakeUpload {
     for (let n = 1; ; n++) {
       if (this.halted) return null;
       try {
-        const res = n === 1
+        // Close it once; ask `finish` again only when the Mac says no job runs (a restart cut it).
+        const res = n === 1 || (status?.state === 'transcribing' && status.running === false)
           ? await this.f(`/api/agent/voice/take/${ref}/finish`, { method: 'POST', headers: headers(this.o.vault) })
           : await this.f(`/api/agent/voice/take/${ref}`, { headers: headers(this.o.vault) });
         if (res.status === 404) { forgetLive(ref); return null; }
