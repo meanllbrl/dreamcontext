@@ -71,7 +71,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { wavFromTake, TARGET_SAMPLE_RATE, mergeChunks, resample } from './wavEncoder';
 import {
-  LiveTakeUpload, pcm16Bytes, LIVE_CHUNK_MS, pendingLiveTake, takeAudioUrl,
+  LiveTakeUpload, pcm16Bytes, LIVE_CHUNK_MS, pendingLiveTakeFor, claimLiveTake, releaseLiveTake, takeAudioUrl,
 } from './liveTake';
 import { turnTrace } from './turnTrace';
 import { unlock as unlockCue, play as playCue } from './cuePlayer';
@@ -1370,28 +1370,39 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   }, [stream]);
 
   // A take this phone left unfinished (a reload, iOS killing the app): its unsent pieces go at
-  // once, and the composer offers it (send or delete; nothing goes without the arrow).
+  // once, and the composer offers it (send or delete; nothing goes without the arrow). Only its
+  // own chat's composer offers it, and only one (claimed): never twice, never into another chat.
+  // Once it is settled the next one waiting for this chat is offered (`recoveryTick`).
+  const [recoveryTick, setRecoveryTick] = useState(0);
   useEffect(() => {
     if (!stream) return;
-    const p = pendingLiveTake();
-    if (!p || p.vault !== vault) return;
+    const p = pendingLiveTakeFor(vault, conv ?? null);
+    if (!p || !claimLiveTake(p.ref)) return;
     let gone = false;
+    let adopted: LiveTakeUpload | null = null;
     void (async () => {
       const u = await LiveTakeUpload.resume(p);
       if (gone) { u.halt(); return; }
       const st = await u.status();
-      if (gone || st === 'gone') { u.halt(); return; }
+      if (gone) { u.halt(); return; }
+      // Gone on the Mac: its record is dropped; look at the next one.
+      if (st === 'gone') { u.halt(); setRecoveryTick((n) => n + 1); return; }
+      adopted = u;
       recoveredRef.current = u;
       const bytes = Math.max(st?.bytes ?? 0, u.queuedBytes);
       setRecovered({ ms: Math.round((bytes / (TARGET_SAMPLE_RATE * 2)) * 1000) });
     })();
     return () => {
       gone = true;
-      recoveredRef.current?.halt();
-      recoveredRef.current = null;
-      setRecovered(null);
+      // Still on offer (not sent, not thrown away): halted and released for the next mount.
+      if (!adopted || recoveredRef.current === adopted) {
+        recoveredRef.current?.halt();
+        recoveredRef.current = null;
+        setRecovered(null);
+        releaseLiveTake(p.ref);
+      }
     };
-  }, [stream, vault]);
+  }, [stream, vault, conv, recoveryTick]);
 
   // Leaving the page never deletes a take: every loop stops and the next launch picks it up.
   useEffect(() => () => {
@@ -1410,14 +1421,14 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     setError('');
     setHeard('');
     setState('transcribing');
-    void deliverLive(u);
+    void deliverLive(u).finally(() => setRecoveryTick((n) => n + 1));
   }, [deliverLive]);
 
   const dropRecovered = useCallback(() => {
     const u = recoveredRef.current;
     recoveredRef.current = null;
     setRecovered(null);
-    void u?.discard();
+    void u?.discard().finally(() => setRecoveryTick((n) => n + 1));
   }, []);
 
   return {

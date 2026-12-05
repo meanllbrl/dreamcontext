@@ -85,6 +85,35 @@ describe('score', () => {
     expect(score(pass({ text: 'tamam '.repeat(40) }), TR).loop).toBe(true);
   });
 
+  it('a 3-minute part with one silent pause or one stray letter stays clean; mostly silent is garbled', () => {
+    const text = [
+      'Bugün telefondan uzun bir ses kaydı gönderiyorum ve hiçbir kısmının kaybolmamasını istiyorum.',
+      'Toplantıdan sonra satış ekibiyle yeni fiyatları konuştuk, haftaya bir deneme başlatacağız.',
+      'Tasarım tarafında telefon ekranındaki kayıt kartını biraz daha sade yapmak istiyorum.',
+      'Ses dosyası Mac\'te saklanıyor, böylece ajan da ben de daha sonra dinleyebiliyoruz.',
+      'Çevrilemeyen bir parça olursa yeniden deneniyor ve hangi dakikaların yazılamadığı söyleniyor.',
+      'Kayıt parça parça gidiyor, bağlantı koparsa kalan kısım sonra gönderiliyor.',
+      'Mac sesi sessizliklerde bölüyor ve her parçayı ayrı ayrı yazıya çeviriyor.',
+      'Akşam Ankara ofisinden Selin aradı, müşterilerin ödeme ekranında takıldığını söyledi.',
+      'Bunu cuma günü birlikte açıp bakalım, belki düğmenin yeri yanlış ya da metin uzun.',
+      'Bir de reklam bütçesini iki hafta sabit tutup sonuçları pazartesi okuyalım diye düşündüm.',
+      'Kerem yeni logonun iki farklı rengini hazırlamış, ikisini de yarın sabah gösterecek.',
+      'Destek kuyruğunda bekleyen on iki soru var, en eskisi geçen salıdan kalma.',
+      'Teşekkürler.',
+    ].join(' ');
+    expect(text.length).toBeGreaterThan(1000);
+    // 36 segments of 5 s; one pause segment whisper wrote "Teşekkürler." over.
+    const segs = Array.from({ length: 36 }, (_, i) => seg(-0.08, i === 20 ? 0.9 : 0.01, i * 5, i * 5 + 5));
+    expect(score(pass({ text, segments: segs }), TR)).toMatchObject({ verdict: 'clean' });
+    // One ð in three minutes of Turkish: no flag.
+    expect(score(pass({ text: text.replace('deneme', 'deneð'), segments: segs }), TR)).toMatchObject({ verdict: 'clean', scriptFlag: false });
+    // Most of the part silent: garbled.
+    const silent = segs.map((s, i) => ({ ...s, no_speech_prob: i < 25 ? 0.9 : 0.01 }));
+    expect(score(pass({ text, segments: silent }), TR).verdict).toBe('garbled');
+    // A short take keeps "one segment is enough".
+    expect(score(pass({ segments: [seg(-0.1, 0.01, 0, 3), seg(-0.1, 0.8, 3, 5)] }), TR).verdict).toBe('garbled');
+  });
+
   it('AC5: no speech above 0.6 while text exists is garbled', () => {
     expect(score(pass({ segments: [seg(-0.1, 0.8)] }), TR).verdict).toBe('garbled');
   });

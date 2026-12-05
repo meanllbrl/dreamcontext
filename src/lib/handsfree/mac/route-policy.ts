@@ -537,7 +537,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // belongs to the request project; a ref is 128 random bits, never a path; a per-socket gate.
   'POST /api/agent/voice/take': allow(`${CHAT}: open a live voice message on this Mac (kept as a file under ~/.dreamcontext/voice-notes)`),
   'PUT /api/agent/voice/take/:ref/chunk': allow(`${CHAT}: the next few seconds of a live voice message, appended at a byte offset (2 MB a piece, 3 hours a take)`),
-  'GET /api/agent/voice/take/:ref': allow(`${CHAT}: what this Mac holds of a voice message and its transcript; side-effect free`),
+  'GET /api/agent/voice/take/:ref': allow(`${CHAT}: what this Mac holds of a voice message and its transcript; a transcription a restart cut short is resumed`),
   'POST /api/agent/voice/take/:ref/finish': allow(`${CHAT}: close a voice message and transcribe it in parts with this Mac's chosen dictation engine`),
   'GET /api/agent/voice/take/:ref/audio': allow(`${CHAT}: play back a voice message the owner sent from this project (audio/wav, byte ranges); side-effect free`, 'media'),
   'DELETE /api/agent/voice/take/:ref': allow(`${CHAT}: throw away a voice message still being recorded (a sent one is kept)`),

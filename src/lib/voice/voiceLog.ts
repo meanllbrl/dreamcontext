@@ -237,7 +237,7 @@ export const BIND_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * Bind a take to the chat that sent it as a message — once, from the same vault, within
- * {@link BIND_WINDOW_MS}. The check and the write are one synchronous step (no await), so two
+ * {@link BIND_WINDOW_MS} (a kept long take: any time). The check and the write are one synchronous step (no await), so two
  * frames carrying one ref cannot both bind. Returns the record, or null (the ref is dropped).
  */
 export function bindTake(
@@ -250,7 +250,10 @@ export function bindTake(
 ): (TakeRecord & { file?: string }) | null {
   const take = findTake(ref, home, now);
   if (!take || !session || take.session || take.contextRoot !== contextRoot) return null;
-  if (now - take.createdAt > BIND_WINDOW_MS || take.quality === 'garbled') return null;
+  // A kept long take has no window: the phone may be locked for an hour after the Mac wrote it
+  // out, or a take recovered after a reload sent the next day, and the message must still carry
+  // its file (review r1). It binds once, from its vault, with its words in the message.
+  if ((!take.kept && now - take.createdAt > BIND_WINDOW_MS) || take.quality === 'garbled') return null;
   try {
     if (take.kept) {
       const long = readLongRecord(take.ref, home);

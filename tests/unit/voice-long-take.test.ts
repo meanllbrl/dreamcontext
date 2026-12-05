@@ -26,7 +26,7 @@ import {
   setPartTranscriberForTests,
 } from '../../src/server/routes/agent-voice-take.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
-import { LiveTakeUpload, LIVE_CHUNK_MS } from '../../dashboard/src/lib/voice/liveTake.js';
+import { LiveTakeUpload, LIVE_CHUNK_MS, pendingLiveTakes, pendingLiveTakeFor, claimLiveTake, releaseLiveTake } from '../../dashboard/src/lib/voice/liveTake.js';
 import { voiceTakeRefOfBlocks } from '../../src/lib/transcript-history.js';
 
 const RATE = LONG_TAKE_RATE;
@@ -280,7 +280,10 @@ describe('a 20-minute take, sent in pieces through a connection that drops', () 
     expect(found.kept).toBe(true);
     expect(found.ms).toBe(6 * 60 * 1000);
     expect(existsSync(found.wavPath)).toBe(true);
-    const bound = bindTake(ref, 'session-1', ROOT, home, Date.now(), readLongRecord(ref)!.text)!;
+    // Sent a week after the Mac wrote it out (the phone locked, a take recovered later): it still
+    // binds, the message carries its file (review r1). A second bind is refused.
+    const bound = bindTake(ref, 'session-1', ROOT, home, later, readLongRecord(ref)!.text)!;
+    expect(bindTake(ref, 'session-2', ROOT, home, later, readLongRecord(ref)!.text)).toBeNull();
     expect(bound.file).toBe(found.wavPath);
     const block = voiceTakeBlock(bound)!;
     expect(block).toBe(`<voice-take ref="${ref}" lang="tr" quality="clean" len="6:00" file="${found.wavPath}"/>`);
@@ -401,5 +404,67 @@ describe('the routes', () => {
       expect(ROUTE_POLICY[k], k).toBeDefined();
     }
     expect(JSON.stringify(ROUTE_POLICY['GET /api/agent/voice/take/:ref/audio'])).toContain('media');
+  });
+});
+
+describe('the unfinished takes this phone remembers (review r1)', () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+  });
+  afterEach(() => { delete (globalThis as { localStorage?: unknown }).localStorage; });
+
+  const macWith = (refs: string[]) => {
+    let opened = 0;
+    return (async (url: string, init?: { method?: string }) => {
+      if (url.endsWith('/api/agent/voice/take') && init?.method === 'POST') return new Response(JSON.stringify({ ref: refs[opened++] }), { status: 200 });
+      if (/\/finish$/.test(url)) return new Response(JSON.stringify({ state: 'done', bytes: 0, ms: 0 }), { status: 200 });
+      if (/\/chunk\?at=/.test(url)) return new Response(JSON.stringify({ bytes: 0 }), { status: 200 });
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+  };
+  const settle = async (u: LiveTakeUpload) => { for (let i = 0; i < 200 && !u.settled; i++) await new Promise((r) => setImmediate(r)); };
+  const A = `vt_${'a'.repeat(32)}`;
+  const B = `vt_${'b'.repeat(32)}`;
+  // Taken by no uploader here (an open claims its own ref for the page, for good).
+  const C = `vt_${'c'.repeat(32)}`;
+  const D = `vt_${'d'.repeat(32)}`;
+
+  it('a new take never overwrites or clears an older one still waiting; each clears only its own', async () => {
+    const fetchImpl = macWith([A, B]);
+    const older = new LiveTakeUpload({ vault: 'v', conv: 'chat-1', fetchImpl, sleep: async () => {} });
+    older.push(new Uint8Array(64));
+    await settle(older);
+    older.halt(); // a reload: the take is left unfinished
+    const newer = new LiveTakeUpload({ vault: 'v', conv: 'chat-1', fetchImpl, sleep: async () => {} });
+    newer.push(new Uint8Array(64));
+    await settle(newer);
+    expect(pendingLiveTakes().map((p) => p.ref)).toEqual([A, B]);
+    await newer.finish();
+    expect(pendingLiveTakes().map((p) => p.ref)).toEqual([A]);
+  });
+
+  it('only its own chat offers it, and only one composer', () => {
+    store.set('dc-live-take', JSON.stringify([
+      { ref: C, vault: 'v', conv: 'chat-1', at: 1 },
+      { ref: D, vault: 'v', conv: 'chat-2', at: 2 },
+    ]));
+    expect(pendingLiveTakeFor('v', 'chat-2')?.ref).toBe(D);
+    expect(pendingLiveTakeFor('v', 'chat-3')).toBeNull();
+    expect(pendingLiveTakeFor('other', 'chat-1')).toBeNull();
+    expect(claimLiveTake(C)).toBe(true);
+    // A second composer of the same chat (both mounted): nothing to offer, never a second copy.
+    expect(pendingLiveTakeFor('v', 'chat-1')).toBeNull();
+    expect(claimLiveTake(C)).toBe(false);
+    releaseLiveTake(C);
+    expect(pendingLiveTakeFor('v', 'chat-1')?.ref).toBe(C);
+    // An earlier single record is read as a list of one.
+    store.set('dc-live-take', JSON.stringify({ ref: C, vault: 'v', conv: null, at: 1 }));
+    expect(pendingLiveTakes().map((p) => p.ref)).toEqual([C]);
   });
 });

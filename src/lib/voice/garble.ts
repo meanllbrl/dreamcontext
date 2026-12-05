@@ -141,6 +141,26 @@ export function hasRepeatedNgram(text: string): boolean {
   return false;
 }
 
+/** Up to this much decoded speech, one no-speech segment judges the take (a short take is often
+ *  one or two segments). */
+export const NO_SPEECH_WHOLE_MS = 60_000;
+
+/**
+ * Did whisper write words over silence? A short pass: any segment above {@link NO_SPEECH_PROB},
+ * as always. A long pass (a 2-5 minute part of a long take): only when such segments are most of
+ * its duration. One thinking pause written as "Teşekkürler." must not turn three minutes of clear
+ * speech into a gap: a max over many segments grows with the part's length (review r1, the
+ * sibling of {@link windowedCompressionRatio}).
+ */
+export function noSpeechHeard(segments: WhisperSegment[]): boolean {
+  const prob = (s: WhisperSegment) => (typeof s.no_speech_prob === 'number' ? s.no_speech_prob : 0);
+  const span = (s: WhisperSegment) => Math.max(0, (s.end ?? 0) - (s.start ?? 0));
+  const total = segments.reduce((n, s) => n + span(s), 0);
+  if (total * 1000 <= NO_SPEECH_WHOLE_MS) return segments.some((s) => prob(s) > NO_SPEECH_PROB);
+  const silent = segments.filter((s) => prob(s) > NO_SPEECH_PROB).reduce((n, s) => n + span(s), 0);
+  return silent / total > 0.5;
+}
+
 const rank: Record<Verdict, number> = { clean: 0, suspect: 1, garbled: 2 };
 const worse = (a: Verdict, b: Verdict): Verdict => (rank[a] >= rank[b] ? a : b);
 
@@ -160,8 +180,7 @@ export function score(pass: ScoredInput, ctx: { set: string[] }): Score {
     verdict = 'suspect'; reasons.push('weak');
   }
 
-  const noSpeech = Math.max(0, ...pass.segments.map((s) => (typeof s.no_speech_prob === 'number' ? s.no_speech_prob : 0)));
-  if (text && noSpeech > NO_SPEECH_PROB) { verdict = 'garbled'; reasons.push('no-speech'); }
+  if (text && noSpeechHeard(pass.segments)) { verdict = 'garbled'; reasons.push('no-speech'); }
 
   const loop = !!text && (windowedCompressionRatio(text) > COMPRESSION_RATIO || hasRepeatedNgram(text));
   if (loop) { verdict = 'garbled'; reasons.push('loop'); }
@@ -178,7 +197,12 @@ export function score(pass: ScoredInput, ctx: { set: string[] }): Score {
     : (!inContext && !clear && ctx.set[0] && ALPHABETS[ctx.set[0]] ? ctx.set[0] : null);
   const alphabet = decision ? ALPHABETS[decision] : undefined;
   if (alphabet && text) {
-    if (FOREIGN_LETTERS.test(text)) {
+    // On a long part one stray letter is a share, not a verdict: the same length rule as the
+    // loop and no-speech checks (review r1). A short take keeps "one is enough".
+    const long = text.length > LOOP_WINDOW_CHARS * 2;
+    const strays = long ? [...text].filter((ch) => FOREIGN_LETTERS.test(ch)).length : 0;
+    const letterCount = long ? [...text].filter((ch) => /\p{L}/u.test(ch)).length : 0;
+    if (long ? letterCount > 0 && strays / letterCount >= FOREIGN_SHARE : FOREIGN_LETTERS.test(text)) {
       scriptFlag = true;
       verdict = worse(verdict, 'suspect'); reasons.push('script');
     } else {

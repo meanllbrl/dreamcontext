@@ -11,7 +11,7 @@
  * Pieces not yet on the Mac also sit in this phone's IndexedDB (`dc-phone-live`), and the take's
  * ref in localStorage, so a reload or iOS killing the app in the background loses at most the
  * piece still being recorded: the next launch sends what was left and offers the take
- * ({@link pendingLiveTake}). The Mac side: `src/lib/voice/longTake.ts`.
+ * ({@link pendingLiveTakes}). The Mac side: `src/lib/voice/longTake.ts`.
  */
 
 export const LIVE_CHUNK_MS = 4000;
@@ -42,14 +42,47 @@ export interface LiveTakeStatus {
 /** The take this phone left unfinished (a reload, the app killed), as localStorage holds it. */
 export interface PendingLiveTake { ref: string; vault: string | null; conv: string | null; at: number }
 
-export function pendingLiveTake(): PendingLiveTake | null {
+/** Every take this phone left unfinished, oldest first. One record per take, by its ref: a new
+ *  take never overwrites an older one still waiting, and each take removes only its own record
+ *  (review r1: a single slot lost the older take for good). An earlier single record is read as
+ *  a list of one. */
+export function pendingLiveTakes(): PendingLiveTake[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null') as PendingLiveTake | null;
-    return raw && typeof raw.ref === 'string' && /^vt_[0-9a-f]{32}$/.test(raw.ref) ? raw : null;
-  } catch { return null; }
+    const raw = JSON.parse(localStorage.getItem(LS_KEY) || '[]') as unknown;
+    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    return list.filter((p): p is PendingLiveTake =>
+      !!p && typeof (p as PendingLiveTake).ref === 'string' && /^vt_[0-9a-f]{32}$/.test((p as PendingLiveTake).ref));
+  } catch { return []; }
 }
-function rememberLive(p: PendingLiveTake | null): void {
-  try { if (p) localStorage.setItem(LS_KEY, JSON.stringify(p)); else localStorage.removeItem(LS_KEY); } catch { /* private mode */ }
+function writeLive(list: PendingLiveTake[]): void {
+  try { if (list.length) localStorage.setItem(LS_KEY, JSON.stringify(list)); else localStorage.removeItem(LS_KEY); } catch { /* private mode */ }
+}
+function rememberLive(p: PendingLiveTake): void {
+  writeLive([...pendingLiveTakes().filter((q) => q.ref !== p.ref), p]);
+}
+function forgetLive(ref: string | null): void {
+  if (ref) writeLive(pendingLiveTakes().filter((q) => q.ref !== ref));
+}
+
+/** The takes a page has adopted to offer: exactly one composer offers a take (review r1: every
+ *  mounted chat offered the same take, so it could go twice or into the wrong chat). */
+const claimed = new Set<string>();
+/** Claim a pending take for one composer; false when another already holds it. */
+export function claimLiveTake(ref: string): boolean {
+  if (claimed.has(ref)) return false;
+  claimed.add(ref);
+  return true;
+}
+export function releaseLiveTake(ref: string): void { claimed.delete(ref); }
+
+/**
+ * The unfinished take a composer of chat `conv` in `vault` offers: its own chat's newest one
+ * nobody here has claimed yet. A take recorded before its chat had an id (`conv` null) belongs to
+ * whichever composer of the vault claims it first, never to two.
+ */
+export function pendingLiveTakeFor(vault: string | null, conv: string | null): PendingLiveTake | null {
+  const mine = pendingLiveTakes().filter((p) => p.vault === vault && !claimed.has(p.ref) && (p.conv === conv || p.conv === null));
+  return [...mine].reverse().find((p) => p.conv === conv && p.conv !== null) ?? mine[mine.length - 1] ?? null;
 }
 
 // ─── The pieces not yet on the Mac, on this phone ────────────────────────────────────────
@@ -142,7 +175,7 @@ export class LiveTakeUpload {
   get queuedBytes(): number { return this.queued; }
 
   /** Stop every loop without throwing anything away: the take stays on the Mac and its unsent
-   *  pieces on the phone, for the next launch ({@link pendingLiveTake}). */
+   *  pieces on the phone, for the next launch ({@link pendingLiveTakes}). */
   halt(): void { this.halted = true; this.closed = true; this.wake?.(); }
 
   /** What the Mac holds of this take; 'gone' when it no longer knows it, null when unreachable. */
@@ -150,7 +183,7 @@ export class LiveTakeUpload {
     if (!this.ref) return null;
     try {
       const res = await this.f(`/api/agent/voice/take/${this.ref}`, { headers: headers(this.o.vault) });
-      if (res.status === 404) { rememberLive(null); return 'gone'; }
+      if (res.status === 404) { forgetLive(this.ref); return 'gone'; }
       return res.ok ? await res.json() as LiveTakeStatus : null;
     } catch { return null; }
   }
@@ -181,6 +214,8 @@ export class LiveTakeUpload {
           if (res.ok && typeof body.ref === 'string') {
             this.ref = body.ref;
             rememberLive({ ref: body.ref, vault: this.o.vault, conv: this.o.conv, at: Date.now() });
+            // This page records it: never offered here as an unfinished take of another chat.
+            claimed.add(body.ref);
             // Pieces recorded before the ref existed are on the phone from now on too.
             for (const p of this.pieces) void savePiece(body.ref, p.at, p.data);
             return body.ref;
@@ -269,7 +304,7 @@ export class LiveTakeUpload {
         const res = n === 1
           ? await this.f(`/api/agent/voice/take/${ref}/finish`, { method: 'POST', headers: headers(this.o.vault) })
           : await this.f(`/api/agent/voice/take/${ref}`, { headers: headers(this.o.vault) });
-        if (res.status === 404) { rememberLive(null); return null; }
+        if (res.status === 404) { forgetLive(ref); return null; }
         if (res.ok) {
           status = await res.json() as LiveTakeStatus;
           onProgress?.(status);
@@ -278,7 +313,7 @@ export class LiveTakeUpload {
       } catch { /* offline: the Mac goes on transcribing; ask again */ }
       await this.sleep(n === 1 ? 1000 : 2000);
     }
-    rememberLive(null);
+    forgetLive(ref);
     return status;
   }
 
@@ -287,7 +322,7 @@ export class LiveTakeUpload {
     this.closed = true;
     this.wake?.();
     const ref = this.ref ?? (this.opening ? await this.opening : null);
-    rememberLive(null);
+    forgetLive(ref);
     for (const p of this.pieces) if (ref) void dropPiece(ref, p.at);
     this.pieces = [];
     if (!ref) return;
