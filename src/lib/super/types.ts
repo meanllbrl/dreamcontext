@@ -902,6 +902,11 @@ export interface SuperChild {
   origin?: string;
   /** A member Super's child: whose work it does (`delegate --for`, else the issuing turn's). */
   workOrigin?: SuperWorkOrigin;
+  /** Main Super promised a member this child's result (`super team answer <item> --after <child>`,
+   *  uye-bekleme-haber, owner 2026-12-05: Micheal waited 1-2 h on a promise kept only in text).
+   *  When its done, stuck or gone event reaches main, the server writes the child's last reply
+   *  into the member's queue as a `reply` on `request` itself, then drops this. */
+  reportTo?: ChildReportTo;
   /** The push, PR or deploy his own message named that this child was told it may run
    *  (`delegate --outward`, outward.ts); a `--succeeds` successor carries it on. */
   outward?: OutwardGrant;
@@ -1168,6 +1173,12 @@ export interface SuperQueueItem {
   /** A `reply` that tells the member the Super Agent cancelled its request (`super team cancel`):
    *  stop its work; the request is closed, nothing more to report. */
   cancels?: true;
+  /** A `reply` about main's own child (uye-bekleme-haber): `after` = the answer linked a child
+   *  whose result comes later by itself (end the turn, record nothing); `result` = that child
+   *  ended and `text` is its last reply; `partial` = its turn ended with background work still running, so more comes and the request still waits on main. A `request`: `awaitsMain` = epoch ms since main's
+   *  linked child works on its part; the member's turn ending meanwhile is no stall. */
+  promise?: 'after' | 'result' | 'partial';
+  awaitsMain?: number;
   /** Whose work this item is about (plan-r10 1, owner `wnfvtj`): absent = the owner's (as today). */
   workOrigin?: SuperWorkOrigin;
   /** A team item whose Super could not be started was told to the owner once: never again. */
@@ -1521,6 +1532,9 @@ export const MEMBER_SUPER_PREFIX = 'm:';
  * `request` item, `main:<itemId>`). `main:*` work is between the member and main only.
  */
 export type SuperWorkOrigin = 'owner' | 'routine' | `main:${string}`;
+/** Whose job main's child reports to (`SuperChild.reportTo`): the member, its request item (in the
+ *  member's queue) and main's team job of it. */
+export interface ChildReportTo { member: string; request: string; team: string; at: number }
 /** `main:` takes any queue item id (QUEUE_ID_RE's shape): a stricter pattern would let the sanitizer
  *  drop a real main origin, and an item with no origin is the OWNER's (it would be announced). */
 export const WORK_ORIGIN_RE = /^(owner|routine|main:[a-z0-9-]{1,40})$/;

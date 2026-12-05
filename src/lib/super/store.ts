@@ -360,6 +360,13 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     if (typeof c.origin === 'string' && MSG_REF_RE.test(c.origin)) child.origin = c.origin;
     const wo = parseWorkOrigin(c.workOrigin);
     if (wo) child.workOrigin = wo;
+    // Main's promise of this child's result to a member (uye-bekleme-haber): whole or dropped.
+    const rt = c.reportTo;
+    if (isRecord(rt) && typeof rt.member === 'string' && okMember(rt.member)
+      && typeof rt.request === 'string' && QUEUE_ID_RE.test(rt.request) && typeof rt.team === 'string' && TEAM_JOB_ID_RE.test(rt.team)
+      && finite(rt.at) !== undefined && (rt.at as number) >= 0) {
+      child.reportTo = { member: rt.member, request: rt.request, team: rt.team, at: rt.at as number };
+    }
     const outward = sanitizeOutward(c.outward);
     if (outward) child.outward = outward;
     const cctx = sanitizeJobContext(c.context);
@@ -625,6 +632,8 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(q.kind === 'owner' && q.ofTurn === true && isRecord(q.wait) && q.wait.kind === 'stalled' ? { ofTurn: true as const } : {}),
       ...(answers ? { answers } : {}),
       ...(isReply && q.cancels === true ? { cancels: true as const } : {}),
+      ...(isReply && (q.promise === 'after' || q.promise === 'result' || q.promise === 'partial') ? { promise: q.promise } : {}),
+      ...(isRequest && q.state !== 'done' && finite(q.awaitsMain) !== undefined && (q.awaitsMain as number) >= 0 ? { awaitsMain: q.awaitsMain as number } : {}),
       ...(workOrigin ? { workOrigin } : {}),
       ...(q.wakeTold === true && (isRequest || isReply || !!team) ? { wakeTold: true as const } : {}),
       ...(owedAt !== undefined && owedAt >= 0 ? { owedAt } : {}),

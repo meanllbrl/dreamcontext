@@ -5056,6 +5056,9 @@
       "args": [
         "<item>",
         "<text>"
+      ],
+      "valueFlags": [
+        "--after"
       ]
     },
     {

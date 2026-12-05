@@ -47,3 +47,4 @@
 # 0.41.13 cut: super-rutin's `super schedule` section; measured 27,585)
 44200 guide
 200 guide/hiz-cakisma # the integrator's test is `builder test --merge <base>..HEAD`: the merges' own files and the cut's own commits (measured 44,353)
+100 guide/uye-bekleme-haber # a promised child result takes team answer --after (2026-12-05, measured 44,249 alone)
