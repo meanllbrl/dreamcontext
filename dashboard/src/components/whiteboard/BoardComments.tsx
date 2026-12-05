@@ -36,9 +36,16 @@ interface Props {
   ask?: { n: number; elementId?: string } | null;
   /** The board editor's runner: the comments can go to an agent. Absent: no bar. */
   agent?: CommentsAskHost;
+  /** The board card's right column (direction A): the panel docks there and pushes the board.
+   *  Undefined (a board narrower than 900 px, the chat's panel): it floats over the board. */
+  dock?: HTMLElement | null;
+  /** Told when the docked column opens or closes (the page sizes the column's slot). */
+  onPanel?: (open: boolean) => void;
+  /** The Super window holds the right edge: the column steps away until it closes. */
+  suspended?: boolean;
 }
 
-export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask, agent }: Props) {
+export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask, agent, dock, onPanel, suspended }: Props) {
   const tx = useWbText();
   const { locale } = useI18n();
   const host = useWhiteboardHost();
@@ -58,7 +65,11 @@ export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask, agent 
       locale={locale}
       toast={host.toast}
       wheelBoard={host.wheelBoard}
-      agentAsk={agent ? <CommentsAskBar host={agent} comments={comments} loaded={loaded} fresh={fresh} tx={tx} /> : undefined}
+      agentAsk={agent ? <CommentsAskBar host={agent} comments={comments} loaded={loaded} fresh={fresh} tx={tx} line={!phone} /> : undefined}
+      owner
+      dock={phone ? undefined : dock}
+      onPanel={onPanel}
+      suspended={suspended}
     />
   );
 }
@@ -95,12 +106,14 @@ function refusalKey(target: AskTarget, reason: AskRefusal): string {
  * "✦ Send 11 to Super ▾" (tahta-yorum-ajana): the waiting comments, by id, to the Super or an AI
  * Team member in one message; the button follows the comments track until each is answered.
  */
-function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
+function CommentsAskBar({ host, comments, loaded, fresh, tx, line = false }: {
   host: CommentsAskHost;
   comments: readonly BoardComment[];
   loaded: boolean;
   fresh: () => Promise<BoardComment[]>;
   tx: (key: string, fallback: string) => string;
+  /** The desktop column's one status slot (direction A): a quiet line, or the Send button alone. */
+  line?: boolean;
 }) {
   const presence = useSuperPresence(host.bus);
   const membersOn = !!presence?.membersOn;
@@ -179,6 +192,29 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
   const openChat = (tg: AskTarget) => (tg.kind === 'super' ? openSuperFromPage(host.bus) : showMemberFromPage(host.bus, tg.slug));
 
   if (state.kind === 'none') return null;
+  if (line && state.kind === 'working') {
+    const total = track?.ids.length ?? state.left;
+    return (
+      <div className="wbc-status" role="status" data-testid="wb-comments-ask" data-state="working">
+        <span className="wbc-cask-spin" aria-hidden />
+        <span className="wbc-status-text" data-testid="wb-comments-ask-status">
+          {fill(tx('board.comments.answeringLine', '{name} is answering · {done} of {n} replied'), { name: nameOf(state.target), done: Math.max(0, total - state.left), n: total })}
+        </span>
+        <button type="button" className="wbc-cask-link" data-testid="wb-comments-open-chat" onClick={() => openChat(state.target)}>
+          {tx('board.comments.openChatShort', 'Open chat')}
+        </button>
+      </div>
+    );
+  }
+  if (line && state.kind === 'all-answered') {
+    return (
+      <div className="wbc-status" role="status" data-testid="wb-comments-ask" data-state="all-answered">
+        <span className="wbc-status-check" aria-hidden><CheckIcon /></span>
+        <span className="wbc-status-text" data-testid="wb-comments-ask-status">{fill(tx('board.comments.allAnswered', 'All {n} answered'), { n: state.n })}</span>
+        <span className="wbc-status-side">{tx('board.comments.waitsAgain', 'New reply? It waits again')}</span>
+      </div>
+    );
+  }
   if (state.kind === 'working') {
     const nm = nameOf(state.target);
     return (
@@ -208,11 +244,11 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
   }
   const n = waiting.length;
   const busy = state.kind === 'busy';
-  const label = busy
+  const label = busy && !line
     ? fill(tx('board.comments.busy', '{name} is busy'), { name: nameOf(target) })
     : fill(tx('board.comments.send', 'Send {n} to {name}'), { n, name: nameOf(target) });
   return (
-    <div className="wbc-cask" ref={wrap} data-testid="wb-comments-ask" data-state={state.kind}>
+    <div className={line ? 'wbc-cask wbc-cask--slot' : 'wbc-cask'} ref={wrap} data-testid="wb-comments-ask" data-state={state.kind}>
       {state.kind === 'refused' && (
         <p className="wbc-cask-note wbc-cask-note--bad" role="alert" data-testid="wb-comments-ask-refused">
           {fill(tx(refusalKey(state.target, state.reason), 'Nothing was sent.'), { name: nameOf(state.target) })}
@@ -226,7 +262,7 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
           disabled={busy || host.sending}
           onClick={() => void send()}
         >
-          {!busy && <span aria-hidden>✦</span>}
+          {(!busy || line) && <span aria-hidden>✦</span>}
           {label}
         </button>
         <button
@@ -288,7 +324,10 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
           })}
         </div>
       )}
-      {state.kind !== 'refused' && (
+      {line && busy && (
+        <p className="wbc-cask-note">{fill(tx('board.comments.busyLine', '{name} is busy, send when it is free'), { name: nameOf(target) })}</p>
+      )}
+      {!line && state.kind !== 'refused' && (
         <p className="wbc-cask-note">
           {busy
             ? fill(tx('board.comments.noteBusy', '{name} is in the middle of something. Send when it is free.'), { name: nameOf(target) })

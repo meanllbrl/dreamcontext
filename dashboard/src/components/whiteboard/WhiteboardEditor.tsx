@@ -96,6 +96,9 @@ interface EditorProps {
 /** Below this canvas width the tools go to a second row under the name and Share (Tur 1:
  *  nothing in the top strip overlaps). */
 const TWO_ROW_CANVAS_PX = 1100;
+/** The comments column (direction A): its width, and the board below which it floats instead. */
+const COMMENTS_COLUMN_PX = 344;
+const COMMENTS_MIN_BOARD_PX = 400;
 
 // ── one board, full-bleed ────────────────────────────────────────────────────────────────────
 
@@ -124,6 +127,16 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   // in Excalidraw's top row both read it.
   const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
   const canvasBox = useCanvasBox(canvasEl);
+  // The comments column (direction A): a slot beside the canvas that pushes it while open; the
+  // board keeps at least 400 px (a narrow window still gets a fixed place, so nothing overlaps),
+  // else the panel floats over it as before.
+  const [commentsDockEl, setCommentsDockEl] = useState<HTMLDivElement | null>(null);
+  const [commentsDocked, setCommentsDocked] = useState(false);
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const bodyBox = useCanvasBox(bodyEl);
+  const commentsRoom = !compact && !!bodyBox && bodyBox.width >= COMMENTS_MIN_BOARD_PX + COMMENTS_COLUMN_PX;
+  useRightColumn(commentsRoom && commentsDocked ? commentsDockEl : null);
+  useToolbarFit(canvasEl, canvasBox?.width ?? 0, commentsRoom && commentsDocked);
   // The save state and the Sync button ride Excalidraw's top-right row while it fits the
   // canvas, else their own corner group under it (useTopRowFit decides, and re-measures on every
   // width change of the row or its controls).
@@ -252,12 +265,12 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
       )}
       {exportNote && <div className="wbp-banner wbp-banner--quiet" role="status">{exportNote.text}</div>}
       {goneNote && <div className="wbp-banner wbp-banner--quiet" role="status">{goneNote}</div>}
-      <div className="wbp-body">
+      <div className="wbp-body" ref={setBodyEl}>
         {/* Pages open in a panel on the board's right; the board stays in view on its left. */}
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries} themeFrom={themeFrom}
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} commentsDock={commentsRoom ? commentsDockEl : undefined} onCommentsPanel={setCommentsDocked} commentsSuspended={!!presence?.dockOpen} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries} themeFrom={themeFrom}
                 trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
                 overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
               />
@@ -297,13 +310,62 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 runner={runner}
                 chatConv={compact ? chatConv : undefined}
                 ownWindow={ownWindow}
+                besideColumn={commentsRoom && commentsDocked && !presence?.dockOpen}
               />
             )}
           </div>
+          {commentsRoom && <div className={`wbp-comments-col${commentsDocked ? ' wbp-comments-col--on' : ''}`} ref={setCommentsDockEl} data-testid="wbp-comments-col" />}
         </PagePopupProvider>
       </div>
     </div>
   );
+}
+
+/**
+ * The comments column narrows the board: Excalidraw's toolbar (a fixed ~650 px) would run past
+ * the board's edges and under the column. While the column is open it is scaled down to fit the
+ * board (`--wbp-tool-zoom`), tools and their menus intact; closed, it is its own size again.
+ */
+function useToolbarFit(canvas: HTMLElement | null, width: number, on: boolean) {
+  useLayoutEffect(() => {
+    if (!canvas) return undefined;
+    const fit = () => {
+      const bar = canvas.querySelector<HTMLElement>('.App-toolbar');
+      if (!on || !bar || width <= 0) { canvas.style.removeProperty('--wbp-tool-zoom'); return; }
+      const zoom = parseFloat(getComputedStyle(bar).zoom || '1') || 1;
+      const natural = bar.getBoundingClientRect().width / zoom;
+      const scale = natural > 0 ? Math.min(1, (width - 24) / natural) : 1;
+      if (scale < 1) canvas.style.setProperty('--wbp-tool-zoom', scale.toFixed(3));
+      else canvas.style.removeProperty('--wbp-tool-zoom');
+    };
+    fit();
+    // The toolbar mounts with the lazy canvas: read again once it is there.
+    const id = window.setTimeout(fit, 600);
+    return () => { window.clearTimeout(id); canvas.style.removeProperty('--wbp-tool-zoom'); };
+  }, [canvas, width, on]);
+}
+
+/**
+ * While the comments column is open, the page says how much of the window's right side it takes
+ * (`--dc-right-column`, px from the viewport's right edge to the column's left): the floating
+ * Super pill keeps 16 px left of it, as it keeps above `--dc-bottom-strip`.
+ */
+function useRightColumn(el: HTMLElement | null) {
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!el) { root.style.removeProperty('--dc-right-column'); return undefined; }
+    const read = () => {
+      const r = el.getBoundingClientRect();
+      const taken = r.width > 0 ? Math.max(0, Math.round(window.innerWidth - r.left)) : 0;
+      if (taken > 0) root.style.setProperty('--dc-right-column', `${taken}px`);
+      else root.style.removeProperty('--dc-right-column');
+    };
+    read();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+    ro?.observe(el);
+    window.addEventListener('resize', read);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', read); root.style.removeProperty('--dc-right-column'); };
+  }, [el]);
 }
 
 /**

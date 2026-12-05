@@ -71,6 +71,12 @@ export interface CommentsLayerProps {
   /** The owner's board only (tahta-yorum-ajana G2): the "Send N to <agent>" bar over the open list,
    *  and an agent's answer marked on its row and pin. A live link's guest page never passes it. */
   agentAsk?: ReactNode;
+  /** The owner's board on a desktop (direction A, tahta-yorum-sutun): the column reads as a list
+   *  with each comment's last reply threaded under it, an eye in its head for the pins and one
+   *  status slot (`agentAsk`). Docked it pushes the board; with no dock it floats as before. */
+  owner?: boolean;
+  /** Something else holds the right edge (the Super window): the panel steps away and comes back. */
+  suspended?: boolean;
 }
 
 /** An open thread whose last word is an agent's: that reply (its row says so, its pin is green). */
@@ -89,9 +95,10 @@ type Draft = CommentPlace & { text: string };
 
 export function CommentsLayer({
   slug, comments, add, act, api, wrapRef, toolSlot, phone, ask, panelAsk = 0, badge = true, canDelete = true, maxText = 4000, tx, locale, toast, wheelBoard,
-  handTool = false, dock, onPanel, panelCloseAsk = 0, threadScrim = true, startThread = false, agentAsk,
+  handTool = false, dock, onPanel, panelCloseAsk = 0, threadScrim = true, startThread = false, agentAsk, owner = false, suspended = false,
 }: CommentsLayerProps) {
   const marksAnswers = agentAsk !== undefined;
+  const column = owner && !phone;
   const host = { toast, wheelBoard };
   const [mode, setMode] = useState(false);
   const [panel, setPanel] = useState(false);
@@ -190,10 +197,10 @@ export function CommentsLayer({
   useEffect(() => { if (panelAsk) { setPanel(true); if (phone) setOpenId(null); } }, [panelAsk]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (panelCloseAsk) setPanel(false); }, [panelCloseAsk]);
   const docked = dock !== undefined && !phone;
-  const panelShown = panel && (!docked || !!dock);
+  const panelShown = panel && !suspended && (!docked || !!dock);
   const onPanelRef = useRef(onPanel);
   onPanelRef.current = onPanel;
-  useEffect(() => { onPanelRef.current?.(panel && docked); }, [panel, docked]);
+  useEffect(() => { onPanelRef.current?.(panel && !suspended && docked); }, [panel, suspended, docked]);
   // A phone opens the first open thread once per board, as soon as there is one.
   const started = useRef('');
   useEffect(() => {
@@ -222,7 +229,8 @@ export function CommentsLayer({
       if (e.key === 'Escape') {
         if (draft) { setDraft(null); e.stopPropagation(); return; }
         if (openId) { setOpenId(null); e.stopPropagation(); return; }
-        if (mode || panel) { setMode(false); setPanel(false); e.stopPropagation(); }
+        // Suspended (the Super window holds the right edge): Esc leaves the hidden column for its return.
+        if (mode || (panel && !suspended)) { setMode(false); if (!suspended) setPanel(false); e.stopPropagation(); }
         return;
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -235,7 +243,7 @@ export function CommentsLayer({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [draft, openId, mode, panel, press, wrapRef]);
+  }, [draft, openId, mode, panel, suspended, press, wrapRef]);
 
   // ── leaving a comment ──
   const onBoardClick = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -335,8 +343,9 @@ export function CommentsLayer({
     toolSlot,
   );
 
-  // The docked column has no "Show comments on the board" switch: its pins always show.
-  const pins = (shown || docked) && view && comments.map((c) => {
+  // The guest's docked column has no "Show comments on the board" switch: its pins always show.
+  // The owner's column has the eye in its head instead.
+  const pins = (shown || (docked && !owner)) && view && comments.map((c) => {
     const at = screenOf(c);
     if (!at || at.left < -40 || at.top < -40 || at.left > size.w + 40 || at.top > size.h + 40) return null;
     const n = numbers.get(c.id) ?? 0;
@@ -423,7 +432,30 @@ export function CommentsLayer({
           {open.length > 0 && <span>{open.length}</span>}
         </button>
       )}
-      {panelShown && docked && dock && createPortal(
+      {panelShown && column && (() => {
+        const body = (
+          <OwnerColumn
+            tab={tab}
+            setTab={setTab}
+            open={open}
+            resolved={resolved}
+            numbers={numbers}
+            openId={openId}
+            shown={shown}
+            setShown={setShownSaved}
+            status={agentAsk}
+            when={when}
+            tx={tx}
+            onRow={flyTo}
+            onAction={(c, action) => void run(c.id, action)}
+            onClose={() => setPanel(false)}
+          />
+        );
+        return docked && dock
+          ? createPortal(<aside className="wbc-dock wbc-dock--owner" data-testid="wb-comments-panel" onPointerDown={(e) => e.stopPropagation()}>{body}</aside>, dock)
+          : <aside className="wbc-panel wbc-panel--owner" data-testid="wb-comments-panel" onPointerDown={(e) => e.stopPropagation()}>{body}</aside>;
+      })()}
+      {panelShown && docked && dock && !column && createPortal(
         <aside className="wbc-dock" data-testid="wb-comments-panel" onPointerDown={(e) => e.stopPropagation()}>
           <div className="wbc-dock-head">
             <h2 className="wbc-panel-title">{tx('whiteboard.comments.panel', 'Comments')}</h2>
@@ -447,7 +479,7 @@ export function CommentsLayer({
         </aside>,
         dock,
       )}
-      {panelShown && !docked && (
+      {panelShown && !docked && !column && (
         <Panel phone={phone} onClose={() => setPanel(false)}>
           <div className="wbc-panel-head">
             <h2 className="wbc-panel-title">{tx('whiteboard.comments.panel', 'Comments')}</h2>
@@ -567,6 +599,102 @@ function Panel({ phone, onClose, children }: { phone: boolean; onClose: () => vo
   return <aside className="wbc-panel" data-testid="wb-comments-panel" onPointerDown={(e) => e.stopPropagation()}>{children}</aside>;
 }
 
+/**
+ * The owner's comments column (direction A, plan tahta-yorum-paneli): a quiet head (title, the
+ * pins' eye, close), Open | Resolved as underlined tabs with their counts, one status slot, then
+ * every comment newest first with its last reply threaded under it. A row flies the board to its
+ * pin and opens its thread; Resolve, Reply and Reopen sit under the reply.
+ */
+function OwnerColumn({ tab, setTab, open, resolved, numbers, openId, shown, setShown, status, when, tx, onRow, onAction, onClose }: {
+  tab: 'open' | 'resolved';
+  setTab: (t: 'open' | 'resolved') => void;
+  open: readonly BoardComment[];
+  resolved: readonly BoardComment[];
+  numbers: ReadonlyMap<string, number>;
+  openId: string | null;
+  shown: boolean;
+  setShown: (v: boolean) => void;
+  status: ReactNode;
+  when: (at: string) => string;
+  tx: (k: string, f: string) => string;
+  onRow: (c: BoardComment) => void;
+  onAction: (c: BoardComment, action: CommentAction) => void;
+  onClose: () => void;
+}) {
+  const list = [...(tab === 'open' ? open : resolved)].reverse();
+  const pinsLabel = tx('whiteboard.comments.showPins', 'Show pins on the board');
+  return (
+    <>
+      <div className="wbc-col-head">
+        <h2 className="wbc-panel-title">{tx('whiteboard.comments.panel', 'Comments')}</h2>
+        <button type="button" className="wbc-icon-btn wbc-eye" data-testid="wb-comments-show" data-on={shown ? '' : undefined} aria-pressed={shown} title={pinsLabel} aria-label={pinsLabel} onClick={() => setShown(!shown)}>
+          {shown ? <EyeIcon /> : <EyeOffIcon />}
+        </button>
+        <button type="button" className="wbc-icon-btn" data-testid="wb-comments-close" aria-label={tx('whiteboard.comments.close', 'Close')} onClick={onClose}><CloseIcon /></button>
+      </div>
+      <div className="wbc-col-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'open'} data-testid="wb-comments-tab-open" onClick={() => setTab('open')}>{tx('whiteboard.comments.open', 'Open')} <span className="wbc-col-n">{open.length}</span></button>
+        <button type="button" role="tab" aria-selected={tab === 'resolved'} data-testid="wb-comments-tab-resolved" onClick={() => setTab('resolved')}>{tx('whiteboard.comments.resolved', 'Resolved')} <span className="wbc-col-n">{resolved.length}</span></button>
+      </div>
+      {tab === 'open' && status}
+      <div className="wbc-col-list">
+        {list.map((c) => {
+          const done = !!c.resolvedAt;
+          const last = c.replies.length ? c.replies[c.replies.length - 1] : null;
+          const answered = !done && last?.by === 'agent';
+          return (
+            <div key={c.id} className="wbc-orow" data-testid="wb-comment-row" data-active={openId === c.id ? '' : undefined}>
+              <button type="button" className="wbc-orow-main" onClick={() => onRow(c)}>
+                <span className="wbc-row-pin" data-resolved={done ? '' : undefined} data-answered={answered ? '' : undefined}>{done ? <CheckIcon /> : numbers.get(c.id)}</span>
+                <span className="wbc-orow-body">
+                  <span className="wbc-who"><Who m={c} tx={tx} /> <span className="wbc-muted">{when(c.at)}</span></span>
+                  <span className="wbc-orow-text">{c.text}</span>
+                </span>
+              </button>
+              {last && (
+                <div className="wbc-branch" data-testid="wb-comment-reply-preview">
+                  <button type="button" className="wbc-branch-main" onClick={() => onRow(c)}>
+                    <span className="wbc-who">
+                      {last.by === 'agent' ? <span className="wbc-gem" aria-hidden>✦</span> : <SmallAvatar name={last.author} />}
+                      <Who m={last} tx={tx} /> <span className="wbc-muted">{when(last.at)}</span>
+                    </span>
+                    <span className="wbc-orow-text">{last.text}</span>
+                  </button>
+                  <Acts c={c} done={done} tx={tx} onRow={onRow} onAction={onAction} />
+                </div>
+              )}
+              {!last && done && <div className="wbc-branch wbc-branch--bare"><Acts c={c} done tx={tx} onRow={onRow} onAction={onAction} /></div>}
+            </div>
+          );
+        })}
+        {tab === 'open' && open.length === 0 && <p className="wbc-empty">{tx('whiteboard.comments.noneOpen', 'No open comments. Press C and click the board to leave one.')}</p>}
+        {tab === 'resolved' && resolved.length === 0 && <p className="wbc-empty">{tx('whiteboard.comments.resolvedNote', 'Resolved comments stay here. Reopen brings the pin back.')}</p>}
+      </div>
+    </>
+  );
+}
+
+function Acts({ c, done, tx, onRow, onAction }: { c: BoardComment; done: boolean; tx: (k: string, f: string) => string; onRow: (c: BoardComment) => void; onAction: (c: BoardComment, action: CommentAction) => void }) {
+  if (done) {
+    return (
+      <div className="wbc-branch-acts">
+        <button type="button" className="wbc-chip-btn" data-testid="wb-comment-row-reopen" onClick={() => onAction(c, 'reopen')}>{tx('whiteboard.comments.reopen', 'Reopen')}</button>
+      </div>
+    );
+  }
+  return (
+    <div className="wbc-branch-acts">
+      <button type="button" className="wbc-chip-btn" data-testid="wb-comment-row-resolve" onClick={() => onAction(c, 'resolve')}><CheckIcon />{tx('whiteboard.comments.resolve', 'Resolve')}</button>
+      <button type="button" className="wbc-chip-btn" data-testid="wb-comment-row-reply" onClick={() => onRow(c)}><ReplyIcon />{tx('whiteboard.comments.replyAction', 'Reply')}</button>
+    </div>
+  );
+}
+
+function SmallAvatar({ name }: { name: string }) {
+  const letter = [...name.trim()][0]?.toLocaleUpperCase() ?? '?';
+  return <span className="wbc-avatar wbc-avatar--s" style={{ ['--wbc-av' as string]: `var(--ref-slot-${authorSlot(name)})` }} aria-hidden>{letter}</span>;
+}
+
 function Thread({ c, label, when, tx, phone, canDelete, maxText, onAction, onClose }: {
   c: BoardComment;
   label: string;
@@ -660,4 +788,7 @@ function CheckIcon() { return <svg {...svg} width={14} height={14}><path d="m3.5
 function CloseIcon() { return <svg {...svg} width={14} height={14}><path d="m4 4 8 8M12 4l-8 8" /></svg>; }
 function MoreIcon() { return <svg {...svg} width={14} height={14}><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth={2.4} /></svg>; }
 function HandIcon() { return <svg {...svg}><path d="M5.5 8.5V4.25a1 1 0 0 1 2 0V8M7.5 7.5V3a1 1 0 0 1 2 0v4.5M9.5 7.5V3.75a1 1 0 0 1 2 0V8.5M11.5 8V6a1 1 0 0 1 2 0v3.5A4.5 4.5 0 0 1 9 14H8a4.2 4.2 0 0 1-3.2-1.5L2.6 9.8a1 1 0 0 1 1.5-1.3l1.4 1.5" /></svg>; }
+function EyeIcon() { return <svg {...svg} width={18} height={18}><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="2" /></svg>; }
+function EyeOffIcon() { return <svg {...svg} width={18} height={18}><path d="M6.5 3.7A6.6 6.6 0 0 1 8 3.5C12 3.5 14.5 8 14.5 8a11 11 0 0 1-1.6 2.1M4.2 4.9C2.5 6.1 1.5 8 1.5 8S4 12.5 8 12.5c1.2 0 2.3-.4 3.2-1M2 2l12 12" /></svg>; }
+function ReplyIcon() { return <svg {...svg} width={13} height={13}><path d="M6.5 4 3 7.5 6.5 11M3 7.5h6.5a3.5 3.5 0 0 1 3.5 3.5v1" /></svg>; }
 function ArrowUpIcon() { return <svg {...svg} width={14} height={14}><path d="M8 13V3M4 7l4-4 4 4" /></svg>; }

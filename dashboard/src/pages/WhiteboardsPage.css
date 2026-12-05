@@ -427,3 +427,21 @@
   font-size: var(--font-size-2xs);
   font-weight: var(--font-weight-semibold);
 }
+
+/* The comments column (direction A, tahta-yorum-sutun): part of the board card, on the canvas's
+   right, pushing it while open. A 1 px line, no shadow, no corner: a fixed place, not a card. */
+.wbp-comments-col { display: none; }
+.wbp-comments-col--on {
+  display: flex;
+  flex: 0 0 344px;
+  width: 344px;
+  min-height: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-bg-primary);
+}
+.wbp-comments-col--on > .wbc-dock { flex: 1; min-width: 0; }
+/* With the column open the board is narrower: "Library" drops to its icon so the toolbar and
+   Share fit side by side. */
+.wbp-body:has(> .wbp-comments-col--on) .excalidraw .sidebar-trigger__label { display: none; }
+/* The toolbar scaled to the board while the column is open (useToolbarFit). */
+.wbp-canvas .wb-canvas-wrap .App-toolbar { zoom: var(--wbp-tool-zoom, 1); }

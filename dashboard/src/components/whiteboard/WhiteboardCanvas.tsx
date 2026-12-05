@@ -141,6 +141,11 @@ export interface WhiteboardCanvasProps {
   memberMarks?: ReadonlyArray<{ slug: string; name: string; box: [number, number, number, number] }>;
   /** The owner's board: the Comments panel can send its waiting comments to an agent (tahta-yorum-ajana). */
   commentsAsk?: CommentsAskHost;
+  /** The board card's comments column (direction A): undefined floats the panel over the board. */
+  commentsDock?: HTMLElement | null;
+  onCommentsPanel?: (open: boolean) => void;
+  /** The Super window holds the right edge: the comments column steps away. */
+  commentsSuspended?: boolean;
   onMemberMark?: (slug: string) => void;
   /** The empty region the owner dragged out (Decision 12), drawn dashed over the canvas. */
   region?: Region | null;
@@ -194,7 +199,7 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView, onLibraries, themeFrom = null }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, commentsDock, onCommentsPanel, commentsSuspended, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView, onLibraries, themeFrom = null }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
   const phone = useIsMobile();
@@ -802,7 +807,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           </button>,
           toolbarSlot,
         )}
-        <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} agent={commentsAsk} />
+        <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} agent={commentsAsk} dock={commentsDock} onPanel={onCommentsPanel} suspended={commentsSuspended} />
         {view && (quickBox || region) && (
           <RegionOutline
             box={(quickBox ?? region) as Region}
