@@ -1,6 +1,8 @@
 /**
  * The phone's hold-to-record and send (plan pwa-liquid-glass D16, C5, C7):
- *  - the gesture: slide left cancels, slide up locks, letting go sends unless locked;
+ *  - the gesture: slide left cancels, slide up locks, a tap locks, letting go of a hold pauses;
+ *    nothing is sent except by the arrow (the wide card, owner 2026-12-05);
+ *  - the recorder panel's three faces, the preview's waveform and the pause in the hook;
  *  - the composer wires it: release ends the take (the Mac transcribes, the message goes with its
  *    take ref), cancel drops it, a locked take waits for Send; the audio is stored with the chat id
  *    and the message's text; the mic says why it is off while the Mac is away;
@@ -17,13 +19,17 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
   I18nProvider: ({ children }: { children: unknown }) => children,
 }));
 
-const { recGesture, recRelease, REC_CANCEL_PX, REC_LOCK_PX } = await import('../../dashboard/src/components/phone/recGesture.js');
+const { recGesture, recRelease, recClock, REC_CANCEL_PX, REC_LOCK_PX, REC_TAP_MS } = await import('../../dashboard/src/components/phone/recGesture.js');
+const { PhoneRecorder } = await import('../../dashboard/src/components/phone/PhoneRecorder.js');
+const { tapePeaks } = await import('../../dashboard/src/lib/voice/useVoiceCapture.js');
 const { pickByChat } = await import('../../dashboard/src/components/phone/phoneVoiceStore.js');
 const { PhoneVoiceBubble, PhoneBubbleMeta } = await import('../../dashboard/src/components/phone/PhoneVoiceBubble.js');
 
 const composer = readFileSync('dashboard/src/components/sleepy/chat/Composer.tsx', 'utf8');
 const transcript = readFileSync('dashboard/src/components/sleepy/chat/TranscriptItem.tsx', 'utf8');
 const session = readFileSync('dashboard/src/components/sleepy/chatSession.ts', 'utf8');
+const capture = readFileSync('dashboard/src/lib/voice/useVoiceCapture.ts', 'utf8');
+const css = readFileSync('dashboard/src/components/phone/phoneChat.css', 'utf8');
 
 describe('the hold-to-record gesture', () => {
   it('slide left past the line cancels, slide up past the line locks, else it keeps recording', () => {
@@ -34,9 +40,79 @@ describe('the hold-to-record gesture', () => {
     // A finger that went both ways meant to drop it.
     expect(recGesture(-200, -200)).toBe('cancel');
   });
-  it('letting go sends an unlocked take and leaves a locked one waiting for Send', () => {
-    expect(recRelease(false)).toBe('send');
-    expect(recRelease(true)).toBe('wait');
+  it('letting go never sends: a tap locks (hands free), a hold pauses into the preview, a locked take waits', () => {
+    expect(recRelease(false, 120)).toBe('lock');
+    expect(recRelease(false, REC_TAP_MS - 1)).toBe('lock');
+    expect(recRelease(false, REC_TAP_MS)).toBe('pause');
+    expect(recRelease(false, 4000)).toBe('pause');
+    expect(recRelease(true, 50)).toBe('wait');
+    expect(recRelease(true, 4000)).toBe('wait');
+  });
+  it('the clock reads m:ss', () => {
+    expect(recClock(0)).toBe('0:00');
+    expect(recClock(7.9)).toBe('0:07');
+    expect(recClock(115)).toBe('1:55');
+  });
+});
+
+describe('the recorder panel (the wide card, owner 2026-12-05)', () => {
+  const base = { elapsed: 7, maxS: 115, subscribeLevel: () => () => {}, preview: null, onDelete: () => {}, onPause: () => {}, onResume: () => {}, onSend: () => {} };
+  const html = (props: Record<string, unknown>) => renderToStaticMarkup(createElement(PhoneRecorder as never, { ...base, ...props } as never));
+  it('holding: clock, live meter, the lock rail and slide-to-cancel; no send yet', () => {
+    const h = html({ face: 'holding' });
+    expect(h).toContain('data-face="holding"');
+    expect(h).toContain('0:07');
+    expect(h).toContain('pg-rec-lock');
+    expect(h).toContain('phone.chat.slideCancel');
+    expect(h).not.toContain('pg-rec-send');
+  });
+  it('locked: Delete, Pause and Send', () => {
+    const h = html({ face: 'locked' });
+    expect(h).toContain('data-testid="pg-rec-cancel"');
+    expect(h).toContain('data-testid="pg-rec-pause"');
+    expect(h).toContain('data-testid="pg-rec-send"');
+    expect(h).not.toContain('pg-rec-lock');
+  });
+  it('paused: the preview plays the tape over its real waveform, Record more, Delete, Send', () => {
+    const preview = { blob: new Blob([new Uint8Array(4)]), ms: 12000, peaks: [0.2, 1, 0.5] };
+    const h = html({ face: 'paused', preview, elapsed: 12 });
+    expect(h).toContain('data-testid="pg-rec-play"');
+    expect(h).toContain('data-testid="pg-rec-more"');
+    expect(h).toContain('0:00 / 0:12');
+    expect((h.match(/<i style="height:/g) ?? []).length).toBe(3);
+  });
+  it('the clock warns ten seconds before the cap; at the cap Record more gives way to the reason', () => {
+    expect(html({ face: 'locked', elapsed: 105 })).toContain('data-warn=""');
+    expect(html({ face: 'locked', elapsed: 104 })).not.toContain('data-warn=""');
+    const capped = html({ face: 'paused', elapsed: 115 });
+    expect(capped).toContain('data-testid="pg-rec-cap"');
+    expect(capped).not.toContain('pg-rec-more');
+  });
+  it('text in the recorder and the Stop pill uses the ink tokens (4.5:1 in light), never the swatch', () => {
+    expect(css).toMatch(/\.pg-rec-time\[data-warn\] \{ color: var\(--color-warning-ink\); \}/);
+    expect(css).toMatch(/\.chat-cmp-send\.is-stop \{[^}]*color: var\(--color-error-ink\);/);
+    expect(css).toMatch(/\.chat-cmp-mic \{ touch-action: none; \}/);
+  });
+});
+
+describe('the take can pause and be heard before it goes', () => {
+  it('the tape\'s waveform: one bar per slice, its RMS against full scale, clamped', () => {
+    const loud = new Float32Array(100).fill(0.5);
+    const quiet = new Float32Array(100).fill(0.014);
+    const peaks = tapePeaks([loud, quiet], 2);
+    expect(peaks).toHaveLength(2);
+    expect(peaks[0]).toBe(1);
+    expect(peaks[1]).toBeCloseTo(0.1, 5);
+    expect(tapePeaks([], 4)).toEqual([]);
+  });
+  it('the hook pauses (no frames, no clock), resumes onto the same tape, and the phone holds a take at its cap', () => {
+    expect(capture).toMatch(/const pause = useCallback\(\(\) => \{\s*if \(phaseRef\.current !== 'recording' \|\| nativeTakeRef\.current \|\| pausedAtRef\.current\) return;\s*capturingRef\.current = false;/);
+    expect(capture).toMatch(/if \(atMaxRef\.current === 'pause'\) pauseRef\.current\(\);/);
+    expect(composer).toMatch(/atMax: glass \? 'pause' as const : 'stop' as const/);
+  });
+  it('the composer: a hold let go pauses, Stop is a labelled pill on the phone', () => {
+    expect(composer).toMatch(/if \(voice\.state === 'recording'\) voice\.pause\(\);\s*else pausePendingRef\.current = true;/);
+    expect(composer).toMatch(/\{glass && <span className="pg-stop-label">\{t\('phone\.chat\.stop'\)\}<\/span>\}/);
   });
 });
 
@@ -49,7 +125,7 @@ describe('the composer wiring', () => {
     expect(composer).toMatch(/if \(move === 'cancel'\) \{ setGlassRec\(null\); voice\.cancel\(\); return; \}/);
   });
   it('locked: Cancel drops the take, Send ends it (the Mac turns it into the message)', () => {
-    expect(composer).toMatch(/const glassCancel = useCallback\(\(\) => \{ setGlassRec\(null\); voice\.cancel\(\); \}/);
+    expect(composer).toMatch(/const glassCancel = useCallback\(\(\) => \{ pausePendingRef\.current = false; setGlassRec\(null\); voice\.cancel\(\); \}/);
     expect(composer).toMatch(/const glassLockedSend = useCallback\(\(\) => \{ setGlassRec\(null\); endTake\(\); \}/);
   });
   it('the take goes with its ref, and its audio is stored with the chat id and the sent text', () => {
