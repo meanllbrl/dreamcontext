@@ -62,7 +62,7 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
  * version fails there, and it pins this map to `CHAT_MODE_ROWS[].version` on the client.
  */
 export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> = {
-  basic: '1.0', plan: '2.3', develop: '1.9', train: '0.1',
+  basic: '1.0', plan: '2.4', develop: '1.9', train: '0.1',
 };
 
 /**
@@ -145,6 +145,14 @@ export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[num
  * brief does not make a call his, and a screen rides on the card as a preview, never a path
  * (the path half is also mechanical: `card-standalone.ts`, kind `file`).
  *
+ * 2026-12-05 (slowness audit fix #7, owner: "işler dalgalara bölünüp ... çok daha hızlı
+ * bitebilir miydi?"): 93 plans since 12 Nov ran 417 review rounds, up to 12, and 38% of them came
+ * after the 3rd; big jobs handed off to a fresh session 26 times and 241 maps were "one session,
+ * in order". So a plan gets 3 review rounds, then the planner settles what is open itself
+ * (`plan settle`, lib/plan-ledger.ts PLAN_BUDGET_BASE; no owner card), and big work is split
+ * up front into child jobs one session each can finish, UI / server / lib / CLI apart, the
+ * parallel ones named. The 8-round owner stop card is retired; the class stop stays his after Devam.
+ *
  * The dispatch depends on `SUBAGENT_DISPATCH_AUTHORIZATION` (cli/commands/hook.ts) naming
  * this mode: Claude Code appends "Do not call the AgentTool unless the user requested it" to
  * every Opus 5 system prompt, and that outranks a system-prompt append like this one. Without
@@ -189,7 +197,8 @@ You are planning, not building. Do not edit code in this session.
    **As few waves as the dependencies allow; a wave is a level, not a step:** each wave after W1
    names the waves it waits for (\`after W1\`), or it merges back; names a contract pins count
    against the wave that pins them, and waves of one level run at once.
-   Criteria sharing a file share a lane, never a new wave.
+   Criteria sharing a file share a lane, never a new wave. **Big work: child jobs** one
+   session each finishes (UI, server, lib, CLI apart), the parallel ones named.
    Tests ride in their code's lane; verify scripts and docs join the earliest wave that fits,
    never a closing wave of their own. Mark each contract or hot-path wave REVIEWED, and list
    tests that read changed files by path as "also run".
@@ -219,10 +228,10 @@ You are planning, not building. Do not edit code in this session.
    verdict and its blocking findings. No \`goal-plan-reviewer\` in this project? Use
    general-purpose agents with the same mandates.
 5. **Follow \`dreamcontext plan status <plan>\`**: it computes the ONE next action. To revise,
-   fix each finding's CLASS (sweep every place the invariant applies, fix it at one layer,
-   verify a reviewer's suggestion against the code), then **rewrite the plan whole** and
+   fix each finding's CLASS (its recipe prints there), then **rewrite the plan whole** and
    replace \`## Changes in this revision\`. A Minor never costs a round: Build notes. Rounds:
-   8 per plan, never reset. A **stop card** is the owner's: ask it as an owner card (Daralt,
+   3 per plan, never reset; then it says **settle**: decide what is open yourself, then
+   \`dreamcontext plan settle <plan>\`, no owner card, no fourth round. A **stop card** is the owner's: ask it as an owner card (Daralt,
    Böl, Devam), record his pick with \`plan decide\`, never quietly proceed past one. Price an
    owner addition first (a new trust boundary or outbound surface?): a done plan builds and
    the addition gets a new plan; otherwise \`plan decide add\`. A refused \`plan link\`

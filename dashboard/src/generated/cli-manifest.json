@@ -3899,7 +3899,7 @@
     },
     {
       "path": "plan",
-      "desc": "Plan review loop: ledger, packet, stops and the gate into Develop (open/packet/record/status/decide/merge-class/link)",
+      "desc": "Plan review loop: ledger, packet, stops and the gate into Develop (open/packet/record/status/settle/decide/merge-class/link)",
       "args": [],
       "group": true
     },
@@ -3965,6 +3965,13 @@
         "--lens",
         "--file",
         "--note"
+      ]
+    },
+    {
+      "path": "plan settle",
+      "desc": "At the round ceiling: end the review loop on the planner's written decisions (## Settled after review in plan.md)",
+      "args": [
+        "<plan>"
       ]
     },
     {

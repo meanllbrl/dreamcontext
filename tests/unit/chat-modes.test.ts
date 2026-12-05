@@ -293,7 +293,11 @@ describe('modeBriefing', () => {
     expect(brief).toMatch(/fix each finding's CLASS/);
     expect(brief).toMatch(/\*\*rewrite the plan whole\*\*/);
     expect(brief).toMatch(/A Minor never costs a round/);
-    expect(brief).toMatch(/8 per plan, never reset/);
+    // 2026-12-05 (slowness audit fix #7): 3 rounds, then the planner settles; no owner card for it.
+    expect(brief).toMatch(/3 per plan, never reset; then it says \*\*settle\*\*: decide what is open yourself/);
+    expect(brief).toContain('dreamcontext plan settle <plan>`, no owner card, no fourth round');
+    expect(brief).not.toMatch(/8 per plan/);
+    expect(brief).toMatch(/\*\*Big work: child jobs\*\* one\s+session each finishes \(UI, server, lib, CLI apart\), the parallel ones named/);
     expect(brief).toMatch(/A \*\*stop card\*\* is the owner's: ask it as an owner card/);
     expect(brief).toMatch(/never quietly proceed past one/i);
     expect(brief).not.toMatch(/no round\s+cap/);

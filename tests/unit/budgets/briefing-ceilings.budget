@@ -138,3 +138,4 @@
 # long-timeout list; +850 (2026-10-17): know it yourself — answer from `assistant
 # recall`/`read`/`index` across every brain, delegate only what no brain holds and every action
 37300 super
+150 plan/hiz-plan-turu # audit fix #7: 3 review rounds then the planner settles, big work as child jobs (2026-12-05)

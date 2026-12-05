@@ -61,6 +61,24 @@ export const PLAN_REVISION_RECIPE = `## Revise by class, not by finding
 7. Replace \`## Changes in this revision\` with what changed and why (and any \`redesign:\` or
    \`split:\` line the status asks for). Minors go to Build notes, never into reviewed text.`;
 
+/**
+ * What `plan status` prints at the round ceiling (slowness audit fix #7, 2026-12-05): the
+ * planner decides what three rounds left open, writes each decision down, and goes. No owner
+ * card: a call the planner can make is never his (rule 4wvu6qn4sl).
+ */
+export const PLAN_SETTLE_RECIPE = `## Settle at the round ceiling: decide, write it down, go
+
+1. For each open id (Majors only: an open Critical stops the plan for the owner instead),
+   decide what the plan does about it: fix it in the plan, cut the part that carries it (name
+   it under Out of scope as a follow-up), or keep the plan as is and say why the risk is
+   acceptable.
+2. Rewrite plan.md whole with the decisions in the body, and add a \`## Settled after review\`
+   section: one line per open id, \`settled: <id> | <what the plan now does and why>\`.
+3. Run \`dreamcontext plan settle <plan>\`: it checks every open id has a filled line (a
+   pasted placeholder does not count) and ends the
+   review loop. The settled revision is what \`plan link\` writes into the task, marked as
+   not re-reviewed, so the build's code review reads those parts with care.`;
+
 /** The stop card's options, in the owner's language (he reads the card, not the CLI). */
 export const PLAN_STOP_CARD = {
   narrow: { label: 'Daralt', detail: 'Bu sınıfı taşıyan özelliği plandan çıkar, takip görevi aç. Kalan plan bir tur daha incelenir.' },

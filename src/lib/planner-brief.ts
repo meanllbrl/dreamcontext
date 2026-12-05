@@ -54,6 +54,16 @@ export const PLAN_SHAPE_RULES = `## How the plan is shaped and revised (the revi
   config, CSS names and exact markup go to Build notes: non-blocking, a compiler catches them.
 - **Split independent capabilities** into separate plans before drafting, along the
   dependency arrow only (the base first).
+- **Big work starts already split into child jobs.** Each child is one wave or one lane that
+  ONE session builds start to finish without a handoff: one area (UI, server, lib, CLI) with
+  its tests and the contract it pins or uses. UI, server, lib and CLI are separate children
+  whenever their files do not overlap, and the map names which children run at the same time
+  (same level). A child that would need a second session is split again before review.
+- **Three review rounds, then you decide.** Past the 3rd round no lens reviews again: decide
+  each Major still open yourself (fix it in the plan, cut the part carrying it, or keep the
+  plan and say why; an open Critical stops for the owner instead), one \`settled: <id> | <decision>\` line each
+  under \`## Settled after review\`, then \`dreamcontext plan settle <plan>\`. Never ask the
+  owner for another round.
 - **Revise by class, not by finding.** Take each finding's class (the invariant), sweep every
   place it applies, and fix it at the one layer that covers them all. A reviewer's Suggestion
   is a hypothesis: verify it against the code before adopting it. Read every file the
