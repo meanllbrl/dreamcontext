@@ -300,7 +300,7 @@ import { handleAppMachine } from './routes/machine.js';
 import { handleSuperPhoneAnswer, handleSuperPhonePermission, handleSuperPhoneQuestions } from './routes/super-phone-questions.js';
 import { handleMacOwnerInput } from './mac-owner.js';
 import { handleSuperReadGet, handleSuperReadPost } from './routes/super-read.js';
-import { handleSuperStageGet, handleSuperStageLayout, handleSuperStageSeen } from './routes/super-remote.js';
+import { handleSuperStageGet, handleSuperStageLayout, handleSuperStageSeen, handleSuperWake } from './routes/super-remote.js';
 import { attachAgentChat, handleAgentLiveChats, handleAgentChatHistory, handleAgentSlashCommands, handleAgentFile, handleAgentBoardAssets, handleAgentReveal, handleAgentGrant, handleAgentPhoneGrant, handleLoopbackGrantsGet, handleLoopbackGrantSet, handleWebSessionOpen, handleAgentBackgroundOutput } from './routes/agent-chat.js';
 import { handleAgentChatSessions } from './routes/agent-chat-sessions.js';
 import { handleAgentDrop, handleAgentDropPath } from './routes/agent-drop.js';
@@ -924,6 +924,8 @@ export function buildRouter(): Router {
   router.get('/api/agent/super-stage', handleSuperStageGet);
   router.post('/api/agent/super-stage/layout', handleSuperStageLayout);
   router.post('/api/agent/super-stage/seen', handleSuperStageSeen);
+  // The phone starts a handed-over project's Super that runs no process (the Mac's own headless start).
+  router.post('/api/agent/super-wake', handleSuperWake);
   // The project's cached `/` list, for composers with no chat process (the #agents channel).
   router.get('/api/agent/slash-commands', handleAgentSlashCommands);
   // Every past conversation of THIS project, for the surface's "Past chats" picker —

@@ -8,6 +8,7 @@ import { useClaudeAccounts, useRuntimeTools, type ClaudeAccountWire } from '../.
 import { fallbackLine, type FallbackWire } from '../../../lib/runtimeTools';
 import { useToolRule } from '../../../lib/toolRules';
 import { useApi } from '../../../context/VaultContext';
+import { setMirrorWake, useMirrorWake } from '../superWake';
 import { fmtTokens } from '../../../lib/agentComposer';
 import type { HandoffProgress } from '../../../lib/chatProtocol';
 import {
@@ -646,6 +647,37 @@ export { RECONNECT_CHIP_DELAY_MS, reconnectChipDue } from './reconnectChip';
 /** Floats over the transcript (`.chat-transcript` is its positioning context) and takes no
  *  layout: as a flex child above the transcript it shrank the viewport by its own height on
  *  every drop, and the chat jumped with each reconnect (2026-10-23). */
+/**
+ * The phone's Super mirror while it is not connected (owner 2026-12-05): the Super is starting or
+ * coming back, said at once and in its own words, never "Reconnecting…" nor the empty Chat page.
+ * A start the Mac refused says why, with a tap that asks again. Gone once the mirror is open.
+ */
+export function MirrorStartLine({ connecting, claudeId, fallback }: { connecting: boolean; claudeId: string; fallback: ReactNode }) {
+  const { t } = useI18n();
+  const wake = useMirrorWake(claudeId);
+  useEffect(() => { if (!connecting && wake) setMirrorWake(claudeId, null); }, [connecting, wake, claudeId]);
+  if (!connecting) return null;
+  // Starting is said only while a start is under way; with none recorded, the ordinary reconnect chip.
+  if (!wake) return <>{fallback}</>;
+  if (wake.state !== 'starting') {
+    const line = wake.state === 'off' ? 'super.mirror.off' : wake.state === 'closed' ? 'super.mirror.closed' : 'super.mirror.failed';
+    return (
+      <div className="chat-banner-reconnecting chat-banner-mirror-refused" role="status" data-testid="mirror-start-refused" data-state={wake.state}>
+        <span>{t(line)}</span>
+        {wake.retry && wake.state !== 'off' && (
+          <button type="button" className="chat-banner-mirror-retry" data-testid="mirror-start-retry" onClick={wake.retry}>{t(wake.state === 'closed' ? 'super.mirror.start' : 'super.mirror.retry')}</button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="chat-banner-reconnecting chat-banner-mirror-starting" role="status" data-testid="mirror-starting">
+      <span className="chat-banner-reconnecting-dot" aria-hidden />
+      {t('super.mirror.starting')}
+    </div>
+  );
+}
+
 export function ReconnectingChip() {
   return (
     <div className="chat-banner-reconnecting" role="status">

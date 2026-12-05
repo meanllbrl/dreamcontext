@@ -18,7 +18,8 @@ import { join } from 'node:path';
 import { superRemoteView, isMacOnlyHost, titleFromBrief } from '../../src/lib/super/remote-view.js';
 import { superDigest } from '../../src/lib/super/phone-mirror.js';
 import { remoteStageState } from '../../dashboard/src/components/sleepy/super/remoteStage.js';
-import { checkRemoteLayout } from '../../src/server/routes/super-remote.js';
+import { checkRemoteLayout, phoneWakeAnswer } from '../../src/server/routes/super-remote.js';
+import { _setHeadlessGateForTests } from '../../src/server/headless-super.js';
 import { SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
 import type { ServerResponse } from 'node:http';
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
@@ -278,6 +279,34 @@ beforeEach(() => {
   setMacPublicOrigin(ORIGIN);
   setMacProbeNonce('probe-nonce-1');
   setMacExposedVaults([PROJECT]);
+});
+
+describe('the phone\'s Super wake (owner 2026-12-05: "Kapalı superi açamıyor")', () => {
+  it('answers in plain outcomes: up = live, still starting = starting, refused = a reason', () => {
+    expect(phoneWakeAnswer('live')).toEqual({ status: 200, body: { state: 'live' } });
+    expect(phoneWakeAnswer('started')).toEqual({ status: 200, body: { state: 'live' } });
+    expect(phoneWakeAnswer('busy')).toEqual({ status: 202, body: { state: 'starting' } });
+    expect(phoneWakeAnswer('gate')).toMatchObject({ status: 409, body: { error: 'off' } });
+    expect(phoneWakeAnswer('start_failed')).toMatchObject({ status: 503, body: { error: 'start_failed' } });
+  });
+
+  it('is a phone route: the main listener refuses it; a project not handed over is `off`', async () => {
+    await seed({ enabled: true });
+    const h = { 'x-dreamcontext-vault': PROJECT, origin: `http://127.0.0.1:${mainPort}` };
+    expect((await request(mainPort, 'POST', '/api/agent/super-wake', h, '{}')).status).toBe(403);
+    await seed({ enabled: false });
+    const r = await phone('POST', '/api/agent/super-wake', {});
+    expect([r.status, JSON.parse(r.body).error]).toEqual([409, 'off']);
+  });
+
+  it('a handed-over Super passes the window\'s own gate: a refusal there is `off`, never a start', async () => {
+    await seed({ enabled: true });
+    _setHeadlessGateForTests(() => 403);
+    try {
+      const r = await phone('POST', '/api/agent/super-wake', {});
+      expect([r.status, JSON.parse(r.body).error]).toEqual([409, 'off']);
+    } finally { _setHeadlessGateForTests(null); }
+  });
 });
 
 describe('the remote stage routes', () => {

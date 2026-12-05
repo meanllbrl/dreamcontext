@@ -131,7 +131,7 @@ describe('a device shell\'s drawer is chats only', () => {
     expect(deviceRefusesIntent('new-window')).toBe(false);
     expect(deviceRefusesIntent('new-tab')).toBe(false);
     expect(deviceRefusesIntent('open-chat')).toBe(false);
-    expect(src).toMatch(/plan\.kind === 'super'[\s\S]{0,400}superTap\(plan\.row\.row, stackTabsRef\.current\)/);
+    expect(src).toMatch(/plan\.kind === 'super'[\s\S]{0,800}superTap\(plan\.row\.row, stackTabsRef\.current/);
   });
 
   it('off a device shell the fact is one constant (the OFF lock)', () => {
@@ -342,8 +342,10 @@ describe('the phone layout in the new shell (part 2)', () => {
   it('a phone\'s Chat page with no chat is one line and one button, never the setup screen', () => {
     expect(surface).toMatch(/\} else if \(isMobile\) \{\s*body = <div className="agent-term">\{phoneEmpty\}<\/div>;/);
     expect(surface).toContain('{shownPanes.length === 0 && isMobile && phoneEmpty}');
-    // A handed-over project: New chat too, and its Super row, disabled while the Mac runs no chat for it.
-    expect(surface).toMatch(/disabled=\{!phoneSuperRow\.row\.live\}/);
+    // A handed-over project: New chat too, and its Super row, never disabled: a Super the Mac runs
+    // no process for is started from the phone (owner 2026-12-05).
+    expect(surface).not.toMatch(/disabled=\{!phoneSuperRow/);
+    expect(surface).toMatch(/data-testid="chat-empty-super"/);
     expect(surface).toMatch(/\{canSpawn && \(\s*<button type="button" className="chat-btn primary" data-testid="chat-empty-new"/);
   });
 

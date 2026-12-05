@@ -74,7 +74,7 @@ import type { ChatAction } from './chat/chatActions';
 import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
-  BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
+  BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
   SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
@@ -3347,7 +3347,9 @@ export function ChatPane({
         // a scroll fires no click, and the draft stays where it is.
         onClickCapture={(e) => { if (!window.matchMedia('(hover: hover)').matches) blurTextField(e.target as Element); }}
       >
-        <ReconnectingChipWhenDue connecting={session.status === 'connecting'} claudeId={session.claudeId} />
+        <MirrorStartLine connecting={session.superMirror && session.status === 'connecting'} claudeId={session.claudeId}
+          fallback={<ReconnectingChipWhenDue connecting={session.status === 'connecting'} claudeId={session.claudeId} />} />
+        {!session.superMirror && <ReconnectingChipWhenDue connecting={session.status === 'connecting'} claudeId={session.claudeId} />}
                 <div
           className="chat-scroll"
           ref={scrollRef}

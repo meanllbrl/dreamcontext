@@ -93,13 +93,46 @@ export function superRowFor(live: Pick<LiveChatsWire, 'supers'> | undefined, vau
 }
 
 /**
- * A tap on the Super Agent's row: a tab of this phone already holding its conversation is
- * selected; else it is opened (as a mirror, never adopted) while the Mac runs it; a row the Mac
- * runs no super chat for does nothing.
+ * A tap on the Super Agent's row: it always lands in the Super chat, never on the project's empty
+ * Chat page (owner 2026-12-05: "süper çalışırken mobilde bu tip bir ara ekran görmek çok kötü").
+ * A tab of this phone holding its conversation is selected; one whose socket ended for good (the
+ * Super exited) is replaced by a fresh mirror, since it would never reconnect by itself; else a
+ * mirror opens. `wake`: the Mac runs no super chat for it right now (an app restart, a reap): the
+ * phone asks the Mac to start it (`POST /agent/super-wake`) and the mirror shows Starting meanwhile.
  */
-export function superTap(row: SuperChatWire, tabs: readonly StackTab[]):
-  | { select: { paneId: string; id: string } } | { open: SuperChatWire } | null {
+export type SuperTapPlan =
+  | { select: { paneId: string; id: string }; wake: boolean }
+  | { open: SuperChatWire; replace?: string; wake: boolean };
+
+export function superTap(row: SuperChatWire, tabs: readonly StackTab[], ended: (tabId: string) => boolean = () => false): SuperTapPlan {
+  const wake = !row.live;
   const held = tabs.find((x) => x.claudeId === row.conversationId || x.altClaudeId === row.conversationId);
-  if (held) return { select: { paneId: held.paneId, id: held.id } };
-  return row.live ? { open: row } : null;
+  if (held && !ended(held.id)) return { select: { paneId: held.paneId, id: held.id }, wake };
+  return held ? { open: row, replace: held.id, wake } : { open: row, wake };
+}
+
+/**
+ * The phone's sweep of a Super mirror tab that is not connected and whose conversation the Mac's
+ * live read does not name. The owner's Super chat is never dropped on a read that only lacks it:
+ *   • its project's Super row names ANOTHER conversation (a fresh session the Super moved to: a
+ *     handoff, an account move): `replace` with that one's mirror, so the phone stays in the Super
+ *     chat (owner 2026-12-05); `close` when a tab here already holds the new one;
+ *   • the Mac parked it (taken back): `close`, the project starts chats as any;
+ *   • otherwise (a read during a restart, a project briefly not listed): `keep`, its Starting line
+ *     stays up and the mirror reconnects when the Super is back.
+ * Pure.
+ */
+export function mirrorSweep(o: {
+  cid: string; vault: string;
+  rows: ReadonlyArray<{ kind: string; vault?: string; row?: unknown }>;
+  parked: ReadonlySet<string>;
+  heldIds: ReadonlySet<string>;
+}): 'keep' | 'close' | { replace: SuperChatWire } {
+  const supers = o.rows.filter((r): r is { kind: 'super'; vault: string; row: SuperChatWire } => r.kind === 'super' && !!r.row);
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  if (supers.some((r) => same(r.row.conversationId, o.cid))) return 'keep';
+  const now = supers.find((r) => r.vault === o.vault);
+  if (now) return [...o.heldIds].some((id) => same(id, now.row.conversationId)) ? 'close' : { replace: now.row };
+  if ([...o.parked].some((id) => same(id, o.cid))) return 'close';
+  return 'keep';
 }
