@@ -229,7 +229,8 @@ export function CommentsLayer({
       if (e.key === 'Escape') {
         if (draft) { setDraft(null); e.stopPropagation(); return; }
         if (openId) { setOpenId(null); e.stopPropagation(); return; }
-        if (mode || panel) { setMode(false); setPanel(false); e.stopPropagation(); }
+        // Suspended (the Super window holds the right edge): Esc leaves the hidden column for its return.
+        if (mode || (panel && !suspended)) { setMode(false); if (!suspended) setPanel(false); e.stopPropagation(); }
         return;
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -242,7 +243,7 @@ export function CommentsLayer({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [draft, openId, mode, panel, press, wrapRef]);
+  }, [draft, openId, mode, panel, suspended, press, wrapRef]);
 
   // ── leaving a comment ──
   const onBoardClick = (e: React.PointerEvent<HTMLDivElement>) => {
