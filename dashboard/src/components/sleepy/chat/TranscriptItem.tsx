@@ -207,7 +207,7 @@ function UserMessage({
       )}
       {parts
         ? <PartsBubble preamble={text} parts={parts} itemId={item.id} superSid={superView && session ? session.claudeId : null} onReplyJump={onReplyJump} onOpenFile={onOpenFile} />
-        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} />
+        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} text={text} />
         : text && (inlineRuns(text)
           ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} />}</div>
           : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} />}</div>)}

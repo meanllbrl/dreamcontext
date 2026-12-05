@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { getByRef, getByChat, type VoiceTake } from './phoneVoiceStore';
+import { getByRef, getByChat } from './phoneVoiceStore';
 import { bubbleTime } from './phoneDays';
+import { useVaultId } from '../../context/VaultContext';
+import { takeAudioUrl } from '../../lib/voice/liveTake';
 
 /**
  * The phone's own message bubble parts (plan pwa-liquid-glass C5, D16): the time and the sent
@@ -17,10 +19,39 @@ export function noteTakeStored(): void {
   for (const fn of listeners) fn();
 }
 
+/** What a voice bubble plays: this phone's own copy (`blob`), or a long voice note's file on the
+ *  Mac (`url`, kept there for good: owner 2026-12-05). */
+export interface BubbleTake { ref: string; ms: number; blob?: Blob; url?: string }
+
+/** A voice note kept on the Mac, by its ref (null for a short take, which the Mac does not keep).
+ *  Asked once per ref and vault: a bubble redrawn never asks again. */
+const macTakes = new Map<string, Promise<BubbleTake | null>>();
+function macTake(ref: string, vault: string | null): Promise<BubbleTake | null> {
+  if (!/^vt_[0-9a-f]{32}$/.test(ref)) return Promise.resolve(null);
+  const key = `${vault ?? ''}|${ref}`;
+  let p = macTakes.get(key);
+  if (!p) {
+    p = (async () => {
+      try {
+        const res = await fetch(`/api/agent/voice/take/${ref}`, { headers: vault ? { 'X-Dreamcontext-Vault': vault } : {} });
+        if (!res.ok) return null;
+        const st = await res.json() as { state?: string; ms?: number };
+        return st.state === 'done' && typeof st.ms === 'number' && st.ms > 0 ? { ref, ms: st.ms, url: takeAudioUrl(ref, vault) } : null;
+      } catch { return null; }
+    })();
+    macTakes.set(key, p);
+    // An unreachable Mac is asked again next time.
+    void p.then((v) => { if (!v) macTakes.delete(key); });
+  }
+  return p;
+}
+
 /** The take for one own message: by its ref (a live send), else by this chat and its exact text
- *  (a history-seeded message after a reload). Null while looking and when there is none. */
-export function useTakeAudio(item: { text: string; ts: number; voiceTake?: { ref: string } }, conversationId: string, on: boolean): VoiceTake | null {
-  const [take, setTake] = useState<VoiceTake | null>(null);
+ *  (a history-seeded message after a reload), else a long voice note kept on the Mac. Null while
+ *  looking and when there is none. */
+export function useTakeAudio(item: { text: string; ts: number; voiceTake?: { ref: string } }, conversationId: string, on: boolean): BubbleTake | null {
+  const { vault } = useVaultId();
+  const [take, setTake] = useState<BubbleTake | null>(null);
   const [tick, setTick] = useState(storedTick);
   useEffect(() => {
     if (!on) return undefined;
@@ -34,11 +65,12 @@ export function useTakeAudio(item: { text: string; ts: number; voiceTake?: { ref
     if (!on || (!ref && (!conversationId || !text))) { setTake(null); return undefined; }
     let live = true;
     void (async () => {
-      const found = (ref ? await getByRef(ref) : null) ?? (conversationId && text ? await getByChat(conversationId, text, item.ts) : null);
+      const found: BubbleTake | null = (ref ? await getByRef(ref) : null) ?? (conversationId && text ? await getByChat(conversationId, text, item.ts) : null)
+        ?? (ref ? await macTake(ref, vault) : null);
       if (live) setTake(found);
     })();
     return () => { live = false; };
-  }, [on, ref, conversationId, text, item.ts, tick]);
+  }, [on, ref, conversationId, text, item.ts, tick, vault]);
   return take;
 }
 
@@ -56,7 +88,9 @@ export function PhoneBubbleMeta({ ts }: { ts: number }) {
 
 function clock(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** A steady waveform from the take's ref: the same bars every time it is drawn. */
@@ -71,7 +105,9 @@ function bars(ref: string, n = 28): number[] {
   return out;
 }
 
-export function PhoneVoiceBubble({ take, ts }: { take: VoiceTake; ts: number }) {
+/** The own voice message: the audio, and under it the words the Mac wrote out (owner 2026-12-05:
+ *  the transcript is shown with the audio). */
+export function PhoneVoiceBubble({ take, ts, text }: { take: BubbleTake; ts: number; text?: string }) {
   const { t } = useI18n();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -80,11 +116,12 @@ export function PhoneVoiceBubble({ take, ts }: { take: VoiceTake; ts: number }) 
   // revoked one.
   const [url, setUrl] = useState('');
   useEffect(() => {
+    if (!take.blob) { setUrl(take.url ?? ''); return undefined; }
     if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return undefined;
     const made = URL.createObjectURL(take.blob);
     setUrl(made);
     return () => { URL.revokeObjectURL(made); };
-  }, [take.blob]);
+  }, [take.blob, take.url]);
   const wave = useMemo(() => bars(take.ref), [take.ref]);
   const toggle = () => {
     const a = audioRef.current;
@@ -93,6 +130,7 @@ export function PhoneVoiceBubble({ take, ts }: { take: VoiceTake; ts: number }) 
   };
   return (
     <div className="chat-msg-user-bubble pg-voice-bubble" data-testid="pg-voice-bubble">
+      <div className="pg-voice-row">
       <button type="button" className="pg-voice-play" aria-label={playing ? t('phone.chat.pause') : t('phone.chat.play')} onClick={toggle}>
         {playing
           ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z" /></svg>
@@ -102,6 +140,8 @@ export function PhoneVoiceBubble({ take, ts }: { take: VoiceTake; ts: number }) 
         {wave.map((v, i) => <i key={i} style={{ height: `${Math.round(v * 100)}%` }} data-on={i / wave.length < progress ? '' : undefined} />)}
       </span>
       <span className="pg-voice-len">{clock(take.ms)}</span>
+      </div>
+      {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
       <PhoneBubbleMeta ts={ts} />
       {url ? (
         <audio

@@ -6,16 +6,17 @@
  * `?theme=dark|light`. Drives nothing itself: scripts/verify/phone-composer-wide.mjs does.
  */
 import './stubs';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { PhoneVoiceBubble, useTakeAudio } from '../../../../dashboard/src/components/phone/PhoneVoiceBubble';
 import '../../../../dashboard/src/styles/global.css';
 import '../../../../dashboard/src/styles/phoneGlass.css';
 import '../../../../dashboard/src/components/sleepy/ChatPane.css';
 import '../../../../dashboard/src/components/sleepy/AgentTerminal.css';
 import '../../../../dashboard/src/components/phone/phoneChat.css';
 import { ThemeProvider } from '../../../../dashboard/src/context/ThemeContext';
-import { I18nProvider } from '../../../../dashboard/src/context/I18nContext';
+import { I18nProvider, ScopedLocale } from '../../../../dashboard/src/context/I18nContext';
 import { VaultProvider } from '../../../../dashboard/src/context/VaultContext';
 import { Composer } from '../../../../dashboard/src/components/sleepy/chat/Composer';
 import type { ComposerHost } from '../../../../dashboard/src/components/sleepy/chat/composerHost';
@@ -68,12 +69,41 @@ function Harness() {
   );
 }
 
+/** `?bubble=<ref>`: the own voice message of a long take kept on the Mac (its audio and, under
+ *  it, the words), found the way a reloaded chat finds it: by its ref. */
+function MacBubble({ takeRef }: { takeRef: string }) {
+  const [text, setText] = useState('');
+  useEffect(() => {
+    void fetch(`/api/agent/voice/take/${takeRef}`, { headers: { 'X-Dreamcontext-Vault': 'proj' } })
+      .then((r) => r.json()).then((s: { text?: string }) => setText((s.text ?? '').slice(0, 420) + '…'), () => {});
+  }, [takeRef]);
+  const item = useMemo(() => ({ text, ts: Date.now() - 60_000, voiceTake: { ref: takeRef } }), [text, takeRef]);
+  const take = useTakeAudio(item, '', !!text);
+  return take && text ? <div style={{ alignSelf: 'flex-end', maxWidth: '85%' }}><PhoneVoiceBubble take={take} ts={item.ts} text={text} /></div> : null;
+}
+
+const bubbleRef = params.get('bubble');
+const lang = params.get('lang') === 'tr' ? 'tr' : null;
+const app = bubbleRef ? <MacBubbleHarness takeRef={bubbleRef} /> : <Harness />;
+
+function MacBubbleHarness({ takeRef }: { takeRef: string }) {
+  return (
+    <div className="window-chrome" data-shell="new" data-touch="true" style={{ position: 'fixed', inset: 0 }}>
+      <div className="agent-surface" data-mobile="true" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--pg-bg, var(--color-bg))' }}>
+        <div className="chat-pane" style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', padding: '0 16px 24px', gap: 10 }}>
+          <MacBubble takeRef={takeRef} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <QueryClientProvider client={new QueryClient()}>
       <I18nProvider>
         <VaultProvider vault="proj" instanceId="harness" isActive bus={new EventTarget()}>
-          <Harness />
+          {lang ? <ScopedLocale locale={lang}>{app}</ScopedLocale> : app}
         </VaultProvider>
       </I18nProvider>
     </QueryClientProvider>

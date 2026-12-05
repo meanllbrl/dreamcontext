@@ -527,6 +527,12 @@ export async function handleVoiceRetranscribe(req: IncomingMessage, res: ServerR
     sendError(res, 403, 'not_your_take', 'That voice take was not sent to this chat.');
     return;
   }
+  // A long voice note was already transcribed in parts, each through the retry ladder; one
+  // whole-file pass over many minutes would only time out. Its audio file stays for listening.
+  if (take.kept && (take.ms ?? 0) > 150_000) {
+    sendError(res, 409, 'too_long_to_retry', 'This voice note is several minutes long and was already transcribed in parts, each retried; its audio file is kept (the file= in its block).');
+    return;
+  }
   // The caps, checked and counted synchronously before anything awaits.
   const now = Date.now();
   const recent = (sessionMinute.get(who.sessionId) ?? []).filter((t) => now - t < 60_000);

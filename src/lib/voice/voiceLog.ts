@@ -26,6 +26,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { normalizeLanguage, type ContextTake } from './languageContext.js';
+import { readLongRecord, patchLongRecord, msOfBytes, clock } from './longTake.js';
 
 /** How long a take keeps its audio (owner, 2026-10-24: "24 saat"). */
 export const TAKE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -106,6 +107,10 @@ export interface TakeRecord {
   chars: number;
   /** The chat (registry id) that sent it as a message; set once. */
   session?: string;
+  /** A phone's long take (`longTake.ts`): kept for good under `voice-notes/`, never pruned. */
+  kept?: boolean;
+  /** Its length, for a kept take. */
+  ms?: number;
 }
 
 export function takesDir(home?: string): string {
@@ -211,13 +216,20 @@ export function keepTake(
 }
 
 /** A take by ref, with its audio path; null for a malformed ref (no path is joined), an
- *  unknown or expired one. */
+ *  unknown or expired one. A phone's long take (`longTake.ts`) is found too, once its transcript
+ *  is done, and never expires: it is the owner's kept voice note. */
 export function findTake(ref: unknown, home?: string, now: number = Date.now()): (TakeRecord & { wavPath: string }) | null {
   if (typeof ref !== 'string' || !TAKE_REF_RE.test(ref)) return null;
   const dir = takesDir(home);
   const rec = readRecord(dir, ref);
-  if (!rec || now - rec.createdAt > TAKE_TTL_MS) return null;
-  return { ...rec, wavPath: join(dir, `${ref}.wav`) };
+  if (rec && now - rec.createdAt <= TAKE_TTL_MS) return { ...rec, wavPath: join(dir, `${ref}.wav`) };
+  const long = readLongRecord(ref, home);
+  if (!long || long.state !== 'done') return null;
+  return {
+    ref, contextRoot: long.contextRoot, createdAt: long.createdAt, language: long.language, primary: long.primary,
+    quality: long.quality, passes: 1, chars: long.chars, ...(long.conv ? { conv: long.conv } : {}),
+    ...(long.session ? { session: long.session } : {}), kept: true, ms: msOfBytes(long.bytes), wavPath: long.wavPath,
+  };
 }
 
 /** How long after a take a message may still claim it. */
@@ -225,7 +237,7 @@ export const BIND_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * Bind a take to the chat that sent it as a message — once, from the same vault, within
- * {@link BIND_WINDOW_MS}. The check and the write are one synchronous step (no await), so two
+ * {@link BIND_WINDOW_MS} (a kept long take: any time). The check and the write are one synchronous step (no await), so two
  * frames carrying one ref cannot both bind. Returns the record, or null (the ref is dropped).
  */
 export function bindTake(
@@ -235,22 +247,32 @@ export function bindTake(
   home?: string,
   now: number = Date.now(),
   sentText?: string,
-): TakeRecord | null {
+): (TakeRecord & { file?: string }) | null {
   const take = findTake(ref, home, now);
   if (!take || !session || take.session || take.contextRoot !== contextRoot) return null;
-  if (now - take.createdAt > BIND_WINDOW_MS || take.quality === 'garbled') return null;
+  // A kept long take has no window: the phone may be locked for an hour after the Mac wrote it
+  // out, or a take recovered after a reload sent the next day, and the message must still carry
+  // its file (review r1). It binds once, from its vault, with its words in the message.
+  if ((!take.kept && now - take.createdAt > BIND_WINDOW_MS) || take.quality === 'garbled') return null;
   try {
-    const file = join(takesDir(home), `${take.ref}.json`);
-    const raw = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>;
-    // "Sent unchanged" is checked here too, not only by the page: the message must still hold
-    // the words that were heard (a quote or an attachment block may surround them).
-    if (sentText !== undefined && !(typeof raw.text === 'string' && raw.text.trim() && sentText.includes(raw.text.trim()))) return null;
-    writeFileSync(file, JSON.stringify({ ...raw, session }, null, 2), { mode: 0o600 });
+    if (take.kept) {
+      const long = readLongRecord(take.ref, home);
+      if (!long) return null;
+      if (sentText !== undefined && !(typeof long.text === 'string' && long.text.trim() && sentText.includes(long.text.trim()))) return null;
+      if (!patchLongRecord(take.ref, { session }, home)) return null;
+    } else {
+      const file = join(takesDir(home), `${take.ref}.json`);
+      const raw = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>;
+      // "Sent unchanged" is checked here too, not only by the page: the message must still hold
+      // the words that were heard (a quote or an attachment block may surround them).
+      if (sentText !== undefined && !(typeof raw.text === 'string' && raw.text.trim() && sentText.includes(raw.text.trim()))) return null;
+      writeFileSync(file, JSON.stringify({ ...raw, session }, null, 2), { mode: 0o600 });
+    }
   } catch {
     return null;
   }
-  const { wavPath: _wav, ...rec } = take;
-  return { ...rec, session };
+  const { wavPath, ...rec } = take;
+  return { ...rec, session, ...(take.kept ? { file: wavPath } : {}) };
 }
 
 /**
@@ -259,12 +281,16 @@ export function bindTake(
  * transcript text can reach an attribute. Starts with `<`, so the transcript replay drops it
  * and the owner's bubble shows his words alone.
  */
-export function voiceTakeBlock(take: Pick<TakeRecord, 'ref' | 'language' | 'quality'>): string | null {
+export function voiceTakeBlock(take: Pick<TakeRecord, 'ref' | 'language' | 'quality'> & { kept?: boolean; ms?: number; file?: string }): string | null {
   if (!TAKE_REF_RE.test(take.ref)) return null;
   const lang = normalizeLanguage(take.language) ?? 'unknown';
   const quality = take.quality === 'clean' || take.quality === 'suspect' ? take.quality : null;
   if (!quality) return null;
-  return `<voice-take ref="${take.ref}" lang="${lang}" quality="${quality}"/>`;
+  // A kept voice note names its audio file (the agent can listen to it again) and its length.
+  // The path is the server's own (home + chat id + ref), checked once more for the attribute.
+  const kept = take.kept && typeof take.file === 'string' && /^\/[^"<>\n\r]{1,400}\.wav$/.test(take.file)
+    ? ` len="${clock(take.ms ?? 0)}" file="${take.file}"` : '';
+  return `<voice-take ref="${take.ref}" lang="${lang}" quality="${quality}"${kept}/>`;
 }
 
 /** Every take in the store, newest first (re-validated; unreadable ones skipped). */
