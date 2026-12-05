@@ -114,7 +114,7 @@ import { detectSessionStartTrigger, detectPromptTrigger, renderOffer } from '../
 import { readSetupConfig, readBrainLocal } from '../../lib/setup-config.js';
 import { SLEEP_ROSTER_CLAUSE } from '../../lib/sleep-prompt.js';
 import {
-  maybeNudge, pruneContextWatch, selectHandoffForSessionStart, renderHandoffBanner, stampHandoffRecord, lastMainChainContext,
+  maybeNudge, resetNudgeLadder, pruneContextWatch, selectHandoffForSessionStart, renderHandoffBanner, stampHandoffRecord, lastMainChainContext,
 } from '../../lib/context-watch.js';
 import { withSleepStateLock, autoSleepSidecarRunning } from '../../lib/sleep-state-lock.js';
 import {
@@ -4151,6 +4151,14 @@ export function registerHookCommand(program: Command): void {
     .description('Save sleep state before context compaction (called by Claude Code PreCompact hook)')
     .action(() => {
       const input = readStdin();
+
+      // The Eco ladder restarts with the compaction: the next climb is warned again from its first
+      // rung (context-watch.ts; maybeNudge also restarts it on the drop, for an older hook set).
+      try {
+        const watchRoot = hookContextRoot();
+        const sid = (input && typeof input.session_id === 'string') ? input.session_id : '';
+        if (watchRoot && sid) resetNudgeLadder(watchRoot, sid);
+      } catch { /* advisory: never block compaction */ }
 
       const root = resolveContextRoot();
       if (!root) process.exit(0);
