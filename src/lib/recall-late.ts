@@ -14,7 +14,7 @@
  * The record lives beside the session's recall markers (~/.dreamcontext/recall-late/, 0600) and holds
  * only what the judge was shown (path, title, the passage), never the owner's words.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DELIVER_MIN, JUDGE_TIMEOUT_MS, LATE_OUT_MAX_BYTES, parseClaudeOutput, readPicks, readSmall, type LateJudgeCall, type PickLevel } from './recall-judge.js';
@@ -63,9 +63,15 @@ function lateFile(sessionId: string, home: string): string {
   return join(lateDir(home), `${safeSid(sessionId)}.json`);
 }
 
-function killGroup(pid: number): void {
-  try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
-  try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+/**
+ * A recorded judge is signalled only while it can still be ours: no answer yet, before its deadline and
+ * alive. Past the deadline the watchdog owns the kill and the pid read back from disk may be another
+ * process's by now: a hook only drops the files.
+ */
+function stopIfStillRunning(call: LateJudgeCall, finished: boolean, now: number): void {
+  if (finished || now >= call.deadlineAt || !alive(call.pid)) return;
+  try { process.kill(-call.pid, 'SIGKILL'); } catch { /* gone */ }
+  try { process.kill(call.pid, 'SIGKILL'); } catch { /* gone */ }
 }
 
 function dropCall(call: LateJudgeCall): void {
@@ -81,8 +87,8 @@ function readRecord(file: string): LateRecord | null {
     const st = lstatSync(file);
     if (!st.isFile() || st.size > LATE_OUT_MAX_BYTES) return null;
     const r = JSON.parse(readFileSync(file, 'utf-8')) as LateRecord;
-    if (r?.v !== 1 || typeof r.at !== 'number' || !r.call || typeof r.call.pid !== 'number'
-      || typeof r.call.out !== 'string' || typeof r.call.err !== 'string' || !Array.isArray(r.cands)) return null;
+    if (r?.v !== 1 || typeof r.at !== 'number' || !r.call || !Number.isInteger(r.call.pid) || r.call.pid <= 1
+      || typeof r.call.deadlineAt !== 'number' || typeof r.call.out !== 'string' || typeof r.call.err !== 'string' || !Array.isArray(r.cands)) return null;
     return r;
   } catch {
     return null;
@@ -97,7 +103,11 @@ export function writeLateRecall(sessionId: string, rec: Omit<LateRecord, 'v' | '
   if (!safeSid(sessionId)) return false;
   const file = lateFile(sessionId, home);
   const prev = readRecord(file);
-  if (prev) { killGroup(prev.call.pid); dropCall(prev.call); }
+  if (prev) {
+    stopIfStillRunning(prev.call, parseClaudeOutput(readSmall(prev.call.out)).sawResult, now);
+    dropCall(prev.call);
+  }
+  sweepStaleLate(home, now);
   try {
     mkdirSync(lateDir(home), { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.tmp`;
@@ -105,7 +115,27 @@ export function writeLateRecall(sessionId: string, rec: Omit<LateRecord, 'v' | '
     renameSync(tmp, file);
     return true;
   } catch {
+    // Nobody will take this answer: stop the judge here, the watchdog skips a call whose files are gone.
+    stopIfStillRunning(rec.call, false, now);
+    dropCall(rec.call);
     return false;
+  }
+}
+
+/** Records nobody took (the session ended, was cleared, or its last turn was late) and their answer files,
+ *  once past {@link LATE_KEEP_MS}. Never a signal: their judges are long past the deadline. */
+function sweepStaleLate(home: string, now: number): void {
+  let names: string[];
+  try { names = readdirSync(lateDir(home)); } catch { return; }
+  for (const name of names) {
+    const file = join(lateDir(home), name);
+    try {
+      const st = lstatSync(file);
+      if (!st.isFile() || now - st.mtimeMs <= LATE_KEEP_MS) continue;
+      const rec = name.endsWith('.json') ? readRecord(file) : null;
+      if (rec) dropCall(rec.call);
+      unlinkSync(file);
+    } catch { /* gone */ }
   }
 }
 
@@ -145,7 +175,7 @@ export function takeLateRecall(sessionId: string, o: TakeOpts = {}): LateTake {
   const claimed = `${file}.${process.pid}.taken`;
   try { renameSync(file, claimed); } catch { return { status: 'none' }; }
   try { unlinkSync(claimed); } catch { /* gone */ }
-  if (!finished) killGroup(rec.call.pid);
+  stopIfStillRunning(rec.call, finished, now);
   dropCall(rec.call);
   if (!finished || expired || !result.ok || result.isError) return { status: 'none' };
   const read = readPicks(result.text, rec.cands.map(([key]) => ({ key })));

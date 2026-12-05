@@ -20,7 +20,7 @@ import { antigravityTranscriptsDir } from '../../lib/agent-runtime/adapters/gemi
 import { SESSION_START_PARTS } from '../../lib/snapshot-budget.js';
 import { Command } from 'commander';
 import {
-  readFileSync, existsSync, statSync, lstatSync, rmSync, writeFileSync, renameSync, openSync, readSync, closeSync, mkdirSync, readdirSync,
+  readFileSync, existsSync, statSync, lstatSync, rmSync, writeFileSync, renameSync, openSync, readSync, closeSync, mkdirSync, readdirSync, writeSync,
 } from 'node:fs';
 import { format as formatArgs } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
@@ -743,6 +743,28 @@ export function renderRecallBlock(hits: readonly RecallHit[], label: string): st
  */
 export function recallTimingLine(timing: RecallTiming | null, env: NodeJS.ProcessEnv = process.env): string | null {
   return timing !== null && env.DREAMCONTEXT_RECALL_TIMING === '1' ? JSON.stringify(timing) : null;
+}
+
+/**
+ * The `DREAMCONTEXT_HOOK_TIMING=1` diagnostic: a hook's wall time per phase, as ONE JSON line on stderr
+ * when the process exits (`boot` = the time before the handler ran: Node start and module load). Off:
+ * every call is a no-op.
+ */
+export function hookPhaseTimer(hookName: string, env: NodeJS.ProcessEnv = process.env): { mark(phase: string): void } {
+  if (env.DREAMCONTEXT_HOOK_TIMING !== '1') return { mark: () => {} };
+  let last = performance.now();
+  const phases: Record<string, number> = { boot: Math.round(last) };
+  process.once('exit', () => {
+    phases.total = Math.round(performance.now());
+    try { writeSync(2, `${JSON.stringify({ hook: hookName, ms: phases })}\n`); } catch { /* diagnostic */ }
+  });
+  return {
+    mark(phase: string): void {
+      const now = performance.now();
+      phases[phase] = (phases[phase] ?? 0) + Math.round(now - last);
+      last = now;
+    },
+  };
 }
 
 /**
@@ -3283,11 +3305,14 @@ export function registerHookCommand(program: Command): void {
     .command('session-start')
     .description('Analyze previous session + output context snapshot (called by Claude Code SessionStart hook)')
     .action(() => {
+      const timer = hookPhaseTimer('session-start');
       const input = readStdin();
+      timer.mark('stdin');
       if (isMcpProbeChild()) process.exit(0);
 
       const brainNote = hookTool() === 'codex' ? null : enterHookProject();
       const root = resolveContextRoot();
+      timer.mark('root');
       if (!root) {
         // No brain at all. If cwd is a real project, surface the initializer
         // offer (the no-brain trigger) before exiting. Own try/catch so this
@@ -3336,6 +3361,7 @@ export function registerHookCommand(program: Command): void {
       const partsInstalled = claudeHook && !!sid && sessionStartPartsInstalled(hookSettingsRoot(dirname(root)));
       if (claudeHook) beginSessionStartDelivery(sid, partsInstalled);
       if (brainNote) console.log(brainNote);
+      timer.mark('session');
 
       // Keep the per-pattern "/" entries in step with the vault, WITHOUT anybody
       // running a command. A pattern added, renamed, or retired since the last
@@ -3361,6 +3387,7 @@ export function registerHookCommand(program: Command): void {
       } catch {
         // non-fatal: doctor surfaces a missing taxonomy.json, sleep-product Pass C retries
       }
+      timer.mark('shims');
 
       // Same lock discipline as the Stop hook: the catch-up rebuilds the whole
       // session ledger from a snapshot, so an interleaved write loses scores.
@@ -3406,6 +3433,7 @@ export function registerHookCommand(program: Command): void {
         state.debt += result.debtDelta;
         dirty = true;
       }
+      timer.mark('score');
 
       // ── Continuous capture (C1 + C2) — SessionStart catch-up only ──────────
       // Mine each session that has a transcript and no existing digest: write a
@@ -3461,6 +3489,7 @@ export function registerHookCommand(program: Command): void {
         }
       }
 
+      timer.mark('digests');
       if (dirty) {
         writeSleepState(root, state);
       }
@@ -3472,12 +3501,14 @@ export function registerHookCommand(program: Command): void {
       if (!catchupLock.locked && autoSleepSidecarRunning(root)) {
         console.error('[dreamcontext] Session catch-up wrote sleep state without its lock while a background sleep is running.');
       }
+      timer.mark('catchup');
 
       // Generate and output snapshot
       // A Super's delegated child bound to THIS session id opens without the Super's orientation
       // sections (plan baslangic-baglami C1, C4); any other session, including one a child started, is full.
       const profile = hookSnapshotProfile(process.env, sid, hookTool() === null);
       const snapshot = generateSnapshot(undefined, { singleHook: claudeHook && !partsInstalled, ...(profile === 'child' ? { profile } : {}) });
+      timer.mark('snapshot');
       if (!snapshot) process.exit(0);
 
       // Thresholds come from `.config.json` `sleep.thresholds` (defaults when
@@ -3494,6 +3525,7 @@ export function registerHookCommand(program: Command): void {
       if (directive) {
         console.log(directive);
       }
+      timer.mark('directive');
 
       // Sparse-brain detection: a `_dream_context/` that is still the empty init
       // shell (empty knowledge/, zero features, untouched template core) should
@@ -3541,6 +3573,7 @@ export function registerHookCommand(program: Command): void {
       } catch (brainErr) {
         if (process.env.DREAMCONTEXT_DEBUG) console.error('[brain-sync] error:', (brainErr as Error).message ?? brainErr);
       }
+      timer.mark('initializer+brainsync');
 
       // ── Context-handoff banner ────────────────────────────────────────────
       // BEFORE the snapshot, deliberately: this session exists BECAUSE a previous
@@ -3576,6 +3609,7 @@ export function registerHookCommand(program: Command): void {
       try {
         pruneContextWatch(root);
       } catch { /* housekeeping is never allowed to cost a session */ }
+      timer.mark('handoff+prune');
 
       console.log(snapshot);
     });
@@ -3586,14 +3620,17 @@ export function registerHookCommand(program: Command): void {
     .description('Print one later piece of the context snapshot (runs beside session-start)')
     .action(async (n: string) => {
       const startedAt = Date.now();
+      const timer = hookPhaseTimer(`session-start-part ${n}`);
       const input = readStdin();
       if (isMcpProbeChild()) process.exit(0);
       enterHookProject();
+      timer.mark('root');
       const sid = input && typeof input.session_id === 'string' ? input.session_id : '';
       const part = Number.parseInt(n, 10);
       if (!sid || !Number.isInteger(part) || part < 2 || part > SESSION_START_PARTS || !resolveContextRoot()) process.exit(0);
       // Hooks reach the model in the order they finish: a later piece lets the earlier one go first.
       const text = await takeSessionStartPart(sid, part, { startedAt });
+      timer.mark('wait-main');
       if (!text) process.exit(0);
       await new Promise((r) => setTimeout(r, (part - 2) * 60));
       writeStdoutSync(text);

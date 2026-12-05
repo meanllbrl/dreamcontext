@@ -356,13 +356,15 @@ export function readSmall(path: string): string {
 }
 
 /**
- * The deadline of a judge nobody waits for: a detached shell kills its process group after `ms`. A
- * judge that answered earlier is already gone and the kill finds nothing.
+ * The deadline of a judge nobody waits for: a detached shell kills its process group after `ms`, only
+ * when `outFile` is still there and holds no answer yet. A judge that answered has exited and its pid
+ * may already be another process's: it is never signalled. A missing file was taken or dropped by a
+ * hook, which stopped a still-running judge itself (recall-late.ts).
  */
-export function spawnJudgeWatchdog(pid: number, ms: number): void {
+export function spawnJudgeWatchdog(pid: number, ms: number, outFile: string): void {
   const secs = (Math.max(1, ms) / 1000).toFixed(1);
   try {
-    spawn('/bin/sh', ['-c', 'sleep "$1"; kill -9 -"$2" 2>/dev/null; kill -9 "$2" 2>/dev/null', 'dreamcontext-judge-watchdog', secs, String(pid)], {
+    spawn('/bin/sh', ['-c', 'sleep "$1"; [ -e "$3" ] || exit 0; grep -q \'"is_error"\' "$3" 2>/dev/null && exit 0; kill -9 -"$2" 2>/dev/null; kill -9 "$2" 2>/dev/null', 'dreamcontext-judge-watchdog', secs, String(pid), outFile], {
       detached: true, stdio: 'ignore',
     }).unref();
   } catch { /* no shell: the judge ends on its own */ }
@@ -438,7 +440,7 @@ export function runJudge(prompt: string, deadlineAt: number, o: RunJudgeOpts = {
         handedOff = true;
         // Out of this process's care: its exit no longer kills the group, the watchdog does at the deadline.
         liveGroups.delete(pid);
-        spawnJudgeWatchdog(pid, deadlineAt - now());
+        spawnJudgeWatchdog(pid, deadlineAt - now(), files.out);
         child.unref();
         finish({ outcome: 'late', text: '', usd: 0, ms: now() - t0, late: { pid, out: files.out, err: files.err, deadlineAt } });
       }, Math.max(1, o.handOff.at - t0));

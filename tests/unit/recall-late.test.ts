@@ -4,12 +4,13 @@
  * PreToolUse of the same turn, else the next prompt) delivers what it picked.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { decide, runJudge, type LateJudgeCall } from '../../src/lib/recall-judge.js';
+import { decide, runJudge, spawnJudgeWatchdog, type LateJudgeCall } from '../../src/lib/recall-judge.js';
 import {
-  JUDGE_BUDGET_ENV, JUDGE_BUDGET_MS, judgeBudgetMs, lateDir, takeLateRecall, writeLateRecall, type LateRecord,
+  JUDGE_BUDGET_ENV, JUDGE_BUDGET_MS, LATE_KEEP_MS, judgeBudgetMs, lateDir, takeLateRecall, writeLateRecall, type LateRecord,
 } from '../../src/lib/recall-late.js';
 import type { ShortlistDoc } from '../../src/lib/recall-judged.js';
 import { markSessionRecall, sessionRecall } from '../../src/lib/hook-delivery.js';
@@ -144,6 +145,62 @@ describe.runIf(posix)('takeLateRecall', () => {
     writeLateRecall('s4', record({ pid: 999_999, out: join(dir, 'none.out'), err: join(dir, 'none.err'), deadlineAt: Date.now() + 20_000 }), home);
     expect(takeLateRecall('s4', { home }).status).toBe('none');
     expect(existsSync(join(lateDir(home), 's4.json'))).toBe(false);
+  });
+
+  // Edge-case review r1 (stale-pid-signal): a pid read back from disk past its judge's deadline may be
+  // another process's by now; it is never signalled, by a take or by the record that replaces it.
+  it('a recorded pid past its deadline is never signalled (take and replace)', async () => {
+    const other = spawn('/bin/sleep', ['30'], { detached: true, stdio: 'ignore' });
+    try {
+      const pid = other.pid!;
+      const stale = { pid, out: join(dir, 'gone.out'), err: join(dir, 'gone.err'), deadlineAt: Date.now() - 1_000 };
+      writeLateRecall('s5', record(stale), home);
+      expect(takeLateRecall('s5', { home, dropPending: true }).status).toBe('none');
+      writeLateRecall('s6', record(stale), home);
+      writeLateRecall('s6', record({ ...stale, out: join(dir, 'next.out') }), home);
+      await sleep(150);
+      expect(() => process.kill(pid, 0)).not.toThrow();
+    } finally {
+      other.kill('SIGKILL');
+    }
+  });
+
+  it('records nobody took are swept after LATE_KEEP_MS, with their answer files, never signalled', () => {
+    const out = join(dir, 'old.out');
+    writeFileSync(out, '');
+    writeLateRecall('old', record({ pid: 999_998, out, err: join(dir, 'old.err'), deadlineAt: 0 }), home);
+    const old = (Date.now() - LATE_KEEP_MS - 60_000) / 1000;
+    utimesSync(join(lateDir(home), 'old.json'), old, old);
+    writeLateRecall('new', record({ pid: 999_997, out: join(dir, 'n.out'), err: join(dir, 'n.err'), deadlineAt: 0 }), home);
+    expect(existsSync(join(lateDir(home), 'old.json'))).toBe(false);
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(join(lateDir(home), 'new.json'))).toBe(true);
+  });
+});
+
+describe.runIf(posix)('the watchdog', () => {
+  it('leaves an answered or already-taken judge alone (its pid may be another process by then), kills one with no answer', async () => {
+    const answered = spawn('/bin/sleep', ['30'], { detached: true, stdio: 'ignore' });
+    const silent = spawn('/bin/sleep', ['30'], { detached: true, stdio: 'ignore' });
+    try {
+      const outA = join(dir, 'a.out');
+      writeFileSync(outA, '{"result":"{}","is_error":false}\n');
+      spawnJudgeWatchdog(answered.pid!, 300, outA);
+      const outS = join(dir, 'silent.out');
+      writeFileSync(outS, '');
+      spawnJudgeWatchdog(silent.pid!, 300, outS);
+      // A call whose files a hook already dropped (taken, or stopped by that hook) is never signalled.
+      const taken = spawn('/bin/sleep', ['30'], { detached: true, stdio: 'ignore' });
+      spawnJudgeWatchdog(taken.pid!, 300, join(dir, 'taken.out'));
+      setTimeout(() => taken.kill('SIGKILL'), 2_000);
+      await sleep(1_200);
+      expect(() => process.kill(answered.pid!, 0)).not.toThrow();
+      expect(() => process.kill(silent.pid!, 0)).toThrow();
+      expect(() => process.kill(taken.pid!, 0)).not.toThrow();
+    } finally {
+      answered.kill('SIGKILL');
+      silent.kill('SIGKILL');
+    }
   });
 });
 

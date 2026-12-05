@@ -17,6 +17,7 @@ import { resolveContextRoot } from '../../lib/context-path.js';
 import { resolveVaultContextRoot, VaultError } from '../../lib/vaults.js';
 import { error } from '../../lib/format.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
+import { readTaskHeadsOf } from '../../lib/task-heads.js';
 import { readJsonArray } from '../../lib/json-file.js';
 import { readSection } from '../../lib/markdown.js';
 import { readSleepState, writeSleepState, readSleepHistory } from './sleep.js';
@@ -485,10 +486,13 @@ function getActiveTaskEntries(root: string): ActiveTaskEntry[] {
   // custom-field VALUES inline so the agent sees them without opening the file.
   const declaredFields = loadTaskOverride(root)?.customFields ?? [];
   const statuses = loadStatuses(root);
+  // The frontmatter only: a closed task's body is never read (most of `state/` by size).
+  const heads = readTaskHeadsOf(root, taskFiles);
 
-  for (const file of taskFiles) {
+  for (const [i, file] of taskFiles.entries()) {
     try {
-      const { data } = readFrontmatter(file);
+      const data = heads[i]?.data;
+      if (!data) continue;
       const status = String(data.status ?? 'unknown');
       // Terminal by KIND: a cancelled-kind task is as closed as a completed one.
       if (isTerminal(statuses, status)) continue;
@@ -609,10 +613,12 @@ function resolveActiveTaskPath(root: string): string | null {
   type Candidate = { path: string; mtime: number };
   const candidates: Candidate[] = [];
   const statuses = loadStatuses(root);
+  const heads = readTaskHeadsOf(root, taskFiles);
 
-  for (const file of taskFiles) {
+  for (const [i, file] of taskFiles.entries()) {
     try {
-      const { data } = readFrontmatter(file);
+      const data = heads[i]?.data;
+      if (!data) continue;
       const status = String(data.status ?? '');
       if (!isActive(statuses, status)) continue;
       let mtime = 0;
@@ -1885,9 +1891,11 @@ export function measureSnapshot(
     if (existsSync(stateDir)) {
       const taskFiles = fg.sync('*.md', { cwd: stateDir, absolute: true });
       const statuses = loadStatuses(root);
-      for (const file of taskFiles) {
+      const heads = readTaskHeadsOf(root, taskFiles);
+      for (const [i, file] of taskFiles.entries()) {
         try {
-          const { data } = readFrontmatter(file);
+          const data = heads[i]?.data;
+          if (!data) continue;
           if (isTerminal(statuses, String(data.status ?? ''))) continue;
           taskNames.push(basename(file, '.md').toLowerCase());
           if (Array.isArray(data.tags)) {
