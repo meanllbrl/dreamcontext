@@ -77,6 +77,7 @@ export const ALLOWLIST: Readonly<Record<string, string>> = {
   'dashboard/src/pages/onboarding/Onboarding.tsx': 'onboarding: setup checks and fixes per installed tool (D17)',
   'src/cli/commands/builder-sessions.ts': 'Claude launch site held by CLAUDE_LAUNCH_SITES (D8)',
   'src/cli/commands/hook.ts': "the hook's own wire formats (`hook … --format codex|antigravity`, `hookTool()`) and the recall judge's tool (tool-less judge); the hook must stay light, so it cannot load the registry",
+  'src/cli/hooks/pre-tool-use.ts': "the PreToolUse gate moved out of hook.ts unchanged (its own bundle, dist/gate.js): the hook's wire formats (`--format codex|antigravity`, `hookTool()`); it must stay light, so it cannot load the registry",
   'src/cli/commands/install-tool.ts': 'install platform ids: which tool to install, not a tool choice inside a feature',
   'src/cli/commands/sleep-eval.ts': 'tool-less eval: sleep eval candidate extraction stays on Claude (C7 out of scope)',
   'src/cli/commands/sleep.ts': 'tool-less judge: the recall "needed when" writer runs only in a Claude session (C7 out of scope)',

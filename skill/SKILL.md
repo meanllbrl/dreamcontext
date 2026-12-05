@@ -29,7 +29,7 @@ hooks:
       hooks:
         - type: command
           command: "command -v dreamcontext >/dev/null 2>&1 && exec dreamcontext hook pre-tool-use || exec npx dreamcontext hook pre-tool-use"
-          timeout: 5
+          timeout: 10
   UserPromptSubmit:
     - hooks:
         - type: command

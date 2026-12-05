@@ -412,6 +412,17 @@ export function firstActInSession(sessionId: string, act: string, home: string =
   return markOnce(seenFile(sessionId, home, 'act-seen'), act, home, 'act-seen') === 'marked';
 }
 
+/**
+ * True the first time this cut gate call (its tool_use id) is reported in this session, and marks
+ * it (gate-cut.ts). A marker that cannot be written reports it again on the next call: a warning
+ * said twice costs a line, a warning never said is the silence it exists to end. Like the act
+ * markers, a compaction does not reset these; old ones are swept.
+ */
+export function firstGateCutInSession(sessionId: string, toolUseId: string, home: string = homedir()): boolean {
+  if (!sessionId.replace(/[^\w-]/g, '')) return true;
+  return markOnce(seenFile(sessionId, home, 'gate-cut-seen'), toolUseId, home, 'gate-cut-seen') !== 'seen';
+}
+
 function markOnce(file: string, key: string, home: string, dir: string): 'marked' | 'seen' | 'unmarked' {
   let seen: string[] = [];
   try { seen = (JSON.parse(readFileSync(file, 'utf-8')) as { seen?: unknown }).seen as string[] ?? []; } catch { seen = []; }
@@ -577,8 +588,9 @@ export function resetSessionOnce(sessionId: string, home: string = homedir(), re
     }
   } catch { /* the own-conversation filter then holds back every job of this conversation */ }
   const now = Date.now();
-  // The act markers (firstActInSession) survive a compaction; only old ones are swept.
-  for (const d of [dir, join(home, '.dreamcontext', 'act-seen')]) {
+  // The act and gate-cut markers (firstActInSession, firstGateCutInSession) survive a compaction;
+  // only old ones are swept.
+  for (const d of [dir, join(home, '.dreamcontext', 'act-seen'), join(home, '.dreamcontext', 'gate-cut-seen')]) {
     try {
       for (const name of readdirSync(d)) {
         const file = join(d, name);
