@@ -71,6 +71,7 @@ import {
   refTokenId, sanitizePaste, snapSelection, stripTokens, tokensOnly,
 } from './composerRefs';
 import { MIRROR_TAIL, syncMirror } from './composerMirror';
+import { useOpenBoardRef } from './useOpenBoardRef';
 import { PictureChip, RefPopover, RefSrList, refMirrorSegments, refsInOrder } from './ComposerRefLayer';
 import { usePicturePeek } from './PicturePeek';
 import { persistDraft, readDraft, restoreDraftBody, subscribeDraft, type SavedDraft } from './composerDrafts';
@@ -997,6 +998,7 @@ export function Composer({
   /** The chip whose popover is open, and where it is anchored in the field. */
   const [refPop, setRefPop] = useState<{ id: string; slot: number; left: number; bottom: number } | null>(null);
   const closeRefPop = useCallback(() => setRefPop(null), []);
+  const openBoard = useOpenBoardRef();
   /** A click or tap on a chip (the pointer inside its mark in the mirror) opens its popover. */
   const openRefAt = (x: number, y: number) => {
     if (!hlRef.current) return;
@@ -2677,7 +2679,7 @@ export function Composer({
                       className={`chat-cmp-hl-ref${s.refId && s.refId === flashing ? ' is-flash' : ''}`}
                       data-slot={String(s.slot ?? 1)}
                       data-ref-id={s.refId}
-                    >{s.text}</mark>
+                    >{s.muted ? <>{s.text.slice(0, -s.muted.length)}<span className="chat-chip-muted">{s.muted}</span></> : s.text}</mark>
                   );
                 }
                 // eslint-disable-next-line react/no-array-index-key -- positional split of one string
@@ -2698,6 +2700,7 @@ export function Composer({
                 bottom={refPop.bottom}
                 onRemove={() => removeRef(att.id)}
                 onGoTo={onRefJump}
+                onOpenBoard={openBoard}
                 onClose={closeRefPop}
                 {...(isDefaultTool(session.tool) ? {} : { toolName: toolLabel(session.tool) })}
               />

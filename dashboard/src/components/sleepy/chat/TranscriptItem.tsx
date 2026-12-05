@@ -14,7 +14,8 @@ import type { ReplyHead } from './replyLinks';
 import { ActionRow } from './ActionRow';
 import { PictureChip } from './ComposerRefLayer';
 import { chipThumbFor } from './picturePeekBox';
-import { GLYPH_IMAGE, refLabel } from './composerRefs';
+import { GLYPH_IMAGE, refLabel, type BoardTag } from './composerRefs';
+import { useOpenBoardRef } from './useOpenBoardRef';
 import { cardGlyph } from '../../../lib/cardMention';
 import { useStageCards } from '../super/stageCards';
 import './composer.css';
@@ -157,7 +158,7 @@ function UserMessage({
     if (multi && multi.parts.length >= 2) {
       const tagged = splitCommentsTag(multi.preamble);
       const board = splitUserBoardRefs(tagged ? tagged.text : multi.preamble);
-      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(item.text).page, boardComments: tagged?.ids.length ?? 0 };
+      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(item.text).page, boardComments: tagged };
     }
     // A message written about an agenda line, or replying to one message (owner 2026-10-23),
     // opens with its block: drawn as a strip above the bubble, the bubble keeps only his words.
@@ -167,7 +168,7 @@ function UserMessage({
     // A board's comments sent in one press: a "💬 N comments" chip (tahta-yorum-ajana C4).
     const tagged = splitCommentsTag(split.text);
     const board = splitUserBoardRefs(tagged ? tagged.text : split.text);
-    return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged?.ids.length ?? 0 };
+    return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged };
   }, [item.text, superView]);
   return (
     <div className="chat-msg-user-row" data-item-id={item.id} tabIndex={-1}>
@@ -188,9 +189,13 @@ function UserMessage({
           {media.map((p) => <UserMediaItem key={p} path={p} onOpenFile={onOpenFile} />)}
         </div>
       )}
-      {boardComments > 0 && (
+      {boardComments && (
         <div className="chat-msg-user-media">
-          <span className="chat-msg-user-ref" data-testid="chat-board-comments">💬 {t(boardComments === 1 ? 'board.comments.chip1' : 'board.comments.chip').replace('{n}', String(boardComments))}</span>
+          <SentBoardChip
+            testId="chat-board-comments"
+            name={t(boardComments.ids.length === 1 ? 'board.comments.chip1' : 'board.comments.chip').replace('{n}', String(boardComments.ids.length))}
+            tag={{ board: boardComments.board, ids: [] }}
+          />
         </div>
       )}
       {refs > 0 && (
@@ -259,6 +264,7 @@ function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: 
         // eslint-disable-next-line react/no-array-index-key -- runs are positional in one sent text
         ? <span key={i}>{r.text}</span>
         // eslint-disable-next-line react/no-array-index-key -- runs are positional in one sent text
+        : r.kind === 'board' ? <SentBoardChip key={i} name={r.tag.name} tag={r.tag} />
         : r.kind === 'card' ? <SentCardChip key={i} id={r.id} title={r.title} />
         : r.kind === 'element' ? (
           <PictureChip
@@ -293,6 +299,24 @@ function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: 
           );
         })()))}
     </span>
+  );
+}
+
+/** A board reference in a sent message: the board icon, the element's name, its board muted. A
+ *  click opens the board at it. */
+function SentBoardChip({ name, tag, testId = 'chat-msg-board' }: { name: string; tag: Pick<BoardTag, 'board' | 'ids'>; testId?: string }) {
+  const openBoard = useOpenBoardRef();
+  return (
+    <PictureChip
+      sent
+      icon="▦"
+      lead={GLYPH_IMAGE}
+      rest={`\u00A0${refLabel({ name })}`}
+      muted={`\u00A0·\u00A0${tag.board}`}
+      title={`${name} · ${tag.board}`}
+      testId={testId}
+      onOpen={() => openBoard(tag.board, tag.ids)}
+    />
   );
 }
 

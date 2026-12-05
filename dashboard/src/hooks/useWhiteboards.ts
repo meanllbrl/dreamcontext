@@ -17,6 +17,7 @@ import {
 } from './whiteboardSaveLoop';
 import { DeltaSaver } from './whiteboardDelta';
 import { syncLibraryRevs, takeMasterFocus } from './boardLibraryRecords';
+import { onElementFocus, takeElementFocus } from '../lib/boardElementFocus';
 import { designRoleOf } from '../lib/whiteboardDesign';
 
 /** One row of `GET /api/whiteboards` (mirrors `WhiteboardSummary` in src/lib/whiteboards/store.ts). */
@@ -567,6 +568,19 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
     if (isActive && document.visibilityState === 'visible') void loopRef.current?.poll();
   }, [isActive]);
 
+  /** A board chip's click (lib/boardElementFocus): bring the elements it names into view. */
+  const showRequested = useCallback((x: WhiteboardCanvasApi['excalidraw']): boolean => {
+    const ids = takeElementFocus(vaultRef.current, slug);
+    const targets = ids ? x.getSceneElements().filter((el) => ids.includes(el.id)) : [];
+    if (!targets.length) return false;
+    x.scrollToContent(targets, { fitToViewport: true, viewportZoomFactor: 0.8, maxZoom: 1, minZoom: 0.1, animate: false, canvasOffsets: FIT_INSETS });
+    return true;
+  }, [slug]);
+  useEffect(() => onElementFocus(vault, slug, () => {
+    const canvas = canvasRef.current;
+    if (canvas && placedRef.current) showRequested(canvas.excalidraw);
+  }), [vault, slug, showRequested]);
+
   const onApi = useCallback((canvas: WhiteboardCanvasApi | null) => {
     // The canvas is going away: last chance to send what it holds, before the handle is gone.
     if (!canvas) {
@@ -612,6 +626,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
             x.updateScene({ appState: { selectedElementIds: { [target.id]: true } } as never });
             return;
           }
+          if (showRequested(x)) return;
           const saved = vaultRef.current ? readViewport(vaultRef.current, slug) : null;
           const st = x.getAppState();
           if (saved && viewportShowsAny(saved, st.width, st.height, x.getSceneElements())) {
@@ -625,7 +640,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         },
       }, expectContentRef.current);
     }
-  }, [slug, saveViewport]);
+  }, [slug, saveViewport, showRequested]);
 
   const onSceneChange = useCallback((elements: readonly unknown[]) => {
     // Hand the loop the changed scene itself: if the board closes before the debounce fires,

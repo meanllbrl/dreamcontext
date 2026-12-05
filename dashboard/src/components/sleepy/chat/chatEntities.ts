@@ -5,7 +5,7 @@ import { useOptionalI18n } from '../../../context/I18nContext';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { readScopedRaw, writeScopedRaw } from '../../../lib/scopedStorage';
 import type { Attachment } from './composerScratch';
-import { refLabel } from './composerRefs';
+import { boardTags, refLabel, type BoardTag } from './composerRefs';
 import { cardMentions } from '../../../lib/cardMention';
 import { modelNameFromId } from '../../../lib/agentComposer';
 
@@ -2648,7 +2648,7 @@ export function pictureRuns(text: string): PictureRun[] | null {
 }
 
 /** One run of a sent bubble drawn with chips: his words, a picture, a picked element, or a stage card he named. */
-export type InlineRun = PictureRun | { kind: 'card'; id: string; title: string } | { kind: 'element'; label: string; path: string | null };
+export type InlineRun = PictureRun | { kind: 'board'; tag: BoardTag } | { kind: 'card'; id: string; title: string } | { kind: 'element'; label: string; path: string | null };
 
 /**
  * The block a picked element rides a message as (`pickBlock` + its `picture:` line): the header
@@ -2679,7 +2679,12 @@ function elementBlockLabel(block: string): { label: string; path: string | null 
  * card mentions in the words around it. Null when there is none of them.
  */
 export function inlineRuns(text: string): InlineRun[] | null {
-  const blocks = [...text.matchAll(ELEMENT_BLOCK_RE)];
+  const blocks = [
+    ...[...text.matchAll(ELEMENT_BLOCK_RE)].map((b) => ({ start: b.index ?? 0, end: (b.index ?? 0) + b[0].length, run: { kind: 'element' as const, ...elementBlockLabel(b[0]) } })),
+    // A board reference is its chip too (owner 2026-12-05), never its raw tag. Comments keep
+    // their own chip above the bubble (`splitCommentsTag`).
+    ...boardTags(text).filter((t) => t.kind !== 'comments').map((t) => ({ start: t.start, end: t.end, run: { kind: 'board' as const, tag: t } })),
+  ].sort((a, b) => a.start - b.start);
   if (!blocks.length && !pictureRuns(text) && !cardMentions(text).length) return null;
   const out: InlineRun[] = [];
   const words = (seg: string) => {
@@ -2697,10 +2702,11 @@ export function inlineRuns(text: string): InlineRun[] | null {
   };
   let pos = 0;
   for (const b of blocks) {
-    const start = b.index ?? 0;
-    words(text.slice(pos, start).replace(/\s+$/, ''));
-    out.push({ kind: 'element', ...elementBlockLabel(b[0]) });
-    pos = start + b[0].length;
+    // The lines he left before a board chip are his; an element block's are the send's.
+    const before = text.slice(pos, b.start);
+    words(b.run.kind === 'board' ? before : before.replace(/\s+$/, ''));
+    out.push(b.run);
+    pos = b.end;
     // The blank line the send put between the block and his words is not his.
     const next = /^\s*/.exec(text.slice(pos))?.[0].length ?? 0;
     const upcoming = text.slice(pos + next, pos + next + 1);
