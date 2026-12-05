@@ -160,6 +160,10 @@ describe('sandboxed rows really send the sandbox CSP', () => {
 
   const SETUP: Record<string, () => Promise<{ url: string; params: Record<string, string> }>> = {
     'GET /api/peer/logo': async () => ({ url: '/api/peer/logo?peer=peer', params: {} }),
+    'GET /api/project-logo': async () => {
+      writeFileSync(join(root, 'assets', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+      return { url: '/api/project-logo', params: {} };
+    },
     'GET /api/whiteboards/:slug/files/:id': async () => {
       const { slug } = createWhiteboard(root, 'Board');
       const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');

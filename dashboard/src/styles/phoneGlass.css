@@ -388,6 +388,7 @@ body[data-phone-glass] .pg-notice-a {
 
 /* ─── Avatar ─── */
 body[data-phone-glass] .pg-avatar {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
@@ -401,6 +402,23 @@ body[data-phone-glass] .pg-avatar--chat { font-family: var(--font-mono); font-we
 body[data-phone-glass] .pg-avatar--super { background: var(--color-accent-soft); }
 body[data-phone-glass] .pg-avatar svg { width: 55%; height: 55%; }
 body[data-phone-glass] .pg-avatar svg path { fill: var(--gem-body-hi, var(--color-accent-soft)); stroke: var(--pg-primary-ink); stroke-width: 1.6; stroke-linejoin: round; }
+body[data-phone-glass] .pg-avatar--picture { background: var(--pg-fill); }
+body[data-phone-glass] .pg-avatar-img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+/* The Super's mark on its project's logo: ringed by the page, so it reads on any picture. */
+body[data-phone-glass] .pg-avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 40%;
+  height: 40%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg);
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+body[data-phone-glass] .pg-avatar .pg-avatar-badge svg { width: 68%; height: 68%; }
+body[data-phone-glass] .pg-avatar .pg-avatar-badge svg path { stroke-width: 2; }
 
 /* ─── PhoneChatRow (chat-row) ─── */
 body[data-phone-glass] .pg-chat-row-wrap { position: relative; overflow: hidden; }

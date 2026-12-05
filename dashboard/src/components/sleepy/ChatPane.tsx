@@ -3614,7 +3614,7 @@ export function ChatPane({
         {glass && phoneInfo && (
           <PhoneChatInfo
             title={phoneInfo.title}
-            avatar={<PhoneAvatar kind={phoneInfo.avatar} initial={phoneInfo.initial} size={56} />}
+            avatar={<PhoneAvatar kind={phoneInfo.avatar} initial={phoneInfo.initial} src={phoneInfo.picture} size={56} />}
             modelLabel={bare ? undefined : modelLabelFor(modelConfig, model)}
             onModel={bare ? undefined : () => openComposerModel(session.claudeId)}
             branch={bare ? null : <CheckoutChips shelf={shelf} onOpenUrl={openExternalUrl} />}

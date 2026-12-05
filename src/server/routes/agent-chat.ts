@@ -160,6 +160,7 @@ import { attachAssistantInbox } from '../../lib/assistant/delegations.js';
 import { DEFAULT_AGENT_AUTONOMY, MEMBER_CREW_ENV, MEMBER_SUPER_ENV, SUPER_CREW_ENV } from '../../lib/automations/types.js';
 import { levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agents/permission.js';
 import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
+import { memberPhotoStamp, projectLogoStamp } from '../../lib/super/phone-pictures.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
 import { isFirstReadChild, isSleepChild, isSuperChild, superFirstReadRunning } from '../../lib/super/store.js';
@@ -1744,17 +1745,32 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
   // Each project's AI Team members as Supers (plan-r10 2.4): one entry per project with each
   // member's owner-facing state; a member's Super session and its children are never his chats.
   // `pending` is the window's spawn signal (the phone never opens a Super chat): never sent here.
-  const memberRows: Array<{ vault: string; members: Array<ReturnType<typeof phoneMemberRow>> }> = [];
+  const memberRows: Array<{ vault: string; members: Array<ReturnType<typeof phoneMemberRow> & { photo?: number }> }> = [];
   const memberHeld = new Set<string>();
   for (const [path, name] of byPath) {
     if (!visible(name)) continue;
     const ctx = join(path, '_dream_context');
     for (const id of await memberSuperSessions(ctx, superSanitizeOpts()).catch(() => new Set<string>())) memberHeld.add(id);
     const members = await memberSummaries(ctx, superSanitizeOpts()).catch(() => [] as SuperMemberSummary[]);
-    if (members.length) memberRows.push({ vault: name, members: members.map(phoneMemberRow) });
+    if (members.length) {
+      memberRows.push({
+        vault: name,
+        members: members.map((m) => {
+          const photo = memberPhotoStamp(ctx, m.slug);
+          return { ...phoneMemberRow(m), ...(photo !== undefined ? { photo } : {}) };
+        }),
+      });
+    }
+  }
+  // Each project's own logo, as a stamp (the phone draws it on its Super row).
+  const logos: Record<string, number> = {};
+  for (const [path, name] of byPath) {
+    if (!visible(name)) continue;
+    const stamp = projectLogoStamp(join(path, '_dream_context'));
+    if (stamp !== undefined) logos[name] = stamp;
   }
   const ownChats = memberHeld.size ? view.chats.filter((c) => !memberHeld.has((c as { conversationId: string }).conversationId)) : view.chats;
-  sendJson(res, 200, { chats: ownChats, draining, ...(view.supers.length ? { supers: view.supers } : {}), ...(view.parked.length ? { parked: view.parked } : {}), ...(memberRows.length ? { members: memberRows } : {}) });
+  sendJson(res, 200, { chats: ownChats, draining, ...(view.supers.length ? { supers: view.supers } : {}), ...(view.parked.length ? { parked: view.parked } : {}), ...(memberRows.length ? { members: memberRows } : {}), ...(Object.keys(logos).length ? { logos } : {}) });
 }
 
 /** AC18: what the drawer says about a live chat. A question waiting wins; then a turn running

@@ -2,6 +2,7 @@ import { useI18n } from '../../context/I18nContext';
 import { highlight, queryTokens } from '../sleepy/phoneList';
 import { phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
 import { PhoneAvatar, PhoneChatRow } from './glass/PhoneChatRow';
+import { memberPictureUrl, superPictureUrl } from './phonePictures';
 
 /** One past chat the header search found ("Earlier chats", D11). */
 export interface EarlierHit { id: string; vault: string; title: string; preview: string; updatedAt: number }
@@ -49,9 +50,11 @@ function Marked({ text, words }: { text: string; words: readonly string[] }) {
  * searching, "Earlier chats" lists past chats under the hits.
  */
 export function PhoneChatList({
-  rows, showProject, loading, query, earlier, now, onOpen, onClose, onOpenSession,
+  rows, logos, showProject, loading, query, earlier, now, onOpen, onClose, onOpenSession,
 }: {
   rows: readonly PhoneRow[];
+  /** Each project's logo stamp (the Super rows' pictures). */
+  logos?: Record<string, number>;
   showProject: boolean;
   loading: boolean;
   query: string;
@@ -95,7 +98,11 @@ export function PhoneChatList({
           <PhoneChatRow
             key={r.key}
             testId={`pg-row-${r.key}`}
-            avatar={<PhoneAvatar kind={r.kind === 'super' ? 'super' : r.kind === 'member' ? 'member' : 'chat'} initial={title} />}
+            avatar={<PhoneAvatar
+              kind={r.kind === 'super' ? 'super' : r.kind === 'member' ? 'member' : 'chat'}
+              initial={title}
+              src={r.kind === 'super' ? superPictureUrl({ logos }, r.vault) : r.kind === 'member' ? memberPictureUrl(r.vault, r.slug, r.photo) : null}
+            />}
             name={<Marked text={title} words={words} />}
             {...(showProject ? { project: r.vault } : {})}
             time={rowTimeLabel(r.updatedAt, now, t('phone.row.yesterday'), locale)}

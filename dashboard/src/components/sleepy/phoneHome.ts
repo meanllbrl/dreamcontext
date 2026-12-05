@@ -108,6 +108,8 @@ export interface MemberRow {
   unread: number;
   state: 'asking' | 'working' | 'idle';
   section: HomeSection;
+  /** Its profile photo's stamp; absent = it has none. */
+  photo?: number;
 }
 
 export type PhoneRow = HomeRow | MemberRow;
@@ -124,6 +126,7 @@ export interface PhoneMemberInput {
   enabled?: boolean;
   lastAt?: number;
   lastLine?: string;
+  photo?: number;
 }
 
 const memberState = (m: PhoneMemberInput): MemberRow['state'] =>
@@ -174,6 +177,7 @@ export function activityRows(
         line: m.lastLine ?? '', updatedAt: m.lastAt && m.lastAt > 0 ? m.lastAt : null,
         unread: Math.max(0, m.unread ?? 0), state,
         section: state === 'asking' ? 'waiting' : state === 'working' ? 'working' : 'idle',
+        ...(typeof m.photo === 'number' ? { photo: m.photo } : {}),
       });
     }
   }

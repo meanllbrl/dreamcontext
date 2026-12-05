@@ -281,6 +281,8 @@ export interface DeviceChats {
   members?: Array<{ vault: string; members: EkipSummary[] }>;
   /** Super conversations the Mac parked (taken back): a phone mirror of one closes (`mirrorSweep`). */
   parked?: ReadonlySet<string>;
+  /** `live-chats` `logos`: the projects that have a logo, by stamp (the phone's Super avatar). */
+  logos?: Record<string, number>;
 }
 
 export const NO_DEVICE_CHATS: DeviceChats = { rows: [], liveAnswered: true, hiddenIds: new Set() };
@@ -312,7 +314,16 @@ export function deviceChatsOf(o: {
     ...closed,
   ]);
   const members = liveMembersOf(o.live);
-  return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}), ...(o.live?.parked?.length ? { parked: new Set(o.live.parked) } : {}) };
+  const logos = liveLogosOf(o.live);
+  return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}), ...(logos ? { logos } : {}), ...(o.live?.parked?.length ? { parked: new Set(o.live.parked) } : {}) };
+}
+
+/** `live-chats` `logos`, each entry checked (it came over the wire). */
+export function liveLogosOf(live: unknown): Record<string, number> | undefined {
+  const raw = (live as { logos?: unknown } | null | undefined)?.logos;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const ok = Object.entries(raw).filter((e): e is [string, number] => typeof e[1] === 'number');
+  return ok.length ? Object.fromEntries(ok) : undefined;
 }
 
 /** `live-chats` `members` on a phone (plan-r10 2.4), each entry checked: it is another

@@ -147,6 +147,7 @@ import { deviceRefusesIntent, deviceWaitingCount, historyPickRefused, openChatPl
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
+import { memberPhotoStampOf, memberPictureUrl, superPictureUrl } from '../phone/phonePictures';
 import { openChatFind, openChatInfo, PHONE_CHAT_STATE, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { markClosed } from './phoneClosed';
 import { dropParked } from './chat/parkedQueueStore';
@@ -7718,8 +7719,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // The glass header's facts (D14): the chat's state word and what waits on the owner elsewhere.
   const phoneHeadState = PHONE_CHAT_STATE(mobileActive?.info.kind);
   const phoneIdentity: PhoneChatIdentity = {
-    avatar: phoneSuperChat ? 'super' : mobileMemberSlug ? 'member' : 'chat',
+    // A member's chat is a Super mirror too, so the member is asked first.
+    avatar: mobileMemberSlug ? 'member' : phoneSuperChat ? 'super' : 'chat',
     initial: mobileMemberName,
+    // The same pictures the list draws: the member's photo, the Super's project logo.
+    picture: mobileMemberSlug && vault
+      ? memberPictureUrl(vault, mobileMemberSlug, memberPhotoStampOf(windowChrome.deviceChats, vault, mobileMemberSlug))
+      : phoneSuperChat ? superPictureUrl(windowChrome.deviceChats, vault) : null,
     title: mobileMemberSlug ? mobileMemberName : (phoneSuperChat ? t('phone.row.super') : (mobileActive?.title ?? t('nav.chat'))),
   };
   const phoneBackCount = phoneLayout === 'phone' ? deviceWaitingCount(windowChrome.deviceChats, vault ? { vault, chatId: mobileActive?.id } : null) : 0;
@@ -8161,7 +8167,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           {isMobile && phoneLayout !== 'desktop' && (
             <PhoneNavHeader
               back={phoneLayout === 'phone' ? { count: phoneBackCount, onBack: () => window.history.back() } : null}
-              avatar={<PhoneAvatar kind={phoneIdentity.avatar} initial={phoneIdentity.initial} size={32} />}
+              avatar={<PhoneAvatar kind={phoneIdentity.avatar} initial={phoneIdentity.initial} src={phoneIdentity.picture} size={32} />}
               title={phoneIdentity.title}
               sub={phoneHeadState === 'working' ? t('phone.row.working') : phoneHeadState === 'asking' ? t('phone.row.asking') : (vault ?? '')}
               state={phoneHeadState}

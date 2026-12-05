@@ -1,15 +1,23 @@
 import { useRef, useState, type ReactNode } from 'react';
 
-/** The phone's avatar (pwa-01 `avatar`, Mac agent-av): the Super = the gem on a soft violet disc,
- *  an AI Team member = its initial on a neutral disc, a plain chat = a mono # disc. */
-export function PhoneAvatar({ kind, initial = '', size = 56 }: { kind: 'super' | 'member' | 'chat'; initial?: string; size?: number }) {
+/** The dreamcontext gem. */
+const Gem = () => <svg viewBox="0 0 24 24"><path d="M5 12.2 9.6 5.7a1.6 1.6 0 0 1 2.1-.45l8 4.7a2.2 2.2 0 0 1 0 3.8l-8 4.7a1.6 1.6 0 0 1-2.1-.45z" /></svg>;
+
+/** The phone's avatar (pwa-01 `avatar`, Mac agent-av). With a picture (`src`): the Super = its
+ *  project's logo with a small gem badge, an AI Team member = its profile photo. Without one (or
+ *  when it fails to load): the Super = the gem on a soft violet disc, a member = its initial on a
+ *  neutral disc. A plain chat = a mono # disc. */
+export function PhoneAvatar({ kind, initial = '', size = 56, src = null }: { kind: 'super' | 'member' | 'chat'; initial?: string; size?: number; src?: string | null }) {
+  // By URL, so a replaced picture gets its own try and a failed one stays on the fallback.
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const picture = kind !== 'chat' && src && failed !== src ? src : null;
+  const shown = picture !== null && loaded === picture;
   return (
-    <span className={`pg-avatar pg-avatar--${kind}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.375) }} aria-hidden="true">
-      {kind === 'super' ? (
-        <svg viewBox="0 0 24 24"><path d="M5 12.2 9.6 5.7a1.6 1.6 0 0 1 2.1-.45l8 4.7a2.2 2.2 0 0 1 0 3.8l-8 4.7a1.6 1.6 0 0 1-2.1-.45z" /></svg>
-      ) : (
-        <b>{kind === 'chat' ? '#' : (initial.trim().slice(0, 1).toUpperCase() || '#')}</b>
-      )}
+    <span className={`pg-avatar pg-avatar--${kind}${shown ? ' pg-avatar--picture' : ''}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.375) }} aria-hidden="true">
+      {shown ? null : kind === 'super' ? <Gem /> : <b>{kind === 'chat' ? '#' : (initial.trim().slice(0, 1).toUpperCase() || '#')}</b>}
+      {picture ? <img className="pg-avatar-img" src={picture} alt="" style={shown ? undefined : { opacity: 0 }} onLoad={() => setLoaded(picture)} onError={() => setFailed(picture)} /> : null}
+      {shown && kind === 'super' ? <span className="pg-avatar-badge" data-testid="pg-avatar-badge"><Gem /></span> : null}
     </span>
   );
 }
