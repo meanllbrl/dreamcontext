@@ -30,10 +30,10 @@ import {
 import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
-  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, becauseSpent, fastBrowserScope, intentScope, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
+  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, recordedRunBase, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
   HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
-import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES } from '../../lib/run-lane.js';
+import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
 import { laneHere } from '../../lib/lane-intent.js';
 import { acquireBrowserSlot } from '../../lib/builder-tools.js';
 import { appendLedger, ledgerLine, ledgerPath, readLedger, recordCheck, recordStart as recordLedgerStart, summarize, waitRows, waitWhy, type LedgerMark } from '../../lib/run-ledger.js';
@@ -172,6 +172,7 @@ export function builderLane(deps: BuilderDeps, opts: { from?: string; to?: strin
   deps.print(pick.lane === 'light'
     ? `one reviewer (it reads the security too), no router; browser: ${pick.visible ? 'yes, something visible changed' : 'no, nothing visible changed'}; no verify script of its own`
     : 'review-router, then builder review-pick');
+  if (pick.simple) deps.print(`a simple job (at most ${SIMPLE_MAX_FILES} files and ${SIMPLE_MAX_LINES} lines, no guarded path): ONE reviewer and at most one fix round (builder review counts it); ${pick.visible ? `${SIMPLE_BROWSER_LIMIT} browser run this run (one screenshot set, after the code PASS)` : 'no browser'}; the tests of its diff and the type-checks; no full suite (builder heavy refuses it)`);
 }
 
 /** `why`: this repo's last waits, one line each, every run and no run alike. */
@@ -213,6 +214,29 @@ export function builderLedger(deps: BuilderDeps, slug: string | undefined, opts:
   }
   if (opts.close) appendLedger(ledgerPath(deps.cwd()), { type: 'mark', run, what: 'close', at: Date.now() });
   return printLedger(deps, run) ? 0 : 3;
+}
+
+/**
+ * The base `builder open` records. The base never moves past the run's own committed work: a run
+ * that recorded one keeps it, however long it paused, while HEAD descends from it; a rewritten
+ * history (or a base gone missing) gives '' (no base: the lane is read from the default branch, as
+ * before); '' stays ''. Only a run that never recorded one takes HEAD.
+ */
+export function runBase(cwd: string, slug: string): string | null {
+  const had = recordedRunBase(cwd, slug);
+  if (had === '') return '';
+  if (had) {
+    const r = spawnSync('git', ['merge-base', '--is-ancestor', had, 'HEAD'], { cwd, stdio: 'ignore' });
+    return r.status === 0 ? had : '';
+  }
+  return headCommit(cwd);
+}
+
+/** HEAD's commit here, or null (not a repo, no commit yet). */
+function headCommit(cwd: string): string | null {
+  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const sha = r.status === 0 ? (r.stdout ?? '').trim() : '';
+  return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
 }
 
 const MARKS: readonly string[] = ['review-start', 'review-end'];
@@ -621,17 +645,18 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   const open = kind ? currentScope(deps.cwd()) : null;
   // A worktree with a recorded intent (super delegate --fast|--full) is its own scope: the limit
   // holds even when no `builder open` ran there (plan sirket-yavaslik D4c).
-  const laned = kind ? laneHere(deps.cwd()) : null;
+  // An open run reads its lane from where `builder open` stood, never from the default branch.
+  const laned = kind ? laneHere(deps.cwd(), open?.base) : null;
   const intentBase = laned?.intent?.base ?? null;
   // Repeats are counted per code tree (run-budget.ts, audit OR-8): changed code is new proof.
   const codeTop = open || intentBase ? gitToplevel(deps.cwd()) : null;
   const tree = codeTop ? contentTree(recordToplevel(codeTop)) : null;
-  // A fast change's browser runs share ONE bucket, whatever they aim at and on whatever tree.
-  const fastBrowser = kind === 'browser' && laned?.pick.lane === 'fast' && intentBase !== null && codeTop !== null;
-  const scope: BudgetScope | null = fastBrowser ? fastBrowserScope(codeTop!, intentBase!)
-    : open ? { ...open, tree }
-      : intentBase && codeTop ? intentScope(codeTop, intentBase, tree) : null;
-  const target = fastBrowser ? FAST_BROWSER_TARGET : step?.target ?? '';
+  // A fast change's browser runs share ONE bucket, and so do a simple job's, whatever they aim at
+  // and on whatever tree (run-budget.ts browserBudgetScope).
+  const counted: { scope: BudgetScope | null; target: string } = kind === 'browser' && laned
+    ? browserBudgetScope({ pick: laned.pick, intentBase, top: codeTop, open, tree, target: step?.target ?? '' })
+    : { scope: open ? { ...open, tree } : intentBase && codeTop ? intentScope(codeTop, intentBase, tree) : null, target: step?.target ?? '' };
+  const { scope, target } = counted;
   const pick = queueOf(command, scripts, (files) => countRelatedTests(deps.cwd(), files));
   const label = safeLabel(command, scripts);
   const budget = budgetPath(deps.cwd());
@@ -653,11 +678,15 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   }
   // Asked before the wait for the lock, so a refused run costs no queueing.
   const over = kind && scope && !newBuild
-    ? refusal(readBudget(budget), scope, kind, target, Date.now(), kind === 'browser' ? laned?.pick : undefined)
+    ? refusal(readBudget(budget), scope, kind, target, Date.now(), kind === 'browser' || kind === 'suite' ? laned?.pick : undefined, step?.target)
     : null;
   if (over && opts.because === undefined) {
     deps.printErr(`builder heavy: REFUSED, ${over}. NOTHING ran: the same check on the same code gives the same answer.`);
-    deps.printErr('  Read the result you have (its log), never re-run to see more. Change the code and it runs again, no flag needed.');
+    // A fast or simple job's browser bucket and a simple job's suite do not reopen on changed code.
+    const perRun = target === FAST_BROWSER_TARGET || (kind === 'suite' && laned?.pick.simple === true);
+    deps.printErr(perRun
+      ? '  Read the result you have (its log), never re-run to see more. This limit is per run, so changed code does not reopen it.'
+      : '  Read the result you have (its log), never re-run to see more. Change the code and it runs again, no flag needed.');
     deps.printErr(`  A flaky run (machine load, the harness) truly needs one more? builder heavy --because "<why>" -- ${shellQuote(command)}  (kept in "builder budget")`);
     return HEAVY_OVER_BUDGET_EXIT;
   }
@@ -880,7 +909,10 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .option('--phase <name>', 'The phase this run enters', 'build')
     .description('A run starts on this branch: `heavy` counts repeats from here on, per code tree (changed code runs again)')
     .action((slug: string, opts: { phase: string }) => {
-      markPhase(deps.cwd(), opts.phase, slug, Date.now());
+      // The run's base: a simple job's lane is read from here, not from the default branch. A
+      // re-open of the same run (a hand-off, `--phase end`) keeps it, so work committed since
+      // still counts; only a new run, or a base HEAD no longer descends from, takes HEAD now.
+      markPhase(deps.cwd(), opts.phase, slug, Date.now(), runBase(deps.cwd(), slug) ?? undefined);
       appendLedger(ledgerPath(deps.cwd()), { type: 'mark', run: slug, what: 'open', at: Date.now() });
       deps.print(`${slug}: phase ${opts.phase}, repeat limit on (builder budget)`);
     });

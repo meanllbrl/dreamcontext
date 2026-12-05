@@ -338,6 +338,7 @@ describe('builder heavy and the browser preflight', () => {
     [bucket] = Object.values(readBudget(budgetPath(repo)).buckets);
     expect(bucket).toMatchObject({ runs: 1, reds: 1, harness: HARNESS_FREE_RUNS });
     // The product was never reached, so the browser limit is still whole: 2 more runs, plus the red's one.
+    // (Nothing changed in this repo, so it is no simple job: simple-job-limits.test.ts has those.)
     delete process.env.FAKE_EXIT;
     expect(await heavy('dev.mjs')).toBe(0);
     expect(await heavy('dev.mjs')).toBe(0);

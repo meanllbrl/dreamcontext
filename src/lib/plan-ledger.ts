@@ -563,9 +563,11 @@ export function computePlanState(ledger: Ledger): PlanState {
       if (counts[c] === 2) standing.push({ kind: 'redesign', cls: c });
       else if (counts[c] >= 3) standing.push({ kind: 'class', cls: c });
     }
-    // Code mode counts rounds and never limits them (owner, 2026-11-08): the class stop is its brake.
+    // Code mode counts rounds and never limits them (owner, 2026-11-08): the class stop is its
+    // brake. The one exception is a simple job's loop (review-loop.ts, a budget base above 0): the
+    // review and ONE fix round, then the owner's card (slowness audit, 2026-12-05).
     const limit = ledger.budget.base + extra;
-    if (!code && open.length > 0 && !unlimited && r.n >= limit) standing.push({ kind: 'budget' });
+    if ((!code || ledger.budget.base > 0) && open.length > 0 && !unlimited && r.n >= limit) standing.push({ kind: 'budget' });
     if (unlimited && !code) {
       churnRun = prevOpen !== null && open.length >= prevOpen && newClass ? churnRun + 1 : 0;
       if (churnRun >= 3) standing.push({ kind: 'churn' });
@@ -725,7 +727,9 @@ export function loopCommand(ledger: Ledger, verb: string, rest = ''): string {
 }
 
 function codeStopCard(ledger: Ledger, s: PlanState): string {
-  const why = s.stops.filter((x) => x.kind === 'class').map((x) => `"${x.cls}" sınıfı ${s.classCounts[x.cls!]}. turunda hâlâ açık: düzeltmeler sınıfı kapatmıyor.`);
+  const why = s.stops.filter((x) => x.kind === 'class' || x.kind === 'budget').map((x) => x.kind === 'budget'
+    ? `Basit iş: inceleme ve tek düzeltme turu bitti (${s.latestComplete}. tur), hakem hâlâ geçirmedi; bu iş basit değilmiş.`
+    : `"${x.cls}" sınıfı ${s.classCounts[x.cls!]}. turunda hâlâ açık: düzeltmeler sınıfı kapatmıyor.`);
   const byClass = new Map<string, OpenFinding[]>();
   for (const f of s.open) byClass.set(f.cls, [...(byClass.get(f.cls) ?? []), f]);
   const passed = Object.entries(s.verdicts).filter(([, v]) => v === 'PASS').map(([l]) => l);
@@ -738,7 +742,9 @@ function codeStopCard(ledger: Ledger, s: PlanState): string {
     `Sağlam olan: ${passed.length > 0 ? `${passed.join(', ')} PASS; ` : ''}açık sınıf dışındaki her şey incelemeden geçti.`,
     'Açık sınıflar:',
     ...[...byClass.keys()].map((c) => `- ${c}: ${byClass.get(c)!.length} bulgu (${byClass.get(c)!.map((f) => `${f.id} ${f.level}`).join(', ')}), ${s.classCounts[c] ?? 1}. tur`),
-    `Tur: ${s.latestComplete} (tavan yok; sınıf tekrarı durdurur)`,
+    ledger.budget.base > 0 && !s.budget.unlimited
+      ? `Tur: ${s.latestComplete} / ${s.budget.limit} (basit iş; Devam derseniz tavan kalkar, sınıf tekrarı yine durdurur)`
+      : `Tur: ${s.latestComplete} (tavan yok; sınıf tekrarı durdurur)`,
     '',
     'Seçenekler (öneri ilk sırada):',
     ...order.map((k, i) => `${i + 1}. ${CODE_STOP_CARD[k].label}${i === 0 ? ' (önerilen)' : ''}: ${CODE_STOP_CARD[k].detail}`),
