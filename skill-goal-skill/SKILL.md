@@ -254,7 +254,9 @@ flowchart TD
     P1 --> P2{Phase 2 — plan-reviewers, clean, parallel: all SOLID?}
     P2 -->|plan status: revise or redesign| R1[RESUME planner with plan status: whole rewrite by class]
     R1 --> P1
-    P2 -->|plan status: stop class, budget 8 per plan, or churn| ESC1[STOP CARD to the owner: Daralt / Böl / Devam — do NOT proceed]
+    P2 -->|plan status: settle, 3 rounds used| ST[RESUME planner: decide each open finding, write Settled after review, plan settle]
+    ST --> P3
+    P2 -->|plan status: stop class or churn, after Devam| ESC1[STOP CARD to the owner: Daralt / Böl / Devam — do NOT proceed]
     P2 -->|plan status: done| P3[Phase 3 — plan link + criteria + session registry into the task]
     P3 --> P4[Phase 4 — implementers FORK from the planner: ONE for EXECUTION lead, one per lane for fan-out]
     P4 --> GATE{wave gate, orchestrator once: type-checks + the wave's tests}
@@ -336,6 +338,13 @@ Safety rules the planner must apply when building the map:
   cost. A reviewer flags a line that does not fit the work as Major.
 - **Lanes are the truly disjoint file groups** of a wave, with no fixed count. The map
   exists only for M/L tiers — S is one serial implement, no map.
+- **Big work starts already split into child jobs** (slowness audit, 2026-12-05: big jobs
+  handed off to a fresh session 26 times, and 241 maps were "one session, in order" against
+  12 truly parallel). Each child is one wave or one lane that ONE session builds start to
+  finish without a handoff: one area (UI, server, lib, CLI) with its tests and the contract it
+  pins or uses. UI, server, lib and CLI are separate children whenever their files do not
+  overlap, and the map names which children run at the same time (same level). A child that
+  would need a second session is split again before the plan is reviewed.
 - **A wave is a level of the dependency graph, not a step number.** Each wave names the
   waves it waits for (`W3 (after W1)`); its level is one more than the highest of those. A
   wave that uses only names a contract pins (a route, a type, a field) waits for the wave
@@ -411,9 +420,17 @@ note, a Minor never costs a round.
 - `redesign <class>` (a class in its 2nd counted round) → the planner moves the fix to the
   layer covering the whole class; the next round opens only when Changes carries
   `redesign: <class> | <the new layer>`.
-- `stop class` (3rd counted round), `stop budget` (**8 rounds per plan, never reset** by an
-  owner addition, a new session or a split) or `stop churn` (after Devam: 3 rounds not falling,
-  a new class each) → **ESCALATE**: ask `plan status`'s stop card as an owner card, recommendation
+- `settle` (**3 rounds per plan, never reset** by an owner addition, a new session or a
+  split; the ceiling reached with findings open) → `--resume` the planner with `plan status`'s
+  output: it decides each open Major itself (fix it in the plan, cut the part carrying it, or
+  keep the plan and say why), writes one `settled: <id> | <decision>`
+  line per id under `## Settled after review`, then `dreamcontext plan settle <plan>` ends the
+  loop. No fourth round and no owner card: a call the planner can make is not his. The settled
+  revision is linked as not re-reviewed, so Phase 5's review reads those parts with care.
+- `stop budget` with a **Critical** open at the ceiling (a Critical never settles on the
+  planner's word), or `stop class` (3rd counted round) or `stop churn` (3 rounds not falling, a
+  new class each) after the owner's Devam lifted the ceiling (with only Majors open the ceiling
+  outranks a class stop on the same round) → **ESCALATE**: ask `plan status`'s stop card as an owner card, recommendation
   first (**Daralt** cut the feature carrying the class; **Böl** cut that part into a follow-up
   task, its findings become criteria, this plan is rewritten and reviewed once more; **Devam**
   unlimited rounds, a recurring class still stops). Record his pick with `plan decide`; never
@@ -827,9 +844,10 @@ Standalone viewer and demo:
 ## Convergence rules (how the loops end)
 
 - **The plan loop (Phase 2) converges on classes, computed by the ledger.** `plan status`
-  decides: revise, redesign (a class in its 2nd counted round), or stop (a class in its 3rd,
-  the budget of **8 rounds per plan, never reset**, or churn after Devam) with an owner stop
-  card; `plan packet` refuses the next round while a stop stands. Only a Critical or Major
+  decides: revise, redesign (a class in its 2nd counted round), settle (the ceiling of **3
+  rounds per plan, never reset**: the planner decides what is open and writes it down, no owner
+  card), or stop (a class in its 3rd counted round or churn, after Devam) with an owner stop
+  card; `plan packet` refuses the next round while a stop or the ceiling stands. Only a Critical or Major
   finding is blocking; a Minor never costs a round. Repeats are tracked by id and class,
   never by wording.
 - **The code-review loop (Phase 5)** runs on the same ledger (`builder review`): all judges
@@ -853,8 +871,8 @@ Standalone viewer and demo:
 | "I'll let the implementer review its own work." | Self-review is not review. Use the clean-context `reviewer`. |
 | "I'll skip asking the user how to validate, tests are obviously the way." | Phase 0 is non-negotiable. Validation criteria are the user's call. |
 | "We've resumed this planner 6 times, but I think the next round fixes it." | Repetition is the signal to re-fork, not to keep resuming a session arguing with itself. |
-| "We hit the safety valve — 8 rounds is a lot, let's just ship it." | The valve protects spend; it does not define done. Escalate, don't proceed. |
-| "The owner added something, so the plan's round count starts over." | 8 rounds per plan, never reset by an addition, a new session or a split. `plan status` counts. |
+| "We hit the ceiling — 3 rounds, let's just ship it as is." | The ceiling ends the reviews, not the thinking: every open finding gets a written decision under `## Settled after review` and `plan settle` checks each one. |
+| "One more round would settle it; let's ask the owner for it." | 3 rounds per plan, never reset by an addition, a new session or a split. Past them the planner decides; the owner is not asked for a round. |
 | "The reviewer's suggested fix looks right, paste it in." | A suggestion is a hypothesis: about a sixth of one long plan's findings came from pasted, unverified fixes. Verify it against the code, fix the class at one layer, rewrite the plan whole. |
 | "The stop card is just a formality, I'll answer Devam for the owner." | The card is the owner's. Neither you nor a Super Agent answers it; record his words with `plan decide`. |
 | "I'll fork a judge so it doesn't have to re-read the diff." | Never fork a judge — inherited framing produces a rubber stamp, not a verdict. |

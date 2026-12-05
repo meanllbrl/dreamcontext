@@ -372,7 +372,9 @@ describe('goal-skill and its agents: the plan decides, severity bounds the revie
     expect(phase2).toMatch(/converges on \*\*classes, not rounds\*\*/);
     for (const verb of ['plan open', 'plan packet', 'plan record', 'plan status', 'plan decide']) expect(phase2, verb).toContain(verb);
     expect(phase2).toMatch(/the FULL current list of\s+blocking findings \(`id`, `class`, `kind`\)/);
-    expect(phase2).toMatch(/\*\*8 rounds per plan, never reset\*\*/);
+    expect(phase2).toMatch(/`settle` \(\*\*3 rounds per plan, never reset\*\*/);
+    expect(phase2).toMatch(/dreamcontext plan settle <plan>` ends the\s+loop\. No fourth round and no owner card/);
+    expect(phase2).not.toMatch(/8 rounds per plan/);
     expect(phase2).toMatch(/`redesign <class>` \(a class in its 2nd counted round\)/);
     expect(phase2).toMatch(/`stop class` \(3rd counted round\)/);
     expect(phase2).toMatch(/\*\*Daralt\*\*[\s\S]*\*\*Böl\*\*[\s\S]*\*\*Devam\*\*/);
@@ -386,7 +388,8 @@ describe('goal-skill and its agents: the plan decides, severity bounds the revie
     expect(phase2).not.toMatch(/same findings repeat/);
     const convergence = section(SKILL, '## Convergence rules');
     expect(convergence).toMatch(/The plan loop \(Phase 2\) converges on classes, computed by the ledger/);
-    expect(convergence).toMatch(/\*\*8 rounds per plan, never reset\*\*/);
+    expect(convergence).toMatch(/settle \(the ceiling of \*\*3\s+rounds per plan, never reset\*\*/);
+    expect(SKILL).toMatch(/\*\*Big work starts already split into child jobs\*\*/);
     expect(convergence).toMatch(/a Minor never costs a round/);
     expect(section(SKILL, '### Phase 3')).toMatch(/dreamcontext plan link <plan>/);
     expect(section(SKILL, '### Phase 3')).not.toMatch(/technical_details "<file-by-file plan/);

@@ -16,12 +16,19 @@
 
 import type { HandoffGap } from './handoff-readiness.js';
 import { CODE_REVISION_RECIPE, CODE_STOP_CARD } from './code-review-rules.js';
-import { PLAN_REVISION_RECIPE, PLAN_STOP_CARD } from './plan-review-rules.js';
+import { PLAN_REVISION_RECIPE, PLAN_SETTLE_RECIPE, PLAN_STOP_CARD } from './plan-review-rules.js';
 
 // ─── Shape ───────────────────────────────────────────────────────────────────
 
 export const PLAN_LEDGER_VERSION = 1;
-export const PLAN_BUDGET_BASE = 8;
+/**
+ * A plan gets three review rounds, then its planner settles what is still open (2026-12-05,
+ * slowness audit fix #7: 93 plans since 12 Nov ran 417 rounds, up to 12; 158 of them, 38%,
+ * came after the 3rd and cost 673 minutes of review alone, and the 8-round stop handed the
+ * owner a card instead of a decision). Rounds 1-3 keep every lens; the review still finds
+ * its gaps there (95 of 281 runs found one before any code).
+ */
+export const PLAN_BUDGET_BASE = 3;
 export const PLAN_NAME_RE = /^[a-z0-9-]{1,80}$/;
 export const FIXED_SECOND_LENSES = ['security', 'edge-cases'] as const;
 export const PLAN_LENSES = ['critic', 'security', 'edge-cases', 'pragmatist'] as const;
@@ -89,7 +96,7 @@ export interface LedgerRound {
   afterFinalCheck?: boolean;
 }
 
-export type LedgerEventKind = 'continue' | 'narrow' | 'split' | 'accept' | 'add' | 'merge' | 'redesign' | 'abandon' | 'close';
+export type LedgerEventKind = 'continue' | 'narrow' | 'split' | 'accept' | 'add' | 'merge' | 'redesign' | 'abandon' | 'close' | 'settle';
 
 export interface LedgerEvent {
   at: string;
@@ -103,6 +110,8 @@ export interface LedgerEvent {
   classes?: string[];
   moved?: string[];
   task?: string;
+  /** settle: the open ids the planner decided itself at the round ceiling. */
+  settled?: string[];
   seq?: number;
 }
 
@@ -164,7 +173,7 @@ export function ledgerProblem(raw: unknown): string | null {
   if (code && l.start !== undefined && !GIT_OBJECT_RE.test(String(l.start))) return 'start must be a git object id';
   for (const e of l.events) {
     if (!e || typeof e !== 'object' || typeof (e as LedgerEvent).kind !== 'string') return 'an event is malformed';
-    for (const k of ['moved', 'classes'] as const) if ((e as LedgerEvent)[k] !== undefined && !Array.isArray((e as LedgerEvent)[k])) return `an event's ${k} is not a list`;
+    for (const k of ['moved', 'classes', 'settled'] as const) if ((e as LedgerEvent)[k] !== undefined && !Array.isArray((e as LedgerEvent)[k])) return `an event's ${k} is not a list`;
   }
   for (const r of l.rounds) {
     if (!r || typeof r.n !== 'number' || !r.lenses || typeof r.lenses !== 'object') return 'a round is malformed';
@@ -415,6 +424,8 @@ export type NextAction =
   | { kind: 'revise' }
   | { kind: 'redesign'; classes: string[] }
   | { kind: 'stop'; stops: PlanStop[] }
+  /** The round ceiling is reached with findings open: the planner decides each one itself. */
+  | { kind: 'settle'; ids: string[] }
   | { kind: 'done' };
 
 export interface PlanState {
@@ -429,6 +440,8 @@ export interface PlanState {
   verdicts: Record<string, LensVerdict>;
   open: OpenFinding[];
   accepted: string[];
+  /** Ids the planner settled at the round ceiling (a lens raising one again later gets a new id). */
+  settled: string[];
   /** Moved ids not yet closed `cut` (owed to their lens), and those already cut. */
   moved: string[];
   cut: string[];
@@ -446,7 +459,9 @@ export interface PlanState {
 
 const COMPLETE: readonly LensVerdict[] = ['SOLID', 'NEEDS_WORK', 'PASS', 'FAIL'];
 export const isCompleteVerdict = (v: LensVerdict | undefined): boolean => !!v && COMPLETE.includes(v);
-const CLEARING_DECISIONS: readonly LedgerEventKind[] = ['continue', 'narrow', 'split', 'abandon', 'close'];
+// A settle clears the ceiling it settled: an owner addition after it earns one more round,
+// and the ceiling stands again when that round ends with findings open.
+const CLEARING_DECISIONS: readonly LedgerEventKind[] = ['continue', 'narrow', 'split', 'abandon', 'close', 'settle'];
 
 /** The lens that owns an id (`r3-edge-cases-1` → `edge-cases`); null for a malformed id. */
 export function ownerOf(id: string): string | null {
@@ -498,6 +513,8 @@ export function computePlanState(ledger: Ledger): PlanState {
   const counts: Record<string, number> = {};
   const seen = new Set<string>();
   const accepted = new Set<string>();
+  // Settled ids, by the round they settled: a settle covers that round's open set only.
+  const settled = new Map<string, number>();
   const movedSeq = new Map<string, number>();
   const cut = new Set<string>();
   let unlimited = false;
@@ -531,6 +548,8 @@ export function computePlanState(ledger: Ledger): PlanState {
       // The owner ended the review loop: every Major still open is accepted on his word (a
       // Critical is never accepted; `plan decide close` refuses while one is open).
       if (e.kind === 'close') for (const f of latestOpen) if (f.level === 'Major') accepted.add(f.id);
+      // The planner settled the round ceiling: every id it named is decided in the plan.
+      if (e.kind === 'settle') for (const id of e.settled ?? []) settled.set(id, latestComplete);
       if (e.kind === 'redesign') standing = standing.filter((s) => !(s.kind === 'redesign' && s.cls === resolve(e.cls ?? '')));
       if (e.kind === 'split') for (const id of e.moved ?? []) movedSeq.set(id, it.seq);
       if (CLEARING_DECISIONS.includes(e.kind)) {
@@ -585,10 +604,14 @@ export function computePlanState(ledger: Ledger): PlanState {
   const latestOpenSeq = latest?.openSeq ?? 0;
   const reopened = afterLatest.some((e) => e.kind === 'split')
     || events.some((e) => e.kind === 'add' && (e.seq ?? 0) > latestOpenSeq);
-  // The open set: the latest complete round's, minus everything accepted since.
-  const open = latestOpen.filter((f) => !(f.level === 'Major' && accepted.has(f.id)));
+  // The open set: the latest complete round's, minus everything accepted since and what the
+  // planner settled on that very round.
+  const open = latestOpen.filter((f) => !(f.level === 'Major' && (accepted.has(f.id) || settled.get(f.id) === latestComplete)));
   const done = !abandoned && roundComplete && latestComplete === round && open.length === 0 && !reopened;
   if (done) standing = [];
+  // The ceiling stands only over open findings: after an owner addition with nothing open
+  // (every Major accepted), the next round opens instead of an empty settle.
+  if (open.length === 0) standing = standing.filter((x) => x.kind !== 'budget');
 
   const splitEvents = afterLatest.filter((e) => e.kind === 'split');
   const splitPending = splitEvents.length > 0
@@ -609,6 +632,10 @@ export function computePlanState(ledger: Ledger): PlanState {
     const lenses = latestLenses.filter((l) => !COMPLETE.includes(latest.lenses[l]?.verdict ?? 'PENDING'));
     next = { kind: 'review', lenses, redispatch: lenses.filter((l) => ['UNPARSED', 'ABANDONED'].includes(latest.lenses[l]?.verdict ?? '')) };
   } else if (done) next = { kind: 'done' };
+  // The ceiling outranks a class stop on the same round: the planner decides, no owner card.
+  // A plan the owner gave unlimited rounds (Devam) never reaches it; its class and churn stops stay his.
+  // An open Critical never settles on the planner's word: at the ceiling it is the owner's stop card.
+  else if (standing.some((s) => s.kind === 'budget') && !open.some((f) => f.level === 'Critical')) next = { kind: 'settle', ids: open.map((f) => f.id) };
   else if (standing.some((s) => s.kind !== 'redesign')) next = { kind: 'stop', stops: standing };
   else if (standing.length > 0) next = { kind: 'redesign', classes: standing.map((s) => s.cls!) };
   else next = { kind: 'revise' };
@@ -623,6 +650,7 @@ export function computePlanState(ledger: Ledger): PlanState {
     verdicts,
     open,
     accepted: [...accepted],
+    settled: [...settled.keys()],
     moved: [...movedSeq.keys()].filter((id) => !cut.has(id)),
     cut: [...cut],
     classCounts: counts,
@@ -651,9 +679,11 @@ export function reviewOutcome(ledger: Ledger, s: PlanState): string {
   const accepted = new Set(s.accepted);
   const acceptedHere = [...new Set(lenses.flatMap((l) => (round.lenses[l]?.findings ?? []).map((f) => f.id)))].filter((id) => accepted.has(id));
   const closedBy = [...ledger.events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)).filter((e) => e.kind === 'close' && (e.seq ?? 0) > (round.openSeq ?? 0)).pop();
-  if (verdicts.every((v) => v === pass) && acceptedHere.length === 0 && !closedBy) return `${lenses.join(' + ')} ${pass}`;
+  const settledHere = [...new Set(lenses.flatMap((l) => (round.lenses[l]?.findings ?? []).map((f) => f.id)))].filter((id) => s.settled.includes(id) && !s.open.some((f) => f.id === id));
+  if (verdicts.every((v) => v === pass) && acceptedHere.length === 0 && settledHere.length === 0 && !closedBy) return `${lenses.join(' + ')} ${pass}`;
   const parts = [lenses.map((l, i) => `${l} ${verdicts[i]}`).join(', ')];
   if (acceptedHere.length > 0) parts.push(`owner-accepted ${acceptedHere.join(', ')}`);
+  if (settledHere.length > 0) parts.push(`planner-settled at the round ceiling ${settledHere.join(', ')} (its decisions: the plan's Settled after review)`);
   if (closedBy) parts.push(`the owner ended the review loop${closedBy.note ? ` ("${closedBy.note.replace(/\s+/g, ' ').slice(0, 160)}")` : ''}`);
   return parts.join('; ');
 }
@@ -670,9 +700,20 @@ export function pragmatistAllowed(ledger: Ledger, n: number): boolean {
 
 /** Lines `<prefix>: <class> | …` in the plan's `## Changes in this revision` section. */
 export function changesLines(planText: string, prefix: 'redesign' | 'split'): string[] {
-  const changes = planSection(planText, 'Changes in this revision') ?? '';
-  const re = new RegExp(`^\\s*(?:[-*]\\s*)?${prefix}:\\s*(.+?)\\s*\\|`, 'i');
-  return changes.split('\n').map((l) => re.exec(l)?.[1]).filter((x): x is string => !!x).map((s) => s.trim());
+  return noteLines(planSection(planText, 'Changes in this revision') ?? '', prefix, 2).map((p) => p[0]);
+}
+
+/**
+ * Is this part of a `<prefix>: <a> | <b>` line still the template the CLI printed? Every
+ * placeholder the loop prints in a note part is two or more lowercase words in angle brackets
+ * (`<what was cut>`, `<the one place you fixed it>`, `<what the plan now does and why>`), so a
+ * part holding one, anywhere and with anything around it, is not filled in. Code a filled line
+ * names is not a placeholder: a generic or a tag is one word (`Promise<void>`, `<button>`) or
+ * carries a comma or a capital (`Map<string, Gate>`).
+ */
+export function isTemplatePart(part: string): boolean {
+  const p = part.trim();
+  return p.length === 0 || /<[a-z]+ [a-z ]+>/.test(p);
 }
 
 /**
@@ -685,7 +726,7 @@ export function noteLines(text: string, prefix: 'sweep' | 'redesign' | 'split', 
     .map((l) => re.exec(l)?.[1])
     .filter((x): x is string => !!x)
     .map((rest) => rest.split('|').map((p) => p.trim()))
-    .filter((p) => p.length >= parts && p.slice(0, parts).every((x) => x.length > 0 && !/^<.*>$/.test(x)));
+    .filter((p) => p.length >= parts && p.slice(0, parts).every((x) => !isTemplatePart(x)));
 }
 
 /** The plan's wave map: `## Wave map`, or `## Waves` (both spellings are written by planners). */
@@ -761,6 +802,8 @@ function codeNextAction(ledger: Ledger, s: PlanState): string {
     }
     case 'done': return `Next: done. Round ${s.latestComplete}: ${reviewOutcome(ledger, s)}, nothing open: record review-end, then the final check. A red final check comes back to this loop: fix it, write changes.md, then \`${loopCommand(ledger, 'packet', '--lens reviewer --tree <FIX> --paths <files the fix changed>')}\` opens round ${s.round + 1}.`;
     case 'stop': return `Next: STOP. Ask the owner this card (an owner card; a Super Agent never answers it):\n\n${codeStopCard(ledger, s)}`;
+    // A code loop has no round ceiling (computePlanState never yields settle for one).
+    case 'settle': return 'Next: nothing to settle: a code review loop has no round ceiling.';
     case 'redesign':
     case 'revise': {
       const classes = [...new Set(s.open.map((f) => f.cls))];
@@ -800,7 +843,11 @@ export function renderStopCard(ledger: Ledger, s: PlanState): string {
   if (isCodeLedger(ledger)) return codeStopCard(ledger, s);
   const why = s.stops.filter((x) => x.kind !== 'redesign').map((x) => {
     if (x.kind === 'class') return `"${x.cls}" sınıfı ${s.classCounts[x.cls!]}. turunda hâlâ açık: düzeltmeler sınıfı kapatmıyor.`;
-    if (x.kind === 'budget') return `${s.latestComplete}. tur bitti ve plan hâlâ geçmedi (bütçe ${s.budget.limit} tur).`;
+    if (x.kind === 'budget') {
+      return s.open.some((f) => f.level === 'Critical')
+        ? `${s.latestComplete}. tur bitti ve kritik bir bulgu hâlâ açık: planlayıcı onu kendi sözüyle kapatamaz.`
+        : `${s.latestComplete}. tur bitti ve plan hâlâ geçmedi (bütçe ${s.budget.limit} tur).`;
+    }
     return 'Son 3 turda açık bulgu sayısı düşmedi ve her turda yeni bir sınıf çıktı.';
   });
   const byClass = new Map<string, OpenFinding[]>();
@@ -845,6 +892,15 @@ export function renderNextAction(ledger: Ledger, s: PlanState): string {
     }
     case 'done': return `Next: done. Round ${s.latestComplete}: ${reviewOutcome(ledger, s)}, nothing open. Write it into the task: \`dreamcontext plan link ${ledger.plan}\`.`;
     case 'stop': return `Next: STOP. Ask the owner this card (an owner card; a Super Agent never answers it):\n\n${renderStopCard(ledger, s)}`;
+    case 'settle': {
+      const open = n.ids.map((id) => s.open.find((x) => x.id === id)).filter((f): f is OpenFinding => !!f);
+      return [
+        `Next: settle. ${s.latestComplete} of ${s.budget.limit} review rounds are used and ${n.ids.length} Major finding${n.ids.length === 1 ? ' is' : 's are'} still open: no further round and no owner card. Decide each one yourself:`,
+        ...open.map((f) => `  - ${f.id} (${f.lens}, class ${f.cls})`),
+        `\`## Settled after review\` carries one filled line per id: \`settled: <id> | <what the plan now does and why>\`. Then: \`dreamcontext plan settle ${ledger.plan}\`.`,
+        '', PLAN_SETTLE_RECIPE,
+      ].join('\n');
+    }
     case 'redesign': {
       const req = n.classes.map((c) => `redesign: ${c} | <the new layer that covers the whole class>`);
       return [`Next: redesign. ${n.classes.length === 1 ? 'This class is' : 'These classes are'} in a 2nd counted round, so the fix moves to the layer covering the whole class. The next round opens only when \`## Changes in this revision\` carries:`, ...req.map((r) => `  ${r}`), ownerCloseLine(ledger), '', PLAN_REVISION_RECIPE].join('\n');

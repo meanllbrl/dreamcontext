@@ -133,8 +133,11 @@ what happens if the plan ships as written, never by how sure or how thorough you
   criterion covers (the goal's sentence not naming it does not make it optional), a goal the
   owner opens with no observed criterion, an unsafe wave map (one file in two lanes of a wave, a contract left
   unpinned), a plan that opens a sub-task per wave or per step (waves
-  are logged inside the one task), or an `EXECUTION:` line that does not fit the work (fan-out for work one
-  session can build, lead for work it cannot).
+  are logged inside the one task), an `EXECUTION:` line that does not fit the work (fan-out for work one
+  session can build, lead for work it cannot), or big work not split into child jobs one session
+  each can finish (a child one session cannot hold, or UI, server, lib and CLI kept in one child
+  when their files do not overlap). The loop has at most 3 rounds, then the planner settles
+  what is open alone: raise every blocking finding in the round you see it, never one held back.
 - **Minor**: the plan works, but a step could be clearer, cheaper or more robust.
 - **Nit**: wording, naming, order.
 

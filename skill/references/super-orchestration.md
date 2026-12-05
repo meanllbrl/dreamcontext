@@ -122,8 +122,8 @@ step only he can do. By kind, never by count:
 - He corrects a call you made: undo it; the same kind corrected again is a written rule
   (`dreamcontext learn`).
 
-**A plan's stop card is the owner's** (`plan status` prints it: a recurring class, the 8-round
-budget, or churn), and so is a Develop review's (`builder review status`: a class in its 3rd
+**A plan's stop card is the owner's** (`plan status`: a Critical at the 3-round ceiling; Majors
+the planner settles), and so is a Develop review's (`builder review status`: a class in its 3rd
 round): never answer it yourself and never turn his "devam" into a standing order; it covers
 that one loop, recorded by the child with `plan decide` / `builder review decide`.
 Ask the way any agent asks: `dreamcontext super ask --json '<AskUserQuestion input>'` (title,

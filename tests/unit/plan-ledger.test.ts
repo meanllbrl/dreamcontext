@@ -4,9 +4,9 @@ import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
-  planDecide, planLink, planMergeClass, planOpen, planPacket, planRecord, planStatus, PlanRefusal,
+  planDecide, planLink, planMergeClass, planOpen, planPacket, planRecord, planSettle, planStatus, PlanRefusal, settledLines,
 } from '../../src/cli/commands/plan.js';
-import { computePlanState, parseReview, renderStopCard, type Ledger, type ParseContext } from '../../src/lib/plan-ledger.js';
+import { changesLines, computePlanState, noteLines, parseReview, renderStopCard, type Ledger, type ParseContext } from '../../src/lib/plan-ledger.js';
 import { PLAN_REVIEW_RULES } from '../../src/lib/plan-review-rules.js';
 import { ledgerPath, planDir, planFilePath, readPlanLedgers, reviewPath } from '../../src/lib/plan-store.js';
 import { LocalTaskBackend } from '../../src/lib/task-backend/local.js';
@@ -60,6 +60,24 @@ const refused = async (p: Promise<unknown>): Promise<string> => {
 };
 
 const ledgerOf = (plan = P): Ledger => JSON.parse(readFileSync(ledgerPath(v.root, plan), 'utf-8'));
+
+/**
+ * A ledger opened before the 3-round ceiling keeps its own stored base (8): the class, churn
+ * and stop-card rules below are about classes, so they run on such a ledger and the ceiling
+ * does not settle them first.
+ */
+function legacyBudget(plan = P, base = 8): void {
+  const l = ledgerOf(plan);
+  l.budget.base = base;
+  writeFileSync(ledgerPath(v.root, plan), JSON.stringify(l, null, 2) + '\n');
+}
+
+/** plan.md with a `## Settled after review` section, one line per id. */
+function writeSettled(ids: string[], round: number, plan = P): void {
+  writePlan(v, plan, round, ['settled the open findings']);
+  const text = readFileSync(planFilePath(v.root, plan), 'utf-8');
+  writeFileSync(planFilePath(v.root, plan), `${text}\n## Settled after review\n${ids.map((id) => `- settled: ${id} | the plan now gates it in one place`).join('\n')}\n`);
+}
 
 describe('round lifecycle', () => {
   it('opening a round sets both fixed lenses PENDING; packet, record, packet is one round; one SOLID lens is not done', async () => {
@@ -211,6 +229,7 @@ describe('stops', () => {
   it('a class in 2 rounds asks a redesign line; in 3 it stops, also after continue, and again at its next counted round', async () => {
     v = makePlanVault();
     await open();
+    legacyBudget();
     let s = await round({ critic: [{ cls: 'alpha' }] });
     const a = s.open[0].id;
     s = await round({ critic: [{ id: a, cls: 'alpha' }] });
@@ -228,29 +247,148 @@ describe('stops', () => {
     expect(s.stops).toContainEqual({ kind: 'class', cls: 'alpha' });
   });
 
-  it('a complete round ≥ 8 not done stops on the budget; continue removes it; narrow clearing it moves the next to round 10', async () => {
+  it('round 3 not done settles, never an owner card; narrow moves the ceiling to 5; continue removes it', async () => {
     v = makePlanVault();
     await open();
-    for (let n = 1; n <= 8; n += 1) await round({ critic: [{ cls: `c${n}` }] });
+    for (let n = 1; n <= 3; n += 1) await round({ critic: [{ cls: `c${n}` }] });
     let s = planStatus(v.deps, P).state;
     expect(s.stops).toEqual([{ kind: 'budget' }]);
-    writePlan(v, P, 9);
-    expect(await refused(planPacket(v.deps, P, 'critic'))).toMatch(/8\. tur bitti/);
+    expect(s.next).toEqual({ kind: 'settle', ids: ['r3-critic-1'] });
+    expect(planStatus(v.deps, P).json.card).toBeUndefined();
+    expect(planStatus(v.deps, P).text).toMatch(/Next: settle\. 3 of 3 review rounds/);
+    writePlan(v, P, 4);
+    const refusal = await refused(planPacket(v.deps, P, 'critic'));
+    expect(refusal).toMatch(/used its 3 review rounds\. Settle, do not ask the owner/);
+    expect(refusal).not.toMatch(/Plan durdu/);
     await planDecide(v.deps, P, 'narrow', { note: 'daralt' });
-    s = await round({ critic: [{ cls: 'c9' }] });
+    s = await round({ critic: [{ cls: 'c4' }] });
     expect(s.stops).toEqual([]);
-    s = await round({ critic: [{ cls: 'c10' }] });
-    expect(s.stops).toEqual([{ kind: 'budget' }]);
-    expect(s.budget).toMatchObject({ extra: 2, limit: 10 });
+    s = await round({ critic: [{ cls: 'c5' }] });
+    expect(s.next.kind).toBe('settle');
+    expect(s.budget).toMatchObject({ extra: 2, limit: 5 });
     await planDecide(v.deps, P, 'continue', { note: 'devam' });
-    s = await round({ critic: [{ cls: 'c11' }] });
+    s = await round({ critic: [{ cls: 'c6' }] });
     expect(s.stops).toEqual([]);
     expect(s.budget).toMatchObject({ unlimited: true, limit: null });
+  });
+
+  it('a 3-round class stop is settled by the planner too: the ceiling outranks it', async () => {
+    v = makePlanVault();
+    await open();
+    let s = await round({ critic: [{ cls: 'alpha' }] });
+    const a = s.open[0].id;
+    await round({ critic: [{ id: a, cls: 'alpha' }] });
+    s = await round({ critic: [{ id: a, cls: 'alpha' }] }, ['redesign: alpha | x']);
+    expect(s.stops).toEqual([{ kind: 'class', cls: 'alpha' }, { kind: 'budget' }]);
+    expect(s.next).toEqual({ kind: 'settle', ids: [a] });
+  });
+
+  it('settle: refused before the ceiling, without a filled line per open id, and on the line status prints; then done and linked with its decisions', async () => {
+    v = makePlanVault();
+    await open();
+    await round({ critic: [{ cls: 'c1' }] });
+    expect(await refused(planSettle(v.deps, P))).toMatch(/Nothing to settle/);
+    await round({ critic: [{ cls: 'c2' }] });
+    const s3 = await round({ critic: [{ cls: 'c3' }, { cls: 'c3b' }] });
+    const ids = s3.open.map((f) => f.id);
+    expect(ids).toEqual(['r3-critic-1', 'r3-critic-2']);
+    writeSettled([ids[0]], 4);
+    const missing = await refused(planSettle(v.deps, P));
+    expect(missing).toMatch(/settled: r3-critic-2 \| <what the plan now does and why>/);
+    // The template, pasted as printed (alone, with a hint or a full stop after it), is no decision.
+    const base = readFileSync(planFilePath(v.root, P), 'utf-8');
+    const status = planStatus(v.deps, P).text;
+    expect(status).toContain('settled: <id> | <what the plan now does and why>');
+    for (const pasted of ['<what the plan now does and why>', '<what the plan now does and why> (Major, class c3b, critic)', '<what the plan now does and why>.']) {
+      writeFileSync(planFilePath(v.root, P), `${base}- settled: r3-critic-2 | ${pasted}\n`);
+      expect(await refused(planSettle(v.deps, P)), pasted).toMatch(/settled: r3-critic-2 \|/);
+    }
+    writeSettled(ids, 4);
+    const out = await planSettle(v.deps, P);
+    expect(out).toMatch(/Settled after round 3 \(2 decided by the planner/);
+    const s = planStatus(v.deps, P).state;
+    expect(s).toMatchObject({ done: true, open: [], settled: ids });
+    expect(s.next.kind).toBe('done');
+    expect(ledgerOf().events.at(-1)).toMatchObject({ kind: 'settle', settled: ids });
+    expect(await refused(planSettle(v.deps, P))).toMatch(/Nothing to settle/);
+    await planLink(v.deps, P);
+    const task = await v.backend.get(s.task);
+    const details = String(task?.technical_details ?? '');
+    expect(details).toMatch(/planner-settled at the round ceiling r3-critic-1, r3-critic-2/);
+    expect(details).toMatch(/planner's decisions on what the 3 rounds left open/);
+    expect(details).toContain('### Settled after review (not re-reviewed)');
+    expect(details).toContain('settled: r3-critic-1 | the plan now gates it in one place');
+  });
+
+  it('a Critical open at the ceiling never settles on the planner\'s word: the owner\'s stop card, and the gate keeps it', async () => {
+    v = makePlanVault();
+    await open();
+    await round({ critic: [{ cls: 'c1' }] });
+    await round({ critic: [{ cls: 'c2' }] });
+    const s3 = await round({ critic: [{ cls: 'c3', level: 'Critical' }, { cls: 'c3b' }] });
+    expect(s3.next.kind).toBe('stop');
+    expect(planStatus(v.deps, P).json.card).toMatch(/3\. tur bitti ve kritik bir bulgu hâlâ açık/);
+    writeSettled(s3.open.map((f) => f.id), 4);
+    expect(await refused(planSettle(v.deps, P))).toMatch(/Nothing to settle/);
+    writePlan(v, P, 4);
+    expect(await refused(planPacket(v.deps, P, 'critic'))).toMatch(/Plan durdu → p/);
+    // Even a settle event written into the ledger by hand leaves the Critical open.
+    const l = ledgerOf();
+    l.events.push({ at: '', round: 3, kind: 'settle', settled: ['r3-critic-1', 'r3-critic-2'], seq: (l.seq ?? 0) + 1 });
+    l.seq = (l.seq ?? 0) + 1;
+    writeFileSync(ledgerPath(v.root, P), JSON.stringify(l, null, 2) + '\n');
+    expect(planStatus(v.deps, P).state.open.map((f) => f.id)).toEqual(['r3-critic-1']);
+  });
+
+  it('accept every Major at the ceiling, then an owner addition: the next round opens, no empty settle', async () => {
+    v = makePlanVault();
+    await open();
+    for (let n = 1; n <= 3; n += 1) await round({ critic: [{ cls: `c${n}` }] });
+    await planDecide(v.deps, P, 'accept', { finding: 'r3-critic-1', note: 'fine' });
+    expect(planStatus(v.deps, P).state.done).toBe(true);
+    await planDecide(v.deps, P, 'add', { note: 'owner adds a screen' });
+    const st = planStatus(v.deps, P).state;
+    expect(st.next.kind).toBe('revise');
+    writePlan(v, P, 4);
+    const pk = await planPacket(v.deps, P, 'critic');
+    expect(pk).toMatchObject({ round: 4, opened: true });
+    expect(readFileSync(pk.path, 'utf-8')).toMatch(/Round 4, the last review round/);
+  });
+
+  it('a pasted template never counts as a redesign, split or sweep line (every note-line reader)', () => {
+    const plan = ['## Changes in this revision', '- redesign: alpha | <the new layer that covers the whole class>', '- split: beta | <what was cut>', '- redesign: gamma | one gate over Map<string, Gate>',
+      '- redesign: delta | fetchJson(): Promise<void> now throws', '- redesign: epsilon | each <button> in Sidebar carries its label', ''].join('\n');
+    expect(changesLines(plan, 'redesign')).toEqual(['gamma', 'delta', 'epsilon']);
+    expect(settledLines('## Settled after review\n- settled: r3-critic-2 | each <button> in Sidebar now carries its label\n').get('r3-critic-2')).toMatch(/<button>/);
+    expect(changesLines(plan, 'split')).toEqual([]);
+    expect(noteLines('sweep: alpha | <every sibling path you checked> | <the one place you fixed it>\nsweep: beta | a.ts, b.ts | lib/gate.ts', 'sweep', 3).map((p) => p[0])).toEqual(['beta']);
+  });
+
+  it('a settled problem raised again after an owner addition is a new open finding, and the next ceiling settles again', async () => {
+    v = makePlanVault();
+    await open();
+    for (let n = 1; n <= 3; n += 1) await round({ critic: [{ cls: `c${n}` }] });
+    writeSettled(['r3-critic-1'], 4);
+    await planSettle(v.deps, P);
+    await planDecide(v.deps, P, 'add', { note: 'owner adds a screen' });
+    const s = await round({ critic: [{ id: 'r3-critic-1', cls: 'c3' }] });
+    expect(s.round).toBe(4);
+    expect(s.open.map((f) => [f.id, f.cls])).toEqual([['r4-critic-1', 'c3']]);
+    expect(s.next).toEqual({ kind: 'settle', ids: ['r4-critic-1'] });
+  });
+
+  it('the packet tells every lens the ceiling; a code loop has none', async () => {
+    v = makePlanVault();
+    await open();
+    writePlan(v, P, 1);
+    const pk = await planPacket(v.deps, P, 'critic');
+    expect(readFileSync(pk.path, 'utf-8')).toMatch(/Round 1 of at most 3: after the last one the planner settles/);
   });
 
   it('narrow that clears only a class stop leaves the budget where it was', async () => {
     v = makePlanVault();
     await open();
+    legacyBudget();
     let s = await round({ critic: [{ cls: 'alpha' }] });
     const a = s.open[0].id;
     await round({ critic: [{ id: a, cls: 'alpha' }] });
@@ -283,17 +421,19 @@ describe('stops', () => {
     s = await round({ critic: [{ cls: 'b4' }] });
     expect(s.stops.some((x) => x.kind === 'churn')).toBe(false);
 
-    // Without `continue`, the same history never churns (it meets the budget instead).
+    // Without `continue`, the same history never churns (it meets the ceiling instead).
     v.cleanup();
     v = makePlanVault();
     await open();
-    for (const n of [1, 2, 3, 4]) s = await round({ critic: Array.from({ length: n }, (_, i) => ({ cls: `d${n}-${i}` })) });
+    for (const n of [1, 2, 3]) s = await round({ critic: Array.from({ length: n }, (_, i) => ({ cls: `d${n}-${i}` })) });
     expect(s.stops.some((x) => x.kind === 'churn')).toBe(false);
+    expect(s.next.kind).toBe('settle');
   });
 
   it('the stop card is filled from the ledger: title, why, SOLID part, one line per open class, rounds, options with the recommendation first, the Critical kept', async () => {
     v = makePlanVault();
     await open();
+    legacyBudget();
     let s = await round({ critic: [{ cls: 'alpha', level: 'Critical' }] });
     const a = s.open[0].id;
     await round({ critic: [{ id: a, cls: 'alpha', level: 'Critical' }] });
