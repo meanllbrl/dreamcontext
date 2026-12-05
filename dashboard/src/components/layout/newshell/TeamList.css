@@ -82,6 +82,13 @@
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
 }
+/* ≤600 the bottom bar (NewShell.css: a --space-11 row, its 1px top border and the safe area)
+   paints over the sheet's foot: the sheet's own padding clears it, so the last row scrolls into view. */
+@media (max-width: 600px) {
+  .ns-team-list.is-sheet {
+    padding-bottom: calc(var(--space-4) + var(--space-11) + 1px + env(safe-area-inset-bottom, 0px));
+  }
+}
 .ns-team-scrim {
   position: fixed;
   inset: 0;

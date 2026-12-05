@@ -20,9 +20,11 @@
  *   (d) the owner binds one more from the page, then a routine run's composed prompt carries the
  *       WHAT YOU WATCH block with that insight's title (criterion 10);
  *   (e) the phone (Mac mode sign-in, 390): the scorecard sheet lists the rows read-only;
- *   (f) no console errors, no failed requests, no sideways overflow.
- * Not covered here (unit tests cover it): a binding from another project (needs a global member and a
- * second vault: tests/unit/member-watch.test.ts), the Lab snapshot byte-identity (snapshot tests).
+ *   (f) no console errors, no failed requests, no sideways overflow;
+ *   (g) the Overview (1440) and the phone sheet (390) again in dark;
+ *   (h) the phone Team sheet at 390: its last row clears the bottom bar (before = the old padding).
+ * Not covered here: a binding from another project and a REAL model creating and watching an insight
+ * (scripts/verify/member-watch-real.mjs), the Lab snapshot byte-identity (snapshot tests).
  * Screenshots: <outDir>/<nn>-<what>.png.
  */
 
@@ -182,6 +184,12 @@ async function desk(browser, base) {
   await wcard.scrollIntoViewIfNeeded(); await calm(page);
   await shot(page, '01-overview-1440-light');
   await wcard.screenshot({ path: join(OUT, '02-watch-card-1440-light.png') });
+  // The same Overview in dark.
+  await applyTheme(page, 'dark'); await calm(page, 600);
+  ok('(a) dark: the watch card keeps its 5 rows', (await wcard.getByTestId('sc-watch-row').count()) === 5 && !(await overflow(wcard)));
+  await shot(page, '01d-overview-1440-dark');
+  await wcard.screenshot({ path: join(OUT, '02d-watch-card-1440-dark.png') });
+  await applyTheme(page, 'light'); await calm(page, 400);
 
   // The ⋯ menu of a numeric row here.
   await wcard.locator('[data-testid="sc-watch-row"][data-insight="customers"]').getByTestId('sc-watch-more').click();
@@ -287,9 +295,29 @@ async function phone(browser, base, pw) {
   await openDrawer(p); await prow.click();
   const sheet = p.locator('[data-testid="phone-team-sheet"]:visible');
   await until(p, async () => (await sheet.count()) === 1, 10000);
-  // At 390 the bottom rail covers the sheet's last row (seen in this run, not this change's): the
-  // row's own click handler opens the member, as a tap on it does once it is scrolled clear.
-  await sheet.locator(`[data-testid="team-list-member"][data-slug="${SLUG}"]`).first().dispatchEvent('click');
+  // The bottom bar must not cover the sheet's last row: scrolled to its end, a tap on the last row's
+  // centre lands on that row. "before" puts back the old padding (no room for the bar) to show it.
+  const lastHit = () => p.evaluate(() => {
+    const sh = [...document.querySelectorAll('[data-testid="phone-team-sheet"]')].find((e) => e.getBoundingClientRect().height > 0);
+    if (!sh) return { ok: false, why: 'no sheet' };
+    sh.scrollTop = sh.scrollHeight;
+    const rows = sh.querySelectorAll('[data-testid="team-list-member"]');
+    const last = rows[rows.length - 1];
+    const b = last.getBoundingClientRect();
+    const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return { ok: !!hit && last.contains(hit), slug: last.getAttribute('data-slug'), by: hit ? `${hit.tagName}.${hit.className}` : 'none', rowBottom: Math.round(b.bottom), vh: innerHeight };
+  });
+  const old = await p.addStyleTag({ content: '.ns-team-list.is-sheet { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px)) !important; }' });
+  await p.waitForTimeout(300);
+  const before = await lastHit();
+  await shot(p, '15-team-sheet-390-before');
+  await old.evaluate((el) => el.remove());
+  await p.waitForTimeout(300);
+  const after = await lastHit();
+  await shot(p, '16-team-sheet-390-after');
+  ok('(team sheet) before: the old padding lets the bottom bar cover the last row', !before.ok, JSON.stringify(before));
+  ok('(team sheet) after: the last row is tappable above the bottom bar', after.ok, JSON.stringify(after));
+  await sheet.locator(`[data-testid="team-list-member"][data-slug="${SLUG}"]`).first().click();
   await p.waitForTimeout(1500);
   if (!(await p.locator('[data-testid="phone-member-stage"]:visible').count())) {
     await p.getByRole('button', { name: 'Super Agent', exact: true }).first().click().catch(() => {});
@@ -313,6 +341,10 @@ async function phone(browser, base, pw) {
   await wcard.scrollIntoViewIfNeeded(); await p.waitForTimeout(800);
   await shot(p, '08-phone-scorecard-390-light');
   await wcard.screenshot({ path: join(OUT, '09-phone-watch-card-390-light.png') }).catch(() => {});
+  await applyTheme(p, 'dark'); await p.waitForTimeout(800);
+  ok('(e) dark: the sheet keeps its rows, no sideways overflow', (await wcard.getByTestId('sc-watch-row').count()) === 5 && !(await overflow(wcard)));
+  await shot(p, '10-phone-scorecard-390-dark');
+  await wcard.screenshot({ path: join(OUT, '11-phone-watch-card-390-dark.png') }).catch(() => {});
   ok('phone: no console errors', watch.errors.length === 0, watch.errors.slice(0, 6).join('\n'));
   ok('phone: no failed requests', watch.failed.length === 0, watch.failed.slice(0, 8).join('\n'));
   await pctx.close();
