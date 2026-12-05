@@ -107,6 +107,9 @@ try {
       await themed();
       await see('Yükleniyor', 'loading');
       await shot('loading');
+      // Let the slow read land: a reload while it is pending aborts it (browser, not a finding).
+      await see('Örnek kayıt 1', 'loading-landed');
+      await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
 
       // Empty.
       setState('empty');
