@@ -804,25 +804,46 @@ function settle(sessionId: string, w: Waiter, r: WatchResult): void {
   w.resolve(r);
 }
 
-/** The thinking an `assistant` frame carries (its `thinking` blocks), trimmed; '' when none or
- *  redacted (the CLI may send an empty thinking with only a signature). */
+type ThinkingBlock = { type: 'thinking'; thinking: string; signature?: unknown };
+const isThinkingBlock = (b: unknown): b is ThinkingBlock =>
+  !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'thinking' && typeof (b as { thinking?: unknown }).thinking === 'string';
+
+/**
+ * A `thinking` block that is really the model's words TO the reader: under Claude Code's
+ * `updates` thinking display the model's progress narration between tool calls comes as a
+ * `thinking` block whose signature names the kind `narration` (a real one names `thinking`, and
+ * its words are redacted to ''). The CLI shows it as an update, so it is said, never thought.
+ * Field 2026-12-05 (Super c0155629, 16:32): every finding written before `super ask` came this
+ * way and the finding gate refused four cards as "thinking only" (and on 2026-12-04 the same).
+ */
+export function isNarrationBlock(b: unknown): boolean {
+  if (!isThinkingBlock(b) || !b.thinking.trim() || typeof b.signature !== 'string') return false;
+  // The kind sits in the signature's protobuf head, as a plain string field.
+  try { return Buffer.from(b.signature.slice(0, 96), 'base64').toString('latin1').includes('narration'); } catch { return false; }
+}
+
+/** The thinking an `assistant` frame carries (its `thinking` blocks, never a narration one),
+ *  trimmed; '' when none or redacted (the CLI may send an empty thinking with only a signature). */
 export function assistantThinking(frame: Record<string, unknown>): string {
   const msg = frame.message as { content?: unknown } | undefined;
   if (!msg || !Array.isArray(msg.content)) return '';
   return msg.content
-    .filter((b): b is { type: string; thinking: string } => !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'thinking' && typeof (b as { thinking?: unknown }).thinking === 'string')
+    .filter((b): b is ThinkingBlock => isThinkingBlock(b) && !isNarrationBlock(b))
     .map((b) => b.thinking)
     .join('\n')
     .trim();
 }
 
-/** Pull the plain text out of an `assistant` frame's content blocks. */
+/** Pull the plain text out of an `assistant` frame's content blocks: its `text` blocks and its
+ *  narration (`isNarrationBlock`), in order: both are words the reader sees. */
 export function assistantText(frame: Record<string, unknown>): string {
   const msg = frame.message as { content?: unknown } | undefined;
   if (!msg || !Array.isArray(msg.content)) return '';
   return msg.content
-    .filter((b): b is { type: string; text: string } => !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string')
-    .map((b) => b.text)
+    .map((b) => (!!b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string')
+      ? (b as { text: string }).text
+      : isNarrationBlock(b) ? (b as ThinkingBlock).thinking.trim() : null)
+    .filter((t): t is string => t !== null)
     .join('\n')
     .trim();
 }
