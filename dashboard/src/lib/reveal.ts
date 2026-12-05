@@ -42,3 +42,10 @@ export function revealPath(api: ApiClient, path: string, mode: 'auto' | 'reveal'
     },
   );
 }
+
+/** A card's "Show in Finder": the route shows only a file of this project (its brain, the
+ *  session's worktree), never a link. Resolves false when it did not go: the caller says so in
+ *  the app's language. */
+export function revealCardFile(api: ApiClient, path: string, session?: string | null): Promise<boolean> {
+  return api.post('/agent/reveal', { path, mode: 'reveal', scope: 'project', ...(session ? { session } : {}) }).then(() => true, () => false);
+}

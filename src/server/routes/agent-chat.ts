@@ -8401,16 +8401,19 @@ export async function handleAgentReveal(
   let target = '';
   let forceReveal = false;
   let revealSession = '';
+  let projectOnly = false;
   try {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as { path?: unknown; mode?: unknown; session?: unknown };
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as { path?: unknown; mode?: unknown; session?: unknown; scope?: unknown };
     if (typeof body.path === 'string') target = body.path;
     if (typeof body.session === 'string') revealSession = sanitizeUuid(body.session);
     // Anything other than the one recognised narrowing word means "decide for me" — an
     // unknown mode must not be able to widen this route, and defaulting to `open` is the
     // behaviour every existing caller already has.
     forceReveal = body.mode === 'reveal';
+    // A card's "Show in Finder": narrows only (a project file, no link, never opened).
+    projectOnly = body.scope === 'project';
   } catch { /* invalid body → the empty-path guard below */ }
 
   if (!target) { sendError(res, 400, 'missing_path', 'A "path" is required.'); return; }
@@ -8432,6 +8435,19 @@ export async function handleAgentReveal(
     return;
   }
   target = ref.abs;
+  if (projectOnly) {
+    // By REAL path: the project, its brain or the session's worktree; a link itself is refused.
+    let allowed = false;
+    try {
+      if (!lstatSync(target).isSymbolicLink()) {
+        const real = realpathSync.native(target);
+        const roots = contextRoot ? [projectRootOf(contextRoot), contextRoot, ...(wt ? [wt] : [])] : [];
+        allowed = roots.some((root) => isInside(realpathSync.native(root), real));
+      }
+    } catch { /* unreadable → refused */ }
+    if (!allowed) { sendError(res, 403, 'outside_project', 'Not a file of this project.'); return; }
+    forceReveal = true;
+  }
   let st: ReturnType<typeof statSync>;
   try { st = statSync(target); } catch { sendError(res, 404, 'not_found', `Not found: ${target}`); return; }
 
