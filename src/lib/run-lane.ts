@@ -130,6 +130,36 @@ export interface LanePick {
   visible: boolean;
   /** Verify scripts this change added, which a light change must not. */
   customScripts: string[];
+  /**
+   * A simple job ({@link isSimpleChange}): one browser run per run, its touched tests, no full
+   * suite, ONE reviewer, its review and one fix round (past that: a normal loop). Absent = not simple.
+   */
+  simple?: boolean;
+}
+
+/**
+ * A simple job is at most this many files (generated files and tests aside) and
+ * {@link SIMPLE_MAX_LINES} lines. Measured 2026-12-05 (slowness audit, 88 simple jobs of 1-50
+ * lines and at most 3 files): median 24 active minutes, of which 18.8 an hour went to re-running
+ * checks (the browser 15-24 times a session, a full re-run after the reviewer) and up to 6
+ * review rounds. The limits that follow are counted by `builder heavy` and `builder review`.
+ */
+export const SIMPLE_MAX_FILES = 3;
+export const SIMPLE_MAX_LINES = 150;
+
+const TEST_PATH = /(?:^|\/)tests?\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+/**
+ * Is this change a simple job? Fast always is; a light change is when it touches at most
+ * {@link SIMPLE_MAX_FILES} files and {@link SIMPLE_MAX_LINES} lines. Full never is: money,
+ * security, migration and permission paths keep the whole review.
+ */
+export function isSimpleChange(lane: LanePick['lane'], files: readonly ChangedFile[], lines: number): boolean {
+  if (lane === 'fast') return true;
+  // Nothing changed yet is no verdict (a reproduction before the fix): never simple.
+  if (lane !== 'light' || files.length === 0) return false;
+  const counted = files.filter((f) => !GENERATED_PATH.test(f.path) && !TEST_PATH.test(f.path));
+  return counted.length <= SIMPLE_MAX_FILES && lines <= SIMPLE_MAX_LINES;
 }
 
 /** Why this path keeps a change out of the light lane, or null. */
@@ -163,7 +193,7 @@ export function pickLane(files: readonly ChangedFile[], intent?: 'fast' | 'full'
   if (intent === 'fast' && fastNo === null) {
     // What fast calls visible: the presentation set, text JSON, SVG and images included, a .md not.
     const seen = files.length === 0 || files.some((f) => !/\.md$/i.test(f.path));
-    return { lines, visible: seen, customScripts, lane: 'fast', reason: `${lines} lines, look and copy only` };
+    return { lines, visible: seen, customScripts, lane: 'fast', reason: `${lines} lines, look and copy only`, simple: true };
   }
   const pre = fastNo ? `fast refused (${fastNo}); ` : '';
   for (const f of files) {
@@ -171,7 +201,8 @@ export function pickLane(files: readonly ChangedFile[], intent?: 'fast' | 'full'
     if (why) return { ...base, lane: 'full', reason: `${pre}${why} path: ${f.path}` };
   }
   if (lines >= LIGHT_LANE_MAX_LINES) return { ...base, lane: 'full', reason: `${pre}${lines} lines (light is under ${LIGHT_LANE_MAX_LINES})` };
-  return { ...base, lane: 'light', reason: `${pre}${lines} lines, no guarded path` };
+  const simple = isSimpleChange('light', files, lines);
+  return { ...base, lane: 'light', reason: `${pre}${lines} lines, no guarded path${simple ? ', a simple job' : ''}`, simple };
 }
 
 // ─── the fast gate (plan sirket-yavaslik D1, contract C1) ──────────────────────────────────

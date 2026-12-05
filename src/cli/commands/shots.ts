@@ -10,7 +10,7 @@ import { resolveContextRoot } from '../../lib/context-path.js';
 import { laneHere, opsRootFromIntent } from '../../lib/lane-intent.js';
 import { credentialOriginOk, readOpsCard, safeUrl, type OpsCard } from '../../lib/ops-card.js';
 import {
-  FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, becauseSpent, budgetPath, currentScope, fastBrowserScope, intentScope, readBudget,
+  FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, becauseSpent, browserBudgetScope, budgetPath, currentScope, readBudget,
   recordRed, recordStart, refusal, validReason, type BudgetScope,
 } from '../../lib/run-budget.js';
 
@@ -154,16 +154,14 @@ export async function runShots(deps: ShotsDeps, rawUrl: string, opts: ShotsOptio
   }
 
   // The same limit `builder heavy` applies to a browser run, asked before any slot.
-  const { pick, intent } = laneHere(cwd);
+  const open = currentScope(cwd);
+  const { pick, intent } = laneHere(cwd, open?.base);
   const top = gitToplevel(cwd);
   const tree = top ? contentTree(top) : null;
-  const open = currentScope(cwd);
-  const fast = pick.lane === 'fast' && intent?.base && top;
-  const target = fast ? FAST_BROWSER_TARGET : `shots ${opts.script ?? url.origin}`;
-  const scope: BudgetScope | null = fast ? fastBrowserScope(top!, intent!.base!)
-    : open ? { ...open, tree } : intent?.base && top ? intentScope(top, intent.base, tree) : null;
+  const own = `shots ${opts.script ?? url.origin}`;
+  const { scope, target } = browserBudgetScope({ pick, intentBase: intent?.base ?? null, top, open, tree, target: own });
   const budget = budgetPath(cwd);
-  const over = scope ? refusal(readBudget(budget), scope, 'browser', target, Date.now(), pick) : null;
+  const over = scope ? refusal(readBudget(budget), scope, 'browser', target, Date.now(), pick, own) : null;
   if (over && opts.because === undefined) {
     deps.printErr(`shots: REFUSED, ${over}. NOTHING ran. Read the screenshot you have; a fix that changed the look truly needs one more? shots --because "<why>" ${rawUrl}`);
     return HEAVY_OVER_BUDGET_EXIT;

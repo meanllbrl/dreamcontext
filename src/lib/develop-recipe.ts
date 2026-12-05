@@ -80,7 +80,14 @@ scripts/shots.mjs\`, never a script in /tmp; no project QA member, no payment ma
 with the line \`builder lane\` prints. Light: ONE
 \`reviewer\`, who reads the security too, no router and no \`review-pick\`, a browser only when it says something visible
 changed or a criterion is about what the owner sees (\`--because\` names that criterion), and no
-verify script of your own. Full: the pick below.
+verify script of your own. A SIMPLE job (\`builder lane\` adds a line: light with at most 3 files,
+tests aside, and 150 lines; fast keeps its before and after): ONE browser run this run, one
+screenshot set after the code PASS (a red browser run earns one more); the tests of its diff and the
+type-checks, never the full suite (\`builder heavy\` refuses both past that, whatever code changed);
+its end loop (\`builder review open\`) takes only \`--lenses reviewer\`; a FAIL after the review and
+ONE fix round means it was not simple: no card, the normal loop goes on, never capped. Money,
+security and migration paths are never simple; a cut or merge branch keeps its one full suite.
+Full: the pick below.
 
 CI: never \`gh run watch\`, \`gh pr checks --watch\` or a polling loop (refused). Wait with
 \`dreamcontext ci wait <run-id>\` (or \`--branch <b>\`: every run of HEAD): it stops before the shell tool's
@@ -163,7 +170,7 @@ next packet refuses without it. A Major counts only with a concrete harm written
 without is recorded as Minor and opens no round. A class in its 2nd counted round asks for a
 redesign (a \`redesign:\` line); in its 3rd the loop stops and \`builder review status\` prints
 the owner's stop card: ask it as an owner card (a Super Agent never answers it), then record
-his pick with \`builder review decide\`. Rounds are never capped.`;
+his pick with \`builder review decide\`. Rounds are never capped. A simple job's loop neither: past its review and one fix round it is a normal loop.`;
 
 /**
  * After a judge (2026-10-31): 13 minutes an hour went to re-running everything, more than the

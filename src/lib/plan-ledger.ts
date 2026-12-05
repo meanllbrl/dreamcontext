@@ -563,7 +563,9 @@ export function computePlanState(ledger: Ledger): PlanState {
       if (counts[c] === 2) standing.push({ kind: 'redesign', cls: c });
       else if (counts[c] >= 3) standing.push({ kind: 'class', cls: c });
     }
-    // Code mode counts rounds and never limits them (owner, 2026-11-08): the class stop is its brake.
+    // Code mode counts rounds and never limits them (owner, 2026-11-08): the class stop is its
+    // brake. A simple job's loop (a budget base above 0) is no exception: past its review and one
+    // fix round it is simply no longer simple and goes on as a normal loop (see simpleOutgrown).
     const limit = ledger.budget.base + extra;
     if (!code && open.length > 0 && !unlimited && r.n >= limit) standing.push({ kind: 'budget' });
     if (unlimited && !code) {
@@ -750,6 +752,15 @@ function codeStopCard(ledger: Ledger, s: PlanState): string {
   return lines.join('\n');
 }
 
+/**
+ * A simple job's loop (budget base above 0, review-loop.ts) that still has open findings after
+ * its review and one fix round: the job was not simple. No owner card (owner, 2026-11-08: code
+ * rounds are never capped; fewer question cards): the loop goes on as a normal one.
+ */
+export function simpleOutgrown(ledger: Ledger, s: PlanState): boolean {
+  return isCodeLedger(ledger) && ledger.budget.base > 0 && s.latestComplete >= ledger.budget.base && s.open.length > 0;
+}
+
 function codeNextAction(ledger: Ledger, s: PlanState): string {
   const n = s.next;
   switch (n.kind) {
@@ -768,6 +779,7 @@ function codeNextAction(ledger: Ledger, s: PlanState): string {
       const lenses = nextRoundLenses(ledger, s);
       const split = s.splitPending ? [`  split: ${s.splitPending.classes.join(', ')} | <what this run no longer carries>`] : [];
       return [
+        ...(simpleOutgrown(ledger, s) ? [`This job is no longer simple: round ${s.latestComplete} still FAILs after the review and one fix round. No owner card; the normal review loop goes on, rounds never capped (a class in its 3rd round still stops).`] : []),
         `Next: ${n.kind === 'redesign' ? `redesign. ${redesign.length === 1 ? 'This class is' : 'These classes are'} in a 2nd counted round, so the fix moves to the one place that covers the whole class` : 'fix by class'}, then write the fix note and re-review.`,
         `Write the fix note, changes.md in the loop folder (\`${loopCommand(ledger, 'status')}\` prints the folder); round ${s.round + 1} opens only when it carries:`,
         ...classes.map((c) => `  sweep: ${c} | <every sibling path you checked> | <the one place you fixed it>`),

@@ -550,10 +550,21 @@ export interface BudgetFile {
   version: 1;
   buckets: Record<string, BudgetBucket>;
   /** The phase each branch stands in, moved by `builder test` and `builder lane`. */
-  phases: Record<string, { run: string; phase: string; at: string }>;
+  phases: Record<string, { run: string; phase: string; at: string; /** HEAD when `builder open` started the run: what a simple job's lane is read from. */ base?: string }>;
   /** Every run that took the way out, the trail the owner can read. */
   overruns: BudgetOverrun[];
+  /**
+   * Each run's base, by `<branch> <run>`, kept {@link RUN_BASE_MAX_AGE_MS} so a run paused past a
+   * day still reads its own committed work: '' = its history was rewritten, so it has no usable
+   * base and reads its lane from the default branch, as before simple jobs existed.
+   */
+  bases?: Record<string, { base: string; at: string }>;
 }
+
+/** How long a run's recorded base outlives its last mark: a stop card answered days later. */
+export const RUN_BASE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+const COMMIT_ID = /^[0-9a-f]{40,64}$/;
 
 const empty = (): BudgetFile => ({ version: 1, buckets: {}, phases: {}, overruns: [] });
 
@@ -565,7 +576,7 @@ export function readBudget(path: string): BudgetFile {
   try {
     if (!existsSync(path)) return empty();
     const v = JSON.parse(readFileSync(path, 'utf-8')) as Partial<BudgetFile>;
-    return { version: 1, buckets: v.buckets ?? {}, phases: v.phases ?? {}, overruns: v.overruns ?? [] };
+    return { version: 1, buckets: v.buckets ?? {}, phases: v.phases ?? {}, overruns: v.overruns ?? [], bases: v.bases ?? {} };
   } catch {
     return empty();
   }
@@ -579,6 +590,9 @@ function writeBudget(path: string, file: BudgetFile, nowMs: number): void {
     if (nowMs - Date.parse(p.at) > BUDGET_BUCKET_MAX_AGE_MS) delete file.phases[branch];
   }
   file.overruns = file.overruns.slice(-MAX_OVERRUNS);
+  for (const [key, b] of Object.entries(file.bases ?? {})) {
+    if (nowMs - Date.parse(b.at) > RUN_BASE_MAX_AGE_MS) delete file.bases![key];
+  }
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(file, null, 1)}\n`);
@@ -611,12 +625,47 @@ export function fastBrowserScope(toplevel: string, base: string): BudgetScope {
   return { branch: `lane:${toplevel}`, run: base.slice(0, 12), phase: 'fast' };
 }
 
+/**
+ * A simple light job takes ONE browser run per run (one screenshot set, after the code PASS),
+ * whatever it aims at and on whatever tree: measured 2026-12-05 (slowness audit), a simple job
+ * opened the browser 15-24 times a session, each code edit re-opening a fresh per-tree bucket.
+ * A red earns one more; `--because` is its one way out.
+ */
+export const SIMPLE_BROWSER_LIMIT = 1;
+
+/**
+ * Where a browser run is counted, and under which target: the one rule `builder heavy` and
+ * `shots` share. A fast change counts in its worktree's bucket; a simple job in its run's (the
+ * open run, else the worktree's recorded base); anything else per code tree and target.
+ */
+export function browserBudgetScope(o: { pick: LanePick; intentBase: string | null; top: string | null; open: BudgetScope | null; tree: string | null; target: string }): { scope: BudgetScope | null; target: string } {
+  if (o.pick.lane === 'fast' && o.intentBase && o.top) return { scope: fastBrowserScope(o.top, o.intentBase), target: FAST_BROWSER_TARGET };
+  if (o.pick.simple && o.pick.lane === 'light') {
+    if (o.open) return { scope: { branch: o.open.branch, run: o.open.run, phase: 'simple' }, target: FAST_BROWSER_TARGET };
+    if (o.intentBase && o.top) return { scope: { branch: `lane:${o.top}`, run: o.intentBase.slice(0, 12), phase: 'simple' }, target: FAST_BROWSER_TARGET };
+  }
+  const scope = o.open ? { ...o.open, tree: o.tree } : o.intentBase && o.top ? intentScope(o.top, o.intentBase, o.tree) : null;
+  return { scope, target: o.target };
+}
+
+/**
+ * A release cut or an integration branch (`super/yerel-*`, or a HEAD with more than one parent:
+ * a merge commit) runs its one full suite whatever its diff looks like: the simple-job rule
+ * reads one job's diff, and a cut's diff since its run base can be as small as one.
+ */
+export function isCutOrIntegration(branch: string | null, headParents: number): boolean {
+  return (branch !== null && /^super\/yerel-/.test(branch)) || headParents > 1;
+}
+
+/** What a simple job runs instead of a full suite: the tests of its own diff. */
+export const SIMPLE_SUITE_NEXT = 'A simple job proves itself with the tests of its diff and the type-checks: dreamcontext builder test <run> --wave final --related <every path you changed>. The full suite runs once per release cut, never in a simple job.';
+
 function fresh(bucket: BudgetBucket | undefined, nowMs: number): BudgetBucket | undefined {
   return bucket && nowMs - Date.parse(bucket.last) <= BUDGET_BUCKET_MAX_AGE_MS ? bucket : undefined;
 }
 
 /** `tree`: the code the check runs on (null or absent = unknown, and the phase counts instead). */
-export interface BudgetScope { branch: string; run: string; phase: string; tree?: string | null }
+export interface BudgetScope { branch: string; run: string; phase: string; tree?: string | null; /** The open run's base commit (currentScope), never part of a bucket key. */ base?: string }
 
 /** Short enough to read in `builder budget`, long enough never to collide inside one run. */
 const treeTag = (tree: string): string => `tree:${tree.slice(0, 12)}`;
@@ -630,16 +679,19 @@ export const scopeKey = (s: BudgetScope, target: string): string => `${s.branch}
 /** Said after every fast-lane browser refusal: the way out is the Super's `--full`, never a card to the owner. */
 export const FAST_REFUSED_NEXT = 'This is the fast lane\'s limit, not the owner\'s to fix: do NOT send him a run card or a question card for it. Stop and end your turn with one line (your last reply reaches your Super): "fast lane refused <the step>; please run `super update <you> --full`". The Super switches this job to the full lane, and then the step runs.';
 
-export function refusal(file: BudgetFile, scope: BudgetScope, kind: BudgetKind, target: string, nowMs: number, lane?: LanePick): string | null {
+export function refusal(file: BudgetFile, scope: BudgetScope, kind: BudgetKind, target: string, nowMs: number, lane?: LanePick, script: string = target): string | null {
+  if (kind === 'suite' && lane?.simple) return `this is a simple job (${lane.reason}), and it runs no full suite. ${SIMPLE_SUITE_NEXT}`;
   const fast = kind === 'browser' && lane?.lane === 'fast';
+  const simple = kind === 'browser' && !fast && lane?.lane === 'light' && lane.simple === true && target === FAST_BROWSER_TARGET;
   if (fast && !lane.visible) return `this is a fast change (${lane.reason}) and nothing visible changed, so it takes no browser run. ${FAST_REFUSED_NEXT}`;
   if (kind === 'browser' && lane?.lane === 'light') {
     if (!lane.visible) return `this is a light change (${lane.reason}) and nothing visible changed, so it takes no browser run; if a criterion is about what the owner sees, say so with --because`;
-    if (lane.customScripts.includes(target)) return `a light change (${lane.reason}) writes no verify script of its own (${target}); use the shared one: node scripts/verify/look.mjs`;
+    if (lane.customScripts.includes(script)) return `a light change (${lane.reason}) writes no verify script of its own (${target}); use the shared one: node scripts/verify/look.mjs`;
   }
   const bucket = fresh(file.buckets[scopeKey(scope, target)], nowMs);
-  const allowed = allowedRuns(kind, bucket, fast ? FAST_BROWSER_LIMIT : undefined);
+  const allowed = allowedRuns(kind, bucket, fast ? FAST_BROWSER_LIMIT : simple ? SIMPLE_BROWSER_LIMIT : undefined);
   if ((bucket?.runs ?? 0) < allowed) return null;
+  if (simple) return `this is a simple job and it already took its ${bucket!.runs} browser run(s) this run (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''}): one screenshot set, after the code PASS, proves it${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}. Read the screenshots you have`;
   if (fast) return `this is a fast change and it already took its ${bucket!.runs} browser run(s) (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''}): a before and an after screenshot prove a look change${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}. ${FAST_REFUSED_NEXT}`;
   const where = scope.tree ? `on this exact code (${treeTag(scope.tree)})` : `in phase "${scope.phase}"`;
   return `${bucket!.runs} run(s) of ${target} already ${where} of ${scope.branch} (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''})${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}`;
@@ -706,16 +758,40 @@ function branchOf(cwd: string): string | null {
   }
 }
 
-/** Move this branch to a phase. `run` empty keeps the run it stands in. Never throws. */
-export function markPhase(cwd: string, phase: string, run: string | undefined, nowMs: number): void {
+/**
+ * Move this branch to a phase. `run` empty keeps the run it stands in. `base`: a commit id records
+ * the run's base, '' records that it has none (a rewritten history), absent keeps what the run has.
+ * Never throws.
+ */
+export function markPhase(cwd: string, phase: string, run: string | undefined, nowMs: number, base?: string): void {
   try {
     const branch = branchOf(cwd);
     if (!branch) return;
     const path = budgetPath(cwd);
     const file = readBudget(path);
-    file.phases[branch] = { run: run ?? file.phases[branch]?.run ?? '-', phase, at: new Date(nowMs).toISOString() };
+    const prev = file.phases[branch];
+    const nextRun = run ?? prev?.run ?? '-';
+    const at = new Date(nowMs).toISOString();
+    const key = `${branch} ${nextRun}`;
+    file.bases ??= {};
+    if (base !== undefined && (base === '' || COMMIT_ID.test(base))) file.bases[key] = { base, at };
+    else if (file.bases[key]) file.bases[key].at = at;
+    const kept = file.bases[key]?.base;
+    file.phases[branch] = { run: nextRun, phase, at, ...(kept ? { base: kept } : {}) };
     writeBudget(path, file, nowMs);
   } catch { /* the budget never fails a check */ }
+}
+
+/**
+ * The base this branch's run recorded, whatever its last mark's age: a commit id, '' when it has
+ * none (a rewritten history), or null when the run never recorded one (a new run).
+ */
+export function recordedRunBase(cwd: string, run: string): string | null {
+  const branch = branchOf(cwd);
+  if (!branch) return null;
+  const b = readBudget(budgetPath(cwd)).bases?.[`${branch} ${run}`];
+  if (!b || typeof b.base !== 'string') return null;
+  return b.base === '' || COMMIT_ID.test(b.base) ? b.base : null;
 }
 
 /**
@@ -726,5 +802,7 @@ export function currentScope(cwd: string, nowMs: number = Date.now()): BudgetSco
   const branch = branchOf(cwd);
   if (!branch) return null;
   const p = readBudget(budgetPath(cwd)).phases[branch];
-  return p && nowMs - Date.parse(p.at) <= BUDGET_BUCKET_MAX_AGE_MS ? { branch, run: p.run, phase: p.phase } : null;
+  // The base becomes a git argument (run-lane.ts changedFiles): a commit id or nothing, read as written.
+  const base = typeof p?.base === 'string' && COMMIT_ID.test(p.base) ? p.base : undefined;
+  return p && nowMs - Date.parse(p.at) <= BUDGET_BUCKET_MAX_AGE_MS ? { branch, run: p.run, phase: p.phase, ...(base ? { base } : {}) } : null;
 }
