@@ -325,7 +325,7 @@ export function learnedThisSleep(contextRoot: string, epoch: string | null, opts
     if (!v) continue;
     const evs = eventsOf(rec).filter((e) => after(e.at));
     if (evs.some((e) => e.op === 'create' || e.op === 'replace')) {
-      (v.status === 'active' ? learned : proposed).push(`${v.id} · ${v.headline}${v.replaces ? ` (replaces ${v.replaces})` : ''}`);
+      (v.status === 'active' ? learned : proposed).push(`${v.id} · ${v.headline}${v.replaces ? ` (replaces ${[v.replaces, ...(v.also_replaces ?? [])].join(', ')})` : ''}`);
     } else if (evs.some((e) => e.op === 'same')) {
       repeated.push(`${v.id} · ${v.headline} · said again on ${v.repeats} other occasion(s)`);
     }

@@ -149,6 +149,7 @@ import { ledgerPath, readLedger, testMinutesToday, type LedgerRow, type TestMinu
 import { noteStageVerb, STAGE_VERBS, type StageVerbEvent } from '../../lib/super/stage-events.js';
 import { padMove } from '../../lib/super/pad-move.js';
 import { realPath } from '../../lib/real-path.js';
+import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
 
 /**
  * The Super Agent's routes (task chat-gets-a-super-agent-mode…, plan-r7 D4).
@@ -1468,6 +1469,14 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // D8, D9: his reference pictures, copied for this child (S3 checked again at the copy).
     const refs = extra.context?.pictures.length ? copyRefPictures(root, job.slug && /^[a-z0-9][a-z0-9-]{0,60}$/.test(job.slug) ? job.slug : fromRow?.id ?? sid0, extra.context.pictures) : null;
     firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}`;
+    // His rules for this job ride at the end of the first prompt (plan hiz-kural-cocuklara D2): his
+    // general rules, the member's own, and every project rule the brief is about. Any error: none.
+    try {
+      const slug = memberOfSuperId(c.superId);
+      const scope = slug ? memberScope(root, slug) : null;
+      const block = briefingBlock(root, briefText(root, job.prompt), { member: slug && scope ? { slug, scope } : null });
+      if (block) firstPrompt = `${firstPrompt}\n\n${block}`;
+    } catch { /* the prompt as it was */ }
     // From here exactly one of the window's spawn and the server's own start takes `childId`
     // (start-claim.ts), until past the last moment the server could still start it itself.
     expectDelegatedChild(childId, deadline + 3 * delegateGraceMs + delegateMarginMs + HEADLESS_START_MS, Date.now(), { sleep: job.sleep === true });
