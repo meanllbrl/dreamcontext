@@ -73,7 +73,9 @@ import { useHasFrame } from '../chat/ChatSidePanel';
 import type { PanelBrowserAnswer } from './superApi';
 import { TodayTabActions, agendaDayName, todayTabLabel, type TodayCtl } from './TodayTabActions';
 import { readPanelWant, writePanelWant, type PanelWant } from './panelWidthStore';
-import { pageOf, panelActionsOf } from './panelActions';
+import { cardFileOf, pageOf, panelActionsOf } from './panelActions';
+import { revealCardFile } from '../../../lib/reveal';
+import { useApi } from '../../../context/VaultContext';
 import { localDay } from './agendaGroups';
 import { TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
 import { AccessCards } from '../../access/AccessCards';
@@ -418,6 +420,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const narrowPx = remote?.touch ? TOUCH_REMOTE_NARROW_STAGE_PX : undefined;
   const centreMin = remote?.touch ? TOUCH_REMOTE_CENTRE_MIN : undefined;
   const { t, locale } = useI18n();
+  const api = useApi();
   const rootRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
   const underRef = useRef<HTMLDivElement>(null);
@@ -1624,6 +1627,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
     }
   }
   const hasCard = (id: string) => state.containers.some((k) => k.id === id);
+  const fileOfCard = (c: (typeof state.containers)[number]) => (c.kind === 'whiteboard' ? whiteboardPathOf(c.ref) : cardFileOf(c));
+  // A refusal says so on the panel's note line, which clears itself.
+  const revealFile = (path: string) => { void revealCardFile(api, path).then((went) => { if (!went) setBoardGone(t('super.card.revealFailed')); }); };
   const chatOf = (sid: string) => state.containers.find((k) => k.kind === 'chat' && k.ref === sid);
   // The card each job's ↩ names when no agenda row does (C3), filled here only: a member's team
   // card while it is on the stage, else the job's own chat card.
@@ -1713,6 +1719,17 @@ export function SuperSurface(props: SuperSurfaceProps) {
       menu,
     };
   })();
+  // Show in Finder: the shown card's file on the active tab; another tab only when it holds one card.
+  const panelReveal = {
+    fileOf: (key: string) => {
+      const tab = ptabs.tabs.find((x) => x.key === key);
+      // A pair's picked slide may be its right one.
+      const id = ptabs.active?.key === key ? (ptabs.slide && tab?.cards.includes(ptabs.slide) ? ptabs.slide : ptabs.show[0]) : tab?.cards.length === 1 ? tab.cards[0] : undefined;
+      const c = id ? byId.get(id) : undefined;
+      return c ? fileOfCard(c) : null;
+    },
+    go: revealFile,
+  };
   const termClose = term.close;
   const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, termSelected, termClose, pickBrowser, closeBrowser, closeShownTab });
   pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, termSelected, termClose, pickBrowser, closeBrowser, closeShownTab };
@@ -2003,6 +2020,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
             <CardSelectionScope key={c.id} id={c.id} onComment={props.onCommentCardText}>
             <SuperContainer
               key={c.id}
+              onReveal={(path) => revealCardFile(api, path)}
               container={c}
               cue={cue ? {
                 ...cue,
@@ -2213,6 +2231,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         } : undefined}
         todayActions={memberPage ? undefined : <TodayTabActions ctl={todayCtl} canAdd={!!props.onPadAdd && !remote} loadDays={props.loadAgendaDays} fmtDay={dayName} />}
         head={panelHead}
+        reveal={remote ? undefined : panelReveal}
         note={boardGone}
         browser={browserOk && !plan.page.switch ? {
           open: browserTab.open,

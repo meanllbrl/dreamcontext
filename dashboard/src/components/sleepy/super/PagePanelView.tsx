@@ -7,6 +7,7 @@ import type { PageTabs } from './usePageTabs';
 import type { PageTab } from './presentTabs';
 import { CloseGlyph, DetachGlyph, DetachedLine, StackGlyph, TabMenu, type TabMenuItem } from './PresentTabParts';
 import { dragWidth, stepWidth, type PanelSlot } from './panelWidthStore';
+import { revealKey } from './panelActions';
 
 /** What the tab row reads of a tab model: the Super's PageTabs fits, and so does a normal chat's. */
 export type PanelTabsModel = Pick<PageTabs, 'tabs' | 'active' | 'pick' | 'close' | 'reopen' | 'canReopen'>;
@@ -129,7 +130,7 @@ const FullGlyph = () => (
  * Super's), its own width `slot`, and the shown presentation as `cardBody` (it has no stage loop
  * drawing cards at the body rect).
  */
-export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, side, onSide, today, todayLabel, todayActions, terminal, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
+export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, side, onSide, today, todayLabel, todayActions, terminal, head, reveal, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
   /** The Browser tab; absent where the panel has no browser (the phone, a browser dashboard). */
   browser?: PanelBrowserTab;
   /** A normal chat's panel: no Today tab, and the row's end shows the shown tab's actions. */
@@ -160,6 +161,8 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
   todayActions?: ReactNode;
   /** The shown card's actions, or null (Today, or nothing on record). */
   head?: PanelHead | null;
+  /** The file a tab shows (its shown card), and the way to show it in the file manager. */
+  reveal?: { fileOf: (key: string) => string | null; go: (path: string) => void };
   /** A short note in the panel (a board edited here went from disk). */
   note?: string | null;
   /** The page's width (the plan's): the divider's bounds come from it. */
@@ -170,7 +173,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
   const { t } = useI18n();
   const r = panel.rect;
   const live = jobs.length > 0;
-  const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number }; card?: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number }; card?: boolean; row?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const termOn = !!terminal?.open && !!terminal.selected;
   const browserOn = !!browser?.selected && !termOn;
@@ -223,9 +226,13 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
       return onDetach && tab?.kind === 'present' ? [{ key: 'detach', label: t('super.tabs.detach'), sep: true, go: () => onDetach(tab) }] : [];
     })(),
   ];
-  // The card's own items first (To Others, Open in its page, End session, Open stage), then the tab's.
-  const menuItems = (key: string, card?: boolean): TabMenuItem[] => {
-    const own = card && head ? head.menu : [];
+  // Show in Finder (a tab that shows a project file), then the card's own items (To Others, Open
+  // in its page, End session, Open stage), then the tab's. The ⋯ and the right click both.
+  // `row`: the row's own ⋯ (Today or Terminal shown) is about no shown file.
+  const menuItems = (key: string, card?: boolean, row?: boolean): TabMenuItem[] => {
+    const path = row ? null : reveal?.fileOf(key) ?? null;
+    const show: TabMenuItem[] = reveal && path ? [{ key: 'reveal', label: t(revealKey()), go: () => reveal.go(path) }] : [];
+    const own = [...show, ...(card && head ? head.menu : [])];
     const rest = tabItems(key);
     return own.length ? [...own, { ...rest[0], sep: true }, ...rest.slice(1)] : rest;
   };
@@ -381,7 +388,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
                   </button>
                 ) : tabs.tabs.length > 0 ? (
                   <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-more" aria-label={t('super.tabs.menu')} title={t('super.tabs.menu')}
-                    onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ key: tabs.tabs[tabs.tabs.length - 1].key, at: { x: b.right - 220, y: b.bottom + 4 } }); }}>
+                    onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ key: tabs.tabs[tabs.tabs.length - 1].key, at: { x: b.right - 220, y: b.bottom + 4 }, row: true }); }}>
                     ⋯
                   </button>
                 ) : null}
@@ -438,7 +445,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
       {drag !== null && <div className="super-panel-shield" aria-hidden />}
       {menu && <TabMenu at={menu.at} items={menu.key === BROWSER_MENU && browser
         ? [...browser.menu, { key: 'close', label: t('super.tabs.close'), keys: '⌘W', sep: true, go: browser.onClose }]
-        : menuItems(menu.key, menu.card)} onClose={closeMenu} testId={menu.card || menu.key === BROWSER_MENU ? 'super-panel-tab-menu' : undefined} />}
+        : menuItems(menu.key, menu.card, menu.row)} onClose={closeMenu} testId={menu.card || menu.key === BROWSER_MENU ? 'super-panel-tab-menu' : undefined} />}
     </>
   );
 }

@@ -3,6 +3,8 @@ import { useI18n } from '../../../context/I18nContext';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { tr } from '../../../lib/assignToAgent';
 import { agentFileUrl } from '../../../api/client';
+import { revealCardFile } from '../../../lib/reveal';
+import { fileRefOf } from '../super/panelActions';
 import { openPresentWindow } from '../../../lib/desktop';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
@@ -201,6 +203,13 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const [want, setWant] = useState<number | undefined>(() => readPanelWant().chat);
   // The phone and a narrow pane show one presentation as a full page: only one that just arrived, or one he asked for with Show (never an old one when the chat opens).
   const [sheetId, setSheetId] = useState<string | null>(null);
+  // Why "Show in Finder" did not go: a line in the panel that clears itself.
+  const [revealNote, setRevealNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!revealNote) return undefined;
+    const timer = window.setTimeout(() => setRevealNote(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [revealNote]);
   const lastBrowserInput = useRef(0);
   const seen = useRef<Set<string> | null>(null);
   const seenBrowserAt = useRef<number | null>(null);
@@ -528,6 +537,22 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     ],
   } : null;
 
+  // Show in Finder: the shown slide's file on the active tab; another tab only when it holds one card.
+  const reveal = {
+    fileOf: (k: string) => {
+      const p = tabsList.find((x) => presentationKey(x.id) === k);
+      if (!p) return null;
+      // The picked slide, as the panel draws it (a stored one no longer there: the first). The
+      // active tab keeps its slide while Browser or Terminal covers it.
+      const path = p.id === active?.id ? (p.cards.find((c) => c.path === slides[p.id]) ?? p.cards[0]).path : p.cards.length === 1 ? p.cards[0].path : null;
+      return path ? fileRefOf(path) : null;
+    },
+    go: (path: string) => {
+      setRevealNote(null);
+      void revealCardFile(api, path, session.claudeId).then((went) => { if (!went) setRevealNote(t('super.card.revealFailed')); });
+    },
+  };
+
   const browserState: PanelBrowserState | null = frame.has ? { state: 'live', url: frame.url, title: frame.title } : null;
   const browserTab: PanelBrowserTab | undefined = sideOk || drawn ? {
     open: showBrowserTab,
@@ -576,7 +601,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
         {(panelOpen || drawn) && shownW > 0 && (
           <div className="chat-side-slide" data-testid="chat-side-slide">
             <PagePanelView panel={panel} jobs={[]} waiting={0} tabs={model} nameOf={nameOf} side="panel" onSide={() => undefined}
-              today={null} todayLabel="" head={head} pageWidth={size.width} onWant={onWant} detached={[]} onBringBack={() => undefined}
+              today={null} todayLabel="" head={head} reveal={glass ? undefined : reveal} note={revealNote} pageWidth={size.width} onWant={onWant} detached={[]} onBringBack={() => undefined}
               browser={browserTab} terminal={terminalTab} noToday slot="chat" cardBody={cardBody} />
           </div>
         )}
