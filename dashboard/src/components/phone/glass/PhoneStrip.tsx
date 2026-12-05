@@ -42,6 +42,10 @@ export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpen
   // The click that ends a drag must not also select the chip.
   const swallowClick = useRef(false);
   const edgeFrame = useRef<number | null>(null);
+  /** The finger's x, written on every move BEFORE React renders. The edge loop reads this, never
+   *  `lift.x`: a frame that ran before the render saw the old x, called the finger off the edge and
+   *  stopped, and a finger held still at the edge sends no new move to start it again. */
+  const fingerX = useRef(0);
   const reorderRef = useRef(onReorder);
   reorderRef.current = onReorder;
 
@@ -96,13 +100,14 @@ export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpen
     const l = liftRef.current;
     if (!strip || !l) { stopEdge(); return; }
     const r = strip.getBoundingClientRect();
+    const x = fingerX.current;
     // Deeper into the edge zone (or past the edge) = faster, like iOS.
-    const into = l.x < r.left + STRIP_EDGE_PX ? -(r.left + STRIP_EDGE_PX - l.x) : l.x > r.right - STRIP_EDGE_PX ? l.x - (r.right - STRIP_EDGE_PX) : 0;
+    const into = x < r.left + STRIP_EDGE_PX ? -(r.left + STRIP_EDGE_PX - x) : x > r.right - STRIP_EDGE_PX ? x - (r.right - STRIP_EDGE_PX) : 0;
     if (!into) { stopEdge(); return; }
     const step = Math.sign(into) * Math.min(STRIP_EDGE_STEP_MAX, STRIP_EDGE_STEP + Math.abs(into) / 3);
     const before = strip.scrollLeft;
     strip.scrollLeft = before + step;
-    if (strip.scrollLeft !== before) setLift((cur) => (cur ? track(cur) : cur));
+    if (strip.scrollLeft !== before) setLift((cur) => (cur ? track({ ...cur, x }) : cur));
     edgeFrame.current = requestAnimationFrame(() => handlers.current.edge());
   };
 
@@ -153,6 +158,7 @@ export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpen
         if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > STRIP_SLOP_PX) endPress();
         return;
       }
+      fingerX.current = e.clientX;
       setLift((cur) => (cur ? track({ ...cur, x: e.clientX }) : cur));
       if (edgeFrame.current === null) edgeFrame.current = requestAnimationFrame(() => handlers.current.edge());
     },
@@ -196,6 +202,7 @@ export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpen
       const grab = x - button.getBoundingClientRect().left;
       try { button.setPointerCapture?.(id); } catch { /* the window listeners still follow it */ }
       try { navigator.vibrate?.(10); } catch { /* no haptics here: the lift itself is the cue */ }
+      fingerX.current = x;
       setLift({ key, order: items.map((it) => it.key), grab, x });
     }, STRIP_HOLD_MS);
     press.current = { key, id, x, y: e.clientY, timer };

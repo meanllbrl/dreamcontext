@@ -226,6 +226,10 @@ export function initDeviceProjectOrder(): Promise<boolean> {
   return deviceOrderRead;
 }
 
+/** Who hears a device shell's order write fail (the phone says so in one line, never silently). */
+let deviceOrderFailed: (() => void) | null = null;
+export function onDeviceProjectOrderFailed(cb: (() => void) | null): void { deviceOrderFailed = cb; }
+
 /** The device shell's order write: debounced like the Mac's, so the last of quick taps wins. */
 function writeDeviceProjectOrder(order: string[]): void {
   deviceOrderWrites += 1;
@@ -234,6 +238,7 @@ function writeDeviceProjectOrder(order: string[]): void {
     deviceOrderTimer = null;
     void api.post('/launcher/ui-settings', { projectOrder: order }).catch((err) => {
       console.warn('[launcher-ui] project order write failed:', err);
+      deviceOrderFailed?.();
     });
   }, LAYOUT_WRITE_DEBOUNCE_MS);
 }
@@ -293,4 +298,5 @@ export function resetLauncherPrefsForTests(): void {
   layoutTimer = null;
   flushArmed = false;
   deviceShellPrefs = false;
+  deviceOrderFailed = null;
 }

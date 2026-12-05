@@ -47,7 +47,7 @@ import { useKeyboardUp } from '../../hooks/useKeyboardUp';
 import { ChromeSlotsProvider, type ChromeSlots } from './chromeSlots';
 import { ProjectTabs, type ProjectChip } from './ProjectTabs';
 import { drawerTogglePanel, readDeviceShell, useIsNewShell, type NewProjectLanding } from '../../lib/uxMode';
-import { drawerWidthOf, initDeviceProjectOrder, readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
+import { drawerWidthOf, initDeviceProjectOrder, onDeviceProjectOrderFailed, readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
 import { useShellProjects } from '../../hooks/useShellProjects';
 import { useUnregisterVault } from '../../hooks/useLauncher';
 import { confirmRemoveProject, nextProjectAfterRemove } from '../../lib/removeProject';
@@ -1152,8 +1152,10 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     if (!deviceShell) return;
     let live = true;
     void initDeviceProjectOrder().then((got) => { if (got && live) setOrderRev((n) => n + 1); });
-    return () => { live = false; };
-  }, [deviceShell]);
+    // A save the Mac refused is said in one line; the new order stays on screen to try again.
+    onDeviceProjectOrderFailed(() => { if (live) notify(t('phone.strip.saveFailed')); });
+    return () => { live = false; onDeviceProjectOrderFailed(null); };
+  }, [deviceShell, notify, t]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
 

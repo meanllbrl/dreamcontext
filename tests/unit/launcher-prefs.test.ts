@@ -4,7 +4,7 @@
  * that sends `{view}` never pins `shell`; a corrupt file is kept as `.bad` and repaired; writes
  * from two windows at once both land. The phone listener's GET carries no project names.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -181,5 +181,27 @@ describe('the sidebar width default (tek-kenar D8d)', () => {
     const chrome = readFileSync(join(__dirname, '../../dashboard/src/components/layout/WindowChrome.tsx'), 'utf-8');
     expect(chrome).toContain('useState(() => drawerWidthOf(readLayoutPrefs().drawerWidth))');
     expect(chrome).not.toMatch(/drawerWidth \?\? \d+/);
+  });
+});
+
+describe('a device shell order write the Mac refuses (telefon-proje-sirala)', () => {
+  it('tells the phone instead of failing silently', async () => {
+    client.resetLauncherPrefsForTests();
+    client.markDeviceShellPrefs();
+    const failed = vi.fn();
+    client.onDeviceProjectOrderFailed(failed);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response('{"error":"no"}', { status: 500, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    vi.useFakeTimers();
+    try {
+      client.writeLayoutPrefs({ projectOrder: ['b', 'a'] });
+      await vi.advanceTimersByTimeAsync(client.LAYOUT_WRITE_DEBOUNCE_MS + 10);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+      globalThis.fetch = realFetch;
+      client.resetLauncherPrefsForTests();
+    }
   });
 });

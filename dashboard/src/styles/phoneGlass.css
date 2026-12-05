@@ -164,7 +164,8 @@ body[data-phone-glass] .pg-strip[data-sorting='true'] .pg-filter-chip:not(.pg-fi
 body[data-phone-glass] .pg-filter-chip--lift {
   position: relative;
   z-index: 2;
-  background: var(--pg-glass-sel);
+  /* Opaque: the chip it passes over must not show through the lifted one. */
+  background: linear-gradient(var(--pg-glass-sel), var(--pg-glass-sel)), var(--color-bg);
   color: var(--pg-ink);
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.28), inset 0 0 0 1.5px var(--color-accent);
   transition: none;
