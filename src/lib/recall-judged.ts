@@ -28,7 +28,7 @@ import { refreshEmbeddings, type DenseIndex } from './embeddings/store.js';
 import { loadVectorIndex } from './embeddings/vector-store.js';
 import {
   DELIVER_MIN, JUDGE_TIMEOUT_MS, decide, pickPrompt, runJudge,
-  type JudgeCandidate, type JudgeDecision, type PickLevel, type RunJudgeOpts, type WhenLinesOf,
+  type JudgeCandidate, type JudgeDecision, type LateJudgeCall, type PickLevel, type RunJudgeOpts, type WhenLinesOf,
 } from './recall-judge.js';
 
 /** The shortlist rule, as measured (u25p10). */
@@ -269,6 +269,11 @@ export interface JudgedRecall {
   searchMs: number;
   judgeMs: number;
   cause?: string;
+  /**
+   * `judge_late`: the judge still running past the hand-off, and the candidates it was shown, in its
+   * prompt's order (its `c<i>` ids name them), so a later hook can read its answer (recall-late.ts).
+   */
+  late?: { call: LateJudgeCall; cands: [string, ShortlistDoc][] };
 }
 
 export interface JudgedRecallOpts extends ShortlistOpts {
@@ -280,6 +285,11 @@ export interface JudgedRecallOpts extends ShortlistOpts {
   whenLines?: WhenLinesOf;
   /** Epoch ms the judge must finish by; default now + {@link JUDGE_TIMEOUT_MS}. */
   deadlineAt?: number;
+  /**
+   * Stop waiting for the judge this long after it starts and leave it running to its deadline, its answer
+   * written to files in `dir` (POSIX; the outcome is then `judge_late`). Unset: wait to the deadline.
+   */
+  handOff?: { afterMs: number; dir: string };
   /** The judge runner (tests; the Codex judge). */
   judge?: RunJudgeOpts & { run?: typeof runJudge };
   /** Run the judge even when the skip rule holds (the eval measures what a skip would lose). */
@@ -321,7 +331,11 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
     cands.push({ key: k, relPath: doc.relPath, title: doc.title, description: doc.description, section: doc.section });
   }
   const prompt = pickPrompt({ text: query, prev, about }, cands, o.whenLines ?? (() => null));
-  const d = await decide(prompt, cands, o.deadlineAt ?? Date.now() + JUDGE_TIMEOUT_MS, o.judge ?? {});
+  const startedAt = Date.now();
+  const d = await decide(prompt, cands, o.deadlineAt ?? startedAt + JUDGE_TIMEOUT_MS, {
+    ...(o.judge ?? {}),
+    ...(o.handOff ? { handOff: { at: startedAt + o.handOff.afterMs, dir: o.handOff.dir } } : {}),
+  });
   const order = new Map(cands.map((c, i) => [c.key, i]));
   const hits: JudgedHit[] = Object.entries(d.picks)
     .filter(([, v]) => v >= DELIVER_MIN)
@@ -330,5 +344,11 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
       const c = cands[order.get(k)!]!;
       return { key: k, doc: byKey.get(k)!, level, reason: d.reasons[k] ?? '', section: c.section };
     });
-  return { ...base, outcome: d.outcome, hits, shown: cands.map((c) => c.key), wouldSkip, usd: d.usd, judgeMs: d.ms, ...(d.cause ? { cause: d.cause } : {}) };
+  const late = d.outcome === 'judge_late' && d.late
+    ? { call: d.late, cands: cands.map((c): [string, ShortlistDoc] => [c.key, byKey.get(c.key)!]) }
+    : null;
+  return {
+    ...base, outcome: d.outcome, hits, shown: cands.map((c) => c.key), wouldSkip, usd: d.usd, judgeMs: d.ms,
+    ...(d.cause ? { cause: d.cause } : {}), ...(late ? { late } : {}),
+  };
 }
