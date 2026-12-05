@@ -27,7 +27,17 @@ export const LEASE_CONFIG_FILE = 'cloudflared-lease.yml';
 export interface LeaseRecord { leaseId: string; tunnelId: string; accountTag: string; hostname: string; hosts: string[] }
 
 /** What `startTunnel` needs for a lease run, and the hostnames the edge made live for it. */
-export interface LeaseTunnel { hostname: string; tunnelId: string; credentialsFile: string; configFile: string; leaseId: string; hosts: string[] }
+export interface LeaseTunnel {
+  hostname: string; tunnelId: string; credentialsFile: string; configFile: string; leaseId: string; hosts: string[];
+  /** The grant had no `hosts`: an edge built before App hosts granted it (base record only). */
+  edgeLacksAppHosts?: true;
+}
+
+/** An App-hosts-only lease answered by an edge built before App hosts (it granted the base
+ *  record only, which was not asked for). The grant is ended; App hosts cannot be had there. */
+export class EdgeLacksAppHosts extends Error {
+  constructor() { super('edge_lacks_app_hosts'); this.name = 'EdgeLacksAppHosts'; }
+}
 
 /** Where cloudflared sends a lease's traffic: the phone listener (base rule, null = none) and the
  *  App host listener (wildcard rule, null = none). */
@@ -92,11 +102,17 @@ export function leaseTunnelOf(home: string, rec: LeaseRecord): LeaseTunnel {
  * `base: false` lease), the base record is live iff it was asked for, and every other live host is
  * one of the asked App hosts (the edge may leave out App hosts that do not fit). Throws a 502
  * `bad_request` {@link EdgeError} otherwise.
+ *
+ * A grant with no `hosts` comes from an edge built before App hosts: it ignores `apps` and makes
+ * exactly the base record live. Asked with the base, that is the base alone (the App hosts left
+ * out, as if they did not fit); asked for App hosts only, it holds nothing that was asked:
+ * {@link EdgeLacksAppHosts}. Refusing it outright would cost the phone its permanent address
+ * whenever an App wants a host.
  */
 export function checkGrantHosts(grant: LeaseGrant, edge: EdgeRecord, want: LeaseHostsWant): string[] {
   if (grant.hostname !== edge.hostname) throw new EdgeError('bad_request', 502);
-  const hosts = grant.hosts ?? (want.base && want.apps.length === 0 ? [grant.hostname] : null);
-  if (!hosts) throw new EdgeError('bad_request', 502);
+  if (!grant.hosts && !want.base) throw new EdgeLacksAppHosts();
+  const hosts = grant.hosts ?? [grant.hostname];
   const asked = new Set(hostsOf(edge.slug, want));
   if (hosts.includes(edge.hostname) !== want.base || !hosts.every((h) => asked.has(h))) throw new EdgeError('bad_request', 502);
   return hosts;
@@ -127,7 +143,8 @@ export async function acquireLease(o: { home: string; client: EdgeClient; identi
     });
     throw e;
   }
-  return writeLeaseFiles(o.home, { ...grant, hosts }, o.ingress);
+  const lt = writeLeaseFiles(o.home, { ...grant, hosts }, o.ingress);
+  return grant.hosts ? lt : { ...lt, edgeLacksAppHosts: true };
 }
 
 /** Return's budget for the edge's delete (AC2: record and tunnel gone within 5 s). */

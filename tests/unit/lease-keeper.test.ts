@@ -427,3 +427,73 @@ describe('the address (D13)', () => {
     expect(edgeCalls()).toContain('unlease lease00000000001');
   });
 });
+
+describe('an edge built before App hosts (its grant has no `hosts`, it has no PUT)', () => {
+  const legacy = (): void => {
+    leaseAnswer = () => { leaseN += 1; return { leaseId: `lease${String(leaseN).padStart(11, '0')}`, hostname: BASE, accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' }; };
+    putAnswer = () => { throw new EdgeError('not_found', 404); };
+  };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const asks = () => edgeCalls().filter((c) => c.startsWith('lease') || c.startsWith('put'));
+
+  it('hands-free asked with Apps wanting hosts: the base comes up (the 5 Dec edge_error), the Apps are never asked again', async () => {
+    legacy();
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    // Apps wanted while hands-free holds nothing: the Apps-only try is refused and ended.
+    await k.setAppHosts([K1, K2]);
+    expect(edgeCalls()).toEqual([`lease {"base":false,"apps":["${K1}","${K2}"]}`, 'unlease lease00000000001']);
+    expect(k.state().phase).toBe('off');
+    const url = await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    expect(url).toBe(`https://${BASE}`);
+    expect(k.hosts()).toEqual([BASE]);
+    await wait(150); // several retry periods (retryMs 20): no further edge call
+    expect(asks()).toEqual([`lease {"base":false,"apps":["${K1}","${K2}"]}`, 'lease {"base":true,"apps":[]}']);
+  });
+
+  it('the first lease asks base + Apps: the grant holds the base alone, the run is up, nothing retries', async () => {
+    legacy();
+    const k2 = new LeaseKeeper(deps());
+    // All three set before the queue runs: the first lease asks {base, apps}.
+    const a = k2.setAppHosts([K1]);
+    const b = k2.setAppListener(listener());
+    const wanted = k2.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    await Promise.all([a, b]);
+    expect(asks()[0]).toBe(`lease {"base":true,"apps":["${K1}"]}`);
+    await expect(wanted).resolves.toBe(`https://${BASE}`);
+    expect(k2.hosts()).toEqual([BASE]);
+    await wait(150);
+    expect(asks().filter((c) => c.startsWith('put'))).toEqual([]);
+    expect(k2.state().phase).toBe('up');
+  });
+
+  it('a live legacy lease never PUTs App hosts (the edge would 404 and the lease would be cut)', async () => {
+    legacy();
+    const k = new LeaseKeeper(deps());
+    const url = await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    expect(url).toBe(`https://${BASE}`);
+    await k.setAppListener(listener());
+    calls = [];
+    await k.setAppHosts([K1]);
+    await wait(150);
+    expect(asks()).toEqual([]);
+    expect(edgeCalls()).not.toContain('unlease lease00000000001');
+    expect(k.hosts()).toEqual([BASE]);
+    expect(k.state().phase).toBe('up');
+  });
+
+  it('once the edge answers with `hosts` again, the App hosts are asked for again', async () => {
+    legacy();
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    leaseAnswer = null;
+    putAnswer = null;
+    calls = [];
+    const url = await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    expect(url).toBe(`https://${BASE}`);
+    await wait(60);
+    expect(asks()).toEqual(['lease {"base":true,"apps":[]}', `put lease00000000002 {"base":true,"apps":["${K1}"]}`]);
+    expect(k.hosts()).toEqual([BASE, host(K1)]);
+  });
+});
