@@ -24,6 +24,9 @@
    box (AgentSurface sets --super-dock-board-lift from superPageBridge's field box); the window is
    fixed on its own and keeps --super-dock-lift 0. */
 .super-dock[data-lift='board'] { bottom: calc(var(--space-5) + var(--dc-bottom-strip, 0px) + var(--super-dock-board-lift, 0px)); }
+/* An open comments column on the board's right (`--dc-right-column`, WhiteboardEditor): the pill keeps
+   16 px left of it, the same rule as `--dc-bottom-strip`. The window opening closes the column. */
+.super-dock[data-lift='board'] { right: max(var(--space-5), calc(var(--dc-right-column, 0px) + var(--space-4))); }
 /* The board box's mode menu is open (BoardSuperField ModePick): the pill steps aside so the menu's
    AI Team rows are never under it on a phone; an open window stays. */
 :root[data-board-menu='open'] .super-dock[data-lift='board']:not(:has(> .super-dock-window)) { visibility: hidden; }

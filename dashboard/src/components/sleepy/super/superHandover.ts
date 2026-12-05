@@ -1697,10 +1697,12 @@ export function boardPillLift(
   pillWidth: number,
   inset: number,
   gap = BOARD_PILL_GAP_PX,
+  /** The pill's right inset when an open column on the right pushes it left (`--dc-right-column`). */
+  rightInset = inset,
 ): number {
   if (!field) return 0;
-  const pillLeft = viewport.width - inset - pillWidth;
-  const pillRight = viewport.width - inset;
+  const pillLeft = viewport.width - rightInset - pillWidth;
+  const pillRight = viewport.width - rightInset;
   if (field.right + gap <= pillLeft || field.left - gap >= pillRight) return 0;
   return Math.max(0, Math.ceil(viewport.height - inset - field.top + gap));
 }

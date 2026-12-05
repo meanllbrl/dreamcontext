@@ -7372,8 +7372,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     return () => window.removeEventListener('resize', onResize);
   }, []);
   // The pill's own width when drawn, else its widest (the Others pill's max-width).
+  // An open comments column pushes the pill left (SuperDock.css, `--dc-right-column` + 16 px).
+  const rightColumn = dockLift === 'board' && typeof document !== 'undefined'
+    ? parseFloat(document.documentElement.style.getPropertyValue('--dc-right-column')) || 0
+    : 0;
   const boardLift = dockLift === 'board'
-    ? boardPillLift(fieldBox, viewportSize, superDockPillRef.current?.getBoundingClientRect().width || 232, 20)
+    ? boardPillLift(fieldBox, viewportSize, superDockPillRef.current?.getBoundingClientRect().width || 232, 20, undefined, Math.max(20, rightColumn + 16))
     : 0;
   const superDropReady = !!started && !!(caps?.embeddedTerminal || (caps?.claudeCli && agentSettings.chatView));
   useEffect(() => {
