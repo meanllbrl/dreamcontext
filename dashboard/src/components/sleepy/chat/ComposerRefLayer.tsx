@@ -7,7 +7,7 @@ import { splitAbout } from '../super/superHandover';
 import { useDismissOnOutside } from '../../../lib/useDismissOnOutside';
 import { formatFileSize } from '../../../lib/phoneAttach';
 import { cardGlyph } from '../../../lib/cardMention';
-import { boardGroupItems, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refTokenId } from './composerRefs';
+import { boardGroupItems, boardRefOf, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refTokenId } from './composerRefs';
 import type { Attachment } from './composerScratch';
 import { rectOf, usePicturePeek } from './PicturePeek';
 
@@ -30,6 +30,8 @@ export interface MirrorSegment {
   img?: string;
   icon?: string;
   lead?: number;
+  /** A board reference's ` · board` tail, drawn muted. */
+  muted?: string;
   /** `gone`: a sent card chip whose card is no longer on the stage. */
   state?: 'uploading' | 'failed' | 'ready' | 'gone';
 }
@@ -59,7 +61,8 @@ export function refMirrorSegments(draft: string, peers: PeerMention[], staged: r
       });
     } else {
       about += 1;
-      out.push({ text: core, kind: 'ref', slot: Math.min(about, 5), refId: att?.id });
+      const dot = att && boardRefOf(att) ? core.lastIndexOf('\u00A0·\u00A0') : -1;
+      out.push({ text: core, kind: 'ref', slot: Math.min(about, 5), refId: att?.id, ...(dot > 0 ? { muted: core.slice(dot) } : {}) });
     }
     out.push({ text: draft.slice(t.end - t.tail, t.end), kind: 'text' });
     pos = t.end;
@@ -81,12 +84,14 @@ export function chipIcon(att: Pick<Attachment, 'kind' | 'cardKind'>): string {
  * textarea paints them); a sent bubble draws it with `sent` (the words visible, a click opens
  * the picture). `lead` is the glyph's text (the thumbnail's room), `rest` everything after it.
  */
-export function PictureChip({ img, icon, lead, rest, state, flash, refId, sent, title, onOpen, testId, peek }: {
+export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek }: {
   img?: string;
   /** No thumbnail (a file, a folder, an element with no picture): its kind's icon in the room. */
   icon?: string;
   lead: string;
   rest: string;
+  /** A quieter tail after the name (a board reference's board). */
+  muted?: string;
   state?: MirrorSegment['state'];
   flash?: boolean;
   refId?: string;
@@ -130,6 +135,7 @@ export function PictureChip({ img, icon, lead, rest, state, flash, refId, sent, 
         {lead}
       </span>
       {rest}
+      {muted && <span className="chat-chip-muted">{muted}</span>}
       {card.node}
     </mark>
   );
@@ -167,7 +173,7 @@ const MEDIA_SOURCE_KEY: Partial<Record<Attachment['kind'], string>> = {
  * Esc closes it from here and from the textarea (the composer's own keydown, which stops the
  * surface's Esc from collapsing the overlay in the same keystroke).
  */
-export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose, toolName }: {
+export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBoard, onClose, toolName }: {
   att: Attachment;
   /** The chat's tool, when it is not the default one: a quoted reply names it ("Gemini mesajı"). */
   toolName?: string;
@@ -177,13 +183,16 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose,
   onRemove: () => void;
   onGoTo?: (ref: string, from: 'super' | 'owner') => void;
   onClose: () => void;
+  /** A board reference: open its board at what it names. */
+  onOpenBoard?: (board: string, ids: string[]) => void;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement | null>(null);
   useDismissOnOutside(true, onClose, [ref]);
   const d = refDetail(att);
   const picture = isMediaRef(att);
-  const source = picture ? t(MEDIA_SOURCE_KEY[att.kind] ?? 'chat.photo.chip')
+  const boardRef = boardRefOf(att);
+  const source = boardRef ? `${t('chat.chip.board')} · ${boardRef.board}` : picture ? t(MEDIA_SOURCE_KEY[att.kind] ?? 'chat.photo.chip')
     : d.from === 'agent' ? (toolName ? t('chat.ref.fromTool').replace('{tool}', toolName) : t('chat.ref.fromClaude')) : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
   return createPortal(
     <div
@@ -197,7 +206,7 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose,
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}
     >
       <div className="chat-cmp-ref-pop-source">
-        {!picture && <span className="chat-cmp-ref-pop-glyph" aria-hidden>{REPLY_TO_RE.test(att.text ?? '') || isChatReply(att) ? '↩' : '●'}</span>}
+        {!picture && <span className="chat-cmp-ref-pop-glyph" aria-hidden>{boardRef ? '▦' : REPLY_TO_RE.test(att.text ?? '') || isChatReply(att) ? '↩' : '●'}</span>}
         {picture && !att.url && <span className="chat-cmp-ref-pop-glyph" aria-hidden>{chipIcon(att)}</span>}
         {source}
       </div>
@@ -209,6 +218,11 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose,
         {picture && att.failed && <span className="chat-cmp-attachment-note">{att.note ?? t(att.kind === 'element' ? 'chat.chip.elementNoPicture' : 'chat.photo.notAttached')}</span>}
       </div>
       <div className="chat-cmp-ref-pop-actions">
+        {boardRef && onOpenBoard && (
+          <button type="button" className="chat-cmp-ref-pop-btn" data-testid="chat-cmp-ref-board" onClick={() => { onClose(); onOpenBoard(boardRef.board, boardRef.ids); }}>
+            {t('chat.chip.openBoard')}
+          </button>
+        )}
         {!picture && d.reply && onGoTo && (
           <button type="button" className="chat-cmp-ref-pop-btn" onClick={() => { const r = d.reply!; onClose(); onGoTo(r.ref, r.from); }}>
             {t('super.ref.goTo')}

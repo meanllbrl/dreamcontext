@@ -88,6 +88,7 @@ import { msgRef, splitPageContext } from '../../lib/superTypes';
 import { createHiddenRenderGate } from './chat/hiddenRenderGate';
 import { shouldInterruptChat } from './chat/interruptKey';
 import { useI18n } from '../../context/I18nContext';
+import { boardTagsAsWords } from './chat/composerRefs';
 import { groupSuperEventTurns, replyAboutBlock, replySelectionBlock, selectionQuote, splitAbout, splitAboutParts, superEventOf, requestTurnOf, type SuperEventGroup } from './super/superHandover';
 import { SuperRequestBlock } from './super/MemberStage';
 import { memberSuperId } from './super/memberStageModel';
@@ -248,7 +249,7 @@ function ownerQuote(it: ChatItem | undefined, max: number): string {
   const own = multi && multi.parts.length >= 2
     ? [multi.preamble, ...multi.parts.map((p) => p.words)].filter((w) => w.trim()).join(' · ')
     : splitAbout(text).text;
-  const words = (answer ? answer.values.join(', ') : own).replace(/\s+/g, ' ').trim();
+  const words = (answer ? answer.values.join(', ') : boardTagsAsWords(own)).replace(/\s+/g, ' ').trim();
   const chars = Array.from(words);
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : words;
 }

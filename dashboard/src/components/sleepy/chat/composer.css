@@ -594,6 +594,17 @@
   background: var(--color-bg-tertiary);
 }
 /* After a trailing chip: what the textarea's own placeholder can no longer say. */
+/* A board reference's board name, quieter than the element's. In the composer the textarea paints
+   the words ABOVE the mirror, so the muted tail is drawn over them, on the chip's own tint. */
+.chat-chip-muted { color: var(--color-text-secondary); }
+.chat-cmp-hl-ref:not(.chat-cmp-hl-img) .chat-chip-muted {
+  position: relative;
+  z-index: 1;
+  background: linear-gradient(
+    color-mix(in srgb, var(--ref-slot) 18%, transparent),
+    color-mix(in srgb, var(--ref-slot) 18%, transparent)
+  ), var(--color-bg-secondary);
+}
 .chat-cmp-hl-hint { color: var(--color-text-placeholder); }
 
 /* A chip's popover: its whole line or quote, where it came from, Remove, Go to message. */
