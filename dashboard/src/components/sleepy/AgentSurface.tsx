@@ -137,7 +137,7 @@ import { mirrorSweep, superTap } from './phoneList';
 import { mirrorWakeOf, setMirrorWake, wakeSuperOnMac } from './superWake';
 import {
   addWindow, adoptWindowOrder, cleanWindowName, dropWindow, freshenWindow, freshWindowName, historyPickPlan, landsOnSuper, moveWindow, renameWindow, initialWindows, joinInto, neighbourOf, parkedHomes, placeTab, pruneParked,
-  restoreWindows, rowsByWindow, savePlacement, splitOut, switchWindow, unparkPanes, updateParked, windowOfTab,
+  restoreWindows, rowsByWindow, savePlacement, splitOut, switchWindow, syncMinimized, unparkPanes, updateParked, windowOfTab,
   DEFAULT_WINDOW_ID, DEFAULT_WINDOW_NAME, TAB_CAP,
   type RestoredTab, type SavedWindowMeta, type WindowFact, type WindowsState, type WinPane,
 } from './chatWindows';
@@ -700,6 +700,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const [chatWindows, setChatWindows] = useState<WindowsState>(initialWindows);
   const chatWindowsRef = useRef(chatWindows);
   chatWindowsRef.current = chatWindows;
+  /** `revealTab`, for the actions declared above it. */
+  const revealTabRef = useRef<(sid: string) => void>(() => {});
   /** Classic only: the window each restored conversation came from. */
   const classicHomeRef = useRef(new Map<string, string>());
   /** The first roster read seeded the windows; a re-hydrate merges into them. */
@@ -2114,6 +2116,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const home = key ? parkedHomes(chatWindowsRef.current).get(key) : undefined;
     return home ? showWindow(home) : null;
   }, [showWindow]);
+  revealTabRef.current = revealTab;
 
   const spawnAndRegister = useCallback((kind: SessionKind, launch?: { bypass: boolean; explicitBypass: true }, forceTool: ChatTool = '', pick?: ChatLandingPick) => {
     // A new agent inherits the user's CLI defaults (model/effort from ~/.claude/settings.json);
@@ -2952,6 +2955,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // Restore a minimized session back into the layout as its OWN pane (reappears
   // side-by-side) and focus it.
   const restoreMinimized = useCallback((sid: string) => {
+    // It opens in the window it was minimized in: that window comes forward first.
+    revealTabRef.current(sid);
     setMinimizedIds((prev) => prev.filter((x) => x !== sid));
     const pid = nextPaneId();
     setPanes((prev) => (prev.some((p) => p.tabs.includes(sid))
@@ -5834,6 +5839,18 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     });
   }, [sessionList, panes, minimizedIds, chatWindows]);
 
+  // A minimized chat stays in the window it was minimized in (new shell only). A layout effect:
+  // homed before the owner can switch windows.
+  useLayoutEffect(() => {
+    const keys = windowed
+      ? sessionList.filter((m) => minimizedIds.includes(m.id)).map((m) => m.claudeId).filter(Boolean)
+      : [];
+    const next = syncMinimized(chatWindows, keys);
+    if (next === chatWindows) return;
+    chatWindowsRef.current = next;
+    setChatWindows(next);
+  }, [windowed, sessionList, minimizedIds, chatWindows]);
+
   // A parked window forgets a conversation that no longer has a tab (closed anywhere: a verb, a
   // close-window, the phone). Its sessions are otherwise untouched.
   useEffect(() => {
@@ -6311,7 +6328,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (!before.list.some((w) => w.id === id)) return;
     const superSid = superStateRef.current?.session;
     // A minimized tab sits in no window's panes (a corner chip, often a delegate started from a
-    // page): closing a window never takes it, the last window included. Read live, so a chip
+    // page): closing a window never takes it, the last window included (its chip moves to the window
+    // on screen). Read live, so a chip
     // minimized while the question is open is left alone too.
     const tabsOf = (st: WindowsState) => sessionListRef.current.filter((m) => !isSuperSession(m, superSid) && inChatWindow(m)
       && windowOfTab(st, m.claudeId) === id && !minimizedIdsRef.current.includes(m.id));
@@ -7120,7 +7138,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   ]);
 
   // …and each chat window's own ring and count for the drawer's window rows (D8). Every row a
-  // window holds, minimized ones with the window on screen.
+  // window holds, a minimized one with the window it was minimized in.
   // Only the owner's chats count there: the rollup above stays whole, because the project's
   // live-session ceiling reads it, and a running child must never make a project look idle.
   const ownerRows = windowed ? dockRows.filter((r) => inChatWindow(sessionList.find((m) => m.id === r.id) ?? {})) : dockRows;
@@ -7482,10 +7500,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   }, [dockOn, superDropReady, deliverDrops]);
 
   // Rows for the corner dock that floats over the EXPANDED overlay — only the sessions the
-  // user minimized out of the panes (in minimize order). Empty → no corner dock shown.
+  // user minimized out of the panes (in minimize order). Empty → no corner dock shown. New shell:
+  // only the window on screen's own chips, and none over the Super's stage (it is no chat window).
   const minimizedRows: SessionRow[] = minimizedIds
     .map((id) => ownerRows.find((r) => r.id === id))
-    .filter((r): r is SessionRow => !!r);
+    .filter((r): r is SessionRow => !!r)
+    .filter((r) => {
+      if (!windowed) return true;
+      if (handedOver || arriving) return false;
+      const key = sessionList.find((m) => m.id === r.id)?.claudeId;
+      return !key || windowOfTab(chatWindows, key) === chatWindows.activeId;
+    });
 
   // Every LIVE chat session — portaled into its own detached container below,
   // unconditionally (not gated on
