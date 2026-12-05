@@ -12,7 +12,7 @@ import { BG_PRI, NORMAL_PRI, T0, World, lstartOf } from '../helpers/thermal-worl
 import { macPrefsPathOf, readMacPrefs } from '../../src/lib/handsfree/mac/prefs.js';
 import { ensureIdentity, macStoreDir, writeEdgeRecord, writeStoreJson } from '../../src/lib/handsfree/mac/identity.js';
 import { KEEPER_FILE, LeaseKeeper, readKeeperRecord } from '../../src/lib/handsfree/mac/lease-keeper.js';
-import type { EdgeClient, LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
+import { EdgeError, type EdgeClient, type LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
 
 const CUSTOM = 'Battery Power:\n lowpowermode         0\nAC Power:\n lowpowermode         1\n';
 
@@ -979,7 +979,9 @@ describe('the lease goes through the keeper (C2, D4)', () => {
   const APP = `${SLUG}-${KEY}.dreamcontext.app`;
   let edgeCalls: string[];
   let n: number;
-  beforeEach(async () => { auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
+  /** The next leases the edge refuses, in order (empty = granted). */
+  let refusals: EdgeError[] = [];
+  beforeEach(async () => { refusals = []; auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
 
   function leaseDeps(over: Partial<MacSessionDeps> = {}): MacSessionDeps {
     ensureIdentity(home);
@@ -990,6 +992,8 @@ describe('the lease goes through the keeper (C2, D4)', () => {
     const client = {
       lease: async (_i: unknown, _s: string, w: LeaseHostsWant) => {
         edgeCalls.push(`lease ${JSON.stringify(w)}`);
+        const no = refusals.shift();
+        if (no) throw no;
         n += 1;
         return { leaseId: `lease${String(n).padStart(11, '0')}`, hostname: BASE, hosts: hosts(w), accountTag: 'a', tunnelId: '11111111-2222-3333-4444-555555555555', tunnelSecret: 's' };
       },
@@ -1076,5 +1080,107 @@ describe('the lease goes through the keeper (C2, D4)', () => {
     const s2 = new MacSession(leaseDeps({ isAlive: (p) => p === 5170, commandOf: () => bin, kill: end2 }));
     expect(await s2.recoverOnBoot()).toBe(true);
     expect(end2.mock.calls).toEqual([[5170, 'SIGTERM']]);
+  });
+
+  describe('a run on the quick fallback wins its permanent address back by itself (5 Dec: "your Mac is off" on the fixed link)', () => {
+    const leases = () => edgeCalls.filter((c) => c.startsWith('lease')).length;
+
+    it('the edge refused at start: the run comes up quick, then moves onto the permanent address without a Return', async () => {
+      refusals = [new EdgeError('cf_error', 502)];
+      const s = new MacSession(leaseDeps({ leaseRetryMs: 20 }));
+      const devicesBefore = auth.store.deviceCount();
+      const st = await s.start({ vaults: ['proj'] });
+      expect(st.mode).toBe('quick');
+      expect(st.addressReason).toBe('edge_error');
+      expect(st.url).toBe('https://quiet-lake-1234.trycloudflare.com');
+      await vi.waitFor(() => expect(s.status().mode).toBe('lease'), { timeout: 2000 });
+      await s.settleLeaseRetry();
+      const now = s.status();
+      expect(now.url).toBe(`https://${BASE}`);
+      expect(now.addressReason).toBeNull();
+      expect(origin).toBe(`https://${BASE}`);
+      expect(readMacState(home)).toMatchObject({ mode: 'lease', url: `https://${BASE}`, tunnelPid: null });
+      expect(readMacState(home)!.addressReason).toBeUndefined();
+      // The quick tunnel stopped; no phone was signed out.
+      expect(events.filter((e) => e === 'tunnel:stop').length).toBeGreaterThanOrEqual(1);
+      expect(auth.store.deviceCount()).toBe(devicesBefore);
+      expect(notes.some(([t]) => /permanent address back/.test(t))).toBe(true);
+      expect(s.leaseKeeper().state().reasons.handsfree).toBe(true);
+      // Return then lets go of the lease as for any lease run.
+      edgeCalls = [];
+      await s.stop();
+      expect(edgeCalls).toEqual(['unlease lease00000000001']);
+    });
+
+    it('keeps trying with a growing wait while the edge still refuses', async () => {
+      refusals = [new EdgeError('cf_error', 502), new EdgeError('edge_full', 503), new EdgeError('cf_error', 502)];
+      const s = new MacSession(leaseDeps({ leaseRetryMs: 15 }));
+      await s.start({ vaults: ['proj'] });
+      await vi.waitFor(() => expect(s.status().mode).toBe('lease'), { timeout: 3000 });
+      await s.settleLeaseRetry();
+      expect(leases()).toBe(4);
+      await s.stop();
+    });
+
+    it('a banned address or a too-old client is never retried', async () => {
+      for (const e of [new EdgeError('banned', 403), new EdgeError('client_too_old', 426)]) {
+        refusals = [e];
+        const s = new MacSession(leaseDeps({ leaseRetryMs: 10 }));
+        await s.start({ vaults: ['proj'] });
+        await new Promise((r) => setTimeout(r, 80));
+        expect(leases()).toBe(1);
+        expect(s.status().mode).toBe('quick');
+        await s.stop();
+      }
+    });
+
+    it('Return before the next try: nothing is tried any more', async () => {
+      refusals = [new EdgeError('cf_error', 502)];
+      const s = new MacSession(leaseDeps({ leaseRetryMs: 40 }));
+      await s.start({ vaults: ['proj'] });
+      await s.stop();
+      await new Promise((r) => setTimeout(r, 120));
+      expect(leases()).toBe(1);
+      expect(s.status().phase).toBe('off');
+    });
+
+    it('Return while a try is in flight: the lease it got is let go again, the run stays off', async () => {
+      refusals = [new EdgeError('cf_error', 502)];
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const base = leaseDeps({ leaseRetryMs: 10 });
+      let probes = 0;
+      const s = new MacSession({ ...base, probe: async () => { probes += 1; if (probes > 1) await gate; return true; } });
+      await s.start({ vaults: ['proj'] });
+      await vi.waitFor(() => expect(leases()).toBe(2), { timeout: 2000 });
+      const stopped = s.stop();
+      release();
+      await stopped;
+      await s.settleLeaseRetry();
+      await vi.waitFor(() => expect(edgeCalls).toContain('unlease lease00000000001'), { timeout: 2000 });
+      expect(s.status().phase).toBe('off');
+      expect(s.leaseKeeper().state().reasons.handsfree).toBe(false);
+    });
+
+    it('Return then a new start while an old try is in flight: the old try never drops the new run\'s reason', async () => {
+      refusals = [new EdgeError('cf_error', 502)];
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const base = leaseDeps({ leaseRetryMs: 10 });
+      let probes = 0;
+      const s = new MacSession({ ...base, probe: async () => { probes += 1; if (probes === 2) await gate; return true; } });
+      await s.start({ vaults: ['proj'] });
+      await vi.waitFor(() => expect(leases()).toBe(2), { timeout: 2000 });
+      await s.stop();
+      const again = s.start({ vaults: ['proj'] });
+      release();
+      const st = await again;
+      await s.settleLeaseRetry();
+      expect(st.mode).toBe('lease');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(s.status().mode).toBe('lease');
+      expect(s.leaseKeeper().state().reasons.handsfree).toBe(true);
+      await s.stop();
+    });
   });
 });

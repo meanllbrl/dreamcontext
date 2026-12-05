@@ -25,7 +25,7 @@ import { chooseAddress, reasonOfEdgeCode, type FallbackReason } from './address.
 import { EdgeClient, EdgeError, type WakeKeyPublic } from './edge-client.js';
 import { deleteEdgeRecord, deleteIdentity, EDGE_FILE, ensureIdentity, IDENTITY_FILE, readEdgeRecord, readIdentity, removeStoreFile, writeEdgeRecord } from './identity.js';
 import { removeLeaseFiles } from './lease.js';
-import { KEEPER_PROBE_BUDGET_MS, LeaseKeeper } from './lease-keeper.js';
+import { KEEPER_PROBE_BUDGET_MS, KEEPER_RETRY_MAX_MS, KEEPER_RETRY_MS, LeaseKeeper } from './lease-keeper.js';
 import * as power from './power.js';
 import { readMacPrefs, writeMacPrefs } from './prefs.js';
 import { StandbySocket, type StandbyOptions } from './standby.js';
@@ -164,7 +164,13 @@ export interface MacSessionDeps {
   platform?: NodeJS.Platform;
   /** The clock (epoch ms): how old a `power-pending.json` is. Defaults to Date.now. */
   now?: () => number;
+  /** First wait before a run on a quick fallback tries its permanent address again (tests);
+   *  doubles up to {@link KEEPER_RETRY_MAX_MS}. Defaults to {@link KEEPER_RETRY_MS}. */
+  leaseRetryMs?: number;
 }
+
+/** Fallback reasons a later try cannot change while this dreamcontext runs: no retry. */
+const NO_LEASE_RETRY: readonly FallbackReason[] = ['banned', 'client_too_old'];
 
 function macDirOf(home: string): string { return join(home, '.dreamcontext', 'handsfree-mac'); }
 export function statePathOf(home: string = homedir()): string { return join(macDirOf(home), 'state.json'); }
@@ -313,6 +319,15 @@ export class MacSession {
   private keeperInst: LeaseKeeper | null = null;
   /** This run holds the keeper's `handsfree` reason (its address is the lease). */
   private leaseHeld = false;
+  /** This run's phone probe nonce (the listener answers it), for a later lease try. */
+  private runNonce: string | null = null;
+  /** Bumped by every phone bring-up: a lease try of an earlier run never touches a later one's reason. */
+  private runGen = 0;
+  /** The next try of the permanent address while the run is on its quick fallback. */
+  private leaseRetryTimer: NodeJS.Timeout | null = null;
+  private leaseRetryDelay = 0;
+  /** A lease try in flight (tests await it). */
+  private leaseRetrying: Promise<void> | null = null;
 
   constructor(private readonly d: MacSessionDeps) {
     this.home = d.home ?? homedir();
@@ -621,7 +636,10 @@ export class MacSession {
       if (this.gaveUpWhileStarting) {
         this.gaveUpWhileStarting = false;
         this.endAfterGiveUp();
-      } else this.emit({ type: 'started', channel: 'full', ...(this.state?.startedVia ? { startedVia: this.state.startedVia } : {}) });
+      } else {
+        this.emit({ type: 'started', channel: 'full', ...(this.state?.startedVia ? { startedVia: this.state.startedVia } : {}) });
+        this.armLeaseRetry();
+      }
       return this.status();
     } catch (e) {
       this.lastError = e instanceof MacModeError ? e.code : 'mac_tunnel_failed';
@@ -694,6 +712,7 @@ export class MacSession {
   private async bringUpPhone(nonce: string, vaults: string[]): Promise<{ url: string; mode: MacTunnelMode; bin: string; reason: FallbackReason | null }> {
     this.d.setExposedVaults?.(vaults);
     this.d.setProbeNonce(nonce);
+    this.runNonce = nonce;
     const { port } = await this.d.startListener();
     this.phonePort = port;
     let bin: string;
@@ -705,7 +724,9 @@ export class MacSession {
     let choice = chooseAddress({ fixed, edge });
     let reason: FallbackReason | null = null;
     if (choice.kind === 'lease' && identity) {
-      // The keeper owns the lease and its cloudflared (C2): this run only holds its reason.
+      // The keeper owns the lease and its cloudflared (C2): this run only holds its reason. From
+      // here the reason is this run's: an earlier run's lease try no longer drops it.
+      this.runGen += 1;
       try {
         this.d.setPublicOrigin(`https://${choice.edge.hostname}`);
         const url = await this.leaseKeeper().want('handsfree', { phonePort: port, probeNonce: nonce });
@@ -765,8 +786,90 @@ export class MacSession {
     catch (e) { console.warn(`[handsfree-mac] letting go of the lease failed (${(e as Error)?.message ?? String(e)})`); }
   }
 
+  // ─── The permanent address won back while the run is on (quick fallback) ───────
+
+  /** The run is on a quick fallback of its dreamcontext.app address for a reason a later try can
+   *  change: the address is worth trying again. */
+  private leaseRetryWanted(): boolean {
+    const s = this.state;
+    return this.phase === 'on' && !this.upgrading && s?.channel === 'full' && s.mode === 'quick'
+      && !!s.addressReason && !NO_LEASE_RETRY.includes(s.addressReason) && this.phonePort !== null
+      && !tunnel.readFixedRecord(this.macDir) && !!readIdentity(this.home) && !!readEdgeRecord(this.home);
+  }
+
+  /** A run that came up on its quick fallback tries the permanent address again by itself, the
+   *  wait doubling from {@link KEEPER_RETRY_MS} to {@link KEEPER_RETRY_MAX_MS}. A failed lease
+   *  must never need a Return to come back: the phone holds the permanent address. */
+  private armLeaseRetry(): void {
+    this.clearLeaseRetry();
+    if (!this.leaseRetryWanted()) return;
+    this.leaseRetryDelay = this.d.leaseRetryMs ?? KEEPER_RETRY_MS;
+    this.scheduleLeaseRetry();
+  }
+
+  private scheduleLeaseRetry(): void {
+    if (this.leaseRetryTimer || !this.leaseRetryWanted()) return;
+    const ms = this.leaseRetryDelay;
+    this.leaseRetryDelay = Math.min(ms * 2, KEEPER_RETRY_MAX_MS);
+    this.leaseRetryTimer = setTimeout(() => {
+      this.leaseRetryTimer = null;
+      this.leaseRetrying = this.retryLease().finally(() => { this.leaseRetrying = null; });
+    }, ms);
+    this.leaseRetryTimer.unref?.();
+  }
+
+  private clearLeaseRetry(): void {
+    if (this.leaseRetryTimer) clearTimeout(this.leaseRetryTimer);
+    this.leaseRetryTimer = null;
+  }
+
+  /** Tests: the lease try in flight, if any. */
+  settleLeaseRetry(): Promise<void> { return this.leaseRetrying ?? Promise.resolve(); }
+
+  /**
+   * One try: the keeper leases the base record and probes the phone listener through it while
+   * the quick tunnel keeps serving. Up: the run moves onto the permanent address (the quick
+   * tunnel stops; no phone is signed out, the permanent host's cookies were never touched).
+   * Not up: the reason is let go again and the next try waits longer. Never rejects.
+   */
+  private async retryLease(): Promise<void> {
+    if (!this.leaseRetryWanted()) return;
+    const phonePort = this.phonePort!;
+    const gen = this.runGen;
+    let url: string;
+    try {
+      url = await this.leaseKeeper().want('handsfree', { phonePort, probeNonce: this.runNonce });
+    } catch (e) {
+      console.warn(`[handsfree-mac] the dreamcontext.app address is still not open (${e instanceof EdgeError ? e.code : (e as Error)?.message ?? String(e)}); trying again later`);
+      // A newer run holds the keeper's one reason now: its own, never this try's to drop.
+      if (gen !== this.runGen) return;
+      await this.releaseLease(true);
+      this.scheduleLeaseRetry();
+      return;
+    }
+    // A newer run started meanwhile: the reason (and the lease) are its own now.
+    if (gen !== this.runGen) return;
+    // Return (or anything else) came while the lease was being made: it is not this run's any more.
+    if (!this.leaseRetryWanted() || this.phonePort !== phonePort) { await this.releaseLease(true); return; }
+    this.leaseHeld = true;
+    await this.stopSupervisor();
+    const origin = new URL(url).origin;
+    this.d.setPublicOrigin(origin);
+    this.d.setHostMode?.('lease');
+    if (this.state) {
+      const { addressReason: _r, ...rest } = this.state;
+      this.state = { ...rest, url, mode: 'lease', tunnelPid: null };
+      writeState(this.home, this.state);
+    }
+    console.warn('[handsfree-mac] the dreamcontext.app address is open again; the quick tunnel stopped');
+    if (this.state?.startedVia) this.emit({ type: 'url', origin, startedVia: this.state.startedVia });
+    try { this.d.notify('Hands-free: permanent address back', `${new URL(url).hostname} works again. The temporary address is closed.`); } catch { /* best-effort */ }
+  }
+
   /** What `bringUpPhone` added (the power half untouched): the listener, the tunnel, the exposure. */
   private async teardownPhone(): Promise<void> {
+    this.clearLeaseRetry();
+    this.runNonce = null;
     this.d.setPhoneSource(null);
     await this.stopSupervisor();
     try { await this.d.stopListener(); } catch { /* gone */ }
@@ -834,6 +937,7 @@ export class MacSession {
       this.setPhoneSource(bagMode);
       this.emit({ type: 'started', channel: 'full', ...(this.state.startedVia ? { startedVia: this.state.startedVia } : {}) });
       if (this.gaveUpWhileStarting) { this.gaveUpWhileStarting = false; this.fallBackToPowerOnly(); }
+      else this.armLeaseRetry();
       return 'starting';
     } catch (e) {
       const code = e instanceof MacModeError ? e.code : 'mac_tunnel_failed';

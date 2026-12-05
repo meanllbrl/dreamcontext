@@ -26,7 +26,7 @@ import { appHostname, EdgeError, type EdgeClient } from './edge-client.js';
 import { APP_KEY_RE, LIMITS } from './edge-contract.js';
 import { macStoreDir, readEdgeRecord, readIdentity, readStoreJson, removeStoreFile, writeStoreJson, type EdgeRecord, type MacIdentity } from './identity.js';
 import {
-  acquireLease, dropLease, DROP_LEASE_TIMEOUT_MS, leaseTunnelOf, readLeaseRecord, removeLeaseFiles, updateLeaseFiles,
+  acquireLease, dropLease, DROP_LEASE_TIMEOUT_MS, EdgeLacksAppHosts, leaseTunnelOf, readLeaseRecord, removeLeaseFiles, updateLeaseFiles,
   type LeaseIngress, type LeaseRecord, type LeaseTunnel,
 } from './lease.js';
 import * as tunnel from './tunnel.js';
@@ -146,6 +146,12 @@ export class LeaseKeeper {
   private backoffMs: number;
   private paused = false;
   private closed = false;
+  /** The edge granted a lease without `hosts` (built before App hosts): App hosts are not asked
+   *  for again until a grant carries `hosts` or the address changes. Asking anyway spends a lease
+   *  of the daily budget on every retry and costs nothing but that. */
+  private edgeLacksAppHosts = false;
+  /** The live lease came from such an edge: it has no `PUT /v1/lease/hosts` either. */
+  private leaseFromLegacyEdge = false;
   private recovery: Promise<KeeperRecovery> | null = null;
   private readonly subs: { [K in keyof KeeperEvents]: Set<(e: KeeperEvents[K]) => void> } = {
     up: new Set(), down: new Set(), hostsChanged: new Set(), reasonsChanged: new Set(),
@@ -299,6 +305,7 @@ export class LeaseKeeper {
   /** The address changed (registered, released, own domain set up or removed): decide again. */
   async addressChanged(): Promise<void> {
     this.paused = false;
+    this.edgeLacksAppHosts = false;
     if (this.closed) return;
     await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
   }
@@ -325,9 +332,9 @@ export class LeaseKeeper {
     return { identity, edge };
   }
 
-  /** What should be live: App hosts only while their listener is known. */
+  /** What should be live: App hosts only while their listener is known and the edge has them. */
   private desired(): { base: boolean; apps: string[] } {
-    return { base: !!this.hf, apps: this.listener ? [...this.apps] : [] };
+    return { base: !!this.hf, apps: this.listener && !this.edgeLacksAppHosts ? [...this.apps] : [] };
   }
 
   private desiredIngress(hosts: readonly string[], baseHostname: string): LeaseIngress {
@@ -350,11 +357,13 @@ export class LeaseKeeper {
       else await this.reconcileHosts(d, addr);
       this.lastError = null;
     } catch (e) {
+      if (e instanceof EdgeLacksAppHosts) this.edgeLacksAppHosts = true;
       this.lastError = e;
       if (d.base) this.baseError = this.baseError ?? e;
       console.warn(`[lease-keeper] the lease did not reach its hosts (${codeOf(e)})`);
     }
-    this.afterReconcile(d);
+    // An edge without App hosts found in this pass: what is wanted now no longer counts them.
+    this.afterReconcile(this.edgeLacksAppHosts ? this.desired() : d);
   }
 
   private afterReconcile(d: { base: boolean; apps: string[] }): void {
@@ -401,7 +410,18 @@ export class LeaseKeeper {
     }
     const rec = readLeaseRecord(this.home);
     if (!rec) { this.phase = 'off'; throw new Error('lease files unreadable'); }
-    this.noteGranted(d.apps, rec.hosts, addr.edge.slug);
+    this.leaseFromLegacyEdge = !!lt.edgeLacksAppHosts;
+    if (lt.edgeLacksAppHosts) {
+      if (d.apps.length) {
+        this.edgeLacksAppHosts = true;
+        console.warn('[lease-keeper] the edge has no App hosts yet: the lease holds the base record only');
+      }
+    } else if (this.edgeLacksAppHosts) {
+      // The edge was updated: the App hosts are asked for again once this lease is up.
+      this.edgeLacksAppHosts = false;
+      void this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+    }
+    this.noteGranted(this.edgeLacksAppHosts ? [] : d.apps, rec.hosts, addr.edge.slug);
     this.lease = rec;
     this.writeKeeper(null);
     try {
@@ -423,6 +443,12 @@ export class LeaseKeeper {
   /** PUT the live lease's records to the desired set; `edge_full` keeps what fits. */
   private async reconcileHosts(d: { base: boolean; apps: string[] }, addr: { identity: MacIdentity; edge: EdgeRecord }): Promise<void> {
     const lease = this.lease!;
+    if (this.leaseFromLegacyEdge && d.apps.length) {
+      // No App hosts on that edge: asking would be a 404 that ends the live lease for nothing.
+      this.edgeLacksAppHosts = true;
+      d = { base: d.base, apps: [] };
+      if (!d.base) { await this.endLease('not_wanted'); return; }
+    }
     const wantHosts = [...(d.base ? [addr.edge.hostname] : []), ...d.apps.map((k) => appHostname(addr.edge.slug, k))];
     if (sameSet(wantHosts, lease.hosts)) return;
     const client = this.d.client();
@@ -561,6 +587,7 @@ export class LeaseKeeper {
         ingress: { phonePort: d.base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null },
       });
       this.lease = readLeaseRecord(this.home);
+      this.leaseFromLegacyEdge = !!lt.edgeLacksAppHosts;
       this.ingress = this.lease ? this.desiredIngress(this.lease.hosts, this.lease.hostname) : null;
       if (this.lease) { this.writeKeeper(null); this.emit('hostsChanged', { hosts: [...this.lease.hosts] }); }
       return { hostname: lt.hostname, tunnelId: lt.tunnelId, credentialsFile: lt.credentialsFile, configFile: lt.configFile };
@@ -588,6 +615,7 @@ export class LeaseKeeper {
     }
     removeStoreFile(this.home, KEEPER_FILE);
     this.lease = null;
+    this.leaseFromLegacyEdge = false;
     this.ingress = null;
     this.runUrl = null;
     this.baseLive = false;
