@@ -10,6 +10,10 @@
   ],
   "data": {
     "shared": [],
-    "local": [ { "path": "visits.json", "why": "A visit counter this Mac produces again on its own" } ]
+    "local": [
+      { "path": "visits.json", "why": "A visit counter this Mac produces again on its own" },
+      { "path": "items.json", "why": "The example list; decide with the four questions whether yours is shared" },
+      { "path": "cache/", "why": "Copies dc.cache fetched from elsewhere; fetched again when old" }
+    ]
   }
 }

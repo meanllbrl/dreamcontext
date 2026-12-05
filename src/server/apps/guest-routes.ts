@@ -21,6 +21,8 @@ export const GUEST_GATEWAY_ROUTES: Readonly<Record<string, GuestRule>> = {
   '/__dc/theme': 'allow',
   // Registered by gateway-w3.ts.
   '/__dc/sdk.js': 'allow',
+  '/__dc/kit.js': 'allow',
+  '/__dc/kit.css': 'allow',
   '/__dc/config': 'allow',
   '/__dc/data': 'allow',
   '/__dc/notify': 'deny',

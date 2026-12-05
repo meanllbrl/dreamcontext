@@ -98,7 +98,19 @@ in chat, run `dreamcontext apps data resolve <slug> <path> --theirs --confirm` (
 ## The look is the app's own
 
 The template carries no design on purpose: no colors, no fonts, no cards. Design is entirely this
-app's. It need not resemble dreamcontext, there is no kit to use, and what the owner asks for wins.
+app's. It need not resemble dreamcontext, and what the owner asks for wins.
+
+**The kit brings behaviour and states, never the look.** Every page imports `/__dc/kit.js` and links
+`/__dc/kit.css`, served by dreamcontext (never copied, so it never goes stale): `api` (one fetch
+wrapper: timeout, read retries), `query` (a page cache that shows the last copy at once and refreshes
+when stale), `pages` (cursor paging, "Daha fazla · N kaldı"), `mutate` (an add or change that shows at
+once and refetches only its keys), `view` and `list` (loading, empty, error with Tekrar dene, and the
+"12:04 verisi · yenileniyor" line over stale data), `toast`, `h` (text only) and `fmt` (numbers,
+money, dates and capitals in the page's `<html lang>`). The backend has `dc.page` and `dc.cache`.
+Never hand-roll: a fetch wrapper, a cache, a refresh loop, a race guard, paging, a reload after a
+write, the loading/empty/error states, or a number/money/date formatter. `kit.css` uses only system
+colours; give the app its look by overriding the `--kit-*` variables in its own CSS.
+Details, an example per export and "Moving an App over": `references/kit.md`.
 
 1. Before any UI, load the `design` skill: it is installed with dreamcontext on every project, so
    it is always there. Read its `product-ui.md` first (app screens), then `frontend-principles.md`.
@@ -122,7 +134,7 @@ follows the colours around it (`theme: 'auto'`, or pass theme, bg, surface, text
 ## Making one
 
 ```bash
-dreamcontext apps new <slug> --name "<Display Name>"    # folder, manifest, template, lib/dc.mjs, git init
+dreamcontext apps new <slug> --name "<Display Name>"    # folder, manifest, template on the kit, lib/dc.mjs, git init
 cd <project>-apps/<slug>                                  # a folder beside the project; the project resolves from the registry
 # draw this app's own icon.png (below): a required step
 # write ASSISTANT.md (below): a required step
@@ -346,5 +358,5 @@ the owner one card with the exact plan, his Onayla gives a one-time grant, you r
 it returns (`references/sharing.md`, "Asking the owner"). An expired grant: the same `--ask` again
 (one from his Share click: ask him to press Share again).
 
-References: `references/sdk.md`, `references/best-practices.md`, `references/webview-limits.md`,
+References: `references/kit.md`, `references/sdk.md`, `references/best-practices.md`, `references/webview-limits.md`,
 `references/sharing.md`, `references/meta-ads.md` (a full worked example).
