@@ -7,23 +7,29 @@
  *     ({@link preferencesBlock}, the snapshot's "His preferences");
  *   - each owner turn and finished-work event (P1): the `always`, hot and `report`/`ask` rules as
  *     "Before you answer him:" lines;
- *   - a sub-agent's start and a dispatch prompt: the `always` and hot rules;
+ *   - a sub-agent's start and a dispatch prompt: the `always` and hot rules, and every rule its job
+ *     (the dispatch prompt) is about ({@link relevantRules}; never by age: plan hiz-kural-cocuklara);
+ *   - a Super child's (or a member child's) first prompt: one {@link briefingBlock} with his general
+ *     (`me`) rules and every rule its brief is about;
  *   - before something that cannot be taken back (D16d): the `act` rules and the matching section
  *     of every `at: act` pattern, opened in full, keyed by a fixed command list ({@link actKind}).
- * `matched[]` stays empty: the shape is kept for a later matcher and the evals.
+ * The owner's own turn stays by position: no per-message matcher reached his repeats there without
+ * firing on most turns. A job text (a brief, a dispatch prompt) is long and about one job, so the
+ * matcher reads it by windows. `matched[]` carries the rules picked by relevance.
  *
  * Cheap comes from form, never from a count (D4): every rule rides as its headline. The only size
  * limit is the host's: a block that would cross it folds its lightest lines into one "more" line,
  * and nothing is cut mid-rule ({@link foldLines}).
  */
-import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, renameSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, renameSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { isSafeSessionId } from './transcript-locate.js';
 import { RELAUNCH_PREFIX, cardAnswer, promptOwnerText } from './agents/team-roster.js';
 import { SUPER_EVENT_PREFIXES } from './super/types.js';
 import { foldAscii } from './fold-ascii.js';
-import { loadPatterns, type PatternDoc } from './patterns.js';
+import { foldKeys, keysAlign, loadPatterns, stripNonProse, type PatternDoc } from './patterns.js';
 import { HOOK_OUTPUT_MAX_CHARS } from './snapshot-budget.js';
 import {
   deriveAll, memberStoreRef, personalRulesVisible, personalStoreRef, projectStoreRef, readStore, RulesStoreError,
@@ -76,6 +82,9 @@ export function jobText(input: DeliverInput): string {
       const ti = (input.tool_input ?? {}) as Record<string, unknown>;
       return str(ti.command) || str(input.tool_name);
     }
+    case 'child':
+      // A sub-agent's start carries no prompt: the hook hands in its dispatch prompt ({@link takeDispatchJob}).
+      return str(input.job);
     default:
       return '';
   }
@@ -247,6 +256,92 @@ export function preferencesBlock(contextRoot: string, opts: DeliveryOpts & { max
   return L.join('\n');
 }
 
+// ─── Relevance to a job (plan hiz-kural-cocuklara D1) ───────────────────────
+
+/** Job keys one window spans: a rule applies when its keys are said close together. */
+export const RELEVANCE_WINDOW = 8;
+/** The weight a rule's distinct keys must reach inside one window. */
+export const RELEVANCE_MIN_WEIGHT = 2.5;
+
+function ruleKeys(v: RuleView): Set<string> {
+  return foldKeys([v.headline, v.text, ...v.says, v.when].join(' '));
+}
+
+/** The job's folded keys in order (code, paths and tagged blocks dropped first). */
+function jobKeySeq(job: string): string[] {
+  const out: string[] = [];
+  for (const raw of stripNonProse(job).split(/[^\p{L}\p{N}]+/u)) {
+    if (!raw) continue;
+    for (const k of foldKeys(raw)) out.push(k);
+  }
+  return out;
+}
+
+/**
+ * The rules a job text (a brief, a dispatch prompt) is about: a rule applies when distinct keys of
+ * its own (headline, text, says, when) are found inside ONE window of {@link RELEVANCE_WINDOW} job
+ * keys and weigh at least {@link RELEVANCE_MIN_WEIGHT}. A key weighs by its share of `rules`: said
+ * by half of them or more 0, a fifth or more 0.5, else 1 (all 1 under 8 rules). A window and not the
+ * whole text, so a long brief that touches many words does not pull in every rule. No count cap:
+ * what applies rides. Order: the given order (heaviest first). Pure, never throws.
+ */
+export function relevantRules(job: string, rules: readonly RuleView[]): RuleView[] {
+  if (!job.trim() || rules.length === 0) return [];
+  const seq = jobKeySeq(job);
+  if (seq.length === 0) return [];
+  const keysOf = new Map(rules.map((v) => [v.id, ruleKeys(v)]));
+  const df = new Map<string, number>();
+  for (const ks of keysOf.values()) for (const k of ks) df.set(k, (df.get(k) ?? 0) + 1);
+  const n = rules.length;
+  const weight = (k: string): number => {
+    if (n < 8) return 1;
+    const share = (df.get(k) ?? 1) / n;
+    return share >= 0.5 ? 0 : share >= 0.2 ? 0.5 : 1;
+  };
+  const out: RuleView[] = [];
+  for (const v of rules) {
+    const ks = [...keysOf.get(v.id)!].filter((k) => weight(k) > 0);
+    if (ks.length === 0) continue;
+    const at = seq.map((q) => ks.find((k) => keysAlign(k, q)) ?? null);
+    let hit = false;
+    for (let i = 0; i < seq.length && !hit; i++) {
+      if (!at[i]) continue;
+      const seen = new Set<string>();
+      let sum = 0;
+      for (let j = i; j < Math.min(seq.length, i + RELEVANCE_WINDOW); j++) {
+        const k = at[j];
+        if (k && !seen.has(k)) { seen.add(k); sum += weight(k); }
+      }
+      if (sum >= RELEVANCE_MIN_WEIGHT) hit = true;
+    }
+    if (hit) out.push(v);
+  }
+  return out;
+}
+
+/** A rule picked by relevance or for a briefing: its whole text (the headline is cut), id and where. */
+export function textForm(v: RuleView): string {
+  const where = v.scope === 'me' ? '' : v.scope === 'member' ? ', yours' : ', this project';
+  const said = v.hot ? ', said again' : '';
+  const body = v.text && v.text !== v.headline ? v.text : v.headline;
+  return `- ${body} [${v.id}${said}${where}]`;
+}
+
+/**
+ * The rule ids inside a prompt's own `<dreamcontext-owner-rules>` block (a child's first prompt).
+ * The LAST block counts: ours is appended at the end, so an earlier quoted copy in the brief's own
+ * text never stands in for it.
+ */
+export function idsInRulesBlock(prompt: string): Set<string> {
+  const out = new Set<string>();
+  const a = prompt.lastIndexOf(DISPATCH_RULES_OPEN);
+  if (a < 0) return out;
+  const b = prompt.indexOf(DISPATCH_RULES_CLOSE, a);
+  const block = prompt.slice(a, b < 0 ? undefined : b);
+  for (const m of block.matchAll(/\[([a-z0-9]{4,24})[,\]]/g)) out.add(m[1]!);
+  return out;
+}
+
 // ─── Turn delivery ──────────────────────────────────────────────────────────
 
 /**
@@ -273,32 +368,43 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
   let r: RulesInForce;
   try { r = rulesInForce(root, opts); } catch { return empty(); }
   if (input.surface === 'act') return actDelivery(root, input, r.active);
+  // A child's first prompt already carries its rules block: those ids are not printed twice (owner
+  // turn only; lines are only removed, so the memory room never shrinks).
+  const inPrompt = input.surface === 'owner' ? idsInRulesBlock(str(input.prompt)) : new Set<string>();
+  const active = inPrompt.size > 0 ? r.active.filter((v) => !inPrompt.has(v.id)) : r.active;
   // `always` rides first; then this member's own rules (whole, D4), a rule naming his language, hot
   // rules, and on his turns and finished work the report/ask ones.
-  const always = r.active.filter((v) => v.at_tag === 'always');
-  const rest = r.active.filter((v) => v.at_tag !== 'always' && (v.hot
+  const always = active.filter((v) => v.at_tag === 'always');
+  const rest = active.filter((v) => v.at_tag !== 'always' && (v.hot
     || isOwnMemberRule(v, opts.member)
     || namesLanguage(v)
     || ((input.surface === 'owner' || input.surface === 'finished') && (v.at_tag === 'report' || v.at_tag === 'ask'))));
-  const lines = foldLines([...always, ...rest].map(shortForm), opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
+  // A sub-agent and a dispatch prompt also get every other rule its job is about (never by age).
+  const taken = new Set([...always, ...rest].map((v) => v.id));
+  const relevant = input.surface === 'child' || input.surface === 'dispatch'
+    ? relevantRules(jobText(input), r.active).filter((v) => !taken.has(v.id))
+    : [];
+  const lines = foldLines([...[...always, ...rest].map(shortForm), ...relevant.map(textForm)], opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
+  const a = Math.min(always.length, lines.length);
+  const m = Math.min(always.length + rest.length, lines.length);
   return sized({
-    always: lines.slice(0, Math.min(always.length, lines.length)),
-    moment: lines.slice(Math.min(always.length, lines.length)),
-    matched: [],
+    always: lines.slice(0, a),
+    moment: lines.slice(a, m),
+    matched: lines.slice(m),
     considered: r.active.length,
   });
 }
 
 /** The P1 text for an owner turn or a finished-work event; null when no rule rides. */
 export function momentLines(d: Delivery): string | null {
-  const lines = [...d.always, ...d.moment];
+  const lines = [...d.always, ...d.moment, ...d.matched];
   if (lines.length === 0) return null;
   return ['Before you answer him (his rules in force, `dreamcontext learn`):', ...lines].join('\n');
 }
 
 /** The block a sub-agent gets at its start and inside its dispatch prompt; null when none rides. */
 export function helperLines(d: Delivery): string | null {
-  const lines = [...d.always, ...d.moment];
+  const lines = [...d.always, ...d.moment, ...d.matched];
   if (lines.length === 0) return null;
   return ['His rules for every agent (the owner\'s, `dreamcontext learn`):', ...lines,
     'The rest: `dreamcontext learn list --me`.'].join('\n');
@@ -313,6 +419,169 @@ export function appendToDispatch(prompt: string, d: Delivery): string | null {
   const block = helperLines(d);
   if (!block || prompt.includes(DISPATCH_RULES_OPEN)) return null;
   return `${prompt}\n\n${DISPATCH_RULES_OPEN}\n${block}\n${DISPATCH_RULES_CLOSE}`;
+}
+
+// ─── A Super child's briefing (plan hiz-kural-cocuklara D2) ─────────────────
+
+/** How much of each brain file a brief names is read for relevance. */
+export const BRIEF_FILE_MAX_BYTES = 64 * 1024;
+/** How much all the files one brief names may add together (bytes read, not a count of files). */
+export const BRIEF_TOTAL_MAX_BYTES = 256 * 1024;
+
+function readHead(file: string, max: number): string {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(max);
+    const n = readSync(fd, buf, 0, max, 0);
+    return buf.subarray(0, n).toString('utf-8');
+  } finally { closeSync(fd); }
+}
+
+/**
+ * The text a child's brief is about: the prompt, then each `.md` file it names inside the brain
+ * project (`_dream_context/…` relative to it, or absolute), one hop. A file is read only when it is
+ * not a link, is a regular file and its real path stays inside the brain project; first 64 KB.
+ * Anything unreadable is skipped. Never throws.
+ */
+export function briefText(contextRoot: string, prompt: string): string {
+  const parts = [prompt];
+  let top: string;
+  try { top = realpathSync(dirname(contextRoot)); } catch { return prompt; }
+  const seen = new Set<string>();
+  let left = BRIEF_TOTAL_MAX_BYTES;
+  for (const m of prompt.matchAll(/(?:^|[\s`'"(\[<])((?:\/|_dream_context\/)[^\s`'"()<>\[\]]*?\.md)(?=$|[\s`'"()<>\[\],.;:!?])/g)) {
+    if (left <= 0) break;
+    const named = m[1]!;
+    const abs = isAbsolute(named) ? named : join(dirname(contextRoot), named);
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    try {
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink() || !st.isFile()) continue;
+      const real = realpathSync(abs);
+      if (real !== top && !real.startsWith(top + sep)) continue;
+      const head = readHead(real, Math.min(BRIEF_FILE_MAX_BYTES, left));
+      left -= Buffer.byteLength(head, 'utf-8');
+      parts.push(head);
+    } catch { /* not there, not readable: skipped */ }
+  }
+  return parts.join('\n\n');
+}
+
+/**
+ * The rules block a Super child's (or a member child's) first prompt ends with: `always`, every
+ * `me` rule (how to work with him in general: it applies to any agent that works for him), hot,
+ * language, the member's own rules, and every project rule the brief is about ({@link relevantRules}
+ * over `job`, see {@link briefText}). Whole text, folded at {@link PREFERENCES_BLOCK_MAX_CHARS}.
+ * Null when none rides or anything fails.
+ */
+export function briefingBlock(contextRoot: string, job: string, opts: DeliveryOpts = {}): string | null {
+  try {
+    const r = rulesInForce(contextRoot, opts);
+    if (r.active.length === 0) return null;
+    const relevant = new Set(relevantRules(job, r.active).map((v) => v.id));
+    const pick = r.active.filter((v) => v.at_tag === 'always' || v.scope === 'me' || v.hot
+      || isOwnMemberRule(v, opts.member) || namesLanguage(v) || relevant.has(v.id));
+    if (pick.length === 0) return null;
+    const always = pick.filter((v) => v.at_tag === 'always');
+    const rest = pick.filter((v) => v.at_tag !== 'always');
+    const lines = foldLines([...always, ...rest].map(textForm), opts.max ?? PREFERENCES_BLOCK_MAX_CHARS, moreLine(opts.member));
+    return [DISPATCH_RULES_OPEN, 'His rules for this job (the owner\'s, in force, `dreamcontext learn`):', ...lines,
+      'The rest: `dreamcontext learn list`.', DISPATCH_RULES_CLOSE].join('\n');
+  } catch { return null; }
+}
+
+// ─── A dispatch's job for its sub-agent's start (plan hiz-kural-cocuklara D2, R2) ─
+
+/** Where a dispatch's job waits for its sub-agent's start: `~/.dreamcontext/state/dispatch-jobs`. */
+export function dispatchJobDir(home: string = homedir()): string {
+  return join(home, '.dreamcontext', 'state', 'dispatch-jobs');
+}
+
+/** A stash lives this long: PreToolUse to SubagentStart takes seconds; older is never read. */
+export const DISPATCH_JOB_TTL_MS = 2 * 60 * 1000;
+/** The most of a dispatch prompt a stash keeps. */
+export const DISPATCH_JOB_MAX_CHARS = 32 * 1024;
+
+const agentTypeOf = (t: string | null | undefined): string => (t && t.trim() ? t.trim() : 'general-purpose');
+
+/** The dir, every component checked not to be a link; null when one is (or it cannot be made). */
+function safeJobDir(home: string, create: boolean): string | null {
+  const dir = dispatchJobDir(home);
+  for (const p of [join(home, '.dreamcontext'), join(home, '.dreamcontext', 'state'), dir]) {
+    try { if (lstatSync(p).isSymbolicLink()) return null; } catch { if (!create) return null; }
+  }
+  if (create) {
+    try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return null; }
+    try { if (lstatSync(dir).isSymbolicLink()) return null; } catch { return null; }
+  }
+  return dir;
+}
+
+interface JobStash { file: string; job: string }
+
+function liveStashes(dir: string, session: string, type: string, now: number): JobStash[] {
+  const out: JobStash[] = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith(`${session}.`) || !name.endsWith('.json')) continue;
+    const file = join(dir, name);
+    try {
+      const st = lstatSync(file);
+      if (st.isSymbolicLink() || !st.isFile()) continue;
+      const raw = JSON.parse(readFileSync(file, 'utf-8')) as { type?: unknown; job?: unknown; at?: unknown };
+      const at = typeof raw.at === 'number' ? raw.at : NaN;
+      if (!(now - at >= 0 && now - at <= DISPATCH_JOB_TTL_MS)) continue;
+      if (raw.type !== type || typeof raw.job !== 'string') continue;
+      out.push({ file, job: raw.job });
+    } catch { /* raced or broken: skipped */ }
+  }
+  return out;
+}
+
+/**
+ * Keep a dispatch's prompt for its sub-agent's start (auto mode, where the prompt is not rewritten):
+ * `<session>.<ms>-<pid>-<hex>.json`, 0600 in a 0700 dir, stashes past the TTL pruned. Never throws.
+ */
+export function stashDispatchJob(session: string, type: string | null | undefined, job: string, opts: { home?: string; now?: Date } = {}): void {
+  if (!isSafeSessionId(session) || !job.trim()) return;
+  const home = opts.home ?? homedir();
+  const now = (opts.now ?? new Date()).getTime();
+  try {
+    const dir = safeJobDir(home, true);
+    if (!dir) return;
+    const file = join(dir, `${session}.${now}-${process.pid}-${randomBytes(4).toString('hex')}.json`);
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ type: agentTypeOf(type), job: job.slice(0, DISPATCH_JOB_MAX_CHARS), at: now }), { mode: 0o600 });
+    renameSync(tmp, file);
+    for (const n of readdirSync(dir)) {
+      const p = join(dir, n);
+      try { if (now - lstatSync(p).mtimeMs > DISPATCH_JOB_TTL_MS) rmSync(p, { force: true }); } catch { /* raced */ }
+    }
+  } catch { /* a stash is a nicety: the sub-agent still gets today's set */ }
+}
+
+/**
+ * The dispatch prompt a sub-agent of `type` started from in this session: exactly one live stash is
+ * claimed (renamed, read, deleted); several (a parallel fan-out, an orphan) give their texts
+ * together and none is claimed (they age out), so a sub-agent never gets fewer rules than today.
+ * Null when none, or on any error. Never throws.
+ */
+export function takeDispatchJob(session: string, type: string | null | undefined, opts: { home?: string; now?: Date } = {}): string | null {
+  if (!isSafeSessionId(session)) return null;
+  const home = opts.home ?? homedir();
+  const now = (opts.now ?? new Date()).getTime();
+  try {
+    const dir = safeJobDir(home, false);
+    if (!dir) return null;
+    const live = liveStashes(dir, session, agentTypeOf(type), now);
+    if (live.length === 0) return null;
+    if (live.length > 1) return live.map((s) => s.job).join('\n\n');
+    const one = live[0]!;
+    const claimed = `${one.file}.claimed-${process.pid}`;
+    try { renameSync(one.file, claimed); } catch { return null; }
+    rmSync(claimed, { force: true });
+    return one.job;
+  } catch { return null; }
 }
 
 // ─── New since this session started (D5) ────────────────────────────────────

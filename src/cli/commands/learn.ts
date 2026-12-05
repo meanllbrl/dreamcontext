@@ -131,6 +131,8 @@ export interface LearnFlags {
   at?: string;
   same?: string;
   replaces?: string;
+  /** A merge: further rules of the same store the new one replaces beside {@link replaces} (`--replaces` repeated). */
+  alsoReplaces?: string[];
   new?: boolean;
   supersedes?: string[];
   doc?: string;
@@ -436,6 +438,10 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
 
   const pinned = [flags.same, flags.replaces, flags.new ? 'new' : undefined].filter(Boolean);
   if (pinned.length > 1) return refuse('pass only one of --same, --replaces, --new');
+  // A merge (`--replaces` repeated): every named rule of this one store leaves force with one write.
+  const alsoReplaces = [...new Set((flags.alsoReplaces ?? []).filter((x) => x && x !== flags.replaces))];
+  if (alsoReplaces.length > 0 && !flags.replaces) return refuse('--replaces names the rules a merge replaces: give the first one too');
+  if (alsoReplaces.length > 0 && scope === 'member') return refuse('a member\'s rule replaces one rule at a time: pass one --replaces <id>');
   if (flags.by !== undefined && flags.by !== 'sleep') return refuse('--by takes only "sleep"');
   const atTag = flags.at as AtTag | undefined;
   if (atTag !== undefined && !AT_TAGS.includes(atTag)) return refuse(`--at must be one of ${AT_TAGS.join(', ')}`);
@@ -502,6 +508,9 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       for (const o of others) {
         const rec = findRecord(readStore(o), flags.replaces);
         if (rec && !deriveRule(rec, ctx.now).moved_to) { crossReplace = { ref: o, view: deriveRule(rec, ctx.now) }; break; }
+      }
+      if (crossReplace && alsoReplaces.length > 0) {
+        return refuse(`a merge replaces rules of one store: ${flags.replaces} is a ${crossReplace.ref.scope} rule. Move it here first: \`dreamcontext learn edit ${flags.replaces} --scope ${scope}\` (keeps its id and his words), then merge.`);
       }
       if (crossReplace?.ref.scope === 'member') {
         const own = ownMemberRefusal(ctx, crossReplace.ref.member!.slug);
@@ -612,7 +621,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       return { result: { rec }, changed: true };
     }
 
-    const create = (op: 'create' | 'replace', refId?: string): RuleRecord => ({
+    const create = (op: 'create' | 'replace', refId?: string, also?: string[]): RuleRecord => ({
       id: newRuleId(),
       scope,
       ...(member ? { member: member.slug } : {}),
@@ -630,6 +639,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         ...(supersedes && supersedes.length ? { supersedes } : {}),
         quotes,
         ...(refId ? { ref: refId } : {}),
+        ...(also && also.length ? { also } : {}),
       }],
     });
 
@@ -643,26 +653,40 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       }
       const old = findRecord(store, flags.replaces);
       if (!old) return { result: { outcome: refuse(`no rule ${flags.replaces} in any store here`) }, changed: false };
+      // A merge: every further named rule is a live rule of THIS store (checked before any change: all or none).
+      const more: RuleRecord[] = [];
+      for (const id of alsoReplaces) {
+        const r = findRecord(store, id);
+        const rv = r ? deriveRule(r, ctx.now) : null;
+        if (!r || !rv || rv.moved_to) return { result: { outcome: refuse(`a merge replaces rules of one store: ${id} is not a rule of the ${scope} store. Move it here first: \`dreamcontext learn edit ${id} --scope ${scope}\` (keeps its id and his words), then merge.`) }, changed: false };
+        if (rv.status !== 'active' && rv.status !== 'proposed') return { result: { outcome: refuse(`${id} is ${rv.status}${rv.superseded_by ? ` (replaced by ${rv.superseded_by})` : ''}: a merge names live rules only`) }, changed: false };
+        more.push(r);
+      }
+      const named = new Set([old.id, ...more.map((r) => r.id)]);
       // The twin check runs on a --replaces too: another live rule that already says this is his reminder of IT.
-      const others = views.filter(({ rec, v }) => rec.id !== old.id && (v.status === 'active' || v.status === 'proposed') && !v.moved_to && twinScore(headline, text, v) >= TWIN_BAR);
+      const others = views.filter(({ rec, v }) => !named.has(rec.id) && (v.status === 'active' || v.status === 'proposed') && !v.moved_to && twinScore(headline, text, v) >= TWIN_BAR);
       if (others.length > 0) {
-        return { result: { outcome: refuse(`${TWIN_REFUSAL} It replaces ${old.id}, but another stored rule already reads like it:`, ...others.map(({ v }) => `  ${v.id}  ${v.status}  "${v.headline}"`)) }, changed: false };
+        return { result: { outcome: refuse(`${TWIN_REFUSAL} It replaces ${[...named].join(', ')}, but another stored rule already reads like it:`, ...others.map(({ v }) => `  ${v.id}  ${v.status}  "${v.headline}"`)) }, changed: false };
       }
       const ov = deriveRule(old, ctx.now);
-      const rec = create('replace', old.id);
+      const replacedLine = [ov.headline, ...more.map((r) => deriveRule(r, ctx.now).headline)].join(' + ');
+      const rec = create('replace', old.id, more.map((r) => r.id));
       // Waiting for his card (the gate or the judge held it): the old rule stays in force; his keep
       // supersedes it then (rules-store supersedeReplaced), exactly as the member and cross-store paths do.
       if (eventsOf(rec)[0]?.status === 'proposed') {
         if (ov.status === 'superseded') return { result: { outcome: refuse(`${old.id} was already replaced by ${ov.superseded_by}: replace that one`) }, changed: false };
         store.rules.push(rec);
-        return { result: { rec, replaced: ov.headline }, changed: true };
+        return { result: { rec, replaced: replacedLine }, changed: true };
       }
       // The one place that decides status (rules-store applyStatusOp): it refuses a rule already
       // replaced or moved, and a later undo gives the old rule back the status it had, never more.
-      const step = applyStatusOp(store, old.id, 'supersede', actor, { ref: rec.id, scope });
-      if (!step.ok) return { result: { outcome: refuse(step.reason) }, changed: false };
+      // A merge supersedes every named rule in this same write; one refusal and nothing is written.
+      for (const id of named) {
+        const step = applyStatusOp(store, id, 'supersede', actor, { ref: rec.id, scope });
+        if (!step.ok) return { result: { outcome: refuse(step.reason) }, changed: false };
+      }
       store.rules.push(rec);
-      return { result: { rec, replaced: ov.headline }, changed: true };
+      return { result: { rec, replaced: replacedLine }, changed: true };
     }
 
     if (!flags.new) {
@@ -726,6 +750,8 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
     } catch (e) {
       extra.push(`The old rule ${crossReplace.view.id} (${crossReplace.ref.scope}) is still active beside this one: ${(e as Error).message}.`);
     }
+  } else if (view.status === 'proposed' && view.replaces && view.also_replaces.length > 0) {
+    extra.push(`The rules it replaces (${[view.replaces, ...view.also_replaces].join(', ')}) stay in force until his card keeps this one.`);
   } else if (view.status === 'proposed' && view.replaces) {
     extra.push(`The rule it replaces (${view.replaces}) stays in force until his card keeps this one.`);
   }
@@ -809,6 +835,12 @@ export function applyVerdict(flags: LearnFlags, verdict: RuleVerdict, rules: rea
   const byId = new Map(rules.map((r) => [r.id, r]));
   const target = verdict.id ? byId.get(verdict.id) : undefined;
   const no = (step: NextStep): VerdictStep => ({ refuse: refuse(learnNextStep(step)) });
+  // A merge (`--replaces` repeated): a sure verdict that names ANY of the merged rules (a reminder of
+  // one, a change of one, a detail of one) is what a merge is; the call goes on as given.
+  const merged = flags.replaces && (flags.alsoReplaces ?? []).length > 0 ? new Set([flags.replaces, ...flags.alsoReplaces!]) : null;
+  if (verdict.sure && merged && target && merged.has(target.id) && (verdict.kind === 'same' || verdict.kind === 'replaces' || verdict.kind === 'refines')) {
+    return { flags, lines: [] };
+  }
   if (!verdict.sure) {
     // A twin he may have said again: name it, unless that IS the flag used (a --same never reaches the judge).
     if (verdict.kind === 'same' && target) return no({ kind: 'unsure', twin: target });
@@ -821,7 +853,7 @@ export function applyVerdict(flags: LearnFlags, verdict: RuleVerdict, rules: rea
     case 'same': {
       if (!target) return no({ kind: 'unsure' });
       const named = `${target.id} (${target.scope}${target.member ? ` ${target.member}` : ''}): "${target.text}"`;
-      const next: LearnFlags = { ...flags, same: target.id, replaces: undefined, new: undefined, scope: target.scope, member: target.scope === 'member' ? target.member : undefined };
+      const next: LearnFlags = { ...flags, same: target.id, replaces: undefined, alsoReplaces: undefined, new: undefined, scope: target.scope, member: target.scope === 'member' ? target.member : undefined };
       return { flags: next, lines: [`Judged a reminder of ${named}: recorded as --same ${target.id}, his words joined it. Tell him: this rule was already there, his words are added. Then do what his words ask for this job.`] };
     }
     case 'replaces': {
@@ -894,7 +926,7 @@ export async function learnJudged(rawText: string, flags: LearnFlags, ctx: Learn
     if (bySleep && g.gate === 'proposed') return refuse(learnNextStep({ kind: 'sleep-one' }));
     if (g.gate === 'proposed' && !ownerProcess(ctx.env)) {
       // An agent's words not found here: today's path, beside it, waiting for his word under G1 (a detail never replaces the rule).
-      return learn(rawText, { ...flags, replaces: undefined, new: true }, ctx);
+      return learn(rawText, { ...flags, replaces: undefined, alsoReplaces: undefined, new: true }, ctx);
     }
     return refuse(learnNextStep({ kind: 'refine', rule: step.refine, bySleep }));
   }
@@ -971,7 +1003,7 @@ export function learnUndo(id: string, ctx: LearnContext): LearnOutcome {
     if (own) return refuse(own);
     const r = undoRule(found.ref, id, actorOf(ctx), { locate: locator(ctx) });
     if (!r.ok) return refuse(r.reason);
-    const lines = [`UNDONE ${id} ${found.ref.scope}`, `Geri alındı: "${r.rule.headline}"${restoredLine(r.restored)}`];
+    const lines = [`UNDONE ${id} ${found.ref.scope}`, `Geri alındı: "${r.rule.headline}"${restoredLine(r.restored)}${(r.restoredAlso ?? []).map(restoredLine).join('')}`];
     // From a session that is not the rule's own (the main Super undoing a member's rule): say which store.
     if (found.ref.scope === 'member' && sessionMemberSlug(ctx.env) !== found.ref.member?.slug) lines.push(`It was one of ${storeName(found.ref)}.`);
     if (r.notice) lines.push(r.notice);
@@ -1043,7 +1075,7 @@ export function learnDrop(id: string, ctx: LearnContext, quote?: string): LearnO
     }
     const r = dropRule(found.ref, id, actorOf(ctx), { locate: locator(ctx) });
     if (!r.ok) return refuse(r.reason);
-    const lines = [`DROPPED ${id} ${found.ref.scope}`, `Atıldı: "${r.rule.headline}"${restoredLine(r.restored)}`];
+    const lines = [`DROPPED ${id} ${found.ref.scope}`, `Atıldı: "${r.rule.headline}"${restoredLine(r.restored)}${(r.restoredAlso ?? []).map(restoredLine).join('')}`];
     if (r.notice) lines.push(r.notice);
     return { code: 0, lines, id, status: r.rule.status, scope: found.ref.scope };
   } catch (e) { return storeFailure(e); }
@@ -1209,6 +1241,15 @@ export function learnLog(id: string, ctx: LearnContext): LearnOutcome & { change
     if (!found) return refuse(`no rule ${id}`);
     const changes = deriveChanges(found.rec, loc, ctx.now).reverse();
     const lines = [`${id}  ${found.view.status}  ${found.ref.scope}  "${found.view.headline}"  base ${found.view.base}`];
+    // A merge: every rule it replaced, with its text (the replace line below shows the first one's).
+    if (found.view.replaces && found.view.also_replaces.length > 0) {
+      lines.push(`  merges ${[found.view.replaces, ...found.view.also_replaces].join(', ')}:`);
+      for (const old of [found.view.replaces, ...found.view.also_replaces]) {
+        let t = '';
+        try { t = locateIn(loc, old, ctx.now)?.view.text ?? ''; } catch { t = ''; }
+        lines.push(`      ${old}: ${JSON.stringify(t || '(not found from here)')}`);
+      }
+    }
     for (const c of changes) lines.push(...changeLines(c));
     return { code: 0, lines, id, status: found.view.status, scope: found.ref.scope, changes };
   } catch (e) { return storeFailure(e); }
@@ -1426,15 +1467,18 @@ export function registerLearnCommand(program: Command): void {
     .option('--at <tag>', `When it applies: ${AT_TAGS.join('|')}`)
     .option('--when <sentence>', 'The situation it is about, one sentence')
     .option('--same <id>', 'He said an existing rule again')
-    .option('--replaces <id>', 'His new word replaces an existing rule')
+    .option('--replaces <id>', 'His new word replaces an existing rule; repeat it to merge several rules of one store into this one', collect, [])
     .option('--new', 'A different rule from the near-twins learn found')
     .option('--supersedes <path>', 'A file whose text says the opposite (path or path::"excerpt"; repeatable)', collect, [])
     .option('--doc <path>', 'A long-form pattern in this vault the rule links to')
     .option('--member <slug>', 'With --scope member: the member whose rule this is (default: this session\'s member)')
     .option('--by <who>', 'sleep (a sleep run proposing from his words)')
     .option('--json', 'Machine-readable receipt')
-    .action(async (text: string | undefined, opts: LearnFlags & { json?: boolean }) => {
+    .action(async (text: string | undefined, raw: Omit<LearnFlags, 'replaces'> & { replaces?: string[]; json?: boolean }) => {
       if (!text) { learnCmd.help(); return; }
+      // `--replaces` repeated is a merge: the first id stays the one every reader knows.
+      const [first, ...rest] = raw.replaces ?? [];
+      const opts: LearnFlags & { json?: boolean } = { ...raw, replaces: first, alsoReplaces: rest.length ? rest : undefined };
       // `refuseIfProposed` is the judge path's, never a flag a caller passes.
       print(await learnJudged(text, { ...opts, refuseIfProposed: undefined }, liveContext()), opts.json);
     });

@@ -93,6 +93,7 @@ import { nearLimitLine } from '../../lib/super/usage-line.js';
 import { SUPER_CHILD_SLEEP_LINE, isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import {
   actKind, actRefusal, appendToDispatch, deliverForTurn, helperLines, momentLines, newSinceLines, promptSurface, stampSession,
+  stashDispatchJob, takeDispatchJob,
 } from '../../lib/rules-delivery.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
 import { hookQueryOf, workRoot } from '../../lib/agents/work-trace.js';
@@ -3760,7 +3761,7 @@ export function registerHookCommand(program: Command): void {
         const act = actKind(toolName, toolInput);
         const sid = typeof input.session_id === 'string' ? input.session_id : '';
         if (act && sid) {
-          const actRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
+          const actRoot = hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
           const reason = actRoot
             ? actRefusal(act, deliverForTurn(actRoot, { ...input, tool_name: toolName, tool_input: toolInput, surface: 'act' }, { member: sessionMember(process.env, actRoot) }))
             : null;
@@ -3821,10 +3822,19 @@ export function registerHookCommand(program: Command): void {
       // The same one answer also pins the model off Fable (agent-model-pin.ts): an explicit Fable
       // model, or none under a Fable parent for an agent with no model of its own, becomes opus.
       const dispatchInput = (): Record<string, unknown> | null => {
-        if (!rewritesInput(input as Record<string, unknown>)) return null;
+        if (!rewritesInput(input as Record<string, unknown>)) {
+          // The prompt stays as it is: keep it for the sub-agent's start, which picks the rules its
+          // job is about (plan hiz-kural-cocuklara D2). Never throws.
+          // Only inside a brain: a stash nobody's SubagentStart will read is a wasted write.
+          if (typeof input.session_id === 'string' && typeof toolInput.prompt === 'string'
+            && hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined) !== null) {
+            stashDispatchJob(input.session_id, typeof toolInput.subagent_type === 'string' ? toolInput.subagent_type : null, toolInput.prompt);
+          }
+          return null;
+        }
         let prompt: string | null = null;
         try {
-          const dRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
+          const dRoot = hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
           if (dRoot && typeof toolInput.prompt === 'string') {
             prompt = appendToDispatch(toolInput.prompt, deliverForTurn(dRoot, { ...input, surface: 'dispatch' }, { member: sessionMember(process.env, dRoot) })) || null;
           }
@@ -3851,7 +3861,7 @@ export function registerHookCommand(program: Command): void {
         try {
           // A kept-heavy tree (an escalated job) keeps its sub-agents too (ECO_PLUS_KEEP_ENV).
           if (ecoPlusInEffect()) {
-            const dRoot = resolveContextRoot(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd());
+            const dRoot = hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
             rewrite = ecoPlusDispatchModel(toolInput, true, {
               projectDir: process.env.CLAUDE_PROJECT_DIR || null,
               memberSlugs: () => { try { return dRoot ? listAgentTargets(dRoot).map((m) => m.slug) : []; } catch { return []; } },
@@ -3965,7 +3975,11 @@ export function registerHookCommand(program: Command): void {
       let rules: string | null = null;
       try {
         const room = HOOK_OUTPUT_MAX_CHARS - (briefing?.length ?? 0) - (brainNote?.length ?? 0) - 200;
-        if (room > 300) rules = helperLines(deliverForTurn(root, { ...(input ?? {}), surface: 'child' }, { max: room, member: sessionMember(process.env, root) }));
+        // Its dispatch prompt (kept by the PreToolUse hook in auto mode): the rules its job is about ride too.
+        const sid = plain ? '' : String((input as Record<string, unknown> | null)?.session_id ?? '');
+        // Claimed only when the rules can ride: a claim with no room would lose the job for nothing.
+        const job = sid && room > 300 ? takeDispatchJob(sid, typeof agentType === 'string' ? agentType : null) : null;
+        if (room > 300) rules = helperLines(deliverForTurn(root, { ...(input ?? {}), surface: 'child', job: job ?? '' }, { max: room, member: sessionMember(process.env, root) }));
       } catch { rules = null; }
       const body = [briefing, rules].filter(Boolean).join('\n\n');
       if (!body) process.exit(0);

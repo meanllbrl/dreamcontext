@@ -162,7 +162,10 @@ export function locateRule(contextRoot: string, id: string, home?: string): { re
   const found = locateIn(locate, id);
   if (!found) return null;
   const old = found.view.replaces ? locateIn(locate, found.view.replaces) : null;
-  return { ref: found.ref, rec: found.rec, view: found.view, replacedHeadline: old ? old.view.headline : null, replacedView: old ? old.view : null, locate };
+  // A merge names every rule it replaced (`--replaces` repeated), first one first.
+  const also = (found.view.also_replaces ?? []).map((x) => { try { return locateIn(locate, x)?.view.headline ?? null; } catch { return null; } }).filter((h): h is string => !!h);
+  const replacedHeadline = old ? [old.view.headline, ...also].join(' + ') : null;
+  return { ref: found.ref, rec: found.rec, view: found.view, replacedHeadline, replacedView: old ? old.view : null, locate };
 }
 
 /**

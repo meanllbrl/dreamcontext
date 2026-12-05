@@ -91,9 +91,10 @@ const DRAIN_SLEEP = new Int32Array(new SharedArrayBuffer(4));
  * tool hooks run there: measured 2026-11-08, every nudge a child ever got came from
  * UserPromptSubmit (which falls back like this), none from PostToolUse.
  */
-export function hookContextRoot(env: NodeJS.ProcessEnv = process.env): string | null {
+export function hookContextRoot(env: NodeJS.ProcessEnv = process.env, cwd?: string): string | null {
   try {
-    const here = resolveContextRoot();
+    // The hook input's own cwd when it names one (PreToolUse carries it), else the process's.
+    const here = cwd ? resolveContextRoot(cwd) : resolveContextRoot();
     if (here) return here;
   } catch { /* the folder is gone */ }
   const dir = env.CLAUDE_PROJECT_DIR;

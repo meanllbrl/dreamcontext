@@ -94,6 +94,8 @@ export interface RuleEvent {
   base?: string;
   /** replace: the rule replaced; supersede: the rule that replaced this one; restore: the undone rule that gave it back. */
   ref?: string;
+  /** replace: further rules of the same store this record replaces with `ref` (a merge, `--replaces` repeated). */
+  also?: string[];
   supersedes?: RuleSupersedes[];
   /** edit: the scope a moved rule went to. */
   moved_to?: RuleScope;
@@ -605,6 +607,8 @@ export interface RuleView {
   hot: boolean;
   escalate: boolean;
   replaces: string | null;
+  /** A merge: the other rules (same store) this one replaces beside {@link replaces}. */
+  also_replaces: string[];
   superseded_by: string | null;
   dropped: boolean;
   moved_to: RuleScope | null;
@@ -674,6 +678,7 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
     hot: false,
     escalate: false,
     replaces: first?.op === 'replace' ? first.ref ?? null : null,
+    also_replaces: first?.op === 'replace' && first.ref && Array.isArray(first.also) ? first.also.filter((x): x is string => typeof x === 'string' && x !== first.ref) : [],
     superseded_by: null,
     dropped: false,
     moved_to: null,
@@ -826,7 +831,7 @@ function stamp(actor: Actor): { eid: string; at: string; by: RuleBy; conversatio
 }
 
 export type StatusChange =
-  | { ok: true; rule: RuleView; restored?: RuleView; notice: string | null }
+  | { ok: true; rule: RuleView; restored?: RuleView; restoredAlso?: RuleView[]; notice: string | null }
   | { ok: false; reason: string };
 
 /** What one status step decided, before the store is written. */
@@ -956,37 +961,52 @@ function storeWrite<T>(ref: StoreRef, fn: (store: RulesStoreFile) => { result: T
  * (never nested). Exempt from `own_member_only`: it only returns a status that was gated, and only
  * for the rule its own record replaced.
  */
-export function releaseReplaced(locate: RuleLocator, rule: RuleView, actor: Actor): { restored?: RuleView; failed?: string } {
+export function releaseReplaced(locate: RuleLocator, rule: RuleView, actor: Actor): { restored?: RuleView; also?: RuleView[]; failed?: string } {
   if (!rule.replaces) return {};
-  try {
-    const found = locateIn(locate, rule.replaces, actor.now);
-    if (!found) return {};
-    const { result } = storeWrite<RuleView | undefined>(found.ref, (store) => {
-      const r = restoreReplaced(store, rule.replaces!, rule.id, actor);
-      return { result: r, changed: !!r };
-    }, actor.now, NARROWING_GATE);
-    return result ? { restored: result } : {};
-  } catch (e) {
-    return { failed: `${rule.replaces} could not be given back (${(e as Error).message}): it is still replaced` };
+  const back: RuleView[] = [];
+  const failed: string[] = [];
+  // A merge (`--replaces` repeated) gives every rule it replaced back.
+  for (const id of [rule.replaces, ...(rule.also_replaces ?? [])]) {
+    try {
+      const found = locateIn(locate, id, actor.now);
+      if (!found) continue;
+      const { result } = storeWrite<RuleView | undefined>(found.ref, (store) => {
+        const r = restoreReplaced(store, id, rule.id, actor);
+        return { result: r, changed: !!r };
+      }, actor.now, NARROWING_GATE);
+      if (result) back.push(result);
+    } catch (e) {
+      failed.push(`${id} could not be given back (${(e as Error).message}): it is still replaced`);
+    }
   }
+  return {
+    ...(back[0] ? { restored: back[0] } : {}),
+    ...(back.length > 1 ? { also: back.slice(1) } : {}),
+    ...(failed.length ? { failed: failed.join(' ') } : {}),
+  };
 }
 
 /** His keep of a replacement the gate held: the rule it replaces leaves force now (it stayed in
  *  force while the new one waited). Null when there is nothing to do; a failure is said, never thrown. */
 function supersedeReplaced(locate: RuleLocator, rule: RuleView, actor: Actor): string | null {
   if (!rule.replaces || rule.status !== 'active') return null;
-  try {
-    const found = locateIn(locate, rule.replaces, actor.now);
-    if (!found) return `${rule.replaces} could not be found from here: it is still active beside it.`;
-    if (found.view.status !== 'active') return null;
-    const { result } = storeWrite<Step>(found.ref, (store) => {
-      const step = applyStatusOp(store, rule.replaces!, 'supersede', actor, { ref: rule.id, scope: found.ref.scope });
-      return { result: step, changed: step.ok };
-    }, actor.now, NARROWING_GATE);
-    return result.ok ? `It now replaces ${rule.replaces}.` : `${rule.replaces} is still active beside it: ${result.reason}.`;
-  } catch (e) {
-    return `${rule.replaces} is still active beside it: ${(e as Error).message}.`;
-  }
+  const one = (id: string): string | null => {
+    try {
+      const found = locateIn(locate, id, actor.now);
+      if (!found) return `${id} could not be found from here: it is still active beside it.`;
+      if (found.view.status !== 'active') return null;
+      const { result } = storeWrite<Step>(found.ref, (store) => {
+        const step = applyStatusOp(store, id, 'supersede', actor, { ref: rule.id, scope: found.ref.scope });
+        return { result: step, changed: step.ok };
+      }, actor.now, NARROWING_GATE);
+      return result.ok ? `It now replaces ${id}.` : `${id} is still active beside it: ${result.reason}.`;
+    } catch (e) {
+      return `${id} is still active beside it: ${(e as Error).message}.`;
+    }
+  };
+  // A merge (`--replaces` repeated): every rule it names leaves force at his keep.
+  const lines = [rule.replaces, ...(rule.also_replaces ?? [])].map(one).filter((l): l is string => !!l);
+  return lines.length ? lines.join(' ') : null;
 }
 
 function statusChange(ref: StoreRef, id: string, op: StatusOp, actor: Actor, opts: StatusOpts): StatusChange {
@@ -1002,7 +1022,7 @@ function statusChange(ref: StoreRef, id: string, op: StatusOp, actor: Actor, opt
   if (op !== 'undo' && op !== 'drop') return { ...result, notice };
   const back = releaseReplaced(opts.locate, result.rule, actor);
   const note = [notice, back.failed ?? null].filter(Boolean).join(' ') || null;
-  return { ...result, ...(back.restored ? { restored: back.restored } : {}), notice: note };
+  return { ...result, ...(back.restored ? { restored: back.restored } : {}), ...(back.also ? { restoredAlso: back.also } : {}), notice: note };
 }
 
 /** Proposed (or undone, or superseded) to active. Who may ask is the caller's check. */
