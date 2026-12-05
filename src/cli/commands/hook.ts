@@ -114,7 +114,7 @@ import { detectSessionStartTrigger, detectPromptTrigger, renderOffer } from '../
 import { readSetupConfig, readBrainLocal } from '../../lib/setup-config.js';
 import { SLEEP_ROSTER_CLAUSE } from '../../lib/sleep-prompt.js';
 import {
-  maybeNudge, resetNudgeLadder, pruneContextWatch, selectHandoffForSessionStart, renderHandoffBanner, stampHandoffRecord, lastMainChainContext,
+  maybeNudge, resetNudgeLadder, pruneContextWatch, selectHandoffForSessionStart, renderHandoffBanner, stampHandoffRecord, lastMainChainContext, lastMainChainContextFrom, lastMainChainModel, tailRecords, isMainChainHookInput,
 } from '../../lib/context-watch.js';
 import { withSleepStateLock, autoSleepSidecarRunning } from '../../lib/sleep-state-lock.js';
 import {
@@ -4158,9 +4158,15 @@ export function registerHookCommand(program: Command): void {
         const watchRoot = hookContextRoot();
         const sid = (input && typeof input.session_id === 'string') ? input.session_id : '';
         const tp = (input && typeof input.transcript_path === 'string') ? input.transcript_path : '';
-        // An AUTO compaction's size is this conversation's window (a manual /compact says nothing).
-        const autoAt = input?.trigger === 'auto' && tp ? lastMainChainContext(tp) : null;
-        if (watchRoot && sid) resetNudgeLadder(watchRoot, sid, autoAt);
+        const records = tp ? tailRecords(tp) : [];
+        // A sub-agent's compaction says nothing about this conversation's ladder or window.
+        if (watchRoot && sid && isMainChainHookInput(input ?? {}, records)) {
+          // An AUTO compaction's size is this conversation's window (a manual /compact says nothing),
+          // and this Mac's point for the model, so the next session of it starts on the fitted ladder.
+          const autoAt = input?.trigger === 'auto' ? lastMainChainContextFrom(records) : null;
+          const model = autoAt !== null ? lastMainChainModel(records) : null;
+          resetNudgeLadder(watchRoot, sid, autoAt, model);
+        }
       } catch { /* advisory: never block compaction */ }
 
       const root = resolveContextRoot();

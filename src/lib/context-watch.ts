@@ -26,6 +26,7 @@
 
 import { existsSync, lstatSync, mkdirSync, openSync, readSync, closeSync, fstatSync, readFileSync, writeFileSync, renameSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ensureGitignoreEntries } from './gitignore.js';
@@ -170,6 +171,99 @@ export function tailRecords(transcriptPath: string, tailBytes: number = TRANSCRI
   } finally {
     if (fd !== null) { try { closeSync(fd); } catch { /* already gone */ } }
   }
+}
+
+/**
+ * Every AUTO compaction anywhere in a transcript, oldest first, each with the main-chain model that
+ * ran up to it ({@link autoCompactionsIn} for a whole file): a streamed scan in 1 MiB chunks that
+ * parses only `compact_boundary` lines and reads the model off the head of assistant lines. For
+ * compactions that have left the tail (the Super's 19 MB transcript keeps them megabytes back).
+ * Never throws; an unreadable file gives `[]`.
+ */
+export function autoCompactionsInFile(transcriptPath: string): Array<{ model: string; at: number }> {
+  const out: Array<{ model: string; at: number }> = [];
+  let model: string | null = null;
+  let fd: number | null = null;
+  try {
+    fd = openSync(transcriptPath, 'r');
+    const buf = Buffer.allocUnsafe(1 << 20);
+    const utf8 = new StringDecoder('utf8');
+    let rest = '';
+    const take = (line: string) => {
+      if (line.includes('"compact_boundary"')) {
+        try {
+          const r = JSON.parse(line) as TranscriptRecord;
+          const meta = r?.type === 'system' && r.subtype === 'compact_boundary' && r.isSidechain !== true ? r.compactMetadata : null;
+          if (meta?.trigger === 'auto' && typeof meta.preTokens === 'number' && Number.isFinite(meta.preTokens) && model) out.push({ model, at: meta.preTokens });
+        } catch { /* torn / not our shape */ }
+        return;
+      }
+      if (!line.includes('"type":"assistant"') || line.includes('"isSidechain":true')) return;
+      // The message's model sits at its head; a whole parse of every assistant line is not needed.
+      const m = /"model":"([^"]+)"/.exec(line.slice(0, 2000));
+      if (m && m[1] !== '<synthetic>') model = m[1]!;
+    };
+    for (let pos = 0; ;) {
+      const n = readSync(fd, buf, 0, buf.length, pos);
+      if (n <= 0) break;
+      pos += n;
+      const parts = (rest + utf8.write(buf.subarray(0, n))).split('\n');
+      rest = parts.pop() ?? '';
+      for (const line of parts) take(line);
+    }
+    take(rest + utf8.end());
+  } catch {
+    /* advisory */
+  } finally {
+    if (fd !== null) { try { closeSync(fd); } catch { /* already gone */ } }
+  }
+  return out;
+}
+
+/**
+ * Teach this Mac where `model`'s window ends from the OTHER conversations of this project (the
+ * transcript's own folder), newest first, until one shows an auto-compaction of that model. Runs
+ * only while the Mac has learned no point for the model: a Mac upgraded into this code has its
+ * whole history to read, so a fresh Super is fitted before its own first compaction. Bounded by
+ * {@link SIBLING_SCAN_BYTES}. True when a point was learned.
+ */
+export function learnFromSiblingTranscripts(transcriptPath: string, model: string, home: string = homedir()): boolean {
+  let files: Array<{ path: string; mtime: number; size: number }> = [];
+  try {
+    const dir = dirname(transcriptPath);
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith('.jsonl')) continue;
+      const path = join(dir, name);
+      if (path === transcriptPath) continue;
+      try {
+        const st = lstatSync(path);
+        if (st.isFile() && st.size > 0) files.push({ path, mtime: st.mtimeMs, size: st.size });
+      } catch { /* gone */ }
+    }
+  } catch {
+    return false;
+  }
+  files = files.sort((a, b) => b.mtime - a.mtime);
+  let budget = SIBLING_SCAN_BYTES;
+  for (const f of files) {
+    if (f.size > budget) continue;
+    budget -= f.size;
+    const own = autoCompactionsInFile(f.path).filter((c) => c.model === model);
+    if (own.length) {
+      for (const c of own) learnCompactPoint(c.model, c.at, home);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** How much of this project's other transcripts one sibling scan may read (once per conversation,
+ *  only on a Mac with no point for the model yet). */
+export const SIBLING_SCAN_BYTES = 256 * 1024 * 1024;
+
+/** True when the transcript holds more than one tail read sees. */
+function transcriptLongerThanTail(transcriptPath: string): boolean {
+  try { return statSync(transcriptPath).size > TRANSCRIPT_TAIL_BYTES; } catch { return false; }
 }
 
 /**
@@ -362,9 +456,19 @@ export function writeNudgeState(
  * compaction at that size, kept as this conversation's window ({@link NudgeState.windowAt}).
  * Nothing to restart and nothing new to keep: nothing written.
  */
-export function resetNudgeLadder(contextRoot: string, sessionId: string, autoAt?: number | null): void {
+export function resetNudgeLadder(contextRoot: string, sessionId: string, autoAt?: number | null, model?: string | null): void {
   updateLadder(contextRoot, sessionId, autoAt ?? null, true);
+  // The same compaction teaches this Mac where the model's window ends, so the NEXT session of
+  // that model (a fresh Super after its handoff) is warned on the fitted ladder from its first climb.
+  if (model && typeof autoAt === 'number') learnCompactPoint(model, autoAt);
 }
+
+/**
+ * How far below the last nudge a reading must fall to prove a compaction since it. Context only
+ * grows inside one conversation; the only drops are a compaction (368k → ~35k) or Claude Code
+ * clearing old tool results, and both leave a smaller conversation to be warned again.
+ */
+export const COMPACT_DROP = 50_000;
 
 /** Keep an auto-compaction this conversation's transcript shows as its window, without
  *  restarting the ladder (the compaction may be long past, the ladder climbed since). */
@@ -512,8 +616,12 @@ export function compactPointsPath(home: string = homedir()): string {
 const COMPACT_POINT_SAME = 15_000;
 /** The warning lands this far before the learned compaction point (368k → 300k)… */
 export const COMPACT_FIRM_LEAD = 68_000;
-/** …and the firmer one this far (368k → 340k). */
-export const COMPACT_SEVERE_LEAD = 28_000;
+/**
+ * …and the firmer one this far (368k → 323k). Measured on the Super's own transcript (5 Dec): one
+ * API call grows its context by up to 19k at p99 (27k max, screenshots), and the HAND OFF NOW is
+ * read only at the next call, then needs a command and the turn's end; 28k left no room for that.
+ */
+export const COMPACT_SEVERE_LEAD = 45_000;
 /** A reading this far past a point proves a bigger window: that point no longer applies. */
 const COMPACT_PAST = 10_000;
 
@@ -594,15 +702,20 @@ export const SPAWN_MODEL_ENV = 'DREAMCONTEXT_SPAWN_MODEL';
  */
 export function provenWindow(state: NudgeState | null, model: string | null, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): number[] | undefined {
   if (state?.windowAt) return [state.windowAt];
-  const launched = typeof env[SPAWN_MODEL_ENV] === 'string' ? env[SPAWN_MODEL_ENV]!.trim() : '';
-  if (!launched || /\[1m\]|-1m\b/i.test(launched) || !model) return undefined;
+  if (!launchedWithoutLongWindow(env) || !model) return undefined;
   return readCompactPoints(home)[model];
+}
+
+/** The app launched this chat naming a model without `[1m]`: its window is the model's standard one. */
+export function launchedWithoutLongWindow(env: NodeJS.ProcessEnv = process.env): boolean {
+  const launched = typeof env[SPAWN_MODEL_ENV] === 'string' ? env[SPAWN_MODEL_ENV]!.trim() : '';
+  return !!launched && !/\[1m\]|-1m\b/i.test(launched);
 }
 
 /**
  * The ladder fitted to the window this reading sits in: the lowest learned compaction point the
- * reading has not clearly passed. Firm by `point - 68k`, severe by `point - 28k`, so a ~400k
- * window (compacts at ~368k) is warned at 300k and 340k. No point that fits (none learned, or a
+ * reading has not clearly passed. Firm by `point - 68k`, severe by `point - 45k`, so a ~400k
+ * window (compacts at ~368k) is warned at 300k and 323k. No point that fits (none learned, or a
  * reading past them all: a 1M session) leaves the ladder as it is. Only ever lowers a rung.
  */
 export function windowAwareLadder(cfg: ResolvedContextHandoff, contextTokens: number, points: readonly number[] | undefined): ResolvedContextHandoff {
@@ -1122,16 +1235,19 @@ export function maybeNudge(
     // The transcript tail, when this hook reads one: delivery is confirmed from it, and the
     // window is learned from it. The T3 bridge hands its number in and its text over in-process.
     let records: TranscriptRecord[] | null = null;
+    let transcriptPath = '';
     if (typeof input.context_tokens === 'number' && Number.isFinite(input.context_tokens)) {
       ctx = input.context_tokens > 0 ? input.context_tokens : null;
     } else {
       const path = typeof input.transcript_path === 'string' ? input.transcript_path : '';
       if (!path) return null;
+      transcriptPath = path;
       records = tailRecords(path);
       if (!isMainChainHookInput(input, records)) return null;
       ctx = lastMainChainContextFrom(records);
     }
-    if (ctx === null) return null;
+    // A zero reading (an API error record) says nothing, and must not pass for a compaction.
+    if (ctx === null || ctx <= 0) return null;
 
     const sessionId = typeof input.session_id === 'string' ? input.session_id : '';
     if (!sessionId) return null;
@@ -1140,28 +1256,50 @@ export function maybeNudge(
     let state = readNudgeState(contextRoot, sessionId);
     let model: string | null = null;
     if (records) {
-      const own = autoCompactionsIn(records);
+      model = lastMainChainModel(records);
+      let own = autoCompactionsIn(records);
+      // Compactions older than the tail (or from before a hook set that kept them) are found once
+      // per conversation by a scan of the whole file: the Super's own 368k compactions sat megabytes
+      // back, so neither its ladder nor this Mac ever learned its window (5 Dec).
+      const macKnows = (m: string | null) => !!m && !!readCompactPoints()[m]?.length;
+      if (!own.length && (!state?.windowAt || !macKnows(model)) && transcriptLongerThanTail(transcriptPath)
+        && claimOnce(contextRoot, sessionId, 'window-scan')) {
+        own = autoCompactionsInFile(transcriptPath);
+      }
+      // Each point teaches the Mac under the model that ran up to it; this conversation's window is
+      // its current model's lowest (a switch from a smaller model is not this model's window).
       for (const c of own) learnCompactPoint(c.model, c.at);
-      const lowest = own.length ? Math.min(...own.map((c) => c.at)) : null;
+      const mine = own.filter((c) => !model || c.model === model).map((c) => c.at);
+      const lowest = mine.length ? Math.min(...mine) : null;
       if (lowest !== null && (!state?.windowAt || lowest < state.windowAt)) {
         noteOwnWindow(contextRoot, sessionId, lowest);
         state = readNudgeState(contextRoot, sessionId);
       }
-      model = lastMainChainModel(records);
+      // A launch the window can be proven for (no [1m]) on a Mac that has learned nothing for this
+      // model yet reads it from this project's other conversations, once: the first life of a
+      // fresh Super is then fitted too, not only the lives after its first compaction.
+      if (model && !state?.windowAt && launchedWithoutLongWindow(env) && !macKnows(model)
+        && claimOnce(contextRoot, sessionId, 'sibling-scan')) {
+        learnFromSiblingTranscripts(transcriptPath, model);
+      }
     }
     // The ladder for THIS pane (a Super child's once the reading is past the lower first rung),
     // fitted to the window only when that window is PROVEN: the transcript names the bare model id
     // whether the session runs its 1M variant or not (the owner's default is `opus[1m]`), so a
-    // point learned on this Mac alone would tell a 1M session "HAND OFF NOW" at 340k.
+    // point learned on this Mac alone would tell a 1M session "HAND OFF NOW" at 323k.
     const base = resolveHandoffFor(contextRoot, projectRoot, tab, { ctx, ids: [tab, sessionId] });
     const cfg = windowAwareLadder(base, ctx, provenWindow(state, model, env));
-    // Context only shrinks on a compaction: a reading back under the first rung and under half the
-    // last nudge restarts the ladder, so the next climb is warned again (the PreCompact hook does
-    // the same, earlier). Half: a ladder whose rung moved up (a 1M session past a learned point)
-    // is not a compaction.
-    if (state && state.lastNudgedAt > 0 && ctx < Math.min(cfg.nudgeAt, state.lastNudgedAt / 2)) {
-      resetNudgeLadder(contextRoot, sessionId);
-      return null;
+    // Context only shrinks on a compaction: ANY reading well under the last nudge proves one since
+    // it, and restarts the ladder so the next climb is warned again (the PreCompact hook does the
+    // same, earlier). Never gated on how low the reading is now: the Super's 301k nudge of 4 Dec
+    // survived two compactions an older hook set did not reset, the first hook of the new code read
+    // 229k, and the ladder waited for 401k while Claude Code compacted at 370k (5 Dec).
+    // The reading goes on through the restarted ladder: one already past its first rung is warned now.
+    // Parallel hooks read the same stale rung: only the one that claims this restart restarts it, so
+    // a nudge another hook spoke since is never wiped and spoken twice.
+    if (state && state.lastNudgedAt > 0 && ctx <= state.lastNudgedAt - COMPACT_DROP) {
+      if (claimOnce(contextRoot, sessionId, `restart-g${state.gen ?? 0}-${state.lastNudgedAt}`)) resetNudgeLadder(contextRoot, sessionId);
+      state = readNudgeState(contextRoot, sessionId);
     }
     if (records) state = settlePendingNudge(contextRoot, sessionId, state, records);
     if (!shouldNudge(state, ctx, cfg)) return null;
