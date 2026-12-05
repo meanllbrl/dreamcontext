@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { _resetChatRegistry, getChat, pendingRequestIds, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, assistantText, assistantThinking, getChat, isNarrationBlock, pendingRequestIds, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import {
@@ -307,6 +307,45 @@ describe('the finding comes before the card (2026-12-02)', { timeout: 30_000 }, 
     sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: '<!-- re:jow7b8 -->\nPlan istediğin iki yeteneği kapsıyor; halo-lamba widget\'ı aynı kalacak, wallet yeniden çizilecek.' }] } } as never);
     const ok = await superAsk();
     expect(ok.status).toBe(200);
+  });
+
+  // Field 2026-12-05 (Super c0155629, 16:32): under Claude Code's `updates` thinking display the
+  // finding written before `super ask` came as a `thinking` block whose signature names the kind
+  // `narration` (the heads below are the field's own signature heads; a real thought names
+  // `thinking` and is redacted). Narration is words to the reader: it is the finding. A real
+  // thought with words is still refused as thinking only.
+  const NARRATION_SIG = 'CAQSrAoKEQgUGAI4AUIJbmFycmF0aW9uEgw=';
+  const THINKING_SIG = 'CAQStwcKEAgUGAI4AUIIdGhpbmtpbmcSDA==';
+  it('an event turn: a narration block written before the card is the finding; a real thought is not (field 2026-12-05)', async () => {
+    const sup = handles.get(SUPER)!;
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: '<!-- re:t2gzw8 -->\n**Telefonda harf yerine gerçek fotoğraflar gelecek.**' }] } } as never);
+    sup.observe({ type: 'result' });
+    sup.userSent?.('[super events] batch=b-2 items=1\nchild 68c9699b asks');
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: '', signature: THINKING_SIG }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Bunu kendime not ediyorum, sahibe değil.', signature: THINKING_SIG }] } } as never);
+    const refused = await superAsk();
+    expect(refused.status).toBe(400);
+    const body = String((refused.json as { message?: unknown }).message ?? '');
+    expect(body).toContain('thinking only');
+    expect(body).toContain('Bunu kendime not ediyorum');
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: '', signature: THINKING_SIG }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Telefondaki ajanda için üç yön çizdim; önerim A, çünkü senin fikrinden geliyor.', signature: NARRATION_SIG }] } } as never);
+    const ok = await superAsk();
+    expect(ok.status).toBe(200);
+  });
+
+  it('narration reads as text and never as thinking; an unsigned or empty thinking stays thinking', () => {
+    const frame = { type: 'assistant', message: { content: [
+      { type: 'thinking', thinking: '', signature: THINKING_SIG },
+      { type: 'thinking', thinking: 'Söylenen güncelleme.', signature: NARRATION_SIG },
+      { type: 'thinking', thinking: 'Gerçek düşünce.', signature: THINKING_SIG },
+      { type: 'thinking', thinking: 'İmzasız düşünce.' },
+      { type: 'text', text: 'Son söz.' },
+    ] } };
+    expect(assistantText(frame)).toBe('Söylenen güncelleme.\nSon söz.');
+    expect(assistantThinking(frame)).toBe('Gerçek düşünce.\nİmzasız düşünce.');
+    expect(isNarrationBlock({ type: 'thinking', thinking: '  ', signature: NARRATION_SIG })).toBe(false);
+    expect(isNarrationBlock({ type: 'thinking', thinking: 'x', signature: 'not base64 !!' })).toBe(false);
   });
 
   it('the text of an earlier turn alone is named as such, with no thinking note', async () => {
