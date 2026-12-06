@@ -111,6 +111,24 @@ await app.look('/?vault=proj', async (page, w) => {
     ok(`${theme}: toolbar buttons clear of the composer are the hit target`, clear.length === 0 || clear.every(Boolean), JSON.stringify(clear));
     await page.keyboard.press('Escape');
   }
+  // A drawn rectangle opens Excalidraw's properties panel: it must end above the composer, at both widths.
+  for (const width of [1394, 900]) {
+    await page.setViewportSize({ width, height: 836 });
+    await page.waitForTimeout(800);
+    const s = await apiOf(page);
+    const p1 = { x: s.left + 120, y: s.top + 200 };
+    await page.locator('label:has([data-testid="toolbar-rectangle"])').first().click();
+    await page.mouse.move(p1.x, p1.y); await page.mouse.down(); await page.mouse.move(p1.x + 120, p1.y + 80, { steps: 6 }); await page.mouse.up();
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: join(app.shots, `panel-${width}-${LABEL}.png`) });
+    const m = await page.evaluate(() => {
+      const panel = document.querySelector('.wbp-canvas .App-menu__left')?.getBoundingClientRect();
+      const comp = document.querySelector('.bsf-wrap').getBoundingClientRect();
+      return panel ? { bottom: Math.round(panel.bottom), top: Math.round(comp.top) } : null;
+    });
+    ok(`panel at ${width}px ends above the composer`, !!m && m.bottom <= m.top + 1, JSON.stringify(m));
+    await page.keyboard.press('Escape');
+  }
 }, { name: 'wb-composer-top' });
 const code = await app.finish();
 console.log('shots:', app.shots);
