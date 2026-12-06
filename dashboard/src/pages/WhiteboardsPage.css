@@ -308,8 +308,8 @@
      sidebars 5, menus and dialogs above), so none of Excalidraw's controls is ever under a page
      overlay; over its canvases and widgets (1-2, earlier in the tree). */
   --wbp-overlay-z: 2;
-  /* The composer sits above everything of the board (Excalidraw popups reach 1001, toasts 999999). */
-  --wbp-composer-z: 1100;
+  /* The composer: over the always-on overlays (4-7), under what the owner opens (popovers, palette 10, pickers 1001). */
+  --wbp-composer-z: 8;
   position: relative;
   isolation: isolate;
   flex: 1;
