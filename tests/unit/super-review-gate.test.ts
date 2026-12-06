@@ -112,6 +112,18 @@ describe('reviewMarks / reviewNotRerun', () => {
     expect(reviewNotRerun(m)).toBe(false);
   });
 
+  it('a sentence opening with the word is no verdict; the bare line below it is (field 2026-12-06, this fix\'s own round 2)', () => {
+    const fgText = (id: string, text: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }]);
+    const m = reviewMarks(jsonl(
+      reviewCall('r1'), fgText('r1', 'FAIL\n\n1. [Major] x'), commitCall('c1'), commitOk('c1'),
+      reviewCall('r2'), fgText('r2', 'FAIL olmayan tur: engelleyici bulgu yok.\n\nPASS\n\nclosed: r1-reviewer-1 | ...'),
+    ));
+    expect(m).toEqual(['fail', 'commit', 'pass']);
+    expect(reviewNotRerun(m)).toBe(false);
+    // A labelled body line before the heading is not the verdict: the heading is.
+    expect(reviewMarks(jsonl(reviewCall('r3'), fgText('r3', 'Diff okundu.\nTypecheck: PASS, 120 green\n\n## Review: FAIL\n\n1. x')))).toEqual(['fail']);
+  });
+
   it('a missing file is never flagged', () => {
     expect(transcriptReviewNotRerun(join(tmpdir(), 'no-such-transcript.jsonl'))).toBe(false);
     expect(transcriptReviewNotRerun(null)).toBe(false);
