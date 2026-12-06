@@ -3070,7 +3070,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const k = s.containers.find((x) => x.id === id);
       if (!k) return;
       k.place = 'float';
-      if (s.view.mode === 'half' && s.view.by === 'owner' && s.view.card !== id) { waits = queueCards(s, [id]); return; }
+      if (s.view.mode === 'half' && s.view.by === 'owner') { if (s.view.card !== id) waits = queueCards(s, [id]); return; }
       s.view = { mode: 'half', card: id };
       if (s.presentQueue) s.presentQueue.items = s.presentQueue.items.filter((x) => !(x.cards.length === 1 && x.cards[0] === id));
     });

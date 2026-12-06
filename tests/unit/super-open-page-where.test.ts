@@ -134,6 +134,9 @@ describe('super open web: the answer says where the page is for the owner', () =
     const s2 = await readSuperState(root);
     expect(s2.view).toMatchObject({ mode: 'half', card: MINE, by: 'owner' });
     expect(s2.presentQueue?.items).toHaveLength(1);
+    // `half` on his own page itself leaves his mark: it stays his.
+    await handleSuperVerb(req({ container: MINE }, { 'x-dreamcontext-window-token': token }), res(), { verb: 'half' });
+    expect((await readSuperState(root)).view).toMatchObject({ mode: 'half', card: MINE, by: 'owner' });
   });
 
   it('a page the SUPER put side by side is still replaced by its next page', async () => {
