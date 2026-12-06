@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { api } from '../../api/client';
 import { CopyButton, fill } from './HandsfreeParts';
-import { macAction, macDevices, refreshMacStatus, useMacStatus } from './macStore';
+import { macAction, macDevices, readMacStatusFresh, refreshMacStatus, useMacStatus } from './macStore';
 import { MAC_BAG_MODE_DEFAULT, isHotState, type MacAddressInfo, type MacDevice, type MacStatus } from './macContract';
+import { STUCK_LINES, isStuckReason, waitsForPermanent } from './macAddressWait';
 import { Toggle } from '../settings/SettingRow';
 import { HandsfreeMark } from '../brand/HandsfreeMark';
 import { LiveBadge } from './LiveBadge';
@@ -20,9 +21,11 @@ const QR_SHOWN_MS = 5 * 60_000;
  * "Telefonu bağla", then the Mac's state is shown, not operated. Every project opens on the
  * phone (D18), so there is no project list. The pairing tap runs, in order, stopping at the
  * first failure: setup if missing (its one admin prompt), registration of the permanent address
- * when the edge offers it (D13), a `pairing` start if off (D19: a message on the Mac closes it
- * once the phone is linked), then the QR. Everything else sits under "Gelişmiş". The calls that
- * mint what pairs a KEPT phone carry the owner key (D16, `owner: true`).
+ * when the edge offers it (D13), a `pairing` start if off (only Return or "Vazgeç" ends it; a
+ * message on the Mac never does), then the QR. On a temporary address the QR waits for the
+ * permanent one while the Mac can still get it ({@link waitsForPermanent}). Everything else sits
+ * under "Gelişmiş". The calls that mint what pairs a KEPT phone carry the owner key (D16,
+ * `owner: true`).
  */
 export function MacPanel() {
   const { t } = useI18n();
@@ -41,6 +44,9 @@ export function MacPanel() {
   /** Bag mode as just flipped here; otherwise the server's reading. */
   const [bag, setBag] = useState<boolean | null>(null);
   const qrTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** A pairing whose run came up on a temporary address: the QR waits for the permanent one. */
+  const [waitPermanent, setWaitPermanent] = useState(false);
+  const showQrRef = useRef<(() => Promise<void>) | null>(null);
 
   const phase = status?.phase ?? 'off';
   const deviceCount = status?.deviceCount ?? 0;
@@ -57,6 +63,35 @@ export function MacPanel() {
     if (qr && shownAtCount.current !== null && deviceCount > shownAtCount.current) setQr(null);
   }, [deviceCount, qr]);
   useEffect(() => () => { if (qrTimer.current) clearTimeout(qrTimer.current); }, []);
+  // The permanent address came back (the run's own retry): the waiting pairing shows its QR there.
+  // The run ending meanwhile drops the wait and says so (never a card that just vanishes). The
+  // store may still hold the "off" read from before this tap's start (its refresh after an action
+  // is not awaited, and it polls every 30 s while off), so "ended" is decided only on a FRESH read
+  // taken now, never on the store's last one.
+  const runMode = status?.mode ?? null;
+  const waitRef = useRef(false);
+  waitRef.current = waitPermanent;
+  useEffect(() => {
+    if (!waitPermanent) return;
+    if (phase === 'on' || phase === 'starting') {
+      if (phase === 'on' && runMode === 'lease') void showQrRef.current?.();
+      return;
+    }
+    let live = true;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    // A failed read decides nothing: it asks again until the server answers.
+    const decide = (): void => {
+      void readMacStatusFresh().then((fresh) => {
+        if (!live || !waitRef.current) return;
+        if (!fresh) { retry = setTimeout(decide, 3_000); return; }
+        if (fresh.phase === 'on' || fresh.phase === 'starting') return;
+        setWaitPermanent(false);
+        setNotice(t('handsfree.mac.waitEnded'));
+      });
+    };
+    decide();
+    return () => { live = false; if (retry) clearTimeout(retry); };
+  }, [waitPermanent, phase, runMode, t]);
 
   if (!status) return <section className="hf-sheet-body hf-mac" data-testid="hf-mac-panel" data-phase="off" />;
 
@@ -77,8 +112,8 @@ export function MacPanel() {
   const onPermanent = on && (status.mode === 'lease' || status.mode === 'fixed');
   const shownUrl = on ? (status.url ?? permanentUrl) : permanentUrl;
   const canWake = !!registeredHost && devices.some((d) => d.kept && d.wake);
-  const autoCloses = on && (status.openedBy === 'phone' || status.openedBy === 'pairing');
-  const firstTime = phase === 'off' && devicesLoaded && devices.length === 0 && !qr && !passphrase;
+  const firstTime = phase === 'off' && devicesLoaded && devices.length === 0 && !qr && !passphrase && !waitPermanent;
+  const pairing = !!qr || waitPermanent;
 
   /** "Telefonu bağla" and "Telefon ekle": one flow (D20), stopping at the first failure. */
   const pair = async () => {
@@ -94,23 +129,47 @@ export function MacPanel() {
       shown = r.value.passphrase;
     }
     const offer = await api.get<MacAddressInfo>('/handsfree/mac/address').catch(() => null);
+    let registeredNow = false;
     if (offer?.offer) {
       const r = await macAction<{ passphrase: string | null }>('post', 'address', {}, { owner: true });
       // Registration's passphrase replaces setup's (only one is shown, D13).
-      if (r.ok) { if (r.value.passphrase) shown = r.value.passphrase; }
+      if (r.ok) { registeredNow = true; if (r.value.passphrase) shown = r.value.passphrase; }
       else setNotice(t('handsfree.mac.registerFailed'));
     } else if (offer?.edgeDown) {
-      // The edge did not answer: this pairing goes on a changing address, and the owner is told (D9).
+      // The edge did not answer: this pairing goes on a temporary address, and the owner is told (D9).
       setNotice(t('handsfree.mac.registerFailed'));
     }
     const now = await refreshMacStatus();
+    let mode = now?.mode ?? null;
+    let reason = now?.addressReason ?? null;
     if ((now?.phase ?? 'off') === 'off') {
       const r = await macAction<MacStatus>('post', 'start', { pairing: true, bagMode: bagChoice }, { owner: true });
       if (!r.ok) { if (shown) setPassphrase(shown); fail(r.message); return; }
+      mode = r.value.mode ?? mode;
+      reason = r.value.addressReason ?? null;
     }
+    // 7 Dec: a phone linked on a temporary address is stranded once the permanent one comes back
+    // (the "random link"). While the Mac can still get it the QR waits; the temporary one is the
+    // owner's explicit choice. Read fresh: this very tap may have registered the address.
+    const hasPermanent = registeredNow || !!offer?.registered || !!now?.address?.hostname;
+    if (waitsForPermanent({ hasPermanent, mode, reason })) {
+      if (shown) setPassphrase(shown);
+      setWaitPermanent(true);
+      setBusy(null);
+      return;
+    }
+    await showQr(shown);
+  };
+
+  /** The pairing QR on the address the run is on now. */
+  const showQr = async (shown: string | null = null) => {
+    setBusy('pair');
+    const fail = (msg: string) => { setError(fill(t('handsfree.mac.error'), { msg })); setBusy(null); };
     const q = await macAction<{ url: string }>('post', 'qr', {}, { owner: true });
     if (shown) setPassphrase(shown);
+    // A failed QR keeps the wait card (and "Vazgeç") with the error under it.
     if (!q.ok) { fail(q.message); return; }
+    setWaitPermanent(false);
     // The baseline is fixed BEFORE the QR shows: set after it, the effect would compare the new
     // count with an earlier pairing's baseline and hide the new QR at once (a second phone).
     shownAtCount.current = (await refreshMacStatus())?.deviceCount ?? deviceCount;
@@ -120,9 +179,12 @@ export function MacPanel() {
     setBusy(null);
   };
 
-  /** "Vazgeç" while pairing: the QR goes, and a run this pairing opened ends. */
+  showQrRef.current = () => showQr();
+
+  /** "Vazgeç" while pairing: the QR (or the wait for the permanent address) goes, and a run this pairing opened ends. */
   const cancelPair = async () => {
     setQr(null);
+    setWaitPermanent(false);
     if (status.openedBy === 'pairing' && phase === 'on') await call('stop', 'post', 'stop');
   };
   const openNow = async () => { await call('start', 'post', 'start', { bagMode: bagChoice }); };
@@ -174,7 +236,15 @@ export function MacPanel() {
         : <span className="hf-chip" data-testid="hf-mac-live">{t('handsfree.mac.badgeOff')}</span>;
   const stateLine = phase === 'off'
     ? (canWake ? t('handsfree.mac.offLine') : t('handsfree.mac.offLineNoWake'))
-    : autoCloses ? (status.openedBy === 'pairing' && qr ? t('handsfree.mac.closesPairing') : t('handsfree.mac.closesPhone')) : null;
+    : null;
+  // Why this run is on a temporary address, in one line. A reason the Mac can still fix says it
+  // keeps trying (and not to install the temporary address, unless the owner chose its QR); one
+  // it cannot fix today says what to do.
+  const reason = on && !onPermanent ? status.addressReason ?? null : null;
+  const stuck = isStuckReason(reason);
+  const reasonLine = !reason ? null
+    : stuck ? t(STUCK_LINES[reason]!)
+      : qr ? null : t('handsfree.mac.addressFallback');
 
   const qrLines = [
     onPermanent ? t('handsfree.mac.qrPair') : t('handsfree.mac.qrQuick'),
@@ -217,14 +287,29 @@ export function MacPanel() {
         </div>
       )}
 
-      {!firstTime && shownUrl && (qr || phase === 'off' || !onPermanent) && (
+      {waitPermanent && (
+        <div className="hf-card hf-mac-address" data-testid="hf-mac-wait-permanent">
+          <div className="hf-mac-row">
+            <p className="hf-quiet">{t('handsfree.mac.phoneAddress')}</p>
+            {!stuck && <LiveBadge tone="busy" live={false} label={t('handsfree.mac.waitPermanent')} testId="hf-mac-wait-badge" />}
+          </div>
+          {registeredHost && <code className="hf-mono hf-url">{registeredHost}</code>}
+          <p className="hf-quiet" data-testid="hf-mac-wait-line">{stuck && reason ? t(STUCK_LINES[reason]!) : t('handsfree.mac.waitPermanentLine')}</p>
+          <div className="hf-actions">
+            <button type="button" className="hf-btn hf-btn--sm" data-testid="hf-mac-pair-temporary" disabled={!!busy} onClick={() => void showQr()}>{t('handsfree.mac.pairTemporary')}</button>
+          </div>
+        </div>
+      )}
+
+      {!firstTime && !waitPermanent && shownUrl && (qr || phase === 'off' || !onPermanent) && (
         <MacAddressCard
           url={shownUrl}
+          temporary={on && !onPermanent && !!registeredHost}
           permanent={on ? onPermanent : !!permanentUrl}
           qr={qr}
           qrLines={qrLines}
           foot={<>
-            {on && status.addressReason && <p className="hf-quiet" data-testid="hf-mac-address-fallback">{t('handsfree.mac.addressFallback')}</p>}
+            {reasonLine && <p className="hf-quiet" data-testid="hf-mac-address-fallback">{reasonLine}</p>}
             {fallback}
           </>}
         />
@@ -240,7 +325,7 @@ export function MacPanel() {
       )}
       {notice && <p className="hf-quiet" role="status" data-testid="hf-mac-notice">{notice}</p>}
 
-      {on && !qr && (
+      {on && !pairing && (
         <div className="hf-card hf-mac-power" data-testid="hf-mac-power">
           <p className="hf-quiet">
             {status.sleepAllowed ? t('handsfree.mac.sleepAllowed') : t('handsfree.mac.power')}
@@ -257,12 +342,12 @@ export function MacPanel() {
         </div>
       )}
 
-      {!firstTime && !qr && <MacDevices devices={devices} busy={!!busy} act={call} onChanged={() => void loadDevices()} />}
+      {!firstTime && !pairing && <MacDevices devices={devices} busy={!!busy} act={call} onChanged={() => void loadDevices()} />}
 
-      {on && !qr && <p className="hf-mac-risk" data-testid="hf-mac-risk">{t('handsfree.mac.risk')}</p>}
-      {phase === 'off' && !firstTime && !qr && <p className="hf-quiet" data-testid="hf-mac-bounds">{t('handsfree.mac.bounds')}</p>}
+      {on && !pairing && <p className="hf-mac-risk" data-testid="hf-mac-risk">{t('handsfree.mac.risk')}</p>}
+      {phase === 'off' && !firstTime && !pairing && <p className="hf-quiet" data-testid="hf-mac-bounds">{t('handsfree.mac.bounds')}</p>}
 
-      {qr ? (
+      {pairing ? (
         <div className="hf-actions hf-actions--end">
           <button type="button" className="hf-btn" data-testid="hf-mac-cancel-pair" disabled={!!busy} onClick={() => void cancelPair()}>{t('handsfree.cancel')}</button>
         </div>
@@ -280,7 +365,7 @@ export function MacPanel() {
         </div>
       )}
 
-      {!qr && (phase === 'off' || phase === 'on') && (
+      {!pairing && (phase === 'off' || phase === 'on') && (
         <div className="hf-mac-advanced" data-testid="hf-mac-advanced" data-open={advanced ? 'true' : 'false'}>
           <button type="button" className="hf-mac-advanced-head" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}>
             <span>{t('handsfree.mac.advanced')}</span>

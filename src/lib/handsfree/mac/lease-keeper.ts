@@ -33,8 +33,10 @@ import * as tunnel from './tunnel.js';
 
 /** The keeper's crash record in the Mac store. */
 export const KEEPER_FILE = 'keeper.json';
-/** A lease run must reach its probe target within this (D9 `lease_unreachable`). */
-export const KEEPER_PROBE_BUDGET_MS = 30_000;
+/** A lease run must reach its probe target within this (D9 `lease_unreachable`). A fresh record
+ *  can take over a minute to route at Cloudflare (go-live saw 90 s); at 30 s the start fell back
+ *  to a random quick address while the permanent one was still coming up (7 Dec). */
+export const KEEPER_PROBE_BUDGET_MS = 90_000;
 /** D13: a wanted lease that could not come up is tried again after this, doubling up to the max. */
 export const KEEPER_RETRY_MS = 60_000;
 export const KEEPER_RETRY_MAX_MS = 15 * 60_000;

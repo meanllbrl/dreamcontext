@@ -41,8 +41,6 @@ export class MacModeError extends Error {
 
 /** The lease tunnel must reach the phone listener within this (D9 `lease_unreachable`). */
 export const LEASE_PROBE_BUDGET_MS = KEEPER_PROBE_BUDGET_MS;
-/** How often a `pairing` run whose Mac-message fire is held looks at its QR token (C7). */
-export const PAIRING_HOLD_POLL_MS = 2_000;
 
 export interface MacState {
   on: boolean;
@@ -81,6 +79,13 @@ export function telegramEndedPathOf(home: string = homedir()): string { return j
 /** The SIGTERM path's release budget: the desktop shell SIGKILLs the server 1.5 s after SIGTERM. */
 export const MAC_SHUTDOWN_RELEASE_DEADLINE_MS = 800;
 
+/** How often a run on its own tunnel (quick, or the owner's domain) checks that it still runs. */
+export const MAC_TUNNEL_CHECK_MS = 15_000;
+
+/** The run's own tunnel as the session holds it; `running` (a real supervisor has it) is false
+ *  once that tunnel was stopped or gave up. */
+type RunSupervisor = Pick<tunnel.TunnelSupervisor, 'start' | 'stop' | 'pid' | 'url'> & { readonly running?: boolean };
+
 /** The auth store's surface the session needs (the Mac HandsfreeAuth). */
 export interface MacAuthLike {
   store: {
@@ -99,8 +104,6 @@ export interface MacAuthLike {
     wakeKeyByKid(kid: string): { jwk: WakeKeyPublic['jwk']; label: string } | null;
   };
   issueLoginToken(o?: { ownerMinted?: boolean }): string;
-  /** A QR token is outstanding (unspent, unexpired): a `pairing` run holds its auto-close. */
-  hasLiveLoginToken(): boolean;
   clearLoginToken(): void;
 }
 
@@ -152,7 +155,7 @@ export interface MacSessionDeps {
   onHeat?: (s: MacThermalState, run: { bagMode: boolean; startedAt: string }) => number;
   ensureBinary?: () => Promise<string>;
   setupFixedTunnel?: typeof tunnel.setupFixedTunnel;
-  makeSupervisor?: (o: ConstructorParameters<typeof tunnel.TunnelSupervisor>[0], e: tunnel.SupervisorEvents) => Pick<tunnel.TunnelSupervisor, 'start' | 'stop' | 'pid' | 'url'>;
+  makeSupervisor?: (o: ConstructorParameters<typeof tunnel.TunnelSupervisor>[0], e: tunnel.SupervisorEvents) => RunSupervisor;
   probe?: (url: string, nonce: string, o?: { mode: MacTunnelMode }) => Promise<boolean>;
   installSudoers?: (user: string) => Promise<'ok' | 'cancelled' | 'failed'>;
   removeSudoers?: () => Promise<'ok' | 'cancelled' | 'failed'>;
@@ -167,6 +170,8 @@ export interface MacSessionDeps {
   /** First wait before a run on a quick fallback tries its permanent address again (tests);
    *  doubles up to {@link KEEPER_RETRY_MAX_MS}. Defaults to {@link KEEPER_RETRY_MS}. */
   leaseRetryMs?: number;
+  /** How often an on run checks its own tunnel (tests). Defaults to {@link MAC_TUNNEL_CHECK_MS}. */
+  tunnelCheckMs?: number;
 }
 
 /** Fallback reasons a later try cannot change while this dreamcontext runs: no retry. */
@@ -276,7 +281,8 @@ const defaultCommandOf = (pid: number): string => {
 
 export class MacSession {
   private phase: MacPhase = 'off';
-  private supervisor: Pick<tunnel.TunnelSupervisor, 'start' | 'stop' | 'pid' | 'url'> | null = null;
+  private supervisor: RunSupervisor | null = null;
+  private tunnelCheckTimer: NodeJS.Timeout | null = null;
   private battery: power.BatteryWatch | null = null;
   private governor: thermal.ThermalGovernor | null = null;
   /** The Return in progress: a second stop (Return, then quitting the app) waits for it. */
@@ -308,9 +314,6 @@ export class MacSession {
   /** The `startedVia` a running upgrade replaced (auto dropped): restored if it fails, and
    *  what a give-up of the upgraded run falls back to (a power-only run again). */
   private upgradedFrom: StartedVia | null = null;
-  /** An `onOwnerAtMac` fire held while the run was starting, upgrading or pairing (C7). */
-  private heldFire = false;
-  private pairingPoll: NodeJS.Timeout | null = null;
   private standby: StandbyLike | null = null;
   private edge: EdgeClient | null = null;
   /** The phone listener's port while a run is up. */
@@ -571,15 +574,10 @@ export class MacSession {
     if (this.phase !== 'off' || this.openingBy) throw new MacModeError('mac_already_on', 'Mac mode is already on.');
     const openedBy: MacOpenedBy = opts.openedBy === 'phone' || opts.openedBy === 'pairing' ? opts.openedBy : 'mac';
     this.openingBy = openedBy;
-    let started = false;
     try {
-      const s = await this.startRun(opts, openedBy);
-      started = true;
-      return s;
+      return await this.startRun(opts, openedBy);
     } finally {
       this.openingBy = null;
-      if (started) this.settleHeldFire();
-      else { this.heldFire = false; this.clearPairingPoll(); }
     }
   }
 
@@ -639,6 +637,7 @@ export class MacSession {
       } else {
         this.emit({ type: 'started', channel: 'full', ...(this.state?.startedVia ? { startedVia: this.state.startedVia } : {}) });
         this.armLeaseRetry();
+        this.armTunnelCheck();
       }
       return this.status();
     } catch (e) {
@@ -690,6 +689,9 @@ export class MacSession {
 
   /** The run's tunnel (its own, or the keeper's lease) gave up for good. */
   private tunnelGaveUp(): void {
+    // Handled once, whichever path brought it (the supervisor, the keeper's `down`, the check):
+    // the check must not fire again while the end or the power-only fallback is under way.
+    this.clearTunnelCheck();
     this.lastError = 'mac_tunnel_failed';
     this.d.setPublicOrigin(null);
     if (this.state) { this.state = { ...this.state, url: null, tunnelPid: null }; writeState(this.home, this.state); }
@@ -866,9 +868,42 @@ export class MacSession {
     try { this.d.notify('Hands-free: permanent address back', `${new URL(url).hostname} works again. The temporary address is closed.`); } catch { /* best-effort */ }
   }
 
+  // ─── The run's own tunnel must run while the run says on ─────────────────────
+
+  private armTunnelCheck(): void {
+    this.clearTunnelCheck();
+    const t = setInterval(() => this.checkTunnel(), this.d.tunnelCheckMs ?? MAC_TUNNEL_CHECK_MS);
+    t.unref?.();
+    this.tunnelCheckTimer = t;
+  }
+
+  private clearTunnelCheck(): void {
+    if (this.tunnelCheckTimer) clearInterval(this.tunnelCheckTimer);
+    this.tunnelCheckTimer = null;
+  }
+
+  /**
+   * A run that says on must have its own tunnel (quick, or the owner's domain) running under it.
+   * One left on with that tunnel stopped (7 Dec: the panel and the phone kept a trycloudflare
+   * address that answered 530, its cloudflared gone) ends as a give-up does, so the owner sees
+   * the truth and the next start gets a working address. A lease is the keeper's (its `down`
+   * covers it); a power-only run has no tunnel; an upgrade or a lease switch is mid-change.
+   */
+  checkTunnel(): void {
+    const s = this.state;
+    // Disarmed = a give-up is already being handled (or the run's phone half is gone).
+    if (!this.tunnelCheckTimer) return;
+    if (this.phase !== 'on' || this.upgrading || this.stopping || this.leaseHeld || !s || s.channel === 'telegram' || s.mode === 'lease') return;
+    const sup = this.supervisor;
+    if (sup && sup.running !== false) return;
+    console.warn(`[handsfree-mac] the run's ${s.mode} tunnel is gone while the run was on (${sup ? 'stopped' : 'no supervisor'}); ending the run`);
+    this.tunnelGaveUp();
+  }
+
   /** What `bringUpPhone` added (the power half untouched): the listener, the tunnel, the exposure. */
   private async teardownPhone(): Promise<void> {
     this.clearLeaseRetry();
+    this.clearTunnelCheck();
     this.runNonce = null;
     this.d.setPhoneSource(null);
     await this.stopSupervisor();
@@ -893,11 +928,7 @@ export class MacSession {
   upgrade(o: { openedBy: 'phone'; wokenBy?: { deviceLabel: string } }): Promise<string> {
     if (this.upgrading) return this.upgrading;
     if (this.phase !== 'on' || this.state?.channel !== 'telegram') return Promise.resolve('refused:mac_not_on');
-    const p = this.runUpgrade(o).finally(() => {
-      this.upgrading = null;
-      // A Mac message during the upgrade ends the run once it settled, whichever way it went.
-      if (this.heldFire) { this.heldFire = false; if (this.phase === 'on') void this.stop({ reason: 'back', keyed: true }).catch(() => {}); }
-    });
+    const p = this.runUpgrade(o).finally(() => { this.upgrading = null; });
     this.upgrading = p;
     return p;
   }
@@ -937,7 +968,7 @@ export class MacSession {
       this.setPhoneSource(bagMode);
       this.emit({ type: 'started', channel: 'full', ...(this.state.startedVia ? { startedVia: this.state.startedVia } : {}) });
       if (this.gaveUpWhileStarting) { this.gaveUpWhileStarting = false; this.fallBackToPowerOnly(); }
-      else this.armLeaseRetry();
+      else { this.armLeaseRetry(); this.armTunnelCheck(); }
       return 'starting';
     } catch (e) {
       const code = e instanceof MacModeError ? e.code : 'mac_tunnel_failed';
@@ -977,62 +1008,25 @@ export class MacSession {
     });
   }
 
-  // ─── The automatic close (C7) ─────────────────────────────────────────────────
+  // ─── Who the run belongs to (C7) ──────────────────────────────────────────────
 
-  /**
-   * The owner wrote on the Mac (`onOwnerAtMac`, subscribed once by the route module): a run the
-   * phone or the pairing tap opened closes with `back`. While such a run is starting or
-   * upgrading the fire is held and acted on once it settles; a `pairing` run holds it while its
-   * QR token is live, and becomes the owner's own (`mac`) the moment a phone signs in
-   * ({@link phoneSignedIn}), so only a pairing nobody finished closes. A run the owner opened
-   * himself (`mac`) never listens to it.
+  /*
+   * Writing on the Mac closes no run (7 Dec). It used to close a run the phone or the pairing
+   * tap opened; he uses the phone and the Mac at once, so every message on the Mac shut the
+   * phone out, the phone woke it again and ran into the edge's one-wake-a-minute limit ("çok
+   * sık denendi"), and a pairing waiting for its permanent address vanished under him. Only
+   * Return (or "Vazgeç" in the panel) ends a run.
    */
-  ownerAtMac(): void {
-    if (this.upgrading) { this.heldFire = true; return; }
-    if (this.openingBy) { if (this.openingBy === 'phone' || this.openingBy === 'pairing') this.heldFire = true; return; }
-    if (this.phase !== 'on') return;
-    const by = this.state?.openedBy ?? 'mac';
-    if (by !== 'phone' && by !== 'pairing') return;
-    if (by === 'pairing' && this.d.auth().hasLiveLoginToken()) { this.holdForPairing(); return; }
-    void this.stop({ reason: 'back', keyed: true }).catch(() => {});
-  }
 
   /**
    * A phone signed in (`onMacSignIn`, subscribed once by the route module). A pairing run whose
-   * phone is now linked is the owner's own run from here on: he paired it at the Mac on purpose,
-   * and he goes on writing there, so writing on the Mac must never close it under the phone it
-   * just linked (6 Dec: the phone showed "asleep" a minute after pairing). Only Return ends it.
-   * A fire held while the QR showed is dropped with it. A phone-opened run is left as it is.
+   * phone is now linked is the owner's own run from here on (`mac`). A phone-opened run is left
+   * as it is.
    */
   phoneSignedIn(): void {
     if (this.phase !== 'on' || this.state?.openedBy !== 'pairing') return;
-    this.heldFire = false;
-    this.clearPairingPoll();
     this.state = { ...this.state, openedBy: 'mac' };
     writeState(this.home, this.state);
-  }
-
-  private settleHeldFire(): void {
-    if (!this.heldFire) return;
-    this.heldFire = false;
-    this.ownerAtMac();
-  }
-
-  private holdForPairing(): void {
-    this.heldFire = true;
-    if (this.pairingPoll) return;
-    this.pairingPoll = setInterval(() => {
-      if (this.phase !== 'on' || !this.heldFire) { this.clearPairingPoll(); return; }
-      if (this.d.auth().hasLiveLoginToken()) return;
-      this.clearPairingPoll();
-      this.settleHeldFire();
-    }, PAIRING_HOLD_POLL_MS);
-    this.pairingPoll.unref?.();
-  }
-
-  private clearPairingPoll(): void {
-    if (this.pairingPoll) clearInterval(this.pairingPoll);
-    this.pairingPoll = null;
   }
 
   // ─── Wake, standby, the address (D7, D13) ─────────────────────────────────────
@@ -1070,7 +1064,7 @@ export class MacSession {
 
   /** Every phone open is told on the Mac (D7). */
   private notifyPhoneOpened(label: string): void {
-    try { this.d.notify(`Hands-free telefondan açıldı: ${label}`, "Mac'te bir mesaj yazınca kendiliğinden kapanır."); } catch { /* best-effort */ }
+    try { this.d.notify(`Hands-free telefondan açıldı: ${label}`, "Kapatmak için Mac'te Dönüş'e bas."); } catch { /* best-effort */ }
   }
 
   /**
@@ -1252,8 +1246,6 @@ export class MacSession {
     // The shutdown budget counts from here (SIGTERM), not from the release itself.
     const releaseDeadlineAt = o.shutdown ? Date.now() + MAC_SHUTDOWN_RELEASE_DEADLINE_MS : undefined;
     this.phase = 'stopping';
-    this.heldFire = false;
-    this.clearPairingPoll();
     this.stopping = (async () => {
       // Planned: phone-held chats let go FIRST (4411 mode ended, detach), so the revocation cuts nothing.
       try { this.d.releasePhoneSessions(); } catch { /* best-effort */ }

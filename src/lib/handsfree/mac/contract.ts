@@ -53,8 +53,8 @@ export type MacTunnelMode = 'quick' | 'fixed' | 'lease';
 export type MacPhase = 'off' | 'starting' | 'on' | 'stopping';
 
 /** Who opened this run (G12): `phone` only from a wake that passed the Mac's checks, `pairing`
- *  only from the owner's "Telefonu bağla" tap, everything else `mac`. A `phone` or `pairing` run
- *  closes by itself when the owner writes on the Mac (C7). */
+ *  only from the owner's "Telefonu bağla" tap, everything else `mac`. No run closes when the
+ *  owner writes on the Mac (7 Dec): every run ends on Return (C7). */
 export const MAC_OPENED_BY = ['mac', 'phone', 'pairing'] as const;
 export type MacOpenedBy = typeof MAC_OPENED_BY[number];
 

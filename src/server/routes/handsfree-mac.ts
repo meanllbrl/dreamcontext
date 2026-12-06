@@ -17,7 +17,6 @@ import { isHandedOverChild, superEntry } from '../../lib/super/store.js';
 import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onMacSignIn, onWakeKeysChanged } from '../handsfree-auth.js';
 import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
 import { fromOwnerPage } from './assistant.js';
-import { onOwnerAtMac } from '../../lib/telegram/back-at-mac.js';
 import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
@@ -244,8 +243,6 @@ export function macSession(): MacSession {
       if (session === s) s.phoneSignedIn();
       notify('Hands-free: a phone signed in', `${label} signed in to this Mac. Not you? Open Hands-free and press "Hepsini çıkar".`);
     });
-    // C7: the owner writing on the Mac closes a phone- or pairing-opened run (subscribed once).
-    onOwnerAtMac(() => { if (session === s) s.ownerAtMac(); });
     // D7: the wake keys reach the edge on every change; the standby follows them.
     onWakeKeysChanged(() => { if (session === s) s.wakeKeysChanged(); });
     // A revoked device loses its push subscription at once (not only at the next prune).

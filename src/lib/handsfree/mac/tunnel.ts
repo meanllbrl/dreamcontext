@@ -700,8 +700,17 @@ export class TunnelSupervisor {
   private opts: SupervisorOptions;
   private reaped = false;
   private releasedOnce = false;
+  private restarting = false;
 
   constructor(opts: SupervisorOptions, private readonly events: SupervisorEvents) { this.opts = { ...opts }; }
+
+  /** The tunnel is up or a restart is in flight; false once stopped or gone for good. */
+  get running(): boolean {
+    if (this.stopped) return false;
+    if (this.restarting) return true;
+    const c = this.current?.child;
+    return !!c && c.exitCode === null && c.signalCode === null;
+  }
 
   get pid(): number | null { return this.current?.child.pid ?? null; }
   get watchdogPid(): number | null { return this.watchdog?.pid ?? null; }
@@ -735,6 +744,11 @@ export class TunnelSupervisor {
   }
 
   private async restart(): Promise<void> {
+    this.restarting = true;
+    try { await this.restartOnce(); } finally { this.restarting = false; }
+  }
+
+  private async restartOnce(): Promise<void> {
     const now = (this.opts.now ?? Date.now)();
     this.restarts = this.restarts.filter((t) => t > now - RESTART_WINDOW_MS);
     if (this.restarts.length >= MAX_RESTARTS) { this.current = null; this.events.onGiveUp('restart_budget'); return; }
@@ -757,7 +771,7 @@ export class TunnelSupervisor {
       // The restart itself found the tunnel gone: the one re-lease, then the same restart.
       if ((err as Error).message === 'lease_reaped' && !this.releasedOnce && this.opts.refreshLease && !this.stopped) {
         this.reaped = true;
-        return this.restart();
+        return this.restartOnce();
       }
       this.current = null;
       this.events.onGiveUp((err as Error).message);

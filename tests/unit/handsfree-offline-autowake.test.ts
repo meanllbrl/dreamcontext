@@ -37,7 +37,7 @@ interface Page {
   setVisible: (v: boolean) => void;
 }
 
-function openPage(opts: { record: Record<string, unknown>; holdIdb?: boolean; navType?: string }): Page {
+function openPage(opts: { record: Record<string, unknown>; holdIdb?: boolean; navType?: string; local?: Map<string, string> }): Page {
   const els: Record<string, El> = {};
   const dataEl = new El(); dataEl.textContent = DATA;
   const winL: Record<string, Array<() => void>> = {};
@@ -89,6 +89,7 @@ function openPage(opts: { record: Record<string, unknown>; holdIdb?: boolean; na
     location: { hostname: 'abcdefghij.dreamcontext.app', reload: () => { p.reloads++; } },
     performance: { getEntriesByType: () => [{ type: opts.navType ?? 'navigate' }] },
     sessionStorage: { getItem: () => null, removeItem() {}, setItem() {} },
+    ...(opts.local ? { localStorage: { getItem: (k: string) => opts.local!.get(k) ?? null, setItem: (k: string, v: string) => { opts.local!.set(k, v); } } } : {}),
     indexedDB: idb, crypto: webcrypto, TextEncoder, btoa, JSON, Date, Math, Number, String, Promise, Error, Uint8Array,
     fetch: fetchFn, AbortController, setTimeout, clearTimeout, setInterval: () => 0,
     addEventListener: (t: string, f: () => void) => { (winL[t] ||= []).push(f); },
@@ -162,5 +163,60 @@ describe('the off page wakes the Mac when the app opens', () => {
     expect(p.wakes).toBe(2);
     expect(typeof (p.record!.pending as { armedAt?: number }).armedAt).toBe('number');
     expect(p.els.bt.textContent).toBe('yeni mesaj');
+  });
+});
+
+// 7 Dec: he opened the app, it woke the Mac, he opened it again within the minute and the edge's
+// one-wake-a-minute limit showed "Mac did not open · tried too often" while the Mac was opening.
+describe('a wake moments ago is waited for, never shown as a refusal', () => {
+  it('a second opening within the minute sends no wake and waits as "opening"', async () => {
+    const local = new Map<string, string>();
+    const first = openPage({ record: { v: 1, wakeKey: key }, local });
+    await settle();
+    expect(first.wakes).toBe(1);
+    expect(Number(local.get('dc-hf-last-wake'))).toBeGreaterThan(Date.now() - 5_000);
+    const again = openPage({ record: { v: 1, wakeKey: key }, local });
+    await settle();
+    expect(again.wakes).toBe(0);
+    expect(again.els.h.textContent).toBe(S.starting);
+    expect(again.els.prog.hidden).toBe(false);
+  });
+
+  it('a wake the edge did not take (Mac offline, lost) is not remembered: the next opening wakes again', async () => {
+    const local = new Map<string, string>();
+    const first = openPage({ record: { v: 1, wakeKey: key }, local });
+    first.wakeAnswer = () => new Response(JSON.stringify({ error: 'mac_offline' }), { status: 409 });
+    await settle();
+    expect(first.wakes).toBe(1);
+    expect(local.has('dc-hf-last-wake')).toBe(false);
+    const again = openPage({ record: { v: 1, wakeKey: key }, local });
+    await settle();
+    expect(again.wakes).toBe(1);
+  });
+
+  it('an opening after the minute wakes again', async () => {
+    const local = new Map<string, string>([['dc-hf-last-wake', String(Date.now() - 61_000)]]);
+    const p = openPage({ record: { v: 1, wakeKey: key }, local });
+    await settle();
+    expect(p.wakes).toBe(1);
+  });
+
+  it('the edge\'s per-minute 429 keeps the page "opening" with the text armed; a longer limit still says so', async () => {
+    const p = openPage({ record: { v: 1, wakeKey: key, lastChat: chat }, navType: 'reload' });
+    await settle();
+    p.wakeAnswer = () => new Response(JSON.stringify({ error: 'rate_limited', retryAfter: 40 }), { status: 429 });
+    p.els.tx.value = 'mesaj';
+    p.els.cf.fire('submit');
+    await settle();
+    expect(p.els.h.textContent).toBe(S.starting);
+    expect(p.els.h.textContent).not.toBe(S.refused);
+    expect(typeof (p.record!.pending as { armedAt?: number }).armedAt).toBe('number');
+    const q = openPage({ record: { v: 1, wakeKey: key }, navType: 'reload' });
+    await settle();
+    q.wakeAnswer = () => new Response(JSON.stringify({ error: 'rate_limited', retryAfter: 3000 }), { status: 429 });
+    q.els.wake.fire('click');
+    await settle();
+    expect(q.els.h.textContent).toBe(S.refused);
+    expect(q.els.lead.textContent).toContain('3000');
   });
 });

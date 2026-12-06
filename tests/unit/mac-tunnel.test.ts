@@ -401,6 +401,42 @@ describe('supervisor', () => {
     expect(gaveUp).toBe('restart_budget');
     await sup.stop();
   });
+
+  it('running: true while up and while a restart is in flight, false once gone for good or stopped', async () => {
+    const { EventEmitter } = await import('node:events');
+    type Kid = InstanceType<typeof EventEmitter> & { pid: number; exitCode: number | null; signalCode: null; kill: () => void };
+    const kids: Kid[] = [];
+    let release: (() => void) | null = null;
+    let fail = false;
+    const startImpl = async () => {
+      if (kids.length === 1) await new Promise<void>((r) => { release = r; });
+      if (fail) throw new Error('quick_failed');
+      const c: Kid = Object.assign(new EventEmitter(), { pid: 2000 + kids.length, exitCode: null as number | null, signalCode: null, kill: () => { c.exitCode = 0; c.emit('exit', 0); } });
+      kids.push(c);
+      return { child: c as unknown as ChildProcess, url: `https://r${kids.length}.trycloudflare.com`, mode: 'quick' as const };
+    };
+    const sup = new TunnelSupervisor(
+      { bin: '/x', macDir: dir, phonePort: 1, serverPid: process.pid, startImpl, watchdogImpl: () => ({ kill() {}, pid: 1 }) as unknown as ChildProcess, now: () => 0 },
+      { onUrl: () => {}, onGiveUp: () => {} },
+    );
+    await sup.start();
+    expect(sup.running).toBe(true);
+    kids[0].exitCode = 1;
+    kids[0].emit('exit', 1);
+    // The restart waits on its new cloudflared: still running, never "gone".
+    expect(sup.running).toBe(true);
+    release!();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(sup.running).toBe(true);
+    // A restart that fails is a give-up: not running.
+    fail = true;
+    kids[1].exitCode = 1;
+    kids[1].emit('exit', 1);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(sup.running).toBe(false);
+    await sup.stop();
+    expect(sup.running).toBe(false);
+  });
 });
 
 describe('reachability probe: never cache the name\'s absence (AC3)', () => {

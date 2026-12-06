@@ -466,7 +466,9 @@ async function main() {
     const devs1 = (await macCall(port, 'GET', 'devices')).json.devices ?? [];
     report.check('AC6 the panel-minted QR pairs a KEPT device', devs1.length === 1 && devs1[0].kept === true && devs1[0].pairedVia === 'qr', JSON.stringify(devs1));
     report.check('C5 the phone made its wake key on the fixed host', await until(async () => ((await macCall(port, 'GET', 'devices')).json.devices ?? []).some((d) => d.wake), 15000));
-    report.check('AC26 the phone lists every project', await until(async () => (await phone.locator('[data-drawer-project]').count()) === 2, 15000), String(await phone.locator('[data-drawer-project]').count()));
+    // The phone home's project strip (PhoneStrip): one chip per project, beside "All".
+    const projectChips = '[data-testid="pg-chip-proj"], [data-testid="pg-chip-other"]';
+    report.check('AC26 the phone lists every project', await until(async () => (await phone.locator(projectChips).count()) === 2, 15000), String(await phone.locator(projectChips).count()));
     // The off page only exists if the worker took over and cached it WHILE the Mac answered.
     report.check('AC9 the service worker controls the phone and holds the off page', await until(async () => (await swState(phone)).ready, 20000), JSON.stringify(await swState(phone)));
     report.check('"Uygulamayı yükle" is offered on the fixed host only after an install prompt (none in a test tab): no broken button', (await phone.locator('.hf-install-btn:visible, [data-testid="hf-install"]:visible').count()) <= 1);
@@ -534,8 +536,8 @@ async function main() {
     } else if (!passphrase) report.check('a passphrase was shown to try', false);
     await ppCtx.close();
 
-    // ── F: the phone writes in project A; the owner writes on the Mac in B: auto-close ──────
-    console.log('\n── F: the phone chats in "other", the owner writes on the Mac in "proj": hands-free closes');
+    // ── F: the phone writes in project A; the owner writes on the Mac in B: nothing closes (7 Dec) ──
+    console.log('\n── F: the phone chats in "other", the owner writes on the Mac in "proj": hands-free stays on, Return ends it');
     await newChat(phone, 'other');
     const pc = phone.locator('.chat-cmp-input:visible').first();
     await until(async () => (await pc.count()) > 0, 15000);
@@ -552,10 +554,13 @@ async function main() {
     await desk.locator('.chat-cmp-input:visible').first().click();
     await desk.locator('.chat-cmp-input:visible').first().fill('MAC IN PROJ');
     await desk.keyboard.press('Enter');
-    report.check('AC27 the owner\'s message on the Mac ends the pairing run (reason back)', await until(async () => (await status()).phase === 'off', 15000), JSON.stringify(await status()).slice(0, 300));
+    await sleep(4000);
+    report.check('AC27 (7 Dec) the owner\'s message on the Mac leaves the run on', (await status()).phase === 'on', JSON.stringify(await status()).slice(0, 300));
+    await macCall(port, 'POST', 'stop', {});
+    report.check('Return ends it', await until(async () => (await status()).phase === 'off', 15000), JSON.stringify(await status()).slice(0, 300));
     report.check('AC2 Return deleted the lease\'s record and tunnel', await until(async () => { const s = await cf.state(); return s.records.length === 0 && s.tunnels.every((t) => t.deleted); }, 6000), JSON.stringify(await cf.state()).slice(0, 300));
     const devs2 = (await macCall(port, 'GET', 'devices')).json.devices ?? [];
-    report.check('AC6 kept devices stay paired after the auto-close', devs2.filter((d) => d.kept).length >= 2, JSON.stringify(devs2));
+    report.check('AC6 kept devices stay paired after Return', devs2.filter((d) => d.kept).length >= 2, JSON.stringify(devs2));
     await openSheet();
     await desk.waitForTimeout(800);
     await sheetShots('3-everyday-off');
@@ -620,7 +625,7 @@ async function main() {
     mkdirSync(AUTO_SHOTS, { recursive: true });
     await phone.goto(`${tun.origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => {});
     let frame = 0;
-    const inApp = async () => (await phone.locator('#wake').count()) === 0 && (await phone.locator('.chat-cmp-input, [data-drawer-project], [data-testid="drawer"]').count()) > 0;
+    const inApp = async () => (await phone.locator('#wake').count()) === 0 && (await phone.locator('.chat-cmp-input, [data-testid="pg-home"], [data-drawer-project], [data-testid="drawer"]').count()) > 0;
     const landed = await until(async () => {
       frame++;
       if (frame <= 12) await phone.screenshot({ path: join(AUTO_SHOTS, `autowake-${String(frame).padStart(2, '0')}.png`) }).catch(() => {});
@@ -640,8 +645,13 @@ async function main() {
     await cf.fail('tunnel_create', 500);
     const q = await macCall(port, 'POST', 'start', {});
     report.check('AC3 a lease failure starts on a quick tunnel with its reason', q.status === 200 && q.json.mode === 'quick', JSON.stringify(q.json).slice(0, 300));
-    // A launch wakes by itself now: its own automatic wake meets the quick run.
+    // A launch wakes by itself now: its own automatic wake meets the quick run. The page remembers
+    // its last wake (dc-hf-last-wake) and, within a minute of it, only waits; open it once that
+    // minute is over so this launch sends its own wake.
     await wakeWindow();
+    const pageLastWake = Number(await phone.evaluate(() => localStorage.getItem('dc-hf-last-wake')).catch(() => 0)) || 0;
+    const sinceWake = Date.now() - pageLastWake;
+    if (pageLastWake && sinceWake < 61_000) { console.log(`  (waiting ${Math.ceil((61_000 - sinceWake) / 1000)} s: the page waits a minute after its last wake)`); await sleep(61_000 - sinceWake); }
     await phone.goto(`${tun.origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => {});
     report.check('AC7 opening the app while a quick run is on: the automatic wake answers on_quick (its own line, no polling)', await until(async () => (await phone.locator('#retry').isVisible()) && (await phone.locator('#prog').isHidden()), 20000), await phone.locator('#h').innerText().catch(() => ''));
     await phone.screenshot({ path: join(SHOTS, 'result-phone-390-on-quick.png') });

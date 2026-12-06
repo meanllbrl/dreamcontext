@@ -584,6 +584,76 @@ describe('the tunnel gives up: Mac mode ends instead of staying armed', () => {
     expect(body).toBe('Your phone could not reach this Mac any more, so Mac mode ended. The tunnel is closed, every phone is signed out and sleep is allowed again.');
   });
 
+  it('a run left on with its own tunnel stopped (no exit seen) ends as a give-up instead of showing a dead address (7 Dec)', async () => {
+    let running = true;
+    const s = new MacSession(deps({
+      makeSupervisor: (_o, e) => {
+        const f = fakeSupervisor()();
+        const st = f.start;
+        f.start = vi.fn(async () => { const r = await st(); e.onUrl(r.url, false); return r; });
+        return Object.defineProperty(f, 'running', { get: () => running });
+      },
+    }));
+    await s.start({ vaults: ['proj'] });
+    // Up, or a restart in flight: left alone.
+    s.checkTunnel();
+    expect(s.status().phase).toBe('on');
+    running = false;
+    s.checkTunnel();
+    await vi.waitFor(() => expect(notes.some(([t]) => /tunnel stopped/.test(t))).toBe(true));
+    expect(s.status().phase).toBe('off');
+    expect(s.status().url).toBeNull();
+    expect(existsSync(statePathOf(home))).toBe(false);
+  });
+
+  it('an upgraded run whose tunnel gives up falls back ONCE: the check firing during the fallback changes nothing (r3)', async () => {
+    const VIA = { scope: 'ba9e7119eaab8c22', target: 'super' } as const;
+    const sink: { ev: Events | null } = { ev: null };
+    let releaseLand: (() => void) | null = null;
+    const s = new MacSession(deps({
+      listProjects: () => ['proj'],
+      makeSupervisor: (_o, e) => {
+        sink.ev = e;
+        const f = fakeSupervisor()();
+        const st = f.start;
+        f.start = vi.fn(async () => { const r = await st(); e.onUrl(r.url, false); return r; });
+        // A supervisor that gave up: not stopped, no tunnel.
+        return Object.defineProperty(f, 'running', { get: () => false });
+      },
+      // Only the fallback's landing waits (the stop at the end lands at once).
+      landPhoneTabs: () => (releaseLand ? Promise.resolve() : new Promise<void>((r) => { releaseLand = r; })),
+    }));
+    await s.startPowerOnly({ ...VIA } as never);
+    expect(await s.upgrade({ openedBy: 'phone' })).toBe('starting');
+    sink.ev!.onGiveUp('restart_budget');
+    // The fallback waits on the phone tabs: the check fires in that window.
+    s.checkTunnel();
+    releaseLand!();
+    await vi.waitFor(() => expect(s.channel).toBe('telegram'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notes.filter(([t]) => /phone link closed/.test(t))).toHaveLength(1);
+    expect(s.startedVia).toEqual({ scope: VIA.scope, target: VIA.target });
+    expect(readMacState(home)?.startedVia).toEqual({ scope: VIA.scope, target: VIA.target });
+    await s.stop();
+  });
+
+  it('the tunnel check arms with the run and ends with it', async () => {
+    let running = true;
+    const s = new MacSession(deps({
+      tunnelCheckMs: 5,
+      makeSupervisor: (_o, e) => {
+        const f = fakeSupervisor()();
+        const st = f.start;
+        f.start = vi.fn(async () => { const r = await st(); e.onUrl(r.url, false); return r; });
+        return Object.defineProperty(f, 'running', { get: () => running });
+      },
+    }));
+    await s.start({ vaults: ['proj'] });
+    running = false;
+    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
+    expect(notes.filter(([t]) => /tunnel stopped/.test(t))).toHaveLength(1);
+  });
+
   it('a give-up while start is still arming power ends Mac mode as soon as it is on', async () => {
     const sink: { ev: Events | null } = { ev: null };
     const base = powerRun();
@@ -848,102 +918,39 @@ describe('the verify thermal seam (the heat task, AC8)', () => {
   });
 });
 
-describe('AC27: the automatic close when the owner writes on the Mac (C7)', () => {
+describe('AC27: writing on the Mac closes no run (C7, 7 Dec)', () => {
   beforeEach(async () => { auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
-  const endedWith = (s: MacSession) => {
+
+  // 7 Dec: he used the phone and the Mac at once; every message on the Mac closed the run the
+  // phone had opened, the phone woke it again and ran into the edge's one-wake-a-minute limit;
+  // a pairing waiting for its permanent address vanished under him. Only Return ends a run.
+  it('the session has no Mac-message close, and the route module never subscribes one', () => {
+    const s = new MacSession(deps());
+    expect((s as unknown as Record<string, unknown>).ownerAtMac).toBeUndefined();
+    const route = readFileSync(join(__dirname, '..', '..', 'src', 'server', 'routes', 'handsfree-mac.ts'), 'utf8');
+    expect(route).not.toMatch(/onOwnerAtMac/);
+  });
+
+  it('a pairing whose phone signed in becomes the owner\'s own run', async () => {
+    const s = new MacSession(deps());
     const ends: string[] = [];
     s.onEvent((e) => { if (e.type === 'ended') ends.push(e.reason); });
-    return ends;
-  };
-
-  it('a phone-opened run ends with `back`; kept devices stay signed in, session devices are signed out', async () => {
-    const s = new MacSession(deps());
-    const ends = endedWith(s);
-    await s.start({ openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } });
-    expect(s.status()).toMatchObject({ phase: 'on', openedBy: 'phone' });
-    const kept = auth.store.createDevice('iPhone app', { kept: true, pairedVia: 'qr' });
-    const session = auth.store.createDevice('Safari');
-    s.ownerAtMac();
-    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
-    expect(ends).toEqual(['back']);
-    expect(auth.store.isValidDevice(kept)).toBe(true);
-    expect(auth.store.isValidDevice(session)).toBe(false);
-  });
-
-  it('a run the owner opened himself (panel, CLI, Telegram button) never ends on it', async () => {
-    const s = new MacSession(deps());
-    await s.start({ vaults: ['proj'] });
-    expect(s.status().openedBy ?? 'mac').toBe('mac');
-    s.ownerAtMac();
-    await new Promise((r) => setTimeout(r, 30));
-    expect(s.status().phase).toBe('on');
-    await s.stop();
-  });
-
-  it('a fire while a phone-opened run is still starting is held and ends it ONCE it is on', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    const s = new MacSession(deps({ startListener: async () => { await gate; events.push('listener:start'); return { port: 41234 }; } }));
-    const ends = endedWith(s);
-    const starting = s.start({ openedBy: 'phone' });
-    s.ownerAtMac();
-    s.ownerAtMac();
-    expect(s.status().phase).not.toBe('on');
-    release();
-    await starting;
-    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
-    expect(ends).toEqual(['back']);
-  });
-
-  it('a pairing nobody finished: the fire held while the QR was live ends the run once the QR is gone', async () => {
-    const s = new MacSession(deps());
-    const ends = endedWith(s);
-    await s.start({ openedBy: 'pairing' });
-    s.mintQr({ ownerMinted: true });
-    expect(auth.hasLiveLoginToken()).toBe(true);
-    s.ownerAtMac();
-    await new Promise((r) => setTimeout(r, 30));
-    expect(s.status().phase).toBe('on');
-    auth.clearLoginToken();
-    await vi.waitFor(() => expect(s.status().phase).toBe('off'), { timeout: 5_000 });
-    expect(ends).toEqual(['back']);
-  });
-
-  // 6 Dec: he paired his phone at the Mac, went on writing there, and the run closed under the
-  // phone it had just linked (the phone said "asleep" for an awake Mac). A linked pairing is his.
-  it('a pairing whose phone signed in stays on when he writes on the Mac, before and after the sign-in', async () => {
-    const s = new MacSession(deps());
-    const ends = endedWith(s);
     await s.start({ openedBy: 'pairing' });
     const token = new URL(s.mintQr({ ownerMinted: true })).searchParams.get(MAC_LOGIN_TOKEN_PARAM)!;
-    s.ownerAtMac(); // written while the QR showed: held
     expect(auth.loginWithToken(token, 'phone', 'iPhone').ok).toBe(true);
     s.phoneSignedIn();
     expect(s.status()).toMatchObject({ phase: 'on', openedBy: 'mac' });
     expect(readMacState(home)?.openedBy).toBe('mac');
-    await new Promise((r) => setTimeout(r, 2_500)); // past the pairing poll's tick
-    s.ownerAtMac(); // written after the sign-in
-    await new Promise((r) => setTimeout(r, 30));
-    expect(s.status().phase).toBe('on');
     expect(ends).toEqual([]);
     await s.stop();
   });
 
-  it('a sign-in never touches a phone-opened run (it still closes when he is back)', async () => {
+  it('a sign-in never touches a phone-opened run', async () => {
     const s = new MacSession(deps());
-    const ends = endedWith(s);
     await s.start({ openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } });
     s.phoneSignedIn();
     expect(s.status().openedBy).toBe('phone');
-    s.ownerAtMac();
-    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
-    expect(ends).toEqual(['back']);
-  });
-
-  it('off: nothing happens', () => {
-    const s = new MacSession(deps());
-    expect(() => s.ownerAtMac()).not.toThrow();
-    expect(s.status().phase).toBe('off');
+    await s.stop();
   });
 });
 
@@ -989,18 +996,6 @@ describe('the in-place upgrade of a power-only run (D19)', () => {
     expect(await a).toBe('starting');
     expect(await s.upgrade({ openedBy: 'phone' })).toBe('refused:mac_not_on');
     await s.stop();
-  });
-
-  it('a Mac message during the upgrade ends the run once it settled', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    const s = new MacSession(deps({ startListener: async () => { await gate; return { port: 41234 }; } }));
-    await s.startPowerOnly(VIA as never);
-    const up = s.upgrade({ openedBy: 'phone' });
-    s.ownerAtMac();
-    release();
-    expect(await up).toBe('starting');
-    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
   });
 });
 

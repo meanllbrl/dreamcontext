@@ -596,6 +596,8 @@ export const OFFLINE_RESEND_MS = 65_000;
 export const OFFLINE_GIVE_UP_MS = 180_000;
 /** The off page's automatic wake: at most one per minute (the edge's own per-address limit). */
 export const OFFLINE_AUTO_GAP_MS = 60_000;
+/** localStorage key of the last wake this phone sent (ms), read by the next opening of the app. */
+export const OFFLINE_LAST_WAKE_KEY = 'dc-hf-last-wake';
 
 /**
  * The off page's script. The language is picked on the device (the page is cached once and must
@@ -604,7 +606,8 @@ export const OFFLINE_AUTO_GAP_MS = 60_000;
  * also wakes the Mac (D7): it signs C1's wake string with the device's non-extractable P-256 key
  * and posts it to the edge. With a remembered chat it offers a composer (D19): the text is saved
  * only in the phone's own IndexedDB record, never in the wake, and is armed for delivery only
- * when a wake answers `starting` or `already_on`. The chat title is agent-writable text: it is
+ * when a wake answers `starting` or `already_on`, or the edge's one-a-minute limit says a wake
+ * just went through (the page then waits for that one). The chat title is agent-writable text: it is
  * only ever set with `textContent`.
  */
 const OFFLINE_JS = `(function(){
@@ -623,8 +626,8 @@ const OFFLINE_JS = `(function(){
   var rec={v:1},phase='checking',last=0,busy=false,done=false,startAt=0,resent=false,curId=null,retryFn=null;
   // Opening the app wakes the Mac by itself (D7, owner 2026-12-03: "like Telegram"): a launch, or
   // the app brought back to the screen, never a reload. The page reloads itself when hands-free
-  // ends while the phone watches (the Mac's auto-close after the owner wrote there), and a wake
-  // then would open the Mac he just went back to. The app's own resume of a page whose Mac is
+  // ends while the phone watches (the owner pressed Return on the Mac), and a wake then would
+  // open the Mac he just closed. The app's own resume of a page whose Mac is
   // gone hands the intent over in sessionStorage (phoneState.ts), since it arrives by reload.
   // Nothing about this phone is decided before its record is read (loaded): a "Mac is down" answer
   // can beat IndexedDB on a cold launch, and deciding then would read "no key" and drop the wake.
@@ -656,8 +659,9 @@ const OFFLINE_JS = `(function(){
       return fetch(d.edge+'/v1/wake',{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug:slug,kid:k.kid,ts:ts,nonce:nonce,sig:b64u(sig)}),signal:ctl?ctl.signal:undefined})
         .then(function(r){clearTimeout(t);return r.json().catch(function(){return {};}).then(function(b){return {status:r.status,body:b||{}};});});
     }).then(function(o){
-      if(o.status===200&&typeof o.body.result==='string')return {result:o.body.result};
-      if(o.status===202)return {result:'starting'};
+      // Only a wake the edge took is remembered for the next opening (never a refused or lost one).
+      if(o.status===200&&typeof o.body.result==='string'){if(o.body.result==='starting'||o.body.result==='already_on')noteWake();return {result:o.body.result};}
+      if(o.status===202){noteWake();return {result:'starting'};}
       return {error:typeof o.body.error==='string'?o.body.error:'edge_error',retryAfter:o.body.retryAfter};
     },function(){return {error:'network'};});
   }
@@ -679,12 +683,21 @@ const OFFLINE_JS = `(function(){
   // wake per address per minute through). A failure lands in its own state, Uyandır in reach.
   // A text the owner sent on this page rides the wake it was sent for; an older one is never armed
   // by itself: the Mac wakes and the text stays on screen with "Aç" (held), never jumped past.
+  // The last wake this phone sent, kept across openings: the edge lets one through a minute, so
+  // an app opened again right after one waits for that wake instead of being refused (7 Dec).
+  function lastWake(){try{var v=Number(localStorage.getItem(d.lastWakeKey));return v>0&&v<=Date.now()?v:0;}catch(e){return 0;}}
+  function noteWake(){try{localStorage.setItem(d.lastWakeKey,String(Date.now()));}catch(e){}}
   function autoWake(){
     if(!want)return;want=false;
     if(!canWake()||phase==='starting'||phase==='waking'||Date.now()-lastAuto<d.autoGap)return;
     var carry=!!(rec.pending&&sentHere&&rec.pending.id===sentHere);
     heldId=(!carry&&rec.pending&&canCompose())?rec.pending.id:null;
-    lastAuto=Date.now();curId=carry?sentHere:null;phase='waking';clearUi();h.textContent=s.starting;lead.textContent=carry?s.startingLead:s.startingLeadNoText;
+    lastAuto=Date.now();
+    var lw=lastWake();
+    // A wake left moments ago (an earlier opening): the Mac may be opening already. Wait for it;
+    // the one re-sent wake goes once the edge takes a new one.
+    if(Date.now()-lw<d.autoGap){curId=carry?sentHere:null;phase='waking';startAt=lw;resent=false;(carry?arm():Promise.resolve()).then(function(){setStarting(carry);});return;}
+    curId=carry?sentHere:null;phase='waking';clearUi();h.textContent=s.starting;lead.textContent=carry?s.startingLead:s.startingLeadNoText;
     doWake(carry);
   }
   function held(){return !!(heldId&&rec.pending&&rec.pending.id===heldId&&canCompose());}
@@ -731,7 +744,17 @@ const OFFLINE_JS = `(function(){
     if(r.result==='on_quick'){setQuick();return;}
     if(typeof r.result==='string'&&r.result.indexOf('refused:')===0){setRefused(r.result.slice(8));return;}
     var e=r.error;
-    if(e==='rate_limited'){setLimited(r.retryAfter);return;}
+    if(e==='rate_limited'){
+      // The edge's one-a-minute limit: a wake went through moments ago, so the Mac may be opening.
+      // Wait for it (never "Mac açılmadı"); the re-sent wake goes once the minute is over.
+      var ra=Number(r.retryAfter);
+      if(ra>0&&ra<=60){
+        if(phase==='starting')return;
+        (withText?arm():Promise.resolve()).then(function(){startAt=Date.now()+ra*1000-d.resend;resent=false;setStarting(withText);});
+        return;
+      }
+      setLimited(r.retryAfter);return;
+    }
     if(e==='clock_skew'||e==='not_paired'||e==='bad_signature'){setRefused(e);return;}
     if(e==='replay'||e==='bad_request'){setRefused('other');return;}
     setUnreachable();
@@ -836,6 +859,7 @@ ${HANDSFREE_MARK_SVG}
     resend: OFFLINE_RESEND_MS,
     giveUp: OFFLINE_GIVE_UP_MS,
     autoGap: OFFLINE_AUTO_GAP_MS,
+    lastWakeKey: OFFLINE_LAST_WAKE_KEY,
     wakeFlag: PHONE_WAKE_ON_LOAD_KEY,
     flagMs: PHONE_WAKE_ON_LOAD_MS,
   };

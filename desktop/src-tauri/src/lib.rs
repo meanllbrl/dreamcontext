@@ -1056,11 +1056,11 @@ fn host_dashboard(app: AppHandle) -> Result<(), String> {
         cmd.process_group(0);
     }
     // Windows: no console window for node (the app is a GUI process, so one would be
-    // created), and the server's output goes to a log file instead of nowhere. The hidden
-    // console node gets is also what its own children (git, claude, hooks) inherit.
+    // created). The hidden console node gets is also what its own children (git, claude,
+    // hooks) inherit. Every platform: the server's output goes to a log file instead of
+    // nowhere (macOS included, 7 Dec: a Finder-started app's stdout is /dev/null).
     node_runtime::no_console(&mut cmd);
-    #[cfg(windows)]
-    if let Some(log) = node_runtime::home_dir().and_then(|h| win::server_log(&h)) {
+    if let Some(log) = node_runtime::home_dir().and_then(|h| applog::server_log(&h)) {
         if let Ok(err) = log.try_clone() {
             cmd.stdout(log).stderr(err);
         }
