@@ -174,14 +174,13 @@
 }
 .super-page-tabs::-webkit-scrollbar { display: none; }
 .super-page-tabwrap {
-  position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 72px; max-width: 280px; height: 40px;
+  position: relative; display: flex; align-items: center; flex: 1 1 0; min-width: 72px; max-width: 280px; height: 40px;
   box-sizing: border-box; padding: 0 var(--space-1) 0 0; border: 1px solid transparent; border-bottom: 0;
   border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
 .super-page-tabwrap[data-today] { flex: none; min-width: 0; padding-right: var(--space-1); }
 .super-page-tabwrap > * { position: relative; z-index: 1; }
-.super-page-tabwrap[data-active='true'] { min-width: 132px; z-index: 2; background: var(--color-bg); border-color: var(--color-border); }
-.super-page-tabwrap[data-today][data-active='true'] { min-width: 0; }
+.super-page-tabwrap[data-active='true'] { z-index: 2; background: var(--color-bg); border-color: var(--color-border); }
 /* Chrome's feet: the selected tab's bottom corners curve out into the body. */
 .super-page-tabwrap[data-active='true']::before,
 .super-page-tabwrap[data-active='true']::after { content: ''; position: absolute; bottom: 0; width: 9px; height: 9px; pointer-events: none; }
@@ -212,20 +211,16 @@
 .super-page-tab-kind { font-size: 13px; line-height: 1; }
 .super-page-tab-ico > .super-page-tab-dot { position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--color-tabstrip); }
 .super-page-tab[aria-selected='true'] .super-page-tab-ico > .super-page-tab-dot { box-shadow: 0 0 0 2px var(--color-bg); }
-/* The name is as wide as it is (up to the tab's 280 px); only a cut one fades at its end. */
+/* The name is as wide as it is while there is room (fitTabs: equal widths, then a floor, then the
+   row scrolls); only a cut one fades at its end. */
 .super-page-tab-name { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .super-page-tab-name[data-cut] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
-/* A crowded row (the phone): unselected card tabs fall back to their glyph; Today and the selected tab keep their names. */
-.super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) { flex: none; min-width: 40px; padding-right: 0; }
-.super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) > .super-page-tab { min-width: 40px; padding-right: var(--space-3); justify-content: center; }
-.super-page-tabs[data-tight] .super-page-tabwrap:not([data-active]):not([data-today]) :is(.super-page-tab-name, .super-page-tab-count, .super-page-tab-x) { display: none; }
-/* A crowded row also draws the end's buttons closer (28 px, no gaps, no rule), so Today's six
-   actions leave the glyph tabs their 40 px beside them in the 360 px column. */
+/* An overflowing row draws the end's buttons closer (28 px, no gaps, no rule), so the tabs get
+   the most of a narrow column (the 360 px phone beside Today's six actions). */
 .super-page-tabs[data-tight] :is(.super-page-tabs-end, .today-acts:not(.today-acts--find), .super-panel-acts) { gap: 0; }
 .super-page-tabs[data-tight] .super-page-tabs-end { padding-left: 0; }
 .super-page-tabs[data-tight] .super-page-tabs-end .super-page-tabs-btn { width: 28px; }
 .super-page-tabs[data-tight] .super-page-tabs-sep { display: none; }
-/* Chrome's narrow tab has no ×: it is selected first (then its × shows), or closed by middle click or its menu. */
 /* A browser tab's ×, by Jakob's law (owner 26 Nov, "çarpı daha efektif olmalı"): a 24px round
    target inside the tab's box, always shown on the selected tab, on the others when the pointer is
    over the tab (always on a touch screen); a round fill under the pointer. Middle click and ⌘W close too. */
@@ -329,8 +324,6 @@
 .super-page-tabs-end { flex: none; }
 .super-panel-acts { display: flex; align-items: center; gap: 2px; flex: none; }
 .super-panel-acts .super-page-tabs-btn:focus-visible, .super-page-tabs-end > .super-page-tabs-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
-/* In a narrow panel a card tab keeps a few letters (never 0 px); past that its name drops to the glyph or the row scrolls. */
-.super-page-tabwrap:not([data-today]) > .super-page-tab { min-width: 56px; }
 .super-page-note { position: absolute; left: var(--space-4); right: var(--space-4); bottom: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-sm); z-index: 3; }
 
 /* The line between the chat and the panel (C15, D17): a 9 px hit area over the panel's left
