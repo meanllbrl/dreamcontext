@@ -120,7 +120,7 @@ try {
   check(`the tab bar sits on the safe area (${barGap}px under it, 34 + 8)`, barGap !== null && Math.abs(barGap - 42) <= 2);
   await page.screenshot({ path: join(SHOTS, 'list.png') });
 
-  // (5) A file bigger than the old 25 MB cap (and than one 32 MB part) attaches.
+  // (5) A file bigger than the old 25 MB cap (and than one 16 MB part) attaches.
   await newChat(page, 'proj');
   const input = page.locator('.chat-cmp-input:visible').first();
   check('a chat opens', await until(async () => (await input.count()) > 0));

@@ -24,9 +24,10 @@
  * message down with it.
  */
 
-/** One part's size. The server takes up to 64 MB per request (agent-drop.ts). */
-export const DROP_PART_BYTES = 32 * 1024 * 1024;
-/** How long one part may take before it is tried again: 32 MB at ~180 KB/s. */
+/** One part's size. The server takes up to 64 MB per request (agent-drop.ts); 16 MB keeps a part
+ *  within its time limit on a slow cellular uplink. */
+export const DROP_PART_BYTES = 16 * 1024 * 1024;
+/** How long one request may take before it is tried again: 16 MB at ~90 KB/s. */
 export const PART_TIMEOUT_MS = 3 * 60_000;
 export const PART_TRIES = 4;
 
@@ -65,10 +66,15 @@ export async function uploadAgentFile(vault: string | null, file: File | Blob, n
   };
   try {
     if (file.size <= DROP_PART_BYTES) {
-      const res = await fetch('/api/agent/drop', { method: 'POST', headers, body: await file.arrayBuffer(), ...(signal ? { signal } : {}) });
-      if (!res.ok) return null;
-      const { path } = await res.json() as { path?: string };
-      return path || null;
+      // One request, with the same time limit a part gets: a request the tunnel swallowed must end
+      // and free its upload slot, never hold the chip on "uploading" for good (review r1).
+      const ps = partSignal(PART_TIMEOUT_MS, signal);
+      try {
+        const res = await fetch('/api/agent/drop', { method: 'POST', headers, body: await file.arrayBuffer(), signal: ps.signal });
+        if (!res.ok) return null;
+        const { path } = await res.json() as { path?: string };
+        return path || null;
+      } finally { ps.done(); }
     }
     const id = randomId();
     const parts = dropParts(file.size);
