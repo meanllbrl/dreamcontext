@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useApi, useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
@@ -190,22 +190,28 @@ export const PHONE_OPEN_PATIENCE_MS = 40_000;
  */
 export async function openAppOnPhone(
   hash: string, post: (path: string) => Promise<unknown>, go: (url: string) => void,
-  o: { now?: () => number; patienceMs?: number; pauseMs?: number } = {},
+  o: { now?: () => number; patienceMs?: number; pauseMs?: number; alive?: () => boolean } = {},
 ): Promise<PhoneOpenResult> {
   const now = o.now ?? Date.now;
+  // The tile left the screen (another tab, another project): stop asking and never move the phone.
+  const alive = o.alive ?? (() => true);
+  const gone: PhoneOpenResult = { ok: false, key: null, message: '' };
   const until = now() + (o.patienceMs ?? PHONE_OPEN_PATIENCE_MS);
   const pause = o.pauseMs ?? 500;
   for (;;) {
     try {
       const r = await post(phoneOpenPath(hash));
+      if (!alive()) return gone;
       const url = phoneOpenUrl((r as { url?: unknown } | null)?.url);
       if (!url) return { ok: false, key: 'apps.phone.err.badUrl', message: '' };
       go(url);
       return { ok: true };
     } catch (e) {
       const f = errFacts(e);
+      if (!alive()) return gone;
       if (f.status === 503 && f.code === 'host_not_ready' && now() < until) {
         if (pause > 0) await new Promise((res) => setTimeout(res, pause));
+        if (!alive()) return gone;
         continue;
       }
       return { ok: false, key: phoneOpenErrorKey(f.status, f.code), message: f.message };
@@ -251,6 +257,8 @@ function usePhoneOpen(hash: string) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(0);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // The page may never unload (bfcache, a return from the installed app): busy is cleared then.
   useEffect(() => {
     if (!leaving) return;
@@ -259,7 +267,8 @@ function usePhoneOpen(hash: string) {
   const open = async () => {
     if (busy) return;
     setBusy(true); setErr(null);
-    const r = await openAppOnPhone(hash, (path) => api.post(path, {}), (url) => window.location.assign(url));
+    const r = await openAppOnPhone(hash, (path) => api.post(path, {}), (url) => window.location.assign(url), { alive: () => mounted.current });
+    if (!mounted.current) return;
     if (r.ok) { setLeaving((n) => n + 1); return; }
     setErr(r.key ? t(r.key) : r.message); setBusy(false);
   };

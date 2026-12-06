@@ -105,6 +105,14 @@ describe('openAppOnPhone (C5 phone route)', () => {
     expect(bad).toEqual({ ok: false, key: 'apps.phone.err.notReady', message: 'refused' });
   });
 
+  it('a tile that left the screen stops asking and never moves the phone', async () => {
+    let n = 0;
+    let alive = true;
+    const r = await openAppOnPhone('h', async () => { n++; if (n === 2) alive = false; throw refusal(503, 'host_not_ready'); }, () => { throw new Error('must not navigate'); }, { pauseMs: 0, alive: () => alive });
+    expect(n).toBe(2);
+    expect(r).toEqual({ ok: false, key: null, message: '' });
+  });
+
   it('every refusal of C5 gets its own line, and none is retried', async () => {
     const cases: Array<[number, string, string | null]> = [
       [403, 'not_kept', 'apps.phone.err.notKept'],

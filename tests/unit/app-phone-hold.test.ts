@@ -149,6 +149,16 @@ describe('the phone hold (D20)', () => {
     } finally { dark = false; kState = { phase: 'idle', lastError: null }; }
   }, 30_000);
 
+  it('a retrying keeper with this key refused by the App pool still answers edge_full, never address_down', async () => {
+    await root.recompute();
+    refused = keyOf();
+    kState = { phase: 'retrying', lastError: 'edge_full' };
+    try {
+      const open = await root.openForPhone(rec.hash, DEVICE);
+      expect(open).toMatchObject({ ok: false, status: 409, code: 'edge_full' });
+    } finally { refused = null; kState = { phase: 'idle', lastError: null }; }
+  }, 30_000);
+
   it('a lease still starting answers host_not_ready, so the phone asks again', async () => {
     dark = true;
     kState = { phase: 'starting', lastError: null };

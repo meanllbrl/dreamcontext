@@ -73,6 +73,9 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const leaving = useRef(false);
+  /** The slide-out's timer: cleared if the sheet goes first, so a close never runs twice. */
+  const outTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (outTimer.current !== null) window.clearTimeout(outTimer.current); }, []);
 
   /** Put the sheet `dy` below its rest; `ms` > 0 animates there. */
   const place = useCallback((dy: number, ms: number) => {
@@ -100,7 +103,7 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
     sheet.style.animation = 'none';
     if (scrimRef.current) scrimRef.current.style.animation = 'none';
     place(sheet.offsetHeight + 16, SHEET_OUT_MS);
-    window.setTimeout(finish, SHEET_OUT_MS);
+    outTimer.current = window.setTimeout(finish, SHEET_OUT_MS);
   }, [place]);
   const dismissRef = useRef(dismiss);
   dismissRef.current = dismiss;
@@ -213,7 +216,7 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
         const rest = Math.max(0, sheet.offsetHeight + 16 - Math.max(0, dy));
         const ms = Math.round(Math.max(140, Math.min(SHEET_OUT_MS, vy > 0 ? rest / (vy * 1.4) : SHEET_OUT_MS)));
         place(sheet.offsetHeight + 16, ms);
-        window.setTimeout(() => closeRef.current(), ms);
+        outTimer.current = window.setTimeout(() => closeRef.current(), ms);
       } else {
         place(0, 300);
       }

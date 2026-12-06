@@ -90,7 +90,7 @@ const EMPTY: DesiredAppHosts = { keys: [], reasons: {}, cut: [] };
 /** The Mac's permanent address could not be brought up (its lease failed); the keeper retries it. */
 const ADDRESS_DOWN: OpenResult = {
   ok: false, status: 503, code: 'address_down',
-  message: "Mac'in kalıcı adresi şu an açılmıyor; dreamcontext her dakika yeniden deniyor.",
+  message: "Mac'in kalıcı adresi şu an açılmıyor; dreamcontext kendisi yeniden deniyor.",
 };
 
 export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
@@ -201,6 +201,14 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     return null;
   };
 
+  /** The edge's App pool refused this key (D11): its own answer, never "try again". */
+  const refusedOpen = (key: string): OpenResult | null => {
+    const err = d.keeper.refusal(key);
+    return err === 'edge_full' || err === 'rate_limited'
+      ? { ok: false, status: 409, code: 'edge_full', message: 'dreamcontext.app şu an dolu, biraz sonra yeniden dene.' }
+      : null;
+  };
+
   /** The lease is not coming up by itself soon: it failed and sits in the keeper's retry wait. */
   const leaseDown = (): boolean => {
     const st = d.keeper.state();
@@ -221,11 +229,12 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     // The lease already failed with this App in the set and waits for its own retry: no wait here
     // brings the host up (an equal set makes no edge call), so the phone hears why at once instead
     // of "try again" after 5 s, again and again (telefon-akici 11). A key new to the set still tries.
-    if (d.keeper.state().phase === 'retrying' && last.keys.includes(key)) return ADDRESS_DOWN;
+    // A refusal of this key (the App pool is full) is the truer reason and always wins (D11).
+    if (d.keeper.state().phase === 'retrying' && last.keys.includes(key)) return refusedOpen(key) ?? ADDRESS_DOWN;
     const host = await waitLive(appHash, OPEN_WAIT_MS);
     if (!host) {
-      const err = d.keeper.refusal(key);
-      if (err === 'edge_full' || err === 'rate_limited') return { ok: false, status: 409, code: 'edge_full', message: 'dreamcontext.app şu an dolu, biraz sonra yeniden dene.' };
+      const refused = refusedOpen(key);
+      if (refused) return refused;
       if (leaseDown()) return ADDRESS_DOWN;
       // Still starting (a cold lease: edge call, cloudflared, its probe): the phone asks again.
       return { ok: false, status: 503, code: 'host_not_ready', message: 'Birkaç saniye sonra tekrar dene.' };
