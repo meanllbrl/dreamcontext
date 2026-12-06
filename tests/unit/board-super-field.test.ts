@@ -313,7 +313,10 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
       const i = page.indexOf(`${sel} {`);
       expect(page.slice(i, page.indexOf('}', i))).toMatch(/z-index: var\(--wbp-overlay-z\);/);
     }
-    expect(css).toMatch(/\.bsf-wrap \{[^}]*z-index: var\(--wbp-overlay-z, 2\);/);
+    // Intent changed (owner: the composer stays over the board's own toolbar): the composer is the
+    // page's top layer, above Excalidraw's popups (1001); the other overlays keep the shared layer.
+    expect(page).toMatch(/--wbp-composer-z: 8;/);
+    expect(css).toMatch(/\.bsf-wrap \{[^}]*z-index: var\(--wbp-composer-z, 8\);/);
     expect(css).toMatch(/\.wb-work-outline \{[^}]*z-index: var\(--wbp-overlay-z, 2\);/);
   });
 

@@ -1,11 +1,13 @@
 /* The board's composer (BoardSuperField.tsx): the Chat's own composer card, floating on the
    canvas (Tur 3). Its box (left, bottom, width) is set inline from `fieldLayout` and nowhere
-   else. Painted in the page-overlay layer (`--wbp-overlay-z`, WhiteboardsPage.css): under every
-   Excalidraw UI layer, over its canvases and widgets. */
+   else. The composer is the top layer of the board page (`--wbp-composer-z`, WhiteboardsPage.css):
+   over the canvas and the always-on overlays (selection toolbar, size picker, hover labels);
+   under what the owner opens (menus, pickers, palette; WidgetPalette.css). Its own menus live
+   inside this box, or in a body portal, so they travel with it. */
 
 .bsf-wrap {
   position: absolute;
-  z-index: var(--wbp-overlay-z, 2);
+  z-index: var(--wbp-composer-z, 8);
   display: flex;
   flex-direction: column;
   align-items: stretch;
