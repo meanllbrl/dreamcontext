@@ -400,3 +400,9 @@
 .wb-palette--sheet .wb-pal-tile { font-size: var(--font-size-sm); }
 .wb-palette--sheet .wb-pal-icon { width: 44px; height: 44px; }
 .wb-palette--sheet .wb-pal-foot { display: none; }
+
+/* The board's add palette opens where the owner points, even at the bottom: a menu he opened,
+   so it stays over the composer (`--wbp-composer-z`) instead of its last rows going under it. */
+.wbp-canvas .wb-palette {
+  z-index: calc(var(--wbp-composer-z, 1100) + 1);
+}
