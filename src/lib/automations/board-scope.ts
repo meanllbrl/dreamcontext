@@ -194,6 +194,7 @@ export const BOARD_AGENT_BOARD_VERBS = [
   // master-tekrar: folds repeated masters; the CLI asserts every board it writes (archive included) is in scope.
   'whiteboard design merge',
   'whiteboard design archive',
+  'whiteboard design fit',
 ] as const;
 
 /** Verbs that act as the agent itself; its own slug is part of each rule. */

@@ -72,7 +72,16 @@ one-sided part a show/hide prop, each drop a variant; what cannot fold is skippe
 reason): never write your own diff script. Bulk work is one command: `design show <board> --all
 --raw --out <dir>` dumps every master, `whiteboard shift <board> --below <y> --dy <n>` makes room,
 `whiteboard update <board> --moves moves.json` re-lays out many elements in one write.
-4. **Every state on the sheet.** An interactive master gets a states sheet: `design use <board>
+4. **A scrolling screen is ONE tall frame** (owner: "eğer dikey kaydırma alanı varsa mutlaka uzun
+   olmalı ki tekseferde görebiliyim"). Give a screen its device `size` (`[390,844]`,
+   `[1440,900]`) and lay it out to fill the frame: top bar, a middle that holds the content, bottom
+   bar (`display:flex;flex-direction:column;height:100%`, the middle `flex:1;min-height:0;
+   overflow:auto`). Every write measures it in a browser: content taller than the device height
+   grows the card to one tall frame, device width, bars at its very top and bottom; a screen that
+   fits, a sheet, a dialog stays at device height. Never split a screen into a "continued" piece,
+   never stretch the frame by hand. Growing moves only what sits below the card in its own column.
+   `design list` names a clipped screen as a problem; `design fit <board>` repairs a board.
+5. **Every state on the sheet.** An interactive master gets a states sheet: `design use <board>
    button --state default,hover,pressed,focus,disabled,loading`.
 
 ## Interaction

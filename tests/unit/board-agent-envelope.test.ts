@@ -255,6 +255,7 @@ describe('boardScopeArgs: the pinned scoped envelope', () => {
       'Bash(dreamcontext whiteboard design theme-source northwind-ops:*)',
       'Bash(dreamcontext whiteboard design merge northwind-ops:*)',
       'Bash(dreamcontext whiteboard design archive northwind-ops:*)',
+      'Bash(dreamcontext whiteboard design fit northwind-ops:*)',
       'Bash(dreamcontext automations post board-pilot:*)',
       'Bash(dreamcontext automations learn board-pilot:*)',
       'Bash(dreamcontext automations propose board-pilot:*)',

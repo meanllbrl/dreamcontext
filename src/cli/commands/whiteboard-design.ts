@@ -17,7 +17,10 @@ import { listComments } from '../../lib/whiteboards/comments.js';
 import { mutateWhiteboard, readWhiteboard, type MutateResult } from '../../lib/whiteboards/store.js';
 import { liveElements } from '../../lib/whiteboards/ops.js';
 import { boardSections, type BoardSection } from '../../lib/whiteboards/sections.js';
-import { BoardShotError, pickInDesignPage, shootBoard, type PickResult, type ShootOptions, type BoardShots } from '../../lib/whiteboards/board-shots.js';
+import {
+  BoardShotError, measureDesignPages, pickInDesignPage, shootBoard,
+  type BoardShots, type MeasureRequest, type MeasureResult, type PickResult, type ShootOptions,
+} from '../../lib/whiteboards/board-shots.js';
 import {
   BOARD_SOURCE_ID,
   DESIGN_STATES,
@@ -54,7 +57,11 @@ import {
 import {
   PRESET_FALLBACK,
   affectedSections,
+  applyFits,
   designProblems,
+  fitTargets,
+  type FitChange,
+  type FitTarget,
   fillStandardKeys,
   inheritedKeys,
   initDesign,
@@ -92,7 +99,8 @@ export interface DesignCliHelpers {
 export const designShotHooks: {
   shoot: (opts: ShootOptions) => Promise<BoardShots>;
   pick: (opts: Parameters<typeof pickInDesignPage>[0]) => Promise<PickResult>;
-} = { shoot: shootBoard, pick: pickInDesignPage };
+  measure: (pages: readonly MeasureRequest[]) => Promise<MeasureResult[]>;
+} = { shoot: shootBoard, pick: pickInDesignPage, measure: (pages) => measureDesignPages(pages) };
 
 /** A design source file: at most this big. */
 const MAX_DESIGN_FILE = 512 * 1024;
@@ -233,15 +241,80 @@ function usingBoardReach(root: string, userSlug: string, lib: string, change: De
   return affectedSections(board, { ids });
 }
 
+// ─── tall screens ────────────────────────────────────────────────────────────
+
+interface FitRun { changes: FitChange[]; measured: number; skipped?: string }
+
+/** Measure targets in a browser; a missing browser is `skipped`, never an error. */
+async function measureTargets(targets: readonly FitTarget[]): Promise<{ heights: number[]; skipped?: string }> {
+  if (!targets.length) return { heights: [] };
+  try {
+    const r = await designShotHooks.measure(targets.map((t) => ({ html: t.html, width: t.width, height: t.height })));
+    return { heights: r.map((x) => x.height) };
+  } catch (err) {
+    // Any failure (no browser, a page that hangs, the browser closing) leaves the write standing.
+    return { heights: [], skipped: (err as Error).message };
+  }
+}
+
 /**
- * A write's tail: shots, problems, JSON. `libChange` is the change as other boards see it when
+ * Grow every screen or frame card among `ids` (null: the whole board) whose content is taller
+ * than its device height into one tall frame, and back when it fits (owner, 2026-12-06). Only
+ * cards whose page changed since their last measurement are measured.
+ */
+async function fitCards(h: DesignCliHelpers, root: string, slug: string, ids: readonly string[] | null): Promise<FitRun> {
+  const targets = fitTargets(readWhiteboard(root, slug).board, ids).filter((t) => t.storedKey !== t.key);
+  if (!targets.length) return { changes: [], measured: 0 };
+  const m = await measureTargets(targets);
+  if (m.skipped) return { changes: [], measured: 0, skipped: m.skipped };
+  let changes: FitChange[] = [];
+  const res = await mutateWhiteboard(root, slug, (board) => {
+    changes = applyFits(board, targets.map((t, i) => ({ id: t.id, key: t.key, height: m.heights[i] })));
+  });
+  if (res.changed) h.noteOwnWrite(root, slug, res, [...new Set(changes.flatMap((c) => [c.id, ...c.moved]))]);
+  return { changes, measured: targets.length };
+}
+
+function fitLines(r: FitRun): string[] {
+  const out: string[] = [];
+  for (const c of r.changes) {
+    if (c.to === c.from) continue;
+    const moved = c.moved.length ? `; moved ${c.moved.length} item${c.moved.length === 1 ? '' : 's'} below it in its column` : '';
+    out.push(c.to > c.device
+      ? chalk.green('↕') + ` ${c.label} (${c.id}) is one tall frame now: content is ${c.to - c.device}px taller than its ${c.device}px device height, drawn ${c.to}px tall${moved}`
+      : chalk.green('↕') + ` ${c.label} (${c.id}) fits its device height again (${c.to}px)`);
+  }
+  if (r.skipped) out.push(chalk.yellow('⚠') + ` screen heights not measured: ${r.skipped}`);
+  return out;
+}
+
+/**
+ * Clipped screens for `design list`: a card whose page changed since its last measurement is
+ * measured now (read-only); one whose content is taller than the height it is drawn at is a
+ * problem. No browser: `unchecked` names the cards that could not be measured.
+ */
+async function clippedScreens(board: Parameters<typeof fitTargets>[0], slug: string): Promise<{ problems: { code: string; message: string; ids: string[] }[]; unchecked: string[]; skipped?: string }> {
+  const stale = fitTargets(board).filter((t) => t.storedKey !== t.key);
+  if (!stale.length) return { problems: [], unchecked: [] };
+  const m = await measureTargets(stale);
+  if (m.skipped) return { problems: [], unchecked: stale.map((t) => t.id), skipped: m.skipped };
+  const problems = stale.flatMap((t, i) => (m.heights[i] > t.current + 1
+    ? [{ code: 'clipped-screen', message: `${t.label} (${t.id}): content is ${m.heights[i] - t.current}px taller than the frame, clipped; run \`dreamcontext whiteboard design fit ${slug}\``, ids: [t.id] }]
+    : []));
+  return { problems, unchecked: [] };
+}
+
+/**
+ * A write's tail: tall screens, shots, problems, JSON. `libChange` is the change as other boards see it when
  * this board is their library (D8): the reach line, and with --shot every using board's affected
  * sections (one shot run per board, after every lock is released).
  */
+
 async function finishWrite(
   h: DesignCliHelpers, root: string, slug: string, change: DesignChange | { ids: string[] }, opts: ShotOpts,
   json: Record<string, unknown>, lines: string[], libChange?: DesignChange,
 ): Promise<void> {
+  const fit = await fitCards(h, root, slug, affectedSections(readWhiteboard(root, slug).board, change).ids);
   const { board } = readWhiteboard(root, slug);
   const reach = affectedSections(board, change);
   const shots = await shootSections(h, root, slug, reach.sections, opts);
@@ -262,11 +335,13 @@ async function finishWrite(
   if (opts.json) {
     console.log(JSON.stringify({
       ...json, affected: reach.ids, sections: reach.sections.map((s) => s.id), shots: [...shots.files, ...userShots.flatMap((u) => u.files)],
+      fits: fit.changes, ...(fit.skipped ? { fitSkipped: fit.skipped } : {}),
       ...(shots.skipped ? { shotSkipped: shots.skipped } : {}), ...(users.length ? { alsoReaches: users } : {}), problems,
     }, null, 2));
     return;
   }
   for (const l of lines) console.log(l);
+  for (const l of fitLines(fit)) console.log(`  ${l}`);
   console.log(chalk.dim(`  reaches ${reach.ids.length} card${reach.ids.length === 1 ? '' : 's'} in ${reach.sections.length} section${reach.sections.length === 1 ? '' : 's'}${reach.sections.length ? `: ${reach.sections.map((s) => s.title || s.id).join(', ')}` : ''}`));
   const line = reachLine(users);
   if (line) console.log(chalk.cyan(`  also reaches (library): ${line}`));
@@ -544,13 +619,14 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
   design.command('list <slug>')
     .description('The board\'s design: themes, masters by level (props, variants, states, uses, sections) and every problem')
     .option('--json', 'Machine-readable output')
-    .action(h.run((slug: string, opts: { json?: boolean }) => {
+    .action(h.run(async (slug: string, opts: { json?: boolean }) => {
       const root = ensureContextRoot();
       const { board } = readWhiteboard(root, slug);
       const marked = isDesignBoard(board.frontmatter);
       const d = designWithLibraries(root, board, slug);
       const usage = masterUsage(d, board);
-      const problems = designProblems(board, d);
+      const clipped = await clippedScreens(board, slug);
+      const problems = [...designProblems(board, d), ...clipped.problems];
       // "From libraries": each library this board reaches, its state and the masters drawn from it.
       const libUse = libraryUsage(d);
       const libraries = [...d.libraries.values()].map((L) => ({
@@ -577,6 +653,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         console.log(JSON.stringify({
           slug, design: marked, defaultTheme: d.defaultTheme, themes, ...(themeSource ? { themeSource, ownThemes } : {}), masters, libraries,
           usedBy: usedBy.boards, ...(usedBy.theme.length ? { themeUsedBy: usedBy.theme } : {}), instances: d.uses.length, problems, possibleDuplicates: dupes,
+          ...(clipped.unchecked.length ? { heightsUnchecked: clipped.unchecked, heightsSkipped: clipped.skipped } : {}),
         }, null, 2));
         return;
       }
@@ -629,6 +706,35 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         for (const l of duplicateLines(dupes)) console.log(l.startsWith('    ') ? chalk.dim(l) : `  - ${l}`);
         if (dupes.groups.length) console.log(chalk.dim('  A merge previews first (nothing is written without --apply); the merged masters are copied to an archive board.'));
       }
+      if (clipped.unchecked.length) {
+        console.log(chalk.yellow('⚠') + ` ${clipped.unchecked.length} screen card${clipped.unchecked.length === 1 ? '' : 's'} changed since their height was measured and could not be measured now (${clipped.skipped}); a clipped screen may be among them: run \`dreamcontext whiteboard design fit ${slug}\` where a browser is available`);
+      }
+    }));
+
+  // --- fit ---
+  design.command('fit <slug>')
+    .description('Make every scrolling screen and frame ONE tall frame: measure each screen/frame card\'s content in a browser, grow the ones taller than their device height (only items below a card in its own column move down), and return the ones that fit to device height')
+    .option('--shot', 'Photograph the sections of the cards that changed and print the PNG paths')
+    .option('--out <dir>', 'Where --shot writes')
+    .option('--json', 'Machine-readable output')
+    .action(h.run(async (slug: string, opts: ShotOpts) => {
+      h.assertBoardInScope(slug);
+      const root = ensureContextRoot();
+      assertMarked(readWhiteboard(root, slug).board, slug);
+      const fit = await fitCards(h, root, slug, null);
+      if (fit.skipped) throw new WhiteboardValidationError(`screen heights could not be measured: ${fit.skipped}`);
+      const changed = fit.changes.filter((c) => c.to !== c.from);
+      const { board } = readWhiteboard(root, slug);
+      const reach = affectedSections(board, { ids: changed.map((c) => c.id) });
+      const shots = await shootSections(h, root, slug, reach.sections, opts);
+      const total = fitTargets(board).length;
+      if (opts.json) {
+        console.log(JSON.stringify({ slug, screens: total, measured: fit.measured, fits: fit.changes, shots: shots.files, ...(shots.skipped ? { shotSkipped: shots.skipped } : {}) }, null, 2));
+        return;
+      }
+      for (const l of fitLines(fit)) console.log(l);
+      console.log(`${total} screen/frame card${total === 1 ? '' : 's'}: ${fit.measured} measured now, ${changed.length} changed height; none is clipped.`);
+      printShots(shots, opts);
     }));
 
   // --- show ---
