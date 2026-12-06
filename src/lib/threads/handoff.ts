@@ -294,7 +294,7 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
   for (const v of vaults) {
     const root = contextOf(v);
     const sup = await planTarget(`super:${v.name}`, post?.vault ?? null, home);
-    out.push({ target: `super:${v.name}`, kind: 'super', name: `Super Agent · ${v.name}`, project: v.name, group: 'super', available: sup.ok, ...(sup.ok ? {} : { reason: sup.line }) });
+    out.push({ target: `super:${v.name}`, kind: 'super', name: 'Super Agent', project: v.name, group: 'super', available: sup.ok, ...(sup.ok ? {} : { reason: sup.line }) });
     let team: ReturnType<typeof collectTeam> = [];
     try { team = collectTeam(root, home); } catch { team = []; }
     for (const m of team) {
@@ -323,6 +323,9 @@ export interface SayInput {
   text: string;
   files?: unknown;
   mentions?: unknown;
+  /** The chosen intent (`job` default, `fyi`): the plain reply's hand-off to a session post's author,
+   *  and every mention that names none of its own. Anything else is refused (400 invalid_args). */
+  intent?: unknown;
   via: Extract<OwnerTurnVia, 'composer' | 'phone'>;
   /** A phone request: every vault it touches must be exposed. */
   phone?: { exposed: readonly string[] };
@@ -350,14 +353,21 @@ function newOwnerMsgRef(): string {
   return s.slice(0, 6);
 }
 
-function cleanMentions(raw: unknown): SayMention[] | null {
+/** The body's `intent`: absent → `job`; `job` or `fyi`; anything else null (refused). */
+export function cleanIntent(raw: unknown): HandoffIntent | null {
+  if (raw === undefined || raw === null) return 'job';
+  return raw === 'job' || raw === 'fyi' ? raw : null;
+}
+
+function cleanMentions(raw: unknown, fallback: HandoffIntent = 'job'): SayMention[] | null {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) return null;
   const out: SayMention[] = [];
   for (const m of raw.slice(0, 32)) {
     if (!m || typeof m !== 'object') return null;
     const target = typeof (m as { target?: unknown }).target === 'string' ? (m as { target: string }).target.trim() : '';
-    const intent = (m as { intent?: unknown }).intent === 'fyi' ? 'fyi' : (m as { intent?: unknown }).intent === undefined || (m as { intent?: unknown }).intent === 'job' ? 'job' : null;
+    const own = (m as { intent?: unknown }).intent;
+    const intent: HandoffIntent | null = own === undefined || own === null ? fallback : own === 'job' || own === 'fyi' ? own : null;
     if (!target || !intent) return null;
     if (!out.some((x) => x.target === target)) out.push({ target, intent });
   }
@@ -420,12 +430,15 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   if (text.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
   const files = cleanFiles(input.files, where.root);
   if ('error' in files) return no(400, 'invalid_files', files.error);
-  const mentions = cleanMentions(input.mentions);
+  const intent = cleanIntent(input.intent);
+  if (!intent) return no(400, 'invalid_args', 'intent is job or fyi');
+  const mentions = cleanMentions(input.mentions, intent);
   if (!mentions) return no(400, 'invalid_args', 'mentions are [{target, intent: job|fyi}]');
   const isRun = where.source === 'run';
 
-  // A plain reply on a session post goes to its author as a job (C5); on a run post it resumes the run.
-  const wanted: SayMention[] = mentions.length ? mentions : isRun ? [] : [{ target: authorTargetOf(where.root, parsed.vault, parsed.author, home), intent: 'job' }];
+  // A plain reply on a session post goes to its author with the chosen intent (C5, default job); on
+  // a run post it resumes the run with his text as typed, whatever the intent.
+  const wanted: SayMention[] = mentions.length ? mentions : isRun ? [] : [{ target: authorTargetOf(where.root, parsed.vault, parsed.author, home), intent }];
   const plans: { m: SayMention; plan: TargetPlan }[] = [];
   for (const m of wanted) plans.push({ m, plan: await planTarget(m.target, parsed.vault, home) });
   // A phone reaches only exposed projects and no global agent: refused whole, before any write.
@@ -454,7 +467,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
     if (!reply) return no(409, 'reply_unavailable', 'this run cannot take a reply here');
     if (!reply.ok) return no(reply.status, reply.code, reply.message);
     writeLedger();
-    return okOut({ handoffs: [], reply: 'run' }, 202);
+    return okOut({ handoffs: [], reply: 'run', intent }, 202);
   }
 
   const handoffs = plans.map(({ m, plan }) => ({ id: newHandoffId(), m, plan }));

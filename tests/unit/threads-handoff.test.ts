@@ -18,8 +18,10 @@ import { join } from 'node:path';
 import { resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/super/store.js';
 import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
+import { createAgent } from '../../src/lib/agents/store.js';
+import { buildThreadsFeed } from '../../src/lib/threads/feed.js';
 import {
-  GLOBAL_HOME_REFUSAL, LONG_REPORT, _resetHandoffEvents, authorOfSuper, globalVaultFor, inGlobalHome, listThreadTargets, planTarget, sayToThread, threadPostVerb, threadReplyVerb,
+  GLOBAL_HOME_REFUSAL, LONG_REPORT, _resetHandoffEvents, authorOfSuper, cleanIntent, globalVaultFor, inGlobalHome, listThreadTargets, planTarget, sayToThread, threadPostVerb, threadReplyVerb,
 } from '../../src/lib/threads/handoff.js';
 
 const HOME = homedir();
@@ -164,6 +166,8 @@ describe('target resolution (C5)', () => {
     expect(phone.map((t) => t.target)).toContain('super:orchard');
     expect(phone.some((t) => t.project === 'lantern')).toBe(false);
     expect(phone.some((t) => t.kind === 'global')).toBe(false);
+    // The name is the agent's alone; the project rides `project` (the UI joins them once).
+    expect(desk.find((t) => t.target === 'super:orchard')).toMatchObject({ name: 'Super Agent', project: 'orchard' });
   });
 
   it('the post\'s author sits in the "This thread" group', async () => {
@@ -194,5 +198,59 @@ describe('say refusals before any write', () => {
     if (!post.ok) throw new Error(post.message);
     const out = await sayToThread({ ref: String(post.result.ref), text: 'hi', via: 'composer', mentions: 'super:orchard' });
     expect(out).toMatchObject({ ok: false, status: 400 });
+  });
+});
+
+describe('the chosen intent (say body)', () => {
+  it('absent means job; job and fyi pass; anything else is refused', () => {
+    expect(cleanIntent(undefined)).toBe('job');
+    expect(cleanIntent(null)).toBe('job');
+    expect(cleanIntent('job')).toBe('job');
+    expect(cleanIntent('fyi')).toBe('fyi');
+    for (const bad of ['FYI', '', 'later', 0, true, {}, []]) expect(cleanIntent(bad), JSON.stringify(bad)).toBeNull();
+  });
+
+  it('say refuses a bad intent with 400 invalid_args before any write', async () => {
+    vault('orchard', true);
+    register('orchard');
+    const c = { who: { vault: 'orchard', contextRoot: join(projects, 'orchard', '_dream_context') }, superId: 'main' as const, state: emptySuperState() };
+    const post = await threadPostVerb(c, { title: 'A plan' });
+    if (!post.ok) throw new Error(post.message);
+    const out = await sayToThread({ ref: String(post.result.ref), text: 'hi', via: 'composer', intent: 'urgent' });
+    expect(out).toMatchObject({ ok: false, status: 400, error: 'invalid_args' });
+  });
+});
+
+describe('members and global agents through the server (criteria 2, 5, 7)', () => {
+  it('a member and a global agent post through thread-post; the feed names each by its own kind', async () => {
+    const root = vault('orchard', true);
+    register('orchard');
+    createAgent(root, { slug: 'scout', title: 'Scout', prompt: 'You watch onboarding.' }, { approve: { now: new Date() } });
+    globalAgent('scribe');
+    const asMember = { who: { vault: 'orchard', contextRoot: root }, superId: 'm:scout' as never, state: emptySuperState() };
+    const asGlobal = { who: { vault: 'orchard', contextRoot: root }, superId: 'm:scribe' as never, state: emptySuperState() };
+    const m = await threadPostVerb(asMember, { title: 'Onboarding drop-off report' });
+    const g = await threadPostVerb(asGlobal, { title: 'Memory quality: 78%' });
+    expect(m.ok && String(m.result.ref)).toMatch(/^orchard:scout:/);
+    expect(g.ok && String(g.result.ref)).toMatch(/^orchard:scribe:/);
+    const posts = buildThreadsFeed({ home: HOME }).posts;
+    expect(posts.find((p) => p.title === 'Onboarding drop-off report')?.author).toMatchObject({ kind: 'member', slug: 'scout' });
+    expect(posts.find((p) => p.title === 'Memory quality: 78%')?.author).toMatchObject({ kind: 'global', slug: 'scribe' });
+  });
+
+  it('a plain reply on a member\'s own post is a job handed to that member\'s Super', async () => {
+    const root = vault('orchard', true);
+    register('orchard');
+    createAgent(root, { slug: 'scout', title: 'Scout', prompt: 'You watch onboarding.' }, { approve: { now: new Date() } });
+    const asMember = { who: { vault: 'orchard', contextRoot: root }, superId: 'm:scout' as never, state: emptySuperState() };
+    const post = await threadPostVerb(asMember, { title: 'Onboarding drop-off report' });
+    if (!post.ok) throw new Error(post.message);
+    const out = await sayToThread({ ref: String(post.result.ref), text: 'Check step 4 again', via: 'composer' });
+    expect(out.ok).toBe(true);
+    if (out.ok) {
+      const hs = out.result.handoffs as Array<{ target: string; state: string }>;
+      expect(hs).toHaveLength(1);
+      expect(hs[0]).toMatchObject({ target: 'member:orchard/scout', state: 'queued' });
+    }
   });
 });

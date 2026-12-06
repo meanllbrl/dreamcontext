@@ -31,6 +31,7 @@ import { APP_LINK_OPEN_EVENT, isProjectAppLink, parseAppLink } from '../../lib/a
 import type { ProjectRollup } from '../sleepy/agentStatus';
 import { ProjectInstance, type PendingAppLink, type PendingStartIntent } from '../../ProjectInstance';
 import { GlobalTeamInstance } from '../aiteam/GlobalTeamInstance';
+import { ThreadsInstance } from '../threads/ThreadsInstance';
 import { ProjectSwitcher } from '../search/ProjectSwitcher';
 import { markProjectSwitch } from '../../lib/projectSwitchPage';
 import { UpgradeRelaunchBanner } from './UpgradeRelaunchBanner';
@@ -1511,12 +1512,27 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const globalShownRef = useRef(false);
   globalShownRef.current = globalShown;
   const [globalNonce, setGlobalNonce] = useState(0);
+  /** The Threads window (plan threads, W2): the Global team window's pattern, cross-project and
+   *  never the `activeVault`; mounted at its first open and kept, in front while `threadsShown`.
+   *  The two windows exclude each other, and every move to a project brings that project back. */
+  const [threadsShown, setThreadsShownState] = useState(false);
+  const threadsShownRef = useRef(false);
+  threadsShownRef.current = threadsShown;
+  const [threadsNonce, setThreadsNonce] = useState(0);
   const openGlobalTeam = useCallback(() => {
     setFloatingOpen(false);
+    setThreadsShownState(false);
     setGlobalNonce((n) => n + 1);
     setGlobalShown(true);
   }, []);
   const leaveGlobalTeam = useCallback(() => setGlobalShown(false), []);
+  const openThreads = useCallback(() => {
+    setFloatingOpen(false);
+    setGlobalShown(false);
+    setThreadsNonce((n) => n + 1);
+    setThreadsShownState(true);
+  }, []);
+  const leaveThreads = useCallback(() => setThreadsShownState(false), []);
   /** "Üyeleri yönet" for a project not on screen: queued per project (like a drawer intent) and
    *  taken by that project's instance once it is mounted and active, never by a timer. */
   const [pendingManage, setPendingManage] = useState<Record<string, ManageMembersDetail & { nonce: number }>>({});
@@ -1533,10 +1549,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const manageMembers = useCallback((vault: string | null, opts?: ManageMembersDetail) => {
     // The Global team is its own window (plan ekip-penceresi-v2, C6), in front of every project.
     if (opts?.section === 'global') { openGlobalTeam(); return; }
-    // With the Global window in front, the project instance is not active yet: a direct request
-    // would reach the Global window's bridge. It waits in the queue for the project instead.
-    const fromGlobal = globalShownRef.current;
+    // With the Global or the Threads window in front, the project instance is not active yet (it
+    // detaches its listener while inactive): a direct request would be lost. It waits in the
+    // queue for the project instead.
+    const fromGlobal = globalShownRef.current || threadsShownRef.current;
     setGlobalShown(false);
+    setThreadsShownState(false);
     const target = vault ?? activeRef.current;
     if (!target) return;
     setFloatingOpen(false);
@@ -1758,12 +1776,14 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   );
   const goToPlace = useCallback((place: Place) => {
     setGlobalShown(false);
+    setThreadsShownState(false);
     stampInput();
     const id = recorder.move(targetOf(place));
     void queueDrawerIntent(place.vault, placeIntent(place), undefined, { prepare: true, moveId: id }).then((r) => settleMove(id, place.vault, r));
   }, [recorder, queueDrawerIntent, settleMove, stampInput]);
   const stepTo = useCallback((direction: -1 | 1) => {
     setGlobalShown(false);
+    setThreadsShownState(false);
     stampInput();
     let queued: { vault: string; nonce: number } | null = null;
     // The step first (it ends the previous move and walks on from it), the prepare after: a fast
@@ -1781,6 +1801,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const switchTo = useCallback((vault: string) => {
     if (!vault) return;
     setGlobalShown(false);
+    setThreadsShownState(false);
     // A move to the project on screen: nothing to land, a prepare elsewhere ends.
     if (vault === activeRef.current) { gate.cancel(); return; }
     stampInput();
@@ -1828,6 +1849,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     if (!target) return queueDrawerIntent(vault, intent);
     // A move to a place of a project: the Global team window steps back for it.
     setGlobalShown(false);
+    setThreadsShownState(false);
     stampInput();
     const id = recorder.move(target);
     // A row of the project a move is landing in (the accordion shows its rows at once): the press
@@ -2117,6 +2139,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
           {!glass && <TitleBar
             activeVault={activeVault}
             globalShown={globalShown}
+            threadsShown={threadsShown}
             rows={pickerRows}
             pickerOpen={pickerOpen}
             onNewProject={() => { setPickerOpen(false); setNewProjectOpen(true); }}
@@ -2162,6 +2185,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   shellNotice={notice}
                   onIntent={phoneIntent}
                   onReorder={reorder}
+                  onThreads={openThreads}
                 />
               </div>
             )}
@@ -2210,6 +2234,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                 onSwitchMember={switchMember}
                 onManage={manageMembers}
                 globalOn={globalShown}
+                onThreads={openThreads}
+                threadsOn={threadsShown}
                 {...(deviceShell ? { device: true } : {})}
                 {...(tunnel ? { foot: <PhoneDrawerFoot /> } : {})}
                 {...(deviceShell ? {} : {
@@ -2237,7 +2263,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   key={p.instanceId}
                   vault={p.vault}
                   instanceId={p.instanceId}
-                  isActive={p.vault === activeVault && !globalShown}
+                  isActive={p.vault === activeVault && !globalShown && !threadsShown}
                   sidebarCollapsed={sidebarCollapsed}
                   onToggleSidebar={toggleSidebar}
                   onRollup={handleRollup}
@@ -2261,6 +2287,9 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
               ))}
               {/* The Global team window (C6): desktop only, mounted from its first open on. */}
               {!deviceShell && globalNonce > 0 && <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />}
+              {/* The Threads window (plan threads, W2): mounted from its first open on; on a phone
+                  it covers the screen, one column at a time. */}
+              {threadsNonce > 0 && <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} />}
             </div>
           </div>
           {/* History across projects (D7): a pick reopens the chat in ITS OWN project. */}

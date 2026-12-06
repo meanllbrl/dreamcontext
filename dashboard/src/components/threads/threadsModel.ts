@@ -1,0 +1,639 @@
+/**
+ * Threads (plan threads, W2): the pure half of the window. Types mirrored from the server's
+ * `src/lib/threads/feed.ts` (the dashboard cannot import across the bundle boundary), and every
+ * decision the window draws from them: labels, the hand-off line, the day and New dividers, the
+ * mention tokens the chat Composer writes, the channel name rules. No React, no fetch: the tests
+ * drive these for real.
+ */
+
+import type { PeerMention } from '../../lib/agentComposer';
+import { mentionWords } from './threadsBody';
+
+// ─── Wire types (mirrors of src/lib/threads/feed.ts and src/lib/automations/types.ts) ────────
+
+export type ThreadEntryKind = 'system' | 'agent' | 'user';
+export type ThreadHandoffEvent = 'queued' | 'on-it' | 'answered' | 'refused';
+export type ThreadPostKind = 'report' | 'announcement' | 'needs-yes' | 'routine';
+export type ThreadPostPriority = 'normal' | 'priority';
+export type HandoffIntent = 'job' | 'fyi';
+
+export interface ThreadHandoff { id: string; target: string; intent: HandoffIntent }
+
+export interface ThreadEntry {
+  id: string;
+  runId: string;
+  kind: ThreadEntryKind;
+  event?: string;
+  at: string;
+  text: string;
+  files?: string[];
+  summary?: { key: string; value: string }[];
+  via: string;
+  title?: string;
+  priority?: ThreadPostPriority;
+  postKind?: ThreadPostKind;
+  channel?: string;
+  replyTo?: string;
+  handoff?: string;
+  handoffs?: ThreadHandoff[];
+}
+
+export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run';
+export interface FeedAuthor { kind: FeedAuthorKind; slug: string; name: string }
+export interface FeedHidden { hidden: true; line: string }
+
+export interface FeedReply {
+  hidden?: false;
+  ref: string;
+  project: string;
+  author: FeedAuthor;
+  id: string;
+  at: string;
+  text: string;
+  files?: string[];
+  handoff?: string;
+  entries: ThreadEntry[];
+}
+
+export type FeedHandedState = 'sent' | ThreadHandoffEvent;
+export interface FeedHanded {
+  hidden?: false;
+  id: string;
+  target: string;
+  intent: HandoffIntent;
+  at: string;
+  state: FeedHandedState;
+  line?: string;
+  stateAt?: string;
+  events: { event: ThreadHandoffEvent; at: string; line: string; id: string }[];
+}
+
+export interface FeedPost {
+  ref: string;
+  project: string;
+  author: FeedAuthor;
+  source: 'post' | 'run';
+  title: string;
+  body: string;
+  files?: string[];
+  priority: ThreadPostPriority;
+  postKind: ThreadPostKind | null;
+  channel: string | null;
+  channelArchived: boolean;
+  at: string;
+  unread: boolean;
+  replies: (FeedReply | FeedHidden)[];
+  handed: (FeedHanded | FeedHidden)[];
+  /** His own words and a run's later agent entries under the post (counted with replies). */
+  said?: { kind: 'owner' | 'agent'; at: string }[];
+  last: string;
+  lastId: string;
+  run?: { slug: string; runId: string };
+}
+
+export interface FeedResult { posts: FeedPost[]; failed: string[] }
+
+export interface ChannelSummary {
+  id: string;
+  name: string;
+  purpose: string;
+  archived: boolean;
+  /** When he opened it (ISO). Optional: a server from before it was sent. */
+  createdAt?: string;
+  unread: number;
+}
+export interface UnreadSummary { count: number; priority: boolean; channels: ChannelSummary[] }
+
+export interface ThreadDetail {
+  post: FeedPost;
+  entries: ThreadEntry[];
+  replies: (FeedReply | FeedHidden)[];
+  handed: (FeedHanded | FeedHidden)[];
+}
+
+export type TargetKind = 'super' | 'member' | 'global';
+export type TargetGroup = 'thread' | 'super' | 'team' | 'global';
+export interface ThreadTarget {
+  target: string;
+  kind: TargetKind;
+  name: string;
+  project: string | null;
+  group: TargetGroup;
+  available: boolean;
+  reason?: string;
+}
+
+export interface FeedFilterState {
+  unreadOnly: boolean;
+  priorityOnly: boolean;
+  /** An author filter (`_super`, a slug, a kind or `<kind>:<slug>`), or null. */
+  from: string | null;
+  /** A project (vault) name, or null. */
+  project: string | null;
+}
+
+export const EMPTY_FILTERS: FeedFilterState = { unreadOnly: false, priorityOnly: false, from: null, project: null };
+
+/** The channel column's selection: All, or a channel id. */
+export type ChannelSel = 'all' | string;
+
+// ─── Guards ─────────────────────────────────────────────────────────────────
+
+export function isHidden(x: FeedReply | FeedHanded | FeedHidden): x is FeedHidden {
+  return (x as FeedHidden).hidden === true;
+}
+
+// ─── Query strings ──────────────────────────────────────────────────────────
+
+/** `GET /threads?…` for a selection and filters (the client path, no `/api`). */
+export function feedPath(sel: ChannelSel, f: FeedFilterState): string {
+  const q = new URLSearchParams();
+  if (sel !== 'all') q.set('channel', sel);
+  if (f.unreadOnly) q.set('unread', '1');
+  if (f.priorityOnly) q.set('priority', '1');
+  if (f.project) q.set('project', f.project);
+  if (f.from) q.set('from', f.from);
+  const s = q.toString();
+  return s ? `/threads?${s}` : '/threads';
+}
+
+/** `GET /threads/:ref`: the ref is one path segment, encoded whole (it holds colons). */
+export function detailPath(ref: string): string {
+  return `/threads/${encodeURIComponent(ref)}`;
+}
+
+export function targetsPath(ref: string): string {
+  return `/threads/targets?ref=${encodeURIComponent(ref)}`;
+}
+
+// ─── Labels ─────────────────────────────────────────────────────────────────
+
+export type Translate = (key: string) => string;
+
+/** "Report", "Announcement", "Needs your yes", "Routine" (owner-facing, translated). */
+export function kindLabel(kind: ThreadPostKind | null, t: Translate): string | null {
+  if (!kind) return null;
+  return t(`threads.kind.${kind}`);
+}
+
+/** The author's "from" words beside the name: the project, "<project> team" for a member, and
+ *  "Global team" for a global agent (drawing 2). */
+export function authorFrom(author: FeedAuthor, project: string, t: Translate): string {
+  if (author.kind === 'global') return t('threads.from.global');
+  if (author.kind === 'member') return t('threads.from.team').replace('{project}', project);
+  return project;
+}
+
+/** A Threads author as a row's face and words: the Super Agent wears the gem, everyone else
+ *  initials on a stable tint. */
+export function rowAuthor(author: FeedAuthor, project: string, t: Translate): { name: string; gem: boolean; from: string; tint: number; initials: string } {
+  return { name: author.name, gem: author.kind === 'super', from: authorFrom(author, project, t), tint: tintSlot(author.name), initials: initials(author.name) };
+}
+
+/** One or two letters for an avatar with no photo. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '?';
+  if (words.length === 1) return words[0].slice(0, 1).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+}
+
+/** A stable avatar tint slot (0-7) for a name, so one agent keeps one colour everywhere. */
+export function tintSlot(name: string): number {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return h % 8;
+}
+
+// ─── Time ───────────────────────────────────────────────────────────────────
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+export function hhmm(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Local `YYYY-MM-DD` of an ISO stamp. */
+export function localDay(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** "Today", "Yesterday" or the date, for a day divider. */
+export function dayLabel(iso: string, now: Date, t: Translate, locale = 'en'): string {
+  const day = localDay(iso);
+  if (day === localDay(now.toISOString())) return t('threads.day.today');
+  const y = new Date(now.getTime());
+  y.setDate(y.getDate() - 1);
+  if (day === localDay(y.toISOString())) return t('threads.day.yesterday');
+  const d = new Date(iso);
+  try { return d.toLocaleDateString(locale, { day: 'numeric', month: 'long' }); } catch { return day; }
+}
+
+/** "3 December" for a channel's opening day, or null when the stamp is missing or unreadable. */
+export function openedOn(iso: string | undefined, locale = 'en'): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  try { return d.toLocaleDateString(locale, { day: 'numeric', month: 'long' }); } catch { return localDay(iso); }
+}
+
+/** "Last reply today at 14:31" / "yesterday at 19:12" / "on 3 December at 09:10". */
+export function lastReplyLabel(iso: string, now: Date, t: Translate, locale = 'en'): string {
+  const day = localDay(iso);
+  const y = new Date(now.getTime());
+  y.setDate(y.getDate() - 1);
+  const when = day === localDay(now.toISOString())
+    ? t('threads.when.today')
+    : day === localDay(y.toISOString())
+      ? t('threads.when.yesterday')
+      : (() => { try { return new Date(iso).toLocaleDateString(locale, { day: 'numeric', month: 'long' }); } catch { return day; } })();
+  return t('threads.lastReply').replace('{when}', when).replace('{time}', hhmm(iso));
+}
+
+// ─── The stream: oldest first, day dividers, the New line ───────────────────
+
+export type StreamItem =
+  | { kind: 'day'; key: string; label: string }
+  | { kind: 'new'; key: string }
+  | { kind: 'post'; key: string; post: FeedPost };
+
+/**
+ * The feed as Slack draws a channel: oldest at the top and newest at the bottom (format
+ * decision, 5 Dec), a day divider at each new day, and ONE red "New" line above the first unread
+ * post. The server answers newest first, so this reverses.
+ */
+export function streamItems(posts: readonly FeedPost[], now: Date, t: Translate, locale = 'en'): StreamItem[] {
+  const ordered = [...posts].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const out: StreamItem[] = [];
+  let lastDay = '';
+  let newDrawn = false;
+  for (const post of ordered) {
+    const day = localDay(post.at);
+    if (day !== lastDay) {
+      out.push({ kind: 'day', key: `day:${day}`, label: dayLabel(post.at, now, t, locale) });
+      lastDay = day;
+    }
+    if (post.unread && !newDrawn) {
+      out.push({ kind: 'new', key: 'new' });
+      newDrawn = true;
+    }
+    out.push({ kind: 'post', key: post.ref, post });
+  }
+  return out;
+}
+
+// ─── Replies under a post (the feed's footer) ───────────────────────────────
+
+export interface ReplyFoot { count: number; faces: string[]; lastAt: string | null }
+
+/** "N replies" with up to two faces and the last reply's time. A hidden line counts for nobody
+ *  (C2: never counted) and shows no face. */
+export function replyFoot(post: FeedPost, you = 'You'): ReplyFoot {
+  const shown = post.replies.filter((r): r is FeedReply => !isHidden(r));
+  // Every message under the post, the same set `threadsReplyCount` counts in the thread.
+  const msgs = [
+    ...shown.map((r) => ({ at: r.at, name: r.author.name })),
+    ...(post.said ?? []).map((x) => ({ at: x.at, name: x.kind === 'owner' ? you : post.author.name })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const faces: string[] = [];
+  for (const m of [...msgs].reverse()) {
+    if (!faces.includes(m.name)) faces.push(m.name);
+    if (faces.length === 2) break;
+  }
+  const lastAt = msgs.length ? msgs[msgs.length - 1].at : null;
+  return { count: msgs.length, faces, lastAt };
+}
+
+// ─── Hand-off line ──────────────────────────────────────────────────────────
+
+/** The display name of a target id, from the picker's rows when known. */
+export function targetName(target: string, targets: readonly ThreadTarget[] = []): string {
+  const hit = targets.find((x) => x.target === target);
+  if (hit) return hit.project && hit.kind !== 'global' ? `${hit.name} · ${hit.project}` : hit.name;
+  if (target.startsWith('super:')) return `Super Agent · ${target.slice(6)}`;
+  if (target.startsWith('member:')) {
+    const rest = target.slice(7);
+    const slash = rest.indexOf('/');
+    return slash < 0 ? rest : `${rest.slice(slash + 1)} · ${rest.slice(0, slash)}`;
+  }
+  if (target.startsWith('global:')) return target.slice(7);
+  return target;
+}
+
+/**
+ * "Handed to Super Agent · Tilki as a job · on it 14:02 · answered 14:20" (criterion 8). Each
+ * state event is one part with its own time; a refusal carries its line ("refused: Tilki's Super
+ * Agent is off").
+ */
+export function handedLine(h: FeedHanded, t: Translate, targets: readonly ThreadTarget[] = []): string {
+  const head = t(h.intent === 'fyi' ? 'threads.handed.fyi' : 'threads.handed.job').replace('{name}', targetName(h.target, targets));
+  const parts = [head];
+  for (const e of h.events) {
+    if (e.event === 'queued') continue;
+    if (e.event === 'refused') parts.push(e.line ? `${t('threads.handed.refused')}: ${e.line}` : t('threads.handed.refused'));
+    else parts.push(`${t(e.event === 'on-it' ? 'threads.handed.onIt' : 'threads.handed.answered')} ${hhmm(e.at)}`);
+  }
+  return parts.join(' · ');
+}
+
+// ─── Mentions (the chat Composer's `@` picker) ──────────────────────────────
+
+/** A picker row: the token the Composer writes into the draft (`@<token>`, no spaces), its
+ *  human words under it, and the target id it stands for. */
+export interface MentionRow {
+  token: string;
+  target: string;
+  label: string;
+  where: string;
+  available: boolean;
+  reason?: string;
+  kind: TargetKind;
+  name: string;
+  /** How a posted message draws this mention (drawing 3): "Super Agent · Tilki", "Doc". */
+  display: string;
+}
+
+/** Token-safe: the Composer's `@` token is everything up to whitespace. */
+function tokenPart(s: string): string {
+  return s.trim().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}._-]/gu, '');
+}
+
+/** The picker's order (format decision: no group headers): this thread, Super Agents, team
+ *  members, the global team. Stable inside a group. */
+const GROUP_ORDER: Record<TargetGroup, number> = { thread: 0, super: 1, team: 2, global: 3 };
+
+/**
+ * The targets as the Composer's mention rows, ordered, each with a unique token. A Super is
+ * `@SuperAgent-<project>`, a member `@<name>` (with `-<project>` only when two share a name), a
+ * global agent `@<name>`. `where` is the line under it: "Tilki's Super Agent · wakes even when
+ * Tilki is closed", "Release checks · dreamcontext team", "Global team, runs in <project>".
+ */
+export function mentionRows(targets: readonly ThreadTarget[], t: Translate): MentionRow[] {
+  const sorted = [...targets].sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group]);
+  const nameCount = new Map<string, number>();
+  for (const x of sorted) if (x.kind !== 'super') nameCount.set(tokenPart(x.name).toLowerCase(), (nameCount.get(tokenPart(x.name).toLowerCase()) ?? 0) + 1);
+  const used = new Set<string>();
+  const out: MentionRow[] = [];
+  for (const x of sorted) {
+    let token = x.kind === 'super'
+      ? `SuperAgent-${tokenPart(x.project ?? '')}`
+      : (nameCount.get(tokenPart(x.name).toLowerCase()) ?? 0) > 1 && x.project
+        ? `${tokenPart(x.name)}-${tokenPart(x.project)}`
+        : tokenPart(x.name);
+    if (!token) token = tokenPart(x.target);
+    let unique = token;
+    for (let i = 2; used.has(unique.toLowerCase()); i++) unique = `${token}${i}`;
+    used.add(unique.toLowerCase());
+    const where = !x.available && x.reason
+      ? x.reason
+      : x.kind === 'super'
+        ? t('threads.mention.superWhere').replace(/\{project\}/g, x.project ?? '')
+        : x.kind === 'global'
+          ? (x.project ? t('threads.mention.globalWhere').replace('{project}', x.project) : t('threads.from.global'))
+          : t('threads.from.team').replace('{project}', x.project ?? '');
+    const thread = x.group === 'thread' ? ` · ${t('threads.mention.inThread')}` : '';
+    out.push({ token: unique, target: x.target, label: x.name, where: `${where}${thread}`, available: x.available, ...(x.reason ? { reason: x.reason } : {}), kind: x.kind, name: x.name, display: x.kind === 'super' && x.project ? `${x.name} · ${x.project}` : x.name });
+  }
+  return out;
+}
+
+/** Every mention row named in `text` as `@<token>` outside code (case-insensitive, whole token),
+ *  in order, each target once. */
+export function mentionsIn(text: string, rows: readonly MentionRow[]): MentionRow[] {
+  const out: MentionRow[] = [];
+  for (const word of mentionWords(text)) {
+    const row = rows.find((r) => r.token.toLowerCase() === word.toLowerCase());
+    if (row && !out.some((o) => o.target === row.target)) out.push(row);
+  }
+  return out;
+}
+
+/**
+ * What `say` carries for a message: the mentions with the chosen intent, and why it must not go.
+ * `refused` is a named target that cannot take it; `unknown` is an `@word` that names no one
+ * here, or any `@word` at all while the targets are not loaded (`loaded` false). Either one
+ * stops the send and keeps the draft: a name that resolves to nobody must never fall through to
+ * the post's author as a plain reply.
+ */
+export function sayMentions(text: string, rows: readonly MentionRow[], intent: HandoffIntent, loaded = true):
+  { mentions: { target: string; intent: HandoffIntent }[]; refused: MentionRow | null; unknown?: string } {
+  const words = mentionWords(text);
+  const stray = words.find((w) => !loaded || !rows.some((r) => r.token.toLowerCase() === w.toLowerCase()));
+  if (stray !== undefined) return { mentions: [], refused: null, unknown: stray };
+  const named = mentionsIn(text, rows);
+  const refused = named.find((r) => !r.available) ?? null;
+  return { mentions: named.filter((r) => r.available).map((r) => ({ target: r.target, intent })), refused };
+}
+
+/**
+ * The intent the Send ▾ menu chose, bound to the MESSAGE it was chosen for (the draft as it stood
+ * at the press), never to "the next send": the Composer may hold the send for an upload, and a
+ * ref reset after the press would be read back as `job` by then. A press on an empty box binds
+ * nothing (there is no message), and a binding older than {@link PENDING_INTENT_MS} is dropped.
+ */
+export interface PendingIntent { intent: HandoffIntent; draft: string; at: number }
+export const PENDING_INTENT_MS = 60_000;
+
+export function bindIntent(intent: HandoffIntent, draft: string, now: number): PendingIntent | null {
+  const text = draft.trim();
+  return intent === 'job' || !text ? null : { intent, draft: text, at: now };
+}
+
+/** The intent a sent text carries: the bound one when this is the message it was bound to. */
+export function intentFor(text: string, pending: PendingIntent | null, now: number): HandoffIntent {
+  return pending && now - pending.at <= PENDING_INTENT_MS && text.includes(pending.draft) ? pending.intent : 'job';
+}
+
+/** The words for a refused `say`, by the route's error code (never its English). */
+export function sayErrorKey(err: unknown): string {
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+  const known: Record<string, string> = {
+    owner_page_only: 'threads.say.ownerOnly',
+    unknown_post: 'threads.say.notFound',
+    phone_unavailable: 'threads.say.phone',
+    body_too_long: 'threads.say.tooLong',
+    invalid_files: 'threads.say.files',
+    reply_unavailable: 'threads.say.noReply',
+    not_your_thread: 'threads.say.notYours',
+    global_home: 'threads.say.globalHome',
+  };
+  return known[code] ?? 'threads.say.failed';
+}
+
+// ─── Channels ───────────────────────────────────────────────────────────────
+
+export const CHANNEL_NAME_MAX = 40;
+export const CHANNEL_PURPOSE_MAX = 120;
+
+/** The C9 rules the dialog checks before the server does: one line, no control characters,
+ *  within the cap. Returns an i18n key or null. */
+export function channelNameError(name: string): string | null {
+  const v = name.trim();
+  if (!v) return 'threads.dialog.nameEmpty';
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(v)) return 'threads.dialog.nameControl';
+  if (v.length > CHANNEL_NAME_MAX) return 'threads.dialog.nameLong';
+  return null;
+}
+
+export function channelPurposeError(purpose: string): string | null {
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(purpose)) return 'threads.dialog.purposeControl';
+  if (purpose.trim().length > CHANNEL_PURPOSE_MAX) return 'threads.dialog.purposeLong';
+  return null;
+}
+
+/** A channel the owner sees typed: lower case, spaces as dashes (Slack's look); the server keeps
+ *  the name as given. */
+export function channelDisplay(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+/** The channel a post shows under, or null (All only): an unknown or archived id reads as none. */
+export function postChannel(post: FeedPost, channels: readonly ChannelSummary[]): ChannelSummary | null {
+  if (!post.channel) return null;
+  const c = channels.find((x) => x.id === post.channel);
+  return c && !c.archived ? c : null;
+}
+
+/** The All row's count and the Archived row's count. */
+export function columnCounts(summary: UnreadSummary | undefined): { all: number; archived: number } {
+  if (!summary) return { all: 0, archived: 0 };
+  return { all: summary.count, archived: summary.channels.filter((c) => c.archived).length };
+}
+
+/** The cached summary with a channel just created in it, so the window can open it on this very
+ *  render (the refetch that follows brings the server's own copy). Pure. */
+export function withCreatedChannel(summary: UnreadSummary | undefined, ch: { id: string; name: string; purpose: string; createdAt?: string }): UnreadSummary {
+  const row: ChannelSummary = { id: ch.id, name: ch.name, purpose: ch.purpose, archived: false, unread: 0, ...(ch.createdAt ? { createdAt: ch.createdAt } : {}) };
+  const base = summary ?? { count: 0, priority: false, channels: [] };
+  return { ...base, channels: [...base.channels.filter((c) => c.id !== ch.id), row] };
+}
+
+/** The selected channel went away: this window saw it in a summary before, and it is not in this
+ *  one. An id never seen (a channel just created, its summary still on the way) is not "gone". */
+export function selectionGone(sel: ChannelSel, channels: readonly ChannelSummary[], seen: ReadonlySet<string>): boolean {
+  return sel !== 'all' && seen.has(sel) && !channels.some((c) => c.id === sel);
+}
+
+/** A file card's two lines: the name and its type ("PDF", "HTML", "Markdown"…). */
+export function fileCard(path: string): { name: string; type: string } {
+  const name = path.split('/').filter(Boolean).pop() ?? path;
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  const known: Record<string, string> = { md: 'Markdown', html: 'HTML', htm: 'HTML', pdf: 'PDF', png: 'PNG', jpg: 'JPEG', jpeg: 'JPEG', csv: 'CSV', json: 'JSON', txt: 'Text', mp4: 'Video', mov: 'Video' };
+  return { name, type: known[ext] ?? (ext ? ext.toUpperCase() : 'File') };
+}
+
+/** The phone's stacked steps (390 px): the channel list, a feed, or one thread. */
+export type PhoneStep = 'channels' | 'feed' | 'thread';
+
+/** Where the phone's back button goes from a step; null = leave Threads. */
+export function phoneBack(step: PhoneStep): PhoneStep | null {
+  return step === 'thread' ? 'feed' : step === 'feed' ? 'channels' : null;
+}
+
+// ─── The drawer row ─────────────────────────────────────────────────────────
+
+/** What the drawer row shows (Decision 1, criterion 1): the unread count when there is one, and
+ *  the warning tint only while a Priority post is unread. */
+export function threadsRowState(summary: { count: number; priority: boolean } | null): { count: number | null; hot: boolean } {
+  if (!summary || summary.count <= 0) return { count: null, hot: false };
+  return { count: summary.count, hot: summary.priority };
+}
+
+/** What a screen reader hears for a count (never colour alone): "Threads, 4 unread, a Priority
+ *  post among them". The warning tint is the same fact, drawn. */
+export function threadsCountLabel(label: string, state: { count: number | null; hot: boolean }, t: Translate): string {
+  if (state.count === null) return label;
+  const n = t('threads.aria.unread').replace('{n}', String(state.count));
+  return state.hot ? `${label}, ${n}, ${t('threads.aria.priority')}` : `${label}, ${n}`;
+}
+
+// ─── Filters ────────────────────────────────────────────────────────────────
+
+/** The From ▾ and Project ▾ options, from the posts the feed holds. */
+export function filterOptions(posts: readonly FeedPost[]): { from: { id: string; label: string }[]; project: { id: string; label: string }[] } {
+  const from = new Map<string, string>();
+  const project = new Map<string, string>();
+  for (const p of posts) {
+    const id = `${p.author.kind}:${p.author.slug}`;
+    if (!from.has(id)) from.set(id, p.author.kind === 'super' ? `${p.author.name} · ${p.project}` : p.author.name);
+    if (!project.has(p.project)) project.set(p.project, p.project);
+  }
+  const sort = (m: Map<string, string>) => [...m.entries()].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
+  return { from: sort(from), project: sort(project) };
+}
+
+// ─── Channel writes ─────────────────────────────────────────────────────────
+
+/** The words for a refused channel write, by the route's error code (never its English): 409
+ *  `channel_exists` shows inline in the dialog. */
+export function channelErrorKey(err: unknown): string {
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+  if (code === 'channel_exists') return 'threads.dialog.exists';
+  if (code === 'not_found') return 'threads.dialog.notFound';
+  if (code === 'invalid') return 'threads.dialog.invalid';
+  if (code === 'owner_page_only') return 'threads.dialog.ownerOnly';
+  return 'threads.dialog.failed';
+}
+
+// ─── The picker rows as the Composer's mention shape ────────────────────────
+
+export function rowsAsPeerMentions(rows: readonly MentionRow[]): PeerMention[] {
+  return rows.map((r) => ({
+    vault: r.token,
+    agent: r.target,
+    whatItIs: r.where,
+    // Found by the agent's name as well as its token: "@doc" finds "Doc", "@til" a Tilki row.
+    aliases: [r.name, ...(r.kind === 'super' ? [r.where] : [])],
+  }));
+}
+
+// ─── A thread under its post ────────────────────────────────────────────────
+
+/** One line of a thread under its post, in time order. */
+export type ThreadsLine =
+  | { kind: 'owner'; key: string; at: string; text: string }
+  | { kind: 'agent'; key: string; at: string; text: string; files?: string[] }
+  | { kind: 'reply'; key: string; at: string; reply: FeedReply }
+  | { kind: 'handed'; key: string; at: string; handed: FeedHanded }
+  | { kind: 'hidden'; key: string; line: string };
+
+/**
+ * Everything under a post as one timeline: the owner's own words (`user` entries), a run's later
+ * agent entries, reply posts (each in its OWN author's name, C2), and the hand-off lines. A line
+ * from a project not on this phone is a muted, bodyless line at the end and never counts.
+ */
+export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
+  const timed: Exclude<ThreadsLine, { kind: 'hidden' }>[] = [];
+  const hidden: ThreadsLine[] = [];
+  const firstAgent = detail.entries.find((e) => e.kind === 'agent');
+  for (const e of detail.entries) {
+    if (e.kind === 'user' && e.text.trim()) timed.push({ kind: 'owner', key: e.id, at: e.at, text: e.text });
+    else if (e.kind === 'agent' && e !== firstAgent && detail.post.source === 'run') timed.push({ kind: 'agent', key: e.id, at: e.at, text: e.text, ...(e.files ? { files: e.files } : {}) });
+  }
+  detail.replies.forEach((r, i) => {
+    if (isHidden(r)) hidden.push({ kind: 'hidden', key: `hr${i}`, line: r.line });
+    else timed.push({ kind: 'reply', key: r.ref, at: r.at, reply: r });
+  });
+  detail.handed.forEach((h, i) => {
+    if (isHidden(h)) hidden.push({ kind: 'hidden', key: `hh${i}`, line: h.line });
+    else timed.push({ kind: 'handed', key: h.id, at: h.at, handed: h });
+  });
+  timed.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  // A hidden line says nothing about which or how many: the same words twice (an answer and its
+  // hand-off line) read as noise, so each distinct line shows once.
+  const once = hidden.filter((h, i) => h.kind === 'hidden' && hidden.findIndex((x) => x.kind === 'hidden' && x.line === h.line) === i);
+  return [...timed, ...once];
+}
+
+/** How many replies the "N replies" rule names: every message under the post, never a hand-off
+ *  line or a hidden one. */
+export function threadsReplyCount(lines: readonly ThreadsLine[]): number {
+  return lines.filter((l) => l.kind === 'owner' || l.kind === 'agent' || l.kind === 'reply').length;
+}

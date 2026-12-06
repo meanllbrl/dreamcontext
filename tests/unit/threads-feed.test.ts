@@ -3,11 +3,11 @@
  * newest first; replies joined by replyTo; unread per post; the phone view. Invented projects.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { buildThreadsFeed, PHONE_HIDDEN_LINE, readThreadDetail, unreadSummary } from '../../src/lib/threads/feed.js';
-import { appendPostEntry, appendThreadEntry } from '../../src/lib/automations/threads.js';
+import { appendPostEntry, appendThreadEntry, threadDayPath } from '../../src/lib/automations/threads.js';
 import { createAutomation } from '../../src/lib/automations/store.js';
 import { writeChannel } from '../../src/lib/threads/channels.js';
 import { markPostRead } from '../../src/lib/threads/read.js';
@@ -130,6 +130,8 @@ describe('unread (C7)', () => {
     expect(sum.count).toBe(2);
     expect(sum.priority).toBe(true);
     expect(sum.channels).toEqual([expect.objectContaining({ id: 'engineering', unread: 1, archived: false })]);
+    // The channel's opening date rides with it, an ISO stamp ("You opened this channel on …").
+    expect(Number.isNaN(Date.parse(sum.channels[0].createdAt))).toBe(false);
     const ref = refOf(ORBIT, '_super', p1.runId);
     markPostRead(ref, readThreadDetail(ref, { home })!.post.lastId, home);
     sum = unreadSummary({ home });
@@ -231,3 +233,54 @@ describe('readThreadDetail', () => {
     expect(readThreadDetail('nonsense', { home })).toBeNull();
   });
 });
+
+describe('run posts live as long as session posts (C2, C6)', () => {
+  const DAY = 24 * 60;
+
+  function oldRun(slug: string, daysAgo: number): { runId: string; first: ReturnType<typeof appendThreadEntry> } {
+    const fired = at(daysAgo * DAY);
+    const runId = fired.toISOString();
+    appendThreadEntry(orbit, slug, { runId, kind: 'system', event: 'started', text: '', via: 'runner', now: fired });
+    const first = appendThreadEntry(orbit, slug, { runId, kind: 'agent', text: 'Monthly numbers', via: 'cli', title: 'Monthly report', channel: 'engineering', now: new Date(fired.getTime() + 1) });
+    return { runId, first };
+  }
+
+  it('a 30-day-old run post stays in All and its channel, seeded read; an answer under it raises it', () => {
+    createAutomation(orbit, { slug: 'month-close', title: 'Month close', days: 'daily', at: '09:00', prompt: 'x' });
+    writeChannel('create', { name: 'Engineering' }, home);
+    const { runId } = oldRun('month-close', 30);
+    const ref = refOf(ORBIT, 'month-close', runId);
+    let feed = buildThreadsFeed({ home }).posts;
+    expect(feed.map((p) => p.ref)).toEqual([ref]);
+    expect(feed[0]).toMatchObject({ title: 'Monthly report', channel: 'engineering', unread: false });
+    expect(buildThreadsFeed({ home, filters: { channel: 'engineering' } }).posts.map((p) => p.ref)).toEqual([ref]);
+    expect(readThreadDetail(ref, { home })).not.toBeNull();
+    appendPostEntry(lumen, '_super', { replyTo: ref, text: 'Checked the numbers', now: at(1), home });
+    feed = buildThreadsFeed({ home }).posts;
+    expect(feed[0].replies).toHaveLength(1);
+    expect(feed[0].unread).toBe(true);
+  });
+
+  it('a run resumed after day 15 is the same post, its first agent entry, never his reply', () => {
+    createAutomation(orbit, { slug: 'month-close', title: 'Month close', days: 'daily', at: '09:00', prompt: 'x' });
+    const { runId, first } = oldRun('month-close', 20);
+    appendThreadEntry(orbit, 'month-close', { runId, kind: 'user', text: 'Why is March down?', via: 'dashboard', now: at(2 * 60) });
+    appendThreadEntry(orbit, 'month-close', { runId, kind: 'agent', text: 'A refund batch.', via: 'cli', now: at(60) });
+    const ref = refOf(ORBIT, 'month-close', runId);
+    let [post] = buildThreadsFeed({ home }).posts;
+    expect(post).toMatchObject({ ref, title: 'Monthly report', body: 'Monthly numbers', at: first.at });
+    // His question and the run's later answer are the messages under it (the feed's reply count).
+    expect(post.said.map((x) => x.kind)).toEqual(['owner', 'agent']);
+
+    // The first day file is gone (pruned or never synced here): still the same post, from the
+    // first surviving agent entry, not from the owner's reply.
+    const dayOne = threadDayPath(orbit, 'month-close', new Date(runId));
+    expect(existsSync(dayOne)).toBe(true);
+    rmSync(dayOne);
+    [post] = buildThreadsFeed({ home }).posts;
+    expect(post.ref).toBe(ref);
+    expect(post.body).toBe('A refund batch.');
+    expect(post.body).not.toBe('Why is March down?');
+  });
+});
+

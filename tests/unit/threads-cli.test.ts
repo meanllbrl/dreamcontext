@@ -278,6 +278,13 @@ describe('automations post --title --kind --channel', () => {
     expect(entries[1].title).toBeUndefined();
   });
 
+  it('a follow-up is never refused for a --title or --kind it would drop anyway', async () => {
+    await run(['automations', 'post', 'digest', 'first', '--run', RUN_ID, '--title', 'Lumen digest']);
+    const r = await run(['automations', 'post', 'digest', 'second', '--run', RUN_ID, '--title', 'a'.repeat(141), '--kind', 'gossip']);
+    expect(r.code).toBe(0);
+    expect(agentEntries()).toHaveLength(2);
+  });
+
   it('refuses an unknown --kind and an over-long --title, writing nothing', async () => {
     const bad = await run(['automations', 'post', 'digest', 'x', '--run', RUN_ID, '--kind', 'gossip']);
     expect(bad.code).toBe(1);

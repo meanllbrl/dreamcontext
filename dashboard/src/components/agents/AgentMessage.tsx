@@ -788,3 +788,7 @@ export function AgentMessage({
     </article>
   );
 }
+
+// ─── Threads (plan threads, W2) ─────────────────────────────────────────────────────────────
+// The Threads row moved to `components/threads/ThreadMessage.tsx`; the old export stays.
+export { ThreadPostMessage, type ThreadRowAuthor } from '../threads/ThreadMessage';

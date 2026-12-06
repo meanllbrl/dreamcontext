@@ -25,7 +25,7 @@ import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { appendPostEntry, appendThreadEntry } from '../../src/lib/automations/threads.js';
 import { readOwnerTurns } from '../../src/lib/owner-words.js';
-import { markPostRead } from '../../src/lib/threads/read.js';
+import { markPostRead, postReadMark } from '../../src/lib/threads/read.js';
 import { _resetHandoffEvents } from '../../src/lib/threads/handoff.js';
 import { THREADS_HANDLERS, handleThreadsChannels, handleThreadsSay } from '../../src/server/routes/threads.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
@@ -238,6 +238,50 @@ describe('say → thread-job (C5)', () => {
     expect(job?.text).toContain('An answer from another project');
   });
 
+  it('the chosen intent reaches the plain reply\'s hand-off (fyi), and job stays the default', async () => {
+    const ref = post(alpha, 'orchard', 'Brand colours');
+    const r = res();
+    await THREADS_HANDLERS.say(deskReq(OWNER), r, { ref, text: 'Just so you know: teal is out.', intent: 'fyi' }, {});
+    expect(r.status).toBe(202);
+    const jobs = (await readSuperState(alpha)).queue.filter((q) => q.kind === 'thread-job');
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!.thread).toMatchObject({ ref, intent: 'fyi' });
+  });
+
+  it('a mention without its own intent takes the body\'s intent', async () => {
+    const ref = post(alpha, 'orchard', 'Hiring plan');
+    const r = res();
+    await THREADS_HANDLERS.say(deskReq(OWNER), r, { ref, text: 'For your notes.', intent: 'fyi', mentions: [{ target: 'super:lantern' }] }, {});
+    expect(r.status).toBe(202);
+    expect((await readSuperState(beta)).queue.find((q) => q.kind === 'thread-job')?.thread).toMatchObject({ ref, intent: 'fyi' });
+  });
+
+  it('an intent that is not job or fyi is 400 and nothing is queued, written or ledgered', async () => {
+    const ref = post(alpha, 'orchard', 'Roadmap');
+    for (const intent of ['maybe', 1, true, '', 'JOB']) {
+      const r = res();
+      await THREADS_HANDLERS.say(deskReq(OWNER), r, { ref, text: 'Strict please', intent }, {});
+      expect(r.status, String(intent)).toBe(400);
+      expect(r.json.error).toBe('invalid_args');
+    }
+    expect((await readSuperState(alpha)).queue.some((q) => q.kind === 'thread-job')).toBe(false);
+    expect(readOwnerTurns({ home: HOME }).some((t) => t.own === 'Strict please')).toBe(false);
+  });
+
+  it('fyi on a legacy run post still resumes the run with his text as typed', async () => {
+    const runId = new Date(Date.now() - 60_000).toISOString();
+    appendThreadEntry(alpha, 'digest', { runId, kind: 'agent', text: 'Morning digest', via: 'cli' });
+    const ref = `orchard:digest:${runId}`;
+    const seen: Array<{ slug: string; runId: string; text: string }> = [];
+    const r = res();
+    await THREADS_HANDLERS.say(deskReq(OWNER), r, { ref, text: 'Nice, noted.', intent: 'fyi' }, {
+      replyToRun: (_root, input) => { seen.push(input); return { ok: true, status: 200, body: {} }; },
+    });
+    expect(r.status).toBe(202);
+    expect(r.json).toMatchObject({ handoffs: [], reply: 'run', intent: 'fyi' });
+    expect(seen).toEqual([{ slug: 'digest', runId, text: 'Nice, noted.' }]);
+  });
+
   it('a refused run reply leaves no line in the owner ledger', async () => {
     const runId = new Date(Date.now() - 60_000).toISOString();
     appendThreadEntry(alpha, 'digest', { runId, kind: 'agent', text: 'Morning digest', via: 'cli' });
@@ -265,5 +309,32 @@ describe('say → thread-job (C5)', () => {
     expect(handoffs.find((h) => h.target === 'super:orchard')).toMatchObject({ state: 'refused', line: "orchard's Super Agent is off" });
     const s = await readSuperState(beta);
     expect(s.queue.find((q) => q.kind === 'thread-job')?.thread).toMatchObject({ ref, intent: 'fyi' });
+  });
+});
+
+describe('read marks (C6, lastId)', () => {
+  it('marks up to the client\'s lastId, never past the newest entry, and refuses a malformed one', async () => {
+    const ref = post(alpha, 'orchard', 'Read me');
+    const d = res();
+    await THREADS_HANDLERS.detail(deskReq(OWNER), d, ref);
+    const firstId = (d.json.entries as Array<{ id: string }>)[0]!.id;
+    // An answer lands after the client fetched the detail.
+    appendPostEntry(beta, '_super', { role: 'agent', text: 'A late answer', replyTo: ref });
+
+    const r = res();
+    await THREADS_HANDLERS.read(deskReq(OWNER), r, { ref, lastId: firstId });
+    expect(r.status).toBe(200);
+    expect(r.json.read).toBe(firstId);
+    expect(postReadMark(ref)).toBe(firstId);
+
+    const ahead = res();
+    await THREADS_HANDLERS.read(deskReq(OWNER), ahead, { ref, lastId: 'zzzzzzzzz_zzzzzz' });
+    expect(ahead.status).toBe(200);
+    expect(ahead.json.read).not.toBe('zzzzzzzzz_zzzzzz');
+    expect(String(ahead.json.read) > firstId).toBe(true);
+
+    const bad = res();
+    await THREADS_HANDLERS.read(deskReq(OWNER), bad, { ref, lastId: '../etc' });
+    expect(bad.status).toBe(400);
   });
 });

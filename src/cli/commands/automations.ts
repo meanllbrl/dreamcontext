@@ -1834,15 +1834,20 @@ export function registerAutomationsCommand(program: Command): void {
         }
         // Threads (plan threads, C3): --title/--kind/--channel ride the run's FIRST agent entry,
         // which is what the feed reads as the post. Refused before anything is written.
-        const threadFields = threadsPostFields(opts);
+        // A follow-up drops these fields anyway, so only the first agent entry can be refused
+        // for a bad --title or --kind.
+        const wantsThreadFields = opts.title !== undefined || opts.kind !== undefined
+          || (opts.channel !== undefined && opts.channel.trim() !== '');
+        const firstAgentEntry = wantsThreadFields
+          && !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
+        const threadFields: ReturnType<typeof threadsPostFields> = firstAgentEntry
+          ? threadsPostFields(opts)
+          : { fields: {} };
         if ('error' in threadFields) {
           error(threadFields.error);
           process.exitCode = 1;
           return;
         }
-        const wantsThreadFields = Object.keys(threadFields.fields).length > 0 || threadFields.notice !== undefined;
-        const firstAgentEntry = wantsThreadFields
-          && !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
         // A post from the run's own child is stamped with the run's key (plan Y3, AA3): only the
         // parent runner, which minted the key, can verify it; nothing else forwards.
         const stampKey = process.env[RUN_POST_STAMP_ENV];

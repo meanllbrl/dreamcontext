@@ -52,8 +52,9 @@ import { allPostReadMarks, isPostUnread } from './read.js';
  */
 
 export const PHONE_HIDDEN_LINE = 'An answer from a project not on this phone';
-/** Legacy run posts are read from this many recent days (older ones are seeded read, C6). */
-const LEGACY_WINDOW_DAYS = 15;
+/** A thread the owner opened has his message as its first entry, written when its run id was
+ *  minted; a run whose first entries were pruned can also start with his later reply, days after. */
+const OWNER_OPENED_SLACK_MS = 10 * 60 * 1000;
 
 export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run';
 
@@ -101,6 +102,11 @@ export interface FeedHanded {
   events: { event: ThreadHandoffEvent; at: string; line: string; id: string }[];
 }
 
+export interface FeedSaid {
+  kind: 'owner' | 'agent';
+  at: string;
+}
+
 export interface FeedPost {
   ref: string;
   project: string;
@@ -119,6 +125,9 @@ export interface FeedPost {
   unread: boolean;
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
+  /** The messages under the post that are not reply posts: his own words, and a run's later
+   *  agent entries. The feed counts them with `replies` so its "N replies" matches the thread. */
+  said: FeedSaid[];
   /** The newest visible activity (post, reply, hand-off line, his text): time and entry id. */
   last: string;
   lastId: string;
@@ -141,7 +150,7 @@ export interface FeedOptions {
   phone?: { exposed: readonly string[] };
   filters?: FeedFilters;
   home?: string;
-  /** Tests: the clock for the legacy seeding and window. */
+  /** Tests: the clock for the legacy seeding (C6). */
   now?: Date;
 }
 
@@ -154,14 +163,13 @@ export interface FeedResult {
 // ─── Raw reading ─────────────────────────────────────────────────────────────
 
 /** One folder's day files, through the vault-read guard, de-duplicated and sorted by id. */
-function readFolder(base: string, relDir: string, fromDay?: string): ThreadEntry[] {
+function readFolder(base: string, relDir: string): ThreadEntry[] {
   let names: string[];
   try {
     names = readdirSync(join(base, relDir)).filter(isThreadDayFile).sort();
   } catch {
     return [];
   }
-  if (fromDay) names = names.filter((n) => n.slice(0, 10) >= fromDay);
   const byId = new Map<string, ThreadEntry>();
   for (const name of names) {
     const abs = safeVaultPath(base, join(relDir, name));
@@ -196,10 +204,6 @@ function groupByRun(entries: readonly ThreadEntry[]): Map<string, ThreadEntry[]>
   return out;
 }
 
-function dayStamp(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 // ─── One vault ───────────────────────────────────────────────────────────────
 
@@ -230,7 +234,7 @@ function isDir(p: string): boolean {
 }
 
 /** Throws when the vault itself cannot be read (the caller reports it in `failed`). */
-function scanVault(v: Vault, home: string, nowMs: number): VaultScan {
+function scanVault(v: Vault, home: string): VaultScan {
   const root = join(v.path, '_dream_context');
   if (!isDir(v.path) || !isDir(root)) throw new Error(`${v.name}: not readable`);
   const records: RawRecord[] = [];
@@ -262,18 +266,19 @@ function scanVault(v: Vault, home: string, nowMs: number): VaultScan {
     }
   }
 
-  // Legacy run posts, from the recent window only.
+  // Legacy run posts: every retained day file, like session posts (they live until the 90-day
+  // prune; C6 seeds the older ones read, it never hides them). Day files go through the shared
+  // file cache, so a repeat pass re-parses only what changed.
   const slugs = new Set<string>();
   try { for (const m of listAutomations(root, home)) slugs.add(m.slug); } catch { /* none */ }
   for (const s of globalsHere) slugs.add(s);
-  const fromDay = dayStamp(nowMs - LEGACY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   for (const slug of slugs) {
     const abs = isGlobalAgentHere(root, slug, home)
       ? join(globalProjectDir(slug, dirname(root), home), 'threads', slug)
       : join(root, 'automations', 'threads', slug);
     const where = guardedDir(root, abs, home);
     if (!where) continue;
-    for (const [runId, entries] of groupByRun(readFolder(where.base, where.rel, fromDay))) {
+    for (const [runId, entries] of groupByRun(readFolder(where.base, where.rel))) {
       runs.push({ vault: v.name, root, slug, runId, entries });
     }
   }
@@ -365,6 +370,17 @@ export function isNewsEntry(e: ThreadEntry): boolean {
   return !!e.event && RUN_NEWS_EVENTS.has(e.event);
 }
 
+/** Did the owner open this thread (his message is its first entry, written as the run id was
+ *  minted)? A run whose earlier entries were pruned may start with his LATER reply: not opened by
+ *  him, still the agent's post. An unreadable stamp reads as opened (fail toward not a post). */
+function ownerOpened(first: ThreadEntry, runId: string): boolean {
+  if (first.kind !== 'user') return false;
+  const minted = Date.parse(runId);
+  const said = Date.parse(first.at);
+  if (!Number.isFinite(minted) || !Number.isFinite(said)) return true;
+  return Math.abs(said - minted) <= OWNER_OPENED_SLACK_MS;
+}
+
 function maxEntry(list: readonly ThreadEntry[]): ThreadEntry | null {
   let best: ThreadEntry | null = null;
   for (const e of list) if (!best || e.id > best.id) best = e;
@@ -451,6 +467,9 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         unread: false,
         replies,
         handed,
+        said: b.own
+          .filter((e) => (e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent' && e !== b.first))
+          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at })),
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),
@@ -486,7 +505,9 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
   for (const run of runs) {
     if (!visible(run.vault)) continue;
     const ordered = [...run.entries].sort(byIdAsc);
-    if (ordered.length === 0 || ordered[0].kind === 'user') continue; // a thread the owner opened
+    if (ordered.length === 0 || ownerOpened(ordered[0], run.runId)) continue;
+    // The post is the run's first agent post that survives, never his reply (a run resumed after
+    // its first day file was pruned starts with his later text).
     const first = ordered.find((e) => e.kind === 'agent' && e.via === 'cli');
     if (!first) continue; // a silent run
     let isJob = jobReaders.get(run.root);
@@ -530,7 +551,7 @@ function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
     // A phone still reads the other vaults: a reply written there under an exposed post must show
     // as a hidden line, which it cannot be unless it is read. Only exposed vaults can fail on it.
     try {
-      scans.push(scanVault(v, home, nowMs));
+      scans.push(scanVault(v, home));
     } catch {
       if (!exposed || exposed.has(v.name)) failed.push(v.name);
     }
@@ -561,7 +582,8 @@ export interface UnreadSummary {
   count: number;
   /** A Priority post is unread (the drawer row turns warning-tinted). */
   priority: boolean;
-  channels: { id: string; name: string; purpose: string; archived: boolean; unread: number }[];
+  /** `createdAt`: when he opened the channel (ISO), for "You opened this channel on …". */
+  channels: { id: string; name: string; purpose: string; archived: boolean; createdAt: string; unread: number }[];
 }
 
 /** `GET /api/threads/unread`: the drawer count, the Priority tint and each channel's count, all
@@ -578,6 +600,7 @@ export function unreadSummary(opts: Omit<FeedOptions, 'filters'> = {}): UnreadSu
       name: c.name,
       purpose: c.purpose,
       archived: c.archived,
+      createdAt: c.createdAt,
       unread: unread.filter((p) => p.channel === c.id).length,
     })),
   };

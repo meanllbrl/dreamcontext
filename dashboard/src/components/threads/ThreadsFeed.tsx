@@ -1,0 +1,134 @@
+import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useI18n } from '../../context/I18nContext';
+import { ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
+import {
+  channelDisplay, fileCard, hhmm, initials, kindLabel, lastReplyLabel, postChannel, replyFoot, rowAuthor,
+  streamItems, tintSlot, type ChannelSummary, type FeedAuthor, type FeedPost,
+} from './threadsModel';
+
+/** A Threads author as a row's face and words (pure). */
+export function threadRowAuthor(author: FeedAuthor, project: string, t: (k: string) => string): ThreadRowAuthor {
+  return rowAuthor(author, project, t);
+}
+
+/** A post's footer: "Priority · Needs your yes · #engineering", then the replies line. */
+export function PostFooter({ post, channels, onOpen }: { post: FeedPost; channels: readonly ChannelSummary[]; onOpen(): void }) {
+  const { t, locale } = useI18n();
+  const kind = kindLabel(post.postKind, t);
+  const channel = postChannel(post, channels);
+  const foot = replyFoot(post, t('threads.you'));
+  const parts: ReactNode[] = [];
+  if (post.priority === 'priority') parts.push(<span key="p" className="th-pri" data-testid="threads-post-priority">{t('threads.priority')}</span>);
+  if (kind) parts.push(<span key="k">{kind}</span>);
+  if (channel) parts.push(<span key="c">#{channelDisplay(channel.name)}</span>);
+  return (
+    <>
+      {parts.length > 0 && (
+        <div className="th-ctx" data-testid="threads-post-ctx">
+          {parts.map((p, i) => <Fragment key={i}>{i > 0 && <span aria-hidden="true">·</span>}{p}</Fragment>)}
+        </div>
+      )}
+      {foot.count > 0 && (
+        <button type="button" className="th-rep" onClick={onOpen} data-testid="threads-post-replies">
+          {foot.faces.map((f) => <span key={f} className={`th-av th-av--xs th-tint-${tintSlot(f)}`} aria-hidden="true">{initials(f)}</span>)}
+          <span className="th-rep-n">{t(foot.count === 1 ? 'threads.replies.one' : 'threads.replies.many').replace('{n}', String(foot.count))}</span>
+          {foot.lastAt && <span className="th-rep-l">{lastReplyLabel(foot.lastAt, new Date(), t, locale)}</span>}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** How close to the bottom still counts as "at the bottom" (a row's worth of slack). */
+const AT_BOTTOM_PX = 48;
+
+/**
+ * The Threads feed (plan threads, W2; drawings 2 and 3): oldest at the top, newest at the bottom
+ * (format decision), a day divider per day, one red "New" line above the first unread post, the
+ * channel intro above the first post, and the standing note at the bottom ("Agents post here…").
+ *
+ * Every state is drawn: loading; the whole request failed (its own line with Retry, never the
+ * empty words); one project could not be read (a line with Retry, the others still show,
+ * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
+ * there: reading older posts, he stays where he is.
+ */
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty }: {
+  posts: readonly FeedPost[];
+  channels: readonly ChannelSummary[];
+  selectedRef: string | null;
+  onOpen(ref: string): void;
+  failed: readonly string[];
+  onRetry(): void;
+  loading: boolean;
+  /** The feed request itself failed (server down, a 500, the tunnel dropped). */
+  error?: boolean;
+  intro?: ReactNode;
+  empty: string;
+}) {
+  const { t, locale } = useI18n();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const items = useMemo(() => streamItems(posts, new Date(), t, locale), [posts, t, locale]);
+  // Was the view at the bottom before this render's posts landed? Read on every scroll, so the
+  // answer is the owner's, not the new content's.
+  const atBottom = useRef(true);
+  const filled = useRef(false);
+  const lastRef = posts.reduce<string>((m, p) => (p.at > m ? p.at : m), '');
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !lastRef) return;
+    if (!filled.current || atBottom.current) el.scrollTop = el.scrollHeight;
+    filled.current = true;
+  }, [lastRef]);
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX;
+  };
+  return (
+    <div className="th-main-body">
+      <div className="th-stream" ref={scrollRef} onScroll={onScroll} data-testid="threads-feed">
+        <div className="th-stream-inner">
+          {error && (
+            <div className="th-failed" role="alert" data-testid="threads-feed-error">
+              <span>{t('threads.feed.failed')}</span>
+              <span aria-hidden="true">·</span>
+              <button type="button" className="th-link" onClick={onRetry} data-testid="threads-feed-error-retry">{t('threads.retry')}</button>
+            </div>
+          )}
+          {failed.map((v) => (
+            <div key={v} className="th-failed" role="status" data-testid="threads-failed">
+              <span>{t('threads.failed').replace('{project}', v)}</span>
+              <span aria-hidden="true">·</span>
+              <button type="button" className="th-link" onClick={onRetry} data-testid="threads-failed-retry">{t('threads.retry')}</button>
+            </div>
+          ))}
+          {intro}
+          {loading && posts.length === 0 && <p className="th-empty" role="status">{t('threads.loading')}</p>}
+          {!loading && !error && posts.length === 0 && <p className="th-empty" data-testid="threads-feed-empty">{empty}</p>}
+          {items.map((it) => {
+            if (it.kind === 'day') return <div key={it.key} className="th-day"><span>{it.label}</span></div>;
+            if (it.kind === 'new') return <div key={it.key} className="th-new" data-testid="threads-new-line"><span>{t('threads.new')}</span></div>;
+            const post = it.post;
+            const files = (post.files ?? []).map((path) => ({ path, ...fileCard(path) }));
+            return (
+              <ThreadPostMessage
+                key={it.key}
+                testId="threads-post"
+                author={threadRowAuthor(post.author, post.project, t)}
+                at={hhmm(post.at)}
+                title={post.title}
+                body={post.body}
+                files={files}
+                priority={post.priority === 'priority'}
+                unread={post.unread}
+                selected={post.ref === selectedRef}
+                onOpen={() => onOpen(post.ref)}
+                footer={<PostFooter post={post} channels={channels} onOpen={() => onOpen(post.ref)} />}
+              />
+            );
+          })}
+        </div>
+      </div>
+      <div className="th-bar" data-testid="threads-feed-note"><b>{t('threads.note.lead')}</b> {t('threads.note.rest')}</div>
+    </div>
+  );
+}

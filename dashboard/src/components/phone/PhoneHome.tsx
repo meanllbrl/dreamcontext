@@ -18,6 +18,9 @@ import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
 import { PhoneApps } from './PhoneApps';
 import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
+import { ThreadsBell, threadsRowState } from '../layout/newshell/ThreadsRow';
+import { useThreadsUnread } from '../../hooks/useThreads';
+import { threadsCountLabel } from '../threads/threadsModel';
 import './phoneHome.css';
 
 /** The strip's `All` key (a project is never named this: project names are folder names). */
@@ -62,7 +65,7 @@ export function rowIntent(r: PhoneRow): DrawerIntent {
  * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
  * and the pen's last project.
  */
-export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, now: nowProp }: {
+export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, now: nowProp }: {
   chats: DeviceChats;
   live: LiveChatsWire | undefined;
   projects: readonly string[];
@@ -76,6 +79,8 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   onIntent: (vault: string, intent: DrawerIntent) => void;
   /** The chip strip's new project order (a drag or the Reorder sheet), saved on the Mac. */
   onReorder?: (order: string[]) => void;
+  /** Threads (plan threads, W2): the phone's way into the Threads window. Absent: no entry. */
+  onThreads?: () => void;
   now?: number;
 }) {
   const { t } = useI18n();
@@ -216,6 +221,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
       />
       <div className="pg-home-scroll" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
         <div className="pg-home-pane" key={`${tab}:${selected}`}>
+          {tab === 'chats' && onThreads && !searching && <PhoneThreadsEntry onOpen={onThreads} />}
           {tab === 'chats' ? (
             <PhoneChatList
               rows={shown}
@@ -251,5 +257,20 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
       ) : null}
       <PhoneTabBar tab={tab} onTab={setTab} waiting={totalWaiting} labels={{ chats: t('phone.tabs.chats'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') }} />
     </div>
+  );
+}
+
+/** The phone's Threads entry above the chat list (plan threads, W2): the bell, "Threads" and the
+ *  unread count of the projects on this phone (the server answers the phone view). */
+function PhoneThreadsEntry({ onOpen }: { onOpen: () => void }) {
+  const { t } = useI18n();
+  const state = threadsRowState(useThreadsUnread());
+  return (
+    <button type="button" className="pg-threads-entry" onClick={onOpen} data-testid="pg-threads"
+      aria-label={threadsCountLabel(t('threads.row'), state, t)}>
+      <ThreadsBell size={18} />
+      <span className="pg-threads-t">{t('threads.row')}</span>
+      {state.count !== null && <span className={`pg-threads-n${state.hot ? ' is-hot' : ''}`} data-testid="pg-threads-count">{state.count}</span>}
+    </button>
   );
 }

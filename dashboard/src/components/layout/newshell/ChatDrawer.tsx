@@ -9,6 +9,7 @@ import type { EkipMember } from '../../aiteam/teamModel';
 import { TeamList, TeamRowButton } from './TeamList';
 import { TeamSection } from './TeamSection';
 import { GlobalTeamRow } from './GlobalTeamRow';
+import { ThreadsRow } from './ThreadsRow';
 import type { ManageMembersDetail } from '../../../lib/openAgents';
 import { DRAWER_WIDTH_MAX, DRAWER_WIDTH_MIN } from '../../../lib/launcherPrefs';
 import type { DrawerIntent } from '../../../lib/drawerIntents';
@@ -78,6 +79,11 @@ export interface ChatDrawerProps {
   onManage?(vault: string | null, opts?: ManageMembersDetail): void;
   /** The Global team window is in front (plan ekip-penceresi-v2, C6): its row reads as current. */
   globalOn?: boolean;
+  /** "Threads" (plan threads, Decision 1): the row under Global team opens the Threads window.
+   *  Absent: no row. */
+  onThreads?(): void;
+  /** The Threads window is in front: its row reads as current. */
+  threadsOn?: boolean;
   /** The local new shell's ONE sidebar (tek-kenar C3): docked on every page, its body following
    *  the page on screen. Absent: today's chat drawer (device shells). */
   sidebar?: SidebarProps;
@@ -802,6 +808,9 @@ export function ChatDrawer(p: ChatDrawerProps) {
         {!p.device && p.onManage && (
           <GlobalTeamRow count={ownMembersOf(p.rows.find((r) => r.active) ?? { children: [] }).filter((m) => m.global).length}
             current={p.globalOn === true} onOpen={() => p.onManage?.(null, { section: 'global' })} />
+        )}
+        {p.onThreads && (
+          <ThreadsRow current={p.threadsOn === true} onOpen={() => { p.onThreads?.(); if (p.floating) p.onClose(); }} />
         )}
         </>)}
 

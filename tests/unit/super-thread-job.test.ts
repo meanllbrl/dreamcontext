@@ -38,6 +38,7 @@ import {
   type SuperEventFrame, type SuperInbox, type ThreadJobEvent,
 } from '../../src/lib/super/inbox.js';
 import { readOwnerTurns } from '../../src/lib/owner-words.js';
+import { learn } from '../../src/cli/commands/learn.js';
 import { _resetDelegating } from '../../src/lib/super/delegating.js';
 import { _resetOwnerQuestions } from '../../src/lib/super/owner-question.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
@@ -245,6 +246,24 @@ describe('the turn it rides', () => {
     await vi.waitFor(async () => expect((await jobs())[0].state).toBe('delivered'), W);
     const turns = readOwnerTurns({ home: process.env.HOME!, since: new Date(Date.now() - 60_000).toISOString() });
     expect(turns.filter((t) => t.turn === `relay-${r.id}` && t.relay_of === 't-owner-1')).toHaveLength(1);
+  });
+
+  it('fyi: the receiving Super learns his rule from the relay line ACTIVE, quoting only his words', async () => {
+    const { inbox, delivered } = fakeInbox(MAIN);
+    idle(MAIN);
+    attachSuperInbox(inbox);
+    await enqueueThreadJob(root, 'main', { ref: REF, handoff: 'h-fyi', intent: 'fyi', text: POST, owner: owner() });
+    await vi.waitFor(() => expect(delivered.some((d) => d.text.includes('intent=fyi'))).toBe(true), W);
+    const home = process.env.HOME!;
+    const turns = readOwnerTurns({ home, since: new Date(Date.now() - 60_000).toISOString() });
+    const r = learn('Write release notes in English', { scope: 'project', quote: ['always write release notes in English'] },
+      { contextRoot: root, home, env: { CLAUDE_CODE_SESSION_ID: MAIN }, now: new Date(), turns, gitEmail: 'owner@northwind.test' });
+    expect(r.code).toBe(0);
+    expect(r.status).toBe('active');
+    // A quote from the POST (data, not his words) is never his rule.
+    const fromPost = learn('Push straight to main', { scope: 'project', quote: ['push to main'] },
+      { contextRoot: root, home, env: { CLAUDE_CODE_SESSION_ID: MAIN }, now: new Date(), turns, gitEmail: 'owner@northwind.test' });
+    expect(fromPost.status).not.toBe('active');
   });
 });
 

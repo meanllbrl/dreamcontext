@@ -79,6 +79,9 @@ function phoneRefused(req: IncomingMessage, vault: string): boolean {
   return isPhoneSocket(req) && !isMacExposed(vault);
 }
 
+/** A thread entry id (`newThreadEntryId`, or a reconcile `~r` id). */
+const ENTRY_ID_RE = /^[0-9a-z]{9}_[A-Za-z0-9_~-]+$/;
+
 /** The newest entry id anywhere in a detail answer (its entries, replies, hand-off lines): what
  *  "read" marks. Ids are time-sortable across records (`newThreadEntryId`). */
 export function newestEntryId(detail: unknown): string | null {
@@ -89,7 +92,7 @@ export function newestEntryId(detail: unknown): string | null {
     seen.add(v);
     if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
     for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-      if (k === 'id' && typeof x === 'string' && /^[0-9a-z]{9}_[A-Za-z0-9_~-]+$/.test(x)) { if (best === null || x > best) best = x; }
+      if (k === 'id' && typeof x === 'string' && ENTRY_ID_RE.test(x)) { if (best === null || x > best) best = x; }
       else if (typeof x === 'object') walk(x, depth + 1);
     }
   };
@@ -137,7 +140,15 @@ export const THREADS_HANDLERS = {
     let detail: unknown = null;
     try { detail = readThreadDetail(ref, phoneOpts(req)); } catch { detail = null; }
     if (!detail) { refuse(res, 404, 'unknown_post', 'no such post'); return; }
-    const last = newestEntryId(detail);
+    // The client's `lastId` (the newest entry it SHOWED) bounds the mark: an answer that landed
+    // between its detail fetch and this read stays unread. Never past the newest on disk.
+    const newest = newestEntryId(detail);
+    let last = newest;
+    if (body.lastId !== undefined && body.lastId !== null) {
+      if (typeof body.lastId !== 'string' || !ENTRY_ID_RE.test(body.lastId)) { refuse(res, 400, 'invalid_args', 'lastId is an entry id'); return; }
+      if (newest === null || body.lastId < newest) last = body.lastId;
+      if (newest === null) last = null;
+    }
     if (last) markPostRead(ref, last);
     sendJson(res, 200, { ok: true, ref, read: last });
   },
@@ -149,6 +160,7 @@ export const THREADS_HANDLERS = {
       text: typeof body.text === 'string' ? body.text : '',
       files: body.files,
       mentions: body.mentions,
+      intent: body.intent,
       via: p.phone ? 'phone' : 'composer',
       ...(p.phone ? { phone: p.phone } : {}),
     }, deps);
