@@ -75,12 +75,14 @@ export function usePhoneEdgeBack(o: { enabled: boolean; hostRef: RefObject<HTMLE
     };
     const end = (e: TouchEvent) => {
       const d = drag;
+      // A cancelled touch (iOS took it) never goes back: the list returns to where it was.
+      const cancelled = e.type === 'touchcancel';
       drag = null;
       if (!d?.locked) return;
       const t = e.changedTouches[0];
       const dx = (t?.clientX ?? d.lastX) - d.x;
       const el = host();
-      const back = edgeBackCommits(dx, window.innerWidth || 1, d.v);
+      const back = !cancelled && edgeBackCommits(dx, window.innerWidth || 1, d.v);
       if (el) {
         el.setAttribute('data-pull', 'settle');
         el.style.setProperty('--pg-pull', back ? '1' : '0');

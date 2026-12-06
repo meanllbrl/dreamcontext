@@ -69,6 +69,8 @@ export function PhoneChatRow({
     const timer = window.setTimeout(() => {
       hold.current = null;
       swiped.current = true;
+      // iOS may send no click after a long press: the flag never outlives this gesture.
+      window.setTimeout(() => { swiped.current = false; }, 700);
       setDx(-SWIPE_OPEN);
     }, ROW_HOLD_MS);
     hold.current = { x: e.clientX, y: e.clientY, timer };

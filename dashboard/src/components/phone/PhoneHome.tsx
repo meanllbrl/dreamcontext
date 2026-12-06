@@ -21,6 +21,7 @@ import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
 import { ThreadsBell, threadsRowState } from '../layout/newshell/ThreadsRow';
 import { useThreadsUnread } from '../../hooks/useThreads';
 import { threadsCountLabel } from '../threads/threadsModel';
+import { PHONE_PREPARE_COLD_MS } from '../../lib/revealGate';
 import './phoneHome.css';
 
 /** The strip's `All` key (a project is never named this: project names are folder names). */
@@ -150,7 +151,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   useEffect(() => {
     if (!onScreen) { setOpening(null); return undefined; }
     if (!opening) return undefined;
-    const timer = window.setTimeout(() => setOpening(null), 4000);
+    const timer = window.setTimeout(() => setOpening(null), PHONE_PREPARE_COLD_MS + 500);
     return () => window.clearTimeout(timer);
   }, [opening, onScreen]);
   const open = (r: PhoneRow) => { setOpening(r.key); noteOpened(r.vault); onIntent(r.vault, rowIntent(r)); };
