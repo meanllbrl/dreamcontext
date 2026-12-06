@@ -754,3 +754,7 @@ export function AgentsFeed({
     </div>
   );
 }
+
+// ─── Threads (plan threads, W2) ─────────────────────────────────────────────────────────────
+// The Threads feed moved to `components/threads/ThreadsFeed.tsx`; the old exports stay.
+export { ThreadsFeed, threadRowAuthor } from '../threads/ThreadsFeed';

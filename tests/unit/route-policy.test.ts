@@ -61,6 +61,10 @@ describe('the route policy is exhaustive', () => {
       'GET /api/peer/peers', 'GET /api/vaults', 'POST /api/agent/prompt', 'POST /api/agent/secret',
       // app-sabit-pwa C5: "Telefonda aç" checks the App record's project with isMacExposed.
       'POST /api/handsfree/apps/:hash/open',
+      // Threads (plan threads C4): the feed spans projects; every handler answers the phone view and
+      // checks a ref's or target's project with isMacExposed.
+      'GET /api/threads', 'GET /api/threads/unread', 'GET /api/threads/targets', 'GET /api/threads/:ref',
+      'POST /api/threads/read', 'POST /api/threads/say',
     ].sort());
     for (const k of ['POST /api/brain/team/fetch', 'GET /api/launcher/status', 'GET /api/launcher/federation-graph', 'GET /api/launcher/logo']) {
       expect(ROUTE_POLICY[k].allow, k).toBe(false);

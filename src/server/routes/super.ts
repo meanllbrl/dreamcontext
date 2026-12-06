@@ -150,6 +150,7 @@ import { noteStageVerb, STAGE_VERBS, type StageVerbEvent } from '../../lib/super
 import { padMove } from '../../lib/super/pad-move.js';
 import { realPath } from '../../lib/real-path.js';
 import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
+import { threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
 
 /**
  * The Super Agent's routes (task chat-gets-a-super-agent-mode…, plan-r7 D4).
@@ -2681,6 +2682,15 @@ export function superVerbRefusal(superId: SuperId, verb: SuperVerb): { error: st
 }
 
 export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
+  // Threads (plan threads C3): a Super posts, and answers under a post, into ITS OWN vault only.
+  'thread-post': async (c, b, res) => {
+    const out = await threadPostVerb(c, b);
+    if (out.ok) ok(res, out.result); else refuse(res, out.status, out.error, out.message);
+  },
+  'thread-reply': async (c, b, res) => {
+    const out = await threadReplyVerb(c, b);
+    if (out.ok) ok(res, out.result); else refuse(res, out.status, out.error, out.message);
+  },
   'team-done': async (c, b, res) => {
     // A member's Super closes a `request` main Super gave it (plan-r10 1): `done` + its result, once.
     // Main's one event line about it is Wave 2 step A2.

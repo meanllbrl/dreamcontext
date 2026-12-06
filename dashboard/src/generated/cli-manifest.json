@@ -1117,7 +1117,10 @@
       "valueFlags": [
         "--file",
         "--kv",
-        "--run"
+        "--run",
+        "--title",
+        "--kind",
+        "--channel"
       ]
     },
     {
@@ -5907,6 +5910,41 @@
         "--insight",
         "--objective",
         "--task"
+      ]
+    },
+    {
+      "path": "threads",
+      "desc": "Post to the owner's Threads and answer under a post (from a Super session)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "threads channels",
+      "desc": "The owner's active channels: post into the one whose purpose fits, else none (All)",
+      "args": []
+    },
+    {
+      "path": "threads post",
+      "desc": "Post a report, an announcement or a decision for the owner (Super sessions only)",
+      "args": [
+        "<title>"
+      ],
+      "valueFlags": [
+        "--body",
+        "--file",
+        "--kind",
+        "--channel"
+      ]
+    },
+    {
+      "path": "threads reply",
+      "desc": "Answer under a post: your own, or one the owner handed you (Super sessions only)",
+      "args": [
+        "<ref>",
+        "<text>"
+      ],
+      "valueFlags": [
+        "--file"
       ]
     },
     {

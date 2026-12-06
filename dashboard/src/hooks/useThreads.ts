@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../api/client';
+import {
+  detailPath, feedPath, targetsPath,
+  withCreatedChannel,
+  type ChannelSel, type FeedFilterState, type FeedResult, type HandoffIntent, type ThreadDetail,
+  type ThreadTarget, type UnreadSummary,
+} from '../components/threads/threadsModel';
+
+/**
+ * Threads (plan threads C4) from the dashboard: every read is a plain GET through the app's `api`
+ * client, and every write is an OWNER POST (`api.ownerPost`), which carries the shell's owner key.
+ * The server refuses a threads POST without that proof (403 `owner_page_only`, nothing written or
+ * queued), so a write that skipped this file would fail for the owner himself. The phone rides
+ * the same client: its device session is the proof there, and the server answers its phone view.
+ */
+
+/** Every POST the window makes, in one place so a test can pin that each one is an owner POST. */
+export const threadsWrite = {
+  /** `lastId` is the newest entry he was shown: an answer landing after it stays unread. */
+  read: (ref: string, lastId?: string) => api.ownerPost<{ ok: boolean; ref: string; read: string }>('/threads/read', lastId ? { ref, lastId } : { ref }),
+  /** `intent` rides every say, a plain reply included: the server hands a reply with no mention
+   *  to the post's author with THIS intent (Send as FYI is FYI there too). */
+  say: (body: { ref: string; text: string; intent: HandoffIntent; files?: string[]; mentions?: { target: string; intent: HandoffIntent }[] }) =>
+    api.ownerPost<{ ok: boolean; handoffs: { id: string; target: string; state: string }[] }>('/threads/say', body),
+  channels: (body: { op: ChannelOp; id?: string; name?: string; purpose?: string }) =>
+    api.ownerPost<{ ok: boolean; channel: { id: string; name: string; purpose: string; archived: boolean; createdAt?: string } }>('/threads/channels', body),
+};
+
+export type ChannelOp = 'create' | 'rename' | 'purpose' | 'archive' | 'unarchive';
+
+/** Fired on `window` whenever the count may have moved (a read, a say, a channel change), so the
+ *  drawer row, which lives outside the Threads window's query cache, refetches at once. */
+export const THREADS_CHANGED_EVENT = 'dc-threads-changed';
+
+export function announceThreadsChanged(): void {
+  try { window.dispatchEvent(new Event(THREADS_CHANGED_EVENT)); } catch { /* no window (tests) */ }
+}
+
+/** How often the window and the drawer row ask again: a new answer must raise the count without
+ *  a reload (criterion 12). */
+export const THREADS_POLL_MS = 15_000;
+
+const keys = {
+  unread: ['threads', 'unread'] as const,
+  feed: (path: string) => ['threads', 'feed', path] as const,
+  detail: (ref: string) => ['threads', 'detail', ref] as const,
+  targets: (ref: string) => ['threads', 'targets', ref] as const,
+};
+export const threadsKeys = keys;
+
+export function useThreadsUnreadQuery() {
+  return useQuery({
+    queryKey: keys.unread,
+    queryFn: () => api.get<UnreadSummary>('/threads/unread'),
+    refetchInterval: THREADS_POLL_MS,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}
+
+export function useThreadsFeed(sel: ChannelSel, filters: FeedFilterState, enabled = true) {
+  const path = feedPath(sel, filters);
+  return useQuery({
+    queryKey: keys.feed(path),
+    queryFn: () => api.get<FeedResult>(path),
+    enabled,
+    refetchInterval: THREADS_POLL_MS,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}
+
+export function useThreadDetail(ref: string | null) {
+  return useQuery({
+    queryKey: keys.detail(ref ?? ''),
+    queryFn: () => api.get<ThreadDetail>(detailPath(ref ?? '')),
+    enabled: !!ref,
+    refetchInterval: THREADS_POLL_MS,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}
+
+export function useThreadTargets(ref: string | null) {
+  return useQuery({
+    queryKey: keys.targets(ref ?? ''),
+    queryFn: () => api.get<{ targets: ThreadTarget[] }>(targetsPath(ref ?? '')),
+    enabled: !!ref,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+/** Everything a write can move: the feed, the counts, the open thread. */
+function useInvalidateThreads() {
+  const qc = useQueryClient();
+  return useCallback(() => {
+    void qc.invalidateQueries({ queryKey: ['threads'] });
+    announceThreadsChanged();
+  }, [qc]);
+}
+
+/** "Retry" on a project whose threads could not load: the feed asks again. Kept here, beside
+ *  every other request the window makes, so no Threads component calls the client itself. */
+export function useRetryThreadsFeed() {
+  const qc = useQueryClient();
+  return useCallback(() => { void qc.invalidateQueries({ queryKey: ['threads', 'feed'] }); }, [qc]);
+}
+
+/** "Retry" on the channel column when the counts could not load. */
+export function useRetryThreadsUnread() {
+  const qc = useQueryClient();
+  return useCallback(() => { void qc.invalidateQueries({ queryKey: keys.unread }); }, [qc]);
+}
+
+/** "Retry" on the thread panel when its @ targets could not load. */
+export function useRetryThreadTargets(ref: string | null) {
+  const qc = useQueryClient();
+  return useCallback(() => { void qc.invalidateQueries({ queryKey: keys.targets(ref ?? '') }); }, [qc, ref]);
+}
+
+/** Opening a post marks it read: the count drops at once (the unread query is refetched, and
+ *  the drawer row hears the change event), never after a reload. */
+export function useMarkThreadRead() {
+  const invalidate = useInvalidateThreads();
+  return useMutation({
+    mutationFn: (v: { ref: string; lastId?: string }) => threadsWrite.read(v.ref, v.lastId),
+    onSuccess: invalidate,
+  });
+}
+
+export function useThreadSay() {
+  const invalidate = useInvalidateThreads();
+  return useMutation({
+    mutationFn: threadsWrite.say,
+    onSettled: invalidate,
+  });
+}
+
+export function useChannelOp() {
+  const qc = useQueryClient();
+  const invalidate = useInvalidateThreads();
+  return useMutation({
+    mutationFn: threadsWrite.channels,
+    onSuccess: (res, body) => {
+      // A new channel is in the cache BEFORE the caller selects it: the window's "selected
+      // channel went away" fallback must never see the id missing from a stale summary.
+      if (body.op === 'create' && res?.channel?.id) {
+        qc.setQueryData<UnreadSummary>(keys.unread, (s) => withCreatedChannel(s, res.channel));
+      }
+      invalidate();
+    },
+  });
+}
+
+/**
+ * The drawer row's count, outside any query cache (the drawer is the window's, not a project's):
+ * `GET /threads/unread` now, every {@link THREADS_POLL_MS}, on focus, and whenever the Threads
+ * window says something moved. A failure keeps the last answer (a dropped poll never zeroes the
+ * badge).
+ */
+export function useThreadsUnread(enabled = true): UnreadSummary | null {
+  const [summary, setSummary] = useState<UnreadSummary | null>(null);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    if (!enabled) return () => { live.current = false; };
+    const load = () => {
+      api.get<UnreadSummary>('/threads/unread').then(
+        (s) => { if (live.current) setSummary(s); },
+        () => { /* keep the last answer */ },
+      );
+    };
+    load();
+    const timer = window.setInterval(load, THREADS_POLL_MS);
+    window.addEventListener('focus', load);
+    window.addEventListener(THREADS_CHANGED_EVENT, load);
+    return () => {
+      live.current = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', load);
+      window.removeEventListener(THREADS_CHANGED_EVENT, load);
+    };
+  }, [enabled]);
+  return summary;
+}

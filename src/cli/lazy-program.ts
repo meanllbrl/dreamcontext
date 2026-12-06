@@ -62,6 +62,7 @@ const LOADERS = new Map<string, Loader>([
   ['present', async () => (await import('./commands/present.js')).registerPresentCommand],
   ['voice', async () => (await import('./commands/voice.js')).registerVoiceCommand],
   ['super', async () => (await import('./commands/super.js')).registerSuperCommand],
+  ['threads', async () => (await import('./commands/threads.js')).registerThreadsCommand],
   ['snapshot', async () => (await import('./commands/snapshot.js')).registerSnapshotCommand],
   ['sleep', sleepGroup],
   ['recall', async () => (await import('./commands/sleep.js')).registerRecallCommand],

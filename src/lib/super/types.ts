@@ -1059,9 +1059,19 @@ server (`checkMigrationDue`, super/migration-event.ts), never the Super's words;
 the Super's own and `migration` names the due task ids. One event line asks the Super to start ONE
 child with `super delegate --migration`; at most one is open, and none while a migration child is
 live, starting or held in the pool.
+`thread-job` (Threads C5): the owner handed this Super a post in Threads (a mention, or a plain
+reply on its own session post). Created ONLY by the server's owner-proven `say` route
+(`enqueueThreadJob`), never by a CLI or `super` verb. Team mail: wakes a closed Super at once and
+rides its own one-item turn; the post and thread are quoted as data. `thread` names the post, the
+hand-off and its intent; `owner` is his relayed words. It stays open (delivered, `acceptedAt` once
+its turn ended = on it) until the Super's `threads reply` closes it (`closeThreadJob`).
  */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration'] as const;
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
+
+/** A thread-job's hand-off id. (Its post ref's shape is `splitRef` in threads/ref.ts, the one
+ *  canonical checker; any registered vault name, spaces included, is a valid ref.) */
+export const THREAD_HANDOFF_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const QUEUE_STATES = ['pending', 'delivered', 'escalated', 'done'] as const;
 export type QueueState = typeof QUEUE_STATES[number];
@@ -1252,6 +1262,10 @@ export interface SuperQueueItem {
   /** A `progress` item's jobs (super-sessiz-kalmaz C3): each a child or a team job, with the ref
    *  its section opens with (its origin, else `owedRef(item.id)`). Server-written. */
   progress?: { jobs: ProgressJob[] };
+  /** A `thread-job` item (Threads C5): the post ref (`<vault>:<author>:<postId>`), the hand-off id
+   *  and its intent (job: work, then answer; fyi: note or learn it, answer one line). Server-written
+   *  by the `say` route only; the post's text rides `text`, quoted as data. */
+  thread?: { ref: string; handoff: string; intent: 'job' | 'fyi' };
   /** A `migration` item's due agentTask ids (the installed CLI's list). Server-written. */
   migration?: string[];
 }
@@ -2701,6 +2715,9 @@ export const SUPER_VERBS = [
   'schedule',
   // A Telegram group's approved request (tg-grup C5): the Super that got it posts the result once.
   'room-say',
+  // Threads (C3): a Super (main or member) posts into its own vault's posts, or answers a post it
+  // owns or holds an open thread-job for. Allowed for main and member records alike.
+  'thread-post', 'thread-reply',
 ] as const;
 export type SuperVerb = typeof SUPER_VERBS[number];
 

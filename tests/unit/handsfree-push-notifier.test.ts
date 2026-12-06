@@ -278,3 +278,31 @@ describe('the Mac heat push (the heat task, AC7)', () => {
     await expect(r.done).rejects.toThrow('push service down');
   });
 });
+
+describe('the Threads Priority push (threads C8)', () => {
+  const make = () => new PushNotifier({
+    exposed: () => (project ? [project] : []),
+    store: () => store,
+    deviceValid: (h) => valid.has(h),
+    showingDevice: () => null,
+    send: async (sub, payload) => { sent.push({ endpoint: sub.endpoint, payload }); return { ok: true, status: 201, gone: false }; },
+  });
+
+  it('an exposed project\'s Priority post pushes the author and "Priority" only, once', async () => {
+    const n = make();
+    const r = n.pushThreadPriority({ vault: 'proj', author: 'Scout', key: 'proj:scout:2026-12-06T10:00:00.000Z' });
+    expect(r.targeted).toBe(2);
+    await r.done;
+    expect(sent).toHaveLength(2);
+    expect(sent[0].payload).toMatchObject({ kind: 'thread', vault: 'proj', title: 'Scout', body: 'Priority' });
+    const again = n.pushThreadPriority({ vault: 'proj', author: 'Scout', key: 'proj:scout:2026-12-06T10:00:00.000Z' });
+    expect(again.targeted).toBe(0);
+  });
+
+  it('a project not on the phone never pushes', async () => {
+    const r = make().pushThreadPriority({ vault: 'hidden-project', author: 'Scout' });
+    expect(r.targeted).toBe(0);
+    await r.done;
+    expect(sent).toHaveLength(0);
+  });
+});

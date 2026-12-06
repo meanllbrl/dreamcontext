@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import {
   AGENDA_REF, isMemberCardRef, MAX_PAD, PAD_AUTO_WHY, PAD_ID_RE, PAD_SECTIONS, PAD_STAGES, cleanPadText, MAX_OWNER_MARKS_BYTES, OWNER_MARK_KEY_RE, OWNER_MARK_KINDS, type OwnerMark, CHILD_ROWS, CONTAINER_ID_RE, CONTAINER_KINDS, CONTAINER_PLACES, CONTAINER_SHAPES, MAX_BRIEF, MAX_WAIT_KEY, MAX_CONTAINERS, MAX_DISMISSED, MAX_ENDED_CHILDREN,
-  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
+  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
   CONTAINER_SIZES, MAX_START_ERROR, MSG_REF_RE, POOL_ID_RE, QUEUE_ID_RE, QUEUE_KINDS, QUEUE_STATES, STUCK_REASONS, TASK_SLUG_RE, TEAM_JOB_ID_RE, VIEW_MODES, askLine, cleanAskOptions, cleanAskSpec, defaultShape, isMediaKind, MAX_HELD,
   MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MEMBER_ITEM_OF, OWED_ID_RE, SENT_RE, type SuperOwed,
   MAX_REFUSAL_INPUT, MAX_REFUSAL_REASON, REFUSAL_SOURCES, REFUSAL_WORD_RE, ROUTINE_FACT_RE, MAX_PROGRESS_JOBS, type ProgressJob, GRANT_SIZES, type GrantOffer, type GrantSize, type RefusalFact,
@@ -17,6 +17,9 @@ import {
 } from './types.js';
 import { JOB_EFFORTS, parseJob, promptHash } from './jobs.js';
 import { cleanMigrationIds } from './migration-ids.js';
+// The one canonical post-ref shape (Threads C2); runtime-only use, so the import cycle through
+// automations/threads.ts -> super-quiet.ts -> this file is safe (no top-level call).
+import { splitRef } from '../threads/ref.js';
 import { sanitizeModel } from '../claude-args.js';
 import { capAskShows } from './ask-show.js';
 import { OWNER_WAIT_KINDS, type OwnerWaitKind } from './owner-wait.js';
@@ -556,14 +559,23 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     // A request carries its job; a reply its answer and the ask it answers. Neither without its text.
     const isRequest = q.kind === 'request';
     const isReply = q.kind === 'reply';
+    // A Threads hand-off (C5) names its post, hand-off and intent; one missing any is dropped
+    // (nothing could answer or close it). Its text (the quoted post) may be empty.
+    const isThreadJob = q.kind === 'thread-job';
+    const thread = isThreadJob && isRecord(q.thread) && typeof q.thread.ref === 'string' && splitRef(q.thread.ref) !== null
+      && typeof q.thread.handoff === 'string' && THREAD_HANDOFF_RE.test(q.thread.handoff)
+      && (q.thread.intent === 'job' || q.thread.intent === 'fyi')
+      ? { ref: q.thread.ref, handoff: q.thread.handoff, intent: q.thread.intent as 'job' | 'fyi' }
+      : undefined;
+    if (isThreadJob && !thread) continue;
     // A team event about a member Super's job (its result, a note, its question to main) carries text too.
     const teamText = !!team && (q.kind === 'done' || q.kind === 'question');
-    const text = isRequest || isReply || teamText || isNote ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
+    const text = isRequest || isReply || teamText || isNote || isThreadJob ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
     if ((isRequest || isReply || isNote) && !text) continue;
     const answers = (isReply || isMirror || (q.kind === 'question' && !!team)) && typeof q.answers === 'string' && QUEUE_ID_RE.test(q.answers) ? q.answers : undefined;
     const result = isRequest ? cap(q.result, MAX_REQUEST_RESULT) : undefined;
-    const acceptedAt = isRequest ? finite(q.acceptedAt) : undefined;
-    const doneAt = isRequest && q.state === 'done' ? finite(q.doneAt) : undefined;
+    const acceptedAt = isRequest || isThreadJob ? finite(q.acceptedAt) : undefined;
+    const doneAt = (isRequest || isThreadJob) && q.state === 'done' ? finite(q.doneAt) : undefined;
     const workOrigin = parseWorkOrigin(q.workOrigin);
     const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? Math.min(v, 9) : 0);
     // A result debt's stamp (owed.ts), and an `owed` item's debts; an `owed` item names at least one.
@@ -625,7 +637,8 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(isRequest && typeof q.model === 'string' && sanitizeModel(q.model) ? { model: q.model } : {}),
       ...(isRequest && typeof q.effort === 'string' && (JOB_EFFORTS as readonly string[]).includes(q.effort) ? { effort: q.effort } : {}),
       ...(isRequest && q.light === true ? { light: true as const } : {}),
-      ...(isRequest ? cleanRelayedOwner(q.owner) : {}),
+      ...(isRequest || isThreadJob ? cleanRelayedOwner(q.owner) : {}),
+      ...(thread ? { thread } : {}),
       ...(result ? { result } : {}),
       ...(acceptedAt !== undefined && acceptedAt >= 0 ? { acceptedAt } : {}),
       ...(doneAt !== undefined && doneAt >= 0 ? { doneAt } : {}),
@@ -635,7 +648,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(isReply && (q.promise === 'after' || q.promise === 'result' || q.promise === 'partial') ? { promise: q.promise } : {}),
       ...(isRequest && q.state !== 'done' && finite(q.awaitsMain) !== undefined && (q.awaitsMain as number) >= 0 ? { awaitsMain: q.awaitsMain as number } : {}),
       ...(workOrigin ? { workOrigin } : {}),
-      ...(q.wakeTold === true && (isRequest || isReply || !!team) ? { wakeTold: true as const } : {}),
+      ...(q.wakeTold === true && (isRequest || isReply || isThreadJob || !!team) ? { wakeTold: true as const } : {}),
       ...(owedAt !== undefined && owedAt >= 0 ? { owedAt } : {}),
       ...(q.kind === 'gone' && q.cut === true ? { cut: true as const } : {}),
       ...(owedIds.length ? { owed: owedIds } : {}),
@@ -662,11 +675,13 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
   // is never pruned (only `team done` closes it); open requests are capped per member at the verb.
   // A routine item is never pruned either: a closed one IS the owner's "Not needed" (evicted, its
   // fact would be born again and ring him), and its life is already bounded by its fact on disk
-  // (syncRoutineDraft drops it when the fact goes).
+  // (syncRoutineDraft drops it when the fact goes). An OPEN thread-job (Threads C5) is never pruned
+  // either: only its `threads reply` closes it, and the owner's hand-off would vanish unanswered.
   const evictable = (q: SuperQueueItem): boolean => q.kind !== 'routine';
+  const openWork = (q: SuperQueueItem): boolean => (q.kind === 'request' || q.kind === 'thread-job') && q.state !== 'done';
   while (out.length > MAX_QUEUE) {
     const done = out.findIndex((q) => q.state === 'done' && evictable(q));
-    const other = out.findIndex((q) => q.kind !== 'request' && evictable(q));
+    const other = out.findIndex((q) => !openWork(q) && evictable(q));
     const at = done >= 0 ? done : other;
     if (at < 0) break;
     out.splice(at, 1);
