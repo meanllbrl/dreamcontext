@@ -9,6 +9,17 @@ const plan = (map: string, contracts = '- c'): string =>
   ['# P', '', '## Contracts', contracts, '', '## Wave map', map, '', '## Build notes', '- none'].join('\n');
 
 describe('lintWaveMap', () => {
+  it('names a whole-screen gate tied to every wave (Tilki W8 lines), not one run once at the end', () => {
+    const tilki = [
+      '- Eşitlik kapısı (`tests/visual/flag-off-gate.spec.ts`, bugün 21/21 durum) her dalga sonunda 0 piksel fark verir.',
+      '- After each wave: e2e suite, 390 px screenshots and a reviewer pass.',
+    ].join('\n');
+    const out = lintWaveMap(['# P', '', '## Acceptance criteria', tilki].join('\n'));
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatch(/^Per-wave gate: .*run ONCE, at the end of the build/);
+    expect(lintWaveMap('# P\n\n## Criteria\n- The pixel gate runs once at the end of the build, never per wave.\n- Each wave closes on tsc and its tests.\n')).toEqual([]);
+  });
+
   it('is silent for a clean one-lane-per-file map, and for a plan with no wave map', () => {
     expect(lintWaveMap('# P\n\n## Decisions\n- x\n')).toEqual([]);
     const map = [

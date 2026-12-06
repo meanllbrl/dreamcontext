@@ -45,6 +45,8 @@ children that finish fast. Verbs are in
    A brief over a line goes in a file (`_dream_context/tmp/super-prompts/<slug>/brief.md`, Write tool)
    and `--prompt` is one plain line naming it: a heredoc or `$(cat …)` misses the pre-allowed
    `dreamcontext super` rule, and an auto-mode project refuses the call.
+   A brief adds no per-wave review, gate, e2e or screenshots (Develop runs them once, at the end)
+   and no more waves than a dependency or one session's room forces; risk work keeps its gate.
    A brief names the project skill that covers the job (`/reel-generator` for a product video):
    look in this project's skills (`.claude/skills`, your skill list) first. In the same field a
    project skill comes before a user-level one (a KB or `~/.claude` skill): the user-level one only

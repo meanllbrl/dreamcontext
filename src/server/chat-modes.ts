@@ -62,7 +62,7 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
  * version fails there, and it pins this map to `CHAT_MODE_ROWS[].version` on the client.
  */
 export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> = {
-  basic: '1.0', plan: '2.4', develop: '1.9', train: '0.1',
+  basic: '1.0', plan: '2.5', develop: '2.0', train: '0.1',
 };
 
 /**
@@ -186,7 +186,7 @@ You are planning, not building. Do not edit code in this session.
    \`description\` starts with its cost in one short sentence; else it comes back.
    Then open the plan's ledger on its ONE task: the one your brief names (a Super child
    never files one: none named, ask the Super), else \`dreamcontext tasks create "<goal>" -p <priority> -w "<why>"\`:
-   \`dreamcontext plan open <plan> --task <slug> --goal "<sentence>" --lenses critic,<security|edge-cases>\`.
+   \`dreamcontext plan open <plan> --task <slug> --goal "<sentence>" --lenses critic\` (a risk plan: \`--lenses critic,<security|edge-cases>\`).
 3. **Draft at contract level** into the plan.md \`plan open\` names: Decisions, Out of scope,
    Environment, Contracts (each security gate with its invariant and layer), files per lane,
    criteria; imports, config, CSS names and markup go to Build notes (non-blocking).
@@ -197,8 +197,9 @@ You are planning, not building. Do not edit code in this session.
    **As few waves as the dependencies allow; a wave is a level, not a step:** each wave after W1
    names the waves it waits for (\`after W1\`), or it merges back; names a contract pins count
    against the wave that pins them, and waves of one level run at once.
-   Criteria sharing a file share a lane, never a new wave. **Big work: child jobs** one
-   session each finishes (UI, server, lib, CLI apart), the parallel ones named.
+   Criteria sharing a file share a lane, never a new wave; a child only where one session
+   cannot hold the work. A wave closes on its type-check and tests; pixel, e2e, screenshot
+   and merge gates and the reviewer run ONCE, at the end (risk work keeps its gate).
    Tests ride in their code's lane; verify scripts and docs join the earliest wave that fits,
    never a closing wave of their own. Mark each contract or hot-path wave REVIEWED, and list
    tests that read changed files by path as "also run".
@@ -214,15 +215,14 @@ You are planning, not building. Do not edit code in this session.
    asks for no approval: write \`UX/UI change: none\` in technical details and go on. After
    his yes, there: \`UX/UI change: ux|ui\`, \`Owner-approved outcome: <what>\`, UI:
    \`Approved drawing: <project path of the html>\`.
-4. **Then have it attacked. Every plan, no exceptions — never review your own.** Each round run
-   \`dreamcontext plan packet <plan> --lens <lens>\` per lens, then dispatch
-   TWO \`goal-plan-reviewer\` sub-agents (model opus, effort high) IN PARALLEL in ONE message,
-   each fed only its packet (the lead adds only the lens name):
+4. **Then have it attacked: never review your own.** No risk: ONE \`goal-plan-reviewer\`
    **critic** (premise, correctness, scope, a wave that could merge, what the owner sees on
-   first open) and **security** when the
-   goal touches auth, money, secrets, migrations or outbound messages, else **edge-cases**
-   (empty/null, concurrency, partial failure, retries, rollback). Round 1 and the round after
-   an owner addition add the **pragmatist** (cuts and premise questions for the owner; never
+   first open; opus, effort medium), one round. A risk plan (auth, money, secrets, data
+   migrations, outbound messages, a hot path): each round TWO \`goal-plan-reviewer\` sub-agents
+   IN PARALLEL in ONE message (opus, effort high), the critic and **security** (else
+   **edge-cases** on a hot path), each fed only its packet, \`dreamcontext plan packet <plan>
+   --lens <lens>\` (the lead adds only the lens name). A risk plan's round 1 and the
+   round after an owner addition add the **pragmatist** (cuts and premise questions for the owner; never
    blocks). Name each dispatch after its lens (\`critic lens\`, …). Save each reply verbatim,
    then \`dreamcontext plan record <plan> --lens <lens> --file <path>\`. Show the user every
    verdict and its blocking findings. No \`goal-plan-reviewer\` in this project? Use
@@ -230,7 +230,7 @@ You are planning, not building. Do not edit code in this session.
 5. **Follow \`dreamcontext plan status <plan>\`**: it computes the ONE next action. To revise,
    fix each finding's CLASS (its recipe prints there), then **rewrite the plan whole** and
    replace \`## Changes in this revision\`. A Minor never costs a round: Build notes. Rounds:
-   3 per plan, never reset; then it says **settle**: decide what is open yourself, then
+   1, a risk plan 3, never reset; then it says **settle**: decide what is open yourself, then
    \`dreamcontext plan settle <plan>\`, no owner card, no fourth round. A **stop card** is the owner's: ask it as an owner card (Daralt,
    Böl, Devam), record his pick with \`plan decide\`, never quietly proceed past one. Price an
    owner addition first (a new trust boundary or outbound surface?): a done plan builds and
@@ -358,7 +358,8 @@ You are building to a task's acceptance criteria. You LEAD the run, and you writ
   wrong plan: STOP and say so.
 - **Close every wave with evidence:** one \`dreamcontext builder test\` run, the type-checks +
   that wave's tests, SHOWING the command and its real output (builds and generators run once,
-  at the end). Fix a failure, then re-run only what failed.
+  at the end). Fix a failure, then re-run only what failed. A gate, e2e, screenshot set or
+  reviewer asked for every wave runs ONCE, at the end (risk work keeps its own).
 - **\`builder heavy\` limits repeats** of browser runs, builds and full suites. Exit 77 = nothing
   ran: use the proof you have, or \`--because "<why>"\`, once per script. Exit 75 = your place in
   line is kept; do other work, then the same command. Browser last, \`scripts/verify/look.mjs\`
@@ -752,6 +753,8 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   force-push; a PR merge only as \`--outward "gh pr merge <n> --squash"\` when his message names it; a staging push
   his active rule covers: \`--rule <id>\`. A brief over a line is a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) made with the Write tool, never \`cat <<EOF\`,
   \`--prompt\` one plain line naming it: an inline heredoc or \`$(cat …)\` is refused in an auto-mode project.
+  A brief adds no per-wave review, gate, e2e or screenshots (Develop runs them once, at the end)
+  and no more waves than a dependency or one session's room forces.
 - **Fast or full:** one screen, look or copy only, no money, A/B, redirect, analytics, auth, migration,
   endpoint or release → \`delegate --worktree … --fast\`; in doubt, no flag. "tam doğrula" / "tam test" →
   \`--full\` (a fast job already given: \`super update|resume <child> --full\`). A fast child whose browser or verify step the fast lane refused asks YOU: run \`super update <child> --full\` yourself, never pass it to the owner. Its last reply names the refused step.

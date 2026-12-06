@@ -58,13 +58,37 @@ function parseWaves(map: string): Wave[] {
   });
 }
 
+/**
+ * A whole-screen or regression gate tied to every wave: pixel or visual equality, an e2e suite,
+ * a screenshot set, a cross-branch merge check or a reviewer "after each wave". Measured on
+ * Tilki's calendar redesign (2026-12-06): briefs and plan asked for unit + e2e + a 0-pixel gate
+ * + 390 px shots + a reviewer at the end of every wave; 52% of its 14.5 active hours went to
+ * proving, and the W8 plan split into 9 sub-waves that each ran the 25-state gate. A wave closes
+ * on its type-check and its own tests; these run once, at the end of the build.
+ */
+const PER_WAVE_RE = /\b(every|each|per)\s+(wave|sub-wave|part|dalga)\b|\bafter each\b|\bher (dalga|alt dalga|parça)|dalga (sonu|başına|sonunda)|\bwave[- ]end\b/i;
+const GATE_RE = /\b(pixel|piksel|e2e|playwright|visual|görsel|screenshots?|görüntü|merge-tree|reviewer|eşitlik|equality|compare|karşılaştırma)/i;
+
+export function lintPerWaveGates(planText: string): string[] {
+  const out: string[] = [];
+  for (const raw of planText.split('\n')) {
+    const line = raw.trim();
+    if (!PER_WAVE_RE.test(line) || !GATE_RE.test(line)) continue;
+    if (/\b(never|not|no|once|bir kez|yalnız sonda|at the end)\b/i.test(line)) continue;
+    out.push(`Per-wave gate: "${line.slice(0, 140)}${line.length > 140 ? '…' : ''}": a wave closes on its type-check and its own tests; pixel/e2e/screenshot/merge checks and the reviewer run ONCE, at the end of the build.`);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
 /** Lint lines for a plan.md; an empty array means nothing to say (including "no wave map to read"). */
 export function lintWaveMap(planText: string): string[] {
+  const gates = lintPerWaveGates(planText);
   const map = waveMapSection(planText);
-  if (!map) return [];
+  if (!map) return gates;
   const waves = parseWaves(map);
-  if (waves.length === 0) return [];
-  const out: string[] = [];
+  if (waves.length === 0) return gates;
+  const out: string[] = [...gates];
 
   for (const w of waves) {
     const entries = [...w.lanes.entries()];

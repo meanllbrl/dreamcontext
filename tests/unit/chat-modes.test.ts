@@ -268,8 +268,12 @@ describe('modeBriefing', () => {
     }
     // 2026-11-08 (planlama-dongusu): the pragmatist returns for round 1 and the round after an
     // owner addition only, proposing and never blocking (reverses 46675642 for those rounds).
-    expect(brief).toMatch(/Round 1 and the round after\s+an owner addition add the \*\*pragmatist\*\* \(cuts and premise questions for the owner; never\s+blocks\)/);
-    expect(brief).toMatch(/\*\*security\*\* when the\s+goal touches auth, money, secrets, migrations or outbound messages, else \*\*edge-cases\*\*/);
+    expect(brief).toMatch(/A risk plan's round 1 and the\s+round after an owner addition add the \*\*pragmatist\*\* \(cuts and premise questions for the owner; never\s+blocks\)/);
+    // 2026-12-06 (dalga-sisme): a plan with no risk gets ONE critic for ONE round; the pair and
+    // three rounds are for auth, money, secrets, data migrations, outbound messages, a hot path.
+    expect(brief).toMatch(/No risk: ONE `goal-plan-reviewer`\s+\*\*critic\*\*/);
+    expect(brief).toMatch(/A risk plan \(auth, money, secrets, data\s+migrations, outbound messages, a hot path\)/);
+    expect(brief).toMatch(/the critic and \*\*security\*\* \(else\s+\*\*edge-cases\*\* on a hot path\)/);
   });
 
   // The chat reads a lens off the dispatch's NAME (agentRoles.ts `resolveAgentIdentity`), so
@@ -294,10 +298,12 @@ describe('modeBriefing', () => {
     expect(brief).toMatch(/\*\*rewrite the plan whole\*\*/);
     expect(brief).toMatch(/A Minor never costs a round/);
     // 2026-12-05 (slowness audit fix #7): 3 rounds, then the planner settles; no owner card for it.
-    expect(brief).toMatch(/3 per plan, never reset; then it says \*\*settle\*\*: decide what is open yourself/);
+    expect(brief).toMatch(/Rounds:\s+1, a risk plan 3, never reset; then it says \*\*settle\*\*: decide what is open yourself/);
     expect(brief).toContain('dreamcontext plan settle <plan>`, no owner card, no fourth round');
     expect(brief).not.toMatch(/8 per plan/);
-    expect(brief).toMatch(/\*\*Big work: child jobs\*\* one\s+session each finishes \(UI, server, lib, CLI apart\), the parallel ones named/);
+    expect(brief).toMatch(/never a new wave; a child only where one session\s+cannot hold the work/);
+    expect(brief).toMatch(/pixel, e2e, screenshot\s+and merge gates and the reviewer run ONCE, at the end/);
+    expect(brief).not.toMatch(/Big work: child jobs/);
     expect(brief).toMatch(/A \*\*stop card\*\* is the owner's: ask it as an owner card/);
     expect(brief).toMatch(/never quietly proceed past one/i);
     expect(brief).not.toMatch(/no round\s+cap/);
@@ -448,7 +454,7 @@ describe('modeBriefing', () => {
     expect(brief).toMatch(/names a contract pins count\s+against the wave that pins them, and waves of one level run at once/);
     expect(brief).toMatch(/Criteria sharing a file share a lane, never a new wave/);
     expect(brief).toMatch(/never a closing wave of their own/);
-    expect(brief).toMatch(/\*\*critic\*\* \(premise, correctness, scope, a wave that could merge,\s+what the owner sees on\s+first open\)/);
+    expect(brief).toMatch(/\*\*critic\*\* \(premise, correctness, scope, a wave that could merge,\s+what the owner sees on\s+first open;/);
     expect(brief.indexOf('As few waves')).toBeLessThan(brief.indexOf('4. **Then have it attacked'));
   });
 

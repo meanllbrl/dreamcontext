@@ -11,7 +11,7 @@ import type { TaskBackend } from '../../lib/task-backend/types.js';
 import { cliStatusAuthor, statusChangeEntry } from '../../lib/task-history.js';
 import {
   changesLines, classResolver, isTemplatePart, computePlanState, reviewOutcome, waveMapSection, FIXED_SECOND_LENSES, nextSeq, normClass, ownerOf, parseReview, planGateGaps, planSection,
-  pragmatistAllowed, renderNextAction, renderStopCard, PLAN_BUDGET_BASE, PLAN_LEDGER_VERSION, PLAN_LENSES, CODE_LENSES, isCodeLedger, loopCommand,
+  pragmatistAllowed, renderNextAction, renderStopCard, PLAN_BUDGET_BASE, PLAN_LIGHT_BUDGET_BASE, isLightPlan, PLAN_LEDGER_VERSION, PLAN_LENSES, CODE_LENSES, isCodeLedger, loopCommand,
   type FindingLevel, type Ledger, type LedgerEvent, type LedgerRound, type PlanState,
   ownerRisks,
 } from '../../lib/plan-ledger.js';
@@ -48,7 +48,7 @@ const COMPLETE = ['SOLID', 'NEEDS_WORK'];
 function loadLedger(deps: PlanDeps, plan: string): Ledger {
   const r = readLedger(deps.root, plan);
   if (!r.ok) {
-    if (r.missing) throw new PlanRefusal(`No plan "${plan}". Start one with \`dreamcontext plan open ${plan} --task <slug> --goal "…" --lenses critic,<security|edge-cases>\`.`);
+    if (r.missing) throw new PlanRefusal(`No plan "${plan}". Start one with \`dreamcontext plan open ${plan} --task <slug> --goal "…" --lenses critic\` (a risk plan: \`--lenses critic,<security|edge-cases>\`).`);
     throw new PlanRefusal(`The plan ledger cannot be read, so nothing runs on it: ${r.problem}. Repair it, or move the folder out of tmp/plans/.`);
   }
   return r.ledger;
@@ -107,9 +107,11 @@ const loopNoun = (ledger: Ledger): string => (isCodeLedger(ledger) ? `review loo
 export async function planOpen(deps: PlanDeps, plan: string, opts: { task: string; goal: string; lenses: string }): Promise<string> {
   planDir(deps.root, plan); // validates the name
   const lenses = opts.lenses.split(',').map((s) => s.trim()).filter(Boolean);
-  if (lenses.length !== 2 || lenses[0] !== 'critic' || !SECOND_LENSES.includes(lenses[1])) {
-    throw new PlanRefusal('--lenses must be the fixed pair: critic,security (auth, money, secrets, migrations, outbound messages) or critic,edge-cases.');
+  const light = isLightPlan(lenses);
+  if (!light && (lenses.length !== 2 || lenses[0] !== 'critic' || !SECOND_LENSES.includes(lenses[1]))) {
+    throw new PlanRefusal('--lenses must be critic (the default: one critic, one round) or, for a risk plan, the pair critic,security (auth, money, secrets, data migrations, outbound messages) or critic,edge-cases (a hot path).');
   }
+  const base = light ? PLAN_LIGHT_BUDGET_BASE : PLAN_BUDGET_BASE;
   if (!opts.goal?.trim()) throw new PlanRefusal('--goal "<one sentence>" is required.');
   const task = await deps.backend().get(opts.task);
   if (!task) throw new PlanRefusal(`No task "${opts.task}". Name the task your brief gives you; a Super child never files one (none named: ask the Super). Otherwise create it at intake, \`dreamcontext tasks create "<goal>"\`, then name it here.`);
@@ -124,7 +126,7 @@ export async function planOpen(deps: PlanDeps, plan: string, opts: { task: strin
     const now = deps.now().toISOString();
     const ledger: Ledger = {
       v: PLAN_LEDGER_VERSION, plan, goal: opts.goal.trim(), task: opts.task, lenses,
-      budget: { base: PLAN_BUDGET_BASE, extra: 0, unlimited: false }, createdAt: now, seq: 0, events: [], rounds: [],
+      budget: { base, extra: 0, unlimited: false }, createdAt: now, seq: 0, events: [], rounds: [],
     };
     ensurePlansDir(deps.root);
     const dir = planDir(deps.root, plan);
@@ -145,8 +147,10 @@ export async function planOpen(deps: PlanDeps, plan: string, opts: { task: strin
       }
     }
     return [
-      `Plan ${plan} opened for task ${opts.task} (lenses ${lenses.join(' + ')}, budget ${PLAN_BUDGET_BASE} rounds).`,
-      `Write the plan to ${planFilePath(deps.root, plan)}, then in ONE message: \`dreamcontext plan packet ${plan} --lens critic\`, \`--lens ${lenses[1]}\` and (round 1) \`--lens pragmatist\`.`,
+      `Plan ${plan} opened for task ${opts.task} (lenses ${lenses.join(' + ')}, budget ${base} round${base === 1 ? '' : 's'}).`,
+      light
+        ? `Write the plan to ${planFilePath(deps.root, plan)}, then \`dreamcontext plan packet ${plan} --lens critic\` for ONE critic (effort medium). After its round you settle what is open yourself; an open Critical stops for the owner.`
+        : `Write the plan to ${planFilePath(deps.root, plan)}, then in ONE message: \`dreamcontext plan packet ${plan} --lens critic\`, \`--lens ${lenses[1]}\` and (round 1) \`--lens pragmatist\`.`,
     ].join('\n');
   });
 }
@@ -711,7 +715,7 @@ export function registerPlanCommand(program: Command): void {
     .argument('<plan>', 'Plan name ([a-z0-9-], 1-80)')
     .requiredOption('--task <slug>', 'The task this plan builds (created at intake)')
     .requiredOption('--goal <sentence>', 'The goal in one sentence')
-    .requiredOption('--lenses <pair>', 'The fixed pair: critic,security or critic,edge-cases')
+    .requiredOption('--lenses <lenses>', 'critic (default: one critic, one round) or, for a risk plan, critic,security or critic,edge-cases')
     .description('Open a plan: its folder and ledger under tmp/plans/, bound to a task')
     .action((name: string, opts: { task: string; goal: string; lenses: string }) => run(() => planOpen(defaultDeps(), name, opts)));
 

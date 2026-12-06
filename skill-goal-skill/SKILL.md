@@ -338,13 +338,16 @@ Safety rules the planner must apply when building the map:
   cost. A reviewer flags a line that does not fit the work as Major.
 - **Lanes are the truly disjoint file groups** of a wave, with no fixed count. The map
   exists only for M/L tiers — S is one serial implement, no map.
-- **Big work starts already split into child jobs** (slowness audit, 2026-12-05: big jobs
-  handed off to a fresh session 26 times, and 241 maps were "one session, in order" against
-  12 truly parallel). Each child is one wave or one lane that ONE session builds start to
-  finish without a handoff: one area (UI, server, lib, CLI) with its tests and the contract it
-  pins or uses. UI, server, lib and CLI are separate children whenever their files do not
-  overlap, and the map names which children run at the same time (same level). A child that
-  would need a second session is split again before the plan is reviewed.
+- **Split only where it pays** (2026-12-06: Tilki's calendar redesign split into W1-W7 and
+  then 9 sub-waves, each closing on e2e, a 25-state pixel gate, screenshots and a reviewer;
+  52% of its 14.5 active hours went to proving). A new wave only where a real dependency
+  forces an order; a new child only where one session cannot hold the work (big jobs handed
+  off to a fresh session 26 times, 2026-12-05) or parts run at the same time on a pinned
+  contract. Work one session can build stays ONE wave and ONE child, whatever areas it
+  crosses. A wave closes on its type-check and its own tests; whole-screen and regression
+  gates (pixel or visual equality, e2e suites, screenshot sets, cross-branch merge checks) and
+  the reviewer run ONCE, at the end of the build. Risk work (money, auth and security,
+  secrets, data migrations, outbound messages) keeps its own heavy path.
 - **A wave is a level of the dependency graph, not a step number.** Each wave names the
   waves it waits for (`W3 (after W1)`); its level is one more than the highest of those. A
   wave that uses only names a contract pins (a route, a type, a field) waits for the wave
@@ -375,12 +378,15 @@ here from Phase 3), so the plan names it from round 1:
 
 ```bash
 dreamcontext tasks create "<sentence-style goal name>" -p high -w "<why>"
-dreamcontext plan open <plan> --task <slug> --goal "<one sentence>" --lenses critic,<security|edge-cases>
+dreamcontext plan open <plan> --task <slug> --goal "<one sentence>" --lenses critic
 ```
 
 The planner writes the plan (at contract level, PLAN_SHAPE_RULES in its brief) to the
-`plan.md` that `plan open` names. Lenses, one fixed pair every round (M and L tiers; S skips
-this phase):
+`plan.md` that `plan open` names. **A plan with no risk in it gets ONE critic (effort medium)
+and ONE round**, then the planner settles what is open (`--lenses critic`). A risk plan
+(money, auth and security, secrets, data migrations, outbound messages, a hot path) opens
+with the pair, `--lenses critic,<security|edge-cases>`, and gets three rounds. Lenses (M and
+L tiers; S skips this phase):
 - **critic** — correctness/assumptions and scope, and (when a dep map exists) whether the
   map itself is safe: contracts pinned, no same-file tasks in the same wave, waves acyclic,
   a wave that could merge, an `EXECUTION:` line that fits the work. And what the owner will
@@ -389,7 +395,7 @@ this phase):
 - **security** — on a hot path (auth, crypto, secrets, money, migrations, outbound
   messages).
 - **edge-cases** — otherwise: empty/null, concurrency, partial failure, retries, rollback.
-- **pragmatist** — joins round 1 and the round after an owner addition only: proposes cuts,
+- **pragmatist** — risk plans only; joins round 1 and the round after an owner addition only: proposes cuts,
   deferrals and premise questions for the owner, never blocks. (This reverses commit
   46675642's "no pragmatist in Phase 2" for those two rounds only.)
 
@@ -844,8 +850,8 @@ Standalone viewer and demo:
 ## Convergence rules (how the loops end)
 
 - **The plan loop (Phase 2) converges on classes, computed by the ledger.** `plan status`
-  decides: revise, redesign (a class in its 2nd counted round), settle (the ceiling of **3
-  rounds per plan, never reset**: the planner decides what is open and writes it down, no owner
+  decides: revise, redesign (a class in its 2nd counted round), settle (the ceiling of **1
+  round for a plan with no risk, 3 rounds for a risk plan, never reset**: the planner decides what is open and writes it down, no owner
   card), or stop (a class in its 3rd counted round or churn, after Devam) with an owner stop
   card; `plan packet` refuses the next round while a stop or the ceiling stands. Only a Critical or Major
   finding is blocking; a Minor never costs a round. Repeats are tracked by id and class,
