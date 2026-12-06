@@ -17,7 +17,7 @@ vi.hoisted(() => {
   process.env.HOME = mkdtempSync(`${tmpdir()}/super-open-where-home-`);
 });
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -100,6 +100,16 @@ describe('super open web: the answer says where the page is for the owner', () =
     // Opened again: the same waiting tab, never a second one.
     await openReport();
     expect((await readSuperState(root)).presentQueue?.items).toHaveLength(1);
+    // His own arrangement is over (the stage floats): opened again, it goes side by side and its
+    // waiting tab passes, never two tabs of the same report.
+    const raw = JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as SuperState;
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...raw, view: { mode: 'float' } }));
+    resetSuperIndex();
+    const again = await openReport();
+    const s2 = await readSuperState(root);
+    expect(s2.view).toMatchObject({ mode: 'half', card: (again.container as { id: string }).id });
+    expect(s2.presentQueue?.items ?? []).toEqual([]);
+    expect((again.where as { tab: string }).tab).toBe('side');
   });
 
   it('a free stage: side by side, and the answer still never says it is in front of him', async () => {

@@ -737,7 +737,8 @@ export function settlePresentQueue(
     // No longer valid (owner 2026-11-18): its question is over, or it waited unseen past
     // PRESENT_ITEM_STALE_MS (so a stale item never survives a restart). The one on screen stays.
     const onScreen = r.id === rec.showing && !items.length && viewShowsItem(view, { id: r.id, cards, ...(ask ? { ask } : {}), at });
-    if (!onScreen && ((ask && opts.askClosed?.(ask)) || (opts.now !== undefined && opts.now - at > PRESENT_ITEM_STALE_MS))) { retired.add(r.id); continue; }    const layout = typeof r.layout === 'string' && (PRESENT_LAYOUTS as readonly string[]).includes(r.layout) ? r.layout as PresentLayout : undefined;
+    if (!onScreen && ((ask && opts.askClosed?.(ask)) || (opts.now !== undefined && opts.now - at > PRESENT_ITEM_STALE_MS))) { retired.add(r.id); continue; }
+    const layout = typeof r.layout === 'string' && (PRESENT_LAYOUTS as readonly string[]).includes(r.layout) ? r.layout as PresentLayout : undefined;
     items.push({
       id: r.id, cards, ...(layout ? { layout } : {}), ...(layout && r.layoutBy === 'owner' ? { layoutBy: 'owner' as const } : {}),
       ...(ask ? { ask } : {}), at,

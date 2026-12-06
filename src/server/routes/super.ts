@@ -2395,6 +2395,8 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     if (!groupId && isPageKind(kind as ContainerKind)
       && (s.view.mode === 'float' || (s.view.mode === 'half' && (!shownNow || isPageKind(shownNow.kind))))) {
       s.view = { mode: 'half', card: ids[0] };
+      // Its waiting tab from an earlier open passes: never two tabs of the same page.
+      if (s.presentQueue) s.presentQueue.items = s.presentQueue.items.filter((x) => !(x.cards.length === 1 && x.cards[0] === ids[0]));
     }
     // A page that could not take his panel (his chat or picture stays side by side, a
     // presentation is on) never just floats out of sight: it waits as its own tab beside his,
