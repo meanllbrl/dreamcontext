@@ -68,6 +68,29 @@ describe('reviewMarks / reviewNotRerun', () => {
     expect(reviewNotRerun(m)).toBe(false);
   });
 
+  it('a verdict head in another language is read (field 2026-12-06: `## İnceleme: PASS` on the final commit was missed and the child looped)', () => {
+    const notify = (id: string, head: string) => user(`<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>${head}\n\nKritik ya da büyük sorun yok.</result>\n</task-notification>`);
+    const m = reviewMarks(jsonl(
+      reviewCall('r1'), reviewBgLaunch('r1'), reviewBgNotify('r1', 'FAIL'), commitCall('c1'), commitOk('c1'),
+      reviewCall('r2'), reviewBgLaunch('r2'), notify('r2', '## İnceleme: FAIL'), commitCall('c2'), commitOk('c2'),
+      reviewCall('r3'), reviewBgLaunch('r3'), notify('r3', '## İnceleme: PASS (commit `3a85137eb`, branch `super/tahta-composer-ust`)'),
+    ));
+    expect(m).toEqual(['fail', 'commit', 'fail', 'commit', 'pass']);
+    expect(reviewNotRerun(m)).toBe(false);
+    for (const head of ['## Résumé de la revue: **PASS**', '**Değerlendirme:** PASS', 'Review: PASS']) {
+      expect(reviewMarks(jsonl(reviewCall('r'), reviewFg('r', 'FAIL').replace('## Review: FAIL', head)))).toEqual(['pass']);
+    }
+  });
+
+  it('the guard holds in any language: a translated FAIL, a commit and no PASS after it is flagged', () => {
+    const fgHead = (id: string, head: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `${head}\n\nBulgular.` }] }]);
+    const m = reviewMarks(jsonl(reviewCall('r1'), fgHead('r1', '## İnceleme: FAIL'), commitCall('c1'), commitOk('c1')));
+    expect(m).toEqual(['fail', 'commit']);
+    expect(reviewNotRerun(m)).toBe(true);
+    // A PASS/FAIL word inside prose is no verdict head.
+    expect(reviewMarks(jsonl(reviewCall('r2'), fgHead('r2', 'The tests were run and every one of them did PASS.')))).toEqual([]);
+  });
+
   it('a missing file is never flagged', () => {
     expect(transcriptReviewNotRerun(join(tmpdir(), 'no-such-transcript.jsonl'))).toBe(false);
     expect(transcriptReviewNotRerun(null)).toBe(false);

@@ -22,6 +22,11 @@ export const REVIEW_SCAN_BYTES = 16 * 1024 * 1024;
 const GIT_COMMIT_RE = /\bgit\b(?:\s+-[cC]\s+\S+)*\s+commit\b/;
 const COMMIT_OUT_RE = /^\[[^\]\n]+ [0-9a-f]{7,40}\]/m;
 const NO_COMMIT_RE = /nothing to commit|no changes added to commit|nothing added to commit/;
+/** The verdict head is a line `## <label>: PASS|FAIL`, its label in any language: the owner's
+ *  "always write Turkish" rule led reviewers to write `## İnceleme: PASS` (field 2026-12-06,
+ *  child ecd35f8a: two PASSes on the final commit went unseen and the child was looped). Only
+ *  PASS and FAIL stay literal; an English `Review: X` anywhere is still read. */
+const VERDICT_HEAD_RE = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\**[ \t]*\p{L}[\p{L}\p{M} \t'-]{0,30}?[ \t]*\**[ \t]*:[ \t]*\**[ \t]*(PASS|FAIL)\b/u;
 const VERDICT_RE = /\bReview:\s*\**\s*(PASS|FAIL)\b/;
 const NOTIFY_ID_RE = /<tool-use-id>([^<\s]+)<\/tool-use-id>/;
 const NOTIFY_RESULT_RE = /<result>([\s\S]*?)(?:<\/result>|$)/;
@@ -33,7 +38,7 @@ function textOf(content: unknown): string {
 }
 
 function verdictOf(text: string): 'pass' | 'fail' | null {
-  const m = VERDICT_RE.exec(text);
+  const m = VERDICT_HEAD_RE.exec(text) ?? VERDICT_RE.exec(text);
   return m ? (m[1] === 'PASS' ? 'pass' : 'fail') : null;
 }
 
