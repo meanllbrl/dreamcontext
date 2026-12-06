@@ -103,6 +103,12 @@ const TAB_MAX = 280;
  * the glyph, count and × are added on top of it. A name is faded at its end only when it is cut;
  * an overflowing row draws its end's buttons closer. React never owns these styles or attributes.
  */
+/** Tabs wait past the row's right edge: the soft fade at the end's left (and its arrow) shows. */
+function markMore(row: HTMLElement) {
+  if (row.scrollLeft + row.clientWidth < row.scrollWidth - 1) row.setAttribute('data-more', 'true');
+  else row.removeAttribute('data-more');
+}
+
 function fitTabs(row: HTMLElement) {
   row.removeAttribute('data-tight');
   const wraps = [...row.querySelectorAll<HTMLElement>('.super-page-tabwrap:not([data-today])')];
@@ -115,6 +121,7 @@ function fitTabs(row: HTMLElement) {
     Object.assign(w.style, { flex: '', minWidth: tab ? `${Math.min(max, tab - Math.max(0, name - NAME_FLOOR))}px` : '', maxWidth: tab ? `${max}px` : '' });
   });
   if (row.scrollWidth > row.clientWidth + 1) row.setAttribute('data-tight', 'true');
+  markMore(row);
   for (const el of row.querySelectorAll<HTMLElement>('.super-page-tab-name')) {
     if (el.scrollWidth > el.clientWidth + 1) el.setAttribute('data-cut', 'true');
     else el.removeAttribute('data-cut');
@@ -224,7 +231,19 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
     void document.fonts?.ready.then(() => { if (mounted) fitTabs(row); });
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => fitTabs(row));
     ro?.observe(row);
-    return () => { mounted = false; ro?.disconnect(); };
+    // A mouse's vertical wheel moves the row sideways (a trackpad's own sideways scroll stands).
+    // Non-passive: it is cancelled only while the row has somewhere to go that way.
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || e.ctrlKey) return;
+      const to = Math.max(0, Math.min(row.scrollWidth - row.clientWidth, row.scrollLeft + e.deltaY));
+      if (to === row.scrollLeft) return;
+      e.preventDefault();
+      row.scrollLeft = to;
+    };
+    const onScroll = () => markMore(row);
+    row.addEventListener('wheel', onWheel, { passive: false });
+    row.addEventListener('scroll', onScroll, { passive: true });
+    return () => { mounted = false; ro?.disconnect(); row.removeEventListener('wheel', onWheel); row.removeEventListener('scroll', onScroll); };
   }, [fitKey, r.width]);
   const tabItems = (key: string): TabMenuItem[] => [
     { key: 'close', label: t('super.tabs.close'), keys: '⌘W', go: () => tabs.close(key, 'one') },
