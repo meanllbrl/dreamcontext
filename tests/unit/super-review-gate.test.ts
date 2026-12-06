@@ -68,6 +68,79 @@ describe('reviewMarks / reviewNotRerun', () => {
     expect(reviewNotRerun(m)).toBe(false);
   });
 
+  it('a verdict head in another language is read (field 2026-12-06: `## İnceleme: PASS` on the final commit was missed and the child looped)', () => {
+    const notify = (id: string, head: string) => user(`<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>${head}\n\nKritik ya da büyük sorun yok.</result>\n</task-notification>`);
+    const m = reviewMarks(jsonl(
+      reviewCall('r1'), reviewBgLaunch('r1'), reviewBgNotify('r1', 'FAIL'), commitCall('c1'), commitOk('c1'),
+      reviewCall('r2'), reviewBgLaunch('r2'), notify('r2', '## İnceleme: FAIL'), commitCall('c2'), commitOk('c2'),
+      reviewCall('r3'), reviewBgLaunch('r3'), notify('r3', '## İnceleme: PASS (commit `3a85137eb`, branch `super/tahta-composer-ust`)'),
+    ));
+    expect(m).toEqual(['fail', 'commit', 'fail', 'commit', 'pass']);
+    expect(reviewNotRerun(m)).toBe(false);
+    for (const head of ['## Résumé de la revue: **PASS**', '**Değerlendirme:** PASS', 'Review: PASS']) {
+      expect(reviewMarks(jsonl(reviewCall('r'), reviewFg('r', 'FAIL').replace('## Review: FAIL', head)))).toEqual(['pass']);
+    }
+  });
+
+  it('the guard holds in any language: a translated FAIL, a commit and no PASS after it is flagged', () => {
+    const fgHead = (id: string, head: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `${head}\n\nBulgular.` }] }]);
+    const m = reviewMarks(jsonl(reviewCall('r1'), fgHead('r1', '## İnceleme: FAIL'), commitCall('c1'), commitOk('c1')));
+    expect(m).toEqual(['fail', 'commit']);
+    expect(reviewNotRerun(m)).toBe(true);
+    // A PASS/FAIL word inside prose is no verdict head.
+    expect(reviewMarks(jsonl(reviewCall('r2'), fgHead('r2', 'The tests were run and every one of them did PASS.')))).toEqual([]);
+  });
+
+  it('the verdict comes from the head line only: a body `Tests: PASS` never turns a FAIL into a PASS', () => {
+    const fgText = (id: string, text: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }]);
+    for (const head of ['## Review (round 2): FAIL', '## Review #2: FAIL', '## Re-review of 3a85137: FAIL']) {
+      const m = reviewMarks(jsonl(reviewCall('r1'), fgText('r1', `${head}\n\n**Typecheck:** PASS\nTests: PASS\n\n1. [Major] x`), commitCall('c1'), commitOk('c1')));
+      expect(m).toEqual(['fail', 'commit']);
+      expect(reviewNotRerun(m)).toBe(true);
+    }
+    // A one-line preface before the heading still finds the heading.
+    expect(reviewMarks(jsonl(reviewCall('r2'), fgText('r2', 'Diff okundu.\n\n## İnceleme: PASS\n\nTests: FAIL eskiden')))).toEqual(['pass']);
+  });
+
+  it('the Develop loop\'s bare first line: FAIL, commit, PASS is not flagged; a body `Tests: FAIL` is no verdict', () => {
+    const fgText = (id: string, text: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }]);
+    const m = reviewMarks(jsonl(
+      reviewCall('r1'), fgText('r1', 'FAIL\n\n1. [Major] id: new | class: x | origin: new | harm: y\nTests: PASS'), commitCall('c1'), commitOk('c1'),
+      reviewCall('r2'), fgText('r2', 'PASS\n\nTests: FAIL before the fix, green now.'),
+    ));
+    expect(m).toEqual(['fail', 'commit', 'pass']);
+    expect(reviewNotRerun(m)).toBe(false);
+  });
+
+  it('a sentence opening with the word is no verdict; the bare line below it is (field 2026-12-06, this fix\'s own round 2)', () => {
+    const fgText = (id: string, text: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }]);
+    const m = reviewMarks(jsonl(
+      reviewCall('r1'), fgText('r1', 'FAIL\n\n1. [Major] x'), commitCall('c1'), commitOk('c1'),
+      reviewCall('r2'), fgText('r2', 'FAIL olmayan tur: engelleyici bulgu yok.\n\nPASS\n\nclosed: r1-reviewer-1 | ...'),
+    ));
+    expect(m).toEqual(['fail', 'commit', 'pass']);
+    expect(reviewNotRerun(m)).toBe(false);
+    // A labelled body line before the heading is not the verdict: the heading is.
+    expect(reviewMarks(jsonl(reviewCall('r3'), fgText('r3', 'Diff okundu.\nTypecheck: PASS, 120 green\n\n## Review: FAIL\n\n1. x')))).toEqual(['fail']);
+    expect(reviewMarks(jsonl(reviewCall('r4'), fgText('r4', 'Typecheck: PASS, 120 green\n\n## Review: FAIL\n\n1. x')))).toEqual(['fail']);
+  });
+
+  it('the word followed by a colon is a verdict, as is an emoji before it', () => {
+    const fgText = (id: string, text: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }]);
+    const read = (text: string) => reviewMarks(jsonl(reviewCall('r'), fgText('r', text)));
+    expect(read('PASS: engelleyici bulgu yok\n\nclosed: x')).toEqual(['pass']);
+    expect(read('FAIL: 1 Major\n\n1. [Major] x')).toEqual(['fail']);
+    expect(read('**FAIL**: 2 Major\n\n1. x')).toEqual(['fail']);
+    expect(read('## İnceleme: ✅ PASS\n\nTemiz.')).toEqual(['pass']);
+    // Only the head counts: a heading further down never overrides the bare first line.
+    expect(read('FAIL\n\n1. [Major] x\n\n### Typecheck: PASS\n### Criterion 1: PASS')).toEqual(['fail']);
+    expect(read('PASS\n\nclosed: r3-reviewer-1\n\n## Previous round r3: FAIL')).toEqual(['pass']);
+    expect(read('Satır bir.\nSatır iki.\nSatır üç.\n\n```sh\n# İnceleme: PASS yok\n```')).toEqual([]);
+    // A FAIL written this way, then a commit and no PASS: still flagged.
+    const m = reviewMarks(jsonl(reviewCall('r1'), fgText('r1', 'FAIL: 1 Major\n\n1. x'), commitCall('c1'), commitOk('c1')));
+    expect(reviewNotRerun(m)).toBe(true);
+  });
+
   it('a missing file is never flagged', () => {
     expect(transcriptReviewNotRerun(join(tmpdir(), 'no-such-transcript.jsonl'))).toBe(false);
     expect(transcriptReviewNotRerun(null)).toBe(false);

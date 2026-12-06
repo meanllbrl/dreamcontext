@@ -156,6 +156,9 @@ review a loop from memory of the format.
 
 ## Output Format
 
+Write the report in the language you are asked to, but keep the head line word for word:
+`## Review: PASS`, `## Review: FAIL` or `## Review: PARTIAL`, never translated (the server reads it).
+
 ```markdown
 ## Review: PASS | FAIL
 
