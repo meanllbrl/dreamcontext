@@ -11,7 +11,7 @@
  * No React, no CSS: root vitest imports this file.
  */
 
-import type { DesignTheme, DesignMaster, DesignUse } from './whiteboardDesign.js';
+import type { DesignTheme, DesignMaster, DesignUse, DesignFit } from './whiteboardDesign.js';
 
 export const WIDGET_KINDS = ['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent', 'board'] as const;
 
@@ -119,6 +119,8 @@ export type WidgetPayload = {
   css?: string;
   master?: DesignMaster;
   use?: DesignUse;
+  /** A screen or frame card's measured content height (design.ts `DesignFit`). */
+  fit?: DesignFit;
 };
 
 /**

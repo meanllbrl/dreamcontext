@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid';
-import type { DesignTheme, DesignMaster, DesignUse } from './design.js';
+import type { DesignTheme, DesignMaster, DesignUse, DesignFit } from './design.js';
 
 /**
  * Whiteboard widgets (D3): an Excalidraw `embeddable` element whose `link` starts with
@@ -129,6 +129,8 @@ export interface WidgetPayload {
   css?: string;
   master?: DesignMaster;
   use?: DesignUse;
+  /** A screen or frame card's measured content height (design.ts `DesignFit`). */
+  fit?: DesignFit;
 }
 
 /**

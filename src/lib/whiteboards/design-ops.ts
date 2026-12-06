@@ -13,9 +13,14 @@ import {
   TOKEN_NAME_RE,
   affectedBy,
   boardDesignOf,
+  FIT_MAX,
   cleanUx,
+  designBodyBox,
+  designDocument,
   designFieldsProblem,
+  designPageOf,
   designRoleOf,
+  growsToContent,
   instanceBox,
   isDesignBoard,
   DESIGN_KIND,
@@ -41,6 +46,7 @@ import {
   presetTokens,
   type PresetMaster,
 } from './design-presets.js';
+import { createHash } from 'node:crypto';
 import { WhiteboardValidationError } from './errors.js';
 import type { Whiteboard } from './format.js';
 import { boxesOverlap } from './layout.js';
@@ -556,6 +562,142 @@ export function masterUsage(design: BoardDesign, board: Whiteboard): Map<string,
     const ids = affectedBy(design, { master: name }).filter((id) => design.uses.some((u) => u.id === id));
     const secs = [...new Set(ids.map((id) => sectionOf(sections, id)?.title ?? '?'))];
     out.set(name, { uses: ids.length, sections: secs });
+  }
+  return out;
+}
+
+// ─── tall screens (owner, 2026-12-06) ───────────────────────────────────────
+//
+// "bu mobil veya bilgisayar çerçeveleri eğer dikey kaydırma alanı varsa mutlaka uzun olmalı ki
+// tekseferde görebiliyim": a screen or frame card whose content scrolls is ONE tall frame, its
+// device width and as tall as its content; one that fits keeps its device height. The CLI
+// measures the content in a browser (board-shots `measureDesignPages`) and stores it on the
+// card as `dc.fit`, keyed by the page it measured, so a stale card is known without a browser.
+
+/** A screen or frame card to measure: its document, device size, and the page key. */
+export interface FitTarget {
+  id: string;
+  label: string;
+  html: string;
+  /** Device size (the master's `size`). */
+  width: number;
+  height: number;
+  /** The layout height the card is drawn at now. */
+  current: number;
+  /** Names the page measured: a stored `fit.key` equal to it is current. */
+  key: string;
+  /** The key of the card's stored measurement, if any. */
+  storedKey: string | null;
+}
+
+/** The key of a page measured at a device size (sha1 prefix of both). */
+export function fitKey(html: string, size: readonly [number, number]): string {
+  return createHash('sha1').update(`${size[0]}x${size[1]}\u0000${html}`).digest('hex').slice(0, 16);
+}
+
+/** Every live master or instance card of a screen/frame master with a size (`ids`: only these). */
+export function fitTargets(board: Whiteboard, ids?: readonly string[] | null): FitTarget[] {
+  const design = designOf(board);
+  const only = ids ? new Set(ids) : null;
+  const out: FitTarget[] = [];
+  for (const el of liveElements(board.elements)) {
+    if (only && !only.has(el.id)) continue;
+    const role = designRoleOf(el);
+    if (role !== 'master' && role !== 'use') continue;
+    const dc = widgetPayloadOf(el) as unknown as Record<string, unknown>;
+    const name = role === 'master' ? (dc.master as DesignMaster).name : (dc.use as DesignUse).master;
+    const def = design.masters.get(name)?.master;
+    if (!growsToContent(def)) continue;
+    const page = designPageOf(design, el, PRESET_FALLBACK);
+    if (!page || page.notice) continue;
+    const html = designDocument(page);
+    const f = dc.fit as { key?: unknown } | undefined;
+    out.push({
+      id: el.id, label: page.label, html, width: def.size[0], height: def.size[1],
+      current: page.size?.[1] ?? def.size[1], key: fitKey(html, def.size),
+      storedKey: f && typeof f.key === 'string' ? f.key : null,
+    });
+  }
+  return out;
+}
+
+/** A fit applied to one card. */
+export interface FitChange {
+  id: string;
+  label: string;
+  /** Layout heights before and after (device height when it fits). */
+  from: number;
+  to: number;
+  device: number;
+  /** Elements moved down in the card's column to make room. */
+  moved: string[];
+}
+
+const xOverlap = (a: BBox, b: BBox) => a.x < b.x + b.w && b.x < a.x + a.w;
+
+/**
+ * Set a card's height; when it GROWS, only its own column below it moves down (owner,
+ * 2026-12-06: a full-width shift scatters side-by-side sections). The column: every element
+ * starting at or below the card's old bottom whose horizontal span overlaps the card, closed
+ * over what overlaps a moving element below that element's top (a wide card below pulls its
+ * own column along). The column moves only when the grown card would come within {@link GAP}
+ * of its nearest item, by exactly that much, so its spacing is kept; shrinking moves nothing.
+ * Returns the ids moved.
+ */
+export function resizeInColumn(board: Whiteboard, id: string, height: number): string[] {
+  const i = board.elements.findIndex((e) => e.id === id && e.isDeleted !== true);
+  if (i < 0) throw new WhiteboardValidationError(`no live element '${id}'`);
+  const el = board.elements[i];
+  const old = elementBBox(el);
+  const h = Math.max(1, Math.round(height));
+  if (h === old.h) return [];
+  board.elements[i] = bumpVersion({ ...el, height: h });
+  if (h < old.h) return [];
+  const oldBottom = old.y + old.h;
+  const below = liveElements(board.elements).filter((e) => e.id !== id && elementBBox(e).y >= oldBottom - 1);
+  const direct = below.filter((e) => xOverlap(elementBBox(e), old));
+  if (!direct.length) return [];
+  const delta = Math.ceil(old.y + h + GAP - Math.min(...direct.map((e) => elementBBox(e).y)));
+  if (delta <= 0) return [];
+  const moving = new Map(direct.map((e) => [e.id, elementBBox(e)]));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const e of below) {
+      if (moving.has(e.id)) continue;
+      const b = elementBBox(e);
+      if ([...moving.values()].some((m) => xOverlap(b, m) && b.y >= m.y)) { moving.set(e.id, b); grew = true; }
+    }
+  }
+  board.elements = board.elements.map((e) => (moving.has(e.id) ? bumpVersion({ ...e, y: (typeof e.y === 'number' ? e.y : 0) + delta }) : e));
+  return [...moving.keys()];
+}
+
+/**
+ * Apply measured content heights (under the board lock): each card whose page still has the
+ * measured key stores `fit` and is drawn at `max(device, measured)` tall, its element height
+ * following at the card's own scale; a card whose page changed since it was measured is left
+ * for the next measurement.
+ */
+export function applyFits(board: Whiteboard, measured: readonly { id: string; key: string; height: number }[]): FitChange[] {
+  const now = new Map(fitTargets(board, measured.map((m) => m.id)).map((t) => [t.id, t]));
+  const out: FitChange[] = [];
+  for (const m of measured) {
+    const t = now.get(m.id);
+    if (!t || t.key !== m.key) continue;
+    const to = Math.min(FIT_MAX, Math.max(t.height, Math.ceil(m.height)));
+    const el = board.elements.find((e) => e.id === m.id && e.isDeleted !== true)!;
+    const dc = widgetPayloadOf(el)!;
+    const prevFit = (dc as { fit?: { h?: unknown; key?: unknown } }).fit;
+    if (prevFit?.h === to && prevFit?.key === m.key) continue;
+    replaceAt(board, m.id, (e, d) => withDc(e, { ...d, fit: { h: to, key: m.key } }));
+    let moved: string[] = [];
+    if (to !== t.current) {
+      const cur = board.elements.find((e) => e.id === m.id)!;
+      const body = designBodyBox({ width: Number(cur.width) || t.width, height: Number(cur.height) || 0 }, false);
+      const scale = body.w / t.width;
+      moved = resizeInColumn(board, m.id, DESIGN_HEAD_H + Math.round(to * scale));
+    }
+    out.push({ id: m.id, label: t.label, from: t.current, to, device: t.height, moved });
   }
   return out;
 }

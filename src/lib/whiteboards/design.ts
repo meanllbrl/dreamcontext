@@ -57,6 +57,19 @@ export interface DesignFields {
   master?: DesignMaster;
   use?: DesignUse;
   html?: string;
+  /** A screen or frame card's measured content height (see {@link DesignFit}). */
+  fit?: DesignFit;
+}
+
+/**
+ * A screen or frame card whose content is taller than its device height is drawn as ONE tall
+ * frame (owner, 2026-12-06): `h` is the layout height its content needs, measured in a browser
+ * by the CLI (never below the master's device height), `key` names the page it was measured on,
+ * so a stale measurement is known without a browser.
+ */
+export interface DesignFit {
+  h: number;
+  key: string;
 }
 
 /** A design card's fixed header height, and the UX note footer's, in board px. */
@@ -76,6 +89,8 @@ export const MAX_VARIANTS = 32;
 export const MAX_UX = 600;
 export const SIZE_MIN = 40;
 export const SIZE_MAX = 4000;
+/** The tallest a measured screen grows. */
+export const FIT_MAX = 20000;
 /** Expansion bounds (C4.5). */
 export const MAX_DEPTH = 8;
 export const MAX_EXPANSIONS = 5000;
@@ -147,9 +162,15 @@ function statesProblem(raw: unknown, what: string): string | null {
  * Every payload valid before design mode stays valid.
  */
 export function designFieldsProblem(dc: Record<string, unknown>): string | null {
-  const has = dc.theme !== undefined || dc.css !== undefined || dc.master !== undefined || dc.use !== undefined;
+  const has = dc.theme !== undefined || dc.css !== undefined || dc.master !== undefined || dc.use !== undefined || dc.fit !== undefined;
   if (!has) return null;
   if (dc.kind !== 'html') return 'theme, css, master and use go on html cards only';
+  if (dc.fit !== undefined) {
+    const f = dc.fit;
+    if (!isObj(f) || typeof f.h !== 'number' || !Number.isInteger(f.h) || f.h < SIZE_MIN || f.h > FIT_MAX || typeof f.key !== 'string' || f.key.length > 64) {
+      return `fit is { h: ${SIZE_MIN}-${FIT_MAX}, key: text }`;
+    }
+  }
   if (dc.theme !== undefined) {
     const t = dc.theme;
     if (!isObj(t)) return 'theme must be an object';
@@ -245,7 +266,7 @@ export interface DesignProblem {
 
 export interface ThemeEntry { id: string; theme: DesignTheme; css?: string }
 export interface MasterEntry { id: string; master: DesignMaster; html: string }
-export interface UseEntry { id: string; use: DesignUse; staleHtml: boolean; width: number; height: number }
+export interface UseEntry { id: string; use: DesignUse; staleHtml: boolean; width: number; height: number; fitH?: number }
 
 export interface BoardDesign {
   /** Winning theme per name (lowest scene index, D9). */
@@ -267,6 +288,24 @@ function payloadOf(el: DesignElementLike): Record<string, unknown> | null {
   if (!isObj(cd)) return null;
   const dc = cd.dc;
   return isObj(dc) ? dc : null;
+}
+
+/** A card's measured content height (`dc.fit.h`), or undefined. */
+export function fitOf(dc: Record<string, unknown> | null | undefined): number | undefined {
+  const f = dc?.fit;
+  return isObj(f) && typeof f.h === 'number' && Number.isFinite(f.h) && f.h > 0 ? f.h : undefined;
+}
+
+/** A master whose cards grow to their content: a screen or frame with a device size. */
+export function growsToContent(master: DesignMaster | undefined | null): master is DesignMaster & { size: [number, number] } {
+  return !!master?.size && (master.level === 'screen' || master.level === 'frame');
+}
+
+/** The size a card's frame is laid out at: the device size, as tall as its measured content on a screen or frame. */
+export function layoutSizeOf(master: DesignMaster | undefined | null, fitH: number | undefined): [number, number] | undefined {
+  if (!master?.size) return undefined;
+  const [w, h] = master.size;
+  return growsToContent(master) && fitH && fitH > h ? [w, Math.min(FIT_MAX, Math.round(fitH))] : [w, h];
 }
 
 /** A card's design role by the precedence theme > master > use (D9), or null for a plain card. */
@@ -327,7 +366,8 @@ export function boardDesignOf(elements: readonly DesignElementLike[]): BoardDesi
       const use = dc.use as unknown as DesignUse;
       const width = typeof el.width === 'number' ? el.width : 0;
       const height = typeof el.height === 'number' ? el.height : 0;
-      uses.push({ id: el.id, use, staleHtml: typeof dc.html === 'string' && dc.html.trim() !== '', width, height });
+      const fitH = fitOf(dc);
+      uses.push({ id: el.id, use, staleHtml: typeof dc.html === 'string' && dc.html.trim() !== '', width, height, ...(fitH ? { fitH } : {}) });
     }
   }
   for (const [key, ids] of twins) {
@@ -746,7 +786,7 @@ export function designPageOf(design: BoardDesign, el: DesignElementLike, fallbac
     : [use.master, use.variant, use.state?.length ? use.state.join('+') : null, r.name].filter(Boolean).join(' · ');
   const ux = (level === 'atom' || level === 'component') && def?.ux ? cleanUx(def.ux) : undefined;
   return {
-    role, css, body: x.body, scheme: r.scheme, level, size: def?.size, ...(ux ? { ux } : {}),
+    role, css, body: x.body, scheme: r.scheme, level, size: layoutSizeOf(def, fitOf(dc)), ...(ux ? { ux } : {}),
     ...(x.aborted ? { notice: x.problems[x.problems.length - 1]?.message ?? 'too big to draw' } : {}),
     problems: [...r.problems, ...x.problems], label, themeName: r.name,
   };
@@ -989,7 +1029,7 @@ export function problemsOf(design: BoardDesign, fallback?: { scheme: 'light' | '
     const m = design.masters.get(u.use.master)?.master;
     if (m?.size && u.width > 0) {
       const ux = m.ux && (m.level === 'atom' || m.level === 'component') ? DESIGN_FOOT_H : 0;
-      const wantRatio = m.size[0] / (m.size[1]);
+      const wantRatio = m.size[0] / (layoutSizeOf(m, u.fitH)![1]);
       const haveRatio = u.width / Math.max(1, u.height - DESIGN_HEAD_H - ux);
       if (Math.abs(wantRatio - haveRatio) / wantRatio > 0.05) add({ code: 'size-mismatch', message: `instance ${u.id} of '${u.use.master}' is not at the master's shape ${m.size[0]}x${m.size[1]}; place it again (design use --replace ${u.id})`, ids: [u.id] });
     }

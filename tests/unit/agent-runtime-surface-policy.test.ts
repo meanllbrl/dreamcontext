@@ -54,7 +54,7 @@ const BOARD_READ_VERBS = [
 ];
 const BOARD_BOARD_VERBS = [
   'whiteboard add', 'whiteboard update', 'whiteboard remove', 'whiteboard draw', 'whiteboard render', 'whiteboard mockup', 'whiteboard nav add',
-  'whiteboard nav remove', 'whiteboard nav move', 'whiteboard group set', 'whiteboard group clear', 'whiteboard design init', 'whiteboard design theme', 'whiteboard design token', 'whiteboard design master', 'whiteboard design use',
+  'whiteboard nav remove', 'whiteboard nav move', 'whiteboard group set', 'whiteboard group clear', 'whiteboard design init', 'whiteboard design theme', 'whiteboard design token', 'whiteboard design master', 'whiteboard design use', 'whiteboard design fit',
 ];
 const BOARD_SELF_VERBS = ['automations post', 'automations learn', 'automations propose'];
 

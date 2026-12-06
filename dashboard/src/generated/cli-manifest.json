@@ -6058,6 +6058,16 @@
       "group": true
     },
     {
+      "path": "whiteboard design fit",
+      "desc": "Make every scrolling screen and frame ONE tall frame: measure each screen/frame card's content in a browser, grow the ones taller than their device height (only items below a card in its own column move down), and return the ones that fit to device height",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--out"
+      ]
+    },
+    {
       "path": "whiteboard design init",
       "desc": "Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites",
       "args": [

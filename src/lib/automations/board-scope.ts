@@ -183,6 +183,7 @@ export const BOARD_AGENT_BOARD_VERBS = [
   'whiteboard design token',
   'whiteboard design master',
   'whiteboard design use',
+  'whiteboard design fit',
 ] as const;
 
 /** Verbs that act as the agent itself; its own slug is part of each rule. */

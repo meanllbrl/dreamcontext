@@ -364,7 +364,12 @@ the change reaches, after the lock is released, and prints the PNG paths; `--jso
   then the HTML.
 - `design use <board> <master> [--variant v] [--theme light,dark] [--prop k=v] [--state hover,pressed]
   [--replace <id>]`: one instance per theme and per state.
-- Reads (any board): `whiteboard design list|show|pick <board>`. `show <board> <name> --raw` prints the
+- `design fit <board> [--shot]`: measure every screen and frame card (a master with a `size`) in a
+  browser; one whose content is taller than its device height becomes ONE tall frame (device width,
+  content height), one that fits returns to device height. Every write already does this for the
+  cards it reaches; growing moves only the items below the card in its own column.
+- Reads (any board): `whiteboard design list|show|pick <board>`. `list` reports a screen whose
+  content is taller than its frame as clipped. `show <board> <name> --raw` prints the
   source as a file; `--expanded` the resolved page. `pick <board> <comment>` names the master and
   variant under a comment pin and crops it.
 
