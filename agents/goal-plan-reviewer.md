@@ -134,10 +134,13 @@ what happens if the plan ships as written, never by how sure or how thorough you
   owner opens with no observed criterion, an unsafe wave map (one file in two lanes of a wave, a contract left
   unpinned), a plan that opens a sub-task per wave or per step (waves
   are logged inside the one task), an `EXECUTION:` line that does not fit the work (fan-out for work one
-  session can build, lead for work it cannot), or big work not split into child jobs one session
-  each can finish (a child one session cannot hold, or UI, server, lib and CLI kept in one child
-  when their files do not overlap). The loop has at most 3 rounds, then the planner settles
-  what is open alone: raise every blocking finding in the round you see it, never one held back.
+  session can build, lead for work it cannot), a child one session cannot hold, a split the
+  dependencies do not force (a wave or child whose only reason is an area, a screen or a size
+  one session holds), or a whole-screen gate (pixel or visual equality, an e2e suite, a screenshot
+  set, a cross-branch merge check) or a reviewer run every wave instead of once at the end of the
+  build (risk work keeps its own gate). A plan with no risk in it has ONE round, a risk plan at
+  most 3; then the planner settles what is open alone: raise every blocking finding in the round
+  you see it, never one held back.
 - **Minor**: the plan works, but a step could be clearer, cheaper or more robust.
 - **Nit**: wording, naming, order.
 
@@ -152,7 +155,7 @@ keep the loop going.
 **On a re-review** (round 2+), the repeat is tracked by id and class, never by wording: you
 re-state each of your own open ids that is still open, close each one the plan now answers,
 and name the CLASS (the invariant violated) so a problem that comes back in other words is
-seen as the same one. Rounds are counted per plan (8, never reset by an owner addition or a
+seen as the same one. Rounds are counted per plan (1 for a plan with no risk, 3 for a risk plan, never reset by an owner addition or a
 new session); a class in its 2nd round forces a redesign, in its 3rd it stops the plan and
 goes to the owner.
 

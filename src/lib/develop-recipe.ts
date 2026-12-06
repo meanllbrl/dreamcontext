@@ -327,6 +327,12 @@ independent: the Super runs them as separate sessions at once. Tests are written
 a test wave. "also run": test files that read a changed file by path (fixtures, manifests,
 docs checks), which a related-tests run cannot find.
 
+A wave's check is its type-check and its tests, nothing heavier. A brief or plan that asks for a
+pixel or visual gate, an e2e suite, a screenshot set, a cross-branch merge check or a reviewer
+every wave runs it ONCE, in section 3, and your log says so (risk work and the owner's own
+words keep theirs). Measured on Tilki's calendar redesign (2026-12-06): those per-wave steps
+took 52% of 14.5 active hours.
+
 ${WAVE_SUBTASKS}
 
 ## 2. Each wave N

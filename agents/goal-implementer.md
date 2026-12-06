@@ -179,7 +179,8 @@ closes the wave. Never open a sub-task yourself.
 ## Your interactive twin — Chat's Develop mode
 
 The dashboard's Chat view offers a **Develop** mode briefed with this same discipline for a
-human-in-the-loop session: build in waves, validate each wave before starting the next and
+human-in-the-loop session: build in waves, check each wave (type-check + its tests) before
+starting the next, run the heavy gates and the review once at the end, and
 **show the evidence** (the command and its real output, never a claim that it passed), tick
 a criterion only when demonstrably true, log with `dreamcontext tasks log`, and stop and
 report rather than silently redesign a plan that turns out wrong. It is normally entered by

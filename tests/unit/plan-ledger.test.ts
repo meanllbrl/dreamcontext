@@ -247,6 +247,36 @@ describe('stops', () => {
     expect(s.stops).toContainEqual({ kind: 'class', cls: 'alpha' });
   });
 
+  it('a light plan (critic alone) is one critic, one round: Majors settle after it, no pragmatist, a Critical still stops', async () => {
+    v = makePlanVault();
+    const slug = await makeReadyTask(v, 'Task light');
+    expect(await planOpen(v.deps, P, { task: slug, goal: 'Ship the thing', lenses: 'critic' })).toMatch(/budget 1 round\)[\s\S]*ONE critic/);
+    expect(ledgerOf().budget.base).toBe(1);
+    expect(await refused(planOpen(v.deps, 'q', { task: slug, goal: 'x', lenses: 'edge-cases' }))).toMatch(/critic \(the default/);
+    writePlan(v, P, 1);
+    await planPacket(v.deps, P, 'critic');
+    expect(await refused(planPacket(v.deps, P, 'pragmatist'))).toMatch(/pragmatist joins only/);
+    writeFileSync(reviewPath(v.root, P, 1, 'critic'), reviewText([{ cls: 'alpha' }]));
+    await planRecord(v.deps, P, 'critic', {});
+    const s = planStatus(v.deps, P).state;
+    expect(s.next).toEqual({ kind: 'settle', ids: ['r1-critic-1'] });
+    expect(planStatus(v.deps, P).text).toMatch(/Next: settle\. 1 of 1 review rounds/);
+    writePlan(v, P, 2);
+    expect(await refused(planPacket(v.deps, P, 'critic'))).toMatch(/used its 1 review rounds/);
+    writeSettled(['r1-critic-1'], 1);
+    await planSettle(v.deps, P);
+    expect(planStatus(v.deps, P).state).toMatchObject({ done: true, open: [] });
+
+    // A Critical is never the planner's to settle, light plan or not.
+    const slug2 = await makeReadyTask(v, 'Task light 2');
+    await planOpen(v.deps, 'c', { task: slug2, goal: 'Ship it', lenses: 'critic' });
+    writePlan(v, 'c', 1);
+    await planPacket(v.deps, 'c', 'critic');
+    writeFileSync(reviewPath(v.root, 'c', 1, 'critic'), reviewText([{ cls: 'beta', level: 'Critical' }]));
+    await planRecord(v.deps, 'c', 'critic', {});
+    expect(planStatus(v.deps, 'c').state.next.kind).not.toBe('settle');
+  });
+
   it('round 3 not done settles, never an owner card; narrow moves the ceiling to 5; continue removes it', async () => {
     v = makePlanVault();
     await open();

@@ -29,6 +29,17 @@ export const PLAN_LEDGER_VERSION = 1;
  * its gaps there (95 of 281 runs found one before any code).
  */
 export const PLAN_BUDGET_BASE = 3;
+/**
+ * A plan with no risk in it (no auth, money, secrets, data migration, outbound message or hot
+ * path) gets ONE critic and ONE round, then its planner settles what is open (2026-12-06, owner:
+ * "çok fazla insan token tüketimi ve yavaşlık konusunda şikayet ediyor"). Measured on Tilki's
+ * calendar redesign: the plan phase took 19% of the work's 174 M tokens, its reviewers 11 M, and
+ * the W8 plan ran 3 rounds of 2-3 opus lenses for a screen with no money or data path in it.
+ * Risk plans keep the critic + second lens and PLAN_BUDGET_BASE rounds.
+ */
+export const PLAN_LIGHT_BUDGET_BASE = 1;
+/** A light plan's ledger: the critic alone. */
+export const isLightPlan = (lenses: readonly string[]): boolean => lenses.length === 1 && lenses[0] === 'critic';
 export const PLAN_NAME_RE = /^[a-z0-9-]{1,80}$/;
 export const FIXED_SECOND_LENSES = ['security', 'edge-cases'] as const;
 export const PLAN_LENSES = ['critic', 'security', 'edge-cases', 'pragmatist'] as const;
@@ -165,8 +176,8 @@ export function ledgerProblem(raw: unknown): string | null {
     if (!Array.isArray(l.lenses) || l.lenses.length === 0 || new Set(l.lenses).size !== l.lenses.length || l.lenses.some((x) => !lensSet.includes(x as string))) {
       return `lenses must be a non-empty set of ${CODE_LENSES.join(', ')}`;
     }
-  } else if (!Array.isArray(l.lenses) || l.lenses.length !== 2 || l.lenses[0] !== 'critic' || !(FIXED_SECOND_LENSES as readonly string[]).includes(l.lenses[1] as string)) {
-    return 'lenses must be the fixed pair (critic + security or edge-cases)';
+  } else if (!Array.isArray(l.lenses) || !(isLightPlan(l.lenses as string[]) || (l.lenses.length === 2 && l.lenses[0] === 'critic' && (FIXED_SECOND_LENSES as readonly string[]).includes(l.lenses[1] as string)))) {
+    return 'lenses must be critic alone (a light plan) or the fixed pair (critic + security or edge-cases)';
   }
   if (!l.budget || typeof l.budget.base !== 'number' || typeof l.budget.extra !== 'number') return 'missing budget';
   if (!Array.isArray(l.events) || !Array.isArray(l.rounds)) return 'missing events or rounds';
@@ -692,6 +703,7 @@ export function reviewOutcome(ledger: Ledger, s: PlanState): string {
 
 /** May the pragmatist join round `n`? Round 1, and the first round opened after an `add`. */
 export function pragmatistAllowed(ledger: Ledger, n: number): boolean {
+  if (isLightPlan(ledger.lenses)) return false; // a light plan is one critic, one round
   if (n === 1) return true;
   const rounds = [...ledger.rounds].sort((a, b) => a.n - b.n);
   const cur = rounds.find((r) => r.n === n);
