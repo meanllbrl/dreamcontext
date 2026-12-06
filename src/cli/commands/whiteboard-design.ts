@@ -196,8 +196,8 @@ async function measureTargets(targets: readonly FitTarget[]): Promise<{ heights:
     const r = await designShotHooks.measure(targets.map((t) => ({ html: t.html, width: t.width, height: t.height })));
     return { heights: r.map((x) => x.height) };
   } catch (err) {
-    if (err instanceof BoardShotError) return { heights: [], skipped: err.message };
-    throw err;
+    // Any failure (no browser, a page that hangs, the browser closing) leaves the write standing.
+    return { heights: [], skipped: (err as Error).message };
   }
 }
 
