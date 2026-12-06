@@ -1,6 +1,6 @@
 import { forwardRef, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { agentFileUrl } from '../../api/client';
+import { agentFileUrl, THUMB_SMALL } from '../../api/client';
 import { DocumentReader } from '../appLink/DocumentReader';
 import type { ChatPanelCard, ChatPanelPresentation } from '../sleepy/chat/chatPanelStore';
 import { GlassButton } from './glass/GlassButton';
@@ -73,7 +73,8 @@ async function shareCard(vault: string | null, session: string, card: ChatPanelC
 }
 
 function thumbOf(vault: string | null, session: string, c: ChatPanelCard): ReactNode {
-  if (c.kind === 'image') return <img src={agentFileUrl(vault, c.path, { raw: true, session })} alt="" loading="lazy" />;
+  // A 56 px slot asks for the small copy: the original of a real screenshot is megabytes over the phone's tunnel.
+  if (c.kind === 'image') return <img src={agentFileUrl(vault, c.path, { raw: true, session, thumb: THUMB_SMALL })} alt="" decoding="async" />;
   return <span className="pg-present-glyph">{c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤'}</span>;
 }
 
