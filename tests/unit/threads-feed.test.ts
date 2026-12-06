@@ -279,8 +279,9 @@ describe('run posts live as long as session posts (C2, C6)', () => {
     rmSync(dayOne);
     [post] = buildThreadsFeed({ home }).posts;
     expect(post.ref).toBe(ref);
-    expect(post.body).toBe('A refund batch.');
-    expect(post.body).not.toBe('Why is March down?');
+    // No title of its own: its one line is the title, shown once (the body keeps the rest).
+    expect(post).toMatchObject({ title: 'A refund batch.', body: '' });
+    expect(post.title).not.toBe('Why is March down?');
   });
 });
 

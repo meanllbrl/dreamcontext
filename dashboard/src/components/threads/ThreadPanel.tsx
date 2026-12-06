@@ -10,7 +10,7 @@ import {
   useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadSay, useThreadTargets,
 } from '../../hooks/useThreads';
 import {
-  bindIntent, channelDisplay, fileCard, handedLine, hhmm, initials, intentFor, postChannel, rowAuthor,
+  bindIntent, channelDisplay, fileCard, handedLine, hhmm, intentFor, ownerAuthor, ownerWentLine, postChannel, rowAuthor,
   sayErrorKey, sayMentions, threadsLines, threadsReplyCount,
   type ChannelSummary, type HandoffIntent, type PendingIntent,
 } from './threadsModel';
@@ -107,6 +107,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   };
   const who = post?.author.name ?? '';
   const author = post ? rowAuthor(post.author, post.project, t) : null;
+  const owner = ownerAuthor(post, t);
 
   return (
     <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')}>
@@ -131,7 +132,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               testId="threads-thread-post"
               author={author}
               at={hhmm(post.at)}
-              title={post.title}
+              title={post.titleInBody ? undefined : post.title}
               body={post.body}
               mentions={mentions.rows}
               files={(post.files ?? []).map((path) => ({ path, ...fileCard(path) }))}
@@ -155,8 +156,15 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               if (l.kind === 'owner') {
                 return (
                   <ThreadPostMessage key={l.key} testId="threads-thread-owner"
-                    author={{ name: t('threads.you'), owner: true, tint: 0, initials: initials(t('threads.you')) }}
-                    at={hhmm(l.at)} body={l.text} mentions={mentions.rows} />
+                    author={owner}
+                    at={hhmm(l.at)} body={l.text} mentions={mentions.rows}>
+                    {l.went && (
+                      <p className={`th-handed th-went is-${l.went.to === 'nowhere' ? 'refused' : l.went.answered ? 'answered' : 'queued'}`} data-testid="threads-owner-went">
+                        <span className="th-handed-dot" aria-hidden="true" />
+                        {ownerWentLine(l.went, who, t)}
+                      </p>
+                    )}
+                  </ThreadPostMessage>
                 );
               }
               if (l.kind === 'agent') {

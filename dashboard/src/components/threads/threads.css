@@ -145,6 +145,15 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 }
 .threads-window .th-av--xs { width: 20px; height: 20px; border-radius: var(--radius-sm); font-size: var(--font-size-xs); }
 .threads-window .th-av--gem { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+/* The Team face (AgentAvatar draws its own photo or figure) and the Super's project logo. */
+.threads-window .th-av--face { background: none; overflow: hidden; }
+.threads-window .th-av--logo { position: relative; background: var(--color-surface-2, var(--color-bg)); }
+.threads-window .th-av--logo img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.threads-window .th-av-badge {
+  position: absolute; right: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: var(--radius-full);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--color-accent-soft); color: var(--color-accent-ink); box-shadow: 0 0 0 2px var(--color-bg);
+}
 .threads-window .th-av--owner { background: var(--color-graphite); color: var(--color-snow); }
 .threads-window .th-tint-0, .threads-window .th-mface.th-tint-0 { background: color-mix(in srgb, var(--color-azure) 50%, var(--color-onyx)); }
 .threads-window .th-tint-1 { background: color-mix(in srgb, var(--color-emerald) 50%, var(--color-onyx)); }
