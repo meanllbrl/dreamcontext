@@ -136,6 +136,10 @@ export interface ThreadTarget {
   group: TargetGroup;
   available: boolean;
   reason?: string;
+  /** Its face as the app draws it elsewhere (an older server sends none). */
+  face?: AgentFace;
+  photo?: { slug: string; stamp: number };
+  logo?: number;
 }
 
 export interface FeedFilterState {
@@ -401,6 +405,11 @@ export interface MentionRow {
   name: string;
   /** How a posted message draws this mention (drawing 3): "Super Agent · Tilki", "Doc". */
   display: string;
+  /** The project it belongs to (a Super's, a member's), null for a global agent with none. */
+  project?: string | null;
+  face?: AgentFace;
+  photo?: { slug: string; stamp: number };
+  logo?: number;
 }
 
 /** Token-safe: the Composer's `@` token is everything up to whitespace. */
@@ -418,7 +427,7 @@ const GROUP_ORDER: Record<TargetGroup, number> = { thread: 0, super: 1, team: 2,
  * global agent `@<name>`. `where` is the line under it: "Tilki's Super Agent · wakes even when
  * Tilki is closed", "Release checks · dreamcontext team", "Global team, runs in <project>".
  */
-export function mentionRows(targets: readonly ThreadTarget[], t: Translate): MentionRow[] {
+export function mentionRows(targets: readonly ThreadTarget[], t: Translate, near: MentionNear = {}): MentionRow[] {
   const sorted = [...targets].sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group]);
   const nameCount = new Map<string, number>();
   for (const x of sorted) if (x.kind !== 'super') nameCount.set(tokenPart(x.name).toLowerCase(), (nameCount.get(tokenPart(x.name).toLowerCase()) ?? 0) + 1);
@@ -442,9 +451,56 @@ export function mentionRows(targets: readonly ThreadTarget[], t: Translate): Men
           ? (x.project ? t('threads.mention.globalWhere').replace('{project}', x.project) : t('threads.from.global'))
           : t('threads.from.team').replace('{project}', x.project ?? '');
     const thread = x.group === 'thread' ? ` · ${t('threads.mention.inThread')}` : '';
-    out.push({ token: unique, target: x.target, label: x.name, where: `${where}${thread}`, available: x.available, ...(x.reason ? { reason: x.reason } : {}), kind: x.kind, name: x.name, display: x.kind === 'super' && x.project ? `${x.name} · ${x.project}` : x.name });
+    out.push({
+      token: unique, target: x.target, label: x.name, where: `${where}${thread}`, available: x.available, ...(x.reason ? { reason: x.reason } : {}),
+      kind: x.kind, name: x.name, display: x.kind === 'super' && x.project ? `${x.name} · ${x.project}` : x.name, project: x.project,
+      ...(x.face ? { face: x.face } : {}), ...(x.photo ? { photo: x.photo } : {}), ...(x.logo !== undefined ? { logo: x.logo } : {}),
+    });
   }
-  return out;
+  // Tokens are given in the fixed group order above (a token never changes with what is near);
+  // the picker then shows the nearest first.
+  return byNearness(out, sorted, near);
+}
+
+/** What makes a target near: the post's own project, and who he named last (newest first). */
+export interface MentionNear { project?: string | null; recent?: readonly string[] }
+
+/**
+ * The picker's order, nearest first (Slack's @ menu): whoever is in this thread, then whoever he
+ * named lately (newest first), then the post's own project (its Super, then its team), then
+ * everyone else in the fixed order (Super Agents, team members, the global team). Stable inside
+ * each rank.
+ */
+function byNearness(rows: MentionRow[], targets: readonly ThreadTarget[], near: MentionNear): MentionRow[] {
+  const group = new Map(targets.map((x) => [x.target, x.group]));
+  const recent = near.recent ?? [];
+  const rank = (r: MentionRow): number => {
+    if (group.get(r.target) === 'thread') return 0;
+    const i = recent.indexOf(r.target);
+    if (i >= 0) return 1 + i / (recent.length + 1);
+    if (near.project && r.project === near.project) return 2 + (r.kind === 'super' ? 0 : 0.5);
+    return 3 + GROUP_ORDER[group.get(r.target) ?? 'global'];
+  };
+  return rows.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.r);
+}
+
+const RECENT_KEY = 'dc.threads.mentionRecent';
+/** How many recent names the picker remembers (a storage bound, not a display cap). */
+const RECENT_KEEP = 24;
+
+/** The targets he named lately, newest first (this browser only). */
+export function readRecentMentions(store: Pick<Storage, 'getItem'> | null = typeof localStorage === 'undefined' ? null : localStorage): string[] {
+  try {
+    const v = JSON.parse(store?.getItem(RECENT_KEY) ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+}
+
+/** Remember the targets a sent message named, newest first. */
+export function rememberMentions(targets: readonly string[], store: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage): void {
+  if (!store || targets.length === 0) return;
+  const next = [...targets, ...readRecentMentions(store).filter((x) => !targets.includes(x))].slice(0, RECENT_KEEP);
+  try { store.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* private mode: no memory */ }
 }
 
 /** Every mention row named in `text` as `@<token>` outside code (case-insensitive, whole token),
@@ -635,8 +691,9 @@ export function rowsAsPeerMentions(rows: readonly MentionRow[]): PeerMention[] {
     vault: r.token,
     agent: r.target,
     whatItIs: r.where,
-    // Found by the agent's name as well as its token: "@doc" finds "Doc", "@til" a Tilki row.
-    aliases: [r.name, ...(r.kind === 'super' ? [r.where] : [])],
+    // Found by the agent's name and its project as well as its token: "@doc" finds "Doc", "@til"
+    // a Tilki row.
+    aliases: [r.name, ...(r.project ? [r.project] : []), ...(r.kind === 'super' ? [r.where] : [])],
   }));
 }
 

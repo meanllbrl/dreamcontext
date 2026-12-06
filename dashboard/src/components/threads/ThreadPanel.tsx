@@ -10,7 +10,7 @@ import {
   useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadSay, useThreadTargets,
 } from '../../hooks/useThreads';
 import {
-  bindIntent, channelDisplay, fileCard, handedLine, hhmm, intentFor, ownerAuthor, ownerWentLine, postChannel, rowAuthor,
+  bindIntent, channelDisplay, fileCard, rememberMentions, handedLine, hhmm, intentFor, ownerAuthor, ownerWentLine, postChannel, rowAuthor,
   sayErrorKey, sayMentions, threadsLines, threadsReplyCount,
   type ChannelSummary, type HandoffIntent, type PendingIntent,
 } from './threadsModel';
@@ -37,11 +37,13 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const detailQ = useThreadDetail(threadRef);
   const targetsQ = useThreadTargets(threadRef);
   const retryTargets = useRetryThreadTargets(threadRef);
-  const mentions = useThreadMentions(targetsQ.data?.targets);
   const markRead = useMarkThreadRead();
   const say = useThreadSay();
   const detail = detailQ.data ?? null;
   const post = detail?.post ?? null;
+  // Whom he named lately rises in the picker; bumped after a send so it re-reads them.
+  const [recentKey, setRecentKey] = useState(0);
+  const mentions = useThreadMentions(targetsQ.data?.targets, { project: post?.project ?? null }, recentKey);
 
   // Read on open, and again whenever something new lands under it while it is open.
   const lastId = post?.lastId ?? '';
@@ -74,6 +76,9 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
       return;
     }
     say.mutate({ ref: threadRef, text, intent, ...(picked.length > 0 ? { mentions: picked } : {}) }, {
+      onSuccess: () => {
+        if (picked.length > 0) { rememberMentions(picked.map((m) => m.target)); setRecentKey((k) => k + 1); }
+      },
       onError: (err) => {
         hostRef.current?.setNote({ kind: 'error', text: t(sayErrorKey(err)) });
         hostRef.current?.restoreLastSent();
@@ -226,6 +231,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
           onClearQuote={() => {}}
           mentions={mentions.mentions}
           renderMentionFace={mentions.renderFace}
+          renderMentionRow={mentions.renderRow}
           mentionsLabel={t('threads.mention.label')}
           onSignIn={() => {}}
         />

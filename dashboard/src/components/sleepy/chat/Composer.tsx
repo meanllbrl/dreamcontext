@@ -440,7 +440,7 @@ export function Composer({
   quote, onClearQuote, permissionMode = 'auto', projectPermissionMode,
   onPermissionModeChange, onSignIn, mcpPicker, onPeerMessage,
   mode = DEFAULT_CHAT_MODE, onModeChange, agent = '', hidePermission = false, idle = false, toolPick, onSetModelDefault, shelved = false, checkoutChip,
-  mentions, renderMentionFace, mentionsLabel = 'Connected projects',
+  mentions, renderMentionFace, renderMentionRow, mentionsLabel = 'Connected projects',
   idlePlaceholder, busyPlaceholder, unavailable, sendVia,
   showModel = true,
   modelMenu,
@@ -604,6 +604,12 @@ export function Composer({
    * as it does everywhere else on that page, not a glyph that means "connected project".
    */
   renderMentionFace?: (p: PeerMention) => ReactNode;
+  /**
+   * Draw a mention row's whole content yourself, on ONE line (Threads: face, name, its project).
+   * Absent = the face, `@token` and the one-liner under it. Only what the row shows changes: the
+   * keyboard, the filter and the token written stay the Composer's.
+   */
+  renderMentionRow?: (p: PeerMention) => ReactNode;
   /** The `@` listbox's accessible name. Absent = "Connected projects", which is what the chat
    *  offers; a caller whose `mentions` are something else names them. */
   mentionsLabel?: string;
@@ -2527,10 +2533,11 @@ export function Composer({
               role="option"
               aria-selected={i === mentionIndex}
               data-active={i === mentionIndex}
-              className="chat-cmp-slash-row chat-cmp-mention-row"
+              className={`chat-cmp-slash-row chat-cmp-mention-row${renderMentionRow ? ' chat-cmp-mention-row--line' : ''}`}
               onMouseDown={(e) => { e.preventDefault(); acceptMention(p.vault); }}
               onMouseEnter={() => setMentionIndex(i)}
             >
+              {renderMentionRow ? renderMentionRow(p) : <>
               <span className="chat-cmp-slash-name">
                 {/* The peer's own face, when its vault ships one — picking a project you
                     have not touched in a month is a recall problem, and a logo answers it
@@ -2543,6 +2550,7 @@ export function Composer({
                 @{p.vault}
               </span>
               {p.whatItIs && <span className="chat-cmp-mention-what">{p.whatItIs}</span>}
+              </>}
             </button>
           ))}
         </div>

@@ -5,7 +5,7 @@ import { AutomationError } from '../automations/types.js';
 import { formatRef, parseRef, resolvePostRef } from './ref.js';
 import { resolvePostChannel } from './channels.js';
 import { notifyPriorityPost } from './notify.js';
-import { PHONE_HIDDEN_LINE, readThreadDetail, type FeedReply } from './feed.js';
+import { appFaceOf, PHONE_HIDDEN_LINE, readThreadDetail, type AppFace, type FeedReply } from './feed.js';
 import { answerThreadJob, enqueueThreadJob, openThreadJob, pumpSuper, superSanitizeOpts } from '../super/inbox.js';
 import { memberOfSuperId, readSuperState, superIdOfMember } from '../super/store.js';
 import type { SuperId, SuperState } from '../super/types.js';
@@ -204,7 +204,7 @@ export function recordHandoffEvent(ref: string, handoff: string, event: HandoffE
 
 // ─── C5: targets ─────────────────────────────────────────────────────────────
 
-export interface ThreadTarget {
+export interface ThreadTarget extends AppFace {
   target: string;
   kind: 'super' | 'member' | 'global';
   name: string;
@@ -294,20 +294,20 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
   for (const v of vaults) {
     const root = contextOf(v);
     const sup = await planTarget(`super:${v.name}`, post?.vault ?? null, home);
-    out.push({ target: `super:${v.name}`, kind: 'super', name: 'Super Agent', project: v.name, group: 'super', available: sup.ok, ...(sup.ok ? {} : { reason: sup.line }) });
+    out.push({ target: `super:${v.name}`, kind: 'super', name: 'Super Agent', project: v.name, group: 'super', available: sup.ok, ...(sup.ok ? {} : { reason: sup.line }), ...appFaceOf(root, '_super', 'super', home) });
     let team: ReturnType<typeof collectTeam> = [];
     try { team = collectTeam(root, home); } catch { team = []; }
     for (const m of team) {
       if (isGlobalAgentHere(root, m.slug, home)) continue;
       const plan = await planTarget(`member:${v.name}/${m.slug}`, post?.vault ?? null, home);
-      out.push({ target: `member:${v.name}/${m.slug}`, kind: 'member', name: m.title || m.slug, project: v.name, group: 'team', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }) });
+      out.push({ target: `member:${v.name}/${m.slug}`, kind: 'member', name: m.title || m.slug, project: v.name, group: 'team', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }), ...appFaceOf(root, m.slug, 'member', home) });
     }
   }
   if (!exposed) {
     for (const slug of listGlobalAgentSlugs(home)) {
       const plan = await planTarget(`global:${slug}`, post?.vault ?? null, home);
       const name = plan.ok ? plan.name : slug;
-      out.push({ target: `global:${slug}`, kind: 'global', name, project: plan.vault, group: 'global', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }) });
+      out.push({ target: `global:${slug}`, kind: 'global', name, project: plan.vault, group: 'global', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }), ...(plan.ok ? appFaceOf(plan.contextRoot, slug, 'global', home) : {}) });
     }
   }
   if (authorTarget) for (const row of out) if (row.target === authorTarget) row.group = 'thread';

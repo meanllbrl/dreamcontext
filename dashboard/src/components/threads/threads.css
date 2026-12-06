@@ -219,6 +219,13 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-cmpwrap.chat-pane { position: relative; inset: auto; display: block; padding: 0 16px 16px; flex: none; background: var(--color-bg); }
 .threads-window .th-cmpwrap .chat-cmp { position: relative; padding: 0; border-top: 0; background: none; }
 .threads-window .th-cmpwrap .chat-cmp-mention { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); }
+/* One @ row (Slack's menu): face, name, its project quieter, "off" only when it cannot take it. */
+.th-mrow { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+.th-mrow .th-mrow-name { font-weight: var(--font-weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th-mrow .th-mrow-where { color: var(--color-text-secondary, var(--color-text-muted)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.th-mrow .th-mrow-off { margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-muted); flex: none; }
+.th-mrow[data-unavailable] .th-mface-wrap { opacity: 0.5; }
+.th-mface-wrap { display: inline-flex; flex: none; }
 .threads-window .th-cmpwrap .chat-cmp-send { margin-right: 24px; }
 .threads-window .th-sendcar {
   position: absolute; right: 24px; bottom: 28px; width: 24px; height: 32px; border-radius: var(--radius-md);

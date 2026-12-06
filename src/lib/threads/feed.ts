@@ -328,27 +328,45 @@ class Names {
     const key = `${root}\0${kind}\0${slug}`;
     const hit = this.faces.get(key);
     if (hit) return hit;
-    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind) };
-    try {
-      if (kind === 'super' || slug === SUPER_POST_AUTHOR) {
-        const logo = projectLogoStamp(root);
-        if (logo !== undefined) out.logo = logo;
-      } else {
-        // A run's face is its agent's (an automation that calls `agent: darwin` wears Doc's face).
-        let agentSlug = slug;
-        if (kind === 'run') {
-          try { agentSlug = getAutomation(root, slug, this.home)?.agent || slug; } catch { agentSlug = slug; }
-        }
-        let stamped: AgentFace | null = null;
-        try { stamped = getAgent(root, agentSlug, this.home)?.face ?? null; } catch { stamped = null; }
-        out.face = faceOf(agentSlug, stamped);
-        const stamp = memberPhotoStamp(root, agentSlug);
-        if (stamp !== undefined) out.photo = { slug: agentSlug, stamp };
-      }
-    } catch { /* a face is decoration: the name stands */ }
+    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...appFaceOf(root, slug, kind, this.home) };
     this.faces.set(key, out);
     return out;
   }
+}
+
+/** What a face needs, as the server tells it: only stamps, never a path. */
+export interface AppFace {
+  face?: AgentFace;
+  photo?: { slug: string; stamp: number };
+  logo?: number;
+}
+
+/**
+ * The face the app already gives an author or a hand-off target: the Super wears its project's
+ * logo (when there is one); a member, a global agent or a run wears its agent's Team face (the
+ * stamped figure, else the bare hash) and its photo when there is one. A run's face is its
+ * agent's (an automation that calls `agent: darwin` wears Doc's face). Decoration only: a face
+ * that cannot be read is simply absent.
+ */
+export function appFaceOf(root: string, slug: string, kind: FeedAuthorKind | 'global', home?: string): AppFace {
+  const out: AppFace = {};
+  try {
+    if (kind === 'super' || slug === SUPER_POST_AUTHOR) {
+      const logo = projectLogoStamp(root);
+      if (logo !== undefined) out.logo = logo;
+      return out;
+    }
+    let agentSlug = slug;
+    if (kind === 'run') {
+      try { agentSlug = getAutomation(root, slug, home)?.agent || slug; } catch { agentSlug = slug; }
+    }
+    let stamped: AgentFace | null = null;
+    try { stamped = getAgent(root, agentSlug, home)?.face ?? null; } catch { stamped = null; }
+    out.face = faceOf(agentSlug, stamped);
+    const stamp = memberPhotoStamp(root, agentSlug);
+    if (stamp !== undefined) out.photo = { slug: agentSlug, stamp };
+  } catch { /* a face is decoration: the name stands */ }
+  return out;
 }
 
 /** How long a project's owner name is trusted before it is read again (the feed is polled). */
