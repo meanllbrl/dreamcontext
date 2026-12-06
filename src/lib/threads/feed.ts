@@ -1,0 +1,620 @@
+import { lstatSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
+import { listVaults, type Vault } from '../vaults.js';
+import { safeVaultPath } from '../vault-read.js';
+import { readFileCachedSync } from '../live-data/file-cache.js';
+import { getAutomation, listAutomations } from '../automations/store.js';
+import { superJobReader } from '../automations/super-quiet.js';
+import {
+  isPostAuthor,
+  isPostId,
+  isThreadDayFile,
+  parseDayFile,
+  plainPostText,
+  postAuthorDir,
+  postsDir,
+  SUPER_POST_AUTHOR,
+} from '../automations/threads.js';
+import {
+  THREAD_POST_TITLE_MAX_CHARS,
+  type ThreadEntry,
+  type ThreadHandoffEvent,
+  type ThreadPostKind,
+  type ThreadPostPriority,
+} from '../automations/types.js';
+import {
+  globalAgentsDir,
+  globalProjectDir,
+  isGlobalAgentHere,
+  listGlobalAgentSlugs,
+  underGlobalAgents,
+} from '../agents/scope.js';
+import { formatRef, splitRef } from './ref.js';
+import { listChannels } from './channels.js';
+import { allPostReadMarks, isPostUnread } from './read.js';
+
+/**
+ * THE Threads feed (plan threads C2, C7): every registered vault's posts, newest first.
+ *
+ * Reads files directly, never shelling out per vault, and every file through `vault-read.ts`'s
+ * guard (no symlink followed, nothing outside its root), the day files parsed through the shared
+ * file cache. A post is DATA: nothing here interprets a post's text, and a reply's AUTHOR is read
+ * from the folder it sits in, never from any field.
+ *
+ * A POST is (a) a record in `automations/posts/<author>/` whose first entry has a `title` and no
+ * `replyTo`, or (b) a legacy run with an agent entry from `automations post`. Never a post: a
+ * silent run, a thread the owner opened, a Super-quiet job, a reply post.
+ *
+ * PHONE VIEW (settled r3-security-1): posts of exposed vaults only, and inside them every reply
+ * and hand-off line judged by its OWN vault: one from a vault not exposed becomes a bodyless
+ * `{hidden: true, line}` with no author and no project, and never counts as unread.
+ */
+
+export const PHONE_HIDDEN_LINE = 'An answer from a project not on this phone';
+/** Legacy run posts are read from this many recent days (older ones are seeded read, C6). */
+const LEGACY_WINDOW_DAYS = 15;
+
+export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run';
+
+export interface FeedAuthor {
+  kind: FeedAuthorKind;
+  /** `_super`, a member slug, a global agent's slug, or a run's automation slug. */
+  slug: string;
+  name: string;
+}
+
+export interface FeedHidden {
+  hidden: true;
+  line: string;
+}
+
+export interface FeedReply {
+  hidden?: false;
+  ref: string;
+  project: string;
+  author: FeedAuthor;
+  /** The reply's first entry id. */
+  id: string;
+  at: string;
+  text: string;
+  files?: string[];
+  handoff?: string;
+  /** Every entry of the reply record (data). */
+  entries: ThreadEntry[];
+}
+
+export type FeedHandedState = 'sent' | ThreadHandoffEvent;
+
+export interface FeedHanded {
+  hidden?: false;
+  id: string;
+  target: string;
+  intent: 'job' | 'fyi';
+  /** When he handed it. */
+  at: string;
+  state: FeedHandedState;
+  /** The newest state line, and when it was written. */
+  line?: string;
+  stateAt?: string;
+  /** Each state line, oldest first: "queued", "on it 14:02", "answered 14:20". */
+  events: { event: ThreadHandoffEvent; at: string; line: string; id: string }[];
+}
+
+export interface FeedPost {
+  ref: string;
+  project: string;
+  author: FeedAuthor;
+  source: 'post' | 'run';
+  title: string;
+  body: string;
+  files?: string[];
+  priority: ThreadPostPriority;
+  postKind: ThreadPostKind | null;
+  /** A known channel's id (active or archived); null: All only. */
+  channel: string | null;
+  channelArchived: boolean;
+  /** The post's own time. */
+  at: string;
+  unread: boolean;
+  replies: (FeedReply | FeedHidden)[];
+  handed: (FeedHanded | FeedHidden)[];
+  /** The newest visible activity (post, reply, hand-off line, his text): time and entry id. */
+  last: string;
+  lastId: string;
+  /** A legacy run post: the run it is. */
+  run?: { slug: string; runId: string };
+}
+
+export interface FeedFilters {
+  /** A channel id; absent or `all`: every post. */
+  channel?: string;
+  unread?: boolean;
+  priority?: boolean;
+  /** A vault name. */
+  project?: string;
+  /** An author slug (`_super` included), an author kind, or `<kind>:<slug>`. */
+  from?: string;
+}
+
+export interface FeedOptions {
+  phone?: { exposed: readonly string[] };
+  filters?: FeedFilters;
+  home?: string;
+  /** Tests: the clock for the legacy seeding and window. */
+  now?: Date;
+}
+
+export interface FeedResult {
+  posts: FeedPost[];
+  /** Vault names whose threads could not be read: "<project>'s threads couldn't load · Retry". */
+  failed: string[];
+}
+
+// ─── Raw reading ─────────────────────────────────────────────────────────────
+
+/** One folder's day files, through the vault-read guard, de-duplicated and sorted by id. */
+function readFolder(base: string, relDir: string, fromDay?: string): ThreadEntry[] {
+  let names: string[];
+  try {
+    names = readdirSync(join(base, relDir)).filter(isThreadDayFile).sort();
+  } catch {
+    return [];
+  }
+  if (fromDay) names = names.filter((n) => n.slice(0, 10) >= fromDay);
+  const byId = new Map<string, ThreadEntry>();
+  for (const name of names) {
+    const abs = safeVaultPath(base, join(relDir, name));
+    if (!abs) continue;
+    let parsed: readonly ThreadEntry[];
+    try { parsed = readFileCachedSync(abs, 'thread-day', parseDayFile); } catch { continue; }
+    for (const e of parsed) if (!byId.has(e.id)) byId.set(e.id, e);
+  }
+  return [...byId.values()].sort(byIdAsc);
+}
+
+function byIdAsc(a: { id: string }, b: { id: string }): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** `abs` as (base, relative dir) for the guarded reader: the global agents folder for a global
+ *  agent's project folder, else the brain. Null when it is neither. */
+function guardedDir(root: string, abs: string, home: string): { base: string; rel: string } | null {
+  const base = underGlobalAgents(abs, home) ? globalAgentsDir(home) : root;
+  const rel = relative(base, abs);
+  if (!rel || rel.startsWith('..') || rel.split(sep).includes('..')) return null;
+  return { base, rel };
+}
+
+function groupByRun(entries: readonly ThreadEntry[]): Map<string, ThreadEntry[]> {
+  const out = new Map<string, ThreadEntry[]>();
+  for (const e of entries) {
+    const list = out.get(e.runId);
+    if (list) list.push(e);
+    else out.set(e.runId, [e]);
+  }
+  return out;
+}
+
+function dayStamp(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// ─── One vault ───────────────────────────────────────────────────────────────
+
+interface RawRecord {
+  vault: string;
+  root: string;
+  author: string;
+  authorKind: Exclude<FeedAuthorKind, 'run'>;
+  postId: string;
+  entries: ThreadEntry[];
+}
+
+interface RawRun {
+  vault: string;
+  root: string;
+  slug: string;
+  runId: string;
+  entries: ThreadEntry[];
+}
+
+interface VaultScan {
+  records: RawRecord[];
+  runs: RawRun[];
+}
+
+function isDir(p: string): boolean {
+  try { return lstatSync(p).isDirectory(); } catch { return false; }
+}
+
+/** Throws when the vault itself cannot be read (the caller reports it in `failed`). */
+function scanVault(v: Vault, home: string, nowMs: number): VaultScan {
+  const root = join(v.path, '_dream_context');
+  if (!isDir(v.path) || !isDir(root)) throw new Error(`${v.name}: not readable`);
+  const records: RawRecord[] = [];
+  const runs: RawRun[] = [];
+
+  // Authors: the project's posts folders, and every global agent present here (its posts sit in its
+  // project folder under the global agents home).
+  const authors = new Set<string>();
+  const base = postsDir(root);
+  let names: string[] = [];
+  try { names = readdirSync(base); } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT' && (err as NodeJS.ErrnoException)?.code !== 'ENOTDIR') throw err;
+  }
+  for (const n of names) if (isPostAuthor(n) && isDir(join(base, n))) authors.add(n);
+  const globalsHere = listGlobalAgentSlugs(home).filter((s) => {
+    try { return isGlobalAgentHere(root, s, home); } catch { return false; }
+  });
+  for (const s of globalsHere) authors.add(s);
+
+  for (const author of authors) {
+    let abs: string;
+    try { abs = postAuthorDir(root, author, home); } catch { continue; }
+    const where = guardedDir(root, abs, home);
+    if (!where) continue;
+    const kind: RawRecord['authorKind'] = author === SUPER_POST_AUTHOR ? 'super' : globalsHere.includes(author) ? 'global' : 'member';
+    for (const [postId, entries] of groupByRun(readFolder(where.base, where.rel))) {
+      if (!isPostId(postId)) continue;
+      records.push({ vault: v.name, root, author, authorKind: kind, postId, entries });
+    }
+  }
+
+  // Legacy run posts, from the recent window only.
+  const slugs = new Set<string>();
+  try { for (const m of listAutomations(root, home)) slugs.add(m.slug); } catch { /* none */ }
+  for (const s of globalsHere) slugs.add(s);
+  const fromDay = dayStamp(nowMs - LEGACY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  for (const slug of slugs) {
+    const abs = isGlobalAgentHere(root, slug, home)
+      ? join(globalProjectDir(slug, dirname(root), home), 'threads', slug)
+      : join(root, 'automations', 'threads', slug);
+    const where = guardedDir(root, abs, home);
+    if (!where) continue;
+    for (const [runId, entries] of groupByRun(readFolder(where.base, where.rel, fromDay))) {
+      runs.push({ vault: v.name, root, slug, runId, entries });
+    }
+  }
+  return { records, runs };
+}
+
+// ─── Assembly ────────────────────────────────────────────────────────────────
+
+class Names {
+  private cache = new Map<string, string>();
+  constructor(private home: string) {}
+  of(root: string, slug: string, kind: FeedAuthorKind): string {
+    if (kind === 'super' || slug === SUPER_POST_AUTHOR) return 'Super Agent';
+    const key = `${root}\0${slug}`;
+    const hit = this.cache.get(key);
+    if (hit !== undefined) return hit;
+    let name = slug;
+    try {
+      const m = getAutomation(root, slug, this.home);
+      name = (m?.agentTitle || m?.title || slug).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim() || slug;
+    } catch { name = slug; }
+    this.cache.set(key, name);
+    return name;
+  }
+}
+
+/** The vault a hand-off target lives in; null for a global agent (its vault is the server's pick,
+ *  and a phone reaches no global target). */
+export function targetVault(target: string): string | null {
+  if (target.startsWith('super:')) return target.slice('super:'.length) || null;
+  if (target.startsWith('member:')) {
+    const rest = target.slice('member:'.length);
+    const cut = rest.lastIndexOf('/');
+    return cut > 0 ? rest.slice(0, cut) : null;
+  }
+  return null;
+}
+
+function handedOf(entries: readonly ThreadEntry[]): FeedHanded[] {
+  const byId = new Map<string, FeedHanded>();
+  const ordered = [...entries].sort(byIdAsc);
+  for (const e of ordered) {
+    if (e.kind === 'user' && e.handoffs) {
+      for (const h of e.handoffs) {
+        if (!byId.has(h.id)) byId.set(h.id, { id: h.id, target: h.target, intent: h.intent, at: e.at, state: 'sent', events: [] });
+      }
+    }
+  }
+  for (const e of ordered) {
+    if (e.kind !== 'system' || !e.handoff) continue;
+    const h = byId.get(e.handoff);
+    if (!h) continue;
+    const ev = e.event as ThreadHandoffEvent;
+    if (ev !== 'queued' && ev !== 'on-it' && ev !== 'answered' && ev !== 'refused') continue;
+    h.events.push({ event: ev, at: e.at, line: e.text, id: e.id });
+    // An answered or refused hand-off stays so: a late "on it" never walks it back.
+    if (h.state === 'answered' || h.state === 'refused') continue;
+    h.state = ev;
+    h.line = e.text;
+    h.stateAt = e.at;
+  }
+  return [...byId.values()];
+}
+
+interface Built {
+  post: FeedPost;
+  /** Every entry of the post's own record (a run's thread plus its overlay), as data. */
+  entries: ThreadEntry[];
+  /** For the unread question. */
+  newestCountedId: string | null;
+  newestCountedAt: string | null;
+  legacy?: { root: string; slug: string };
+}
+
+/** A run's own system events that are news to the owner (it ended badly, it asks him, it gave up). */
+const RUN_NEWS_EVENTS: ReadonlySet<string> = new Set(['asked', 'failed', 'timeout', 'skipped']);
+
+/**
+ * THE news rule for unread (C7, criterion 12): only what is new to the owner counts. An agent's
+ * words (a post, a follow-up, a reply post) and a hand-off's `answered` or `refused` line do; his
+ * own text, a `queued` line (his own act) and an `on-it` line (a step before the answer) never do.
+ * One answer raises its post by one. A legacy run also counts its own asked/failed/timeout/skipped.
+ */
+export function isNewsEntry(e: ThreadEntry): boolean {
+  if (e.kind === 'agent') return true;
+  if (e.kind !== 'system') return false;
+  if (e.event === 'answered' || e.event === 'refused') return !!e.handoff;
+  if (e.handoff) return false;
+  return !!e.event && RUN_NEWS_EVENTS.has(e.event);
+}
+
+function maxEntry(list: readonly ThreadEntry[]): ThreadEntry | null {
+  let best: ThreadEntry | null = null;
+  for (const e of list) if (!best || e.id > best.id) best = e;
+  return best;
+}
+
+function titleFromText(text: string): string {
+  const plain = plainPostText(text);
+  if (plain.length <= THREAD_POST_TITLE_MAX_CHARS) return plain;
+  return `${plain.slice(0, THREAD_POST_TITLE_MAX_CHARS - 1).trimEnd()}…`;
+}
+
+function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: number): Built[] {
+  const exposed = opts.phone ? new Set(opts.phone.exposed) : null;
+  const visible = (vault: string | null): boolean => !exposed || (vault !== null && exposed.has(vault));
+  const names = new Names(home);
+  const channels = new Map(listChannels(home).map((c) => [c.id, c]));
+
+  const records = scans.flatMap((s) => s.records);
+  const runs = scans.flatMap((s) => s.runs);
+
+  // Replies, by the ref they answer. A reply's author is its folder's.
+  const repliesTo = new Map<string, FeedReply[]>();
+  for (const r of records) {
+    const first = r.entries.find((e) => e.kind === 'agent');
+    if (!first?.replyTo) continue;
+    const reply: FeedReply = {
+      ref: formatRef(r.vault, r.author, r.postId),
+      project: r.vault,
+      author: { kind: r.authorKind, slug: r.author, name: names.of(r.root, r.author, r.authorKind) },
+      id: first.id,
+      at: first.at,
+      text: first.text,
+      ...(first.files ? { files: first.files } : {}),
+      ...(first.handoff ? { handoff: first.handoff } : {}),
+      entries: r.entries,
+    };
+    const list = repliesTo.get(first.replyTo);
+    if (list) list.push(reply);
+    else repliesTo.set(first.replyTo, [reply]);
+  }
+  // Overlays (the owner's text and hand-off lines under a legacy run post), by ref.
+  const recordByRef = new Map<string, RawRecord>();
+  for (const r of records) recordByRef.set(formatRef(r.vault, r.author, r.postId), r);
+
+  const built: Built[] = [];
+  const finish = (b: {
+    ref: string; project: string; author: FeedAuthor; source: 'post' | 'run'; first: ThreadEntry; title: string;
+    own: ThreadEntry[]; counted: ThreadEntry[]; run?: { slug: string; runId: string }; legacy?: { root: string; slug: string };
+  }): void => {
+    const rawHanded = handedOf(b.own);
+    const hiddenHandoffs = new Set<string>();
+    const handed: (FeedHanded | FeedHidden)[] = rawHanded.map((h): FeedHanded | FeedHidden => {
+      if (visible(targetVault(h.target))) return h;
+      hiddenHandoffs.add(h.id);
+      return { hidden: true, line: PHONE_HIDDEN_LINE };
+    });
+    const rawReplies = (repliesTo.get(b.ref) ?? []).sort((x, y) => byIdAsc(x, y));
+    const replies: (FeedReply | FeedHidden)[] = rawReplies.map((r): FeedReply | FeedHidden => (visible(r.project) ? r : { hidden: true, line: PHONE_HIDDEN_LINE }));
+    const counted = [
+      ...b.counted.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
+      ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
+    ].filter(isNewsEntry);
+    const newest = maxEntry(counted);
+    const lastVisible = maxEntry([
+      ...b.own.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
+      ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
+    ]) ?? b.first;
+    const ch = b.first.channel ? channels.get(b.first.channel) : undefined;
+    built.push({
+      post: {
+        ref: b.ref,
+        project: b.project,
+        author: b.author,
+        source: b.source,
+        title: b.title,
+        body: b.first.text,
+        ...(b.first.files ? { files: b.first.files } : {}),
+        priority: b.first.priority === 'priority' ? 'priority' : 'normal',
+        postKind: b.first.postKind ?? null,
+        channel: ch ? ch.id : null,
+        channelArchived: ch ? ch.archived : false,
+        at: b.first.at,
+        unread: false,
+        replies,
+        handed,
+        last: lastVisible.at,
+        lastId: lastVisible.id,
+        ...(b.run ? { run: b.run } : {}),
+      },
+      entries: b.own,
+      newestCountedId: newest?.id ?? null,
+      newestCountedAt: newest?.at ?? null,
+      ...(b.legacy ? { legacy: b.legacy } : {}),
+    });
+  };
+
+  // (a) Session posts.
+  for (const r of records) {
+    if (!visible(r.vault)) continue;
+    const first = r.entries.find((e) => e.kind === 'agent');
+    if (!first || first.replyTo || !first.title) continue;
+    if (r.entries[0] !== first) continue; // a record whose first entry is not its post is no post
+    const ref = formatRef(r.vault, r.author, r.postId);
+    finish({
+      ref,
+      project: r.vault,
+      author: { kind: r.authorKind, slug: r.author, name: names.of(r.root, r.author, r.authorKind) },
+      source: 'post',
+      first,
+      title: first.title,
+      own: r.entries,
+      counted: r.entries,
+    });
+  }
+
+  // (b) Legacy run posts.
+  const jobReaders = new Map<string, ReturnType<typeof superJobReader>>();
+  for (const run of runs) {
+    if (!visible(run.vault)) continue;
+    const ordered = [...run.entries].sort(byIdAsc);
+    if (ordered.length === 0 || ordered[0].kind === 'user') continue; // a thread the owner opened
+    const first = ordered.find((e) => e.kind === 'agent' && e.via === 'cli');
+    if (!first) continue; // a silent run
+    let isJob = jobReaders.get(run.root);
+    if (!isJob) { isJob = superJobReader(run.root); jobReaders.set(run.root, isJob); }
+    try { if (isJob(run.slug, ordered)) continue; } catch { /* unreadable record: not a job */ }
+    const ref = formatRef(run.vault, run.slug, run.runId);
+    const overlay = recordByRef.get(ref)?.entries.filter((e) => e.kind !== 'agent') ?? [];
+    const own = [...ordered, ...overlay].sort(byIdAsc);
+    finish({
+      ref,
+      project: run.vault,
+      author: { kind: 'run', slug: run.slug, name: names.of(run.root, run.slug, 'run') },
+      source: 'run',
+      first,
+      title: first.title || titleFromText(first.text) || names.of(run.root, run.slug, 'run'),
+      own,
+      counted: own,
+      run: { slug: run.slug, runId: run.runId },
+      legacy: { root: run.root, slug: run.slug },
+    });
+  }
+
+  const marks = allPostReadMarks(home);
+  for (const b of built) {
+    b.post.unread = isPostUnread(
+      { ref: b.post.ref, newestCountedId: b.newestCountedId, newestCountedAt: b.newestCountedAt, ...(b.legacy ? { legacy: b.legacy } : {}) },
+      { home, nowMs, marks },
+    );
+  }
+  built.sort((x, y) => (x.post.at < y.post.at ? 1 : x.post.at > y.post.at ? -1 : x.post.ref < y.post.ref ? 1 : -1));
+  return built;
+}
+
+function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
+  const home = opts.home ?? homedir();
+  const nowMs = (opts.now ?? new Date()).getTime();
+  const exposed = opts.phone ? new Set(opts.phone.exposed) : null;
+  const failed: string[] = [];
+  const scans: VaultScan[] = [];
+  for (const v of listVaults(home)) {
+    // A phone still reads the other vaults: a reply written there under an exposed post must show
+    // as a hidden line, which it cannot be unless it is read. Only exposed vaults can fail on it.
+    try {
+      scans.push(scanVault(v, home, nowMs));
+    } catch {
+      if (!exposed || exposed.has(v.name)) failed.push(v.name);
+    }
+  }
+  return { built: assemble(scans, opts, home, nowMs), failed };
+}
+
+function matches(p: FeedPost, f: FeedFilters | undefined): boolean {
+  if (!f) return true;
+  if (f.channel && f.channel !== 'all' && p.channel !== f.channel) return false;
+  if (f.unread && !p.unread) return false;
+  if (f.priority && p.priority !== 'priority') return false;
+  if (f.project && p.project !== f.project) return false;
+  if (f.from && p.author.slug !== f.from && p.author.kind !== f.from && `${p.author.kind}:${p.author.slug}` !== f.from) return false;
+  return true;
+}
+
+// ─── Public ──────────────────────────────────────────────────────────────────
+
+/** `GET /api/threads`: every post, newest first, filtered; a phone gets its phone view. */
+export function buildThreadsFeed(opts: FeedOptions = {}): FeedResult {
+  const { built, failed } = scanAll(opts);
+  return { posts: built.map((b) => b.post).filter((p) => matches(p, opts.filters)), failed };
+}
+
+export interface UnreadSummary {
+  /** Unread posts (C7). */
+  count: number;
+  /** A Priority post is unread (the drawer row turns warning-tinted). */
+  priority: boolean;
+  channels: { id: string; name: string; purpose: string; archived: boolean; unread: number }[];
+}
+
+/** `GET /api/threads/unread`: the drawer count, the Priority tint and each channel's count, all
+ *  from the one unread rule. */
+export function unreadSummary(opts: Omit<FeedOptions, 'filters'> = {}): UnreadSummary {
+  const home = opts.home ?? homedir();
+  const { built } = scanAll({ ...opts, filters: undefined });
+  const unread = built.map((b) => b.post).filter((p) => p.unread);
+  return {
+    count: unread.length,
+    priority: unread.some((p) => p.priority === 'priority'),
+    channels: listChannels(home).map((c) => ({
+      id: c.id,
+      name: c.name,
+      purpose: c.purpose,
+      archived: c.archived,
+      unread: unread.filter((p) => p.channel === c.id).length,
+    })),
+  };
+}
+
+export interface ThreadDetail {
+  post: FeedPost;
+  /** The post's own record, every entry as data (a run: its thread plus the owner's overlay).
+   *  On a phone, a hand-off line to a project not on the phone is left out. */
+  entries: ThreadEntry[];
+  replies: (FeedReply | FeedHidden)[];
+  handed: (FeedHanded | FeedHidden)[];
+}
+
+/** `GET /api/threads/:ref`: one post with everything under it, or null (no such post, a reply
+ *  post's ref, or a phone asking for a vault it does not have). */
+export function readThreadDetail(ref: string, opts: Omit<FeedOptions, 'filters'> = {}): ThreadDetail | null {
+  const p = splitRef(ref);
+  if (!p) return null;
+  if (opts.phone && !opts.phone.exposed.includes(p.vault)) return null;
+  const { built } = scanAll({ ...opts, filters: undefined });
+  const hit = built.find((b) => b.post.ref === ref);
+  if (!hit) return null;
+  let entries = hit.entries;
+  if (opts.phone) {
+    const exposed = new Set(opts.phone.exposed);
+    const hiddenIds = new Set<string>();
+    for (const e of entries) {
+      if (e.kind !== 'user' || !e.handoffs) continue;
+      for (const h of e.handoffs) {
+        const v = targetVault(h.target);
+        if (v === null || !exposed.has(v)) hiddenIds.add(h.id);
+      }
+    }
+    entries = entries
+      .filter((e) => !(e.kind === 'system' && e.handoff && hiddenIds.has(e.handoff)))
+      .map((e): ThreadEntry => (e.kind === 'user' && e.handoffs ? { ...e, handoffs: e.handoffs.filter((h) => !hiddenIds.has(h.id)) } : e));
+  }
+  return { post: hit.post, entries, replies: hit.post.replies, handed: hit.post.handed };
+}

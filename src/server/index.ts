@@ -26,6 +26,7 @@ import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
 import { globalTeamContextRoot, isGlobalTeamVault } from '../lib/global-team/home.js';
 import { globalHomeIsReady, globalTeamRequestRefusal, handleGlobalTeamOpen } from './routes/global-team.js';
+import { armThreadsSinks, handleThreadsChannels, handleThreadsDetail, handleThreadsFeed, handleThreadsRead, handleThreadsSay, handleThreadsTargets, handleThreadsUnread } from './routes/threads.js';
 import { declineAllProposals } from '../lib/assistant/proposals.js';
 import {
   handleAssistantStatus, handleAssistantRollup, handleAssistantGlance, handleAssistantOwnerAnswer, handleAssistantDelegationDismiss, handleAssistantCreate, handleAssistantProfileGet, handleAssistantProfileSet,
@@ -796,6 +797,17 @@ export function buildRouter(): Router {
   router.post('/api/super/member', handleSuperMember);
   // The Global team's home: prepared (and repaired) on every open from the side menu.
   router.post('/api/global-team/open', handleGlobalTeamOpen);
+  // Threads (plan threads C4): one place every agent posts to the owner, across projects. Fixed
+  // paths before `:ref`; vault-agnostic (VAULT_AGNOSTIC_PREFIXES). The queue's hand-off events
+  // land as `system` lines in the post (armed once).
+  armThreadsSinks();
+  router.get('/api/threads', handleThreadsFeed);
+  router.get('/api/threads/unread', handleThreadsUnread);
+  router.get('/api/threads/targets', handleThreadsTargets);
+  router.post('/api/threads/read', handleThreadsRead);
+  router.post('/api/threads/say', handleThreadsSay);
+  router.post('/api/threads/channels', handleThreadsChannels);
+  router.get('/api/threads/:ref', handleThreadsDetail);
   router.post('/api/assistant/look', handleAssistantLook);
   router.post('/api/assistant/apps', handleAssistantApps);
   router.post('/api/assistant/app-open', handleAssistantAppOpen);
@@ -1375,7 +1387,7 @@ export function buildRouter(): Router {
  * `/api/super/v` (the Super Agent's verbs) is here for the same reason; the owner's
  * `/api/super/*` routes are not — the window names its vault.
  */
-const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team'];
+const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team', '/api/threads'];
 
 /**
  * D4: adding, signing in or removing an account re-asks that tool's model lists right after the

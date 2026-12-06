@@ -26,7 +26,16 @@ import {
   THREAD_SUMMARY_MAX_ROWS,
   THREAD_SUMMARY_VALUE_MAX_CHARS,
   THREAD_TEXT_MAX_CHARS,
+  THREAD_HANDOFF_EVENTS,
+  THREAD_POST_BODY_MAX_CHARS,
+  THREAD_POST_KINDS,
+  THREAD_POST_LONG_REPORT,
+  THREAD_POST_TITLE_MAX_CHARS,
   type ThreadEntry,
+  type ThreadHandoff,
+  type ThreadHandoffEvent,
+  type ThreadPostKind,
+  type ThreadPostPriority,
   type ThreadEntryKind,
   type ThreadRunSummary,
   type ThreadSummaryRow,
@@ -35,6 +44,7 @@ import {
 } from './types.js';
 import { realPath } from '../real-path.js';
 import { readFileCachedSync } from '../live-data/file-cache.js';
+import { ensurePostsIgnore } from './sharing.js';
 
 /**
  * Automations — the thread store. An agent's channel, as append-only markdown
@@ -225,10 +235,51 @@ function parseEntry(json: string): ThreadEntry | null {
         ? (r.via as ThreadVia)
         : 'runner',
       ...(typeof r.stamp === 'string' && /^[0-9a-f]{64}$/.test(r.stamp) ? { stamp: r.stamp } : {}),
+      ...parsePostFields(r),
     };
   } catch {
     return null;
   }
+}
+
+/** A channel id, a hand-off id: a short safe token. */
+const POST_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** A ref, by shape only (`ref.ts` decides what it names): `<vault>:<author>:<ISO>`, one line. */
+const POST_REF_SHAPE = /^[^\n\r\0:]{1,200}:[a-z0-9_][a-z0-9-]{0,63}:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const HANDOFF_TARGET = /^(super:[^\n\r\0]{1,200}|member:[^\n\r\0]{1,200}\/[a-z0-9][a-z0-9-]{0,63}|global:[a-z0-9][a-z0-9-]{0,63})$/;
+const HANDOFFS_MAX = 32;
+
+/** One line of plain text: control characters become spaces, runs of space collapse. */
+export function plainTitle(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Threads (C1): the post fields, read back with the writer's caps. A teammate's or a hand-edited
+ *  entry never passed the writer here, so every field is checked again and a bad one is dropped. */
+function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
+  const out: Partial<ThreadEntry> = {};
+  if (typeof r.title === 'string') {
+    const t = plainTitle(r.title).slice(0, THREAD_POST_TITLE_MAX_CHARS);
+    if (t) out.title = t;
+  }
+  if (r.priority === 'priority' || r.priority === 'normal') out.priority = r.priority as ThreadPostPriority;
+  if (typeof r.postKind === 'string' && (THREAD_POST_KINDS as readonly string[]).includes(r.postKind)) out.postKind = r.postKind as ThreadPostKind;
+  if (typeof r.channel === 'string' && POST_TOKEN.test(r.channel)) out.channel = r.channel;
+  if (typeof r.replyTo === 'string' && POST_REF_SHAPE.test(r.replyTo)) out.replyTo = r.replyTo;
+  if (typeof r.handoff === 'string' && POST_TOKEN.test(r.handoff)) out.handoff = r.handoff;
+  if (r.kind === 'user' && Array.isArray(r.handoffs)) {
+    const list: ThreadHandoff[] = [];
+    for (const h of r.handoffs.slice(0, HANDOFFS_MAX)) {
+      if (!h || typeof h !== 'object' || Array.isArray(h)) continue;
+      const x = h as Record<string, unknown>;
+      if (typeof x.id !== 'string' || !POST_TOKEN.test(x.id)) continue;
+      if (typeof x.target !== 'string' || !HANDOFF_TARGET.test(x.target)) continue;
+      if (x.intent !== 'job' && x.intent !== 'fyi') continue;
+      list.push({ id: x.id, target: x.target, intent: x.intent });
+    }
+    if (list.length > 0) out.handoffs = list;
+  }
+  return out;
 }
 
 /**
@@ -426,6 +477,12 @@ export interface AppendThreadEntryInput {
   /** Computes the entry's `stamp` field from the id it will carry and its content hash, BEFORE
    *  it is written (the run-post stamp, `automations post` with the run's key). */
   runStamp?: (id: string, contentHash: string) => string;
+  /** Threads (C1, C3): `automations post --title --kind --channel` on a run's FIRST agent entry,
+   *  which the feed reads as the post. An agent entry only. */
+  title?: string;
+  postKind?: ThreadPostKind;
+  /** An ACTIVE channel id, already resolved by the caller (`resolvePostChannel`). */
+  channel?: string;
 }
 
 /**
@@ -433,12 +490,26 @@ export interface AppendThreadEntryInput {
  * `{text, files, summary}` (missing lists as empty). The thread ledger keeps it beside the id
  * (`agent-sync.ts` `threadHashesHere`), so a synced copy with the same id and different content
  * is told apart (plan Y3).
+ *
+ * Threads (C1): a run post's `title`, `postKind` and `channel` are content too, so a run's stamp
+ * covers them. Each is appended to the canonical object ONLY when present, so an entry without
+ * them hashes exactly as before and every old stamp still verifies.
  */
-export function threadEntryContentHash(entry: { text: string; files?: readonly string[]; summary?: readonly ThreadSummaryRow[] }): string {
+export function threadEntryContentHash(entry: {
+  text: string;
+  files?: readonly string[];
+  summary?: readonly ThreadSummaryRow[];
+  title?: string;
+  postKind?: string;
+  channel?: string;
+}): string {
   const canonical = JSON.stringify({
     text: entry.text,
     files: [...(entry.files ?? [])],
     summary: (entry.summary ?? []).map((r) => ({ key: r.key, value: r.value })),
+    ...(entry.title !== undefined ? { title: entry.title } : {}),
+    ...(entry.postKind !== undefined ? { postKind: entry.postKind } : {}),
+    ...(entry.channel !== undefined ? { channel: entry.channel } : {}),
   });
   return createHash('sha256').update(canonical).digest('hex');
 }
@@ -573,6 +644,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
   if (input.id !== undefined && !RECONCILE_ID_PATTERN.test(input.id)) {
     throw new AutomationError(`Refusing a caller-supplied entry id: "${input.id}"`);
   }
+  const runPost = checkRunPostFields(input);
 
   const now = input.now ?? new Date();
   const dayPath = threadDayPath(contextRoot, slug, now);
@@ -605,6 +677,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
     ...(result ? { result } : {}),
     ...(input.app ? { app: input.app } : {}),
     via: input.via,
+    ...runPost,
   };
   if (input.runStamp) {
     const sig = input.runStamp(entry.id, threadEntryContentHash(entry));
@@ -636,9 +709,313 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
   return entry;
 }
 
+/** The run-post fields of an `appendThreadEntry` input, checked: refused loudly, never cut. */
+function checkRunPostFields(input: AppendThreadEntryInput): Partial<ThreadEntry> {
+  const out: Partial<ThreadEntry> = {};
+  const wants = input.title !== undefined || input.postKind !== undefined || input.channel !== undefined;
+  if (!wants) return out;
+  if (input.kind !== 'agent') throw new AutomationError('Only an agent entry carries a post title, kind or channel.');
+  if (input.title !== undefined) out.title = checkTitle(input.title);
+  if (input.postKind !== undefined) out.postKind = checkPostKind(input.postKind);
+  if (input.channel !== undefined && input.channel !== '') out.channel = checkToken(input.channel, 'channel');
+  return out;
+}
+
+function checkTitle(raw: string): string {
+  const t = plainTitle(String(raw ?? ''));
+  if (!t) throw new AutomationError('A post needs a title.');
+  if (t.length > THREAD_POST_TITLE_MAX_CHARS) {
+    throw new AutomationError(`A post title is at most ${THREAD_POST_TITLE_MAX_CHARS} characters.`);
+  }
+  return t;
+}
+
+function checkPostKind(raw: string): ThreadPostKind {
+  if (!(THREAD_POST_KINDS as readonly string[]).includes(raw)) {
+    throw new AutomationError(`Unknown post kind "${raw}": one of ${THREAD_POST_KINDS.join(', ')}.`);
+  }
+  return raw as ThreadPostKind;
+}
+
+function checkToken(raw: string, what: string): string {
+  if (typeof raw !== 'string' || !POST_TOKEN.test(raw)) throw new AutomationError(`Invalid ${what} "${String(raw)}".`);
+  return raw;
+}
+
+/** Files of an entry: brain-relative, inside the brain, never through a link out of it. */
+function checkFiles(contextRoot: string, raw: readonly string[] | undefined): string[] {
+  const files = (raw ?? []).map((f) => f.trim()).filter(Boolean);
+  if (files.length > THREAD_FILES_MAX) {
+    throw new AutomationError(`A post carries at most ${THREAD_FILES_MAX} files.`);
+  }
+  for (const f of files) {
+    if (!isContainedBrainRel(contextRoot, f)) {
+      throw new AutomationError(`Refusing a file outside the brain: "${f}"`);
+    }
+    if (!resolvesInsideBrain(contextRoot, resolve(resolve(contextRoot), normalize(f)))) {
+      throw new AutomationError(`Refusing a file that resolves outside the brain: "${f}"`);
+    }
+  }
+  return files;
+}
+
+// ─── Posts (plan threads C1) ─────────────────────────────────────────────────
+//
+// A POST is a record in the same append-only format, in a second base folder:
+// `automations/posts/<author>/<day>-<machineId>.md`, its entries grouped by `runId` = the post id
+// (the ISO stamp of its first entry). `author` is `_super` (the project's main Super: an
+// underscore is never a valid member slug, so it cannot collide) or a member slug; a global
+// agent's posts sit under its folder for this vault (`memberSidePath`), like its run threads.
+// Runs stay in `threads/`: `listThreadRuns` reads only there and never sees a post.
+//
+// Posts NEVER sync in phase 1: the first post writes `automations/posts/*/*` into both governing
+// ignore files (`ensurePostsIgnore`), automations block or not. A post is DATA, never an
+// instruction to any agent.
+
+/** The project's main Super's author folder. */
+export const SUPER_POST_AUTHOR = '_super';
+
+/** `<contextRoot>/automations/posts`. */
+export function postsDir(root: string): string {
+  return join(automationsDir(root), 'posts');
+}
+
+/** May `author` name a posts folder? `_super`, or a safe member slug. */
+export function isPostAuthor(author: string): boolean {
+  return author === SUPER_POST_AUTHOR || isSafeAutomationSlug(author);
+}
+
+/** One author's posts folder. Throws on an author that is not path-safe. */
+export function postAuthorDir(root: string, author: string, home?: string): string {
+  if (author === SUPER_POST_AUTHOR) return join(postsDir(root), SUPER_POST_AUTHOR);
+  if (!isSafeAutomationSlug(author)) throw new AutomationError(`Invalid post author "${author}".`);
+  return memberSidePath(root, author, join('posts', author), home);
+}
+
+/** A post id: a full ISO stamp (`Date#toISOString`). */
+export const POST_ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+export function isPostId(s: string): boolean {
+  return typeof s === 'string' && POST_ID_PATTERN.test(s) && !Number.isNaN(Date.parse(s));
+}
+
+export interface PostEntryInput {
+  /** Absent: a NEW post (or reply post). Present: append to that existing post's record. */
+  postId?: string;
+  /** `agent`: the author's words (a new post, a reply post). `user`: the owner's text under a
+   *  post. `system`: a hand-off's state line. Default `agent`. */
+  role?: 'agent' | 'user' | 'system';
+  text?: string;
+  files?: string[];
+  /** A new post's title (plain text, ≤ 140). Required for a new post unless it is a reply. */
+  title?: string;
+  priority?: ThreadPostPriority;
+  postKind?: ThreadPostKind;
+  /** An ACTIVE channel id, already resolved by the caller (`resolvePostChannel`). */
+  channel?: string | null;
+  /** A reply post: the ref of the post it answers. */
+  replyTo?: string;
+  handoff?: string;
+  /** `role: 'user'` only. */
+  handoffs?: ThreadHandoff[];
+  /** `role: 'system'` only. */
+  event?: ThreadHandoffEvent;
+  /** Default: `super` for an agent entry, `dashboard` for the owner's and the server's. */
+  via?: ThreadVia;
+  now?: Date;
+  home?: string;
+}
+
+/** Every entry of one author's posts folder, sorted by id. Never throws. */
+function readPostsFolder(dir: string): ThreadEntry[] {
+  let files: string[];
+  try { files = readdirSync(dir).filter((f) => THREAD_DAY_FILE.test(f)).sort(); } catch { return []; }
+  const byId = new Map<string, ThreadEntry>();
+  for (const name of files) {
+    let parsed: readonly ThreadEntry[];
+    try { parsed = readFileCachedSync(join(dir, name), 'thread-day', parseDayFile); } catch { continue; }
+    for (const e of parsed) if (!byId.has(e.id)) byId.set(e.id, e);
+  }
+  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** One post's record (its entries, oldest first), or [] when there is none. Never throws. */
+export function readPostRecord(root: string, author: string, postId: string, home?: string): ThreadEntry[] {
+  if (!isPostId(postId)) return [];
+  let dir: string;
+  try { dir = postAuthorDir(root, author, home); } catch { return []; }
+  return readPostsFolder(dir).filter((e) => e.runId === postId);
+}
+
+/**
+ * Is this record a POST (or a reply post)? Its first entry is the author's own words. An overlay
+ * record (the owner's text and hand-off lines under a legacy RUN post, first entry `user`) is not:
+ * it never makes a post exist, for the writer or for a ref.
+ */
+export function isPostRecord(entries: readonly ThreadEntry[]): boolean {
+  return entries.length > 0 && entries[0].kind === 'agent';
+}
+
+/**
+ * THE posts writer (C1). A new post (no `postId`): an `agent` entry with a title (or a `replyTo`),
+ * its id the ISO stamp of now. A later entry (`postId`): the owner's `user` text or a `system`
+ * hand-off line appended to that existing record. Refuses loudly: a body over 2000 characters
+ * ("Long report: attach it with --file"), an unsafe author, a file outside the author's root, a
+ * missing post. Writes the never-sync ignore entry before the first file.
+ */
+export function appendPostEntry(root: string, author: string, input: PostEntryInput): ThreadEntry {
+  const home = input.home;
+  const dir = postAuthorDir(root, author, home); // throws on an unsafe author
+  const role = input.role ?? 'agent';
+  if (role !== 'agent' && role !== 'user' && role !== 'system') throw new AutomationError(`Invalid post entry role "${String(role)}".`);
+  const rawText = String(input.text ?? '').replace(/\0/g, '');
+  if (rawText.trim().length > THREAD_POST_BODY_MAX_CHARS) throw new AutomationError(THREAD_POST_LONG_REPORT);
+  const text = rawText.trim();
+  const files = checkFiles(root, input.files);
+  const now = input.now ?? new Date();
+
+  const fields: Partial<ThreadEntry> = {};
+  let postId: string;
+  if (input.postId !== undefined) {
+    if (!isPostId(input.postId)) throw new AutomationError(`Invalid post id "${input.postId}".`);
+    // A legacy RUN post takes the owner's text and its hand-off lines too: they go in an overlay
+    // record of the same id in the author's posts folder (the run's own thread is the agent's).
+    const overlayOnRun = author !== SUPER_POST_AUTHOR && role !== 'agent'
+      && readThread(root, author, { runId: input.postId }).length > 0;
+    if (!overlayOnRun && !isPostRecord(readPostRecord(root, author, input.postId, home))) {
+      throw new AutomationError(`No post ${author}:${input.postId} here.`);
+    }
+    postId = input.postId;
+    if (input.title !== undefined || input.priority !== undefined || input.postKind !== undefined || (input.channel ?? null) !== null || input.replyTo !== undefined) {
+      throw new AutomationError('Title, priority, kind, channel and replyTo ride a post\'s first entry only.');
+    }
+  } else {
+    if (role !== 'agent') throw new AutomationError('A new post is the author\'s own words (an agent entry).');
+    if (input.replyTo !== undefined) {
+      if (!POST_REF_SHAPE.test(input.replyTo)) throw new AutomationError(`Invalid post ref "${input.replyTo}".`);
+      fields.replyTo = input.replyTo;
+      if (!text && files.length === 0) throw new AutomationError('A reply needs some words.');
+    } else if (input.title === undefined) {
+      throw new AutomationError('A post needs a title.');
+    }
+    if (input.title !== undefined) fields.title = checkTitle(input.title);
+    if (input.priority !== undefined) {
+      if (input.priority !== 'normal' && input.priority !== 'priority') throw new AutomationError(`Invalid priority "${String(input.priority)}".`);
+      fields.priority = input.priority;
+    }
+    if (input.postKind !== undefined) fields.postKind = checkPostKind(input.postKind);
+    if (input.channel) fields.channel = checkToken(input.channel, 'channel');
+    // The id is the stamp; one author posting twice in one millisecond moves the second along.
+    let ms = now.getTime();
+    postId = new Date(ms).toISOString();
+    while (readPostRecord(root, author, postId, home).length > 0) postId = new Date(++ms).toISOString();
+  }
+  if (input.handoff !== undefined) fields.handoff = checkToken(input.handoff, 'hand-off id');
+  if (input.handoffs !== undefined) {
+    if (role !== 'user') throw new AutomationError('Only the owner\'s entry carries hand-offs.');
+    if (input.handoffs.length > HANDOFFS_MAX) throw new AutomationError(`At most ${HANDOFFS_MAX} hand-offs in one message.`);
+    const list: ThreadHandoff[] = [];
+    for (const h of input.handoffs) {
+      const id = checkToken(h?.id, 'hand-off id');
+      if (typeof h?.target !== 'string' || !HANDOFF_TARGET.test(h.target)) throw new AutomationError(`Invalid hand-off target "${String(h?.target)}".`);
+      if (h.intent !== 'job' && h.intent !== 'fyi') throw new AutomationError(`Invalid hand-off intent "${String(h?.intent)}".`);
+      list.push({ id, target: h.target, intent: h.intent });
+    }
+    if (list.length > 0) fields.handoffs = list;
+  }
+  if (role === 'system') {
+    if (!input.event || !(THREAD_HANDOFF_EVENTS as readonly string[]).includes(input.event)) {
+      throw new AutomationError(`A post's system entry is a hand-off event (${THREAD_HANDOFF_EVENTS.join(', ')}).`);
+    }
+  } else if (input.event !== undefined) {
+    throw new AutomationError('Only a system entry carries an event.');
+  }
+
+  const dayPath = join(dir, `${threadDateStamp(now)}-${readMachineIdentity(home).id}.md`);
+  if (existsSync(dayPath)) {
+    let existing = 0;
+    try { existing = parseDayFile(readFileSync(dayPath, 'utf-8')).length; } catch { existing = 0; }
+    if (existing >= THREAD_DAY_MAX_ENTRIES) {
+      throw new AutomationError(`${author}'s posts already hold ${THREAD_DAY_MAX_ENTRIES} entries for ${threadDateStamp(now)} — refusing to append.`);
+    }
+  }
+  const entry: ThreadEntry = {
+    id: newThreadEntryId(now.getTime()),
+    runId: postId,
+    kind: role,
+    ...(role === 'system' ? { event: input.event } : {}),
+    at: now.toISOString(),
+    text: text.slice(0, THREAD_TEXT_MAX_CHARS),
+    ...(files.length > 0 ? { files } : {}),
+    via: input.via ?? (role === 'agent' ? 'super' : 'dashboard'),
+    ...fields,
+  };
+  const block = `${THREAD_ENTRY_MARKER}\n\`\`\`json\n${JSON.stringify(entry)}\n\`\`\`\n\n`;
+  if (Buffer.byteLength(block, 'utf-8') > THREAD_ENTRY_MAX_BYTES) throw new AutomationError('That entry is too large to append.');
+  if (!safeMemberWrite(root, dayPath, home)) throw new AutomationError(`Refusing to write ${author}'s posts through a symlink.`);
+  // Never sync (settled r3-critic-1): the ignore entry lands BEFORE the first post file exists.
+  ensurePostsIgnore(root);
+  mkdirSync(dir, { recursive: true });
+  if (!existsSync(dayPath)) {
+    const header = `---\nauthor: ${author}\ndate: ${threadDateStamp(now)}\nversion: 1\n---\n\n`;
+    try { writeFileSync(dayPath, header, { encoding: 'utf-8', flag: 'wx' }); } catch { /* raced */ }
+  }
+  appendFileSync(dayPath, block, 'utf-8');
+  return entry;
+}
+
+/** Delete day files older than `keepDays` in one folder. */
+function pruneDayFolder(dir: string, keepDays: number): number {
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return 0; }
+  const cutoff = Date.now() - keepDays * 24 * 60 * 60 * 1000;
+  let removed = 0;
+  for (const name of names) {
+    const m = name.match(/^(\d{4})-(\d{2})-(\d{2})(?:-[0-9a-f]{12})?\.md$/);
+    if (!m) continue;
+    const when = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+    if (!Number.isFinite(when) || when >= cutoff) continue;
+    try { rmSync(join(dir, name)); removed++; } catch { /* locked or already gone */ }
+  }
+  return removed;
+}
+
+/**
+ * The 90-day rule on posts (build note: whatever their read state). Every author folder under
+ * `posts/` (no link followed), plus `author`'s own folder when given (a global agent's lives in
+ * its project folder). Returns how many day files went.
+ */
+export function prunePosts(root: string, keepDays: number = THREAD_RETENTION_DAYS, author?: string, home?: string): number {
+  let removed = 0;
+  const base = postsDir(root);
+  let authors: string[] = [];
+  try { authors = readdirSync(base); } catch { authors = []; }
+  const seen = new Set<string>();
+  for (const a of authors) {
+    if (!isPostAuthor(a)) continue;
+    const dir = join(base, a);
+    try { if (!lstatSync(dir).isDirectory()) continue; } catch { continue; }
+    seen.add(dir);
+    removed += pruneDayFolder(dir, keepDays);
+  }
+  if (author && isPostAuthor(author)) {
+    try {
+      const dir = postAuthorDir(root, author, home);
+      if (!seen.has(dir) && existsSync(dir) && lstatSync(dir).isDirectory()) removed += pruneDayFolder(dir, keepDays);
+    } catch { /* unsafe or gone */ }
+  }
+  return removed;
+}
+
 /** Delete day files older than `keepDays`. Returns how many went. Announced by
- *  the caller, never silent — mirrors `pruneAnsweredQuestions`. */
+ *  the caller, never silent — mirrors `pruneAnsweredQuestions`. Posts ride the same rule: the
+ *  project's posts folders (and `slug`'s own) are pruned in the same pass. */
 export function pruneThreads(contextRoot: string, slug: string, keepDays: number = THREAD_RETENTION_DAYS): number {
+  let posts = 0;
+  try { posts = prunePosts(contextRoot, keepDays, slug); } catch { posts = 0; }
+  return posts + pruneThreadFolder(contextRoot, slug, keepDays);
+}
+
+function pruneThreadFolder(contextRoot: string, slug: string, keepDays: number): number {
   let dir: string;
   try { dir = threadSlugDir(contextRoot, slug); } catch { return 0; }
   let names: string[];

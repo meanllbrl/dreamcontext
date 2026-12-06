@@ -45,6 +45,7 @@ import { registerWindowCommand } from './commands/window.js';
 import { registerPresentCommand } from './commands/present.js';
 import { registerVoiceCommand } from './commands/voice.js';
 import { registerSuperCommand } from './commands/super.js';
+import { registerThreadsCommand } from './commands/threads.js';
 import { registerTaxonomyCommand } from './commands/taxonomy.js';
 import { registerVaultsCommand } from './commands/vaults.js';
 import { registerTmpCommand } from './commands/tmp.js';
@@ -110,6 +111,7 @@ export function createProgram(): Command {
   registerPresentCommand(program);
   registerVoiceCommand(program);
   registerSuperCommand(program);
+  registerThreadsCommand(program);
   registerSnapshotCommand(program);
   registerSleepCommand(program);
   // `sleep eval` hangs off the sleep command without touching sleep.ts.

@@ -1,0 +1,208 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { parseJsonBody, sendJson } from '../middleware.js';
+import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
+import { isMacExposed, isMacOriginAllowed, isPhoneSocket, macExposedVaults } from '../phone-origin.js';
+import { hasValidDeviceSession } from '../handsfree-auth.js';
+import { buildThreadsFeed, readThreadDetail, unreadSummary, type FeedFilters } from '../../lib/threads/feed.js';
+import { parseRef } from '../../lib/threads/ref.js';
+import { markPostRead } from '../../lib/threads/read.js';
+import { writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
+import { listThreadTargets, recordHandoffEvent, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
+import { setThreadJobEventSink } from '../../lib/super/inbox.js';
+import { replyToAgent } from './automations.js';
+import { stopMemberSuper } from './super.js';
+
+/**
+ * THREADS routes (plan threads C4). Vault-agnostic (`VAULT_AGNOSTIC_PREFIXES`): Threads spans every
+ * registered project, so no request project gates it; the phone sees only the exposed ones.
+ *
+ *   GET  /api/threads            the feed (C2 filters)
+ *   GET  /api/threads/unread     {count, priority, channels}
+ *   GET  /api/threads/targets    the mention picker's rows
+ *   GET  /api/threads/:ref       one post with its entries, replies and hand-offs
+ *   POST /api/threads/read       {ref}
+ *   POST /api/threads/say        {ref, text, files?, mentions?} → 202 {handoffs}
+ *   POST /api/threads/channels   {op, id?, name?, purpose?}
+ *
+ * GATE: every POST needs owner proof (the desktop page with the shell's key, or a signed-in phone
+ * on the tunnel's own origin), else 403 `owner_page_only` and nothing is read, written or queued.
+ */
+
+type Params = Record<string, string>;
+
+const OWNER_ONLY_MESSAGE = 'Only the owner, from the dreamcontext window or his signed-in phone, can do this.';
+
+/** Owner proof for a write (C4 gate). */
+export function threadsOwnerProof(req: IncomingMessage): boolean {
+  if (isPhoneSocket(req)) return hasValidDeviceSession(req) && isMacOriginAllowed(req);
+  return fromOwnerPage(req);
+}
+
+/** The phone view's options, or none on the laptop. */
+export function phoneOpts(req: IncomingMessage): { phone?: { exposed: string[] } } {
+  return isPhoneSocket(req) ? { phone: { exposed: [...macExposedVaults()] } } : {};
+}
+
+function refuseOwner(req: IncomingMessage, res: ServerResponse): void {
+  sendJson(res, 403, { ok: false, error: 'owner_page_only', message: ownerRefusalMessage(req, OWNER_ONLY_MESSAGE) });
+}
+
+const refuse = (res: ServerResponse, status: number, error: string, message: string) => sendJson(res, status, { ok: false, error, message });
+
+function sendOutcome(res: ServerResponse, out: Outcome): void {
+  if (out.ok) sendJson(res, out.status, { ok: true, ...out.result });
+  else refuse(res, out.status, out.error, out.message);
+}
+
+function queryOf(req: IncomingMessage): URLSearchParams {
+  try { return new URL(req.url ?? '/', 'http://localhost').searchParams; } catch { return new URLSearchParams(); }
+}
+
+const truthy = (v: string | null): boolean => v === '1' || v === 'true' || v === 'yes';
+
+/** C2's filters from the query string. */
+export function feedFilters(q: URLSearchParams): FeedFilters {
+  const out: FeedFilters = {};
+  const channel = q.get('channel');
+  if (channel) out.channel = channel;
+  if (truthy(q.get('unread'))) out.unread = true;
+  if (truthy(q.get('priority'))) out.priority = true;
+  const project = q.get('project');
+  if (project) out.project = project;
+  const from = q.get('from');
+  if (from) out.from = from;
+  return out;
+}
+
+/** A ref the phone may not reach (its vault is not exposed). */
+function phoneRefused(req: IncomingMessage, vault: string): boolean {
+  return isPhoneSocket(req) && !isMacExposed(vault);
+}
+
+/** The newest entry id anywhere in a detail answer (its entries, replies, hand-off lines): what
+ *  "read" marks. Ids are time-sortable across records (`newThreadEntryId`). */
+export function newestEntryId(detail: unknown): string | null {
+  let best: string | null = null;
+  const seen = new Set<unknown>();
+  const walk = (v: unknown, depth: number): void => {
+    if (!v || typeof v !== 'object' || depth > 6 || seen.has(v)) return;
+    seen.add(v);
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (k === 'id' && typeof x === 'string' && /^[0-9a-z]{9}_[A-Za-z0-9_~-]+$/.test(x)) { if (best === null || x > best) best = x; }
+      else if (typeof x === 'object') walk(x, depth + 1);
+    }
+  };
+  walk(detail, 0);
+  return best;
+}
+
+export const sayDeps: SayDeps = {
+  stopSuper: stopMemberSuper,
+  replyToRun: (contextRoot, input) => replyToAgent(contextRoot, { ...input, via: 'dashboard' }),
+};
+
+/** The handlers on an already parsed body: the routes below and the tests call these. */
+export const THREADS_HANDLERS = {
+  async feed(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      sendJson(res, 200, buildThreadsFeed({ ...phoneOpts(req), filters: feedFilters(queryOf(req)) }));
+    } catch { refuse(res, 500, 'threads_unreadable', 'Threads could not be read.'); }
+  },
+  async unread(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      sendJson(res, 200, unreadSummary(phoneOpts(req)));
+    } catch { refuse(res, 500, 'threads_unreadable', 'Threads could not be read.'); }
+  },
+  async targets(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const ref = queryOf(req).get('ref');
+    const p = phoneOpts(req);
+    sendJson(res, 200, { targets: await listThreadTargets({ ...(p.phone ? { phone: p.phone } : {}), postRef: ref }) });
+  },
+  async detail(req: IncomingMessage, res: ServerResponse, ref: string): Promise<void> {
+    const parsed = parseRef(ref);
+    if (!parsed) { refuse(res, 404, 'unknown_post', 'no such post'); return; }
+    if (phoneRefused(req, parsed.vault)) { refuse(res, 403, 'phone_unavailable', 'That project is not on this phone'); return; }
+    let detail: unknown = null;
+    try { detail = readThreadDetail(ref, phoneOpts(req)); } catch { detail = null; }
+    if (!detail) { refuse(res, 404, 'unknown_post', 'no such post'); return; }
+    sendJson(res, 200, detail);
+  },
+  async read(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): Promise<void> {
+    if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
+    const ref = typeof body.ref === 'string' ? body.ref.trim() : '';
+    const parsed = ref ? parseRef(ref) : null;
+    if (!parsed) { refuse(res, 404, 'unknown_post', 'no such post'); return; }
+    if (phoneRefused(req, parsed.vault)) { refuse(res, 403, 'phone_unavailable', 'That project is not on this phone'); return; }
+    let detail: unknown = null;
+    try { detail = readThreadDetail(ref, phoneOpts(req)); } catch { detail = null; }
+    if (!detail) { refuse(res, 404, 'unknown_post', 'no such post'); return; }
+    const last = newestEntryId(detail);
+    if (last) markPostRead(ref, last);
+    sendJson(res, 200, { ok: true, ref, read: last });
+  },
+  async say(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>, deps: SayDeps = sayDeps): Promise<void> {
+    if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
+    const p = phoneOpts(req);
+    const out = await sayToThread({
+      ref: typeof body.ref === 'string' ? body.ref : '',
+      text: typeof body.text === 'string' ? body.text : '',
+      files: body.files,
+      mentions: body.mentions,
+      via: p.phone ? 'phone' : 'composer',
+      ...(p.phone ? { phone: p.phone } : {}),
+    }, deps);
+    sendOutcome(res, out);
+  },
+  async channels(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): Promise<void> {
+    if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
+    const op = typeof body.op === 'string' ? body.op : '';
+    if (!['create', 'rename', 'purpose', 'archive', 'unarchive'].includes(op)) {
+      refuse(res, 400, 'invalid', 'op is create, rename, purpose, archive or unarchive');
+      return;
+    }
+    const args: Record<string, unknown> = {};
+    for (const k of ['id', 'name', 'purpose'] as const) if (body[k] !== undefined) args[k] = body[k];
+    try {
+      const channel = writeChannel(op as ChannelOp, args as ChannelArgs);
+      sendJson(res, 200, { ok: true, channel });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const message = (err as Error)?.message || 'The channel could not be changed.';
+      if (code === 'channel_exists') refuse(res, 409, 'channel_exists', message);
+      else if (code === 'not_found') refuse(res, 404, 'not_found', message);
+      else if (code === 'invalid') refuse(res, 400, 'invalid', message);
+      else refuse(res, 500, 'channel_failed', 'The channel could not be changed.');
+    }
+  },
+};
+
+async function bodyOf(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return (await parseJsonBody(req)) ?? {};
+}
+
+export async function handleThreadsFeed(req: IncomingMessage, res: ServerResponse): Promise<void> { await THREADS_HANDLERS.feed(req, res); }
+export async function handleThreadsUnread(req: IncomingMessage, res: ServerResponse): Promise<void> { await THREADS_HANDLERS.unread(req, res); }
+export async function handleThreadsTargets(req: IncomingMessage, res: ServerResponse): Promise<void> { await THREADS_HANDLERS.targets(req, res); }
+export async function handleThreadsDetail(req: IncomingMessage, res: ServerResponse, params: Params): Promise<void> { await THREADS_HANDLERS.detail(req, res, params.ref ?? ''); }
+// The gate runs before the body is read: a refused POST reads, writes and queues nothing.
+export async function handleThreadsRead(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
+  await THREADS_HANDLERS.read(req, res, await bodyOf(req));
+}
+export async function handleThreadsSay(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
+  await THREADS_HANDLERS.say(req, res, await bodyOf(req));
+}
+export async function handleThreadsChannels(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
+  await THREADS_HANDLERS.channels(req, res, await bodyOf(req));
+}
+
+let sinksArmed = false;
+/** Once per process: the queue's on-it / answered events become `system` lines in the post. */
+export function armThreadsSinks(): void {
+  if (sinksArmed) return;
+  sinksArmed = true;
+  setThreadJobEventSink((ev) => { recordHandoffEvent(ev.ref, ev.handoff, ev.event, ev.at); });
+}

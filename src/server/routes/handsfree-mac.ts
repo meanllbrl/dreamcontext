@@ -27,6 +27,7 @@ import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree
 import { PushStore, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
 import { PushNotifier, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
+import { setThreadPrioritySink } from '../../lib/threads/notify.js';
 import { isMainWork, memberTurnOrigin } from '../../lib/super/inbox.js';
 import { memberNameOf } from '../../lib/assistant/notch-inbox.js';
 import { MacModeError, MacSession, type MacSessionDeps } from '../../lib/handsfree/mac/session.js';
@@ -465,6 +466,12 @@ export function armPushNotifier(): PushNotifier {
       void r.done.catch((err) => { console.warn('[handsfree-push] owner question failed:', (err as Error)?.message ?? err); });
       return r.targeted;
     },
+  });
+  // A Threads Priority post (plan threads C8): the server's post write is the one caller.
+  setThreadPrioritySink((p) => {
+    const r = n.pushThreadPriority(p);
+    void r.done.catch((err) => { console.warn('[handsfree-push] thread priority failed:', (err as Error)?.message ?? err); });
+    return r.targeted;
   });
   // A signed-out device loses its subscription with it (logout, revoke, revoke-all, a password).
   onDeviceSessionsChanged(() => { try { macPushStore().prune((h) => macHandsfreeAuth().store.isValidDeviceHash(h)); } catch (err) { console.warn('[handsfree-push] prune failed:', (err as Error)?.message ?? err); } });

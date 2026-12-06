@@ -68,6 +68,7 @@ import {
   threadUnread,
 } from '../../lib/automations/threads.js';
 import { RUN_POST_STAMP_ENV, runPostStamp } from '../../lib/telegram/member-forward.js';
+import { resolvePostChannel } from '../../lib/threads/channels.js';
 import { approvalQuestionTarget, proposeFromRun, resumeWithAnswer } from '../../lib/automations/verdict.js';
 import { approvalCardBlock, nextFireIso, staleApprovalBlock } from '../../lib/automations/approval-card.js';
 import { checkRoutineCreate, ownerInTurn, recordRoutineCreated } from '../../lib/automations/routine-gate.js';
@@ -200,6 +201,42 @@ function collectKv(value: string, previous: ThreadSummaryRow[]): ThreadSummaryRo
   const key = at === -1 ? value.trim() : value.slice(0, at).trim();
   const val = at === -1 ? '' : value.slice(at + 1).trim();
   return [...previous, { key, value: val }];
+}
+
+/** Threads (plan threads, C1): the post kinds and the title cap a run's first post may carry. */
+const THREADS_POST_KINDS = ['report', 'announcement', 'needs-yes', 'routine'] as const;
+type ThreadsPostKind = typeof THREADS_POST_KINDS[number];
+const THREADS_TITLE_MAX = 140;
+
+/**
+ * `post --title --kind --channel` as the entry fields `title`, `postKind`, `channel`, or a refusal.
+ * An unknown or archived channel is not a refusal: the post goes without one (All) and `notice`
+ * says so once (C9, Decision 4).
+ */
+export function threadsPostFields(
+  opts: { title?: string; kind?: string; channel?: string },
+  home?: string,
+): { fields: { title?: string; postKind?: ThreadsPostKind; channel?: string }; notice?: string } | { error: string } {
+  const fields: { title?: string; postKind?: ThreadsPostKind; channel?: string } = {};
+  if (opts.title !== undefined) {
+    const title = opts.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!title) return { error: 'A --title needs some words.' };
+    if (title.length > THREADS_TITLE_MAX) return { error: `A --title is at most ${THREADS_TITLE_MAX} characters — yours has ${title.length}.` };
+    fields.title = title;
+  }
+  if (opts.kind !== undefined) {
+    if (!(THREADS_POST_KINDS as readonly string[]).includes(opts.kind)) {
+      return { error: `Unknown --kind "${opts.kind}": one of ${THREADS_POST_KINDS.join(', ')}.` };
+    }
+    fields.postKind = opts.kind as ThreadsPostKind;
+  }
+  let notice: string | undefined;
+  if (opts.channel !== undefined && opts.channel.trim()) {
+    const resolved = resolvePostChannel(opts.channel.trim(), home);
+    if (resolved.channel) fields.channel = resolved.channel;
+    if (resolved.notice) notice = resolved.notice;
+  }
+  return notice !== undefined ? { fields, notice } : { fields };
 }
 
 /** Commander's repeatable-option collector for `propose --choice`. */
@@ -1747,7 +1784,10 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--file <path>', 'Brain-relative path to attach (repeatable, max 4)', collectFile, [])
     .option('--kv <pair>', `A key=value summary row (repeatable, max ${THREAD_SUMMARY_MAX_ROWS})`, collectKv, [])
     .option('--run <id>', 'The run this belongs to (default: this run, from the environment)')
-    .action((slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string }) => {
+    .option('--title <text>', `Threads: the post's title, plain text (at most ${THREADS_TITLE_MAX} characters; the run's first post only)`)
+    .option('--kind <kind>', `Threads: what it is, ${THREADS_POST_KINDS.join('|')} (the run's first post only)`)
+    .option('--channel <id>', 'Threads: the channel it belongs to (`dreamcontext threads channels`); none fits: leave it out (All)')
+    .action((slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string }) => {
       if (refuseOtherAgent(slug, 'post')) return;
       const root = ensureContextRoot();
       try {
@@ -1792,6 +1832,17 @@ export function registerAutomationsCommand(program: Command): void {
           process.exitCode = 1;
           return;
         }
+        // Threads (plan threads, C3): --title/--kind/--channel ride the run's FIRST agent entry,
+        // which is what the feed reads as the post. Refused before anything is written.
+        const threadFields = threadsPostFields(opts);
+        if ('error' in threadFields) {
+          error(threadFields.error);
+          process.exitCode = 1;
+          return;
+        }
+        const wantsThreadFields = Object.keys(threadFields.fields).length > 0 || threadFields.notice !== undefined;
+        const firstAgentEntry = wantsThreadFields
+          && !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
         // A post from the run's own child is stamped with the run's key (plan Y3, AA3): only the
         // parent runner, which minted the key, can verify it; nothing else forwards.
         const stampKey = process.env[RUN_POST_STAMP_ENV];
@@ -1803,9 +1854,15 @@ export function registerAutomationsCommand(program: Command): void {
           files: opts.file,
           ...(opts.kv.length > 0 ? { summary: opts.kv } : {}),
           via: 'cli',
+          ...(firstAgentEntry ? threadFields.fields : {}),
           ...(ownRun ? { runStamp: (id: string, hash: string) => runPostStamp(stampKey!, id, hash) } : {}),
         });
         success(`Posted to "${slug}".`);
+        if (wantsThreadFields && !firstAgentEntry) {
+          console.log(chalk.dim('  --title, --kind and --channel apply to the run\'s first post only: this one is a follow-up in its thread.'));
+        } else if (firstAgentEntry && threadFields.notice) {
+          console.error(threadFields.notice);
+        }
         console.log(chalk.dim(`  run ${runId} · entry ${entry.id}`));
         if (entry.files?.length) console.log(chalk.dim(`  files: ${entry.files.join(', ')}`));
         if (entry.summary?.length) {

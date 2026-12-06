@@ -1,0 +1,198 @@
+/**
+ * Threads C3/C5 (server side): who a hand-off reaches and how it is refused, the writer's own-vault
+ * rule, and the Global team home refusal. Invented projects ("orchard", "lantern"), scratch HOME.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs') as typeof import('node:fs');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  process.env.HOME = mkdtempSync(`${tmpdir()}/threads-handoff-home-`);
+});
+
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/super/store.js';
+import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
+import { emptySuperState } from '../../src/lib/super/types.js';
+import {
+  GLOBAL_HOME_REFUSAL, LONG_REPORT, _resetHandoffEvents, authorOfSuper, globalVaultFor, inGlobalHome, listThreadTargets, planTarget, sayToThread, threadPostVerb, threadReplyVerb,
+} from '../../src/lib/threads/handoff.js';
+
+const HOME = homedir();
+let projects: string;
+
+function vault(name: string, superOn = false): string {
+  const project = join(projects, name);
+  const root = join(project, '_dream_context');
+  mkdirSync(join(root, 'state'), { recursive: true });
+  if (superOn) writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: `sup-${name}`, enabled: true }));
+  return root;
+}
+function register(...names: string[]): void {
+  mkdirSync(join(HOME, '.dreamcontext'), { recursive: true });
+  writeFileSync(join(HOME, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: names.map((n) => ({ name: n, path: join(projects, n) })) }));
+}
+function globalAgent(slug: string): void {
+  mkdirSync(join(HOME, '.dreamcontext', 'agents'), { recursive: true });
+  writeFileSync(join(HOME, '.dreamcontext', 'agents', `${slug}.md`), `---\nname: ${slug}\n---\nA global helper.\n`);
+}
+
+beforeEach(() => {
+  resetSuperIndex();
+  _resetSuperInbox();
+  _resetHandoffEvents();
+  projects = join(HOME, `projects-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(projects, { recursive: true });
+  rmSync(join(HOME, '.dreamcontext'), { recursive: true, force: true });
+});
+afterEach(() => { rmSync(projects, { recursive: true, force: true }); });
+
+describe('authors and the Global team home', () => {
+  it('main writes as _super, a member as its slug', () => {
+    expect(authorOfSuper('main')).toBe('_super');
+    expect(authorOfSuper('m:scout' as never)).toBe('scout');
+  });
+
+  it('a Super in the Global team home is refused with the one line, nothing written', async () => {
+    const c = { who: { vault: '__global__', contextRoot: join(HOME, '.dreamcontext', 'global-team', '_dream_context') }, superId: 'm:helper' as never, state: emptySuperState() };
+    expect(inGlobalHome(c)).toBe(true);
+    const post = await threadPostVerb(c, { title: 'Weekly numbers' });
+    expect(post).toMatchObject({ ok: false, status: 403, message: GLOBAL_HOME_REFUSAL });
+    const reply = await threadReplyVerb(c, { ref: 'orchard:_super:2026-12-06T10:00:00.000Z', text: 'done' });
+    expect(reply).toMatchObject({ ok: false, status: 403, message: GLOBAL_HOME_REFUSAL });
+  });
+
+  it('a post needs a title, and a body over 2000 characters is refused with the long-report line', async () => {
+    const root = vault('orchard', true);
+    register('orchard');
+    const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
+    expect(await threadPostVerb(c, {})).toMatchObject({ ok: false, status: 400 });
+    expect(await threadPostVerb(c, { title: 'Report', body: 'x'.repeat(2001) })).toMatchObject({ ok: false, status: 400, message: LONG_REPORT });
+    expect(await threadPostVerb(c, { title: 'Report', kind: 'gossip' })).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it('a post is written into the caller\'s own vault and answers its ref', async () => {
+    const root = vault('orchard', true);
+    register('orchard');
+    const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
+    const out = await threadPostVerb(c, { title: 'Release 0.51 shipped', body: 'Notes attached.', kind: 'announcement' });
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(String(out.result.ref)).toMatch(/^orchard:_super:\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('a post prunes session-post day files older than 90 days, in a vault with no automations', async () => {
+    const root = vault('orchard', true);
+    register('orchard');
+    const dir = join(root, 'automations', 'posts', '_super');
+    mkdirSync(dir, { recursive: true });
+    const old = join(dir, '2020-01-01.md');
+    writeFileSync(old, '---\nslug: _super\ndate: 2020-01-01\nversion: 1\n---\n\n');
+    const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
+    const out = await threadPostVerb(c, { title: 'Fresh report' });
+    expect(out.ok).toBe(true);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  it('a reply is refused on another author\'s post without an open thread-job', async () => {
+    const root = vault('orchard', true);
+    register('orchard', 'lantern');
+    vault('lantern', true);
+    const c = { who: { vault: 'orchard', contextRoot: root }, superId: 'main' as const, state: emptySuperState() };
+    const out = await threadReplyVerb(c, { ref: 'lantern:_super:2026-12-06T10:00:00.000Z', text: 'here you go' });
+    expect(out).toMatchObject({ ok: false, status: 403, error: 'not_your_thread' });
+  });
+});
+
+describe('target resolution (C5)', () => {
+  it('super:<vault> reaches an enabled main record; off and unknown projects are refused with one line', async () => {
+    vault('orchard', true);
+    vault('lantern', false);
+    register('orchard', 'lantern');
+    expect(await planTarget('super:orchard', null)).toMatchObject({ ok: true, vault: 'orchard', superId: 'main' });
+    expect(await planTarget('super:lantern', null)).toMatchObject({ ok: false, line: "lantern's Super Agent is off" });
+    expect(await planTarget('super:nowhere', null)).toMatchObject({ ok: false });
+  });
+
+  it('member:<vault>/<slug> refuses a member that is not there', async () => {
+    vault('orchard', true);
+    register('orchard');
+    const out = await planTarget('member:orchard/ghost', null);
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.line).toMatch(/No AI Team member "ghost" in orchard/);
+  });
+
+  it('global:<slug>: missing agent refused; no project yet refused; the post\'s vault first, else the first registered', async () => {
+    expect(await planTarget('global:nobody', null)).toMatchObject({ ok: false, line: 'No global agent "nobody" on this Mac' });
+    globalAgent('scribe');
+    register();
+    expect(await planTarget('global:scribe', null)).toMatchObject({ ok: false, line: 'Not in a project yet' });
+    vault('orchard');
+    const second = vault('lantern');
+    register('orchard', 'lantern');
+    expect(globalVaultFor('scribe', 'lantern')?.name).toBe('lantern');
+    expect(globalVaultFor('scribe', null)?.name).toBe('orchard');
+    // A project member of the same name shadows the global agent there.
+    mkdirSync(join(second, 'agents'), { recursive: true });
+    writeFileSync(join(second, 'agents', 'scribe.md'), '---\nname: scribe\n---\nlocal\n');
+    expect(globalVaultFor('scribe', 'lantern')?.name).toBe('orchard');
+  });
+
+  it('never resolves to the Global team home', async () => {
+    globalAgent('scribe');
+    register();
+    const plan = await planTarget('global:scribe', '__global__');
+    expect(plan.ok).toBe(false);
+    expect(plan.vault).toBeNull();
+  });
+
+  it('an unknown target shape is refused', async () => {
+    expect(await planTarget('everyone', null)).toMatchObject({ ok: false });
+  });
+
+  it('the picker on a phone lists exposed projects only and no global agent', async () => {
+    vault('orchard', true);
+    vault('lantern', true);
+    register('orchard', 'lantern');
+    globalAgent('scribe');
+    const desk = await listThreadTargets();
+    expect(desk.map((t) => t.target)).toEqual(expect.arrayContaining(['super:orchard', 'super:lantern', 'global:scribe']));
+    const phone = await listThreadTargets({ phone: { exposed: ['orchard'] } });
+    expect(phone.map((t) => t.target)).toContain('super:orchard');
+    expect(phone.some((t) => t.project === 'lantern')).toBe(false);
+    expect(phone.some((t) => t.kind === 'global')).toBe(false);
+  });
+
+  it('the post\'s author sits in the "This thread" group', async () => {
+    vault('orchard', true);
+    register('orchard');
+    const rows = await listThreadTargets({ postRef: 'orchard:_super:2026-12-06T10:00:00.000Z' });
+    expect(rows.find((r) => r.target === 'super:orchard')?.group).toBe('thread');
+  });
+});
+
+describe('say refusals before any write', () => {
+  it('an unknown post is 404; a phone on a project it does not have is 403', async () => {
+    vault('orchard', true);
+    register('orchard');
+    expect(await sayToThread({ ref: 'nowhere:_super:2026-12-06T10:00:00.000Z', text: 'hi', via: 'composer' })).toMatchObject({ ok: false, status: 404 });
+    const c = { who: { vault: 'orchard', contextRoot: join(projects, 'orchard', '_dream_context') }, superId: 'main' as const, state: emptySuperState() };
+    const post = await threadPostVerb(c, { title: 'A plan' });
+    if (!post.ok) throw new Error(post.message);
+    const out = await sayToThread({ ref: String(post.result.ref), text: 'hi', via: 'phone', phone: { exposed: [] } });
+    expect(out).toMatchObject({ ok: false, status: 403, error: 'phone_unavailable' });
+  });
+
+  it('bad mentions are refused', async () => {
+    vault('orchard', true);
+    register('orchard');
+    const c = { who: { vault: 'orchard', contextRoot: join(projects, 'orchard', '_dream_context') }, superId: 'main' as const, state: emptySuperState() };
+    const post = await threadPostVerb(c, { title: 'A plan' });
+    if (!post.ok) throw new Error(post.message);
+    const out = await sayToThread({ ref: String(post.result.ref), text: 'hi', via: 'composer', mentions: 'super:orchard' });
+    expect(out).toMatchObject({ ok: false, status: 400 });
+  });
+});

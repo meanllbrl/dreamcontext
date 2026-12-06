@@ -682,6 +682,17 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/automations/threads': allow(READ),
   'POST /api/automations/threads/read': allow(PROJECT_WRITE),
   'POST /api/automations/threads/say': allow(PROJECT_WRITE),
+  // Threads (plan threads C4): one feed across projects. On a phone every handler answers C2's
+  // phone view (exposed projects only; a reply or hand-off line from a project not on the phone is a
+  // bodyless line) and refuses a ref or target outside them with isMacExposed (403 phone_unavailable).
+  // Every POST also needs the signed-in phone on the tunnel's own origin (owner proof).
+  'GET /api/threads': filtered('read: the Threads feed narrowed to the exposed projects (phone view); side-effect free'),
+  'GET /api/threads/unread': filtered('read: the Threads unread count and channel counts over the exposed projects only; side-effect free'),
+  'GET /api/threads/targets': filtered('read: the mention picker over the exposed projects, never a global agent on a phone; side-effect free'),
+  'GET /api/threads/:ref': filtered('read: one post of an exposed project (the handler checks the ref\'s project with isMacExposed); side-effect free'),
+  'POST /api/threads/read': filtered('marks one post of an exposed project read on this Mac (the ref\'s project checked with isMacExposed)'),
+  'POST /api/threads/say': filtered(`${CHAT}: the owner's reply and hand-offs under a post; the post's project and every target's are checked with isMacExposed, global agents refused`),
+  'POST /api/threads/channels': agnostic('the owner opens, renames or archives a Threads channel (a machine-level list of names, no project data)'),
   'GET /api/automations/reply-job/:id': allow(READ),
   'GET /api/automations/:slug/thread': allow(READ),
   'POST /api/automations/:slug/thread/reply': allow(PROJECT_WRITE),

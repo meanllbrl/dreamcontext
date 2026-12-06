@@ -684,7 +684,31 @@ export type ThreadEntryKind = 'system' | 'agent' | 'user';
  *  `routine` is NOT terminal: a conversation turn set up a scheduled automation for its agent
  *  (`automations create --answer`, after the owner pressed the proposal's first choice). The
  *  text names it and when it runs. */
-export type ThreadSystemEvent = 'started' | 'ok' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine';
+export type ThreadSystemEvent = 'started' | 'ok' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine' | ThreadHandoffEvent;
+
+/** Threads (plan threads C1): a hand-off's state, a `system` entry in a POST's record only. The
+ *  owner's act on his own machine, written by the server, never by an agent. `text` is its line. */
+export type ThreadHandoffEvent = 'queued' | 'on-it' | 'answered' | 'refused';
+export const THREAD_HANDOFF_EVENTS: readonly ThreadHandoffEvent[] = ['queued', 'on-it', 'answered', 'refused'];
+
+/** Threads (C1): what a post is. */
+export type ThreadPostKind = 'report' | 'announcement' | 'needs-yes' | 'routine';
+export const THREAD_POST_KINDS: readonly ThreadPostKind[] = ['report', 'announcement', 'needs-yes', 'routine'];
+export type ThreadPostPriority = 'normal' | 'priority';
+/** Threads (C1): a post's title, plain text. */
+export const THREAD_POST_TITLE_MAX_CHARS = 140;
+/** Threads (C1): a post body over this is refused, never cut. */
+export const THREAD_POST_BODY_MAX_CHARS = 2000;
+export const THREAD_POST_LONG_REPORT = 'Long report: attach it with --file';
+
+/** Threads (C1): one hand-off the owner made in a `user` entry under a post. */
+export interface ThreadHandoff {
+  /** Unique per hand-off; the `system` state entries and the queue item carry it. */
+  id: string;
+  /** `super:<vault>`, `member:<vault>/<slug>` or `global:<slug>`. */
+  target: string;
+  intent: 'job' | 'fyi';
+}
 
 /** Where an entry came from. Provenance, for the same reason `ReviewChannel`
  *  exists: "the agent said this" and "the runner said this on the agent's
@@ -734,6 +758,20 @@ export interface ThreadEntry {
   /** A run post's stamp (plan Y3, Z3, AA3): HMAC(per-run key, id + content hash), written by
    *  `automations post` from the run's own child. Only the parent runner can verify it. */
   stamp?: string;
+  // ── Threads (plan threads C1). The post fields ride a post's FIRST entry (or a run's first
+  //    agent entry from `automations post`); every one is optional and DATA, never an instruction.
+  /** Plain text, at most {@link THREAD_POST_TITLE_MAX_CHARS}. */
+  title?: string;
+  priority?: ThreadPostPriority;
+  postKind?: ThreadPostKind;
+  /** A channel id (C9). Unknown or archived reads as none. */
+  channel?: string;
+  /** A reply post: the ref (`<vault>:<author>:<postId>`) of the post it answers. */
+  replyTo?: string;
+  /** The hand-off this entry belongs to (a reply post answering it, a `system` state line). */
+  handoff?: string;
+  /** A `user` entry under a post: the hand-offs the owner made with it. */
+  handoffs?: ThreadHandoff[];
 }
 
 /** One run's thread, as a channel list renders it. */
@@ -1086,6 +1124,16 @@ export const AUTOMATIONS_REVIEW_GITIGNORE_ENTRIES_ROOT = ['_dream_context/automa
  * repair pass that `shareAutomation` already performs, not a wildcard appended
  * here.
  */
+/**
+ * Threads (plan threads C1, settled r3-critic-1): the owner's posts never leave this Mac in
+ * phase 1, shared members included. Its own entry, OUTSIDE the private-by-default block on
+ * purpose: no negation for it is ever written, so it has no ordering to keep, and it is written on
+ * a vault's first post even when the vault has no automations block. Two segments below
+ * `automations/posts` (every author folder's day files), the same shape as the threads entry.
+ */
+export const AUTOMATIONS_POSTS_GITIGNORE_ENTRIES = ['automations/posts/*/*'];
+export const AUTOMATIONS_POSTS_GITIGNORE_ENTRIES_ROOT = ['_dream_context/automations/posts/*/*'];
+
 export const AUTOMATIONS_PHOTO_GITIGNORE_ENTRIES = ['automations/photos/'];
 export const AUTOMATIONS_PHOTO_GITIGNORE_ENTRIES_ROOT = ['_dream_context/automations/photos/'];
 

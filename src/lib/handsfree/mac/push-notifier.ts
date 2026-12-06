@@ -26,7 +26,10 @@ import type { SendOutcome, PushSubscriptionLike } from './push.js';
  * HERE, because iOS revokes a subscription whose pushes show no notification).
  */
 
-export type PushKind = 'question' | 'permission' | 'turn' | 'mac';
+export type PushKind = 'question' | 'permission' | 'turn' | 'mac' | 'thread';
+
+/** The Threads priority push's session id: no chat has it, so a phone showing a chat never suppresses it. */
+export const THREAD_PRIORITY_SESSION = '\u0000threads-priority';
 
 /** The heat push's session id: no chat has it, so no phone that shows a chat suppresses it. */
 export const MAC_HEAT_SESSION = '\u0000mac-heat';
@@ -176,6 +179,17 @@ export class PushNotifier {
     if (targets.length === 0) return { targeted: 0, done: Promise.resolve(0) };
     this.remember(h.key);
     return { targeted: targets.length, done: this.sendTo(targets, payload) };
+  }
+
+  /**
+   * A Priority post in Threads (plan threads C8), written through this Mac's server: one push that
+   * names the author and says "Priority", never the post's title or body. Only an exposed project's
+   * post pushes; the same device filter as every push. `key` is the post's own ref when known.
+   */
+  pushThreadPriority(p: { vault: string; author: string; key?: string }): { targeted: number; done: Promise<number> } {
+    if (!p.vault || !this.d.exposed().includes(p.vault)) return { targeted: 0, done: Promise.resolve(0) };
+    const key = `thread:${p.key ?? `${p.vault}:${p.author}:${this.now()}`}`;
+    return this.deliver(key, THREAD_PRIORITY_SESSION, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority' });
   }
 
   private deliver(key: string, sessionId: string, base: Omit<PushPayload, 'url'>): { targeted: number; done: Promise<number> } {
