@@ -2390,10 +2390,11 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     // A page the agent opens is shown side by side at once (owner 2026-10-22: "if it adds a
     // web page as a card it should show it side by side, directly"): the first one named,
     // never inside a group, never over a presentation, and over a half page only when that
-    // shows another page (a chat or a picture he looks at stays).
+    // shows another page the agent put there (a chat, a picture, or a page HE put side by side
+    // stays: owner 2026-12-06, "benim önceden açtığım rapor var hala").
     const shownNow = s.view.mode === 'half' ? s.containers.find((k) => k.id === s.view.card) : undefined;
     if (!groupId && isPageKind(kind as ContainerKind)
-      && (s.view.mode === 'float' || (s.view.mode === 'half' && (!shownNow || isPageKind(shownNow.kind))))) {
+      && (s.view.mode === 'float' || (s.view.mode === 'half' && s.view.by !== 'owner' && (!shownNow || isPageKind(shownNow.kind))))) {
       s.view = { mode: 'half', card: ids[0] };
       // Its waiting tab from an earlier open passes: never two tabs of the same page.
       if (s.presentQueue) s.presentQueue.items = s.presentQueue.items.filter((x) => !(x.cards.length === 1 && x.cards[0] === ids[0]));
@@ -3062,13 +3063,18 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const id = containerArg(c, b, res);
     if (!id) return;
     if (refusePinned(c, [id], res)) return;
+    // A side by side the OWNER set himself stays (owner 2026-12-06): the card waits as its own
+    // tab beside his, with a dot (queueCards), and the answer says so.
+    let waits: { at: number; of: number } | null = null;
     const state = await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       const k = s.containers.find((x) => x.id === id);
       if (!k) return;
       k.place = 'float';
+      if (s.view.mode === 'half' && s.view.by === 'owner' && s.view.card !== id) { waits = queueCards(s, [id]); return; }
       s.view = { mode: 'half', card: id };
+      if (s.presentQueue) s.presentQueue.items = s.presentQueue.items.filter((x) => !(x.cards.length === 1 && x.cards[0] === id));
     });
-    ok(res, { view: state.view });
+    ok(res, { view: state.view, ...(state.containers.some((k) => k.id === id) ? { where: pageWhere(state.view, id, waits) } : {}) });
   },
 
   present: async (c, b, res) => {

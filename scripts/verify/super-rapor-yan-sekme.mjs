@@ -9,6 +9,8 @@
  *   3 seen: his picture stays, the report waits as its own tab with a dot, the reply says where it
  *     is (never "açık"), and the report's chip is under that reply;
  *   4 a click on the chip opens the report.
+ *   5 that report is now HIS side by side page; the Super opens another page: his report stays,
+ *     the new page waits as its own tab with a dot, and the reply says so (never "açık").
  * Shots at the reference's width (1800 css px at 2x = 3600 px).
  *
  *   npm run build && node scripts/verify/super-rapor-yan-sekme.mjs <outDir>
@@ -70,6 +72,14 @@ const MAIN = `
       ? 'Finans karşılaştırması bitti. Baktığın ekran yerinde duruyor; rapor yanda kendi sekmesinde noktayla bekliyor, bir tıkla açılır (aşağıdaki kutucuk da açar).'
       : 'Finans karşılaştırması bitti; rapor yanda kendi sekmesinde, bir tıkla açılır.';
   }
+  if (/kurum/i.test(said)) {
+    const r = await call(['super', 'open', 'web', 'reports/kurum.html', '--title', 'Kurum kârı raporu'], ${JSON.stringify(GREP)});
+    const where = r && r.where;
+    if (!where) return 'Kurum raporu hazır, rapor ekranında açık.';
+    return where.tab === 'waiting'
+      ? 'Kurum raporu hazır. Açtığın finans raporu yerinde duruyor; kurum raporu yanda kendi sekmesinde noktayla bekliyor, bir tıkla açılır.'
+      : 'Kurum raporu hazır; yanda kendi sekmesinde, bir tıkla açılır.';
+  }
   return 'Tamam.';
 `;
 
@@ -91,6 +101,7 @@ function setup() {
   rmSync(SCRATCH, { recursive: true, force: true });
   for (const d of [join(HOME, '.dreamcontext'), join(PROJ, '_dream_context', 'state'), join(PROJ, 'reports'), join(PROJ, 'shots'), OUT]) mkdirSync(d, { recursive: true });
   writeFileSync(join(PROJ, 'reports', 'finans.html'), REPORT);
+  writeFileSync(join(PROJ, 'reports', 'kurum.html'), REPORT.replace(/Finans: bugün ↔ yeni tasarım/g, 'Kurum kârı raporu'));
   writeFileSync(join(HOME, '.dreamcontext', 'agent-ui.json'), `${JSON.stringify({
     enabled: true, restoreTabs: true, defaultAgent: 'claude', autoTitle: false, hotkey: 'Ctrl+A', renderer: 'dom',
     chatView: true, screenMigrated: true, chatPermissionMode: 'auto', chatDefaultModel: '', chatDefaultEffort: '', lightMode: 'off', superAgent: true,
@@ -156,6 +167,22 @@ async function run(base, pw) {
     && (await page.getByText('Finans: bugün ↔ yeni tasarım', { exact: true }).locator('xpath=ancestor::*[@role="tab"][1]').count()) <= 1, 8000));
   await page.waitForTimeout(1500);
   await shot(page, 'result-2.png');
+
+  console.log('── 5 his own side by side report stays when the Super opens another page');
+  const mine = await pageFetch(page, VAULT, 'POST', '/super/layout', { view: { mode: 'half', card: web.id } });
+  ok('5 the finance report is his own side by side', mine.status === 200, JSON.stringify(mine));
+  await page.waitForTimeout(800);
+  await sayOnStage(page, 'main', 'Kurum raporu ne durumda?');
+  const reply5 = s.locator('.chat-msg-assistant-row', { hasText: 'Kurum raporu hazır' });
+  ok('5 the reply lands', await until(page, async () => (await reply5.count()) === 1, 30000));
+  const text5 = await reply5.first().innerText();
+  ok('5 the reply says it waits beside his, never open', !/ekranında açık/.test(text5) && /noktayla bekliyor/.test(text5), text5);
+  const st5 = await superState(page);
+  const kurum = st5.containers.find((k) => k.kind === 'web' && k.id !== web.id);
+  ok('5 his finance report stays on his panel', st5.view?.mode === 'half' && st5.view.card === web.id && st5.view.by === 'owner', JSON.stringify(st5.view));
+  ok('5 the new page waits as its own tab', (st5.presentQueue?.items ?? []).some((i) => i.cards.includes(kurum?.id)), JSON.stringify(st5.presentQueue));
+  ok('5 that tab carries the dot', await until(page, async () => (await page.locator('[data-testid="super-page-tab-dot"]').count()) > 0, 8000));
+  await shot(page, 'result-3.png');
   ok('no console errors', watch.errors.length === 0, watch.errors.slice(0, 6).join('\n'));
   ok('no failed requests', watch.failed.length === 0, watch.failed.slice(0, 8).join('\n'));
   await browser.close();

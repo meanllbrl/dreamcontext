@@ -36,6 +36,7 @@ let root: string;
 const SUPER = 'sup-where';
 const JOB = 'child-settings-1';
 const CHAT = 'chat-settings';
+const MINE = 'web-mine';
 const REPORT = '_dream_context/tmp/super/finans/rapor.html';
 let token = '';
 const savedDesktop = process.env.DREAMCONTEXT_DESKTOP;
@@ -48,7 +49,10 @@ function makeVault(view: SuperState['view']): void {
   writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({
     ...emptySuperState(), session: SUPER, enabled: true, view,
     children: { [JOB]: { sessionId: JOB, brief: 'settings screen', adopted: false, startedAt: 1 } },
-    containers: [{ id: CHAT, kind: 'chat', ref: JOB, shape: 'tall', place: 'float', title: 'Ayarlar ekranı kodu' }],
+    containers: [
+      { id: CHAT, kind: 'chat', ref: JOB, shape: 'tall', place: 'float', title: 'Ayarlar ekranı kodu' },
+      { id: MINE, kind: 'web', ref: '_dream_context/tmp/super/finans/onceki.html', shape: 'wide', size: 'large', place: 'float', title: 'Önceki rapor' },
+    ],
   }));
   token = mintWindowToken({ send: () => true, vault: 'acme', contextRoot: root, sessionId: SUPER, mode: 'super' }).token;
 }
@@ -110,6 +114,34 @@ describe('super open web: the answer says where the page is for the owner', () =
     expect(s2.view).toMatchObject({ mode: 'half', card: (again.container as { id: string }).id });
     expect(s2.presentQueue?.items ?? []).toEqual([]);
     expect((again.where as { tab: string }).tab).toBe('side');
+  });
+
+  it('a page HE put side by side stays; the Super\'s page waits as its own dotted tab beside it', async () => {
+    makeVault({ mode: 'half', card: MINE, by: 'owner', ownerAt: Date.now() });
+    const out = await openReport();
+    const id = (out.container as { id: string }).id;
+    const s = await readSuperState(root);
+    expect(s.view).toMatchObject({ mode: 'half', card: MINE, by: 'owner' });
+    expect(s.presentQueue?.items.map((i) => i.cards)).toEqual([[id]]);
+    expect((out.where as { tab: string; note: string }).tab).toBe('waiting');
+    expect((out.where as { note: string }).note).toMatch(/NOT on his screen/);
+    // The explicit `half` verb keeps his page too: the same waiting tab, never a second one.
+    const r = res();
+    await handleSuperVerb(req({ container: id }, { 'x-dreamcontext-window-token': token }), r, { verb: 'half' });
+    expect(r.status).toBe(200);
+    const h = (r.json.result ?? r.json) as Record<string, unknown>;
+    expect((h.where as { tab: string }).tab).toBe('waiting');
+    const s2 = await readSuperState(root);
+    expect(s2.view).toMatchObject({ mode: 'half', card: MINE, by: 'owner' });
+    expect(s2.presentQueue?.items).toHaveLength(1);
+  });
+
+  it('a page the SUPER put side by side is still replaced by its next page', async () => {
+    makeVault({ mode: 'half', card: MINE });
+    const out = await openReport();
+    const id = (out.container as { id: string }).id;
+    expect((await readSuperState(root)).view).toMatchObject({ mode: 'half', card: id });
+    expect((out.where as { tab: string }).tab).toBe('side');
   });
 
   it('a free stage: side by side, and the answer still never says it is in front of him', async () => {
