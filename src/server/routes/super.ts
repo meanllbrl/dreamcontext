@@ -25,7 +25,7 @@ import {
   MAX_TITLE, MIN_GROUP_CARDS, MSG_REF_RE, msgRef, SUPER_SLUG_RE, OWED_ID_RE, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, MAX_OPEN_REQUESTS, QUEUE_ID_RE, parseWorkOrigin, SESSION_ID_RE, SUPER_VERBS, TASK_SLUG_RE, TEAM_JOB_ID_RE, applyGroupOp, askLine, askSpecFromLegacy, askSummary, cleanAskOptions, cleanAskSpec, cleanGroupName,
   AGENDA_REF, MAX_PAD, PAD_ID_RE, PAD_SECTIONS, PAD_STATUSES, cleanPadText, nextPadId, atLeastSize, defaultShape, defaultSizeFor, dissolveGroups, floatCount, isMediaKind, isPageKind, leaveGroups, minSizeFor, viewWithout,
   MAX_ASK_PICTURES, MAX_ASK_READS, MAX_FILMSTRIP, PRESENT_LAYOUTS, isReadKind, applyOwnerViewFields, layoutFits, layoutRule, readOwnerViewFields, sameCardSet, type PresentLayout,
-  PRESENT_ITEM_ID_RE, QUEUE_STEP_OPS, notePresentLayout, ownerQueueStep, passOwnerShown, withdrawPresent, type QueueStepOp,
+  PRESENT_ITEM_ID_RE, QUEUE_STEP_OPS, notePresentLayout, ownerQueueStep, passOwnerShown, queueCards, viewCards, withdrawPresent, type QueueStepOp, type SuperView,
   type AskShow, type ContainerKind, type ContainerShape, type PreviewImage, type ContainerSize, type PadSection, type PadStatus, type PadRef, type SuperAskSpec, type SuperChild, type SuperPadItem, type SuperPoolItem, type SuperQueueItem, type SuperId, type SuperState, type SuperWorkOrigin, type SuperStateView, type SuperTeamJob, type SuperVerb, type TeamJobConclusion,
 } from '../../lib/super/types.js';
 import { armTeamJobWatches, askOwnerToApprove, cancelTeamJob, chainPreamble, chainTurns, closeSettledApprovals, memberRoot, newTeamJobId, waitingFollowUps, noteTeamJobEnd, noteTeamJobPosts, recordTeamFollowUp, recordTeamJob, setTeamFollowUpNote, setTeamJobWatcher, setTeamLiveSource, settleTeamJob, teamJobAnswer, teamJobEnding, teamJobOwed, teamJobStatus, teamJobTrailing, teamJobUnsaid, teamPostsDue, teamProgressRead, type RequestChildFact, type LiveSayJob, type TeamFollowUpNote } from '../../lib/super/team.js';
@@ -1042,6 +1042,19 @@ export const OWNER_LAYOUT_NOTE = 'Shown, in the layout the owner picked for thes
 export function queuedNote(at: number, of: number): string {
   return `In the presentation queue (${at}/${of}), NOT on his screen: he is looking at another presentation, which stays. Do not say it is on screen; say it is waiting in the queue and opens when he moves on.`;
 }
+/**
+ * Where a page `super open` put is for the owner, and what the Super may say about it (owner
+ * 2026-12-06: the Super said "rapor ekranında açık" while his panel still showed the tab he had
+ * opened). His window keeps a tab he picked himself, so even a page put side by side may wait
+ * beside it, with a dot: the server never knows it is in front of him, and never says so.
+ */
+export function pageWhere(view: SuperView, card: string, waits: { at: number; of: number } | null): Record<string, unknown> {
+  if (viewCards(view).includes(card)) {
+    return { tab: 'side', note: 'Opened as its own tab on his side panel. If he is on a tab he picked himself, it waits beside it with a dot; one click opens it, and so does the chip under your answer. Say it is in a tab beside his (e.g. "yanda kendi sekmesinde, bir tıkla açılır"), never that it is open in front of him.' };
+  }
+  return { tab: 'waiting', ...(waits ? { at: waits.at, of: waits.of } : {}), note: 'NOT on his screen: what he looks at stays. It waits as its own tab beside his, with a dot; one click opens it, and so does the chip under your answer. Say exactly that, never that it is open.' };
+}
+
 /** The reply's `presented` part for a present that waits (`queued`), or nothing when shown.
  *  `cards`: what waits, named, since the reply's view is the presentation still on screen (the
  *  chat's turn record reads them, dashboard turnCards.ts, to scroll to this answer on its step). */
@@ -2321,6 +2334,8 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   // is on his screen or waits in the queue (presentCards).
   let layoutKept = false;
   let presented: { shown: boolean; at: number; of: number } = { shown: true, at: 1, of: 1 };
+  // A page that could not take his panel: where it waits (queueCards).
+  let pageWaits: { at: number; of: number } | null = null;
   // Touched before the write too, so a tidy pass racing it never moves what is being opened.
   touchCards(root, ids.filter((id) => c.state.containers.some((k) => k.id === id)));
   // A picture's shape, read from its header before the write (image-aspect.ts): re-read every
@@ -2381,6 +2396,12 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
       && (s.view.mode === 'float' || (s.view.mode === 'half' && (!shownNow || isPageKind(shownNow.kind))))) {
       s.view = { mode: 'half', card: ids[0] };
     }
+    // A page that could not take his panel (his chat or picture stays side by side, a
+    // presentation is on) never just floats out of sight: it waits as its own tab beside his,
+    // with a dot, one click opens it (owner 2026-12-06).
+    if (!groupId && !presentNow && isPageKind(kind as ContainerKind) && !viewCards(s.view).includes(ids[0])) {
+      pageWaits = queueCards(s, [ids[0]], now);
+    }
     // The cards design's own group mutation: a card leaves any other group (a group left
     // with one card dissolves when the record is settled).
     if (groupId) {
@@ -2420,6 +2441,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   door.done(res, { container: made[0], containers: made, ...(group ? { group } : {}), ...(group && autoGrouped ? { autoGroup: true } : {}), ...(kept.length ? { kept } : {}), view: state.view,
     ...(presentNow && presented.shown && state.view.mode === 'present' ? { presented: { cards: state.view.cards, ...(state.view.layout ? { layout: state.view.layout } : {}), ...(layoutKept ? { kept: 'owner_layout', note: OWNER_LAYOUT_NOTE } : {}) } } : {}),
     ...(presentNow ? queuedPart(presented) : {}),
+    ...(isPageKind(kind as ContainerKind) && !groupId && !presentNow ? { where: pageWhere(state.view, ids[0], pageWaits) } : {}),
     ...(note ? { kind, note } : {}) }, state);
 }
 

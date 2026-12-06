@@ -347,7 +347,7 @@ describe('the member page wiring', () => {
     expect(surface).toContain('holdToday: panelHeld,');
     expect(surface).toContain('keepable: member ? (cards) => !cards.some(isMemberCard) : undefined');
     expect(tabs).toMatch(/const held = !!input\.holdToday && pickKey === null && wasActive\.current === null && view\.by !== 'owner';/);
-    expect(tabs).toMatch(/if \(input\.holdToday && wasActive\.current === null\) \{\s*setPickKey\('today'\);\s*if \(shownKey\) setUnseen/);
+    expect(tabs).toMatch(/if \(input\.holdToday && wasActive\.current === null\) \{\s*setPickKey\('today'\);\s*if \(newKey\) setUnseen/);
   });
   it('an old view naming a member card floats once per live record; the marker only after a clean read-back', () => {
     const f = surface.slice(surface.indexOf('const floatedRef'), surface.indexOf('const plan: StagePlan'));
