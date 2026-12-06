@@ -329,7 +329,8 @@ describe('the phone layout in the new shell (part 2)', () => {
     expect(chrome).toContain("data-keyboard={keyboardUp ? 'true' : undefined}");
     expect(read('dashboard/src/components/layout/newshell/ChatDrawer.css')).toMatch(/\.ns-drawer\[data-floating="true"\]\[data-home="true"\]/);
     expect(read('dashboard/src/components/layout/newshell/NewShell.css')).toMatch(/\[data-keyboard="true"\] \.ns-rail\[data-narrow="true"\] \{ display: none; \}/);
-    expect(read('dashboard/src/components/layout/ProjectTabs.css')).toMatch(/body\[data-phone\] \.window-chrome \{\s*height: 100dvh;/);
+    expect(read('dashboard/src/components/layout/ProjectTabs.css')).toMatch(/body\[data-phone\] \.window-chrome \{[^}]*height: var\(--app-h, 100dvh\);/);
+    expect(chrome).toContain('useAppViewport(isMobile)');
   });
 
   it('the keyboard counts from 120 px of lost viewport, not a URL bar', () => {

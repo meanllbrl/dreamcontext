@@ -23,10 +23,11 @@ import {
 import { findTake, bindTake, voiceTakeBlock, pruneTakes } from '../../src/lib/voice/voiceLog.js';
 import {
   handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete,
-  setPartTranscriberForTests,
+  setPartTranscriberForTests, TAKE_ROUTE_LIMITS,
 } from '../../src/server/routes/agent-voice-take.js';
+import { markPhoneSocket } from '../../src/server/phone-origin.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
-import { LiveTakeUpload, LIVE_CHUNK_MS, pendingLiveTakes, pendingLiveTakeFor, claimLiveTake, releaseLiveTake } from '../../dashboard/src/lib/voice/liveTake.js';
+import { LiveTakeUpload, LIVE_CHUNK_MS, LIVE_REQUEST_TIMEOUT_MS, pendingLiveTakes, pendingLiveTakeFor, claimLiveTake, releaseLiveTake } from '../../dashboard/src/lib/voice/liveTake.js';
 import { voiceTakeRefOfBlocks } from '../../src/lib/transcript-history.js';
 
 const RATE = LONG_TAKE_RATE;
@@ -398,6 +399,33 @@ describe('the routes', () => {
     expect(readLongRecord(ref)!.bytes).toBe(0);
   });
 
+  it('a piece whose connection drops mid-body frees its slot: the next pieces still land (owner 2026-12-06)', async () => {
+    const o = makeRes();
+    await handleTakeOpen(makeReq('POST', '/api/agent/voice/take', '{}'), o.res, {}, ROOT);
+    const ref = o.body().ref as string;
+    const phoneReq = (body?: Buffer): IncomingMessage => {
+      const stream = new PassThrough() as unknown as IncomingMessage;
+      const socket = {};
+      markPhoneSocket(socket);
+      Object.assign(stream, { headers: {}, method: 'PUT', url: `/api/agent/voice/take/${ref}/chunk?at=0`, socket });
+      if (body) (stream as unknown as PassThrough).end(body);
+      return stream;
+    };
+    // More dropped pieces than the gate has slots: each one ends when its connection does.
+    for (let i = 0; i < TAKE_ROUTE_LIMITS.concurrency + 2; i++) {
+      const req = phoneReq();
+      const r = makeRes();
+      const pending = handleTakeChunk(req, r.res, { ref }, ROOT);
+      (req as unknown as PassThrough).write(Buffer.alloc(10));
+      (req as unknown as PassThrough).destroy();
+      await pending;
+    }
+    const ok = makeRes();
+    await handleTakeChunk(phoneReq(Buffer.alloc(32)), ok.res, { ref }, ROOT);
+    expect(ok.status()).toBe(200);
+    expect(ok.body()).toEqual({ bytes: 32 });
+  });
+
   it('the phone reaches all six through the route policy, the audio as media', () => {
     for (const k of ['POST /api/agent/voice/take', 'PUT /api/agent/voice/take/:ref/chunk', 'GET /api/agent/voice/take/:ref',
       'POST /api/agent/voice/take/:ref/finish', 'GET /api/agent/voice/take/:ref/audio', 'DELETE /api/agent/voice/take/:ref']) {
@@ -466,5 +494,36 @@ describe('the unfinished takes this phone remembers (review r1)', () => {
     // An earlier single record is read as a list of one.
     store.set('dc-live-take', JSON.stringify({ ref: C, vault: 'v', conv: null, at: 1 }));
     expect(pendingLiveTakes().map((p) => p.ref)).toEqual([C]);
+  });
+});
+
+describe('a request the tunnel swallows (owner 2026-12-06: "ses kayıtları gönderilmiyor, takılı kalıyor")', () => {
+  it('times out and is sent again, so the take is never stuck on "Sending the last…"', async () => {
+    const { vi } = await import('vitest');
+    vi.useFakeTimers();
+    try {
+      let chunkCalls = 0;
+      const fetchImpl = ((url: string, init?: { method?: string; signal?: AbortSignal }) => {
+        if (init?.method === 'POST' && url === '/api/agent/voice/take') {
+          return Promise.resolve(new Response(JSON.stringify({ ref: `vt_${'a'.repeat(32)}` }), { status: 200 }));
+        }
+        if (url.includes('/chunk')) {
+          chunkCalls += 1;
+          // The first piece's request never answers: only its time limit ends it.
+          if (chunkCalls === 1) {
+            return new Promise((_, reject) => { init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))); });
+          }
+          return Promise.resolve(new Response(JSON.stringify({ bytes: 4 }), { status: 200 }));
+        }
+        return Promise.resolve(new Response('{}', { status: 404 }));
+      }) as unknown as typeof fetch;
+      const u = new LiveTakeUpload({ vault: 'a', conv: 'c', fetchImpl, sleep: async () => {} });
+      u.push(new Uint8Array(4));
+      await vi.advanceTimersByTimeAsync(LIVE_REQUEST_TIMEOUT_MS + 10);
+      expect(chunkCalls).toBe(2);
+      expect(u.settled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

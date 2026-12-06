@@ -6,18 +6,9 @@
  * (lib/phonePhoto.ts) and sent as a small JPEG. ANYTHING ELSE — a zip, a PDF, a text file, a
  * video, an SVG — is sent as its own bytes under its own name, so the agent gets a path that
  * still reads `.zip`/`.pdf`. The Mac stores it as it came and never extracts it
- * (src/server/routes/agent-drop.ts, phone branch).
- *
- * A file over {@link PHONE_MAX_FILE_BYTES} is refused here, before a byte crosses the tunnel.
+ * (src/server/routes/agent-drop.ts, phone branch). ANY SIZE (owner, 2026-12-06): a large file goes
+ * in parts (lib/agentDrop.ts), each with its own time limit; only an empty file is refused here.
  */
-
-/** Mirror of `PHONE_MAX_FILE_BYTES` (src/lib/handsfree/mac/photo-limits.ts); the dashboard cannot
- *  import from `src/`. tests/unit/phone-attach.test.ts fails when the two disagree. */
-export const PHONE_MAX_FILE_BYTES = 25 * 1024 * 1024;
-
-/** How long one phone FILE may take to reach the Mac: 25 MB on a slow uplink is minutes, not the
- *  90 s a re-encoded photo gets. */
-export const PHONE_FILE_UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 /** The photo types a phone browser decodes, so they can be re-encoded. ANY other image type (a
  *  PSD, a DNG, a TIFF, an SVG, which is markup) goes as a file: refusing it as "can't be opened"
@@ -30,7 +21,7 @@ export function isPhonePhoto(file: { type: string }): boolean {
 }
 
 /** How one pick is sent: re-encoded as a photo, uploaded as its bytes, or refused before upload. */
-export type PhonePickRoute = 'photo' | 'file' | 'too-large' | 'empty';
+export type PhonePickRoute = 'photo' | 'file' | 'empty';
 
 export interface PhonePick<F> { file: F; route: PhonePickRoute }
 
@@ -39,7 +30,7 @@ export function splitPhonePicks<F extends { type: string; size: number }>(picked
   const kept = picked.slice(0, Math.max(0, room));
   const picks = kept.map((file): PhonePick<F> => ({
     file,
-    route: isPhonePhoto(file) ? 'photo' : file.size === 0 ? 'empty' : file.size > PHONE_MAX_FILE_BYTES ? 'too-large' : 'file',
+    route: isPhonePhoto(file) ? 'photo' : file.size === 0 ? 'empty' : 'file',
   }));
   return { picks, overCap: picked.length > kept.length };
 }

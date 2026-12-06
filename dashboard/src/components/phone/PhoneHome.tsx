@@ -210,7 +210,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   );
 
   return (
-    <div className="pg-home pg-stage" data-layout={layout} data-tab={tab} data-testid="pg-home">
+    <div className="pg-home" data-layout={layout} data-tab={tab} data-testid="pg-home">
       <PhoneAppHeader
         mac={<PhoneMacDisc disc={disc} />}
         search={searchField}

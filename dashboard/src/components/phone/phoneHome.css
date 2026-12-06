@@ -9,6 +9,7 @@
 body[data-phone-glass] .pg-home-host {
   position: fixed;
   inset: 0;
+  top: var(--app-top, 0px);
   bottom: var(--app-bottom, 0px);
   z-index: 35;
   display: flex;
@@ -30,6 +31,7 @@ body[data-phone-glass] .pg-home {
   flex-direction: column;
   overflow: hidden;
   color: var(--pg-ink);
+  background: var(--color-bg);
 }
 body[data-phone-glass] .pg-home-scroll {
   flex: 1 1 auto;

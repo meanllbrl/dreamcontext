@@ -90,7 +90,9 @@ body[data-phone-glass] .pg-app-header {
   flex-direction: column;
   gap: 8px;
   padding: calc(env(safe-area-inset-top, 0px) + 4px) 16px 8px;
-  background: linear-gradient(var(--pg-glass-fade) 55%, transparent);
+  /* Solid, like the list under it: the old glass fade over the dot stage read as a blurred band
+     at the top (owner, 2026-12-06: "üst taraf blurlu"). */
+  background: var(--color-bg);
 }
 body[data-phone-glass] .pg-app-header-row { display: flex; align-items: center; gap: 8px; height: 48px; min-width: 0; }
 body[data-phone-glass] .pg-app-header-search { flex: 1; min-width: 0; }

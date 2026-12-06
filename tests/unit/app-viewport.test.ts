@@ -1,0 +1,38 @@
+/**
+ * The phone window is the MEASURED visible area (dashboard hooks/useAppViewport.ts, owner
+ * 2026-12-06: "alt taraf sığmıyor", "klavye ile composer arasında gereksiz boşluk"): on the
+ * screen edge in both Home Screen installs, and right on the keyboard when it is up.
+ */
+import { describe, it, expect } from 'vitest';
+import { appBox } from '../../dashboard/src/hooks/useAppViewport.js';
+
+// iPhone Pro: 874 pt tall, a 62 pt top safe area.
+const S = 874;
+
+describe('appBox', () => {
+  it('an install under `default`: the layout height, never the taller `vh` (no tab bar off the screen)', () => {
+    // The page starts below the clock: the safe area is 0, the layout is the screen minus the bar.
+    expect(appBox({ innerH: S - 62, vvH: S - 62, vvTop: 0, safeTop: 0, screenH: S, standalone: true }))
+      .toEqual({ h: S - 62, top: 0, bottom: 0 });
+  });
+
+  it('an install under `black-translucent`, reported short by the top safe area: the whole screen', () => {
+    expect(appBox({ innerH: S - 62, vvH: S - 62, vvTop: 0, safeTop: 62, screenH: S, standalone: true }))
+      .toEqual({ h: S, top: 0, bottom: -62 });
+  });
+
+  it('the same install once iOS reports it right: still the screen, never past it', () => {
+    expect(appBox({ innerH: S, vvH: S, vvTop: 0, safeTop: 62, screenH: S, standalone: true }))
+      .toEqual({ h: S, top: 0, bottom: 0 });
+  });
+
+  it('Safari (not a Home Screen app) takes the layout height as it is', () => {
+    expect(appBox({ innerH: 760, vvH: 760, vvTop: 0, safeTop: 62, screenH: S, standalone: false }))
+      .toEqual({ h: 760, top: 0, bottom: 0 });
+  });
+
+  it('the keyboard up: the window ends on the keyboard, where iOS panned the page to', () => {
+    expect(appBox({ innerH: S - 62, vvH: 470, vvTop: 40, safeTop: 0, screenH: S, standalone: true }))
+      .toEqual({ h: 470, top: 40, bottom: S - 62 - 510 });
+  });
+});
