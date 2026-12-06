@@ -26,26 +26,27 @@ const NO_COMMIT_RE = /nothing to commit|no changes added to commit|nothing added
  *  ecd35f8a: the owner's "always write Turkish" rule led reviewers to write `## İnceleme: PASS`,
  *  three PASSes on the final commit went unseen and the child was looped). Two forms, PASS and
  *  FAIL always literal:
- *  - a labelled head `## <label>: PASS|FAIL` (`## İnceleme: ✅ PASS`), on the first heading, or
- *    on the first non-empty line when the report has no heading;
  *  - a bare verdict line, the word first and alone or followed by punctuation (`PASS`,
- *    `**FAIL**`, `PASS (commit x)`, `PASS: no blocking findings`), the Develop loop's format,
- *    on the first heading or one of the first three non-empty lines (a reviewer opened with
- *    `FAIL olmayan tur: engelleyici bulgu yok.` and put `PASS` on line three).
- *  The heading is read first. A body line (`Tests: PASS`) or a sentence starting with the word
- *  is never a verdict; an English `Review: X` anywhere is still read when the head carries none. */
+ *    `**FAIL**`, `PASS (commit x)`, `PASS: no blocking findings`), the Develop loop's format
+ *    (a reviewer opened with `FAIL olmayan tur: engelleyici bulgu yok.` and put `PASS` on
+ *    line three);
+ *  - a labelled head `## <label>: PASS|FAIL` (`## İnceleme: ✅ PASS`).
+ *  Only the HEAD is read: the first three non-empty lines. A bare line there wins, top down;
+ *  else the labelled form on the first heading among them; else on line one. Nothing further
+ *  down (a `### Typecheck: PASS` in a FAIL report's body) and no sentence starting with the
+ *  word is ever a verdict; an English `Review: X` anywhere is still read when the head has none. */
 const LABEL_HEAD_RE = /^[ \t#*>]*[^:\n]{1,80}?:(?:[ \t*️]|\p{Extended_Pictographic}){0,8}(PASS|FAIL)(?![\p{L}\p{N}])/u;
 const BARE_HEAD_RE = /^[ \t#*>]*(?:\p{Extended_Pictographic}️?[ \t]*)?(PASS|FAIL)[ \t*]*(?:[(\[.,:;—–-].*)?$/u;
 const VERDICT_RE = /\bReview:\s*\**\s*(PASS|FAIL)\b/;
 
-/** The report's head lines in reading order (the first heading, then the first three non-empty
- *  lines), each with whether a labelled head may stand on it. */
-function headLines(text: string): Array<{ line: string; label: boolean }> {
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-  const headingAt = lines.findIndex((l) => l.startsWith('#'));
-  const out = headingAt >= 0 ? [{ line: lines[headingAt], label: true }] : [];
-  lines.slice(0, 3).forEach((line, i) => { if (i !== headingAt) out.push({ line, label: i === 0 && headingAt < 0 }); });
-  return out;
+/** The verdict of the report's head (its first three non-empty lines), or null. */
+function headVerdict(text: string): RegExpExecArray | null {
+  const head = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3);
+  for (const line of head) {
+    const m = BARE_HEAD_RE.exec(line);
+    if (m) return m;
+  }
+  return LABEL_HEAD_RE.exec(head.find((l) => l.startsWith('#')) ?? head[0] ?? '');
 }
 const NOTIFY_ID_RE = /<tool-use-id>([^<\s]+)<\/tool-use-id>/;
 const NOTIFY_RESULT_RE = /<result>([\s\S]*?)(?:<\/result>|$)/;
@@ -57,9 +58,7 @@ function textOf(content: unknown): string {
 }
 
 function verdictOf(text: string): 'pass' | 'fail' | null {
-  let m: RegExpExecArray | null = null;
-  for (const h of headLines(text)) if ((m = (h.label ? LABEL_HEAD_RE.exec(h.line) : null) ?? BARE_HEAD_RE.exec(h.line))) break;
-  m ??= VERDICT_RE.exec(text);
+  const m = headVerdict(text) ?? VERDICT_RE.exec(text);
   return m ? (m[1] === 'PASS' ? 'pass' : 'fail') : null;
 }
 

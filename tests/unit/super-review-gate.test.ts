@@ -132,6 +132,10 @@ describe('reviewMarks / reviewNotRerun', () => {
     expect(read('FAIL: 1 Major\n\n1. [Major] x')).toEqual(['fail']);
     expect(read('**FAIL**: 2 Major\n\n1. x')).toEqual(['fail']);
     expect(read('## İnceleme: ✅ PASS\n\nTemiz.')).toEqual(['pass']);
+    // Only the head counts: a heading further down never overrides the bare first line.
+    expect(read('FAIL\n\n1. [Major] x\n\n### Typecheck: PASS\n### Criterion 1: PASS')).toEqual(['fail']);
+    expect(read('PASS\n\nclosed: r3-reviewer-1\n\n## Previous round r3: FAIL')).toEqual(['pass']);
+    expect(read('Satır bir.\nSatır iki.\nSatır üç.\n\n```sh\n# İnceleme: PASS yok\n```')).toEqual([]);
     // A FAIL written this way, then a commit and no PASS: still flagged.
     const m = reviewMarks(jsonl(reviewCall('r1'), fgText('r1', 'FAIL: 1 Major\n\n1. x'), commitCall('c1'), commitOk('c1')));
     expect(reviewNotRerun(m)).toBe(true);
