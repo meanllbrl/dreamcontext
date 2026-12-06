@@ -122,6 +122,19 @@ describe('reviewMarks / reviewNotRerun', () => {
     expect(reviewNotRerun(m)).toBe(false);
     // A labelled body line before the heading is not the verdict: the heading is.
     expect(reviewMarks(jsonl(reviewCall('r3'), fgText('r3', 'Diff okundu.\nTypecheck: PASS, 120 green\n\n## Review: FAIL\n\n1. x')))).toEqual(['fail']);
+    expect(reviewMarks(jsonl(reviewCall('r4'), fgText('r4', 'Typecheck: PASS, 120 green\n\n## Review: FAIL\n\n1. x')))).toEqual(['fail']);
+  });
+
+  it('the word followed by a colon is a verdict, as is an emoji before it', () => {
+    const fgText = (id: string, text: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }]);
+    const read = (text: string) => reviewMarks(jsonl(reviewCall('r'), fgText('r', text)));
+    expect(read('PASS: engelleyici bulgu yok\n\nclosed: x')).toEqual(['pass']);
+    expect(read('FAIL: 1 Major\n\n1. [Major] x')).toEqual(['fail']);
+    expect(read('**FAIL**: 2 Major\n\n1. x')).toEqual(['fail']);
+    expect(read('## İnceleme: ✅ PASS\n\nTemiz.')).toEqual(['pass']);
+    // A FAIL written this way, then a commit and no PASS: still flagged.
+    const m = reviewMarks(jsonl(reviewCall('r1'), fgText('r1', 'FAIL: 1 Major\n\n1. x'), commitCall('c1'), commitOk('c1')));
+    expect(reviewNotRerun(m)).toBe(true);
   });
 
   it('a missing file is never flagged', () => {

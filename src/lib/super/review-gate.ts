@@ -26,22 +26,25 @@ const NO_COMMIT_RE = /nothing to commit|no changes added to commit|nothing added
  *  ecd35f8a: the owner's "always write Turkish" rule led reviewers to write `## İnceleme: PASS`,
  *  three PASSes on the final commit went unseen and the child was looped). Two forms, PASS and
  *  FAIL always literal:
- *  - a labelled head `## <label>: PASS|FAIL`, on the first non-empty line or the first heading;
- *  - a bare verdict line, the word alone (`PASS`, `**FAIL**`, `PASS (commit x)`), the Develop
- *    loop's format, on one of the first three non-empty lines or the first heading (a reviewer
- *    opened with `FAIL olmayan tur: engelleyici bulgu yok.` and put `PASS` on line three).
- *  A body line (`Tests: PASS`) or a sentence starting with the word is never a verdict; an
- *  English `Review: X` anywhere is still read when the head carries none. */
-const LABEL_HEAD_RE = /^[ \t#*>]*[^:\n]{1,80}?:[ \t*]*(PASS|FAIL)(?![\p{L}\p{N}])/u;
-const BARE_HEAD_RE = /^[ \t#*>]*(PASS|FAIL)[ \t*]*(?:[(\[.,;—–-].*)?$/;
+ *  - a labelled head `## <label>: PASS|FAIL` (`## İnceleme: ✅ PASS`), on the first heading, or
+ *    on the first non-empty line when the report has no heading;
+ *  - a bare verdict line, the word first and alone or followed by punctuation (`PASS`,
+ *    `**FAIL**`, `PASS (commit x)`, `PASS: no blocking findings`), the Develop loop's format,
+ *    on the first heading or one of the first three non-empty lines (a reviewer opened with
+ *    `FAIL olmayan tur: engelleyici bulgu yok.` and put `PASS` on line three).
+ *  The heading is read first. A body line (`Tests: PASS`) or a sentence starting with the word
+ *  is never a verdict; an English `Review: X` anywhere is still read when the head carries none. */
+const LABEL_HEAD_RE = /^[ \t#*>]*[^:\n]{1,80}?:(?:[ \t*️]|\p{Extended_Pictographic}){0,8}(PASS|FAIL)(?![\p{L}\p{N}])/u;
+const BARE_HEAD_RE = /^[ \t#*>]*(?:\p{Extended_Pictographic}️?[ \t]*)?(PASS|FAIL)[ \t*]*(?:[(\[.,:;—–-].*)?$/u;
 const VERDICT_RE = /\bReview:\s*\**\s*(PASS|FAIL)\b/;
 
-/** The report's head lines in order, each with whether a labelled head may stand on it. */
+/** The report's head lines in reading order (the first heading, then the first three non-empty
+ *  lines), each with whether a labelled head may stand on it. */
 function headLines(text: string): Array<{ line: string; label: boolean }> {
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   const headingAt = lines.findIndex((l) => l.startsWith('#'));
-  const out = lines.slice(0, 3).map((line, i) => ({ line, label: i === 0 || i === headingAt }));
-  if (headingAt >= 3) out.push({ line: lines[headingAt], label: true });
+  const out = headingAt >= 0 ? [{ line: lines[headingAt], label: true }] : [];
+  lines.slice(0, 3).forEach((line, i) => { if (i !== headingAt) out.push({ line, label: i === 0 && headingAt < 0 }); });
   return out;
 }
 const NOTIFY_ID_RE = /<tool-use-id>([^<\s]+)<\/tool-use-id>/;
