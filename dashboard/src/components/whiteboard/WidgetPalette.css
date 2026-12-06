@@ -403,9 +403,10 @@
 
 /* The composer (`--wbp-composer-z`, 8) sits between the board's always-on overlays (toolbar 4,
    size picker 5, paste 6, link box 7: under it) and the surfaces the owner opens (Excalidraw's
-   popovers and the add palette 10, its pickers 1001: over it by their own z). These three open
-   at 5, so they are raised just over the composer; no row of a menu goes under it. */
+   popovers and the add palette 10, its pickers 1001: over it by their own z). The sidebar, the comment boxes and Excalidraw's own UI layer (its
+   properties panel and the pickers inside it, which cannot rise past it) are raised just over the composer; no row of a menu goes under it. */
 .wbp-canvas .excalidraw .sidebar,
+.wbp-canvas .excalidraw .layer-ui__wrapper,
 .wbp-canvas .wbc-pop,
 .wbp-canvas .wbc-panel {
   z-index: calc(var(--wbp-composer-z, 8) + 1);
