@@ -983,7 +983,9 @@ export class MacSession {
    * The owner wrote on the Mac (`onOwnerAtMac`, subscribed once by the route module): a run the
    * phone or the pairing tap opened closes with `back`. While such a run is starting or
    * upgrading the fire is held and acted on once it settles; a `pairing` run holds it while its
-   * QR token is live. A run the owner opened himself (`mac`) never listens to it.
+   * QR token is live, and becomes the owner's own (`mac`) the moment a phone signs in
+   * ({@link phoneSignedIn}), so only a pairing nobody finished closes. A run the owner opened
+   * himself (`mac`) never listens to it.
    */
   ownerAtMac(): void {
     if (this.upgrading) { this.heldFire = true; return; }
@@ -993,6 +995,21 @@ export class MacSession {
     if (by !== 'phone' && by !== 'pairing') return;
     if (by === 'pairing' && this.d.auth().hasLiveLoginToken()) { this.holdForPairing(); return; }
     void this.stop({ reason: 'back', keyed: true }).catch(() => {});
+  }
+
+  /**
+   * A phone signed in (`onMacSignIn`, subscribed once by the route module). A pairing run whose
+   * phone is now linked is the owner's own run from here on: he paired it at the Mac on purpose,
+   * and he goes on writing there, so writing on the Mac must never close it under the phone it
+   * just linked (6 Dec: the phone showed "asleep" a minute after pairing). Only Return ends it.
+   * A fire held while the QR showed is dropped with it. A phone-opened run is left as it is.
+   */
+  phoneSignedIn(): void {
+    if (this.phase !== 'on' || this.state?.openedBy !== 'pairing') return;
+    this.heldFire = false;
+    this.clearPairingPoll();
+    this.state = { ...this.state, openedBy: 'mac' };
+    writeState(this.home, this.state);
   }
 
   private settleHeldFire(): void {
