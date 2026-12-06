@@ -1,13 +1,13 @@
 /**
  * A photo from the hands-free phone (task hands-free-phone-shows-every-picture…, D5), through the
  * real `POST /api/agent/drop` handler on a socket the phone listener marked:
- *   • a declared size over 25 MB is refused before any byte is read; a stream past it too; an
- *     image past 10 MB too;
+ *   • one REQUEST over 64 MB is refused before any byte is read, a stream past it too; a FILE of
+ *     any size comes in parts (owner 2026-12-06); an image past 10 MB is refused;
  *   • an image is known by its bytes and named by the server; any other file (a zip, a PDF, a
  *     text file) is kept as its bytes under its sanitized name behind the server's prefix, never
  *     extracted;
  *   • two in flight and thirty a minute per DEVICE, the slot freed even when the upload aborts;
- *   • at most 500 MB of phone photos per project;
+ *   • at most the project's phone ceiling of uploads waiting;
  *   • the desktop's own drop is unchanged.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -30,9 +30,9 @@ vi.mock('../../src/server/handsfree-auth.js', async (orig) => {
   return { ...real, deviceIdHash: (req: IncomingMessage) => (req.headers['x-test-device'] as string | undefined) ?? null };
 });
 
-import { handleAgentDrop } from '../../src/server/routes/agent-drop.js';
+import { handleAgentDrop, DROP_CHUNK_MAX_BYTES, readDropPart } from '../../src/server/routes/agent-drop.js';
 import { markPhoneSocket } from '../../src/server/phone-origin.js';
-import { PHONE_DROPS_MAX_BYTES, PHONE_MAX_FILE_BYTES, PHONE_MAX_PHOTO_BYTES, resetPhonePhotoGates } from '../../src/lib/handsfree/mac/photo-limits.js';
+import { PHONE_DROPS_MAX_BYTES, PHONE_MAX_PHOTO_BYTES, resetPhonePhotoGates } from '../../src/lib/handsfree/mac/photo-limits.js';
 
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 7)]);
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
@@ -148,10 +148,10 @@ describe('POST /api/agent/drop from the phone', () => {
     expect(basename(String(r.body().path))).toMatch(/^phone-\d+-[0-9a-f]{8}-a\.jpg$/);
   });
 
-  it('refuses a declared size over 25 MB before reading, and a stream past it', async () => {
-    const declared = await drop(Buffer.from('x'), { 'content-length': String(PHONE_MAX_FILE_BYTES + 1) });
+  it('refuses one request over 64 MB before reading, and a stream past it', async () => {
+    const declared = await drop(Buffer.from('x'), { 'content-length': String(DROP_CHUNK_MAX_BYTES + 1) });
     expect(declared.status()).toBe(413);
-    const streamed = await drop(Buffer.alloc(PHONE_MAX_FILE_BYTES + 1), { 'content-length': '' });
+    const streamed = await drop(Buffer.alloc(DROP_CHUNK_MAX_BYTES + 1), { 'content-length': '' });
     expect(streamed.status()).toBe(413);
     expect(readdirSync(join(contextRoot)).includes('tmp') ? readdirSync(dropDir()).length : 0).toBe(0);
   });
@@ -190,7 +190,7 @@ describe('POST /api/agent/drop from the phone', () => {
     expect(r.status()).toBe(429);
   });
 
-  it('a file counts toward the 500 MB of phone uploads too', async () => {
+  it('a file counts toward the project\'s phone ceiling too', async () => {
     mkdirSync(dropDir(), { recursive: true });
     writeFileSync(join(dropDir(), 'phone-1-aaaaaaaa-big.zip'), '');
     const { truncateSync } = await import('node:fs');
@@ -198,13 +198,53 @@ describe('POST /api/agent/drop from the phone', () => {
     expect((await drop(Buffer.from('x'), { 'x-dreamcontext-filename': 'b.txt' })).status()).toBe(507);
   });
 
-  it('refuses past 500 MB of phone photos in the project', async () => {
+  it('refuses past the project\'s phone ceiling', async () => {
     mkdirSync(dropDir(), { recursive: true });
     // A sparse stand-in: the size is what counts.
     writeFileSync(join(dropDir(), 'phone-1-aaaaaaaa.jpg'), '');
     const { truncateSync } = await import('node:fs');
     truncateSync(join(dropDir(), 'phone-1-aaaaaaaa.jpg'), PHONE_DROPS_MAX_BYTES);
     expect((await drop(JPEG)).status()).toBe(507);
+  });
+
+  it('takes a file of any size in parts: appended in order, renamed on the last part', async () => {
+    const id = 'ab'.repeat(16);
+    const head = { 'x-dreamcontext-upload': id, 'x-dreamcontext-filename': 'long video.mov', 'x-dreamcontext-total': '9' };
+    const a = await drop(Buffer.from('abc'), { ...head, 'x-dreamcontext-offset': '0' });
+    expect(a.status(), JSON.stringify(a.body())).toBe(200);
+    expect(a.body().received).toBe(3);
+    expect(readdirSync(dropDir())).toEqual([`phone-upload-${id}.part`]);
+    // A part sent again (its answer was lost) is told where the Mac stands, never appended twice.
+    const again = await drop(Buffer.from('abc'), { ...head, 'x-dreamcontext-offset': '0' });
+    expect(again.status()).toBe(409);
+    expect(again.body().received).toBe(3);
+    // A part that would skip ahead is refused the same way.
+    expect((await drop(Buffer.from('ghi'), { ...head, 'x-dreamcontext-offset': '6' })).status()).toBe(409);
+    expect((await drop(Buffer.from('def'), { ...head, 'x-dreamcontext-offset': '3' })).body().received).toBe(6);
+    const last = await drop(Buffer.from('ghi'), { ...head, 'x-dreamcontext-offset': '6', 'x-dreamcontext-last': '1' });
+    expect(last.status(), JSON.stringify(last.body())).toBe(200);
+    const path = String(last.body().path);
+    expect(basename(path)).toMatch(/^phone-\d+-[0-9a-f]{8}-long_video\.mov$/);
+    expect(readFileSync(path, 'utf-8')).toBe('abcdefghi');
+    expect(readdirSync(dropDir())).toEqual([basename(path)]);
+  });
+
+  it('a part upload that is a photo past 10 MB is refused and its part removed', async () => {
+    const id = 'cd'.repeat(16);
+    const big = Buffer.concat([JPEG, Buffer.alloc(PHONE_MAX_PHOTO_BYTES)]);
+    const head = { 'x-dreamcontext-upload': id, 'content-length': '' };
+    expect((await drop(big.subarray(0, 100), { ...head, 'x-dreamcontext-offset': '0' })).status()).toBe(200);
+    const r = await drop(big.subarray(100), { ...head, 'x-dreamcontext-offset': '100', 'x-dreamcontext-last': '1' });
+    expect(r.status()).toBe(413);
+    expect(readdirSync(dropDir())).toEqual([]);
+  });
+
+  it('refuses malformed part headers', async () => {
+    expect((await drop(Buffer.from('x'), { 'x-dreamcontext-upload': '../../etc' })).status()).toBe(400);
+    expect(readDropPart({ headers: { 'x-dreamcontext-upload': 'ab'.repeat(8), 'x-dreamcontext-offset': '-1' } })).toBe('bad');
+    expect(readDropPart({ headers: {} })).toBe(null);
+    expect(readDropPart({ headers: { 'x-dreamcontext-upload': 'ab'.repeat(8), 'x-dreamcontext-offset': '5', 'x-dreamcontext-last': '1' } }))
+      .toEqual({ id: 'ab'.repeat(8), offset: 5, total: null, last: true });
   });
 
   it('needs a signed-in device', async () => {
@@ -216,6 +256,16 @@ describe('POST /api/agent/drop from the phone', () => {
 });
 
 describe('POST /api/agent/drop on the desktop is unchanged', () => {
+  it('takes a large file in parts too, keeping the dropped name', async () => {
+    process.env.DREAMCONTEXT_DESKTOP = '1';
+    const id = 'ef'.repeat(16);
+    const head = { 'x-dreamcontext-upload': id, 'x-dreamcontext-filename': 'screen.mp4' };
+    expect((await drop(Buffer.from('12'), { ...head, 'x-dreamcontext-offset': '0' }, { phone: false })).status()).toBe(200);
+    const r = await drop(Buffer.from('34'), { ...head, 'x-dreamcontext-offset': '2', 'x-dreamcontext-last': '1' }, { phone: false });
+    expect(r.status(), JSON.stringify(r.body())).toBe(200);
+    expect(basename(String(r.body().path))).toMatch(/^\d+-screen\.mp4$/);
+    expect(readFileSync(String(r.body().path), 'utf-8')).toBe('1234');
+  });
   it('keeps the dropped name and takes any file', async () => {
     process.env.DREAMCONTEXT_DESKTOP = '1';
     const r = await drop(Buffer.from('a,b\n1,2\n'), { 'x-dreamcontext-filename': 'data.csv' }, { phone: false });

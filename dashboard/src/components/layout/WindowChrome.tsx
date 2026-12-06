@@ -45,6 +45,7 @@ import { PhoneHome } from '../phone/PhoneHome';
 import { PhoneNotice } from '../phone/glass/PhoneNotice';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
+import { useAppViewport } from '../../hooks/useAppViewport';
 import { ChromeSlotsProvider, type ChromeSlots } from './chromeSlots';
 import { ProjectTabs, type ProjectChip } from './ProjectTabs';
 import { drawerTogglePanel, readDeviceShell, useIsNewShell, type NewProjectLanding } from '../../lib/uxMode';
@@ -1315,6 +1316,9 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   useEffect(() => { if (homeDocked) setFloatingOpen(false); }, [homeDocked]);
   // The on-screen keyboard is up: a phone's bottom bar steps aside so the composer sits on it.
   const keyboardUp = useKeyboardUp(isMobile);
+  // The phone window is the MEASURED visible area (--app-h/--app-top), not a CSS guess: it ends on
+  // the screen edge and, with the keyboard up, right on the keyboard (owner 2026-12-06).
+  useAppViewport(isMobile);
   // Esc closes a floating or peeking drawer (its menus own their Esc first).
   useEffect(() => {
     if (!floatingOpen && !peek) return undefined;

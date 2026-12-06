@@ -130,6 +130,11 @@ function readCapped(req: IncomingMessage, res: ServerResponse, max: number): Pro
     });
     req.on('end', () => finish(Buffer.concat(chunks)));
     req.on('error', () => finish(null));
+    // A piece whose connection drops mid-body (the tunnel reconnecting) ends here too. Without
+    // this the promise never settled and its slot of the route gate was held for good: four such
+    // drops and every later piece got 429, so a voice message sat on "Sending the last 0:04…"
+    // until the Mac restarted (owner, 2026-12-06).
+    req.on('close', () => finish(null));
   });
 }
 

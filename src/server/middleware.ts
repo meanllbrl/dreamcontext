@@ -42,6 +42,9 @@ export async function parseJsonBody(req: IncomingMessage): Promise<Record<string
       }
     });
     req.on('error', () => resolve(null));
+    // A body cut off mid-way (the client went away) settles too, so no caller waits for good
+    // holding a gate slot. After `end` this is a no-op: the promise is already resolved.
+    req.on('close', () => resolve(null));
   });
 }
 

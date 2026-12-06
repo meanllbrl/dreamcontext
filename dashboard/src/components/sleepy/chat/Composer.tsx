@@ -37,7 +37,7 @@ import { copyPickedPicture, uploadAgentFile } from '../../../lib/agentDrop';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { enterSends } from '../../../lib/enterKey';
 import { PHONE_PHOTOS_PER_MESSAGE, jpegName, photoUploadSignal, preparePhonePhotoQueued, withPhotoUploadSlot } from '../../../lib/phonePhoto';
-import { PHONE_FILE_UPLOAD_TIMEOUT_MS, splitPhonePicks } from '../../../lib/phoneAttach';
+import { splitPhonePicks } from '../../../lib/phoneAttach';
 import { useAgentSessionStats, useClaudeAccounts, useToolAccounts, useUsageLimits, usePhoneDictation } from '../../../hooks/useAgentCapabilities';
 import {
   effortLabel, effortsForModel, modelLabelFor, quotePath, isSignInCommand, isMcpCommand, contextLimitFor, usageLimits,
@@ -1120,14 +1120,14 @@ export function Composer({
       if (route !== 'photo') {
         // Not a photo (a zip, a PDF, a text file, a video, a PSD): its own bytes under its own
         // name, so the agent's path still says what it is. The Mac stores it as it came, never
-        // extracted. Too large or empty: refused here, before a byte crosses the tunnel.
+        // extracted. Any size (a large one goes in parts, each with its own time limit); an empty one is refused here.
         const name = file.name || 'file';
         if (route !== 'file') {
-          addAttachments(convId, [{ id, kind: 'file', name, size: file.size, failed: true, note: t(route === 'empty' ? 'chat.file.empty' : 'chat.file.tooLarge'), inline: true, pending: true }]);
+          addAttachments(convId, [{ id, kind: 'file', name, size: file.size, failed: true, note: t('chat.file.empty'), inline: true, pending: true }]);
           continue;
         }
         addAttachments(convId, [{ id, kind: 'file', name, size: file.size, uploading: true, inline: true, pending: true }]);
-        trackUpload(convId, withPhotoUploadSlot(() => uploadAgentFile(vault, file, name, photoUploadSignal(PHONE_FILE_UPLOAD_TIMEOUT_MS)))
+        trackUpload(convId, withPhotoUploadSlot(() => uploadAgentFile(vault, file, name))
           .then((path) => { settleAttachment(convId, id, path); }));
         continue;
       }

@@ -16,6 +16,8 @@
 
 export const LIVE_CHUNK_MS = 4000;
 export const LIVE_RATE = 16_000;
+/** One request's time limit: a piece is ~128 KB, and `finish` answers within ~15 s. */
+export const LIVE_REQUEST_TIMEOUT_MS = 30_000;
 const LS_KEY = 'dc-live-take';
 const DB_NAME = 'dc-phone-live';
 const STORE = 'chunks';
@@ -165,7 +167,17 @@ export class LiveTakeUpload {
 
   constructor(private readonly o: { vault: string | null; conv: string | null; ui?: string; fetchImpl?: FetchLike; sleep?: (ms: number) => Promise<void> }) {}
 
-  private get f(): FetchLike { return this.o.fetchImpl ?? fetch; }
+  /** Every request of the take, with a time limit: a request the tunnel swallowed (no answer,
+   *  no error) used to hold the send loop for good, so a message sat on "Sending the last 0:04…"
+   *  forever (owner, 2026-12-06). Past the limit it counts as failed and is tried again. */
+  private get f(): FetchLike {
+    const base = this.o.fetchImpl ?? fetch;
+    return ((input: RequestInfo | URL, init?: RequestInit) => {
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), LIVE_REQUEST_TIMEOUT_MS);
+      return base(input, { ...init, signal: c.signal }).finally(() => clearTimeout(t));
+    }) as FetchLike;
+  }
   private sleep(ms: number): Promise<void> {
     if (this.o.sleep) return this.o.sleep(ms);
     return new Promise((r) => { const t = setTimeout(r, ms); this.wake = () => { clearTimeout(t); r(); }; });
