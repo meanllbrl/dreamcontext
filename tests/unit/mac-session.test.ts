@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { MacSession, MacModeError, powerPendingPathOf, readMacState, statePathOf, type MacSessionDeps } from '../../src/lib/handsfree/mac/session.js';
 import { HandsfreeAuth, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, sha256Hex } from '../../src/server/handsfree-auth.js';
 import type { PowerRunner } from '../../src/lib/handsfree/mac/power.js';
+import { MAC_LOGIN_TOKEN_PARAM } from '../../src/lib/handsfree/mac/contract.js';
 import { ThermalGovernor, thermalPendingPathOf, type LedgerEntry } from '../../src/lib/handsfree/mac/thermal.js';
 import { BG_PRI, NORMAL_PRI, T0, World, lstartOf } from '../helpers/thermal-world.js';
 import { macPrefsPathOf, readMacPrefs } from '../../src/lib/handsfree/mac/prefs.js';
@@ -894,7 +895,7 @@ describe('AC27: the automatic close when the owner writes on the Mac (C7)', () =
     expect(ends).toEqual(['back']);
   });
 
-  it('a pairing run holds the fire while its QR token is live, and ends once the token is spent', async () => {
+  it('a pairing nobody finished: the fire held while the QR was live ends the run once the QR is gone', async () => {
     const s = new MacSession(deps());
     const ends = endedWith(s);
     await s.start({ openedBy: 'pairing' });
@@ -905,6 +906,37 @@ describe('AC27: the automatic close when the owner writes on the Mac (C7)', () =
     expect(s.status().phase).toBe('on');
     auth.clearLoginToken();
     await vi.waitFor(() => expect(s.status().phase).toBe('off'), { timeout: 5_000 });
+    expect(ends).toEqual(['back']);
+  });
+
+  // 6 Dec: he paired his phone at the Mac, went on writing there, and the run closed under the
+  // phone it had just linked (the phone said "asleep" for an awake Mac). A linked pairing is his.
+  it('a pairing whose phone signed in stays on when he writes on the Mac, before and after the sign-in', async () => {
+    const s = new MacSession(deps());
+    const ends = endedWith(s);
+    await s.start({ openedBy: 'pairing' });
+    const token = new URL(s.mintQr({ ownerMinted: true })).searchParams.get(MAC_LOGIN_TOKEN_PARAM)!;
+    s.ownerAtMac(); // written while the QR showed: held
+    expect(auth.loginWithToken(token, 'phone', 'iPhone').ok).toBe(true);
+    s.phoneSignedIn();
+    expect(s.status()).toMatchObject({ phase: 'on', openedBy: 'mac' });
+    expect(readMacState(home)?.openedBy).toBe('mac');
+    await new Promise((r) => setTimeout(r, 2_500)); // past the pairing poll's tick
+    s.ownerAtMac(); // written after the sign-in
+    await new Promise((r) => setTimeout(r, 30));
+    expect(s.status().phase).toBe('on');
+    expect(ends).toEqual([]);
+    await s.stop();
+  });
+
+  it('a sign-in never touches a phone-opened run (it still closes when he is back)', async () => {
+    const s = new MacSession(deps());
+    const ends = endedWith(s);
+    await s.start({ openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } });
+    s.phoneSignedIn();
+    expect(s.status().openedBy).toBe('phone');
+    s.ownerAtMac();
+    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
     expect(ends).toEqual(['back']);
   });
 

@@ -238,7 +238,11 @@ export function macSession(): MacSession {
     const s = new MacSession(deps);
     session = s;
     // AC14: every new phone sign-in posts a notification on the Mac.
-    onMacSignIn((label) => notify('Hands-free: a phone signed in', `${label} signed in to this Mac. Not you? Open Hands-free and press "Hepsini çıkar".`));
+    // A pairing run whose phone signed in stays on until Return (writing on the Mac no longer closes it).
+    onMacSignIn((label) => {
+      if (session === s) s.phoneSignedIn();
+      notify('Hands-free: a phone signed in', `${label} signed in to this Mac. Not you? Open Hands-free and press "Hepsini çıkar".`);
+    });
     // C7: the owner writing on the Mac closes a phone- or pairing-opened run (subscribed once).
     onOwnerAtMac(() => { if (session === s) s.ownerAtMac(); });
     // D7: the wake keys reach the edge on every change; the standby follows them.
