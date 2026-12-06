@@ -1,4 +1,5 @@
 import { PhoneSheet, PhoneSheetClose } from '../../sleepy/super/PhoneSheet';
+import { SheetButton } from './PhoneInstallSheet';
 import { stepProject } from '../stripOrder';
 import { PgIcon } from './icons';
 
@@ -38,7 +39,7 @@ export function PhoneReorderSheet({ projects, onReorder, onClose, labels }: {
             </li>
           ))}
         </ol>
-        <button type="button" className="pg-install-sheet-b" data-testid="pg-reorder-done" onClick={onClose}>{labels.done}</button>
+        <SheetButton className="pg-install-sheet-b" testId="pg-reorder-done" run={onClose}>{labels.done}</SheetButton>
       </div>
     </PhoneSheet>
   );

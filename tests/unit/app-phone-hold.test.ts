@@ -27,15 +27,18 @@ let store: AppHostStore;
 let keys: string[] = [];
 let cuts: string[] = [];
 let refused: string | null = null;
+/** The keeper's phase and last error as the root reads them; `dark`: no host comes up. */
+let kState: { phase: string; lastError: string | null } = { phase: 'idle', lastError: null };
+let dark = false;
 let root: AppHostRoot;
 let offStop: () => void = () => {};
 
 function keeper(): KeeperView {
   return {
     setAppHosts: async (next) => { keys = [...next]; },
-    appHost: (key) => (keys.includes(key) && key !== refused ? `demo-mac-${key}.dreamcontext.app` : null),
+    appHost: (key) => (!dark && keys.includes(key) && key !== refused ? `demo-mac-${key}.dreamcontext.app` : null),
     available: () => true,
-    state: () => ({ phase: 'idle', lastError: null }),
+    state: () => kState,
     refusal: (key) => (key === refused ? 'edge_full' : null),
     on: () => () => {},
   };
@@ -132,6 +135,29 @@ describe('the phone hold (D20)', () => {
     const open = await root.openForPhone(rec.hash, DEVICE);
     expect(open.ok).toBe(true);
     if (open.ok) expect(open.url).toMatch(new RegExp(`^https://demo-mac-${keyOf()}\\.dreamcontext\\.app/__share/install\\?i=`));
+  }, 30_000);
+
+  it('a lease that failed with the App in the set answers address_down at once, never a 5 s "try again" (telefon-akici 11)', async () => {
+    await root.recompute();
+    dark = true;
+    kState = { phase: 'retrying', lastError: 'lease_unreachable' };
+    try {
+      const t0 = Date.now();
+      const open = await root.openForPhone(rec.hash, DEVICE);
+      expect(open).toMatchObject({ ok: false, status: 503, code: 'address_down' });
+      expect(Date.now() - t0).toBeLessThan(1_000);
+    } finally { dark = false; kState = { phase: 'idle', lastError: null }; }
+  }, 30_000);
+
+  it('a lease still starting answers host_not_ready, so the phone asks again', async () => {
+    dark = true;
+    kState = { phase: 'starting', lastError: null };
+    // The root's wait runs on this test's clock: move it on so the 5 s budget runs out.
+    const tick = setInterval(() => { clock += 1_000; }, 20);
+    try {
+      const open = await root.openForPhone(rec.hash, DEVICE);
+      expect(open).toMatchObject({ ok: false, status: 503, code: 'host_not_ready' });
+    } finally { clearInterval(tick); dark = false; kState = { phase: 'idle', lastError: null }; }
   }, 30_000);
 
   it('Telefonda aç on a key the App pool refused answers edge_full at once (D11), not host_not_ready', async () => {

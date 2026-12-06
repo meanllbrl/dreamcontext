@@ -159,6 +159,7 @@ export function phoneOpenErrorKey(status: number, code: string): string | null {
   if (status === 409 && code === 'app_stopped') return 'apps.phone.err.stopped';
   if (status === 409 && code === 'edge_full') return 'apps.phone.err.full';
   if (status === 503 && code === 'host_not_ready') return 'apps.phone.err.notReady';
+  if (status === 503 && code === 'address_down') return 'apps.phone.err.addressDown';
   return null;
 }
 
@@ -174,12 +175,27 @@ function errFacts(e: unknown): { status: number; code: string; message: string }
 }
 
 /**
- * Ask the Mac for the App's install page and go there. `503 host_not_ready` is asked once more
- * (the minted ticket keeps the host in the set), then "Birkaç saniye sonra tekrar dene".
- * `post` and `go` are injected so the flow is tested without a browser.
+ * How long one tap keeps "Açılıyor" while the App's address comes up. A cold start (the edge's
+ * lease, cloudflared, its own reachability probe of up to 30 s) takes far longer than one ask's
+ * 5 s, so a single retry always ended in "try again" (telefon-akici 11).
  */
-export async function openAppOnPhone(hash: string, post: (path: string) => Promise<unknown>, go: (url: string) => void): Promise<PhoneOpenResult> {
-  for (let attempt = 0; ; attempt++) {
+export const PHONE_OPEN_PATIENCE_MS = 40_000;
+
+/**
+ * Ask the Mac for the App's install page and go there. `503 host_not_ready` (its address is still
+ * coming up; the minted ticket keeps the host in the set) is asked again until
+ * {@link PHONE_OPEN_PATIENCE_MS} ran out, then "Birkaç saniye sonra tekrar dene". Every other
+ * refusal (`address_down` included: the lease failed, waiting will not help) answers at once.
+ * `post`, `go` and `now` are injected so the flow is tested without a browser.
+ */
+export async function openAppOnPhone(
+  hash: string, post: (path: string) => Promise<unknown>, go: (url: string) => void,
+  o: { now?: () => number; patienceMs?: number; pauseMs?: number } = {},
+): Promise<PhoneOpenResult> {
+  const now = o.now ?? Date.now;
+  const until = now() + (o.patienceMs ?? PHONE_OPEN_PATIENCE_MS);
+  const pause = o.pauseMs ?? 500;
+  for (;;) {
     try {
       const r = await post(phoneOpenPath(hash));
       const url = phoneOpenUrl((r as { url?: unknown } | null)?.url);
@@ -188,7 +204,10 @@ export async function openAppOnPhone(hash: string, post: (path: string) => Promi
       return { ok: true };
     } catch (e) {
       const f = errFacts(e);
-      if (f.status === 503 && f.code === 'host_not_ready' && attempt === 0) continue;
+      if (f.status === 503 && f.code === 'host_not_ready' && now() < until) {
+        if (pause > 0) await new Promise((res) => setTimeout(res, pause));
+        continue;
+      }
       return { ok: false, key: phoneOpenErrorKey(f.status, f.code), message: f.message };
     }
   }
