@@ -22,12 +22,23 @@ export const REVIEW_SCAN_BYTES = 16 * 1024 * 1024;
 const GIT_COMMIT_RE = /\bgit\b(?:\s+-[cC]\s+\S+)*\s+commit\b/;
 const COMMIT_OUT_RE = /^\[[^\]\n]+ [0-9a-f]{7,40}\]/m;
 const NO_COMMIT_RE = /nothing to commit|no changes added to commit|nothing added to commit/;
-/** The verdict head is a line `## <label>: PASS|FAIL`, its label in any language: the owner's
- *  "always write Turkish" rule led reviewers to write `## İnceleme: PASS` (field 2026-12-06,
- *  child ecd35f8a: two PASSes on the final commit went unseen and the child was looped). Only
- *  PASS and FAIL stay literal; an English `Review: X` anywhere is still read. */
-const VERDICT_HEAD_RE = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\**[ \t]*\p{L}[\p{L}\p{M} \t'-]{0,30}?[ \t]*\**[ \t]*:[ \t]*\**[ \t]*(PASS|FAIL)\b/u;
+/** The verdict is read from the report's HEAD line, in any language: `## <label>: PASS|FAIL`
+ *  (the owner's "always write Turkish" rule led reviewers to write `## İnceleme: PASS`; field
+ *  2026-12-06, child ecd35f8a: three PASSes on the final commit went unseen and the child was
+ *  looped) or a bare `PASS`/`FAIL` (the Develop loop's code-review rules). Only PASS and FAIL
+ *  stay literal. A body line (`Tests: PASS`) is never a verdict; an English `Review: X`
+ *  anywhere is still read when the head carries none. */
+const VERDICT_HEAD_RE = /^[ \t#*>]*(?:[^:\n]{1,80}?:[ \t*]*)?(PASS|FAIL)\b/;
 const VERDICT_RE = /\bReview:\s*\**\s*(PASS|FAIL)\b/;
+
+/** The report's head: its first non-empty line, and its first markdown heading if that differs
+ *  (a one-line preface before `## İnceleme: PASS`). */
+function headLines(text: string): string[] {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const first = lines[0];
+  const heading = lines.find((l) => l.startsWith('#'));
+  return [first, heading].filter((l): l is string => l !== undefined);
+}
 const NOTIFY_ID_RE = /<tool-use-id>([^<\s]+)<\/tool-use-id>/;
 const NOTIFY_RESULT_RE = /<result>([\s\S]*?)(?:<\/result>|$)/;
 
@@ -38,7 +49,9 @@ function textOf(content: unknown): string {
 }
 
 function verdictOf(text: string): 'pass' | 'fail' | null {
-  const m = VERDICT_HEAD_RE.exec(text) ?? VERDICT_RE.exec(text);
+  let m: RegExpExecArray | null = null;
+  for (const line of headLines(text)) if ((m = VERDICT_HEAD_RE.exec(line))) break;
+  m ??= VERDICT_RE.exec(text);
   return m ? (m[1] === 'PASS' ? 'pass' : 'fail') : null;
 }
 
