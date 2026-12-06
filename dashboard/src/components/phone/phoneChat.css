@@ -33,7 +33,8 @@ body[data-phone-glass] .pg-day-chip--current { position: sticky; top: 6px; z-ind
 body[data-phone-glass] .pg-day-chip span {
   padding: 4px 12px;
   border-radius: var(--radius-full);
-  background: var(--pg-surface-thin);
+  /* Near-opaque, not the thin glass: the chip rides over message text, and a see-through one reads as overlap. */
+  background: var(--pg-glass-fade);
   backdrop-filter: var(--pg-glass-filter);
   -webkit-backdrop-filter: var(--pg-glass-filter);
   box-shadow: var(--pg-edge-shadow);
