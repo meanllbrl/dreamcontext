@@ -2,7 +2,7 @@
  * app-sabit-pwa L3 (approved drawing panel C, D9, C5): "Telefonda aç" on the phone's App card. It
  * shows only on the phone and only when the Mac can open the App on its permanent address
  * (`phone.canOpen`); elsewhere the card keeps "Mac uygulamasında açılır". The open asks the
- * phone route, goes only to the App host's install page, retries a `503 host_not_ready` once
+ * phone route, goes only to the App host's install page, retries a `503 host_not_ready` while its address comes up
  * and names every refusal of C5 in its own words.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -88,18 +88,29 @@ describe('openAppOnPhone (C5 phone route)', () => {
     expect(phoneOpenPath('a/b')).toBe('/handsfree/apps/a%2Fb/open');
   });
 
-  it('503 host_not_ready is asked once more; a second one says "Birkaç saniye sonra tekrar dene"', async () => {
+  it('503 host_not_ready is asked again while the address comes up; past the patience it says "Birkaç saniye sonra tekrar dene"', async () => {
     let n = 0;
     const went: string[] = [];
-    const ok = await openAppOnPhone('h', async () => { n++; if (n === 1) throw refusal(503, 'host_not_ready'); return { url: INSTALL }; }, (u) => went.push(u));
+    // A cold lease: three "not ready" answers, then the install page. One tap, no "try again".
+    const ok = await openAppOnPhone('h', async () => { n++; if (n <= 3) throw refusal(503, 'host_not_ready'); return { url: INSTALL }; }, (u) => went.push(u), { pauseMs: 0 });
     expect(ok).toEqual({ ok: true });
-    expect(n).toBe(2);
+    expect(n).toBe(4);
     expect(went).toEqual([INSTALL]);
 
     n = 0;
-    const bad = await openAppOnPhone('h', async () => { n++; throw refusal(503, 'host_not_ready'); }, () => { throw new Error('must not navigate'); });
-    expect(n).toBe(2);
+    let clock = 0;
+    const bad = await openAppOnPhone('h', async () => { n++; clock += 5_000; throw refusal(503, 'host_not_ready'); }, () => { throw new Error('must not navigate'); }, { now: () => clock, pauseMs: 0 });
+    // 40 s of patience at 5 s per ask: the ninth answer is past it.
+    expect(n).toBe(8);
     expect(bad).toEqual({ ok: false, key: 'apps.phone.err.notReady', message: 'refused' });
+  });
+
+  it('a tile that left the screen stops asking and never moves the phone', async () => {
+    let n = 0;
+    let alive = true;
+    const r = await openAppOnPhone('h', async () => { n++; if (n === 2) alive = false; throw refusal(503, 'host_not_ready'); }, () => { throw new Error('must not navigate'); }, { pauseMs: 0, alive: () => alive });
+    expect(n).toBe(2);
+    expect(r).toEqual({ ok: false, key: null, message: '' });
   });
 
   it('every refusal of C5 gets its own line, and none is retried', async () => {
@@ -109,6 +120,7 @@ describe('openAppOnPhone (C5 phone route)', () => {
       [409, 'no_fixed_address', 'apps.phone.err.noAddress'],
       [409, 'app_stopped', 'apps.phone.err.stopped'],
       [409, 'edge_full', 'apps.phone.err.full'],
+      [503, 'address_down', 'apps.phone.err.addressDown'],
       [500, 'boom', null],
     ];
     for (const [status, code, key] of cases) {

@@ -1,4 +1,4 @@
-import { PhoneSheet } from '../../sleepy/super/PhoneSheet';
+import { PhoneSheet, usePhoneSheetDismiss } from '../../sleepy/super/PhoneSheet';
 import { PgIcon } from './icons';
 
 /**
@@ -30,10 +30,16 @@ export function PhoneInstallSheet({ open, name, icon, onOpen, onClose, labels }:
           <li><span>2</span>{labels.step2a} <em><PgIcon name="share" size={18} />{labels.step2b}</em> {labels.step2c}</li>
           <li><span>3</span>{labels.step3a} <em><PgIcon name="homeAdd" size={18} />{labels.step3b}</em>{labels.step3c}</li>
         </ol>
-        <button type="button" className="pg-install-sheet-b" onClick={onOpen}>{labels.open}</button>
-        <button type="button" className="pg-install-sheet-c" onClick={onClose}>{labels.notNow}</button>
+        <SheetButton className="pg-install-sheet-b" run={onOpen}>{labels.open}</SheetButton>
+        <SheetButton className="pg-install-sheet-c" run={onClose}>{labels.notNow}</SheetButton>
         <span className="pg-sr">{name}</span>
       </div>
     </PhoneSheet>
   );
+}
+
+/** A body button that slides the sheet out first, then runs `run`. */
+export function SheetButton({ className, run, testId, children }: { className: string; run: () => void; testId?: string; children: React.ReactNode }) {
+  const dismiss = usePhoneSheetDismiss();
+  return <button type="button" className={className} data-testid={testId} onClick={() => dismiss(run)}>{children}</button>;
 }
