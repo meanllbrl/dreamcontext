@@ -6972,7 +6972,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const phoneChatOn = phoneChatShown;
   const phoneChatNav = usePhoneChatNav({
     vault: vault ?? '', rows: windowChrome.deviceChats.rows, liveAnswered: windowChrome.deviceChats.liveAnswered,
-    active: phoneChatOn, enabled: macPhone,
+    // The glass phone has no chat-to-chat swipe (owner 2026-12-06: paging a presentation jumped
+    // to another Super). Back is the left edge (usePhoneEdgeBack.ts); the toast stays.
+    active: phoneChatOn, enabled: macPhone && phoneLayout === 'desktop',
     activeTabId: mobileActive?.id ?? null,
     activeClaude: mobileActive ? (sessions.current.get(mobileActive.id)?.claudeId || claudeIdOf.get(mobileActive.id)) : undefined,
     hostRef, openChatRow: windowChrome.openChatRow,

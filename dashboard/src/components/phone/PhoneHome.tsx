@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiClient } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import type { PhoneLayout } from '../../hooks/usePhoneLayout';
@@ -65,7 +65,7 @@ export function rowIntent(r: PhoneRow): DrawerIntent {
  * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
  * and the pen's last project.
  */
-export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, now: nowProp }: {
+export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, shown: onScreen = true, now: nowProp }: {
   chats: DeviceChats;
   live: LiveChatsWire | undefined;
   projects: readonly string[];
@@ -81,6 +81,9 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   onReorder?: (order: string[]) => void;
   /** Threads (plan threads, W2): the phone's way into the Threads window. Absent: no entry. */
   onThreads?: () => void;
+  /** On screen. The home stays mounted under an open chat (its pages, scroll and pictures kept,
+   *  as Telegram keeps its list) and only slides away; false = it is behind the chat. */
+  shown?: boolean;
   now?: number;
 }) {
   const { t } = useI18n();
@@ -141,13 +144,65 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
 
   const [lastOpened, setLastOpened] = useState<string | null>(() => readSession(PEN_KEY));
   const noteOpened = (vault: string) => { setLastOpened(vault); writeSession(PEN_KEY, vault); };
-  const open = (r: PhoneRow) => { noteOpened(r.vault); onIntent(r.vault, rowIntent(r)); };
+  // The row just tapped stays marked until the chat is on screen: a project that is not mounted
+  // yet is prepared out of sight first, and the home waits with it (never an empty page between).
+  const [opening, setOpening] = useState<string | null>(null);
+  useEffect(() => {
+    if (!onScreen) { setOpening(null); return undefined; }
+    if (!opening) return undefined;
+    const timer = window.setTimeout(() => setOpening(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [opening, onScreen]);
+  const open = (r: PhoneRow) => { setOpening(r.key); noteOpened(r.vault); onIntent(r.vault, rowIntent(r)); };
   const close = (r: PhoneRow) => { if (r.kind === 'open' && r.row.kind === 'tab') onIntent(r.vault, { kind: 'close-chat', id: r.row.id }); };
   const openSession = (vault: string, id: string) => { noteOpened(vault); onIntent(vault, { kind: 'open-session', sessionId: id }); };
   const pen = penProject(selected, lastOpened, projects);
   const newChat = () => { if (pen) { noteOpened(pen); onIntent(pen, { kind: 'new-tab' }); } };
 
   const keys = useMemo(() => [STRIP_ALL, ...projects], [projects]);
+  // The pages (owner 2026-12-06, his Telegram reference): one page per strip item side by side, a
+  // native scroll-snap row the finger drags, the chip following the page under it. Kept mounted:
+  // a page is never rebuilt on a switch (the old keyed pane flashed and reloaded every picture).
+  const paging = tab === 'chats' && !searching;
+  const pages = useMemo(
+    () => (paging ? keys.map((k) => ({ key: k, rows: rowsOf(all, k === STRIP_ALL ? null : k) })) : []),
+    [paging, keys, all],
+  );
+  const pagerRef = useRef<HTMLDivElement>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const keysRef = useRef(keys);
+  keysRef.current = keys;
+  const pageAt = (el: HTMLElement) => (el.clientWidth > 0 ? Math.round(el.scrollLeft / el.clientWidth) : 0);
+  // The page under the finger is the strip's selection, live (Telegram's indicator follows).
+  const onPagerScroll = () => {
+    const el = pagerRef.current;
+    if (!el) return;
+    const k = keysRef.current[pageAt(el)];
+    if (k && k !== selectedRef.current) select(k);
+  };
+  // A chip tap (or a stored pick) brings its page: smoothly while on screen, at once on entry.
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    const el = pagerRef.current;
+    if (!el || !paging) { placed.current = false; return; }
+    const want = Math.max(0, keys.indexOf(selected));
+    if (pageAt(el) === want && placed.current) return;
+    const left = want * el.clientWidth;
+    if (placed.current && typeof el.scrollTo === 'function') el.scrollTo({ left, behavior: 'smooth' });
+    else el.scrollLeft = left;
+    placed.current = true;
+  }, [selected, keys, paging]);
+  // A turn of the phone changes the page width: the page on screen stays.
+  useEffect(() => {
+    if (!paging) return undefined;
+    const keep = () => {
+      const el = pagerRef.current;
+      if (el) el.scrollLeft = Math.max(0, keysRef.current.indexOf(selectedRef.current)) * el.clientWidth;
+    };
+    window.addEventListener('resize', keep);
+    return () => window.removeEventListener('resize', keep);
+  }, [paging]);
   const [sorting, setSorting] = useState(false);
   const canReorder = !!onReorder && projects.length > 1;
   const strip = (
@@ -160,12 +215,12 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     />
   );
 
-  // A sideways swipe on the list moves the strip (D7); a row's own swipe (Close) stops it first.
+  // The Apps tab has no pages: a sideways swipe there still steps the strip (D7).
   const swipe = useRef<{ x: number; y: number; done: boolean } | null>(null);
   const onDown = (e: React.PointerEvent) => { swipe.current = { x: e.clientX, y: e.clientY, done: false }; };
   const onMove = (e: React.PointerEvent) => {
     const s = swipe.current;
-    if (!s || s.done) return;
+    if (!s || s.done || paging) return;
     const dx = e.clientX - s.x;
     const dy = e.clientY - s.y;
     if (Math.abs(dx) > SWIPE_STRIP_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
@@ -210,7 +265,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   );
 
   return (
-    <div className="pg-home pg-stage" data-layout={layout} data-tab={tab} data-testid="pg-home">
+    <div className="pg-home pg-stage" data-layout={layout} data-tab={tab} data-testid="pg-home" data-opening={opening ?? undefined}>
       <PhoneAppHeader
         mac={<PhoneMacDisc disc={disc} />}
         search={searchField}
@@ -219,34 +274,59 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         strip={strip}
         searching={searching && tab === 'chats'}
       />
-      <div className="pg-home-scroll" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
-        <div className="pg-home-pane" key={`${tab}:${selected}`}>
-          {tab === 'chats' && onThreads && !searching && <PhoneThreadsEntry onOpen={onThreads} />}
-          {tab === 'chats' ? (
-            <PhoneChatList
-              rows={shown}
-              logos={chats.logos}
-              showProject={selected === STRIP_ALL || searching}
-              loading={!chats.liveAnswered}
-              query={query}
-              earlier={earlierShown}
-              now={now}
-              onOpen={open}
-              onClose={close}
-              onOpenSession={openSession}
-            />
-          ) : (
-            <PhoneApps
-              readVault={readVault}
-              projects={projects}
-              vault={selected === STRIP_ALL ? null : selected}
-              query={query}
-              asleep={disc.state === 'asleep'}
-              onAsleep={disc.wakeTap}
-            />
-          )}
+      {paging ? (
+        <div className="pg-pager" ref={pagerRef} onScroll={onPagerScroll} data-testid="pg-pager">
+          {pages.map((pg) => (
+            <div key={pg.key} className="pg-home-scroll pg-page" data-page={pg.key} aria-hidden={pg.key !== selected || undefined}>
+              <div className="pg-home-pane">
+                {onThreads && <PhoneThreadsEntry onOpen={onThreads} />}
+                <PhoneChatList
+                  rows={pg.rows}
+                  logos={chats.logos}
+                  showProject={pg.key === STRIP_ALL}
+                  loading={!chats.liveAnswered}
+                  query=""
+                  earlier={null}
+                  now={now}
+                  opening={opening}
+                  onOpen={open}
+                  onClose={close}
+                  onOpenSession={openSession}
+                />
+              </div>
+            </div>
+          ))}
         </div>
-      </div>
+      ) : (
+        <div className="pg-home-scroll" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+          <div className="pg-home-pane" key={`${tab}:${searching ? 'search' : selected}`}>
+            {tab === 'chats' ? (
+              <PhoneChatList
+                rows={shown}
+                logos={chats.logos}
+                showProject
+                loading={!chats.liveAnswered}
+                query={query}
+                earlier={earlierShown}
+                now={now}
+                opening={opening}
+                onOpen={open}
+                onClose={close}
+                onOpenSession={openSession}
+              />
+            ) : (
+              <PhoneApps
+                readVault={readVault}
+                projects={projects}
+                vault={selected === STRIP_ALL ? null : selected}
+                query={query}
+                asleep={disc.state === 'asleep'}
+                onAsleep={disc.wakeTap}
+              />
+            )}
+          </div>
+        </div>
+      )}
       {sorting && onReorder ? (
         <PhoneReorderSheet
           projects={projects}

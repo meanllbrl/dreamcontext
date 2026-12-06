@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 /** The dreamcontext gem. */
 const Gem = () => <svg viewBox="0 0 24 24"><path d="M5 12.2 9.6 5.7a1.6 1.6 0 0 1 2.1-.45l8 4.7a2.2 2.2 0 0 1 0 3.8l-8 4.7a1.6 1.6 0 0 1-2.1-.45z" /></svg>;
@@ -22,14 +22,19 @@ export function PhoneAvatar({ kind, initial = '', size = 56, src = null }: { kin
   );
 }
 
-/** How far a row must be dragged left before Close shows (px). */
+/** How far the row moves aside to show Close (px). */
 const SWIPE_OPEN = 72;
+/** Hold this long without moving to show Close (iOS's own long-press feel). */
+export const ROW_HOLD_MS = 450;
+/** A finger that moves this far before the hold is a scroll or a page swipe, never a hold. */
+const ROW_SLOP_PX = 8;
 
 /**
  * One chat row (pwa-01 `chat-row`): 56 px avatar, name · project, time, two lines of the last
  * message, the Mac state word and dot (working, waiting on you), an unread pill only where the
- * wire carries a count (D10). Swipe left reveals Close only when `onClose` is given (a tab this
- * phone holds).
+ * wire carries a count (D10). A long press shows Close only when `onClose` is given (a tab this
+ * phone holds). Sideways the row never moves: a sideways drag is the list's page swipe (owner
+ * 2026-12-06, his Telegram reference), which a row swipe used to block.
  */
 export function PhoneChatRow({
   avatar, name, project, time, line, state, stateWord, unread = 0, onOpen, onClose, closeLabel, highlight, testId,
@@ -49,34 +54,30 @@ export function PhoneChatRow({
   testId?: string;
 }) {
   const [dx, setDx] = useState(0);
-  const start = useRef<{ x: number; y: number; base: number; moved: boolean } | null>(null);
-  const open = dx <= -SWIPE_OPEN / 2;
+  const open = dx !== 0;
+  const hold = useRef<{ x: number; y: number; timer: number } | null>(null);
+  // The click that ends a long press belongs to it, never to the row.
+  const swiped = useRef(false);
+  const endHold = () => {
+    if (hold.current) window.clearTimeout(hold.current.timer);
+    hold.current = null;
+  };
+  useEffect(() => endHold, []);
   const onDown = (e: React.PointerEvent) => {
-    if (!onClose) return;
-    start.current = { x: e.clientX, y: e.clientY, base: dx, moved: false };
+    if (!onClose || open) return;
+    endHold();
+    const timer = window.setTimeout(() => {
+      hold.current = null;
+      swiped.current = true;
+      setDx(-SWIPE_OPEN);
+    }, ROW_HOLD_MS);
+    hold.current = { x: e.clientX, y: e.clientY, timer };
   };
   const onMove = (e: React.PointerEvent) => {
-    const s = start.current;
-    if (!s || !onClose) return;
-    const mx = e.clientX - s.x;
-    const my = e.clientY - s.y;
-    if (!s.moved && Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.5) s.moved = true;
-    if (s.moved) {
-      e.stopPropagation();
-      setDx(Math.max(-SWIPE_OPEN, Math.min(0, s.base + mx)));
-    }
+    const h = hold.current;
+    if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > ROW_SLOP_PX) endHold();
   };
-  // A mouse or trackpad drag (an iPad with a pointer) ends in a click on the same row: that click
-  // belongs to the swipe, never to the row (it would shut the Close the swipe just showed).
-  const swiped = useRef(false);
-  const onUp = () => {
-    const s = start.current;
-    start.current = null;
-    if (!s?.moved) return;
-    swiped.current = true;
-    window.setTimeout(() => { swiped.current = false; }, 0);
-    setDx((d) => (d <= -SWIPE_OPEN / 2 ? -SWIPE_OPEN : 0));
-  };
+  const onUp = () => { endHold(); };
   return (
     <div className={`pg-chat-row-wrap${open ? ' is-open' : ''}`} data-testid={testId}>
       {onClose ? (
@@ -92,6 +93,7 @@ export function PhoneChatRow({
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
+        onContextMenu={onClose ? (e) => e.preventDefault() : undefined}
         onClick={(e) => {
           if (swiped.current) { swiped.current = false; e.preventDefault(); return; }
           if (dx !== 0) { e.preventDefault(); setDx(0); return; }

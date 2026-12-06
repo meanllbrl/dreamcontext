@@ -77,19 +77,37 @@ describe('the All list (pwa-02, D6)', () => {
     expect(html).not.toMatch(/data-key="acme"[^>]*><span class="pg-filter-chip-l">acme<\/span><span class="pg-filter-chip-n">/);
   });
 
+  /** One page of the pager (owner 2026-12-06: every strip item is a page, side by side). */
+  const pageOf = (html: string, key: string) => {
+    const at = html.indexOf(`data-page="${key}"`);
+    expect(at).toBeGreaterThan(-1);
+    const next = html.indexOf('data-page="', at + 1);
+    return html.slice(at, next < 0 ? undefined : next);
+  };
+
   it('a project tab shows only that project\'s rows and no project label', () => {
     store.set('dc-phone-strip', 'acme');
-    const html = render();
-    expect(html).not.toContain('pg-row-beta:mac:new');
-    expect(html).toContain('pg-row-acme:mac:mid');
-    expect(html).not.toContain('pg-chat-row-p');
+    const page = pageOf(render(), 'acme');
+    expect(page).not.toContain('pg-row-beta:mac:new');
+    expect(page).toContain('pg-row-acme:mac:mid');
+    expect(page).not.toContain('pg-chat-row-p');
   });
 
-  it('only a tab this phone holds can be swiped to Close (D10)', () => {
+  it('every strip item is a page of one scroll-snap pager, none rebuilt on a switch', () => {
     const html = render();
-    const closes = html.match(/class="pg-chat-row-close"/g) ?? [];
+    expect(html).toContain('data-testid="pg-pager"');
+    expect(html).toContain('data-page="*all"');
+    expect(html).toContain('data-page="acme"');
+    // The All page carries project labels; a project page never does.
+    expect(pageOf(html, '*all')).toContain('pg-chat-row-p');
+    expect(pageOf(html, 'acme')).not.toContain('pg-chat-row-p');
+  });
+
+  it('only a tab this phone holds can show Close (D10, a long press)', () => {
+    const page = pageOf(render(), '*all');
+    const closes = page.match(/class="pg-chat-row-close"/g) ?? [];
     expect(closes).toHaveLength(1);
-    expect(html).toMatch(/data-testid="pg-row-acme:tab:t1"><button type="button" class="pg-chat-row-close"/);
+    expect(page).toMatch(/data-testid="pg-row-acme:tab:t1"><button type="button" class="pg-chat-row-close"/);
   });
 
   it('before the live read answers: skeleton rows, never the empty state', () => {
@@ -182,7 +200,9 @@ describe('the window at phone and tablet-portrait (D2, criterion 15)', () => {
     expect(src).toContain('{!glass && <TitleBar');
     expect(src).toContain('{deviceShell && !glass && <div className="ns-rail-slot"');
     expect(src).toContain('{!glass && (drawerVisible || drawerGhost) && (');
-    expect(src).toMatch(/glass && \(homeDocked \|\| drawerVisible\) && \(\s*<div className="pg-home-host"/);
+    // Kept mounted under the chat; on screen only while `homeShown` (owner 2026-12-06).
+    expect(src).toContain('const homeShown = glass && (homeDocked || drawerVisible);');
+    expect(src).toMatch(/\{glass && \(\s*<div className="pg-home-host"[^>]*data-shown=\{homeShown/);
   });
   it('is the one writer of body[data-phone-glass], removed at the desktop', () => {
     expect(src).toContain('document.body.dataset.phoneGlass = glassAttr;');

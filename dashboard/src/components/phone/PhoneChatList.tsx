@@ -50,7 +50,7 @@ function Marked({ text, words }: { text: string; words: readonly string[] }) {
  * searching, "Earlier chats" lists past chats under the hits.
  */
 export function PhoneChatList({
-  rows, logos, showProject, loading, query, earlier, now, onOpen, onClose, onOpenSession,
+  rows, logos, showProject, loading, query, earlier, now, opening, onOpen, onClose, onOpenSession,
 }: {
   rows: readonly PhoneRow[];
   /** Each project's logo stamp (the Super rows' pictures). */
@@ -60,6 +60,8 @@ export function PhoneChatList({
   query: string;
   earlier?: EarlierState | null;
   now: number;
+  /** The row just tapped, marked until its chat is on screen. */
+  opening?: string | null;
   onOpen: (row: PhoneRow) => void;
   onClose: (row: PhoneRow) => void;
   onOpenSession: (vault: string, id: string) => void;
@@ -110,6 +112,7 @@ export function PhoneChatList({
             state={state}
             stateWord={state === 'asking' ? t('phone.row.asking') : state === 'working' ? t('phone.row.working') : undefined}
             unread={r.kind === 'member' ? r.unread : 0}
+            highlight={opening === r.key}
             onOpen={() => onOpen(r)}
             {...(tab ? { onClose: () => onClose(r), closeLabel: t('phone.row.close') } : {})}
           />
