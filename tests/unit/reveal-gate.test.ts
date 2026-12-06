@@ -273,3 +273,24 @@ describe('reveal gate: the window wires it', () => {
     expect(oldestEvictable(open, ceilingKeep('a', null))?.vault).toBe('b');
   });
 });
+
+describe('the glass phone\'s cold bound (owner 2026-12-06, finding 4)', () => {
+  it('a cold prepare given coldMs waits that long before the bound, never the desktop 1.5 s', async () => {
+    const { createRevealGate, PHONE_PREPARE_COLD_MS, PREPARE_COLD_MS } = await import('../../dashboard/src/lib/revealGate');
+    let t = 0;
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const activated: string[] = [];
+    const gate = createRevealGate({
+      now: () => t,
+      setTimer: (fn, ms) => { const h = { at: t + ms, fn }; timers.push(h); return h; },
+      clearTimer: (h) => { const i = timers.indexOf(h as never); if (i >= 0) timers.splice(i, 1); },
+      onActivate: (p, why) => activated.push(`${p.vault}:${why}`),
+    });
+    gate.start('b', { kind: 'chat' }, { cold: true, nonce: null, moveId: null, coldMs: PHONE_PREPARE_COLD_MS });
+    expect(timers.at(-1)?.at).toBe(PHONE_PREPARE_COLD_MS);
+    expect(PHONE_PREPARE_COLD_MS).toBeGreaterThan(PREPARE_COLD_MS);
+    t = PREPARE_COLD_MS;
+    expect(activated).toEqual([]);
+    gate.dispose();
+  });
+});

@@ -16,6 +16,10 @@ import { isEndless } from './motionClock';
 export const PREPARE_WARM_MS = 300;
 /** B was mounted by this move, or shows another page or item. */
 export const PREPARE_COLD_MS = 1500;
+/** The glass phone's cold bound: its project loads over the tunnel, and the list waits on screen
+ *  meanwhile (the tapped row marked), so a cold B never comes forward on its own first page (a
+ *  Tasks page flashed between a row and its chat at 1.5 s, verify 2026-12-07). */
+export const PHONE_PREPARE_COLD_MS = 6000;
 /** Frames in a row the target must read settled before the commit. */
 export const SETTLED_FRAMES = 2;
 
@@ -102,7 +106,7 @@ export interface RevealGateDeps {
 export interface RevealGate {
   /** Start a prepare of `vault`. A second start for the vault already preparing keeps its id,
    *  its `cold` and its bound; another vault replaces it. */
-  start(vault: string, target: PrepareTarget, opts: { cold: boolean; nonce: number | null; moveId: number | null }): Prepare;
+  start(vault: string, target: PrepareTarget, opts: { cold: boolean; nonce: number | null; moveId: number | null; coldMs?: number }): Prepare;
   /** The queued intent `nonce` of `vault` was taken. */
   consumed(vault: string, nonce: number): void;
   /** One frame's report from the preparing project. */
@@ -177,7 +181,7 @@ export function createRevealGate(deps: RevealGateDeps): RevealGate {
       };
       cur = p;
       frames = 0;
-      arm(p, (cold ? PREPARE_COLD_MS : PREPARE_WARM_MS) - (now - startedAt));
+      arm(p, (cold ? (opts.coldMs ?? PREPARE_COLD_MS) : PREPARE_WARM_MS) - (now - startedAt));
       deps.onChange?.(p);
       return p;
     },

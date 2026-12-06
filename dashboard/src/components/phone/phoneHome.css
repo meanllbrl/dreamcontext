@@ -14,6 +14,31 @@ body[data-phone-glass] .pg-home-host {
   z-index: 35;
   display: flex;
 }
+/* The list stays mounted under an open chat and moves aside instead of going (owner 2026-12-06,
+   his Telegram comparison): a row tap slides it away to the left as the chat comes up, back slides
+   it in again, and a finger from the chat's left edge pulls it along (`--pg-pull`, 0..1,
+   usePhoneEdgeBack.ts). iOS's own sheet curve. */
+body[data-phone-glass='phone'] .pg-home-host {
+  --pg-nav-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  background: var(--color-bg);
+  transition: transform 320ms var(--pg-nav-ease), opacity 320ms var(--pg-nav-ease), visibility 0s linear 0s;
+}
+body[data-phone-glass='phone'] .pg-home-host[data-shown='false'] {
+  transform: translateX(-30%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 320ms var(--pg-nav-ease), opacity 260ms var(--pg-nav-ease), visibility 0s linear 320ms;
+}
+body[data-phone-glass='phone'] .pg-home-host[data-pull] {
+  visibility: visible;
+  transform: translateX(calc(-30% * (1 - var(--pg-pull, 0))));
+  opacity: var(--pg-pull, 0);
+}
+body[data-phone-glass='phone'] .pg-home-host[data-pull='drag'] { transition: none; }
+body[data-phone-glass='phone'] .pg-home-host[data-pull='settle'] {
+  transition: transform 280ms var(--pg-nav-ease), opacity 280ms var(--pg-nav-ease), visibility 0s;
+}
 body[data-phone-glass='tablet'] .pg-home-host {
   position: relative;
   inset: auto;
@@ -43,6 +68,31 @@ body[data-phone-glass] .pg-home-scroll {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
 }
 body[data-phone-glass] .pg-home-pane { animation: pg-fade var(--pg-dur-base) var(--pg-ease); }
+/* The pages (owner 2026-12-06, his Telegram reference): the strip's items side by side in one
+   native scroll-snap row. The finger drags the row itself, iOS settles it on a page with its own
+   momentum; up and down scroll the page under the finger. A page is never rebuilt, so it never
+   fades in. */
+body[data-phone-glass] .pg-pager {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+body[data-phone-glass] .pg-pager::-webkit-scrollbar { display: none; }
+body[data-phone-glass] .pg-pager > .pg-page {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  touch-action: pan-x pan-y;
+}
+body[data-phone-glass] .pg-page > .pg-home-pane { animation: none; }
 @keyframes pg-fade { from { opacity: 0; } to { opacity: 1; } }
 body[data-phone-glass] .pg-pen-gap { width: 44px; height: 44px; flex: none; }
 
@@ -239,6 +289,7 @@ body[data-phone-glass] .pg-shell-notice {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-home-host { transition: none !important; }
   body[data-phone-glass] .pg-home-pane,
   body[data-phone-glass] .pg-skel-c,
   body[data-phone-glass] .pg-skel-b i,

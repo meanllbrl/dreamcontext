@@ -279,7 +279,12 @@ const face = (page) => page.evaluate(() => {
     glass: document.body.dataset.phoneGlass ?? null,
     titlebar: vis(document.querySelector('[data-testid="ns-titlebar"]')),
     bottomBar: [...document.querySelectorAll('[data-testid^="ns-rail-"]')].some(vis),
-    home: vis(document.querySelector('[data-testid="pg-home"]')),
+    // The home stays mounted under an open chat (owner 2026-12-06): on screen = its host shown.
+    home: (() => {
+      const host = document.querySelector('.pg-home-host');
+      return vis(document.querySelector('[data-testid="pg-home"]')) && !!host && host.dataset.shown !== 'false'
+        && getComputedStyle(host).visibility !== 'hidden';
+    })(),
     drawer: vis(document.querySelector('[data-testid="chat-drawer"]')),
     overflow: document.documentElement.scrollWidth - window.innerWidth,
     refused: window.__dcPhoneRefused ?? 0,
@@ -334,6 +339,8 @@ const contrastOf = (page, selectors) => page.evaluate((sels) => {
 
 const DEVICES = (devices) => [
   { name: 'iphone-390', ctx: { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, glass: 'phone', deep: true },
+  // The owner's own iPhone width (his screenshots are 1206 px at 3x): the result shots beside them.
+  { name: 'iphone-402', ctx: { ...devices['iPhone 13'], viewport: { width: 402, height: 874 }, deviceScaleFactor: 3 }, glass: 'phone', nav: true },
   { name: 'iphone-375', ctx: { ...devices['iPhone SE'], viewport: { width: 375, height: 667 } }, glass: 'phone' },
   { name: 'ipad-820', ctx: { viewport: { width: 820, height: 1180 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPad (gen 7)'].userAgent }, glass: 'tablet' },
   { name: 'ipad-1180', ctx: { viewport: { width: 1180, height: 820 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPad (gen 7)'].userAgent }, glass: null },
@@ -412,8 +419,10 @@ try {
     report.check(`${tag}: the glass face is on (${d.glass})`, await until(async () => (await face(page)).glass === d.glass, 15000), JSON.stringify(await face(page)));
     const f0 = await face(page);
     report.check(`${tag}: All chats home, no title bar, no bottom bar`, f0.home && !f0.titlebar && !f0.bottomBar, JSON.stringify(f0));
-    const liveRow = page.locator('[data-testid="pg-list"] .pg-chat-row', { hasText: LIVE_TITLE }).first();
-    report.check(`${tag}: All chats lists the Mac's running chat`, await until(async () => (await liveRow.count()) === 1, 15000));
+    // Every strip item is its own page now (the pager): the row on the page on screen.
+    const liveRow = page.locator('.pg-page:not([aria-hidden]) [data-testid="pg-list"] .pg-chat-row, .pg-home-scroll:not(.pg-page) [data-testid="pg-list"] .pg-chat-row', { hasText: LIVE_TITLE }).first();
+    const liveRows = page.locator('.pg-page:not([aria-hidden]) [data-testid="pg-list"] .pg-chat-row', { hasText: LIVE_TITLE });
+    report.check(`${tag}: All chats lists the Mac's running chat`, await until(async () => (await liveRows.count()) === 1, 15000));
     const chips = await page.locator('.pg-strip .pg-filter-chip-l').allTextContents();
     report.check(`${tag}: the strip names both chosen projects`, chips.some((c) => /proj/i.test(c)) && chips.some((c) => /other/i.test(c)), JSON.stringify(chips));
     report.check(`${tag}: no horizontal overflow (home)`, (await face(page)).overflow <= 1, String((await face(page)).overflow));
@@ -437,6 +446,60 @@ try {
       await shootLooks(page, `${tag}-apps`);
       await page.getByTestId('pg-tab-chats').click();
       await page.waitForTimeout(400);
+    }
+
+    if (d.deep || d.nav) {
+      // The pages (findings 2, 3): one native scroll-snap row, one page per strip item, the chip
+      // following the page; a page is never rebuilt by a switch.
+      await page.evaluate((n) => { window.__dcStep = n; }, 'pager');
+      const pages = await page.locator('[data-testid="pg-pager"] > .pg-page').evaluateAll((els) => els.map((e) => e.dataset.page));
+      report.check(`${tag}: the list is a pager, one page per strip item`, pages.length >= 3 && pages[0] === '*all', JSON.stringify(pages));
+      await page.evaluate(() => { const all = document.querySelector('.pg-page[data-page="*all"]'); if (all) all.dataset.mark = 'kept'; });
+      const otherAt = pages.indexOf('other');
+      await page.evaluate((i) => { const el = document.querySelector('[data-testid="pg-pager"]'); el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' }); }, otherAt);
+      await page.waitForTimeout(140);
+      await page.screenshot({ path: join(SHOTS, `${tag}-pager-mid.png`) });
+      report.check(`${tag}: a sideways page move selects its chip`, await until(async () => (await page.locator('.pg-filter-chip[aria-selected="true"]').getAttribute('data-key')) === 'other', 4000));
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(SHOTS, `${tag}-pager-other.png`) });
+      await page.locator('.pg-filter-chip[data-key="*all"]').click();
+      report.check(`${tag}: a chip tap brings its page`, await until(async () => page.evaluate(() => { const el = document.querySelector('[data-testid="pg-pager"]'); return Math.round(el.scrollLeft / el.clientWidth) === 0; }), 4000));
+      report.check(`${tag}: the page was kept, never rebuilt`, await page.evaluate(() => document.querySelector('.pg-page[data-page="*all"]')?.dataset.mark === 'kept'));
+      await page.waitForTimeout(400);
+
+      // Finding 4: a row in ANOTHER project opens straight on its chat: no "Loading project…" and
+      // no empty Chat page in between (the project is prepared out of sight, the list waits).
+      await page.evaluate((n) => { window.__dcStep = n; }, 'cross-project');
+      await page.locator('.pg-filter-chip[data-key="other"]').click();
+      await page.waitForTimeout(500);
+      await page.evaluate(() => {
+        window.__dcSeen = [];
+        const look = () => {
+          // What the eye sees: the element at three points down the middle of the screen. Under a
+          // shown list it is the list; else it must be the chat surface, never a page or a loader.
+          const host = document.querySelector('.pg-home-host');
+          const homeUp = host && host.dataset.shown !== 'false';
+          if (!homeUp) {
+            for (const y of [0.3, 0.5, 0.7]) {
+              const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight * y);
+              if (!el || el.closest('.pg-home-host, .agent-surface, .pg-shell-notice')) continue;
+              window.__dcSeen.push(`${y}: ${(el.closest('[data-region], .project-instance') ?? el).textContent.trim().slice(0, 80)}`);
+            }
+          }
+          window.__dcSeenRaf = requestAnimationFrame(look);
+        };
+        look();
+      });
+      await page.getByTestId('pg-pen').click();
+      report.check(`${tag}: the pen in another project lands its chat`, await until(async () => (await page.getByTestId('pg-nav-header').filter({ visible: true }).count()) > 0 && !(await face(page)).home, 10000));
+      await page.waitForTimeout(600);
+      const seen = await page.evaluate(() => { cancelAnimationFrame(window.__dcSeenRaf); return window.__dcSeen; });
+      report.check(`${tag}: …with no in-between page on the way`, seen.length === 0, JSON.stringify(seen.slice(0, 3)));
+      const back0 = page.locator('[data-testid="pg-nav-back"]').filter({ visible: true }).first();
+      if (await back0.count()) await back0.click();
+      report.check(`${tag}: back brings the list back`, await until(async () => (await face(page)).home, 6000));
+      await page.locator('.pg-filter-chip[data-key="*all"]').click();
+      await page.waitForTimeout(600);
     }
 
     // A row opens the chat under the glass header.
@@ -486,7 +549,18 @@ try {
     }
 
     await page.evaluate((n) => { window.__dcStep = n; }, 'back');
-    if (d.glass === 'phone') {
+    if (d.glass === 'phone' && d.engine === 'chromium') {
+      // The left-edge back (Telegram's): a finger from the edge pulls the list back.
+      await page.evaluate(async () => {
+        const target = document.querySelector('.project-instance[data-active] .chat-scroll') ?? document.body;
+        const touch = (x) => new Touch({ identifier: 1, target, clientX: x, clientY: 400 });
+        const fire = (type, x) => target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [touch(x)], changedTouches: [touch(x)] }));
+        fire('touchstart', 6);
+        for (let x = 20; x <= 260; x += 30) { fire('touchmove', x); await new Promise((r) => setTimeout(r, 16)); }
+        fire('touchend', 260);
+      });
+      report.check(`${tag}: a drag from the left edge returns to All chats`, await until(async () => (await face(page)).home, 8000), JSON.stringify(await face(page)));
+    } else if (d.glass === 'phone') {
       const back = page.locator('[data-testid="pg-nav-back"]').filter({ visible: true }).first();
       if (await back.count()) await back.click();
       report.check(`${tag}: back returns to All chats`, await until(async () => (await face(page)).home, 8000), JSON.stringify(await face(page)));

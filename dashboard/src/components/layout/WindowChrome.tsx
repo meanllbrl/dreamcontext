@@ -42,6 +42,7 @@ import { PhoneDrawerFoot } from '../handsfree/phone/PhoneDrawerFoot';
 import { PendingSend } from '../handsfree/phone/PendingSend';
 import { phoneGlassAttr, usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { PhoneHome } from '../phone/PhoneHome';
+import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { PhoneNotice } from '../phone/glass/PhoneNotice';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
@@ -57,7 +58,7 @@ import { TitleBar } from './newshell/TitleBar';
 import type { PickerRow } from './newshell/ProjectPicker';
 import { mergeProjectOrder } from './newshell/projectOrder';
 import { ceilingKeep, chill, liveInstanceCount, oldestEvictable } from './instanceCeiling';
-import { createRevealGate, isBareModifier, isMovePress, type Prepare, type PrepareReport, type PrepareTarget, type RevealGate } from '../../lib/revealGate';
+import { createRevealGate, PHONE_PREPARE_COLD_MS, isBareModifier, isMovePress, type Prepare, type PrepareReport, type PrepareTarget, type RevealGate } from '../../lib/revealGate';
 import { ChatDrawer } from './newshell/ChatDrawer';
 import { softMotionOff } from '../../lib/softMotion';
 import { useInstanceHold } from './useInstanceHold';
@@ -1661,8 +1662,9 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const queueDrawerIntent = useCallback(async (vault: string, intent: DrawerIntent | null, onQueued?: (nonce: number) => void,
     opts?: { prepare?: boolean; moveId?: number | null }): Promise<AddTabResult> => {
     // C2: a window move to ANOTHER project prepares it out of sight; inside the project on screen,
-    // and on every device shell, a move lands as before.
-    if (opts?.prepare && newShellRef.current && !deviceShell && vault !== activeRef.current) {
+    // and on the old device shell, a move lands as before. The glass phone prepares too (owner
+    // 2026-12-06: a Super row fell through "Loading project…" and an empty Chat page first).
+    if (opts?.prepare && newShellRef.current && (!deviceShell || glass) && vault !== activeRef.current) {
       const target: PrepareTarget = !intent ? { kind: 'any' }
         : intent.kind === 'page'
           ? (intent.page === 'chat' ? { kind: 'chat' } : { kind: 'page', page: intent.page, id: matchableItem(intent.page, intent.id) })
@@ -1688,7 +1690,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       const showsTarget = !!shown && (target.kind === 'any' ? !shown.chatOpen
         : target.kind === 'chat' ? shown.chatOpen
           : !shown.chatOpen && shown.page === target.page && (!target.id || shown.item?.id === target.id));
-      gate.start(vault, target, { cold: mountedNow || !showsTarget, nonce, moveId: opts.moveId ?? null });
+      gate.start(vault, target, { cold: mountedNow || !showsTarget, nonce, moveId: opts.moveId ?? null, ...(glass ? { coldMs: PHONE_PREPARE_COLD_MS } : {}) });
       return result;
     }
     // Queued BEFORE the project comes forward, in the same commit: it is what the project's first
@@ -1720,7 +1722,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       return next;
     });
     return result;
-  }, [activate, addTab, deviceShell, gate, mountForPrepare]);
+  }, [activate, addTab, deviceShell, glass, gate, mountForPrepare]);
 
   /* ── Navigation B (C1-C3): the window owns back/forward, recent places and last items ── */
 
@@ -1845,7 +1847,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   };
   /** A drawer row (and every other caller of the queue): a chat intent is a move to that
    *  project's Chat, a page intent a move to that page; a rename, close or drag is none. */
-  const trackedIntent = useCallback((vault: string, intent: DrawerIntent | null): Promise<AddTabResult> => {
+  const trackedIntent = useCallback((vault: string, intent: DrawerIntent | null, opts?: { prepare?: boolean }): Promise<AddTabResult> => {
     if (!intent) return queueDrawerIntent(vault, null);
     const target: MoveTarget | null = intent.kind === 'page'
       ? (intent.page === 'chat' ? targetOf({ vault, kind: 'chat' }) : targetOf({ vault, kind: 'page', page: intent.page, id: intent.id ?? null, label: null }))
@@ -1858,7 +1860,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     const id = recorder.move(target);
     // A row of the project a move is landing in (the accordion shows its rows at once): the press
     // retargets that prepare, so the project still comes forward whole, on the row's place.
-    const prepare = vault !== activeRef.current && gate.current()?.vault === vault;
+    const prepare = vault !== activeRef.current && (!!opts?.prepare || gate.current()?.vault === vault);
     return queueDrawerIntent(vault, intent, undefined, prepare ? { prepare: true, moveId: id } : undefined)
       .then((r) => { settleMove(id, vault, r); return r; });
   }, [recorder, queueDrawerIntent, settleMove, stampInput, gate]);
@@ -1905,8 +1907,14 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   /** The glass home's intents: the same queue the drawer uses; on a phone a pick lands the chat
    *  and the home steps away (a row's Close keeps it). */
   const phoneIntent = useCallback((vault: string, intent: DrawerIntent) => {
-    void trackedIntent(vault, intent);
-    if (!homeDocked && intent.kind !== 'close-chat') closeOverlay();
+    if (intent.kind === 'close-chat') { void trackedIntent(vault, intent); return; }
+    // Another project is prepared out of sight and comes forward whole, on the chat (owner
+    // 2026-12-06: "Super agent'ı seçiyorum super agent'ı direkt yüklemesi gerekirken bu tip bir ara
+    // ekrana düşüyor"). The home stays until then: the project change closes it (the flip above),
+    // a refused move leaves it with its notice. In the project on screen the chat is there at once.
+    const elsewhere = vault !== activeRef.current;
+    void trackedIntent(vault, intent, { prepare: elsewhere });
+    if (!homeDocked && !elsewhere) closeOverlay();
   }, [trackedIntent, homeDocked, closeOverlay]);
   /** Members' names from the mounted projects' rosters, for the phone's member rows. */
   const memberNames = useMemo(() => {
@@ -1932,6 +1940,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, [isMobile]);
   // An upright tablet has no way back to take: its home stays beside the chat.
   const backMarkOn = isMobile && activeOnChat && !drawerVisible && !historyOpen && !homeDocked;
+  // The glass home: on screen beside the chat (upright tablet) or over it (phone, when opened).
+  const homeShown = glass && (homeDocked || drawerVisible);
+  const homeHostRef = useRef<HTMLDivElement>(null);
+  // From the chat, a finger from the left edge pulls the list back (usePhoneEdgeBack.ts); the step
+  // back is the same history step the iPhone's own back takes, so the mark below unwinds as ever.
+  usePhoneEdgeBack({ enabled: glass && phoneLayout === 'phone' && backMarkOn, hostRef: homeHostRef, onBack: () => window.history.back() });
   useEffect(() => {
     if (!backMarkOn) return undefined;
     const mark = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -2177,9 +2191,13 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             {/* The local new shell has no rail: its pages are the title bar's tabs (tek-kenar C7). */}
             {/* The glass face has no rail and no bottom bar: its tab bar is the home's (D2). */}
             {deviceShell && !glass && <div className="ns-rail-slot" ref={setRailSlot} />}
-            {glass && (homeDocked || drawerVisible) && (
-              <div className="pg-home-host" data-layout={phoneLayout}>
+            {/* Kept mounted under the chat (Telegram keeps its list): pages, scroll and pictures stay,
+                and it slides away and back instead of being rebuilt on every back. */}
+            {glass && (
+              <div className="pg-home-host" data-layout={phoneLayout} data-shown={homeShown ? 'true' : 'false'}
+                ref={homeHostRef} inert={!homeShown || undefined} aria-hidden={!homeShown || undefined}>
                 <PhoneHome
+                  shown={homeShown}
                   chats={deviceChats}
                   live={liveChats}
                   projects={projectOrder.length ? projectOrder : (activeVault ? [activeVault] : [])}

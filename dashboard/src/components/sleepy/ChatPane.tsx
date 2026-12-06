@@ -2536,8 +2536,10 @@ export function ChatPane({
     // Pictures the Super Agent opened on the Mac's stage, as the phone sees them: a strip. A remote
     // computer draws that stage itself, live, so a strip there only repeats it and goes stale
     // (owner 2026-10-29: "On the Mac's stage now" under pictures long gone from the stage).
+    // The glass phone has the Stage itself, one tap under the header (owner 2026-12-06: "bu tip
+    // bir sunuma gerek yok artık telefonda zaten stage'e erişebiliyoruz"): no strip there either.
     if (item.kind === 'user' && item.stageMedia) {
-      if (remoteDesktop) return null;
+      if (remoteDesktop || glass) return null;
       return <StageMediaStrip key={item.id} items={item.stageMedia} snapshot={item.stageSnapshot ? item.ts : undefined} onOpenFile={handleOpenFile} />;
     }
     // The owner's answer to a question card in the super chat: the card's receipt, never a bubble.
@@ -3121,7 +3123,9 @@ export function ChatPane({
   // result and the next block. Without this the pane looks idle while it is working.
   const working = !ended && session.busy
     && !turnHasVisibleProgress(conv.items, conv.pending.length, !superView);
-  const isEmpty = !working
+  // A resumed chat whose transcript is still on its way is not empty: "Say something to start"
+  // flashed before every reopened chat's history (owner 2026-12-06, the Super row on the phone).
+  const isEmpty = !working && !conv.historyPending
     && conv.history.length === 0 && conv.items.length === 0 && conv.pending.length === 0
     // A line's filter showing what was said before a handoff is not an empty chat (ajanda-baglar).
     && viewHistory.length === 0

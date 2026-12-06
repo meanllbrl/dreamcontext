@@ -451,7 +451,11 @@ body[data-phone-glass] .pg-chat-row {
   font-family: var(--font-family-text);
   cursor: pointer;
   box-sizing: border-box;
-  touch-action: pan-y;
+  /* Both directions stay the browser's: up and down scroll the page, sideways is the pager. */
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   transition: transform var(--pg-dur-fast) var(--pg-ease);
 }
 body[data-phone-glass] .pg-chat-row:active { background: var(--pg-glass-sel); }
