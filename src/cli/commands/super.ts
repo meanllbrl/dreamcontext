@@ -114,15 +114,29 @@ export function callSuper(verb: string, body: Record<string, unknown>, env: Node
   });
 }
 
+/**
+ * The verbs that put cards in front of the owner. Their answer is printed on ONE line: the chat
+ * reads the turn's own tool output to draw a chip under the answer (dashboard turnCards.ts), and
+ * the answer says whether the card is on his screen. A Super that pipes it through `grep`,
+ * `head` or `tail` (field 2026-12-06: `| grep -E '"state"|note|error|queued|container'` kept
+ * only `"container": {`) then keeps the whole answer or none of it, never a fragment.
+ */
+export const ONE_LINE_VERBS: ReadonlySet<string> = new Set(['open', 'present', 'half', 'ask', 'queue-ask']);
+
+/** A successful answer as printed: one line for the verbs that show cards, else indented. */
+export function formatResult(verb: string | undefined, result: unknown): string {
+  return verb && ONE_LINE_VERBS.has(verb) ? JSON.stringify(result) : JSON.stringify(result, null, 2);
+}
+
 /** JSON is the contract. A refusal exits 1 with the reason on stderr. */
-function print(r: CallResult): void {
+function print(r: CallResult, verb?: string): void {
   if (r.status >= 400 || r.status === 0 || r.body.ok === false) {
     process.stderr.write(`${JSON.stringify(r.body, null, 2)}\n`);
     process.exitCode = 1;
     return;
   }
   const result = (r.body.result ?? r.body) as Record<string, unknown>;
-  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  process.stdout.write(`${formatResult(verb, result)}\n`);
   // The child runs but has no card: said on stderr too, so it cannot pass unseen. Exit 0: the
   // verb itself worked, and a retry would start the job twice.
   if (result && result.card === 'not_opened') {
@@ -147,7 +161,7 @@ function briefCallResult(r: CallResult): CallResult {
   return { ...r, body: { ...r.body, result: briefState(result) } };
 }
 
-const run = (verb: string, body: Record<string, unknown>) => callSuper(verb, body).then(print);
+const run = (verb: string, body: Record<string, unknown>) => callSuper(verb, body).then((r) => print(r, verb));
 
 /**
  * Is the picture about to open a `whiteboard render` layout check? Read from the file's own

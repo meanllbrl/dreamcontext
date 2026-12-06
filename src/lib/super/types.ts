@@ -571,6 +571,27 @@ export function presentCards(
   return counter(item, true);
 }
 
+/**
+ * Put these cards in the presentation queue WITHOUT showing them, whatever is on screen: a page
+ * the Super opened that could not take his panel (his chat or picture stays side by side, a
+ * presentation is on) waits there as its own tab with a dot, one click opens it (owner
+ * 2026-12-06: "rapor açık diyor ama benim önceden açtığım rapor var hala"). The same cards
+ * already waiting keep their item. Mutates `s`.
+ */
+export function queueCards(
+  s: Pick<SuperState, 'view' | 'presentQueue'>, ids: readonly string[], now: number = Date.now(),
+): PresentResult {
+  const q: PresentQueue = s.presentQueue ?? (s.presentQueue = { items: [], seen: 0, seq: 0 });
+  let item = q.items.find((x) => sameCardSet(x.cards, ids));
+  if (!item) {
+    q.seq += 1;
+    item = { id: `pq${q.seq}`, cards: [...ids], at: now };
+    q.items.push(item);
+  }
+  const ahead = s.view.mode === 'present' && !headShowing(s) ? 1 : 0;
+  return { kept: false, shown: false, at: q.seen + ahead + q.items.indexOf(item) + 1, of: q.seen + ahead + q.items.length };
+}
+
 /** The owner's queue gestures: `next`, `leave`, `resume`, `drop` (a waiting tab's ✕), `show` (a
  *  waiting presentation's tab clicked: it opens now, ahead of the others) and `clear` (Close all,
  *  Close others: every item not on screen leaves). */
@@ -640,7 +661,11 @@ export function passOwnerShown(s: Pick<SuperState, 'view' | 'presentQueue'>): bo
   const q = s.presentQueue;
   const v = s.view;
   // The owner's raw view can be malformed (null, a string): the store floats it afterwards.
-  const shown = v && typeof v === 'object' && v.mode === 'present' && v.by === 'owner' ? v.cards ?? [] : [];
+  // A page he put side by side himself (its chip, his press) passes its waiting tab too
+  // (queueCards): never a second tab of the same page (owner 2026-12-06).
+  const shown = v && typeof v === 'object' && v.by === 'owner'
+    ? v.mode === 'present' ? v.cards ?? [] : v.mode === 'half' && typeof v.card === 'string' ? [v.card] : []
+    : [];
   if (!q || !shown.length) return false;
   const onScreen = headShowing(s) ? q.items[0] : undefined;
   const gone = q.items.filter((x) => x !== onScreen && sameCardSet(x.cards, shown));
