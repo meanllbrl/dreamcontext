@@ -16,19 +16,19 @@ describe('copy then paste in another composer', () => {
   it('plain text is readable (no invisible token characters) and the payload carries the refs', () => {
     const a = about();
     const draft = `see ${refToken(a)} now`;
-    const out = copyPayload(draft, 0, draft.length, [a], 'k')!;
+    const out = copyPayload(draft, 0, draft.length, [a])!;
     expect(out.plain).toBe('see ● Windows tests now');
     expect(out.plain).not.toMatch(/[⁨⁩⁡-⁤]/);
-    expect(JSON.parse(out.data).refs[0].text).toBe(a.text);
+    expect(JSON.parse(out.stash).refs[0].text).toBe(a.text);
   });
 
   it('another conversation stages the chips again under new ids, tokens rewritten', () => {
     const a = about();
     const p = img();
     const draft = `${refToken(a)} and ${refToken(p)}`;
-    const out = copyPayload(draft, 0, draft.length, [a, p], 'k')!;
-    expect(JSON.parse(out.data).refs[1].url).toBeUndefined(); // a blob: preview does not travel
-    const got = adoptCopied(out.data, [], nextAttachmentId, 'k')!;
+    const out = copyPayload(draft, 0, draft.length, [a, p])!;
+    expect(JSON.parse(out.stash).refs[1].url).toBeUndefined(); // a blob: preview does not travel
+    const got = adoptCopied(out.stash, [], nextAttachmentId)!;
     expect(got.adopted).toHaveLength(2);
     expect(got.adopted.map((x) => x.id)).not.toContain(a.id);
     const ids = parseRefTokens(got.text).map((t) => t.id);
@@ -41,30 +41,33 @@ describe('copy then paste in another composer', () => {
 
   it('a chip this conversation already knows is left to the existing paste rules', () => {
     const a = about();
-    const out = copyPayload(refToken(a), 0, refToken(a).length, [a], 'k')!;
-    const got = adoptCopied(out.data, [a], nextAttachmentId, 'k')!;
+    const out = copyPayload(refToken(a), 0, refToken(a).length, [a])!;
+    const got = adoptCopied(out.stash, [a], nextAttachmentId)!;
     expect(got.adopted).toHaveLength(0);
     expect(got.text).toBe(refToken(a));
   });
 
   it('a picture whose bytes never landed is not adopted', () => {
     const p: Attachment = { id: nextAttachmentId(), kind: 'image', name: 'x.png', inline: true, uploading: true };
-    const out = copyPayload(refToken(p), 0, refToken(p).length, [p], 'k')!;
-    expect(adoptCopied(out.data, [], nextAttachmentId, 'k')!.adopted).toHaveLength(0);
+    const out = copyPayload(refToken(p), 0, refToken(p).length, [p])!;
+    expect(adoptCopied(out.stash, [], nextAttachmentId)!.adopted).toHaveLength(0);
   });
 
-  it('a payload from another key (any page can write this type) is refused', () => {
+  it('adoption works under a different window nonce (tid, not the local id math)', () => {
     const a = about();
-    const out = copyPayload(refToken(a), 0, refToken(a).length, [a], 'other')!;
-    expect(adoptCopied(out.data, [], nextAttachmentId, 'k')).toBeNull();
+    const out = copyPayload(refToken(a), 0, refToken(a).length, [a])!;
+    const st = JSON.parse(out.stash);
+    expect(st.refs[0].tid).toBe(refTokenId(a));
+    st.refs[0].tid = refTokenId(a); st.refs[0].id = 'att-999'; // the receiver's own id math would miss this
+    expect(adoptCopied(JSON.stringify(st), [], nextAttachmentId)!.adopted).toHaveLength(1);
   });
 
   it('a picture carries its path in the plain words', () => {
     const p = img();
-    expect(copyPayload(refToken(p), 0, refToken(p).length, [p], 'k')!.plain).toBe('🖼 shot.png (/tmp/shot.png)');
+    expect(copyPayload(refToken(p), 0, refToken(p).length, [p])!.plain).toBe('🖼 shot.png (/tmp/shot.png)');
   });
 
   it('garbage is not a payload', () => {
-    expect(adoptCopied('nope', [], nextAttachmentId, 'k')).toBeNull();
+    expect(adoptCopied('nope', [], nextAttachmentId)).toBeNull();
   });
 });

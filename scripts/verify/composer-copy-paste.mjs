@@ -317,7 +317,7 @@ async function main() {
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }, [{ rawPlain: clip.rawPlain ?? '', custom: clip.custom }, types]);
     // The old plain text was the raw selection: reconstruct it from the custom payload.
-    clip.rawPlain = JSON.parse(clip.custom).raw;
+    clip.rawPlain = JSON.parse(await page.evaluate(() => localStorage.getItem('dreamcontext-clip'))).raw;
     await paste(false);
     await page.waitForTimeout(800);
     const SUPER_SCOPE = '[data-super-slot="centre"]';

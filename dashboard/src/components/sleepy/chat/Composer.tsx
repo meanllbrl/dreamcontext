@@ -69,7 +69,7 @@ import {
 import { noteThreadSend, withThreadAbout } from '../super/superThreadFilter';
 import {
   GLYPH_IMAGE, deleteTokenAt, draftFromMessage, insertTakeAt, insertTokenAt, isChatReply, isMediaRef, isTokenRef, parseRefTokens, reconcileRefs, refLabel, refToken,
-  refTokenId, sanitizePaste, copyPayload, adoptCopied, COMPOSER_CLIP_TYPE, clipKey, snapSelection, stripTokens, tokensOnly,
+  refTokenId, sanitizePaste, copyPayload, adoptCopied, COMPOSER_CLIP_TYPE, stashCopy, readStash, snapSelection, stripTokens, tokensOnly,
 } from './composerRefs';
 import { MIRROR_TAIL, syncMirror } from './composerMirror';
 import { useOpenBoardRef } from './useOpenBoardRef';
@@ -1071,8 +1071,9 @@ export function Composer({
     const b = ta.selectionEnd ?? a;
     if (a === b) return;
     const sc = readScratch(convId);
-    const out = copyPayload(ta.value, a, b, [...sc.attachments, ...(sc.recent ?? [])], clipKey());
+    const out = copyPayload(ta.value, a, b, [...sc.attachments, ...(sc.recent ?? [])]);
     if (!out) return;
+    stashCopy(out.stash);
     e.preventDefault();
     e.clipboardData.setData('text/plain', out.plain);
     e.clipboardData.setData(COMPOSER_CLIP_TYPE, out.data);
@@ -1091,8 +1092,9 @@ export function Composer({
     let carried: Attachment[] = [];
     const scNow = readScratch(convId);
     const clip = e.clipboardData.getData(COMPOSER_CLIP_TYPE);
-    if (clip) {
-      const got = adoptCopied(clip, [...scNow.attachments, ...(scNow.recent ?? [])], nextAttachmentId, clipKey());
+    const stash = clip ? readStash(clip) : null;
+    if (stash) {
+      const got = adoptCopied(stash, [...scNow.attachments, ...(scNow.recent ?? [])], nextAttachmentId);
       if (got) {
         pasted = got.text;
         carried = got.adopted.map((a) => (a.kind === 'image' && a.path ? { ...a, url: agentFileUrl(vault, a.path, { raw: true }) } : a));

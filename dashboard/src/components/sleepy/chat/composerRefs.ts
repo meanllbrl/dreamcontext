@@ -658,13 +658,17 @@ const pick = (src: Attachment): Attachment => {
   return out as unknown as Attachment;
 };
 
-/** A random key per install (this origin's storage), written into every copy and checked on paste. */
-export function clipKey(): string {
+const STASH = 'dreamcontext-clip';
+/** The copy's content stays in THIS origin's storage; the clipboard carries only its one-time id. A
+ *  page of another origin can write the clipboard type but never this storage, so no chip is forged. */
+export function stashCopy(stash: string): void { try { localStorage.setItem(STASH, stash); } catch { /* storage refused: the plain words still travel */ } }
+/** The stash a clipboard payload names, or null (another origin's, an old one, none). */
+export function readStash(data: string): string | null {
   try {
-    let k = localStorage.getItem('dreamcontext-clip-key');
-    if (!k) { k = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); localStorage.setItem('dreamcontext-clip-key', k); }
-    return k;
-  } catch { return ''; }
+    const id = (JSON.parse(data) as { id?: unknown })?.id;
+    const st = localStorage.getItem(STASH);
+    return typeof id === 'string' && st && (JSON.parse(st) as { id?: unknown }).id === id ? st : null;
+  } catch { return null; }
 }
 
 /** The clipboard type only a dreamcontext composer reads. */
@@ -673,8 +677,8 @@ export const COMPOSER_CLIP_TYPE = 'application/x-dreamcontext-composer';
 /** What a copy of `[start, end)` puts on the clipboard; null when the range holds no chip (the
  *  browser's own copy is then right). */
 export function copyPayload(
-  draft: string, start: number, end: number, known: readonly Attachment[], key = '',
-): { plain: string; data: string } | null {
+  draft: string, start: number, end: number, known: readonly Attachment[],
+): { plain: string; data: string; stash: string } | null {
   const raw = draft.slice(start, end);
   const spans = parseRefTokens(raw);
   if (!spans.length) return null;
@@ -693,8 +697,10 @@ export function copyPayload(
   }
   plain += stripStray(raw.slice(pos));
   // A blob: preview dies with its conversation; the path is what a paste draws from.
-  const clean = refs.map(({ url, uploading, pending, flash, ...rest }) => ({ ...rest, ...(url && !url.startsWith('blob:') ? { url } : {}) }));
-  return { plain, data: JSON.stringify({ v: 1, key, raw, refs: clean }) };
+  // `tid`: the token id as THIS window wrote it (the id's nonce differs per window).
+  const clean = refs.map(({ url, uploading, pending, flash, ...rest }) => ({ ...rest, tid: refTokenId(rest), ...(url && !url.startsWith('blob:') ? { url } : {}) }));
+  const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return { plain, data: JSON.stringify({ v: 2, id }), stash: JSON.stringify({ v: 2, id, raw, refs: clean }) };
 }
 
 /**
@@ -704,18 +710,17 @@ export function copyPayload(
  * landed) is left as it is: it reads as a "not attached" chip. Null: not a payload.
  */
 export function adoptCopied(
-  data: string, known: readonly Attachment[], mint: () => string, key = '',
+  data: string, known: readonly Attachment[], mint: () => string,
 ): { text: string; adopted: Attachment[] } | null {
-  let p: { v?: number; key?: unknown; raw?: unknown; refs?: unknown };
+  // `data` is the stash (`readStash`), never the clipboard's own bytes.
+  let p: { v?: number; raw?: unknown; refs?: unknown };
   try { p = JSON.parse(data); } catch { return null; }
-  // Only a copy made by a composer of this install (its key): any page can write this clipboard
-  // type, and a forged chip would carry its own hidden text to the agent.
-  if (!key || p?.v !== 1 || p.key !== key || typeof p.raw !== 'string' || !Array.isArray(p.refs)) return null;
+  if (p?.v !== 2 || typeof p.raw !== 'string' || !Array.isArray(p.refs)) return null;
   const raw = p.raw;
   const have = new Set(known.filter(isTokenRef).map(refTokenId));
   const srcById = new Map<string, Attachment>();
-  for (const r of p.refs as Attachment[]) {
-    if (r && typeof r.id === 'string' && COPY_KINDS.includes(r.kind)) srcById.set(refTokenId(r), r);
+  for (const r of p.refs as Array<Attachment & { tid?: string }>) {
+    if (r && typeof r.tid === 'string' && COPY_KINDS.includes(r.kind)) srcById.set(r.tid, r);
   }
   const adopted: Attachment[] = [];
   const made = new Map<string, Attachment>();
