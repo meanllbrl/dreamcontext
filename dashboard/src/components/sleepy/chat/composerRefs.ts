@@ -640,3 +640,106 @@ function cardChipsIn(
   }
   return { draft: draft + text.slice(pos), refs };
 }
+
+// ── Copy and cut between composers ──────────────────────────────────────────────────────
+// A chip is an invisible token in the text; WHAT it is (path, block, kind) lives in the
+// conversation's scratch store. A plain-text copy carried only the token, which no other
+// conversation can read: it came back as words, or as a "not attached" chip. So a copy that
+// holds chips also writes this MIME type (the selected text plus the refs behind its tokens),
+// and a paste in another composer stages them again. `text/plain` stays readable for anywhere
+// else (Notes, Slack): the chips as their glyph and name, never invisible characters.
+
+const COPY_KINDS: readonly string[] = ['image', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+const COPY_FIELDS = ['kind', 'name', 'url', 'path', 'text', 'size', 'note', 'inline', 'chip', 'cardKind'] as const;
+/** Only the fields a chip is made of, whatever else the payload held. */
+const pick = (src: Attachment): Attachment => {
+  const out: Record<string, unknown> = {};
+  for (const f of COPY_FIELDS) if (src[f] !== undefined) out[f] = src[f];
+  return out as unknown as Attachment;
+};
+
+const STASH = 'dreamcontext-clip';
+/** The copy's content stays in THIS origin's storage; the clipboard carries only its one-time id. A
+ *  page of another origin can write the clipboard type but never this storage, so no chip is forged. */
+export function stashCopy(stash: string): void { try { localStorage.setItem(STASH, stash); } catch { /* storage refused: the plain words still travel */ } }
+/** The stash a clipboard payload names, or null (another origin's, an old one, none). */
+export function readStash(data: string): string | null {
+  try {
+    const id = (JSON.parse(data) as { id?: unknown })?.id;
+    const st = localStorage.getItem(STASH);
+    return typeof id === 'string' && st && (JSON.parse(st) as { id?: unknown }).id === id ? st : null;
+  } catch { return null; }
+}
+
+/** The clipboard type only a dreamcontext composer reads. */
+export const COMPOSER_CLIP_TYPE = 'application/x-dreamcontext-composer';
+
+/** What a copy of `[start, end)` puts on the clipboard; null when the range holds no chip (the
+ *  browser's own copy is then right). */
+export function copyPayload(
+  draft: string, start: number, end: number, known: readonly Attachment[],
+): { plain: string; data: string; stash: string } | null {
+  const raw = draft.slice(start, end);
+  const spans = parseRefTokens(raw);
+  if (!spans.length) return null;
+  const byId = new Map(known.filter(isTokenRef).map((a) => [refTokenId(a), a] as const));
+  const refs: Attachment[] = [];
+  let plain = '';
+  let pos = 0;
+  for (const t of spans) {
+    plain += stripStray(raw.slice(pos, t.start));
+    const att = byId.get(t.id);
+    // A picture or file carries its path in the words too: where the dreamcontext type cannot be
+    // read (another origin, another app), the agent still reaches the file.
+    plain += att ? `${t.glyph === GLYPH_IMAGE ? '🖼' : t.glyph} ${(att.name || t.label).replace(/\s+/g, ' ')}${att.path && att.kind !== 'about' ? ` (${att.path})` : ''}` : asText(t);
+    if (att && !refs.includes(att)) refs.push(att);
+    pos = t.end;
+  }
+  plain += stripStray(raw.slice(pos));
+  // A blob: preview dies with its conversation; the path is what a paste draws from.
+  // `tid`: the token id as THIS window wrote it (the id's nonce differs per window).
+  const clean = refs.map(({ url, uploading, pending, flash, ...rest }) => ({ ...rest, tid: refTokenId(rest), ...(url && !url.startsWith('blob:') ? { url } : {}) }));
+  const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return { plain, data: JSON.stringify({ v: 2, id }), stash: JSON.stringify({ v: 2, id, raw, refs: clean }) };
+}
+
+/**
+ * A copied payload read in THIS conversation: every token this conversation does not know (staged
+ * or in `recent`) gets a new attachment under a new id, its token rewritten to match, so the paste
+ * path takes it like a chip that was cut here. A picture or file with no path (its bytes never
+ * landed) is left as it is: it reads as a "not attached" chip. Null: not a payload.
+ */
+export function adoptCopied(
+  data: string, known: readonly Attachment[], mint: () => string,
+): { text: string; adopted: Attachment[] } | null {
+  // `data` is the stash (`readStash`), never the clipboard's own bytes.
+  let p: { v?: number; raw?: unknown; refs?: unknown };
+  try { p = JSON.parse(data); } catch { return null; }
+  if (p?.v !== 2 || typeof p.raw !== 'string' || !Array.isArray(p.refs)) return null;
+  const raw = p.raw;
+  const have = new Set(known.filter(isTokenRef).map(refTokenId));
+  const srcById = new Map<string, Attachment>();
+  for (const r of p.refs as Array<Attachment & { tid?: string }>) {
+    if (r && typeof r.tid === 'string' && COPY_KINDS.includes(r.kind)) srcById.set(r.tid, r);
+  }
+  const adopted: Attachment[] = [];
+  const made = new Map<string, Attachment>();
+  let text = '';
+  let pos = 0;
+  for (const t of parseRefTokens(raw)) {
+    text += raw.slice(pos, t.start);
+    pos = t.end;
+    const src = srcById.get(t.id);
+    const usable = src && !have.has(t.id) && (src.kind === 'about' || src.kind === 'card' || !!src.path || !!src.text);
+    if (!usable) { text += raw.slice(t.start, t.end); continue; }
+    let att = made.get(t.id);
+    if (!att) {
+      att = { ...pick(src), id: mint(), inline: src.kind === 'about' ? src.inline : true, pending: false, chip: t.label };
+      made.set(t.id, att);
+      adopted.push(att);
+    }
+    text += refToken(att);
+  }
+  text += raw.slice(pos);
+  return { text, adopted };
+}

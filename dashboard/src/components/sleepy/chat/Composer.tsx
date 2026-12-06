@@ -69,7 +69,7 @@ import {
 import { noteThreadSend, withThreadAbout } from '../super/superThreadFilter';
 import {
   GLYPH_IMAGE, deleteTokenAt, draftFromMessage, insertTakeAt, insertTokenAt, isChatReply, isMediaRef, isTokenRef, parseRefTokens, reconcileRefs, refLabel, refToken,
-  refTokenId, sanitizePaste, snapSelection, stripTokens, tokensOnly,
+  refTokenId, sanitizePaste, copyPayload, adoptCopied, COMPOSER_CLIP_TYPE, stashCopy, readStash, snapSelection, stripTokens, tokensOnly,
 } from './composerRefs';
 import { MIRROR_TAIL, syncMirror } from './composerMirror';
 import { useOpenBoardRef } from './useOpenBoardRef';
@@ -1062,6 +1062,23 @@ export function Composer({
   // CONVERSATION id, so a mode switch mid-upload still lands the path on the right chip in
   // the pane that replaced this one. Any clipboard FILE is taken, not only an image MIME: a file
   // copied in Explorer/Finder pastes as one, and its bytes are what the agent needs.
+  // Copy or cut with a chip in the selection: the readable words go to text/plain (any other app),
+  // the chips themselves to the dreamcontext type (any other composer). Without a chip the browser's
+  // own copy stands. A cut then deletes through the browser's own edit, so the field reads it as typing.
+  const onCopyChips = (e: React.ClipboardEvent<HTMLTextAreaElement>, cut: boolean) => {
+    const ta = e.currentTarget;
+    const a = ta.selectionStart ?? 0;
+    const b = ta.selectionEnd ?? a;
+    if (a === b) return;
+    const sc = readScratch(convId);
+    const out = copyPayload(ta.value, a, b, [...sc.attachments, ...(sc.recent ?? [])]);
+    if (!out) return;
+    stashCopy(out.stash);
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', out.plain);
+    e.clipboardData.setData(COMPOSER_CLIP_TYPE, out.data);
+    if (cut) document.execCommand('delete');
+  };
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -1069,7 +1086,20 @@ export function Composer({
     // already in the box comes back with its reference (moving a chip = cut + paste); any other
     // token becomes text, and a copy of a chip already here flashes that one.
     // A normal chat only has picture chips: there, a paste is read for chips only when it holds one.
-    const pasted = e.clipboardData.getData('text/plain');
+    let pasted = e.clipboardData.getData('text/plain');
+    // Copied from another dreamcontext composer: its chips come with their refs, staged here under
+    // new ids (the copy side is `onCopyChips`); the rest of the paste is the same path.
+    let carried: Attachment[] = [];
+    const scNow = readScratch(convId);
+    const clip = e.clipboardData.getData(COMPOSER_CLIP_TYPE);
+    const stash = clip ? readStash(clip) : null;
+    if (stash) {
+      const got = adoptCopied(stash, [...scNow.attachments, ...(scNow.recent ?? [])], nextAttachmentId);
+      if (got) {
+        pasted = got.text;
+        carried = got.adopted.map((a) => (a.kind === 'image' && a.path ? { ...a, url: agentFileUrl(vault, a.path, { raw: true }) } : a));
+      }
+    }
     const tokenish = superView ? /[\u2068\u2069\u2061-\u2064]/.test(pasted) : parseRefTokens(pasted).length > 0;
     if (pasted && tokenish && !Array.from(items).some((it) => it.kind === 'file')) {
       e.preventDefault();
@@ -1077,7 +1107,7 @@ export function Composer({
       const s0 = ta.selectionStart ?? ta.value.length;
       const s1 = ta.selectionEnd ?? s0;
       const sc = readScratch(convId);
-      const r = sanitizePaste(pasted, { draft: ta.value, selStart: s0, selEnd: s1, staged: sc.attachments, recent: sc.recent ?? [], mint: nextAttachmentId });
+      const r = sanitizePaste(pasted, { draft: ta.value, selStart: s0, selEnd: s1, staged: sc.attachments, recent: [...(sc.recent ?? []), ...carried], mint: nextAttachmentId });
       restoreRefs(convId, r.restore);
       if (r.lost.length) addAttachments(convId, r.lost);
       const joined = ta.value.slice(0, s0) + r.text + ta.value.slice(s1);
@@ -2818,6 +2848,8 @@ export function Composer({
             onMouseLeave={picPeek.hide}
             aria-describedby={srRefs.length ? srListId : undefined}
             onPaste={onPaste}
+            onCopy={(e) => onCopyChips(e, false)}
+            onCut={(e) => onCopyChips(e, true)}
             onKeyDown={(e) => {
               picPeek.hide();
               // The `@` arm sits FIRST and returns: the two menus are mutually exclusive by
