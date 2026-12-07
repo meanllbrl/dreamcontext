@@ -36,6 +36,10 @@ export interface HomeInput {
   /** The chosen projects, in their order. */
   projects: readonly string[];
   live: LiveChatsWire | undefined;
+  /** A conversation that is a Super's (an AI Team member's, or one this phone opened as a Super
+   *  mirror): a tab holding it is that Super's chat, never one of the owner's rows. Main's own
+   *  Super is known from its row; a member's chat is its member row. */
+  superHeld?: (conversationId: string) => boolean;
 }
 
 /** Every row of every chosen project, in section order (waiting → working → idle);
@@ -54,7 +58,8 @@ export function homeRows(i: HomeInput): HomeRow[] {
       });
     }
     const theirs = new Set(superRow ? [superRow.conversationId, ...superRow.runningIds] : []);
-    const held = (t: StackTab) => theirs.has(t.claudeId ?? '') || (!!t.altClaudeId && theirs.has(t.altClaudeId));
+    const isSuper = (id: string | undefined) => !!id && (theirs.has(id) || !!i.superHeld?.(id));
+    const held = (t: StackTab) => isSuper(t.claudeId) || isSuper(t.altClaudeId);
     const tabs = (vault === i.vault ? i.tabs : (i.otherTabs?.[vault] ?? [])).filter((t) => !held(t));
     for (const r of openRows({ tabs, live: chats, draining, vault })) {
       rows.push({

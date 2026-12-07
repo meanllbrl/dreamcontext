@@ -1025,6 +1025,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   /** Member Super sessions the phone opened as a mirror, to the member's slug: the "taken back"
    *  cleanup spares them, and the tab names the member (head, placeholder), never main. */
   const memberMirrorsRef = useRef<Map<string, string>>(new Map());
+  /** Member mirrors opened at the tap whose wake has not answered yet (never swept meanwhile). */
+  const wakingMirrorsRef = useRef<Set<string>>(new Set());
   /** Why the member on the stage could not be opened (its approval card, off, gone), or null. */
   const [memberRefusal, setMemberRefusal] = useState<{ slug: string; refusal: MemberRefusal } | null>(null);
   // A refused member's own record as it stands (an off member keeps one): its cards' layout only.
@@ -3003,7 +3005,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // The Super Agent's conversation is never reopened as a tab: the hand-over button is its
     // only way in (plan-r7 D1, D9).
     if (past.id === superStateRef.current?.session) return;
-    const existing = sessionList.find((m) => m.claudeId === past.id);
+    // Decided on the tab list as it is NOW, never the one of the render that made this callback:
+    // a caller that awaits (the phone's member wake, up to 18 s) and drops a tab first would
+    // otherwise find the tab it just dropped, focus a dead id and open nothing.
+    const existing = sessionListRef.current.find((m) => m.claudeId === past.id);
     if (existing) {
       // Open in another chat window: that window comes forward (D8). A new resume below lands
       // in the window on screen.
@@ -3028,21 +3033,22 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // once, and clipping it would also overwrite the stored name with its stub; a first prompt
     // is clipped. Either falls outside DEFAULT_TAB_TITLE_RE, so auto-titling leaves it alone.
     const title = !past.named && past.title.length > 34 ? `${past.title.slice(0, 33).trimEnd()}…` : past.title;
-    setSessionList((prev) => [...prev, {
-      id: s.id, title: title || titleFor(s), kind: s.kind, bypass: s.bypass, claudeId: s.claudeId,
-    }]);
-    if (panes.length === 0) {
+    const row = { id: s.id, title: title || titleFor(s), kind: s.kind, bypass: s.bypass, claudeId: s.claudeId };
+    sessionListRef.current = [...sessionListRef.current, row];
+    setSessionList((prev) => [...prev, row]);
+    const panesNow = panesRef.current;
+    if (panesNow.length === 0) {
       const pid = nextPaneId();
       setPanes([{ id: pid, tabs: [s.id], active: s.id }]);
       setActivePaneId(pid);
     } else {
-      const apid = panes.some((p) => p.id === activePaneId) ? activePaneId : panes[0].id;
+      const apid = panesNow.some((p) => p.id === activePaneIdRef.current) ? activePaneIdRef.current : panesNow[0].id;
       setPanes((prev) => prev.map((p) => (p.id === apid ? { ...p, tabs: [...p.tabs, s.id], active: s.id } : p)));
       setActivePaneId(apid);
     }
   }, [
-    sessionList, minimizedIds, resumeSession, restoreMinimized, focusSession,
-    spawn, bypass, claudeKind, panes, activePaneId, revealTab, admitTab,
+    minimizedIds, resumeSession, restoreMinimized, focusSession,
+    spawn, bypass, claudeKind, revealTab, admitTab,
   ]);
 
   // ── Mac mode: adopt a chat the Mac runs (the phone drawer's "Mac'te açık") ───────────
@@ -4469,10 +4475,18 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     try { sessions.current.get(sid)?.dispose(); } catch { /* best-effort: the tab still goes */ }
     sessions.current.delete(sid);
     sessionListRef.current = sessionListRef.current.filter((m) => m.id !== sid);
+    panesRef.current = panesRef.current.map((p) => removeFromPane(p, sid)).filter((p) => p.tabs.length > 0);
     setSessionList((prev) => prev.filter((m) => m.id !== sid));
     setPanes((prev) => prev.map((p) => removeFromPane(p, sid)).filter((p) => p.tabs.length > 0));
     setMinimizedIds((prev) => (prev.includes(sid) ? prev.filter((x) => x !== sid) : prev));
   }, []);
+  /** A member mirror's TAB goes, never its conversation (that goes on as the member's Super):
+   *  the parked words, pins and drafts kept under it stay, unlike `closeSessionById`. */
+  const dropMemberMirrorTab = useCallback((cid: string) => {
+    memberMirrorsRef.current.delete(cid);
+    const meta = sessionListRef.current.find((m) => m.claudeId === cid);
+    if (meta) dropStrayTabOfSuper(meta.id);
+  }, [dropStrayTabOfSuper]);
   const ensureSuperSession = useCallback((session: string, superId: SuperId = MAIN_SUPER): ChatSession | null => {
     const open = sessionListRef.current.find((m) => m.claudeId === session);
     if (open) {
@@ -6487,19 +6501,56 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // (`usePhoneSuperQuestions` with this superId, AC9).
     if (isMacPhoneSurface()) {
       if (remoteDesktop) return;
-      const plan = await phoneMemberOpen(scopedApi, slug, undefined, { wanted: () => seq === openMemberSeq.current && activeSuperIdRef.current === sid });
-      if (seq !== openMemberSeq.current || activeSuperIdRef.current !== sid) return;
-      if (plan.kind === 'refused') { setMemberRefusal({ slug, refusal: plan.refusal }); return; }
-      // A member's LIVE Super opens as the phone's mirror tab, as main's Super row does: the owner
+      // A member's Super opens as the phone's mirror tab, as main's Super row does: the owner
       // writes to it there, and its questions are cards (usePhoneSuperQuestions, this superId).
       // The read-only view (its transcript) stands behind it: shown again when the Mac does not
       // take the mirror (its Super is not live: the socket is refused or never opens).
-      setPhoneMember({ slug, session: plan.session });
-      memberMirrorsRef.current.set(plan.session, slug);
+      const showMirror = (session: string): { opened: boolean } => {
+        setPhoneMember({ slug, session });
+        memberMirrorsRef.current.set(session, slug);
+        const held = stackTabsRef.current.find((x) => x.claudeId === session || x.altClaudeId === session);
+        if (held) { selectTab(held.paneId, held.id); return { opened: false }; }
+        openSuperOnPhone({ conversationId: session, vault: vault ?? '', live: true } as SuperChatWire, findAgent(memberRoster.data, slug)?.title || slug);
+        return { opened: true };
+      };
+      // OPENED AT ONCE (owner 2026-12-07: "bir supere tıkladığımda mesaj geçmişinin yüklenmesi çok
+      // uzun sürüyor"): the live read names the member's conversation, so its chat and history
+      // come up now, while the Mac wakes it (`phoneMemberOpen`: up to 18 s, then retries, for a
+      // member it runs no process for). Before, nothing showed until the wake answered.
+      const known = windowChrome.deviceChats.members?.find((e) => e.vault === vault)?.members.find((m) => m.slug === slug)?.session;
+      const early = known ? showMirror(known) : null;
+      // Never judged while its wake runs: the "taken back" sweep leaves it alone until then.
+      if (known) wakingMirrorsRef.current.add(known);
+      let plan: Awaited<ReturnType<typeof phoneMemberOpen>>;
+      try {
+        plan = await phoneMemberOpen(scopedApi, slug, undefined, { wanted: () => seq === openMemberSeq.current && activeSuperIdRef.current === sid });
+      } finally {
+        if (known) wakingMirrorsRef.current.delete(known);
+      }
+      if (seq !== openMemberSeq.current || activeSuperIdRef.current !== sid) return;
+      // The early tab only (`dropMemberMirrorTab`): the member's conversation goes on, so the
+      // words he parked in it during the wake, its pins and drafts all stay.
+      const dropEarly = () => { if (known && early?.opened) dropMemberMirrorTab(known); };
+      // Refused (off, waiting for its approval card, gone): as before, the stage says why.
+      if (plan.kind === 'refused') { dropEarly(); setMemberRefusal({ slug, refusal: plan.refusal }); return; }
+      if (plan.session !== known) { dropEarly(); showMirror(plan.session); }
+      else {
+        // Woken: the same tab joins now, not on its reconnect backoff. One the Mac turned away
+        // while the member slept has ended for good (a closed socket never reconnects): its tab
+        // alone goes (`dropMemberMirrorTab`, the parked words, pins and drafts stay under the
+        // conversation) and a fresh mirror opens on it: resumePastSession decides on the tab list
+        // as it is now (sessionListRef), which no longer names the tab just dropped.
+        const meta = sessionListRef.current.find((m) => m.claudeId === plan.session);
+        const s = meta ? sessions.current.get(meta.id) : undefined;
+        if (!s) showMirror(plan.session);
+        else if (s.kind === 'chat' && s.status === 'closed' && !(s as ChatSession).takenOver) {
+          dropMemberMirrorTab(plan.session);
+          memberMirrorsRef.current.set(plan.session, slug);
+          openSuperOnPhone({ conversationId: plan.session, vault: vault ?? '', live: true } as SuperChatWire, findAgent(memberRoster.data, slug)?.title || slug);
+        } else if (s.kind === 'chat' && s.status !== 'open') (s as ChatSession).reconnectSoon();
+      }
+      // Its first attach is judged from here (the wake is done), never from the tap.
       setPhoneMirror({ slug, session: plan.session, at: Date.now() });
-      const held = stackTabsRef.current.find((x) => x.claudeId === plan.session || x.altClaudeId === plan.session);
-      if (held) selectTab(held.paneId, held.id);
-      else openSuperOnPhone({ conversationId: plan.session, vault: vault ?? '', live: true } as SuperChatWire, findAgent(memberRoster.data, slug)?.title || slug);
       return;
     }
     const r = await openMemberSuper(scopedApi, slug);
@@ -7003,7 +7054,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // A member's mirror the phone opened (live-chats lists no member as a Super row): its own
       // watcher below closes it when the Mac does not take it.
       if (memberMirrorsRef.current.has(cid)) {
-        if (live?.status !== 'closed') continue;
+        // A member's mirror the Mac turned away: its tab goes, its conversation (parked words,
+        // pins, drafts) stays with the member, whose row opens it again. Never while it wakes.
+        if (live?.status !== 'closed' || wakingMirrorsRef.current.has(cid)) continue;
+        dropMemberMirrorTab(cid);
+        continue;
       } else {
         const act = mirrorSweep({ cid, vault: vault ?? '', rows: deviceRows, parked: deviceParked ?? new Set(), heldIds: held });
         if (act === 'keep') {
@@ -7046,7 +7101,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         if (id) sessions.current.get(id)?.sendText(draft);
       }
     }
-  }, [deviceRows, deviceAnswered, deviceParked, sessionList, closeSessionById, addSession, claudeKind, vault, openSuperOnPhone, wakePhoneSuper]);
+  }, [deviceRows, deviceAnswered, deviceParked, sessionList, closeSessionById, addSession, claudeKind, vault, openSuperOnPhone, wakePhoneSuper, dropMemberMirrorTab]);
   // The member mirror's first attach: kept once it opens; closed (and the read-only view shown)
   // when the Mac refuses it or it has not opened within PHONE_MIRROR_WAIT_MS.
   useEffect(() => {
@@ -7057,8 +7112,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       const verdict = memberMirrorVerdict(live?.status, Date.now() - phoneMirror.at);
       if (verdict === 'wait') return false;
       if (verdict === 'fall-back') {
-        memberMirrorsRef.current.delete(phoneMirror.session);
-        if (meta) closeSessionById(meta.id);
+        if (meta) dropMemberMirrorTab(phoneMirror.session); else memberMirrorsRef.current.delete(phoneMirror.session);
         setPhoneMirror((cur) => (cur === phoneMirror ? null : cur));
       }
       return true;
@@ -7066,7 +7120,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (check()) return undefined;
     const tick = window.setInterval(() => { if (check()) window.clearInterval(tick); }, 500);
     return () => window.clearInterval(tick);
-  }, [phoneMirror, closeSessionById]);
+  }, [phoneMirror, dropMemberMirrorTab]);
   const phoneToastEl = phoneChatOn ? <PhoneWaitingToast row={phoneChatNav.toast} onOpen={phoneChatNav.openToast} /> : null;
   // Collapsed dock rows — one chip per session, in roster order. Never the Super Agent (it is
   // not a tab; its queue speaks through the hand-over button's dot and the queue head).

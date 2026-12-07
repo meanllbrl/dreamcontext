@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { TakeAudio } from './useVoiceCapture';
+import type { TakeAudio, TakeEvent, TakeProgress } from './useVoiceCapture';
 
 /**
  * A voice message the owner has sent whose words are not written out yet (owner 2026-12-07:
@@ -32,6 +32,9 @@ export interface PendingVoice {
   text?: string;
   /** The take those words came from (the Mac's ref): a retry sends them linked to it. */
   take?: string;
+  /** Its words are written out and wait their turn: they go once every earlier bubble has settled
+   *  (`nextVoiceToSend`), so voice notes reach the chat in the order they were spoken. */
+  queued?: boolean;
 }
 
 export interface PendingVoiceActions {
@@ -77,4 +80,57 @@ export function usePendingVoice(key: object | null): { items: PendingVoice[]; ac
   }, [key]);
   const e = key ? bus.get(key) : undefined;
   return { items: e?.items ?? [], actions: e?.actions ?? null };
+}
+
+/** The words a bubble shows while its take is written out. */
+export interface TakeNoteWords {
+  uploading: string;
+  parts: string;
+  retry: string;
+  clock: (ms: number) => string;
+  retries: number;
+}
+
+/** A take's progress line under its bubble ('' = none yet). Pure. */
+export function takeNote(progress: TakeProgress | null, attempt: number, w: TakeNoteWords): string {
+  if (progress?.stage === 'uploading' && progress.leftMs >= 1000) return w.uploading.replace('{t}', w.clock(progress.leftMs));
+  if (progress?.stage === 'parts') return w.parts.replace('{done}', String(progress.done)).replace('{n}', String(progress.total));
+  if (attempt > 0) return w.retry.replace('{n}', String(attempt)).replace('{max}', String(w.retries));
+  return '';
+}
+
+/**
+ * A detached take's word on its bubble (`VoiceCapture.detach`), every outcome but its words
+ * (those the composer sends). Silence drops the bubble (nothing was said); not understood or not
+ * written out keeps it with its audio (never lost, never sent as text). Pure.
+ */
+export function bubbleOnTakeEvent(list: readonly PendingVoice[], id: string, e: Exclude<TakeEvent, { kind: 'done' }>, note = ''): PendingVoice[] {
+  if (e.kind === 'silent') return list.filter((p) => p.id !== id);
+  return list.map((p) => {
+    if (p.id !== id) return p;
+    if (e.kind === 'progress') {
+      if (p.status !== 'transcribing') return p;
+      if (note) return { ...p, detail: note };
+      const { detail: _drop, ...rest } = p;
+      return rest;
+    }
+    const detail = e.kind === 'garbled' ? e.heard : e.error;
+    // A progress line it showed before is no longer true (and must not read as what was heard).
+    const { detail: _old, ...rest } = p;
+    return { ...rest, status: e.kind === 'garbled' ? 'garbled' as const : 'failed' as const, ...(detail ? { detail } : {}) };
+  });
+}
+
+/**
+ * The voice note whose words go next, in the order the notes were sent (`at`): the first one
+ * whose words wait (`queued`), unless an earlier one is still being written out or sent. One
+ * not understood or not written out (garbled, failed) never holds the others back. Pure.
+ */
+export function nextVoiceToSend(list: readonly PendingVoice[]): PendingVoice | null {
+  const ordered = [...list].sort((a, b) => a.at - b.at);
+  for (const p of ordered) {
+    if (p.status !== 'transcribing') continue;
+    return p.queued && typeof p.text === 'string' ? p : null;
+  }
+  return null;
 }

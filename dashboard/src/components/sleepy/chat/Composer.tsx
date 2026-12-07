@@ -3,8 +3,8 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
 import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
-import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakePreview } from '../../../lib/voice/useVoiceCapture';
-import { publishPendingVoice, readPendingVoice, type PendingVoice } from '../../../lib/voice/pendingVoice';
+import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakeEvent, type TakePreview } from '../../../lib/voice/useVoiceCapture';
+import { bubbleOnTakeEvent, nextVoiceToSend, publishPendingVoice, readPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
@@ -1876,12 +1876,13 @@ export function Composer({
    * (owner, 2026-09-27: the correction pass is gone; whisper is primed with the project's own
    * vocabulary instead, which is how Handy gets the same words right with the same model).
    */
+  /** A long take whose parts did not all come out (each retried): the message still goes with
+   *  its audio and says which minutes could not be written out (owner 2026-12-05). */
+  const voiceWords = useCallback((heardText: string, audio?: TakeAudio) => (audio?.failed?.length
+    ? `${heardText}\n\n${t('voice.note.failedSpans').replace('{spans}', audio.failed.map((f) => `${clockOf(f.startMs)}–${clockOf(f.endMs)}`).join(', '))}`
+    : heardText), [t]);
   const onTranscript = useCallback((heardText: string, take?: string, audio?: TakeAudio) => {
-    // A long take whose parts did not all come out (each retried): the message still goes with
-    // its audio and says which minutes could not be written out (owner 2026-12-05).
-    const text = audio?.failed?.length
-      ? `${heardText}\n\n${t('voice.note.failedSpans').replace('{spans}', audio.failed.map((f) => `${clockOf(f.startMs)}–${clockOf(f.endMs)}`).join(', '))}`
-      : heardText;
+    const text = voiceWords(heardText, audio);
     const typed = liveRef.current.draft;
     takeAudioRef.current = take && audio ? { ...audio, ref: take } : null;
     // SENT FIRST (owner 2026-12-07): its bubble is already in the chat; the words become that
@@ -1938,7 +1939,7 @@ export function Composer({
       return;
     }
     setVoiceSubmitTick((n) => n + 1);
-  }, [session, superView, t]);
+  }, [session, superView, voiceWords]);
 
   /**
    * The live input level, fanned out to whoever is drawing it.
@@ -1970,6 +1971,39 @@ export function Composer({
   // to words in the box, or is pasted, still lands in the box as text (nothing is sent by itself).
   // The same rule as the hook's `retry` (its length cap is the phone's whenever the phone dictates).
   const phoneTake = phoneVoice;
+  // THE BUBBLE OWNS ITS TAKE (owner 2026-12-07: "ses kaydı direkt gidiyor ama composer'da
+  // bekliyoruz"). Once its bubble is in the chat the take is handed to it (`voice.detach`): the
+  // box is empty and idle and the mic records the next take at once, while the bubble alone says
+  // how far its take is and becomes its message. A chat left meanwhile keeps the words: they wait
+  // on its bubble, sent with Try again (a recording is never lost, rule isme3ydlzb).
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const takeListenerRef = useRef<(id: string) => (e: TakeEvent) => void>(() => () => {});
+  takeListenerRef.current = (id) => {
+    const home = session;
+    return (e) => {
+      if (e.kind === 'done') {
+        const text = voiceWords(e.text, e.audio);
+        if (sessionRef.current !== home) {
+          const kept = readPendingVoice(home);
+          const words = { status: 'failed' as const, detail: t('voice.pending.unsent'), text, ...(e.take ? { take: e.take } : {}) };
+          publishPendingVoice(home, kept.some((p) => p.id === id)
+            ? kept.map((p) => (p.id === id ? { ...p, ...words } : p))
+            : [...kept, { id, audio: e.audio, at: Date.now(), retryable: false, ...words }], null);
+          return;
+        }
+        // Its words wait their turn: they go once every note sent before it has settled.
+        setVoiceBubbles((list) => list.map((p) => (p.id === id ? { ...p, text, queued: true, ...(e.take ? { take: e.take } : {}) } : p)));
+        return;
+      }
+      if (sessionRef.current !== home) return;
+      const note = e.kind === 'progress' ? takeNote(e.progress, e.attempt, {
+        uploading: t('voice.note.uploading'), parts: t('voice.note.parts'), retry: t('voice.note.retry'), clock: clockOf, retries: STT_RETRIES,
+      }) : '';
+      setVoiceBubbles((list) => bubbleOnTakeEvent(list, id, e, note));
+    };
+  };
+  const detachTake = voice.detach;
   useEffect(() => {
     const id = activeVoiceIdRef.current;
     if (!id) {
@@ -1980,13 +2014,19 @@ export function Composer({
       if (readScratch(convId).attachments.length > 0 || liveRef.current.quote) return;
       const audio = voice.audio;
       const next = `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      activeVoiceIdRef.current = next;
       setVoiceBubbles((list) => [...list, { id: next, audio, status: 'transcribing', at: Date.now(), retryable: canRetryTake(audio, phoneTake) }]);
+      if (detachTake(takeListenerRef.current(next))) return;
+      // Not detachable (it resolved in this very tick): the hook reports on it here, as before.
+      activeVoiceIdRef.current = next;
       setBubbleAudio(audio);
       return;
     }
     // A retry writes the bubble's copy out as a new take: the bubble owns that one too.
-    if (voice.state === 'transcribing') { if (voice.audio) setBubbleAudio(voice.audio); return; }
+    if (voice.state === 'transcribing') {
+      if (detachTake(takeListenerRef.current(id))) { activeVoiceIdRef.current = null; return; }
+      if (voice.audio) setBubbleAudio(voice.audio);
+      return;
+    }
     // Nothing in it was speech: nothing to keep or send.
     if (voice.state === 'silent' || voice.state === 'idle') {
       activeVoiceIdRef.current = null;
@@ -2000,33 +2040,40 @@ export function Composer({
       const detail = voice.state === 'garbled' ? voice.heard : voice.error;
       setVoiceBubbles((list) => list.map((p) => (p.id === id ? { ...p, status, ...(detail ? { detail } : {}) } : p)));
     }
-  }, [voice.state, voice.audio, voice.heard, voice.error, phoneTake, convId]);
+  }, [voice.state, voice.audio, voice.heard, voice.error, phoneTake, convId, detachTake]);
 
   const retryTake = voice.retry;
   const retryPendingVoice = useCallback((id: string) => {
     const item = pendingVoice.find((p) => p.id === id);
-    if (!item || activeVoiceIdRef.current) return;
+    if (!item || item.status === 'transcribing' || activeVoiceIdRef.current) return;
     if (item.text) {
-      // Its words, sent linked to its recording as the first send would have (the phone keeps
-      // the audio for the sent bubble by this ref).
-      takeAudioRef.current = item.take ? { ...item.audio, ref: item.take } : null;
-      setVoiceBubbles((list) => list.map((p) => (p.id === id ? { ...p, status: 'transcribing' as const } : p)));
-      sendVoiceWords(id, item.text, item.take);
+      // Its words, sent linked to its recording, in their turn among the notes still going.
+      setVoiceBubbles((list) => list.map((p) => (p.id === id ? { ...p, status: 'transcribing' as const, queued: true } : p)));
       return;
     }
     activeVoiceIdRef.current = id;
     if (!retryTake(item.audio)) { activeVoiceIdRef.current = null; return; }
     setVoiceBubbles((list) => list.map((p) => (p.id === id ? { id: p.id, audio: p.audio, status: 'transcribing' as const, at: p.at, retryable: p.retryable } : p)));
-  }, [pendingVoice, retryTake, sendVoiceWords]);
+  }, [pendingVoice, retryTake]);
+  // IN SPOKEN ORDER: the next note whose words wait goes once every earlier one has settled
+  // (sent, refused, garbled, failed or silent); the mic stays free meanwhile.
+  useEffect(() => {
+    const p = nextVoiceToSend(pendingVoice);
+    if (!p || typeof p.text !== 'string') return;
+    const { id, text, take } = p;
+    setVoiceBubbles((list) => list.map((x) => (x.id === id ? { ...x, queued: false } : x)));
+    // The phone keeps the audio for the sent bubble by this ref.
+    takeAudioRef.current = take ? { ...p.audio, ref: take } : null;
+    sendVoiceWords(id, text, take);
+  }, [pendingVoice, sendVoiceWords]);
   const removePendingVoice = useCallback((id: string) => {
     if (activeVoiceIdRef.current === id) return;
     setVoiceBubbles((list) => list.filter((p) => p.id !== id));
   }, []);
   // The chat draws them (ChatPane → PendingVoiceBubbles); the one being written out says how far.
-  const voiceProgressNote = voice.state !== 'transcribing' ? ''
-    : voice.progress?.stage === 'uploading' && voice.progress.leftMs >= 1000 ? t('voice.note.uploading').replace('{t}', clockOf(voice.progress.leftMs))
-      : voice.progress?.stage === 'parts' ? t('voice.note.parts').replace('{done}', String(voice.progress.done)).replace('{n}', String(voice.progress.total))
-        : voice.attempt > 0 ? t('voice.note.retry').replace('{n}', String(voice.attempt)).replace('{max}', String(STT_RETRIES)) : '';
+  const voiceProgressNote = voice.state !== 'transcribing' ? '' : takeNote(voice.progress, voice.attempt, {
+    uploading: t('voice.note.uploading'), parts: t('voice.note.parts'), retry: t('voice.note.retry'), clock: clockOf, retries: STT_RETRIES,
+  });
   useEffect(() => {
     const items = voiceProgressNote
       ? pendingVoice.map((p) => (p.id === activeVoiceIdRef.current ? { ...p, detail: voiceProgressNote } : p))

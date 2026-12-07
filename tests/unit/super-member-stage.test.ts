@@ -83,7 +83,7 @@ describe('ensureSuperSession(session, superId)', () => {
     expect(heal).toMatch(/dropStrayTabOfSuper\(open\.id\);/);
     // Falls through to the spawn below: the old "return null" for a non-live tab is gone.
     expect(heal).not.toMatch(/return live && live\.kind === 'chat' \? live as ChatSession : null;/);
-    const drop = surface.slice(surface.indexOf('const dropStrayTabOfSuper'), surface.indexOf('const ensureSuperSession'));
+    const drop = surface.slice(surface.indexOf('const dropStrayTabOfSuper'), surface.indexOf('A member mirror\'s TAB goes'));
     expect(drop).toMatch(/setSessionList\(\(prev\) => prev\.filter\(\(m\) => m\.id !== sid\)\);/);
     expect(drop).not.toMatch(/clearPins|closeSessionById/);
   });
@@ -389,7 +389,7 @@ describe('observed run fixes (super-members.mjs)', () => {
     expect(await phoneMemberOpen(api, 'rota', answer(new RequestError('x', 503, 'start_failed')))).toEqual({ kind: 'refused', refusal: 'unreachable' });
     expect(await phoneMemberOpen(api, 'rota', answer(new Error('offline')))).toEqual({ kind: 'refused', refusal: 'unreachable' });
     const open = surface.slice(surface.indexOf('const openMemberStage = async'), surface.indexOf('const openMemberStageRef'));
-    expect(open).toMatch(/const plan = await phoneMemberOpen\(scopedApi, slug, undefined, \{ wanted: \(\) => seq === openMemberSeq\.current && activeSuperIdRef\.current === sid \}\);/);
+    expect(open).toMatch(/plan = await phoneMemberOpen\(scopedApi, slug, undefined, \{ wanted: \(\) => seq === openMemberSeq\.current && activeSuperIdRef\.current === sid \}\);/);
   });
 
   it('its questions are answerable there: the phone polls and answers the super it shows', () => {
@@ -493,14 +493,16 @@ describe('end review fixes', () => {
 describe('the phone opens a member (super-members.mjs step i)', () => {
   const open = surface.slice(surface.indexOf('const openMemberStage = async'), surface.indexOf('const openMemberStageRef'));
   it('a live member Super opens as the phone\'s mirror tab (as main\'s Super row does), the read-only view behind it', () => {
-    expect(open).toMatch(/setPhoneMember\(\{ slug, session: plan\.session \}\);\s*memberMirrorsRef\.current\.set\(plan\.session, slug\);\s*setPhoneMirror\(\{ slug, session: plan\.session, at: Date\.now\(\) \}\);/);
-    expect(open).toMatch(/if \(held\) selectTab\(held\.paneId, held\.id\);\s*else openSuperOnPhone\(\{ conversationId: plan\.session, vault: vault \?\? '', live: true \} as SuperChatWire, findAgent\(memberRoster\.data, slug\)\?\.title \|\| slug\);/);
-    // A refused or not-running member never opens a tab: its line instead.
-    expect(open.indexOf("if (plan.kind === 'refused') { setMemberRefusal")).toBeLessThan(open.indexOf('openSuperOnPhone('));
+    expect(open).toMatch(/setPhoneMember\(\{ slug, session \}\);\s*memberMirrorsRef\.current\.set\(session, slug\);/);
+    expect(open).toMatch(/if \(held\) \{ selectTab\(held\.paneId, held\.id\); return \{ opened: false \}; \}\s*openSuperOnPhone\(\{ conversationId: session, vault: vault \?\? '', live: true \} as SuperChatWire, findAgent\(memberRoster\.data, slug\)\?\.title \|\| slug\);/);
+    // Its first attach is judged once the wake answered (owner 2026-12-07: shown at once, phone-chat-one-row).
+    expect(open).toContain('setPhoneMirror({ slug, session: plan.session, at: Date.now() });');
+    // A refused or not-running member keeps no tab: one opened early on its known conversation goes, its line instead.
+    expect(open).toContain("if (plan.kind === 'refused') { dropEarly(); setMemberRefusal({ slug, refusal: plan.refusal }); return; }");
   });
   it('the "taken back" cleanup spares a member mirror the phone opened (live-chats lists no member Super row)', () => {
     const clean = surface.slice(surface.indexOf('A Super mirror the Mac\'s read no longer names'), surface.indexOf('The member mirror\'s first attach'));
-    expect(clean).toMatch(/if \(memberMirrorsRef\.current\.has\(cid\)\) \{\s*if \(live\?\.status !== 'closed'\) continue;/);
+    expect(clean).toMatch(/if \(memberMirrorsRef\.current\.has\(cid\)\) \{[\s\S]*?if \(live\?\.status !== 'closed' \|\| wakingMirrorsRef\.current\.has\(cid\)\) continue;/);
     expect(clean.indexOf('memberMirrorsRef.current.has(cid)')).toBeLessThan(clean.indexOf('closeSessionById(m.id);'));
   });
   it('the mirror is kept once open; refused or never opened, it closes and the read-only view shows', () => {
@@ -512,7 +514,8 @@ describe('the phone opens a member (super-members.mjs step i)', () => {
     expect(memberMirrorVerdict('connecting', PHONE_MIRROR_WAIT_MS)).toBe('fall-back');
     const watch = surface.slice(surface.indexOf('The member mirror\'s first attach'), surface.indexOf('}, [phoneMirror, closeSessionById]);'));
     expect(watch).toMatch(/const verdict = memberMirrorVerdict\(live\?\.status, Date\.now\(\) - phoneMirror\.at\);/);
-    expect(watch).toMatch(/if \(verdict === 'fall-back'\) \{\s*memberMirrorsRef\.current\.delete\(phoneMirror\.session\);\s*if \(meta\) closeSessionById\(meta\.id\);\s*setPhoneMirror/);
+    // Its tab only: the member's conversation (parked words, pins, drafts) stays (phone-chat-one-row).
+    expect(watch).toMatch(/if \(verdict === 'fall-back'\) \{\s*if \(meta\) dropMemberMirrorTab\(phoneMirror\.session\); else memberMirrorsRef\.current\.delete\(phoneMirror\.session\);\s*setPhoneMirror/);
   });
   it('its question cards are answerable in the mirror: the phone polls and answers the shown member', () => {
     expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId \}\);/);
