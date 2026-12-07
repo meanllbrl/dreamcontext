@@ -18,6 +18,7 @@ import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/team
 import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
 import { PhoneChatInfo, openComposerModel, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
+import { PendingVoiceBubbles } from './chat/PendingVoiceBubbles';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
 import { dayKeyOf, phoneDayLabel } from '../phone/phoneDays';
 import type { ChatMode } from '../../lib/chatModes';
@@ -3602,6 +3603,8 @@ export function ChatPane({
               </>
             )}
             {liveNodes}
+            {/* His voice messages sent before their words (owner 2026-12-07): at the end, as his own. */}
+            {!readOnly && <PendingVoiceBubbles session={session} />}
             {/* Where the conversation's items end: the Super follow anchors above it only. */}
             {superView && <div data-items-end hidden />}
             {endSlot?.({ openFile: handleOpenFile })}

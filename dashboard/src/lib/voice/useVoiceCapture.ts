@@ -412,6 +412,23 @@ export interface VoiceCapture {
   sendRecovered: () => void;
   /** Throw the recovered take away. */
   dropRecovered: () => void;
+  /**
+   * The audio of the take being written out, set the moment transcription begins (so the chat
+   * can show it as sent at once: owner 2026-12-07, "önce gitmeli, orada çevrilmeye çalışılmalı")
+   * and kept after a failure. Cleared by the next take and once the transcript is handed over:
+   * the composer holds its own copy of a failed one (its bubble), so nothing is lost.
+   */
+  audio: TakeAudio | null;
+  /** Write a kept take out again (after a failure), as a new take. False when it cannot be
+   *  ({@link canRetryTake}, or a take is running). */
+  retry: (a: TakeAudio) => boolean;
+}
+
+/** A kept take can be written out again from this device: its own copy, in one pass the Mac
+ *  accepts (the phone's single-take cap; the laptop has none). A long streamed take was already
+ *  written out in parts, each retried, and its file stays on the Mac. */
+export function canRetryTake(a: TakeAudio, phone: boolean): boolean {
+  return !!a.blob && a.ms > 0 && (!phone || a.ms <= PHONE_MAX_TAKE_MS);
 }
 
 /** What the phone's preview plays and draws: the tape so far (as a blob, or, for a long live take,
@@ -583,6 +600,10 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   const [heard, setHeard] = useState('');
   const [device, setDevice] = useState('');
   const [attempt, setAttempt] = useState(0);
+  /** See {@link VoiceCapture.audio}; the ref is what `retry` reads (no stale closure). */
+  const [audio, setAudioState] = useState<TakeAudio | null>(null);
+  const audioRef = useRef<TakeAudio | null>(null);
+  const setAudio = useCallback((a: TakeAudio | null) => { audioRef.current = a; setAudioState(a); }, []);
 
   /** The WebKit take's input, re-opened in place when its device goes away (`micInput.ts`). */
   const inputRef = useRef<LiveInput | null>(null);
@@ -681,6 +702,8 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
 
   const upload = useCallback(async (blob: Blob, meta?: TakeMeta) => {
     const take = takeRef.current;
+    // Shown as sent from here on, and kept until the words are handed over (never lost).
+    setAudio({ blob, ms: meta?.capturedMs ?? 0 });
     try {
       const bytes = await blob.arrayBuffer();
       // The take is held here, so a failed transcription is simply sent again: twice more,
@@ -717,14 +740,17 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
           if (res.ok) {
             const text = (body.text || '').trim();
             if (!text) {
-              // A blank transcript is a silence the gate did not catch. Never submitted.
+              // A blank transcript is a silence the gate did not catch. Never submitted, and
+              // nothing to keep: there were no words in it.
               turnTrace.drop(vault, 'silent');
+              setAudio(null);
               setState('silent');
               return;
             }
             turnTrace.mark(vault, 'stt');
             turnTrace.sttAttempts(vault, n + 1);
             setState('idle');
+            setAudio(null);
             onTranscript(text, typeof body.take === 'string' ? body.take : undefined, { blob, ms: meta?.capturedMs ?? 0 });
             return;
           }
@@ -750,7 +776,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       inFlightRef.current = false;
       phaseRef.current = 'idle';
     }
-  }, [vault, onTranscript, conv]);
+  }, [vault, onTranscript, conv, setAudio]);
 
   // ── THE STREAMED TAKE (the phone; `liveTake.ts`) ────────────────────────────────────────
   // The tape (`chunksRef`) holds only what has not gone yet: every few seconds it is cut to
@@ -785,6 +811,9 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   const deliverLive = useCallback(async (u: LiveTakeUpload, blob?: Blob) => {
     const take = takeRef.current;
     deliveringRef.current = u;
+    // Shown as sent from here on: the phone's own copy, or (a long take) the Mac's file.
+    const ms0 = Math.round((u.queuedBytes / (TARGET_SAMPLE_RATE * 2)) * 1000);
+    setAudio(blob ? { blob, ms: ms0 } : u.ref ? { url: takeAudioUrl(u.ref, vaultRef.current), ms: ms0 } : { ms: ms0 });
     try {
       const st = await u.finish((s) => {
         if (takeRef.current !== take) return;
@@ -800,6 +829,8 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       const v = vaultRef.current;
       if (!st) {
         turnTrace.drop(v, 'stt_failed');
+        // Only the phone's own copy is left to keep (the Mac's file is gone).
+        if (!blob) setAudio(null);
         setState('error');
         setError('That recording is no longer on the Mac.');
         return;
@@ -814,11 +845,13 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       const text = (st.text ?? '').trim();
       if (!text) {
         turnTrace.drop(v, 'silent');
+        setAudio(null);
         setState('silent');
         return;
       }
       turnTrace.mark(v, 'stt');
       setState('idle');
+      setAudio(null);
       onTranscript(text, st.ref, {
         ...(blob ? { blob } : { url: takeAudioUrl(st.ref, v) }),
         ms: st.ms,
@@ -831,7 +864,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         phaseRef.current = 'idle';
       }
     }
-  }, [onTranscript]);
+  }, [onTranscript, setAudio]);
 
   /** End a streamed take: the same gate as a short one, then the last pieces and the parts. */
   const finishLive = useCallback(() => {
@@ -1046,6 +1079,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     setError('');
     setHeard('');
     setDevice('');
+    setAudio(null);
     setElapsed(0);
     peakRef.current = 0;
     floorRef.current = Infinity;
@@ -1239,7 +1273,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         }
       }, 250);
     })();
-  }, [teardown, finishTake, startNativeTake, flushLive]);
+  }, [teardown, finishTake, startNativeTake, flushLive, setAudio]);
 
   const stop = useCallback(() => {
     const verdict = stopVerdict(phaseRef.current);
@@ -1431,7 +1465,22 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     void u?.discard().finally(() => setRecoveryTick((n) => n + 1));
   }, []);
 
+  /** A failed take's own copy, written out again as a new take (the same `/stt` path and retries). */
+  const retry = useCallback((a: TakeAudio): boolean => {
+    if (inFlightRef.current || !a.blob || !canRetryTake(a, !!maxMsRef.current)) return false;
+    inFlightRef.current = true;
+    takeRef.current += 1;
+    phaseRef.current = 'uploading';
+    setError('');
+    setHeard('');
+    setState('transcribing');
+    void upload(a.blob, { source: 'webkit', rate: TARGET_SAMPLE_RATE, firstSampleMs: null, capturedMs: a.ms, wallMs: a.ms });
+    return true;
+  }, [upload]);
+
   return {
+    audio,
+    retry,
     link,
     progress,
     interrupted,

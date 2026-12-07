@@ -101,6 +101,8 @@ body[data-phone-glass] .pg-voice-bubble audio { display: none; }
 body[data-phone-glass] .pg-voice-row { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; min-width: 0; }
 /* The words under the audio: what the agent read. */
 body[data-phone-glass] .pg-voice-text { flex: 1 1 100%; margin: 2px 0 0; color: var(--pg-ink); font-size: 15px; line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
+body[data-phone-glass] .pg-voice-pending { color: var(--pg-ink-muted); font-size: 14px; }
+body[data-phone-glass] .pg-voice-bubble .pg-rec-recovered { flex: 1 1 100%; justify-content: flex-end; padding: 0; }
 
 /* ─── The composer: the wide card (owner 2026-12-05) ───
    The text spans the card; the buttons sit on their own row under it (clip left; Stop, mic or
