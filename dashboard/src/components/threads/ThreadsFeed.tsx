@@ -52,10 +52,12 @@ export function PostFooter({ post, channels, onOpen }: { post: FeedPost; channel
 function OwnerSent({ post }: { post: FeedPost }) {
   const { t } = useI18n();
   const handed = post.handed.filter((h) => !isHidden(h));
-  if (handed.length === 0 && post.handed.length === 0) {
+  if (handed.length === 0) {
+    // Every hand-off went to a project not on this phone: it reached them, the phone hides where.
+    const away = post.handed.length > 0;
     return (
-      <p className="th-handed th-went is-refused" data-testid="threads-owner-sent">
-        <span className="th-handed-dot" aria-hidden="true" />{t('threads.went.nowhere')}
+      <p className={`th-handed th-went is-${away ? 'queued' : 'refused'}`} data-testid="threads-owner-sent">
+        <span className="th-handed-dot" aria-hidden="true" />{t(away ? 'threads.went.away' : 'threads.went.nowhere')}
       </p>
     );
   }

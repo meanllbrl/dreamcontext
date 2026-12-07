@@ -756,7 +756,13 @@ export function readThreadDetail(ref: string, opts: Omit<FeedOptions, 'filters'>
     }
     entries = entries
       .filter((e) => !(e.kind === 'system' && e.handoff && hiddenIds.has(e.handoff)))
-      .map((e): ThreadEntry => (e.kind === 'user' && e.handoffs ? { ...e, handoffs: e.handoffs.filter((h) => !hiddenIds.has(h.id)) } : e));
+      .map((e): ThreadEntry => {
+        if (e.kind !== 'user' || !e.handoffs) return e;
+        // A hand-off the phone may not show still reached its target: say how many left, never
+        // where, so his words do not read as "reached no one".
+        const away = e.handoffs.filter((h) => hiddenIds.has(h.id)).length;
+        return { ...e, handoffs: e.handoffs.filter((h) => !hiddenIds.has(h.id)), ...(away > 0 ? { handedAway: away } : {}) };
+      });
   }
   return { post: hit.post, entries, replies: hit.post.replies, handed: hit.post.handed };
 }
