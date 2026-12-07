@@ -286,7 +286,7 @@ describe('the agent and grouping take it out of its pill', () => {
 describe('one stacking order on the stage', () => {
   const css = readFileSync(new URL('../../dashboard/src/components/sleepy/super/SuperSurface.css', import.meta.url), 'utf-8');
   const scale = Object.fromEntries([...css.matchAll(/--sz-([a-z-]+):\s*(\d+);/g)].map((m) => [m[1], Number(m[2])]));
-  const ORDER = ['under', 'orbit', 'centre', 'cards', 'dock-zone', 'dock', 'card-open', 'handover', 'queue', 'flight', 'sheet', 'scrim', 'panel', 'panel-stack', 'lifted', 'lifted-label'];
+  const ORDER = ['under', 'orbit', 'centre', 'cards', 'divider-shield', 'divider', 'dock-zone', 'dock', 'card-open', 'handover', 'queue', 'flight', 'sheet', 'scrim', 'panel', 'panel-stack', 'lifted', 'lifted-label'];
 
   it('the scale is declared once, strictly rising, and the window\'s card band matches it', () => {
     expect(Object.keys(scale).sort()).toEqual([...ORDER].sort());
@@ -309,7 +309,7 @@ describe('one stacking order on the stage', () => {
     expect(highest).toBeLessThan(cardZIndex(0, true));
     expect(cardZIndex(1e6)).toBeLessThan(cardZIndex(0, true));
     expect(cardZIndex(-5)).toBe(CARD_Z_BASE);
-    expect(cardZIndex(0, true)).toBe(scale['dock-zone'] - 1);
+    expect(cardZIndex(0, true)).toBe(scale['divider-shield'] - 1);
     // A card with its menu open lifts over the agenda; it stays under what opens over the stage.
     expect(css).toMatch(/:has\(\.super-size-menu, \.super-close-choice\) \{ z-index: var\(--sz-card-open\) !important; \}/);
     for (const layer of ['dock-zone', 'card-open', 'dock', 'queue', 'flight', 'sheet', 'scrim', 'panel', 'panel-stack', 'lifted']) expect(cardZIndex(0, true), layer).toBeLessThan(scale[layer]);

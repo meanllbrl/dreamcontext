@@ -149,8 +149,9 @@ export const STAGE = {
 export const CARD_Z_BASE = 10;
 export const CARD_Z_SPAN = 290;
 export function cardZIndex(z: number, agenda = false): number {
-  // The band's last slot is left to the Others drop corner (--sz-dock-zone): the agenda is under it.
-  const slot = agenda ? CARD_Z_SPAN - 2 : Math.min(Math.max(0, Math.round(z)), CARD_Z_SPAN - 3);
+  // The band's last slots are left to the panel's drag shield and divider (--sz-divider-shield,
+  // --sz-divider) and the Others drop corner (--sz-dock-zone): the agenda is under all of them.
+  const slot = agenda ? CARD_Z_SPAN - 4 : Math.min(Math.max(0, Math.round(z)), CARD_Z_SPAN - 5);
   return CARD_Z_BASE + slot;
 }
 
