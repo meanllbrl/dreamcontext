@@ -39,7 +39,8 @@ export interface ThreadEntry {
   handoffs?: ThreadHandoff[];
 }
 
-export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run';
+/** `owner`: his own channel message. */
+export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run' | 'owner';
 export interface FeedAuthor {
   kind: FeedAuthorKind;
   slug: string;
@@ -207,6 +208,8 @@ export function authorFrom(author: FeedAuthor, project: string, t: Translate): s
  *  photo or figure, the Super's project logo under the gem), else the gem for the Super and
  *  initials on a stable tint for everyone else. */
 export function rowAuthor(author: FeedAuthor, project: string, t: Translate): RowAuthor {
+  // His own channel message wears his face, as his lines under a post do.
+  if (author.kind === 'owner') return { name: author.name, owner: true, tint: 0, initials: initials(author.name), project };
   return {
     name: author.name,
     gem: author.kind === 'super',
@@ -723,7 +726,9 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
   const timed: Exclude<ThreadsLine, { kind: 'hidden' }>[] = [];
   const hidden: ThreadsLine[] = [];
   const firstAgent = detail.entries.find((e) => e.kind === 'agent');
+  const opener = detail.post.author.kind === 'owner' ? detail.entries[0] : undefined;
   for (const e of detail.entries) {
+    if (e === opener) continue;
     if (e.kind === 'user' && e.text.trim()) {
       const handed = (e.handoffs ?? []).length > 0;
       const went: OwnerWent | undefined = handed ? undefined

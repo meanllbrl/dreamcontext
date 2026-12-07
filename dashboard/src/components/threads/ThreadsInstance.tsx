@@ -5,6 +5,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useRetryThreadsFeed, useRetryThreadsUnread, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
 import { ThreadsFeed } from './ThreadsFeed';
 import { ThreadsThreadPanel } from './ThreadPanel';
+import { ChannelComposer } from './ChannelComposer';
 import { dropThreadBucket } from '../agents/agentsChannelHost';
 import { ThreadsBell } from '../layout/newshell/ThreadsRow';
 import { ChannelList } from './ChannelList';
@@ -157,6 +158,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone }: { shown: boolean; nonce:
         error={feedQ.isError}
         intro={channel ? <ChannelIntro channel={channel} onEdit={() => setDialog({ kind: 'details', edit: 'purpose' })} /> : undefined}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
+        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} />}
       />
     </section>
   );

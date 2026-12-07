@@ -7,7 +7,7 @@ import { buildThreadsFeed, readThreadDetail, unreadSummary, type FeedFilters } f
 import { parseRef } from '../../lib/threads/ref.js';
 import { markPostRead } from '../../lib/threads/read.js';
 import { writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
-import { listThreadTargets, recordHandoffEvent, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
+import { listThreadTargets, recordHandoffEvent, sayToChannel, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
 import { setThreadJobEventSink } from '../../lib/super/inbox.js';
 import { replyToAgent } from './automations.js';
 import { stopMemberSuper } from './super.js';
@@ -22,6 +22,7 @@ import { stopMemberSuper } from './super.js';
  *   GET  /api/threads/:ref       one post with its entries, replies and hand-offs
  *   POST /api/threads/read       {ref}
  *   POST /api/threads/say        {ref, text, files?, mentions?} → 202 {handoffs}
+ *                                {channel, text, mentions?} (no ref): his own channel message → 202 {ref, handoffs}
  *   POST /api/threads/channels   {op, id?, name?, purpose?}
  *
  * GATE: every POST needs owner proof (the desktop page with the shell's key, or a signed-in phone
@@ -155,6 +156,22 @@ export const THREADS_HANDLERS = {
   async say(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>, deps: SayDeps = sayDeps): Promise<void> {
     if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
     const p = phoneOpts(req);
+    // No post named, a channel named: his own message in that channel (the same gate, the same
+    // hand-off path). It is kept in the project the request is for.
+    if ((body.ref === undefined || body.ref === null) && body.channel !== undefined) {
+      const header = req.headers['x-dreamcontext-vault'];
+      const out = await sayToChannel({
+        channel: body.channel,
+        vault: typeof header === 'string' && header ? header : null,
+        text: typeof body.text === 'string' ? body.text : '',
+        mentions: body.mentions,
+        intent: body.intent,
+        via: p.phone ? 'phone' : 'composer',
+        ...(p.phone ? { phone: p.phone } : {}),
+      }, deps);
+      sendOutcome(res, out);
+      return;
+    }
     const out = await sayToThread({
       ref: typeof body.ref === 'string' ? body.ref : '',
       text: typeof body.text === 'string' ? body.text : '',

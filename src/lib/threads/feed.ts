@@ -15,6 +15,7 @@ import {
   postAuthorDir,
   postsDir,
   SUPER_POST_AUTHOR,
+  OWNER_POST_AUTHOR,
 } from '../automations/threads.js';
 import {
   THREAD_POST_TITLE_MAX_CHARS,
@@ -61,7 +62,8 @@ export const PHONE_HIDDEN_LINE = 'An answer from a project not on this phone';
  *  minted; a run whose first entries were pruned can also start with his later reply, days after. */
 const OWNER_OPENED_SLACK_MS = 10 * 60 * 1000;
 
-export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run';
+/** `owner`: his own channel message (`_owner`). */
+export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run' | 'owner';
 
 export interface FeedAuthor {
   kind: FeedAuthorKind;
@@ -277,7 +279,7 @@ function scanVault(v: Vault, home: string): VaultScan {
     try { abs = postAuthorDir(root, author, home); } catch { continue; }
     const where = guardedDir(root, abs, home);
     if (!where) continue;
-    const kind: RawRecord['authorKind'] = author === SUPER_POST_AUTHOR ? 'super' : globalsHere.includes(author) ? 'global' : 'member';
+    const kind: RawRecord['authorKind'] = author === SUPER_POST_AUTHOR ? 'super' : author === OWNER_POST_AUTHOR ? 'owner' : globalsHere.includes(author) ? 'global' : 'member';
     for (const [postId, entries] of groupByRun(readFolder(where.base, where.rel))) {
       if (!isPostId(postId)) continue;
       records.push({ vault: v.name, root, author, authorKind: kind, postId, entries });
@@ -311,6 +313,7 @@ class Names {
   constructor(private home: string) {}
   of(root: string, slug: string, kind: FeedAuthorKind): string {
     if (kind === 'super' || slug === SUPER_POST_AUTHOR) return 'Super Agent';
+    if (kind === 'owner' || slug === OWNER_POST_AUTHOR) return ownerName(root) ?? 'You';
     const key = `${root}\0${slug}`;
     const hit = this.cache.get(key);
     if (hit !== undefined) return hit;
@@ -350,6 +353,7 @@ export interface AppFace {
  */
 export function appFaceOf(root: string, slug: string, kind: FeedAuthorKind | 'global', home?: string): AppFace {
   const out: AppFace = {};
+  if (kind === 'owner' || slug === OWNER_POST_AUTHOR) return out;
   try {
     if (kind === 'super' || slug === SUPER_POST_AUTHOR) {
       const logo = projectLogoStamp(root);
@@ -573,7 +577,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         replies,
         handed,
         said: b.own
-          .filter((e) => (e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent' && e !== b.first))
+          .filter((e) => e !== b.first && ((e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent')))
           .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at })),
         last: lastVisible.at,
         lastId: lastVisible.id,
@@ -590,11 +594,16 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
   // (a) Session posts.
   for (const r of records) {
     if (!visible(r.vault)) continue;
-    const first = r.entries.find((e) => e.kind === 'agent');
+    // The owner's channel message is his own `user` entry; every other post is its author's `agent` one.
+    const own = r.authorKind === 'owner';
+    const first = own ? (r.entries[0]?.kind === 'user' ? r.entries[0] : undefined) : r.entries.find((e) => e.kind === 'agent');
     if (!first || first.replyTo || !first.title) continue;
     if (r.entries[0] !== first) continue; // a record whose first entry is not its post is no post
     const ref = formatRef(r.vault, r.author, r.postId);
+    // His message shows its first line once, as an untitled run post does.
+    const said = own ? titleOfUntitled(first.text) : null;
     finish({
+      ...(said ? { body: said.body, titleInBody: said.titleInBody && said.title !== '' } : {}),
       ref,
       project: r.vault,
       root: r.root,

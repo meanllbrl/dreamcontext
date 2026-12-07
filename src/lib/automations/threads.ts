@@ -775,19 +775,23 @@ function checkFiles(contextRoot: string, raw: readonly string[] | undefined): st
 /** The project's main Super's author folder. */
 export const SUPER_POST_AUTHOR = '_super';
 
+/** The owner's own channel messages (Threads, written only by `sayToChannel` behind the owner proof). */
+export const OWNER_POST_AUTHOR = '_owner';
+
 /** `<contextRoot>/automations/posts`. */
 export function postsDir(root: string): string {
   return join(automationsDir(root), 'posts');
 }
 
-/** May `author` name a posts folder? `_super`, or a safe member slug. */
+/** May `author` name a posts folder? `_super`, `_owner`, or a safe member slug. */
 export function isPostAuthor(author: string): boolean {
-  return author === SUPER_POST_AUTHOR || isSafeAutomationSlug(author);
+  return author === SUPER_POST_AUTHOR || author === OWNER_POST_AUTHOR || isSafeAutomationSlug(author);
 }
 
 /** One author's posts folder. Throws on an author that is not path-safe. */
 export function postAuthorDir(root: string, author: string, home?: string): string {
   if (author === SUPER_POST_AUTHOR) return join(postsDir(root), SUPER_POST_AUTHOR);
+  if (author === OWNER_POST_AUTHOR) return join(postsDir(root), OWNER_POST_AUTHOR);
   if (!isSafeAutomationSlug(author)) throw new AutomationError(`Invalid post author "${author}".`);
   return memberSidePath(root, author, join('posts', author), home);
 }
@@ -852,7 +856,8 @@ export function readPostRecord(root: string, author: string, postId: string, hom
  * it never makes a post exist, for the writer or for a ref.
  */
 export function isPostRecord(entries: readonly ThreadEntry[]): boolean {
-  return entries.length > 0 && entries[0].kind === 'agent';
+  // An agent's post, or the owner's own channel message (a titled user entry: only `_owner` may open one).
+  return entries.length > 0 && (entries[0].kind === 'agent' || (entries[0].kind === 'user' && !!entries[0].title));
 }
 
 /**
@@ -879,7 +884,7 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
     if (!isPostId(input.postId)) throw new AutomationError(`Invalid post id "${input.postId}".`);
     // A legacy RUN post takes the owner's text and its hand-off lines too: they go in an overlay
     // record of the same id in the author's posts folder (the run's own thread is the agent's).
-    const overlayOnRun = author !== SUPER_POST_AUTHOR && role !== 'agent'
+    const overlayOnRun = author !== SUPER_POST_AUTHOR && author !== OWNER_POST_AUTHOR && role !== 'agent'
       && readThread(root, author, { runId: input.postId }).length > 0;
     if (!overlayOnRun && !isPostRecord(readPostRecord(root, author, input.postId, home))) {
       throw new AutomationError(`No post ${author}:${input.postId} here.`);
@@ -889,7 +894,11 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
       throw new AutomationError('Title, priority, kind, channel and replyTo ride a post\'s first entry only.');
     }
   } else {
-    if (role !== 'agent') throw new AutomationError('A new post is the author\'s own words (an agent entry).');
+    // The owner's channel message is HIS words: a `user` entry, and the only new post that is one.
+    if (author === OWNER_POST_AUTHOR ? role !== 'user' : role !== 'agent') {
+      throw new AutomationError('A new post is the author\'s own words (an agent entry; the owner\'s, a user entry).');
+    }
+    if (author === OWNER_POST_AUTHOR && input.replyTo !== undefined) throw new AutomationError('The owner answers under a post, never as a reply post.');
     if (input.replyTo !== undefined) {
       if (!POST_REF_SHAPE.test(input.replyTo)) throw new AutomationError(`Invalid post ref "${input.replyTo}".`);
       fields.replyTo = input.replyTo;
