@@ -209,6 +209,24 @@ describe('phone view (settled r3-security-1)', () => {
     expect(JSON.stringify(detail)).not.toContain('secret lumen answer');
     expect(JSON.stringify(detail)).not.toContain(LUMEN);
     expect(readThreadDetail(refOf(LUMEN, '_super', posts[0].at), { home, phone })).toBeNull();
+    // His words still say they went somewhere (never "reached no one"), never where.
+    const said = detail.entries.find((e) => e.kind === 'user');
+    expect(said).toMatchObject({ handoffs: [], handedAway: 1 });
+    // The desktop record carries no such field.
+    expect(readThreadDetail(ref, { home })!.entries.find((e) => e.kind === 'user')).not.toHaveProperty('handedAway');
+  });
+
+  it('a refused hand-off to a project not on the phone is marked failed and never counts as handed away', () => {
+    const p = appendPostEntry(orbit, '_super', { title: 'Ask', text: '', now: at(30), home });
+    const ref = refOf(ORBIT, '_super', p.runId);
+    appendPostEntry(orbit, '_super', { postId: p.runId, role: 'user', text: 'ask them', handoffs: [{ id: 'r1', target: `super:${LUMEN}`, intent: 'job' }], now: at(20), home });
+    appendPostEntry(orbit, '_super', { postId: p.runId, role: 'system', event: 'refused', handoff: 'r1', text: 'Lumen Bakery\'s Super Agent is off', now: at(19), home });
+    const phone = { exposed: [ORBIT] };
+    const [post] = buildThreadsFeed({ home, phone }).posts;
+    expect(post.handed).toEqual([{ hidden: true, line: PHONE_HIDDEN_LINE, failed: true }]);
+    const detail = readThreadDetail(ref, { home, phone })!;
+    expect(detail.entries.find((e) => e.kind === 'user')).not.toHaveProperty('handedAway');
+    expect(JSON.stringify(detail)).not.toContain(LUMEN);
   });
 
   it('a phone sees no hand-off to a global agent', () => {

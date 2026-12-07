@@ -772,6 +772,9 @@ export interface ThreadEntry {
   handoff?: string;
   /** A `user` entry under a post: the hand-offs the owner made with it. */
   handoffs?: ThreadHandoff[];
+  /** Phone view only, never stored: how many of this entry's hand-offs went to a project not on the
+   *  phone (left out of `handoffs`). They reached their target; the phone just cannot show where. */
+  handedAway?: number;
 }
 
 /** One run's thread, as a channel list renders it. */

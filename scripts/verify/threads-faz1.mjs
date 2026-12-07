@@ -84,6 +84,11 @@ const check = (label, cond, detail) => {
 // --only S1,S6: run just those steps (S1 seeds, so keep it). The phone step needs S1 only.
 const onlyArg = process.argv.indexOf('--only');
 const ONLY = onlyArg >= 0 ? new Set((process.argv[onlyArg + 1] ?? '').split(',').map((x) => x.trim()).filter(Boolean)) : null;
+// A step runs on the page the steps before it left: S4 types in the thread S3 opened in the window
+// S2 opened. Asking for a step brings the ones it stands on.
+const NEEDS = { S3: ['S2'], S4: ['S2', 'S3'], S5: ['S2'] };
+if (ONLY) for (const s of [...ONLY]) for (const n of NEEDS[s] ?? []) ONLY.add(n);
+if (ONLY) ONLY.add('S1');
 async function step(name, fn) {
   if (ONLY && !ONLY.has(name.split(' ')[0])) { console.log(`\n── ${name} (skipped by --only)`); return true; }
   current = { name, checks: [], error: null };
@@ -431,10 +436,21 @@ async function main() {
       check('the post\'s thread opens full screen', await until(phone, async () => /Release 0\.9 is out/.test(await panel.innerText().catch(() => '')), 10000));
       check('lighthouse\'s answer shows only as "An answer from a project not on this phone"', await until(phone, async () => (await panel.locator('[data-testid="threads-hidden-line"]').count()) >= 1, 10000)
         && !/Lighthouse answer/.test(await panel.innerText().catch(() => '')), await panel.innerText().catch(() => ''));
+      if (!ONLY || ONLY.has('S4')) {
+        // The hand-off to lighthouse reached it: his words read as handed away, never the red "reached no one".
+        const went = panel.locator('[data-testid="threads-owner-went"]').first();
+        const wentCls = await went.getAttribute('class').catch(() => '');
+        const wentText = await went.innerText().catch(() => '(no line)');
+        check('his words handed to lighthouse read "handed to a project not on this phone", not red', /not on this phone/.test(wentText) && !/is-refused/.test(wentCls ?? '') && !/reached no one/.test(wentText), `${wentCls} | ${wentText}`);
+      }
       const targets = await phone.evaluate(async (ref) => { const r = await fetch(`/api/threads/targets?ref=${encodeURIComponent(ref)}`); return r.ok ? r.json() : { status: r.status }; }, refs.superPost);
       check('the phone gets no lighthouse and no global targets', Array.isArray(targets?.targets) && !targets.targets.some((t) => t.project === 'lighthouse' || t.kind === 'global'), JSON.stringify(targets).slice(0, 400));
       await phone.waitForTimeout(400);
       await shot(phone, 'result-faz1-9-phone-thread-dark.png', 'phone thread, dark');
+      await applyTheme(phone, 'light');
+      await phone.waitForTimeout(400);
+      await shot(phone, 'result-faz1-9a-phone-thread-light.png', 'phone thread, light');
+      await applyTheme(phone, 'dark');
       await phone.locator('[data-testid="threads-composer"] .chat-cmp-input').click();
       await phone.keyboard.type('@');
       await until(phone, async () => (await phone.locator('.chat-cmp-mention-row').count()) > 0, 8000);

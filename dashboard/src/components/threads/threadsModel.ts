@@ -37,6 +37,8 @@ export interface ThreadEntry {
   replyTo?: string;
   handoff?: string;
   handoffs?: ThreadHandoff[];
+  /** Phone only: hand-offs to a project not on this phone (left out of `handoffs`). */
+  handedAway?: number;
 }
 
 /** `owner`: his own channel message. */
@@ -52,7 +54,8 @@ export interface FeedAuthor {
   /** The Super's project logo stamp (`/api/project-logo`). */
   logo?: number;
 }
-export interface FeedHidden { hidden: true; line: string }
+/** `failed`: a hidden hand-off line that was refused (it reached no one; never says where). */
+export interface FeedHidden { hidden: true; line: string; failed?: true }
 
 export interface FeedReply {
   hidden?: false;
@@ -741,9 +744,10 @@ export type ThreadsLine =
 /**
  * Where his words went when they carry no hand-off line of their own. `run`: a plain reply under a
  * run's post resumes that run (no hand-off is recorded, the run itself takes it), `answered` once
- * the run said something after it. `nowhere`: words that reached no one (an older record).
+ * the run said something after it. `away`: handed to a project not on this phone (the phone hides
+ * where; its answer lives there). `nowhere`: words that reached no one (an older record).
  */
-export type OwnerWent = { to: 'run'; answered: boolean } | { to: 'nowhere' };
+export type OwnerWent = { to: 'run'; answered: boolean } | { to: 'away' } | { to: 'nowhere' };
 
 /**
  * Everything under a post as one timeline: the owner's own words (`user` entries), a run's later
@@ -760,6 +764,7 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
     if (e.kind === 'user' && e.text.trim()) {
       const handed = (e.handoffs ?? []).length > 0;
       const went: OwnerWent | undefined = handed ? undefined
+        : (e.handedAway ?? 0) > 0 ? { to: 'away' }
         : detail.post.source === 'run'
           ? { to: 'run', answered: detail.entries.some((x) => x.kind === 'agent' && x.id > e.id) }
           : { to: 'nowhere' };
@@ -785,7 +790,14 @@ export function threadsLines(detail: ThreadDetail): ThreadsLine[] {
 /** The line under his words that went to no hand-off: who took them, or that no one did. */
 export function ownerWentLine(went: OwnerWent, authorName: string, t: Translate): string {
   if (went.to === 'nowhere') return t('threads.went.nowhere');
+  if (went.to === 'away') return t('threads.went.away');
   return t(went.answered ? 'threads.went.runAnswered' : 'threads.went.run').replace('{name}', authorName);
+}
+
+/** The state class of that line: red only for words that truly reached no one. */
+export function ownerWentState(went: OwnerWent): 'refused' | 'answered' | 'queued' {
+  if (went.to === 'nowhere') return 'refused';
+  return went.to === 'run' && went.answered ? 'answered' : 'queued';
 }
 
 /** How many replies the "N replies" rule names: every message under the post, never a hand-off

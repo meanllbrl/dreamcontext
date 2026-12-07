@@ -8,7 +8,7 @@ import {
   useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadTargets,
 } from '../../hooks/useThreads';
 import {
-  channelDisplay, fileCard, handedLine, hhmm, ownerAuthor, ownerWentLine, postChannel, rowAuthor,
+  channelDisplay, fileCard, handedLine, hhmm, ownerAuthor, ownerWentLine, ownerWentState, postChannel, rowAuthor,
   threadsLines, threadsReplyCount,
   type ChannelSummary,
 } from './threadsModel';
@@ -113,7 +113,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
                     author={owner}
                     at={hhmm(l.at)} body={l.text} mentions={mentions.rows}>
                     {l.went && (
-                      <p className={`th-handed th-went is-${l.went.to === 'nowhere' ? 'refused' : l.went.answered ? 'answered' : 'queued'}`} data-testid="threads-owner-went">
+                      <p className={`th-handed th-went is-${ownerWentState(l.went)}`} data-testid="threads-owner-went">
                         <span className="th-handed-dot" aria-hidden="true" />
                         {ownerWentLine(l.went, who, t)}
                       </p>

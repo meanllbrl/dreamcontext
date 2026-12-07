@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chatCardsAsText, threadsBody } from '../../dashboard/src/components/threads/threadsBody.js';
 import {
-  ownerAuthor, ownerWentLine, rowAuthor, threadsLines, type FeedPost, type ThreadDetail,
+  ownerAuthor, ownerWentLine, ownerWentState, rowAuthor, threadsLines, type FeedPost, type ThreadDetail,
 } from '../../dashboard/src/components/threads/threadsModel.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -19,6 +19,7 @@ const t = (k: string) => ({
   'threads.went.run': 'Went to {name}: it picks this run back up and answers here',
   'threads.went.runAnswered': 'Went to {name}, who picked this run back up',
   'threads.went.nowhere': 'This reached no one. Type @ to hand it to someone.',
+  'threads.went.away': 'Handed to a project not on this phone. Its answer is in that project.',
 } as Record<string, string>)[k] ?? k;
 
 function post(over: Partial<FeedPost> = {}): FeedPost {
@@ -95,6 +96,25 @@ describe('his own lines', () => {
     const lost = threadsLines(detail('post', false)).find((l) => l.kind === 'owner');
     expect(lost).toMatchObject({ went: { to: 'nowhere' } });
     expect(ownerWentLine({ to: 'nowhere' }, 'Quill', t)).toContain('Type @');
+    expect(ownerWentState({ to: 'nowhere' })).toBe('refused');
+  });
+
+  it('on a phone, words handed to a project not on it read as handed there, never red', () => {
+    const d = detail('post', false, []);
+    d.entries[1] = { ...d.entries[1], handedAway: 1 };
+    const away = threadsLines(d).find((l) => l.kind === 'owner');
+    expect(away).toMatchObject({ went: { to: 'away' } });
+    expect(ownerWentLine({ to: 'away' }, 'Quill', t)).toBe('Handed to a project not on this phone. Its answer is in that project.');
+    expect(ownerWentState({ to: 'away' })).toBe('queued');
+    expect(ownerWentState({ to: 'run', answered: true })).toBe('answered');
+  });
+
+  it('the feed line under his channel message: all hand-offs hidden reads as handed away, not red', () => {
+    const feed = src('components/threads/ThreadsFeed.tsx');
+    expect(feed).toMatch(/away \? 'queued' : 'refused'/);
+    // A refused hidden hand-off reached no one: it stays red.
+    expect(feed).toMatch(/isHidden\(h\) && !h\.failed/);
+    expect(feed).toMatch(/away \? 'threads\.went\.away' : 'threads\.went\.nowhere'/);
   });
 
   it('the panel draws the line under his words and his name, not a fixed "You"', () => {
