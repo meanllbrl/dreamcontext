@@ -118,10 +118,15 @@ describe('the window bridge carries the owner key (build note, criterion 11 from
       const code = src(f);
       expect(code, f).not.toMatch(/api\.(post|ownerPost)\(|fetch\(/);
     }
-    const panel = src('components/threads/ThreadPanel.tsx');
-    expect(panel).toMatch(/useThreadSay/);
-    expect(panel.slice(panel.indexOf('export function ThreadsThreadPanel'))).not.toMatch(/api\.(post|ownerPost)\(|fetch\(/);
-    for (const f of ['components/threads/ThreadPanel.tsx', 'components/threads/ThreadsFeed.tsx', 'components/threads/ThreadMessage.tsx']) {
+    // One send box for the thread and the channel: it writes only through the hook.
+    const box = src('components/threads/ThreadSendBox.tsx');
+    expect(box).toMatch(/useThreadSay/);
+    expect(src('components/threads/ThreadPanel.tsx')).toMatch(/<ThreadSendBox place=\{\{ ref: threadRef \}\}/);
+    expect(src('components/threads/ChannelComposer.tsx')).toMatch(/<ThreadSendBox place=\{\{ channel: /);
+    for (const f of [
+      'components/threads/ThreadPanel.tsx', 'components/threads/ThreadsFeed.tsx', 'components/threads/ThreadMessage.tsx',
+      'components/threads/ThreadSendBox.tsx', 'components/threads/ChannelComposer.tsx',
+    ]) {
       expect(src(f), f).not.toMatch(/api\.(post|ownerPost)\(|fetch\(/);
     }
     // The old homes still export the Threads parts (nothing that imported them breaks).
@@ -321,9 +326,9 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     // Code and e-mail addresses are not mentions.
     expect(sayMentions('see `@nobody` and mail a@b.co', rows, 'job')).toEqual({ mentions: [], refused: null });
     expect(mentionWords('hi @Ledger, and @Quill.')).toEqual(['Ledger', 'Quill']);
-    const panel = src('components/threads/ThreadPanel.tsx');
-    expect(panel).toMatch(/sayMentions\(text, live\.current\.rows, intent, live\.current\.loaded\)/);
-    expect(panel).toMatch(/if \(unknown !== undefined \|\| refused\) \{[\s\S]*?restoreLastSent\(\);\n\s+return;/);
+    const box = src('components/threads/ThreadSendBox.tsx');
+    expect(box).toMatch(/sayMentions\(text, live\.current\.rows, intent, live\.current\.loaded\)/);
+    expect(box).toMatch(/if \(unknown !== undefined \|\| refused\) \{[\s\S]*?restoreLastSent\(\);\n\s+return;/);
   });
 
   it('the chosen intent is bound to the message and rides every say, a plain reply too', () => {
@@ -337,12 +342,13 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(intentFor('note the rule', fyi, now + PENDING_INTENT_MS + 1)).toBe('job');
     expect(bindIntent('fyi', '   ', now)).toBeNull();
     expect(bindIntent('job', 'x', now)).toBeNull();
-    const panel = src('components/threads/ThreadPanel.tsx');
-    expect(panel).toMatch(/say\.mutate\(\{ ref: threadRef, text, intent,/);
-    expect(panel).toMatch(/pendingRef\.current = bindIntent\(intent, composer\.host\.getModel\(\)\.draft, Date\.now\(\)\);/);
+    const box = src('components/threads/ThreadSendBox.tsx');
+    // The place (a post's ref, or his channel) rides with the text and the bound intent.
+    expect(box).toMatch(/say\.mutate\(\{ \.\.\.live\.current\.place, text, intent,/);
+    expect(box).toMatch(/pendingRef\.current = bindIntent\(intent, composer\.host\.getModel\(\)\.draft, Date\.now\(\)\);/);
     // No ref reset right after the press: the old bug read 'job' back once an upload finished.
-    expect(panel).not.toMatch(/disc\?\.click\(\);\s*\n\s*\w+Ref\.current = 'job'/);
-    expect(src('hooks/useThreads.ts')).toMatch(/say: \(body: \{ ref: string; text: string; intent: HandoffIntent;/);
+    expect(box).not.toMatch(/disc\?\.click\(\);\s*\n\s*\w+Ref\.current = 'job'/);
+    expect(src('hooks/useThreads.ts')).toMatch(/say: \(body: \(\{ ref: string \} \| \{ channel: string \| null \}\) & \{ text: string; intent: HandoffIntent;/);
   });
 
   it('a refused say is shown in his language, by its code', () => {
@@ -350,7 +356,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(sayErrorKey({ code: 'phone_unavailable' })).toBe('threads.say.phone');
     expect(sayErrorKey({ code: 'reply_unavailable' })).toBe('threads.say.noReply');
     expect(sayErrorKey(new Error('Internal English'))).toBe('threads.say.failed');
-    expect(src('components/threads/ThreadPanel.tsx')).toMatch(/text: t\(sayErrorKey\(err\)\)/);
+    expect(src('components/threads/ThreadSendBox.tsx')).toMatch(/text: t\(sayErrorKey\(err\)\)/);
   });
 
   it('the hand-off line reads "Handed to … as a job · on it hh:mm · answered hh:mm"', () => {
@@ -397,8 +403,9 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
 
   it('the text box is the chat\'s real Composer, its @ menu fed by the thread\'s targets, with a Send ▾ menu', () => {
     const panel = src('components/threads/ThreadPanel.tsx');
-    const block = panel.slice(panel.indexOf('export function ThreadsThreadPanel'));
-    expect(panel).toMatch(/import \{ Composer \} from '\.\.\/sleepy\/chat\/Composer';/);
+    const box = src('components/threads/ThreadSendBox.tsx');
+    const block = box.slice(box.indexOf('export function ThreadSendBox'));
+    expect(box).toMatch(/import \{ Composer \} from '\.\.\/sleepy\/chat\/Composer';/);
     expect(block).toMatch(/<Composer\b/);
     expect(block).toMatch(/mentions=\{mentions\.mentions\}/);
     expect(block).toMatch(/data-testid="threads-send-job"/);
@@ -407,7 +414,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     // The FYI press goes through the Composer's own send disc, never a second submit path.
     expect(block).toMatch(/querySelector<HTMLButtonElement>\('\.chat-cmp-send:not\(\.is-stop\)'\)/);
     // Opening it marks the post read, and the count is refetched without a reload.
-    expect(block).toMatch(/markReadRef\.current\(\{ ref: threadRef, lastId \}\)/);
+    expect(panel).toMatch(/markReadRef\.current\(\{ ref: threadRef, lastId \}\)/);
     const hook = src('hooks/useThreads.ts');
     expect(hook).toMatch(/invalidateQueries\(\{ queryKey: \['threads'\] \}\)/);
     expect(hook).toMatch(/announceThreadsChanged\(\)/);
@@ -416,7 +423,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
 
   it('agentsChannelHost stays shared: TeamConversation still uses it, the panel reuses useAgentThreadHost', () => {
     expect(src('components/aiteam/TeamConversation.tsx')).toMatch(/useAgentThreadHost/);
-    expect(src('components/threads/ThreadPanel.tsx')).toMatch(/useAgentThreadHost\(\{ slug: 'threads'/);
+    expect(src('components/threads/ThreadSendBox.tsx')).toMatch(/useAgentThreadHost\(\{ slug: 'threads'/);
   });
 });
 
