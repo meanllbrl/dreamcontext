@@ -13,6 +13,7 @@ import { EDGE_ORIGIN } from '../lib/handsfree/mac/edge-contract.js';
 import { edgeOrigin } from '../lib/handsfree/mac/edge-client.js';
 import { readEdgeRecord } from '../lib/handsfree/mac/identity.js';
 import { sendError } from './middleware.js';
+import { gzipBody } from './tunnel-gzip.js';
 import { MANIFEST_PATH, OFFLINE_PATH, SW_PATH, serviceWorkerSource, shortHash } from './handsfree-sw.js';
 import { HANDSFREE_DECOR_SVG, HANDSFREE_MARK_CSS, HANDSFREE_MARK_SVG } from './handsfree-mark.js';
 
@@ -171,7 +172,8 @@ ${data}${scriptTag}</body>
 }
 
 function sendPage(res: ServerResponse, status: number, p: { html: string; csp: string }, extra: Record<string, string | string[]> = {}): void {
-  res.writeHead(status, {
+  // The login page is ~22 KB: over the tunnel it goes gzipped (tunnel-gzip.ts).
+  const out = gzipBody(res.req, status, p.html, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': Buffer.byteLength(p.html),
     'Cache-Control': 'no-store',
@@ -179,7 +181,8 @@ function sendPage(res: ServerResponse, status: number, p: { html: string; csp: s
     'X-Content-Type-Options': 'nosniff',
     ...extra,
   });
-  res.end(p.html);
+  res.writeHead(status, out.headers);
+  res.end(out.body);
 }
 
 // ─── Mac mode's login page (the phone listener) ─────────────────────────────

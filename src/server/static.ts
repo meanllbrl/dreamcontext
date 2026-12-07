@@ -4,6 +4,7 @@ import { join, extname } from 'node:path';
 import { mediaContentType, serveMedia } from './media.js';
 import { isPhoneSocket } from './phone-origin.js';
 import { findRetainedAsset, retainBuildAssets } from './retained-assets.js';
+import { MIN_GZIP_BYTES, compressibleType, gzipBody, gzipHeaders, gzipStatic, gzipWanted } from './tunnel-gzip.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -102,12 +103,23 @@ export function serveStatic(
     const isIndex = filePath === join(staticDir, 'index.html');
     if (isIndex) retainBuildAssets(staticDir, raw);
     const content = isIndex ? indexHtmlFor(raw, indexSurfaceFor(req)) : raw;
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Content-Length': content.length,
       'Cache-Control': cacheControl,
-    });
-    res.end(content);
+    };
+    // Over a tunnel a hashed asset goes gzipped, compressed once and kept (tunnel-gzip.ts);
+    // index.html changes per request (the surface marker), so it is compressed as it goes.
+    if (!isIndex && content.length >= MIN_GZIP_BYTES && compressibleType(headers['Content-Type']) && gzipWanted(req)) {
+      gzipStatic(filePath, content, stat.mtimeMs).then(
+        (gz) => { res.writeHead(200, gzipHeaders(headers, gz.length)); res.end(gz); },
+        () => { res.writeHead(200, headers); res.end(content); },
+      ).catch(() => { if (!res.writableEnded) res.destroy(); });
+      return;
+    }
+    const out = gzipBody(req, 200, content, headers);
+    res.writeHead(200, out.headers);
+    res.end(out.body);
     return;
   }
 
@@ -128,12 +140,13 @@ export function serveStatic(
       const raw = readFileSync(indexPath);
       retainBuildAssets(staticDir, raw);
       const content = indexHtmlFor(raw, indexSurfaceFor(req));
-      res.writeHead(200, {
+      const out = gzipBody(req, 200, content, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': content.length,
         'Cache-Control': 'no-cache',
       });
-      res.end(content);
+      res.writeHead(200, out.headers);
+      res.end(out.body);
       return;
     }
   }

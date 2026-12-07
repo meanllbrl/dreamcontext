@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { embedFrameGrant } from './apps/embed-token.js';
-import { IncomingMessage, ServerResponse } from 'node:http';
+import { IncomingMessage, ServerResponse, type OutgoingHttpHeaders } from 'node:http';
+import { gzipBody } from './tunnel-gzip.js';
 import { isSameOriginAsHost, remoteAccessEnabled } from './remote-access.js';
 import { isMacOriginAllowed, macProbeNonce } from './phone-origin.js';
 import { MAC_PROBE_HEADER, MAC_SURFACE_HEADER, MAC_WS_PATHS } from '../lib/handsfree/mac/contract.js';
@@ -54,10 +55,13 @@ export async function parseJsonBody(req: IncomingMessage): Promise<Record<string
  * GET with a 200 body carries a weak ETag (size + content hash); a request whose `If-None-Match`
  * matches is answered 304 with no body, so a poll of an unchanged list costs headers only.
  * Pass `req` to enable it; callers that omit it get the plain response.
+ *
+ * A body bound for a tunnel or a tailnet is gzipped (tunnel-gzip.ts); the request is read off
+ * the response itself, so every caller gets it, with or without `req`.
  */
 export function sendJson(res: ServerResponse, statusCode: number, data: unknown, req?: IncomingMessage): void {
   const body = JSON.stringify(data);
-  const headers: Record<string, string | number> = {
+  const headers: OutgoingHttpHeaders = {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
   };
@@ -71,8 +75,9 @@ export function sendJson(res: ServerResponse, statusCode: number, data: unknown,
       return;
     }
   }
-  res.writeHead(statusCode, headers);
-  res.end(body);
+  const out = gzipBody(req ?? res.req, statusCode, body, headers);
+  res.writeHead(statusCode, out.headers);
+  res.end(out.body);
 }
 
 /** Weak comparison of an `If-None-Match` header against our tag (`*` and lists included). */

@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Header } from './Header';
 import { fadeIn } from '../../lib/softMotion';
 import { Sidebar, type Page } from './Sidebar';
@@ -21,8 +21,13 @@ import { useChrome } from './WindowChrome';
 import { readDeviceShell, useIsNewShell } from '../../lib/uxMode';
 import { DEVICE_HIDDEN_PAGES } from './newshell/railModel';
 import { NewShellControls } from './newshell/NewShellControls';
-import { SettingsWindow, type SettingsWindowFocus } from '../settings/window/SettingsWindow';
+import type { SettingsWindowFocus } from '../settings/window/SettingsWindow';
+import { lazyWithReload } from '../../lib/lazyWithReload';
 import './Shell.css';
+
+/** The Settings window loads the first time it opens: it is a third of a megabyte of script the
+ *  phone never shows (super/telefon-hiz). */
+const SettingsWindow = lazyWithReload('SettingsWindow', () => import('../settings/window/SettingsWindow').then((m) => ({ default: m.SettingsWindow })));
 
 const ACTIVE_PAGE_STORAGE_KEY = 'dreamcontext.dashboard.activePage';
 const VALID_PAGES: readonly Page[] = ['tasks', 'roadmap', 'hypotheses', 'lab', 'automations', 'agents', 'core', 'knowledge', 'sleep', 'brain', 'council', 'settings', 'whiteboards', 'relations', 'stats', 'apps'];
@@ -512,7 +517,7 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
           onNavigate={navigate}
         />
         {isActive && settingsWindow && (
-          <SettingsWindow open focus={settingsWindow} onClose={closeSettingsWindow} />
+          <Suspense fallback={null}><SettingsWindow open focus={settingsWindow} onClose={closeSettingsWindow} /></Suspense>
         )}
       </div>
     );

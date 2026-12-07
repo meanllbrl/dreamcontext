@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { VaultProvider, emitInstance, useInstanceEvent, useVault } from './context/VaultContext';
 import { ProjectProvider } from './context/ProjectContext';
@@ -7,21 +7,10 @@ import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } 
 import { Shell, isShellPage, type ShellNavigation } from './components/layout/Shell';
 import { AgentSurface, PROJECT_ROLLUP_EVENT } from './components/sleepy/AgentSurface';
 import type { ProjectRollup } from './components/sleepy/agentStatus';
-import { TasksPage } from './pages/TasksPage';
-import { RoadmapPage } from './pages/RoadmapPage';
-import { HypothesesPage } from './pages/HypothesesPage';
-import { LabPage } from './pages/LabPage';
-import { StatsPage } from './pages/StatsPage';
 import { OPEN_STATS_EVENT } from './lib/openStats';
-import { AiTeamPage, type AutomationsFocus } from './pages/AiTeamPage';
-import { SleepPage } from './pages/SleepPage';
-import { CorePage } from './pages/CorePage';
-import { KnowledgePage } from './pages/KnowledgePage';
-import { BrainPage, type BrainNavigatePage } from './pages/BrainPage';
-import { CouncilPage } from './pages/CouncilPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { WhiteboardsPage } from './pages/WhiteboardsPage';
-import { AppsPage } from './pages/AppsPage';
+import type { AutomationsFocus } from './pages/AiTeamPage';
+import type { BrainNavigatePage } from './pages/BrainPage';
+import { lazyWithReload } from './lib/lazyWithReload';
 import { InstallFollower } from './components/apps/InstallFollower';
 import { dropBoardAgentScratch } from './components/whiteboard/boardAgentScratch';
 import type { Page } from './components/layout/Sidebar';
@@ -42,7 +31,6 @@ import {
 } from './lib/startChatIntent';
 import type { StartIntent } from './lib/desktop';
 import { useI18n } from './context/I18nContext';
-import { RelationsPage } from './pages/RelationsPage';
 import { PageBar, PageOriginContext, type PageOrigin } from './components/layout/PageBar';
 import { PAGE_LABEL_KEY } from './lib/pageLabels';
 import { DrawerFactsBridge } from './components/layout/newshell/DrawerFactsBridge';
@@ -53,6 +41,27 @@ import { TOGGLE_PAGE_DRAWER_EVENT, drawerTogglePanel, readDeviceShell, useIsNewS
 import { AGENT_SURFACE_EXPANDED_EVENT, openAgentSurface } from './lib/agentSettings';
 import type { PrepareReport, PrepareTarget } from './lib/revealGate';
 import './ProjectInstance.css';
+
+/*
+ * Every page is its own chunk, fetched the first time it opens (super/telefon-hiz). They used to
+ * ride in the one entry script, so the phone, which shows none of them, downloaded and parsed
+ * 7.8 MB before its first screen. `lazyWithReload` heals a chunk a rebuild renamed.
+ */
+const TasksPage = lazyWithReload('TasksPage', () => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
+const RoadmapPage = lazyWithReload('RoadmapPage', () => import('./pages/RoadmapPage').then((m) => ({ default: m.RoadmapPage })));
+const HypothesesPage = lazyWithReload('HypothesesPage', () => import('./pages/HypothesesPage').then((m) => ({ default: m.HypothesesPage })));
+const LabPage = lazyWithReload('LabPage', () => import('./pages/LabPage').then((m) => ({ default: m.LabPage })));
+const StatsPage = lazyWithReload('StatsPage', () => import('./pages/StatsPage').then((m) => ({ default: m.StatsPage })));
+const AiTeamPage = lazyWithReload('AiTeamPage', () => import('./pages/AiTeamPage').then((m) => ({ default: m.AiTeamPage })));
+const SleepPage = lazyWithReload('SleepPage', () => import('./pages/SleepPage').then((m) => ({ default: m.SleepPage })));
+const CorePage = lazyWithReload('CorePage', () => import('./pages/CorePage').then((m) => ({ default: m.CorePage })));
+const KnowledgePage = lazyWithReload('KnowledgePage', () => import('./pages/KnowledgePage').then((m) => ({ default: m.KnowledgePage })));
+const BrainPage = lazyWithReload('BrainPage', () => import('./pages/BrainPage').then((m) => ({ default: m.BrainPage })));
+const CouncilPage = lazyWithReload('CouncilPage', () => import('./pages/CouncilPage').then((m) => ({ default: m.CouncilPage })));
+const SettingsPage = lazyWithReload('SettingsPage', () => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const WhiteboardsPage = lazyWithReload('WhiteboardsPage', () => import('./pages/WhiteboardsPage').then((m) => ({ default: m.WhiteboardsPage })));
+const AppsPage = lazyWithReload('AppsPage', () => import('./pages/AppsPage').then((m) => ({ default: m.AppsPage })));
+const RelationsPage = lazyWithReload('RelationsPage', () => import('./pages/RelationsPage').then((m) => ({ default: m.RelationsPage })));
 
 /**
  * ONE live project, mounted inside a window that may be holding several.
@@ -481,49 +490,56 @@ const PageRouter = memo(function PageRouter({
   // default state and the navigated-to doc never opens.
   const focus = { id: nav.focusId, nonce: nav.nonce };
 
-  switch (nav.page) {
-    case 'brain':
-      return <BrainPage onNavigate={handleBrainNavigate} />;
-    case 'tasks':
-      return <TasksPage focus={focus} />;
-    case 'roadmap':
-      return <RoadmapPage onNavigate={(page, id) => nav.navigate(page, id ?? null)} focus={focus} />;
-    case 'hypotheses':
-      return <HypothesesPage focus={focus} />;
-    case 'lab':
-      return <LabPage focus={focus} />;
-    case 'stats':
-      return <StatsPage onNavigate={(page) => nav.navigate(page, null)} />;
-    case 'automations':
-    case 'agents':
-      // Deep-link aliases only (plan-r10 1d): no rail row lands here. `page/agents/<slug>`, an
-      // automation link or a palette hit opens "Üyeleri yönet" on that member; an app's embedded
-      // team screen still reads its member's conversation.
-      return (
-        <AiTeamPage
-          automationFocus={automationFocus}
-          onAutomationFocusDone={onAutomationFocusDone}
-          agentsFocus={agentsFocus}
-          onAgentsFocusDone={onAgentsFocusDone}
-        />
-      );
-    case 'sleep':
-      return <SleepPage />;
-    case 'core':
-      return <CorePage focus={focus} />;
-    case 'knowledge':
-      return <KnowledgePage focus={focus} onNavigate={(page, id) => nav.navigate(page, id ?? null)} />;
-    case 'council':
-      return <CouncilPage />;
-    case 'settings':
-      return <SettingsPage focus={focus} />;
-    case 'whiteboards':
-      return <WhiteboardsPage focus={focus} />;
-    case 'apps':
-      return <AppsPage focus={focus} />;
-    case 'relations':
-      // New shell only: `Shell` never lands a classic window here.
-      return <RelationsPage />;
+  // Each page is its own chunk (see the lazy imports at the top): the frame waits for it, blank,
+  // but marked loading, so the reveal gate (revealGate.ts) keeps the window shut until it draws.
+  return <Suspense fallback={<div data-loading="" aria-busy="true" />}>{pageElement()}</Suspense>;
+
+  function pageElement(): ReactNode {
+    switch (nav.page) {
+      case 'brain':
+        return <BrainPage onNavigate={handleBrainNavigate} />;
+      case 'tasks':
+        return <TasksPage focus={focus} />;
+      case 'roadmap':
+        return <RoadmapPage onNavigate={(page, id) => nav.navigate(page, id ?? null)} focus={focus} />;
+      case 'hypotheses':
+        return <HypothesesPage focus={focus} />;
+      case 'lab':
+        return <LabPage focus={focus} />;
+      case 'stats':
+        return <StatsPage onNavigate={(page) => nav.navigate(page, null)} />;
+      case 'automations':
+      case 'agents':
+        // Deep-link aliases only (plan-r10 1d): no rail row lands here. `page/agents/<slug>`, an
+        // automation link or a palette hit opens "Üyeleri yönet" on that member; an app's embedded
+        // team screen still reads its member's conversation.
+        return (
+          <AiTeamPage
+            automationFocus={automationFocus}
+            onAutomationFocusDone={onAutomationFocusDone}
+            agentsFocus={agentsFocus}
+            onAgentsFocusDone={onAgentsFocusDone}
+          />
+        );
+      case 'sleep':
+        return <SleepPage />;
+      case 'core':
+        return <CorePage focus={focus} />;
+      case 'knowledge':
+        return <KnowledgePage focus={focus} onNavigate={(page, id) => nav.navigate(page, id ?? null)} />;
+      case 'council':
+        return <CouncilPage />;
+      case 'settings':
+        return <SettingsPage focus={focus} />;
+      case 'whiteboards':
+        return <WhiteboardsPage focus={focus} />;
+      case 'apps':
+        return <AppsPage focus={focus} />;
+      case 'relations':
+        // New shell only: `Shell` never lands a classic window here.
+        return <RelationsPage />;
+    }
+    return null;
   }
 });
 

@@ -33,6 +33,7 @@ import { createReadStream, lstatSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
 import type { Duplex, Transform } from 'node:stream';
 import { carriesCloudflareHeaders } from '../phone-origin.js';
+import { gzipStream } from '../tunnel-gzip.js';
 import { guestFrameFilter } from './guest-ws-filter.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { HOP, ownCookies, rewriteLocation, rewriteSetCookie, upstreamHeaders } from '../proxy-shared.js';
@@ -693,8 +694,16 @@ export class AppGateway {
         if (k === 'set-cookie') { out[k] = (Array.isArray(v) ? v : [v]).map((l) => rewriteSetCookie(l, reqPath, prefix).line); continue; }
         out[k] = v;
       }
-      res.writeHead(ur.statusCode ?? 502, ur.statusMessage, out);
-      ur.pipe(res);
+      // Over a tunnel a text answer goes gzipped (tunnel-gzip.ts), unless the backend encoded it.
+      const z = req.method === 'HEAD' ? null : gzipStream(req, ur.statusCode ?? 502, out);
+      if (z) {
+        res.writeHead(ur.statusCode ?? 502, ur.statusMessage, z.headers);
+        z.gz.on('error', () => res.destroy());
+        ur.pipe(z.gz).pipe(res);
+      } else {
+        res.writeHead(ur.statusCode ?? 502, ur.statusMessage, out);
+        ur.pipe(res);
+      }
       res.on('close', () => { if (!res.writableFinished) ur.destroy(); });
     });
     if (guest) up.once('socket', (s) => track([this.sockets, guest.upstream], s));
@@ -816,8 +825,17 @@ export class AppGateway {
       if (!r || r.startsWith('..') || r.split(sep).some((s) => s.startsWith('.'))) { notFound(); return; }
       const st = statSync(real);
       if (!st.isFile()) { notFound(); return; }
-      res.writeHead(200, { 'Content-Type': MIME[extname(real).toLowerCase()] ?? 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-      createReadStream(real).pipe(res);
+      const headers = { 'Content-Type': MIME[extname(real).toLowerCase()] ?? 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+      // Over a tunnel a text file goes gzipped (tunnel-gzip.ts).
+      const z = gzipStream(req, 200, headers);
+      if (z) {
+        res.writeHead(200, z.headers);
+        z.gz.on('error', () => res.destroy());
+        createReadStream(real).pipe(z.gz).pipe(res);
+      } else {
+        res.writeHead(200, headers);
+        createReadStream(real).pipe(res);
+      }
     } catch {
       notFound();
     }
