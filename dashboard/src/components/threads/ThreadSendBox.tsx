@@ -5,8 +5,14 @@ import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { readAgentSettings } from '../../lib/agentSettings';
 import { useI18n } from '../../context/I18nContext';
 import { useThreadSay } from '../../hooks/useThreads';
+import { usePhoneGlass } from '../../hooks/usePhoneLayout';
 import type { ThreadMentions } from './MentionPicker';
 import { bindIntent, intentFor, rememberMentions, sayErrorKey, sayMentions, type HandoffIntent, type PendingIntent } from './threadsModel';
+
+/** The Composer's own send arrow (never Stop, never the phone recorder's send). */
+const SEND_DISC = '.chat-cmp-send:not(.is-stop):not(.pg-rec-send)';
+/** How long a finger holds the send arrow before Send ▾ opens on the phone. */
+const LONG_PRESS_MS = 450;
 
 /** Where a send goes: under a post (`ref`), or a new message of his in a channel (null = All). */
 export type SendPlace = { ref: string } | { channel: string | null };
@@ -41,7 +47,10 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
   const live = useRef({ rows: mentions.rows, loaded, place });
   live.current = { rows: mentions.rows, loaded, place };
   const hostRef = useRef<ReturnType<typeof useAgentThreadHost> | null>(null);
+  // The Send ▾ menu: whatever sends (a tap on the arrow, Enter, a menu row) closes it.
+  const [menuOpen, setMenuOpen] = useState(false);
   const send = useCallback((text: string) => {
+    setMenuOpen(false);
     const intent: HandoffIntent = intentFor(text, pendingRef.current, Date.now());
     pendingRef.current = null;
     const { mentions: picked, refused, unknown } = sayMentions(text, live.current.rows, intent, live.current.loaded);
@@ -68,11 +77,56 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
   const [model] = useState(() => readAgentSettings().chatDefaultModel);
   const [effort] = useState(() => readAgentSettings().chatDefaultEffort);
 
-  // The Send ▾ menu.
+  // The phone (the glass face): this box IS the phone chat's box. `data-phone-cmp` puts it under
+  // the same phone rules as a chat's (phoneChat.css, MobileChat.css), and Send ▾ moves from the
+  // Mac's caret to a long press on the send arrow (a phone's "send options", as in Telegram).
+  const glass = usePhoneGlass();
+
   const cmpRef = useRef<HTMLDivElement | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  /** The click that ends a long press opened the menu; it must not also send. */
+  const swallowRef = useRef(false);
   useEffect(() => {
-    if (!menuOpen) return undefined;
+    const root = cmpRef.current;
+    if (!glass || !root) return undefined;
+    let timer = 0;
+    const disc = (e: Event) => (e.target as Element | null)?.closest?.(SEND_DISC) as HTMLButtonElement | null;
+    const down = (e: PointerEvent) => {
+      // A long press whose closing click never came (Android, a finger slid off) leaves nothing
+      // behind: every new press starts clean.
+      swallowRef.current = false;
+      const b = disc(e);
+      if (!b || b.disabled || !b.classList.contains('is-enabled')) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        swallowRef.current = true;
+        setMenuOpen(true);
+        navigator.vibrate?.(10);
+      }, LONG_PRESS_MS);
+    };
+    const stop = () => window.clearTimeout(timer);
+    const click = (e: MouseEvent) => {
+      if (!swallowRef.current || !disc(e)) return;
+      swallowRef.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const menu = (e: Event) => { if (disc(e)) e.preventDefault(); };
+    root.addEventListener('pointerdown', down, true);
+    root.addEventListener('pointerup', stop, true);
+    root.addEventListener('pointercancel', stop, true);
+    root.addEventListener('click', click, true);
+    root.addEventListener('contextmenu', menu, true);
+    return () => {
+      window.clearTimeout(timer);
+      root.removeEventListener('pointerdown', down, true);
+      root.removeEventListener('pointerup', stop, true);
+      root.removeEventListener('pointercancel', stop, true);
+      root.removeEventListener('click', click, true);
+      root.removeEventListener('contextmenu', menu, true);
+    };
+  }, [glass]);
+  useEffect(() => {
+    if (!menuOpen) { swallowRef.current = false; return undefined; }
     const down = (e: PointerEvent) => { if (cmpRef.current && !cmpRef.current.contains(e.target as Node)) setMenuOpen(false); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setMenuOpen(false); } };
     document.addEventListener('pointerdown', down);
@@ -84,13 +138,14 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
    *  the draft as it stands now and read back by `send` whenever the Composer delivers it. */
   const sendWith = (intent: HandoffIntent) => {
     setMenuOpen(false);
+    swallowRef.current = false;
     pendingRef.current = bindIntent(intent, composer.host.getModel().draft, Date.now());
-    const disc = cmpRef.current?.querySelector<HTMLButtonElement>('.chat-cmp-send:not(.is-stop)');
+    const disc = cmpRef.current?.querySelector<HTMLButtonElement>(SEND_DISC);
     disc?.click();
   };
 
   return (
-    <div className="th-cmpwrap chat-pane" ref={cmpRef} data-testid={testId}>
+    <div className="th-cmpwrap chat-pane" ref={cmpRef} data-testid={testId} data-phone-cmp={glass ? 'true' : undefined}>
       {children}
       {menuOpen && (
         <div className="th-popover th-sendmenu" role="menu" data-testid="threads-send-menu">
@@ -99,7 +154,7 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
               <span className="th-mi-a">{t('threads.send.job')}</span>
               <span className="th-mi-b">{t('threads.send.jobHelp').replace('{name}', who)}</span>
             </span>
-            <span className="th-mi-k">↵ {t('threads.send.enter')}</span>
+            {!glass && <span className="th-mi-k">↵ {t('threads.send.enter')}</span>}
           </button>
           <button type="button" role="menuitem" className="th-mi" onClick={() => sendWith('fyi')} data-testid="threads-send-fyi">
             <span className="th-mi-txt">
@@ -128,8 +183,8 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
         mentionsLabel={t('threads.mention.label')}
         onSignIn={() => {}}
       />
-      <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
-        aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>
+      {!glass && <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
+        aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>}
       {composer.note && <p className={`th-note is-${composer.note.kind}`} role={composer.note.kind === 'error' ? 'alert' : undefined} data-testid="threads-composer-note">{composer.note.text}</p>}
     </div>
   );
