@@ -2024,7 +2024,7 @@ export function Composer({
   }, []);
   // The chat draws them (ChatPane → PendingVoiceBubbles); the one being written out says how far.
   const voiceProgressNote = voice.state !== 'transcribing' ? ''
-    : voice.progress?.stage === 'uploading' && voice.progress.leftMs > 0 ? t('voice.note.uploading').replace('{t}', clockOf(voice.progress.leftMs))
+    : voice.progress?.stage === 'uploading' && voice.progress.leftMs >= 1000 ? t('voice.note.uploading').replace('{t}', clockOf(voice.progress.leftMs))
       : voice.progress?.stage === 'parts' ? t('voice.note.parts').replace('{done}', String(voice.progress.done)).replace('{n}', String(voice.progress.total))
         : voice.attempt > 0 ? t('voice.note.retry').replace('{n}', String(voice.attempt)).replace('{max}', String(STT_RETRIES)) : '';
   useEffect(() => {
