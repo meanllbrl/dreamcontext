@@ -19,6 +19,8 @@ import { ThemeProvider } from '../../../../dashboard/src/context/ThemeContext';
 import { I18nProvider, ScopedLocale } from '../../../../dashboard/src/context/I18nContext';
 import { VaultProvider } from '../../../../dashboard/src/context/VaultContext';
 import { Composer } from '../../../../dashboard/src/components/sleepy/chat/Composer';
+import { PendingVoiceBubbles } from '../../../../dashboard/src/components/sleepy/chat/PendingVoiceBubbles';
+import '../../../../dashboard/src/components/sleepy/chat/cards.css';
 import type { ComposerHost } from '../../../../dashboard/src/components/sleepy/chat/composerHost';
 
 const params = new URLSearchParams(location.search);
@@ -26,12 +28,13 @@ const busy = params.get('busy') === '1';
 const sent: string[] = [];
 (window as unknown as { __sent: string[] }).__sent = sent;
 
+const sentBus = new EventTarget();
 const session: ComposerHost = {
   claudeId: '00000000-0000-4000-8000-000000000002',
   getModel: () => ({ draft: '', draftEpoch: 0, history: [], items: [] }),
   syncDraft: () => {},
   setFocusTarget: () => {},
-  send: (text) => { sent.push(text); },
+  send: (text) => { sent.push(text); (window as unknown as { __sentAt?: number }).__sentAt ??= Date.now(); sentBus.dispatchEvent(new Event('sent')); },
   steer: () => false,
   enqueue: () => {},
   interrupt: () => {},
@@ -48,6 +51,8 @@ function Harness() {
           <div style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 10, fontSize: 16, lineHeight: '24px', color: 'var(--pg-ink, var(--color-text))' }}>
             <div style={{ alignSelf: 'flex-end', maxWidth: '80%', padding: '8px 14px', borderRadius: 18, background: 'var(--color-accent-soft, rgba(124,92,255,.18))' }}>Ses kaydı kaydetme içi kötü</div>
             <div>Fix started. The fixed address reconnects first; if it drops again the app retries on its own.</div>
+            <SentMessages />
+            <PendingVoiceBubbles session={session} />
           </div>
           <Composer
             session={session}
@@ -65,6 +70,27 @@ function Harness() {
           />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** What `send` received, drawn as the transcript draws his own message: the voice bubble with
+ *  its words when this phone kept the take's audio, else a text bubble. */
+function SentMessages() {
+  const [list, setList] = useState<string[]>([]);
+  useEffect(() => {
+    const fn = () => setList([...sent]);
+    sentBus.addEventListener('sent', fn);
+    return () => sentBus.removeEventListener('sent', fn);
+  }, []);
+  return <>{list.map((text, i) => <SentMessage key={i} text={text} />)}</>;
+}
+function SentMessage({ text }: { text: string }) {
+  const item = useMemo(() => ({ text, ts: Date.now() }), [text]);
+  const take = useTakeAudio(item, session.claudeId ?? '', true);
+  return (
+    <div className="chat-msg-user-row" data-testid="sent-message" style={{ alignSelf: 'flex-end', maxWidth: '85%' }}>
+      {take ? <PhoneVoiceBubble take={take} ts={item.ts} text={text} /> : <div className="chat-msg-user-bubble">{text}</div>}
     </div>
   );
 }

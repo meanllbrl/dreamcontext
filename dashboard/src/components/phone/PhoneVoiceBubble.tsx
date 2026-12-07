@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { getByRef, getByChat } from './phoneVoiceStore';
 import { bubbleTime } from './phoneDays';
@@ -107,7 +107,7 @@ function bars(ref: string, n = 28): number[] {
 
 /** The own voice message: the audio, and under it the words the Mac wrote out (owner 2026-12-05:
  *  the transcript is shown with the audio). */
-export function PhoneVoiceBubble({ take, ts, text }: { take: BubbleTake; ts: number; text?: string }) {
+export function PhoneVoiceBubble({ take, ts, text, children }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode }) {
   const { t } = useI18n();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -142,6 +142,7 @@ export function PhoneVoiceBubble({ take, ts, text }: { take: BubbleTake; ts: num
       <span className="pg-voice-len">{clock(take.ms)}</span>
       </div>
       {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
+      {children}
       <PhoneBubbleMeta ts={ts} />
       {url ? (
         <audio

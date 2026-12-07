@@ -3,7 +3,8 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
 import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
-import { useVoiceCapture, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakePreview } from '../../../lib/voice/useVoiceCapture';
+import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakePreview } from '../../../lib/voice/useVoiceCapture';
+import { publishPendingVoice, readPendingVoice, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
@@ -1727,6 +1728,8 @@ export function Composer({
    *  `queue` — hold for the NEXT turn whatever is happening now. ⌥⏎ while a turn runs; its
    *  ⇡ disc left the toolbar (owner 2026-11-07). */
   type SubmitMode = 'auto' | 'queue';
+  /** The words of a voice message sent first (`commit`): what is told when the chat took them. */
+  type VoiceOnlySend = { text: string; take?: string; settle?: (ok: boolean) => void };
 
   // ── Push-to-talk ──────────────────────────────────────────────────────────────────
   //
@@ -1769,6 +1772,32 @@ export function Composer({
   const [voiceSubmitTick, setVoiceSubmitTick] = useState(0);
   const submitRef = useRef<(m?: SubmitMode) => void>(() => {});
   const [voiceNotice, setVoiceNotice] = useState('');
+  /** Voice messages sent before their words (owner 2026-12-07: "önce gitmeli, orada çevrilmeye
+   *  çalışılmalı"): drawn as his voice bubble at the chat's end (`pendingVoice.ts`) the moment
+   *  the take is sent; the one being written out is `activeVoiceIdRef`. A failed one stays,
+   *  audio and all, until he tries again or removes it. */
+  const [pendingVoice, setVoiceBubbles] = useState<PendingVoice[]>(() => readPendingVoice(session));
+  const activeVoiceIdRef = useRef<string | null>(null);
+  /** `commit` (declared below), for the words of a voice message sent first. */
+  const commitRef = useRef<(m: SubmitMode, voiceOnly?: VoiceOnlySend) => boolean>(() => false);
+  /** The audio of the take whose bubble is in the chat: the box stays quiet about a take only
+   *  while the hook reports on THAT take (`voice.audio` is this very object). Every new take, a
+   *  recovered one or a failed mic open included, has other audio or none, so it speaks again. */
+  const [bubbleAudio, setBubbleAudio] = useState<TakeAudio | null>(null);
+  /**
+   * A voice message's words, sent as that message. Its bubble goes only once the chat has REALLY
+   * taken them (`settle`, which a chat taken back from the Mac's window answers later); refused,
+   * the bubble stays with the words and its take ref, so Try again sends them linked to the
+   * recording, exactly as the first send would have.
+   */
+  const sendVoiceWords = useCallback((id: string, text: string, take?: string) => {
+    commitRef.current('auto', {
+      text,
+      ...(take ? { take } : {}),
+      settle: (ok) => setVoiceBubbles((list) => ok ? list.filter((p) => p.id !== id)
+        : list.map((p) => (p.id === id ? { ...p, status: 'failed' as const, detail: t('voice.pending.unsent'), text, ...(take ? { take } : {}) } : p))),
+    });
+  }, [t]);
 
 
   /** The configured push-to-talk chord, read from the shared prefs cache and kept live: a
@@ -1855,6 +1884,14 @@ export function Composer({
       : heardText;
     const typed = liveRef.current.draft;
     takeAudioRef.current = take && audio ? { ...audio, ref: take } : null;
+    // SENT FIRST (owner 2026-12-07): its bubble is already in the chat; the words become that
+    // message now, whatever is in the box (which stays his). A refused send keeps the bubble.
+    const pendingId = activeVoiceIdRef.current;
+    if (pendingId) {
+      activeVoiceIdRef.current = null;
+      sendVoiceWords(pendingId, text, take);
+      return;
+    }
     // PASTE mode (owner, 2026-11-22): the take is inserted at the caret, whatever is in the box
     // stays, and nothing is sent: the owner fixes the words and sends them.
     if (takeModeRef.current === 'paste') {
@@ -1927,6 +1964,87 @@ export function Composer({
   // isme3ydlzb: "15 20 dk konuşuyorum", never lost): no practical length cap.
   const phoneMaxMs = glass ? PHONE_LONG_TAKE_MS : PHONE_MAX_TAKE_MS;
   const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, ...(phoneVoice ? { maxMs: phoneMaxMs, atMax: glass ? 'pause' as const : 'stop' as const, stream: glass } : {}) });
+
+  // SENT FIRST (owner 2026-12-07). A take spoken into an empty box, to be sent, is a voice message:
+  // its bubble lands in the chat the moment it is sent and is written out there. A take that adds
+  // to words in the box, or is pasted, still lands in the box as text (nothing is sent by itself).
+  // The same rule as the hook's `retry` (its length cap is the phone's whenever the phone dictates).
+  const phoneTake = phoneVoice;
+  useEffect(() => {
+    const id = activeVoiceIdRef.current;
+    if (!id) {
+      if (voice.state !== 'transcribing' || !voice.audio) return;
+      if (takeModeRef.current !== 'send' || draftAtTakeRef.current.trim()) return;
+      // Something staged beside the words (a page, a picture, a quote) goes with them through the
+      // box, as it always did: only a bare take is a voice message of its own.
+      if (readScratch(convId).attachments.length > 0 || liveRef.current.quote) return;
+      const audio = voice.audio;
+      const next = `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      activeVoiceIdRef.current = next;
+      setVoiceBubbles((list) => [...list, { id: next, audio, status: 'transcribing', at: Date.now(), retryable: canRetryTake(audio, phoneTake) }]);
+      setBubbleAudio(audio);
+      return;
+    }
+    // A retry writes the bubble's copy out as a new take: the bubble owns that one too.
+    if (voice.state === 'transcribing') { if (voice.audio) setBubbleAudio(voice.audio); return; }
+    // Nothing in it was speech: nothing to keep or send.
+    if (voice.state === 'silent' || voice.state === 'idle') {
+      activeVoiceIdRef.current = null;
+      setVoiceBubbles((list) => list.filter((p) => p.id !== id));
+      return;
+    }
+    // Not understood, or not written out: the bubble stays with its audio, never sent as text.
+    if (voice.state === 'garbled' || voice.state === 'error' || voice.state === 'unconfigured') {
+      activeVoiceIdRef.current = null;
+      const status = voice.state === 'garbled' ? 'garbled' as const : 'failed' as const;
+      const detail = voice.state === 'garbled' ? voice.heard : voice.error;
+      setVoiceBubbles((list) => list.map((p) => (p.id === id ? { ...p, status, ...(detail ? { detail } : {}) } : p)));
+    }
+  }, [voice.state, voice.audio, voice.heard, voice.error, phoneTake, convId]);
+
+  const retryTake = voice.retry;
+  const retryPendingVoice = useCallback((id: string) => {
+    const item = pendingVoice.find((p) => p.id === id);
+    if (!item || activeVoiceIdRef.current) return;
+    if (item.text) {
+      // Its words, sent linked to its recording as the first send would have (the phone keeps
+      // the audio for the sent bubble by this ref).
+      takeAudioRef.current = item.take ? { ...item.audio, ref: item.take } : null;
+      setVoiceBubbles((list) => list.map((p) => (p.id === id ? { ...p, status: 'transcribing' as const } : p)));
+      sendVoiceWords(id, item.text, item.take);
+      return;
+    }
+    activeVoiceIdRef.current = id;
+    if (!retryTake(item.audio)) { activeVoiceIdRef.current = null; return; }
+    setVoiceBubbles((list) => list.map((p) => (p.id === id ? { id: p.id, audio: p.audio, status: 'transcribing' as const, at: p.at, retryable: p.retryable } : p)));
+  }, [pendingVoice, retryTake, sendVoiceWords]);
+  const removePendingVoice = useCallback((id: string) => {
+    if (activeVoiceIdRef.current === id) return;
+    setVoiceBubbles((list) => list.filter((p) => p.id !== id));
+  }, []);
+  // The chat draws them (ChatPane → PendingVoiceBubbles); the one being written out says how far.
+  const voiceProgressNote = voice.state !== 'transcribing' ? ''
+    : voice.progress?.stage === 'uploading' && voice.progress.leftMs > 0 ? t('voice.note.uploading').replace('{t}', clockOf(voice.progress.leftMs))
+      : voice.progress?.stage === 'parts' ? t('voice.note.parts').replace('{done}', String(voice.progress.done)).replace('{n}', String(voice.progress.total))
+        : voice.attempt > 0 ? t('voice.note.retry').replace('{n}', String(voice.attempt)).replace('{max}', String(STT_RETRIES)) : '';
+  useEffect(() => {
+    const items = voiceProgressNote
+      ? pendingVoice.map((p) => (p.id === activeVoiceIdRef.current ? { ...p, detail: voiceProgressNote } : p))
+      : pendingVoice;
+    publishPendingVoice(session, items, { retry: retryPendingVoice, remove: removePendingVoice });
+  }, [session, pendingVoice, voiceProgressNote, retryPendingVoice, removePendingVoice]);
+  // Leaving the chat stops a take being written out (the hook drops it): its bubble stays, to be
+  // tried again here; a streamed one with no copy here is offered again by the recovered row.
+  const pendingVoiceRef = useRef(pendingVoice);
+  pendingVoiceRef.current = pendingVoice;
+  useEffect(() => () => {
+    activeVoiceIdRef.current = null;
+    publishPendingVoice(session, pendingVoiceRef.current
+      .filter((p) => p.status !== 'transcribing' || p.retryable || !!p.text)
+      .map((p) => (p.status === 'transcribing' ? { ...p, status: 'failed' as const } : p)), null);
+  }, [session]);
+  /** A voice bubble in the chat already says what this take is doing: the box says it no more. */
+  const bubbleSaysIt = !!voice.audio && voice.audio === bubbleAudio && (voice.state === 'transcribing' || voice.state === 'garbled' || voice.state === 'error');
   /** The recorder's one line for a streamed take. */
   const recStatus = !voice.link ? null
     : voice.interrupted ? { text: t('phone.rec.interrupted'), warn: true }
@@ -2211,28 +2329,41 @@ export function Composer({
     return u.waiting && pendingUploads(convId).length > 0 ? 'wait' : 'ok';
   };
 
-  const commit = (mode: SubmitMode) => {
-    // Read before the spoken take and the dictation are consumed: a refused send keeps them.
-    const gate = unattachedGate();
-    if (gate === 'refused') return;
-    // A picture dropped while the send waited for an earlier upload: wait for it too.
-    if (gate === 'wait') { submitRef.current(mode); return; }
-    const { draft: text, busy: isBusy, connected: isConnected, quote: liveQuote, parkable: parked } = liveRef.current;
-    const spoken = spokenRef.current;
-    spokenRef.current = false;
-    const take = voiceTakeRef.current;
-    if (!isConnected && !parked) return;
-    voiceTakeRef.current = null;
+  /**
+   * Send the box (or, `voiceOnly`, the words of a voice message sent first: owner 2026-12-07,
+   * its bubble already in the chat; the box, its chips and its quote stay his). True when the
+   * message was handed on (or is waiting on an upload or the chat coming back to this screen).
+   */
+  const commit = (mode: SubmitMode, voiceOnly?: VoiceOnlySend): boolean => {
+    /** A voice message's words are told whether the chat took them (once, now or later). */
+    const done = (ok: boolean): boolean => { voiceOnly?.settle?.(ok); return ok; };
+    if (!voiceOnly) {
+      // Read before the spoken take and the dictation are consumed: a refused send keeps them.
+      const gate = unattachedGate();
+      if (gate === 'refused') return false;
+      // A picture dropped while the send waited for an earlier upload: wait for it too.
+      if (gate === 'wait') { submitRef.current(mode); return true; }
+    }
+    const { busy: isBusy, connected: isConnected, parkable: parked } = liveRef.current;
+    const text = voiceOnly ? voiceOnly.text : liveRef.current.draft;
+    const liveQuote = voiceOnly ? null : liveRef.current.quote;
+    /** What is staged in the box: none of it goes with a voice message sent first. */
+    const scratch = voiceOnly ? [] : readScratch(convId).attachments;
+    const spoken = voiceOnly ? true : spokenRef.current;
+    if (!voiceOnly) spokenRef.current = false;
+    const take = voiceOnly ? (voiceOnly.take ? { text, ref: voiceOnly.take } : null) : voiceTakeRef.current;
+    if (!isConnected && !parked) return done(false);
+    if (!voiceOnly) voiceTakeRef.current = null;
     // A `ref` chip's path is a token the server matches (`dcref:wb/<board>/<id>`), not a
     // filesystem path: it goes out as written, never shell-quoted.
     // A message about an agenda line opens with its block (the About chip), before the quote.
-    const out = composeOutgoing(text, readScratch(convId).attachments, liveQuote, quotePath, { superView });
+    const out = composeOutgoing(text, scratch, liveQuote, quotePath, { superView });
     const { quoted, slash } = out;
-    if (!quoted.trim()) return;
+    if (!quoted.trim()) return done(false);
     // A Super chat filtered to an agenda row (ajanda-filtre, owner 2026-11-17): the message opens
     // with the row's About block, with no chip in the box; an About he staged himself wins.
     const message = superView
-      ? withThreadAbout(session.claudeId, out.message, { slash, ownAbout: readScratch(convId).attachments.some((a) => a.kind === 'about' && !isChatReply(a) && !!a.text && out.message.includes(a.text)) })
+      ? withThreadAbout(session.claudeId, out.message, { slash, ownAbout: scratch.some((a) => a.kind === 'about' && !isChatReply(a) && !!a.text && out.message.includes(a.text)) })
       : out.message;
     // He wrote this, now, whatever happens to it next (sent, steered, queued by ⌥⏎ or behind an
     // open card, handed to a sleeping tab, a peer or a member): the one place the composer says
@@ -2240,7 +2371,7 @@ export function Composer({
     if (!slash) noteOwnerWrote();
     // Every test below reads his words without the chips; every path that clears the box keeps
     // them for the next message (they were not sent) and never hands a token to a peer.
-    const staged = readScratch(convId).attachments;
+    const staged = scratch;
     // A card chip IS words on the wire (`@card:<id> “<title>”`): read them as he would have typed
     // them, as `composeBody` does, so a card before `@peer` or `/login` keeps the message his.
     const wire = expandCardChips(text, staged).text;
@@ -2260,12 +2391,12 @@ export function Composer({
     // "/login isn't available in this environment." (verified on CLI 2.1.220) — a dead end for
     // the user typing exactly the right thing. Hand it to the terminal instead, and keep the
     // draft: if the sign-in tab isn't what they wanted, their text is still here.
-    if (isSignInCommand(words)) { onSignIn(); return; }
+    if (!voiceOnly && isSignInCommand(words)) { onSignIn(); return false; }
 
     // `/mcp` is the other one, and it fails worse: the engine ANSWERS it, with a result frame
     // whose text tells the user to use a terminal for the details. So it opens the MCP panel
     // instead of spending a turn to deliver that.
-    if (mcpPicker && isMcpCommand(words)) {
+    if (!voiceOnly && mcpPicker && isMcpCommand(words)) {
       mcpSentRef.current = true;
       mcpOpenRef.current = true; setMcpOpen(true);
       // Cleared, unlike the sign-in above, and the difference is the message itself: `/login`
@@ -2276,7 +2407,7 @@ export function Composer({
       session.syncDraft(kept);
       setSlashQuery(null);
       setNavBoth(NO_HISTORY_NAV);
-      return;
+      return true;
     }
 
     // A message addressed to a peer is the OTHER thing this session must not send. It opens a
@@ -2291,6 +2422,7 @@ export function Composer({
       : onPeerMessage ? addressedPeer(quoted, peers) : null;
     if (addressed && addressed.body) {
       onPeerMessage?.(addressed.peer, addressed.body);
+      if (voiceOnly) return done(true);
       setDraft(keptAbout);
       session.syncDraft(keptAbout);
       setNavBoth(NO_HISTORY_NAV);
@@ -2299,7 +2431,7 @@ export function Composer({
       dropSentAttachments(convId, { keepAbout: true });
       replies.forEach((a) => removeAttachment(convId, a.id));
       onClearQuote();
-      return;
+      return true;
     }
 
     // Three deliveries, one commit — and which one it is depends on the gesture, not on luck:
@@ -2338,6 +2470,13 @@ export function Composer({
     // A slash command's card words went out with it (its chip is unstaged): its token leaves too.
     const left = slash ? tokensOnly(text, (s) => !cardIds.has(s.id)) : tokensOnly(text, (s) => unsent.has(s.id));
     const sent = () => {
+      // A voice message sent first took nothing from the box: the box is left as it is.
+      if (voiceOnly) {
+        if (superView) noteThreadSend(session.claudeId, message);
+        if (phonePhotos && !slash) rememberPhoneChat(vault, session.claudeId, superView, session.getModel(), message);
+        onSent?.();
+        return;
+      }
       // What an app prefilled went out with this message: the next draft is his again.
       prefilledRef.current = null;
       // A slash command carried no chip, so its chips stay in the box for the next message.
@@ -2373,14 +2512,14 @@ export function Composer({
       if (own) armTypedSend(message, own);
       try { fn(); } finally { disarmTypedSend(); }
     };
-    if (sendVia) { if (sendVia(message)) sent(); return; }
+    if (sendVia) { const ok = !!sendVia(message); if (ok) sent(); return done(ok); }
     // The socket is down on the phone (D13): parked, drawn as the queued row, sent on reconnect.
-    if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true })); sent(); return; }
+    if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true })); sent(); return done(true); }
     // A remote screen's tab whose chat the Mac's window holds (hands-free sekmeler W2, D3): the
     // first send takes the chat, then sends, once. A take that fails leaves the text here.
     if (session.takenOver && session.takeBack) {
       void session.takeBack().then((ok: boolean) => {
-        if (!ok) return;
+        if (!ok) { done(false); return; }
         // The same three deliveries as any send, now that the chat is here: a turn the Mac was
         // running is steered (or queued), a ⌥⏎ queues, an idle chat starts a turn.
         let refused = false;
@@ -2389,10 +2528,11 @@ export function Composer({
           else if (session.busy) { if (!session.steer(message)) enqueue({ steerWhenPossible: true }); }
           else if (session.send(message) === false) refused = true;
         });
-        if (refused) return;
+        if (refused) { done(false); return; }
         sent();
+        done(true);
       });
-      return;
+      return true;
     }
     let refused = false;
     deliver(() => {
@@ -2400,8 +2540,9 @@ export function Composer({
       else if (isBusy) { if (!session.steer(message)) enqueue({ steerWhenPossible: true }); }
       else if (session.send(message) === false) refused = true;
     });
-    if (refused) return;
+    if (refused) return done(false);
     sent();
+    return done(true);
   };
 
   const submit = (mode: SubmitMode = 'auto') => {
@@ -2429,6 +2570,7 @@ export function Composer({
   // Kept current so the voice path can submit from an effect without `submit` having to be
   // declared above the hook that needs it.
   submitRef.current = submit;
+  commitRef.current = commit;
 
   // ONLY disconnection disables the textarea — it must stay focusable while Claude
   // works (a disabled textarea drops focus to <body>, killing surface-level chords).
@@ -3091,7 +3233,7 @@ export function Composer({
             read as "that was a tap"). On this side only the model trigger moves.
             Resting it says nothing (owner 2026-10-30): the binding lives in the mic's own
             tooltip ("Hold to talk · Shift+V"). */}
-        {voiceEnabled && !voiceNotice && voice.state !== 'error' && voice.state !== 'unconfigured'
+        {voiceEnabled && !voiceNotice && !bubbleSaysIt && voice.state !== 'error' && voice.state !== 'unconfigured'
           && voice.state !== 'idle' && (
           <span className="chat-cmp-voice-note is-idle" data-garbled={voice.state === 'garbled' ? '' : undefined}
             title={voice.state === 'garbled' && voice.heard ? voice.heard
@@ -3109,7 +3251,7 @@ export function Composer({
         )}
         {/* What whisper made of a take nobody could understand: dimmed, plain text (it is the
             model's output), and never sent. */}
-        {voiceEnabled && !voiceNotice && voice.state === 'garbled' && voice.heard && (
+        {voiceEnabled && !voiceNotice && !bubbleSaysIt && voice.state === 'garbled' && voice.heard && (
           <span className="chat-cmp-voice-heard" title={voice.heard}>{voice.heard}</span>
         )}
         {voiceEnabled && glass && !connected && (
@@ -3138,7 +3280,7 @@ export function Composer({
             onSend={glassLockedSend}
           />
         )}
-        {voiceEnabled && (voiceNotice || voice.state === 'error' || voice.state === 'unconfigured') && (
+        {voiceEnabled && (voiceNotice || (voice.state === 'error' && !bubbleSaysIt) || voice.state === 'unconfigured') && (
           // Said in the row rather than only in a tooltip: a take that was refused looks
           // exactly like one that was never recorded, and the owner needs to know which. The
           // full reason rides on `title`.
