@@ -30,7 +30,7 @@ import {
 import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
-  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, OWNER_RUN_REASON, becauseSpent, ownerRunCard, fastBrowserScope, intentScope, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
+  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, OWNER_RUN_ENV, OWNER_RUN_REASON, becauseSpent, ownerRunCard, fastBrowserScope, intentScope, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
   HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
 import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES } from '../../lib/run-lane.js';
@@ -758,7 +758,10 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   // Its own process group (POSIX), so the ceiling and a signal end the check and every worker it started.
   const ownGroup = process.platform !== 'win32';
   return new Promise<number>((resolveExit) => {
-    const child = spawn(plan.file, plan.args, { cwd: deps.cwd(), stdio: ['ignore', 'pipe', 'pipe'], shell: plan.shell, windowsVerbatimArguments: plan.windowsVerbatimArguments, detached: ownGroup });
+    // The owner's flag was read above and stops here: the check itself (a suite's own `builder heavy`
+    // tests) must answer the same whoever started it.
+    const { [OWNER_RUN_ENV]: _owner, ...childEnv } = process.env;
+    const child = spawn(plan.file, plan.args, { cwd: deps.cwd(), stdio: ['ignore', 'pipe', 'pipe'], shell: plan.shell, windowsVerbatimArguments: plan.windowsVerbatimArguments, detached: ownGroup, env: childEnv });
     const killGroup = (sig: NodeJS.Signals) => {
       try {
         if (ownGroup && child.pid) process.kill(-child.pid, sig);
