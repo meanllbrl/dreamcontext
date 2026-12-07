@@ -1,7 +1,7 @@
 import { useEffect, type RefObject } from 'react';
-import mermaid from 'mermaid';
+import type { Mermaid } from 'mermaid';
 import panzoom from 'panzoom';
-import { initMermaid, normalizeMermaidSvg } from '../../../lib/mermaidRender';
+import { getMermaid, initMermaid, normalizeMermaidSvg } from '../../../lib/mermaidRender';
 import { stripBlockedUrls } from './sanitize';
 
 /**
@@ -101,6 +101,14 @@ export function useMermaid(rootRef: RefObject<HTMLElement | null>, html: string,
       if (blocks.length === 0) return;
 
       rendering = true;
+      let mermaid: Mermaid;
+      try {
+        mermaid = await getMermaid();
+      } catch {
+        rendering = false;
+        return; // The script did not load (offline): the blocks stay readable as source.
+      }
+      if (cancelled) { rendering = false; return; }
       // Tear down any prior panzoom/observer attachments before re-rendering.
       while (disposers.length) {
         const d = disposers.pop();

@@ -1,5 +1,5 @@
 import { embedGrant } from './lib/frameGuard';
-import { EmbedRoot } from './components/embed/EmbedRoot';
+import { lazyWithReload } from './lib/lazyWithReload';
 import { ShellModeProvider } from './lib/uxMode';
 import { markOpenedForLink } from './lib/windowLaunch';
 import { LauncherRoot } from './pages/LauncherRoot';
@@ -100,6 +100,9 @@ const PresentWindow = lazy(() => import('./components/appLink/PresentWindow'));
 /** `?boardprint=<slug>`: a whiteboard drawn for `dreamcontext whiteboard export` (headless). */
 const boardPrintSlug = params.get('boardprint');
 const BoardPrint = lazy(() => import('./components/whiteboard/BoardPrint'));
+/** `?embed=`: an App's window showing one dreamcontext screen. Its own chunk: it pulls the Tasks,
+ *  Roadmap and AI Team pages, which no other window needs at boot (super/telefon-hiz). */
+const EmbedRoot = lazyWithReload('EmbedRoot', () => import('./components/embed/EmbedRoot').then((m) => ({ default: m.EmbedRoot })));
 /** `?inbox=1`: the Notifications window (`openInboxWindow`). */
 const inboxMode = params.get('inbox') === '1';
 /**
@@ -143,7 +146,7 @@ const assistantBus = new EventTarget();
 export function App() {
   // An app's window, embedding one dreamcontext screen (`?embed=`, plan r19 W4).
   const embed = embedGrant();
-  if (embed) return <ErrorBoundary><EmbedRoot grant={embed} /></ErrorBoundary>;
+  if (embed) return <ErrorBoundary><Suspense fallback={null}><EmbedRoot grant={embed} /></Suspense></ErrorBoundary>;
 
   // The pinned checklist window (`?checklist=<id>`) — a separate, narrow-capability OS
   // window (plan §1.9). `ThemeProvider` is mandatory here, not decorative: it is what writes
