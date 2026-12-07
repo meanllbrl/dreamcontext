@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isSuperMirrorId } from '../sleepy/superMirrorIds';
 import { useServerHealth } from '../../hooks/useServerHealth';
 import { useI18n } from '../../context/I18nContext';
 import { SelectionBar } from '../sleepy/chat/SelectionBar';
@@ -1462,7 +1463,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     if (!deviceShell) return NO_DEVICE_CHATS;
     const tabsByVault: Record<string, DrawerFacts['chats']> = {};
     for (const [v, f] of Object.entries(drawerFacts)) tabsByVault[v] = f.chats;
-    return deviceChatsOf({ activeVault, projects: projectOrder, tabsByVault, live: liveChats, tunnel, liveAnswered, closed: recentlyClosed() });
+    return deviceChatsOf({ activeVault, projects: projectOrder, tabsByVault, live: liveChats, tunnel, liveAnswered, closed: recentlyClosed(), isMirror: isSuperMirrorId });
   }, [deviceShell, activeVault, projectOrder, drawerFacts, liveChats, tunnel, liveAnswered]);
   const drawerProjects = useMemo(() => {
     if (!newShell) return [];

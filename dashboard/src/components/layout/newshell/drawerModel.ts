@@ -297,14 +297,22 @@ export function deviceChatsOf(o: {
   tunnel: boolean;
   liveAnswered: boolean;
   closed?: readonly string[];
+  /** A conversation this phone opened as a Super's mirror (`isSuperMirrorId`): its tab is that
+   *  Super's chat, never a row of its own. */
+  isMirror?: (conversationId: string) => boolean;
 }): DeviceChats {
   const closed = new Set(o.closed ?? []);
+  const members = liveMembersOf(o.live);
+  // Every AI Team member's Super conversation: a tab holding one is that member's chat (its member
+  // row), never a second row beside it (owner 2026-12-07: "duplike mesaj oluşuyor").
+  const memberSessions = new Set(members.flatMap((e) => e.members.map((m) => m.session).filter((x): x is string => typeof x === 'string' && !!x)));
+  const superHeld = (id: string) => memberSessions.has(id) || !!o.isMirror?.(id);
   const live = o.live ? { ...o.live, chats: o.live.chats.filter((c) => !closed.has(c.conversationId)) } : undefined;
   const otherTabs: Record<string, readonly DrawerChatFact[] | undefined> = {};
   for (const [v, tabs] of Object.entries(o.tabsByVault)) if (v !== o.activeVault) otherTabs[v] = tabs;
   const rows = homeRows({
     vault: o.activeVault, tabs: o.tabsByVault[o.activeVault] ?? [], otherTabs,
-    projects: o.projects.length ? o.projects : [o.activeVault], live,
+    projects: o.projects.length ? o.projects : [o.activeVault], live, superHeld,
   });
   const hiddenIds = new Set<string>([
     ...(o.live?.chats ?? []).map((c) => c.conversationId),
@@ -312,8 +320,8 @@ export function deviceChatsOf(o: {
     ...(o.live?.supers ?? []).flatMap((x) => [x.conversationId, ...x.childIds]),
     ...(o.live?.parked ?? []),
     ...closed,
+    ...memberSessions,
   ]);
-  const members = liveMembersOf(o.live);
   const logos = liveLogosOf(o.live);
   return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}), ...(logos ? { logos } : {}), ...(o.live?.parked?.length ? { parked: new Set(o.live.parked) } : {}) };
 }

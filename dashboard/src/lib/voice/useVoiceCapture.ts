@@ -422,7 +422,23 @@ export interface VoiceCapture {
   /** Write a kept take out again (after a failure), as a new take. False when it cannot be
    *  ({@link canRetryTake}, or a take is running). */
   retry: (a: TakeAudio) => boolean;
+  /**
+   * Hand the take being written out to `listener` and free the recorder at once (owner
+   * 2026-12-07: "ses kaydı direkt gidiyor ama composer'da bekliyoruz"). The take goes on exactly
+   * as before (its retries, its parts, never deleted), but everything it says from here on goes
+   * to `listener` only: the box is idle, the mic takes a new take. False (nothing changes) unless
+   * a take is being written out. Leaving the page stops a detached take as it stops any other.
+   */
+  detach: (listener: (e: TakeEvent) => void) => boolean;
 }
+
+/** What a detached take says ({@link VoiceCapture.detach}), in the order it happens. */
+export type TakeEvent =
+  | { kind: 'progress'; progress: TakeProgress | null; attempt: number }
+  | { kind: 'done'; text: string; take?: string; audio: TakeAudio }
+  | { kind: 'garbled'; heard: string }
+  | { kind: 'silent' }
+  | { kind: 'failed'; error: string; permanent: boolean; audioGone?: boolean };
 
 /** A kept take can be written out again from this device: its own copy, in one pass the Mac
  *  accepts (the phone's single-take cap; the laptop has none). A long streamed take was already
@@ -565,8 +581,11 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   const [recovered, setRecovered] = useState<{ ms: number } | null>(null);
   /** A take this phone left unfinished, adopted on mount (its unsent pieces already going). */
   const recoveredRef = useRef<LiveTakeUpload | null>(null);
-  /** The take being delivered after Send (halted, never deleted, when the page goes away). */
-  const deliveringRef = useRef<LiveTakeUpload | null>(null);
+  /** The takes being delivered after Send, a detached one beside the next (halted, never
+   *  deleted, when the page goes away). */
+  const deliveringRef = useRef<Set<LiveTakeUpload>>(new Set());
+  /** Takes handed to their bubble (`detach`), by take number: they report there, never here. */
+  const detachedRef = useRef<Map<number, (e: TakeEvent) => void>>(new Map());
   const vaultRef = useRef(vault);
   vaultRef.current = vault;
   const convRef = useRef(conv);
@@ -700,8 +719,48 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     teardown();
   }, [teardown]);
 
+  /** Read by a take's outlet, which outlives the render that started it. */
+  const onTranscriptRef = useRef(onTranscript);
+  onTranscriptRef.current = onTranscript;
+  /**
+   * One take's way out: what it says lands in this hook's state while it is the take here, and
+   * at its bubble's listener once detached (`detach`). `alive` = still worth reporting (not
+   * superseded by a new take, nor dropped on unmount); `attached` = the recorder is still its.
+   */
+  const takeOut = useCallback((take: number) => {
+    const alive = () => takeRef.current === take || detachedRef.current.has(take);
+    const attached = () => takeRef.current === take && !detachedRef.current.has(take);
+    const emit = (e: TakeEvent) => {
+      const listener = detachedRef.current.get(take);
+      if (listener) { listener(e); return; }
+      if (takeRef.current !== take) return;
+      if (e.kind === 'progress') { setProgress(e.progress); setAttempt(e.attempt); return; }
+      if (e.kind === 'garbled') { setHeard(e.heard); setState('garbled'); return; }
+      if (e.kind === 'silent') { setAudio(null); setState('silent'); return; }
+      if (e.kind === 'failed') {
+        if (e.audioGone) setAudio(null);
+        setState(e.permanent ? 'unconfigured' : 'error');
+        setError(e.error);
+        return;
+      }
+      setState('idle');
+      setAudio(null);
+      onTranscriptRef.current(e.text, e.take, e.audio);
+    };
+    /** The take is over: the recorder is free again if it is still this take's. */
+    const end = () => {
+      const wasDetached = detachedRef.current.delete(take);
+      if (!wasDetached && takeRef.current === take) {
+        inFlightRef.current = false;
+        phaseRef.current = 'idle';
+      }
+    };
+    return { alive, attached, emit, end };
+  }, [setAudio]);
+
   const upload = useCallback(async (blob: Blob, meta?: TakeMeta) => {
     const take = takeRef.current;
+    const out = takeOut(take);
     // Shown as sent from here on, and kept until the words are handed over (never lost).
     setAudio({ blob, ms: meta?.capturedMs ?? 0 });
     try {
@@ -709,8 +768,8 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       // The take is held here, so a failed transcription is simply sent again: twice more,
       // with a short wait, before the owner hears that it failed (`STT_RETRIES`).
       for (let n = 0; ; n++) {
-        if (takeRef.current !== take) return;          // unmounted or superseded meanwhile
-        setAttempt(n);
+        if (!out.alive()) return;          // unmounted or superseded meanwhile
+        out.emit({ kind: 'progress', progress: null, attempt: n });
         let status: number | null = null;
         let body: {
           text?: string; error?: string; message?: string; take?: string;
@@ -728,12 +787,12 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
           });
           status = res.status;
           body = await res.json().catch(() => ({})) as typeof body;
+          if (!out.alive()) return;
           if (res.ok && body.garbled === true) {
             // Understood by nobody, twice: NOTHING reaches the composer and nothing is sent.
             // The notice says so, and the phone says it aloud (owner, 2026-10-24).
             turnTrace.drop(vault, 'silent');
-            setHeard(typeof body.heard === 'string' ? body.heard : '');
-            setState('garbled');
+            out.emit({ kind: 'garbled', heard: typeof body.heard === 'string' ? body.heard : '' });
             if (typeof body.cue?.b64 === 'string') void playCue(body.cue.b64);
             return;
           }
@@ -743,15 +802,12 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
               // A blank transcript is a silence the gate did not catch. Never submitted, and
               // nothing to keep: there were no words in it.
               turnTrace.drop(vault, 'silent');
-              setAudio(null);
-              setState('silent');
+              out.emit({ kind: 'silent' });
               return;
             }
             turnTrace.mark(vault, 'stt');
             turnTrace.sttAttempts(vault, n + 1);
-            setState('idle');
-            setAudio(null);
-            onTranscript(text, typeof body.take === 'string' ? body.take : undefined, { blob, ms: meta?.capturedMs ?? 0 });
+            out.emit({ kind: 'done', text, ...(typeof body.take === 'string' ? { take: body.take } : {}), audio: { blob, ms: meta?.capturedMs ?? 0 } });
             return;
           }
         } catch {
@@ -761,22 +817,24 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
           await new Promise((r) => setTimeout(r, sttRetryDelayMs(n + 1)));
           continue;
         }
+        if (!out.alive()) return;
         // `*_unconfigured` is PERMANENT until Settings changes — the mode degrades to text
         // and says what is missing. Everything else is this take only.
         const permanent = body.error === 'stt_unconfigured';
         turnTrace.drop(vault, 'stt_failed');
-        setState(permanent ? 'unconfigured' : 'error');
-        setError(body.message || (n > 0
-          ? `That take did not go through after ${n + 1} tries. Try again.`
-          : 'That take did not go through. Try again.'));
+        out.emit({
+          kind: 'failed', permanent,
+          error: body.message || (n > 0
+            ? `That take did not go through after ${n + 1} tries. Try again.`
+            : 'That take did not go through. Try again.'),
+        });
         return;
       }
     } finally {
-      setAttempt(0);
-      inFlightRef.current = false;
-      phaseRef.current = 'idle';
+      if (out.attached()) setAttempt(0);
+      out.end();
     }
-  }, [vault, onTranscript, conv, setAudio]);
+  }, [vault, conv, setAudio, takeOut]);
 
   // ── THE STREAMED TAKE (the phone; `liveTake.ts`) ────────────────────────────────────────
   // The tape (`chunksRef`) holds only what has not gone yet: every few seconds it is cut to
@@ -810,61 +868,55 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
    */
   const deliverLive = useCallback(async (u: LiveTakeUpload, blob?: Blob) => {
     const take = takeRef.current;
-    deliveringRef.current = u;
+    const out = takeOut(take);
+    deliveringRef.current.add(u);
     // Shown as sent from here on: the phone's own copy, or (a long take) the Mac's file.
     const ms0 = Math.round((u.queuedBytes / (TARGET_SAMPLE_RATE * 2)) * 1000);
     setAudio(blob ? { blob, ms: ms0 } : u.ref ? { url: takeAudioUrl(u.ref, vaultRef.current), ms: ms0 } : { ms: ms0 });
     try {
       const st = await u.finish((s) => {
-        if (takeRef.current !== take) return;
+        if (!out.alive()) return;
         if (s.state === 'uploading') {
-          setProgress({ stage: 'uploading', leftMs: Math.round(Math.max(0, s.queued - s.confirmed) / (TARGET_SAMPLE_RATE * 2) * 1000) });
+          out.emit({ kind: 'progress', attempt: 0, progress: { stage: 'uploading', leftMs: Math.round(Math.max(0, s.queued - s.confirmed) / (TARGET_SAMPLE_RATE * 2) * 1000) } });
         } else if (s.parts && s.parts.total > 1) {
-          setProgress({ stage: 'parts', done: s.parts.done, total: s.parts.total });
+          out.emit({ kind: 'progress', attempt: 0, progress: { stage: 'parts', done: s.parts.done, total: s.parts.total } });
         }
       });
-      if (takeRef.current !== take) return;
-      setLink(null);
-      setProgress(null);
+      if (!out.alive()) return;
+      if (out.attached()) { setLink(null); setProgress(null); }
       const v = vaultRef.current;
       if (!st) {
         turnTrace.drop(v, 'stt_failed');
         // Only the phone's own copy is left to keep (the Mac's file is gone).
-        if (!blob) setAudio(null);
-        setState('error');
-        setError('That recording is no longer on the Mac.');
+        out.emit({ kind: 'failed', permanent: false, error: 'That recording is no longer on the Mac.', ...(blob ? {} : { audioGone: true }) });
         return;
       }
       if (st.garbled) {
         turnTrace.drop(v, 'silent');
-        setHeard(typeof st.heard === 'string' ? st.heard : '');
-        setState('garbled');
+        out.emit({ kind: 'garbled', heard: typeof st.heard === 'string' ? st.heard : '' });
         if (typeof st.cue?.b64 === 'string') void playCue(st.cue.b64);
         return;
       }
       const text = (st.text ?? '').trim();
       if (!text) {
         turnTrace.drop(v, 'silent');
-        setAudio(null);
-        setState('silent');
+        out.emit({ kind: 'silent' });
         return;
       }
       turnTrace.mark(v, 'stt');
-      setState('idle');
-      setAudio(null);
-      onTranscript(text, st.ref, {
-        ...(blob ? { blob } : { url: takeAudioUrl(st.ref, v) }),
-        ms: st.ms,
-        ...(st.failed?.length ? { failed: st.failed } : {}),
+      out.emit({
+        kind: 'done', text, ...(st.ref ? { take: st.ref } : {}),
+        audio: {
+          ...(blob ? { blob } : { url: takeAudioUrl(st.ref, v) }),
+          ms: st.ms,
+          ...(st.failed?.length ? { failed: st.failed } : {}),
+        },
       });
     } finally {
-      if (deliveringRef.current === u) deliveringRef.current = null;
-      if (takeRef.current === take) {
-        inFlightRef.current = false;
-        phaseRef.current = 'idle';
-      }
+      deliveringRef.current.delete(u);
+      out.end();
     }
-  }, [onTranscript, setAudio]);
+  }, [setAudio, takeOut]);
 
   /** End a streamed take: the same gate as a short one, then the last pieces and the parts. */
   const finishLive = useCallback(() => {
@@ -1388,11 +1440,11 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         }
       } else {
         liveRef.current?.nudge();
-        deliveringRef.current?.nudge();
+        for (const u of deliveringRef.current) u.nudge();
         recoveredRef.current?.nudge();
       }
     };
-    const onOnline = () => { liveRef.current?.nudge(); deliveringRef.current?.nudge(); recoveredRef.current?.nudge(); };
+    const onOnline = () => { liveRef.current?.nudge(); for (const u of deliveringRef.current) u.nudge(); recoveredRef.current?.nudge(); };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', onVis);
     window.addEventListener('online', onOnline);
@@ -1441,7 +1493,8 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   // Leaving the page never deletes a take: every loop stops and the next launch picks it up.
   useEffect(() => () => {
     liveRef.current?.halt();
-    deliveringRef.current?.halt();
+    for (const u of deliveringRef.current) u.halt();
+    detachedRef.current.clear();
   }, []);
 
   const sendRecovered = useCallback(() => {
@@ -1478,9 +1531,30 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     return true;
   }, [upload]);
 
+  const detach = useCallback((listener: (e: TakeEvent) => void): boolean => {
+    // Only a take being written out: a recording, an opening mic or a resolved take stays here.
+    if (phaseRef.current !== 'uploading' || !inFlightRef.current) return false;
+    const take = takeRef.current;
+    if (detachedRef.current.has(take)) return false;
+    detachedRef.current.set(take, listener);
+    // The recorder is free: the box says nothing more about this take, the mic opens a new one.
+    // The take keeps its number, so a new one (`start` moves `takeRef` on) never cuts it off.
+    inFlightRef.current = false;
+    phaseRef.current = 'idle';
+    setAudio(null);
+    setProgress(null);
+    setLink(null);
+    setAttempt(0);
+    setError('');
+    setHeard('');
+    setState('idle');
+    return true;
+  }, [setAudio]);
+
   return {
     audio,
     retry,
+    detach,
     link,
     progress,
     interrupted,

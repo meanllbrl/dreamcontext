@@ -662,6 +662,9 @@ export interface SuperMemberSummary {
   pending: number;
   /** The Team list row's line: an open question's first line, else the newest reply's last line. */
   lastLine?: string;
+  /** The member's Super conversation (its record's `session`), absent before it was ever born:
+   *  the phone opens its chat on it at once and never lists a tab holding it as a chat of his. */
+  session?: string;
 }
 
 /** A Super verb the window runs, as its frame names it (MIRROR of src/lib/window-control.ts):

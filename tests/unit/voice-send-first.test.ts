@@ -140,7 +140,8 @@ describe('the composer sends the voice message first', () => {
     expect(composer).toContain("!bubbleSaysIt && voice.state !== 'error'");
     // Keyed on the take the hook reports on being the bubble's own (its very audio): any other take speaks.
     expect(composer).toContain('const bubbleSaysIt = !!voice.audio && voice.audio === bubbleAudio && (');
-    expect(composer).toContain("if (voice.state === 'transcribing') { if (voice.audio) setBubbleAudio(voice.audio); return; }");
+    // A take the bubble could not take over (it resolved in that very tick) still keys the box's silence.
+    expect(composer).toContain('if (voice.audio) setBubbleAudio(voice.audio);');
   });
   it('a take with something staged beside it (a page, a picture, a quote) goes through the box as before', () => {
     const effect = body.slice(body.indexOf('SENT FIRST (owner 2026-12-07). A take'));
@@ -159,8 +160,11 @@ describe('the composer sends the voice message first', () => {
     const send = composer.slice(composer.indexOf('const sendVoiceWords = useCallback'), composer.indexOf('const onTranscript'));
     expect(send).toContain("text, ...(take ? { take } : {}) } : p)");
     const retry = composer.slice(composer.indexOf('const retryPendingVoice = useCallback'), composer.indexOf('const removePendingVoice'));
-    expect(retry).toContain('takeAudioRef.current = item.take ? { ...item.audio, ref: item.take } : null;');
-    expect(retry).toContain('sendVoiceWords(id, item.text, item.take)');
+    // Kept words go in their turn among the notes still going (nextVoiceToSend), linked to their take.
+    expect(retry).toContain("status: 'transcribing' as const, queued: true");
+    const flush = composer.slice(composer.indexOf('IN SPOKEN ORDER'), composer.indexOf('const removePendingVoice'));
+    expect(flush).toContain('takeAudioRef.current = take ? { ...p.audio, ref: take } : null;');
+    expect(flush).toContain('sendVoiceWords(id, text, take);');
   });
 });
 
@@ -168,7 +172,10 @@ describe('the hook shows the take from the start of transcription', () => {
   it('sets the audio before the first pass and clears it once the words are handed over', () => {
     const upload = capture.slice(capture.indexOf('const upload = useCallback'), capture.indexOf('const flushLive'));
     expect(upload.indexOf('setAudio({ blob')).toBeLessThan(upload.indexOf("fetch('/api/agent/voice/stt'"));
-    expect(upload.indexOf('setAudio(null);\n            onTranscript')).toBeGreaterThan(-1);
+    // The words are handed over through the take's outlet: here, the audio cleared before them.
+    expect(upload).toContain("out.emit({ kind: 'done', text");
+    const outlet = capture.slice(capture.indexOf('const takeOut = useCallback'), capture.indexOf('const upload = useCallback'));
+    expect(outlet).toContain("setState('idle');\n      setAudio(null);\n      onTranscriptRef.current(e.text, e.take, e.audio);");
     // A garbled take returns with its audio kept.
     const garbled = upload.slice(upload.indexOf('body.garbled === true'), upload.indexOf('if (res.ok) {'));
     expect(garbled).not.toContain('setAudio(null)');
