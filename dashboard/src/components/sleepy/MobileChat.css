@@ -257,7 +257,7 @@
 
 /* Real touch targets for the composer strip. The desktop packs these at 24-28px, which is a
    miss-every-other-tap on glass. */
-.agent-surface[data-mobile] :is(
+:is(.agent-surface[data-mobile], [data-phone-cmp]) :is(
   .chat-cmp-send, .chat-cmp-mic, .chat-cmp-iconbtn, .chat-cmp-usagebtn,
   .chat-cmp-modeltrigger, .chat-cmp-compact-btn, .chat-cmp-bypassrow
 ) {
@@ -269,7 +269,7 @@
    16px, and the layout never fully recovers from that zoom. */
 /* The mirror behind it (mentions, reference chips) draws the same text, so it takes the same
    size, or its tints end short of the words they sit under. */
-.agent-surface[data-mobile] :is(.chat-cmp-input, .chat-cmp-hl) {
+:is(.agent-surface[data-mobile], [data-phone-cmp]) :is(.chat-cmp-input, .chat-cmp-hl) {
   font-size: 16px;
 }
 
@@ -281,7 +281,7 @@
    tap on the field goes to the bottom, which opens it. A draft and an open menu keep it open.
    The drag handle is a mouse affordance; a phone resizes by typing. */
 .agent-surface[data-mobile] .chat-cmp { padding-top: var(--space-2); }
-.agent-surface[data-mobile] .chat-cmp-handle { display: none; }
+:is(.agent-surface[data-mobile], [data-phone-cmp]) .chat-cmp-handle { display: none; }
 .agent-surface[data-mobile] .chat-cmp[data-folded]:has(.chat-cmp-input:placeholder-shown) {
   & .chat-cmp-card { flex-direction: row; align-items: center; }
   & .chat-cmp-body { flex: 1 1 auto; height: var(--space-11); padding: 0 var(--space-1) 0 var(--space-3); justify-content: center; }
@@ -290,7 +290,7 @@
   & :is(.chat-cmp-perm-wrap, .chat-cmp-spacer, .chat-cmp-usagebtn, .chat-cmp-compact-btn, .chat-cmp-model-wrap, .chat-cmp-micsplit-caret, .chat-cmp-micsplit-rule, .chat-cmp-speaking) { display: none; }
 }
 /* Open, the composer may grow to 40% of the screen and no further. */
-.agent-surface[data-mobile] .chat-cmp-body { max-height: 40dvh; }
+:is(.agent-surface[data-mobile], [data-phone-cmp]) .chat-cmp-body { max-height: 40dvh; }
 
 /* The pin shelf collapses to ONE row of at most 32px: facts scroll sideways instead of
    wrapping, and with a row on the shelf its tags wait until the row is tapped open. */

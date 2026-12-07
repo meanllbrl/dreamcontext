@@ -106,10 +106,14 @@ body[data-phone-glass] .pg-voice-bubble .pg-rec-recovered { flex: 1 1 100%; just
 
 /* ─── The composer: the wide card (owner 2026-12-05) ───
    The text spans the card; the buttons sit on their own row under it (clip left; Stop, mic or
-   send right), so no button ever eats the text's width. Attachments stay chips inside the text. */
-body[data-phone-glass] .agent-surface[data-mobile] .chat-cmp { padding: 6px 10px calc(env(safe-area-inset-bottom, 0px) + 8px); background: transparent; }
+   send right), so no button ever eats the text's width. Attachments stay chips inside the text.
+   ONE box on the phone: a chat's (`.agent-surface[data-mobile]`) and the same Composer outside a
+   chat (`[data-phone-cmp]`: the Threads thread and channel boxes) take the same rules. */
+body[data-phone-glass] .agent-surface[data-mobile] .chat-cmp,
+body[data-phone-glass] [data-phone-cmp] .chat-cmp { padding: 6px 10px calc(env(safe-area-inset-bottom, 0px) + 8px); background: transparent; }
 /* The keyboard is up: the home-indicator gap goes, so the card sits right on the keyboard. */
-body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp { padding-bottom: 6px; }
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp { padding-bottom: 6px; }
 body[data-phone-glass] .chat-cmp-card {
   position: relative;
   display: flex;

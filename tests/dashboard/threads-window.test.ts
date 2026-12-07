@@ -412,7 +412,15 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(block).toMatch(/data-testid="threads-send-fyi"/);
     expect(block).toMatch(/sendWith\('fyi'\)/);
     // The FYI press goes through the Composer's own send disc, never a second submit path.
-    expect(block).toMatch(/querySelector<HTMLButtonElement>\('\.chat-cmp-send:not\(\.is-stop\)'\)/);
+    expect(box).toMatch(/const SEND_DISC = '\.chat-cmp-send:not\(\.is-stop\):not\(\.pg-rec-send\)';/);
+    expect(block).toMatch(/querySelector<HTMLButtonElement>\(SEND_DISC\)/);
+    // The phone (glass): the box is the phone chat's box (`data-phone-cmp`), no Mac caret, and
+    // Send ▾ opens on a long press of the send arrow, whose closing click never also sends.
+    expect(block).toMatch(/data-phone-cmp=\{glass \? 'true' : undefined\}/);
+    expect(block).toMatch(/\{!glass && <button type="button" className=\{`th-sendcar/);
+    expect(block).toMatch(/setTimeout\(\(\) => \{\s*swallowRef\.current = true;\s*setMenuOpen\(true\);/);
+    const phoneCss = src('components/phone/phoneChat.css');
+    expect(phoneCss).toMatch(/body\[data-phone-glass\] \[data-phone-cmp\] \.chat-cmp \{|body\[data-phone-glass\] \[data-phone-cmp\] \.chat-cmp,/);
     // Opening it marks the post read, and the count is refetched without a reload.
     expect(panel).toMatch(/markReadRef\.current\(\{ ref: threadRef, lastId \}\)/);
     const hook = src('hooks/useThreads.ts');
