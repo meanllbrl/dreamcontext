@@ -184,6 +184,17 @@ body[data-phone-glass] .chat-cmp-card:has(.pg-rec) .chat-cmp-toolbar > :not(.cha
 body[data-phone-glass] .chat-cmp-card:has(.pg-rec) .chat-cmp-right > :not(.pg-rec) { opacity: 0; }
 /* A slide on the mic is the lock and cancel gesture, never a scroll (a scroll fires pointercancel). */
 body[data-phone-glass] .chat-cmp-card .chat-cmp-mic { touch-action: none; }
+/* While the recorder is up the finger sits on it (or on the text under it), not on the mic: nothing in
+   the card may start an iOS text selection, copy callout or loupe. The field's own text is selectable
+   again the moment the recorder closes. */
+body[data-phone-glass] .chat-cmp-card:has(.pg-rec),
+body[data-phone-glass] .chat-cmp-card:has(.pg-rec) *,
+body[data-phone-glass] .pg-rec,
+body[data-phone-glass] .pg-rec * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 body[data-phone-glass] .pg-rec {
   position: absolute;
   inset: 0;
