@@ -12,13 +12,14 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import http from 'node:http';
 import net from 'node:net';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { superRemoteView, isMacOnlyHost, titleFromBrief } from '../../src/lib/super/remote-view.js';
 import { superDigest } from '../../src/lib/super/phone-mirror.js';
 import { remoteStageState } from '../../dashboard/src/components/sleepy/super/remoteStage.js';
-import { checkRemoteLayout, phoneWakeAnswer } from '../../src/server/routes/super-remote.js';
+import { checkRemoteLayout, phoneMemberWakeAnswer, phoneWakeAnswer } from '../../src/server/routes/super-remote.js';
+import { createAgent } from '../../src/lib/agents/store.js';
 import { _setHeadlessGateForTests } from '../../src/server/headless-super.js';
 import { SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
 import type { ServerResponse } from 'node:http';
@@ -312,6 +313,46 @@ describe('the phone\'s Super wake (owner 2026-12-05: "Kapalı superi açamıyor"
       const r = await phone('POST', '/api/agent/super-wake', {});
       expect([r.status, JSON.parse(r.body).error]).toEqual([409, 'off']);
     } finally { _setHeadlessGateForTests(null); }
+  });
+});
+
+describe('the phone wakes an AI Team member (owner 2026-12-07: "AI team üyesi uyanmıyor")', () => {
+  const memberFile = (slug: string) => join(root, 'state', '.super', 'members', `${slug}.json`);
+
+  it('its answer carries the member\'s session whenever it opens; its gate is its own', () => {
+    expect(phoneMemberWakeAnswer('started', 'm-s')).toEqual({ status: 200, body: { state: 'live', session: 'm-s' } });
+    expect(phoneMemberWakeAnswer('live', 'm-s')).toEqual({ status: 200, body: { state: 'live', session: 'm-s' } });
+    expect(phoneMemberWakeAnswer('busy', 'm-s')).toEqual({ status: 202, body: { state: 'starting', session: 'm-s' } });
+    expect(phoneMemberWakeAnswer('gate', 'm-s')).toMatchObject({ status: 409, body: { error: 'member_off' } });
+    expect(phoneMemberWakeAnswer('start_failed', 'm-s')).toMatchObject({ status: 503, body: { error: 'start_failed' } });
+  });
+
+  it('a member this project lacks is 404; one waiting for its card is 409 and gets no record', async () => {
+    await seed({ enabled: true });
+    const gone = await phone('POST', '/api/agent/super-wake?superId=m%3Aghost', {});
+    expect([gone.status, JSON.parse(gone.body).error]).toEqual([404, 'unknown_member']);
+    createAgent(root, { slug: 'pera', title: 'Pera', prompt: 'You price things.' });
+    const waits = await phone('POST', '/api/agent/super-wake?superId=m%3Apera', {});
+    expect([waits.status, JSON.parse(waits.body).error]).toEqual([409, 'member_unapproved']);
+    expect(existsSync(memberFile('pera'))).toBe(false);
+  });
+
+  it('an approved member never opened anywhere is born, and woken through the window\'s own gate', async () => {
+    await seed({ enabled: true });
+    createAgent(root, { slug: 'rota', title: 'Rota', prompt: 'You keep the routes on time.' }, { approve: { now: new Date() } });
+    const gated: Array<string | null | undefined> = [];
+    _setHeadlessGateForTests((o) => { gated.push(o.chatAgent); return 403; });
+    try {
+      const r = await phone('POST', '/api/agent/super-wake?superId=m%3Arota', {});
+      expect([r.status, JSON.parse(r.body).error]).toEqual([409, 'member_off']);
+    } finally { _setHeadlessGateForTests(null); }
+    // The wake asked to start THIS member's Super (never main's), on the record it just wrote.
+    expect(gated).toEqual(['rota']);
+    const rec = JSON.parse(readFileSync(memberFile('rota'), 'utf-8')) as SuperState;
+    expect(rec.enabled).toBe(true);
+    expect(typeof rec.session).toBe('string');
+    // Main's record is untouched.
+    expect(record().session).toBe('sess-1');
   });
 });
 

@@ -18,7 +18,6 @@ import { MEMBER_SUPER_PREFIX, SUPER_STATE_VERSION, missingMemberCards, parseSupe
 import type { AgentJob, Task, TaskAgentAction } from '../../../hooks/useTasks';
 import { jobWaitKey, type JobWaitKey } from '../../../lib/taskAgentJob';
 import { isDefaultTool } from '../../../lib/runtimeTools';
-import { fetchRemoteStage } from './remoteStage';
 
 /** `m:<slug>` for a member slug (unchecked here: `parseSuperId` checks). */
 export function memberSuperId(slug: string): SuperId {
@@ -316,17 +315,48 @@ export function memberPlaceholderState(vault: string, saved?: SuperStateView | n
 }
 
 /**
- * The phone's way onto a member's stage (plan-r10 AC9): the phone holds no record and births no
- * Super, so it reads the member's stage through the tunnel's own door and opens its Super's
- * conversation as a mirror, the way main's Super row opens main's. A member with no Super running
- * ('off': never born, turned off, waiting for its card) or an unreachable Mac is said instead.
+ * The phone's way onto a member's stage (plan-r10 AC9): the phone asks the Mac to WAKE the member
+ * (`POST /api/agent/super-wake?superId=m:<slug>`), which births its Super if it never was and
+ * starts it with no window when the Mac runs no process for it, exactly as a Telegram message to
+ * it does; then it opens that Super's conversation as a mirror, the way main's Super row opens
+ * main's. Before, it only READ the member's stage: a member the Mac was not running had its mirror
+ * refused, waited 8 s, fell back to the read-only transcript and never woke (owner 2026-12-07).
+ * A member turned off or waiting for its card, a gone one, or an unreachable Mac is said instead.
+ *
+ * A start still going past the Mac's own wait (`starting`: a cold resume, a twin of a restarted
+ * server leaving) is asked again, never opened yet: a mirror on a Super with no process would be
+ * refused and fall back to the read-only view in PHONE_MIRROR_WAIT_MS, the very thing this fixes.
+ * The wake is idempotent (one shared start per session), so asking again only waits on it. Past
+ * PHONE_MEMBER_START_MS, or once the owner has left (`wanted` false), the mirror opens as it stands.
  */
 export type PhoneMemberPlan = { kind: 'open'; session: string } | { kind: 'refused'; refusal: MemberRefusal };
-export async function phoneMemberOpen(api: ApiClient, slug: string, read: typeof fetchRemoteStage = fetchRemoteStage): Promise<PhoneMemberPlan> {
-  const st = await read(api, memberSuperId(slug));
-  if (st === null) return { kind: 'refused', refusal: 'unreachable' };
-  if (st === 'off' || !st.enabled || !st.session) return { kind: 'refused', refusal: 'off' };
-  return { kind: 'open', session: st.session };
+type WakePost = (api: ApiClient, path: string) => Promise<{ state?: unknown; session?: unknown }>;
+const wakePost: WakePost = (api, path) => api.post(path, {});
+/** How long the phone keeps asking a `starting` member to come up (the server's cold-start ceiling). */
+export const PHONE_MEMBER_START_MS = 90_000;
+/** The pause between two asks of a member still `starting`. */
+export const PHONE_MEMBER_RETRY_MS = 1_500;
+export async function phoneMemberOpen(
+  api: ApiClient, slug: string, post: WakePost = wakePost,
+  o: { wanted?: () => boolean; now?: () => number; pause?: (ms: number) => Promise<void> } = {},
+): Promise<PhoneMemberPlan> {
+  const now = o.now ?? Date.now;
+  const pause = o.pause ?? ((ms: number) => new Promise<void>((done) => { setTimeout(done, ms); }));
+  const until = now() + PHONE_MEMBER_START_MS;
+  const path = `/agent/super-wake?superId=${encodeURIComponent(memberSuperId(slug))}`;
+  try {
+    for (;;) {
+      const r = await post(api, path);
+      if (typeof r?.session !== 'string' || !r.session) return { kind: 'refused', refusal: 'unreachable' };
+      if (r.state !== 'starting' || now() >= until || (o.wanted && !o.wanted())) return { kind: 'open', session: r.session };
+      // A start the Mac answers `starting` at once (a chat mid-turn holds it) is not asked in a tight loop.
+      await pause(PHONE_MEMBER_RETRY_MS);
+    }
+  } catch (err) {
+    if (!(err instanceof RequestError)) return { kind: 'refused', refusal: 'unreachable' };
+    const refusal = memberOpenRefusal({ ok: false, status: err.status, error: err.code || 'refused' });
+    return { kind: 'refused', refusal: refusal ?? 'unreachable' };
+  }
 }
 
 /**
