@@ -45,10 +45,10 @@ export type ShareState = 'starting' | 'open' | 'closing' | 'broken' | 'closed';
 export type ShareMode = 'quick' | 'fixed';
 /** Why an App link is a quick one (D13): no fixed address on this Mac, the per-Mac App host cap, or the App pool full (D11). */
 /** Why an App link opened quick (D13). The sheet and the CLI each give every one its own line (tested). */
-export const QUICK_REASONS = ['no_fixed_address', 'host_cap', 'edge_full'] as const;
+export const QUICK_REASONS = ['no_fixed_address', 'host_cap', 'edge_full', 'edge_outdated'] as const;
 export type QuickReason = typeof QUICK_REASONS[number];
 /** A fixed link whose lease is retrying (D13), or whose host the edge's App pool refused (D11). */
-export type FixedReason = 'edge_unreachable' | 'edge_full';
+export type FixedReason = 'edge_unreachable' | 'edge_full' | 'edge_outdated';
 export type ShareStage = 'download' | 'tunnel' | 'probe' | 'copy';
 export type CloseReason = 'owner' | 'cli' | 'removed' | 'board_gone' | 'broken' | 'shutdown';
 /**
@@ -357,6 +357,8 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
     }
     if (fixed.capReached(target.appHash)) quickReason = 'host_cap';
     else if (fixed.poolFull()) quickReason = 'edge_full';
+    // The live edge has no App hosts yet: a permanent link would never answer, so this opening is quick.
+    else if (fixed.edgeOutdated()) quickReason = 'edge_outdated';
     else if (!fixed.available()) quickReason = 'no_fixed_address';
     else {
       const fixedPassword = input.password === undefined ? undefined : password;
@@ -412,6 +414,8 @@ export interface FixedShareDeps {
   hostLive(key: string): boolean;
   /** The lease is retrying after a failure (D13). */
   retrying(): boolean;
+  /** The live dreamcontext.app edge is a build without App hosts (redeploy pending). */
+  edgeOutdated(): boolean;
   /** C5 `cutInvalid`: every socket of the App's chains that are no longer valid. */
   cutInvalid(key: string): void;
   /** Every guest socket of the App (its link's level changed); owner sockets stay. */
@@ -972,7 +976,7 @@ function publicFixed(share: Share): PublicShare {
   const now = deps.now();
   const guests = f ? f.store.guests(key) : [];
   const down = !!f && share.state === 'open' && !f.hostLive(key);
-  const reason: FixedReason | undefined = !down ? undefined : f!.refusal(key) ? 'edge_full' : f!.retrying() ? 'edge_unreachable' : undefined;
+  const reason: FixedReason | undefined = !down ? undefined : f!.refusal(key) ? 'edge_full' : f!.edgeOutdated() ? 'edge_outdated' : f!.retrying() ? 'edge_unreachable' : undefined;
   return {
     id: share.id, kind: share.kind, fixed: true, ...(reason ? { reason } : {}), vault: share.vault, slug: share.slug, name: share.name,
     state: share.state, stage: share.stage, ...(share.error ? { error: share.error } : {}),

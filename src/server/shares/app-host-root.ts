@@ -30,6 +30,10 @@ export interface KeeperView {
   state(): { phase: string; lastError: string | null };
   /** Why the edge's App pool refused App `key`'s host (D11), or null. */
   refusal(key: string): string | null;
+  /** App hosts are wanted but the live edge is a build without them (no `PUT /v1/lease/hosts`). */
+  appHostsMissing(): boolean;
+  /** Ask the edge again whether it serves App hosts now; true when it does (bounded, throttled). */
+  recheckAppHosts(): Promise<boolean>;
   on(event: 'hostsChanged', fn: (e: { hosts: string[] }) => void): () => void;
 }
 
@@ -60,7 +64,7 @@ export interface AppHostRootDeps {
 
 export type OpenResult =
   | { ok: true; url: string }
-  | { ok: false; status: number; code: 'not_found' | 'no_fixed_address' | 'app_stopped' | 'host_cap' | 'edge_full' | 'host_not_ready' | 'address_down'; message: string };
+  | { ok: false; status: number; code: 'not_found' | 'no_fixed_address' | 'app_stopped' | 'host_cap' | 'edge_full' | 'edge_outdated' | 'host_not_ready' | 'address_down'; message: string };
 
 export interface AppHostRoot {
   /** Decide the set again now (coalesced); resolves once the keeper has the result. */
@@ -91,6 +95,12 @@ const EMPTY: DesiredAppHosts = { keys: [], reasons: {}, cut: [] };
 const ADDRESS_DOWN: OpenResult = {
   ok: false, status: 503, code: 'address_down',
   message: "Mac'in kalıcı adresi şu an açılmıyor; dreamcontext kendisi yeniden deniyor.",
+};
+
+/** The live dreamcontext.app edge is a build without App hosts: they come up once it is redeployed. */
+const EDGE_OUTDATED: OpenResult = {
+  ok: false, status: 503, code: 'edge_outdated',
+  message: 'Sabit App adresleri dreamcontext.app tarafında henüz açık değil; açılınca App kendiliğinden bu adreste çalışır.',
 };
 
 export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
@@ -196,6 +206,8 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
       // The edge's App pool refused this key (D11): waiting will not bring it up.
       const key = keyOf(appHash);
       if (key && d.keeper.refusal(key)) return null;
+      // Nor will it on an edge without App hosts.
+      if (d.keeper.appHostsMissing()) return null;
       await nextHosts(Math.min(250, until - d.now()));
     }
     return null;
@@ -231,10 +243,15 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     // of "try again" after 5 s, again and again (telefon-akici 11). A key new to the set still tries.
     // A refusal of this key (the App pool is full) is the truer reason and always wins (D11).
     if (d.keeper.state().phase === 'retrying' && last.keys.includes(key)) return refusedOpen(key) ?? ADDRESS_DOWN;
+    // The live edge has no App hosts (7 Dec: a pre-App-hosts build): no wait brings this host up,
+    // so the phone hears why at once instead of 40 s of "Açılıyor" and "try again". The edge is
+    // asked again first, so the tap after a redeploy opens the App.
+    if (d.keeper.appHostsMissing() && !(await d.keeper.recheckAppHosts()) && d.keeper.appHostsMissing()) return EDGE_OUTDATED;
     const host = await waitLive(appHash, OPEN_WAIT_MS);
     if (!host) {
       const refused = refusedOpen(key);
       if (refused) return refused;
+      if (d.keeper.appHostsMissing()) return EDGE_OUTDATED;
       if (leaseDown()) return ADDRESS_DOWN;
       // Still starting (a cold lease: edge call, cloudflared, its probe): the phone asks again.
       return { ok: false, status: 503, code: 'host_not_ready', message: 'Birkaç saniye sonra tekrar dene.' };

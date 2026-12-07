@@ -65,6 +65,7 @@ const REASON: Record<string, string> = {
   edge_full: 'dreamcontext.app is full, retrying; the link stays the same',
   no_fixed_address: 'quick link: this Mac has no permanent address',
   host_cap: 'quick link: 10 Apps are already open on this Mac',
+  edge_outdated: 'dreamcontext.app has no permanent App links yet (edge redeploy pending)',
 };
 const SHARE_ID_RE = /^[A-Za-z0-9]{1,32}$/;
 
@@ -83,7 +84,9 @@ export function formatShareRow(s: ShareRow): string {
     s.ai ? 'AI on' : null,
     s.error ? `error: ${s.error}` : null,
     // A quick link opened while the pool is full is never retried into a fixed one: say so.
-    s.reason === 'edge_full' && !s.fixed ? 'quick link: dreamcontext.app is full' : s.reason ? REASON[s.reason] ?? s.reason : null,
+    s.reason === 'edge_full' && !s.fixed ? 'quick link: dreamcontext.app is full'
+      : s.reason === 'edge_outdated' && !s.fixed ? 'quick link: dreamcontext.app has no permanent App links yet'
+        : s.reason ? REASON[s.reason] ?? s.reason : null,
   ].filter(Boolean).join(', ');
   return `${chalk.bold(s.id)}  ${what}  [${state}]  ${extra}`;
 }

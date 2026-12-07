@@ -30,6 +30,10 @@ let refused: string | null = null;
 /** The keeper's phase and last error as the root reads them; `dark`: no host comes up. */
 let kState: { phase: string; lastError: string | null } = { phase: 'idle', lastError: null };
 let dark = false;
+/** The live edge is a pre-App-hosts build; `redeployed`: the recheck finds it updated. */
+let oldEdge = false;
+let redeployed = false;
+let rechecks = 0;
 let root: AppHostRoot;
 let offStop: () => void = () => {};
 
@@ -40,6 +44,8 @@ function keeper(): KeeperView {
     available: () => true,
     state: () => kState,
     refusal: (key) => (key === refused ? 'edge_full' : null),
+    appHostsMissing: () => oldEdge,
+    recheckAppHosts: async () => { rechecks += 1; if (redeployed) oldEdge = false; return !oldEdge; },
     on: () => () => {},
   };
 }
@@ -176,5 +182,30 @@ describe('the phone hold (D20)', () => {
       const open = await root.openForPhone(rec.hash, DEVICE);
       expect(open).toMatchObject({ ok: false, status: 409, code: 'edge_full' });
     } finally { refused = null; }
+  }, 30_000);
+
+  it('on a pre-App-hosts edge Telefonda aç answers edge_outdated at once, never 40 s of "try again" (7 Dec)', async () => {
+    await root.recompute();
+    dark = true;
+    oldEdge = true;
+    rechecks = 0;
+    try {
+      const t0 = Date.now();
+      const open = await root.openForPhone(rec.hash, DEVICE);
+      expect(open).toMatchObject({ ok: false, status: 503, code: 'edge_outdated' });
+      expect(Date.now() - t0).toBeLessThan(1_000);
+      expect(rechecks).toBe(1);
+    } finally { dark = false; oldEdge = false; }
+  }, 30_000);
+
+  it('the tap after the edge was redeployed rechecks it and opens the App on its fixed host', async () => {
+    await root.recompute();
+    oldEdge = true;
+    redeployed = true;
+    try {
+      const open = await root.openForPhone(rec.hash, DEVICE);
+      expect(open.ok).toBe(true);
+      if (open.ok) expect(open.url).toMatch(new RegExp(`^https://demo-mac-${keyOf()}\\.dreamcontext\\.app/__share/install\\?i=`));
+    } finally { oldEdge = false; redeployed = false; }
   }, 30_000);
 });

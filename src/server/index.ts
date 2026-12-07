@@ -2173,6 +2173,7 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     originOf: (key) => { const edge = readEdgeRecord(home); return edge ? `https://${appHostname(edge.slug, key)}` : null; },
     hostLive: (key) => keeper.appHost(key) !== null,
     retrying: () => { const st = keeper.state(); return st.phase === 'retrying' || st.lastError !== null; },
+    edgeOutdated: () => keeper.edgeWithoutAppHosts(),
     cutInvalid: (key) => { listener.cutInvalid(key); },
     cutGuests: (key) => { listener.cutGuests(key); },
     changed: () => r.schedule(),

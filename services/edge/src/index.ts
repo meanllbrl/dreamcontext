@@ -317,7 +317,9 @@ async function route(env: Env, req: Request): Promise<Response> {
   }
   const p = url.pathname;
   const m = req.method;
-  if (m === 'GET' && p === '/v1/health') return json(200, { ok: true, v: EDGE_API_VERSION });
+  // `hosts`: this build serves App hosts (`PUT /v1/lease/hosts`). A Mac whose lease came from an older
+  // edge reads it to learn the redeploy happened and asks for its App hosts again.
+  if (m === 'GET' && p === '/v1/health') return json(200, { ok: true, v: EDGE_API_VERSION, hosts: true });
   if (m === 'POST' && p === '/v1/register') return register(env, req);
   if (m === 'POST' && p === '/v1/lease') return lease(env, req);
   if (m === 'DELETE' && p === '/v1/lease') return unlease(env, req);

@@ -35,6 +35,7 @@ let refusals: Map<string, string>;
 let capReached: boolean;
 let hostLive: boolean;
 let retrying: boolean;
+let edgeOutdated = false;
 let cuts: string[];
 let guestCuts: string[] = [];
 let changes: number;
@@ -66,6 +67,7 @@ function deps(): FixedShareDeps {
     originOf: (key) => `https://demo-mac-${key}.dreamcontext.app`,
     hostLive: () => hostLive,
     retrying: () => retrying,
+    edgeOutdated: () => edgeOutdated,
     cutInvalid: (key) => { cuts.push(key); },
     cutGuests: (key) => { guestCuts.push(key); },
     changed: () => { changes++; },
@@ -98,7 +100,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'dc-fixed-shares-'));
   storeNow = Date.UTC(2026, 11, 3, 12, 0, 0);
   store = new AppHostStore({ home: () => home, now: () => storeNow, onChange: () => {} });
-  available = true; capReached = false; hostLive = true; retrying = false; hasAddress = true; refusals = new Map();
+  available = true; capReached = false; hostLive = true; retrying = false; hasAddress = true; refusals = new Map(); edgeOutdated = false;
   cuts = []; changes = 0; holds = 0; released = 0;
   configureFixedShares(deps());
 });
@@ -270,6 +272,16 @@ describe('quick fallback (D13)', () => {
     const q = await openAndWait(() => openShare({ kind: 'app', vault: 'demo', slug: 'hizli' }).share);
     expect(q.mode).toBe('quick');
     expect(publicShare(q)).toMatchObject({ fixed: false, reason: 'edge_full' });
+  });
+
+  it('a pre-App-hosts edge (7 Dec): a handed-out fixed link says edge_outdated, a NEW App link opens quick with it', async () => {
+    const s = await openFixed('yuk');
+    edgeOutdated = true;
+    hostLive = false;
+    expect(publicShare(s).reason).toBe('edge_outdated');
+    const q = await openAndWait(() => openShare({ kind: 'app', vault: 'demo', slug: 'hizli' }).share);
+    expect(q.mode).toBe('quick');
+    expect(publicShare(q)).toMatchObject({ fixed: false, reason: 'edge_outdated' });
   });
 
   it('a link already handed out reopens as itself while the lease retries (D13: never silently swapped)', async () => {

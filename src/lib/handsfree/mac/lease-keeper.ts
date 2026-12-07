@@ -40,6 +40,11 @@ export const KEEPER_PROBE_BUDGET_MS = 90_000;
 /** D13: a wanted lease that could not come up is tried again after this, doubling up to the max. */
 export const KEEPER_RETRY_MS = 60_000;
 export const KEEPER_RETRY_MAX_MS = 15 * 60_000;
+/** While the edge lacks App hosts and some are wanted, its health is asked this often: a redeployed
+ *  edge then brings the fixed App links up with no restart of the Mac app. */
+export const KEEPER_EDGE_RECHECK_MS = 15 * 60_000;
+/** An on-demand recheck (a phone tap) asks the edge at most this often. */
+export const KEEPER_EDGE_RECHECK_MIN_MS = 10_000;
 
 export type KeeperReason = 'handsfree';
 export type KeeperPhase = 'off' | 'starting' | 'up' | 'retrying';
@@ -59,6 +64,9 @@ export interface KeeperState {
   /** App keys the edge's App pool refused (`edge_full`, or the per-net ceiling's `rate_limited`),
    *  wanted and not live; survives a partly successful reconcile. Empty when none. */
   refused: Record<string, 'edge_full' | 'rate_limited'>;
+  /** App hosts are wanted but the edge is a build without them: no App host comes up until it is
+   *  redeployed (the keeper rechecks its health and asks again by itself). */
+  appHostsMissing: boolean;
 }
 
 /** An App-pool refusal (D11): `edge_full` or `rate_limited` naming the `apps` pool. */
@@ -154,6 +162,8 @@ export class LeaseKeeper {
   private edgeLacksAppHosts = false;
   /** The live lease came from such an edge: it has no `PUT /v1/lease/hosts` either. */
   private leaseFromLegacyEdge = false;
+  private recheckTimer: NodeJS.Timeout | null = null;
+  private lastRecheck = 0;
   private recovery: Promise<KeeperRecovery> | null = null;
   private readonly subs: { [K in keyof KeeperEvents]: Set<(e: KeeperEvents[K]) => void> } = {
     up: new Set(), down: new Set(), hostsChanged: new Set(), reasonsChanged: new Set(),
@@ -276,7 +286,37 @@ export class LeaseKeeper {
       hosts: this.hosts(),
       lastError: this.lastError ? codeOf(this.lastError) : null,
       refused: Object.fromEntries(this.refused),
+      appHostsMissing: this.appHostsMissing(),
     };
+  }
+
+  /** The edge answered as a build without App hosts (known once any App host was asked for). */
+  edgeWithoutAppHosts(): boolean { return this.edgeLacksAppHosts; }
+
+  /** App hosts are wanted (with their listener) and the edge is a build without them. */
+  appHostsMissing(): boolean { return this.edgeLacksAppHosts && this.apps.length > 0 && !!this.listener; }
+
+  /**
+   * Ask the edge again whether it serves App hosts (its health's `hosts: true`). When it does now
+   * (the owner redeployed it), forget the old answer and reconcile: the App hosts come up on this
+   * lease, or on a new one, with no restart. Resolves true when App hosts are supported. At most
+   * one edge call per {@link KEEPER_EDGE_RECHECK_MIN_MS} unless `force`.
+   */
+  async recheckAppHosts(o: { force?: boolean } = {}): Promise<boolean> {
+    if (!this.edgeLacksAppHosts) return true;
+    if (this.closed || this.paused) return false;
+    const now = Date.now();
+    if (!o.force && now - this.lastRecheck < KEEPER_EDGE_RECHECK_MIN_MS) return false;
+    this.lastRecheck = now;
+    let serves = false;
+    try { serves = await this.d.client().servesAppHosts(); } catch { serves = false; }
+    if (!serves || !this.edgeLacksAppHosts || this.closed) return !this.edgeLacksAppHosts;
+    console.warn('[lease-keeper] the edge serves App hosts now: asking for them again');
+    this.edgeLacksAppHosts = false;
+    // `0002_lease_hosts` gave the live lease its base row, so `PUT /v1/lease/hosts` reaches it.
+    this.leaseFromLegacyEdge = false;
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+    return true;
   }
 
   /** Why the edge refused App `key`'s host (D11), or null when it was not refused. */
@@ -301,6 +341,7 @@ export class LeaseKeeper {
   async suspend(): Promise<void> {
     this.paused = true;
     this.clearRetry();
+    this.syncRecheck();
     await this.enqueue(() => this.endLease('address'));
   }
 
@@ -316,6 +357,7 @@ export class LeaseKeeper {
   async shutdown(): Promise<void> {
     this.closed = true;
     this.clearRetry();
+    this.syncRecheck();
     await this.enqueue(() => this.endLease('shutdown'));
   }
 
@@ -369,6 +411,7 @@ export class LeaseKeeper {
   }
 
   private afterReconcile(d: { base: boolean; apps: string[] }): void {
+    this.syncRecheck();
     const live = this.lease && this.phase === 'up' ? this.lease.hosts : [];
     const edge = readEdgeRecord(this.home);
     // A refusal lasts while its key is wanted and not live.
@@ -668,6 +711,20 @@ export class LeaseKeeper {
       void this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
     }, ms);
     this.retryTimer.unref?.();
+  }
+
+  /** A recheck of the edge's health runs every {@link KEEPER_EDGE_RECHECK_MS} exactly while the
+   *  edge is known to lack App hosts; nothing else asks for them again then. */
+  private syncRecheck(): void {
+    const want = this.edgeLacksAppHosts && !this.closed && !this.paused;
+    if (!want) {
+      if (this.recheckTimer) clearInterval(this.recheckTimer);
+      this.recheckTimer = null;
+      return;
+    }
+    if (this.recheckTimer) return;
+    this.recheckTimer = setInterval(() => { void this.recheckAppHosts({ force: true }); }, KEEPER_EDGE_RECHECK_MS);
+    this.recheckTimer.unref?.();
   }
 
   private clearRetry(): void {

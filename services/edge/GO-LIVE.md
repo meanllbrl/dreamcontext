@@ -38,7 +38,8 @@ the cache rule and the keys already set; `--new-keys` rotates ADMIN_KEY and STAT
    `dc_hosts_cache_bypass`: expression `(ends_with(http.host, ".dreamcontext.app"))`, cache off.
    Cloudflare then stores nothing an App host or a hands-free host answers. The Mac also sends
    `private, no-store` on every App answer; the rule is the second layer.
-7. `scripts/verify-live.mjs`: edge health, the apex page, and a random unleased address answering 530.
+7. `scripts/verify-live.mjs`: edge health (with `hosts: true`: the App-hosts build is the live one),
+   the apex page, and a random unleased address answering 530.
 
 ## 3. Check the cache-bypass rule yourself
 
@@ -90,7 +91,11 @@ set cookies for `dreamcontext.app` that reach the others (sign-outs, no data). T
 ## 6. Redeploy (the edge was already live before App hosts)
 
 Run `go-live.sh` again with a token that has Cache Rules > Edit. It applies `0002_lease_hosts`,
-redeploys and adds the cache rule; everything else is kept. To roll back, deploy the previous edge
+redeploys and adds the cache rule; everything else is kept. The Macs need nothing: a Mac that found the
+old edge asks its health again every 15 minutes and at every "Telefonda aç", sees `hosts: true` and
+brings its App hosts up on the lease it already holds (a Mac on a build from before 7 Dec needs a
+quit and reopen of dreamcontext). Until then "Telefonda aç" says at once that fixed App links are
+not on yet (`edge_outdated`), and a new App link opens as a quick link with that reason. To roll back, deploy the previous edge
 and, only once no lease is left, run `migrations/down/0002_lease_hosts.sql` by hand
 (`npx wrangler d1 execute dc_edge --remote --file migrations/down/0002_lease_hosts.sql`).
 

@@ -25,6 +25,8 @@ let putAnswer: ((want: LeaseHostsWant) => string[]) | null;
 let sups: Array<{ opts: SupervisorOptions; events: SupervisorEvents; stopped: boolean }>;
 let probes: ProbeTarget[];
 let nonces: Array<string | null>;
+/** What the fake edge's health says about App hosts (`hosts: true`). */
+let servesHosts = false;
 
 const hostsFor = (w: LeaseHostsWant) => [...(w.base ? [BASE] : []), ...w.apps.map(host)];
 
@@ -41,6 +43,7 @@ function fakeClient(): EdgeClient {
       return putAnswer ? putAnswer(want) : hostsFor(want);
     },
     unlease: async (_id: unknown, _slug: string, leaseId: string) => { calls.push(`unlease ${leaseId}`); },
+    servesAppHosts: async () => { calls.push('health'); return servesHosts; },
   } as unknown as EdgeClient;
 }
 
@@ -480,6 +483,48 @@ describe('an edge built before App hosts (its grant has no `hosts`, it has no PU
     expect(edgeCalls()).not.toContain('unlease lease00000000001');
     expect(k.hosts()).toEqual([BASE]);
     expect(k.state().phase).toBe('up');
+  });
+
+  it('a live legacy lease with Apps wanted says so (appHostsMissing), and a recheck on the same old edge changes nothing', async () => {
+    legacy();
+    servesHosts = false;
+    const k = new LeaseKeeper(deps());
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    expect(k.appHostsMissing()).toBe(false);
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    expect(k.appHostsMissing()).toBe(true);
+    expect(k.state().appHostsMissing).toBe(true);
+    expect(k.edgeWithoutAppHosts()).toBe(true);
+    calls = [];
+    await expect(k.recheckAppHosts({ force: true })).resolves.toBe(false);
+    expect(edgeCalls()).toEqual(['health']);
+    expect(k.appHostsMissing()).toBe(true);
+    // Throttled: a second tap right after makes no edge call.
+    await expect(k.recheckAppHosts()).resolves.toBe(false);
+    expect(edgeCalls()).toEqual(['health']);
+    await k.shutdown();
+  });
+
+  it('the edge redeployed under a live legacy lease: the recheck PUTs the App hosts onto that lease, no restart', async () => {
+    legacy();
+    servesHosts = false;
+    const k = new LeaseKeeper(deps());
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    expect(k.hosts()).toEqual([BASE]);
+    // The owner ran go-live: health says `hosts: true`, PUT answers.
+    putAnswer = null;
+    servesHosts = true;
+    calls = [];
+    await expect(k.recheckAppHosts({ force: true })).resolves.toBe(true);
+    expect(edgeCalls()).toEqual(['health', `put lease00000000001 {"base":true,"apps":["${K1}"]}`]);
+    expect(k.hosts()).toEqual([BASE, host(K1)]);
+    expect(k.appHostsMissing()).toBe(false);
+    expect(k.edgeWithoutAppHosts()).toBe(false);
+    servesHosts = false;
+    await k.shutdown();
   });
 
   it('once the edge answers with `hosts` again, the App hosts are asked for again', async () => {

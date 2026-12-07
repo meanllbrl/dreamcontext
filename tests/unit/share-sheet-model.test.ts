@@ -209,12 +209,15 @@ describe('the one notice line under an App link (r2 screen-tells-the-truth)', ()
     expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'edge_full' })).toBe('liveShare.fixed.quickPoolFull');
     expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'no_fixed_address' })).toBe('liveShare.fixed.quickReason');
     expect(linkNoticeKey({ kind: 'app', fixed: true, reason: 'edge_unreachable' })).toBe('liveShare.fixed.edgeRetrying');
+    // 7 Dec: the live edge has no App hosts yet; a handed-out link says so, a new one opened quick too.
+    expect(linkNoticeKey({ kind: 'app', fixed: true, reason: 'edge_outdated' })).toBe('liveShare.fixed.edgeOutdated');
+    expect(linkNoticeKey({ kind: 'app', fixed: false, reason: 'edge_outdated' })).toBe('liveShare.fixed.quickEdgeOutdated');
     expect(linkNoticeKey({ kind: 'app', fixed: true })).toBeNull();
     expect(linkNoticeKey({ kind: 'board', fixed: false, reason: 'edge_full' } as never)).toBeNull();
   });
 
   it('each notice has its own test id', () => {
-    const keys = ['liveShare.fixed.poolFull', 'liveShare.fixed.quickPoolFull', 'liveShare.fixed.quickReason', 'liveShare.fixed.edgeRetrying'];
+    const keys = ['liveShare.fixed.poolFull', 'liveShare.fixed.quickPoolFull', 'liveShare.fixed.quickReason', 'liveShare.fixed.edgeRetrying', 'liveShare.fixed.edgeOutdated', 'liveShare.fixed.quickEdgeOutdated'];
     expect(new Set(keys.map(linkNoticeTestId)).size).toBe(keys.length);
     expect(linkNoticeTestId('liveShare.fixed.quickReason')).toBe('live-share-notice-quickReason');
   });

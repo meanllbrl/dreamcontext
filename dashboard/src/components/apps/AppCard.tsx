@@ -160,6 +160,7 @@ export function phoneOpenErrorKey(status: number, code: string): string | null {
   if (status === 409 && code === 'edge_full') return 'apps.phone.err.full';
   if (status === 503 && code === 'host_not_ready') return 'apps.phone.err.notReady';
   if (status === 503 && code === 'address_down') return 'apps.phone.err.addressDown';
+  if (status === 503 && code === 'edge_outdated') return 'apps.phone.err.edgeOutdated';
   return null;
 }
 

@@ -248,6 +248,7 @@ export const QUICK_REASON_NOTICE: Readonly<Record<string, string>> = Object.free
   no_fixed_address: 'liveShare.fixed.quickReason',
   host_cap: 'liveShare.fixed.quickHostCap',
   edge_full: 'liveShare.fixed.quickPoolFull',
+  edge_outdated: 'liveShare.fixed.quickEdgeOutdated',
 });
 
 /** The one notice line under an App link (D11, D13), as an i18n key, or null for none. */
@@ -258,6 +259,7 @@ export function linkNoticeKey(share: Pick<LiveShare, 'kind' | 'fixed' | 'reason'
     return Object.prototype.hasOwnProperty.call(QUICK_REASON_NOTICE, reason) ? QUICK_REASON_NOTICE[reason] : 'liveShare.fixed.quickReason';
   }
   if (edgeRetrying(share)) return 'liveShare.fixed.edgeRetrying';
+  if (share?.fixed === true && share.reason === 'edge_outdated') return 'liveShare.fixed.edgeOutdated';
   return null;
 }
 

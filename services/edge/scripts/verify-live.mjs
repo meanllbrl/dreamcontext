@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Read-only live check of dc-edge after go-live (no secret needed):
- *   1. https://edge.<zone>/v1/health answers 200 {ok:true}  (the Mac offers a fixed address only then)
+ *   1. https://edge.<zone>/v1/health answers 200 {ok:true, hosts:true}  (the Mac offers a fixed address
+ *      only then; `hosts` = the build with App hosts is live, the Macs pick it up by themselves)
  *   2. https://<zone>/ serves the apex page naming abuse@<zone>
  *   3. a random never-leased https://<slug>.<zone>/ answers Cloudflare's 530 (park tunnel + wildcard)
  *
@@ -25,7 +26,7 @@ const checks = [
   ['edge health', async () => {
     const r = await get(`https://edge.${zone}/v1/health`);
     let ok = false;
-    try { ok = r.status === 200 && JSON.parse(r.text).ok === true; } catch { /* not JSON */ }
+    try { const b = JSON.parse(r.text); ok = r.status === 200 && b.ok === true && b.hosts === true; } catch { /* not JSON */ }
     return [ok, `HTTP ${r.status} ${r.text.slice(0, 80)}`];
   }],
   ['apex page', async () => {

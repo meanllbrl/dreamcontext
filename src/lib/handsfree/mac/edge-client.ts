@@ -121,6 +121,17 @@ export class EdgeClient {
     } catch { return false; }
   }
 
+  /** True only when the edge's health says it serves App hosts (`hosts: true`, the build with
+   *  `PUT /v1/lease/hosts`); an older edge, a failure or a timeout is false. */
+  async servesAppHosts(timeoutMs = 3000): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl(`${this.origin}/v1/health`, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return false;
+      const b = await res.json() as { ok?: unknown; hosts?: unknown };
+      return b.ok === true && b.hosts === true;
+    } catch { return false; }
+  }
+
   private async signed<T>(id: MacIdentity, method: 'POST' | 'PUT' | 'DELETE', path: string, slug: string, body: unknown, timeoutMs = this.timeoutMs): Promise<{ status: number; json: T | null }> {
     const raw = JSON.stringify(body ?? {});
     const ts = this.nowS();
