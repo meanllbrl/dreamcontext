@@ -8,7 +8,7 @@
  *  - the divider resizes the panel, the width survives a reload, double-click resets it;
  *  - the tab row also shows at 390 with only Today open;
  *  - option A (3 Dec): a job's chat says "Read only" in a 32 px line under the tab row, the card
- *    below it; at 390 Today keeps its whole name and unselected card tabs fall back to glyphs;
+ *    below it; at 390 Today keeps its whole name and card tabs keep a readable name and the row scrolls (owner 6 Dec);
  *  - W3: the globe opens the Browser tab (address focused), a typed local address shows the
  *    page's picture, a click follows a link and typed text reaches the page, the tab is named
  *    by the page title (needs Google Chrome on this Mac).
@@ -356,7 +356,7 @@ async function main() {
     await shot(page, '1000 dark: two card tabs');
 
     // Option A (owner 3 Dec): a job's chat says "Read only" in a 32 px line under the tab row, never
-    // in its tab, and the card starts below it. At 390 the unselected card tabs fall back to glyphs.
+    // in its tab, and the card starts below it. At 390 the card tabs keep readable names and the row scrolls.
     await page.setViewportSize({ width: 1440, height: 900 });
     await say(page, 'JOB');
     ok('the job was opened', await until(page, async () => readNd(REPORTS).some((r) => r.kind === 'job'), 90000), JSON.stringify(readNd(REPORTS).filter((r) => r.kind === 'job')));
@@ -394,13 +394,15 @@ async function main() {
       const today = document.querySelector('[data-testid="super-page-tab-today"] .super-page-tab-name');
       const names = [...document.querySelectorAll('.super-page-tabwrap:not([data-today]):not([data-active]) .super-page-tab-name')];
       return { tight: row?.hasAttribute('data-tight') ?? false, todayWhole: !!today && today.clientWidth > 0 && today.scrollWidth <= today.clientWidth + 1,
-        hidden: names.every((el) => el.getBoundingClientRect().width === 0), tabs: names.length };
+        // A name keeps about 12 characters (PagePanelView NAME_FLOOR 88 px), or all of a shorter one.
+        readable: names.every((el) => el.getBoundingClientRect().width >= Math.min(87, el.scrollWidth - 1)),
+        scrolls: !!row && row.scrollWidth > row.clientWidth + 1, tabs: names.length };
     });
-    ok('at 390 Today keeps its whole name and the other tabs fall back to their glyph', narrow.tight && narrow.todayWhole && narrow.hidden && narrow.tabs >= 2, JSON.stringify(narrow));
-    await shot(page, '390 light: Today with card tabs as glyphs');
+    ok('at 390 Today keeps its whole name, the other tabs keep a readable name and the row scrolls', narrow.tight && narrow.todayWhole && narrow.readable && narrow.scrolls && narrow.tabs >= 2, JSON.stringify(narrow));
+    await shot(page, '390 light: Today with readable card tabs');
     await applyTheme(page, 'dark');
     await page.waitForTimeout(600);
-    await shot(page, '390 dark: Today with card tabs as glyphs');
+    await shot(page, '390 dark: Today with readable card tabs');
     await page.setViewportSize({ width: 1000, height: 800 });
     await page.waitForTimeout(800);
 
