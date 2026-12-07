@@ -625,4 +625,11 @@ describe('wave check additions', () => {
     const dialog = src('components/threads/ChannelDialog.tsx');
     expect(dialog).toMatch(/\?\? box;\n\s+first\?\.focus\(\);\n\s+return \(\) => \{ if \(opener\?\.isConnected\) opener\.focus\(\); \};/);
   });
+  it('the header and the filter row never clip, so the From and Project menus open below the bar', () => {
+    const css = src('components/threads/threads.css');
+    const rule = (sel: string) => css.match(new RegExp(`\\.threads-window ${sel} \\{[^}]*\\}`))?.[0] ?? '';
+    expect(rule('\\.th-head')).toMatch(/display: flex/);
+    expect(rule('\\.th-head')).not.toMatch(/overflow/);
+    expect(rule('\\.th-filters')).not.toMatch(/overflow/);
+  });
 });

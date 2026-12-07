@@ -67,9 +67,10 @@
 
 /* ── The feed ────────────────────────────────────────────────────────────────────────────── */
 .threads-window .th-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--color-border); }
+/* The bar never clips: the From and Project menus open below its 52px. */
 .threads-window .th-head {
   height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px;
-  border-bottom: 1px solid var(--color-border); min-width: 0; overflow: hidden;
+  border-bottom: 1px solid var(--color-border); min-width: 0;
 }
 .threads-window .th-head-name {
   white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: 8px;
@@ -81,7 +82,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); padding: 0 8px; height: 20px; display: inline-flex; align-items: center;
   border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary);
 }
-.threads-window .th-filters { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.threads-window .th-filters { display: flex; align-items: center; gap: 8px; flex: none; }
 .threads-window .th-fbtn {
   display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
   border: 1px solid var(--color-border); border-radius: var(--radius-md); font-size: var(--font-size-sm); color: var(--color-text); white-space: nowrap;
