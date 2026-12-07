@@ -110,15 +110,6 @@
   overflow-wrap: anywhere; /* a name wraps, it is never cut */
 }
 
-.app-card__state {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-}
-
-.app-card__state--good { color: var(--color-success-ink); }
-.app-card__state--bad { color: var(--color-error-ink); }
-.app-card__state--busy { color: var(--color-accent-ink); }
-
 .app-card__meta {
   display: flex;
   flex-wrap: wrap;
@@ -128,16 +119,6 @@
 
 .app-card__meta dt { color: var(--color-text-secondary); }
 .app-card__meta dd { color: var(--color-text); font-weight: var(--font-weight-medium); }
-
-.app-card__note {
-  font-size: var(--font-size-xs);
-  border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
-  overflow-wrap: anywhere;
-}
-
-.app-card__note--warn { background: var(--color-bg-tertiary); color: var(--color-text); }
-.app-card__note--bad { background: var(--color-error-subtle); color: var(--color-error-ink); }
 
 .app-card__foot {
   display: flex;
@@ -160,11 +141,6 @@
 .app-card__stop:disabled {
   opacity: 0.6;
   cursor: default;
-}
-
-.app-card__mac-only {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
 }
 
 .app-card__list {
@@ -285,8 +261,6 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
-
-.app-card__note--accent { background: var(--color-accent-soft); color: var(--color-text); }
 
 .app-card__share {
   display: flex;
@@ -524,24 +498,6 @@
 
 /* ── Store look (app-paylasim-magaza r2): one icon mask, tabs, shelves, store rows, product page ── */
 
-/* One mask everywhere: the picture fills the square, the corners are ours (22.37 %). */
-.app-ic { position: relative; display: inline-block; flex: none; }
-.app-ic__mask {
-  position: absolute; inset: 0; overflow: hidden; border-radius: 22.37%;
-  background: var(--color-bg-tertiary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 8%, transparent);
-}
-.app-ic__mask img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
-.app-ic__mono {
-  position: absolute; inset: 0; display: grid; place-items: center;
-  color: #fff; /* on the slug's own colour, never a theme surface */
-  font-family: var(--font-family-display); font-weight: 800; letter-spacing: -0.03em; line-height: 1;
-}
-.app-ic__dot {
-  position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; border-radius: 50%;
-  background: var(--color-success); border: 3px solid var(--color-bg-secondary);
-}
-
 /* Tabs: the AI Team's segmented switch, with a link to install on the right. */
 .apps-tabs { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-6); flex-wrap: wrap; }
 .apps-tabs .agents-switch { display: inline-flex; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-md); background: var(--color-bg-tertiary); }
@@ -567,37 +523,12 @@
 .apps-page__mac { font-size: var(--font-size-sm); color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .apps-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: var(--space-3); }
 
-.app-tile {
-  background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-xl);
-  padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); min-width: 0;
-}
-.app-tile:hover { border-color: var(--color-border-hover); }
-.app-tile__open { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; min-width: 0; }
-.app-tile__open:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; border-radius: var(--radius-md); }
-.app-tile__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.app-tile__name { font-family: var(--font-family-display); font-size: var(--font-size-base); font-weight: var(--font-weight-bold); color: var(--color-text); line-height: 1.25; overflow-wrap: anywhere; }
-.app-tile__sub { font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow-wrap: anywhere; }
-/* The project an app works in (apps-tek-yer C3): quiet, after its state. */
-.app-tile__project { color: var(--color-text-tertiary); }
 .app-where__list { display: grid; gap: var(--space-2); margin: 0; }
 .app-where__row { display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; gap: var(--space-3); align-items: baseline; }
 .app-where__row dt { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 .app-where__row dd { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; min-width: 0; }
 .app-where__path { font-family: var(--font-mono); font-size: var(--font-size-xs); overflow-wrap: anywhere; min-width: 0; }
 @media (max-width: 560px) { .app-where__row { grid-template-columns: 1fr; gap: var(--space-1); } }
-.app-tile__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; min-height: 28px; margin-top: auto; }
-.app-tile__btn {
-  background: transparent; color: var(--color-text-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-full);
-  padding: var(--space-1) var(--space-4); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); cursor: pointer; white-space: nowrap; flex: none;
-}
-.app-tile__btn:hover:not(:disabled) { color: var(--color-text); border-color: var(--color-border-hover); }
-.app-tile__btn--primary { background: var(--color-accent-strong); color: var(--color-accent-text); border-color: transparent; }
-.app-tile__btn--primary:hover:not(:disabled) { color: var(--color-accent-text); filter: brightness(1.08); }
-.app-tile__btn:disabled { opacity: 0.6; cursor: default; }
-
-.app-chip { display: inline-flex; align-items: center; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); padding: 2px var(--space-2); border-radius: var(--radius-full); background: var(--color-bg-tertiary); color: var(--color-text-secondary); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.app-chip--accent { background: var(--color-accent-soft); color: var(--color-accent-ink); }
-.app-chip--warn { background: var(--color-warning-subtle); color: var(--color-warning-ink); }
 
 .apps-trash { margin-top: var(--space-2); }
 .apps-trash__toggle { background: none; border: 0; padding: 0; font: inherit; color: var(--color-text-secondary); cursor: pointer; }

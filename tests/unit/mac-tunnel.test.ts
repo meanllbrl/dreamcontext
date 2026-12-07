@@ -527,6 +527,12 @@ describe('a lease\'s ingress and probe target (C2, C4)', () => {
     expect(appsOnly).not.toContain('hostname: abcdefghij.dreamcontext.app');
     expect(fixedConfigYaml(rec, '/c', 41234)).not.toContain('*.dreamcontext.app');
     expect(() => fixedConfigYaml(rec, '/c', null, { appPort: null })).toThrow('no ingress rule');
+    // The standby's held base: 503 before the App rule, so it never reaches the App listener.
+    const off = fixedConfigYaml(rec, '/c', null, { appPort: 45000, baseOff: true });
+    expect(off).toContain('ingress:\n  - hostname: abcdefghij.dreamcontext.app\n    service: http_status:503\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n');
+    expect(fixedConfigYaml(rec, '/c', null, { baseOff: true })).toContain('ingress:\n  - hostname: abcdefghij.dreamcontext.app\n    service: http_status:503\n  - service: http_status:404\n');
+    // A phone port wins over baseOff.
+    expect(fixedConfigYaml(rec, '/c', 41234, { baseOff: true })).not.toContain('http_status:503');
     expect(() => fixedConfigYaml(rec, '/c', null, { appPort: 70000 })).toThrow('invalid port');
   });
 

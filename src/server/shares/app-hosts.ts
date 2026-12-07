@@ -582,7 +582,12 @@ export interface DesiredAppHostsInput {
   cap?: number;
 }
 
-export type HostReason = 'share' | 'widget' | 'owner';
+/**
+ * `warm`: an App already in the host store (opened once on the phone, shared or a widget) of an
+ * exposed project, kept live while a kept phone exists, so its next open finds a routed DNS name
+ * instead of waiting ~60-90 s for a fresh one. It never takes a phone hold (only `owner` does).
+ */
+export type HostReason = 'share' | 'widget' | 'owner' | 'warm';
 
 export interface DesiredAppHosts {
   /** The keys to hand to `setAppHosts`, in cut order. */
@@ -607,7 +612,8 @@ function ownerActivity(r: AppHostRecord, kept: ReadonlySet<string>, now: number)
 /**
  * The App keys whose host is live (D3, W-D3): open fixed shares, then widget-on Apps, then Apps of
  * exposed projects with a live owner session or owner ticket on a kept device (latest activity
- * first), cut at `appHostsPerSlug`. A stopped App leaves the set unless its widget is on.
+ * first), then the rest of the stored Apps of exposed projects while a kept phone exists (`warm`,
+ * by key), cut at `appHostsPerSlug`. A stopped App leaves the set unless its widget is on.
  * Hands-free state is not an input.
  */
 export function desiredAppHosts(input: DesiredAppHostsInput): DesiredAppHosts {
@@ -616,6 +622,8 @@ export function desiredAppHosts(input: DesiredAppHostsInput): DesiredAppHosts {
   const shares: AppHostRecord[] = [];
   const widgets: AppHostRecord[] = [];
   const owners: Array<{ r: AppHostRecord; at: number }> = [];
+  const warm: AppHostRecord[] = [];
+  const anyKept = input.keptDevices.size > 0;
   for (const r of input.records) {
     const stopped = input.stopped.has(r.appHash);
     if (!stopped && r.share?.open) { shares.push(r); continue; }
@@ -623,14 +631,17 @@ export function desiredAppHosts(input: DesiredAppHostsInput): DesiredAppHosts {
     if (stopped || !input.exposed.has(r.appHash)) continue;
     const at = ownerActivity(r, input.keptDevices, input.now);
     if (at !== null) owners.push({ r, at });
+    else if (anyKept) warm.push(r);
   }
   shares.sort(byKey);
   widgets.sort(byKey);
+  warm.sort(byKey);
   owners.sort((a, b) => b.at - a.at || byKey(a.r, b.r));
   const ordered: Array<[string, HostReason]> = [
     ...shares.map((r): [string, HostReason] => [r.key, 'share']),
     ...widgets.map((r): [string, HostReason] => [r.key, 'widget']),
     ...owners.map(({ r }): [string, HostReason] => [r.key, 'owner']),
+    ...warm.map((r): [string, HostReason] => [r.key, 'warm']),
   ];
   const reasons: Record<string, HostReason> = {};
   for (const [k, why] of ordered.slice(0, cap)) reasons[k] = why;

@@ -1,0 +1,18 @@
+/* The App icon (AppIcon.tsx): loaded wherever an icon is drawn, the phone included. */
+/* One mask everywhere: the picture fills the square, the corners are ours (22.37 %). */
+.app-ic { position: relative; display: inline-block; flex: none; }
+.app-ic__mask {
+  position: absolute; inset: 0; overflow: hidden; border-radius: 22.37%;
+  background: var(--color-bg-tertiary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+.app-ic__mask img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
+.app-ic__mono {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: #fff; /* on the slug's own colour, never a theme surface */
+  font-family: var(--font-family-display); font-weight: 800; letter-spacing: -0.03em; line-height: 1;
+}
+.app-ic__dot {
+  position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--color-success); border: 3px solid var(--color-bg-secondary);
+}

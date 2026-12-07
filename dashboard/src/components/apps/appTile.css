@@ -1,0 +1,45 @@
+/* An App tile and its state, chip and note lines (AppCard.tsx): shared by the Mac Apps page and the
+ * phone Apps tab, which never loads AppsPage.css. The phone's glass overrides live in phoneHome.css. */
+.app-card__state {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+.app-card__state--good { color: var(--color-success-ink); }
+.app-card__state--bad { color: var(--color-error-ink); }
+.app-card__state--busy { color: var(--color-accent-ink); }
+.app-card__note {
+  font-size: var(--font-size-xs);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+.app-card__note--warn { background: var(--color-bg-tertiary); color: var(--color-text); }
+.app-card__note--bad { background: var(--color-error-subtle); color: var(--color-error-ink); }
+.app-card__note--accent { background: var(--color-accent-soft); color: var(--color-text); }
+.app-card__mac-only {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+.app-tile {
+  background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-xl);
+  padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); min-width: 0;
+}
+.app-tile:hover { border-color: var(--color-border-hover); }
+.app-tile__open { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; min-width: 0; }
+.app-tile__open:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; border-radius: var(--radius-md); }
+.app-tile__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.app-tile__name { font-family: var(--font-family-display); font-size: var(--font-size-base); font-weight: var(--font-weight-bold); color: var(--color-text); line-height: 1.25; overflow-wrap: anywhere; }
+.app-tile__sub { font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.app-tile__project { color: var(--color-text-tertiary); }
+.app-tile__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; min-height: 28px; margin-top: auto; }
+.app-tile__btn {
+  background: transparent; color: var(--color-text-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-4); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); cursor: pointer; white-space: nowrap; flex: none;
+}
+.app-tile__btn:hover:not(:disabled) { color: var(--color-text); border-color: var(--color-border-hover); }
+.app-tile__btn--primary { background: var(--color-accent-strong); color: var(--color-accent-text); border-color: transparent; }
+.app-tile__btn--primary:hover:not(:disabled) { color: var(--color-accent-text); filter: brightness(1.08); }
+.app-tile__btn:disabled { opacity: 0.6; cursor: default; }
+.app-chip { display: inline-flex; align-items: center; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); padding: 2px var(--space-2); border-radius: var(--radius-full); background: var(--color-bg-tertiary); color: var(--color-text-secondary); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.app-chip--accent { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.app-chip--warn { background: var(--color-warning-subtle); color: var(--color-warning-ink); }

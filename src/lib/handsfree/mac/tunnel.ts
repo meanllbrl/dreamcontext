@@ -305,23 +305,27 @@ export const APP_HOSTS_WILDCARD = `*.${EDGE_ZONE}`;
 
 /**
  * The ingress config, written at EVERY start, rules in order: the hostname to the phone port
- * (`phonePort` null = no base rule: a lease whose hands-free reason is not held, C4), then
- * `"*.dreamcontext.app"` to the App host listener (`appPort`, a lease only), then 404 for
- * anything else. At least one of the two ports is required.
+ * (`phonePort` null = no base rule: a lease whose hands-free reason is not held, C4; with
+ * `baseOff` the hostname answers 503 instead, so a base record held for the standby reads "the Mac
+ * is off" on the phone and never falls through to the App rule), then `"*.dreamcontext.app"` to the
+ * App host listener (`appPort`, a lease only), then 404 for anything else. At least one rule is
+ * required.
  */
-export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string, phonePort: number | null, o: { appPort?: number | null } = {}): string {
+export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string, phonePort: number | null, o: { appPort?: number | null; baseOff?: boolean } = {}): string {
   if (!isValidHostname(rec.hostname)) throw new Error('invalid hostname');
   if (!/^[0-9a-f-]{36}$/.test(rec.tunnelId)) throw new Error('invalid tunnel id');
   const appPort = o.appPort ?? null;
   if (phonePort !== null && !isPort(phonePort)) throw new Error('invalid port');
   if (appPort !== null && !isPort(appPort)) throw new Error('invalid port');
-  if (phonePort === null && appPort === null) throw new Error('no ingress rule');
+  const baseOff = phonePort === null && o.baseOff === true;
+  if (phonePort === null && appPort === null && !baseOff) throw new Error('no ingress rule');
   return [
     `tunnel: ${rec.tunnelId}`,
     `credentials-file: ${JSON.stringify(credentialsFile)}`,
     'no-autoupdate: true',
     'ingress:',
     ...(phonePort !== null ? [`  - hostname: ${rec.hostname}`, `    service: http://127.0.0.1:${phonePort}`] : []),
+    ...(baseOff ? [`  - hostname: ${rec.hostname}`, '    service: http_status:503'] : []),
     ...(appPort !== null ? [`  - hostname: ${JSON.stringify(APP_HOSTS_WILDCARD)}`, `    service: http://127.0.0.1:${appPort}`] : []),
     '  - service: http_status:404',
     '',

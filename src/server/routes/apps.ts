@@ -1541,6 +1541,13 @@ export function appIconPath(contextRoot: string, slug: string, opts: { own?: boo
 
 /** GET /api/apps/:slug/icon: the app's raster icon (allow-listed types, nosniff). */
 export async function handleAppIcon(req: IncomingMessage, res: ServerResponse, params: Params, contextRoot: string): Promise<void> {
+  if (isPhoneSocket(req)) {
+    // The phone's Apps tab draws the same icon, only for an App of a project exposed to it (as the list).
+    const rec = getApp(home, projectRootOf(contextRoot), params.slug);
+    if (!rec || !isMacExposed(projectOfRecord(home, rec)?.vault)) { sendError(res, 404, 'no_photo', 'This app has no icon.'); return; }
+    sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own: false }) ?? await appIcnsRaster(contextRoot, params.slug), req);
+    return;
+  }
   if (!requireLocalDesktop(req, res)) return;
   const own = new URL(req.url ?? '/', 'http://x').searchParams.get('own') === '1';
   sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own }) ?? await appIcnsRaster(contextRoot, params.slug), req);

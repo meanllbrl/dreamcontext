@@ -1,6 +1,7 @@
 /**
- * The Mac side of a dreamcontext.app lease (D2, C3): a tunnel and its DNS record that exist only
- * while hands-free is on. At a start the edge grants one (`POST /v1/lease`) and we write three
+ * The Mac side of a dreamcontext.app lease (D2, C3): a tunnel and its DNS records. The base
+ * record is held while hands-free is on or the wake standby runs (a wake then needs no fresh
+ * record, which took 60-90 s to route at Cloudflare). At a start the edge grants one (`POST /v1/lease`) and we write three
  * store files, all 0600 through the safe store helpers (O_NOFOLLOW, atomic):
  *
  *   lease.json            {leaseId, tunnelId, accountTag, hostname, hosts}   (never the secret)
@@ -41,7 +42,9 @@ export class EdgeLacksAppHosts extends Error {
 
 /** Where cloudflared sends a lease's traffic: the phone listener (base rule, null = none) and the
  *  App host listener (wildcard rule, null = none). */
-export interface LeaseIngress { phonePort: number | null; appPort: number | null }
+/** `baseOff`: the base record is held with no phone listener (the standby keeps it so a wake
+ *  needs no fresh DNS record): its hostname answers 503, "the Mac is off". */
+export interface LeaseIngress { phonePort: number | null; appPort: number | null; baseOff?: boolean }
 
 export function leasePaths(home: string): { credentialsFile: string; configFile: string } {
   const dir = macStoreDir(home);
@@ -60,8 +63,9 @@ export function readLeaseRecord(home: string): LeaseRecord | null {
 /** The ingress for a lease whose live records are `hosts`: the base rule only while the base
  *  record is live, the wildcard rule whenever the App host listener is known. */
 function ingressYaml(rec: { hostname: string; tunnelId: string; leaseId: string; hosts: readonly string[] }, credentialsFile: string, ingress: LeaseIngress): string {
-  const phonePort = rec.hosts.includes(rec.hostname) ? ingress.phonePort : null;
-  return fixedConfigYaml({ hostname: rec.hostname, tunnelId: rec.tunnelId, name: `lease-${rec.leaseId}` }, credentialsFile, phonePort, { appPort: ingress.appPort });
+  const baseHere = rec.hosts.includes(rec.hostname);
+  const phonePort = baseHere ? ingress.phonePort : null;
+  return fixedConfigYaml({ hostname: rec.hostname, tunnelId: rec.tunnelId, name: `lease-${rec.leaseId}` }, credentialsFile, phonePort, { appPort: ingress.appPort, baseOff: baseHere && ingress.baseOff === true });
 }
 
 /** Write the lease's three files. `ingress` a bare number = the phone port only (as before C4). */

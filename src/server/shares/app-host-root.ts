@@ -22,7 +22,8 @@ export const RECOMPUTE_EVERY_MS = 60_000;
 
 /** The lease keeper as the root needs it. */
 export interface KeeperView {
-  setAppHosts(keys: readonly string[]): Promise<void>;
+  /** `optional`: the warm keys, the first to give way when the edge's App pool refuses. */
+  setAppHosts(keys: readonly string[], optional?: readonly string[]): Promise<void>;
   /** The live hostname of App `key`, or null. */
   appHost(key: string): string | null;
   /** This Mac can hold App hosts (registered, no own domain). */
@@ -170,7 +171,7 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     if (next.keys.join(',') !== last.keys.join(',')) d.log(`[app-hosts] set: ${next.keys.map((k) => `${k}(${next.reasons[k]})`).join(' ') || 'none'}`);
     last = next;
     applyHolds(next);
-    try { await d.keeper.setAppHosts(next.keys); }
+    try { await d.keeper.setAppHosts(next.keys, next.keys.filter((k) => next.reasons[k] === 'warm')); }
     catch (e) { d.log(`[app-hosts] the keeper refused the App host set: ${(e as Error).message}`); }
   };
 

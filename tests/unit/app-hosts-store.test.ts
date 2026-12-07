@@ -226,4 +226,24 @@ describe('desiredAppHosts (C2 + W-D3)', () => {
     expect(hostCapReached({ ...input, cap: 2 }, 'w1')).toBe(true);
     expect(hostCapReached({ ...input, cap: 2 }, 's1')).toBe(false);
   });
+
+  it('keeps stored Apps of exposed projects warm while a kept phone exists, after owner Apps, never past the cap', () => {
+    const own = store.ensureKey('own');
+    store.mintSession(own, { kind: 'owner', deviceId: 'd', label: 'x' });
+    const b = store.ensureKey('warm-b');
+    const a = store.ensureKey('warm-a');
+    store.ensureKey('hidden');
+    store.ensureKey('halted');
+    const input = {
+      ...base(), records: store.list(), exposed: new Set(['own', 'warm-a', 'warm-b', 'halted']),
+      stopped: new Set(['halted']), keptDevices: new Set(['d']),
+    };
+    const out = desiredAppHosts(input);
+    expect(out.keys).toEqual([own, ...[a, b].sort()]);
+    expect(out.reasons[a]).toBe('warm');
+    expect(out.reasons[own]).toBe('owner');
+    expect(desiredAppHosts({ ...input, cap: 2 }).cut).toEqual([[a, b].sort()[1]]);
+    // No kept phone: nothing to keep warm for.
+    expect(desiredAppHosts({ ...input, keptDevices: new Set() }).keys).toEqual([]);
+  });
 });

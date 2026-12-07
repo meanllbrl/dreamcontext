@@ -4,8 +4,13 @@
  * App host set is not empty (D4); the edge's records always equal `{base iff handsfree} ∪ apps`.
  *
  *   want('handsfree')   base record + the phone rule in the ingress (one cloudflared restart)
- *   drop('handsfree')   Return: the base record goes first (bounded, the 5 s AC), the tunnel and
- *                       every App host stay; with no App host left it is today's full dropLease
+ *   drop('handsfree')   Return: the phone rule goes (the base answers 503 while the standby holds
+ *                       it, else the record goes, bounded, the 5 s AC); the tunnel and every App
+ *                       host stay; with nothing left it is today's full dropLease
+ *   setStandby(on)      the wake standby runs: the base record is held with a 503 rule, so a
+ *                       phone's wake only restarts cloudflared (~5 s) instead of waiting for a
+ *                       fresh record to route at Cloudflare (measured 66 s, 7 Dec; 150-200 s on
+ *                       the phone)
  *   setAppHosts(keys)   PUT /v1/lease/hosts; never a restart (the wildcard rule routes them all);
  *                       an equal set does nothing at all (no edge call)
  *
@@ -137,7 +142,14 @@ export class LeaseKeeper {
   private readonly home: string;
   private readonly serverPid: number;
   private hf: { phonePort: number; probeNonce: string | null } | null = null;
+  /** The wake standby runs: the base record is held with hands-free off (see setStandby). */
+  private standby = false;
   private apps: string[] = [];
+  /** App keys kept live only ahead of need (`warm`): the first to give way when the App pool refuses. */
+  private optional = new Set<string>();
+  /** Warm keys left out after an App pool refusal, no more than the refused growth needed; asked
+   *  again when the key set changes. */
+  private shed = new Set<string>();
   private listener: AppListenerLink | null = null;
   private appNonce: string | null = null;
   private lease: LeaseRecord | null = null;
@@ -214,6 +226,20 @@ export class LeaseKeeper {
     throw this.baseError ?? this.lastError ?? new Error('lease_unreachable');
   }
 
+  /**
+   * The wake standby (session.syncStandby): while on, the base record stays live with a 503 rule,
+   * so a wake creates no DNS record. Off drops it unless hands-free holds it. An equal value does
+   * nothing.
+   */
+  async setStandby(on: boolean): Promise<void> {
+    if (this.closed || this.standby === on) return;
+    this.standby = on;
+    // The boot recovery runs first (memoized): a lease opened before it would overwrite the dead
+    // server's keeper record and leave its cloudflared behind.
+    if (on) { try { await this.recoverOnBoot(); } catch { /* its own log */ } }
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+  }
+
   /** Let go of `handsfree` (Return). Resolves once the base record is gone at the edge (bounded by
    *  {@link DROP_LEASE_TIMEOUT_MS}) or, with no App host left, once the whole lease ended. */
   async drop(reason: KeeperReason): Promise<void> {
@@ -231,11 +257,19 @@ export class LeaseKeeper {
    * `desiredAppHosts()`). An equal set (any order) does nothing: no edge call, no event.
    * Resolves once the edge holds the new set (or the attempt failed and a retry is scheduled).
    */
-  async setAppHosts(keys: readonly string[]): Promise<void> {
+  async setAppHosts(keys: readonly string[], optional: readonly string[] = []): Promise<void> {
     const next = [...new Set(keys)];
     if (!next.every((k) => typeof k === 'string' && APP_KEY_RE.test(k))) throw new TypeError('setAppHosts: bad App key');
     if (next.length > LIMITS.appHostsPerSlug) throw new RangeError(`setAppHosts: at most ${LIMITS.appHostsPerSlug} App hosts`);
-    if (sameSet(next, this.apps)) return;
+    const opt = new Set(optional.filter((k) => next.includes(k)));
+    const optChanged = opt.size !== this.optional.size || [...opt].some((k) => !this.optional.has(k));
+    if (optChanged) {
+      // A key that is now asked for its own sake was maybe refused or shed only as a warm one: ask again.
+      for (const k of this.optional) if (!opt.has(k)) { this.refused.delete(k); this.shed.delete(k); }
+      this.optional = opt;
+    }
+    if (sameSet(next, this.apps) && !optChanged) return;
+    if (!sameSet(next, this.apps)) this.shed.clear();
     this.apps = next;
     this.emitReasons();
     if (this.closed) return;
@@ -378,11 +412,13 @@ export class LeaseKeeper {
 
   /** What should be live: App hosts only while their listener is known and the edge has them. */
   private desired(): { base: boolean; apps: string[] } {
-    return { base: !!this.hf, apps: this.listener && !this.edgeLacksAppHosts ? [...this.apps] : [] };
+    const apps = this.listener && !this.edgeLacksAppHosts ? this.apps.filter((k) => !this.shed.has(k)) : [];
+    return { base: !!this.hf || this.standby, apps };
   }
 
   private desiredIngress(hosts: readonly string[], baseHostname: string): LeaseIngress {
-    return { phonePort: this.hf && hosts.includes(baseHostname) ? this.hf.phonePort : null, appPort: this.listener?.port ?? null };
+    const baseHere = hosts.includes(baseHostname);
+    return { phonePort: this.hf && baseHere ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: !this.hf && baseHere };
   }
 
   /** The edge half: open, reconcile or end the lease. Never throws: a failure is recorded, and a
@@ -421,7 +457,8 @@ export class LeaseKeeper {
     const liveApps = edge ? live.filter((h) => h !== edge.hostname) : [];
     const appsShort = d.apps.length > 0 && (!this.lease || !d.apps.every((k) => edge && live.includes(appHostname(edge.slug, k))));
     const stale = !!edge && ((live.includes(edge.hostname) && !d.base) || liveApps.some((h) => !d.apps.some((k) => appHostname(edge.slug, k) === h)));
-    if (appsShort || stale) {
+    const standbyShort = this.standby && !this.hf && d.base && !!edge && !live.includes(edge.hostname);
+    if (appsShort || stale || standbyShort) {
       if (!this.lease) this.phase = 'retrying';
       this.scheduleRetry(this.lastError instanceof EdgeError && this.lastError.retryAfter ? this.lastError.retryAfter * 1000 : undefined);
     } else {
@@ -430,17 +467,45 @@ export class LeaseKeeper {
     }
   }
 
+  /**
+   * An App pool refusal met a request holding warm keys: shed no more of them than the refused growth
+   * needs (the edge never refuses keeping or shrinking the App count). Warm keys not live yet go
+   * first; then, only while the keys asked for their own sake would still grow the count past the
+   * App hosts live now (`room`), the lowest-priority live warm keys, one for one. True when a key was
+   * newly shed (the caller asks again), false when there is nothing left to give.
+   */
+  private shedOptional(e: unknown, d: { apps: string[] }, liveKeys: readonly string[], room: number): boolean {
+    if (!(e instanceof EdgeError) || e.pool !== 'apps' || !appPoolRefusal(e)) return false;
+    const required = d.apps.filter((k) => !this.optional.has(k));
+    const warm = d.apps.filter((k) => this.optional.has(k)); // priority order: this.apps is in cut order
+    const warmLive = warm.filter((k) => liveKeys.includes(k));
+    const give = new Set(warm.filter((k) => !liveKeys.includes(k)));
+    const over = required.length + warmLive.length - room;
+    if (over > 0) for (const k of [...warmLive].reverse().slice(0, over)) give.add(k);
+    const fresh = [...give].filter((k) => !this.shed.has(k));
+    if (!fresh.length) return false;
+    for (const k of fresh) this.shed.add(k);
+    console.warn(`[lease-keeper] the App pool is short: ${fresh.length} warm App host(s) give way`);
+    return true;
+  }
+
   private async openLease(d: { base: boolean; apps: string[] }, addr: { identity: MacIdentity; edge: EdgeRecord }): Promise<void> {
     this.phase = 'starting';
     const client = this.d.client();
     const acquire = (base: boolean): Promise<LeaseTunnel> => acquireLease({
       home: this.home, client, identity: addr.identity, edge: addr.edge, want: { base, apps: d.apps },
-      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null },
+      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: base && !this.hf },
     });
     let lt: LeaseTunnel;
     try {
       lt = await acquire(d.base);
     } catch (e) {
+      if (this.shedOptional(e, d, [], 0)) {
+        this.phase = 'off';
+        const nd = this.desired();
+        if (nd.base || nd.apps.length) await this.openLease(nd, addr);
+        return;
+      }
       // The base pool is full: App hosts are leased without it (hands-free falls back to quick).
       const refusal = appPoolRefusal(e);
       if (refusal) for (const k of d.apps) this.refused.set(k, refusal);
@@ -514,6 +579,16 @@ export class LeaseKeeper {
       // new record in that pool, every removal still made (a Return's base removal included).
       const poolRefusal = e instanceof EdgeError && !!e.pool && (e.code === 'edge_full' || e.code === 'rate_limited');
       if (!poolRefusal) throw e;
+      // Warm keys give way first: the keys asked for their own sake are asked again without them.
+      const liveKeys = d.apps.filter((k) => lease.hosts.includes(appHostname(addr.edge.slug, k)));
+      const room = lease.hosts.filter((h) => h !== addr.edge.hostname).length;
+      if (this.shedOptional(e, d, liveKeys, room)) {
+        const nd = this.desired();
+        // `{base: false, apps: []}` is a 400 at the edge: nothing left to hold ends the lease.
+        if (!nd.base && nd.apps.length === 0) { await this.endLease('not_wanted'); return; }
+        await this.reconcileHosts(nd, addr);
+        return;
+      }
       const keptApps = d.apps.filter((k) => lease.hosts.includes(appHostname(addr.edge.slug, k)));
       if (e.pool === 'base') this.baseError = e;
       this.lastError = e;
@@ -549,8 +624,8 @@ export class LeaseKeeper {
     const next = this.desiredIngress(rec.hosts, rec.hostname);
     const baseRouted = next.phonePort !== null;
     try {
-      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort) {
-        if (next.phonePort === null && next.appPort === null) return;
+      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort || !!next.baseOff !== !!this.ingress.baseOff) {
+        if (next.phonePort === null && next.appPort === null && !next.baseOff) return;
         updateLeaseFiles(this.home, rec, next);
         const old = this.sup;
         this.sup = null;
@@ -627,13 +702,12 @@ export class LeaseKeeper {
     const d = this.desired();
     if (!addr || this.closed || (!d.base && d.apps.length === 0)) return null;
     try {
-      const lt = await acquireLease({
-        home: this.home, client: this.d.client(), identity: addr.identity, edge: addr.edge, want: d,
-        ingress: { phonePort: d.base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null },
-      });
+      const ingress: LeaseIngress = { phonePort: d.base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: d.base && !this.hf };
+      const lt = await acquireLease({ home: this.home, client: this.d.client(), identity: addr.identity, edge: addr.edge, want: d, ingress });
       this.lease = readLeaseRecord(this.home);
       this.leaseFromLegacyEdge = !!lt.edgeLacksAppHosts;
-      this.ingress = this.lease ? this.desiredIngress(this.lease.hosts, this.lease.hostname) : null;
+      // What was written, so applyIngress rewrites the config when the wanted rules differ.
+      this.ingress = this.lease ? ingress : null;
       if (this.lease) { this.writeKeeper(null); this.emit('hostsChanged', { hosts: [...this.lease.hosts] }); }
       return { hostname: lt.hostname, tunnelId: lt.tunnelId, credentialsFile: lt.credentialsFile, configFile: lt.configFile };
     } catch (e) {
