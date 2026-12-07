@@ -70,6 +70,9 @@ export interface FeedAuthor {
   /** `_super`, a member slug, a global agent's slug, or a run's automation slug. */
   slug: string;
   name: string;
+  /** A run's agent: the slug of the agent its automation calls (`agent: darwin`). Absent for every
+   *  other kind, and for an automation that calls no agent. */
+  agent?: string;
   /** Its face, the one the Team page draws (absent for the Super). */
   face?: AgentFace;
   /** Its photo, as `GET /api/agents/:slug/photo` serves it: the agent's slug (a run's agent) and
@@ -164,7 +167,8 @@ export interface FeedFilters {
   priority?: boolean;
   /** A vault name. */
   project?: string;
-  /** An author slug (`_super` included), an author kind, or `<kind>:<slug>`. */
+  /** An author slug (`_super` included), an author kind, `<kind>:<slug>`, or `agent:<slug>` (the
+   *  agent, whichever automation it ran as); any of them may end `@<project>` to name one project's. */
   from?: string;
 }
 
@@ -333,7 +337,9 @@ class Names {
     const key = `${root}\0${kind}\0${slug}`;
     const hit = this.faces.get(key);
     if (hit) return hit;
-    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...appFaceOf(root, slug, kind, this.home) };
+    let agent: string | undefined;
+    if (kind === 'run') { try { agent = getAutomation(root, slug, this.home)?.agent || undefined; } catch { agent = undefined; } }
+    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(agent ? { agent } : {}), ...appFaceOf(root, slug, kind, this.home) };
     this.faces.set(key, out);
     return out;
   }
@@ -686,8 +692,19 @@ function matches(p: FeedPost, f: FeedFilters | undefined): boolean {
   if (f.unread && !p.unread) return false;
   if (f.priority && p.priority !== 'priority') return false;
   if (f.project && p.project !== f.project) return false;
-  if (f.from && p.author.slug !== f.from && p.author.kind !== f.from && `${p.author.kind}:${p.author.slug}` !== f.from) return false;
+  if (f.from && !fromMatches(p, f.from)) return false;
   return true;
+}
+
+/** The author filter. `agent:<slug>` is the agent behind a post: a member or global agent by its
+ *  slug, and every run of an automation that calls it (the From menu's one row per agent). */
+function fromMatches(p: FeedPost, from: string): boolean {
+  const at = from.indexOf('@');
+  const who = at < 0 ? from : from.slice(0, at);
+  if (at >= 0 && p.project !== from.slice(at + 1)) return false;
+  const a = p.author;
+  if (who.startsWith('agent:')) return a.kind !== 'super' && a.kind !== 'owner' && (a.agent ?? a.slug) === who.slice(6);
+  return a.slug === who || a.kind === who || `${a.kind}:${a.slug}` === who;
 }
 
 // ─── Public ──────────────────────────────────────────────────────────────────

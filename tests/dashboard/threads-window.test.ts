@@ -183,8 +183,29 @@ describe('the feed (criteria 2, 4, 14)', () => {
       post({ ref: 'x', project: 'Lighthouse', author: { kind: 'member', slug: 'quill', name: 'Quill' } }),
       post({ ref: 'y', project: 'Lighthouse', author: { kind: 'member', slug: 'quill', name: 'Quill' } }),
     ]);
-    expect(opts.from).toEqual([{ id: 'member:quill', label: 'Quill' }, { id: 'super:_super', label: 'Super Agent · Orchard' }]);
+    expect(opts.from).toEqual([{ id: 'agent:quill@Lighthouse', label: 'Quill' }, { id: 'super:_super@Orchard', label: 'Super Agent · Orchard' }]);
     expect(opts.project.map((p) => p.id)).toEqual(['Lighthouse', 'Orchard']);
+  });
+
+  it('From lists each agent once, whichever automation it ran as; a project only when two share a name', () => {
+    const run = (ref: string, slug: string, agent: string, name: string, project = 'Orchard') =>
+      post({ ref, project, author: { kind: 'run', slug, agent, name } });
+    const opts = filterOptions([
+      run('a', 'darwin-night', 'darwin', 'Doc'),
+      run('b', 'darwin-morning', 'darwin', 'Doc'),
+      post({ ref: 'c', author: { kind: 'member', slug: 'darwin', name: 'Doc' } }),
+      run('d', 'muse-1', 'muse', 'Muse', 'Lighthouse'),
+      run('e', 'muse-2', 'muse', 'Muse', 'Lighthouse'),
+      run('f', 'muse-3', 'muse', 'Muse', 'Lighthouse'),
+      post({ ref: 'g', project: 'Orchard', author: { kind: 'member', slug: 'muse', name: 'Muse' } }),
+      post({ ref: 'h', author: { kind: 'run', slug: 'plain', name: 'Plain digest' } }),
+    ]);
+    expect(opts.from).toEqual([
+      { id: 'agent:darwin@Orchard', label: 'Doc' },
+      { id: 'agent:muse@Lighthouse', label: 'Muse · Lighthouse' },
+      { id: 'agent:muse@Orchard', label: 'Muse · Orchard' },
+      { id: 'run:plain@Orchard', label: 'Plain digest' },
+    ]);
   });
 
   it('a vault that failed to read shows its own line with Retry; the others still render', () => {

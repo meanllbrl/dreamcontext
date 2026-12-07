@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { buildThreadsFeed, ownerName, titleOfUntitled } from '../../src/lib/threads/feed.js';
 import { appendPostEntry, appendThreadEntry } from '../../src/lib/automations/threads.js';
 import { createAutomation } from '../../src/lib/automations/store.js';
+import { createAgent } from '../../src/lib/agents/store.js';
 import { THREAD_POST_TITLE_MAX_CHARS } from '../../src/lib/automations/types.js';
 
 let tmp: string;
@@ -80,6 +81,27 @@ describe('faces', () => {
     expect(typeof again.logo).toBe('number');
     // Only a stamp leaves the server, never a path.
     expect(JSON.stringify(again)).not.toContain(orbit);
+  });
+});
+
+describe('From: one agent, whichever automation it ran as (owner 8 Dec: Doc, Doc, Muse x3)', () => {
+  it('a run carries its agent, and agent:<slug>@<project> finds the member and all its runs', () => {
+    createAgent(orbit, { slug: 'doc', title: 'Doc', prompt: 'Help.' }, { approve: { now: new Date() } });
+    createAutomation(orbit, { slug: 'doc-night', title: 'Night', agent: 'doc', days: 'daily', at: '01:00' });
+    createAutomation(orbit, { slug: 'doc-morning', title: 'Morning', agent: 'doc', days: 'daily', at: '09:00' });
+    createAutomation(orbit, { slug: 'plain', title: 'Plain', days: 'daily', at: '09:00', prompt: 'x' });
+    appendThreadEntry(orbit, 'doc-night', { runId: at(50).toISOString(), kind: 'agent', text: 'a', via: 'cli', title: 'Night run', now: at(49) });
+    appendThreadEntry(orbit, 'doc-morning', { runId: at(40).toISOString(), kind: 'agent', text: 'b', via: 'cli', title: 'Morning run', now: at(39) });
+    appendThreadEntry(orbit, 'plain', { runId: at(35).toISOString(), kind: 'agent', text: 'c', via: 'cli', title: 'Plain run', now: at(34) });
+    appendPostEntry(orbit, 'doc', { title: 'Doc post', text: 'd', now: at(30), home });
+    const titles = (from: string) => buildThreadsFeed({ home, filters: { from } }).posts.map((p) => p.title).sort();
+    expect(buildThreadsFeed({ home }).posts.filter((p) => p.author.kind === 'run' && p.author.agent === 'doc')).toHaveLength(2);
+    expect(titles(`agent:doc@${ORBIT}`)).toEqual(['Doc post', 'Morning run', 'Night run']);
+    expect(titles('agent:doc@Elsewhere')).toEqual([]);
+    expect(titles('agent:doc')).toEqual(['Doc post', 'Morning run', 'Night run']);
+    expect(titles(`run:plain@${ORBIT}`)).toEqual(['Plain run']);
+    // The older ids still filter.
+    expect(titles('run:doc-night')).toEqual(['Night run']);
   });
 });
 

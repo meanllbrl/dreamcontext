@@ -47,6 +47,8 @@ export interface FeedAuthor {
   kind: FeedAuthorKind;
   slug: string;
   name: string;
+  /** A run's agent slug (the agent its automation calls); absent otherwise and from an older server. */
+  agent?: string;
   /** Its face, the one the Team page draws (absent for the Super, and from an older server). */
   face?: AgentFace;
   /** Its photo: the agent slug `/api/agents/:slug/photo` serves and the file's stamp. */
@@ -692,17 +694,37 @@ export function threadsCountLabel(label: string, state: { count: number | null; 
 
 // ─── Filters ────────────────────────────────────────────────────────────────
 
-/** The From ▾ and Project ▾ options, from the posts the feed holds. */
+/**
+ * The From ▾ id of a post's author: one per AGENT, never one per automation (owner 8 Dec: Doc,
+ * Doc, Muse x3). A run files under the agent its automation calls; a member and its runs are one
+ * row in their project; a global agent is one row everywhere; each project's Super is its own.
+ * The server reads the same ids (`fromMatches`).
+ */
+export function fromId(post: Pick<FeedPost, 'author' | 'project'>): { id: string; project: string | null } {
+  const a = post.author;
+  if (a.kind === 'global') return { id: `agent:${a.slug}`, project: null };
+  if (a.kind === 'member' || (a.kind === 'run' && a.agent)) return { id: `agent:${a.agent ?? a.slug}@${post.project}`, project: post.project };
+  return { id: `${a.kind}:${a.slug}@${post.project}`, project: post.project };
+}
+
+/** The From ▾ and Project ▾ options, from the posts the feed holds. Each agent once; its project
+ *  is named only when two different rows would read the same (the Super always names its own). */
 export function filterOptions(posts: readonly FeedPost[]): { from: { id: string; label: string }[]; project: { id: string; label: string }[] } {
-  const from = new Map<string, string>();
+  const from = new Map<string, { name: string; project: string | null; super: boolean }>();
   const project = new Map<string, string>();
   for (const p of posts) {
-    const id = `${p.author.kind}:${p.author.slug}`;
-    if (!from.has(id)) from.set(id, p.author.kind === 'super' ? `${p.author.name} · ${p.project}` : p.author.name);
+    const { id, project: where } = fromId(p);
+    if (!from.has(id)) from.set(id, { name: p.author.name, project: where, super: p.author.kind === 'super' });
     if (!project.has(p.project)) project.set(p.project, p.project);
   }
-  const sort = (m: Map<string, string>) => [...m.entries()].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
-  return { from: sort(from), project: sort(project) };
+  const named = new Map<string, number>();
+  for (const r of from.values()) named.set(r.name, (named.get(r.name) ?? 0) + 1);
+  const fromRows = [...from.entries()].map(([id, r]) => ({
+    id,
+    label: r.project && (r.super || (named.get(r.name) ?? 0) > 1) ? `${r.name} · ${r.project}` : r.name,
+  }));
+  const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label);
+  return { from: fromRows.sort(byLabel), project: [...project.entries()].map(([id, label]) => ({ id, label })).sort(byLabel) };
 }
 
 // ─── Channel writes ─────────────────────────────────────────────────────────
