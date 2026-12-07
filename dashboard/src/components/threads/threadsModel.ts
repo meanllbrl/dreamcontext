@@ -54,7 +54,8 @@ export interface FeedAuthor {
   /** The Super's project logo stamp (`/api/project-logo`). */
   logo?: number;
 }
-export interface FeedHidden { hidden: true; line: string }
+/** `failed`: a hidden hand-off line that was refused (it reached no one; never says where). */
+export interface FeedHidden { hidden: true; line: string; failed?: true }
 
 export interface FeedReply {
   hidden?: false;

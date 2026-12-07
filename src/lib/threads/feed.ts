@@ -82,6 +82,8 @@ export interface FeedAuthor {
 export interface FeedHidden {
   hidden: true;
   line: string;
+  /** A hidden hand-off line that was refused: it reached no one (never says where). */
+  failed?: true;
 }
 
 export interface FeedReply {
@@ -544,7 +546,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     const handed: (FeedHanded | FeedHidden)[] = rawHanded.map((h): FeedHanded | FeedHidden => {
       if (visible(targetVault(h.target))) return h;
       hiddenHandoffs.add(h.id);
-      return { hidden: true, line: PHONE_HIDDEN_LINE };
+      return { hidden: true, line: PHONE_HIDDEN_LINE, ...(h.state === 'refused' ? { failed: true as const } : {}) };
     });
     const rawReplies = (repliesTo.get(b.ref) ?? []).sort((x, y) => byIdAsc(x, y));
     const replies: (FeedReply | FeedHidden)[] = rawReplies.map((r): FeedReply | FeedHidden => (visible(r.project) ? r : { hidden: true, line: PHONE_HIDDEN_LINE }));
@@ -754,13 +756,14 @@ export function readThreadDetail(ref: string, opts: Omit<FeedOptions, 'filters'>
         if (v === null || !exposed.has(v)) hiddenIds.add(h.id);
       }
     }
+    const refusedIds = new Set(handedOf(entries).filter((h) => h.state === 'refused').map((h) => h.id));
     entries = entries
       .filter((e) => !(e.kind === 'system' && e.handoff && hiddenIds.has(e.handoff)))
       .map((e): ThreadEntry => {
         if (e.kind !== 'user' || !e.handoffs) return e;
         // A hand-off the phone may not show still reached its target: say how many left, never
-        // where, so his words do not read as "reached no one".
-        const away = e.handoffs.filter((h) => hiddenIds.has(h.id)).length;
+        // where, so his words do not read as "reached no one". A refused one reached no one.
+        const away = e.handoffs.filter((h) => hiddenIds.has(h.id) && !refusedIds.has(h.id)).length;
         return { ...e, handoffs: e.handoffs.filter((h) => !hiddenIds.has(h.id)), ...(away > 0 ? { handedAway: away } : {}) };
       });
   }

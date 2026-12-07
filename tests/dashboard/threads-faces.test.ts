@@ -112,6 +112,8 @@ describe('his own lines', () => {
   it('the feed line under his channel message: all hand-offs hidden reads as handed away, not red', () => {
     const feed = src('components/threads/ThreadsFeed.tsx');
     expect(feed).toMatch(/away \? 'queued' : 'refused'/);
+    // A refused hidden hand-off reached no one: it stays red.
+    expect(feed).toMatch(/isHidden\(h\) && !h\.failed/);
     expect(feed).toMatch(/away \? 'threads\.went\.away' : 'threads\.went\.nowhere'/);
   });
 
