@@ -319,6 +319,10 @@ body[data-phone-glass] .pg-nav-back b {
   box-sizing: border-box;
 }
 body[data-phone-glass] .pg-nav-id { flex: 1; min-width: 0; gap: 10px; padding: 0 16px 0 6px; text-align: left; }
+/* A screen that is not a chat (Threads): its plain title where a chat's identity capsule sits. */
+body[data-phone-glass] .pg-nav-title { flex: 1; min-width: 0; margin: 0; display: flex; align-items: baseline; gap: 8px; font-family: var(--font-family-text); }
+body[data-phone-glass] .pg-nav-title b { font-size: 20px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; color: var(--pg-ink); white-space: nowrap; }
+body[data-phone-glass] .pg-nav-title small { min-width: 0; font-size: 13px; color: var(--pg-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-nav-id-tx { min-width: 0; display: flex; flex-direction: column; }
 body[data-phone-glass] .pg-nav-id-tx b {
   font-size: 15px;

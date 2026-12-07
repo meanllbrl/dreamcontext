@@ -282,7 +282,11 @@
    The drag handle is a mouse affordance; a phone resizes by typing. */
 .agent-surface[data-mobile] .chat-cmp { padding-top: var(--space-2); }
 :is(.agent-surface[data-mobile], [data-phone-cmp]) .chat-cmp-handle { display: none; }
-.agent-surface[data-mobile] .chat-cmp[data-folded]:has(.chat-cmp-input:placeholder-shown) {
+/* The Threads boxes on the phone (`[data-phone-cmp]`, telefon A) take the same one row while
+   empty and closed: a tap on the field opens it (`data-open`, ThreadSendBox), and it closes only
+   when focus leaves the box with no press inside it, so no tap ever re-lays the row under the
+   finger. */
+:is(.agent-surface[data-mobile] .chat-cmp[data-folded], [data-phone-cmp]:not([data-open]) .chat-cmp):has(.chat-cmp-input:placeholder-shown) {
   & .chat-cmp-card { flex-direction: row; align-items: center; }
   & .chat-cmp-body { flex: 1 1 auto; height: var(--space-11); padding: 0 var(--space-1) 0 var(--space-3); justify-content: center; }
   & .chat-cmp-input { height: var(--space-11); padding-top: 11px; padding-bottom: 11px; line-height: 22px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

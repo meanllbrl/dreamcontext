@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   channelErrorKey, channelNameError, channelPurposeError, columnCounts, detailPath, EMPTY_FILTERS, feedPath,
-  fileCard, filterOptions, handedLine, isHidden, mentionRows, mentionsIn, openedOn, phoneBack, postChannel,
+  fileCard, filterOptions, handedLine, isHidden, mentionRows, mentionsIn, openedOn, pendingYes, phoneBack, phoneChannelChips, postChannel,
   replyFoot, rowsAsPeerMentions, sayMentions, streamItems, threadsLines, threadsReplyCount, threadsRowState,
   bindIntent, intentFor, PENDING_INTENT_MS, sayErrorKey, selectionGone, threadsCountLabel, withCreatedChannel,
   type ChannelSummary, type FeedHanded, type FeedPost, type ThreadDetail, type ThreadTarget,
@@ -464,10 +464,48 @@ describe('channels (criterion 3)', () => {
 });
 
 describe('the phone (criterion 16)', () => {
-  it('one column at a time with a back button: thread → feed → channels → out', () => {
+  it('telefon A: no channel screen; thread → feed → out', () => {
     expect(phoneBack('thread')).toBe('feed');
-    expect(phoneBack('feed')).toBe('channels');
-    expect(phoneBack('channels')).toBeNull();
+    expect(phoneBack('feed')).toBeNull();
+  });
+  it('telefon A: the channels are chips on the feed (All first, open channels, their counts)', () => {
+    const summary = {
+      count: 3, priority: true,
+      channels: [
+        { id: 'eng', name: 'Engineering', purpose: '', archived: false, unread: 0 },
+        { id: 'gro', name: 'growth', purpose: '', archived: false, unread: 2 },
+        { id: 'old', name: 'old', purpose: '', archived: true, unread: 1 },
+      ],
+    };
+    expect(phoneChannelChips(summary, 'All')).toEqual([
+      { key: 'all', label: 'All', count: 3 },
+      { key: 'eng', label: 'engineering' },
+      { key: 'gro', label: 'growth', count: 2 },
+    ]);
+    expect(phoneChannelChips(undefined, 'All')).toEqual([{ key: 'all', label: 'All' }]);
+    const win = src('components/threads/ThreadsInstance.tsx');
+    expect(win).toMatch(/<PhoneStrip items=\{phoneChannelChips\(summary, t\('threads\.all'\)\)\}/);
+    expect(win).toMatch(/<PhoneNavHeader/);
+    expect(win).not.toMatch(/step === 'channels'/);
+  });
+  it("C's card: the newest needs-yes an agent wrote that he has not answered; Yes / No are a reply", () => {
+    const base = post({ ref: 'a', at: '2026-12-07T10:00:00Z' });
+    const yes = (o: Record<string, unknown>) => ({ ...base, postKind: 'needs-yes' as const, ...o });
+    expect(pendingYes([base])).toBeNull();
+    const older = yes({ ref: 'y1', at: '2026-12-07T09:00:00Z' });
+    const newer = yes({ ref: 'y2', at: '2026-12-07T11:00:00Z' });
+    expect(pendingYes([newer, older])?.ref).toBe('y2');
+    expect(pendingYes([newer, older], new Set(['y2']))?.ref).toBe('y1');
+    expect(pendingYes([yes({ said: [{ kind: 'owner', at: '2026-12-07T12:00:00Z' }] })])).toBeNull();
+    expect(pendingYes([yes({ said: [{ kind: 'agent', at: '2026-12-07T12:00:00Z' }] })])?.ref).toBe('a');
+    expect(pendingYes([yes({ channelArchived: true })])).toBeNull();
+    expect(pendingYes([yes({ author: { kind: 'owner', slug: 'me', name: 'Me' } })])).toBeNull();
+    const win = src('components/threads/ThreadsInstance.tsx');
+    expect(win).toMatch(/yesSay\.mutate\(\{ ref: post\.ref, text: t\(word === 'yes' \? 'threads\.yes\.yes' : 'threads\.yes\.no'\), intent: 'job' \}/);
+    // After an answer the window holds that post and its word ("Yes sent", OK), whatever unmounts
+    // the card; the next one only after OK.
+    expect(win).toMatch(/held\?\.post \?\? pendingYes\(posts, answered\)/);
+    expect(win).toMatch(/sent=\{held && held\.post\.ref === waiting\.ref \? held\.word : null\}/);
   });
   it('the phone home has a Threads entry, and the window mounts on the phone', () => {
     expect(src('components/phone/PhoneHome.tsx')).toMatch(/data-testid="pg-threads"/);

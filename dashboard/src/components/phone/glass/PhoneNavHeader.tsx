@@ -8,12 +8,15 @@ import { PgIcon } from './icons';
  * morphs the row into the search field and a round X. At `tablet-portrait` there is no back.
  */
 export function PhoneNavHeader({
-  back, avatar, title, sub, state, onIdentity, onSearch, action, search, labels,
+  back, avatar, title, sub, heading, state, onIdentity, onSearch, action, search, labels,
 }: {
   back?: { count: number; onBack: () => void } | null;
-  avatar: ReactNode;
-  title: string;
-  sub: string;
+  avatar?: ReactNode;
+  title?: string;
+  sub?: string;
+  /** A screen that is not a chat (Threads): a plain title (and a quiet line) in place of the
+   *  identity capsule. */
+  heading?: { title: string; sub?: string } | null;
   state: 'working' | 'asking' | 'idle' | 'asleep' | 'typing';
   onIdentity?: () => void;
   onSearch?: () => void;
@@ -38,13 +41,20 @@ export function PhoneNavHeader({
               {back.count > 0 ? <b>{back.count}</b> : null}
             </button>
           ) : null}
-          <button type="button" className="pg-nav-id" aria-label={labels.info} onClick={onIdentity}>
-            {avatar}
-            <span className="pg-nav-id-tx">
-              <b>{title}</b>
-              <small><i aria-hidden="true" />{sub}</small>
-            </span>
-          </button>
+          {heading ? (
+            <h1 className="pg-nav-title" data-testid="pg-nav-title">
+              <b>{heading.title}</b>
+              {heading.sub ? <small>{heading.sub}</small> : null}
+            </h1>
+          ) : (
+            <button type="button" className="pg-nav-id" aria-label={labels.info} onClick={onIdentity}>
+              {avatar}
+              <span className="pg-nav-id-tx">
+                <b>{title}</b>
+                <small><i aria-hidden="true" />{sub}</small>
+              </span>
+            </button>
+          )}
           {action}
           {onSearch ? <GlassButton icon="search" label={labels.search} onClick={onSearch} /> : null}
         </div>

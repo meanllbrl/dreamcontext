@@ -4,6 +4,8 @@
  * `/api/threads/say` records what was sent (`window.__said`). `?theme=dark|light`.
  * The microphone: WebKit has no fake device, so `getUserMedia` answers a quiet oscillator.
  */
+import { detailFor, feedFor, unread } from './feed';
+
 const w = window as unknown as Record<string, unknown>;
 const params = new URLSearchParams(location.search);
 localStorage.setItem('dreamcontext-theme', params.get('theme') === 'light' ? 'light' : 'dark');
@@ -27,6 +29,15 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path.startsWith('/api/agent/capabilities')) return json({ dictation: true });
   if (path.startsWith('/api/threads/targets')) return json({ targets });
   if (path.startsWith('/api/threads/say')) { said.push(JSON.parse(String(init?.body ?? 'null'))); return json({ ok: true, handoffs: [] }, 202); }
+  // `?view=window` (telefon A): the whole Threads window over a sample feed.
+  if (path.startsWith('/api/threads/unread')) return json(unread);
+  if (path.startsWith('/api/threads/read')) return json({ ok: true });
+  if (path === '/api/threads' || path.startsWith('/api/threads?')) return json(feedFor(new URL(url, location.href).searchParams));
+  if (path.startsWith('/api/threads/')) {
+    const ref = decodeURIComponent(path.slice('/api/threads/'.length).split('?')[0]);
+    const d = detailFor(ref);
+    return d ? json(d) : json({ error: 'not_found' }, 404);
+  }
   if (path.startsWith('/api/agent/voice/stt')) return new Promise<Response>(() => {});
   return json({});
 }) as typeof fetch;
