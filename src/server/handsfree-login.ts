@@ -807,6 +807,8 @@ const OFFLINE_JS = `(function(){
   retry.addEventListener('click',function(){if(retryFn)retryFn();});
   setInterval(function(){
     if(done)return;tickProgress();
+    // While the Mac opens, ask every second: the held address answers ~5 s after the wake.
+    if(phase==='starting')probe();
     if(last&&phase!=='starting')st.textContent=s.status.replace('{s}',String(Math.round((Date.now()-last)/1000)));
   },1000);
   setInterval(probe,d.poll);

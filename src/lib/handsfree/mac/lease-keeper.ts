@@ -4,8 +4,13 @@
  * App host set is not empty (D4); the edge's records always equal `{base iff handsfree} ∪ apps`.
  *
  *   want('handsfree')   base record + the phone rule in the ingress (one cloudflared restart)
- *   drop('handsfree')   Return: the base record goes first (bounded, the 5 s AC), the tunnel and
- *                       every App host stay; with no App host left it is today's full dropLease
+ *   drop('handsfree')   Return: the phone rule goes (the base answers 503 while the standby holds
+ *                       it, else the record goes, bounded, the 5 s AC); the tunnel and every App
+ *                       host stay; with nothing left it is today's full dropLease
+ *   setStandby(on)      the wake standby runs: the base record is held with a 503 rule, so a
+ *                       phone's wake only restarts cloudflared (~5 s) instead of waiting for a
+ *                       fresh record to route at Cloudflare (measured 66 s, 7 Dec; 150-200 s on
+ *                       the phone)
  *   setAppHosts(keys)   PUT /v1/lease/hosts; never a restart (the wildcard rule routes them all);
  *                       an equal set does nothing at all (no edge call)
  *
@@ -137,6 +142,8 @@ export class LeaseKeeper {
   private readonly home: string;
   private readonly serverPid: number;
   private hf: { phonePort: number; probeNonce: string | null } | null = null;
+  /** The wake standby runs: the base record is held with hands-free off (see setStandby). */
+  private standby = false;
   private apps: string[] = [];
   private listener: AppListenerLink | null = null;
   private appNonce: string | null = null;
@@ -212,6 +219,21 @@ export class LeaseKeeper {
     await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
     if (this.baseLive && this.runUrl && this.phase === 'up') return this.runUrl;
     throw this.baseError ?? this.lastError ?? new Error('lease_unreachable');
+  }
+
+  /**
+   * The wake standby (session.syncStandby): while on, the base record stays live with a 503 rule,
+   * so a wake creates no DNS record. Off drops it unless hands-free holds it. An equal value does
+   * nothing.
+   */
+  async setStandby(on: boolean): Promise<void> {
+    if (this.standby === on) return;
+    this.standby = on;
+    if (this.closed) return;
+    // The boot recovery runs first (memoized): a lease opened before it would overwrite the dead
+    // server's keeper record and leave its cloudflared behind.
+    if (on) { try { await this.recoverOnBoot(); } catch { /* its own log */ } }
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
   }
 
   /** Let go of `handsfree` (Return). Resolves once the base record is gone at the edge (bounded by
@@ -378,11 +400,12 @@ export class LeaseKeeper {
 
   /** What should be live: App hosts only while their listener is known and the edge has them. */
   private desired(): { base: boolean; apps: string[] } {
-    return { base: !!this.hf, apps: this.listener && !this.edgeLacksAppHosts ? [...this.apps] : [] };
+    return { base: !!this.hf || this.standby, apps: this.listener && !this.edgeLacksAppHosts ? [...this.apps] : [] };
   }
 
   private desiredIngress(hosts: readonly string[], baseHostname: string): LeaseIngress {
-    return { phonePort: this.hf && hosts.includes(baseHostname) ? this.hf.phonePort : null, appPort: this.listener?.port ?? null };
+    const baseHere = hosts.includes(baseHostname);
+    return { phonePort: this.hf && baseHere ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: !this.hf && baseHere };
   }
 
   /** The edge half: open, reconcile or end the lease. Never throws: a failure is recorded, and a
@@ -435,7 +458,7 @@ export class LeaseKeeper {
     const client = this.d.client();
     const acquire = (base: boolean): Promise<LeaseTunnel> => acquireLease({
       home: this.home, client, identity: addr.identity, edge: addr.edge, want: { base, apps: d.apps },
-      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null },
+      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: base && !this.hf },
     });
     let lt: LeaseTunnel;
     try {
@@ -549,8 +572,8 @@ export class LeaseKeeper {
     const next = this.desiredIngress(rec.hosts, rec.hostname);
     const baseRouted = next.phonePort !== null;
     try {
-      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort) {
-        if (next.phonePort === null && next.appPort === null) return;
+      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort || !!next.baseOff !== !!this.ingress.baseOff) {
+        if (next.phonePort === null && next.appPort === null && !next.baseOff) return;
         updateLeaseFiles(this.home, rec, next);
         const old = this.sup;
         this.sup = null;

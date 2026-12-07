@@ -258,6 +258,55 @@ describe('the hands-free reason (D4, C2)', () => {
   });
 });
 
+describe('the wake standby holds the base record (telefon-uyandirma-hiz: a wake creates no DNS record)', () => {
+  it('standby on an Apps lease: the base is PUT once with a 503 rule; a wake and a Return make no edge call, only a restart', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    calls = [];
+    await k.setStandby(true);
+    expect(calls).toEqual([`put lease00000000001 {"base":true,"apps":["${K1}"]}`, 'tunnel:stop', 'tunnel:start']);
+    expect(config()).toContain(`  - hostname: ${BASE}\n    service: http_status:503\n  - hostname: "*.dreamcontext.app"`);
+    // The wake: the record is already live at the edge, so no PUT, one restart to the phone port, one probe.
+    calls = [];
+    probes = [];
+    const url = await k.want('handsfree', { phonePort: 41234, probeNonce: 'phone-nonce' });
+    expect(url).toBe(`https://${BASE}`);
+    expect(calls).toEqual(['tunnel:stop', 'tunnel:start']);
+    expect(config()).toContain(`  - hostname: ${BASE}\n    service: http://127.0.0.1:41234\n`);
+    expect(probes).toEqual([{ url: `https://${BASE}`, path: '/api/health', header: 'X-Dreamcontext-Mac-Probe', nonce: 'phone-nonce' }]);
+    // Return: the base stays held and answers 503 again; no edge call.
+    calls = [];
+    await k.drop('handsfree');
+    await vi.waitFor(() => expect(starts()).toBe(1));
+    expect(edgeCalls()).toEqual([]);
+    expect(config()).toContain(`  - hostname: ${BASE}\n    service: http_status:503\n`);
+    expect(k.hosts()).toEqual([BASE, host(K1)]);
+    // Standby off: the base record goes, the App hosts stay.
+    calls = [];
+    await k.setStandby(false);
+    expect(calls).toEqual([`put lease00000000001 {"base":false,"apps":["${K1}"]}`, 'tunnel:stop', 'tunnel:start']);
+    expect(config()).not.toContain(`hostname: ${BASE}`);
+    expect(k.hosts()).toEqual([host(K1)]);
+  });
+
+  it('standby alone: a {base:true} lease with only the 503 rule, no probe; standby off ends the lease', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setStandby(true);
+    expect(edgeCalls()).toEqual(['lease {"base":true,"apps":[]}']);
+    expect(config()).toContain(`ingress:\n  - hostname: ${BASE}\n    service: http_status:503\n  - service: http_status:404\n`);
+    expect(probes).toEqual([]);
+    expect(k.state().phase).toBe('up');
+    // An equal value does nothing.
+    calls = [];
+    await k.setStandby(true);
+    expect(calls).toEqual([]);
+    await k.setStandby(false);
+    expect(edgeCalls()).toEqual(['unlease lease00000000001']);
+    expect(existsSync(join(macStoreDir(home), LEASE_FILE))).toBe(false);
+  });
+});
+
 describe('edge answers of C1 (lane A)', () => {
   it('a base lease granted without App keys that did not fit: they count as refused and the retry adds them', async () => {
     const k = new LeaseKeeper(deps());

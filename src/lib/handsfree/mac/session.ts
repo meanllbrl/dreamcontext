@@ -1077,6 +1077,9 @@ export class MacSession {
     const edge = readEdgeRecord(this.home);
     const want = !!identity && !!edge && !tunnel.readFixedRecord(this.macDir) && this.d.auth().store.wakeKeys().length > 0;
     if (!want || !identity || !edge) { this.shutdownStandby(); return; }
+    // The base record is held while the standby runs: a phone's wake then only restarts
+    // cloudflared instead of waiting for a fresh record to route (66 s measured, 150-200 s seen).
+    void this.leaseKeeper().setStandby?.(true).catch(() => undefined);
     if (this.standby?.running) return;
     const o: StandbyOptions = {
       url: this.client().boxUrl(edge.slug), slug: edge.slug, identity,
@@ -1090,6 +1093,7 @@ export class MacSession {
   shutdownStandby(): void {
     try { this.standby?.stop(); } catch { /* gone */ }
     this.standby = null;
+    if (this.keeperInst) void this.keeperInst.setStandby?.(false).catch(() => undefined);
   }
 
   /** The kept devices' wake keys to the edge (the whole list; an empty one clears it). */

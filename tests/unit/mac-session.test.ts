@@ -1074,6 +1074,19 @@ describe('the lease goes through the keeper (C2, D4)', () => {
     await k.shutdown();
   });
 
+  it('the wake standby holds the base record in the keeper (telefon-uyandirma-hiz) and lets it go when it stops', async () => {
+    const calls: boolean[] = [];
+    const keeper = { setStandby: async (on: boolean) => { calls.push(on); }, on: () => () => {} } as unknown as LeaseKeeper;
+    const stand = { start: vi.fn(), stop: vi.fn(), running: false };
+    const fake = { store: { wakeKeys: () => [{ kid: 'k', jwk: {} }] } } as never;
+    const s = new MacSession(leaseDeps({ keeper, auth: () => fake, makeStandby: () => stand as never, edgeClient: () => ({ boxUrl: () => 'wss://edge.example/v1/box' }) as never }));
+    s.syncStandby();
+    expect(calls).toEqual([true]);
+    expect(stand.start).toHaveBeenCalled();
+    s.shutdownStandby();
+    expect(calls).toEqual([true, false]);
+  });
+
   it('a keeper given in the deps is the one the session uses', () => {
     const shared = new LeaseKeeper({ home, client: () => { throw new Error('unused'); } });
     expect(new MacSession(leaseDeps({ keeper: shared })).leaseKeeper()).toBe(shared);
