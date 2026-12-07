@@ -134,7 +134,9 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
   useEffect(() => {
     const mark = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     // A tick late: an effect run twice in development must not push and unwind in a race.
-    const pushed = setTimeout(() => window.history.pushState({ phoneSheet: mark }, ''), 0);
+    // The entry carries the state under it (the chat's own back mark, WindowChrome.tsx): a layer
+    // over the sheet going lands here, and the chat must still find its mark, not read a step back.
+    const pushed = setTimeout(() => window.history.pushState({ ...(window.history.state ?? {}), phoneSheet: mark }, ''), 0);
     const onPop = () => { if (window.history.state?.phoneSheet !== mark) dismissRef.current(); };
     window.addEventListener('popstate', onPop);
     return () => {

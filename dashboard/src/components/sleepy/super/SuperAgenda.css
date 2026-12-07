@@ -515,6 +515,8 @@ button.super-agenda-row-btn:focus-visible { outline: 2px solid var(--color-borde
 .agenda-fullscreen-x:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 /* A menu or detail the agenda opens in full screen is drawn inside the overlay, above its lines. */
 .agenda-fullscreen > :is(.agenda-menu, .agenda-detail--float, .agenda-pop) { z-index: 10; }
+/* …and so is one opened in the phone's bottom sheet (the Super's Agenda there), above the sheet. */
+.phone-agenda-layer > :is(.agenda-menu, .agenda-detail--float, .agenda-pop) { z-index: 10; }
 .agenda-fullscreen-body { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 1200px; margin: 0 auto; padding-top: var(--space-3); box-sizing: border-box; }
 
 /* The add button: a round + in the card's bottom-right corner (owner 15 Nov), in its own strip. */

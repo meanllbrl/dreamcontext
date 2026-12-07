@@ -148,7 +148,8 @@ import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
 import { memberPhotoStampOf, memberPictureUrl, superPictureUrl } from '../phone/phonePictures';
-import { openChatFind, openChatInfo, PHONE_CHAT_STATE, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
+import { openChatFind, openChatInfo, openSuperDoor, useSuperDoor, PHONE_CHAT_STATE, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
+import { PhoneSuperDoorButton } from '../phone/PhoneSuperDoors';
 import { markClosed } from './phoneClosed';
 import { dropParked } from './chat/parkedQueueStore';
 import type { HomeRow } from './phoneHome';
@@ -6922,6 +6923,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // can activate that pane too.
   const mobileTabs = paneVMs.flatMap((pane) => pane.tabs.map((t) => ({ ...t, paneId: pane.id })));
   const mobileActive = mobileTabs.find((t) => t.id === activePane?.active) ?? mobileTabs[0];
+  // The Super chat's Agenda button in the glass header (direction A, owner 2026-12-07): the pane
+  // publishes what waits on him; null = the shown chat is not a Super on the phone, so no button.
+  const phoneSuperDoor = useSuperDoor(mobileActive?.id);
   // Whether this phone's chat is the thing on screen (chatOnScreen.ts): the Chat page up in the
   // project in front, the window shown, no drawer over it.
   const phoneChatShown = macPhone && chatOnScreen({ expanded, active: isActive, drawerVisible: stageBesideDrawer, visible: !windowActivity.hidden });
@@ -8206,7 +8210,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               state={phoneHeadState}
               onIdentity={mobileActive ? () => openChatInfo(mobileActive.id, phoneIdentity) : undefined}
               onSearch={mobileActive ? () => openChatFind(mobileActive.id) : undefined}
-              action={mobileMemberSlug ? <MemberRateHead key={mobileMemberSlug} slug={mobileMemberSlug} name={mobileMemberName} glass /> : null}
+              action={(mobileMemberSlug || (mobileActive && phoneSuperDoor !== null)) ? (
+                <>
+                  {mobileMemberSlug ? <MemberRateHead key={mobileMemberSlug} slug={mobileMemberSlug} name={mobileMemberName} glass /> : null}
+                  {/* Every Super mirror, a member's too, has its Agenda | Stage behind this one button. */}
+                  {mobileActive && phoneSuperDoor !== null ? <PhoneSuperDoorButton waiting={phoneSuperDoor} onOpen={() => openSuperDoor(mobileActive.id)} /> : null}
+                </>
+              ) : null}
               labels={{ back: t('phone.nav.back'), search: t('phone.nav.search'), closeSearch: t('phone.nav.closeSearch'), info: t('phone.nav.info') }}
             />
           )}

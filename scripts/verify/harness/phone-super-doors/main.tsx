@@ -1,13 +1,15 @@
 /**
- * The phone Super chat's Agenda and Stage doors (direction B, owner 2026-12-05) with the REAL
- * pieces: the glass header (PhoneNavHeader), the two pills, the real Composer in its Super view,
- * the real Agenda page (the desktop's SuperAgenda over a digest) and the real Stage page with the
- * full-screen viewer (PhonePresent). Wired as ChatPane wires them: the comment icon stages an About
- * chip in the composer (insertRef), Send closes the Agenda page. The transcript is a stand-in that
- * draws what was sent. `?theme=dark|light`. scripts/verify/phone-super-doors.mjs drives it.
+ * The phone Super chat's Agenda and Stage (direction A, owner 2026-12-07) with the REAL pieces: the
+ * glass header (PhoneNavHeader) with the Agenda button in its action slot, the real Composer in its
+ * Super view, and the real sheet (PhoneSuperSheet: the desktop's SuperAgenda over a digest, the
+ * Stage tab, the full-screen viewer). Wired as AgentSurface and ChatPane wire them: the pane
+ * publishes its count (publishSuperDoor), the header reads it (useSuperDoor) and fires the open
+ * (openSuperDoor); the comment icon stages an About chip in the composer (insertRef) and the sheet
+ * slides away. The transcript is a stand-in that draws what was sent. `?theme=dark|light`.
+ * scripts/verify/phone-super-doors.mjs drives it.
  */
 import './stubs';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '../../../../dashboard/src/styles/global.css';
@@ -16,13 +18,15 @@ import '../../../../dashboard/src/components/sleepy/ChatPane.css';
 import '../../../../dashboard/src/components/sleepy/AgentTerminal.css';
 import '../../../../dashboard/src/components/sleepy/super/SuperAgenda.css';
 import '../../../../dashboard/src/components/phone/phoneChat.css';
+import '../../../../dashboard/src/components/phone/phoneHome.css';
 import { ThemeProvider } from '../../../../dashboard/src/context/ThemeContext';
 import { I18nProvider, useI18n } from '../../../../dashboard/src/context/I18nContext';
 import { VaultProvider, useApi } from '../../../../dashboard/src/context/VaultContext';
 import { Composer } from '../../../../dashboard/src/components/sleepy/chat/Composer';
 import type { ComposerHost } from '../../../../dashboard/src/components/sleepy/chat/composerHost';
 import { PhoneNavHeader } from '../../../../dashboard/src/components/phone/glass/PhoneNavHeader';
-import { PhoneSuperAgendaPage, PhoneSuperPills, PhoneSuperStagePage, agendaWaiting, postPhonePadStatus, stageCount, stageEntries, useComposerInset } from '../../../../dashboard/src/components/phone/PhoneSuperDoors';
+import { PhoneSuperDoorButton, PhoneSuperSheet, agendaWaiting, postPhonePadStatus, type SuperSheetTab } from '../../../../dashboard/src/components/phone/PhoneSuperDoors';
+import { openSuperDoor, publishSuperDoor, usePhonePaneEvent, useSuperDoor } from '../../../../dashboard/src/components/phone/PhoneChatInfo';
 import { remoteStageState } from '../../../../dashboard/src/components/sleepy/super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from '../../../../dashboard/src/components/sleepy/super/superHandover';
 import { insertRef, nextAttachmentId } from '../../../../dashboard/src/components/sleepy/chat/composerScratch';
@@ -52,10 +56,13 @@ const sent: string[] = [];
 function Harness() {
   const { t } = useI18n();
   const api = useApi();
-  const [page, setPage] = useState<'agenda' | 'stage' | null>(null);
+  const [page, setPage] = useState<SuperSheetTab | null>(null);
   const [msgs, setMsgs] = useState<string[]>([]);
-  const [pane, setPane] = useState<HTMLDivElement | null>(null);
-  useComposerInset(pane, page === 'agenda');
+  const SID = 'harness-super';
+  const waiting = agendaWaiting(DIGEST, t('super.centre.name'));
+  useEffect(() => { publishSuperDoor(SID, waiting); }, [waiting]);
+  usePhonePaneEvent('super', SID, () => setPage('agenda'));
+  const door = useSuperDoor(SID);
   const stage = useMemo(() => remoteStageState(STAGE_VIEW), []);
   // The draft lives on the session, as the real ChatSession keeps it (the composer reads it back).
   const draftRef = useMemo(() => ({ text: '' }), []);
@@ -90,12 +97,12 @@ function Harness() {
             sub={t('phone.row.working')}
             state="working"
             onSearch={() => {}}
+            action={door !== null ? <PhoneSuperDoorButton waiting={door} onOpen={() => openSuperDoor(SID)} /> : null}
             labels={{ back: t('phone.nav.back'), search: t('phone.nav.search'), closeSearch: t('phone.nav.closeSearch'), info: t('phone.nav.info') }}
           />
         </div>
         <div className="agent-pane-slot" style={{ position: "relative", flex: 1, minHeight: 0 }}>
-        <div className="chat-pane" ref={setPane} data-testid="pane" data-phone-page={page ?? undefined} style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          <PhoneSuperPills waiting={agendaWaiting(DIGEST, t('super.centre.name'))} stage={stageCount(stageEntries(stage))} onAgenda={() => setPage('agenda')} onStage={() => setPage('stage')} />
+        <div className="chat-pane" data-testid="pane" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <div data-testid="transcript" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 12, fontSize: 16, lineHeight: '24px', color: 'var(--pg-ink, var(--color-text))' }}>
             <div><b>Düzeltmeyi başlattım.</b> Önce hatanın gerçek nedeni bulunacak; bağlantı koparsa uygulama kendisi tekrar deneyecek.</div>
             <div style={{ alignSelf: 'flex-end', maxWidth: '80%', padding: '8px 14px', borderRadius: 18, background: 'var(--color-accent-soft, rgba(124,92,255,.18))' }}>Kapalı superi açamıyor sanırım</div>
@@ -121,19 +128,22 @@ function Harness() {
             onSignIn={() => {}}
             mode="chat"
             superView
-            onSent={page === 'agenda' ? () => setPage(null) : undefined}
           />
-          {page === 'agenda' && (
-            <PhoneSuperAgendaPage
+          {page && (
+            <PhoneSuperSheet
+              tab={page}
+              onTab={setPage}
               digest={DIGEST}
-              onBack={() => setPage(null)}
+              stage={stage}
+              stageLoading={false}
+              vault="proj"
+              onClose={() => setPage(null)}
               onPadStatus={(id, status) => postPhonePadStatus(api, id, status)}
               onWriteAbout={writeAbout}
-              onThread={() => { setPage(null); return true; }}
+              onThread={() => true}
               threadRowKey={null}
             />
           )}
-          {page === 'stage' && <PhoneSuperStagePage stage={stage} loading={false} vault="proj" onBack={() => setPage(null)} />}
         </div>
         </div>
       </div>

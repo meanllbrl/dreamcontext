@@ -537,6 +537,6 @@ describe('the free Rate entry on every member surface (owner 3 Dec: the panel ha
     expect(html).toContain('sc-rate-anchor--glass');
     expect(html).not.toContain('sc-rate-btn');
     const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf8');
-    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/action=\{mobileMemberSlug \? <MemberRateHead key=\{mobileMemberSlug\} slug=\{mobileMemberSlug\} name=\{mobileMemberName\} glass \/> : null\}/);
+    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/\{mobileMemberSlug \? <MemberRateHead key=\{mobileMemberSlug\} slug=\{mobileMemberSlug\} name=\{mobileMemberName\} glass \/> : null\}/);
   });
 });

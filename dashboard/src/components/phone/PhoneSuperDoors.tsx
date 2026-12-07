@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useI18n } from '../../context/I18nContext';
 import type { ApiClient } from '../../api/client';
 import { agentFileUrl } from '../../api/client';
@@ -9,27 +10,20 @@ import { digestToNotepadInput } from '../sleepy/super/phoneDigest';
 import { superRoute } from '../sleepy/super/superApi';
 import type { ChatPanelCard, ChatPanelCardKind, ChatPanelPresentation } from '../sleepy/chat/chatPanelStore';
 import { PhonePresent } from './PhonePresent';
-import { PgIcon } from './glass/icons';
+import { GlassButton } from './glass/GlassButton';
+import { PhoneSheet, PhoneSheetClose, usePhoneSheetDismiss } from '../sleepy/super/PhoneSheet';
 import './phoneSuperDoors.css';
 
 /**
- * The Super Agent's two other faces on the phone (owner 2026-12-05, direction B): two glass pills
- * under the chat's header, Agenda and Stage, each opening a full page that slides in from the
- * right; the back arrow or a swipe from the left edge returns to the chat.
- *
- *  - Agenda: the desktop's own notepad (`SuperAgenda`, the same groups and rows) from the digest
- *    the Mac pushes. The circle sets a status (`POST /api/agent/super-stage/pad`, marked for his
- *    next message); a line's comment icon drops the line into the chat's composer as an About
- *    chip, and the composer stays at the bottom of this page, so one message can be about several
- *    lines. Sending closes the page (the pane does that).
- *  - Stage: what the Super has on its stage, newest first, from the remote stage view. A page, a
- *    PDF or a set of pictures opens in the phone's full-screen viewer (`PhonePresent`); what only
- *    the Mac can open says so and does not open.
+ * The Super Agent's Agenda and Stage on the phone (owner 2026-12-07, direction A, replacing the two
+ * always-visible pills of 2026-12-05): one Agenda button in the chat's glass header, the count of
+ * what waits on him on it, opening one bottom sheet with an Agenda | Stage switch. The chat screen
+ * itself carries nothing else.
  */
 
 // ─── Agenda ─────────────────────────────────────────────────────────────────────────────
 
-/** The Agenda pill's number: what waits on him (pink), else nothing. */
+/** The header button's number: what waits on him (pink), else nothing. */
 export function agendaWaiting(digest: SuperDigestWire | null, superTitle: string): number {
   if (!digest) return 0;
   const input = digestToNotepadInput(digest, superTitle);
@@ -43,7 +37,7 @@ export async function postPhonePadStatus(api: ApiClient, id: string, status: Pad
 
 // ─── Stage ──────────────────────────────────────────────────────────────────────────────
 
-/** One row of the phone's Stage page: a card or a named group of cards. */
+/** One row of the phone's Stage tab: a card or a named group of cards. */
 export interface StageEntry {
   id: string;
   title: string;
@@ -55,7 +49,7 @@ export interface StageEntry {
   url?: string;
 }
 
-/** Cards the Stage page never lists: the Super's own conversation pieces and its widgets. */
+/** Cards the Stage tab never lists: the Super's own conversation pieces and its widgets. */
 const NOT_SHOWN = new Set(['chat', 'team', 'agenda', 'member']);
 
 const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
@@ -80,7 +74,7 @@ function cardOf(kind: string, ref: string, title: string | undefined): ChatPanel
 }
 
 /**
- * The Stage page's rows from the remote view, newest first. Pure. A group of presentable cards is
+ * The Stage tab's rows from the remote view, newest first. Pure. A group of presentable cards is
  * ONE row (a set of pictures swipes); an https page opens in the browser; a card with no address
  * here (the live browser, a local server, a task or note card) is listed as the Mac's.
  */
@@ -124,138 +118,185 @@ export function stageEntries(stage: Pick<SuperStateView, 'containers' | 'groups'
   return out.sort((a, b) => at(b) - at(a));
 }
 
-/** How many rows the Stage pill counts: what opens on the phone. */
+/** How many rows the Stage tab counts: what opens on the phone. */
 export const stageCount = (entries: StageEntry[]) => entries.filter((e) => e.what !== 'mac').length;
 
-// ─── The pills ──────────────────────────────────────────────────────────────────────────
+// ─── The header's button ────────────────────────────────────────────────────────────────
 
-function ListGlyph() {
-  return (
-    <svg className="pg-icon" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
-      <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
-    </svg>
-  );
-}
-function ScreenGlyph() {
-  return (
-    <svg className="pg-icon" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 21h6M12 17v4" />
-    </svg>
-  );
-}
-
-export function PhoneSuperPills({ waiting, stage, onAgenda, onStage }: {
-  waiting: number;
-  stage: number;
-  onAgenda: () => void;
-  onStage: () => void;
-}) {
+/** The Agenda button in the Super chat's glass header (owner 2026-12-07, direction A): one round
+ *  glass control beside search, what waits on him as a pink count on it. Opens the sheet. */
+export function PhoneSuperDoorButton({ waiting, onOpen }: { waiting: number; onOpen: () => void }) {
   const { t } = useI18n();
+  const label = waiting > 0
+    ? `${t('super.phoneAgenda.open')}: ${t('super.phoneAgenda.waiting').replace('{n}', String(waiting))}`
+    : t('super.phoneAgenda.open');
   return (
-    <div className="pg-super-pills" data-testid="phone-super-pills">
-      <button type="button" className="pg-super-pill" data-testid="phone-agenda-pill" onClick={onAgenda}
-        aria-label={waiting > 0 ? `${t('super.phoneAgenda.strip')}: ${t('super.phoneAgenda.waiting').replace('{n}', String(waiting))}` : t('super.phoneAgenda.strip')}>
-        <ListGlyph />
-        <span>{t('super.phoneAgenda.strip')}</span>
-        {waiting > 0 && <b className="pg-super-pill-n" data-waiting="true"><i aria-hidden="true" />{waiting}</b>}
-      </button>
-      <button type="button" className="pg-super-pill" data-testid="phone-stage-pill" onClick={onStage}
-        aria-label={`${t('phone.stage.title')}: ${stage}`}>
-        <ScreenGlyph />
-        <span>{t('phone.stage.title')}</span>
-        {stage > 0 && <b className="pg-super-pill-n">{stage}</b>}
-      </button>
-    </div>
+    <GlassButton icon="agenda" label={label} onClick={onOpen} className="pg-super-door" testId="phone-super-door">
+      {waiting > 0 ? <b className="pg-super-door-n" data-testid="phone-super-door-n" aria-hidden="true">{waiting > 99 ? '99+' : waiting}</b> : null}
+    </GlassButton>
   );
 }
 
-// ─── The page frame (both pages) ────────────────────────────────────────────────────────
+// ─── The sheet: Agenda | Stage ──────────────────────────────────────────────────────────
 
-/** A swipe from the left edge back (the iOS gesture): started within 24 px, 80 px right. */
-export function edgeBack(startX: number, dx: number, dy: number): boolean {
-  return startX <= 24 && dx > 80 && Math.abs(dx) > Math.abs(dy) * 1.5;
-}
+export type SuperSheetTab = 'agenda' | 'stage';
 
-function PhonePage({ testId, title, sub, onBack, children, withComposer = false }: {
-  testId: string;
-  title: string;
-  sub: string;
-  onBack: () => void;
-  children: ReactNode;
-  /** The chat's composer stays at the bottom over this page (Agenda). */
-  withComposer?: boolean;
-}) {
-  const { t } = useI18n();
-  const touch = useRef<{ x: number; y: number } | null>(null);
-  const onTouchStart = (e: TouchEvent) => { const p = e.touches[0]; touch.current = p ? { x: p.clientX, y: p.clientY } : null; };
-  const onTouchEnd = (e: TouchEvent) => {
-    const s = touch.current;
-    const p = e.changedTouches[0];
-    touch.current = null;
-    if (s && p && edgeBack(s.x, p.clientX - s.x, p.clientY - s.y)) onBack();
-  };
-  return (
-    <div className="pg-super-page" data-testid={testId} data-composer={withComposer ? 'true' : undefined}
-      role="dialog" aria-label={title} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-      <header className="pg-nav-header">
-        <div className="pg-nav-header-row">
-          <button type="button" className="pg-nav-back" aria-label={t('phone.stage.back')} onClick={onBack} data-testid={`${testId}-back`}>
-            <PgIcon name="back" stroke={2.2} />
-          </button>
-          <div className="pg-nav-id pg-super-page-id">
-            <span className="pg-nav-id-tx">
-              <b>{title}</b>
-              <small>{sub}</small>
-            </span>
-          </div>
-        </div>
-      </header>
-      <div className="pg-super-page-body">{children}</div>
-    </div>
-  );
-}
-
-// ─── The Agenda page ────────────────────────────────────────────────────────────────────
-
-export function PhoneSuperAgendaPage({ digest, onBack, onPadStatus, onWriteAbout, onThread, threadRowKey }: {
+/**
+ * The Super's sheet on the phone (direction A): the phone's one bottom sheet (`PhoneSheet`) with an
+ * Agenda | Stage switch (the phone's segmented control). Agenda is the desktop's own notepad
+ * (`SuperAgenda`) from the digest the Mac pushes: the circle sets a status
+ * (`POST /api/agent/super-stage/pad`, marked for his next message), a line's comment icon drops
+ * it into the chat's composer as an About chip and the sheet slides away, so he writes at once; a
+ * line's press shows that line's thread. Stage is what the Super has on its stage, newest first;
+ * a page, a PDF or a set of pictures opens in the full-screen viewer (`PhonePresent`), what only
+ * the Mac can open says so and does not open.
+ */
+export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, vault, onClose, onPadStatus, onWriteAbout, onThread, threadRowKey }: {
+  tab: SuperSheetTab;
+  onTab: (tab: SuperSheetTab) => void;
   digest: SuperDigestWire | null;
-  onBack: () => void;
+  stage: SuperStateView | null;
+  /** The first stage read is on its way. */
+  stageLoading: boolean;
+  vault: string | null;
+  onClose: () => void;
   onPadStatus: (id: string, status: PadStatus) => Promise<void>;
-  /** A line's comment icon: its About chip into the chat's composer (the page stays). */
+  /** A line's comment icon: its About chip into the chat's composer (the sheet then goes). */
   onWriteAbout: (row: AgendaRow) => void;
-  /** A line's press: the chat shows only that line's messages (the page closes). */
+  /** A line's press: the chat shows only that line's messages (the sheet then goes). */
   onThread: (press: ThreadPress) => boolean;
   threadRowKey: string | null;
 }) {
   const { t } = useI18n();
   const input = useMemo(() => (digest ? digestToNotepadInput(digest, t('super.centre.name')) : null), [digest, t]);
   const waiting = input ? agendaWaitingCount(input.state, input.look) : 0;
-  const sub = `${t('super.centre.name')}${waiting > 0 ? ` · ${t('super.phoneAgenda.waiting').replace('{n}', String(waiting))}` : ''}`;
+  const entries = useMemo(() => stageEntries(stage), [stage]);
+  const shown = stageCount(entries);
+  const title = t('super.centre.name');
+  // The viewer is drawn on the body after the sheet (which is drawn there too), never inside it: the
+  // sheet moves with a transform, which would pin a fixed child to the sheet's box, its drag would
+  // follow a swipe through the pictures, and inside the pane it would sit under the sheet's scrim.
+  // Closing it leaves the sheet where he was.
+  const [open, setOpen] = useState<{ p: ChatPanelPresentation; slide: string; pair: boolean } | null>(null);
+  const openEntry = (e: StageEntry) => {
+    if (e.url) { window.open(e.url, '_blank', 'noopener,noreferrer'); return; }
+    if (e.cards.length === 0) return;
+    setOpen({ p: { id: e.id, title: e.title, cards: e.cards, at: 0, ...(e.what === 'pictures' && e.cards.length > 1 ? { layout: 'filmstrip' as const } : {}) }, slide: e.cards[0].path, pair: false });
+  };
   return (
-    <PhonePage testId="phone-agenda-page" title={t('super.phoneAgenda.strip')} sub={sub} onBack={onBack} withComposer>
-      {input ? (
-        <SuperAgenda
-          state={input.state}
-          look={input.look}
-          size="large"
-          canShowChild={() => false}
-          canOpenMember={false}
-          remote
-          onShowChild={() => { /* the phone never shows a child */ }}
-          onShowQuestion={() => onBack()}
-          onPadStatus={onPadStatus}
-          onWriteAbout={onWriteAbout}
-          onThread={onThread}
-          threadRowKey={threadRowKey}
-        />
-      ) : (
-        <p className="pg-super-empty">{t('super.phoneAgenda.empty')}</p>
+    <>
+    <PhoneSheet
+      testId="phone-super-sheet"
+      className="pg-super-sheet"
+      label={title}
+      focusKey={tab}
+      onClose={onClose}
+      handle={(
+        <>
+          <div className="phone-agenda-head">
+            <div className="phone-agenda-titles"><h2 className="phone-agenda-title">{title}</h2></div>
+            <PhoneSheetClose testId="phone-super-sheet-close" label={t('super.phoneAgenda.close')} onClick={onClose} />
+          </div>
+          <span className="pg-seg pg-super-seg" role="tablist" aria-label={title}>
+            <button type="button" role="tab" aria-selected={tab === 'agenda'} className={`pg-seg-b${tab === 'agenda' ? ' pg-seg-b--on' : ''}`}
+              onClick={() => onTab('agenda')} data-testid="phone-super-tab-agenda">
+              {t('super.phoneAgenda.strip')}
+              {waiting > 0 ? <b className="pg-super-door-n" aria-label={t('super.phoneAgenda.waiting').replace('{n}', String(waiting))}>{waiting}</b> : null}
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'stage'} className={`pg-seg-b${tab === 'stage' ? ' pg-seg-b--on' : ''}`}
+              onClick={() => onTab('stage')} data-testid="phone-super-tab-stage">
+              {t('phone.stage.title')}
+              {shown > 0 ? <small className="pg-super-seg-n">{shown}</small> : null}
+            </button>
+          </span>
+        </>
       )}
-    </PhonePage>
+    >
+      {tab === 'agenda'
+        ? <AgendaTab input={input} onPadStatus={onPadStatus} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey} />
+        : <StageTab entries={entries} loading={stageLoading && !stage} vault={vault} onOpen={openEntry} />}
+    </PhoneSheet>
+    {open && typeof document !== 'undefined' && createPortal(
+      <ViewerLayer onClose={() => setOpen(null)}>
+        <PhonePresent
+          p={open.p}
+          vault={vault}
+          session=""
+          slide={open.slide}
+          pair={open.pair}
+          onSlide={(slide) => setOpen((o) => (o ? { ...o, slide } : o))}
+          onPair={(pair) => setOpen((o) => (o ? { ...o, pair } : o))}
+          onClose={() => setOpen(null)}
+        />
+      </ViewerLayer>,
+      document.body,
+    )}
+    </>
   );
 }
 
-// ─── The Stage page ─────────────────────────────────────────────────────────────────────
+/**
+ * The full-screen viewer over the sheet is its own layer: the phone's back gesture and Escape close
+ * the viewer alone and leave him on the sheet; a second back closes the sheet. Its history entry
+ * carries the sheet's state under it, so the sheet still finds its own mark there and stays open.
+ * Closed any other way (✕, a swipe), the entry is unwound.
+ */
+function ViewerLayer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const mark = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    // A tick late, as the sheet does: an effect run twice in development must not push and unwind in a race.
+    const pushed = setTimeout(() => window.history.pushState({ ...(window.history.state ?? {}), phoneViewer: mark }, ''), 0);
+    const onPop = () => { if (window.history.state?.phoneViewer !== mark) closeRef.current(); };
+    // Capture on window: runs before the sheet's own Escape listener on the document, and stops it.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeRef.current();
+    };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      clearTimeout(pushed);
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('keydown', onKey, true);
+      if (window.history.state?.phoneViewer === mark) window.history.back();
+    };
+  }, []);
+  return <>{children}</>;
+}
+
+function AgendaTab({ input, onPadStatus, onWriteAbout, onThread, threadRowKey }: {
+  input: ReturnType<typeof digestToNotepadInput> | null;
+  onPadStatus: (id: string, status: PadStatus) => Promise<void>;
+  onWriteAbout: (row: AgendaRow) => void;
+  onThread: (press: ThreadPress) => boolean;
+  threadRowKey: string | null;
+}) {
+  const { t } = useI18n();
+  const dismiss = usePhoneSheetDismiss();
+  if (!input) return <p className="pg-super-empty" data-testid="phone-agenda-empty">{t('super.phoneAgenda.empty')}</p>;
+  return (
+    <div className="pg-super-agenda" data-testid="phone-agenda">
+      <SuperAgenda
+        state={input.state}
+        look={input.look}
+        size="large"
+        canShowChild={() => false}
+        canOpenMember={false}
+        remote
+        onShowChild={() => { /* the phone never shows a child */ }}
+        onShowQuestion={() => dismiss()}
+        onPadStatus={onPadStatus}
+        onWriteAbout={(row) => { onWriteAbout(row); dismiss(); }}
+        onThread={(press) => { const on = onThread(press); dismiss(); return on; }}
+        threadRowKey={threadRowKey}
+      />
+    </div>
+  );
+}
 
 function thumbOf(vault: string | null, e: StageEntry): ReactNode {
   const first = e.cards[0];
@@ -263,30 +304,16 @@ function thumbOf(vault: string | null, e: StageEntry): ReactNode {
   return null;
 }
 
-export function PhoneSuperStagePage({ stage, loading, vault, onBack }: {
-  stage: SuperStateView | null;
-  /** The first read is on its way. */
-  loading: boolean;
-  vault: string | null;
-  onBack: () => void;
-}) {
+function StageTab({ entries, loading, vault, onOpen }: { entries: StageEntry[]; loading: boolean; vault: string | null; onOpen: (e: StageEntry) => void }) {
   const { t } = useI18n();
-  const entries = useMemo(() => stageEntries(stage), [stage]);
-  const [open, setOpen] = useState<{ p: ChatPanelPresentation; slide: string; pair: boolean } | null>(null);
-  const shown = stageCount(entries);
   const onPhone = entries.filter((e) => e.what !== 'mac');
   const macOnly = entries.filter((e) => e.what === 'mac');
   const whatOf = (e: StageEntry) => (e.what === 'pictures'
     ? t('phone.stage.pictures').replace('{n}', String(e.cards.length))
     : t(`phone.stage.${e.what}`));
-  const openEntry = (e: StageEntry) => {
-    if (e.url) { window.open(e.url, '_blank', 'noopener,noreferrer'); return; }
-    if (e.cards.length === 0) return;
-    setOpen({ p: { id: e.id, title: e.title, cards: e.cards, at: 0, ...(e.what === 'pictures' && e.cards.length > 1 ? { layout: 'filmstrip' as const } : {}) }, slide: e.cards[0].path, pair: false });
-  };
   const row = (e: StageEntry) => (
     <button key={e.id} type="button" className="pg-super-stage-row" data-testid="phone-stage-row" data-what={e.what}
-      disabled={e.what === 'mac'} onClick={() => openEntry(e)}>
+      disabled={e.what === 'mac'} onClick={() => onOpen(e)}>
       <span className="pg-super-stage-thumb" data-what={e.what}>
         {thumbOf(vault, e)}
         <em>{e.what === 'pictures' ? e.cards.length : t(`phone.stage.tag.${e.what}`)}</em>
@@ -299,53 +326,17 @@ export function PhoneSuperStagePage({ stage, loading, vault, onBack }: {
     </button>
   );
   return (
-    <>
-      <PhonePage testId="phone-stage-page" title={t('phone.stage.title')} sub={`${t('super.centre.name')} · ${t('phone.stage.toOpen').replace('{n}', String(shown))}`} onBack={onBack}>
-        {loading && !stage ? <p className="pg-super-empty">{t('phone.stage.loading')}</p>
-          : entries.length === 0 ? <p className="pg-super-empty" data-testid="phone-stage-empty">{t('phone.stage.empty')}</p>
-          : (
-            <>
-              {onPhone.length > 0 && <h3 className="pg-super-stage-h">{t('phone.stage.onStage')} <span>{onPhone.length}</span></h3>}
-              {onPhone.map(row)}
-              {macOnly.length > 0 && <h3 className="pg-super-stage-h">{t('phone.stage.macHead')} <span>{macOnly.length}</span></h3>}
-              {macOnly.map(row)}
-            </>
-          )}
-      </PhonePage>
-      {open && (
-        <PhonePresent
-          p={open.p}
-          vault={vault}
-          session=""
-          slide={open.slide}
-          pair={open.pair}
-          onSlide={(slide) => setOpen((o) => (o ? { ...o, slide } : o))}
-          onPair={(pair) => setOpen((o) => (o ? { ...o, pair } : o))}
-          onClose={() => setOpen(null)}
-        />
-      )}
-    </>
+    <div className="pg-super-stage" data-testid="phone-stage">
+      {loading ? <p className="pg-super-empty">{t('phone.stage.loading')}</p>
+        : entries.length === 0 ? <p className="pg-super-empty" data-testid="phone-stage-empty">{t('phone.stage.empty')}</p>
+        : (
+          <>
+            {onPhone.length > 0 && <h3 className="pg-super-stage-h">{t('phone.stage.onStage')} <span>{onPhone.length}</span></h3>}
+            {onPhone.map(row)}
+            {macOnly.length > 0 && <h3 className="pg-super-stage-h">{t('phone.stage.macHead')} <span>{macOnly.length}</span></h3>}
+            {macOnly.map(row)}
+          </>
+        )}
+    </div>
   );
-}
-
-/** Keep the composer's height in a CSS variable on the pane while the Agenda page is up, so the
- *  page's list ends above it. */
-export function useComposerInset(pane: HTMLElement | null, on: boolean): void {
-  const apply = useCallback((el: HTMLElement | null) => {
-    if (!pane) return;
-    const h = el ? Math.ceil(window.innerHeight - el.getBoundingClientRect().top) : 0;
-    pane.style.setProperty('--pg-composer-inset', `${Math.max(0, h)}px`);
-  }, [pane]);
-  useEffect(() => {
-    if (!on || !pane) return;
-    const el = pane.querySelector<HTMLElement>('.chat-cmp');
-    apply(el);
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => apply(el));
-    ro.observe(el);
-    const vv = window.visualViewport;
-    const onVv = () => apply(el);
-    vv?.addEventListener('resize', onVv);
-    return () => { ro.disconnect(); vv?.removeEventListener('resize', onVv); };
-  }, [on, pane, apply]);
 }

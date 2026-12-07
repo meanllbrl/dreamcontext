@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
 import { sharedOf, type SharedItemInput, type SharedLists } from './sharedModel';
@@ -19,6 +19,7 @@ export function PHONE_CHAT_STATE(kind: string | undefined): 'working' | 'asking'
 const FIND_EVENT = 'dc-phone-chat-find';
 const INFO_EVENT = 'dc-phone-chat-info';
 const MODEL_EVENT = 'dc-phone-composer-model';
+const SUPER_EVENT = 'dc-phone-super-door';
 
 /** Who the chat is, as the header draws it (the pane does not know its tab's title). */
 export interface PhoneChatIdentity { title: string; avatar: 'super' | 'member' | 'chat'; initial: string; picture?: string | null }
@@ -35,13 +36,42 @@ export function openChatInfo(sessionId: string, identity: PhoneChatIdentity): vo
 /** The info sheet's Model row: the composer of the chat `claudeId` opens its model menu. */
 export function openComposerModel(sessionId: string): void { fire(MODEL_EVENT, sessionId); }
 
+/** The header's Agenda button (owner 2026-12-07, direction A): the Super pane `sessionId` opens its
+ *  Agenda | Stage sheet. */
+export function openSuperDoor(sessionId: string): void { fire(SUPER_EVENT, sessionId); }
+
+// What waits on him in a Super pane, for the header's button: the pane publishes, the header reads.
+// `null` = the pane is not a Super on the phone, so the header draws no button.
+const superDoors = new Map<string, number>();
+const superDoorSubs = new Set<() => void>();
+/** The Super pane `sessionId` says how many lines wait on him (`null`: it has no door). */
+export function publishSuperDoor(sessionId: string, waiting: number | null): void {
+  if (!sessionId) return;
+  if ((superDoors.get(sessionId) ?? null) === waiting) return;
+  if (waiting === null) superDoors.delete(sessionId); else superDoors.set(sessionId, waiting);
+  for (const fn of superDoorSubs) fn();
+}
+/** What waits in the Super pane `sessionId`, or `null` when it has no door. */
+export function superDoorOf(sessionId: string | null | undefined): number | null {
+  return sessionId ? superDoors.get(sessionId) ?? null : null;
+}
+/** Run `fn` whenever a pane publishes; returns the unsubscribe. */
+export function onSuperDoor(fn: () => void): () => void {
+  superDoorSubs.add(fn);
+  return () => { superDoorSubs.delete(fn); };
+}
+/** The header: what waits in the Super pane `sessionId`, or `null` when it has no door. */
+export function useSuperDoor(sessionId: string | null | undefined): number | null {
+  return useSyncExternalStore(onSuperDoor, () => superDoorOf(sessionId), () => null);
+}
+
 /** Run `cb` when the named pane action is fired for `sessionId`. */
-export function usePhonePaneEvent(kind: 'find' | 'info' | 'model', sessionId: string, cb: (identity?: PhoneChatIdentity) => void): void {
+export function usePhonePaneEvent(kind: 'find' | 'info' | 'model' | 'super', sessionId: string, cb: (identity?: PhoneChatIdentity) => void): void {
   const cbRef = useRef(cb);
   cbRef.current = cb;
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const name = kind === 'find' ? FIND_EVENT : kind === 'info' ? INFO_EVENT : MODEL_EVENT;
+    const name = kind === 'find' ? FIND_EVENT : kind === 'info' ? INFO_EVENT : kind === 'super' ? SUPER_EVENT : MODEL_EVENT;
     const on = (e: Event) => {
       const detail = (e as CustomEvent<{ sessionId?: string; identity?: PhoneChatIdentity }>).detail;
       if (detail?.sessionId && detail.sessionId === sessionId) cbRef.current(detail.identity);

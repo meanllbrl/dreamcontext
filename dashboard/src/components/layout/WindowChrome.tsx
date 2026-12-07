@@ -1957,14 +1957,19 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     return () => {
       window.removeEventListener('popstate', onPop);
       const top = window.history.state;
-      if (top?.phoneChat === mark) window.history.back();
-      // A phone sheet going in the same commit is still on top. Its step back is on its way, and
-      // WebKit drops a second one taken before the first lands: this mark's step waits for it.
-      else if (top?.phoneSheet) {
-        window.addEventListener('popstate', () => {
-          if (window.history.state?.phoneChat === mark) window.history.back();
-        }, { once: true });
-      }
+      const layerOnTop = (s: { phoneSheet?: unknown; phoneViewer?: unknown } | null) => !!(s?.phoneSheet || s?.phoneViewer);
+      // A phone layer (a sheet, a viewer over it) going in the same commit is still on top; its
+      // entry carries this mark under it. Its step back is on its way, and WebKit drops a second one
+      // taken before the first lands: this mark's step waits until the chat's own entry is on top.
+      if (layerOnTop(top)) {
+        const settle = () => {
+          const s = window.history.state;
+          if (s?.phoneChat === mark && layerOnTop(s)) return;
+          window.removeEventListener('popstate', settle);
+          if (s?.phoneChat === mark) window.history.back();
+        };
+        window.addEventListener('popstate', settle);
+      } else if (top?.phoneChat === mark) window.history.back();
     };
   }, [backMarkOn]);
   const chrome = useMemo<ChromeApi>(
