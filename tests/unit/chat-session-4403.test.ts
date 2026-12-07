@@ -131,8 +131,8 @@ describe('the chat client on 4403 and a watch-only mirror', () => {
     const at = src.indexOf('session.takeBack().then(');
     expect(at).toBeGreaterThan(0);
     const body = src.slice(at, src.indexOf('sent();', at));
-    expect(body).toMatch(/if \(!ok\) return;/);
-    expect(body.indexOf('if (!ok) return;')).toBeLessThan(body.indexOf('session.send('));
+    expect(body).toMatch(/if \(!ok\) \{ done\(false\); return; \}/);
+    expect(body.indexOf('if (!ok) {')).toBeLessThan(body.indexOf('session.send('));
   });
 
   it('the pane puts the watch-only banner BEFORE the taken-over branch (its "Buraya al" would reopen into 4403)', async () => {

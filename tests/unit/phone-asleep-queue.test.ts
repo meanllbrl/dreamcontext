@@ -17,7 +17,7 @@ describe('parking a message while the Mac is away', () => {
     expect(composer).toMatch(/const canWrite = canCompose \|\| parkable;/);
   });
   it('Send while parked goes to the queue with steerWhenPossible, then the field clears', () => {
-    expect(composer).toMatch(/if \(parked && !isConnected\) \{ deliver\(\(\) => enqueue\(\{ steerWhenPossible: true \}\)\); sent\(\); return; \}/);
+    expect(composer).toMatch(/if \(parked && !isConnected\) \{ deliver\(\(\) => enqueue\(\{ steerWhenPossible: true \}\)\); sent\(\); return done\(true\); \}/);
     expect(composer).toMatch(/const enqueue = \(opts\?: \{ steerWhenPossible: true \}\): void => \{ session\.enqueue\(message, opts\); onQueued\?\.\(\); \};/);
   });
   it('the field and Send stay usable while parked (canWrite), the Mac keeps canCompose', () => {

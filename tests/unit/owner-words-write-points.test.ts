@@ -371,7 +371,7 @@ describe('composer and session source: the mark is set only by the Composer own 
   it('Composer arms around all three deliveries and never for sendVia or a prefilled draft', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url), 'utf-8');
-    const commit = src.slice(src.indexOf('const commit = (mode: SubmitMode) => {'), src.indexOf('const submit = (mode: SubmitMode'));
+    const commit = src.slice(src.indexOf('const commit = (mode: SubmitMode, voiceOnly?: VoiceOnlySend): boolean => {'), src.indexOf('const submit = (mode: SubmitMode'));
     expect(commit).toMatch(/const own = slash \|\| \(prefill && text\.includes\(prefill\)\) \? '' : ownWords\(text\);/);
     // sendVia (a host's own routing) is before any arm.
     expect(commit.indexOf('if (sendVia)')).toBeLessThan(commit.indexOf('deliver(() =>'));

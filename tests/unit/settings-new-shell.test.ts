@@ -90,7 +90,7 @@ describe('deep links', () => {
   });
 
   it('the window renders only in the active project, portaled to body above the title bar', () => {
-    expect(shell).toMatch(/\{isActive && settingsWindow && \(\s*<SettingsWindow open focus=\{settingsWindow\} onClose=\{closeSettingsWindow\} \/>/);
+    expect(shell).toMatch(/\{isActive && settingsWindow && \(\s*<Suspense fallback=\{null\}><SettingsWindow open focus=\{settingsWindow\} onClose=\{closeSettingsWindow\} \/><\/Suspense>/);
     expect(win).toMatch(/createPortal\(/);
     expect(win).toMatch(/document\.body,\s*\);/);
     const css = read('components/settings/window/SettingsWindow.css');

@@ -96,6 +96,6 @@ describe('the send path ↩ relies on (C5, unchanged)', () => {
 
   it('the composer still tells the filter about his own About chips', async () => {
     const src = await readFile(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url), 'utf8');
-    expect(src).toMatch(/withThreadAbout\(session\.claudeId, out\.message, \{ slash, ownAbout: readScratch\(convId\)\.attachments\.some\(\(a\) => a\.kind === 'about' && !isChatReply\(a\)/);
+    expect(src).toMatch(/withThreadAbout\(session\.claudeId, out\.message, \{ slash, ownAbout: scratch\.some\(\(a\) => a\.kind === 'about' && !isChatReply\(a\)/);
   });
 });

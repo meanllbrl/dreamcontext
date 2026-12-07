@@ -134,7 +134,7 @@ describe('the composer', () => {
 
   it('a queued and a steered message carry the block baked at commit; an @peer message carries none', () => {
     const composer = read('dashboard/src/components/sleepy/chat/Composer.tsx');
-    expect(composer).toMatch(/const out = composeOutgoing\(text, readScratch\(convId\)\.attachments, liveQuote, quotePath, \{ superView \}\);/);
+    expect(composer).toMatch(/const out = composeOutgoing\(text, scratch, liveQuote, quotePath, \{ superView \}\);/);
     // A filtered Super chat adds only the agenda row's About block, before every delivery below.
     expect(composer).toMatch(/const message = superView\s+\? withThreadAbout\(session\.claudeId, out\.message,/);
     expect(composer).toMatch(/if \(mode === 'queue'\) enqueue\(\);/);
