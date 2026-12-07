@@ -43,3 +43,12 @@
 .app-chip { display: inline-flex; align-items: center; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); padding: 2px var(--space-2); border-radius: var(--radius-full); background: var(--color-bg-tertiary); color: var(--color-text-secondary); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .app-chip--accent { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .app-chip--warn { background: var(--color-warning-subtle); color: var(--color-warning-ink); }
+
+/* Phone: the shared app button keeps its look but its hit area reaches the 44 px touch target
+   (invisible ::after, so the tile and the sheet buttons do not grow). */
+@media (max-width: 720px), (pointer: coarse) {
+  .app-tile__btn, .app-card__launch { position: relative; min-width: var(--touch-target); }
+  .app-tile__btn::after, .app-card__launch::after {
+    content: ''; position: absolute; left: 0; right: 0; top: 50%; height: var(--touch-target); transform: translateY(-50%);
+  }
+}
