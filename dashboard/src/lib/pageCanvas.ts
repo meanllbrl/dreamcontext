@@ -76,10 +76,17 @@ function themedRules(css: string): string {
 /** The page's stylesheet text: every `<style>` (an inlined project stylesheet too) and the
  *  `style=` of `<html>`/`<body>`. */
 function pageCss(html: string): string {
-  const parts: string[] = [];
-  for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) parts.push(m[1]);
-  for (const m of html.matchAll(/<(?:html|body)\b[^>]*\sstyle\s*=\s*("([^"]*)"|'([^']*)')/gi)) parts.push(m[2] ?? m[3] ?? '');
-  return parts.join('\n');
+  return [styleSheets(html), rootStyles(html)].join('\n');
+}
+
+/** Every `<style>`'s text. */
+function styleSheets(html: string): string {
+  return [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)].map((m) => m[1]).join('\n');
+}
+
+/** The `style=` of `<html>`/`<body>`: it colours everything, on a kit page too. */
+function rootStyles(html: string): string {
+  return [...html.matchAll(/<(?:html|body)\b[^>]*\sstyle\s*=\s*("([^"]*)"|'([^']*)')/gi)].map((m) => m[2] ?? m[3] ?? '').join('\n');
 }
 
 /** True when the page brings its own light-only palette (see the module comment). */
@@ -89,7 +96,7 @@ export function pageOwnsPalette(html: string): boolean {
   const css = pageCss(html);
   // A kit report that draws mockups in its own stylesheet stays themed (owner, 2026-12-08: a
   // report with a dark app mockup went white under the dark app).
-  if (!namesLiteralColour(KIT_PAGE.test(html) ? themedRules(css) : css)) return false;
+  if (!namesLiteralColour(KIT_PAGE.test(html) ? `${themedRules(styleSheets(html))}\n${rootStyles(html)}` : css)) return false;
   return !declaresDark(html, css);
 }
 

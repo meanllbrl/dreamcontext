@@ -37,6 +37,7 @@ describe('pageOwnsPalette: a page is fully themed or fully its own', () => {
     expect(pageOwnsPalette(`${mock}<style>h2 { color:#111 }</style><div class="dc-doc">x</div>`)).toBe(true);
     expect(pageOwnsPalette(`${mock}<style>.dc-card, .mk { background:#fff }</style><div class="dc-doc">x</div>`)).toBe(true);
     expect(pageOwnsPalette('<style>body { background:#fafafa }</style><div class="dc-doc">x</div>')).toBe(true);
+    expect(pageOwnsPalette(`${mock}<body style="background:#fafafa"><div class="dc-doc">x</div></body>`)).toBe(true);
     // Not a kit page: its own classes are its palette, as before.
     expect(pageOwnsPalette(`${mock}<div class="mk">x</div>`)).toBe(true);
   });
