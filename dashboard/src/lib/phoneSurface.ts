@@ -340,7 +340,6 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/apps/:slug/stop',
   'GET /api/apps/:slug/status',
   'GET /api/apps/:slug/logs',
-  'GET /api/apps/:slug/icon',
   'POST /api/apps/:slug/logo',
   'POST /api/apps/:slug/logo/reset',
   'POST /api/apps/:slug/snapshot',

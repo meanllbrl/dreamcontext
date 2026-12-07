@@ -110,8 +110,6 @@
   overflow-wrap: anywhere; /* a name wraps, it is never cut */
 }
 
-
-
 .app-card__meta {
   display: flex;
   flex-wrap: wrap;
@@ -121,8 +119,6 @@
 
 .app-card__meta dt { color: var(--color-text-secondary); }
 .app-card__meta dd { color: var(--color-text); font-weight: var(--font-weight-medium); }
-
-
 
 .app-card__foot {
   display: flex;
@@ -146,7 +142,6 @@
   opacity: 0.6;
   cursor: default;
 }
-
 
 .app-card__list {
   list-style: none;
@@ -266,7 +261,6 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
-
 
 .app-card__share {
   display: flex;
@@ -504,7 +498,6 @@
 
 /* ── Store look (app-paylasim-magaza r2): one icon mask, tabs, shelves, store rows, product page ── */
 
-
 /* Tabs: the AI Team's segmented switch, with a link to install on the right. */
 .apps-tabs { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-6); flex-wrap: wrap; }
 .apps-tabs .agents-switch { display: inline-flex; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-md); background: var(--color-bg-tertiary); }
@@ -536,7 +529,6 @@
 .app-where__row dd { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; min-width: 0; }
 .app-where__path { font-family: var(--font-mono); font-size: var(--font-size-xs); overflow-wrap: anywhere; min-width: 0; }
 @media (max-width: 560px) { .app-where__row { grid-template-columns: 1fr; gap: var(--space-1); } }
-
 
 .apps-trash { margin-top: var(--space-2); }
 .apps-trash__toggle { background: none; border: 0; padding: 0; font: inherit; color: var(--color-text-secondary); cursor: pointer; }

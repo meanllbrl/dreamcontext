@@ -1076,7 +1076,7 @@ export class MacSession {
     const identity = readIdentity(this.home);
     const edge = readEdgeRecord(this.home);
     const want = !!identity && !!edge && !tunnel.readFixedRecord(this.macDir) && this.d.auth().store.wakeKeys().length > 0;
-    if (!want || !identity || !edge) { this.shutdownStandby(); return; }
+    if (!want || !identity || !edge) { void this.shutdownStandby(); return; }
     // The base record is held while the standby runs: a phone's wake then only restarts
     // cloudflared instead of waiting for a fresh record to route (66 s measured, 150-200 s seen).
     void this.leaseKeeper().setStandby?.(true).catch(() => undefined);
@@ -1090,10 +1090,11 @@ export class MacSession {
     this.standby.start();
   }
 
-  shutdownStandby(): void {
+  /** Stops the standby; resolves once the keeper let go of the base record (callers may ignore it). */
+  shutdownStandby(): Promise<void> {
     try { this.standby?.stop(); } catch { /* gone */ }
     this.standby = null;
-    if (this.keeperInst) void this.keeperInst.setStandby?.(false).catch(() => undefined);
+    return this.keeperInst?.setStandby?.(false).catch(() => undefined) ?? Promise.resolve();
   }
 
   /** The kept devices' wake keys to the edge (the whole list; an empty one clears it). */
@@ -1169,7 +1170,7 @@ export class MacSession {
           if (code !== 'banned' && code !== 'not_found') throw new MacModeError('mac_release_failed', 'The address could not be released right now.', code);
         }
       }
-      this.shutdownStandby();
+      void this.shutdownStandby();
       removeLeaseFiles(this.home);
       removeStoreFile(this.home, WAKE_NONCES_FILE);
       deleteEdgeRecord(this.home);
@@ -1399,7 +1400,8 @@ export class MacSession {
     }
     try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeAll(); } catch { /* gone */ }
     await this.releasePendingThermal();
-    this.shutdownStandby();
+    // The base record's end needs lease.json: it is deleted only after the keeper let go.
+    await this.shutdownStandby();
     let names: string[] = [];
     try { names = readdirSync(this.macDir); } catch { return; }
     const keep = new Set([IDENTITY_FILE, EDGE_FILE]);

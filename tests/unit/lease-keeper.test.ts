@@ -307,6 +307,56 @@ describe('the wake standby holds the base record (telefon-uyandirma-hiz: a wake 
   });
 });
 
+describe('the standby base, review r1 (telefon-uyandirma-hiz)', () => {
+  it('a reaped lease re-leased while only the standby holds the base keeps its 503 rule (with and without an App listener)', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setStandby(true);
+    calls = [];
+    const next = await sups[0].opts.refreshLease!();
+    expect(next).toMatchObject({ hostname: BASE });
+    expect(calls).toEqual(['lease {"base":true,"apps":[]}']);
+    expect(config()).toContain(`  - hostname: ${BASE}\n    service: http_status:503\n`);
+    // With Apps: the base rule still comes before the wildcard, so the phone address never reaches the App listener.
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    await sups[sups.length - 1].opts.refreshLease!();
+    expect(config()).toContain(`  - hostname: ${BASE}\n    service: http_status:503\n  - hostname: "*.dreamcontext.app"`);
+    await k.shutdown();
+  });
+
+  it('a standby lease that failed (no network yet) is retried until it holds, with no App host wanted', async () => {
+    let fail = true;
+    leaseAnswer = (want) => {
+      if (fail) throw new Error('fetch failed');
+      return { leaseId: 'lease00000000007', hostname: BASE, hosts: hostsFor(want), accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' };
+    };
+    const k = new LeaseKeeper(deps());
+    await k.setStandby(true);
+    expect(k.state().phase).not.toBe('up');
+    fail = false;
+    await vi.waitFor(() => expect(k.state().phase).toBe('up'));
+    expect(config()).toContain(`  - hostname: ${BASE}\n    service: http_status:503\n`);
+    await k.shutdown();
+  });
+
+  it('warm App keys give way first when the App pool refuses: the key asked for its own sake gets the slot', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1], [K1]);
+    expect(k.hosts()).toEqual([host(K1)]);
+    // The pool has room for one App host: the new share (K2) is refused while warm K1 holds the slot.
+    putAnswer = (want) => { if (want.apps.length > 1) throw new EdgeError('rate_limited', 429, 900, 'apps'); return hostsFor(want); };
+    await k.setAppHosts([K1, K2], [K1]);
+    expect(k.hosts()).toEqual([host(K2)]);
+    expect(k.refusal(K2)).toBeNull();
+    // A new key set asks for the warm keys again.
+    putAnswer = null;
+    await k.setAppHosts([K2, K1], []);
+    await vi.waitFor(() => expect(k.hosts()).toEqual([host(K2), host(K1)]));
+    await k.shutdown();
+  });
+});
+
 describe('edge answers of C1 (lane A)', () => {
   it('a base lease granted without App keys that did not fit: they count as refused and the retry adds them', async () => {
     const k = new LeaseKeeper(deps());
