@@ -114,7 +114,7 @@ export function serveStatic(
       gzipStatic(filePath, content, stat.mtimeMs).then(
         (gz) => { res.writeHead(200, gzipHeaders(headers, gz.length)); res.end(gz); },
         () => { res.writeHead(200, headers); res.end(content); },
-      );
+      ).catch(() => { if (!res.writableEnded) res.destroy(); });
       return;
     }
     const out = gzipBody(req, 200, content, headers);

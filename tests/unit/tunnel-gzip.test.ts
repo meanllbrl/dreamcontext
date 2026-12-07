@@ -72,6 +72,7 @@ describe('gzipBody', () => {
       [req('loop'), 200, BIG, h],
       [req('phone'), 200, 'x'.repeat(MIN_GZIP_BYTES - 1), h],
       [req('phone'), 304, BIG, h],
+      [req('phone'), 206, BIG, { ...h, 'Content-Range': 'bytes 0-99/5000' }],
       [req('phone'), 200, BIG, { ...h, 'Content-Type': 'image/png' }],
       [req('phone'), 200, BIG, { ...h, 'Content-Encoding': 'br' }],
     ] as const) {
@@ -133,6 +134,8 @@ describe('gzipStream (App files and App backends)', () => {
     expect(gzipStream(req('share'), 200, { 'content-type': 'text/html', 'content-encoding': 'gzip' })).toBeNull();
     expect(gzipStream(req('share'), 200, { 'content-type': 'text/html', 'content-length': '10' })).toBeNull();
     expect(gzipStream(req('share'), 204, { 'content-type': 'text/html' })).toBeNull();
+    expect(gzipStream(req('share'), 206, { 'content-type': 'text/plain', 'content-range': 'bytes 0-99/5000' })).toBeNull();
+    expect(gzipStream(req('share'), 200, { 'content-type': 'text/plain', 'content-range': 'bytes 0-99/5000' })).toBeNull();
   });
 });
 

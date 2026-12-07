@@ -490,8 +490,9 @@ const PageRouter = memo(function PageRouter({
   // default state and the navigated-to doc never opens.
   const focus = { id: nav.focusId, nonce: nav.nonce };
 
-  // Each page is its own chunk (see the lazy imports at the top): the frame waits for it, blank.
-  return <Suspense fallback={null}>{pageElement()}</Suspense>;
+  // Each page is its own chunk (see the lazy imports at the top): the frame waits for it, blank,
+  // but marked loading, so the reveal gate (revealGate.ts) keeps the window shut until it draws.
+  return <Suspense fallback={<div data-loading="" aria-busy="true" />}>{pageElement()}</Suspense>;
 
   function pageElement(): ReactNode {
     switch (nav.page) {

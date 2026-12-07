@@ -62,6 +62,12 @@ function withVary(v: string | number | readonly string[] | undefined): string {
   return [...have, 'Accept-Encoding'].join(', ');
 }
 
+/** An answer never gzipped by its status: no body (1xx, 204, 304) or a byte range (206), whose
+ *  `Content-Range` names bytes of the plain body. */
+function keepsItsBody(status: number): boolean {
+  return status < 200 || status === 204 || status === 206 || status === 304;
+}
+
 /**
  * A buffered answer, gzipped when {@link gzipWanted}, the type is text, it is big enough and it
  * is not already encoded. Returns the body and headers to send (the same objects when nothing
@@ -73,7 +79,7 @@ export function gzipBody(
   body: string | Buffer,
   headers: OutgoingHttpHeaders,
 ): { body: string | Buffer; headers: OutgoingHttpHeaders } {
-  if (status === 204 || status === 304 || status < 200) return { body, headers };
+  if (keepsItsBody(status) || headers['Content-Range'] || headers['content-range']) return { body, headers };
   const ct = headers['Content-Type'] ?? headers['content-type'];
   if (headers['Content-Encoding'] || headers['content-encoding']) return { body, headers };
   const size = typeof body === 'string' ? Buffer.byteLength(body) : body.length;
@@ -99,9 +105,9 @@ export function gzipStream(
   status: number,
   headers: OutgoingHttpHeaders,
 ): { headers: OutgoingHttpHeaders; gz: Gzip } | null {
-  if (status === 204 || status === 304 || status < 200) return null;
+  if (keepsItsBody(status)) return null;
   const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
-  if (lower['content-encoding'] || !compressibleType(lower['content-type'] as string | undefined)) return null;
+  if (lower['content-encoding'] || lower['content-range'] || !compressibleType(lower['content-type'] as string | undefined)) return null;
   const len = Number(lower['content-length']);
   if (Number.isFinite(len) && len < MIN_GZIP_BYTES) return null;
   if (!gzipWanted(req)) return null;
