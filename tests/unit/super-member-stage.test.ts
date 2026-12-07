@@ -17,7 +17,7 @@ import { REQUEST_FROM, requestTurnOf, superEventText, superLiveRequestOf, superR
 import { applyLayoutPatch } from '../../dashboard/src/components/sleepy/super/superLayout';
 import { memberHelpersOf, teamChainOf, teamRequestsOf } from '../../dashboard/src/lib/superTypes';
 import { helperMeta, helperStatusKind, shortModel } from '../../dashboard/src/components/sleepy/super/TeamHelpers';
-import { COLD_RETRY_MS, PHONE_MIRROR_WAIT_MS, coldRetryAt, coldWaiting, memberMirrorVerdict, memberPlaceholderState, memberRoutineQuestions, newRoutineCardId, phoneMemberOpen } from '../../dashboard/src/components/sleepy/super/memberStageModel';
+import { COLD_RETRY_MS, PHONE_MEMBER_RETRY_MS, PHONE_MEMBER_START_MS, PHONE_MIRROR_WAIT_MS, coldRetryAt, coldWaiting, memberMirrorVerdict, memberPlaceholderState, memberRoutineQuestions, newRoutineCardId, phoneMemberOpen } from '../../dashboard/src/components/sleepy/super/memberStageModel';
 import { heldUntilPolled } from '../../dashboard/src/components/sleepy/super/useMemberSummaries';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', '..', p), 'utf-8');
@@ -356,17 +356,40 @@ describe('observed run fixes (super-members.mjs)', () => {
     expect(css).not.toMatch(/\.super-member-project[^{]*\{[^}]*display: none/);
   });
 
-  it('the phone opens a member\'s Super conversation as its mirror, or says why it cannot', async () => {
+  it('the phone wakes a member, then opens its Super conversation as its mirror, or says why it cannot', async () => {
     const api = {} as never;
-    const seen: string[] = [];
-    const read = (st: unknown) => (async (_a: unknown, id: string) => { seen.push(id); return st; }) as never;
-    expect(await phoneMemberOpen(api, 'rota', read({ enabled: true, session: 'rota-s' }))).toEqual({ kind: 'open', session: 'rota-s' });
-    expect(seen).toEqual(['m:rota']);
-    expect(await phoneMemberOpen(api, 'rota', read('off'))).toEqual({ kind: 'refused', refusal: 'off' });
-    expect(await phoneMemberOpen(api, 'rota', read({ enabled: true, session: null }))).toEqual({ kind: 'refused', refusal: 'off' });
-    expect(await phoneMemberOpen(api, 'rota', read(null))).toEqual({ kind: 'refused', refusal: 'unreachable' });
+    const asked: string[] = [];
+    const answer = (r: unknown) => (async (_a: unknown, path: string) => { asked.push(path); if (r instanceof Error) throw r; return r; }) as never;
+    // The Mac woke it (or it was live): the mirror opens on the session the wake names.
+    expect(await phoneMemberOpen(api, 'rota', answer({ state: 'live', session: 'rota-s' }))).toEqual({ kind: 'open', session: 'rota-s' });
+    expect(asked).toEqual(['/agent/super-wake?superId=m%3Arota']);
+    // Still starting past the Mac's wait: asked again (after a pause) until it is live, and only
+    // then opened, so the mirror never meets a Super with no process (end review r1).
+    const seq = (...rs: unknown[]) => { let i = 0; const paths: string[] = []; return { paths, post: (async (_a: unknown, p: string) => { paths.push(p); return rs[Math.min(i++, rs.length - 1)]; }) as never }; };
+    const paused: number[] = [];
+    const pause = async (ms: number) => { paused.push(ms); };
+    const slow = seq({ state: 'starting', session: 'rota-s' }, { state: 'starting', session: 'rota-s' }, { state: 'live', session: 'rota-s' });
+    expect(await phoneMemberOpen(api, 'rota', slow.post, { pause })).toEqual({ kind: 'open', session: 'rota-s' });
+    expect(slow.paths).toHaveLength(3);
+    expect(paused).toEqual([PHONE_MEMBER_RETRY_MS, PHONE_MEMBER_RETRY_MS]);
+    // The owner left the member meanwhile: no more asks.
+    const left = seq({ state: 'starting', session: 'rota-s' });
+    expect(await phoneMemberOpen(api, 'rota', left.post, { pause, wanted: () => false })).toEqual({ kind: 'open', session: 'rota-s' });
+    expect(left.paths).toHaveLength(1);
+    // Past the start ceiling it opens as it stands (the read-only view stands behind the mirror).
+    let t = 0;
+    const stuck = seq({ state: 'starting', session: 'rota-s' });
+    expect(await phoneMemberOpen(api, 'rota', stuck.post, { pause: async () => { t += PHONE_MEMBER_START_MS / 2; }, now: () => t })).toEqual({ kind: 'open', session: 'rota-s' });
+    expect(stuck.paths).toHaveLength(3);
+    // No session in the answer, a refusal by its reason, an unreachable Mac.
+    expect(await phoneMemberOpen(api, 'rota', answer({ state: 'live' }))).toEqual({ kind: 'refused', refusal: 'unreachable' });
+    expect(await phoneMemberOpen(api, 'rota', answer(new RequestError('x', 409, 'member_off')))).toEqual({ kind: 'refused', refusal: 'off' });
+    expect(await phoneMemberOpen(api, 'rota', answer(new RequestError('x', 409, 'member_unapproved')))).toEqual({ kind: 'refused', refusal: 'unapproved' });
+    expect(await phoneMemberOpen(api, 'rota', answer(new RequestError('x', 404, 'unknown_member')))).toEqual({ kind: 'refused', refusal: 'missing' });
+    expect(await phoneMemberOpen(api, 'rota', answer(new RequestError('x', 503, 'start_failed')))).toEqual({ kind: 'refused', refusal: 'unreachable' });
+    expect(await phoneMemberOpen(api, 'rota', answer(new Error('offline')))).toEqual({ kind: 'refused', refusal: 'unreachable' });
     const open = surface.slice(surface.indexOf('const openMemberStage = async'), surface.indexOf('const openMemberStageRef'));
-    expect(open).toMatch(/const plan = await phoneMemberOpen\(scopedApi, slug\);/);
+    expect(open).toMatch(/const plan = await phoneMemberOpen\(scopedApi, slug, undefined, \{ wanted: \(\) => seq === openMemberSeq\.current && activeSuperIdRef\.current === sid \}\);/);
   });
 
   it('its questions are answerable there: the phone polls and answers the super it shows', () => {
@@ -476,8 +499,8 @@ describe('the phone opens a member (super-members.mjs step i)', () => {
     expect(open.indexOf("if (plan.kind === 'refused') { setMemberRefusal")).toBeLessThan(open.indexOf('openSuperOnPhone('));
   });
   it('the "taken back" cleanup spares a member mirror the phone opened (live-chats lists no member Super row)', () => {
-    const clean = surface.slice(surface.indexOf('A Super taken back ended this phone'), surface.indexOf('The member mirror\'s first attach'));
-    expect(clean).toMatch(/if \(memberMirrorsRef\.current\.has\(cid\) && live\?\.status !== 'closed'\) continue;/);
+    const clean = surface.slice(surface.indexOf('A Super mirror the Mac\'s read no longer names'), surface.indexOf('The member mirror\'s first attach'));
+    expect(clean).toMatch(/if \(memberMirrorsRef\.current\.has\(cid\)\) \{\s*if \(live\?\.status !== 'closed'\) continue;/);
     expect(clean.indexOf('memberMirrorsRef.current.has(cid)')).toBeLessThan(clean.indexOf('closeSessionById(m.id);'));
   });
   it('the mirror is kept once open; refused or never opened, it closes and the read-only view shows', () => {

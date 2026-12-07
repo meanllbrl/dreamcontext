@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { isAgentRequest } from '../desktop.js';
 import { isPhoneSocket, macPublicOrigin } from '../phone-origin.js';
-import { readSuperState, superEntry } from '../../lib/super/store.js';
+import { memberOfSuperId, readSuperState, superEntry } from '../../lib/super/store.js';
 import { wakeSuperHeadlessDetail } from '../headless-super.js';
 import type { SuperWakeOutcome } from '../../lib/super/inbox.js';
 import type { SuperId } from '../../lib/super/types.js';
@@ -13,7 +13,8 @@ import { superRemoteView } from '../../lib/super/remote-view.js';
 import { teamLiveRows } from '../../lib/super/team.js';
 import { CONTAINER_SIZES, MAX_CONTAINERS, MAX_PRESENT, PRESENT_LAYOUTS, type SuperState } from '../../lib/super/types.js';
 import type { SuperRemoteView } from '../../lib/handsfree/mac/contract.js';
-import { applyOwnerLayout, applyOwnerSeen, ownerSeenMarks, readQueueStep } from './super.js';
+import { applyOwnerLayout, applyOwnerSeen, ownerSeenMarks, readQueueStep, stopMemberSuper } from './super.js';
+import { ensureMemberSuper } from '../../lib/super/member-birth.js';
 import { padMove } from '../../lib/super/pad-move.js';
 import { PAD_ID_RE, PAD_STATUSES, type PadStatus } from '../../lib/super/types.js';
 
@@ -248,16 +249,46 @@ const PHONE_WAKE_OFF = 'The Super Agent is off for this project. Turn it on on t
  */
 export async function handleSuperWake(req: IncomingMessage, res: ServerResponse, _params: unknown, contextRoot: string): Promise<void> {
   if (!remoteOnly(req, res)) return;
+  const wakeSuper = querySuperId(req, res, contextRoot);
+  if (!wakeSuper) return;
+  const slug = memberOfSuperId(wakeSuper);
+  if (slug) { await wakeMemberForPhone(res, contextRoot, slug); return; }
   const idx = superEntry(contextRoot);
   if (!idx.session || !idx.enabled) { sendError(res, NOT_HANDED_OVER.status, 'off', PHONE_WAKE_OFF); return; }
-  const wake = wakeSuperHeadlessDetail({ contextRoot, sessionId: idx.session, member: null, cause: 'phone', vault: superVaultName(contextRoot) })
+  const a = phoneWakeAnswer(await wakeWithin({ contextRoot, sessionId: idx.session, member: null }));
+  sendJson(res, a.status, a.body);
+}
+
+/** Start one Super headless for the phone, answering by PHONE_WAKE_WAIT_MS at the latest. */
+async function wakeWithin(o: { contextRoot: string; sessionId: string; member: string | null }): Promise<SuperWakeOutcome> {
+  const wake = wakeSuperHeadlessDetail({ ...o, cause: 'phone', vault: superVaultName(o.contextRoot) })
     .catch((err: unknown): SuperWakeOutcome => { console.warn(`[super-remote] a phone wake failed: ${(err as Error)?.message ?? err}`); return 'start_failed'; });
   // A slow start is still a start: past the wait the phone hears `starting` and its mirror keeps trying.
   let timer: ReturnType<typeof setTimeout> | null = null;
   const outcome = await Promise.race([wake, new Promise<SuperWakeOutcome>((done) => { timer = setTimeout(() => done('busy'), PHONE_WAKE_WAIT_MS); })]);
   if (timer) clearTimeout(timer);
-  const a = phoneWakeAnswer(outcome);
+  return outcome;
+}
+
+/**
+ * The phone opens an AI Team member (`?superId=m:<slug>`): its Super is born if it never was, the
+ * way the Mac's own open (`POST /api/super/member`) and a Telegram message to it do, and started
+ * with no window when the Mac runs no process for it. Without this the phone's mirror of a member
+ * the Mac was not running was refused and fell back to its read-only transcript: the owner wrote
+ * and nothing woke (owner 2026-12-07). The answer carries the member's session, the mirror's id.
+ */
+async function wakeMemberForPhone(res: ServerResponse, contextRoot: string, slug: string): Promise<void> {
+  const born = await ensureMemberSuper(contextRoot, slug, undefined, { stopSuper: stopMemberSuper });
+  if (!born.ok) { sendError(res, born.status, born.error, born.message); return; }
+  const a = phoneMemberWakeAnswer(await wakeWithin({ contextRoot, sessionId: born.session, member: slug }), born.session);
   sendJson(res, a.status, a.body);
+}
+
+/** `phoneWakeAnswer` for a member: its session rides every answer that opens it; its gate is its own. Pure. */
+export function phoneMemberWakeAnswer(outcome: SuperWakeOutcome, session: string): { status: number; body: Record<string, unknown> } {
+  if (outcome === 'gate') return { status: 409, body: { error: 'member_off', message: 'This member cannot start on the Mac right now (turned off or waiting for its approval).' } };
+  const a = phoneWakeAnswer(outcome);
+  return a.status < 300 ? { status: a.status, body: { ...a.body, session } } : a;
 }
 
 /** POST /api/agent/super-stage/pad (phone agenda, direction B): the owner sets an agenda line's

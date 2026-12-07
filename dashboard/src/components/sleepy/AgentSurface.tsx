@@ -6478,13 +6478,15 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     setSuperView('super');
     setExpanded(true);
     // The tunnel (a remote screen, the phone) reads the member's stage through its own door
-    // (`GET /agent/super-stage?superId=m:<slug>`); it never births a Super. A remote computer draws
-    // that stage (`useRemoteStage` with this superId); the phone, which draws one chat and no stage,
-    // opens the member Super's conversation as its mirror (like main's Super row), where its
-    // questions are cards (`usePhoneSuperQuestions` with this superId, AC9).
+    // (`GET /agent/super-stage?superId=m:<slug>`). A remote computer draws that stage
+    // (`useRemoteStage` with this superId); the phone, which draws one chat and no stage, first asks
+    // the Mac to WAKE the member (`phoneMemberOpen`: born if it never was, started with no window
+    // when the Mac runs none, as a Telegram message to it does), then opens its Super's
+    // conversation as its mirror (like main's Super row), where its questions are cards
+    // (`usePhoneSuperQuestions` with this superId, AC9).
     if (isMacPhoneSurface()) {
       if (remoteDesktop) return;
-      const plan = await phoneMemberOpen(scopedApi, slug);
+      const plan = await phoneMemberOpen(scopedApi, slug, undefined, { wanted: () => seq === openMemberSeq.current && activeSuperIdRef.current === sid });
       if (seq !== openMemberSeq.current || activeSuperIdRef.current !== sid) return;
       if (plan.kind === 'refused') { setMemberRefusal({ slug, refusal: plan.refusal }); return; }
       // A member's LIVE Super opens as the phone's mirror tab, as main's Super row does: the owner
