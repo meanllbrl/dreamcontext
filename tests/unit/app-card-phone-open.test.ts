@@ -77,6 +77,20 @@ describe('the card on the phone (drawing C)', () => {
   });
 });
 
+describe('the App icon on the phone (telefon-uyandirma-hiz W3)', () => {
+  const row = { slug: 'yuk', hasIcon: true, iconPlaceholder: false, iconStamp: undefined };
+  it('the phone draws the real icon through the icon route, never the initials fallback', () => {
+    SURFACE.phone = true;
+    expect(card.appIconSrc(row, 'Second-brain', false)).toBe('/api/apps/yuk/icon?vault=Second-brain');
+    expect(card.appIconSrc({ ...row, hasIcon: false }, 'Second-brain', false)).toBeNull();
+  });
+  it('off the phone a surface that cannot launch still draws no icon', () => {
+    SURFACE.phone = false;
+    expect(card.appIconSrc(row, 'v', false)).toBeNull();
+    expect(card.appIconSrc(row, 'v', true)).toBe('/api/apps/yuk/icon?vault=v');
+  });
+});
+
 describe('openAppOnPhone (C5 phone route)', () => {
   it('posts to the App\'s open route and goes to the install page it answers', async () => {
     const posted: string[] = [];

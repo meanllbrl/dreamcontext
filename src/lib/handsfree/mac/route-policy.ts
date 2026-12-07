@@ -809,7 +809,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/apps/:slug/stop': deny(WINDOW),
   'GET /api/apps/:slug/status': deny(WINDOW),
   'GET /api/apps/:slug/logs': deny(SECRET),
-  'GET /api/apps/:slug/icon': deny(WINDOW),
+  'GET /api/apps/:slug/icon': allow('the raster icon of an App of a project exposed to the phone (404 otherwise), the same picture the Mac list draws; side-effect free', 'media'),
   'POST /api/apps/:slug/logo': deny(WINDOW),
   'POST /api/apps/:slug/logo/reset': deny(WINDOW),
   'POST /api/apps/:slug/snapshot': deny(DESKTOP),

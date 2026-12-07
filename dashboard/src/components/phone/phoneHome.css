@@ -180,6 +180,11 @@ body[data-phone-glass] .pg-apps .app-tile {
   border-radius: var(--radius-xl);
   background: var(--color-bg-secondary);
 }
+/* One line each at 390 px: the name and its state never wrap into the next card's rhythm. */
+body[data-phone-glass] .pg-apps .app-tile__open { width: 100%; }
+body[data-phone-glass] .pg-apps .app-tile__text { width: 100%; padding-right: 28px; }
+body[data-phone-glass] .pg-apps .app-tile__name,
+body[data-phone-glass] .pg-apps .app-tile__sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 body[data-phone-glass] .pg-app-skel {
   height: 170px;
   border-radius: var(--radius-xl);

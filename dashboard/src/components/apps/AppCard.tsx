@@ -19,6 +19,7 @@ import { WidgetSheet } from './WidgetSheet';
 import { revealPath } from '../../lib/reveal';
 import { PhoneInstallSheet } from '../phone/glass/PhoneInstallSheet';
 import { PgIcon } from '../phone/glass/icons';
+import './appTile.css';
 
 /** One app as `GET /api/apps` returns it (src/server/routes/apps.ts `publicStatus`). */
 export interface AppRow {
@@ -92,7 +93,8 @@ const STATE_TONE: Record<string, string> = {
 /** The icon URL the page may draw: a raster the app really has, never the placeholder letter. */
 export function appIconSrc(app: Pick<AppRow, 'slug' | 'hasIcon' | 'iconPlaceholder' | 'iconStamp'>, vault: string, canLaunch: boolean): string | null {
   // `r` busts the image cache when the owner's logo changes (the URL stays the same otherwise).
-  return app.hasIcon && !app.iconPlaceholder && canLaunch ? `/api/apps/${encodeURIComponent(app.slug)}/icon?vault=${encodeURIComponent(vault)}${app.iconStamp ? `&r=${app.iconStamp}` : ''}` : null;
+  // The phone (canLaunch false) draws it too: the icon route serves an exposed project's App there.
+  return app.hasIcon && !app.iconPlaceholder && (canLaunch || isMacPhoneSurface()) ? `/api/apps/${encodeURIComponent(app.slug)}/icon?vault=${encodeURIComponent(vault)}${app.iconStamp ? `&r=${app.iconStamp}` : ''}` : null;
 }
 
 function stateOf(app: AppRow): string {
