@@ -34,7 +34,7 @@ import {
 import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
-  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
+  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, OWNER_RUN_ENV, OWNER_RUN_REASON, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, ownerRunCard, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
   HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
 import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
@@ -420,7 +420,7 @@ function suiteCtxOf(cwd: string, target: string): SuiteCtx | null {
  * owner's); `--because` overrides a red once. A repo whose suite runs the built CLI must have a
  * fresh build first (5). Null = the run may start.
  */
-function suiteGate(deps: BuilderDeps, ctx: SuiteCtx, opts: HeavyOptions, command: string): number | null {
+function suiteGate(deps: BuilderDeps, ctx: SuiteCtx, opts: HeavyOptions, command: string, owner = false): number | null {
   const { record, warning } = readSuiteRecord(ctx.top, ctx.branch, ctx.target);
   if (warning) deps.printErr(`builder heavy: ${warning}`);
   if (record?.state === 'running') {
@@ -428,7 +428,7 @@ function suiteGate(deps: BuilderDeps, ctx: SuiteCtx, opts: HeavyOptions, command
     deps.printErr(record.checkId ? `  Follow it: dreamcontext builder heavy --wait ${record.checkId}` : '  Wait for it to end, then read its record.');
     return HEAVY_LOCK_BUSY_EXIT;
   }
-  if (record?.state === 'red') {
+  if (record?.state === 'red' && !owner) {
     if (opts.because === undefined || record.because) {
       deps.printErr(`builder heavy: REFUSED, ${ctx.target} is RED on this worktree and branch (${record.files.length} file(s): ${record.files.slice(0, 5).join(', ')}${record.files.length > 5 ? ', …' : ''}).${record.because ? ' This red already spent its one --because.' : ''} NOTHING ran.`);
       deps.printErr('  Fix those files, then rerun only them plus what your fix touched (the tool reads the diff):');
@@ -437,7 +437,7 @@ function suiteGate(deps: BuilderDeps, ctx: SuiteCtx, opts: HeavyOptions, command
       return HEAVY_OVER_BUDGET_EXIT;
     }
   }
-  if (record?.state === 'incomplete' && (record.ceilingStreak ?? 0) >= CEILING_STREAK_LIMIT && opts.because === undefined) {
+  if (record?.state === 'incomplete' && (record.ceilingStreak ?? 0) >= CEILING_STREAK_LIMIT && opts.because === undefined && !owner) {
     deps.printErr(`builder heavy: REFUSED, the last ${record.ceilingStreak} full runs of ${ctx.target} hit the ${HEAVY_MAX_RUN_MIN}-min ceiling. NOTHING ran. This goes to the owner (or --because "<why>").`);
     return HEAVY_OVER_BUDGET_EXIT;
   }
@@ -686,9 +686,12 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     ?? (suite.runDir !== suite.top ? `run in ${relative(suite.top, suite.runDir)}, not the repo root` : null)
     ?? (suiteScriptUnread(command, scripts) ? `its "${suiteScriptUnread(command, scripts)}" script cannot be read in ${suite.runDir}` : null);
   const recordable = suite !== null && !notWhole;
+  // The owner's own tap on a run card: the line still holds, the run limits do not (run-budget.ts ownerRunCard).
+  const owner = ownerRunCard(process.env);
+  if (owner) deps.printErr(`builder heavy: started from the owner's run card: his tap is his decision, so the run limits do not refuse it (it still waits its turn in line)`);
   if (suite && notWhole) deps.printErr(`builder heavy: not provably the whole suite (${notWhole}): it keeps no suite record, and cannot close one`);
   if (suite) {
-    const refused = suiteGate(deps, suite, opts, command);
+    const refused = suiteGate(deps, suite, opts, command, owner);
     if (refused !== null) return refused;
   }
   const kind: BudgetKind | null = !step || step.kind === 'check' ? null : step.kind;
@@ -734,7 +737,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   const over = kind && scope && !newBuild
     ? refusal(readBudget(budget), scope, kind, target, Date.now(), kind === 'browser' || kind === 'suite' ? laned?.pick : undefined, step?.target)
     : null;
-  if (over && opts.because === undefined) {
+  if (over && !owner && opts.because === undefined) {
     deps.printErr(`builder heavy: REFUSED, ${over}. NOTHING ran: the same check on the same code gives the same answer.`);
     // A fast or simple job's browser bucket and a simple job's suite do not reopen on changed code.
     const perRun = target === FAST_BROWSER_TARGET || (kind === 'suite' && laned?.pick.simple === true);
@@ -744,7 +747,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     deps.printErr(`  A flaky run (machine load, the harness) truly needs one more? builder heavy --because "<why>" -- ${shellQuote(command)}  (kept in "builder budget")`);
     return HEAVY_OVER_BUDGET_EXIT;
   }
-  if (over && kind && scope && becauseSpent(readBudget(budget), scope, target)) {
+  if (over && !owner && kind && scope && becauseSpent(readBudget(budget), scope, target)) {
     deps.printErr(`builder heavy: REFUSED, ${over}, and this run already spent its one --because on ${target}. NOTHING ran.`);
     if (kind === 'browser' && laned?.pick.lane === 'fast') {
       deps.printErr(`  This stops here: use the proof you have. ${FAST_REFUSED_NEXT}`);
@@ -788,7 +791,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   if (receiptPlan && !opts.fresh && printReceipt(deps, receiptPlan, tail)) { held.release(); return 0; }
   // Queued: another session may have started (or turned red) the same suite meanwhile.
   if (suite) {
-    const refused = suiteGate(deps, suite, opts, command);
+    const refused = suiteGate(deps, suite, opts, command, owner);
     if (refused !== null) { held.release(); return refused; }
   }
   // An agent worktree's npm deps (root, dashboard/, desktop/) match their lockfiles before the
@@ -797,12 +800,13 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   const before = receiptPlan ? receiptState(receiptPlan) : null;
   const ran = Date.now();
   const red = recordable ? readSuiteRecord(suite.top, suite.branch, suite.target).record : null;
-  const because = suite && red?.state === 'red' ? opts.because : undefined;
+  const because = suite && red?.state === 'red' ? opts.because ?? (owner ? OWNER_RUN_REASON : undefined) : undefined;
   recordLedgerStart(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran, waits, ...(because ? { because } : {}) });
   deps.printErr(`builder heavy: ${line} line (${pick.why}), waited ${Math.round((ran - started) / 1000)}s`);
   if (kind && scope) {
-    if (over) deps.printErr(`builder heavy: over the limit (${over}), run on purpose: ${opts.because}`);
-    recordStart(budget, scope, kind, target, Date.now(), over || because ? { command, reason: opts.because! } : undefined);
+    const reason = opts.because ?? OWNER_RUN_REASON;
+    if (over) deps.printErr(`builder heavy: over the limit (${over}), run on purpose: ${reason}`);
+    recordStart(budget, scope, kind, target, Date.now(), over || because ? { command, reason } : undefined);
   }
   if (because) deps.printErr(`builder heavy: a second full run on a RED record, run on purpose: ${because}`);
   // The suite's tree and its `running` record go down before it starts.
@@ -837,7 +841,10 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   // Its own process group (POSIX), so the ceiling and a signal end the check and every worker it started.
   const ownGroup = process.platform !== 'win32';
   return new Promise<number>((resolveExit) => {
-    const child = spawn(plan.file, plan.args, { cwd: deps.cwd(), stdio: ['ignore', 'pipe', 'pipe'], shell: plan.shell, windowsVerbatimArguments: plan.windowsVerbatimArguments, detached: ownGroup });
+    // The owner's flag was read above and stops here: the check itself (a suite's own `builder heavy`
+    // tests) must answer the same whoever started it.
+    const { [OWNER_RUN_ENV]: _owner, ...childEnv } = process.env;
+    const child = spawn(plan.file, plan.args, { cwd: deps.cwd(), stdio: ['ignore', 'pipe', 'pipe'], shell: plan.shell, windowsVerbatimArguments: plan.windowsVerbatimArguments, detached: ownGroup, env: childEnv });
     const killGroup = (sig: NodeJS.Signals) => {
       try {
         if (ownGroup && child.pid) process.kill(-child.pid, sig);

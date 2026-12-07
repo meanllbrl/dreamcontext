@@ -41,6 +41,9 @@ for (const key of [
   'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'DREAMCONTEXT_VIA_BRAIN_MCP', 'DREAMCONTEXT_AGENT_TOOL',
   AGENT_SELF_ENV, AGENT_CHAT_ENV, AGENT_BOARD_ENV, AGENT_SCRATCH_ENV, MEMBER_CREW_ENV, SUPER_CREW_ENV,
 ]) delete process.env[key];
+// 2c'. A suite started from the owner's chat run card carries its flag (run-budget.ts ownerRunCard):
+//     a test of builder heavy's limits would then see every call as the owner's tap. CI has none.
+delete process.env.DREAMCONTEXT_OWNER_RUN;
 // 2d. A Chat or terminal spawn hands its MCP config down as DREAMCONTEXT_MCP_CFG_<n>. A suite run from
 //     inside one inherits them, and every spawn test that expects a clean env goes red. CI has none.
 for (const key of Object.keys(process.env)) if (key.startsWith('DREAMCONTEXT_MCP_CFG_')) delete process.env[key];

@@ -31,6 +31,7 @@ import { RUN_CAP_MS, RUN_REPLAY_BYTES, type RunReport } from '../../lib/telegram
 import { scrubLoginToken } from '../../lib/telegram/format.js';
 import { RELAYED_PTY_ENV } from '../../lib/handsfree/mac/contract.js';
 import type { RunViewSpec } from '../../lib/chat-view-spec.js';
+import { OWNER_RUN_ENV } from '../../lib/run-budget.js';
 
 export type RunStarter = 'mac' | 'phone' | 'telegram';
 
@@ -175,7 +176,8 @@ export function startRun(
     pty = deps.spawner({
       command: spec.command,
       cwd,
-      env: { [RELAYED_PTY_ENV]: '1' },
+      // The owner's own tap (lib/run-budget.ts ownerRunCard): `builder heavy` never refuses it on the run limits.
+      env: { [RELAYED_PTY_ENV]: '1', [OWNER_RUN_ENV]: '1' },
     });
   } catch {
     return { refused: 'spawn_failed' };
