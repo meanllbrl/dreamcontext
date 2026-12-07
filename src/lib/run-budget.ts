@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, w
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { heavyRepoDir } from './builder-tools.js';
 import type { LanePick } from './run-lane.js';
+import { inAgentSession } from './session-id.js';
 
 /**
  * The repeat limit on the slowest proof steps, enforced by `dreamcontext builder heavy`.
@@ -627,6 +628,20 @@ export const scopeKey = (s: BudgetScope, target: string): string => `${s.branch}
  * Why this run may not start, or null. A light change has two refusals of its own: a browser
  * with nothing visible changed, and running a verify script the change wrote for itself.
  */
+/**
+ * A command the owner started with one tap on a chat run card (src/server/runs/registry.ts sets
+ * this in the card's shell). His tap is his decision: `builder heavy` runs it through the line
+ * like any check, but never refuses it on the run limits (the light-change browser rule, a spent
+ * --because, a red or ceiling suite record). An agent's own Bash keeps its session variables, which
+ * the card's shell drops (runCardEnv), so the flag is ignored there; and every owner run is said
+ * in the output and kept in "builder budget" under OWNER_RUN_REASON, never silent.
+ */
+export const OWNER_RUN_ENV = 'DREAMCONTEXT_OWNER_RUN';
+export const OWNER_RUN_REASON = "the owner's run card (his tap)";
+export function ownerRunCard(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[OWNER_RUN_ENV] === '1' && !inAgentSession(env);
+}
+
 /** Said after every fast-lane browser refusal: the way out is the Super's `--full`, never a card to the owner. */
 export const FAST_REFUSED_NEXT = 'This is the fast lane\'s limit, not the owner\'s to fix: do NOT send him a run card or a question card for it. Stop and end your turn with one line (your last reply reaches your Super): "fast lane refused <the step>; please run `super update <you> --full`". The Super switches this job to the full lane, and then the step runs.';
 

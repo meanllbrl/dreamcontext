@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { HEAVY_BUILD_FIRST_EXIT, builderHeavy, builderLane, type BuilderDeps } from '../../src/cli/commands/builder.js';
 import {
   BUDGET_BUCKET_MAX_AGE_MS, BUDGET_LIMITS, HEAVY_OVER_BUDGET_EXIT, budgetPath, classifyHeavy, directHeavy, readBudget,
-  HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, currentScope, drivesDist, heavyStep, markPhase, recordRed, staleDistFor, recordStart, refusal, shellQuote, shellSegments, type BudgetScope,
+  HARNESS_FREE_RUNS, OWNER_RUN_ENV, OWNER_RUN_REASON, VERIFY_HARNESS_EXIT, currentScope, drivesDist, heavyStep, markPhase, recordRed, staleDistFor, recordStart, refusal, shellQuote, shellSegments, type BudgetScope,
 } from '../../src/lib/run-budget.js';
 
 describe('classifyHeavy', () => {
@@ -232,6 +232,33 @@ describe('builder heavy stops a run past the limit', () => {
     const { overruns } = readBudget(budgetPath(repo));
     expect(overruns).toHaveLength(1);
     expect(overruns[0].reason).toBe('the owner asked for a clean rebuild');
+  });
+
+  it("the owner's run-card tap runs what the agent's own call is refused (no dead loop)", async () => {
+    const AGENT_VARS = ['CLAUDE_CODE_SESSION_ID', 'DREAMCONTEXT_AGENT_TOOL', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID'] as const;
+    const saved = Object.fromEntries([...AGENT_VARS, OWNER_RUN_ENV].map((k) => [k, process.env[k]]));
+    const restore = () => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
+    try {
+      markPhase(repo, 'build', 'task', Date.now());
+      expect(await heavy()).toBe(0);
+      expect(await heavy({ because: 'the owner asked for a clean rebuild' })).toBe(0);
+      expect(runs()).toBe('2');
+      // An agent's Bash keeps its session id: the flag alone changes nothing, refused as before.
+      process.env.CLAUDE_CODE_SESSION_ID = 'agent-session';
+      process.env[OWNER_RUN_ENV] = '1';
+      err.length = 0;
+      expect(await heavy({ because: 'one more try from the agent itself' })).toBe(HEAVY_OVER_BUDGET_EXIT);
+      expect(err.join('\n')).toMatch(/already spent its one --because/);
+      expect(runs()).toBe('2');
+      // The card's shell (runCardEnv drops the session vars, the registry sets the flag): it runs.
+      for (const k of AGENT_VARS) delete process.env[k];
+      err.length = 0;
+      expect(await heavy()).toBe(0);
+      expect(runs()).toBe('3');
+      expect(err.join('\n')).toMatch(/started from the owner's run card/);
+      // Never silent: the run is kept in the budget trail as the owner's.
+      expect(readBudget(budgetPath(repo)).overruns.at(-1)?.reason).toBe(OWNER_RUN_REASON);
+    } finally { restore(); }
   });
 
   it('counts per code tree (audit OR-8): a phase move is no reset, a code change runs free', async () => {

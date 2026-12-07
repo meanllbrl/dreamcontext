@@ -14,6 +14,7 @@ import {
   type RunPty, type SpawnRequest,
 } from '../../src/server/runs/registry.js';
 import { RELAYED_PTY_ENV } from '../../src/lib/handsfree/mac/contract.js';
+import { OWNER_RUN_ENV } from '../../src/lib/run-budget.js';
 import { stdoutIsOwnTerminal } from '../../src/cli/commands/handsfree-mac.js';
 
 const SID = '11111111-2222-4333-8444-555555555555';
@@ -72,7 +73,7 @@ describe('starting and attaching', () => {
     const r = startRun(SID, refOf('login'), 'telegram');
     expect('refused' in r).toBe(false);
     expect(spawned).toHaveLength(1);
-    expect(spawned[0].req).toEqual({ command: 'gh auth status', cwd: '/projects/acme/app', env: { [RELAYED_PTY_ENV]: '1' } });
+    expect(spawned[0].req).toEqual({ command: 'gh auth status', cwd: '/projects/acme/app', env: { [RELAYED_PTY_ENV]: '1', [OWNER_RUN_ENV]: '1' } });
     expect(listCards(SID)[0].run).toMatchObject({ owner: 'telegram' });
   });
 
