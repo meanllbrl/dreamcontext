@@ -137,6 +137,14 @@ describe('a Stage picture over the sheet (back closes the viewer only)', () => {
     expect(src).toContain("if (window.history.state?.phoneViewer !== mark) closeRef.current();");
     expect(src).toContain('if (window.history.state?.phoneViewer === mark) window.history.back();');
   });
+  it('every phone layer\'s entry carries the chat\'s back mark under it, so closing one never opens the chat list', () => {
+    const sheet = readFileSync(new URL('../../dashboard/src/components/sleepy/super/PhoneSheet.tsx', import.meta.url), 'utf8');
+    expect(sheet).toContain('pushState({ ...(window.history.state ?? {}), phoneSheet: mark }');
+    const chrome = readFileSync(new URL('../../dashboard/src/components/layout/WindowChrome.tsx', import.meta.url), 'utf8');
+    // The chat mark's cleanup waits while a layer carrying it is still on top.
+    expect(chrome).toContain('const layerOnTop = (s: { phoneSheet?: unknown; phoneViewer?: unknown } | null) => !!(s?.phoneSheet || s?.phoneViewer);');
+    expect(chrome).toContain('if (s?.phoneChat === mark && layerOnTop(s)) return;');
+  });
   it('Escape is caught before the sheet hears it', () => {
     expect(src).toContain("window.addEventListener('keydown', onKey, true)");
     expect(src).toContain('e.stopImmediatePropagation();');
