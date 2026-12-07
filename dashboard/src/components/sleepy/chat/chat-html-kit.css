@@ -222,6 +222,13 @@ body {
 .dc-grid--3:has(> .dc-card), .dc-grid--3:has(> .dc-option) {
   grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
 }
+/* The same floor for a cell holding a picture, a stack or a box the page drew itself (a
+   mockup, a phone, a screenshot): half of a 700px pane cut two app mockups down the middle
+   (owner screenshot 2026-12-08). Under ~730px they stack, each at the full width. */
+.dc-grid--2:has(> .dc-stack, > figure, > .dc-img, > :not([class*="dc-"])),
+.dc-grid--3:has(> .dc-stack, > figure, > .dc-img, > :not([class*="dc-"])) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+}
 
 /* The horizontally scrolling shelf — what `page`'s rail was for: six things read
    side by side instead of stacked down the screen. */
