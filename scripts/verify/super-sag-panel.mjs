@@ -206,6 +206,26 @@ async function main() {
       const hit = await page.evaluate(([x, y]) => { const d = document.elementFromPoint(x, y)?.closest('[data-testid="super-panel-divider"]'); return { div: !!d, cursor: d ? getComputedStyle(d).cursor : null }; }, [box.x + box.width / 2, box.y + box.height * f]);
       ok(`the divider takes the pointer at its ${name} (col-resize)`, hit.div && hit.cursor === 'col-resize', JSON.stringify(hit));
     }
+    // Pictures of the line lit under the pointer at its top, middle and bottom, and a drag from each, dark and light.
+    for (const theme of ['dark', 'light']) {
+      await applyTheme(page, theme);
+      for (const [name, f] of [['top', 0.03], ['middle', 0.5], ['bottom', 0.97]]) {
+        const x = box.x + box.width / 2, y = box.y + box.height * f;
+        await page.mouse.move(x, y);
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: join(OUT, `divider-${theme}-${name}-hover.png`) });
+        await page.mouse.down();
+        await page.mouse.move(x - 80, y, { steps: 6 });
+        await page.waitForTimeout(200);
+        await page.screenshot({ path: join(OUT, `divider-${theme}-${name}-drag.png`) });
+        const wd = await panelW(page);
+        ok(`${theme}: a drag from the ${name} widens the panel`, wd >= w0 + 60, `${w0} -> ${wd}`);
+        await page.mouse.up();
+        await page.locator('[data-testid="super-panel-divider"]').dblclick();
+        await page.waitForTimeout(300);
+      }
+    }
+    await applyTheme(page, 'dark');
     await page.mouse.move(box.x + box.width / 2, box.y + 200);
     await page.mouse.down();
     await page.mouse.move(box.x - 60, box.y + 200, { steps: 6 });
