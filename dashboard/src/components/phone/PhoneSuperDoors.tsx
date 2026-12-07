@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../context/I18nContext';
 import type { ApiClient } from '../../api/client';
@@ -217,20 +217,55 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, vault
         : <StageTab entries={entries} loading={stageLoading && !stage} vault={vault} onOpen={openEntry} />}
     </PhoneSheet>
     {open && typeof document !== 'undefined' && createPortal(
-      <PhonePresent
-        p={open.p}
-        vault={vault}
-        session=""
-        slide={open.slide}
-        pair={open.pair}
-        onSlide={(slide) => setOpen((o) => (o ? { ...o, slide } : o))}
-        onPair={(pair) => setOpen((o) => (o ? { ...o, pair } : o))}
-        onClose={() => setOpen(null)}
-      />,
+      <ViewerLayer onClose={() => setOpen(null)}>
+        <PhonePresent
+          p={open.p}
+          vault={vault}
+          session=""
+          slide={open.slide}
+          pair={open.pair}
+          onSlide={(slide) => setOpen((o) => (o ? { ...o, slide } : o))}
+          onPair={(pair) => setOpen((o) => (o ? { ...o, pair } : o))}
+          onClose={() => setOpen(null)}
+        />
+      </ViewerLayer>,
       document.body,
     )}
     </>
   );
+}
+
+/**
+ * The full-screen viewer over the sheet is its own layer: the phone's back gesture and Escape close
+ * the viewer alone and leave him on the sheet; a second back closes the sheet. Its history entry
+ * carries the sheet's state under it, so the sheet still finds its own mark there and stays open.
+ * Closed any other way (✕, a swipe), the entry is unwound.
+ */
+function ViewerLayer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const mark = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    // A tick late, as the sheet does: an effect run twice in development must not push and unwind in a race.
+    const pushed = setTimeout(() => window.history.pushState({ ...(window.history.state ?? {}), phoneViewer: mark }, ''), 0);
+    const onPop = () => { if (window.history.state?.phoneViewer !== mark) closeRef.current(); };
+    // Capture on window: runs before the sheet's own Escape listener on the document, and stops it.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeRef.current();
+    };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      clearTimeout(pushed);
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('keydown', onKey, true);
+      if (window.history.state?.phoneViewer === mark) window.history.back();
+    };
+  }, []);
+  return <>{children}</>;
 }
 
 function AgendaTab({ input, onPadStatus, onWriteAbout, onThread, threadRowKey }: {

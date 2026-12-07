@@ -6,6 +6,7 @@
  * status for the phone.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
   useI18n: () => ({ locale: 'en', setLocale: () => {}, t: (key: string) => key }),
@@ -123,5 +124,21 @@ describe('the header button and the pane (one channel)', () => {
     off();
     Info.publishSuperDoor('s3', 1);
     expect(heard.length).toBe(5);
+  });
+});
+
+describe('a Stage picture over the sheet (back closes the viewer only)', () => {
+  const src = readFileSync(new URL('../../dashboard/src/components/phone/PhoneSuperDoors.tsx', import.meta.url), 'utf8');
+  it('the viewer is its own layer, wrapped around PhonePresent', () => {
+    expect(src).toMatch(/<ViewerLayer onClose=\{\(\) => setOpen\(null\)\}>\s*<PhonePresent/);
+  });
+  it('its history entry keeps the sheet\'s mark under it, so one back leaves the sheet open', () => {
+    expect(src).toContain('pushState({ ...(window.history.state ?? {}), phoneViewer: mark }');
+    expect(src).toContain("if (window.history.state?.phoneViewer !== mark) closeRef.current();");
+    expect(src).toContain('if (window.history.state?.phoneViewer === mark) window.history.back();');
+  });
+  it('Escape is caught before the sheet hears it', () => {
+    expect(src).toContain("window.addEventListener('keydown', onKey, true)");
+    expect(src).toContain('e.stopImmediatePropagation();');
   });
 });
