@@ -339,6 +339,31 @@ describe('the standby base, review r1 (telefon-uyandirma-hiz)', () => {
     await k.shutdown();
   });
 
+  it('warm keys give way no more than the refused growth needs: 3 live warm + 1 new owner key leaves 2 warm + the owner key', async () => {
+    const W = ['aaaa2345', 'bbbb2345', 'cccc2345'];
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts(W, W);
+    expect(k.hosts()).toEqual(W.map(host));
+    // The pool holds the slug's current count: any growth is refused, keeping or shrinking is not.
+    putAnswer = (want) => { if (want.apps.length > 3) throw new EdgeError('rate_limited', 429, 900, 'apps'); return hostsFor(want); };
+    await k.setAppHosts([K1, ...W], W);
+    // The lowest-priority warm key (last in cut order) gave way; the other two stay live.
+    expect(k.hosts()).toEqual([host(K1), host(W[0]), host(W[1])]);
+    expect(k.refusal(K1)).toBeNull();
+    await k.shutdown();
+  });
+
+  it('a refusal caused only by a new warm key keeps every live warm host', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1], [K1]);
+    putAnswer = (want) => { if (want.apps.length > 1) throw new EdgeError('edge_full', 409, undefined, 'apps'); return hostsFor(want); };
+    await k.setAppHosts([K1, K2], [K1, K2]);
+    expect(k.hosts()).toEqual([host(K1)]);
+    await k.shutdown();
+  });
+
   it('warm App keys give way first when the App pool refuses: the key asked for its own sake gets the slot', async () => {
     const k = new LeaseKeeper(deps());
     await k.setAppListener(listener());

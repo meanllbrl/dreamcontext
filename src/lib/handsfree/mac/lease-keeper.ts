@@ -147,8 +147,9 @@ export class LeaseKeeper {
   private apps: string[] = [];
   /** App keys kept live only ahead of need (`warm`): the first to give way when the App pool refuses. */
   private optional = new Set<string>();
-  /** The App pool refused while warm keys were asked: they are left out until the key set changes. */
-  private optionalShed = false;
+  /** Warm keys left out after an App pool refusal, no more than the refused growth needed; asked
+   *  again when the key set changes. */
+  private shed = new Set<string>();
   private listener: AppListenerLink | null = null;
   private appNonce: string | null = null;
   private lease: LeaseRecord | null = null;
@@ -258,17 +259,17 @@ export class LeaseKeeper {
    */
   async setAppHosts(keys: readonly string[], optional: readonly string[] = []): Promise<void> {
     const next = [...new Set(keys)];
+    if (!next.every((k) => typeof k === 'string' && APP_KEY_RE.test(k))) throw new TypeError('setAppHosts: bad App key');
+    if (next.length > LIMITS.appHostsPerSlug) throw new RangeError(`setAppHosts: at most ${LIMITS.appHostsPerSlug} App hosts`);
     const opt = new Set(optional.filter((k) => next.includes(k)));
     const optChanged = opt.size !== this.optional.size || [...opt].some((k) => !this.optional.has(k));
     if (optChanged) {
-      // A key that is now asked for its own sake was maybe refused only as a warm one: ask again.
-      for (const k of this.optional) if (!opt.has(k)) this.refused.delete(k);
+      // A key that is now asked for its own sake was maybe refused or shed only as a warm one: ask again.
+      for (const k of this.optional) if (!opt.has(k)) { this.refused.delete(k); this.shed.delete(k); }
       this.optional = opt;
     }
-    if (!next.every((k) => typeof k === 'string' && APP_KEY_RE.test(k))) throw new TypeError('setAppHosts: bad App key');
-    if (next.length > LIMITS.appHostsPerSlug) throw new RangeError(`setAppHosts: at most ${LIMITS.appHostsPerSlug} App hosts`);
     if (sameSet(next, this.apps) && !optChanged) return;
-    if (!sameSet(next, this.apps)) this.optionalShed = false;
+    if (!sameSet(next, this.apps)) this.shed.clear();
     this.apps = next;
     this.emitReasons();
     if (this.closed) return;
@@ -411,7 +412,7 @@ export class LeaseKeeper {
 
   /** What should be live: App hosts only while their listener is known and the edge has them. */
   private desired(): { base: boolean; apps: string[] } {
-    const apps = this.listener && !this.edgeLacksAppHosts ? this.apps.filter((k) => !(this.optionalShed && this.optional.has(k))) : [];
+    const apps = this.listener && !this.edgeLacksAppHosts ? this.apps.filter((k) => !this.shed.has(k)) : [];
     return { base: !!this.hf || this.standby, apps };
   }
 
@@ -466,12 +467,25 @@ export class LeaseKeeper {
     }
   }
 
-  /** True (and warm keys shed) when an App pool refusal met a request that held warm keys. */
-  private shedOptional(e: unknown, d: { apps: string[] }): boolean {
-    if (this.optionalShed || !(e instanceof EdgeError) || e.pool !== 'apps' || !appPoolRefusal(e)) return false;
-    if (!d.apps.some((k) => this.optional.has(k))) return false;
-    this.optionalShed = true;
-    console.warn('[lease-keeper] the App pool is short: warm App hosts give way');
+  /**
+   * An App pool refusal met a request holding warm keys: shed no more of them than the refused growth
+   * needs (the edge never refuses keeping or shrinking the App count). Warm keys not live yet go
+   * first; then, only while the keys asked for their own sake would still grow the count past the
+   * App hosts live now (`room`), the lowest-priority live warm keys, one for one. True when a key was
+   * newly shed (the caller asks again), false when there is nothing left to give.
+   */
+  private shedOptional(e: unknown, d: { apps: string[] }, liveKeys: readonly string[], room: number): boolean {
+    if (!(e instanceof EdgeError) || e.pool !== 'apps' || !appPoolRefusal(e)) return false;
+    const required = d.apps.filter((k) => !this.optional.has(k));
+    const warm = d.apps.filter((k) => this.optional.has(k)); // priority order: this.apps is in cut order
+    const warmLive = warm.filter((k) => liveKeys.includes(k));
+    const give = new Set(warm.filter((k) => !liveKeys.includes(k)));
+    const over = required.length + warmLive.length - room;
+    if (over > 0) for (const k of [...warmLive].reverse().slice(0, over)) give.add(k);
+    const fresh = [...give].filter((k) => !this.shed.has(k));
+    if (!fresh.length) return false;
+    for (const k of fresh) this.shed.add(k);
+    console.warn(`[lease-keeper] the App pool is short: ${fresh.length} warm App host(s) give way`);
     return true;
   }
 
@@ -486,7 +500,12 @@ export class LeaseKeeper {
     try {
       lt = await acquire(d.base);
     } catch (e) {
-      if (this.shedOptional(e, d)) { this.phase = 'off'; await this.openLease(this.desired(), addr); return; }
+      if (this.shedOptional(e, d, [], 0)) {
+        this.phase = 'off';
+        const nd = this.desired();
+        if (nd.base || nd.apps.length) await this.openLease(nd, addr);
+        return;
+      }
       // The base pool is full: App hosts are leased without it (hands-free falls back to quick).
       const refusal = appPoolRefusal(e);
       if (refusal) for (const k of d.apps) this.refused.set(k, refusal);
@@ -561,7 +580,15 @@ export class LeaseKeeper {
       const poolRefusal = e instanceof EdgeError && !!e.pool && (e.code === 'edge_full' || e.code === 'rate_limited');
       if (!poolRefusal) throw e;
       // Warm keys give way first: the keys asked for their own sake are asked again without them.
-      if (this.shedOptional(e, d)) { await this.reconcileHosts(this.desired(), addr); return; }
+      const liveKeys = d.apps.filter((k) => lease.hosts.includes(appHostname(addr.edge.slug, k)));
+      const room = lease.hosts.filter((h) => h !== addr.edge.hostname).length;
+      if (this.shedOptional(e, d, liveKeys, room)) {
+        const nd = this.desired();
+        // `{base: false, apps: []}` is a 400 at the edge: nothing left to hold ends the lease.
+        if (!nd.base && nd.apps.length === 0) { await this.endLease('not_wanted'); return; }
+        await this.reconcileHosts(nd, addr);
+        return;
+      }
       const keptApps = d.apps.filter((k) => lease.hosts.includes(appHostname(addr.edge.slug, k)));
       if (e.pool === 'base') this.baseError = e;
       this.lastError = e;
