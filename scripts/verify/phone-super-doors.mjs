@@ -1,23 +1,22 @@
 #!/usr/bin/env node
 /**
- * The phone Super chat's Agenda and Stage (direction B, owner 2026-12-05), driven through the
+ * The phone Super chat's Agenda and Stage (direction A, owner 2026-12-07), driven through the
  * phone-super-doors harness (Vite dev, real CSS, the phone glass face) at 390x844, dark and light.
  *
  *   node scripts/verify/phone-super-doors.mjs [outDir]
  *
- * Shots per theme: 1 the chat with the two pills, 2 the Agenda with two lines chipped in the
- * composer, 3 the chat right after Send, 4 a stage item (the picture set) full screen, 5 the
- * Stage page.
- * CHECKS: two pills under the header, each >= 44 px to the thumb, Agenda counts 2 waiting; the
- * Agenda page covers the chat and the composer stays drawn and on top at the bottom; two comment
- * icons stage two About chips; a status set from the circle posts { id, status }; Send closes
- * the page, the sent message carries both About headers and is in view; the Stage page lists the
- * set, the page, the PDF and the Mac-only browser (not openable); the set opens full screen with
- * "1 of 5"; the back arrow returns to the chat; no horizontal overflow; no console error.
+ * Shots per theme: 1 the chat (closed), 2 the sheet on the Agenda, 3 a row tapped (the circle's
+ * menu), 4 the line as an About chip in the composer, 5 the sheet on the Stage, 6 a stage item
+ * full screen.
+ * CHECKS: no pills under the header; the Agenda button sits in the header row, 44 px, counting 2
+ * waiting; the sheet opens on the Agenda; the status menu is drawn over the sheet and posts
+ * { id, status }; the comment icon stages an About chip and the sheet goes; the Stage tab lists
+ * the set, the page, the PDF and the Mac-only browser (not openable); the set opens full screen
+ * with "1 of 5"; the close returns to the chat; no horizontal overflow; no console error.
  * Exit 0 iff every check passed.
  *
- * HONEST LIMIT: a harness of the real components wired as ChatPane wires them, not the full
- * app over a phone socket; Chromium, not an iPhone's touch.
+ * HONEST LIMIT: a harness of the real components wired as AgentSurface and ChatPane wire them,
+ * not the full app over a phone socket; Chromium, not an iPhone's touch.
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -85,88 +84,73 @@ try {
       return route.fulfill({ status: 200, contentType: 'image/png', body });
     });
     await page.goto(`${base}?theme=${theme}`);
-    await page.waitForSelector('[data-testid="phone-super-pills"]');
+    await page.waitForSelector('[data-testid="phone-super-door"]');
     await sleep(400);
     const shot = (n, name) => page.screenshot({ path: join(OUT, `result-${n}-${theme}-${name}.png`) });
 
-    // 1 · the chat with the two pills
+    // 1 · the chat: no pills, the Agenda button in the header with the count
     const head = await page.locator('[data-testid="pg-nav-header"]').first().boundingBox();
-    const ag = await page.locator('[data-testid="phone-agenda-pill"]').boundingBox();
-    const st = await page.locator('[data-testid="phone-stage-pill"]').boundingBox();
-    check(theme, 'pills sit under the header', ag && head && ag.y >= head.y + head.height - 16 && Math.abs(ag.y - st.y) < 1, JSON.stringify({ head, ag }));
-    const hit = await page.evaluate(() => [...document.querySelectorAll('.pg-super-pill')].map((b) => {
-      const r = b.getBoundingClientRect();
-      const after = getComputedStyle(b, '::after');
-      return r.height + (parseFloat(after.top) < 0 ? -2 * parseFloat(after.top) : 0);
-    }));
-    check(theme, 'each pill is >= 44 px to the thumb', hit.every((h) => h >= 44), hit.join(','));
-    check(theme, 'Agenda pill counts 2 waiting', (await page.locator('[data-testid="phone-agenda-pill"] .pg-super-pill-n').textContent())?.trim() === '2');
+    const door = await page.locator('[data-testid="phone-super-door"]').boundingBox();
+    check(theme, 'no pills under the header', (await page.locator('.pg-super-pills, [data-testid="phone-super-pills"]').count()) === 0);
+    check(theme, 'the Agenda button sits in the header row', door && head && door.y >= head.y - 1 && door.y + door.height <= head.y + head.height + 1, JSON.stringify({ head, door }));
+    check(theme, 'the button is 44 px to the thumb', door && door.width >= 44 && door.height >= 44, JSON.stringify(door));
+    check(theme, 'the button counts 2 waiting', (await page.locator('[data-testid="phone-super-door-n"]').textContent())?.trim() === '2');
     check(theme, 'no horizontal overflow (chat)', await noOverflow(page));
-    await shot(1, 'chat-pills');
+    await shot(1, 'chat-closed');
 
-    // 2 · the Agenda, two lines chipped in the composer
-    await page.click('[data-testid="phone-agenda-pill"]');
-    await page.waitForSelector('[data-testid="phone-agenda-page"]');
-    await sleep(350);
-    const cmp = await page.locator('.chat-cmp').boundingBox();
-    const onTop = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.chat-cmp'), { x: cmp.x + cmp.width / 2, y: cmp.y + cmp.height / 2 });
-    check(theme, 'composer stays drawn and on top in the Agenda', onTop && cmp.y + cmp.height <= 844 + 1, JSON.stringify(cmp));
-    const asks = page.locator('[data-testid="phone-agenda-page"] [data-testid="super-agenda-about"]');
-    const nAsk = await asks.count();
-    check(theme, 'each line has a comment icon', nAsk >= 2, String(nAsk));
-    await asks.nth(0).click();
-    await asks.nth(1).click();
-    await sleep(200);
-    const chips = await page.evaluate(() => document.querySelectorAll('.chat-cmp .chat-cmp-hl-ref, .chat-cmp [data-kind="about"]').length);
-    check(theme, 'two About chips in the composer', chips >= 2, String(chips));
-    // a status from the circle
-    const circle = page.locator('[data-testid="phone-agenda-page"] [data-testid="super-agenda-status"]').first();
-    if (await circle.count()) {
-      await circle.click();
-      await sleep(200);
-      const item = page.locator('[role="menuitemradio"], [role="menuitem"]').filter({ hasText: /In progress/i }).first();
-      if (await item.count()) { await item.click(); await sleep(200); }
-      await page.keyboard.press('Escape').catch(() => {});
-    }
+    // 2 · the sheet opens on the Agenda
+    await page.click('[data-testid="phone-super-door"]');
+    await page.waitForSelector('[data-testid="phone-super-sheet"] [data-testid="phone-agenda"]');
+    await sleep(450);
+    check(theme, 'the sheet opens on the Agenda tab', (await page.locator('[data-testid="phone-super-tab-agenda"]').getAttribute('aria-selected')) === 'true');
+    check(theme, 'no horizontal overflow (agenda)', await noOverflow(page));
+    await shot(2, 'sheet-agenda');
+
+    // 3 · a row tapped: the circle's menu
+    await page.locator('[data-testid="phone-super-sheet"] [data-testid="super-agenda-status"]').nth(1).click();
+    await page.waitForSelector('[data-testid="super-agenda-status-menu"]');
+    await sleep(250);
+    const menuOnTop = await page.evaluate(() => {
+      const m = document.querySelector('[data-testid="super-agenda-status-menu"]');
+      if (!m) return false;
+      const r = m.getBoundingClientRect();
+      return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-testid="super-agenda-status-menu"]');
+    });
+    check(theme, 'the status menu is drawn over the sheet', menuOnTop);
+    await shot(3, 'row-tapped');
+    const item = page.locator('[data-testid="super-agenda-status-menu"] [role="menuitemradio"], [data-testid="super-agenda-status-menu"] [role="menuitem"]').filter({ hasText: /In progress/i }).first();
+    if (await item.count()) { await item.click(); await sleep(200); } else await page.keyboard.press('Escape');
     const pad = await page.evaluate(() => window.__pad);
     check(theme, 'the circle posts { id, status }', pad.length >= 1 && typeof pad[0].id === 'string' && typeof pad[0].status === 'string', JSON.stringify(pad));
-    // Into the text after the chips (a tap on a chip opens its card instead).
-    await page.locator('.chat-cmp textarea').first().focus();
-    await page.keyboard.press('End');
-    await page.keyboard.type('İkisini de bugün bitirelim');
-    await sleep(150);
-    check(theme, 'no horizontal overflow (agenda)', await noOverflow(page));
-    await shot(2, 'agenda-two-chips');
 
-    // 3 · Send closes the Agenda; the message is in the chat
-    await page.locator('.chat-cmp-send').click();
-    await sleep(400);
-    check(theme, 'Send closed the Agenda page', (await page.locator('[data-testid="phone-agenda-page"]').count()) === 0);
-    const sent = await page.evaluate(() => window.__sent);
-    check(theme, 'the message carries both About headers', sent.length === 1 && (sent[0].match(/\[About agenda line/g) ?? []).length === 2, JSON.stringify(sent));
-    const bubble = await page.locator('[data-testid="sent-bubble"]').last().boundingBox();
-    check(theme, 'the sent message is in view', bubble && bubble.y > 0 && bubble.y + bubble.height < 844);
-    await shot(3, 'chat-after-send');
+    // 4 · the comment icon: an About chip in the composer, the sheet slides away
+    await page.locator('[data-testid="phone-super-sheet"] [data-testid="super-agenda-about"]').nth(1).click();
+    await page.waitForSelector('[data-testid="phone-super-sheet"]', { state: 'detached' });
+    await sleep(250);
+    const chips = await page.evaluate(() => document.querySelectorAll('.chat-cmp .chat-cmp-hl-ref, .chat-cmp [data-kind="about"]').length);
+    check(theme, 'the line is an About chip in the composer', chips >= 1, String(chips));
+    await shot(4, 'composer-about');
 
-    // 4/5 · the Stage page and a stage item full screen
-    await page.click('[data-testid="phone-stage-pill"]');
-    await page.waitForSelector('[data-testid="phone-stage-page"]');
-    await sleep(400);
+    // 5 · the Stage tab and a stage item full screen
+    await page.click('[data-testid="phone-super-door"]');
+    await page.waitForSelector('[data-testid="phone-super-sheet"]');
+    await page.click('[data-testid="phone-super-tab-stage"]');
+    await page.waitForSelector('[data-testid="phone-stage"]');
+    await sleep(350);
     const rows = await page.locator('[data-testid="phone-stage-row"]').evaluateAll((els) => els.map((e) => ({ what: e.getAttribute('data-what'), disabled: e.disabled })));
     check(theme, 'Stage lists the set, the page, the PDF and the Mac-only browser', JSON.stringify(rows.map((r) => r.what)) === JSON.stringify(['pictures', 'page', 'pdf', 'mac']), JSON.stringify(rows));
     check(theme, 'the Mac-only card does not open', rows.find((r) => r.what === 'mac')?.disabled === true);
-    await sleep(300);
-    await shot(5, 'stage-page');
+    await shot(5, 'sheet-stage');
     await page.locator('[data-testid="phone-stage-row"][data-what="pictures"]').click();
     await page.waitForSelector('[data-testid="phone-present"]');
     await sleep(700);
     check(theme, 'the set opens full screen, 1 of 5', /1\D+5/.test((await page.locator('[data-testid="phone-present-count"]').textContent()) ?? ''));
-    await shot(4, 'stage-item-fullscreen');
+    await shot(6, 'stage-item-fullscreen');
     await page.click('[data-testid="present-close"]');
     await sleep(200);
-    await page.click('[data-testid="phone-stage-page-back"]');
-    await sleep(200);
-    check(theme, 'back returns to the chat', (await page.locator('[data-testid="phone-stage-page"]').count()) === 0 && (await page.locator('[data-testid="phone-super-pills"]').count()) === 1);
+    await page.click('[data-testid="phone-super-sheet-close"]');
+    await page.waitForSelector('[data-testid="phone-super-sheet"]', { state: 'detached' });
+    check(theme, 'the close returns to the chat', (await page.locator('[data-testid="phone-super-door"]').count()) === 1);
     check(theme, 'no console error', errors.length === 0, errors.slice(0, 3).join(' | '));
     await page.close();
   }

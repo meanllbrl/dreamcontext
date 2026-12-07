@@ -17,7 +17,7 @@ import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
-import { PhoneChatInfo, openComposerModel, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
+import { PhoneChatInfo, openComposerModel, publishSuperDoor, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
 import { dayKeyOf, phoneDayLabel } from '../phone/phoneDays';
 import type { ChatMode } from '../../lib/chatModes';
@@ -126,7 +126,7 @@ import type {
 } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
-import { PhoneSuperAgendaPage, PhoneSuperPills, PhoneSuperStagePage, agendaWaiting, postPhonePadStatus, stageCount, stageEntries, useComposerInset } from '../phone/PhoneSuperDoors';
+import { PhoneSuperSheet, agendaWaiting, postPhonePadStatus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
 import { fetchRemoteStage } from './super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from './super/superHandover';
 import type { ThreadPress } from './super/SuperAgenda';
@@ -2215,17 +2215,15 @@ export function ChatPane({
   const [phoneInfo, setPhoneInfo] = useState<PhoneChatIdentity | null>(null);
   usePhonePaneEvent('find', session.id, () => setFindSignal((n) => n + 1));
   usePhonePaneEvent('info', session.id, (who) => setPhoneInfo(who ?? { title: '', avatar: 'chat', initial: '' }));
-  // The Super's Agenda and Stage on the phone (direction B, owner 2026-12-05): two pills under
-  // the header, each a full page. The Agenda keeps this pane's composer at the bottom: a line's
-  // comment icon adds it as an About chip, several per message, and Send closes the page.
+  // The Super's Agenda and Stage on the phone (direction A, owner 2026-12-07): one Agenda button in
+  // the glass header (AgentSurface draws it from what this pane publishes) opens one bottom sheet,
+  // Agenda | Stage. A line's comment icon puts it in this pane's composer as an About chip and the
+  // sheet slides away, so he writes at once.
   const phoneSuper = glass && isPhone && session.superMirror;
   const phoneSuperId: SuperId = superMember ? `${MEMBER_SUPER_PREFIX}${superMember}` as SuperId : 'main';
-  const [phonePage, setPhonePage] = useState<'agenda' | 'stage' | null>(null);
+  const [phonePage, setPhonePage] = useState<SuperSheetTab | null>(null);
   const [phoneDigest, setPhoneDigest] = useState<SuperDigestWire | null>(null);
   const [phoneStage, setPhoneStage] = useState<{ view: SuperStateView | null; loading: boolean }>({ view: null, loading: false });
-  const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);
-  // Stable: a new ref function each render would call it twice per commit and render the pane twice.
-  const paneRefCb = useCallback((el: HTMLDivElement | null) => { paneRef.current = el; setPaneEl(el); }, []);
   useEffect(() => (phoneSuper ? session.onSuperDigest(setPhoneDigest) : undefined), [phoneSuper, session]);
   // The stage is read when the digest moves (a new presentation re-keys it) and when the page opens.
   useEffect(() => {
@@ -2236,21 +2234,22 @@ export function ChatPane({
     return () => { live = false; };
   }, [phoneSuper, api, phoneSuperId, phoneDigest?.key, phonePage === 'stage']);
   useEffect(() => { if (!phoneSuper) setPhonePage(null); }, [phoneSuper]);
-  useComposerInset(paneEl, phonePage === 'agenda');
   const phoneWaiting = useMemo(() => agendaWaiting(phoneDigest, t('super.centre.name')), [phoneDigest, t]);
-  const phoneStageN = useMemo(() => stageCount(stageEntries(phoneStage.view)), [phoneStage.view]);
+  // The header's button reads this; a pane that is not a Super on the phone withdraws it.
+  useEffect(() => { publishSuperDoor(session.id, phoneSuper ? phoneWaiting : null); }, [session.id, phoneSuper, phoneWaiting]);
+  useEffect(() => () => publishSuperDoor(session.id, null), [session.id]);
+  usePhonePaneEvent('super', session.id, () => { if (phoneSuper) setPhonePage('agenda'); });
   const phoneWriteAbout = useCallback((row: AgendaRow) => {
     const text = agendaAboutBlock(row);
     const into = session.scratchId || session.claudeId;
     if (!into || !text) return;
     insertRef(into, { id: nextAttachmentId(), kind: 'about', name: agendaRefName(row, { about: t('super.agenda.about'), question: t('super.agenda.aboutQuestion'), superQuestion: t('super.agenda.aboutSuperQuestion'), aQuestion: t('super.agenda.aboutAQuestion'), unanswered: t('super.agenda.aboutUnanswered') }), text });
+    requestAnimationFrame(() => session.focus());
   }, [session, t]);
   const phoneThread = useCallback((p: ThreadPress): boolean => {
     if (!session.claudeId) return false;
     const about = agendaAboutBlock(p.row);
-    const on = pressThread(session.claudeId, { rowKey: p.rowKey, key: p.key, ...(p.focusItem ? { focusItem: p.focusItem } : {}), ...(about ? { about } : {}) }) === 'on';
-    setPhonePage(null);
-    return on;
+    return pressThread(session.claudeId, { rowKey: p.rowKey, key: p.key, ...(p.focusItem ? { focusItem: p.focusItem } : {}), ...(about ? { about } : {}) }) === 'on';
   }, [session]);
   const showItemInThread = useCallback((itemId: string) => {
     const row = scrollRef.current?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
@@ -3373,10 +3372,7 @@ export function ChatPane({
   const inAppFrame = useEmbed();
   return (
     <AppChatContext.Provider value={!!session.appChat || !!inAppFrame}>
-    <div className="chat-pane" ref={paneRefCb} data-status={session.status} data-phone-page={phoneSuper && phonePage ? phonePage : undefined}>
-      {phoneSuper && (
-        <PhoneSuperPills waiting={phoneWaiting} stage={phoneStageN} onAgenda={() => setPhonePage('agenda')} onStage={() => setPhonePage('stage')} />
-      )}
+    <div className="chat-pane" ref={paneRef} data-status={session.status}>
       {!bare && (
         <ChatLiveRail
           session={session}
@@ -3777,8 +3773,6 @@ export function ChatPane({
           folded={isPhone && composerFolded}
           onFieldTap={isPhone ? goToLatest : undefined}
           onQueued={onQueued}
-          // The Agenda page closes on Send: he lands in the chat with his message in view.
-          onSent={phonePage === 'agenda' ? () => { setPhonePage(null); goToLatest(); } : undefined}
           model={model}
           effort={effort}
           modelConfig={modelConfig}
@@ -3891,18 +3885,20 @@ export function ChatPane({
         />
       )}
       {pdf && <PdfViewer path={pdf.path} label={pdf.label} onClose={() => setPdf(null)} />}
-      {phoneSuper && phonePage === 'agenda' && (
-        <PhoneSuperAgendaPage
+      {phoneSuper && phonePage && (
+        <PhoneSuperSheet
+          tab={phonePage}
+          onTab={setPhonePage}
           digest={phoneDigest}
-          onBack={() => setPhonePage(null)}
+          stage={phoneStage.view}
+          stageLoading={phoneStage.loading}
+          vault={vault}
+          onClose={() => setPhonePage(null)}
           onPadStatus={(id, status) => postPhonePadStatus(api, id, status, phoneSuperId)}
           onWriteAbout={phoneWriteAbout}
           onThread={phoneThread}
           threadRowKey={threadFilter?.rowKey ?? null}
         />
-      )}
-      {phoneSuper && phonePage === 'stage' && (
-        <PhoneSuperStagePage stage={phoneStage.view} loading={phoneStage.loading} vault={vault} onBack={() => setPhonePage(null)} />
       )}
       {boardFull && <BoardFullscreen path={boardFull} onClose={() => setBoardFull(null)} />}
     </div>

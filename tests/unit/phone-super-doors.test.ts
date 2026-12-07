@@ -1,8 +1,9 @@
 /**
- * The phone Super chat's Agenda and Stage (direction B, owner 2026-12-05): the Stage page's rows
+ * The phone Super chat's Agenda and Stage (direction A, owner 2026-12-07): the Stage tab's rows
  * from the remote view (a set of pictures is one row, newest first; a page, a PDF and an https
- * link open; the Mac's live browser is listed as the Mac's and not counted), the edge swipe back,
- * the Agenda pill's waiting count, and the digest keeping a line's status for the phone.
+ * link open; the Mac's live browser is listed as the Mac's and not counted), the header button's
+ * waiting count and its channel from the pane to the header, and the digest keeping a line's
+ * status for the phone.
  */
 import { describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +15,7 @@ vi.mock('../../dashboard/src/components/appLink/DocumentReader.js', () => ({ Doc
 
 const D = await import('../../dashboard/src/components/phone/PhoneSuperDoors.js');
 const { readSuperDigest } = await import('../../dashboard/src/lib/superTypes.js');
+const Info = await import('../../dashboard/src/components/phone/PhoneChatInfo.js');
 
 const c = (id: string, kind: string, ref: string, title?: string) => ({ id, kind, ref, shape: 'square', place: 'float', ...(title ? { title } : {}) });
 
@@ -73,15 +75,6 @@ describe('stageEntries', () => {
   });
 });
 
-describe('edgeBack', () => {
-  it('is a rightward swipe that starts at the left edge', () => {
-    expect(D.edgeBack(10, 120, 10)).toBe(true);
-    expect(D.edgeBack(60, 120, 10)).toBe(false);
-    expect(D.edgeBack(10, 50, 0)).toBe(false);
-    expect(D.edgeBack(10, 100, 120)).toBe(false);
-  });
-});
-
 describe('the Agenda on the phone', () => {
   const digest = readSuperDigest({
     key: 'k', ownerBatches: [], names: {}, waiting: [],
@@ -92,7 +85,7 @@ describe('the Agenda on the phone', () => {
     ],
   });
 
-  it('the pill counts what waits on him', () => {
+  it('the header button counts what waits on him', () => {
     expect(D.agendaWaiting(digest, 'Super Agent')).toBe(2);
     expect(D.agendaWaiting(null, 'Super Agent')).toBe(0);
   });
@@ -107,5 +100,28 @@ describe('the Agenda on the phone', () => {
     expect(post).toHaveBeenCalledWith('/agent/super-stage/pad', { id: 'n3', status: 'done' });
     await D.postPhonePadStatus({ post } as never, 'n3', 'done', 'm:doctor');
     expect(post).toHaveBeenLastCalledWith('/agent/super-stage/pad?superId=m%3Adoctor', { id: 'n3', status: 'done' });
+  });
+});
+
+describe('the header button and the pane (one channel)', () => {
+  it('the pane publishes its count per chat and withdraws it; a listener hears only a change', () => {
+    const heard: number[] = [];
+    const off = Info.onSuperDoor(() => heard.push(1));
+    expect(Info.superDoorOf('s1')).toBeNull();
+    Info.publishSuperDoor('s1', 2);
+    Info.publishSuperDoor('s2', 5);
+    expect(Info.superDoorOf('s1')).toBe(2);
+    expect(Info.superDoorOf('s2')).toBe(5);
+    Info.publishSuperDoor('s1', 2);
+    expect(heard.length).toBe(2);
+    Info.publishSuperDoor('s1', 0);
+    expect(Info.superDoorOf('s1')).toBe(0);
+    Info.publishSuperDoor('s1', null);
+    Info.publishSuperDoor('s2', null);
+    expect(Info.superDoorOf('s1')).toBeNull();
+    expect(Info.superDoorOf(undefined)).toBeNull();
+    off();
+    Info.publishSuperDoor('s3', 1);
+    expect(heard.length).toBe(5);
   });
 });

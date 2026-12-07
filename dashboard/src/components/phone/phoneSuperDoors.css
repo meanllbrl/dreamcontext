@@ -1,74 +1,51 @@
-/* The Super Agent's Agenda and Stage on the phone (direction B, owner 2026-12-05). */
+/* The Super Agent's Agenda and Stage on the phone (direction A, owner 2026-12-07): one Agenda
+   button in the glass header, one bottom sheet with an Agenda | Stage switch. */
 
-/* ─── The two pills under the header ─── */
-body[data-phone-glass] .pg-super-pills {
-  display: flex;
-  gap: 8px;
-  padding: 0 12px 4px;
-  flex: none;
-  position: relative;
-  z-index: 2;
+/* ─── The header's button: a glass button (GlassButton) with the pink count on its corner ─── */
+body[data-phone-glass] .pg-super-door { position: relative; flex: none; }
+body[data-phone-glass] .pg-super-door-n {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: var(--radius-full);
+  background: var(--pg-waiting);
+  color: #fff;
+  font: 700 11px/18px var(--font-family-text);
+  text-align: center;
 }
-body[data-phone-glass] .pg-super-pill {
+body[data-phone-glass] .pg-super-door .pg-super-door-n {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+
+/* ─── The sheet ─── */
+/* One height for both tabs, so the switch never makes the sheet jump. */
+body[data-phone-glass] .phone-agenda-sheet.pg-super-sheet { height: 82vh; height: 82dvh; }
+body[data-phone-glass] .pg-super-seg { display: flex; margin: 4px var(--space-2) var(--space-2) 0; }
+body[data-phone-glass] .pg-super-seg .pg-seg-b {
+  flex: 1;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 14px 0 12px;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: var(--pg-surface);
-  color: var(--pg-ink);
-  backdrop-filter: var(--pg-glass-filter);
-  -webkit-backdrop-filter: var(--pg-glass-filter);
-  box-shadow: var(--pg-edge-shadow);
-  font-family: var(--font-family-text);
-  font-size: 15px;
+  justify-content: center;
+  gap: 6px;
   font-weight: 600;
   cursor: pointer;
-  position: relative;
 }
-/* 44 px to the thumb, 36 px to the eye. */
-body[data-phone-glass] .pg-super-pill::after { content: ''; position: absolute; inset: -4px 0; }
-body[data-phone-glass] .pg-super-pill:active { transform: scale(0.97); }
-body[data-phone-glass] .pg-super-pill:focus-visible { outline: 2px solid var(--pg-primary); outline-offset: 2px; }
-body[data-phone-glass] .pg-super-pill .pg-icon { color: var(--pg-ink-muted); }
-body[data-phone-glass] .pg-super-pill-n {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 600;
-  color: var(--pg-ink-muted);
-}
-body[data-phone-glass] .pg-super-pill-n[data-waiting] { color: var(--pg-ink); }
-body[data-phone-glass] .pg-super-pill-n i { width: 8px; height: 8px; border-radius: 50%; background: var(--pg-waiting); }
-
-/* ─── A full page (Agenda, Stage) ─── */
-body[data-phone-glass] .pg-super-page {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  display: flex;
-  flex-direction: column;
-  background: var(--color-bg);
-  animation: pg-super-page-in var(--pg-dur-base) var(--pg-ease);
-}
-body[data-phone-glass] .pg-super-page-id { cursor: default; padding-left: 16px; }
-body[data-phone-glass] .pg-super-page-body {
-  flex: 1;
+body[data-phone-glass] .pg-super-seg .pg-seg-b:focus-visible { outline: 2px solid var(--pg-primary); outline-offset: -2px; }
+body[data-phone-glass] .pg-super-seg-n { font-size: 13px; font-weight: 500; color: var(--pg-ink-muted); }
+/* Each tab scrolls on its own under the fixed head and switch (the sheet's drag reads this scroller). */
+body[data-phone-glass] :is(.pg-super-agenda, .pg-super-stage) {
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 24px);
 }
-/* The Agenda keeps the chat's composer at the bottom: the list ends above it. */
-body[data-phone-glass] .pg-super-page[data-composer] .pg-super-page-body { padding-bottom: calc(var(--pg-composer-inset, 96px) + 16px); }
-body[data-phone-glass] .chat-pane[data-phone-page='agenda'] .chat-cmp { position: relative; z-index: 56; }
+body[data-phone-glass] .pg-super-agenda { padding: 0 4px calc(env(safe-area-inset-bottom, 0px) + 24px); }
 body[data-phone-glass] .pg-super-empty { margin: 32px 0; text-align: center; color: var(--pg-ink-muted); font-size: 15px; }
-@keyframes pg-super-page-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
-  body[data-phone-glass] .pg-super-page { animation: none; }
-}
 
 /* ─── Stage rows ─── */
 body[data-phone-glass] .pg-super-stage-h {
@@ -132,9 +109,9 @@ body[data-phone-glass] .pg-super-stage-chev { color: var(--pg-ink-faint); flex: 
 
 /* ─── Agenda rows on the phone: no hover here, so a line's comment icon is always drawn, faint, on
    the right (the desktop's decision A), 44 px to the thumb; the other hover actions stay on the Mac
-   (Done and the five statuses are the circle's menu). ─── */
-body[data-phone-glass] .pg-super-page .super-agenda-row[data-hover~='ask'] { padding-right: 48px; }
-body[data-phone-glass] .pg-super-page .super-agenda .agenda-hover {
+   (Done and the five statuses are the circle's menu). The sheet is drawn on the body. ─── */
+body[data-phone-glass] .pg-super-sheet .super-agenda-row[data-hover~='ask'] { padding-right: 48px; }
+body[data-phone-glass] .pg-super-sheet .super-agenda .agenda-hover {
   display: inline-flex !important;
   top: 50% !important;
   bottom: auto !important;
@@ -143,8 +120,8 @@ body[data-phone-glass] .pg-super-page .super-agenda .agenda-hover {
   padding: 0;
   background: transparent;
 }
-body[data-phone-glass] .pg-super-page .agenda-hover-btn:not([data-action='ask']) { display: none; }
-body[data-phone-glass] .pg-super-page .super-agenda .agenda-hover-btn[data-action='ask'] {
+body[data-phone-glass] .pg-super-sheet .agenda-hover-btn:not([data-action='ask']) { display: none; }
+body[data-phone-glass] .pg-super-sheet .super-agenda .agenda-hover-btn[data-action='ask'] {
   width: 44px;
   height: 44px !important;
   padding: 0;
@@ -153,5 +130,5 @@ body[data-phone-glass] .pg-super-page .super-agenda .agenda-hover-btn[data-actio
   background: transparent;
   color: var(--pg-ink-muted);
 }
-body[data-phone-glass] .pg-super-page .agenda-hover-btn[data-action='ask'] > span { display: none; }
-body[data-phone-glass] .pg-super-page .agenda-hover-btn[data-action='ask'] svg { width: 20px; height: 20px; }
+body[data-phone-glass] .pg-super-sheet .agenda-hover-btn[data-action='ask'] > span { display: none; }
+body[data-phone-glass] .pg-super-sheet .agenda-hover-btn[data-action='ask'] svg { width: 20px; height: 20px; }
