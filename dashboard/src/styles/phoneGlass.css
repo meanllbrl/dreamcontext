@@ -177,7 +177,7 @@ body[data-phone-glass] .pg-filter-chip--lift {
   /* Opaque: the chip it passes over must not show through the lifted one. */
   background: linear-gradient(var(--pg-glass-sel), var(--pg-glass-sel)), var(--color-bg);
   color: var(--pg-ink);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.28), inset 0 0 0 1.5px var(--color-accent);
+  box-shadow: var(--shadow-lg), inset 0 0 0 1.5px var(--color-accent);
   transition: none;
   animation: pg-chip-lift var(--pg-dur-fast) var(--pg-ease);
 }
