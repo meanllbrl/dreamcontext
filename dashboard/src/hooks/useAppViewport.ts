@@ -18,6 +18,17 @@ import { keyboardShown } from './useKeyboardUp';
  *   `--app-top`    where the visible area starts (iOS pans the page when the keyboard opens);
  *   `--app-bottom` how far the visible area's bottom sits above the layout viewport's (negative
  *                  in the short-viewport case), for a fixed layer drawn with `inset: 0`.
+ *
+ * THE DOCUMENT NEVER SCROLLS (owner, 2026-12-07 23:18, klavye.mp4: "klavye sorunu devam ediyor";
+ * on a tap in the composer the whole window slid up past the top of the screen and left a black
+ * page above the keyboard). When the keyboard comes up iOS does TWO things: it shrinks the visual
+ * viewport, and it scrolls the DOCUMENT by up to the keyboard's height to reveal the field, even
+ * though nothing in this app scrolls at the document level. The box above followed only the
+ * first, and while the keyboard is up iOS places `position: fixed` against the scrolled document,
+ * so the window landed `scrollY` px above the visible area. The window is always the visible
+ * area and the composer already sits on the keyboard, so there is nothing for that scroll to
+ * reveal: it is undone the moment it happens (`window.scrollTo(0, 0)`), and the box is computed
+ * against an unscrolled document, where `visualViewport.offsetTop` is the whole pan.
  */
 export interface AppBox { h: number; top: number; bottom: number }
 
@@ -39,6 +50,13 @@ export function appBox(input: {
   let h = innerH;
   if (standalone && safeTop > 0) h = screenH > 0 ? Math.min(screenH, innerH + safeTop) : innerH + safeTop;
   return { h, top: 0, bottom: innerH - h };
+}
+
+/** Undo a scroll of the document (iOS's reveal scroll, see the header). Answers whether it moved. */
+export function undoPageScroll(win: Pick<Window, 'scrollX' | 'scrollY' | 'scrollTo'>): boolean {
+  if (win.scrollY === 0 && win.scrollX === 0) return false;
+  win.scrollTo(0, 0);
+  return true;
 }
 
 function readSafeTop(): number {
@@ -79,16 +97,22 @@ export function useAppViewport(enabled: boolean): void {
       root.style.setProperty('--app-bottom', `${Math.round(box.bottom)}px`);
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(write); };
-    const onRotate = () => { safeTop = readSafeTop(); schedule(); };
+    // iOS's reveal scroll of the document, undone at once (see the header): the window is fixed
+    // to the visible area, so a scrolled document only carries it off the screen.
+    const unscroll = () => { undoPageScroll(window); schedule(); };
+    const onRotate = () => { safeTop = readSafeTop(); unscroll(); };
+    unscroll();
     write();
-    vv?.addEventListener('resize', schedule);
-    vv?.addEventListener('scroll', schedule);
+    vv?.addEventListener('resize', unscroll);
+    vv?.addEventListener('scroll', unscroll);
+    window.addEventListener('scroll', unscroll, { passive: true });
     window.addEventListener('resize', onRotate);
     window.addEventListener('orientationchange', onRotate);
     return () => {
       if (raf) cancelAnimationFrame(raf);
-      vv?.removeEventListener('resize', schedule);
-      vv?.removeEventListener('scroll', schedule);
+      vv?.removeEventListener('resize', unscroll);
+      vv?.removeEventListener('scroll', unscroll);
+      window.removeEventListener('scroll', unscroll);
       window.removeEventListener('resize', onRotate);
       window.removeEventListener('orientationchange', onRotate);
       root.style.removeProperty('--app-h');

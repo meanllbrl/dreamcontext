@@ -4,7 +4,7 @@
  * screen edge in both Home Screen installs, and right on the keyboard when it is up.
  */
 import { describe, it, expect } from 'vitest';
-import { appBox } from '../../dashboard/src/hooks/useAppViewport.js';
+import { appBox, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
 
 // iPhone Pro: 874 pt tall, a 62 pt top safe area.
 const S = 874;
@@ -34,5 +34,23 @@ describe('appBox', () => {
   it('the keyboard up: the window ends on the keyboard, where iOS panned the page to', () => {
     expect(appBox({ innerH: S - 62, vvH: 470, vvTop: 40, safeTop: 0, screenH: S, standalone: true }))
       .toEqual({ h: 470, top: 40, bottom: S - 62 - 510 });
+  });
+});
+
+describe('undoPageScroll', () => {
+  const fake = (x: number, y: number) => {
+    const calls: Array<[number, number]> = [];
+    const win = { scrollX: x, scrollY: y, scrollTo: ((a: number, b: number) => { calls.push([a, b]); }) as Window['scrollTo'] };
+    return { win, calls };
+  };
+  it("iOS's reveal scroll of the document is undone (the window would ride it off the screen)", () => {
+    const { win, calls } = fake(0, 336);
+    expect(undoPageScroll(win)).toBe(true);
+    expect(calls).toEqual([[0, 0]]);
+  });
+  it('an unscrolled document is left alone (no scroll event loop)', () => {
+    const { win, calls } = fake(0, 0);
+    expect(undoPageScroll(win)).toBe(false);
+    expect(calls).toEqual([]);
   });
 });

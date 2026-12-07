@@ -51,3 +51,26 @@ describe('phone glass CSS scope', () => {
     });
   }
 });
+
+/**
+ * No live blur on the phone (owner, 2026-12-07: "frame rate çok düşük"): every glass surface floats
+ * over moving content, and a backdrop-filter re-blurs it on every frame. The surfaces read the
+ * filter through `--pg-glass-filter`, which the phone sets to `none`, and draw the fade fill; no
+ * phone rule writes a literal filter that would bypass the token.
+ */
+describe('phone glass draws no live blur', () => {
+  const glass = readFileSync('dashboard/src/styles/phoneGlass.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  it('the phone scope turns the filter token off and fills with the fade', () => {
+    const root = glass.match(/body\[data-phone-glass\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(root).toMatch(/--pg-glass-filter:\s*none;/);
+    expect(root).toMatch(/--pg-surface:\s*var\(--pg-glass-fade\);/);
+    expect(root).toMatch(/--pg-surface-thin:\s*var\(--pg-glass-fade\);/);
+  });
+  for (const f of FILES) {
+    it(`${f}: every backdrop-filter goes through the token`, () => {
+      const css = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      const literal = (css.match(/backdrop-filter:\s*[^;]+;/g) ?? []).filter((d) => !/var\(--pg-glass-filter\)|none/.test(d));
+      expect(literal).toEqual([]);
+    });
+  }
+});

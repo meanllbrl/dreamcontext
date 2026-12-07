@@ -4,13 +4,26 @@
  * WindowChrome writes only at `phone` and `tablet-portrait` (C1): at the desktop nothing here
  * matches. Colours come from tokens.css only (`--pg-*` and the Mac tokens).
  *
- * Light mode (`:root[data-light='true']`) turns every backdrop-filter off (global.css), so each
- * glass surface swaps to the opaque `--pg-glass-fade` there and its contrast holds (D5).
+ * The glass is drawn without a live blur, in the near-opaque `--pg-glass-fade` (see the rule
+ * below, 2026-12-07): every surface here floats over moving content. Contrast was measured on that
+ * fill in Light mode (D5), which drew it this way first.
  */
 
+/*
+ * NO LIVE BLUR ON THE PHONE (owner, 2026-12-07 23:18, kare-hizi.mp4: "frame rate çok düşük, hiç
+ * akıcı değil"). Every glass surface here floats over something that MOVES: the header capsules
+ * and the composer over the transcript, the search, strip and tab bar over the chat list. A
+ * `backdrop-filter` re-samples and re-blurs (20px + saturate, at 3x on an iPhone) whatever is
+ * behind it on EVERY frame that moves, so a scroll paid for seven such layers per frame and the
+ * recording dropped about one frame in five, in bursts. The desktop learnt this long ago (the
+ * tab strip in ProjectTabs.css is opaque for the same reason). So the glass is drawn the way Light
+ * mode already draws it, measured for contrast there (D5): the near-opaque `--pg-glass-fade`, no
+ * filter. The capsules' edge light and shadow (`--pg-edge-shadow`) keep the floating look.
+ */
 body[data-phone-glass] {
-  --pg-surface: var(--pg-glass);
-  --pg-surface-thin: var(--pg-glass-thin);
+  --pg-glass-filter: none;
+  --pg-surface: var(--pg-glass-fade);
+  --pg-surface-thin: var(--pg-glass-fade);
   --pg-ink: var(--color-text);
   --pg-ink-muted: var(--color-text-secondary);
   --pg-ink-faint: var(--color-text-tertiary);
@@ -22,11 +35,6 @@ body[data-phone-glass] {
   --pg-success: var(--color-success);
   --pg-danger: var(--color-error);
   --pg-edge-shadow: inset 0 1px 0 var(--pg-glass-edge), inset 0 0 0 0.5px var(--pg-glass-line), var(--pg-glass-shadow);
-}
-
-:root[data-light='true'] body[data-phone-glass] {
-  --pg-surface: var(--pg-glass-fade);
-  --pg-surface-thin: var(--pg-glass-fade);
 }
 
 /* The dot stage the glass floats over. */
