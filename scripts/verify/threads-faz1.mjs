@@ -41,6 +41,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { markAnnouncementsSeen } from './lib/measure.mjs';
 import { applyTheme, cleanEnv, desktopShell, freePort, readNd, startServer, superStandin, until, watchPage } from './lib/super-scratch.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -80,7 +81,11 @@ const check = (label, cond, detail) => {
   console.log(`  ${pass ? '✓' : '✗'} ${label}${!pass && detail !== undefined && detail !== '' ? `\n      ${String(detail).slice(0, 900)}` : ''}`);
   return pass;
 };
+// --only S1,S6: run just those steps (S1 seeds, so keep it). The phone step needs S1 only.
+const onlyArg = process.argv.indexOf('--only');
+const ONLY = onlyArg >= 0 ? new Set((process.argv[onlyArg + 1] ?? '').split(',').map((x) => x.trim()).filter(Boolean)) : null;
 async function step(name, fn) {
+  if (ONLY && !ONLY.has(name.split(' ')[0])) { console.log(`\n── ${name} (skipped by --only)`); return true; }
   current = { name, checks: [], error: null };
   steps.push(current);
   console.log(`\n── ${name}`);
@@ -263,7 +268,7 @@ async function main() {
       const input = page.locator('[data-testid="threads-composer"] .chat-cmp-input').first();
       await input.click();
       await page.keyboard.type('@SuperAgent-li');
-      const row = page.locator('.chat-cmp-mention .chat-cmp-mention-row').filter({ hasText: '@SuperAgent-lighthouse' }).first();
+      const row = page.locator('.chat-cmp-mention .chat-cmp-mention-row').filter({ hasText: 'lighthouse' }).filter({ hasText: 'Super Agent' }).first();
       check('the mention picker offers lighthouse\'s Super Agent', await until(page, async () => (await row.count()) === 1, 10000),
         await page.locator('.chat-cmp-mention').innerText().catch(() => '(no picker)'));
       check('…available (not "is off")', !/is off/i.test(await row.innerText().catch(() => '')), await row.innerText().catch(() => ''));
@@ -274,8 +279,10 @@ async function main() {
       await page.waitForTimeout(200);
       await page.keyboard.type(' can you run the same 40 questions on your side?');
       const sayResp = page.waitForResponse((r) => /\/api\/threads\/say$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST', { timeout: 15000 });
-      await page.locator('[data-testid="threads-send-caret"]').click();
-      await page.locator('[data-testid="threads-send-job"]').click();
+      // The channel composer (the feed's own) has a caret too since telefon A: scope to the thread panel.
+      const threadPanel = page.locator('[data-testid="threads-thread-panel"]');
+      await threadPanel.locator('[data-testid="threads-send-caret"]').click();
+      await threadPanel.locator('[data-testid="threads-send-job"]').click();
       const resp = await sayResp.catch(() => null);
       const body = resp ? await resp.json().catch(() => null) : null;
       const handoff = body?.handoffs?.find((h) => h.target === 'super:lighthouse');
@@ -368,15 +375,22 @@ async function main() {
       const qr = started.status === 200 ? (await ownerFetch(page, 'POST', '/handsfree/mac/qr')).json?.url : null;
       if (typeof qr === 'string') {
         const ctx = await browser.newContext({ ...pw.devices['iPhone 13'], viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+        await markAnnouncementsSeen(ctx, base);
         phone = await ctx.newPage();
         watches.push(watchPage(phone, 'phone'));
         await phone.emulateMedia({ colorScheme: 'dark' });
         await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45000 });
         await until(phone, async () => phone.url().includes('vault='), 25000);
         await dismissPopups(phone);
-        phoneShell = await until(phone, async () => phone.locator('[data-testid="pg-threads"]').isVisible(), 25000);
+        // The phone home renders the Threads entry once per pager page (All + each project), so a bare
+        // locator is a strict-mode violation: `.first()` of the visible ones.
+        phoneShell = await until(phone, async () => phone.locator('[data-testid="pg-threads"]:visible').first().isVisible().catch(() => false), 25000);
       }
       if (!phoneShell) {
+        if (phone) {
+          console.log(`  · phone page at the fallback: url=${phone.url()} text=${JSON.stringify((await phone.locator('body').innerText().catch(() => '')).slice(0, 400))}`);
+          await shot(phone, 'result-faz1-8-phone-signin-state.png', 'where the phone stopped');
+        }
         console.log(`  !!! PHONE-FALLBACK: the phone shell was not reachable (setup ${setup.status}, start ${started.status}, qr ${qr ? 'ok' : 'none'}); the desktop window at 390 instead`);
         check('PHONE-FALLBACK: the phone shell signed in and showed the Threads entry (it did not)', false);
         phone = page;
@@ -392,7 +406,7 @@ async function main() {
       }
       check('the phone signed in through the Mac listener and shows the Threads entry', true);
       await applyTheme(phone, 'dark');
-      await phone.locator('[data-testid="pg-threads"]').click();
+      await phone.locator('[data-testid="pg-threads"]:visible').first().click();
       // Telefon A: Threads opens on the All feed, its channels a chip strip on top (no channel screen).
       check('the phone Threads window opens on the feed, channels as chips (no channel screen)', await until(phone, async () => (await phone.locator('[data-testid="threads-window"][data-phone="true"]:visible [data-testid="pg-chip-all"]').count()) === 1, 10000)
         && (await phone.locator('[data-testid="threads-channels"]').count()) === 0);
