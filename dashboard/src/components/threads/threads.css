@@ -69,7 +69,7 @@
 .threads-window .th-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--color-border); }
 .threads-window .th-head {
   height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px;
-  border-bottom: 1px solid var(--color-border); min-width: 0;
+  border-bottom: 1px solid var(--color-border); min-width: 0; overflow: hidden;
 }
 .threads-window .th-head-name {
   white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: 8px;
@@ -81,7 +81,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); padding: 0 8px; height: 20px; display: inline-flex; align-items: center;
   border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary);
 }
-.threads-window .th-filters { display: flex; align-items: center; gap: 8px; flex: none; }
+.threads-window .th-filters { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .threads-window .th-fbtn {
   display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
   border: 1px solid var(--color-border); border-radius: var(--radius-md); font-size: var(--font-size-sm); color: var(--color-text); white-space: nowrap;
@@ -145,6 +145,15 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 }
 .threads-window .th-av--xs { width: 20px; height: 20px; border-radius: var(--radius-sm); font-size: var(--font-size-xs); }
 .threads-window .th-av--gem { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+/* The Team face (AgentAvatar draws its own photo or figure) and the Super's project logo. */
+.threads-window .th-av--face { background: none; overflow: hidden; }
+.threads-window .th-av--logo { position: relative; background: var(--color-surface-2, var(--color-bg)); }
+.threads-window .th-av--logo img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.threads-window .th-av-badge {
+  position: absolute; right: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: var(--radius-full);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--color-accent-soft); color: var(--color-accent-ink); box-shadow: 0 0 0 2px var(--color-bg);
+}
 .threads-window .th-av--owner { background: var(--color-graphite); color: var(--color-snow); }
 .threads-window .th-tint-0, .threads-window .th-mface.th-tint-0 { background: color-mix(in srgb, var(--color-azure) 50%, var(--color-onyx)); }
 .threads-window .th-tint-1 { background: color-mix(in srgb, var(--color-emerald) 50%, var(--color-onyx)); }
@@ -204,12 +213,20 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-handed.is-answered .th-handed-dot { background: var(--color-success); }
 .threads-window .th-handed.is-refused { color: var(--color-error-ink); }
 .threads-window .th-handed.is-refused .th-handed-dot { background: var(--color-error); }
+.threads-window .th-msg .th-went { margin-left: 0; }
 .threads-window .th-hiddenline { margin: 4px 16px 4px 64px; font-size: var(--font-size-sm); font-style: italic; color: var(--color-text-tertiary); }
 
 /* `.chat-pane` only for its tokens (the composer's rules read them); never its absolute fill. */
 .threads-window .th-cmpwrap.chat-pane { position: relative; inset: auto; display: block; padding: 0 16px 16px; flex: none; background: var(--color-bg); }
 .threads-window .th-cmpwrap .chat-cmp { position: relative; padding: 0; border-top: 0; background: none; }
 .threads-window .th-cmpwrap .chat-cmp-mention { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); }
+/* One @ row (Slack's menu): face, name, its project quieter, "off" only when it cannot take it. */
+.th-mrow { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+.th-mrow .th-mrow-name { font-weight: var(--font-weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th-mrow .th-mrow-where { color: var(--color-text-secondary, var(--color-text-muted)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.th-mrow .th-mrow-off { margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-muted); flex: none; }
+.th-mrow[data-unavailable] .th-mface-wrap { opacity: 0.5; }
+.th-mface-wrap { display: inline-flex; flex: none; }
 .threads-window .th-cmpwrap .chat-cmp-send { margin-right: 24px; }
 .threads-window .th-sendcar {
   position: absolute; right: 24px; bottom: 28px; width: 24px; height: 32px; border-radius: var(--radius-md);
@@ -322,6 +339,10 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 @media (max-width: 900px) {
   .threads-window:not([data-phone]) .th-chan { width: 220px; }
   .threads-window:not([data-phone]) .th-thread { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 100%); box-shadow: var(--shadow-lg); z-index: 4; }
+}
+/* A desktop window as narrow as a phone: the channel column gives the feed the room. */
+@media (max-width: 600px) {
+  .threads-window:not([data-phone]) .th-chan { width: 132px; }
 }
 
 /* The phone's entry on its home (PhoneHome). */

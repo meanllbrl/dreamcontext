@@ -448,6 +448,8 @@
   outline: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
 .chat-cmp-mention-glyph { color: var(--color-accent); }
+/* A caller-drawn row (`renderMentionRow`): one line, the caller lays it out. */
+.chat-cmp-mention-row--line { flex-direction: row; align-items: center; }
 /* A caller-drawn face (`renderMentionFace`): sits in the logo's slot, the caller sizes it. */
 .chat-cmp-mention-face { display: inline-flex; flex: 0 0 auto; }
 

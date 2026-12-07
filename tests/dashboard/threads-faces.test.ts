@@ -1,0 +1,120 @@
+/**
+ * Threads rows: a chat card in a post reads as words (never its raw JSON), his own lines carry his
+ * name when it is known, his words that went to no hand-off say where they went, and every face is
+ * the app's own avatar. Fictional projects and agents only ("Orchard", "Quill").
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chatCardsAsText, threadsBody } from '../../dashboard/src/components/threads/threadsBody.js';
+import {
+  ownerAuthor, ownerWentLine, rowAuthor, threadsLines, type FeedPost, type ThreadDetail,
+} from '../../dashboard/src/components/threads/threadsModel.js';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const src = (rel: string) => readFileSync(join(here, '../../dashboard/src', rel), 'utf8');
+const t = (k: string) => ({
+  'threads.you': 'You',
+  'threads.went.run': 'Went to {name}: it picks this run back up and answers here',
+  'threads.went.runAnswered': 'Went to {name}, who picked this run back up',
+  'threads.went.nowhere': 'This reached no one. Type @ to hand it to someone.',
+} as Record<string, string>)[k] ?? k;
+
+function post(over: Partial<FeedPost> = {}): FeedPost {
+  return {
+    ref: 'Orchard:night-digest:2026-12-06T10:00:00.000Z', project: 'Orchard',
+    author: { kind: 'run', slug: 'night-digest', name: 'Quill' }, source: 'run', title: 'Digest', body: 'b',
+    priority: 'normal', postKind: null, channel: null, channelArchived: false, at: '2026-12-06T10:00:00.000Z',
+    unread: false, replies: [], handed: [], last: '2026-12-06T10:00:00.000Z', lastId: 'a', ...over,
+  };
+}
+
+describe('a chat card in a post reads as words', () => {
+  const card = '```dream-view\n{"type":"run","id":"apply","command":"nvm alias default 22 && node -v","why":"Make 22 the default"}\n```';
+
+  it('a run card becomes its reason and its command as code, never the JSON', () => {
+    const out = chatCardsAsText(`Fix below.\n\n${card}\n\nThen reopen.`);
+    expect(out).not.toContain('"type"');
+    expect(out).toContain('Make 22 the default');
+    expect(out).toContain('```sh\nnvm alias default 22 && node -v\n```');
+    expect(out).toContain('Then reopen.');
+  });
+
+  it('buttons, a tab title and a secret form drop out; a checklist keeps its items', () => {
+    expect(chatCardsAsText('a\n\n```dream-actions\n[{"label":"Open","action":"task","id":"x"}]\n```\n').trim()).toBe('a');
+    expect(chatCardsAsText('```dream-view\n{"type":"title","text":"Hi"}\n```\nb')).toBe('\nb');
+    expect(chatCardsAsText('```dream-view\n{"type":"checklist","title":"Key","items":[{"id":"1","text":"Open Users"}]}\n```'))
+      .toBe('**Key**\n- [ ] Open Users\n');
+  });
+
+  it('broken JSON and any other code stay as written', () => {
+    expect(chatCardsAsText('```dream-view\n{nope\n```')).toBe('```dream-view\n{nope\n```');
+    expect(chatCardsAsText('```json\n{"type":"run"}\n```')).toBe('```json\n{"type":"run"}\n```');
+  });
+
+  it('the words a card becomes are still data: a tag in its reason is shown as text', () => {
+    const out = threadsBody('```dream-view\n{"type":"run","command":"ls","why":"<img src=x onerror=alert(1)>"}\n```');
+    expect(out).not.toMatch(/<img/);
+    expect(out).toContain('&lt;img');
+  });
+
+  it('a command holding a fence gets a longer fence', () => {
+    const out = chatCardsAsText('```dream-view\n{"type":"run","command":"echo ```"}\n```');
+    expect(out).toContain('````sh\necho ```\n````');
+  });
+});
+
+describe('his own lines', () => {
+  it('carry his name when the server knows it, else "You"', () => {
+    expect(ownerAuthor(post({ ownerName: 'Ada Vale' }), t)).toMatchObject({ name: 'Ada Vale', owner: true, initials: 'AV' });
+    expect(ownerAuthor(post(), t)).toMatchObject({ name: 'You', owner: true });
+  });
+
+  const detail = (source: 'run' | 'post', withAnswer: boolean, handoffs?: { id: string; target: string; intent: 'job' }[]): ThreadDetail => ({
+    post: post({ source }),
+    entries: [
+      { id: '1', runId: 'r', kind: 'agent', at: '2026-12-06T10:00:00.000Z', text: 'post', via: 'cli' },
+      { id: '2', runId: 'r', kind: 'user', at: '2026-12-06T10:05:00.000Z', text: 'how many signed up?', via: 'dashboard', ...(handoffs ? { handoffs } : {}) },
+      ...(withAnswer ? [{ id: '3', runId: 'r', kind: 'agent' as const, at: '2026-12-06T10:09:00.000Z', text: '12', via: 'cli' }] : []),
+    ],
+    replies: [], handed: [],
+  });
+
+  it('a plain reply under a run post says the run took it, and that it answered', () => {
+    const waiting = threadsLines(detail('run', false)).find((l) => l.kind === 'owner');
+    expect(waiting).toMatchObject({ went: { to: 'run', answered: false } });
+    expect(ownerWentLine({ to: 'run', answered: false }, 'Quill', t)).toBe('Went to Quill: it picks this run back up and answers here');
+    const answered = threadsLines(detail('run', true)).find((l) => l.kind === 'owner');
+    expect(answered).toMatchObject({ went: { to: 'run', answered: true } });
+  });
+
+  it('words with a hand-off carry no extra line; words that reached no one say so', () => {
+    const handed = threadsLines(detail('post', false, [{ id: 'h', target: 'member:Orchard/quill', intent: 'job' }])).find((l) => l.kind === 'owner');
+    expect(handed && 'went' in handed ? handed.went : undefined).toBeUndefined();
+    const lost = threadsLines(detail('post', false)).find((l) => l.kind === 'owner');
+    expect(lost).toMatchObject({ went: { to: 'nowhere' } });
+    expect(ownerWentLine({ to: 'nowhere' }, 'Quill', t)).toContain('Type @');
+  });
+
+  it('the panel draws the line under his words and his name, not a fixed "You"', () => {
+    const panel = src('components/threads/ThreadPanel.tsx');
+    expect(panel).toContain('threads-owner-went');
+    expect(panel).toContain('author={owner}');
+    expect(panel).not.toContain("initials(t('threads.you'))");
+  });
+});
+
+describe('faces', () => {
+  it('a row author keeps the face, photo and logo the server sent, and the project to read them from', () => {
+    const a = rowAuthor({ kind: 'member', slug: 'quill', name: 'Quill', face: { shape: 2, color: 3 }, photo: { slug: 'quill', stamp: 7 } }, 'Orchard', t);
+    expect(a).toMatchObject({ face: { shape: 2, color: 3 }, photo: { slug: 'quill', stamp: 7 }, project: 'Orchard' });
+    expect(rowAuthor({ kind: 'super', slug: '_super', name: 'Super Agent', logo: 9 }, 'Orchard', t)).toMatchObject({ gem: true, logo: 9 });
+  });
+
+  it('the row face is the Team page\'s AgentAvatar, not a new avatar', () => {
+    const msg = src('components/threads/ThreadMessage.tsx');
+    expect(msg).toContain("import { AgentAvatar } from '../agents/AgentAvatar'");
+    expect(msg).toContain('<ThreadFace author={author} />');
+  });
+});

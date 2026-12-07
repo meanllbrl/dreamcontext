@@ -169,7 +169,74 @@ export function withMentionChips(safe: string, rows: readonly MentionRow[]): str
   return found !== null && found.every((h) => h === CHIP_OPEN || h === CHIP_CLOSE) ? out : safe;
 }
 
-/** THE one way a Threads body becomes what MarkdownPreview draws: data first, then the chips. */
+// ─── Chat cards ─────────────────────────────────────────────────────────────
+
+/** A fence long enough to hold `s` as code. */
+function fenceFor(s: string): string {
+  let n = 3;
+  for (const m of s.matchAll(/`{3,}/g)) n = Math.max(n, m[0].length + 1);
+  return '`'.repeat(n);
+}
+
+const oneLine = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+
+/**
+ * A chat card as words a post can carry. A run's last reply is written for the Chat view, where a
+ * ```` ```dream-view ```` fence becomes a card; a post is data and never a live control, so the
+ * card is told in plain markdown instead of printed as its raw JSON: a command as text plus its
+ * command in a code block (copy it, nothing runs from here), a checklist as its items, a pin as
+ * its facts. A card with nothing to read in a post (a tab title, a secret's form, buttons, a chat
+ * drawing, an MCP ask) is dropped; JSON that does not parse stays as written.
+ */
+function cardAsText(lang: string, code: string): string | null {
+  if (lang === 'dream-actions' || lang === 'dream-html') return '';
+  let card: Record<string, unknown>;
+  try { card = JSON.parse(code) as Record<string, unknown>; } catch { return null; }
+  if (!card || typeof card !== 'object' || Array.isArray(card)) return null;
+  switch (card.type) {
+    case 'run': {
+      const command = typeof card.command === 'string' ? card.command.trim() : '';
+      if (!command) return '';
+      const why = oneLine(card.why);
+      const f = fenceFor(command);
+      return `${why ? `${why}\n\n` : ''}${f}sh\n${command}\n${f}`;
+    }
+    case 'checklist': {
+      const items = Array.isArray(card.items) ? card.items.map((i) => oneLine((i as { text?: unknown })?.text)).filter(Boolean) : [];
+      const title = oneLine(card.title);
+      return [title ? `**${title}**` : '', ...items.map((x) => `- [ ] ${x}`)].filter(Boolean).join('\n');
+    }
+    case 'pin': {
+      const facts = Array.isArray(card.facts) ? card.facts.map((x) => oneLine((x as { label?: unknown })?.label)).filter(Boolean) : [];
+      return facts.join(' · ');
+    }
+    default:
+      return '';
+  }
+}
+
+/** `md` with every top-level ```` ```dream-view ```` / ```` ```dream-actions ```` fence told as
+ *  words ({@link cardAsText}); every other block byte for byte. Runs BEFORE {@link postAsData}, so
+ *  the words it writes are made safe like any other. */
+export function chatCardsAsText(md: string): string {
+  if (!md.includes('dream-')) return md;
+  let toks: Token[];
+  try { toks = lex(md.replace(/\r\n?/g, '\n')); } catch { return md; }
+  let changed = false;
+  const out = toks.map((t) => {
+    const c = t as Token & { lang?: string; text?: string };
+    if (t.type !== 'code' || !c.lang || !/^dream-(view|actions|html)$/.test(c.lang.trim())) return t.raw;
+    const words = cardAsText(c.lang.trim(), c.text ?? '');
+    if (words === null) return t.raw;
+    changed = true;
+    const tail = /\n+$/.exec(t.raw)?.[0] ?? '';
+    return words ? `${words}${tail || '\n'}` : tail;
+  });
+  return changed ? out.join('') : md;
+}
+
+/** THE one way a Threads body becomes what MarkdownPreview draws: chat cards as words, data, then
+ *  the chips. */
 export function threadsBody(md: string, rows: readonly MentionRow[] = []): string {
-  return withMentionChips(postAsData(md), rows);
+  return withMentionChips(postAsData(chatCardsAsText(md)), rows);
 }

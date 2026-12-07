@@ -1,18 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useAgentThreadHost } from '../agents/agentsChannelHost';
-import { Composer } from '../sleepy/chat/Composer';
-import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
-import { readAgentSettings } from '../../lib/agentSettings';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { ThreadPostMessage } from './ThreadMessage';
 import { useThreadMentions } from './MentionPicker';
+import { ThreadSendBox } from './ThreadSendBox';
 import {
-  useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadSay, useThreadTargets,
+  useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadTargets,
 } from '../../hooks/useThreads';
 import {
-  bindIntent, channelDisplay, fileCard, handedLine, hhmm, initials, intentFor, postChannel, rowAuthor,
-  sayErrorKey, sayMentions, threadsLines, threadsReplyCount,
-  type ChannelSummary, type HandoffIntent, type PendingIntent,
+  channelDisplay, fileCard, handedLine, hhmm, ownerAuthor, ownerWentLine, postChannel, rowAuthor,
+  threadsLines, threadsReplyCount,
+  type ChannelSummary,
 } from './threadsModel';
 
 /**
@@ -37,11 +34,12 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const detailQ = useThreadDetail(threadRef);
   const targetsQ = useThreadTargets(threadRef);
   const retryTargets = useRetryThreadTargets(threadRef);
-  const mentions = useThreadMentions(targetsQ.data?.targets);
   const markRead = useMarkThreadRead();
-  const say = useThreadSay();
   const detail = detailQ.data ?? null;
   const post = detail?.post ?? null;
+  // Whom he named lately rises in the picker; bumped after a send so it re-reads them.
+  const [recentKey, setRecentKey] = useState(0);
+  const mentions = useThreadMentions(targetsQ.data?.targets, { project: post?.project ?? null }, recentKey);
 
   // Read on open, and again whenever something new lands under it while it is open.
   const lastId = post?.lastId ?? '';
@@ -56,57 +54,9 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const count = threadsReplyCount(lines);
   const channel = post ? postChannel(post, channels) : null;
 
-  // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
-  const pendingRef = useRef<PendingIntent | null>(null);
-  const live = useRef({ rows: mentions.rows, loaded: targetsQ.isSuccess });
-  live.current = { rows: mentions.rows, loaded: targetsQ.isSuccess };
-  const hostRef = useRef<ReturnType<typeof useAgentThreadHost> | null>(null);
-  const send = useCallback((text: string) => {
-    const intent: HandoffIntent = intentFor(text, pendingRef.current, Date.now());
-    pendingRef.current = null;
-    const { mentions: picked, refused, unknown } = sayMentions(text, live.current.rows, intent, live.current.loaded);
-    if (unknown !== undefined || refused) {
-      const note = unknown !== undefined
-        ? t(live.current.loaded ? 'threads.panel.noOne' : 'threads.panel.targetsNotReady').replace('{name}', unknown)
-        : refused?.reason ?? t('threads.panel.unavailable').replace('{name}', refused?.name ?? '');
-      hostRef.current?.setNote({ kind: 'error', text: note });
-      hostRef.current?.restoreLastSent();
-      return;
-    }
-    say.mutate({ ref: threadRef, text, intent, ...(picked.length > 0 ? { mentions: picked } : {}) }, {
-      onError: (err) => {
-        hostRef.current?.setNote({ kind: 'error', text: t(sayErrorKey(err)) });
-        hostRef.current?.restoreLastSent();
-      },
-    });
-  }, [say, threadRef, t]);
-  const composer = useAgentThreadHost({ slug: 'threads', title: post?.author.name ?? '', runId: threadRef }, send, [], { scratchId: `threads:${threadRef}` });
-  hostRef.current = composer;
-  const [model] = useState(() => readAgentSettings().chatDefaultModel);
-  const [effort] = useState(() => readAgentSettings().chatDefaultEffort);
-
-  // The Send ▾ menu.
-  const cmpRef = useRef<HTMLDivElement | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const down = (e: PointerEvent) => { if (cmpRef.current && !cmpRef.current.contains(e.target as Node)) setMenuOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setMenuOpen(false); } };
-    document.addEventListener('pointerdown', down);
-    document.addEventListener('keydown', key, true);
-    return () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key, true); };
-  }, [menuOpen]);
-  /** Press the Composer's own send disc for this message: the box's assembly (attachments, the
-   *  quote, a pending upload) and its clear-on-accept stay the Composer's. The intent is bound to
-   *  the draft as it stands now and read back by `send` whenever the Composer delivers it. */
-  const sendWith = (intent: HandoffIntent) => {
-    setMenuOpen(false);
-    pendingRef.current = bindIntent(intent, composer.host.getModel().draft, Date.now());
-    const disc = cmpRef.current?.querySelector<HTMLButtonElement>('.chat-cmp-send:not(.is-stop)');
-    disc?.click();
-  };
   const who = post?.author.name ?? '';
   const author = post ? rowAuthor(post.author, post.project, t) : null;
+  const owner = ownerAuthor(post, t);
 
   return (
     <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')}>
@@ -131,7 +81,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               testId="threads-thread-post"
               author={author}
               at={hhmm(post.at)}
-              title={post.title}
+              title={post.titleInBody ? undefined : post.title}
               body={post.body}
               mentions={mentions.rows}
               files={(post.files ?? []).map((path) => ({ path, ...fileCard(path) }))}
@@ -155,8 +105,15 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               if (l.kind === 'owner') {
                 return (
                   <ThreadPostMessage key={l.key} testId="threads-thread-owner"
-                    author={{ name: t('threads.you'), owner: true, tint: 0, initials: initials(t('threads.you')) }}
-                    at={hhmm(l.at)} body={l.text} mentions={mentions.rows} />
+                    author={owner}
+                    at={hhmm(l.at)} body={l.text} mentions={mentions.rows}>
+                    {l.went && (
+                      <p className={`th-handed th-went is-${l.went.to === 'nowhere' ? 'refused' : l.went.answered ? 'answered' : 'queued'}`} data-testid="threads-owner-went">
+                        <span className="th-handed-dot" aria-hidden="true" />
+                        {ownerWentLine(l.went, who, t)}
+                      </p>
+                    )}
+                  </ThreadPostMessage>
                 );
               }
               if (l.kind === 'agent') {
@@ -178,7 +135,9 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
           </>
         )}
       </div>
-      <div className="th-cmpwrap chat-pane" ref={cmpRef} data-testid="threads-composer">
+      <ThreadSendBox place={{ ref: threadRef }} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
+        mentions={mentions} loaded={targetsQ.isSuccess} who={who} placeholder={t('threads.panel.placeholder')}
+        onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">
         {targetsQ.isError && (
           <p className="th-note is-error" role="alert" data-testid="threads-targets-error">
             {t('threads.panel.targetsFailed')}
@@ -186,45 +145,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
             <button type="button" className="th-link" onClick={retryTargets} data-testid="threads-targets-retry">{t('threads.retry')}</button>
           </p>
         )}
-        {menuOpen && (
-          <div className="th-popover th-sendmenu" role="menu" data-testid="threads-send-menu">
-            <button type="button" role="menuitem" className="th-mi is-on" onClick={() => sendWith('job')} data-testid="threads-send-job">
-              <span className="th-mi-txt">
-                <span className="th-mi-a">{t('threads.send.job')}</span>
-                <span className="th-mi-b">{t('threads.send.jobHelp').replace('{name}', who)}</span>
-              </span>
-              <span className="th-mi-k">↵ {t('threads.send.enter')}</span>
-            </button>
-            <button type="button" role="menuitem" className="th-mi" onClick={() => sendWith('fyi')} data-testid="threads-send-fyi">
-              <span className="th-mi-txt">
-                <span className="th-mi-a">{t('threads.send.fyi')}</span>
-                <span className="th-mi-b">{t('threads.send.fyiHelp').replace('{name}', who)}</span>
-              </span>
-            </button>
-          </div>
-        )}
-        <Composer
-          session={composer.host}
-          model={model}
-          effort={effort}
-          modelConfig={FALLBACK_MODEL_CONFIG}
-          onModelChange={() => {}}
-          onEffortChange={() => {}}
-          showModel={false}
-          busy={false}
-          connected
-          idlePlaceholder={t('threads.panel.placeholder')}
-          quote={null}
-          onClearQuote={() => {}}
-          mentions={mentions.mentions}
-          renderMentionFace={mentions.renderFace}
-          mentionsLabel={t('threads.mention.label')}
-          onSignIn={() => {}}
-        />
-        <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
-          aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>
-        {composer.note && <p className={`th-note is-${composer.note.kind}`} role={composer.note.kind === 'error' ? 'alert' : undefined} data-testid="threads-composer-note">{composer.note.text}</p>}
-      </div>
+      </ThreadSendBox>
     </aside>
   );
 }

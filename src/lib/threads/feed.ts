@@ -15,6 +15,7 @@ import {
   postAuthorDir,
   postsDir,
   SUPER_POST_AUTHOR,
+  OWNER_POST_AUTHOR,
 } from '../automations/threads.js';
 import {
   THREAD_POST_TITLE_MAX_CHARS,
@@ -30,6 +31,11 @@ import {
   listGlobalAgentSlugs,
   underGlobalAgents,
 } from '../agents/scope.js';
+import { getAgent } from '../agents/store.js';
+import { faceOf, type AgentFace } from '../agents/figure.js';
+import { memberPhotoStamp, projectLogoStamp } from '../super/phone-pictures.js';
+import { resolveActivePerson } from '../people-resolve.js';
+import { readGitIdentity } from '../git-sync/git.js';
 import { formatRef, splitRef } from './ref.js';
 import { listChannels } from './channels.js';
 import { allPostReadMarks, isPostUnread } from './read.js';
@@ -56,13 +62,21 @@ export const PHONE_HIDDEN_LINE = 'An answer from a project not on this phone';
  *  minted; a run whose first entries were pruned can also start with his later reply, days after. */
 const OWNER_OPENED_SLACK_MS = 10 * 60 * 1000;
 
-export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run';
+/** `owner`: his own channel message (`_owner`). */
+export type FeedAuthorKind = 'super' | 'member' | 'global' | 'run' | 'owner';
 
 export interface FeedAuthor {
   kind: FeedAuthorKind;
   /** `_super`, a member slug, a global agent's slug, or a run's automation slug. */
   slug: string;
   name: string;
+  /** Its face, the one the Team page draws (absent for the Super). */
+  face?: AgentFace;
+  /** Its photo, as `GET /api/agents/:slug/photo` serves it: the agent's slug (a run's agent) and
+   *  the file's stamp. Absent: no photo. */
+  photo?: { slug: string; stamp: number };
+  /** The Super's project logo stamp (`GET /api/project-logo`). Absent: no logo. */
+  logo?: number;
 }
 
 export interface FeedHidden {
@@ -114,6 +128,9 @@ export interface FeedPost {
   source: 'post' | 'run';
   title: string;
   body: string;
+  /** The title is only the body's own first line cut short (an untitled run post whose first
+   *  line is too long): the row draws no separate title line. */
+  titleInBody?: true;
   files?: string[];
   priority: ThreadPostPriority;
   postKind: ThreadPostKind | null;
@@ -133,6 +150,9 @@ export interface FeedPost {
   lastId: string;
   /** A legacy run post: the run it is. */
   run?: { slug: string; runId: string };
+  /** The owner's name in this project, when it is known (the active person, else the git user
+   *  name): his own lines show it instead of "You". Absent: "You". */
+  ownerName?: string;
 }
 
 export interface FeedFilters {
@@ -259,7 +279,7 @@ function scanVault(v: Vault, home: string): VaultScan {
     try { abs = postAuthorDir(root, author, home); } catch { continue; }
     const where = guardedDir(root, abs, home);
     if (!where) continue;
-    const kind: RawRecord['authorKind'] = author === SUPER_POST_AUTHOR ? 'super' : globalsHere.includes(author) ? 'global' : 'member';
+    const kind: RawRecord['authorKind'] = author === SUPER_POST_AUTHOR ? 'super' : author === OWNER_POST_AUTHOR ? 'owner' : globalsHere.includes(author) ? 'global' : 'member';
     for (const [postId, entries] of groupByRun(readFolder(where.base, where.rel))) {
       if (!isPostId(postId)) continue;
       records.push({ vault: v.name, root, author, authorKind: kind, postId, entries });
@@ -289,9 +309,11 @@ function scanVault(v: Vault, home: string): VaultScan {
 
 class Names {
   private cache = new Map<string, string>();
+  private faces = new Map<string, FeedAuthor>();
   constructor(private home: string) {}
   of(root: string, slug: string, kind: FeedAuthorKind): string {
     if (kind === 'super' || slug === SUPER_POST_AUTHOR) return 'Super Agent';
+    if (kind === 'owner' || slug === OWNER_POST_AUTHOR) return ownerName(root) ?? 'You';
     const key = `${root}\0${slug}`;
     const hit = this.cache.get(key);
     if (hit !== undefined) return hit;
@@ -303,6 +325,73 @@ class Names {
     this.cache.set(key, name);
     return name;
   }
+  /** The author as a row draws it: its name, and the face the app already gives it elsewhere (the
+   *  Team page's photo or figure, the Super's project logo). Only stamps leave here, never a path. */
+  author(root: string, slug: string, kind: FeedAuthorKind): FeedAuthor {
+    const key = `${root}\0${kind}\0${slug}`;
+    const hit = this.faces.get(key);
+    if (hit) return hit;
+    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...appFaceOf(root, slug, kind, this.home) };
+    this.faces.set(key, out);
+    return out;
+  }
+}
+
+/** What a face needs, as the server tells it: only stamps, never a path. */
+export interface AppFace {
+  face?: AgentFace;
+  photo?: { slug: string; stamp: number };
+  logo?: number;
+}
+
+/**
+ * The face the app already gives an author or a hand-off target: the Super wears its project's
+ * logo (when there is one); a member, a global agent or a run wears its agent's Team face (the
+ * stamped figure, else the bare hash) and its photo when there is one. A run's face is its
+ * agent's (an automation that calls `agent: darwin` wears Doc's face). Decoration only: a face
+ * that cannot be read is simply absent.
+ */
+export function appFaceOf(root: string, slug: string, kind: FeedAuthorKind | 'global', home?: string): AppFace {
+  const out: AppFace = {};
+  if (kind === 'owner' || slug === OWNER_POST_AUTHOR) return out;
+  try {
+    if (kind === 'super' || slug === SUPER_POST_AUTHOR) {
+      const logo = projectLogoStamp(root);
+      if (logo !== undefined) out.logo = logo;
+      return out;
+    }
+    let agentSlug = slug;
+    if (kind === 'run') {
+      try { agentSlug = getAutomation(root, slug, home)?.agent || slug; } catch { agentSlug = slug; }
+    }
+    let stamped: AgentFace | null = null;
+    try { stamped = getAgent(root, agentSlug, home)?.face ?? null; } catch { stamped = null; }
+    out.face = faceOf(agentSlug, stamped);
+    const stamp = memberPhotoStamp(root, agentSlug);
+    if (stamp !== undefined) out.photo = { slug: agentSlug, stamp };
+  } catch { /* a face is decoration: the name stands */ }
+  return out;
+}
+
+/** How long a project's owner name is trusted before it is read again (the feed is polled). */
+const OWNER_NAME_TTL_MS = 60_000;
+const ownerNames = new Map<string, { at: number; name: string | null }>();
+
+/**
+ * The owner's name in the project at `root`: the active person (`people/people.json`, the same
+ * ladder every session uses), else the git `user.name` this machine reports, else null ("You").
+ */
+export function ownerName(root: string, nowMs: number = Date.now()): string | null {
+  const hit = ownerNames.get(root);
+  if (hit && nowMs - hit.at < OWNER_NAME_TTL_MS) return hit.name;
+  let name: string | null = null;
+  try { name = resolveActivePerson(root).name?.trim() || null; } catch { name = null; }
+  if (!name) {
+    try { name = readGitIdentity(dirname(root)).name?.trim() || null; } catch { name = null; }
+  }
+  if (name) name = name.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 80) || null;
+  ownerNames.set(root, { at: nowMs, name });
+  return name;
 }
 
 /** The vault a hand-off target lives in; null for a global agent (its vault is the server's pick,
@@ -387,6 +476,23 @@ function maxEntry(list: readonly ThreadEntry[]): ThreadEntry | null {
   return best;
 }
 
+/**
+ * A run post written with no title of its own: its title is its body's FIRST line, shown once.
+ * When that line fits a title it moves up and the body keeps the rest; when it does not fit (or
+ * the body opens on code) the title is cut for the lists that need one (the phone, a banner) and
+ * `titleInBody` tells the row to draw no title line, so the words never appear twice.
+ */
+export function titleOfUntitled(text: string): { title: string; body: string; titleInBody: boolean } {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const at = lines.findIndex((l) => l.trim() !== '');
+  if (at < 0) return { title: '', body: text, titleInBody: true };
+  const first = lines[at];
+  if (/^\s*(`{3,}|~{3,})/.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
+  const plain = plainPostText(first);
+  if (!plain || plain.length > THREAD_POST_TITLE_MAX_CHARS) return { title: titleFromText(text), body: text, titleInBody: true };
+  return { title: plain, body: lines.slice(at + 1).join('\n').replace(/^\s*\n/, ''), titleInBody: false };
+}
+
 function titleFromText(text: string): string {
   const plain = plainPostText(text);
   if (plain.length <= THREAD_POST_TITLE_MAX_CHARS) return plain;
@@ -410,7 +516,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     const reply: FeedReply = {
       ref: formatRef(r.vault, r.author, r.postId),
       project: r.vault,
-      author: { kind: r.authorKind, slug: r.author, name: names.of(r.root, r.author, r.authorKind) },
+      author: names.author(r.root, r.author, r.authorKind),
       id: first.id,
       at: first.at,
       text: first.text,
@@ -428,7 +534,9 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
 
   const built: Built[] = [];
   const finish = (b: {
-    ref: string; project: string; author: FeedAuthor; source: 'post' | 'run'; first: ThreadEntry; title: string;
+    ref: string; project: string; root: string; author: FeedAuthor; source: 'post' | 'run'; first: ThreadEntry; title: string;
+    /** The body when it is not the first entry's text as written (an untitled run post). */
+    body?: string; titleInBody?: boolean;
     own: ThreadEntry[]; counted: ThreadEntry[]; run?: { slug: string; runId: string }; legacy?: { root: string; slug: string };
   }): void => {
     const rawHanded = handedOf(b.own);
@@ -457,7 +565,8 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         author: b.author,
         source: b.source,
         title: b.title,
-        body: b.first.text,
+        body: b.body ?? b.first.text,
+        ...(b.titleInBody ? { titleInBody: true as const } : {}),
         ...(b.first.files ? { files: b.first.files } : {}),
         priority: b.first.priority === 'priority' ? 'priority' : 'normal',
         postKind: b.first.postKind ?? null,
@@ -468,11 +577,12 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         replies,
         handed,
         said: b.own
-          .filter((e) => (e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent' && e !== b.first))
+          .filter((e) => e !== b.first && ((e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent')))
           .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at })),
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),
+        ...(ownerName(b.root) ? { ownerName: ownerName(b.root)! } : {}),
       },
       entries: b.own,
       newestCountedId: newest?.id ?? null,
@@ -484,14 +594,20 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
   // (a) Session posts.
   for (const r of records) {
     if (!visible(r.vault)) continue;
-    const first = r.entries.find((e) => e.kind === 'agent');
+    // The owner's channel message is his own `user` entry; every other post is its author's `agent` one.
+    const own = r.authorKind === 'owner';
+    const first = own ? (r.entries[0]?.kind === 'user' ? r.entries[0] : undefined) : r.entries.find((e) => e.kind === 'agent');
     if (!first || first.replyTo || !first.title) continue;
     if (r.entries[0] !== first) continue; // a record whose first entry is not its post is no post
     const ref = formatRef(r.vault, r.author, r.postId);
+    // His message shows its first line once, as an untitled run post does.
+    const said = own ? titleOfUntitled(first.text) : null;
     finish({
+      ...(said ? { body: said.body, titleInBody: said.titleInBody && said.title !== '' } : {}),
       ref,
       project: r.vault,
-      author: { kind: r.authorKind, slug: r.author, name: names.of(r.root, r.author, r.authorKind) },
+      root: r.root,
+      author: names.author(r.root, r.author, r.authorKind),
       source: 'post',
       first,
       title: first.title,
@@ -516,13 +632,16 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     const ref = formatRef(run.vault, run.slug, run.runId);
     const overlay = recordByRef.get(ref)?.entries.filter((e) => e.kind !== 'agent') ?? [];
     const own = [...ordered, ...overlay].sort(byIdAsc);
+    const untitled = first.title ? null : titleOfUntitled(first.text);
     finish({
       ref,
       project: run.vault,
-      author: { kind: 'run', slug: run.slug, name: names.of(run.root, run.slug, 'run') },
+      root: run.root,
+      author: names.author(run.root, run.slug, 'run'),
       source: 'run',
       first,
-      title: first.title || titleFromText(first.text) || names.of(run.root, run.slug, 'run'),
+      title: first.title || untitled?.title || names.of(run.root, run.slug, 'run'),
+      ...(untitled ? { body: untitled.body, titleInBody: untitled.titleInBody && untitled.title !== '' } : {}),
       own,
       counted: own,
       run: { slug: run.slug, runId: run.runId },

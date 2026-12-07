@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { appendPostEntry, isContainedBrainRel, prunePosts } from '../automations/threads.js';
+import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts } from '../automations/threads.js';
 import { AutomationError } from '../automations/types.js';
 import { formatRef, parseRef, resolvePostRef } from './ref.js';
 import { resolvePostChannel } from './channels.js';
 import { notifyPriorityPost } from './notify.js';
-import { PHONE_HIDDEN_LINE, readThreadDetail, type FeedReply } from './feed.js';
+import { appFaceOf, PHONE_HIDDEN_LINE, readThreadDetail, titleOfUntitled, type AppFace, type FeedReply } from './feed.js';
 import { answerThreadJob, enqueueThreadJob, openThreadJob, pumpSuper, superSanitizeOpts } from '../super/inbox.js';
 import { memberOfSuperId, readSuperState, superIdOfMember } from '../super/store.js';
 import type { SuperId, SuperState } from '../super/types.js';
@@ -204,7 +204,7 @@ export function recordHandoffEvent(ref: string, handoff: string, event: HandoffE
 
 // ─── C5: targets ─────────────────────────────────────────────────────────────
 
-export interface ThreadTarget {
+export interface ThreadTarget extends AppFace {
   target: string;
   kind: 'super' | 'member' | 'global';
   name: string;
@@ -294,20 +294,20 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
   for (const v of vaults) {
     const root = contextOf(v);
     const sup = await planTarget(`super:${v.name}`, post?.vault ?? null, home);
-    out.push({ target: `super:${v.name}`, kind: 'super', name: 'Super Agent', project: v.name, group: 'super', available: sup.ok, ...(sup.ok ? {} : { reason: sup.line }) });
+    out.push({ target: `super:${v.name}`, kind: 'super', name: 'Super Agent', project: v.name, group: 'super', available: sup.ok, ...(sup.ok ? {} : { reason: sup.line }), ...appFaceOf(root, '_super', 'super', home) });
     let team: ReturnType<typeof collectTeam> = [];
     try { team = collectTeam(root, home); } catch { team = []; }
     for (const m of team) {
       if (isGlobalAgentHere(root, m.slug, home)) continue;
       const plan = await planTarget(`member:${v.name}/${m.slug}`, post?.vault ?? null, home);
-      out.push({ target: `member:${v.name}/${m.slug}`, kind: 'member', name: m.title || m.slug, project: v.name, group: 'team', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }) });
+      out.push({ target: `member:${v.name}/${m.slug}`, kind: 'member', name: m.title || m.slug, project: v.name, group: 'team', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }), ...appFaceOf(root, m.slug, 'member', home) });
     }
   }
   if (!exposed) {
     for (const slug of listGlobalAgentSlugs(home)) {
       const plan = await planTarget(`global:${slug}`, post?.vault ?? null, home);
       const name = plan.ok ? plan.name : slug;
-      out.push({ target: `global:${slug}`, kind: 'global', name, project: plan.vault, group: 'global', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }) });
+      out.push({ target: `global:${slug}`, kind: 'global', name, project: plan.vault, group: 'global', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }), ...(plan.ok ? appFaceOf(plan.contextRoot, slug, 'global', home) : {}) });
     }
   }
   if (authorTarget) for (const row of out) if (row.target === authorTarget) row.group = 'thread';
@@ -437,8 +437,9 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   const isRun = where.source === 'run';
 
   // A plain reply on a session post goes to its author with the chosen intent (C5, default job); on
-  // a run post it resumes the run with his text as typed, whatever the intent.
-  const wanted: SayMention[] = mentions.length ? mentions : isRun ? [] : [{ target: authorTargetOf(where.root, parsed.vault, parsed.author, home), intent }];
+  // a run post it resumes the run with his text as typed, whatever the intent; under his own channel
+  // message it goes to no one (there is no author to answer it: an @ names who it is for).
+  const wanted: SayMention[] = mentions.length ? mentions : isRun || parsed.author === OWNER_POST_AUTHOR ? [] : [{ target: authorTargetOf(where.root, parsed.vault, parsed.author, home), intent }];
   const plans: { m: SayMention; plan: TargetPlan }[] = [];
   for (const m of wanted) plans.push({ m, plan: await planTarget(m.target, parsed.vault, home) });
   // A phone reaches only exposed projects and no global agent: refused whole, before any write.
@@ -480,6 +481,20 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   } catch (err) { return storeError(err); }
   writeLedger();
 
+  return okOut({ handoffs: await deliverHandoffs(ref, parsed.vault, handoffs, relay, at, deps) }, 202);
+}
+
+/**
+ * Every hand-off of ONE owner message, written already in the post's record: each becomes ONE
+ * thread-job on its target's Super record (a member's Super is born first), or a `refused` line.
+ * Shared by his words under a post and his own channel message, so both travel one path.
+ */
+async function deliverHandoffs(
+  ref: string, postVault: string,
+  handoffs: readonly { id: string; m: SayMention; plan: TargetPlan }[],
+  relay: RelayedOwnerWords, at: string, deps: SayDeps,
+): Promise<SayHandoff[]> {
+  const home = deps.home;
   const out: SayHandoff[] = [];
   for (const h of handoffs) {
     let plan = h.plan;
@@ -498,7 +513,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
     let queued = false;
     try {
       // `text` is the post and thread as the server quotes them (data); his words ride only in `owner`.
-      const quoted = quotePostFor(ref, parsed.vault, plan.vault, home);
+      const quoted = quotePostFor(ref, postVault, plan.vault, home);
       const r = await enqueueThreadJob(plan.contextRoot, superId, { ref, handoff: h.id, intent: h.m.intent, text: quoted, owner: relay });
       queued = !!r?.queued;
     } catch { queued = false; }
@@ -513,5 +528,94 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
     void pumpSuper(plan.contextRoot, superId).catch(() => undefined);
     out.push({ id: h.id, target: h.m.target, state: 'queued', line });
   }
-  return okOut({ handoffs: out }, 202);
+  return out;
+}
+
+export interface ChannelSayInput {
+  /** The channel id, or null / `all` for All. An unknown or archived one lands in All. */
+  channel?: unknown;
+  /** The project the request named (its `x-dreamcontext-vault`), or null: see channelHomeVault. */
+  vault: string | null;
+  text: string;
+  mentions?: unknown;
+  intent?: unknown;
+  via: Extract<OwnerTurnVia, 'composer' | 'phone'>;
+  phone?: { exposed: readonly string[] };
+}
+
+/**
+ * The project his channel message is kept in. The Threads window belongs to no project (it lives
+ * under Global team), so the request usually names none: then it is the project of the first
+ * agent he named that resolves (where the answer will be written anyway), else the first
+ * registered project (on a phone, the first one on the phone). A named project must be
+ * registered; nothing here is ever taken as a path.
+ */
+async function channelHomeVault(input: ChannelSayInput, mentions: SayMention[], home?: string): Promise<Vault | null> {
+  if (input.vault) return vaultNamed(input.vault, home);
+  const allowed = (v: { name: string } | null): boolean => !!v && (!input.phone || input.phone.exposed.includes(v.name));
+  for (const m of mentions) {
+    const plan = await planTarget(m.target, null, home);
+    const v = plan.vault ? vaultNamed(plan.vault, home) : null;
+    if (v && allowed(v)) return v;
+  }
+  return listVaults(home).find((v) => allowed(v)) ?? null;
+}
+
+/**
+ * `POST /api/threads/say` with `channel` and no `ref`: the owner's OWN message in a channel
+ * (Slack's "Message #channel"). It is kept as a post of `_owner` in the request's project, and
+ * every `@` in it is handed over exactly as his words under a post are (one thread-job each, the
+ * same refusals, the same phone rule). With no `@` it stays in the channel and goes to no one.
+ * Answers land under it. 202 `{ref, channel, handoffs, notice?}`.
+ */
+export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): Promise<Outcome> {
+  const home = deps.home;
+  const text = typeof input.text === 'string' ? input.text.replace(/\0/g, '').trim() : '';
+  if (!text) return no(400, 'invalid_args', 'write something');
+  if (text.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
+  const intent = cleanIntent(input.intent);
+  if (!intent) return no(400, 'invalid_args', 'intent is job or fyi');
+  const mentions = cleanMentions(input.mentions, intent);
+  if (!mentions) return no(400, 'invalid_args', 'mentions are [{target, intent: job|fyi}]');
+  const vault = await channelHomeVault(input, mentions, home);
+  if (!vault) return no(400, 'no_vault', 'Open a project first: your message is kept in it.');
+  if (input.phone && !input.phone.exposed.includes(vault.name)) return no(403, 'phone_unavailable', 'That project is not on this phone');
+  const root = contextOf(vault);
+  const plans: { m: SayMention; plan: TargetPlan }[] = [];
+  for (const m of mentions) plans.push({ m, plan: await planTarget(m.target, vault.name, home) });
+  if (input.phone) {
+    const exposed = input.phone.exposed;
+    for (const { m, plan } of plans) {
+      if (m.target.startsWith('global:')) return no(403, 'phone_unavailable', 'Global agents are not on this phone');
+      if (plan.vault && !exposed.includes(plan.vault)) return no(403, 'phone_unavailable', 'That project is not on this phone');
+    }
+  }
+  const asked = typeof input.channel === 'string' && input.channel.trim() && input.channel.trim() !== 'all' ? input.channel.trim() : null;
+  const placed: { channel: string | null; notice?: string } = asked ? resolvePostChannel(asked, home) : { channel: null };
+  const titled = titleOfUntitled(text);
+  const title = (titled.title || oneLine(text)).slice(0, TITLE_MAX);
+
+  const now = deps.now?.() ?? new Date();
+  const at = now.toISOString();
+  const handoffs = plans.map(({ m, plan }) => ({ id: newHandoffId(), m, plan }));
+  let entry: { runId: string };
+  try {
+    entry = appendPostEntry(root, OWNER_POST_AUTHOR, {
+      role: 'user', text, title,
+      ...(placed.channel ? { channel: placed.channel } : {}),
+      ...(handoffs.length ? { handoffs: handoffs.map((h) => ({ id: h.id, target: h.m.target, intent: h.m.intent })) } : {}),
+      now,
+    });
+  } catch (err) { return storeError(err); }
+  const ref = formatRef(vault.name, OWNER_POST_AUTHOR, entry.runId);
+  try { prunePosts(root, undefined, OWNER_POST_AUTHOR); } catch { /* pruning never costs the message */ }
+
+  let projectReal = dirname(root);
+  try { projectReal = realPath(projectReal); } catch { /* the plain path stands */ }
+  const occasion = `threads:${ref}`;
+  const relay: RelayedOwnerWords = { ref: newOwnerMsgRef(), turn: newOwnerTurnId(), via: input.via, own: text, at, vault: projectReal, session: occasion };
+  appendOwnerTurn({ at, turn: relay.turn, vault: projectReal, surface: 'threads', via: input.via, keys: [occasion], session: occasion, own: text, ref: relay.ref }, { home });
+
+  const out = await deliverHandoffs(ref, vault.name, handoffs, relay, at, deps);
+  return okOut({ ref, channel: placed.channel, handoffs: out, ...(placed.notice ? { notice: placed.notice } : {}) }, 202);
 }

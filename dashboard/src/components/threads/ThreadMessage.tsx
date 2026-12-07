@@ -1,23 +1,53 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { MarkdownPreview } from '../core/MarkdownPreview';
+import { AgentAvatar } from '../agents/AgentAvatar';
+import { projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { threadsBody } from './threadsBody';
-import type { MentionRow } from './threadsModel';
+import type { MentionRow, RowAuthor } from './threadsModel';
 
 const NO_ROWS: readonly MentionRow[] = [];
 
-/** The author of a Threads row: a face, a name, the AGENT tag and where it is from. */
-export interface ThreadRowAuthor {
-  name: string;
-  /** The Super Agent's rows carry the gem instead of initials (drawings 2 and 3). */
-  gem?: boolean;
-  /** Not an agent (the owner's own words): no AGENT tag. */
-  owner?: boolean;
-  /** "Tilki", "dreamcontext team", "Global team". */
-  from?: string;
-  /** 0-7, a stable tint from the name. */
-  tint: number;
-  initials: string;
+/** The author of a Threads row: a face, a name, the AGENT tag and where it is from (`gem`: the
+ *  Super; `owner`: his own words, no AGENT tag; `from`: "Tilki", "dreamcontext team"). */
+export type ThreadRowAuthor = RowAuthor;
+
+const Gem = ({ size = 14 }: { size?: number }) => (
+  <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true"><path d="M8 14.5 1.8 6.6 4.2 2.5h7.6l2.4 4.1z" fill="currentColor" /></svg>
+);
+
+/**
+ * A Threads face, the one the rest of the app already draws for that author: a member or a run's
+ * agent wears its Team face (`AgentAvatar`: its photo, else its figure); the Super wears its
+ * project's logo with the gem as a badge, else the gem; the owner and anyone with no face, their
+ * initials on a stable tint.
+ */
+export function ThreadFace({ author, size = 36 }: { author: ThreadRowAuthor; size?: number }) {
+  const [logoFailed, setLogoFailed] = useState<string | null>(null);
+  const xs = size <= 24;
+  if (!author.gem && !author.owner && (author.photo || author.face)) {
+    const slug = author.photo?.slug ?? '';
+    return (
+      <span className={`th-av th-av--face${xs ? ' th-av--xs' : ''}`} aria-hidden="true">
+        <AgentAvatar of="agent" slug={slug || author.name} title={author.name} hasPhoto={!!author.photo}
+          version={author.photo?.stamp} face={author.face ?? null} vault={author.project ?? null} size={size} />
+      </span>
+    );
+  }
+  const logo = author.gem && author.logo !== undefined && author.project ? projectLogoUrl(author.project, author.logo) : null;
+  if (logo && logoFailed !== logo) {
+    return (
+      <span className={`th-av th-av--logo${xs ? ' th-av--xs' : ''}`} aria-hidden="true" data-testid="threads-face-logo">
+        <img src={logo} alt="" onError={() => setLogoFailed(logo)} />
+        {!xs && <span className="th-av-badge"><Gem size={10} /></span>}
+      </span>
+    );
+  }
+  return (
+    <span className={`th-av${xs ? ' th-av--xs' : ''}${author.gem ? ' th-av--gem' : author.owner ? ' th-av--owner' : ` th-tint-${author.tint}`}`} aria-hidden="true">
+      {author.gem ? <Gem /> : author.initials}
+    </span>
+  );
 }
 
 /**
@@ -64,11 +94,7 @@ export function ThreadPostMessage({
       onKeyDown={onOpen ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); } : undefined}
       tabIndex={onOpen ? 0 : undefined}
     >
-      <span className={`th-av${author.gem ? ' th-av--gem' : author.owner ? ' th-av--owner' : ` th-tint-${author.tint}`}`} aria-hidden="true">
-        {author.gem ? (
-          <svg viewBox="0 0 16 16" width={14} height={14}><path d="M8 14.5 1.8 6.6 4.2 2.5h7.6l2.4 4.1z" fill="currentColor" /></svg>
-        ) : author.initials}
-      </span>
+      <ThreadFace author={author} />
       <div className="th-mb">
         <div className="th-who">
           <b>{author.name}</b>

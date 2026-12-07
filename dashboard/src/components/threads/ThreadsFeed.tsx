@@ -1,9 +1,9 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
+import { ThreadFace, ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
 import {
-  channelDisplay, fileCard, hhmm, initials, kindLabel, lastReplyLabel, postChannel, replyFoot, rowAuthor,
-  streamItems, tintSlot, type ChannelSummary, type FeedAuthor, type FeedPost,
+  channelDisplay, fileCard, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
+  streamItems, tintSlot, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
 } from './threadsModel';
 
 /** A Threads author as a row's face and words (pure). */
@@ -16,7 +16,15 @@ export function PostFooter({ post, channels, onOpen }: { post: FeedPost; channel
   const { t, locale } = useI18n();
   const kind = kindLabel(post.postKind, t);
   const channel = postChannel(post, channels);
-  const foot = replyFoot(post, t('threads.you'));
+  const owner = ownerAuthor(post, t);
+  const foot = replyFoot(post, owner.name);
+  // Each face in the replies line is its author's own (the same face their row wears).
+  const faceOf = (name: string): ThreadRowAuthor => {
+    if (name === owner.name) return owner;
+    if (name === post.author.name) return rowAuthor(post.author, post.project, t);
+    const r = post.replies.find((x): x is FeedReply => !isHidden(x) && x.author.name === name);
+    return r ? rowAuthor(r.author, r.project, t) : { name, tint: tintSlot(name), initials: initials(name) };
+  };
   const parts: ReactNode[] = [];
   if (post.priority === 'priority') parts.push(<span key="p" className="th-pri" data-testid="threads-post-priority">{t('threads.priority')}</span>);
   if (kind) parts.push(<span key="k">{kind}</span>);
@@ -28,13 +36,36 @@ export function PostFooter({ post, channels, onOpen }: { post: FeedPost; channel
           {parts.map((p, i) => <Fragment key={i}>{i > 0 && <span aria-hidden="true">·</span>}{p}</Fragment>)}
         </div>
       )}
+      {post.author.kind === 'owner' && <OwnerSent post={post} />}
       {foot.count > 0 && (
         <button type="button" className="th-rep" onClick={onOpen} data-testid="threads-post-replies">
-          {foot.faces.map((f) => <span key={f} className={`th-av th-av--xs th-tint-${tintSlot(f)}`} aria-hidden="true">{initials(f)}</span>)}
+          {foot.faces.map((f) => <ThreadFace key={f} author={faceOf(f)} size={20} />)}
           <span className="th-rep-n">{t(foot.count === 1 ? 'threads.replies.one' : 'threads.replies.many').replace('{n}', String(foot.count))}</span>
           {foot.lastAt && <span className="th-rep-l">{lastReplyLabel(foot.lastAt, new Date(), t, locale)}</span>}
         </button>
       )}
+    </>
+  );
+}
+
+/** Under his own channel message: where it went (each hand-off's line), or that it reached no one. */
+function OwnerSent({ post }: { post: FeedPost }) {
+  const { t } = useI18n();
+  const handed = post.handed.filter((h) => !isHidden(h));
+  if (handed.length === 0 && post.handed.length === 0) {
+    return (
+      <p className="th-handed th-went is-refused" data-testid="threads-owner-sent">
+        <span className="th-handed-dot" aria-hidden="true" />{t('threads.went.nowhere')}
+      </p>
+    );
+  }
+  return (
+    <>
+      {handed.map((h) => !isHidden(h) && (
+        <p key={h.id} className={`th-handed th-went is-${h.state === 'answered' ? 'answered' : h.state === 'refused' ? 'refused' : 'queued'}`} data-testid="threads-owner-sent">
+          <span className="th-handed-dot" aria-hidden="true" />{handedLine(h, t)}
+        </p>
+      ))}
     </>
   );
 }
@@ -52,7 +83,7 @@ const AT_BOTTOM_PX = 48;
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -64,6 +95,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   error?: boolean;
   intro?: ReactNode;
   empty: string;
+  /** The channel's own message box (`ChannelComposer`); absent (an archived channel): the note bar. */
+  composer?: ReactNode;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -115,7 +148,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
                 testId="threads-post"
                 author={threadRowAuthor(post.author, post.project, t)}
                 at={hhmm(post.at)}
-                title={post.title}
+                title={post.titleInBody ? undefined : post.title}
                 body={post.body}
                 files={files}
                 priority={post.priority === 'priority'}
@@ -128,7 +161,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
           })}
         </div>
       </div>
-      <div className="th-bar" data-testid="threads-feed-note"><b>{t('threads.note.lead')}</b> {t('threads.note.rest')}</div>
+      {composer ?? <div className="th-bar" data-testid="threads-feed-note"><b>{t('threads.note.lead')}</b> {t('threads.note.rest')}</div>}
     </div>
   );
 }

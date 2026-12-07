@@ -10,6 +10,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appendPostEntry, type PostEntryInput } from '../../src/lib/automations/threads.js';
 import { formatRef } from '../../src/lib/threads/ref.js';
+import { recordAutomationSession } from '../../src/lib/automations/session-registry.js';
+import { homedir } from 'node:os';
 
 const [verb, ...args] = process.argv.slice(2);
 const ctx = (proj: string): string => join(proj, '_dream_context');
@@ -65,6 +67,11 @@ if (verb === 'posts') {
   const [lighthouse, ref] = args;
   const reply = post('lighthouse', lighthouse, '_super', { text: LIGHTHOUSE_ANSWER, replyTo: ref });
   process.stdout.write(`${JSON.stringify({ reply })}\n`);
+} else if (verb === 'bind') {
+  // threads-avatar-is.mjs: a finished run's session on this machine, so a reply under its post resumes it.
+  const [slug, runId] = args;
+  const ok = recordAutomationSession(slug, '00000000-0000-4000-8000-0000000000aa', homedir(), Date.now(), undefined, runId);
+  process.stdout.write(`${JSON.stringify({ bound: ok })}\n`);
 } else {
   process.stderr.write(`unknown verb "${verb}"\n`);
   process.exit(2);

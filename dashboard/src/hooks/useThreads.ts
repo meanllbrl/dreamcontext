@@ -22,7 +22,8 @@ export const threadsWrite = {
   read: (ref: string, lastId?: string) => api.ownerPost<{ ok: boolean; ref: string; read: string }>('/threads/read', lastId ? { ref, lastId } : { ref }),
   /** `intent` rides every say, a plain reply included: the server hands a reply with no mention
    *  to the post's author with THIS intent (Send as FYI is FYI there too). */
-  say: (body: { ref: string; text: string; intent: HandoffIntent; files?: string[]; mentions?: { target: string; intent: HandoffIntent }[] }) =>
+  /** `channel` with no `ref`: his own message in that channel (null = All). */
+  say: (body: ({ ref: string } | { channel: string | null }) & { text: string; intent: HandoffIntent; files?: string[]; mentions?: { target: string; intent: HandoffIntent }[] }) =>
     api.ownerPost<{ ok: boolean; handoffs: { id: string; target: string; state: string }[] }>('/threads/say', body),
   channels: (body: { op: ChannelOp; id?: string; name?: string; purpose?: string }) =>
     api.ownerPost<{ ok: boolean; channel: { id: string; name: string; purpose: string; archived: boolean; createdAt?: string } }>('/threads/channels', body),
@@ -88,6 +89,16 @@ export function useThreadTargets(ref: string | null) {
     queryKey: keys.targets(ref ?? ''),
     queryFn: () => api.get<{ targets: ThreadTarget[] }>(targetsPath(ref ?? '')),
     enabled: !!ref,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+/** The channel box's `@` targets: every one he may name, with no post of its own. */
+export function useChannelTargets() {
+  return useQuery({
+    queryKey: keys.targets(''),
+    queryFn: () => api.get<{ targets: ThreadTarget[] }>('/threads/targets'),
     staleTime: 30_000,
     retry: false,
   });
