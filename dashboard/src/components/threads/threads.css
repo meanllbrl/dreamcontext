@@ -340,6 +340,10 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   .threads-window:not([data-phone]) .th-chan { width: 220px; }
   .threads-window:not([data-phone]) .th-thread { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 100%); box-shadow: var(--shadow-lg); z-index: 4; }
 }
+/* A desktop window as narrow as a phone: the channel column gives the feed the room. */
+@media (max-width: 600px) {
+  .threads-window:not([data-phone]) .th-chan { width: 132px; }
+}
 
 /* The phone's entry on its home (PhoneHome). */
 .pg-threads-entry {

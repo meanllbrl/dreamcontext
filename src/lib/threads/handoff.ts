@@ -534,13 +534,31 @@ async function deliverHandoffs(
 export interface ChannelSayInput {
   /** The channel id, or null / `all` for All. An unknown or archived one lands in All. */
   channel?: unknown;
-  /** The project the request is for (its `x-dreamcontext-vault`): where his message is kept. */
+  /** The project the request named (its `x-dreamcontext-vault`), or null: see channelHomeVault. */
   vault: string | null;
   text: string;
   mentions?: unknown;
   intent?: unknown;
   via: Extract<OwnerTurnVia, 'composer' | 'phone'>;
   phone?: { exposed: readonly string[] };
+}
+
+/**
+ * The project his channel message is kept in. The Threads window belongs to no project (it lives
+ * under Global team), so the request usually names none: then it is the project of the first
+ * agent he named that resolves (where the answer will be written anyway), else the first
+ * registered project (on a phone, the first one on the phone). A named project must be
+ * registered; nothing here is ever taken as a path.
+ */
+async function channelHomeVault(input: ChannelSayInput, mentions: SayMention[], home?: string): Promise<Vault | null> {
+  if (input.vault) return vaultNamed(input.vault, home);
+  const allowed = (v: { name: string } | null): boolean => !!v && (!input.phone || input.phone.exposed.includes(v.name));
+  for (const m of mentions) {
+    const plan = await planTarget(m.target, null, home);
+    const v = plan.vault ? vaultNamed(plan.vault, home) : null;
+    if (v && allowed(v)) return v;
+  }
+  return listVaults(home).find((v) => allowed(v)) ?? null;
 }
 
 /**
@@ -552,10 +570,6 @@ export interface ChannelSayInput {
  */
 export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): Promise<Outcome> {
   const home = deps.home;
-  const vault = input.vault ? vaultNamed(input.vault, home) : null;
-  if (!vault) return no(400, 'no_vault', 'Open a project first: your message is kept in it.');
-  if (input.phone && !input.phone.exposed.includes(vault.name)) return no(403, 'phone_unavailable', 'That project is not on this phone');
-  const root = contextOf(vault);
   const text = typeof input.text === 'string' ? input.text.replace(/\0/g, '').trim() : '';
   if (!text) return no(400, 'invalid_args', 'write something');
   if (text.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
@@ -563,6 +577,10 @@ export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): 
   if (!intent) return no(400, 'invalid_args', 'intent is job or fyi');
   const mentions = cleanMentions(input.mentions, intent);
   if (!mentions) return no(400, 'invalid_args', 'mentions are [{target, intent: job|fyi}]');
+  const vault = await channelHomeVault(input, mentions, home);
+  if (!vault) return no(400, 'no_vault', 'Open a project first: your message is kept in it.');
+  if (input.phone && !input.phone.exposed.includes(vault.name)) return no(403, 'phone_unavailable', 'That project is not on this phone');
+  const root = contextOf(vault);
   const plans: { m: SayMention; plan: TargetPlan }[] = [];
   for (const m of mentions) plans.push({ m, plan: await planTarget(m.target, vault.name, home) });
   if (input.phone) {

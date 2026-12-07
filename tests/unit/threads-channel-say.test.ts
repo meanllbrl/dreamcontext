@@ -96,7 +96,6 @@ describe('his own channel message', () => {
   it('refusals write nothing: no project, an unknown one, empty, too long, a bad intent or bad mentions', async () => {
     vault('orchard', true);
     register('orchard');
-    expect(await sayToChannel({ vault: null, channel: null, text: 'hi', via: 'composer' })).toMatchObject({ ok: false, status: 400, error: 'no_vault' });
     expect(await sayToChannel({ vault: 'elsewhere', channel: null, text: 'hi', via: 'composer' })).toMatchObject({ ok: false, status: 400, error: 'no_vault' });
     expect(await sayToChannel({ vault: 'orchard', channel: null, text: '   ', via: 'composer' })).toMatchObject({ ok: false, status: 400 });
     expect(await sayToChannel({ vault: 'orchard', channel: null, text: 'x'.repeat(2001), via: 'composer' })).toMatchObject({ ok: false, status: 400 });
@@ -115,6 +114,26 @@ describe('his own channel message', () => {
     expect(await sayToChannel({ vault: 'orchard', channel: null, text: '@scribe hi', mentions: [{ target: 'global:scribe' }], via: 'phone', phone })).toMatchObject({ ok: false, status: 403 });
     expect(ownerPosts()).toEqual([]);
     expect(await sayToChannel({ vault: 'orchard', channel: null, text: 'from the phone', via: 'phone', phone })).toMatchObject({ ok: true, status: 202 });
+  });
+
+  it('from the Threads window (no project named): kept where the first named agent lives, else the first project', async () => {
+    vault('orchard', true);
+    vault('lantern', true);
+    register('orchard', 'lantern');
+    const tagged = await sayToChannel({ vault: null, channel: null, text: '@SuperAgent-lantern why?', mentions: [{ target: 'super:lantern' }], via: 'composer' });
+    expect(tagged).toMatchObject({ ok: true, status: 202 });
+    if (tagged.ok) expect(String(tagged.result.ref)).toMatch(/^lantern:_owner:/);
+    const plain = await sayToChannel({ vault: null, channel: null, text: 'just a note', via: 'composer' });
+    if (plain.ok) expect(String(plain.result.ref)).toMatch(/^orchard:_owner:/);
+    else throw new Error(plain.message);
+    // A phone never keeps it in a project not on the phone.
+    const phone = { exposed: ['lantern'] };
+    const ph = await sayToChannel({ vault: null, channel: null, text: 'from the phone', via: 'phone', phone });
+    if (ph.ok) expect(String(ph.result.ref)).toMatch(/^lantern:_owner:/);
+    else throw new Error(ph.message);
+    // Nothing registered: nowhere to keep it.
+    register();
+    expect(await sayToChannel({ vault: null, channel: null, text: 'hi', via: 'composer' })).toMatchObject({ ok: false, status: 400, error: 'no_vault' });
   });
 
   it('a plain reply under his own message goes to no one (no author to answer it)', async () => {

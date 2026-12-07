@@ -17,10 +17,12 @@
  *               card reads as words (no raw JSON), the run post's first line shows once
  *   A3 thread   the run post's thread: his line is signed "Deniz Kaya", the "went" line under it
  *   A4 picker   @ in the thread Composer: one-line rows with faces (dark + light)
- *   A5 phone    390 x 844 desktop window, dark + light: feed and thread
+ *   A7 channel  his own message in #growth: @Scout picked from the box gets a queued job (202),
+ *               the message is signed "Deniz Kaya" with its went line; an untagged one reaches no one
+ *   A5 phone    390 x 844 desktop window, dark + light: feed, the channel box with @ open, thread
  *   A6 clean    no console errors, no failed requests
  *
- * Shots: result-1-feed-dark.png … result-10-phone-thread-light.png. Exit 0 only when every step passed.
+ * Shots: result-1-feed-dark.png … result-15-phone-channel-box-dark.png. Exit 0 only when every step passed.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -235,24 +237,44 @@ async function main() {
       await input.fill('').catch(() => {});
     });
 
-    await step('M1 MOCKUP (item 3): the channel message box, @ open, 1440 dark + light', async () => {
+    await step('A7 his own message in #growth: @Scout gets a job, an untagged one reaches no one', async () => {
       await page.locator('[data-testid="threads-thread-close"]').click().catch(() => {});
       await page.locator('[data-testid="threads-channel-growth"]').first().click();
       const box = page.locator('[data-testid="threads-channel-composer"]');
       check('the channel shows its own message box', await until(page, async () => (await box.count()) === 1, 10000));
-      await box.locator('.chat-cmp-input').first().click();
-      await page.keyboard.type('@');
-      check('its @ picker opens', await until(page, async () => (await page.locator('[data-testid="threads-mention-row"]').count()) >= 1, 10000));
+      const input = box.locator('.chat-cmp-input').first();
+      await input.click();
+      await page.keyboard.type('@Sco');
+      const scoutRow = page.locator('[data-testid="threads-mention-row"]').filter({ hasText: 'Scout' }).first();
+      check('its @ picker narrows to Scout', await until(page, async () => (await scoutRow.count()) === 1, 10000));
       await applyTheme(page, 'dark'); await page.waitForTimeout(400);
-      await shot(page, 'mock-1-channel-box-dark.png', 'channel box, @ open, dark');
+      await shot(page, 'result-11-channel-box-dark.png', 'channel box, @ open, dark');
       await applyTheme(page, 'light'); await page.waitForTimeout(400);
-      await shot(page, 'mock-2-channel-box-light.png', 'channel box, @ open, light');
-      await page.keyboard.press('Escape');
-      await box.locator('.chat-cmp-input').first().fill('').catch(() => {});
-      await page.keyboard.type('@Scout can you check why both refunds were annual plans?');
-      await page.keyboard.press('Escape');
+      await shot(page, 'result-12-channel-box-light.png', 'channel box, @ open, light');
+      await scoutRow.click();
+      await page.keyboard.type(' why were both refunds annual plans?');
+      const sent = page.waitForResponse((r) => r.url().includes('/api/threads/say') && r.request().method() === 'POST', { timeout: 15000 });
+      await page.keyboard.press('Enter');
+      const res = await sent.catch(() => null);
+      const body = res ? await res.json().catch(() => null) : null;
+      check('Send answers 202 with Scout\'s hand-off queued', res?.status() === 202 && (body?.handoffs ?? []).some((h) => /scout/.test(h.target) && h.state === 'queued'), JSON.stringify({ status: res?.status(), body }));
+      const mine = postCard(page, 'both refunds annual plans');
+      check('his message lands in #growth', await until(page, async () => (await mine.count()) === 1, 10000));
+      const mineText = await mine.innerText().catch(() => '');
+      check(`it is signed "${OWNER}"`, mineText.includes(OWNER), mineText);
+      check('its line says where it went', await until(page, async () => (await mine.locator('[data-testid="threads-owner-sent"]').count()) >= 1, 10000));
+      await input.click();
+      await page.keyboard.type('Weekly numbers look fine to me');
+      const sent2 = page.waitForResponse((r) => r.url().includes('/api/threads/say') && r.request().method() === 'POST', { timeout: 15000 });
+      await page.keyboard.press('Enter');
+      const res2 = await sent2.catch(() => null);
+      check('an untagged message is accepted', (res2?.status() ?? 0) >= 200 && (res2?.status() ?? 0) < 300, String(res2?.status()));
+      const plain = postCard(page, 'Weekly numbers look fine');
+      check('it shows "This reached no one"', await until(page, async () => /reached no one/.test(await plain.innerText().catch(() => '')), 10000), await plain.innerText().catch(() => ''));
       await applyTheme(page, 'dark'); await page.waitForTimeout(400);
-      await shot(page, 'mock-3-channel-box-typed-dark.png', 'channel box, a typed job, dark');
+      await shot(page, 'result-13-channel-sent-dark.png', 'his messages in #growth, dark');
+      await applyTheme(page, 'light'); await page.waitForTimeout(400);
+      await shot(page, 'result-14-channel-sent-light.png', 'his messages in #growth, light');
     });
 
     await step('A5 at 390: feed and thread, dark and light', async () => {
@@ -272,7 +294,7 @@ async function main() {
         await page.keyboard.type('@');
         await page.waitForTimeout(600);
         await applyTheme(page, 'dark'); await page.waitForTimeout(300);
-        await shot(page, 'mock-4-phone-channel-box-dark.png', '390 channel box, @ open, dark');
+        await shot(page, 'result-15-phone-channel-box-dark.png', '390 channel box, @ open, dark');
         await page.keyboard.press('Escape');
         await box.fill('').catch(() => {});
       }
