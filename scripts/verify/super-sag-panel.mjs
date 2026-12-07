@@ -201,6 +201,11 @@ async function main() {
     ok('the divider is drawn', (await div.count()) === 1);
     const w0 = await panelW(page);
     const box = await div.boundingBox();
+    // The whole height takes the pointer: top, middle and bottom hit the divider, not a card or the chat.
+    for (const [name, f] of [['top', 0.03], ['middle', 0.5], ['bottom', 0.97]]) {
+      const hit = await page.evaluate(([x, y]) => { const d = document.elementFromPoint(x, y)?.closest('[data-testid="super-panel-divider"]'); return { div: !!d, cursor: d ? getComputedStyle(d).cursor : null }; }, [box.x + box.width / 2, box.y + box.height * f]);
+      ok(`the divider takes the pointer at its ${name} (col-resize)`, hit.div && hit.cursor === 'col-resize', JSON.stringify(hit));
+    }
     await page.mouse.move(box.x + box.width / 2, box.y + 200);
     await page.mouse.down();
     await page.mouse.move(box.x - 60, box.y + 200, { steps: 6 });
