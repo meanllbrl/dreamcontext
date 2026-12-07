@@ -314,23 +314,43 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-inline-edit { margin-top: 8px; }
 .threads-window .th-inline-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
-/* ── Phone (390 px): one column at a time ────────────────────────────────────────────────── */
-.threads-window .th-back {
-  width: 36px; height: 36px; border-radius: var(--radius-lg); display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--font-size-lg); line-height: 1; color: var(--color-text);
-}
-.threads-window .th-phonebar { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 8px; flex: none; border-bottom: 1px solid var(--color-border); }
-.threads-window .th-phonetitle { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; font-size: var(--font-size-lg); }
-.threads-window .th-phonecol { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.threads-window[data-phone] { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
-.threads-window[data-phone] .th-chan { width: 100%; border-right: 0; flex: 1; }
+/* ── Phone (390 px, telefon A): the feed with its channel chips, then a thread ──────────────
+   The header is the phone's own glass header (`PhoneNavHeader`, 44 px back), the channels the
+   phone home's own chip strip (`PhoneStrip`); both bring their safe-area and glass from
+   phoneGlass.css, so the window adds no top inset. Every target here is at least 44 px. */
+.threads-window[data-phone] { padding-bottom: env(safe-area-inset-bottom); }
 .threads-window[data-phone] .th-main { border-right: 0; }
 .threads-window[data-phone] .th-thread { width: 100%; }
-.threads-window[data-phone] .th-main > .th-phonebar { border-bottom: 0; height: 44px; }
-.threads-window[data-phone] .th-head { padding: 0 12px; }
-.threads-window[data-phone] .th-msg { padding: 8px 12px; }
+.threads-window[data-phone] .pg-nav-header { flex: none; padding-bottom: 4px; }
+.threads-window[data-phone] .pg-nav-back { min-width: 44px; justify-content: center; }
+.threads-window[data-phone] .th-bell.is-on { background: var(--pg-glass-sel); color: var(--color-accent-ink); }
+.threads-window[data-phone] .th-phonestrip { flex: none; padding: 2px 16px 8px; }
+.threads-window[data-phone] .th-phonestrip .pg-strip { height: 52px; }
+.threads-window[data-phone] .th-phonestrip .pg-filter-chip { height: 44px; min-width: 44px; justify-content: center; }
+.threads-window[data-phone] .th-msg { padding: 8px 16px; }
 .threads-window[data-phone] .th-bar { margin: 8px 12px 12px; }
 .threads-window[data-phone] .th-sendmenu { left: 12px; right: 12px; width: auto; }
+/* In the feed a post is two lines (its thread has the whole text): no file cards, no AGENT tag. */
+/* The cut is made on the first block (a paragraph ends in "…"), the rest of the body waits in the
+   thread; a list or anything else is held to the same two lines by the box's own height. */
+.threads-window[data-phone] .th-stream .th-text .markdown-body { max-height: 2lh; overflow: hidden; }
+.threads-window[data-phone] .th-stream .th-text .markdown-body > :not(:first-child) { display: none; }
+.threads-window[data-phone] .th-stream .th-text .markdown-body > p:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.threads-window[data-phone] .th-stream :is(.th-files, .th-tag) { display: none; }
+.threads-window[data-phone] .th-stream .th-title { font-size: var(--font-size-base); line-height: 1.3; }
+/* The "Needs your yes" card (C's card): the post waiting on him, Yes / No / Open as strip chips. */
+.threads-window[data-phone] .th-yes {
+  flex: none; margin: 0 16px 8px; padding: 12px 14px; border-radius: var(--radius-xl);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent); background: var(--color-warning-subtle);
+}
+.threads-window[data-phone] .th-yes-k { display: block; margin-bottom: 4px; font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); color: var(--color-warning-ink); }
+.threads-window[data-phone] .th-yes-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-bottom: 10px; font-size: var(--font-size-base); line-height: 1.3; color: var(--color-text); }
+.threads-window[data-phone] .th-yes-row { display: flex; gap: 8px; }
+.threads-window[data-phone] .th-yes-row .pg-filter-chip { flex: 1; height: 44px; justify-content: center; font-size: var(--font-size-base); }
+.threads-window[data-phone] .th-yes-row .pg-filter-chip:disabled { opacity: .5; cursor: default; }
+.threads-window[data-phone] .th-yes.is-sent { border-color: var(--color-border); background: var(--color-bg-secondary); }
+.threads-window[data-phone] .th-yes.is-sent .th-yes-k { color: var(--color-success-ink); }
+.threads-window[data-phone] .th-yes-err { margin: 8px 0 0; font-size: var(--font-size-sm); color: var(--color-error-ink); }
 /* The phone's box is the phone chat's box (`data-phone-cmp`, phoneChat.css): docked at the bottom,
    it clears the home indicator itself, so the window adds no bottom inset under it. */
 .threads-window[data-phone]:has(.th-cmpwrap) { padding-bottom: 0; }
@@ -338,6 +358,8 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-cmpwrap[data-phone-cmp] .chat-cmp-mention { left: 10px; right: 10px; bottom: calc(100% + 4px); }
 .threads-window .th-cmpwrap[data-phone-cmp] .th-sendmenu { bottom: calc(100% + 4px); }
 .threads-window .th-cmpwrap[data-phone-cmp] .th-note { margin: 0 16px 8px; }
+/* The @ list rows are finger-sized on the phone (they were 22 px). */
+.threads-window .th-cmpwrap[data-phone-cmp] .chat-cmp-mention-row { min-height: 44px; }
 
 /* Narrow desktop: the thread takes the feed's place rather than squeezing it. */
 @media (max-width: 1100px) {

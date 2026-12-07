@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dropSlot, placeAt, sameOrder } from '../stripOrder';
-import { PgIcon } from './icons';
+import { PgIcon, type PgIconName } from './icons';
 
 export interface StripItem { key: string; label: string; count?: number; movable?: boolean }
 
@@ -25,7 +25,7 @@ interface Lift { key: string; order: string[]; grab: number; x: number }
  * `All` never moves. Near an edge the strip scrolls under the lifted chip. A trailing `…` chip
  * opens the Reorder sheet for anyone who never finds the hold.
  */
-export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpenReorder, reorderLabel }: {
+export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpenReorder, reorderLabel, reorderIcon = 'more' }: {
   items: readonly StripItem[];
   selected: string;
   onSelect: (key: string) => void;
@@ -33,6 +33,8 @@ export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpen
   onReorder?: (order: string[]) => void;
   onOpenReorder?: () => void;
   reorderLabel?: string;
+  /** The trailing chip's glyph (Threads: `plus`, it adds a channel). */
+  reorderIcon?: PgIconName;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
@@ -240,7 +242,7 @@ export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpen
           data-testid="pg-strip-reorder"
           onClick={onOpenReorder}
         >
-          <PgIcon name="more" size={18} stroke={2.6} />
+          <PgIcon name={reorderIcon} size={18} stroke={reorderIcon === 'more' ? 2.6 : 2.2} />
         </button>
       ) : null}
     </div>

@@ -125,6 +125,42 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
       root.removeEventListener('contextmenu', menu, true);
     };
   }, [glass]);
+  // The phone box is one row while empty and closed (MobileChat.css, `[data-phone-cmp]:not([data-open])`).
+  // It OPENS when its field takes focus and closes only when focus leaves the box with no press
+  // inside it under way: a press on Attach or the mic never re-lays the row under the finger
+  // (the phone chat's own lesson: a fold tied to focus moved buttons away mid-tap).
+  const [boxOpen, setBoxOpen] = useState(false);
+  useEffect(() => {
+    const root = cmpRef.current;
+    if (!glass || !root) return undefined;
+    let pressing = false;
+    let release = 0;
+    const inside = (n: EventTarget | null) => n instanceof Node && root.contains(n);
+    const focusIn = (e: FocusEvent) => { if ((e.target as Element | null)?.classList?.contains('chat-cmp-input')) setBoxOpen(true); };
+    const focusOut = (e: FocusEvent) => { if (!pressing && !inside(e.relatedTarget)) setBoxOpen(false); };
+    const down = () => { pressing = true; window.clearTimeout(release); };
+    // After the press's click has landed: still nothing of the box focused = it closes.
+    const up = () => {
+      window.clearTimeout(release);
+      release = window.setTimeout(() => {
+        pressing = false;
+        if (!inside(document.activeElement)) setBoxOpen(false);
+      }, 0);
+    };
+    root.addEventListener('focusin', focusIn);
+    root.addEventListener('focusout', focusOut);
+    root.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    return () => {
+      window.clearTimeout(release);
+      root.removeEventListener('focusin', focusIn);
+      root.removeEventListener('focusout', focusOut);
+      root.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+  }, [glass]);
   useEffect(() => {
     if (!menuOpen) { swallowRef.current = false; return undefined; }
     const down = (e: PointerEvent) => { if (cmpRef.current && !cmpRef.current.contains(e.target as Node)) setMenuOpen(false); };
@@ -145,7 +181,8 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
   };
 
   return (
-    <div className="th-cmpwrap chat-pane" ref={cmpRef} data-testid={testId} data-phone-cmp={glass ? 'true' : undefined}>
+    <div className="th-cmpwrap chat-pane" ref={cmpRef} data-testid={testId} data-phone-cmp={glass ? 'true' : undefined}
+      data-open={glass && (boxOpen || menuOpen) ? 'true' : undefined}>
       {children}
       {menuOpen && (
         <div className="th-popover th-sendmenu" role="menu" data-testid="threads-send-menu">

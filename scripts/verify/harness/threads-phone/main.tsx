@@ -3,8 +3,9 @@
  * the real `ThreadSendBox` (the thread's box) and the real `ChannelComposer` (the channel's box),
  * the real Composer inside each, under the real Threads, phone chat and glass CSS, inside the
  * `.window-chrome` > `.threads-instance--phone` > `.threads-window[data-phone]` frame the app gives
- * them. `?view=thread|channel`, `?theme=dark|light`. Drives nothing itself:
- * scripts/verify/threads-phone-composer.mjs does.
+ * them. `?view=thread|channel|window`, `?theme=dark|light`. `window` (telefon A) is the whole real
+ * `ThreadsInstance` on the phone over the sample feed in ./feed.ts. Drives nothing itself:
+ * scripts/verify/threads-phone-composer.mjs and scripts/verify/threads-phone-a.mjs do.
  */
 import './stubs';
 import { createRoot } from 'react-dom/client';
@@ -17,6 +18,9 @@ import '../../../../dashboard/src/components/sleepy/MobileChat.css';
 import '../../../../dashboard/src/components/phone/phoneChat.css';
 import '../../../../dashboard/src/components/sleepy/chat/composer.css';
 import '../../../../dashboard/src/components/threads/threads.css';
+// The app loads these for every Threads row (the body's markdown face and the agents' faces).
+import '../../../../dashboard/src/components/core/MarkdownPreview.css';
+import '../../../../dashboard/src/components/agents/AgentsFeed.css';
 import { ThemeProvider } from '../../../../dashboard/src/context/ThemeContext';
 import { I18nProvider, useI18n } from '../../../../dashboard/src/context/I18nContext';
 import { VaultProvider } from '../../../../dashboard/src/context/VaultContext';
@@ -25,9 +29,11 @@ import { ChannelComposer } from '../../../../dashboard/src/components/threads/Ch
 import { useThreadMentions } from '../../../../dashboard/src/components/threads/MentionPicker';
 import { ThreadPostMessage } from '../../../../dashboard/src/components/threads/ThreadMessage';
 import { useChannelTargets } from '../../../../dashboard/src/hooks/useThreads';
+import { ThreadsInstance } from '../../../../dashboard/src/components/threads/ThreadsInstance';
+import { PhoneNavHeader } from '../../../../dashboard/src/components/phone/glass/PhoneNavHeader';
 
 const params = new URLSearchParams(location.search);
-const view = params.get('view') === 'channel' ? 'channel' : 'thread';
+const view = params.get('view') === 'channel' ? 'channel' : params.get('view') === 'window' ? 'window' : 'thread';
 
 const owner = { name: 'Kerem Çınar', tint: 2, initials: 'KÇ' };
 const scout = { name: 'Scout · Growth', tint: 6, initials: 'SC', project: 'acme-storefront', agent: true };
@@ -48,10 +54,8 @@ function ThreadView() {
   const mentions = useThreadMentions(targetsQ.data?.targets);
   return (
     <aside className="th-thread" data-testid="threads-thread-panel">
-      <header className="th-head th-head--thread">
-        <button type="button" className="th-back" aria-label={t('threads.back')}>‹</button>
-        <b>{t('threads.panel.title')}</b>
-      </header>
+      <PhoneNavHeader back={{ count: 0, onBack: () => {} }} heading={{ title: t('threads.panel.title') }} state="idle"
+        labels={{ back: t('threads.back'), search: '', closeSearch: '', info: '' }} />
       <div className="th-tbody" data-testid="threads-thread-body">
         <ThreadPostMessage author={owner as never} at="00:12" body={`@member:acme-storefront/scout ${POST}`} mentions={mentions.rows} />
         <div className="th-rcount">{t('threads.replies.one').replace('{n}', '1')}</div>
@@ -68,10 +72,8 @@ function ChannelView() {
   const { t } = useI18n();
   return (
     <div className="th-main" data-testid="threads-feed-col">
-      <div className="th-phonebar">
-        <button type="button" className="th-back" aria-label={t('threads.back')}>‹</button>
-        <span className="th-phonetitle"># growth</span>
-      </div>
+      <PhoneNavHeader back={{ count: 0, onBack: () => {} }} heading={{ title: '# growth' }} state="idle"
+        labels={{ back: t('threads.back'), search: '', closeSearch: '', info: '' }} />
       <div className="th-feed" data-testid="threads-feed" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         <ThreadPostMessage author={scout as never} at="00:13" body={ANSWER} />
       </div>
@@ -81,6 +83,14 @@ function ChannelView() {
 }
 
 function Harness() {
+  if (view === 'window') {
+    // The real Threads window (telefon A), exactly as WindowChrome mounts it on the phone.
+    return (
+      <div className="window-chrome" data-shell="new" data-touch="true" style={{ position: 'fixed', inset: 0 }}>
+        <ThreadsInstance shown nonce={1} onExit={() => {}} phone />
+      </div>
+    );
+  }
   return (
     <div className="window-chrome" data-shell="new" data-touch="true" style={{ position: 'fixed', inset: 0 }}>
       <div className="project-instance threads-instance threads-instance--phone" data-instance="threads">

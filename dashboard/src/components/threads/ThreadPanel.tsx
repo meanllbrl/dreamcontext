@@ -3,6 +3,7 @@ import { useI18n } from '../../context/I18nContext';
 import { ThreadPostMessage } from './ThreadMessage';
 import { useThreadMentions } from './MentionPicker';
 import { ThreadSendBox } from './ThreadSendBox';
+import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import {
   useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadTargets,
 } from '../../hooks/useThreads';
@@ -60,18 +61,22 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
 
   return (
     <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')}>
-      <header className="th-head th-head--thread">
-        {phone && (
-          <button type="button" className="th-back" onClick={onClose} aria-label={t('threads.back')} data-testid="threads-thread-back">‹</button>
-        )}
-        <b>{t('threads.panel.title')}</b>
-        {channel && <span className="th-head-topic"># {channelDisplay(channel.name)}</span>}
-        {!phone && (
+      {phone ? (
+        <PhoneNavHeader
+          back={{ count: 0, onBack: onClose }}
+          heading={{ title: t('threads.panel.title'), ...(channel ? { sub: `# ${channelDisplay(channel.name)}` } : {}) }}
+          state="idle"
+          labels={{ back: t('threads.back'), search: '', closeSearch: '', info: '' }}
+        />
+      ) : (
+        <header className="th-head th-head--thread">
+          <b>{t('threads.panel.title')}</b>
+          {channel && <span className="th-head-topic"># {channelDisplay(channel.name)}</span>}
           <button type="button" className="th-x" onClick={onClose} aria-label={t('threads.panel.close')} data-testid="threads-thread-close">
             <svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
           </button>
-        )}
-      </header>
+        </header>
+      )}
       <div className="th-tbody" data-testid="threads-thread-body">
         {detailQ.isError && <p className="th-empty" role="status">{t('threads.panel.failed')}</p>}
         {!post && !detailQ.isError && <p className="th-empty" role="status">{t('threads.loading')}</p>}
@@ -136,7 +141,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
         )}
       </div>
       <ThreadSendBox place={{ ref: threadRef }} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
-        mentions={mentions} loaded={targetsQ.isSuccess} who={who} placeholder={t('threads.panel.placeholder')}
+        mentions={mentions} loaded={targetsQ.isSuccess} who={who} placeholder={t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
         onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">
         {targetsQ.isError && (
           <p className="th-note is-error" role="alert" data-testid="threads-targets-error">

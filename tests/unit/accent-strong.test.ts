@@ -45,6 +45,7 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/layout/newshell/ChatDrawer.css::.ns-dr-win[data-drop-before="true"]::after, .ns-dr-win[data-drop-after="true"]::after': 'drop line',
   'components/roadmap/Priority.css::.pc-bar > span': 'bar',
   'components/roadmap/Priority.css::.pc-dot': 'dot',
+  'components/threads/threads.css::.threads-window .th-handed-dot': 'the hand-off state dot',
   'components/layout/newshell/NewShell.css::.ns-tab-dot': 'dot',
   'components/sleepy/super/ScorecardCard.css::.sc-bar': 'bar',
   'components/aiteam/ManageMembersModal.css::.is-on .tw-radio::after': 'a chosen radio dot',

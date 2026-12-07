@@ -2,17 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } from '../../lib/instanceQueryClient';
 import { useI18n } from '../../context/I18nContext';
-import { useRetryThreadsFeed, useRetryThreadsUnread, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
+import { useRetryThreadsFeed, useRetryThreadsUnread, useThreadSay, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
 import { ThreadsFeed } from './ThreadsFeed';
 import { ThreadsThreadPanel } from './ThreadPanel';
 import { ChannelComposer } from './ChannelComposer';
 import { dropThreadBucket } from '../agents/agentsChannelHost';
-import { ThreadsBell } from '../layout/newshell/ThreadsRow';
 import { ChannelList } from './ChannelList';
 import { ChannelHeader, ChannelIntro } from './ChannelHeader';
 import { ChannelDetailsDialog, CreateChannelDialog } from './ChannelDialog';
 import { FeedFilters } from './FeedFilters';
-import { EMPTY_FILTERS, localDay, phoneBack, selectionGone, type ChannelSel, type FeedFilterState, type PhoneStep } from './threadsModel';
+import { NeedsYesCard, type YesWord } from './NeedsYesCard';
+import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
+import { PhoneStrip } from '../phone/glass/PhoneStrip';
+import { GlassButton } from '../phone/glass/GlassButton';
+import {
+  EMPTY_FILTERS, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
+  type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep,
+} from './threadsModel';
 import '../sleepy/ChatPane.css';
 import '../sleepy/chat/composer.css';
 import './threads.css';
@@ -27,8 +33,11 @@ type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name'
  * change; without it the server answers 403 `owner_page_only`.
  *
  * Desktop: three columns (drawings 2 and 3): channels, the feed, and the thread on the right.
- * Phone (390 px): one column at a time, channels, then a feed, then a thread, each with a back
- * button; the server answers the phone view, so a phone only ever sees exposed projects.
+ * Phone (390 px, telefon A): the feed first, its channels a chip strip on top (the phone home's
+ * own `PhoneStrip`), a one-line glass header (44 px back, the Unreads-only bell), posts cut to two
+ * lines, the phone chat's box folded to one row until typed in; a thread is the next screen. A
+ * needs-yes post waiting on him rides on top as a Yes / No / Open card (C's card). The server
+ * answers the phone view, so a phone only ever sees exposed projects.
  */
 export function ThreadsInstance({ shown, nonce, onExit, phone = false }: {
   shown: boolean;
@@ -60,14 +69,23 @@ function ThreadsWindow({ shown, nonce, onExit, phone }: { shown: boolean; nonce:
   const [openRef, setOpenRef] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [step, setStep] = useState<PhoneStep>('channels');
+  const [step, setStep] = useState<PhoneStep>('feed');
+  // The Yes / No card's answer lives HERE, not in the card: a card unmounted by a thread or a
+  // channel never forgets what was sent, and its send's error is never lost. `answered`: posts he
+  // answered from the card (hidden before the feed catches up); `held`: the one just answered,
+  // kept on the card ("Yes sent") until his OK, so the next waiting post never slides under a tap.
+  const yesSay = useThreadSay();
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
+  const [held, setHeld] = useState<{ post: FeedPost; word: YesWord } | null>(null);
+  const [yesError, setYesError] = useState<{ ref: string; text: string } | null>(null);
 
   // Every Threads press lands on All again, nothing open (the Global team rule, Decision 8).
   useEffect(() => {
     setSel('all');
     setOpenRef(null);
     setDialog(null);
-    setStep('channels');
+    setStep('feed');
+    setHeld(null);
   }, [nonce]);
 
   const unreadQ = useThreadsUnreadQuery();
@@ -119,6 +137,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone }: { shown: boolean; nonce:
   const select = (next: ChannelSel) => {
     setSel(next);
     setOpenRef(null);
+    setHeld(null);
     if (phone) setStep('feed');
   };
   const open = (ref: string) => {
@@ -136,16 +155,49 @@ function ThreadsWindow({ shown, nonce, onExit, phone }: { shown: boolean; nonce:
     <ChannelList summary={summary} failed={unreadQ.isError && !summary} onRetry={retryUnread} sel={sel} onSelect={select}
       onAdd={() => setDialog({ kind: 'create' })} showArchived={showArchived} onToggleArchived={() => setShowArchived((s) => !s)} />
   );
+  const waiting = phone && step === 'feed' ? held?.post ?? pendingYes(posts, answered) : null;
+  const answerYes = (post: FeedPost, word: YesWord) => {
+    setYesError(null);
+    yesSay.mutate({ ref: post.ref, text: t(word === 'yes' ? 'threads.yes.yes' : 'threads.yes.no'), intent: 'job' }, {
+      onSuccess: () => { setAnswered((s) => new Set(s).add(post.ref)); setHeld({ post, word }); },
+      onError: (err) => setYesError({ ref: post.ref, text: t(sayErrorKey(err)) }),
+    });
+  };
   const feed = (
     <section className="th-main" data-testid="threads-main" aria-label={channel ? `# ${channel.name}` : t('threads.all')}>
-      {phone && (
-        <div className="th-phonebar">
-          <button type="button" className="th-back" onClick={back} aria-label={t('threads.back')} data-testid="threads-feed-back">‹</button>
-        </div>
+      {phone ? (
+        <>
+          <PhoneNavHeader
+            back={{ count: 0, onBack: back }}
+            heading={{ title: t('threads.row'), ...(channel?.archived ? { sub: `# ${channel.name}` } : {}) }}
+            state="idle"
+            action={(
+              <GlassButton icon="bell" label={t('threads.filters.unread')} pressed={filters.unreadOnly}
+                className={filters.unreadOnly ? 'th-bell is-on' : 'th-bell'}
+                onClick={() => setFilters((f) => ({ ...f, unreadOnly: !f.unreadOnly }))} testId="threads-filter-unread" />
+            )}
+            labels={{ back: t('threads.back'), search: '', closeSearch: '', info: '' }}
+          />
+          <div className="th-phonestrip">
+            <PhoneStrip items={phoneChannelChips(summary, t('threads.all'))} selected={sel} onSelect={(k) => select(k)}
+              label={t('threads.column.label')} onOpenReorder={() => setDialog({ kind: 'create' })}
+              reorderLabel={t('threads.addChannel')} reorderIcon="plus" />
+          </div>
+          {waiting && (
+            <NeedsYesCard key={waiting.ref} post={waiting} channels={channels}
+              sent={held && held.post.ref === waiting.ref ? held.word : null}
+              pending={yesSay.isPending}
+              error={yesError && yesError.ref === waiting.ref ? yesError.text : null}
+              onAnswer={(word) => answerYes(waiting, word)}
+              onOpen={() => open(waiting.ref)}
+              onDone={() => setHeld(null)} />
+          )}
+        </>
+      ) : (
+        <ChannelHeader channel={channel} onDetails={() => setDialog({ kind: 'details', edit: null })}>
+          <FeedFilters value={effective} onChange={setFilters} posts={posts} compact={!!channel} />
+        </ChannelHeader>
       )}
-      <ChannelHeader channel={channel} onDetails={() => setDialog({ kind: 'details', edit: null })}>
-        <FeedFilters value={effective} onChange={setFilters} posts={posts} compact={!!channel || phone} />
-      </ChannelHeader>
       <ThreadsFeed
         key={sel}
         posts={posts}
@@ -158,7 +210,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone }: { shown: boolean; nonce:
         error={feedQ.isError}
         intro={channel ? <ChannelIntro channel={channel} onEdit={() => setDialog({ kind: 'details', edit: 'purpose' })} /> : undefined}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
-        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} />}
+        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} />}
       />
     </section>
   );
@@ -171,15 +223,6 @@ function ThreadsWindow({ shown, nonce, onExit, phone }: { shown: boolean; nonce:
     <div className="threads-window" data-phone={phone ? 'true' : undefined} data-step={phone ? step : undefined} data-testid="threads-window">
       {phone ? (
         <>
-          {step === 'channels' && (
-            <div className="th-phonecol">
-              <div className="th-phonebar">
-                <button type="button" className="th-back" onClick={back} aria-label={t('threads.back')} data-testid="threads-exit">‹</button>
-                <span className="th-phonetitle"><ThreadsBell />{t('threads.row')}</span>
-              </div>
-              {column}
-            </div>
-          )}
           {step === 'feed' && feed}
           {step === 'thread' && thread}
         </>

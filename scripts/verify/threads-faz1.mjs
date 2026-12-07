@@ -25,7 +25,9 @@
  *                 E2E-FALLBACK printed loudly (the walk still finishes for its shots).
  *   S5 dialogs    Add channel → "Create a channel" (dark); channel header ▾ → details (dark)
  *   S6 phone      Mac mode over the loopback tunnel stand-in, only orchard exposed; an iPhone at
- *                 390x844 signs in, `pg-threads` → All feed, the Super post's thread (dark); lighthouse
+ *                 390x844 signs in, `pg-threads` → the All feed with its channel chips and the
+ *                 Yes / No card (dark, light), # growth by its chip, the Super post's thread, its @
+ *                 list (dark, light; telefon A); lighthouse
  *                 posts never show, and lighthouse's answer is only the bodyless hidden line. If the
  *                 phone shell is not reachable: the desktop window at 390 (PHONE-FALLBACK, step FAILS).
  *   S7 clean      no console errors, no failed requests, on every page.
@@ -391,12 +393,25 @@ async function main() {
       check('the phone signed in through the Mac listener and shows the Threads entry', true);
       await applyTheme(phone, 'dark');
       await phone.locator('[data-testid="pg-threads"]').click();
-      check('the phone Threads window opens on its channel list', await until(phone, async () => (await phone.locator('[data-testid="threads-window"][data-phone="true"]:visible').count()) === 1, 10000));
-      await phone.locator('[data-testid="threads-channel-all"]').first().click();
+      // Telefon A: Threads opens on the All feed, its channels a chip strip on top (no channel screen).
+      check('the phone Threads window opens on the feed, channels as chips (no channel screen)', await until(phone, async () => (await phone.locator('[data-testid="threads-window"][data-phone="true"]:visible [data-testid="pg-chip-all"]').count()) === 1, 10000)
+        && (await phone.locator('[data-testid="threads-channels"]').count()) === 0);
       check('All shows orchard\'s release note', await until(phone, async () => (await postCard(phone, SUPER_TITLE).count()) === 1, 15000));
       check('…and no lighthouse post (lighthouse is not on this phone)', (await postCard(phone, 'Search quality check').count()) === 0 && (await postCard(phone, 'Weekly signups up 6%').count()) === 0);
+      check('the Needs-your-yes card asks about the Priority post', await until(phone, async () => /Raise the trial price/.test(await phone.locator('[data-testid="threads-needs-yes"]').innerText().catch(() => '')), 8000));
       await phone.waitForTimeout(500);
-      await shot(phone, 'result-faz1-8-phone-feed-dark.png', 'phone feed, dark');
+      await shot(phone, 'result-faz1-8-phone-feed-dark.png', 'phone feed with chips and the Yes / No card, dark');
+      await applyTheme(phone, 'light');
+      await phone.waitForTimeout(400);
+      await shot(phone, 'result-faz1-8b-phone-feed-light.png', 'phone feed with chips and the Yes / No card, light');
+      await applyTheme(phone, 'dark');
+      const growth = phone.locator('[data-testid^="pg-chip-"]').filter({ hasText: /growth/i }).first();
+      await growth.click();
+      check('a chip switches the channel (# growth: no release note)', await until(phone, async () => (await postCard(phone, SUPER_TITLE).count()) === 0 && (await phone.locator('[data-testid="threads-post"]').count()) > 0, 8000));
+      await phone.waitForTimeout(400);
+      await shot(phone, 'result-faz1-8c-phone-channel-dark.png', 'phone # growth by its chip, dark');
+      await phone.locator('[data-testid="pg-chip-all"]').click();
+      await until(phone, async () => (await postCard(phone, SUPER_TITLE).count()) === 1, 8000);
       await postCard(phone, SUPER_TITLE).locator('[data-testid="threads-post-title"]').click();
       const panel = phone.locator('[data-testid="threads-thread-panel"]');
       check('the post\'s thread opens full screen', await until(phone, async () => /Release 0\.9 is out/.test(await panel.innerText().catch(() => '')), 10000));
@@ -406,6 +421,15 @@ async function main() {
       check('the phone gets no lighthouse and no global targets', Array.isArray(targets?.targets) && !targets.targets.some((t) => t.project === 'lighthouse' || t.kind === 'global'), JSON.stringify(targets).slice(0, 400));
       await phone.waitForTimeout(400);
       await shot(phone, 'result-faz1-9-phone-thread-dark.png', 'phone thread, dark');
+      await phone.locator('[data-testid="threads-composer"] .chat-cmp-input').click();
+      await phone.keyboard.type('@');
+      await until(phone, async () => (await phone.locator('.chat-cmp-mention-row').count()) > 0, 8000);
+      const rows = await phone.evaluate(() => [...document.querySelectorAll('.chat-cmp-mention-row')].map((el) => Math.round(el.getBoundingClientRect().height)));
+      check('the @ list rows are at least 44 px tall', rows.length > 0 && rows.every((h) => h >= 44), rows.join(', '));
+      await shot(phone, 'result-faz1-9b-phone-mention-dark.png', 'phone @ list, dark');
+      await applyTheme(phone, 'light');
+      await phone.waitForTimeout(400);
+      await shot(phone, 'result-faz1-9c-phone-mention-light.png', 'phone @ list, light');
     });
 
     // ─── S7 ───

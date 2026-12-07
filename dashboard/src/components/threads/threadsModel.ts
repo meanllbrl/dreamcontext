@@ -634,12 +634,40 @@ export function fileCard(path: string): { name: string; type: string } {
   return { name, type: known[ext] ?? (ext ? ext.toUpperCase() : 'File') };
 }
 
-/** The phone's stacked steps (390 px): the channel list, a feed, or one thread. */
-export type PhoneStep = 'channels' | 'feed' | 'thread';
+/** The phone's stacked steps (390 px, telefon A): the feed (its channels a chip strip on top, no
+ *  channel screen of their own), or one thread. */
+export type PhoneStep = 'feed' | 'thread';
 
 /** Where the phone's back button goes from a step; null = leave Threads. */
 export function phoneBack(step: PhoneStep): PhoneStep | null {
-  return step === 'thread' ? 'feed' : step === 'feed' ? 'channels' : null;
+  return step === 'thread' ? 'feed' : null;
+}
+
+/** The phone's channel chips: All, then every open channel, each with its unread count (zero
+ *  draws nothing). An archived channel has no chip. */
+export function phoneChannelChips(summary: UnreadSummary | undefined, allLabel: string): { key: string; label: string; count?: number }[] {
+  const channels = (summary?.channels ?? []).filter((c) => !c.archived);
+  const all = columnCounts(summary).all;
+  return [
+    { key: 'all', label: allLabel, ...(all > 0 ? { count: all } : {}) },
+    ...channels.map((c) => ({ key: c.id, label: channelDisplay(c.name), ...(c.unread > 0 ? { count: c.unread } : {}) })),
+  ];
+}
+
+/**
+ * The post the phone's "Needs your yes" card asks about (telefon A + C's card): the newest
+ * needs-yes post in the shown feed that an agent wrote, in an open channel, that he has not said
+ * anything under yet (`answered` holds the ones he just answered from the card, before the feed
+ * catches up). Null: no card.
+ */
+export function pendingYes(posts: readonly FeedPost[], answered: ReadonlySet<string> = new Set()): FeedPost | null {
+  let best: FeedPost | null = null;
+  for (const p of posts) {
+    if (p.postKind !== 'needs-yes' || p.author.kind === 'owner' || p.channelArchived || answered.has(p.ref)) continue;
+    if ((p.said ?? []).some((s) => s.kind === 'owner')) continue;
+    if (!best || p.at > best.at) best = p;
+  }
+  return best;
 }
 
 // ─── The drawer row ─────────────────────────────────────────────────────────
