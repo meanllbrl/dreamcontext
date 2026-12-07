@@ -2053,6 +2053,8 @@ export function Composer({
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
     // Every take starts with no pause waiting (one left by a take that never opened is dropped).
     pausePendingRef.current = false;
+    // A selection (or its copy bar) left from before must not survive the press.
+    window.getSelection()?.removeAllRanges();
     setGlassRec({ x: e.clientX, y: e.clientY, locked: false, at: Date.now() });
     startTake();
   }, [startTake, setGlassRec]);
