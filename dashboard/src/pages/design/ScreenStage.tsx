@@ -232,7 +232,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   );
   const commentBtn = (
     <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={() => setCommenting(!commenting)} title={t('studio.commentKey')} data-testid="dsn-comment">
-      <CommentGlyph /> {t('studio.comment')} {mode === 'page' && open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}
+      <CommentGlyph /> <span className="dsn-btn-label">{t('studio.comment')}</span> {mode === 'page' && open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}
     </button>
   );
   const moon = (

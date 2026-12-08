@@ -159,8 +159,14 @@ for (dark of [false, true]) {
     await sleep(1500);
     if (w.name === 'phone') {
       // The prototype fills the screen at a phone width: the app's overlay, edge to edge under the app bar.
+      // The app's overlay fills the page's area (the new shell's card, else the window under the bar).
       const full = await pg.locator('.fullscreen-overlay').filter({ has: pg.locator('[data-testid="dsn-proto-full"]') }).boundingBox().catch(() => null);
-      if (!full || full.width < w.width - 1 || full.y + full.height < w.height - 1) app.findings.push(`prototype: not full screen at 390 (${full ? `${Math.round(full.width)}x${Math.round(full.height)} at y ${Math.round(full.y)}` : 'not shown'})`);
+      const area = (await pg.locator('.shell-main').first().boundingBox().catch(() => null)) ?? { x: 0, y: 0, width: w.width, height: w.height };
+      if (!full || full.width < area.width - 2 || full.y + full.height < area.y + area.height - 2) app.findings.push(`prototype: does not fill the page at 390 (${full ? `${Math.round(full.width)}x${Math.round(full.height)} at y ${Math.round(full.y)}` : 'not shown'}, page ${Math.round(area.width)}x${Math.round(area.height)})`);
+      // One header row: the close button and the size picker sit on the same line.
+      const close = await pg.locator('.fullscreen-overlay-close').boundingBox().catch(() => null);
+      const seg = await pg.locator('.dsn-full-actions .dsn-seg').boundingBox().catch(() => null);
+      if (close && seg && Math.abs(close.y + close.height / 2 - (seg.y + seg.height / 2)) > 4) app.findings.push('full-screen prototype: the header wraps to more than one row at 390');
       await inView(pg, '.fullscreen-overlay-close', w, 'full-screen prototype: close button');
     }
     await shot(pg, w, 'd');
@@ -208,6 +214,7 @@ for (dark of [false, true]) {
     const pinsBefore = await pg.locator('.dsn-pin').count();
     await pg.locator('.dsn-draft input').fill(text).catch(() => {});
     // The first post fails (the network drops it): the draft keeps its text and says why.
+    const mark = app.findings.length;
     const failOnce = (route) => (route.request().method() === 'POST' ? route.abort('failed') : route.continue());
     await pg.route('**/api/whiteboards/takvim/comments', failOnce);
     await pg.locator('.dsn-draft button[type="submit"]').click({ timeout: 5_000 }).catch(() => {});
@@ -215,8 +222,13 @@ for (dark of [false, true]) {
     if ((await pg.locator('.dsn-draft input').inputValue().catch(() => '')) !== text) app.findings.push(`comment draft: a failed post lost its text (${w.name})`);
     await shot(pg, w, 'e3');
     await pg.unroute('**/api/whiteboards/takvim/comments', failOnce);
-    // That drop was this check's own: its failed-request line is not a finding.
-    for (let i = app.findings.length - 1; i >= 0; i--) if (/failed request: \/api\/whiteboards\/takvim\/comments$/.test(app.findings[i])) app.findings.splice(i, 1);
+    // That drop was this check's own: its failed-request line and its one console line are not findings.
+    await sleep(300);
+    let req = false, con = false;
+    for (let i = app.findings.length - 1; i >= mark; i--) {
+      if (!req && /failed request: \/api\/whiteboards\/takvim\/comments$/.test(app.findings[i])) { app.findings.splice(i, 1); req = true; }
+      else if (!con && /console: Failed to load resource: net::ERR_FAILED$/.test(app.findings[i])) { app.findings.splice(i, 1); con = true; }
+    }
     await pg.locator('.dsn-draft button[type="submit"]').click({ timeout: 5_000 }).catch((e) => app.findings.push(`comment draft: Post not clickable (${w.name}): ${e.message.split('\n')[0]}`));
     await pg.locator('.dsn-thread', { hasText: text }).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => app.findings.push(`comment draft: the posted comment did not appear in the panel (${w.name})`));
     await sleep(800);
