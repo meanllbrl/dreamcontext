@@ -28,7 +28,7 @@ export const EDGE_COMPAT_DATE = '2025-09-01';
 export const TH_RE = /^[0-9a-f]{64}$/;
 export const CID_RE = /^[0-9a-f]{32}$/;
 export const SHA_RE = /^[0-9a-f]{64}$/;
-/** A guest token as the live share mints it (256 bits, base64url). W1-L1 does not touch it. */
+/** A guest token as the live share mints it (256 bits: base62 since link-token.ts, base64url before). W1-L1 does not touch it. */
 export const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{20,128}$/;
 
 export const recordKey = (th: string): string => `t:${th}`;

@@ -53,7 +53,7 @@ export type TicketPurpose = 'install' | 'owner-open';
 export type AppShareAccess = 'view' | 'edit';
 
 export interface AppHostShare {
-  /** 32 random bytes, base64url: the link `/k/<token>` (it IS the link, so it is kept, 0600). */
+  /** 256 bits, 43 base62 chars (link-token.ts; an older link may be base64url): the link `/k/<token>` (it IS the link, so it is kept, 0600). */
   token: string;
   passwordVerifier: ScryptVerifier | null;
   access: AppShareAccess;

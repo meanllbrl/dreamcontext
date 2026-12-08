@@ -137,7 +137,7 @@ export interface Share {
   state: ShareState;
   stage: ShareStage | null;
   error: string | null;
-  /** 32 random bytes, base64url: the link's path credential. */
+  /** 256 bits, 43 base62 chars (link-token.ts, chat-safe): the link's path credential. */
   readonly token: string;
   /** In memory only (D7); read back only through the owner's reveal. */
   readonly password: string | null;
