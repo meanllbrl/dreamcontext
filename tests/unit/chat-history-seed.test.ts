@@ -74,3 +74,36 @@ describe('the resume seed says when it has landed', () => {
     s.dispose();
   });
 });
+
+describe('the Super chat draws its kept tail before the history arrives (masaustu-super-anlik)', () => {
+  const CID = '6f1c2e9a-a001-4a5b-8c9d-0123456789ab';
+  async function openSuper() {
+    const { createChatSession } = await import('../../dashboard/src/components/sleepy/chatSession');
+    return createChatSession('demo', false, () => {}, CID, true, '', '', '', '', false, 'super', '', '', null, '');
+  }
+  function memStorage(seed: Record<string, string> = {}) {
+    const m = new Map(Object.entries(seed));
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); }, m };
+  }
+
+  it('the kept tail shows at once, still pending; the server answer replaces it and is kept', async () => {
+    const store = memStorage({ ['dreamcontext:kept:super-transcript:demo:main']: JSON.stringify({ claudeId: CID, items: [{ kind: 'text', text: 'kept answer', ts: 1 }] }) });
+    vi.stubGlobal('localStorage', store);
+    const s = await openSuper();
+    expect(s.getModel().history.length).toBe(1);
+    expect(s.getModel().historyPending).toBe(true);
+    release([{ kind: 'text', text: 'server one', ts: 2 }, { kind: 'text', text: 'server two', ts: 3 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.getModel().history.length).toBe(2);
+    expect(s.getModel().historyPending).toBeUndefined();
+    expect(JSON.parse(store.m.get('dreamcontext:kept:super-transcript:demo:main') ?? '{}').items).toHaveLength(2);
+    s.dispose();
+  });
+
+  it('another project\'s or an older conversation\'s kept tail is never drawn', async () => {
+    vi.stubGlobal('localStorage', memStorage({ ['dreamcontext:kept:super-transcript:other:main']: JSON.stringify({ claudeId: CID, items: [{ kind: 'text', text: 'not mine', ts: 1 }] }), ['dreamcontext:kept:super-transcript:demo:main']: JSON.stringify({ claudeId: 'an-older-session', items: [{ kind: 'text', text: 'old', ts: 1 }] }) }));
+    const s = await openSuper();
+    expect(s.getModel().history.length).toBe(0);
+    s.dispose();
+  });
+});

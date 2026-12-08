@@ -1,0 +1,113 @@
+/**
+ * The Super Agent of each project, kept in this window's storage so a click on a project's
+ * Super Agent row draws its stage and its conversation at once, and the server's answers
+ * replace them behind (masaustu-super-anlik, owner rule: opening a project is near-instant).
+ * Measured on a busy server (every answer 3 s): the stage waited for the record, then the
+ * conversation for its transcript, two full round trips before anything showed.
+ *
+ * Per project, under the project's own name: one project's copy is never read for another.
+ * The record is kept as the server sent it and read back through `readSuperStateView`, so a
+ * copy from an older build that no longer parses is simply not there. The transcript keeps
+ * only its tail (what the stage shows first), and the server's full answer replaces it.
+ *
+ * The desktop app opens every launch on a new origin, so this storage starts empty each
+ * launch: `prefetchSupers` fills it for the projects the window has not opened yet, once, one
+ * project at a time, while the owner has not clicked them.
+ */
+import { ApiClient } from '../../../api/client';
+import { keep, readKept } from '../../../lib/keptAnswer';
+import { keepRoot, readKeptRoot } from '../../../context/ProjectContext';
+import type { HistoryEntry } from '../chatSession';
+import { readSuperStateView, type SuperStateView } from '../../../lib/superTypes';
+
+const recordKey = (vault: string) => `super-record:${vault}`;
+/** ONE transcript per project and Super (main, or a member's): a new conversation of the same
+ *  Super replaces the old copy, so what is kept never grows past the projects and their teams. */
+const transcriptKey = (vault: string, superSlot: string) => `super-transcript:${vault}:${superSlot || 'main'}`;
+
+/** The tail kept of a transcript: about what the stage shows, never the whole conversation. */
+export const KEPT_TRANSCRIPT_BYTES = 120_000;
+
+type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
+const store = (): StorageLike | null => {
+  try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
+};
+
+export function keepSuperRecord(vault: string, raw: unknown, s: StorageLike | null = store()): void {
+  if (vault && raw && typeof raw === 'object') keep(recordKey(vault), raw, s);
+}
+
+export function readKeptSuperRecord(vault: string | null | undefined, s: StorageLike | null = store()): SuperStateView | null {
+  if (!vault) return null;
+  const raw = readKept<unknown>(recordKey(vault), s);
+  return raw === undefined ? null : readSuperStateView(raw);
+}
+
+/** The newest entries that fit `KEPT_TRANSCRIPT_BYTES`, in their order. */
+export function transcriptTail(items: readonly HistoryEntry[], bytes = KEPT_TRANSCRIPT_BYTES): HistoryEntry[] {
+  const out: HistoryEntry[] = [];
+  let size = 2;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const n = JSON.stringify(items[i]).length + 1;
+    if (size + n > bytes) break;
+    size += n;
+    out.push(items[i]);
+  }
+  return out.reverse();
+}
+
+export function keepSuperTranscript(vault: string, claudeId: string, items: readonly HistoryEntry[], s: StorageLike | null = store(), superSlot = 'main'): void {
+  if (!vault || !claudeId || !items.length) return;
+  keep(transcriptKey(vault, superSlot), { claudeId, items: transcriptTail(items) }, s);
+}
+
+/** The kept tail of THIS conversation; a copy of another one (an older session) is not it. */
+export function readKeptSuperTranscript(vault: string, claudeId: string, s: StorageLike | null = store(), superSlot = 'main'): HistoryEntry[] | null {
+  if (!vault || !claudeId) return null;
+  const raw = readKept<{ claudeId?: unknown; items?: unknown }>(transcriptKey(vault, superSlot), s);
+  if (!raw || raw.claudeId !== claudeId || !Array.isArray(raw.items) || !raw.items.length) return null;
+  return raw.items.filter((e): e is HistoryEntry => !!e && typeof e === 'object');
+}
+
+/** Projects already read (or being read) by this window: once each. */
+const prefetched = new Set<string>();
+
+/**
+ * Read what a project's first frame waits for into the kept store: its root (the "Loading
+ * project…" wait, ProjectContext), its Super record, and the transcript of a handed-over one.
+ * One project at a time, never what this window has kept already. A failed read keeps nothing
+ * (the click then waits for the server, as before).
+ */
+export async function prefetchSupers(vaults: readonly string[], s: StorageLike | null = store(), makeApi: (vault: string) => Pick<ApiClient, 'get'> = (v) => new ApiClient(v)): Promise<void> {
+  for (const vault of vaults) {
+    if (!vault || prefetched.has(vault)) continue;
+    prefetched.add(vault);
+    const api = makeApi(vault);
+    // The root and the Super do not wait for each other: asked together.
+    await Promise.all([keepRootAhead(vault, api, s), keepSuperAhead(vault, api, s)]);
+  }
+}
+
+async function keepRootAhead(vault: string, api: Pick<ApiClient, 'get'>, s: StorageLike | null): Promise<void> {
+  if (readKeptRoot(vault, s)) return;
+  try {
+    const health = await api.get<{ contextRoot?: unknown }>('/health');
+    if (typeof health?.contextRoot === 'string' && health.contextRoot) keepRoot(vault, health.contextRoot, s);
+  } catch { /* the open asks health itself */ }
+}
+
+async function keepSuperAhead(vault: string, api: Pick<ApiClient, 'get'>, s: StorageLike | null): Promise<void> {
+  if (readKeptSuperRecord(vault, s)) return;
+  try {
+    const raw = await api.get<unknown>('/super/state');
+    const view = readSuperStateView(raw);
+    if (!view) return;
+    keepSuperRecord(vault, raw, s);
+    if (!view.enabled || !view.session || readKeptSuperTranscript(vault, view.session, s)) return;
+    const r = await api.get<{ items?: unknown }>(`/agent/chat-history?claudeId=${encodeURIComponent(view.session)}`);
+    if (Array.isArray(r?.items)) keepSuperTranscript(vault, view.session, r.items as HistoryEntry[], s);
+  } catch { /* nothing kept: the click reads the server */ }
+}
+
+/** Tests only. */
+export function resetSuperPrefetchForTests(): void { prefetched.clear(); }

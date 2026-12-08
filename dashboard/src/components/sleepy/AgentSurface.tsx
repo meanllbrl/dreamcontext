@@ -226,6 +226,7 @@ import {
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
+import { keepSuperRecord, readKeptSuperRecord } from './super/superKept';
 import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, postPanelBrowser, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
 import { panelBrowserWiring } from './super/panelBrowserWiring';
 import { postChatBrowser } from './chat/chatPanelStore';
@@ -1458,9 +1459,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
 
   // ── Capabilities (fetched on mount; re-fetched after an in-app install so a
   //    freshly-installed prerequisite flips to ready without an app relaunch) ────
+  /** The server has answered the capabilities (or refused): until then `caps` may be the kept copy. */
+  const capsLiveRef = useRef(false);
   const refreshCaps = useCallback(async (): Promise<Capabilities | null> => {
-    try { const raw = await api.get<Capabilities>('/agent/capabilities'); keep(CAPS_KEPT_KEY, raw); const c = tunnelCaps(raw); setCaps(c); setCapsError(false); return c; }
-    catch { setCapsError(true); return null; }
+    // The same answer keeps the same object: the kept copy drawn first is replaced by the live
+    // answer, and an effect keyed on `caps` must not restart for it (masaustu-super-anlik: the
+    // roster read was cancelled and asked again, a whole extra round trip on a busy server).
+    try {
+      const raw = await api.get<Capabilities>('/agent/capabilities'); keep(CAPS_KEPT_KEY, raw); const c = tunnelCaps(raw);
+      setCaps((prev) => (prev && JSON.stringify(prev) === JSON.stringify(c) ? prev : c)); setCapsError(false); capsLiveRef.current = true; return c;
+    }
+    catch { capsLiveRef.current = true; setCapsError(true); return null; }
   }, []);
   useEffect(() => { void refreshCaps(); }, [refreshCaps]);
 
@@ -1529,6 +1538,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (!(caps.embeddedTerminal || (caps.claudeCli && agentSettings.chatView))) markChatRestoreDone(false);
   }, [isActive, caps, capsError, settingsReady, agentSettings.chatView]);
 
+  // What the restore below is keyed on: whether a tab can restore here, never the capabilities
+  // object, whose live answer replacing the kept one would cancel a roster read in flight.
+  const chatRestorable = !!(caps?.embeddedTerminal || (caps?.claudeCli && agentSettings.chatView));
   useEffect(() => {
     // Chat needs only the claude CLI, not node-pty (agent-terminal.ts's `embeddedTerminal`
     // gate) — a saved chat tab must still restore on a node-pty-broken machine, so this gate
@@ -1537,7 +1549,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // claudeCli alone can NEVER widen this gate — otherwise a terminal user on a pty-broken
     // machine would get agent tabs auto-restored into doomed WS connections instead of the
     // setup checklist.
-    if (hydratedRef.current || !(caps?.embeddedTerminal || (caps?.claudeCli && agentSettings.chatView)) || !settingsReady) return;
+    if (hydratedRef.current || !chatRestorable || !settingsReady) return;
     let cancelled = false;
     (async () => {
       let rosterUnread = false;
@@ -1844,7 +1856,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       finally { if (!cancelled) { hydratedRef.current = true; if (!rosterUnread) setRosterKnown(true); openOnRestoreRef.current(); } }
     })();
     return () => { cancelled = true; };
-  }, [caps, settingsReady, agentSettings.restoreTabs, agentSettings.chatView, scopedApi, rehydrateNonce, windowed]);
+  }, [chatRestorable, settingsReady, agentSettings.restoreTabs, agentSettings.chatView, scopedApi, rehydrateNonce, windowed]);
 
   // Persist on every roster OR LAYOUT change (post-hydrate), debounced. AGENTS and CHATS are
   // remembered — plain TERMINALS are session-local and never reopened on launch (the server
@@ -4397,19 +4409,40 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // is handed over (below); the phone reads no record at all.
     if (!caps?.desktop || isMacPhoneSurface()) { settle(); return undefined; }
     let cancelled = false;
+    // This project's record as this window last saw it (super/superKept.ts): the stage and its
+    // chat draw from it now, and the GET below replaces it. Never another project's: keyed by name.
+    const kept = readSuperRecord(vault, MAIN_SUPER) ? null : readKeptSuperRecord(vault);
+    let keptShown: SuperStateView | null = null;
+    if (kept && activeSuperIdRef.current === MAIN_SUPER) {
+      keptShown = withPendingEdits(kept);
+      superStateRef.current = keptShown;
+      setMainSuperState(keptShown);
+      settle();
+      if (kept.enabled) setSuperView('super');
+    }
     void fetchSuperState(scopedApi).then((st) => {
       if (cancelled) return;
       // MAIN's record (a member's stage opened first reads its own on the open).
       const mainShows = activeSuperIdRef.current === MAIN_SUPER;
-      // A push that landed first is newer; never overwrite it with the GET.
-      if (st && mainShows) superStateRef.current = superStateRef.current ?? withPendingEdits(st);
+      // A push that landed first is newer; never overwrite it with the GET. The kept copy is
+      // older than either: the GET replaces it.
+      const open = (cur: SuperStateView | null) => cur === null || (keptShown !== null && cur === keptShown);
+      if (st && mainShows && open(superStateRef.current)) superStateRef.current = withPendingEdits(st);
       settle();
       if (!st) return;
-      setMainSuperState((prev) => prev ?? (mainShows ? withPendingEdits(st) : st));
+      setMainSuperState((prev) => (open(prev) ? (mainShows ? withPendingEdits(st) : st) : prev));
+      if (keptShown?.enabled && keptShown.session && (keptShown.session !== st.session || !st.enabled)) {
+        // The kept record opened a Super conversation the server has moved on from (or turned off): it goes.
+        const stray = sessionListRef.current.find((m) => m.mode === 'super' && !m.agent && m.claudeId === keptShown?.session);
+        if (stray) dropStrayTabOfSuper(stray.id);
+      }
       if (st.enabled && mainShows) setSuperView('super');
+      else if (keptShown?.enabled && mainShows) setSuperView('panes');
     });
     return () => { cancelled = true; };
   }, [capsLoaded, caps?.desktop, scopedApi]);
+  // Every record main shows is kept for the next open of this project (the GET and each push).
+  useEffect(() => { if (vault && mainSuperState) keepSuperRecord(vault, mainSuperState); }, [vault, mainSuperState]);
 
   // ── The remote stage (hands-free sekmeler W2, D5): a computer on the tunnel (useRemoteStage.ts)
   const dropRemoteStage = useCallback(() => {
@@ -6233,7 +6266,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   });
   useEffect(() => {
     if (!drawerIntent) return undefined;
-    const ready = caps !== null && settingsReady && hydratedRef.current && superKnownRef.current;
+    // The Super row on a handed-over project only shows the stage (`planSuperRow`): it reads
+    // no tab, so it never waits for the roster (masaustu-super-anlik).
+    const showsStage = drawerIntent.intent.kind === 'super' && superKnownRef.current && !!readSuperRecord(vault, MAIN_SUPER)?.enabled;
+    // Anything else may start a chat: it waits for the live capabilities, not the kept copy (a
+    // claude CLI removed since would otherwise refuse one start before the answer corrects it).
+    const ready = caps !== null && settingsReady && superKnownRef.current && (showsStage || (hydratedRef.current && capsLiveRef.current));
     if (!ready && Date.now() - drawerIntent.since < LINKED_SESSION_WAIT_MS) {
       const timer = window.setTimeout(() => setDrawerWait((n) => n + 1), LINKED_SESSION_POLL_MS);
       return () => window.clearTimeout(timer);
