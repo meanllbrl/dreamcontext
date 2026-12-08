@@ -293,7 +293,7 @@ and the user's own git state. Five extra guarantees on top of the base merge con
   the two never blur → **`code-conflict`** outcome.
 - **Generated files are never a code conflict (`derived`).** A conflicted path outside
   `_dream_context/` that dreamcontext GENERATES (a pattern's `.claude/commands/pattern-*.md` shim,
-  either side carrying the shim marker; a `.claude/` file the install manifest lists) takes one side
+  every side carrying the shim marker) takes one side
   (theirs, or the side not deleted), and every merge commit (`scrubAndCommitMerge`, `--continue`)
   first rewrites the pattern shims from the MERGED patterns and stages them, so the command always
   matches its source. The pattern itself goes the prose path (auto-merged unattended, `/dream-sync`

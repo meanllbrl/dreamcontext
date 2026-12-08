@@ -94,8 +94,7 @@ export type MergeClass =
   | 'app-data'
   /**
    * full-repo only: a file dreamcontext GENERATES outside `_dream_context/` (a pattern's
-   * `.claude/commands/pattern-*.md` shim, a skill or agent copy setup installed). Never a
-   * person's work, so never the owner's to settle: one side is taken (theirs, or the side that
+   * `.claude/commands/pattern-*.md` shim). Never a person's work, so never the owner's to settle: one side is taken (theirs, or the side that
    * was not deleted) and the merge commit regenerates it from the merged source
    * (`regenerateDerived`). Hand-written commands carry no marker and stay `code`.
    */
@@ -856,41 +855,18 @@ export function resolveAppDataConflict(cwd: string, relPath: string): 'theirs' |
   return side;
 }
 
-const INSTALL_MANIFEST_REL = '_dream_context/state/.install-manifest.json';
-
-/** The `.claude/` files setup installed (its manifest, read from the tree or either merge side). */
-function installedFiles(cwd: string): Set<string> {
-  const keys = new Set<string>();
-  const add = (text: string): void => {
-    try {
-      const files = (JSON.parse(text) as { files?: Record<string, unknown> }).files;
-      if (files && typeof files === 'object') for (const k of Object.keys(files)) if (k.startsWith('.claude/')) keys.add(k);
-    } catch {
-      // A manifest mid-merge (markers) or missing: that side names nothing.
-    }
-  };
-  try { add(readFileSync(join(cwd, INSTALL_MANIFEST_REL), 'utf-8')); } catch { /* absent */ }
-  if (keys.size === 0) {
-    const sides = readOursTheirsBase(cwd, INSTALL_MANIFEST_REL);
-    add(sides.ours);
-    add(sides.theirs);
-  }
-  return keys;
-}
-
 /**
  * True for a conflicted full-repo path dreamcontext generates (class `derived`): a pattern shim
- * under `.claude/commands/` (either side carries the shim marker) or a `.claude/` file the install
- * manifest lists. `installed` is read once per resolve pass.
+ * under `.claude/commands/`, every side that exists carrying the shim marker. Installed skill,
+ * agent and settings copies are NOT derived: a person may have tuned them (a guarded skill, an
+ * edited agent, settings.json), so they stay `code` for the owner.
  */
-export function isDerivedPath(cwd: string, relPath: string, installed: () => Set<string>): boolean {
+export function isDerivedPath(cwd: string, relPath: string): boolean {
   const norm = relPath.replace(/\\/g, '/');
-  if (!norm.startsWith('.claude/')) return false;
-  if (/^\.claude\/commands\/[^/]+\.md$/.test(norm)) {
-    const { base, ours, theirs } = readOursTheirsBase(cwd, norm);
-    if ([base, ours, theirs].some((t) => isPatternShim(t))) return true;
-  }
-  return installed().has(norm);
+  if (!/^\.claude\/commands\/[^/]+\.md$/.test(norm)) return false;
+  const { ours, theirs } = readOursTheirsBase(cwd, norm);
+  const present = [ours, theirs].filter((t) => t !== '');
+  return present.length > 0 && present.every((t) => isPatternShim(t));
 }
 
 /** Take one side of a derived file: theirs, or the side that was not deleted. THROWS. */
@@ -962,8 +938,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
   const deferredToHuman: { path: string; class: MergeClass }[] = [];
   const notes: string[] = [];
   const derived: string[] = [];
-  let installedCache: Set<string> | undefined;
-  const installed = (): Set<string> => (installedCache ??= installedFiles(cwd));
   let statuses: readonly StatusDef[] | undefined;
   const statusSet = (): readonly StatusDef[] => {
     if (!statuses) statuses = opts.contextRoot ? loadStatuses(opts.contextRoot) : DEFAULT_STATUSES;
@@ -988,7 +962,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
     }
     // A file dreamcontext generates is nobody's work: one side now, regenerated from the merged
     // source before the merge commit. Only what is left after it is real code for the human.
-    if (isCodePath(relPath, opts) && isDerivedPath(cwd, relPath, installed)) {
+    if (isCodePath(relPath, opts) && isDerivedPath(cwd, relPath)) {
       try {
         resolveDerivedConflict(cwd, relPath);
         resolved.push(relPath);
