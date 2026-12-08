@@ -2073,8 +2073,23 @@ export class TelegramHub implements TelegramHubApi {
    *  hands-free run is on. Another agent being on Telegram never sends this one's questions there:
    *  when he wrote this agent from the phone, they reach the phone app only. */
   awayFor(ab: ActiveBinding): boolean {
+    // Written from the phone: the phone app only, even while a hands-free run is on (that run is
+    // what lets the phone be pushed at all; end review r2).
+    if (ab.disabled || this.onPhone(ab)) return false;
     try { if (this.deps.handsfree?.isOn?.()) return true; } catch { /* unknown: the channel decides */ }
-    return !ab.disabled && this.onTelegram(ab);
+    return this.onTelegram(ab);
+  }
+
+  /** His last message to this binding's agent came from the phone app. */
+  onPhone(ab: ActiveBinding): boolean {
+    return this.channelOf(ab)?.via === 'phone';
+  }
+
+  /** Hands-free streams this binding's answers to its bot, unless he last wrote its agent from the
+   *  phone: then the phone app carries them (owner 8 Dec 2026). Every streaming check reads this. */
+  streams(ab: ActiveBinding): boolean {
+    if (this.onPhone(ab)) return false;
+    try { return this.deps.handsfree?.streamsTo(ab.scope, ab.target) === true; } catch { return false; }
   }
 
   /** THE gate on every Super-side question and permission sent to Telegram (owner 2026-11-09,
@@ -2301,7 +2316,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!text.trim()) return;
     // Hands-free streaming reads every text as it comes.
     const bound = this.bindingOfSession(sessionId);
-    if (bound && this.deps.handsfree?.streamsTo(bound.scope, bound.target)) {
+    if (bound && this.streams(bound)) {
       this.queueSend(sessionId, (turns) => this.onAssistantText(sessionId, text, { turns, inputs, mark, turn, cards }));
       return;
     }
@@ -2369,7 +2384,7 @@ export class TelegramHub implements TelegramHubApi {
     else {
       // Its message from before a restart (phone ledger): edited, never a second one.
       const kept = this.ledgerOf(ab).unit(ab.binding.chatId, `status:${b.id}`)?.messageIds.at(-1);
-      if (kept === undefined && !(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.deps.handsfree?.streamsTo(ab.scope, ab.target))) return false;
+      if (kept === undefined && !(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.streams(ab))) return false;
       const st = kept !== undefined ? this.ledgerOf(ab).unitState(ab.binding.chatId, `status:${b.id}`) : null;
       const e = { shown: '', want: '', at: this.now(), lines: b.lines, done: b.done, notes: st?.notes ?? [], ...(kept !== undefined ? { messageId: kept } : {}) };
       e.want = statusWant(e);
@@ -2534,7 +2549,7 @@ export class TelegramHub implements TelegramHubApi {
 
   /** It is night and he is not writing: results of turns he did not open wait for the morning. */
   private nightHolds(ab: ActiveBinding): boolean {
-    if (!isNight(this.now()) || this.deps.handsfree?.streamsTo(ab.scope, ab.target)) return false;
+    if (!isNight(this.now()) || this.streams(ab)) return false;
     const p = this.channelOf(ab);
     return !(p && p.via === 'telegram' && this.now() - p.at < OWNER_ACTIVE_MS);
   }
@@ -2595,7 +2610,7 @@ export class TelegramHub implements TelegramHubApi {
       for (const t of turns) t.held = true;
       return true;
     };
-    if (this.deps.handsfree?.streamsTo(ab.scope, ab.target)) {
+    if (this.streams(ab)) {
       const all = stripReplyMarks(text);
       if (!all.trim() || hold(all)) return false;
       const refs = splitReplySections(text).flatMap((s) => s.refs);

@@ -182,6 +182,26 @@ describe('each agent answers on the channel he last wrote it from', () => {
   });
 });
 
+describe('a hands-free run (what lets the phone be pushed) never pulls a phone agent onto its bot (end review r2)', () => {
+  it('hands-free on, member written from the phone: no question gate, no streaming, its answer stays off the bot; the Telegram Super still streams', async () => {
+    (hub.deps as { handsfree?: unknown }).handsfree = { isOn: () => true, streamsTo: () => true, onPresence: () => {} };
+    reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+    const hm = reg.registerChat({ sessionId: MSID, conversationId: null, vault: 'acme', mode: 'super' });
+    await onTelegram(SUPER_TOKEN, injector(SID), 'merhaba');
+    injector(MSID);
+    fromPhone(MID, 'ph0005');
+    expect(hub.awayFor(bindingOf(SLUG))).toBe(false);
+    expect(hub.streams(bindingOf(SLUG))).toBe(false);
+    expect(hub.awayFor(bindingOf('super'))).toBe(true);
+    expect(hub.streams(bindingOf('super'))).toBe(true);
+    const before = textsOf(MEMBER_TOKEN).length;
+    assistant(hm, '<!-- re:ph0005 -->\nBütçe yerinde, değişiklik yok.');
+    assistant(hm, 'Bir not daha: yarın tekrar bakarım, ayrıntısı uygulamada.');
+    await quiet();
+    expect(textsOf(MEMBER_TOKEN).slice(before)).toEqual([]);
+  });
+});
+
 describe("a bot that stops takes its agent off Telegram (end review r1)", () => {
   it('unbound: the agent no longer counts as carried by Telegram, so the phone is pushed again; the other agent keeps its channel', async () => {
     reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
