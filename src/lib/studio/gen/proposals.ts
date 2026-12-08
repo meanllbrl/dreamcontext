@@ -12,7 +12,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acquireFileLockWithin, releaseFileLock } from '../../file-lock.js';
 import { ensureDir, resolveAssetFile, type AssetHome } from '../asset.js';
-import { cropRegion } from '../frames.js';
+import { cropRegion, probe } from '../frames.js';
 import { latestVersion, versionOf } from '../versions.js';
 import { cheaperOption, checkParam, defaultsFor, modelById, PRICES_AS_OF, type GenModel, type Price } from './catalog.js';
 
@@ -104,7 +104,10 @@ export interface Checked {
 /** The asset's pixel size: the version the region is on, from its record. */
 function sizeOf(home: AssetHome, on?: number): [number, number] | null {
   const v = on ? versionOf(home, on) : latestVersion(home);
-  return v?.meta.size ?? null;
+  if (!v) return null;
+  if (v.meta.size) return v.meta.size;
+  // A version not indexed yet: its size from the file itself.
+  try { const p = probe(v.file); return p.width && p.height ? [p.width, p.height] : null; } catch { return null; }
 }
 
 /**
