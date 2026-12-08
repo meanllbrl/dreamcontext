@@ -9,7 +9,7 @@
  *   img-region      an image: a region comment drawn with C + drag, posted, its box lit; strip of 2 versions
  *   img-old         the strip's v1 picked: the comment says "on v2"
  *   gen-no-key      Generate without FAL_KEY (the key state)
- *   gen-proposed    Claude's proposal from the region comment: the cost card ("Claude suggests")
+ *   gen-proposed    Claude's proposal from the region comment: the cost card ("Claude suggests"); gen-prompt its full prompt opened
  *   video-comment   a video: paused, C + click, a comment at its second, the numbered mark on the bar
  *   layers-no-map   Layers on a video without a layer map
  *   layers-writable a layer map the code reads: rows, a picked music clip, Mute pressed (Live mix)
@@ -22,9 +22,9 @@
  *   lib-groups, lib-screen-open           no query: This week / Last week, a Design screen tile opening in Design; the tree's rows
  *   old-link, whiteboards-list            #wb=<asset> lands on Studio; asset boards are not on the Whiteboard page
  *   img-region-lit                        clicking a region comment lights its box
- *   gen-changed, gen-dismissed            Change re-prices with another model; Dismiss turns it down
- *   gen-states, gen-idle                  running, done (v3 in the strip), failed; idle
- *   video-seeked                          Space plays with sound and pauses, Shift+→ 1 s, → 1 frame, mark and comment seek and stop
+ *   gen-changed, gen-dismissed            Change re-prices with another model (its name and price on the card); Dismiss turns it down
+ *   gen-running, gen-done, gen-failed     each card in the server's C8 words (failed with fal's answer and Change); gen-states, gen-idle
+ *   video-seeked                          Space plays with sound and pauses, Shift+→ / Shift+← 1 s, → / ← 1 frame, mark and comment seek and stop
  *   layers-solo, layers-mix-off           Solo is heard live; all off returns to the render's sound
  *   asset-no-version, layers-map-problem  the rest of C8
  *   phone-open-on-mac                     the phone's answer: Render off, Generate "Open on the Mac"
@@ -253,7 +253,7 @@ for (dark of themes) {
   }, { name: `tree${dark ? '-dark' : ''}`, init: () => theme(dark) });
 }
 // Asset boards are not on the Whiteboard page; an old link to one lands on its Studio page.
-await app.look('/?vault=proj#wb=kapak', async (page, w) => {
+for (dark of themes) await app.look('/?vault=proj#wb=kapak', async (page, w) => {
   // The hash is read when the Whiteboard page first opens (boardHash.ts): open it as an old link would.
   await goPage(page, 'whiteboards', /Whiteboard/);
   const landed = await page.locator('[data-testid="std-asset"]:visible').first().waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
@@ -268,7 +268,7 @@ await app.look('/?vault=proj#wb=kapak', async (page, w) => {
     for (const name of ['Mavi terminal', 'Kapak', 'Demo katmanlar']) if (text.includes(name)) app.findings.push(`the asset board "${name}" shows in the Whiteboard list`);
     await shot(page, w, 'whiteboards-list');
   }
-}, { name: 'old-link', init: () => theme(false) });
+}, { name: `old-link${dark ? '-dark' : ''}`, init: () => theme(dark) });
 
 // ── an image with two versions: region comment, old version ─────────────────
 dc(['studio', 'version', 'add', 'kapak', png2, '--prompt', 'the box in blue']);
@@ -336,18 +336,25 @@ for (dark of themes) {
       const text = await page.locator('.std-cost[data-by="agent"]').first().innerText();
       for (const word of ['Claude suggests', 'Unit price', 'Total', 'Worst case', 'uploaded to fal', 'Generate · $']) if (!text.includes(word)) app.findings.push(`cost card lacks "${word}" (${w.name})`);
       await shot(page, w, 'gen-proposed');
+      const card = page.locator('.std-cost[data-by="agent"]').first();
+      await card.locator('.std-cost-prompt summary').click();
+      const full = await card.locator('.std-cost-prompt p').innerText().catch(() => '');
+      if (!full.trim() || !(await card.locator('.std-cost-prompt p').isVisible())) app.findings.push(`the full prompt does not open on the cost card (${w.name})`);
+      await card.locator('.std-cost-prompt').scrollIntoViewIfNeeded();
+      await shot(page, w, 'gen-prompt');
     }
   }, { name: `gen${dark ? '-dark' : ''}`, init: () => theme(dark) });
 }
 
 // ── Change re-prices Claude's card with another model; Dismiss turns a card down (nothing is spent) ──
-await app.look('/?vault=proj', async (page, w) => {
+for (dark of themes) await app.look('/?vault=proj', async (page, w) => {
   if (regionComment) dc(['studio', 'gen', 'propose', 'kapak', '--comment', regionComment.id]);
   await openAsset(page, 'kapak');
   await page.locator('[data-testid="std-generate"]').click();
   const agentCard = page.locator('.std-cost[data-by="agent"][data-state="proposed"]').first();
   if (!(await need(page, '.std-cost[data-by="agent"][data-state="proposed"]', w, 'Claude\'s card before Change'))) return;
   const agentId = (await agentCard.getAttribute('data-testid'))?.replace('std-card-', '');
+  const agentTotal = await agentCard.locator('.std-cost-rows dd b').innerText().catch(() => '');
   await agentCard.locator('button', { hasText: 'Change' }).click();
   await sleep(400);
   const models = await page.locator('[data-testid="std-gen-model"] option').evaluateAll((os) => os.map((o) => o.value));
@@ -365,12 +372,20 @@ await app.look('/?vault=proj', async (page, w) => {
   if (agentId && await page.locator(`[data-testid="std-card-${agentId}"]`).isVisible().catch(() => false)) app.findings.push(`Change left Claude's card ${agentId} standing beside the new price (${w.name})`);
   const priced = await ownerCard.innerText();
   if (!/Total/.test(priced)) app.findings.push(`the re-priced card shows no total (${w.name})`);
+  const otherLabel = await page.locator(`[data-testid="std-gen-model"] option[value="${other}"]`).innerText();
+  const chip = await ownerCard.locator('.std-cost-head .dsn-chip').innerText();
+  if (chip.trim() !== otherLabel.trim()) app.findings.push(`the re-priced card says "${chip}", not the picked model "${otherLabel}" (${w.name})`);
+  const cardTotal = await ownerCard.locator('.std-cost-rows dd b').innerText();
+  const button = await ownerCard.locator('[data-testid="std-card-run"]').innerText();
+  if (!button.includes(cardTotal.trim())) app.findings.push(`the button "${button}" does not carry the re-priced total ${cardTotal} (${w.name})`);
+  if (agentTotal && cardTotal.trim() === agentTotal.trim()) app.findings.push(`Change to ${otherLabel} kept Claude's price ${agentTotal} (${w.name})`);
+  await ownerCard.scrollIntoViewIfNeeded();
   await shot(page, w, 'gen-changed');
   await ownerCard.locator('[data-testid="std-card-dismiss"]').click();
   await sleep(1200);
   if (await page.locator('.std-cost[data-by="owner"][data-state="proposed"]').count()) app.findings.push(`Dismiss left the card (${w.name})`);
   await shot(page, w, 'gen-dismissed');
-}, { name: 'gen-change', init: () => asOwner(false) });
+}, { name: `gen-change${dark ? '-dark' : ''}`, init: () => asOwner(dark) });
 
 // ── the other Generate states: running, done (a new version in the strip), failed; idle on an asset with none ──
 {
@@ -391,14 +406,23 @@ for (dark of themes) {
     await openAsset(page, 'kapak');
     await need(page, '[data-testid="std-version-3"]', w, 'the generated v3 in the version strip');
     await page.locator('[data-testid="std-generate"]').click();
-    for (const st of ['running', 'done', 'failed']) await need(page, `.std-cost[data-state="${st}"]`, w, `a ${st} Generate card`);
-    const done = await page.locator('[data-testid="std-card-done"]').first().innerText().catch(() => '');
-    if (!/3/.test(done)) app.findings.push(`the done card does not name v3 ("${done}") (${w.name})`);
+    const said = { running: ['Generating', 'paid once'], done: ['Done', 'v3 is the current version'], failed: ['The generation failed', 'fal said: fal answered FAILED', 'change it and approve again'] };
+    for (const [st, words] of Object.entries(said)) {
+      if (!(await need(page, `[data-testid="std-card-${st}"]`, w, `a ${st} Generate card`))) continue;
+      const box = page.locator(`[data-testid="std-card-${st}"]`).first();
+      const text = await box.innerText();
+      for (const word of words) if (!text.includes(word)) app.findings.push(`the ${st} card lacks "${word}" (${w.name})`);
+      if (st === 'failed' && !(await box.locator('[data-testid="std-card-change"]').isVisible())) app.findings.push(`the failed card has no Change (${w.name})`);
+      await box.scrollIntoViewIfNeeded();
+      await shot(page, w, `gen-${st}`);
+    }
     await shot(page, w, 'gen-states');
     await openAsset(page, 'mavi-terminal');
     await page.locator('[data-testid="std-generate"]').click();
     if (await need(page, '[data-testid="std-gen-form"]', w, 'the Generate form (idle)')) {
       if (await page.locator('.std-cost').count()) app.findings.push(`idle Generate shows cards (${w.name})`);
+      const idle = await page.locator('[data-testid="std-gen-idle"]').innerText().catch(() => '');
+      if (!idle.includes('the card shows what it costs')) app.findings.push(`idle Generate does not say the table's words ("${idle}") (${w.name})`);
       await shot(page, w, 'gen-idle');
     }
   }, { name: `gen-states${dark ? '-dark' : ''}`, init: () => theme(dark) });
@@ -451,6 +475,16 @@ for (dark of themes) {
     await sleep(400);
     t1 = (await vid()).t;
     if (Math.abs(t1 - t0 - 1 / 30) > 0.02) app.findings.push(`→ moved ${(t1 - t0).toFixed(3)} s, not one frame ${where}`);
+    t0 = t1;
+    await page.keyboard.press('ArrowLeft');
+    await sleep(400);
+    t1 = (await vid()).t;
+    if (Math.abs(t0 - t1 - 1 / 30) > 0.02) app.findings.push(`← moved ${(t1 - t0).toFixed(3)} s, not one frame back ${where}`);
+    t0 = t1;
+    await page.keyboard.press('Shift+ArrowLeft');
+    await sleep(400);
+    t1 = (await vid()).t;
+    if (Math.abs(t0 - t1 - 1) > 0.05) app.findings.push(`Shift+← moved ${(t1 - t0).toFixed(3)} s, not 1 s back ${where}`);
     const mine = ((j) => j.comments ?? j)(JSON.parse(dc(['whiteboard', 'comments', 'list', 'mavi-terminal', '--json']))).find((c) => c.text === 'Burada yazi gec geliyor' && typeof c.t === 'number');
     if (mine) {
       const want = mine.t / 1000;
@@ -495,13 +529,13 @@ for (dark of themes) {
       // While the mix is live the render's own sound is off (the layers play instead).
       if (!(await page.evaluate(() => document.querySelector('[data-testid="std-video"]')?.muted))) app.findings.push(`Live mix on, but the render's own sound still plays (${w.name})`);
       await shot(page, w, 'layers-writable');
+      await page.locator('[data-testid="std-mute"]').click();
       await page.locator('[data-testid="std-solo"]').click();
       await sleep(400);
       await need(page, '[data-testid="std-live-mix"]', w, 'Live mix after Solo');
       if ((await page.locator('[data-testid="std-solo"]').getAttribute('aria-pressed')) !== 'true') app.findings.push(`Solo is not shown pressed (${w.name})`);
       await shot(page, w, 'layers-solo');
       await page.locator('[data-testid="std-solo"]').click();
-      await page.locator('[data-testid="std-mute"]').click();
       await sleep(600);
       if (await page.locator('[data-testid="std-live-mix"]').isVisible().catch(() => false)) app.findings.push(`Live mix stays after Mute and Solo are off (${w.name})`);
       if (await page.evaluate(() => document.querySelector('[data-testid="std-video"]')?.muted)) app.findings.push(`all off, but the render's own sound stays muted (${w.name})`);

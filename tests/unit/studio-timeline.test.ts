@@ -44,6 +44,28 @@ describe('the one-line write (criterion 19)', () => {
     expect(b.length).toBe(a.length);
     expect(a.filter((l, i) => l !== b[i])).toEqual(['      "volume": 0.6']);
   });
+  it('a key the layer lacks goes in on one line, and the rest of the file keeps its own formatting', () => {
+    const out = setLayerField(text, 'music', 'muted', true);
+    const a = text.split('\n');
+    const b = out.split('\n');
+    expect(b.length).toBe(a.length);
+    expect(b.filter((l, i) => l !== a[i])).toHaveLength(1);
+    expect(parseTimeline(out).layers.find((l) => l.id === 'music')!.muted).toBe(true);
+    // A hand-formatted map: arrays on one line, layers one per line, no trailing newline.
+    const hand = '{ "version": 1, "drives": true, "fps": 30, "size": [1080, 1920], "durationInFrames": 90,\n'
+      + '  "layers": [\n'
+      + '    { "id": "bg", "kind": "video", "name": "Bg", "from": 0, "dur": 90 },\n'
+      + '    { "id": "m", "kind": "audio", "name": "M", "from": 0, "dur": 90, "src": "m.mp3", "hidden": false }\n'
+      + '  ] }';
+    for (const [lid, f, val] of [['m', 'hidden', true], ['bg', 'hidden', true], ['m', 'volume', 0.5], ['m', 'src', 'x/y.mp3']] as const) {
+      const o = setLayerField(hand, lid, f, val);
+      const ha = hand.split('\n');
+      const hb = o.split('\n');
+      expect(hb.length).toBe(ha.length);
+      expect(hb.filter((l, i) => l !== ha[i])).toHaveLength(1);
+      expect((parseTimeline(o).layers.find((l) => l.id === lid) as unknown as Record<string, unknown>)[f]).toEqual(val);
+    }
+  });
   it('wrong type, other field and drives:false are refused', () => {
     expect(() => setLayerField(text, 'music', 'muted', 'yes')).toThrow(/true or false/);
     expect(() => setLayerField(text, 'music', 'from', 3)).toThrow(/only hidden/);

@@ -113,6 +113,7 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
             {/* A card waiting on the owner (Claude's proposal, a priced request) comes first: on a phone sheet it is what he opened the panel for. */}
             {live.map((c) => <CostCard key={c.id} c={c} slug={a.slug} vault={vault ?? null} canRun={g.hasKey} onChange={() => change(c)} onDone={() => { void gen.refetch(); void refresh(); }} />)}
             {!g.hasKey && <StateBlock copy={g.copy} onAction={(b) => { if (b.action === 'set-key') askKey(); }} testId="std-gen-no-key" />}
+            {g.hasKey && g.view === 'idle' && <p className="dsn-hint" data-testid="std-gen-idle">{g.copy.body}</p>}
             {g.hasKey && (
               <form className="std-gen-form" onSubmit={(e) => { e.preventDefault(); void propose(); }} data-testid="std-gen-form">
                 <div className="dsn-seg" role="tablist" aria-label={t('std.genKind')}>
@@ -187,8 +188,17 @@ function CostCard({ c, slug, vault, canRun, onChange, onDone }: { c: Card; slug:
       <p className="dsn-meta" data-testid="std-cost-uploads">{c.uploads}</p>
       <details className="std-cost-prompt"><summary>{t('std.fullPrompt')}</summary><p>{c.prompt}</p></details>
       {c.invalid && <p className="dsn-error" role="alert">{c.invalid}</p>}
-      {c.error && <p className="dsn-error" role="alert">{c.error}</p>}
+      {c.error && c.state !== 'failed' && <p className="dsn-error" role="alert">{c.error}</p>}
       {error && <p className="dsn-error" role="alert">{error}</p>}
+      {/* The card's state in the server's words (C8): running, done with its result, failed with fal's answer. */}
+      {(c.state === 'running' || c.state === 'done' || c.state === 'failed') && (
+        <div className="std-cost-state" data-state={c.state} data-testid={`std-card-${c.state}`} role={c.state === 'failed' ? 'alert' : undefined}>
+          <b>{c.copy.title}</b> <span>{c.copy.body}</span>
+          {c.copy.buttons.some((b) => b.action === 'change') && (
+            <div className="std-cost-btns"><button type="button" className="dsn-btn" onClick={onChange} data-testid="std-card-change">{c.copy.buttons.find((b) => b.action === 'change')!.label}</button></div>
+          )}
+        </div>
+      )}
       {c.state === 'proposed' && (
         <div className="std-cost-btns">
           <button type="button" className="dsn-btn dsn-btn--primary" disabled={busy || !!c.invalid || !canRun} onClick={() => void run()} data-testid="std-card-run">{fmt(t('std.generateFor'), { usd: usd(p.total) })}</button>
@@ -196,8 +206,7 @@ function CostCard({ c, slug, vault, canRun, onChange, onDone }: { c: Card; slug:
           <button type="button" className="dsn-btn" disabled={busy} onClick={() => void dismiss()} data-testid="std-card-dismiss">{t('std.dismiss')}</button>
         </div>
       )}
-      {c.state === 'running' && <p className="dsn-hint">{t('std.generating')}</p>}
-      {c.state === 'done' && c.result && <p className="dsn-hint" data-testid="std-card-done">{c.result.version ? fmt(t('std.madeVersion'), { n: c.result.version }) : c.result.asset ? fmt(t('std.madeAsset'), { slug: c.result.asset }) : t('std.madeLayer')}</p>}
+      {c.state === 'proposed' && <p className="dsn-meta">{c.copy.body}</p>}
     </article>
   );
 }

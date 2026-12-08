@@ -13,7 +13,7 @@ export type ViewKind = 'image' | 'video' | 'all';
 
 export interface ViewButton {
   /** What the button does (the dashboard maps it to its action). */
-  action: 'new' | 'add-existing' | 'render' | 'ask-claude' | 'copy-fix' | 'clear-search' | 'open-generate' | 'set-key' | 'retry';
+  action: 'new' | 'add-existing' | 'render' | 'ask-claude' | 'copy-fix' | 'clear-search' | 'open-generate' | 'set-key' | 'retry' | 'change';
   label: string;
   primary?: boolean;
 }
@@ -75,18 +75,31 @@ export function assetCopy(view: AssetView, opts: { kind: 'image' | 'video'; prob
   }
 }
 
-export function genCopy(view: GenView): ViewCopy {
+/** What a finished or failed card says: its result, or what fal answered. */
+export interface GenFacts {
+  result?: { version?: number; asset?: string; layer?: string };
+  error?: string;
+}
+
+/** The Generate panel's state (no key, idle) and each cost card's state, in one table. */
+export function genCopy(view: GenView, facts: GenFacts = {}): ViewCopy {
   switch (view) {
     case 'no-key':
       return { state: view, title: 'Add your fal key to generate', body: 'Studio generates through fal. The key stays in this project\'s .env and is only sent to fal.', buttons: [{ action: 'set-key', label: 'Add FAL_KEY', primary: true }] };
     case 'proposed':
-      return { state: view, title: 'Claude suggests', body: 'Nothing is spent until you press the button on the card.', buttons: [] };
+      return { state: view, title: 'Claude suggests', body: 'Nothing is spent until you press Generate.', buttons: [] };
     case 'running':
       return { state: view, title: 'Generating', body: 'fal is working on it. It is paid once; a reopen picks it up without paying again.', buttons: [] };
-    case 'done':
-      return { state: view, title: 'Done', body: 'Make it the current version, or save it as a new asset.', buttons: [] };
+    case 'done': {
+      const r = facts.result ?? {};
+      const body = r.version ? `v${r.version} is the current version now, in the version strip.`
+        : r.asset ? `Saved as studio:${r.asset} in the Library.`
+        : r.layer ? `The ${r.layer} layer uses the new file; it shows in the next render.`
+        : 'The result is saved.';
+      return { state: view, title: 'Done', body, buttons: [] };
+    }
     case 'failed':
-      return { state: view, title: 'The generation failed', body: 'It is not retried on its own: change it and approve again.', buttons: [] };
+      return { state: view, title: 'The generation failed', body: `${facts.error ? `fal said: ${facts.error.replace(/\.$/, '')}. ` : ''}It is not retried on its own: change it and approve again.`, buttons: [{ action: 'change', label: 'Change' }] };
     default:
       return { state: view, title: 'Generate', body: 'Write what you want; the card shows what it costs before anything is spent.', buttons: [] };
   }

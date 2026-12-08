@@ -14,6 +14,7 @@ import { acquireFileLockWithin, releaseFileLock } from '../../file-lock.js';
 import { ensureDir, resolveAssetFile, type AssetHome } from '../asset.js';
 import { cropRegion, probe } from '../frames.js';
 import { latestVersion, versionOf } from '../versions.js';
+import { genCopy, type ViewCopy } from '../view.js';
 import { cheaperOption, checkParam, defaultsFor, modelById, PRICES_AS_OF, type GenModel, type Price } from './catalog.js';
 
 export type ProposalState = 'proposed' | 'running' | 'done' | 'failed' | 'dismissed';
@@ -230,6 +231,12 @@ export interface Card {
   result?: Proposal['result'];
   error?: string;
   invalid?: string;
+  /** The card's state in words, from the C8 table: the dashboard draws it and keeps no copy of its own. */
+  copy: ViewCopy;
+}
+
+function cardCopy(p: Proposal): ViewCopy {
+  return genCopy(p.state === 'dismissed' ? 'idle' : p.state, { result: p.result, error: p.error });
 }
 
 export function uploadsLine(refs: readonly { ref: string }[]): string {
@@ -263,6 +270,7 @@ export function cardOf(home: AssetHome, slug: string, p: Proposal): Card {
       shown: shownHash(c),
       ...(p.result ? { result: p.result } : {}),
       ...(p.error ? { error: p.error } : {}),
+      copy: cardCopy(p),
     };
   } catch (e) {
     const model = modelById(String(p.model));
@@ -273,6 +281,7 @@ export function cardOf(home: AssetHome, slug: string, p: Proposal): Card {
       uploads: '', uploadCount: 0, shown: '', invalid: (e as Error).message,
       ...(p.result ? { result: p.result } : {}),
       ...(p.error ? { error: p.error } : {}),
+      copy: cardCopy(p),
     };
   }
 }

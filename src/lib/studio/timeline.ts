@@ -129,25 +129,86 @@ function checkValue(field: WritableField, value: unknown): unknown {
   return src;
 }
 
+/** Where a JSON value sits in the text, and (objects, arrays) where its members sit. */
+interface Span {
+  start: number;
+  end: number;
+  /** Object members in order, each with its key's start and its value's span. */
+  members?: { key: string; keyStart: number; value: Span }[];
+  items?: Span[];
+}
+
+/** Spans of an already valid JSON text (parseTimeline ran JSON.parse first). */
+function spanOf(text: string, at: number): Span {
+  const ws = (i: number): number => {
+    while (i < text.length && /\s/.test(text[i]!)) i++;
+    return i;
+  };
+  const str = (i: number): number => {
+    i++;
+    while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+    return i + 1;
+  };
+  const value = (i0: number): Span => {
+    const i = ws(i0);
+    const c = text[i];
+    if (c === '"') return { start: i, end: str(i) };
+    if (c === '{') {
+      const members: NonNullable<Span['members']> = [];
+      let j = ws(i + 1);
+      while (text[j] !== '}') {
+        const keyEnd = str(j);
+        const key = JSON.parse(text.slice(j, keyEnd)) as string;
+        const v = value(ws(keyEnd) + 1);
+        members.push({ key, keyStart: j, value: v });
+        j = ws(v.end);
+        if (text[j] === ',') j = ws(j + 1);
+      }
+      return { start: i, end: j + 1, members };
+    }
+    if (c === '[') {
+      const items: Span[] = [];
+      let j = ws(i + 1);
+      while (text[j] !== ']') {
+        const v = value(j);
+        items.push(v);
+        j = ws(v.end);
+        if (text[j] === ',') j = ws(j + 1);
+      }
+      return { start: i, end: j + 1, items };
+    }
+    let j = i;
+    while (j < text.length && !/[\s,}\]]/.test(text[j]!)) j++;
+    return { start: i, end: j };
+  };
+  return value(at);
+}
+
 /**
- * Write ONE field of ONE layer into the map's own text, changing only that value (the diff is one
- * line when the file is one key per line, as `JSON.stringify(_, null, 2)` writes it). Refused on a
- * `drives: false` map, on any other field and on a wrong type.
+ * Write ONE field of ONE layer into the map's own text, byte-surgically: a key the layer has gets
+ * only its value replaced; a missing key goes in front of the layer's first key, on that key's own
+ * line. Whatever the file's formatting, the diff is one line. Refused on a `drives: false` map, on
+ * any other field and on a wrong type.
  */
 export function setLayerField(text: string, id: string, field: string, value: unknown): string {
   const tl = parseTimeline(text);
   if (!tl.drives) throw new TimelineError('this layer map does not drive the video ("drives": false): ask Claude to change the code');
   if (!(WRITABLE_FIELDS as readonly string[]).includes(field)) throw new TimelineError(`only ${WRITABLE_FIELDS.join(', ')} can be changed here`);
   if (!tl.layers.some((l) => l.id === id)) throw new TimelineError(`no layer '${id}' in the map`);
-  const v = checkValue(field as WritableField, value);
-  const raw = JSON.parse(text) as { layers: Record<string, unknown>[] };
-  const layer = raw.layers.find((l) => l && l.id === id)!;
-  const had = Object.prototype.hasOwnProperty.call(layer, field);
-  layer[field] = v;
-  // Re-serialised the way the file is written (2-space JSON); a key the layer already had changes
-  // in place, a new key is appended to that layer only.
-  const indent = /\n( +)"/.exec(text)?.[1]?.length ?? 2;
-  const out = JSON.stringify(raw, null, indent) + (text.endsWith('\n') ? '\n' : '');
-  void had;
-  return out;
+  const v = JSON.stringify(checkValue(field as WritableField, value));
+  const root = spanOf(text, 0);
+  // JSON.parse keeps the LAST of duplicate keys: find what it read.
+  const last = <T extends { key: string }>(list: T[] | undefined, key: string): T | undefined =>
+    [...(list ?? [])].reverse().find((m) => m.key === key);
+  const layers = last(root.members, 'layers')?.value.items ?? [];
+  const layer = layers.find((l) => {
+    const idSpan = last(l.members, 'id')?.value;
+    return idSpan && JSON.parse(text.slice(idSpan.start, idSpan.end)) === id;
+  });
+  if (!layer) throw new TimelineError(`no layer '${id}' in the map`);
+  const had = last(layer.members, field);
+  if (had) return text.slice(0, had.value.start) + v + text.slice(had.value.end);
+  const first = layer.members?.[0];
+  if (first) return `${text.slice(0, first.keyStart)}${JSON.stringify(field)}: ${v}, ${text.slice(first.keyStart)}`;
+  return `${text.slice(0, layer.start + 1)}${JSON.stringify(field)}: ${v}${text.slice(layer.start + 1)}`;
 }

@@ -47,6 +47,14 @@ describe('generation and layer states', () => {
     expect(genCopy('no-key').buttons[0]!.action).toBe('set-key');
     expect(genCopy('proposed').title).toBe('Claude suggests');
   });
+  it('a finished or failed card names its result or what fal said', () => {
+    expect(genCopy('done', { result: { version: 3 } }).body).toBe('v3 is the current version now, in the version strip.');
+    expect(genCopy('done', { result: { asset: 'kapak-2' } }).body).toBe('Saved as studio:kapak-2 in the Library.');
+    expect(genCopy('done', { result: { layer: 'music' } }).body).toMatch(/music layer uses the new file/);
+    expect(genCopy('failed', { error: 'fal answered FAILED' }).body).toBe('fal said: fal answered FAILED. It is not retried on its own: change it and approve again.');
+    expect(genCopy('failed').buttons).toEqual([{ action: 'change', label: 'Change' }]);
+    expect(genCopy('running').title).toBe('Generating');
+  });
   it('no map, read-only, writable, map problem', () => {
     expect(layerView({ map: false, drives: false })).toBe('no-map');
     expect(layerView({ map: true, drives: false })).toBe('read-only');

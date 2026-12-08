@@ -11,7 +11,7 @@ export type LibraryKind = 'all' | 'screen' | 'image' | 'video';
 export type AssetKind = 'image' | 'video';
 
 export interface ViewButton {
-  action: 'new' | 'add-existing' | 'render' | 'ask-claude' | 'copy-fix' | 'clear-search' | 'open-generate' | 'set-key' | 'retry';
+  action: 'new' | 'add-existing' | 'render' | 'ask-claude' | 'copy-fix' | 'clear-search' | 'open-generate' | 'set-key' | 'retry' | 'change';
   label: string;
   primary?: boolean;
 }
@@ -141,6 +141,8 @@ export interface Card {
   result?: { file: string; version?: number; asset?: string; layer?: string };
   error?: string;
   invalid?: string;
+  /** The card's state in words, from the server's C8 table. */
+  copy: ViewCopy;
 }
 
 export interface GenState {

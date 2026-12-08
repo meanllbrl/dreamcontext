@@ -110,6 +110,9 @@
 .std-cost-prompt summary { cursor: pointer; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 .std-cost-prompt p { margin: var(--space-1) 0 0; font-size: var(--font-size-sm); white-space: pre-wrap; }
 .std-cost-btns { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.std-cost-state { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.std-cost-state b { color: var(--color-text); }
+.std-cost-state[data-state="failed"] b { color: var(--color-error); }
 
 /* ─── narrow (a phone, a split pane) ──────────────────────────────────────── */
 .std-asset[data-narrow] .std-layer-panel { flex-basis: 100%; }

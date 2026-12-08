@@ -109,6 +109,8 @@ describe('a failed run (S5)', () => {
     const after = await runningOf(p.id)!;
     expect(after).toMatchObject({ state: 'done', result: { version: 2 } });
     expect(after.error).toBeUndefined();
+    // The card says it in the C8 table's words, with its result.
+    expect(cardOf(home, slug, after).copy).toMatchObject({ state: 'done', title: 'Done', body: 'v2 is the current version now, in the version strip.' });
     expect(submits).toBe(1);
   });
 
@@ -120,6 +122,10 @@ describe('a failed run (S5)', () => {
     const f: FetchLike = async (_url, init) => (init?.method === 'POST' ? res(200, { request_id: 'req-abcdefgh' }) : res(200, { status: 'FAILED' }));
     const done = await (await startProposal(w.root, slug, p.id, cardOf(home, slug, p).shown, { fetch: f, sleep: async () => {} })).done;
     expect(done.state).toBe('failed');
+    const copy = cardOf(home, slug, done).copy;
+    expect(copy.title).toBe('The generation failed');
+    expect(copy.body).toMatch(/change it and approve again/);
+    expect(copy.buttons.map((b) => b.action)).toEqual(['change']);
   });
 
   it('a lasting 4xx on a paid job (an expired request id) ends it instead of polling forever', async () => {
