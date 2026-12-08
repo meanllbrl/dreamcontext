@@ -168,6 +168,13 @@ export interface SleepState {
    * the outputs surface again next time instead of being marked read unread.
    */
   outputs_consumed_at?: string | null;
+  /**
+   * The epoch (`sleep_started_at`) of the last cycle that completed. The packet is built at
+   * `sleep start` but `last_consolidated_at` is stamped at `sleep done`, so what the Super wrote
+   * while a cycle ran falls between the two; the packet's Super section reads from here instead
+   * (sleep-super.ts). Absent on older files: the section falls back to `last_consolidated_at`.
+   */
+  last_cycle_epoch?: string | null;
   sessions_since_last_sleep: number;
   sessions: SessionRecord[];
   bookmarks: Bookmark[];

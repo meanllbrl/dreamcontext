@@ -38,6 +38,7 @@ import {
   tallyToolErrors, toolErrorTallyFile, toolErrorsOf, writeToolErrorTally,
   type OwnerWordsBlock, type RepeatedError, type ToolError,
 } from './sleep-learns.js';
+import { renderSuperBlocks, superBlocks, superSince, type SuperBlock } from './sleep-super.js';
 
 /** Where `sleep start` writes the packet, relative to `_dream_context/` (gitignored `tmp/`). */
 export const PACKET_DIR_REL = 'tmp/sleep';
@@ -152,16 +153,23 @@ export interface SleepPacket {
   owner_words?: OwnerWordsBlock;
   /** Tool errors seen in two or more sessions on two or more days (D16a). */
   repeated_errors?: RepeatedError[];
+  /** The Super Agent's own handoff entries and agenda changes since the last sleep (sleep-super.ts). */
+  super?: SuperBlock[];
+  /** The Super section's lower bound: the last completed cycle's epoch (see `superSince`). */
+  super_since?: string | null;
 }
 
 // ─── Owner turns ─────────────────────────────────────────────────────────────
 
 /**
  * Harness blocks that ride inside a typed user record: CLAUDE.md and hook reminders, slash
- * command echoes, local command output, the app's own context blocks. Their text is not the
- * owner's, so the packet strips them and keeps what is left.
+ * command echoes, local command output, the app's own context blocks, and the blocks the Super
+ * Agent's server wraps around his message (`<owner-language>`, `<dc-browser>`, `<super-owed>`, …:
+ * they used to fill a Super session's turn budget, so his own words were the part cut). Their
+ * text is not the owner's, so the packet strips them and keeps what is left. Blocks that carry his
+ * words (`<owner-relay>`, `<owner-block>`, `<owner-file-…>`) are kept.
  */
-const INJECTED_BLOCK = /<(system-reminder|command-name|command-message|local-command-stdout|local-command-stderr|dreamcontext-[a-z-]+|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
+const INJECTED_BLOCK = /<(system-reminder|command-name|command-message|local-command-stdout|local-command-stderr|local-command-caveat|dreamcontext-[a-z-]+|ide_[a-z_]+|dc-browser|owner-language|owner-voice|super-(?:owed|ask-still-open|ask-closed|while-you-asked|agent-note|brief|undelivered|agenda-moved|owner-marks|team|tools|models))(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
 /** What the owner typed after a slash command: kept, as `/cmd <args>`. */
 const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/g;
 /** A turn the server or the app wrote on the user role: never an owner ask. */
@@ -547,6 +555,9 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
     writeToolErrorTally(file, tally);
     repeated = repeatedErrors(tally, knownIssuesText(i.contextRoot));
   } catch { repeated = undefined; }
+  let superFiles: SuperBlock[] | undefined;
+  const superSinceAt = superSince(i.state);
+  try { superFiles = superBlocks(i.contextRoot, superSinceAt); } catch { superFiles = undefined; }
   return {
     generated_at: now.toISOString(),
     epoch: i.state.sleep_started_at ?? null,
@@ -576,6 +587,7 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
     },
     ...(ownerWords ? { owner_words: ownerWords } : {}),
     ...(repeated ? { repeated_errors: repeated } : {}),
+    ...(superFiles ? { super: superFiles, super_since: superSinceAt } : {}),
   };
 }
 
@@ -641,6 +653,7 @@ export function renderSleepPacket(p: SleepPacket): string {
     });
   }
   if (p.owner_words) { L.push(''); L.push(...renderOwnerWords(p.owner_words)); }
+  if (p.super) { L.push(''); L.push(...renderSuperBlocks(p.super, p.super_since ?? p.since)); }
   if (p.repeated_errors) { L.push(''); L.push(...renderRepeatedErrors(p.repeated_errors)); }
   L.push('');
   L.push('## Git since the last consolidation (all branches)');

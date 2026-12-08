@@ -1346,6 +1346,8 @@ export function registerSleepCommand(program: Command): void {
           epoch,
           nowISO,
         });
+        // The next packet's Super section reads from this cycle's start (sleep-super.ts).
+        finalState.last_cycle_epoch = epoch ?? null;
         writeSleepState(root, finalState);
         return { previousDebt, epoch, today_, finalState, pendingOutputs };
       });
