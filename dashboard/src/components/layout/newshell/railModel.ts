@@ -66,11 +66,11 @@ export function railPageOf(page: Page): Page {
 export type TabEntry = 'chat' | Page | 'more';
 
 /** The tabs in the bar, in order, before More. */
-export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'design', 'apps', 'knowledge'];
+export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'design', 'apps'];
 
-/** More's rows: Roadmap, Hypotheses and Map first (D8c; Knowledge became a tab, knowledge-jakob), then the rail's own More. Settings
+/** More's rows: Knowledge, Roadmap, Hypotheses and Map first (D8c; Knowledge left the bar for More), then the rail's own More. Settings
  *  is the sidebar's foot, so it is in neither list. */
-export const TAB_MORE: readonly Page[] = ['roadmap', 'hypotheses', 'brain', ...MORE_PAGES];
+export const TAB_MORE: readonly Page[] = ['knowledge', 'roadmap', 'hypotheses', 'brain', ...MORE_PAGES];
 
 /** The tabs that move into More at a narrow window (≤900, a fixed breakpoint). */
 export const TAB_NARROW_TO_MORE: readonly Page[] = ['lab', 'design', 'apps'];
@@ -78,7 +78,7 @@ export const TAB_NARROW_TO_MORE: readonly Page[] = ['lab', 'design', 'apps'];
 /** The tabs that ALSO move into More at a phone-width window (≤480): five text tabs and More are
  *  about 260 px, wider than a 390 px bar once the project's mark and the right-hand tools are in
  *  it, so the bar keeps Chat and Tasks and everything else sits one tap away in More. */
-export const TAB_PHONE_TO_MORE: readonly Page[] = ['whiteboards', 'design', 'knowledge'];
+export const TAB_PHONE_TO_MORE: readonly Page[] = ['whiteboards', 'design'];
 
 /** The bar's tabs and More's rows at this width. Every page is reachable exactly once. */
 export function tabsModel(narrow: boolean, phone = false): { tabs: ('chat' | Page)[]; more: Page[] } {
