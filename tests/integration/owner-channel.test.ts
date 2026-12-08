@@ -182,6 +182,20 @@ describe('each agent answers on the channel he last wrote it from', () => {
   });
 });
 
+describe("a bot that stops takes its agent off Telegram (end review r1)", () => {
+  it('unbound: the agent no longer counts as carried by Telegram, so the phone is pushed again; the other agent keeps its channel', async () => {
+    reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+    reg.registerChat({ sessionId: MSID, conversationId: null, vault: 'acme', mode: 'super' });
+    await onTelegram(SUPER_TOKEN, injector(SID), 'merhaba');
+    await onTelegram(MEMBER_TOKEN, injector(MSID), 'selam');
+    expect(superTelegramCarries(MSID)).toBe(true);
+    await hub.unbind(scopeOfContextRoot(root), SLUG, { keyed: false });
+    expect(superTelegramCarries(MSID)).toBe(false);
+    expect(ownerChannelOf(root, MID)).toBeNull();
+    expect(superTelegramCarries(SID)).toBe(true);
+  });
+});
+
 describe('the phone push reads the same record', () => {
   let dir: string; let store: PushStore; let sent: PushPayload[]; let carries: Set<string>; let n: PushNotifier;
   const PHONE = 'a'.repeat(64);

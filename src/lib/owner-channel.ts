@@ -60,6 +60,11 @@ export function ownerChannelOfKey(key: string): ChannelMark | null {
   return marks.get(key) ?? null;
 }
 
+/** The agent has no channel record any more (its bot stopped: `hub.ts` `offTelegram`). */
+export function forgetOwnerChannelKey(key: string): void {
+  marks.delete(key);
+}
+
 /** Is this agent's channel `via`, marked under `withinMs` ago? */
 export function channelIs(root: string, superId: string, via: OwnerChannel, withinMs: number, now: number = Date.now()): boolean {
   const m = ownerChannelOf(root, superId);

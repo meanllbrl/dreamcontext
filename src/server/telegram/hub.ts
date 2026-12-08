@@ -85,7 +85,7 @@ import { parseReaction, shortQuote, telegramReactionNotes } from '../../lib/tele
 import { displayNameFor, syncBotIdentity, type IdentityIssue, type JpegConverter } from './identity.js';
 import { TextLedger, turnOf } from './sent-once.js';
 import { PhoneLedger } from '../../lib/telegram/phone-ledger.js';
-import { agentKey, answersPhoneOnly, noteOwnerChannelKey, ownerChannelOfKey, pushPhoneResult, type ChannelMark } from '../../lib/owner-channel.js';
+import { agentKey, answersPhoneOnly, forgetOwnerChannelKey, noteOwnerChannelKey, ownerChannelOfKey, pushPhoneResult, type ChannelMark } from '../../lib/owner-channel.js';
 
 /** What a `room-voice` or `room-file` send carries (`sendRoom`). */
 export type RoomPayload = { kind: 'voice'; file: UploadFile; seconds: number } | { kind: 'file'; file: UploadFile; photo: boolean };
@@ -542,7 +542,7 @@ export class TelegramHub implements TelegramHubApi {
   async stop(): Promise<void> {
     for (const u of this.unsubs.splice(0)) u();
     this.manager?.stop();
-    for (const ab of this.active.values()) this.halt(ab);
+    for (const ab of this.active.values()) { this.halt(ab); this.offTelegram(ab); }
     for (const p of this.pairings.values()) p.poller.stop();
     for (const t of this.turns.values()) if (t.typing) clearInterval(t.typing);
     this.turns.clear();
@@ -849,6 +849,7 @@ export class TelegramHub implements TelegramHubApi {
       // The route only takes the owner's own page (fromPageHeaders), whose Remove button never sends the key: an unkeyed unbind is his own click, so the last line is quiet.
       await this.lastMessage(ab, 'info', LINES.unbound(), false);
       this.halt(ab);
+      this.offTelegram(ab);
       this.active.delete(key);
       this.deps.handsfree?.onBindingLost?.(scope, target);
       if (ab.binding.managed && opts.replaceManagedToken) await opts.replaceManagedToken(ab.binding.botId).catch(() => { /* manager.ts marks the row */ });
@@ -862,6 +863,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!ab || ab.disabled) return;
     ab.disabled = why;
     this.halt(ab);
+    this.offTelegram(ab);
     if (why !== 'unauthorized') await (why === 'conflict' ? this.lastMessage(ab, 'warn', LINES.conflict, true) : this.lastMessage(ab, 'access', LINES.tamper, true));
     // A 401 on a bot the manager made: the manager token may be out (Z4, AA3).
     if (why === 'unauthorized' && ab.binding.managed) this.manager?.raise('unauthorized');
@@ -2056,6 +2058,14 @@ export class TelegramHub implements TelegramHubApi {
   agentKeyOf(ab: ActiveBinding): string {
     const agent = this.superOf(ab);
     return agent ? agentKey(agent.root, agent.id) : `\u0000binding:${ab.key}`;
+  }
+
+  /** Its bot stopped (unbound, lost, the hub stopped): a `telegram` record would keep the phone
+   *  quiet with nothing on Telegram to carry it (end review r1), so it is dropped; the agent falls
+   *  back to the Mac's rule until he writes it again. */
+  private offTelegram(ab: ActiveBinding): void {
+    const key = this.agentKeyOf(ab);
+    if (ownerChannelOfKey(key)?.via === 'telegram') forgetOwnerChannelKey(key);
   }
 
   /** THE per-agent gate on a question, a permission or a prompt sent to THIS binding's bot (owner
