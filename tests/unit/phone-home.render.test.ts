@@ -26,6 +26,7 @@ vi.mock('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.j
   useQuery: () => ({ data: S.apps, error: null, isLoading: false, refetch: async () => {} }),
   useQueryClient: () => ({ invalidateQueries: async () => {} }),
 }));
+vi.mock('../../dashboard/src/hooks/useThreads.js', () => ({ useThreadsUnread: () => ({ count: 4, priority: false }) }));
 vi.mock('../../dashboard/src/lib/phoneSurface.js', () => ({
   phoneAllows: () => true,
   isMacPhoneSurface: () => true,
@@ -123,6 +124,18 @@ describe('the All list (pwa-02, D6)', () => {
     expect(html).toContain('data-testid="pg-tab-apps"');
     expect(html).toMatch(/pg-tab-chats.*?<b class="pg-tab-item-n">1<\/b>/);
     expect(html).not.toMatch(/Tasks|Roadmap|ns-titlebar|ns-rail/);
+  });
+});
+
+describe('Threads in the tab bar (owner 8 Dec)', () => {
+  it('with Threads: a third tab after Apps carrying the unread count; no Threads row above the list', () => {
+    const html = render({ onThreads: () => {} });
+    expect(html).toMatch(/pg-tab-chats[\s\S]*pg-tab-apps[\s\S]*pg-tab-threads/);
+    expect(html).toMatch(/data-testid="pg-tab-threads"[^>]*>[\s\S]*?<b class="pg-tab-item-n">4<\/b>[\s\S]*?threads\.row/);
+    expect(html).not.toContain('pg-threads-entry');
+  });
+  it('without Threads: Chats and Apps only', () => {
+    expect(render()).not.toContain('pg-tab-threads');
   });
 });
 

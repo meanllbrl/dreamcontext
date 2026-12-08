@@ -57,11 +57,16 @@ export function homeRows(i: HomeInput): HomeRow[] {
         section: superRow.live ? liveSection(superRow.state) : 'idle', updatedAt: superRow.updatedAt,
       });
     }
-    const theirs = new Set(superRow ? [superRow.conversationId, ...superRow.runningIds] : []);
+    // Every conversation the Super owns, live or ended (`childIds`: the record's children and its
+    // pruned `formerChildren`, minus an adopted chat it ended, which is the owner's again). The
+    // same set the Mac's chat window hides (`superOwnedIds`) and the phone's History reads, so a
+    // child that finished never comes back as one of the owner's rows (owner 2026-12-08).
+    const theirs = new Set(superRow ? [superRow.conversationId, ...(superRow.runningIds ?? []), ...(superRow.childIds ?? [])] : []);
     const isSuper = (id: string | undefined) => !!id && (theirs.has(id) || !!i.superHeld?.(id));
     const held = (t: StackTab) => isSuper(t.claudeId) || isSuper(t.altClaudeId);
     const tabs = (vault === i.vault ? i.tabs : (i.otherTabs?.[vault] ?? [])).filter((t) => !held(t));
-    for (const r of openRows({ tabs, live: chats, draining, vault })) {
+    const live = theirs.size ? chats.filter((c) => c.vault !== vault || !theirs.has(c.conversationId)) : chats;
+    for (const r of openRows({ tabs, live, draining, vault })) {
       rows.push({
         key: `${vault}:${r.key}`, vault, kind: 'open', row: r, title: r.title ?? '',
         line: r.kind === 'mac' ? r.lastLine : '', section: sectionOf(r.dot),

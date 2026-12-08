@@ -528,8 +528,10 @@ describe('the phone (criterion 16)', () => {
     expect(win).toMatch(/held\?\.post \?\? pendingYes\(posts, answered\)/);
     expect(win).toMatch(/sent=\{held && held\.post\.ref === waiting\.ref \? held\.word : null\}/);
   });
-  it('the phone home has a Threads entry, and the window mounts on the phone', () => {
-    expect(src('components/phone/PhoneHome.tsx')).toMatch(/data-testid="pg-threads"/);
+  it('the phone home has a Threads tab in its bar (owner 8 Dec), and the window mounts on the phone', () => {
+    expect(src('components/phone/PhoneHome.tsx')).not.toMatch(/pg-threads-entry/);
+    expect(src('components/phone/PhoneHome.tsx')).toMatch(/<PhoneTabBar \{\.\.\.bar\} threads=\{\{ label: t\('threads\.row'\)/);
+    expect(src('components/phone/glass/PhoneTabBar.tsx')).toMatch(/item\('threads', 'bell'/);
     expect(src('components/layout/WindowChrome.tsx')).toMatch(/onThreads=\{openThreads\}\n\s+\/>/);
     expect(src('components/layout/WindowChrome.tsx')).toMatch(/phone=\{glass\}/);
   });
@@ -622,7 +624,9 @@ describe('wave check additions', () => {
     expect(threadsCountLabel('Threads', { count: 4, hot: false }, tt)).toBe('Threads, 4 unread');
     expect(threadsCountLabel('Threads', { count: 4, hot: true }, tt)).toBe('Threads, 4 unread, a Priority post among them');
     expect(src('components/layout/newshell/ThreadsRow.tsx')).toMatch(/aria-label=\{threadsCountLabel\(label, state, t\)\}/);
-    expect(src('components/phone/PhoneHome.tsx')).toMatch(/aria-label=\{threadsCountLabel\(t\('threads\.row'\), state, t\)\}/);
+    // The phone's Threads tab (owner 8 Dec: in the tab bar) carries the same words as its label.
+    expect(src('components/phone/PhoneHome.tsx')).toMatch(/aria: threadsCountLabel\(t\('threads\.row'\), state, t\)/);
+    expect(src('components/phone/glass/PhoneTabBar.tsx')).toMatch(/'aria-label': aria/);
   });
 
   it('threads.css sizes type and corners from the tokens, so zoom moves it (3-4 sizes)', () => {
