@@ -13,6 +13,8 @@ import { OWNER_KEY_HEADER, setOwnerKey } from '../../src/server/owner-key.js';
 import { createAssetBoard, readAsset, resolveAssetHome, type AssetHome, type StudioAsset } from '../../src/lib/studio/asset.js';
 import { addVersion } from '../../src/lib/studio/versions.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
+import { markPhoneSocket } from '../../src/server/phone-origin.js';
+import { PHONE_ONLY_MAC } from '../../src/lib/studio/view.js';
 import { studioWorld, type StudioWorld } from '../helpers/studio-fixtures.js';
 
 const KEY = 'c4'.repeat(32);
@@ -47,7 +49,7 @@ function req(method: string, headers: Record<string, string>, body: unknown = {}
   }) as unknown as IncomingMessage;
 }
 
-async function call(h: Handler, opts: { method?: string; headers?: Record<string, string>; body?: unknown; url?: string; params?: Record<string, string> }) {
+async function call(h: Handler, opts: { method?: string; headers?: Record<string, string>; body?: unknown; url?: string; params?: Record<string, string>; phone?: boolean }) {
   let status = 0;
   const set: Record<string, unknown> = {};
   let headersOut: Record<string, unknown> = {};
@@ -59,7 +61,9 @@ async function call(h: Handler, opts: { method?: string; headers?: Record<string
     getHeader(k: string) { return set[k]; },
   });
   const finished = new Promise<void>((resolve) => res.on('finish', () => resolve()));
-  await h(req(opts.method ?? 'GET', opts.headers ?? OWNER, opts.body, opts.url), res as unknown as ServerResponse, opts.params ?? {}, w.root);
+  const rq = req(opts.method ?? 'GET', opts.headers ?? OWNER, opts.body, opts.url);
+  if (opts.phone) markPhoneSocket((rq as unknown as { socket: object }).socket);
+  await h(rq, res as unknown as ServerResponse, opts.params ?? {}, w.root);
   await finished;
   let out: Record<string, unknown> = {};
   try { out = JSON.parse(Buffer.concat(chunks).toString()); } catch { out = {}; }
@@ -117,5 +121,19 @@ describe('files (S1, C7)', () => {
     expect(a.body.view).toBe('ready');
     const lib = await call(routes.handleStudioLibrary, { url: '/?kind=image' });
     expect(JSON.stringify(lib.body.groups)).toContain(slug);
+  });
+});
+
+describe('the phone (criterion 21)', () => {
+  it('an asset and Generate read on the phone listener carry "Open on the Mac"; the Mac\'s own read does not', async () => {
+    const onPhone = await call(routes.handleStudioAsset, { params: { slug }, phone: true });
+    expect(onPhone.status).toBe(200);
+    expect(onPhone.body.phone).toBe(PHONE_ONLY_MAC);
+    expect(PHONE_ONLY_MAC).toMatch(/Open on the Mac/);
+    expect(onPhone.body.project ?? null).toBeNull();
+    const gen = await call(routes.handleStudioGenList, { url: `/api/studio/gen?asset=${slug}`, phone: true });
+    expect(gen.body.phone).toBe(PHONE_ONLY_MAC);
+    const onMac = await call(routes.handleStudioAsset, { params: { slug } });
+    expect(onMac.body.phone).toBeNull();
   });
 });
