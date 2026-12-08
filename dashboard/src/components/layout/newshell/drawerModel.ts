@@ -753,7 +753,8 @@ export type SidebarMode = 'chat' | 'boards' | 'knowledge' | 'projects';
 /** Knowledge (knowledge-jakob S1): the open project's pages under its row, like Whiteboards. */
 export function sidebarMode(o: { onChat: boolean; page: string | null | undefined }): SidebarMode {
   if (o.onChat) return 'chat';
-  if (o.page === 'whiteboards') return 'boards';
+  // Studio (the Design tab) uses the same project accordion: its tree sits under the open project.
+  if (o.page === 'whiteboards' || o.page === 'design') return 'boards';
   return o.page === 'knowledge' ? 'knowledge' : 'projects';
 }
 

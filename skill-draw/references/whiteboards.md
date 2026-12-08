@@ -352,6 +352,13 @@ A design board (frontmatter `kind: design`, the "Design" badge) holds themes, ma
 instances as HTML cards. Workflow and rules: `skill-design/design-board.md`. Write verbs refuse on a
 plain board; `whiteboard create <name> --design` or `design init` marks one.
 
+**The Design tab** (one `design-role: system` board per project, `design-role: flow` boards taking
+its theme): use `dreamcontext design ...` (`status`, `system init`, `flow create`, `role`, `master`,
+`theme`, `token`, `folder`, `screen`, `links`). One name writes to the system; `<flow> <name>` writes
+a screen to that flow. An atom, molecule, organism, theme or token on a flow is refused naming the
+system command. Masters take `folder: "Flow/Sub"` and `screens: {"*": {"group": "...", "step": 0}}`
+in their meta; levels are atom, molecule, organism, screen, frame.
+
 **Commands** (`whiteboard design ...`; every write takes `--shot` to photograph only the sections
 the change reaches, after the lock is released, and prints the PNG paths; `--json` everywhere):
 - `design init <board> [--theme-file light.json] [--dark-file dark.json] [--lang tr] [--preset none]`:

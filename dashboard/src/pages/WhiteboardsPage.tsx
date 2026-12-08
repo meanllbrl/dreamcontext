@@ -9,7 +9,7 @@ import { useI18n } from '../context/I18nContext';
 import { useApi, useInstanceEvent, useVault } from '../context/VaultContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
 import { usePublishOpenItem } from '../lib/openItem';
-import { useDefaultWhiteboard, useWhiteboardList } from '../hooks/useWhiteboards';
+import { openStudio, useDefaultWhiteboard, useWhiteboardList } from '../hooks/useWhiteboards';
 import { WhiteboardEditor } from '../components/whiteboard/WhiteboardEditor';
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
 import { dropBoardAgentScratch } from '../components/whiteboard/boardAgentScratch';
@@ -110,14 +110,22 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
     if (openSlug !== null) return;
     if (remembered) {
       if (!boards.data && !boards.isError) return;
-      if (boards.data?.some((b) => b.slug === remembered)) { setOpenSlug(remembered); return; }
+      if (boards.data?.some((b) => b.slug === remembered && !b.role)) { setOpenSlug(remembered); return; }
     }
     if (fallback.data) setOpenSlug(fallback.data);
   }, [openSlug, remembered, boards.data, boards.isError, fallback.data]);
 
+  // A board with a Studio role (an old link, a deep link) opens in Studio, not here.
   useEffect(() => {
-    if (openSlug && vault && !isAllBoards(openSlug)) writeLastBoard(vault, openSlug);
-  }, [openSlug, vault]);
+    const b = openSlug ? boards.data?.find((x) => x.slug === openSlug) : undefined;
+    if (!b?.role) return;
+    openStudio(bus, b.role === 'flow' ? `flow:${b.slug}` : b.role === 'system' ? 'theme' : `archive:${b.slug}`);
+    setOpenSlug(null);
+  }, [openSlug, boards.data, bus]);
+
+  useEffect(() => {
+    if (openSlug && vault && !isAllBoards(openSlug) && !boards.data?.find((x) => x.slug === openSlug)?.role) writeLastBoard(vault, openSlug);
+  }, [openSlug, vault, boards.data]);
   // The open board, for the window's places (navigation B, C4): `navigate('whiteboards', slug)`
   // opens it again (the focus target above).
   const boardSlug = isAllBoards(openSlug) ? null : openSlug;

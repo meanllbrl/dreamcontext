@@ -59,6 +59,7 @@ const KnowledgePage = lazyWithReload('KnowledgePage', () => import('./pages/Know
 const BrainPage = lazyWithReload('BrainPage', () => import('./pages/BrainPage').then((m) => ({ default: m.BrainPage })));
 const CouncilPage = lazyWithReload('CouncilPage', () => import('./pages/CouncilPage').then((m) => ({ default: m.CouncilPage })));
 const SettingsPage = lazyWithReload('SettingsPage', () => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const DesignPage = lazyWithReload('DesignPage', () => import('./pages/DesignPage').then((m) => ({ default: m.DesignPage })));
 const WhiteboardsPage = lazyWithReload('WhiteboardsPage', () => import('./pages/WhiteboardsPage').then((m) => ({ default: m.WhiteboardsPage })));
 const AppsPage = lazyWithReload('AppsPage', () => import('./pages/AppsPage').then((m) => ({ default: m.AppsPage })));
 const RelationsPage = lazyWithReload('RelationsPage', () => import('./pages/RelationsPage').then((m) => ({ default: m.RelationsPage })));
@@ -102,7 +103,7 @@ function AgentPageNavBridge({ nav }: { nav: ShellNavigation }) {
     'dreamcontext-agent-open-page',
     (detail) => {
       const page = detail?.page;
-      if (page !== 'tasks' && page !== 'knowledge' && page !== 'core' && page !== 'whiteboards' && page !== 'settings' && page !== 'apps' && page !== 'lab') return;
+      if (page !== 'tasks' && page !== 'knowledge' && page !== 'core' && page !== 'whiteboards' && page !== 'design' && page !== 'settings' && page !== 'apps' && page !== 'lab') return;
       // A device shell has no Settings (Shell.navigate refuses it too): the agent cannot open them.
       if (page === 'settings' && readDeviceShell()) return;
       nav.navigate(page, typeof detail?.id === 'string' && detail.id ? detail.id : null, 'chat');
@@ -533,6 +534,8 @@ const PageRouter = memo(function PageRouter({
         return <SettingsPage focus={focus} />;
       case 'whiteboards':
         return <WhiteboardsPage focus={focus} />;
+      case 'design':
+        return <DesignPage focus={focus} />;
       case 'apps':
         return <AppsPage focus={focus} />;
       case 'relations':

@@ -30,7 +30,7 @@ import './Shell.css';
 const SettingsWindow = lazyWithReload('SettingsWindow', () => import('../settings/window/SettingsWindow').then((m) => ({ default: m.SettingsWindow })));
 
 const ACTIVE_PAGE_STORAGE_KEY = 'dreamcontext.dashboard.activePage';
-const VALID_PAGES: readonly Page[] = ['tasks', 'roadmap', 'hypotheses', 'lab', 'automations', 'agents', 'core', 'knowledge', 'sleep', 'brain', 'council', 'settings', 'whiteboards', 'relations', 'stats', 'apps'];
+const VALID_PAGES: readonly Page[] = ['tasks', 'roadmap', 'hypotheses', 'lab', 'automations', 'agents', 'core', 'knowledge', 'sleep', 'brain', 'council', 'settings', 'whiteboards', 'design', 'relations', 'stats', 'apps'];
 /** Pages only the new shell offers: classic never lands on one, even from a stored value. */
 /** How many times the background render of a picked page may be restarted before it is forced. */
 const LANDING_ATTEMPTS = 3;

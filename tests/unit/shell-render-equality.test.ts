@@ -6,6 +6,7 @@
  * of both components (useNavBadges, ProjectChipBubbles) and these prove the moves are pure.
  * The sidebar-* fixtures were regenerated for 0.40.0 after 50308a20 (Apps, beta, above the alpha rows): a pure reorder.
  * Regenerated again for 0.41.14 (super/duyuru-kalkar): the footer's Announcements row and Memory's Taxonomy row are gone, nothing else moved.
+ * Regenerated for the Studio tab (super/design-yapim): one Studio row after Whiteboards, nothing else moved.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

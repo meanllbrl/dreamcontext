@@ -36,6 +36,13 @@ export interface WhiteboardSummary {
   comments?: number;
   /** `design` on a design board (frontmatter `kind`, C11): the "Design" badge. */
   kind?: string;
+  /** Its place in Studio (frontmatter `design-role`): such a board lives in Studio, not in this list. */
+  role?: 'system' | 'flow' | 'archive';
+}
+
+/** Studio (page `design`) opened from anywhere in this project's window: the agent nav bridge's event. */
+export function openStudio(bus: EventTarget, id: string | null = null): void {
+  bus.dispatchEvent(new CustomEvent('dreamcontext-agent-open-page', { detail: { page: 'design', ...(id ? { id } : {}) } }));
 }
 
 /** The "Design" badge shows only on a board marked `kind: design`. */

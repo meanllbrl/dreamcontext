@@ -13,9 +13,9 @@ const { NAV_GROUPS } = await import('../../dashboard/src/components/layout/Sideb
 const railPages = RAIL_ENTRIES.flatMap((e: any) => (e.kind === 'page' ? [e.page] : []));
 
 describe('new rail', () => {
-  it('is Chat, Tasks, Insights, Roadmap, Hypotheses, Whiteboards, Apps | Knowledge, Map | More, Settings at the foot (no AI Team row, plan-r10 1d)', () => {
+  it('is Chat, Tasks, Insights, Roadmap, Hypotheses, Whiteboards, Studio, Apps | Knowledge, Map | More, Settings at the foot (no AI Team row, plan-r10 1d)', () => {
     expect(RAIL_ENTRIES.map((e: any) => (e.kind === 'page' ? e.page : e.kind))).toEqual([
-      'chat', 'tasks', 'lab', 'roadmap', 'hypotheses', 'whiteboards', 'apps', 'sep', 'knowledge', 'brain', 'sep', 'more',
+      'chat', 'tasks', 'lab', 'roadmap', 'hypotheses', 'whiteboards', 'design', 'apps', 'sep', 'knowledge', 'brain', 'sep', 'more',
     ]);
     expect(RAIL_FOOT).toBe('settings');
   });

@@ -190,6 +190,17 @@ function WhiteboardsIcon() {
 }
 
 /** Apps: a window with its own title bar and a tile grid inside, an app of this project. */
+/** Studio (the Design tab): a pen nib over a frame, the project's one design system. */
+function DesignIcon() {
+  return (
+    <Svg>
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <path d="M8 16l2.2-6.2L14 8l1.8 3.8L9.6 14z" />
+      <circle cx="15.5" cy="15.5" r="1.4" />
+    </Svg>
+  );
+}
+
 function AppsIcon() {
   return (
     <Svg>
@@ -245,6 +256,7 @@ export const ICONS: Partial<Record<Page, () => React.ReactElement>> = {
   hypotheses: HypothesesIcon,
   lab: LabIcon,
   whiteboards: WhiteboardsIcon,
+  design: DesignIcon,
   apps: AppsIcon,
   council: CouncilIcon,
   core: CoreIcon,

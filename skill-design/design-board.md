@@ -24,7 +24,7 @@ edit and `whiteboard update` leave them alone.
 2. **Presets first, never from scratch.** `init` places frames (`frame-desktop`, `frame-phone`,
    ...) and atoms (`button`, `chip`, `input`, `segmented`, ...). Override a preset with the
    product's look under the same name; add only what the product has and the presets lack.
-3. **Atomic levels.** atom → component → screen; a frame wraps a screen through `<dc-slot>`.
+3. **Atomic levels.** atom → molecule → organism → screen (an older `component` reads as molecule); a frame wraps a screen through `<dc-slot>`.
    - One master per job. Two look-alikes with different jobs are two masters.
    - States are variants and `states`, never copies (`lesson-card` with `variant` done/absent, not
      `lesson-card-done`).
@@ -108,6 +108,28 @@ reason): never write your own diff script. Bulk work is one command: `design sho
 4. `design master <board> <name> --file m.html --shot`, then READ the PNGs it prints (only the
    sections the change reaches). A token: `design token <board> primary=#0a7 --shot`.
 5. `design list <board>` again: the write held and no new problem.
+
+## The Design tab: one system, its flows
+
+A project has ONE design system board and one board per flow; the Design tab shows them as a tree
+(Theme, Components by level and folder, Screens by flow and group) with a live prototype. Use the
+`design` verbs here, never `whiteboard design`, for these boards. Start with `design status`.
+- No system yet: `design system init`. A new flow: `design flow create "<name>"` (it takes the
+  system's theme; a flow has no theme of its own). An existing board: `design role <board> system|flow`.
+- **Reusable parts live in the system**: `design master <name> --file part.html --level
+  atom|molecule|organism`, then `design folder <name> "<Flow>"` (folder = the flow it came from,
+  two levels at most). Writing an atom, molecule, organism, theme or token to a flow is refused,
+  naming the system command.
+- **Screens live in their flow**: `design master <flow> <name> --file screen.html --level screen`,
+  then `design screen <flow> <name> --group "<Group>" --step <n>`. A variant of a screen master is
+  its own screen (`--variant done`), drawn light and dark as one screen.
+- **Prototype links**: any element with `data-go="<master>"`, `"<master>:<variant>"`,
+  `"<flow>/<master>"` or `"back"` is a hotspot. A component that links takes a prop:
+  `data-go="{{to}}"`, declared with an empty default so an unlinked use is no problem.
+  `design links <flow>` lists every link and the broken ones first; fix those before you finish.
+- The owner comments on a screen in the prototype; the comment lands on the flow board under that
+  screen's card, with the size it was left at (Phone, Tablet, Desktop). Read with `comments list
+  <flow> --ids`, fix at the right level, reply in text.
 
 ## Libraries: one master, many boards
 

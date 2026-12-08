@@ -17,6 +17,7 @@ export const RAIL_ENTRIES: readonly RailEntry[] = [
   { kind: 'page', page: 'roadmap' },
   { kind: 'page', page: 'hypotheses' },
   { kind: 'page', page: 'whiteboards' },
+  { kind: 'page', page: 'design' },
   // Apps on the rail, not in More: the first 30 seconds need it in sight (dreamcontext-apps r19).
   { kind: 'page', page: 'apps' },
   { kind: 'sep' },
@@ -65,19 +66,19 @@ export function railPageOf(page: Page): Page {
 export type TabEntry = 'chat' | Page | 'more';
 
 /** The tabs in the bar, in order, before More. */
-export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'apps', 'knowledge'];
+export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'design', 'apps', 'knowledge'];
 
 /** More's rows: Roadmap, Hypotheses and Map first (D8c; Knowledge became a tab, knowledge-jakob), then the rail's own More. Settings
  *  is the sidebar's foot, so it is in neither list. */
 export const TAB_MORE: readonly Page[] = ['roadmap', 'hypotheses', 'brain', ...MORE_PAGES];
 
 /** The tabs that move into More at a narrow window (≤900, a fixed breakpoint). */
-export const TAB_NARROW_TO_MORE: readonly Page[] = ['lab', 'apps'];
+export const TAB_NARROW_TO_MORE: readonly Page[] = ['lab', 'design', 'apps'];
 
 /** The tabs that ALSO move into More at a phone-width window (≤480): five text tabs and More are
  *  about 260 px, wider than a 390 px bar once the project's mark and the right-hand tools are in
  *  it, so the bar keeps Chat and Tasks and everything else sits one tap away in More. */
-export const TAB_PHONE_TO_MORE: readonly Page[] = ['whiteboards', 'knowledge'];
+export const TAB_PHONE_TO_MORE: readonly Page[] = ['whiteboards', 'design', 'knowledge'];
 
 /** The bar's tabs and More's rows at this width. Every page is reachable exactly once. */
 export function tabsModel(narrow: boolean, phone = false): { tabs: ('chat' | Page)[]; more: Page[] } {

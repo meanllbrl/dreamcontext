@@ -66,7 +66,7 @@ import {
 // body cap and the dashboard's own origin (D7).
 
 /** Typed store errors carry their own status; anything else is a real 500. */
-function sendWhiteboardError(res: ServerResponse, err: unknown): void {
+export function sendWhiteboardError(res: ServerResponse, err: unknown): void {
   if (!(err instanceof WhiteboardError)) throw err;
   if (err instanceof WhiteboardConflictError) { sendError(res, 409, err.code, err.message); return; }
   const code = err.status === 404 ? 'not_found'
@@ -717,7 +717,7 @@ export async function handleWhiteboardCommentAdd(
   if (!body) { sendError(res, 400, 'invalid', 'Send {text, x, y} or {text, elementId}.'); return; }
   try {
     const comment = await addComment(contextRoot, params.slug, {
-      text: body.text, x: body.x, y: body.y, elementId: body.elementId, ox: body.ox, oy: body.oy,
+      text: body.text, x: body.x, y: body.y, elementId: body.elementId, ox: body.ox, oy: body.oy, size: body.size,
       author: ownerName(contextRoot), by: 'owner',
     });
     sendJson(res, 201, { comment });

@@ -581,6 +581,8 @@ const translations: Record<string, Record<string, string>> = {
     // The whiteboards page's rail label: the feature is "Whiteboard" (owner, 2026-09-30); the
     // entry opens the default board, named "Control Panel" (A15).
     'nav.whiteboard': 'Whiteboard',
+    // The Design tab's label (owner, 8 Dec: 'Studio'); the page id stays `design`.
+    'nav.design': 'Studio',
     'nav.apps': 'Apps',
     'apps.lede': 'This project\'s own apps. Each opens in its own Mac window and uses dreamcontext: insights, tasks, the AI Team and your MCPs.',
     'apps.loading': 'Loading apps…',

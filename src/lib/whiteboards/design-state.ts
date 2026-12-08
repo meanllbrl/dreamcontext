@@ -35,7 +35,8 @@ export interface StateMaster {
   states: string[];
 }
 
-export interface StateCard { id: string; theme: string | null }
+/** A use card of a screen: its id, theme and element box (board px; pins map through it, C8). */
+export interface StateCard { id: string; theme: string | null; w: number; h: number }
 
 export interface StateScreen {
   /** master, or master:variant */
@@ -132,7 +133,7 @@ function flowScreens(design: BoardDesign, comments: ReturnType<typeof listCommen
       byKey.set(key, row);
     }
     row.cardIds.push(u.id);
-    row.cards.push({ id: u.id, theme: u.use.theme ?? null });
+    row.cards.push({ id: u.id, theme: u.use.theme ?? null, w: u.width, h: u.height });
   }
   for (const row of byKey.values()) {
     const ids = new Set(row.cardIds);
