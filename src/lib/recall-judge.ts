@@ -27,6 +27,14 @@ export const JUDGE_MODEL = 'claude-haiku-5-5';
  */
 export const JUDGE_TIMEOUT_MS = 30_000;
 
+/**
+ * The judge's effort. Haiku thinks before it picks, and the thinking is most of its output and so most of
+ * its wait (measured on two replays of real turns: output tokens -17% to -46%, judge wall -6% to -28%).
+ * Must-arrive files picked held inside the judge's own run-to-run spread (31-case replay: 16/19 low vs
+ * 13/19 and 15/19 for two runs of the default), so the cut costs no recall.
+ */
+export const JUDGE_EFFORT_ARGS: readonly string[] = ['--effort', 'low'];
+
 /** What the judge reads of one candidate file. */
 export interface JudgeCandidate {
   /** The docKey (`type/slug`). */
@@ -338,7 +346,7 @@ export function runJudge(prompt: string, deadlineAt: number, o: RunJudgeOpts = {
     let cmd: { file: string; args: string[]; stdin: string };
     try {
       // Kind scoped (plan D12): `--tools ''`. The launcher names the binary (a bench may point it elsewhere).
-      const launch = o.commandFor ? null : claudeCommand('scoped', claudeArgv(o.model), { bin: 'word' });
+      const launch = o.commandFor ? null : claudeCommand('scoped', [...claudeArgv(o.model), ...JUDGE_EFFORT_ARGS], { bin: 'word' });
       cmd = o.commandFor?.(prompt) ?? { file: process.env.DREAMCONTEXT_RECALL_JUDGE_BIN || launch!.file, args: launch!.args, stdin: prompt };
       child = spawn(cmd.file, cmd.args, { cwd: o.cwd ?? callDir(), env: o.env ?? claudeEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch (e) {
