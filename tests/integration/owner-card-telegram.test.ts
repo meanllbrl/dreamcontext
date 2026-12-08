@@ -55,7 +55,7 @@ function msgWith(label: string) {
 }
 function tap(msg: NonNullable<ReturnType<typeof msgWith>>, idx: number, chatId = OWNER) {
   const kb = (msg.params.reply_markup as { inline_keyboard: { callback_data?: string }[][] }).inline_keyboard.flat();
-  tg.push(TOKEN, { callback_query: { id: `cb${Math.random()}`, data: kb[idx].callback_data, from: { id: OWNER }, message: { message_id: msg.result!.message_id, chat: { id: chatId, type: 'private' }, text: msg.result!.text } } });
+  tg.push(msg.token, { callback_query: { id: `cb${Math.random()}`, data: kb[idx].callback_data, from: { id: OWNER }, message: { message_id: msg.result!.message_id, chat: { id: chatId, type: 'private' }, text: msg.result!.text } } });
 }
 
 function childItem(spec: typeof RUN = RUN): { item: Record<string, unknown>; lookup: OwnerCardLookup } {
@@ -178,6 +178,79 @@ describe('a child\'s owner card on Telegram', () => {
     const answered = () => [...tg.sent('answerCallbackQuery'), ...tg.sent('editMessageText')].some((c) => String(c.params.text ?? '').includes(RUN_LINES.notHere));
     await vi.waitFor(() => expect(answered()).toBe(true));
     expect(ptys).toBe(0);
+  });
+});
+
+describe('a child\'s owner card on a team member\'s OWN bot (found during PR #467)', () => {
+  const MTOKEN = '222222:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+  const MEMBER_SID = '99999999-aaaa-4bbb-8ccc-dddddddddddd';
+
+  /** Ege's own bot bound to this project; a child of Ege's Super leaves a card in the owner's own
+   *  talk with Ege: its `ownerTalk` mirror in main's queue goes on Ege's bot, not the Super's. */
+  async function sendOnMemberBot(): Promise<NonNullable<ReturnType<typeof msgWith>>> {
+    mkdirSync(join(root, 'agents'), { recursive: true });
+    writeFileSync(join(root, 'agents', 'ege.md'), '---\nname: Ege\n---\n');
+    tg.addBot(MTOKEN, 'ege_bot');
+    const start = await hub.beginPairing({ scope: scopeOfContextRoot(root), target: 'ege', token: MTOKEN, projectName: vault, contextRoot: root });
+    await drained();
+    tg.push(MTOKEN, textUpdate(OWNER, `/start ${new URL(start.deepLink).searchParams.get('start')}`));
+    await vi.waitFor(() => expect(hub.pairingPreview(start.pairingId)).not.toBeNull(), { timeout: 5000 });
+    await hub.confirmPairing(start.pairingId, { botId: 222222, userId: OWNER });
+    await drained();
+    const { item, lookup } = childItem();
+    const memberPath = superRecordPath(root, superIdOfMember('ege'));
+    mkdirSync(dirname(memberPath), { recursive: true });
+    writeFileSync(memberPath, JSON.stringify({ ...emptySuperState(), session: MEMBER_SID, enabled: true, member: 'ege', children: { [CHILD]: { sessionId: CHILD, brief: 'Ege işi', adopted: false, startedAt: 1 } }, queue: [{ ...item, id: 'owner-m1' }] }));
+    registerOwnerCardLookup((sid, ref) => (sid === CHILD && ref === lookup.handle.cardRef ? { ...lookup, itemId: 'owner-m1', superSession: MEMBER_SID } : null));
+    registerOwnerItemCloser(async (l) => { closer.push(l.itemId); return true; });
+    const mirror = { id: 'mirror-1', kind: 'member', of: 'owner', member: 'ege', answers: 'owner-m1', ownerTalk: true, sessionId: CHILD, state: 'escalated', createdAt: 1, ownerText: RUN.why, card: item.card };
+    await writeState({ queue: [mirror] });
+    const s = await readSuperState(root);
+    announceOwnerHead(() => vault, s, s.queue.find((q) => q.id === 'mirror-1') as never);
+    await vi.waitFor(() => expect(msgWith(OWNER_CARD_REMIND_LABEL)).toBeTruthy());
+    const m = msgWith(OWNER_CARD_REMIND_LABEL)!;
+    expect(m.token).toBe(MTOKEN);
+    expect(JSON.stringify(m.params.reply_markup)).not.toContain(OWNER_CARD_RUN_LABEL);
+    return m;
+  }
+
+  it('Mac\'e dönünce hatırlat marks the mirror and the next owner-at-Mac names the card', async () => {
+    const m = await sendOnMemberBot();
+    tap(m, 0);
+    await vi.waitFor(() => expect(tg.sent('answerCallbackQuery').some((c) => c.token === MTOKEN && String(c.params.text ?? '').includes('hatırlatırım'))).toBe(true));
+    expect((await readSuperState(root)).queue.find((q) => q.id === 'mirror-1')?.remindAt).toBeGreaterThan(0);
+    noteOwnerAtMac();
+    await vi.waitFor(() => expect(banners).toHaveLength(1));
+    expect(banners[0].body).toContain(RUN.command);
+  });
+
+  it('the reminder still rings when only the member\'s bot is bound (no Super bot)', async () => {
+    const m = await sendOnMemberBot();
+    tap(m, 0);
+    await vi.waitFor(async () => expect((await readSuperState(root)).queue.find((q) => q.id === 'mirror-1')?.remindAt).toBeGreaterThan(0));
+    await hub.unbind(scopeOfContextRoot(root), 'super', { keyed: false });
+    expect(hub.superBindingOfVault(vault)).toBeNull();
+    noteOwnerAtMac();
+    await vi.waitFor(() => expect(banners).toHaveLength(1));
+  });
+
+  it('Gerek yok closes the member\'s item through the server', async () => {
+    const m = await sendOnMemberBot();
+    tap(m, 1);
+    await vi.waitFor(() => expect(closer).toEqual(['owner-m1']));
+  });
+
+  it('a member\'s bot answers only its own member\'s mirror, never main\'s own item', async () => {
+    await sendOnMemberBot();
+    const { lookup } = childItem();
+    const ab = [...hub.active.values()].find((a) => a.target === 'ege')!;
+    await hub.sendButtons(ab, 'sahte', [[OWNER_CARD_REMIND_LABEL], [OWNER_CARD_NOT_NEEDED_LABEL]], { kind: 'owner-card', sessionId: CHILD, cardRef: lookup.handle.cardRef, singleUse: true },
+      { item: 'owner-1', choices: ['remind', 'not_needed'] });
+    const s = await readSuperState(root);
+    await writeState({ queue: [...s.queue, childItem().item] });
+    tap([...tg.sent()].reverse().find((c) => String(c.params.text) === 'sahte')!, 1);
+    await drained(); await drained();
+    expect(closer).toEqual([]);
   });
 });
 

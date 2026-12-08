@@ -901,18 +901,28 @@ function openCardItem(queue: readonly SuperQueueItem[], itemId: string, rec: But
   return queue.find((q) => q.id === itemId && q.state !== 'done' && !!q.card && q.card.cardRef === rec.cardRef && q.card.postingSession === rec.sessionId);
 }
 
+/** May this binding answer this child-card item? The main Super's bot: any item of its record. A
+ *  member's own bot (project-bound): only that member's mirror, which is exactly what it was sent
+ *  (`ownerTalkBinding` → `sendMemberItem` → `sendOwnerCard`). Both read main's record. */
+function cardItemOfBinding(ab: ActiveBinding, q: SuperQueueItem): boolean {
+  if (ab.target === 'super') return true;
+  return q.kind === 'member' && !!q.member && superIdOfMember(q.member) === superIdOfMember(ab.target);
+}
+
 /** A tap on a child card's message (authorised and single use: the hub checked the binding, the
- *  chat, the message and its text). Remind marks the item; Not needed closes it. Its ▶ Çalıştır
- *  is runs.ts's (`pressChildRun`, ahead of this handler): reaching here, it runs nothing. A
- *  message from before `choices` reads its two buttons by index. */
+ *  chat, the message and its text), on the Super's bot or a member's own bot that carried its
+ *  mirror. Remind marks the item; Not needed closes it. Its ▶ Çalıştır is runs.ts's
+ *  (`pressChildRun`, ahead of this handler; never offered on a member's bot): reaching here, it
+ *  runs nothing. A message from before `choices` reads its two buttons by index. */
 async function onOwnerCardButton(ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number): Promise<string | null> {
   const root = ab.contextRoot;
-  if (ab.target !== 'super' || ab.disabled || !root) return LINES.stale;
+  if (ab.disabled || !root) return LINES.stale;
   const itemId = String(rec.data?.item ?? '');
   const choices = Array.isArray(rec.data?.choices) ? rec.data.choices as string[] : ['remind', 'not_needed'];
   const choice = choices[idx];
   const s = await readSuperState(root).catch(() => null);
-  if (!s?.enabled || !openCardItem(s.queue, itemId, rec)) return LINES.stale;
+  const item = s?.enabled ? openCardItem(s.queue, itemId, rec) : undefined;
+  if (!item || !cardItemOfBinding(ab, item)) return LINES.stale;
   if (choice === 'remind') {
     const got = { marked: false };
     await updateSuperState(root, (draft) => {
@@ -932,14 +942,18 @@ async function onOwnerCardButton(ab: ActiveBinding, rec: ButtonRecord & { data?:
 
 /**
  * He is back at the Mac: ONE desktop notification naming every card he asked to be reminded of
- * (every bound Super), through the owner-question banner path; the marks clear. Clicking it opens
- * the Super's stage, where the slot draws the card.
+ * (every project with a bound bot: the Super's, or a member's own that carried a mirror), through
+ * the owner-question banner path; the marks clear. Clicking it opens the Super's stage, where the
+ * slot draws the card.
  */
 export async function remindMarkedCards(hub: TelegramHub): Promise<number> {
   const names: string[] = [];
   let link: string | null = null;
+  const roots = new Set<string>();
   for (const ab of [...hub.active.values()]) {
-    if (ab.target !== 'super' || ab.disabled || !ab.contextRoot) continue;
+    // Each project's main record once, whichever of its bots is bound (a member's Remind marks main's mirror).
+    if (ab.disabled || !ab.contextRoot || roots.has(ab.contextRoot)) continue;
+    roots.add(ab.contextRoot);
     const s = await readSuperState(ab.contextRoot).catch(() => null);
     if (!s?.queue.some((q) => q.remindAt && q.card)) continue;
     const got = { session: null as string | null };
