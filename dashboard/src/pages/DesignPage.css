@@ -210,7 +210,7 @@
 .dsn-page[data-narrow] .dsn-overview { padding: var(--space-3); }
 .dsn-page[data-narrow] .dsn-component { flex-direction: column; overflow: auto; }
 .dsn-page[data-narrow] .dsn-component-main { overflow: visible; }
-.dsn-page[data-narrow] .dsn-page[data-narrow] .dsn-theme-page { padding: var(--space-2); overflow-x: auto; }
+.dsn-page[data-narrow] .dsn-theme-page { padding: var(--space-2); overflow-x: auto; }
 
 .dsn-stage[data-narrow] { position: relative; }
 .dsn-stage[data-narrow] .dsn-stage-main { padding: var(--space-2); }
