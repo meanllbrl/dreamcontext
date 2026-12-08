@@ -236,6 +236,7 @@ import { PhoneWaitingToast } from './PhoneWaitingToast';
 import { applyLayoutPatch, withPendingPatches, type LayoutPatch, type StagePlan } from './super/superLayout';
 import { setHubCardRenderer, setHubHandover } from '../../lib/hubCommands';
 import { renderCardFromDom } from '../../lib/renderCard';
+import { CAPS_KEPT_KEY, keep, readKept } from '../../lib/keptAnswer';
 
 /**
  * Agent — the REAL interactive Claude Code, in-app, MULTI-SESSION. Each session is
@@ -672,7 +673,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const t = window.setTimeout(() => setClosing(false), 400);
     return () => window.clearTimeout(t);
   }, [expanded]);
-  const [caps, setCaps] = useState<Capabilities | null>(null);
+  // The machine's last answer draws the surface at once; the live probe below replaces it
+  // (masaustu-proje-hiz-2: on a busy server "Checking agent capabilities…" was the whole wait).
+  const [caps, setCaps] = useState<Capabilities | null>(() => { const k = readKept<Capabilities>(CAPS_KEPT_KEY); return k ? tunnelCaps(k) : null; });
   const [capsError, setCapsError] = useState(false);
   const [bypass, setBypass] = useState(false); // default for NEW sessions
   const [sessionList, setSessionList] = useState<SessionMeta[]>([]);
@@ -1456,7 +1459,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // ── Capabilities (fetched on mount; re-fetched after an in-app install so a
   //    freshly-installed prerequisite flips to ready without an app relaunch) ────
   const refreshCaps = useCallback(async (): Promise<Capabilities | null> => {
-    try { const c = tunnelCaps(await api.get<Capabilities>('/agent/capabilities')); setCaps(c); return c; }
+    try { const raw = await api.get<Capabilities>('/agent/capabilities'); keep(CAPS_KEPT_KEY, raw); const c = tunnelCaps(raw); setCaps(c); setCapsError(false); return c; }
     catch { setCapsError(true); return null; }
   }, []);
   useEffect(() => { void refreshCaps(); }, [refreshCaps]);
@@ -7901,6 +7904,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       <h2 style={titleStyle}>Agent unavailable</h2>
       <p style={subStyle}>Couldn't reach the agent service. Try reloading the app.</p>
     </Centered>;
+  } else if (windowed && arriving && !panesLive) {
+    // A drawer click landing before the project knows its chats (masaustu-proje-hiz-2): the
+    // plain wait, never the empty-project welcome, which is not what was clicked.
+    body = <div className="agent-term"><div className="agent-arriving" data-testid="agent-arriving" role="status"><span>{t('shell.windows.opening')}</span></div></div>;
   } else if (!caps) {
     body = <Centered><p style={{ ...subStyle, color: 'var(--color-text-tertiary)' }}>Checking agent capabilities…</p></Centered>;
   } else if (!caps.desktop) {
