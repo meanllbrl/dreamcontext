@@ -1094,7 +1094,7 @@ its turn ended = on it) until the Super's `threads reply` closes it (`closeThrea
 export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
-/** A thread-job's hand-off id. (Its post ref's shape is `splitRef` in threads/ref.ts, the one
+/** A thread-job's hand-off id. (Its post ref's shape is `splitRef` in threads/ref-shape.ts, the one
  *  canonical checker; any registered vault name, spaces included, is a valid ref.) */
 export const THREAD_HANDOFF_RE = /^[A-Za-z0-9_-]{1,64}$/;
 

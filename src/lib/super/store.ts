@@ -17,8 +17,8 @@ import {
 } from './types.js';
 import { JOB_EFFORTS, parseJob, promptHash } from './jobs.js';
 import { cleanMigrationIds } from './migration-ids.js';
-// The one canonical post-ref shape (Threads C2); runtime-only use, so the import cycle through
-// automations/threads.ts -> super-quiet.ts -> this file is safe (no top-level call).
+// The one canonical post-ref shape (Threads C2), from the store-free leaf: importing it through
+// threads/ref.ts would load the posts, agent and task stores with this file (see ref-shape.ts).
 import { splitRef } from '../threads/ref-shape.js';
 import { sanitizeModel } from '../claude-args.js';
 import { capAskShows } from './ask-show.js';
