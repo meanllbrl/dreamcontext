@@ -14,10 +14,12 @@
 import { createHash } from 'node:crypto';
 import { crewHandle, dropOwnerWait, getChat, markOwnerAllowed, pendingRequest, type PendingQuestion, type RegistryQuestion } from '../assistant/chat-registry.js';
 import { sendHubCommand, sendSuperCommand, superTokenOfSession, tokenOfSession } from '../window-control.js';
+import type { HubResult } from '../telegram/contract.js';
 import { isReservedId, okMember, readSuperState, superIdOfMember, superKey } from './store.js';
 import {
   ALLOWED_WAITING_TEXT, ALLOW_TURN_HEAD, directQuestion, sendRewriteTurn, grantCtx, itemCall, type CallBirth, mootSuperCall, newQueueId, noteAllowedOnce, ownerCardItemsLeft, ownerItems, permissionCall, projectOfRoot, pumpSuper, superSanitizeOpts, superVaultName, writeSuper,
 } from './inbox.js';
+import { buildQuestionAnswer, permissionResponse, type OpenRequest, type RequestResponse } from './request-answer.js';
 import { addToOutbox } from './outbox.js';
 import { sameShellCommand } from './owner-wait.js';
 import { eligible } from '../grants/eligible.js';
@@ -410,11 +412,39 @@ async function closeItem(root: string, superId: SuperId, itemId: string): Promis
 /** A Super's OWN pending request (K1), answered through its own window, the path a Telegram tap on
  *  main's prompt takes (hub.ts `answer_pending`), never through a parent's child verbs. */
 async function answerOwnPending(sessionId: string, args: Record<string, unknown>): Promise<'ok' | 'no_window' | 'stale'> {
-  const token = superTokenOfSession(sessionId) ?? tokenOfSession(sessionId);
-  if (!token) return 'no_window';
-  const r = await sendHubCommand(token, 'answer_pending', args);
+  const r = await answerPendingAnywhere(sessionId, args);
   if (r.ok) return 'ok';
   return r.error === 'no_window' ? 'no_window' : 'stale';
+}
+
+/** `answer_pending` for a chat's open request: through its window when one holds it, else (no
+ *  window, or its frame was never written) by the server through the process's own crew handle,
+ *  the way `super allow` does for a child. A Super the server started has no window at all: its
+ *  permission tapped on Telegram must not say "Mac'te seni bekliyor". An `unclear` answer needs
+ *  the window's card, so it never goes by the server. */
+export async function answerPendingAnywhere(sessionId: string, args: Record<string, unknown>): Promise<HubResult> {
+  const token = superTokenOfSession(sessionId) ?? tokenOfSession(sessionId);
+  let r: HubResult = { ok: false, error: 'no_window', sent: false };
+  if (token) {
+    r = await sendHubCommand(token, 'answer_pending', args);
+    if (r.ok || r.error !== 'no_window' || r.sent === true) return r;
+  }
+  return answerPendingByServer(sessionId, args) ? { ok: true } : r;
+}
+
+function answerPendingByServer(sessionId: string, args: Record<string, unknown>): boolean {
+  const requestId = typeof args.requestId === 'string' ? args.requestId : '';
+  if (!requestId || !pendingRequest(getChat(sessionId), requestId)) return false;
+  const respond = (req: OpenRequest): RequestResponse | null => {
+    if (args.kind === 'permission') return permissionResponse(req, args.choice === 'allow_once' ? 'allow' : 'deny');
+    if (args.kind === 'question' && req.toolName === 'AskUserQuestion' && Array.isArray(req.input.questions)) {
+      const picked = args.picked && typeof args.picked === 'object' ? args.picked as Record<string, string> : {};
+      const notes = args.notes && typeof args.notes === 'object' ? args.notes as Record<string, string> : undefined;
+      return { behavior: 'allow', updatedInput: buildQuestionAnswer(req.input.questions as { question: string }[], picked, { input: req.input, ...(notes ? { notes } : {}) }) as Record<string, unknown> };
+    }
+    return null;
+  };
+  return crewHandle(sessionId)?.answerRequest?.(requestId, respond) === true;
 }
 
 /** The grant for one stored call (G2: built from the record, never from request text). */

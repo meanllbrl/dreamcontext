@@ -48,7 +48,6 @@ import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superTurnFolds
 import { telegramHold } from '../../lib/super/owner-text-gate.js';
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import type { OwnerLanguage } from '../../lib/super/owner-language.js';
-import { superTokenOfSession, sendHubCommand } from '../../lib/window-control.js';
 import { MSG_REF_RE, msgRef } from '../../lib/super/types.js';
 import {
   CALLBACK_DATA_RE, MEMBER_TELEGRAM_COMMANDS, PAIRING_TTL_MS, TELEGRAM_COMMANDS, TG_ALLOWED_UPDATES, TG_REF_RE,
@@ -2729,15 +2728,13 @@ export class TelegramHub implements TelegramHubApi {
       const entry = getChat(sessionId);
       const pending = [entry?.pendingQuestion, ...(entry?.earlierPending ?? [])].find((p) => p?.requestId === rec.requestId);
       if (!pending) return LINES.stale;
-      const token = superTokenOfSession(sessionId) ?? (await import('../../lib/window-control.js')).tokenOfSession(sessionId);
-      if (!token) return LINES.waitingOnMac;
       // A card that could not show its command whole offered Reddet only (its `choices`).
       const choices = Array.isArray(rec.data?.choices) ? rec.data.choices as string[] : null;
       const allow = choices ? choices[idx] === 'once' : idx === 0;
       const args = rec.kind === 'permission'
         ? { kind: 'permission', requestId: rec.requestId, choice: allow ? 'allow_once' : 'deny' }
         : { kind: 'question', requestId: rec.requestId, picked: { [String(rec.data?.question ?? '')]: String((rec.data?.labels as string[] | undefined)?.[idx] ?? '') } };
-      const r = await sendHubCommand(token, 'answer_pending', args);
+      const r = await (await import('../../lib/super/answer.js')).answerPendingAnywhere(sessionId, args);
       if (!r.ok) return r.error === 'no_window' ? (r.sent === true ? LINES.unconfirmed : LINES.waitingOnMac) : LINES.stale;
       return rec.kind === 'permission' ? (allow ? '✓ İzin verildi (bir kez)' : '✗ Reddedildi') : `✓ ${String((rec.data?.labels as string[] | undefined)?.[idx] ?? '')}`;
     }

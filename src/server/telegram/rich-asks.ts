@@ -29,7 +29,7 @@
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import { randomBytes } from 'node:crypto';
 import { getChat } from '../../lib/assistant/chat-registry.js';
-import { answerChildQuestion, superAnswerText, superLateAnswerText, superUnclearText, superAlreadyText, unclearMessage, ALREADY_ANSWERED_MESSAGE } from '../../lib/super/answer.js';
+import { answerChildQuestion, answerPendingAnywhere, superAnswerText, superLateAnswerText, superUnclearText, superAlreadyText, unclearMessage, ALREADY_ANSWERED_MESSAGE } from '../../lib/super/answer.js';
 import { readSuperState } from '../../lib/super/store.js';
 import { isReadKind, type SuperQueueItem } from '../../lib/super/types.js';
 import { buildQuestionPicks, type AnswerPending } from '../../lib/telegram/contract.js';
@@ -38,7 +38,6 @@ import { appendAskLog } from './ask-log.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { dreamHtmlPage, fitDrawing } from '../../lib/telegram/render.js';
 import { cleanTitle } from '../../lib/telegram/urls.js';
-import { sendHubCommand, superTokenOfSession, tokenOfSession } from '../../lib/window-control.js';
 import { NOT_SENT, cardOut, fileMedia, notSentLine, pageWithOwnAssets, readProjectFile } from './cards.js';
 import { loneMedia } from '../../lib/telegram/preview-media.js';
 import { REFUSAL_WHY } from '../../lib/telegram/files.js';
@@ -486,12 +485,10 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       }
       return already ? '↺ Zaten cevaplandı' : unclear ? '↺ Tekrar sorulacak' : '✓ Gönderildi';
     }
-    const token = superTokenOfSession(t.sessionId) ?? tokenOfSession(t.sessionId);
-    if (!token) return LINES.waitingOnMac;
     const args: AnswerPending = unclear
       ? { kind: 'unclear', requestId: t.requestId, unclear: typed.join(' / '), ...(already ? { already: true as const } : {}) }
       : { kind: 'question', requestId: t.requestId, picked, ...(Object.keys(notes).length ? { notes } : {}) };
-    const r = await sendHubCommand(token, 'answer_pending', args as unknown as Obj);
+    const r = await answerPendingAnywhere(t.sessionId, args as unknown as Obj);
     if (!r.ok) {
       if (r.error === 'no_window') return r.sent === true ? LINES.unconfirmed : LINES.waitingOnMac;
       // The Super chat no longer asks it: the answer goes to that same chat as a late answer.
