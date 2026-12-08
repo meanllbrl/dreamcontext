@@ -832,6 +832,11 @@ export function matchPatterns(prompt: string, patterns: PatternDoc[]): PatternMa
  */
 const SHIM_MARKER = '<!-- dreamcontext:pattern-shim -->';
 
+/** True when `text` is a generated pattern shim (it carries this module's marker). */
+export function isPatternShim(text: string): boolean {
+  return text.includes(SHIM_MARKER);
+}
+
 /**
  * The shim's format. Part of {@link patternsFingerprint}: a format change re-syncs every
  * project's shims on its next session, with no `dreamcontext update` to run.
