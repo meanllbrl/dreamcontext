@@ -46,7 +46,7 @@ export async function startTelegramHub(extra: Partial<HubDeps> = {}): Promise<Te
   // Run and secret cards (W4): the phone link is the live hands-free tunnel's bare origin.
   wireRunCards(hub, {
     phoneOrigin: () => { const u = macSession().status().url; try { return u ? new URL(u).origin : null; } catch { return null; } },
-    streams: (ab) => handsfree.streamsTo(ab.scope, ab.target),
+    streams: (ab) => hub.streams(ab),
   });
   wireManager(hub);
   // Permitted groups (tg-grup): each one's room agent, read-only, its changes asked privately.

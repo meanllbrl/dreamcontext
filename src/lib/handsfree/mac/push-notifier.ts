@@ -61,6 +61,13 @@ export interface PushNotifierDeps {
   /** A MEMBER Super's own session (plan r4 D6): its name, and whether the turn now ending is main
    *  Super's work. Read synchronously at the edge. Absent / null = not a member's session. */
   memberOf?: (sessionId: string) => { name: string; mainWork: boolean } | null;
+  /** Does this chat's agent answer him on Telegram now (his last message to it came through its
+   *  bot, `lib/owner-channel.ts`)? Then Telegram carries it and the phone is not pushed (owner
+   *  8 Dec 2026: one channel per agent, never both). Absent = never. */
+  telegramCarries?: (sessionId: string) => boolean;
+  /** The same for a CHILD: is the Super that owns it (main, or a member) answering him on Telegram
+   *  now? Absent = never. */
+  childTelegramCarries?: (childSessionId: string) => boolean;
   now?: () => number;
 }
 
@@ -141,6 +148,8 @@ export class PushNotifier {
     if (p && member?.mainWork && p.payload.kind === 'turn') return 0;
     if (!p || !p.payload.vault || !exposed.includes(p.payload.vault)) return 0;
     const sup = this.d.superSession?.(p.payload.vault) ?? null;
+    const onTg = (sid: string | null): boolean => { try { return !!sid && this.d.telegramCarries?.(sid) === true; } catch { return false; } };
+    const onTgChild = (sid: string | null): boolean => { try { return !!sid && this.d.childTelegramCarries?.(sid) === true; } catch { return false; } };
     if (!superAllows(sup, change.entry, this.d.superChild ?? (() => false))) {
       // The one exception, as on the laptop (the queue head's permission rings): a permission
       // that waits for the OWNER, so a child would otherwise wait on it unseen. It pushes even to a
@@ -150,9 +159,24 @@ export class PushNotifier {
       // first: no push now; if it falls to the owner, owner-question.ts announces it then.
       if (!sup || p.payload.kind !== 'permission') return 0;
       if (superDecidesPermission(change.entry, change.entry.pendingQuestion)) return 0;
+      // The Super that OWNS this child decides (main, or a member that started it): when he last
+      // wrote that Super on Telegram, its bot carries the permission; else the phone does (end review r3).
+      if (onTgChild(change.entry.sessionId) || onTgChild(change.entry.conversationId)) return 0;
       return this.deliver(p.key, change.entry.sessionId, { ...p.payload, conversationId: sup, body: clip(`${p.payload.body} · allow or deny it on your phone`) }).done;
     }
+    // This chat's agent answers him on Telegram: its bot carries the turn and the prompt.
+    if (onTg(change.entry.sessionId) || onTg(change.entry.conversationId)) return 0;
     return this.deliver(p.key, change.entry.sessionId, p.payload).done;
+  }
+
+  /**
+   * A result owed to a message he wrote from the phone, while that agent now answers him on
+   * Telegram (owner 8 Dec 2026: a result goes where its message came from). The hub keeps it off
+   * the bot and calls this; one `turn` push into that chat, once per (chat, ref).
+   */
+  pushPhoneResult(r: { vault: string; sessionId: string; conversationId: string | null; ref: string; title: string }): { targeted: number; done: Promise<number> } {
+    if (!r.vault || !this.d.exposed().includes(r.vault)) return { targeted: 0, done: Promise.resolve(0) };
+    return this.deliver(`origin:${r.sessionId}:${r.ref}`, r.sessionId, { kind: 'turn', vault: r.vault, conversationId: r.conversationId, title: clip(r.title || 'Claude', 80), body: 'Cevap verdi' });
   }
 
   /**

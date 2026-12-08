@@ -13,6 +13,9 @@ import { CardFeedbackTracker } from '../../src/server/card-feedback.js';
 import { isOwnerProse } from '../../src/lib/super/inbox.js';
 import { HELD_RETELL_GRACE_MS, TelegramHub, type ActiveBinding } from '../../src/server/telegram/hub.js';
 import { groupSuperEventTurns } from '../../dashboard/src/components/sleepy/super/superHandover.js';
+import { noteOwnerChannelKey, resetOwnerChannels } from '../../src/lib/owner-channel.js';
+import { beforeEach as beforeEachChannel } from 'vitest';
+beforeEachChannel(() => resetOwnerChannels());
 
 type Sent = { method: string; text?: string };
 
@@ -35,7 +38,7 @@ function onTelegramHub(lang: 'Turkish' | 'English' | null = 'Turkish', sleep?: (
   } as unknown as ActiveBinding;
   hub.active.set(ab.key, ab);
   (hub as unknown as { superSessions: Map<string, string> }).superSessions.set('s', ab.key);
-  (hub as unknown as { presence: Map<string, unknown> }).presence.set(ab.key, { via: 'telegram', at: Date.now() });
+  noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
   return { hub, log };
 }
 

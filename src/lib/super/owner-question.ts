@@ -258,10 +258,19 @@ export function announceOwnerHead(vaultOf: () => string, state: Pick<SuperState,
   if (memberTitle === undefined && tgItems.size) closeTelegramItems(v, state.queue);
   if (!state.enabled || !state.session) return;
   const session = state.session;
+  // A row he put in Later reaches Telegram only when it returns (C11). Offered BEFORE the head is
+  // announced, so the phone push follows what Telegram really did with it (owner 8 Dec 2026: one
+  // channel per agent; end review r6): never guessed twice by two rules.
+  if (memberTitle === undefined) offerOpenItems(v, session, state.queue, false, laterKeys(state));
   // A held head (K9) rings later, when its hold ends: nothing is remembered for it yet.
   if (announces(head) && !announced.has(head.id) && !ringHeld(head.id)) announceHead(v(), session, state, head, memberTitle);
-  // A row he put in Later reaches Telegram only when it returns (C11).
-  if (memberTitle === undefined) offerOpenItems(v, session, state.queue, false, laterKeys(state));
+}
+
+/** Telegram took this item (sending, sent, or certain to go at the turn's end): its bot carries
+ *  it, so the phone is not pushed for it too. */
+function telegramTook(id: string): boolean {
+  const s = tgItems.get(id)?.state;
+  return s === 'sending' || s === 'sent' || s === 'after_turn';
 }
 
 function announceHead(vault: string, session: string, state: { children?: SuperState['children'] }, head: SuperQueueItem, memberTitle?: string): void {
@@ -293,7 +302,9 @@ function announceHead(vault: string, session: string, state: { children?: SuperS
       else if (posted) via.push('banner');
     } catch { /* the other channels still stand */ }
   }
-  try { if (sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body }) > 0) via.push('phone'); } catch { /* idem */ }
+  // Telegram took it (offered just before): its bot carries it, the phone is not pushed too.
+  const tgCarries = memberTitle === undefined && telegramTook(head.id);
+  try { if (!tgCarries && sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body }) > 0) via.push('phone'); } catch { /* idem */ }
   // Telegram is composed in at read time (`ownerQuestionReach`), from its real outcome.
   remember(head.id, { shown: true, ahead: 0, via, reached: via.some((x) => x !== 'notch'), note: '', ...(held ? { held: true as const } : {}) });
 }

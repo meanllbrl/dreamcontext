@@ -13,7 +13,7 @@ import { isLoopback } from './agent-spawn-shared.js';
 import { AUTH_COOKIE } from '../network-auth.js';
 import { notifyViaBundle } from '../../lib/automations/notifier.js';
 import { listVaults } from '../../lib/vaults.js';
-import { isHandedOverChild, superEntry } from '../../lib/super/store.js';
+import { handedOverChildRoot, isHandedOverChild, superEntry, superOfSession } from '../../lib/super/store.js';
 import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onMacSignIn, onWakeKeysChanged } from '../handsfree-auth.js';
 import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
 import { fromOwnerPage } from './assistant.js';
@@ -21,7 +21,10 @@ import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
 import { landPhoneRosterOnDesktop } from './agent-sessions.js';
-import { onChatChange } from '../../lib/assistant/chat-registry.js';
+import { getChat, onChatChange } from '../../lib/assistant/chat-registry.js';
+import { channelIs, setPhoneResultSink } from '../../lib/owner-channel.js';
+import { telegramHub } from '../telegram/hub.js';
+import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
 import { PushNotifier, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
@@ -436,6 +439,28 @@ export function setPushForTests(next: { store?: PushStore | null; vapid?: VapidK
 
 let notifier: PushNotifier | null = null;
 
+/** Does this chat's agent (a main or member Super) answer him on Telegram now: his last message to
+ *  it came through its bot, under the 24 h routing cap (`lib/owner-channel.ts`)? Then its turn and
+ *  its own prompt go to that bot and the phone is not pushed for them. */
+export function superTelegramCarries(sessionId: string): boolean {
+  const s = superOfSession(sessionId);
+  return !!s && channelIs(s.root, s.superId, 'telegram', TURN_ROUTABLE_MS);
+}
+
+/** Telegram surely carries this child's permission, so the phone may stay quiet (end reviews r3-r6):
+ *  the agent that owns the child (main, or a member) was last written on Telegram, so its gate is
+ *  open (hub `awayFor` / `awayForAgentOn`, the same rule for whichever bot carries it), AND its
+ *  project's main bot is live: main's bot carries main's children and every member item that is not
+ *  his own talk, and is the fallback when a member's own bot is gone. Anything less: the phone is
+ *  pushed (a double send at worst, never none). */
+export function childTelegramCarries(childSessionId: string): boolean {
+  const owner = handedOverChildRoot(childSessionId);
+  if (!owner || !channelIs(owner.root, owner.superId, 'telegram', TURN_ROUTABLE_MS)) return false;
+  const root = resolve(owner.root);
+  const hub = telegramHub();
+  return !!hub && [...hub.active.values()].some((ab) => ab.target === 'super' && !ab.disabled && !!ab.contextRoot && resolve(ab.contextRoot) === root);
+}
+
 /** The three pushes, fed by the chat registry. Armed once per process; inert while Mac mode is off. */
 export function armPushNotifier(): PushNotifier {
   if (notifier) return notifier;
@@ -456,6 +481,8 @@ export function armPushNotifier(): PushNotifier {
       const name = memberNameOf(sid);
       return name ? { name, mainWork: isMainWork(memberTurnOrigin(sid)) } : null;
     },
+    telegramCarries: (sid) => superTelegramCarries(sid),
+    childTelegramCarries: (sid) => childTelegramCarries(sid),
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
   });
   const n = notifier;
@@ -467,6 +494,15 @@ export function armPushNotifier(): PushNotifier {
       void r.done.catch((err) => { console.warn('[handsfree-push] owner question failed:', (err as Error)?.message ?? err); });
       return r.targeted;
     },
+  });
+  // A result owed to a phone message while that agent answers him on Telegram (owner-channel.ts).
+  setPhoneResultSink(({ sessionId, ref }) => {
+    const e = getChat(sessionId);
+    if (!e) return 0;
+    const member = memberNameOf(sessionId);
+    const r = n.pushPhoneResult({ vault: e.vault, sessionId, conversationId: e.conversationId, ref, title: member ?? e.title ?? 'Claude' });
+    void r.done.catch((err) => { console.warn('[handsfree-push] phone result failed:', (err as Error)?.message ?? err); });
+    return r.targeted;
   });
   // A Threads Priority post (plan threads C8): the server's post write is the one caller.
   setThreadPrioritySink((p) => {
