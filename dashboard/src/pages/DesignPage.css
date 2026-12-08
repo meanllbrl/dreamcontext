@@ -257,9 +257,9 @@
   .fullscreen-overlay:has(.dsn-full-actions) .fullscreen-overlay-title { display: none; }
   .fullscreen-overlay-actions:has(.dsn-full-actions) { flex: 1; min-width: 0; gap: var(--space-2); }
   .fullscreen-overlay-actions:has(.dsn-full-actions) .fullscreen-overlay-close { order: -1; width: 36px; height: 36px; flex-shrink: 0; margin-right: auto; }
-  .dsn-full-actions { flex-wrap: nowrap; gap: var(--space-1); min-width: 0; }
+  .dsn-full-actions { flex-wrap: wrap; gap: var(--space-1); min-width: 0; }
   .dsn-full-actions > .dsn-btn, .dsn-full-actions > .dsn-bar-end { flex-shrink: 0; }
-  .dsn-full-actions .dsn-seg-btn { padding: 0 6px; font-size: var(--font-size-sm); }
+  .dsn-full-actions .dsn-seg-btn { padding: 0 var(--space-1); font-size: var(--font-size-sm); }
   .dsn-full-actions .dsn-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dsn-full-actions .dsn-btn { padding: 0 var(--space-2); }
 }
