@@ -82,8 +82,10 @@ await app.look('/?vault=proj', async (page, w) => {
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(app.shots, `${w.name}-1-reply.png`) });
   await btn.click();
-  const opened = await until(async () => (await page.getByText('Mavi terminal videosu', { exact: false }).locator('visible=true').count()) > 0
-    && (await page.locator('.agent-surface.expanded').count()) === 0, 15_000);
+  // At 390 px the asset's title is the picked option of the crumb's <select>, not visible text.
+  const titled = () => page.evaluate((name) => document.body.innerText.includes(name)
+    || [...document.querySelectorAll('select')].some((s) => s.offsetParent && s.selectedOptions[0]?.textContent?.includes(name)), 'Mavi terminal videosu');
+  const opened = await until(async () => (await titled()) && (await page.locator('.agent-surface.expanded').count()) === 0, 15_000);
   if (!opened) app.findings.push(`${w.name}: the click did not land on the asset in Studio`);
   if (!(await until(async () => (await page.getByText(/\br2\b/).locator('visible=true').count()) > 0, 8_000))) app.findings.push(`${w.name}: the asset page does not show its newest render r2`);
   await page.waitForTimeout(800);
