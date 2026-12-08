@@ -18,6 +18,7 @@ import { DEFAULT_STATUSES } from '../../src/lib/task-status.js';
  */
 
 const BEFORE = '2026-12-08T07:00:00.000Z'; // before the last cycle: already consolidated
+const WORDS_BEFORE = '2026-11-20T07:00:00.000Z'; // older than the 7-day uncited-turn window
 const EPOCH = '2026-12-08T08:00:00.000Z'; // last cycle's sleep start
 const DURING = '2026-12-08T08:10:00.000Z'; // written while it ran
 const DONE = '2026-12-08T08:26:00.000Z'; // last cycle's sleep done
@@ -52,7 +53,8 @@ function fixture(): { state: SleepState; history: SleepHistoryEntry[] } {
   execFileSync('git', ['init', '-q'], { cwd: repo });
   commit('commit-before', BEFORE);
   commit('commit-during', DURING);
-  for (const [own, at] of [['words-before', BEFORE], ['words-during', DURING]] as const) {
+  // words-before is older than the owner-words block's 7-day window: uncited turns inside that window stay in the packet on purpose.
+  for (const [own, at] of [['words-before', WORDS_BEFORE], ['words-during', DURING]] as const) {
     appendOwnerTurn({ at, turn: newOwnerTurnId(), vault: project, surface: 'chat', via: 'telegram', keys: ['k'], session: 's1', own }, { home });
   }
   const entry = (at: string, tag: string) => renderSuperHandoffEntry(at, { done: `done ${tag} with evidence here`, next: `next ${tag} step to take now`, decisions: `decision-${tag}`, learned: 'none', style: 'none', files: 'none' });
