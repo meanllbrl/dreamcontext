@@ -1812,6 +1812,19 @@ export const WINDOW_REVEAL_PX = 800;
  *  zone of only 800px let a fast glide reach the ceiling first and wait there for the step. */
 export const WINDOW_REVEAL_SCREENS = 2;
 
+/**
+ * What a reveal chained to an older page does on a commit: 'wait' while the page loads,
+ * 'reveal' once it landed under a reader still reading up, 'drop' when the reader went back to
+ * the bottom meanwhile (a page can take seconds on a busy Mac; revealing then would unpin a
+ * reader who is following the live answer) or nothing is above the window.
+ */
+export function chainedRevealStep(m: { armed: boolean; olderLoading: boolean; stuck: boolean; firstShown: number }): 'none' | 'wait' | 'reveal' | 'drop' {
+  if (!m.armed) return 'none';
+  if (m.stuck) return 'drop';
+  if (m.olderLoading) return 'wait';
+  return m.firstShown > 0 ? 'reveal' : 'drop';
+}
+
 /** The reveal zone for a scroller this tall: {@link WINDOW_REVEAL_PX}, or two screens when that
  *  is more. A scroller not laid out (0 tall) keeps the floor. */
 export function revealZonePx(clientHeight: number | undefined): number {

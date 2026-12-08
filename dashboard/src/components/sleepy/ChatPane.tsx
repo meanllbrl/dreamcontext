@@ -28,7 +28,7 @@ import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
   classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
-  nextFirstShown, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath,
+  nextFirstShown, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
   countCards, headForCards, noticeCut, WINDOW_TAIL_CARDS, WINDOW_STEP, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
   isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf,
@@ -1034,7 +1034,11 @@ export function ChatPane({
     const last = ready ? itemRows().at(-1) ?? null : null;
     superAnchorRef.current = { own, after: last, afterId: last?.dataset.itemId ?? null, taken: ready };
   }, [itemRows]);
+  /** A reveal chained to an older page still on its way (`chainedRevealStep`). */
+  const chainRevealRef = useRef(false);
   const setStick = useCallback((next: boolean) => {
+    // Back at the bottom: a reveal still waiting on an older page is no longer wanted.
+    if (next) chainRevealRef.current = false;
     // The follow begins afresh (his arrival at the bottom): what is on screen now is read, so the
     // new answer is the row after today's newest.
     if (next && !stickRef.current) takeAnchor(null);
@@ -1817,14 +1821,13 @@ export function ChatPane({
     if (next < WINDOW_STEP && feed && feedHasMore && !feed.olderLoading) feed.onLoadOlder();
   };
   revealEarlierRef.current = revealEarlier;
-  // The chained reveal: an older page just landed above the window (the head moved by its rows).
-  const chainRevealRef = useRef(false);
   // Any change of the feed's rows above an unpinned reader (an older page, a live merge) is held.
   useLayoutEffect(() => { holdAnchorSteady(); }, [feedLen, feedItems, inlineFeed, holdAnchorSteady]);
   useLayoutEffect(() => {
-    if (!chainRevealRef.current || feed?.olderLoading) return;
+    const step = chainedRevealStep({ armed: chainRevealRef.current, olderLoading: !!feed?.olderLoading, stuck: stickRef.current, firstShown });
+    if (step === 'none' || step === 'wait') return;
     chainRevealRef.current = false;
-    if (firstShown > 0) revealEarlierRef.current();
+    if (step === 'reveal') revealEarlierRef.current();
   }, [feedLen, feed?.olderLoading, firstShown]);
 
   /** The INPUT-side arm for the settled reveal — the path that works when there is nothing
