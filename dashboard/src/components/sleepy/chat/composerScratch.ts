@@ -326,6 +326,20 @@ export function wasSent(a: Pick<Attachment, 'path' | 'kind' | 'text'>): boolean 
   return !!a.path || ((a.kind === 'element' || a.kind === 'about' || a.kind === 'card') && !!a.text);
 }
 
+/**
+ * Whether the box holds anything he put in it: words, a chip of any kind (a reply, an About line,
+ * a photo, a video, a file, a card, one still uploading or not yet placed) or a quote. The page
+ * the Super dock is open on is context the dock adds, never something he put there.
+ *
+ * A finished take spoken into such a box is DICTATION (owner 2026-12-08: "eğer kompozörün içinde
+ * bir referans varsa benim attığım ses kaydı tekste çevrilir ve kompozörün içerisine
+ * yapıştırılır"): its words go in at the caret and nothing is sent; he adds more chips, more voice,
+ * more words and sends. Only a take spoken into an empty box is a voice message of its own.
+ */
+export function boxHoldsSomething(draft: string, attachments: readonly Pick<Attachment, 'kind'>[], quote: string | null): boolean {
+  return !!draft.trim() || !!quote || attachments.some((a) => a.kind !== 'page');
+}
+
 /** A chip that is something to send by itself. An About line is not: it says what the message
  *  is about, and the message is still his to write. */
 export function countsAsContent(a: Attachment): boolean {

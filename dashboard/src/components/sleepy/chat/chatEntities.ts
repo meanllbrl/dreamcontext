@@ -1538,6 +1538,23 @@ export function contentTopOf(node: Element, scroller: HTMLElement): number {
 }
 
 /**
+ * Whether a transcript child moves ONLY with the content, so its `contentTopOf` changes only when
+ * something above it changes height: the one kind of row a scroll hold may measure.
+ *
+ * A sticky, fixed or absolute child fails it. The phone's day chip (`.pg-day-chip--current`,
+ * sticky) is the case that hurt (owner, 2026-12-08 06:33, "kaydırma aksiyonu içinde flickr var"):
+ * while it is stuck under the header its place in the content moves with every scroll, so a hold
+ * taken on it read each of the reader's own scroll steps as content shifting above him and wrote
+ * `scrollTop` back to where he was a moment ago. On iOS the momentum then put the offset back on
+ * its next frame: the transcript jumped back ~30 px and forward again, several times per fling.
+ */
+export function movesWithContent(node: Element): boolean {
+  if (typeof getComputedStyle !== 'function') return true;
+  const p = getComputedStyle(node).position;
+  return p !== 'sticky' && p !== 'fixed' && p !== 'absolute';
+}
+
+/**
  * How far the agenda filter's settle motion (ChatPane.css, `data-thread-anim`) has moved this
  * node's row down right now, in layout px; 0 outside it. Positions are read through it so a hold
  * or a jump measured mid-motion lands where the row will rest, not where it is passing.
