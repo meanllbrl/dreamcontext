@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { historyBoundary } from '../../lib/sleep-consolidation.js';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ensureContextRoot } from '../../lib/context-path.js';
@@ -374,9 +375,12 @@ export function registerTranscriptCommand(program: Command): void {
         const lastConsolidation = history.find(h =>
           Array.isArray(h.session_ids) && h.session_ids.includes(sessionId)
         );
-        if (lastConsolidation?.consolidated_at) {
-          sinceTimestamp = lastConsolidation.consolidated_at;
-          info(`Auto-filtering: showing content after last consolidation (${lastConsolidation.consolidated_at})`);
+        // From the start of that cycle, the packet's rule (historyBoundary): a turn typed while
+        // it ran is shown, never lost between two sleeps.
+        const boundary = lastConsolidation ? historyBoundary(lastConsolidation) : null;
+        if (boundary) {
+          sinceTimestamp = boundary;
+          info(`Auto-filtering: showing content after the start of the last consolidation that covered it (${boundary})`);
         }
       }
 

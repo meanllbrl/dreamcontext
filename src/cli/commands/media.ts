@@ -10,6 +10,7 @@
  *   media scan             read session transcripts: record pictures, describe, apply explicit approvals
  */
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { packetBoundary } from '../../lib/sleep-consolidation.js';
 import { isAbsolute, join, resolve } from 'node:path';
 import { safeWriteTarget } from '../../lib/vault-read.js';
 
@@ -169,7 +170,9 @@ export function registerMediaCommand(program: Command): void {
         sessions = opts.transcript.map((t, i) => ({ sessionId: `cli-${i}`, transcriptPath: absFromCwd(t) }));
       } else {
         const state = readSleepState(root);
-        const since = state.last_consolidated_at ? Date.parse(state.last_consolidated_at) : 0;
+        // The packet's boundary (the last cycle's start): a session that stopped while that cycle ran is scanned.
+        const boundary = packetBoundary(state);
+        const since = boundary ? Date.parse(boundary) : 0;
         sessions = state.sessions
           .filter((s) => s.transcript_path && (!s.stopped_at || Date.parse(s.stopped_at) >= since))
           .map((s) => ({ sessionId: s.session_id, transcriptPath: s.transcript_path! }));
