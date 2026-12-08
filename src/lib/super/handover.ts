@@ -1,7 +1,7 @@
 import { closeAllForTakeback } from './owed.js';
 import { randomUUID } from 'node:crypto';
 import { activityOf, chatTopic, getChat, pendingRequest, pendingRequestIds, superDecidesPermission } from '../assistant/chat-registry.js';
-import { holdsIdentity, isReservedId, peekSuperNote, phoneHeld, superEntry, superIndex } from './store.js';
+import { holdsIdentity, unfinishedOwnChild, isReservedId, peekSuperNote, phoneHeld, superEntry, superIndex } from './store.js';
 import { clearFresh } from './fresh-session.js';
 import { MAX_BRIEF, MAX_FORMER_CHILDREN, SESSION_ID_RE, type SuperChild, type SuperState } from './types.js';
 import {
@@ -94,10 +94,12 @@ export async function enableSuper(
     const adopt = candidates.filter((sid) => sid !== session && !(isPhoneHeld(sid) && (skip(sid, 'phone_held'), true)));
     // A child kept from an earlier hand-over: still open, still running, or holding its work's
     // identity (a worktree or a branch not yet home, K9): the super agent may still merge it.
+    // One it started whose job is not over stays too, even with its process down (a relaunch cut
+    // it; the hand-over that follows must not turn it into history).
     const kept: Record<string, SuperChild> = {};
     for (const [sid, c] of Object.entries(s.children)) {
       const live = getChat(sid);
-      if (adopt.includes(sid) || (live && live.status !== 'gone') || holdsIdentity(c)) kept[sid] = c;
+      if (adopt.includes(sid) || (live && live.status !== 'gone') || holdsIdentity(c) || unfinishedOwnChild(c)) kept[sid] = c;
     }
     for (const sid of adopt) {
       if (!Object.prototype.hasOwnProperty.call(kept, sid)) kept[sid] = { sessionId: sid, brief: titleFor(sid, titles), adopted: true, startedAt: now };
@@ -175,11 +177,29 @@ function queueWhatItAsks(s: SuperState, sid: string, now: number): void {
  * Returns its card id (null: no room).
  * The caller has checked {@link adoptableChats} and that it is not the super session.
  */
-export function adoptChat(s: SuperState, sid: string, brief: string, now: number = Date.now()): string | null {
+/** A child this Super started that a hand-over or the history trim pruned (`formerChildren`),
+ *  never one of the owner's adopted chats (`formerAdopted`): still its own to take back. */
+export function ownFormerChild(s: Pick<SuperState, 'children' | 'formerChildren' | 'formerAdopted'>, sid: string): boolean {
+  return !Object.prototype.hasOwnProperty.call(s.children, sid) && (s.formerChildren ?? []).includes(sid) && !(s.formerAdopted ?? []).includes(sid);
+}
+
+/** An own former child back in the record, still its own: a running one (its chat is open) as a
+ *  running child with its card, a stopped one as an ended child so `super resume` reopens it. */
+export function reclaimFormerChild(s: SuperState, sid: string, running: boolean, now: number = Date.now()): boolean {
+  if (!ownFormerChild(s, sid)) return false;
+  if (running) { adoptChat(s, sid, '', now, true); return true; }
+  s.children[sid] = { sessionId: sid, brief: titleFor(sid, {}), adopted: false, startedAt: now, endedAt: now };
+  s.formerChildren = (s.formerChildren ?? []).filter((id) => id !== sid);
+  return true;
+}
+
+export function adoptChat(s: SuperState, sid: string, brief: string, now: number = Date.now(), own = false): string | null {
   const have = Object.prototype.hasOwnProperty.call(s.children, sid) ? s.children[sid] : undefined;
   // An ended child running again was reopened by the owner: his, like any chat adopted here.
-  if (have) { delete have.endedAt; have.adopted = true; }
-  else s.children[sid] = { sessionId: sid, brief: brief || titleFor(sid, {}), adopted: true, startedAt: now };
+  if (have) { delete have.endedAt; have.adopted = !own; }
+  else s.children[sid] = { sessionId: sid, brief: brief || titleFor(sid, {}), adopted: !own, startedAt: now };
+  // A former child of the Super's own taken back is a child again, no longer history.
+  if (own && s.formerChildren) s.formerChildren = s.formerChildren.filter((id) => id !== sid);
   const card = ensureChatContainer(s, sid, s.children[sid].brief.slice(0, 120));
   s.notes[sid] = 'handover';
   queueWhatItAsks(s, sid, now);

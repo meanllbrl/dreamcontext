@@ -15,7 +15,7 @@ import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receip
 import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
-import { ownerCardLiveEdge, setCutChildResumer } from '../../lib/super/inbox.js';
+import { ownerCardLiveEdge, setBootChildReopener, setCutChildResumer } from '../../lib/super/inbox.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
 import { crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
@@ -87,7 +87,7 @@ import { resolveConfigDir } from '../../lib/claude-accounts.js';
 import { childDefaultEffort } from '../../lib/model-facts.js';
 import { JOB_EFFORTS as EFFORTS, JOB_MODES as MODES, firstLine, oneLine, parseJob, promptHash, type Job } from '../../lib/super/jobs.js';
 import { checkMigrationDue, clearMigrationStarting, isMigrationStarting, migrationChildBrief, migrationChildPrompt, noteMigrationStarting, openMigrationWork, readDueMigrations } from '../../lib/super/migration-event.js';
-import { adoptChat, adoptableChats, disableSuper, enableSuper } from '../../lib/super/handover.js';
+import { adoptChat, adoptableChats, disableSuper, enableSuper, ownFormerChild, reclaimFormerChild } from '../../lib/super/handover.js';
 import { findLiveChat, holdChatEnding, stopLiveChat } from './agent-chat-live.js';
 import { stageMediaFrame } from '../../lib/super/phone-mirror.js';
 import { imageAspects, setAspect } from '../../lib/super/image-aspect.js';
@@ -4078,6 +4078,15 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   resume: async (c, b, res) => {
     if (!requireHandedOver(c, res)) return;
     if (!requireMemberReady(c, res)) return;
+    // A child of its own the record pruned into history (a hand-over while a relaunch had cut it):
+    // back first, still its own (never the owner's): a running one as a running child, a stopped one
+    // as an ended child the usual resume reopens (field 2026-12-08).
+    const asked = str(b.child);
+    if (asked && SESSION_ID_RE.test(asked) && ownFormerChild(c.state, asked)) {
+      const running = isLiveChat(asked);
+      if (running && phoneHeld(asked)) { refusePhoneHeld(res); return; }
+      c.state = await writeSuper(c.who.contextRoot, c.superId, (s) => { reclaimFormerChild(s, asked, running); });
+    }
     const child = childArg(c, b, res);
     if (!child) return;
     if (b.full === true) {
@@ -4333,8 +4342,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       refuse(res, 404, 'unknown_chat', 'not an open chat of this project (an Assistant, a Super Agent or a closed chat is never adopted)');
       return;
     }
+    // A child this Super started that was pruned into its history (never the owner's adopted
+    // chat): its own, taken back without his word (field 2026-12-08).
+    const own = ownFormerChild(c.state, sid);
     // Not a running child of yours: a chat you never started, or an ended child he reopened.
-    if (b.force !== true) {
+    if (b.force !== true && !own) {
       refuse(res, 409, 'owners_chat', 'that is the owner\'s own chat; adopt it only when he asks, with --force');
       return;
     }
@@ -4344,12 +4356,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let container: string | null = null;
     const after = await writeSuper(root, c.superId, (s) => {
       if (phoneHeld(sid)) throw new PhoneHeldError(sid);
-      container = adoptChat(s, sid, brief);
+      container = adoptChat(s, sid, brief, Date.now(), own);
     });
     void pumpSuper(root, c.superId);
     // Its live edge now (K6): its crew handle has been up since its spawn, so what is held goes in.
     void ownerCardLiveEdge(sid).catch(() => undefined);
-    ok(res, { child: sid, adopted: true, ...cardOutcome(container, sid, after) });
+    ok(res, { child: sid, adopted: true, ...(own ? { own: true } : {}), ...cardOutcome(container, sid, after) });
   },
 
   'team-amend': async (c, b, res) => {
@@ -6409,6 +6421,7 @@ async function reopenRecordedChild(key: string, child: string, opts: { members: 
   }
 }
 setCutChildResumer(resumeCutChild);
+setBootChildReopener(resumeChildAtReset);
 
 /**
  * POST /api/super/browser (super-sag-panel C6, G1): the owner drives the Super panel's browser.

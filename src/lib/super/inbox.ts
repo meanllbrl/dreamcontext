@@ -5990,6 +5990,10 @@ async function addGone(root: string, sid: string, seenExit = false): Promise<voi
     // Already reported gone (and not started since): nothing new to say (field 2026-10-21).
     // A child that never started has said why; `gone` would only erase that.
     if (ch.row === 'gone') return;
+    // The server's own stop cut it mid-job (field 2026-12-08: eight children read gone at a
+    // relaunch, and the next boot's cut pass skipped every gone row): no gone, its row stays, and
+    // the next boot reopens it (resumeCutChildren).
+    if (serverStopping && ch.endedAt === undefined && (ch.row === 'working' || ch.row === 'asking')) return;
     // Its process ended while its own background work ran (owner 2026-11-23): the job is not over
     // and nothing of it is a result. The server reopens it as a relaunch does (`restarted`, said
     // without a word to the owner), with a turn that says the work stopped. Once: a child cut again
@@ -6515,7 +6519,42 @@ async function resumeCutChildren(key: string, s: SuperState, parked?: (sessionId
     console.warn(`[super] ${key}: the children the restart cut off were not marked resuming: ${(err as Error).message}`);
   }
   if (added) void pumpSuper(rootOf(key), idOf(key));
+  // The window brings a tab back only when it is open: the server reopens every cut child it did
+  // not bring back (headless with no window), so each one goes on by itself (field 2026-12-08: of
+  // eight cut children only the one whose tab came back went on; the rest went gone at the grace).
+  reopenCutAtBoot(key, cut);
   return s;
+}
+
+/** The server's own reopen of a child (routes/super.ts registers `resumeChildAtReset`: the same
+ *  checks and start as `super resume`, headless when no window is open). */
+export type BootChildReopener = (key: string, sid: string) => Promise<'ok' | 'retry' | 'drop'>;
+let bootReopener: BootChildReopener | null = null;
+export function setBootChildReopener(fn: BootChildReopener | null): void { bootReopener = fn; }
+/** How long the window gets to bring a cut child's tab back before the server opens it. */
+export const BOOT_REOPEN_WAIT_MS = 45_000;
+/** A reopen that could not start yet (the live cap, a busy worktree) is tried again this often,
+ *  inside the cut grace (READOPT_RESUME_GRACE_MS), never after it. */
+export const BOOT_REOPEN_EVERY_MS = 60_000;
+
+function reopenCutAtBoot(key: string, sids: readonly string[], since = Date.now(), wait = BOOT_REOPEN_WAIT_MS): void {
+  if (!sids.length) return;
+  const t = setTimeout(() => {
+    // Read when it fires: the route that registers it may load after the inbox boots.
+    if (!bootReopener) return;
+    void (async () => {
+      const again: string[] = [];
+      // One at a time: each start reads the live cap the one before it took a seat of.
+      for (const sid of sids) {
+        if (isLive(getChat(sid))) continue;
+        let r: 'ok' | 'retry' | 'drop' = 'retry';
+        try { r = await bootReopener!(key, sid); } catch { r = 'retry'; }
+        if (r === 'retry') again.push(sid);
+      }
+      if (again.length && Date.now() - since + BOOT_REOPEN_EVERY_MS < READOPT_RESUME_GRACE_MS) reopenCutAtBoot(key, again, since, BOOT_REOPEN_EVERY_MS);
+    })();
+  }, wait);
+  t.unref?.();
 }
 
 /** At boot, each member Super of a vault (plan-r10 1): its head and sweep, and a request whose
@@ -6586,6 +6625,7 @@ export function _resetSuperInbox(): void {
   cutReopened.clear();
   endingNoted.clear();
   cutResumer = null;
+  bootReopener = null;
   carried.clear();
   turnsEnded.clear();
   openBatch.clear();

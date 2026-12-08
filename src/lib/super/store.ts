@@ -423,6 +423,17 @@ export function holdsIdentity(c: Pick<SuperChild, 'worktree' | 'branch'>): boole
 }
 
 /**
+ * A child the Super started whose job is not over: never ended, never reported done. Its process
+ * may be down (a relaunch cut it, `resuming` brings it back), yet it is still the Super's child and
+ * `super resume` reaches it; a hand-over never prunes it into `formerChildren` (field 2026-12-08:
+ * a worktree-less plan child cut at a relaunch was pruned by the hand-over a second later).
+ */
+export function unfinishedOwnChild(c: Pick<SuperChild, 'adopted' | 'endedAt' | 'row' | 'resuming'>): boolean {
+  // A record with no row at all (an old one) proves no job in flight; one being resumed does.
+  return !c.adopted && c.endedAt === undefined && c.row !== 'done' && (c.row !== undefined || c.resuming !== undefined);
+}
+
+/**
  * K9: hand `from`'s work identity to `to` (a successor). Only when `to` has no branch of its own:
  * a successor with its own worktree keeps it. The branch, its repo, the branch the worktree was
  * last on, where it moved, and the worktree when there is one, travel together; a worktree-less

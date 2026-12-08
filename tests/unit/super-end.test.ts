@@ -423,6 +423,42 @@ describe('super adopt', () => {
     expect((await verb('adopt', { chat: 'free', force: true })).json.result).toMatchObject({ already: true });
   });
 
+  it('a child of its own pruned into formerChildren is taken back without --force; the owner\'s former chat still needs it (field 2026-12-08)', async () => {
+    makeVault({ formerChildren: ['mine', 'his'], formerAdopted: ['his'] });
+    registerChat({ sessionId: 'mine', conversationId: null, vault: 'acme', mode: 'basic' });
+    registerChat({ sessionId: 'his', conversationId: null, vault: 'acme', mode: 'basic' });
+    const back = await verb('adopt', { chat: 'mine' });
+    expect(back.status).toBe(200);
+    expect(back.json.result).toMatchObject({ child: 'mine', adopted: true, own: true });
+    const s = await readSuperState(root);
+    expect(s.children.mine).toMatchObject({ adopted: false });
+    expect(s.formerChildren ?? []).not.toContain('mine');
+    expect((await verb('adopt', { chat: 'his' })).json.error).toBe('owners_chat');
+  });
+
+  it('`super resume` reaches a child of its own pruned into formerChildren (never unknown_child), not the owner\'s', async () => {
+    makeVault({ formerChildren: ['mine', 'his'], formerAdopted: ['his'] });
+    const r = await verb('resume', { child: 'mine' });
+    expect(r.json.error).not.toBe('unknown_child');
+    const s = await readSuperState(root);
+    expect(s.children.mine).toMatchObject({ adopted: false });
+    expect(s.formerChildren ?? []).not.toContain('mine');
+    expect((await verb('resume', { child: 'his' })).json.error).toBe('unknown_child');
+  });
+
+  it('`super resume` of a running own former child makes it a running child again, still its own (end review r1)', async () => {
+    makeVault({ formerChildren: ['mine'] });
+    registerChat({ sessionId: 'mine', conversationId: null, vault: 'acme', mode: 'basic' });
+    const r = await verb('resume', { child: 'mine' });
+    expect(r.json.error).not.toBe('adopted');
+    const s = await readSuperState(root);
+    expect(s.children.mine).toMatchObject({ adopted: false });
+    expect(s.children.mine.endedAt).toBeUndefined();
+    expect(s.containers.some((k) => k.ref === 'mine')).toBe(true);
+    // Already a running child of its own: adopt just reports it, no --force anywhere.
+    expect((await verb('adopt', { chat: 'mine' })).json.result).toMatchObject({ already: true });
+  });
+
   it('a chat already asking brings its question into the queue, as at hand-over', async () => {
     makeVault();
     const h = registerChat({ sessionId: 'asker', conversationId: null, vault: 'acme', mode: 'basic' });
