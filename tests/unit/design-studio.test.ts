@@ -26,13 +26,14 @@ describe('where the tab is', () => {
     OVERVIEW, { kind: 'overview', tab: 'screens' }, { kind: 'overview', tab: 'components' }, { kind: 'flow', flow: 'takvim' },
     { kind: 'screen', flow: 'takvim', key: 'ders-ekle' }, { kind: 'proto', flow: 'takvim', key: 'hafta:gun' },
     { kind: 'component', name: 'button' }, { kind: 'theme' }, { kind: 'archive', slug: 'eski' },
+    { kind: 'library', filter: 'all' }, { kind: 'library', filter: 'image' }, { kind: 'library', filter: 'video' }, { kind: 'library', filter: 'screen' }, { kind: 'asset', slug: 'notch-tanitimi' },
   ];
   it('every view survives its focus id', () => {
     for (const v of views) expect(parseViewId(viewId(v))).toEqual(v);
   });
   it('an old board slug opens that flow; junk is the overview', () => {
     expect(parseViewId('takvim')).toEqual({ kind: 'flow', flow: 'takvim' });
-    for (const bad of ['screen:Takvim/x', 'proto:a', '../x', 'component:A B', 'theme:x']) expect(parseViewId(bad)).toEqual(OVERVIEW);
+    for (const bad of ['screen:Takvim/x', 'proto:a', '../x', 'component:A B', 'theme:x', 'library:gif', 'asset:A B']) expect(parseViewId(bad)).toEqual(OVERVIEW);
   });
   it('Studio sits between Whiteboard and Apps and uses the project sidebar', () => {
     expect(TAB_PAGES.indexOf('design')).toBe(TAB_PAGES.indexOf('whiteboards') + 1);

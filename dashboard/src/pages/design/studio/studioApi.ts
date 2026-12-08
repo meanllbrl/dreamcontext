@@ -1,0 +1,214 @@
+/**
+ * Studio's reads and the owner's writes (plan studio-video C7, C8): the Library, one asset, its
+ * cost cards. The server sends each state's words and buttons (C8); this file only carries them.
+ * Every write is the owner's own click: `api.ownerPost` (owner key), refused 403 for anything else.
+ */
+import { useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useApi, useVault } from '../../../context/VaultContext';
+
+export type LibraryKind = 'all' | 'screen' | 'image' | 'video';
+export type AssetKind = 'image' | 'video';
+
+export interface ViewButton {
+  action: 'new' | 'add-existing' | 'render' | 'ask-claude' | 'copy-fix' | 'clear-search' | 'open-generate' | 'set-key' | 'retry';
+  label: string;
+  primary?: boolean;
+}
+export interface ViewCopy { state: string; title: string; body: string; buttons: ViewButton[] }
+
+export interface LibraryItem {
+  kind: 'screen' | 'image' | 'video';
+  slug: string;
+  screen?: { flow: string; key: string };
+  title: string;
+  thumb: string | null;
+  when: string;
+  openComments: number;
+  version: number | null;
+  problem?: string;
+}
+
+export interface LibraryState {
+  view: 'empty' | 'empty-kind' | 'results' | 'no-results';
+  copy: ViewCopy;
+  query: string;
+  kind: LibraryKind;
+  counts: { all: number; screen: number; image: number; video: number };
+  groups: { label: string; items: LibraryItem[] }[];
+  phone: string | null;
+}
+
+export interface Region { x: number; y: number; w: number; h: number }
+
+export interface VersionRow {
+  n: number;
+  state: string;
+  at: string;
+  from?: string;
+  by?: 'owner' | 'agent';
+  render?: 'preview' | 'export';
+  file?: string;
+  prompt?: string;
+  model?: string;
+  usd?: number;
+  comment?: string;
+  region?: Region;
+  size?: [number, number];
+  durationMs?: number;
+  url: string;
+  poster: string | null;
+}
+
+export interface Layer {
+  id: string;
+  kind: 'video' | 'image' | 'text' | 'audio';
+  name: string;
+  from: number;
+  dur: number;
+  src?: string;
+  trim?: number;
+  text?: string;
+  volume?: number;
+  muted?: boolean;
+  hidden?: boolean;
+  gen?: string;
+  role?: string;
+}
+export interface Timeline {
+  version: 1;
+  drives: boolean;
+  unmappedAudio?: boolean;
+  fps: number;
+  size: [number, number];
+  durationInFrames: number;
+  layers: Layer[];
+}
+export interface LayerState {
+  view: 'no-map' | 'read-only' | 'writable' | 'map-problem';
+  copy: ViewCopy;
+  timeline?: Timeline;
+  audio?: Record<string, string>;
+}
+
+export interface RenderJob { n: number; kind: 'preview' | 'export'; progress: number; state: 'running' | 'failed' | 'done'; error?: string }
+
+export interface AssetState {
+  slug: string;
+  title: string;
+  kind: AssetKind;
+  view: 'problem' | 'no-version' | 'rendering' | 'failed' | 'ready';
+  copy: ViewCopy;
+  asset: { kind?: AssetKind; home?: 'local' | 'repo'; size?: [number, number]; tags?: string[]; problem?: string; fix?: string };
+  project?: { path: string; composition: string };
+  versions: VersionRow[];
+  failed: { n: number; error?: string }[];
+  job: RenderJob | null;
+  canRender: boolean;
+  openComments: number;
+  layers: LayerState | null;
+  phone: string | null;
+}
+
+export interface ModelRow {
+  id: string;
+  kind: string;
+  label: string;
+  output: string;
+  params: Record<string, unknown>;
+  refsMin?: number;
+  refsMax?: number;
+  note: string | null;
+}
+
+export interface Card {
+  id: string;
+  state: 'proposed' | 'running' | 'done' | 'failed' | 'dismissed';
+  by: 'owner' | 'agent';
+  target: 'new-version' | 'new-asset' | 'layer';
+  layer?: string;
+  model: { id: string; label: string; kind: string };
+  params: Record<string, string | number>;
+  prompt: string;
+  refs: { ref: string; url: string }[];
+  region?: Region;
+  comment?: string;
+  price: { unit: number; qty: number; qtyLabel: string; unitLabel?: string; total: number; worst: number; asOf: string; cheaper: { id: string; label: string; total: number } | null };
+  uploads: string;
+  uploadCount: number;
+  shown: string;
+  result?: { file: string; version?: number; asset?: string; layer?: string };
+  error?: string;
+  invalid?: string;
+}
+
+export interface GenState {
+  view: 'no-key' | 'idle' | 'proposed' | 'running' | 'done' | 'failed';
+  copy: ViewCopy;
+  cards: Card[];
+  hasKey: boolean;
+  assetSpent: number;
+  pricesAsOf: string;
+  models: ModelRow[];
+  phone: string | null;
+}
+
+/** A server media URL with this window's project on it: an `<img>`/`<video>` sends no headers. */
+export function mediaUrl(vault: string | null | undefined, url: string): string {
+  if (!vault) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}vault=${encodeURIComponent(vault)}`;
+}
+
+export const studioKey = (vault: string | null) => ['studio', vault ?? ''] as const;
+
+export function useLibrary(q: string, kind: LibraryKind) {
+  const api = useApi();
+  const { vault } = useVault();
+  return useQuery({
+    queryKey: [...studioKey(vault), 'library', q, kind],
+    queryFn: () => api.get<LibraryState>(`/studio/library?q=${encodeURIComponent(q)}&kind=${kind}`),
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useAsset(slug: string) {
+  const api = useApi();
+  const { vault } = useVault();
+  return useQuery({
+    queryKey: [...studioKey(vault), 'asset', slug],
+    queryFn: () => api.get<AssetState>(`/studio/assets/${encodeURIComponent(slug)}`),
+    // A render in progress: its progress line moves, and the new version opens when it is done.
+    // A version Claude adds (a render from the CLI, a fix) shows up without a reload.
+    refetchInterval: (q) => (q.state.data?.view === 'rendering' ? 1500 : 5000),
+  });
+}
+
+export function useGen(slug: string, enabled: boolean) {
+  const api = useApi();
+  const { vault } = useVault();
+  return useQuery({
+    queryKey: [...studioKey(vault), 'gen', slug],
+    queryFn: () => api.get<GenState>(`/studio/gen?asset=${encodeURIComponent(slug)}`),
+    enabled,
+    refetchInterval: (q) => (q.state.data?.cards.some((c) => c.state === 'running') ? 2000 : false),
+  });
+}
+
+/** Re-read every Studio answer of this project (after a write: a version, a card, a layer). */
+export function useStudioRefresh() {
+  const qc = useQueryClient();
+  const { vault } = useVault();
+  return useCallback(() => qc.invalidateQueries({ queryKey: studioKey(vault) }), [qc, vault]);
+}
+
+/** The open asset's name, for the head's path (the same cache the asset page reads). */
+export function useAssetTitle(slug: string | null): string | null {
+  const api = useApi();
+  const { vault } = useVault();
+  const q = useQuery({
+    queryKey: [...studioKey(vault), 'asset', slug ?? ''],
+    queryFn: () => api.get<AssetState>(`/studio/assets/${encodeURIComponent(slug ?? '')}`),
+    enabled: !!slug,
+  });
+  return slug ? q.data?.title ?? null : null;
+}

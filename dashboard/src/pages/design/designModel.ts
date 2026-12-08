@@ -40,7 +40,14 @@ export type DesignView =
   | { kind: 'proto'; flow: string; key: string }
   | { kind: 'component'; name: string }
   | { kind: 'theme' }
-  | { kind: 'archive'; slug: string };
+  | { kind: 'archive'; slug: string }
+  /** Studio's Library (plan studio-video C1): every screen, image and video; Images and Videos are its chips. */
+  | { kind: 'library'; filter: LibraryFilter }
+  /** One Studio image or video. */
+  | { kind: 'asset'; slug: string };
+
+export type LibraryFilter = 'all' | 'screen' | 'image' | 'video';
+const LIBRARY_FILTERS: readonly LibraryFilter[] = ['all', 'screen', 'image', 'video'];
 
 export const OVERVIEW: DesignView = { kind: 'overview', tab: 'flows' };
 
@@ -54,6 +61,8 @@ export function viewId(v: DesignView): string {
     case 'component': return `component:${v.name}`;
     case 'theme': return 'theme';
     case 'archive': return `archive:${v.slug}`;
+    case 'library': return v.filter === 'all' ? 'library' : `library:${v.filter}`;
+    case 'asset': return `asset:${v.slug}`;
   }
 }
 
@@ -81,6 +90,8 @@ export function parseViewId(id: string | null | undefined): DesignView {
   if (head === 'component' && KEY.test(rest)) return { kind: 'component', name: rest };
   if (head === 'theme' && !rest) return { kind: 'theme' };
   if (head === 'archive' && SLUG.test(rest)) return { kind: 'archive', slug: rest };
+  if (head === 'library' && (at < 0 || (LIBRARY_FILTERS as readonly string[]).includes(rest))) return { kind: 'library', filter: (at < 0 ? 'all' : rest) as LibraryFilter };
+  if (head === 'asset' && SLUG.test(rest)) return { kind: 'asset', slug: rest };
   if (at < 0 && SLUG.test(v)) return { kind: 'flow', flow: v };
   return OVERVIEW;
 }

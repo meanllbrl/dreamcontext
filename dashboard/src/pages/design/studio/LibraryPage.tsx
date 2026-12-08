@@ -1,0 +1,133 @@
+/**
+ * Studio's Library (plan studio-video C1, C8, criteria 1, 2, 5): one search over every screen,
+ * image and video, kind chips (All · Screens · Images · Videos; the tree's Images and Videos open
+ * it with their chip on), a thumbnail grid grouped by date. Empty, empty-kind and no-results are
+ * the server's words and buttons; New and Add existing open the ask box.
+ */
+import { useEffect, useState } from 'react';
+import { useVault } from '../../../context/VaultContext';
+import { useI18n } from '../../../context/I18nContext';
+import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
+import { fmt, type DesignView, type LibraryFilter } from '../designModel';
+import { mediaUrl, useLibrary, type LibraryItem, type ViewButton, type ViewCopy } from './studioApi';
+import { StudioAsk, type AskIntent } from './StudioAsk';
+
+const FILTERS: LibraryFilter[] = ['all', 'screen', 'image', 'video'];
+
+export function SearchGlyph() {
+  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>;
+}
+export function FilmGlyph() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden><path d="M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4" /></svg>;
+}
+export function ImageGlyph() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9.5h.01" /></svg>;
+}
+function ScreenGlyph() {
+  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6" /><path d="M7 12h2" /></svg>;
+}
+
+/** A state's words and buttons, as the server sent them (C8). */
+export function StateBlock({ copy, onAction, disabled, testId }: { copy: ViewCopy; onAction: (b: ViewButton) => void; disabled?: string | null; testId?: string }) {
+  return (
+    <div className="std-state" data-state={copy.state} data-testid={testId ?? `std-state-${copy.state}`}>
+      {copy.title && <h2>{copy.title}</h2>}
+      {copy.body && <p>{copy.body}</p>}
+      {copy.buttons.length > 0 && (
+        <div className="std-state-btns">
+          {copy.buttons.map((b) => (
+            <button key={b.action} type="button" className={`dsn-btn${b.primary ? ' dsn-btn--primary' : ''}`} disabled={!!disabled} title={disabled ?? undefined} onClick={() => onAction(b)} data-testid={`std-btn-${b.action}`}>{b.label}</button>
+          ))}
+        </div>
+      )}
+      {disabled && <p className="dsn-hint">{disabled}</p>}
+    </div>
+  );
+}
+
+export function LibraryPage({ filter, go }: { filter: LibraryFilter; go: (v: DesignView) => void }) {
+  const { t } = useI18n();
+  const { vault } = useVault();
+  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [asking, setAsking] = useState<AskIntent | null>(null);
+  // Search as he types, read once he pauses.
+  useEffect(() => { const id = window.setTimeout(() => setQuery(q.trim()), 220); return () => window.clearTimeout(id); }, [q]);
+  const lib = useLibrary(query, filter);
+  const data = lib.data;
+  const askKind = filter === 'image' || filter === 'video' ? filter : null;
+  const onAction = (b: ViewButton) => {
+    if (b.action === 'new') setAsking('new');
+    else if (b.action === 'add-existing') setAsking('add-existing');
+    else if (b.action === 'clear-search') { setQ(''); setQuery(''); }
+  };
+  const open = (it: LibraryItem) => {
+    if (it.kind === 'screen' && it.screen) go({ kind: 'screen', flow: it.screen.flow, key: it.screen.key });
+    else go({ kind: 'asset', slug: it.slug });
+  };
+  return (
+    <div className="std-lib" data-testid="std-library">
+      <div className="std-lib-top">
+        <label className="std-search">
+          <SearchGlyph />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('std.searchPlaceholder')} aria-label={t('std.search')} data-testid="std-search"
+            onKeyDown={(e) => { if (e.key === 'Escape') { setQ(''); setQuery(''); } }} />
+          {q && <button type="button" className="std-search-clear" onClick={() => { setQ(''); setQuery(''); }} aria-label={t('std.clearSearch')}>×</button>}
+        </label>
+        <div className="dsn-seg" role="tablist" aria-label={t('std.kind')}>
+          {FILTERS.map((f) => (
+            <button key={f} type="button" role="tab" className="dsn-seg-btn" aria-selected={filter === f} onClick={() => go({ kind: 'library', filter: f })} data-testid={`std-chip-${f}`}>
+              {t(`std.filter.${f}`)}{data ? <span className="dsn-seg-n"> {data.counts[f]}</span> : null}
+            </button>
+          ))}
+        </div>
+        {!data?.phone && <div className="std-lib-actions">
+          <button type="button" className="dsn-btn" onClick={() => setAsking('add-existing')} data-testid="std-add-existing">{t('std.addExisting')}</button>
+          <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => setAsking('new')} data-testid="std-new">{t('std.new')}</button>
+        </div>}
+      </div>
+      {asking && !data?.phone && <StudioAsk key={`${asking}:${askKind ?? ''}`} intent={asking} kind={askKind} onClose={() => setAsking(null)} />}
+      {!data ? (lib.isError ? <p className="dsn-error" role="alert">{(lib.error as Error).message}</p> : <LoadingSkeleton shape="list" label={t('studio.loading')} />)
+        : data.view !== 'results' ? <StateBlock copy={data.copy} onAction={onAction} disabled={data.phone && data.view !== 'no-results' ? data.phone : null} />
+        : data.groups.map((g) => (
+          <section key={g.label} className="dsn-group">
+            <h3>{g.label} <span className="dsn-meta">{g.items.length}</span></h3>
+            <div className="std-grid">
+              {g.items.map((it) => <AssetTile key={`${it.kind}:${it.slug}:${it.screen?.key ?? ''}`} it={it} vault={vault ?? null} onOpen={() => open(it)} />)}
+            </div>
+          </section>
+        ))}
+    </div>
+  );
+}
+
+function AssetTile({ it, vault, onOpen }: { it: LibraryItem; vault: string | null; onOpen: () => void }) {
+  const { t } = useI18n();
+  const [broken, setBroken] = useState(false);
+  const prefix = it.kind === 'video' ? 'r' : 'v';
+  return (
+    <button type="button" className="dsn-tile std-tile" onClick={onOpen} data-kind={it.kind} data-testid={`std-tile-${it.slug}`} title={it.problem ?? undefined}>
+      <div className="std-thumb">
+        {it.thumb && !broken
+          ? <img src={mediaUrl(vault, it.thumb)} alt="" loading="lazy" onError={() => setBroken(true)} />
+          : <span className="std-thumb-icon">{it.kind === 'video' ? <FilmGlyph /> : it.kind === 'image' ? <ImageGlyph /> : <ScreenGlyph />}</span>}
+        <span className="std-kind">{it.kind === 'video' ? <FilmGlyph /> : it.kind === 'image' ? <ImageGlyph /> : <ScreenGlyph />}{t(`std.kind.${it.kind}`)}</span>
+      </div>
+      {it.openComments > 0 && <span className="dsn-badge">{it.openComments}</span>}
+      <span className="dsn-tile-title">{it.title}</span>
+      <span className="dsn-tile-sub">{it.problem ? t('std.needsFix') : it.version ? `${prefix}${it.version} · ${whenLabel(it.when, t)}` : whenLabel(it.when, t)}</span>
+    </button>
+  );
+}
+
+/** "just now", "5 min ago", "today 14:20", "3 Dec". */
+export function whenLabel(iso: string, t: (k: string) => string, now = Date.now()): string {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return '';
+  const min = Math.round((now - at) / 60000);
+  if (min < 1) return t('std.justNow');
+  if (min < 60) return fmt(t('std.minAgo'), { n: min });
+  const d = new Date(at);
+  if (new Date(now).toDateString() === d.toDateString()) return fmt(t('std.today'), { time: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}

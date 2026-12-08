@@ -1,0 +1,432 @@
+/**
+ * One Studio image or video (plan studio-video C2, C3, C8; criteria 8-11, 21): the version in the
+ * middle, the version strip below, the comments on the right. C (or Comment) starts a comment: a
+ * click leaves a point, a drag a region, both on the version shown and, on a video, at its second.
+ * A video plays its last render with sound; Space, ← → (a frame), Shift+← → (a second), the range
+ * scrubs, the numbered marks seek. "Send N open comments to Claude" hands them over in one message.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { useApi, useVault } from '../../../context/VaultContext';
+import { useI18n } from '../../../context/I18nContext';
+import { useBoardComments, noteCommentsRev, type BoardComment } from '../../../hooks/useBoardComments';
+import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
+import { sendFromPageAwait } from '../../../lib/superPageBridge';
+import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
+import { useBox } from '../ScreenStage';
+import { fmt, type DesignView } from '../designModel';
+import {
+  dragRegion, fitSize, onFrame, regionOf, seekTarget, stepTime, timeLabel, timeMarks, toStage, toVersionPx, DEFAULT_FPS, type Box, type Size,
+} from './assetComments';
+import { mediaUrl, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
+import { StateBlock, whenLabel } from './LibraryPage';
+import { askAboutAsset } from './StudioAsk';
+import { GeneratePanel } from './GeneratePanel';
+import { LayersView } from './LayersView';
+import { LiveMix, type MixState } from './liveMix';
+
+interface Draft { at: { x: number; y: number }; box: Box | null; pt: { x: number; y: number }; t?: number; text: string; busy: boolean; error: string | null }
+
+const versionName = (a: Pick<AssetState, 'kind'>, v: Pick<VersionRow, 'n' | 'file'>): string => {
+  const p = /^([a-z]+)\d/.exec(v.file ?? '')?.[1] ?? (a.kind === 'video' ? 'r' : 'v');
+  return `${p}${v.n}`;
+};
+
+function CommentGlyph() {
+  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" /></svg>;
+}
+function SendGlyph() {
+  return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>;
+}
+
+const typing = (el: EventTarget | null): boolean => {
+  const n = el as HTMLElement | null;
+  return !!n && (n.tagName === 'INPUT' || n.tagName === 'TEXTAREA' || n.tagName === 'SELECT' || n.isContentEditable);
+};
+
+export function AssetPage({ slug, go, barSlot, narrow }: { slug: string; go: (v: DesignView) => void; barSlot: HTMLElement | null; narrow: boolean }) {
+  const asset = useAsset(slug);
+  const { t } = useI18n();
+  const a = asset.data;
+  if (!a) {
+    return asset.isError
+      ? <div className="std-state" data-testid="std-asset-missing"><h2>{t('std.assetGone')}</h2><p>{(asset.error as Error).message}</p><button type="button" className="dsn-btn" onClick={() => go({ kind: 'library', filter: 'all' })}>{t('std.backToLibrary')}</button></div>
+      : <LoadingSkeleton shape="canvas" label={t('studio.loading')} />;
+  }
+  return <AssetBody key={slug} a={a} barSlot={barSlot} narrow={narrow} />;
+}
+
+function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement | null; narrow: boolean }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const { vault, bus } = useVault();
+  const { t } = useI18n();
+  const refresh = useStudioRefresh();
+  const slug = a.slug;
+  const comments = useBoardComments(slug);
+  const [shownN, setShownN] = useState<number | null>(null);
+  const latest = a.versions[a.versions.length - 1] ?? null;
+  const shown = a.versions.find((v) => v.n === shownN) ?? latest;
+  const [mode, setMode] = useState<'watch' | 'layers'>('watch');
+  const [side, setSide] = useState<'comments' | 'generate'>('comments');
+  const [commenting, setCommenting] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'open' | 'resolved'>('open');
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [layer, setLayer] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  // The video clock, read from the element.
+  const video = useRef<HTMLVideoElement | null>(null);
+  const [now, setNow] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [natural, setNatural] = useState<Size | null>(null);
+  const fps = a.layers?.timeline?.fps ?? DEFAULT_FPS;
+  const [mix, setMix] = useState<MixState>({ muted: new Set(), solo: new Set() });
+  const mixer = useRef<LiveMix | null>(null);
+
+  // A new version arrives (a render finished, Claude added one): the newest shows unless he picked one.
+  const lastN = latest?.n ?? null;
+  const seen = useRef(lastN);
+  useEffect(() => { if (lastN !== seen.current) { seen.current = lastN; setShownN(null); } }, [lastN]);
+
+  // Agent replies, another window: the comments follow the board's rev.
+  useEffect(() => {
+    let live = true;
+    const id = window.setInterval(() => {
+      void api.get<{ commentsRev?: string }>(`/whiteboards/${encodeURIComponent(slug)}/rev`).then((r) => { if (live) noteCommentsRev(qc, slug, r.commentsRev); }).catch(() => {});
+    }, 3000);
+    return () => { live = false; window.clearInterval(id); };
+  }, [api, qc, slug]);
+
+  const open = comments.comments.filter((c) => !c.resolvedAt);
+  const resolved = comments.comments.filter((c) => !!c.resolvedAt);
+  const numberOf = useMemo(() => new Map(open.map((c, i) => [c.id, i + 1])), [open]);
+  const own: Size | null = shown?.size ? { w: shown.size[0], h: shown.size[1] } : natural;
+  const sizeOf = useCallback((n: number | undefined): Size | undefined => {
+    const v = a.versions.find((x) => x.n === n);
+    return v?.size ? { w: v.size[0], h: v.size[1] } : undefined;
+  }, [a.versions]);
+
+  // The stage: the version fitted into what is left of the pane.
+  const [stageRef, stageBox] = useBox<HTMLDivElement>();
+  const reserve = a.kind === 'video' ? 64 : 0;
+  const drawn: Size = own ? fitSize(own, { w: Math.max(0, stageBox.w - 32), h: Math.max(0, stageBox.h - 24 - reserve) }) : { w: 0, h: 0 };
+
+  // Live mix: built for the video and its audio layers, torn down when it goes.
+  useEffect(() => {
+    const v = video.current;
+    const tl = a.layers?.timeline;
+    if (!v || !tl) return undefined;
+    const m = new LiveMix(v, tl.layers, a.layers?.audio ?? {}, tl.fps);
+    mixer.current = m;
+    return () => { m.stop(); mixer.current = null; };
+  }, [a.layers, shown?.n]);
+  useEffect(() => { mixer.current?.set(mix); }, [mix]);
+
+  const seek = useCallback((sec: number, pause = true) => {
+    const v = video.current;
+    if (!v) return;
+    if (pause) v.pause();
+    v.currentTime = Math.min(Math.max(0, sec), v.duration || sec);
+    setNow(v.currentTime);
+  }, []);
+  const toggle = useCallback(() => {
+    const v = video.current;
+    if (!v) return;
+    if (v.paused) { setDraft(null); void v.play().catch(() => undefined); } else v.pause();
+  }, []);
+
+  const startComment = useCallback((on: boolean) => {
+    setCommenting(on);
+    if (!on) setDraft(null);
+    else { video.current?.pause(); setSide('comments'); }
+  }, []);
+
+  // Keys: Space plays, ← → a frame, Shift a second, C comments, Esc steps back.
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') { if (draft) setDraft(null); else if (commenting) setCommenting(false); return; }
+      if (e.key === 'c' || e.key === 'C') { e.preventDefault(); startComment(!commenting); return; }
+      if (a.kind !== 'video' || !video.current) return;
+      if (e.key === ' ') { e.preventDefault(); toggle(); return; }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const v = video.current;
+        seek(stepTime(v.currentTime, e.key === 'ArrowLeft' ? -1 : 1, { shift: e.shiftKey, fps, duration: v.duration || duration }));
+      }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [a.kind, commenting, draft, duration, fps, seek, startComment, toggle]);
+
+  // Drawing a comment: pointer down, a drag is a region, a click is a point.
+  const dragFrom = useRef<{ x: number; y: number } | null>(null);
+  const [dragBox, setDragBox] = useState<Box | null>(null);
+  const local = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const onDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!commenting || !own || draft?.busy) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragFrom.current = local(e);
+    setDragBox(null);
+  };
+  const onMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const from = dragFrom.current;
+    if (!from) return;
+    const p = local(e);
+    setDragBox({ x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x), h: Math.abs(p.y - from.y) });
+  };
+  const onUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const from = dragFrom.current;
+    dragFrom.current = null;
+    setDragBox(null);
+    if (!from || !own) return;
+    const to = local(e);
+    const box = dragRegion(from, to, drawn, own);
+    const pt = box ? { x: box.x, y: box.y } : toVersionPx(from, drawn, own);
+    const at = box ? { x: Math.max(from.x, to.x), y: Math.max(from.y, to.y) } : from;
+    setDraft((d) => ({ at, box, pt, t: a.kind === 'video' ? (video.current?.currentTime ?? now) : undefined, text: d?.text ?? '', busy: false, error: null }));
+  };
+
+  const leave = async () => {
+    const d = draft;
+    if (!d || d.busy || !shown) return;
+    const text = d.text.trim();
+    if (!text) { setDraft(null); return; }
+    setDraft({ ...d, busy: true, error: null });
+    try {
+      const c = await comments.add({
+        text, x: d.pt.x, y: d.pt.y, version: shown.n,
+        ...(d.box ? { w: d.box.w, h: d.box.h } : {}),
+        ...(typeof d.t === 'number' ? { t: Math.round(d.t * 1000) / 1000 } : {}),
+        ...(layer ? { layer } : {}),
+      });
+      setDraft(null);
+      if (c) { setFocusId(c.id); setFilter('open'); setSheetOpen(true); }
+    } catch (e) {
+      setDraft((cur) => (cur ? { ...cur, busy: false, error: (e as Error).message || t('std.notSent') } : cur));
+    }
+  };
+
+  const focus = (c: BoardComment) => {
+    setFocusId(c.id);
+    if (typeof c.version === 'number' && c.version !== shown?.n && a.versions.some((v) => v.n === c.version)) setShownN(c.version);
+    if (a.kind === 'video' && typeof c.t === 'number') seek(seekTarget(c.t, fps));
+  };
+
+  const send = async () => {
+    const msg = commentsMessage(slug, open.map((c) => c.id));
+    if (!msg || sending) return;
+    setSending(true);
+    try {
+      const r = await sendFromPageAwait(bus, msg, { show: false });
+      setSent(r.accepted ? fmt(t('studio.sentN'), { n: open.length }) : t('studio.notTaken'));
+    } catch { setSent(t('studio.notTaken')); } finally { setSending(false); }
+  };
+
+  const render = async (kind: 'preview' | 'export' = 'preview') => {
+    setError(null);
+    try { await api.ownerPost(`/studio/assets/${encodeURIComponent(slug)}/render`, { kind }); await refresh(); } catch (e) { setError((e as Error).message); }
+  };
+  const ask = (line: string) => { if (vault) void askAboutAsset(bus, vault, slug, a.title, line); };
+  const onAction = (b: ViewButton) => {
+    if (b.action === 'render' || b.action === 'retry') void render();
+    else if (b.action === 'open-generate') setSide('generate');
+    else if (b.action === 'copy-fix') void navigator.clipboard?.writeText(a.asset.fix ?? '').catch(() => {});
+    else if (b.action === 'ask-claude') ask(`${a.copy.title}. ${a.copy.body}`);
+  };
+
+  // The head bar: version, Watch | Layers, Comment, Generate, Render.
+  const bar = (
+    <>
+      {shown && <span className="dsn-chip" data-testid="std-version-chip">{versionName(a, shown)} · {whenLabel(shown.at, t)}</span>}
+      {a.kind === 'video' && (
+        <div className="dsn-seg" role="tablist" aria-label={t('std.view')}>
+          {(['watch', 'layers'] as const).map((m) => <button key={m} type="button" role="tab" className="dsn-seg-btn" aria-selected={mode === m} onClick={() => setMode(m)} data-testid={`std-mode-${m}`}>{t(`std.mode.${m}`)}</button>)}
+        </div>
+      )}
+      <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={() => startComment(!commenting)} disabled={!shown} title={t('studio.commentKey')} data-testid="std-comment">
+        <CommentGlyph /> <span className="dsn-btn-label">{t('studio.comment')}</span> {open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}
+      </button>
+      <button type="button" className="dsn-btn" data-on={side === 'generate' ? '' : undefined} aria-pressed={side === 'generate'} onClick={() => setSide(side === 'generate' ? 'comments' : 'generate')} data-testid="std-generate">{t('std.generate')}</button>
+      {a.kind === 'video' && a.canRender && (
+        <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => void render()} disabled={a.view === 'rendering'} title={a.project ? `${a.project.path} · ${a.project.composition}` : undefined} data-testid="std-render">
+          {a.view === 'rendering' ? t('std.rendering') : t('std.render')}
+        </button>
+      )}
+    </>
+  );
+
+  const list = filter === 'open' ? open : resolved;
+  const onThisVersion = (c: BoardComment) => (typeof c.version !== 'number' || c.version === shown?.n) && (a.kind !== 'video' || (!playing && onFrame(c, now)));
+  const marks = a.kind === 'video' ? timeMarks(open, duration) : [];
+  const shownMedia = shown ? mediaUrl(vault, shown.url) : null;
+  const noVersion = !shown;
+
+  const stage: ReactNode = noVersion
+    ? <StateBlock copy={a.copy} onAction={onAction} disabled={a.phone && a.copy.buttons.some((b) => b.action === 'render' || b.action === 'open-generate') ? a.phone : null} />
+    : (
+      <div className="std-stage-wrap">
+        <div className="std-canvas" style={{ width: drawn.w, height: drawn.h }} data-testid="std-canvas">
+          {a.kind === 'image'
+            ? <img src={shownMedia!} alt={a.title} draggable={false} onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+            : <video ref={video} src={shownMedia!} playsInline preload="auto" data-testid="std-video"
+                onLoadedMetadata={(e) => { setDuration(e.currentTarget.duration || 0); setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight }); }}
+                onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)}
+                onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={() => { if (!commenting) toggle(); }} />}
+          <div className="std-overlay" data-commenting={commenting ? '' : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} data-testid="std-overlay">
+            {own && open.filter(onThisVersion).map((c) => {
+              const n = numberOf.get(c.id) ?? 0;
+              const r = regionOf(c);
+              const from = sizeOf(c.version);
+              if (r) {
+                const b = toStage(r, drawn, own, from);
+                return <button key={c.id} type="button" className="std-region" data-focus={focusId === c.id ? '' : undefined} style={{ left: b.x, top: b.y, width: b.w, height: b.h }} onPointerDown={(e) => e.stopPropagation()} onClick={() => focus(c)} aria-label={fmt(t('studio.commentN'), { n })}><i>{n}</i></button>;
+              }
+              const p = toStage({ x: c.x, y: c.y, w: 0, h: 0 }, drawn, own, from);
+              return <button key={c.id} type="button" className="dsn-pin std-pin" data-focus={focusId === c.id ? '' : undefined} style={{ left: p.x, top: p.y }} onPointerDown={(e) => e.stopPropagation()} onClick={() => focus(c)} aria-label={fmt(t('studio.commentN'), { n })}>{n}</button>;
+            })}
+            {dragBox && <div className="std-region std-region--drag" style={{ left: dragBox.x, top: dragBox.y, width: dragBox.w, height: dragBox.h }} />}
+            {draft?.box && own && (() => { const b = toStage(draft.box, drawn, own); return <div className="std-region std-region--drag" style={{ left: b.x, top: b.y, width: b.w, height: b.h }} />; })()}
+          </div>
+          {draft && (
+            <form className="dsn-draft std-draft" style={{ left: Math.min(draft.at.x + 8, Math.max(0, drawn.w - 260)), top: Math.min(draft.at.y + 8, Math.max(0, drawn.h - 48)) }} data-testid="std-draft" data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); void leave(); }}>
+              <div className="dsn-draft-row">
+                {typeof draft.t === 'number' && <span className="dsn-meta">{timeLabel(draft.t, true)}</span>}
+                <input autoFocus placeholder={draft.box ? t('std.regionComment') : t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
+                  onChange={(e) => { const v = e.target.value; setDraft((d) => (d ? { ...d, text: v } : d)); }}
+                  onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
+                <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}><SendGlyph /></button>
+              </div>
+              {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('std.notSent')}</p>}
+            </form>
+          )}
+        </div>
+        {a.kind === 'video' && (
+          <VideoTransport now={now} duration={duration} playing={playing} marks={marks} focusId={focusId}
+            onToggle={toggle} onSeek={(s) => seek(s, false)} onMark={(id) => { const c = open.find((x) => x.id === id); if (c) focus(c); }}
+            live={mix.muted.size > 0 || mix.solo.size > 0} />
+        )}
+      </div>
+    );
+
+  const panel = side === 'generate'
+    ? <GeneratePanel a={a} shown={shown} focused={open.find((c) => c.id === focusId) ?? null} numberOf={numberOf} onClose={() => setSide('comments')} narrow={narrow} />
+    : (
+      <aside className="dsn-comments" data-testid="std-comments" data-sheet={narrow ? '' : undefined} data-open={narrow ? String(sheetOpen) : undefined}>
+        <div className="dsn-comments-head">
+          {narrow
+            ? <button type="button" className="dsn-sheet-toggle" aria-expanded={sheetOpen} onClick={() => setSheetOpen(!sheetOpen)} data-testid="std-sheet-toggle">
+                <span className="dsn-sheet-grip" aria-hidden /><span className="dsn-sheet-title">{t('studio.comments')}</span><span className="dsn-meta">{fmt(t('studio.openN'), { n: open.length })}</span>
+              </button>
+            : <h3>{t('studio.comments')}</h3>}
+          {(!narrow || sheetOpen) && (
+            <div className="dsn-seg">
+              <button type="button" className="dsn-seg-btn" aria-selected={filter === 'open'} onClick={() => setFilter('open')}>{fmt(t('studio.openN'), { n: open.length })}</button>
+              <button type="button" className="dsn-seg-btn" aria-selected={filter === 'resolved'} onClick={() => setFilter('resolved')}>{fmt(t('studio.resolvedN'), { n: resolved.length })}</button>
+            </div>
+          )}
+        </div>
+        <div className="dsn-comments-list">
+          {list.length === 0 && <p className="dsn-hint">{filter === 'open' ? (a.kind === 'video' ? t('std.noOpenVideo') : t('std.noOpenImage')) : t('studio.noResolved')}</p>}
+          {list.map((c, i) => {
+            const v = a.versions.find((x) => x.n === c.version);
+            const other = typeof c.version === 'number' && c.version !== shown?.n;
+            return (
+              <article key={c.id} className="dsn-thread" data-focus={focusId === c.id ? '' : undefined} data-other={other ? '' : undefined} onClick={() => focus(c)} data-testid={`std-thread-${c.id}`}>
+                <div className="dsn-thread-head"><span className="dsn-avatar">{c.author.charAt(0).toUpperCase()}<i>{filter === 'open' ? i + 1 : '·'}</i></span><b>{c.author}</b><time>{new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
+                <p>{c.text}</p>
+                <div className="dsn-thread-meta">
+                  {typeof c.t === 'number' && <span className="dsn-chip">{timeLabel(c.t)}</span>}
+                  {v && <span className="dsn-chip">{fmt(t('std.onVersion'), { v: versionName(a, v) })}</span>}
+                  {regionOf(c) && <span className="dsn-chip">{t('std.region')}</span>}
+                  {c.layer && <span className="dsn-chip">{c.layer}</span>}
+                  {!c.resolvedAt && <button type="button" className="dsn-link" onClick={(e) => { e.stopPropagation(); void comments.act(c.id, 'resolve'); }}>{t('studio.resolve')}</button>}
+                </div>
+                {c.replies.map((r) => <div key={r.id} className="dsn-reply"><b>{r.by === 'agent' ? 'Claude' : r.author}</b><p>{r.text}</p></div>)}
+              </article>
+            );
+          })}
+        </div>
+        <div className="dsn-comments-foot">
+          <button type="button" className="dsn-btn dsn-btn--primary dsn-btn--block" disabled={open.length === 0 || sending} onClick={() => void send()} data-testid="std-send-comments">
+            {open.length === 1 ? t('studio.sendOne') : fmt(t('studio.sendN'), { n: open.length })}
+          </button>
+          <p className="dsn-hint">{sent ?? t('studio.answersHint')}</p>
+        </div>
+      </aside>
+    );
+
+  return (
+    <div className="dsn-stage std-asset" data-kind={a.kind} data-narrow={narrow ? '' : undefined} data-testid="std-asset">
+      {barSlot && createPortal(bar, barSlot)}
+      <div className="dsn-stage-main std-main">
+        {(a.view === 'rendering' || a.view === 'failed' || a.view === 'problem') && shown && (
+          <div className="std-banner" data-state={a.view} data-testid={`std-banner-${a.view}`}>
+            <b>{a.copy.title}</b><span>{a.copy.body}</span>
+            {a.view === 'rendering' && typeof a.job?.progress === 'number' && <span className="std-progress"><i style={{ width: `${Math.round(a.job.progress * 100)}%` }} /></span>}
+            {a.copy.buttons.map((b) => <button key={b.action} type="button" className={`dsn-btn${b.primary ? ' dsn-btn--primary' : ''}`} disabled={!!a.phone && (b.action === 'retry' || b.action === 'render')} onClick={() => onAction(b)}>{b.label}</button>)}
+          </div>
+        )}
+        {error && <p className="dsn-error" role="alert">{error}</p>}
+        {a.phone && <p className="dsn-hint" data-testid="std-phone-line">{a.phone}</p>}
+        <div className="std-stage-box" ref={stageRef} style={narrow ? { paddingBottom: 68 } : undefined}>{stage}</div>
+        {mode === 'layers' && a.kind === 'video' && a.layers && (
+          <LayersView a={a} layers={a.layers} now={now} duration={duration || (a.layers.timeline ? a.layers.timeline.durationInFrames / a.layers.timeline.fps : 0)}
+            selected={layer} onSelect={setLayer} mix={mix} setMix={setMix} onSeek={(s) => seek(s)} onAsk={ask} />
+        )}
+        {a.versions.length > 0 && <VersionStrip a={a} shownN={shown?.n ?? null} onPick={(n) => { setDraft(null); setShownN(n === latest?.n ? null : n); }} vault={vault ?? null} />}
+      </div>
+      {panel}
+    </div>
+  );
+}
+
+function VideoTransport({ now, duration, playing, marks, focusId, onToggle, onSeek, onMark, live }: {
+  now: number; duration: number; playing: boolean; marks: ReturnType<typeof timeMarks>; focusId: string | null;
+  onToggle: () => void; onSeek: (s: number) => void; onMark: (id: string) => void; live: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="std-transport" data-testid="std-transport">
+      <button type="button" className="dsn-icon-btn std-play" onClick={onToggle} aria-label={playing ? t('std.pause') : t('std.play')} data-testid="std-play">
+        {playing ? <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor" /></svg> : <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden><path d="M4 2.5v11l9-5.5z" fill="currentColor" /></svg>}
+      </button>
+      <span className="std-time" data-testid="std-time">{timeLabel(now, true)} / {timeLabel(duration)}</span>
+      <div className="std-scrub">
+        <input type="range" min={0} max={duration || 0} step={0.01} value={Math.min(now, duration || 0)} onChange={(e) => onSeek(Number(e.target.value))} aria-label={t('std.scrub')} data-testid="std-range" />
+        {marks.map((m) => (
+          <button key={m.id} type="button" className="std-mark" data-focus={focusId === m.id ? '' : undefined} style={{ left: `${m.left}%` }} onClick={() => onMark(m.id)} title={timeLabel(m.t, true)} aria-label={fmt(t('studio.commentN'), { n: m.n })} data-testid={`std-mark-${m.n}`}>{m.n}</button>
+        ))}
+      </div>
+      {live && <span className="dsn-chip std-live" data-testid="std-live-mix">{t('std.liveMix')}</span>}
+    </div>
+  );
+}
+
+function VersionStrip({ a, shownN, onPick, vault }: { a: AssetState; shownN: number | null; onPick: (n: number) => void; vault: string | null }) {
+  const { t } = useI18n();
+  return (
+    <div className="std-versions" role="list" aria-label={t('std.versions')} data-testid="std-versions">
+      {[...a.versions].reverse().map((v) => {
+        const thumb = v.poster ?? (a.kind === 'image' ? v.url : null);
+        return (
+          <button key={v.n} type="button" role="listitem" className="std-version" aria-current={v.n === shownN ? 'true' : undefined} onClick={() => onPick(v.n)} title={v.prompt ?? undefined} data-testid={`std-version-${v.n}`}>
+            <span className="std-version-thumb">{thumb ? <img src={mediaUrl(vault, thumb)} alt="" loading="lazy" /> : null}</span>
+            <span className="std-version-name">{versionName(a, v)}</span>
+            <span className="dsn-meta">{v.render === 'export' ? t('std.export') : whenLabel(v.at, t)}</span>
+          </button>
+        );
+      })}
+      {a.failed.map((f) => <span key={`f${f.n}`} className="std-version std-version--failed" title={f.error ?? undefined}>{t('std.failedN').replace('{n}', String(f.n))}</span>)}
+    </div>
+  );
+}

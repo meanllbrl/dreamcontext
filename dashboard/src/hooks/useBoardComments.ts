@@ -35,7 +35,8 @@ export function useBoardComments(slug: string) {
     // The explorer row's open count.
     void qc.invalidateQueries({ queryKey: ['whiteboards'], exact: true });
   }, [qc, slug]);
-  const add = useCallback(async (input: { text: string; x?: number; y?: number; elementId?: string; ox?: number; oy?: number; size?: 'phone' | 'tablet' | 'desktop' }) => {
+  // Studio (plan studio-video C2): a region (w, h), a second (t), the version and the layer it was left on.
+  const add = useCallback(async (input: { text: string; x?: number; y?: number; elementId?: string; ox?: number; oy?: number; size?: 'phone' | 'tablet' | 'desktop'; w?: number; h?: number; t?: number; version?: number; layer?: string }) => {
     try {
       return (await api.post<{ comment: BoardComment }>(commentsPath(slug), input)).comment;
     } finally {

@@ -119,7 +119,7 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   useEffect(() => {
     const b = openSlug ? boards.data?.find((x) => x.slug === openSlug) : undefined;
     if (!b?.role) return;
-    openStudio(bus, b.role === 'flow' ? `flow:${b.slug}` : b.role === 'system' ? 'theme' : `archive:${b.slug}`);
+    openStudio(bus, b.role === 'flow' ? `flow:${b.slug}` : b.role === 'system' ? 'theme' : b.role === 'asset' ? `asset:${b.slug}` : `archive:${b.slug}`);
     setOpenSlug(null);
   }, [openSlug, boards.data, bus]);
 

@@ -37,7 +37,7 @@ export interface WhiteboardSummary {
   /** `design` on a design board (frontmatter `kind`, C11): the "Design" badge. */
   kind?: string;
   /** Its place in Studio (frontmatter `design-role`): such a board lives in Studio, not in this list. */
-  role?: 'system' | 'flow' | 'archive';
+  role?: 'system' | 'flow' | 'archive' | 'asset';
 }
 
 /** Studio (page `design`) opened from anywhere in this project's window: the agent nav bridge's event. */

@@ -11,6 +11,8 @@ import { useI18n } from '../../context/I18nContext';
 import {
   componentTree, fmt, screenTitle, type DesignStateDto, type DesignView, type FolderNode,
 } from './designModel';
+import { useLibrary } from './studio/studioApi';
+import { FilmGlyph, ImageGlyph } from './studio/LibraryPage';
 import '../whiteboards/BoardExplorer.css';
 
 interface Props {
@@ -86,6 +88,9 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf }: Props
   const { t } = useI18n();
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const field = nf.field;
+  // The Library's counts (its own read, shared with the Library page's cache).
+  const lib = useLibrary('', 'all');
+  const counts = lib.data?.counts;
   const toggle = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   // The current place's ancestors open, so the lit row is in sight.
   useEffect(() => {
@@ -199,6 +204,12 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf }: Props
     <aside className="wbx dsn-tree" data-embedded="" aria-label={t('nav.design')}>
       <div className="wbx-scroll" data-testid="dsn-tree">
         {row('overview', t('studio.overview'), { icon: <GridGlyph />, current: view.kind === 'overview', onClick: () => go({ kind: 'overview', tab: 'flows' }), testId: 'dsn-overview' })}
+        <section className="wbx-sec">
+          <div className="wbx-label"><span>{t('std.library')}</span></div>
+          {row('library', t('std.allLibrary'), { icon: <FolderGlyph />, count: counts?.all || undefined, current: view.kind === 'library' && view.filter === 'all', onClick: () => go({ kind: 'library', filter: 'all' }), testId: 'dsn-library' })}
+          {row('images', t('std.filter.image'), { icon: <ImageGlyph />, count: counts?.image || undefined, current: (view.kind === 'library' && view.filter === 'image'), onClick: () => go({ kind: 'library', filter: 'image' }), testId: 'dsn-images' })}
+          {row('videos', t('std.filter.video'), { icon: <FilmGlyph />, count: counts?.video || undefined, current: (view.kind === 'library' && view.filter === 'video'), onClick: () => go({ kind: 'library', filter: 'video' }), testId: 'dsn-videos' })}
+        </section>
         <section className="wbx-sec">
           <div className="wbx-label"><span>{t('studio.flows')}</span></div>
           {flowRows}
