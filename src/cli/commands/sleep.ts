@@ -49,7 +49,7 @@ import { claudeInstalled } from '../../lib/claude-launch.js';
 import { envTextTool } from '../../lib/tool-text.js';
 import { agentSessionOf } from '../../lib/agent-filing-guard.js';
 import { registerRecallCloudCommands } from './recall-cloud.js';
-import { loadProjectVocabulary, auditCorpus, ensureTaxonomyFile } from '../../lib/taxonomy.js';
+import { loadProjectVocabulary, auditCorpus, ensureTaxonomyFile, taxonomyAuditable } from '../../lib/taxonomy.js';
 import { runTaxonomyFix, isFixExcluded } from './taxonomy.js';
 import {
   specialistDispatchTable,
@@ -1041,7 +1041,7 @@ export function registerSleepCommand(program: Command): void {
           // Re-read after the rewrite so the orphan count is what is left now.
           const after = fix.files.length > 0 ? buildCorpusCached(root) : corpus;
           // Archives are frozen, so their tags are nobody's decision: left out of the list.
-          const live = after.filter((d) => !isFixExcluded(d.relPath));
+          const live = taxonomyAuditable(after).filter((d) => !isFixExcluded(d.relPath));
           const buckets = auditCorpus(live.map((d) => ({ slug: d.slug, tags: d.tags })), loadProjectVocabulary(root));
           const counts = new Map<string, number>();
           for (const t of buckets.orphan) counts.set(t, (counts.get(t) ?? 0) + 1);
@@ -1442,7 +1442,7 @@ export function registerSleepCommand(program: Command): void {
           // detached child now), served from the mtime-validated cache.
           const corpus = buildCorpusCached(root);
           // Archives are frozen (never retagged), so their tags cannot count toward the chore.
-          const docs = corpus.filter((d) => !isFixExcluded(d.relPath)).map((d) => ({ slug: d.slug, tags: d.tags }));
+          const docs = taxonomyAuditable(corpus).filter((d) => !isFixExcluded(d.relPath)).map((d) => ({ slug: d.slug, tags: d.tags }));
           const buckets = auditCorpus(docs, vocab);
 
           const backend = getTaskBackend(root);

@@ -585,6 +585,15 @@ export interface AuditBuckets {
 }
 
 /**
+ * The corpus docs whose tags the owner governs. An App's tool doc (`type: 'app'`) is built
+ * in memory for recall: its `tags` are the tool's search keywords plus the app slug, not
+ * frontmatter anyone can retag, so counting them made ~185 false "orphan tags".
+ */
+export function taxonomyAuditable<T extends { type: string }>(corpus: T[]): T[] {
+  return corpus.filter((d) => d.type !== 'app');
+}
+
+/**
  * Audit the corpus (array of {slug, tags[]}) against the vocabulary.
  * Report-only: NEVER mutates docs or vocab.
  */
