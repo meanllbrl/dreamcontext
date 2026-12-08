@@ -71,6 +71,9 @@ export interface MacState {
   /** Written ONLY when the hub started this run after an authorized Telegram tap (E3): streaming
    *  to that bot is derived from it while the live session is on. Never from an HTTP body. */
   startedVia?: StartedVia;
+  /** An end that is not the app going away (the owner's Return, a give-up, a Telegram end) began:
+   *  written before its first await, so a boot that finds this state never starts the run again. */
+  ending?: true;
 }
 
 /** The tick's marker (F4): it announced this run's end after a dead server (`{startedAt}`). */
@@ -209,6 +212,12 @@ function clearState(home: string): void {
 export function resumePathOf(home: string = homedir()): string { return join(macDirOf(home), 'resume.json'); }
 
 interface ResumeIntent { exposedVaults: string[]; bagMode?: boolean }
+
+/** A run the next boot may start again: a phone run (not power-only, not one a Telegram tap
+ *  started, whose bot is told it ended) that no Return or other end had begun to close. */
+function resumable(s: MacState): boolean {
+  return (s.channel ?? 'full') === 'full' && !s.startedVia && s.ending !== true;
+}
 
 function writeResume(home: string, r: ResumeIntent): void {
   try {
@@ -1281,9 +1290,13 @@ export class MacSession {
     if (!this.stopWhy) this.stopWhy = { reason: o.reason ?? (o.shutdown ? 'shutdown' : 'mac'), keyed: o.keyed ?? true };
     // A second stop never runs teardown again: the first one holds the governor and its ledger.
     if (this.stopping) return this.stopping;
-    // The app going away is not the owner's Return: a phone run comes back at the next boot.
-    if (o.shutdown && this.phase === 'on' && (this.state?.channel ?? 'full') === 'full') writeResume(this.home, { exposedVaults: [...this.vaults], bagMode: this.bagMode ?? undefined });
-    else clearResume(this.home);
+    // The app going away is not the owner's Return: a phone run comes back at the next boot. Any
+    // other end is on disk before the first await, so a kill mid-teardown never brings it back.
+    if (o.shutdown && this.phase === 'on' && this.state && resumable(this.state)) writeResume(this.home, { exposedVaults: [...this.vaults], bagMode: this.bagMode ?? undefined });
+    else {
+      clearResume(this.home);
+      if (this.state) { this.state = { ...this.state, ending: true }; writeState(this.home, this.state); }
+    }
     // The shutdown budget counts from here (SIGTERM), not from the release itself.
     const releaseDeadlineAt = o.shutdown ? Date.now() + MAC_SHUTDOWN_RELEASE_DEADLINE_MS : undefined;
     this.phase = 'stopping';
@@ -1366,11 +1379,13 @@ export class MacSession {
       if (s.serverPid !== (this.d.serverPid ?? process.pid) && alive(s.serverPid)) return false;
     }
     // A phone run the app's going-away ended (SIGTERM's marker, or a crash's state) comes back.
-    const intent = readResume(this.home) ?? (s && (s.channel ?? 'full') === 'full' ? { exposedVaults: s.exposedVaults ?? [], bagMode: s.bagMode } : null);
+    const marker = readResume(this.home);
+    const intent = marker ?? (s && resumable(s) ? { exposedVaults: s.exposedVaults ?? [], bagMode: s.bagMode } : null);
     clearResume(this.home);
     const repaired = s ? await this.repairCrash(s) : null;
     if (intent && (await this.resumeRun(intent))) return true;
     if (repaired) this.d.notify('Hands-free ended', endedBody('dreamcontext closed while Mac mode was on.', repaired));
+    else if (marker) this.d.notify('Hands-free did not come back', 'Mac mode was on when dreamcontext quit, and it could not start again. Press Start in Hands-free on this Mac.');
     return s !== null;
   }
 

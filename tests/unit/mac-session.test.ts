@@ -305,6 +305,21 @@ describe('crash recovery (AC12)', () => {
     expect(fourth.status().phase).toBe('off');
   });
 
+  it('a Return the app dies in the middle of never comes back at the next boot', async () => {
+    auth.store.setPassphrase(await hashPassphrase('a b c d e f'));
+    auth.store.createDevice('iPhone', { kept: true });
+    // The Return hangs in its tab landing; the process dies there, state.json still on disk.
+    const first = new MacSession(deps({ listProjects: () => ['proj'], landPhoneTabs: () => new Promise<number>(() => {}) }));
+    await first.start({ vaults: ['proj'] });
+    void first.stop();
+    void first.stop({ shutdown: true });
+    expect(readMacState(home)).toMatchObject({ on: true, ending: true });
+    const next = new MacSession(deps({ listProjects: () => ['proj'] }));
+    expect(await next.recoverOnBoot()).toBe(true);
+    expect(next.status().phase).toBe('off');
+    expect(notes.map((n) => n[0])).toEqual(['Hands-free ended']);
+  });
+
   it('nothing to recover without a state file', async () => {
     mkdirSync(join(home, '.dreamcontext', 'handsfree-mac'), { recursive: true });
     expect(await new MacSession(deps()).recoverOnBoot()).toBe(false);
