@@ -17,7 +17,7 @@ import { readScopedRaw, writeScopedRaw } from '../../lib/scopedStorage';
 import './Sidebar.css';
 import { LiveSharesPill } from '../shares/LiveSharesPill';
 
-export type Page = 'relations' | 'tasks' | 'roadmap' | 'hypotheses' | 'lab' | 'automations' | 'agents' | 'core' | 'knowledge' | 'sleep' | 'brain' | 'council' | 'settings' | 'whiteboards' | 'stats' | 'apps';
+export type Page = 'relations' | 'tasks' | 'roadmap' | 'hypotheses' | 'lab' | 'automations' | 'agents' | 'core' | 'knowledge' | 'sleep' | 'brain' | 'council' | 'settings' | 'whiteboards' | 'design' | 'stats' | 'apps';
 
 interface SidebarProps {
   activePage: Page;
@@ -103,6 +103,8 @@ export const NAV_GROUPS: NavGroup[] = [
       // "Whiteboard" opens the default board, "Control Panel", directly (A15). The page id
       // stays 'whiteboards': persisted nav state and the chat's appNav deep links carry it.
       { page: 'whiteboards', labelKey: 'nav.whiteboard', maturity: 'alpha' },
+      // Studio (the owner's name for the Design tab, 8 Dec): the project's one design system and its flows.
+      { page: 'design', labelKey: 'nav.design', maturity: 'alpha' },
       { page: 'council', labelKey: 'nav.council', maturity: 'alpha' },
     ],
   },

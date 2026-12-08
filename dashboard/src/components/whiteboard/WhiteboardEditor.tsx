@@ -92,6 +92,8 @@ interface EditorProps {
   chatConv?: string | null;
   /** The board is drawn and placed (the panel fits it to its tab then). */
   onPlaced?: (api: WhiteboardCanvasApi | null) => void;
+  /** Studio's flow canvas: a board too wide to read whole opens at its width, top first. */
+  openAt?: 'fit' | 'readable';
 }
 /** Below this canvas width the tools go to a second row under the name and Share (Tur 1:
  *  nothing in the top strip overlaps). */
@@ -104,9 +106,9 @@ const COMMENTS_MIN_BOARD_PX = 400;
 
 const NO_RECENT: readonly string[] = [];
 
-function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false }: EditorProps) {
+function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false, openAt = 'fit' }: EditorProps) {
   const { t, locale } = useI18n();
-  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed, themeFrom } = useWhiteboardEditor(slug, !compact);
+  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed, themeFrom } = useWhiteboardEditor(slug, !compact, openAt);
   const sizeNotice = boardSizeNotice(bytes);
   const { bus, vault } = useVault();
   // The board writing field (2026-11-11), on every ready board.

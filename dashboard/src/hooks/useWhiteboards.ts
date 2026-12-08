@@ -5,7 +5,7 @@ import { RequestError } from '../api/client';
 import { deliverDownload, deliveredNote, type ExportNote } from '../lib/exportDownload';
 import type { WhiteboardCanvasApi, WhiteboardScene } from '../components/whiteboard/LazyWhiteboardCanvas';
 import { BoardPictures, isPictureOf, liveFileIds, putOriginal, type PictureFile } from '../components/whiteboard/boardPictures';
-import { readViewport, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
+import { keepsSavedView, readViewport, readableTopView, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
 import { adoptBoardCards } from '../components/whiteboard/boardAgentScratch';
 import { agentCardsOf } from '../components/whiteboard/agentCards';
 import { sceneSignature } from '../components/whiteboard/sceneSync';
@@ -36,6 +36,13 @@ export interface WhiteboardSummary {
   comments?: number;
   /** `design` on a design board (frontmatter `kind`, C11): the "Design" badge. */
   kind?: string;
+  /** Its place in Studio (frontmatter `design-role`): such a board lives in Studio, not in this list. */
+  role?: 'system' | 'flow' | 'archive';
+}
+
+/** Studio (page `design`) opened from anywhere in this project's window: the agent nav bridge's event. */
+export function openStudio(bus: EventTarget, id: string | null = null): void {
+  bus.dispatchEvent(new CustomEvent('dreamcontext-agent-open-page', { detail: { page: 'design', ...(id ? { id } : {}) } }));
 }
 
 /** The "Design" badge shows only on a board marked `kind: design`. */
@@ -384,7 +391,8 @@ export type WhiteboardLoad =
  */
 /** `keepView`: false for a second view of the board (a chat's panel), whose fitted view is never
  *  kept as where the owner left the board (the page reopens where HE left it). */
-export function useWhiteboardEditor(slug: string, keepView = true) {
+/** `openAt: 'readable'` (Studio's flow canvas): a board too wide to read whole opens fitted to its width, top first. */
+export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit' | 'readable' = 'fit') {
   const api = useApi();
   const qc = useQueryClient();
   const { isActive, vault } = useVault();
@@ -629,8 +637,13 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
           if (showRequested(x)) return;
           const saved = vaultRef.current ? readViewport(vaultRef.current, slug) : null;
           const st = x.getAppState();
-          if (saved && viewportShowsAny(saved, st.width, st.height, x.getSceneElements())) {
+          if (saved && keepsSavedView(saved, openAt) && viewportShowsAny(saved, st.width, st.height, x.getSceneElements())) {
             x.updateScene({ appState: { scrollX: saved.scrollX, scrollY: saved.scrollY, zoom: { value: saved.zoom as never } } });
+            return;
+          }
+          const top = openAt === 'readable' ? readableTopView(x.getSceneElements(), st.width, st.height, FIT_INSETS) : null;
+          if (top) {
+            x.updateScene({ appState: { scrollX: top.scrollX, scrollY: top.scrollY, zoom: { value: top.zoom as never } } });
             return;
           }
           x.scrollToContent(undefined, {
@@ -640,7 +653,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         },
       }, expectContentRef.current);
     }
-  }, [slug, saveViewport, showRequested]);
+  }, [slug, saveViewport, showRequested, openAt]);
 
   const onSceneChange = useCallback((elements: readonly unknown[]) => {
     // Hand the loop the changed scene itself: if the board closes before the debounce fires,

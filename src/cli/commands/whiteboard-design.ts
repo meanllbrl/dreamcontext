@@ -24,6 +24,7 @@ import {
 import {
   BOARD_SOURCE_ID,
   DESIGN_STATES,
+  boardDesignRole,
   affectedBy,
   affectedByLibrary,
   boardDesignOf,
@@ -85,6 +86,7 @@ import {
 import { chainUsers, cyclingLibraries, designWithLibraries, libraryUsers, loadLibrary, reachLine, type LibraryUser } from '../../lib/whiteboards/design-libraries.js';
 import { boardDuplicates, duplicateLines, hasDuplicates, isArchiveBoard, repeatMessage, similarMasters, themeInName } from '../../lib/whiteboards/design-duplicates.js';
 import { registerDesignMerge } from './whiteboard-design-merge.js';
+import { withRoleBoards } from '../../lib/whiteboards/design-roles.js';
 
 /** What `whiteboard.ts` lends this group (its module-local guards). */
 export interface DesignCliHelpers {
@@ -521,7 +523,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
   design.command('master <slug> <name>')
     .description('Upsert a master from an HTML file (an optional first <script type="application/json" data-dc-master> block holds level, props, variants, size, states, ux); every instance changes with it')
     .requiredOption('--file <x.html>', 'The master source')
-    .option('--level <atom|component|screen|frame>', 'Its level (overrides the meta block)')
+    .option('--level <atom|molecule|organism|screen|frame>', 'Its level (overrides the meta block; a stored component reads as molecule)')
     .option('--ux <text>', 'How it should feel when used: timing, feedback (atoms and components; overrides the meta block)')
     .option('--title <text>', 'Card title')
     .option('--tag <tag>', 'The section it sits in (default: by level)')
@@ -546,7 +548,8 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       assertNoLibraryCycle(root, slug, htmlLibraries(parsed.html, slug));
       // master-tekrar: a NEW master that repeats one (a theme, width, round or page copy) is refused
       // before the write, naming the master to extend instead; --new passes it in one step.
-      const known = designWithLibraries(root, before, slug);
+      // Decision 7: on a role board the repeat check reads the whole project's design.
+      const known = boardDesignRole(before.frontmatter) ? withRoleBoards(root, designWithLibraries(root, before, slug), slug) : designWithLibraries(root, before, slug);
       if (!known.masters.has(name) && !opts.new && !isArchiveBoard(before.frontmatter)) {
         const why = repeatMessage(slug, name, similarMasters(known, name, parsed.html, master), themeInName(name));
         if (why) throw new WhiteboardValidationError(why);

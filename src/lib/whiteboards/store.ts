@@ -1,4 +1,4 @@
-import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, designElementsOf, isDesignBoard, libraryUsage } from './design.js';
+import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, boardDesignRole, designElementsOf, isDesignBoard, libraryUsage, type BoardDesignRole } from './design.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -199,6 +199,8 @@ export interface WhiteboardSummary {
   group?: string;
   /** `design` on a design board (frontmatter `kind: design`, C11); absent on a plain board. */
   kind?: 'design';
+  /** Its place in the Design tab (C1): `system`, `flow` or `archive`; absent on any other board. */
+  role?: BoardDesignRole;
 }
 
 export interface ReadWhiteboard {
@@ -278,8 +280,10 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     let summary: BoardSummaryBody;
     let designRefs: Record<string, string[]> = {};
     let themeFrom: BoardThemeFrom | undefined;
+    let text = '';
     try {
-      const board = parseWhiteboard(readFileSync(file, 'utf-8'));
+      text = readFileSync(file, 'utf-8');
+      const board = parseWhiteboard(text);
       // D14: the library masters this board's instances draw, read in the same parse.
       const design = boardDesignOf(designElementsOf(board), null, slug);
       designRefs = Object.fromEntries(libraryUsage(design));
@@ -291,9 +295,13 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
         elements: board.elements.filter((e) => e.isDeleted !== true).length,
         ...(readGroup(board.frontmatter.group) ? { group: readGroup(board.frontmatter.group) as string } : {}),
         ...(isDesignBoard(board.frontmatter) ? { kind: 'design' as const } : {}),
+        ...(boardDesignRole(board.frontmatter) ? { role: boardDesignRole(board.frontmatter) as BoardDesignRole } : {}),
       };
     } catch (err) {
-      summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message };
+      // A board that does not parse keeps its design role when its frontmatter still says it, so
+      // the Design tab reports it instead of losing it.
+      const role = /^\uFEFF?---\r?\n[\s\S]*?^["']?design-role["']?[ \t]*:[ \t]*["']?(system|flow)["']?[ \t]*\r?$/m.exec(text)?.[1] as BoardDesignRole | undefined;
+      summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message, ...(role ? { role } : {}) };
     }
     summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}) });
     out.push({ slug, ...summary, updatedAt, ...mark });
@@ -308,7 +316,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
 }
 
 /** What a list row reads out of the board's bytes; the rest comes from the folder and a stat. */
-type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group' | 'kind'>;
+type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group' | 'kind' | 'role'>;
 
 /**
  * A board's list row, cached by mtime + size like {@link whiteboardRev}: the dashboard re-pulls

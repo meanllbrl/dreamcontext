@@ -64,6 +64,7 @@ import { registerPatternsCommand } from './commands/patterns.js';
 import { registerLearnCommand } from './commands/learn.js';
 import { registerModelsCommand } from './commands/models.js';
 import { registerWhiteboardCommand } from './commands/whiteboard.js';
+import { registerDesignCommand } from './commands/design.js';
 import { registerNotifyCommand } from './commands/notify.js';
 import { registerAppsCommand } from './commands/apps.js';
 import { registerHandsfreeCommand } from './commands/handsfree.js';
@@ -97,6 +98,7 @@ export function createProgram(): Command {
   registerModelsCommand(program);
   registerTasksCommand(program);
   registerWhiteboardCommand(program);
+  registerDesignCommand(program);
   registerRoadmapCommand(program);
   registerLabCommand(program);
   registerThesesCommand(program);

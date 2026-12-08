@@ -21,9 +21,10 @@ import { BOARD_DRAG_TYPE } from '../../components/whiteboard/paletteLogic';
 import { createPortal } from 'react-dom';
 import { useIsMutating } from '@tanstack/react-query';
 import { useI18n } from '../../context/I18nContext';
+import { useVault } from '../../context/VaultContext';
 import { useDismissOnOutside } from '../../lib/useDismissOnOutside';
 import {
-  showsDesignBadge, useCreateWhiteboard, useDeleteWhiteboard, useEditEmptyFolder, useRenameWhiteboard, useRenameWhiteboardGroup, useSetWhiteboardGroup,
+  openStudio, showsDesignBadge, useCreateWhiteboard, useDeleteWhiteboard, useEditEmptyFolder, useRenameWhiteboard, useRenameWhiteboardGroup, useSetWhiteboardGroup,
   useSetWhiteboardGroupOrder, useWhiteboardEmptyFolders, useWhiteboardGroupOrder, useWhiteboardList, type GroupMoveNote, type WhiteboardSummary,
 } from '../../hooks/useWhiteboards';
 import { BoardGlyph, ChevronRightGlyph, ClockGlyph, DotsGlyph, FolderGlyph, PinGlyph, PlusGlyph, SearchGlyph, SidebarGlyph, TrashGlyph, GridGlyph } from './boardGlyphs';
@@ -141,7 +142,10 @@ function setGhost(e: DragEvent, label: string, count: number | null): void {
 export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, focusOnMount, variant, query: outerQuery, footSlot, vault }: BoardExplorerProps) {
   const { t } = useI18n();
   const list = useWhiteboardList();
-  const boards = useMemo(() => list.data ?? [], [list.data]);
+  const { bus } = useVault();
+  // Boards with a Studio role live in Studio (the Design tab): one row here leads there.
+  const boards = useMemo(() => (list.data ?? []).filter((b) => !b.role), [list.data]);
+  const studioCount = useMemo(() => (list.data ?? []).filter((b) => !!b.role).length, [list.data]);
   const embedded = variant === 'embedded';
   const [ownQuery, setQuery] = useState('');
   const query = embedded ? (outerQuery ?? '') : ownQuery;
@@ -849,6 +853,15 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
             </button>
           </div>
         )}
+        {!view.searching && studioCount > 0 && (
+          <div className="wbx-row" data-testid="wbx-studio">
+            <button type="button" className="wbx-row-open" title={t('studio.designBoardsHint')} onClick={() => openStudio(bus)}>
+              <BoardGlyph />
+              <span className="wbx-name">{t('nav.design')}</span>
+              <span className="wbx-count">{studioCount}</span>
+            </button>
+          </div>
+        )}
         {view.pinned.length > 0 && (
           <Section label={t('whiteboard.explorer.pinned')} icon={<PinGlyph />}>{view.pinned.map((b) => row(b, 'pinned'))}</Section>
         )}
@@ -1057,7 +1070,7 @@ function MenuButton({ label, onClick, disabled, danger, icon, autoFocus, hint, i
 }
 
 /** One name field: Enter or blur commits, Escape cancels (once: unmounting blurs it too). */
-function InlineField({ initial, label, placeholder, maxLength = 200, onDone, onCancel }: {
+export function InlineField({ initial, label, placeholder, maxLength = 200, onDone, onCancel }: {
   initial: string; label: string; placeholder?: string; maxLength?: number;
   onDone: (value: string) => void; onCancel: () => void;
 }) {

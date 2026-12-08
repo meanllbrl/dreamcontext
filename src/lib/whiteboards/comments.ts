@@ -50,9 +50,17 @@ export interface BoardComment {
   elementId?: string;
   ox?: number;
   oy?: number;
+  /** The device size a prototype comment was left at (the Design tab draws only that size's pins). */
+  size?: CommentSize;
   text: string;
   resolvedAt?: string;
   replies: CommentReply[];
+}
+
+export const COMMENT_SIZES = ['phone', 'tablet', 'desktop'] as const;
+export type CommentSize = (typeof COMMENT_SIZES)[number];
+function readSize(raw: unknown): CommentSize | null {
+  return typeof raw === 'string' && (COMMENT_SIZES as readonly string[]).includes(raw) ? raw as CommentSize : null;
 }
 
 // ─── reading ──────────────────────────────────────────────────────────────
@@ -105,6 +113,8 @@ function readComment(raw: unknown): BoardComment | null {
     out.ox = num(r.ox) ?? 0;
     out.oy = num(r.oy) ?? 0;
   }
+  const size = readSize(r.size);
+  if (size) out.size = size;
   const resolved = isoOr(r.resolvedAt, null);
   if (resolved) out.resolvedAt = resolved;
   const seen = new Set<string>();
@@ -255,6 +265,8 @@ export interface AddCommentInput {
   elementId?: unknown;
   ox?: unknown;
   oy?: unknown;
+  /** phone | tablet | desktop: a prototype comment's size; anything else is dropped. */
+  size?: unknown;
   author: string;
   by: CommentBy;
   /** Where the global `.secrets.json` is looked for (tests point it away from the real one). */
@@ -303,6 +315,7 @@ export async function addComment(root: string, slug: string, raw: AddCommentInpu
     x,
     y,
     ...anchor,
+    ...(readSize(input.size) ? { size: readSize(input.size)! } : {}),
     text,
     replies: [],
   };

@@ -17,8 +17,8 @@ const classic = (): string[] => {
 };
 
 describe('page tabs', () => {
-  it('are Chat, Tasks, Insights, Whiteboards, Apps, Knowledge, then More', () => {
-    expect(TAB_PAGES).toEqual(['chat', 'tasks', 'lab', 'whiteboards', 'apps', 'knowledge']);
+  it('are Chat, Tasks, Insights, Whiteboards, Studio, Apps, Knowledge, then More', () => {
+    expect(TAB_PAGES).toEqual(['chat', 'tasks', 'lab', 'whiteboards', 'design', 'apps', 'knowledge']);
     expect(TAB_MORE.slice(0, 3)).toEqual(['roadmap', 'hypotheses', 'brain']);
     expect(TAB_MORE).not.toContain('knowledge');
     expect(RAIL_FOOT).toBe('settings');
@@ -31,16 +31,16 @@ describe('page tabs', () => {
     expect([...reach].sort()).toEqual(classic());
   });
 
-  it('at 900 and below Insights and Apps move into More', () => {
+  it('at 900 and below Insights, Studio and Apps move into More', () => {
     const { tabs, more } = tabsModel(true);
     expect(tabs).toEqual(['chat', 'tasks', 'whiteboards', 'knowledge']);
-    expect(more.slice(0, 2)).toEqual(['lab', 'apps']);
+    expect(more.slice(0, 3)).toEqual(['lab', 'design', 'apps']);
   });
 
   it('at a phone width (480 and below) Whiteboards and Knowledge move into More too, every page still reachable once', () => {
     const { tabs, more } = tabsModel(true, true);
     expect(tabs).toEqual(['chat', 'tasks']);
-    expect(more.slice(0, 4)).toEqual(['lab', 'whiteboards', 'apps', 'knowledge']);
+    expect(more.slice(0, 5)).toEqual(['lab', 'whiteboards', 'design', 'apps', 'knowledge']);
     const reach = [...tabs.filter((t: string) => t !== 'chat'), ...more, RAIL_FOOT];
     expect(new Set(reach).size).toBe(reach.length);
     expect([...reach].sort()).toEqual(classic());
@@ -63,9 +63,10 @@ describe('page tabs', () => {
     expect(tabShortcutTarget(chord('Digit1'), tabs)).toBe('chat');
     expect(tabShortcutTarget(chord('Digit2'), tabs)).toBe('tasks');
     expect(tabShortcutTarget(chord('Digit4'), tabs)).toBe('whiteboards');
-    expect(tabShortcutTarget(chord('Digit5'), tabs)).toBe('apps');
-    expect(tabShortcutTarget(chord('Digit6'), tabs)).toBe('knowledge');
-    expect(tabShortcutTarget(chord('Digit7'), tabs)).toBeNull();
+    expect(tabShortcutTarget(chord('Digit5'), tabs)).toBe('design');
+    expect(tabShortcutTarget(chord('Digit6'), tabs)).toBe('apps');
+    expect(tabShortcutTarget(chord('Digit7'), tabs)).toBe('knowledge');
+    expect(tabShortcutTarget(chord('Digit8'), tabs)).toBeNull();
     // At ≤900 Insights and Apps fold into More: Knowledge is ⌘4.
     expect(tabShortcutTarget(chord('Digit4'), tabsModel(true).tabs)).toBe('knowledge');
     expect(tabShortcutTarget(chord('Digit2', { metaKey: false, ctrlKey: true }), tabs)).toBe('tasks');

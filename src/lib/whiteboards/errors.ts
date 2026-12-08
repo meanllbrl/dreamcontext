@@ -53,3 +53,16 @@ export class WhiteboardConflictError extends WhiteboardError {
     this.code = code;
   }
 }
+
+/**
+ * A design write refused by the project's design rules (C1, C2: a reusable part or a theme on a
+ * flow board, a second design system, no system yet). `code` names the rule; the message always
+ * carries the command that does the job instead.
+ */
+export class DesignError extends WhiteboardValidationError {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}

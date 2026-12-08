@@ -20,6 +20,8 @@ export interface BoardComment extends CommentAuthor, CommentPlace {
   id: string;
   at: string;
   text: string;
+  /** A prototype comment's device size (Design tab). */
+  size?: 'phone' | 'tablet' | 'desktop';
   resolvedAt?: string;
   replies: CommentReply[];
 }

@@ -35,7 +35,7 @@ export function useBoardComments(slug: string) {
     // The explorer row's open count.
     void qc.invalidateQueries({ queryKey: ['whiteboards'], exact: true });
   }, [qc, slug]);
-  const add = useCallback(async (input: { text: string; x: number; y: number; elementId?: string; ox?: number; oy?: number }) => {
+  const add = useCallback(async (input: { text: string; x?: number; y?: number; elementId?: string; ox?: number; oy?: number; size?: 'phone' | 'tablet' | 'desktop' }) => {
     try {
       return (await api.post<{ comment: BoardComment }>(commentsPath(slug), input)).comment;
     } finally {
