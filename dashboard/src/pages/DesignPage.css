@@ -70,7 +70,7 @@
 .dsn-seg-btn { height: 28px; padding: 0 var(--space-3); border: 0; border-radius: calc(var(--radius-md) - 2px); background: none; color: var(--color-text-secondary); font: inherit; white-space: nowrap; cursor: pointer; }
 .dsn-seg-btn[aria-selected='true'] { background: var(--color-bg-secondary); color: var(--color-text); font-weight: var(--font-weight-medium); box-shadow: var(--shadow-sm); }
 .dsn-seg-n { color: var(--color-text-tertiary); }
-.dsn-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-xs); white-space: nowrap; }
+.dsn-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-xs); white-space: nowrap; }
 .dsn-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .dsn-meta { color: var(--color-text-tertiary); font-size: var(--font-size-xs); font-weight: normal; }
 .dsn-hint { margin: 0; color: var(--color-text-tertiary); font-size: var(--font-size-xs); }
@@ -162,19 +162,15 @@
 /* ── component and theme ── */
 .dsn-component { flex: 1; min-height: 0; display: flex; }
 .dsn-component-main { flex: 1; min-width: 0; padding: var(--space-4); overflow: auto; }
+.dsn-usedin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 var(--space-3); }
+.dsn-usedin-label { margin-right: 4px; font-size: var(--font-size-sm); font-weight: 600; }
 .dsn-lede { max-width: 640px; margin: 0 0 var(--space-4); color: var(--color-text-secondary); }
 .dsn-specimens { display: grid; gap: var(--space-3); }
 .dsn-specimen { margin: 0; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: #fff; overflow: hidden; }
 .dsn-specimen[data-scheme='dark'] { background: #111218; }
 .dsn-specimen figcaption { margin-bottom: var(--space-2); color: #8a8a96; font-size: var(--font-size-2xs); letter-spacing: .06em; text-transform: uppercase; }
 .dsn-sub { margin-top: var(--space-5); }
-.dsn-sub h4, .dsn-props h4 { margin: 0 0 var(--space-2); font-size: var(--font-size-sm); }
-.dsn-props { flex: 0 0 280px; padding: var(--space-4); border-left: 1px solid var(--color-border); overflow: auto; }
-.dsn-props dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; margin: 0 0 var(--space-5); }
-.dsn-props dt { color: var(--color-text-secondary); }
-.dsn-props dd { margin: 0; overflow-wrap: anywhere; }
-.dsn-used { margin: 0; padding: 0; list-style: none; }
-.dsn-used li { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--color-border); }
+.dsn-sub h4 { margin: 0 0 var(--space-2); font-size: var(--font-size-sm); }
 .dsn-theme-page { padding: var(--space-4); }
 .dsn-tokens { width: 100%; border-collapse: collapse; }
 .dsn-tokens th, .dsn-tokens td { padding: 6px 10px; border-bottom: 1px solid var(--color-border); text-align: left; }
@@ -214,7 +210,6 @@
 .dsn-page[data-narrow] .dsn-overview { padding: var(--space-3); }
 .dsn-page[data-narrow] .dsn-component { flex-direction: column; overflow: auto; }
 .dsn-page[data-narrow] .dsn-component-main { overflow: visible; }
-.dsn-page[data-narrow] .dsn-props { flex: 0 0 auto; border-left: 0; border-top: 1px solid var(--color-border); overflow: visible; }
 .dsn-page[data-narrow] .dsn-theme-page { padding: var(--space-2); overflow-x: auto; }
 
 .dsn-stage[data-narrow] { position: relative; }

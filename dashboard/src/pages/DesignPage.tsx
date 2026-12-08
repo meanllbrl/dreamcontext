@@ -5,7 +5,7 @@
  * Components), a screen, the live prototype, a component, the theme, a flow's canvas (the board
  * editor itself, composer included) and the empty state. Approved drawing: `design-sekmesi-8-aralik-jakob`.
  */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApi, useVault } from '../context/VaultContext';
 import { useI18n } from '../context/I18nContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
@@ -24,7 +24,7 @@ import { ScreenStage, useBox } from './design/ScreenStage';
 import { useCardPage, useDesignState, useSpecimen, useThemes } from './design/useDesign';
 import {
   NARROW_PX, OVERVIEW, cardFor, componentTree, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
-  type DesignStateDto, type DesignView, type OverviewTab, type StateFlow, type StateScreen,
+  type DesignStateDto, type DesignView, type StateMaster, type OverviewTab, type StateFlow, type StateScreen,
 } from './design/designModel';
 import { LibraryPage } from './design/studio/LibraryPage';
 import { AssetPage } from './design/studio/AssetPage';
@@ -359,17 +359,18 @@ function ComponentsGrid({ state, go }: { state: DesignStateDto; go: (v: DesignVi
 
 // ─── a component (b) and the theme ───────────────────────────────────────────
 
-function ComponentPage({ state, name }: { state: DesignStateDto; name: string; go: (v: DesignView) => void }) {
+function ComponentPage({ state, name, go }: { state: DesignStateDto; name: string; go: (v: DesignView) => void }) {
   const { t } = useI18n();
   const m = state.system?.masters.find((x) => x.name === name);
   const themes = state.system?.themes ?? [];
   const [ref, box] = useBox<HTMLDivElement>();
   const first = useSpecimen(name, themes[0] ?? null, state.rev);
   if (!m) return <p className="dsn-empty-note">{fmt(t('studio.noComponent'), { name })}</p>;
-  const colW = themes.length > 1 ? Math.max(160, (box.w - 16) / Math.min(2, themes.length)) : Math.max(160, box.w);
+  const colW = themes.length > 1 ? Math.max(160, (box.w - 32 - 12) / Math.min(2, themes.length)) : Math.max(160, box.w);
   return (
     <div className="dsn-component">
       <div className="dsn-component-main" ref={ref}>
+        <UsedInRow key={m.name} m={m} go={go} />
         {first.data?.ux && <p className="dsn-lede">{first.data.ux}</p>}
         <div className="dsn-specimens" style={{ gridTemplateColumns: `repeat(${Math.min(2, Math.max(1, themes.length))}, minmax(0, 1fr))` }}>
           {themes.slice(0, 2).map((th) => <SpecimenCol key={th} name={name} theme={th} rev={state.rev} w={colW} />)}
@@ -381,19 +382,23 @@ function ComponentPage({ state, name }: { state: DesignStateDto; name: string; g
           </section>
         )}
       </div>
-      <aside className="dsn-props">
-        <h4>{t('studio.properties')}</h4>
-        <dl>
-          <dt>{t('studio.variant')}</dt><dd>{['default', ...m.variants].join(', ')}</dd>
-          <dt>{t('studio.state')}</dt><dd>{['default', ...m.states].join(', ')}</dd>
-          {first.data && Object.entries(first.data.props).map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v || '—'}</dd></Fragment>)}
-        </dl>
-        <h4>{t('studio.usedIn')} <span className="dsn-meta">{m.uses}</span></h4>
-        <ul className="dsn-used">
-          {m.usedIn.map((u) => <li key={u.slug}><span>{u.name}</span><span className="dsn-meta">{u.cards}</span></li>)}
-          {m.usedIn.length === 0 && <li className="dsn-meta">{t('studio.notUsed')}</li>}
-        </ul>
-      </aside>
+    </div>
+  );
+}
+
+const USED_IN_SHOWN = 3;
+
+function UsedInRow({ m, go }: { m: StateMaster; go: (v: DesignView) => void }) {
+  const { t } = useI18n();
+  const [all, setAll] = useState(false);
+  const shown = all ? m.usedIn : m.usedIn.slice(0, USED_IN_SHOWN);
+  const rest = m.usedIn.length - shown.length;
+  return (
+    <div className="dsn-usedin" data-testid="dsn-usedin">
+      <span className="dsn-usedin-label">{t('studio.usedIn')} <span className="dsn-meta">{m.uses}</span></span>
+      {m.usedIn.length === 0 && <span className="dsn-meta">{t('studio.notUsed')}</span>}
+      {shown.map((u) => <button key={u.slug} type="button" className="dsn-chip dsn-chip--btn" onClick={() => go({ kind: 'flow', flow: u.slug })}>{u.name} <span className="dsn-meta">{u.cards}</span></button>)}
+      {rest > 0 && <button type="button" className="dsn-chip dsn-chip--btn" onClick={() => setAll(true)}>+{rest}</button>}
     </div>
   );
 }
