@@ -6,6 +6,9 @@
  *  11. "Open on phone" keeps one "Opening…" while the App's address comes up (a cold lease answers
  *      `503 host_not_ready` several times) and then goes to the App's install page; a lease that
  *      failed says so at once (`address_down`), never "try again" after 5 s.
+ *  telefon-app-acilis-hiz: while it waits a line under the button names the step the Mac reports
+ *      (`step: address` then `reach`), and a cold reload draws the last known App tiles before the
+ *      Mac answers (the Apps answer is held back 4 s; the tiles must be there well before).
  *
  * The Mac is the real dashboard server on a scratch HOME (`DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL=1`),
  * the phone signs in through the tunnel listener's QR. The App list and the open route are stubbed
@@ -137,10 +140,15 @@ try {
   // The App list and its open route (the fixed address needs the live edge, so they are stubbed).
   let asks = 0;
   const opened = [];
-  await page.route(/\/api\/apps(\?|$)/, (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ apps: [APP('aaaaaaaaaaaaaaaa', 'Yük İzleme', 'yuk-izleme'), APP('bbbbbbbbbbbbbbbb', 'Günlük', 'gunluk')] }),
-  }));
+  /** ms the Apps answer is held back (the cold-reload check sets it). */
+  let appsDelay = 0;
+  await page.route(/\/api\/apps(\?|$)/, async (route) => {
+    if (appsDelay) await sleep(appsDelay);
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ apps: [APP('aaaaaaaaaaaaaaaa', 'Yük İzleme', 'yuk-izleme'), APP('bbbbbbbbbbbbbbbb', 'Günlük', 'gunluk')] }),
+    }).catch(() => {});
+  });
   await page.route(/\/api\/handsfree\/apps\/([^/]+)\/open/, async (route) => {
     const hash = /apps\/([^/]+)\/open/.exec(route.request().url())[1];
     if (hash === 'bbbbbbbbbbbbbbbb') {
@@ -148,9 +156,9 @@ try {
       return;
     }
     asks++;
-    await sleep(400);
+    await sleep(asks <= 2 ? 1400 : 400);
     if (asks <= 3) {
-      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'host_not_ready', message: 'Birkaç saniye sonra tekrar dene.' }) });
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'host_not_ready', message: 'Birkaç saniye sonra tekrar dene.', step: asks <= 2 ? 'address' : 'reach' }) });
       return;
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: INSTALL(hash) }) });
@@ -213,13 +221,29 @@ try {
   report.check('11: a failed lease says why at once (address_down), not "try again"', await until(async () => (await page.getByText("Mac'in kalıcı adresi", { exact: false }).count()) > 0 || (await page.getByText("permanent address is not coming up", { exact: false }).count()) > 0, 3000));
   await shot(page, 'apps-2-address-down');
   await page.locator('[data-testid="app-phone-open"]').first().tap();
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(1900);
   const label = await page.locator('[data-testid="app-phone-open"]').first().textContent().catch(() => '');
+  const progress = await page.locator('[data-testid="app-phone-progress"]').first().textContent().catch(() => '');
   await shot(page, 'apps-3-opening');
+  report.check('acilis-hiz: the line under it names the step the Mac reports', /address|adres/i.test(progress ?? ''), progress);
   report.check('11: one tap keeps "Opening…" while the address comes up', /Open|Açıl/i.test(label ?? '') && (await page.locator('[data-testid="app-phone-open"]').first().isDisabled()), label);
   report.check('11: after three "not ready" answers the same tap reaches the App\'s install page', await until(async () => opened.length === 1, 15000), JSON.stringify({ asks, opened }));
   report.check('11: the phone is on the App\'s page', await until(async () => page.url().includes('/__share/install'), 5000), page.url());
   await shot(page, 'apps-4-opened');
+
+  // ── telefon-app-acilis-hiz: a cold reload draws the last known tiles before the Mac answers ──
+  appsDelay = 4000;
+  await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => {});
+  const t0 = Date.now();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await until(async () => (await page.evaluate(() => document.body.dataset.phoneGlass)) === 'phone', 15000);
+  await page.locator('[data-testid="pg-tab-apps"]').tap();
+  const drawn = await until(async () => (await page.locator('[data-testid="app-phone-open"]').count()) === 2, 3000);
+  const tilesMs = Date.now() - t0;
+  await shot(page, 'apps-5-cold-last-known');
+  console.log(`  cold reload: tiles on screen after ${tilesMs} ms (the Mac's Apps answer held back ${appsDelay} ms)`);
+  report.check('acilis-hiz: a cold reload shows the last known tiles before the Mac answers', drawn && tilesMs < appsDelay, `${tilesMs} ms`);
+  appsDelay = 0;
 
   const real = errors.filter((e) => !/Failed to load resource/.test(e));
   report.check('no console errors', real.length === 0, real.join(' | '));

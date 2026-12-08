@@ -558,7 +558,7 @@ export const handsfreeDeviceKeyRoute = phoneOnly(async (req, res, device) => {
 
 /** What the open route needs; index.ts wires the App host root. */
 export type PhoneAppOpener = (appHash: string, deviceId: string) => Promise<
-  { ok: true; url: string } | { ok: false; status: number; code: string; message: string }
+  { ok: true; url: string } | { ok: false; status: number; code: string; message: string; step?: 'address' | 'reach' }
 >;
 
 let phoneAppOpener: PhoneAppOpener | null = null;
@@ -585,6 +585,8 @@ export function handsfreeAppOpenRoute(req: IncomingMessage, res: ServerResponse,
     if (!APP_HASH_RE.test(hash) || !phoneAppOpener) { sendError(out, 404, 'not_found', 'No such app.'); return; }
     const r = await phoneAppOpener(hash, device);
     if (r.ok) { sendJson(out, 200, { url: r.url }); return; }
+    // `step` (host_not_ready only): where the open stands, the phone's progress line.
+    if (r.step) { sendJson(out, r.status, { error: r.code, message: r.message, step: r.step }); return; }
     sendError(out, r.status, r.code, r.message);
   })(req, res);
 }

@@ -2185,7 +2185,8 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
   });
   configureAppHostHooks({
     canOpen: () => keeper.available(),
-    removed: (hash) => { const key = store.remove(hash); if (key) listener.cutInvalid(key); },
+    // The root hears it first: its warm-key mint must not write the record back before unregister.
+    removed: (hash) => { r.appRemoved(hash); const key = store.remove(hash); if (key) listener.cutInvalid(key); },
   });
   configurePhoneAppOpen((hash, deviceId) => r.openForPhone(hash, deviceId));
   setWidgetAddress({

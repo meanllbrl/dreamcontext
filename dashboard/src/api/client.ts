@@ -17,7 +17,8 @@ interface ApiError {
 export const OWNER_REOPEN_LINE = 'dreamcontext has to be reopened before it can do this for you: quit it (⌘Q), open it again and try once more.';
 
 export class RequestError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string) {
+  /** `step`: where a still-running server step stands (the phone's App open, `host_not_ready`). */
+  constructor(message: string, readonly status: number, readonly code: string, readonly step?: string) {
     super(message);
     this.name = 'RequestError';
   }
@@ -245,15 +246,17 @@ export class ApiClient {
       if (!res.ok) {
         let message = `Request failed: ${res.status}`;
         let code = '';
+        let step: string | undefined;
         try {
-          const err = await res.json() as ApiError;
+          const err = await res.json() as ApiError & { step?: unknown };
           if (err.message) message = err.message;
           if (err.error) code = err.error;
+          if (typeof err.step === 'string') step = err.step;
         } catch (e) { if (isAbort(e)) throw e; /* else a non-JSON error response */ }
         // The route's own `error` slug rides along. Callers that show a failure to a PERSON
         // need to pick their own words for it — matching on the English of `message` would be
         // a UI that breaks when a route reworded itself.
-        throw new RequestError(message, res.status, code);
+        throw new RequestError(message, res.status, code, step);
       }
       return await res.json() as T;
     });

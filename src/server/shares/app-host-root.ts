@@ -13,12 +13,22 @@
  * per request (stopped, exposed, the live host of an App), from the state the last pass read.
  */
 import type { AppRecord } from '../../lib/apps/registry.js';
-import { desiredAppHosts, hostCapReached, type AppHostStore, type DesiredAppHosts, type DesiredAppHostsInput } from './app-hosts.js';
+import { APP_HOSTS_PER_SLUG, desiredAppHosts, hostCapReached, type AppHostStore, type DesiredAppHosts, type DesiredAppHostsInput } from './app-hosts.js';
 
 /** "Telefonda aç" waits at most this long for the App's host to answer (C5). */
 export const OPEN_WAIT_MS = 5_000;
 /** How often the set is decided again with no event (expiry of sessions and devices, a forgotten runtime). */
 export const RECOMPUTE_EVERY_MS = 60_000;
+/**
+ * A host that was live stays live this long after it stops qualifying (an exposure or kept-device
+ * flicker), unless its App was stopped by the owner or removed. Dropping it deletes its DNS record;
+ * a phone or resolver that asks in the gap caches the NXDOMAIN for the zone's negative TTL (1800 s
+ * on dreamcontext.app), and a re-added record takes 60-200 s to route (telefon-app-acilis-hiz).
+ */
+export const HOST_GRACE_MS = 30 * 60_000;
+/** A removal in flight holds back the warm-key mint for its App this long at most: a removal ends in
+ *  seconds, and an App restored (same hash) or a removal that failed is warm again after it. */
+export const RETIRE_HOLD_MS = 2 * 60_000;
 
 /** The lease keeper as the root needs it. */
 export interface KeeperView {
@@ -65,7 +75,14 @@ export interface AppHostRootDeps {
 
 export type OpenResult =
   | { ok: true; url: string }
-  | { ok: false; status: number; code: 'not_found' | 'no_fixed_address' | 'app_stopped' | 'host_cap' | 'edge_full' | 'edge_outdated' | 'host_not_ready' | 'address_down'; message: string };
+  | { ok: false; status: number; code: 'not_found' | 'no_fixed_address' | 'app_stopped' | 'host_cap' | 'edge_full' | 'edge_outdated' | 'host_not_ready' | 'address_down'; message: string; step?: OpenStep };
+
+/**
+ * Where a `host_not_ready` open stands, for the phone's progress line: `address` = the edge has not
+ * routed the App's host yet (the lease or its host record is still being made); `reach` = the host
+ * is routed and the Mac waits for it to answer through Cloudflare.
+ */
+export type OpenStep = 'address' | 'reach';
 
 export interface AppHostRoot {
   /** Decide the set again now (coalesced); resolves once the keeper has the result. */
@@ -86,6 +103,8 @@ export interface AppHostRoot {
   openForPhone(appHash: string, deviceId: string): Promise<OpenResult>;
   /** An App's owner Stop changed (the supervisor's event): its sockets are checked at once. */
   ownerStopChanged(appHash: string, stopped: boolean): void;
+  /** An App is being removed (its host record goes next): no warm key is minted for it again. */
+  appRemoved(appHash: string): void;
   /** Phone holds released, timers stopped (server shutdown). */
   stop(): void;
 }
@@ -159,11 +178,60 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     }
   };
 
+  /**
+   * Every App the owner's phone can open gets its host key as soon as a kept phone exists, so its
+   * host is in the set (warm) and its DNS record routed long before the first tap. Without a key an
+   * App was not warm: its first "Telefonda aç" minted one and waited for a brand-new record
+   * (60-200 s at Cloudflare), past the phone's patience (telefon-app-acilis-hiz).
+   */
+  /** Apps being removed: their host record went first and their registry entry goes last, so the
+   *  mint must skip them in between or it writes the record back for good. Forgotten once gone. */
+  const retired = new Map<string, number>();
+  const retiring = (hash: string): boolean => {
+    const at = retired.get(hash);
+    if (at === undefined) return false;
+    if (d.now() - at < RETIRE_HOLD_MS) return true;
+    retired.delete(hash);
+    return false;
+  };
+  const mintWarmKeys = (): void => {
+    const apps = d.apps();
+    for (const h of [...retired.keys()]) if (!apps.some((a) => a.hash === h)) retired.delete(h);
+    if (d.keptDevices().size === 0) return;
+    for (const a of apps) {
+      if (a.stoppedByOwner || retiring(a.hash) || d.store.byHash(a.hash) || !exposedOf(a)) continue;
+      try { d.store.ensureKey(a.hash); } catch (e) { d.log(`[app-hosts] no host key for ${a.slug}: ${(e as Error).message}`); }
+    }
+  };
+
+  /** When each key was last in the set: a host that stops qualifying is held for {@link HOST_GRACE_MS}. */
+  const lastWanted = new Map<string, number>();
+  const withGrace = (next: DesiredAppHosts, cap: number): DesiredAppHosts => {
+    const now = d.now();
+    const keys = [...next.keys];
+    const reasons = { ...next.reasons };
+    for (const [key, at] of lastWanted) {
+      if (keys.length >= cap) break;
+      if (reasons[key] || now - at >= HOST_GRACE_MS) continue;
+      const r = d.store.list().find((x) => x.key === key);
+      const rec = r ? byHash.get(r.appHash) : undefined;
+      // An owner Stop or a removed App takes its host down at once, as before.
+      if (!rec || rec.stoppedByOwner) continue;
+      keys.push(key);
+      reasons[key] = 'warm';
+    }
+    // Only phone hosts are held (owner, warm): a closed share or a widget turned off goes at once, as before.
+    for (const k of keys) if (next.reasons[k] === 'owner' || next.reasons[k] === 'warm') lastWanted.set(k, now);
+    for (const [k, at] of lastWanted) if (now - at >= HOST_GRACE_MS || !d.store.list().some((x) => x.key === k)) lastWanted.delete(k);
+    return { keys, reasons, cut: next.cut.filter((k) => !reasons[k]) };
+  };
+
   const run = async (): Promise<void> => {
     if (stopped) return;
     let next: DesiredAppHosts;
     try {
-      next = desiredAppHosts(inputs());
+      mintWarmKeys();
+      next = withGrace(desiredAppHosts(inputs()), APP_HOSTS_PER_SLUG);
     } catch (e) {
       d.log(`[app-hosts] could not read the App host inputs: ${(e as Error).message}`);
       return;
@@ -231,7 +299,8 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
   const openForPhone = async (appHash: string, deviceId: string): Promise<OpenResult> => {
     let rec = byHash.get(appHash);
     if (!rec) { inputs(); rec = byHash.get(appHash); }
-    if (!rec || !exposedOf(rec)) return { ok: false, status: 404, code: 'not_found', message: 'No such app on the projects this phone reaches.' };
+    // An App being removed is not opened (its host record would be written back for good).
+    if (!rec || !exposedOf(rec) || retiring(appHash)) return { ok: false, status: 404, code: 'not_found', message: 'No such app on the projects this phone reaches.' };
     if (!d.keeper.available()) return { ok: false, status: 409, code: 'no_fixed_address', message: "Bu Mac'in kalıcı adresi yok." };
     if (rec.stoppedByOwner) return { ok: false, status: 409, code: 'app_stopped', message: 'Bu app Mac\'te durduruldu; önce Mac\'te başlat.' };
     const input = inputs();
@@ -255,7 +324,8 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
       if (d.keeper.appHostsMissing()) return EDGE_OUTDATED;
       if (leaseDown()) return ADDRESS_DOWN;
       // Still starting (a cold lease: edge call, cloudflared, its probe): the phone asks again.
-      return { ok: false, status: 503, code: 'host_not_ready', message: 'Birkaç saniye sonra tekrar dene.' };
+      // Its step rides along, so the phone shows where the open stands instead of a bare wait.
+      return { ok: false, status: 503, code: 'host_not_ready', message: 'Birkaç saniye sonra tekrar dene.', step: liveHostOf(appHash) ? 'reach' : 'address' };
     }
     return { ok: true, url: `https://${host}/__share/install?i=${encodeURIComponent(ticket)}` };
   };
@@ -290,6 +360,11 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
       const key = keyOf(appHash);
       if (key) { try { d.cutInvalid(key); } catch (e) { d.log(`[app-hosts] cut ${key}: ${(e as Error).message}`); } }
       void recompute();
+    },
+    appRemoved(appHash) {
+      retired.set(appHash, d.now());
+      const key = keyOf(appHash);
+      if (key) lastWanted.delete(key);
     },
     stop() {
       stopped = true;

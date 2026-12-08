@@ -4,6 +4,7 @@ import { useI18n } from '../../context/I18nContext';
 import { AppApiScope } from '../../context/VaultContext';
 import { foldCase, queryTokens } from '../sleepy/phoneList';
 import { AppTile, type AppRow } from '../apps/AppCard';
+import { lastKnownQuery } from '../../lib/phoneLastKnown';
 
 /** The Apps a phone tab shows (D18), pure: the chosen projects' Apps, the strip's project only
  *  when one is picked, every word of the search in the name. Orphans are never offered. */
@@ -37,7 +38,8 @@ export function PhoneApps({ readVault, projects, vault, query, asleep, onAsleep 
   const { t } = useI18n();
   const { data, error, isLoading, refetch } = useQuery({
     queryKey: ['phone-apps', readVault],
-    queryFn: () => new ApiClient(readVault).get<{ apps: AppRow[] }>('/apps'),
+    // The last known tiles draw at once; the Mac's answer replaces them (telefon-app-acilis-hiz).
+    ...lastKnownQuery(`apps:${readVault}`, () => new ApiClient(readVault).get<{ apps: AppRow[] }>('/apps')),
     enabled: !!readVault,
     refetchInterval: APPS_POLL_MS,
     retry: false,
