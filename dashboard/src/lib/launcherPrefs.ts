@@ -12,6 +12,7 @@
  * the synchronous, flash-free mirror for the rest of THIS launch. Same shape as
  * `lib/agentSettings.ts`'s config; see `knowledge/patterns/shared-local-config-split.md`.
  */
+import { keep, readKept } from './keptAnswer';
 import { api } from '../api/client';
 
 /** Which surface the launcher opens on. */
@@ -129,27 +130,53 @@ function names(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, MAX_LAYOUT_PROJECTS) : [];
 }
 
+/** One server answer (or its kept copy) into this window's prefs. */
+function applyServerPrefs(raw: Record<string, unknown>): void {
+  const view = coerce(raw.view);
+  if (view) writeLocal(view);
+  shellPref = raw.shell === 'new' || raw.shell === 'classic' ? raw.shell : null;
+  shellAnswered = true;
+  layout = {
+    lastVault: typeof raw.lastVault === 'string' ? raw.lastVault : null,
+    projectOrder: names(raw.projectOrder),
+    drawerExpanded: names(raw.drawerExpanded),
+    hiddenProjects: names(raw.hiddenProjects),
+    drawerWidth: typeof raw.drawerWidth === 'number' ? raw.drawerWidth : null,
+    drawerOpen: typeof raw.drawerOpen === 'boolean' ? raw.drawerOpen : null,
+    teamListWidth: typeof raw.teamListWidth === 'number' ? raw.teamListWidth : null,
+    teamHideTeammates: names(raw.teamHideTeammates),
+  };
+}
+
+const KEPT_PREFS = 'launcher-ui-settings';
+
 /** Read the server file once for this window: the launcher view's mirror, the shell switch and
  *  the layout. Later calls share the first answer. A missing route or a failed read settles as
- *  "nothing stored", which every reader treats as classic. */
+ *  "nothing stored", which every reader treats as classic.
+ *
+ *  The last answer is kept in this window's storage (masaustu-proje-hiz, owner 2026-12-08): a
+ *  window opened while the server is busy settles at once on it, instead of waiting out the 3 s
+ *  cap and falling back to the classic shell. The live answer lands behind and refreshes the
+ *  layout, unless this window has already changed it. */
 export function initLauncherPrefsFromServer(): Promise<void> {
   if (!settled) {
-    settled = api.get<Record<string, unknown>>('/launcher/ui-settings').then((raw) => {
-      const view = coerce(raw.view);
-      if (view) writeLocal(view);
-      shellPref = raw.shell === 'new' || raw.shell === 'classic' ? raw.shell : null;
-      shellAnswered = true;
-      layout = {
-        lastVault: typeof raw.lastVault === 'string' ? raw.lastVault : null,
-        projectOrder: names(raw.projectOrder),
-        drawerExpanded: names(raw.drawerExpanded),
-        hiddenProjects: names(raw.hiddenProjects),
-        drawerWidth: typeof raw.drawerWidth === 'number' ? raw.drawerWidth : null,
-        drawerOpen: typeof raw.drawerOpen === 'boolean' ? raw.drawerOpen : null,
-        teamListWidth: typeof raw.teamListWidth === 'number' ? raw.teamListWidth : null,
-        teamHideTeammates: names(raw.teamHideTeammates),
-      };
-    }, () => { /* older backend or offline: nothing stored */ });
+    const live = api.get<Record<string, unknown>>('/launcher/ui-settings');
+    const kept = readKept<Record<string, unknown>>(KEPT_PREFS);
+    if (kept && typeof kept === 'object') {
+      applyServerPrefs(kept);
+      const drawn = layout;
+      settled = Promise.resolve();
+      live.then((raw) => {
+        keep(KEPT_PREFS, raw);
+        const frozenShell = shellPref;
+        if (layout === drawn) applyServerPrefs(raw);
+        // The shell is frozen for this window at settle; the next window reads the new one.
+        shellPref = frozenShell;
+      }, () => { /* offline: the kept answer stands */ });
+    } else {
+      settled = live.then((raw) => { keep(KEPT_PREFS, raw); applyServerPrefs(raw); },
+        () => { /* older backend or offline: nothing stored */ });
+    }
   }
   return settled;
 }
