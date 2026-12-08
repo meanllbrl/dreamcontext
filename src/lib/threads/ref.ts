@@ -1,6 +1,10 @@
 import { join } from 'node:path';
 import { listVaults, type Vault } from '../vaults.js';
-import { isPostAuthor, isPostId, isPostRecord, readPostRecord, readThread } from '../automations/threads.js';
+import { isPostRecord, readPostRecord, readThread } from '../automations/threads.js';
+import { splitRef, type PostRef } from './ref-shape.js';
+
+// The ref's shape (split, format, authors, post id) is the store-free leaf `ref-shape.ts`.
+export { formatRef, splitRef, type PostRef } from './ref-shape.js';
 
 /**
  * Threads (plan threads C2): a post's address, `<vault>:<author>:<postId>`.
@@ -11,12 +15,6 @@ import { isPostAuthor, isPostId, isPostRecord, readPostRecord, readThread } from
  * post id is a full ISO stamp. Anything else is null: a ref never names a path.
  */
 
-export interface PostRef {
-  vault: string;
-  author: string;
-  postId: string;
-}
-
 export interface ResolvedPostRef {
   /** The vault's context root (`<project>/_dream_context`). */
   root: string;
@@ -26,25 +24,6 @@ export interface ResolvedPostRef {
   /** `post`: a record in `automations/posts/<author>/`. `run`: a legacy run thread
    *  (`automations/threads/<slug>/`, its run id the post id). */
   source: 'post' | 'run';
-}
-
-/** `<vault>:<author>:<postId>`. Does not check that it names anything. */
-export function formatRef(vault: string, author: string, postId: string): string {
-  return `${vault}:${author}:${postId}`;
-}
-
-/** The pieces of a ref, without the registry check (the feed builds refs from registered vaults). */
-export function splitRef(s: unknown): PostRef | null {
-  if (typeof s !== 'string' || s.length > 400 || /[\n\r\0]/.test(s)) return null;
-  const a = s.indexOf(':');
-  if (a <= 0) return null;
-  const b = s.indexOf(':', a + 1);
-  if (b <= a + 1) return null;
-  const vault = s.slice(0, a);
-  const author = s.slice(a + 1, b);
-  const postId = s.slice(b + 1);
-  if (vault !== vault.trim() || !isPostAuthor(author) || !isPostId(postId)) return null;
-  return { vault, author, postId };
 }
 
 function registered(name: string, home?: string): Vault | null {
