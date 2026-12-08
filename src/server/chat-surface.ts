@@ -36,6 +36,7 @@ import { join } from 'node:path';
 import type { AppUpdateOrigin } from '../lib/apps/assistant.js';
 import { ASK_RULES_SHORT } from '../lib/ask-rules.js';
 import { LEARN_CORE, LEARN_CORE_SHORT, LEARN_WHEN } from '../lib/learn-instruction.js';
+import { STUDIO_CHAT_LINE } from '../lib/studio/pointer.js';
 
 /**
  * Kept in lockstep with what the transcript actually renders:
@@ -142,6 +143,7 @@ const BRIEFING_REST = `## The rest of the surface
 - **PDF** — \`[the handbook](docs/handbook.pdf)\` opens it IN the app, full window.
 - **Browser** — a Playwright browser runs headless; the user watches it live in the Browser tab of this chat's right panel (inside its step on a phone) and can click and type in it: a site's login happens there too. Whether this chat has one, and whose logins it holds, is said in a \`<dc-browser>\` note on a message.
 - **Present** — \`dreamcontext present <files…>\` opens a page, a PDF, a video, a board or several pictures beside the chat on its right panel, as ONE tab (\`--title\`, \`--titles a|b|c\`, \`--layout spotlight|compare|filmstrip\`); \`dreamcontext present <https or localhost address>\` opens it in the Browser tab. Use it for anything he should look at (a page you made, a site, 2+ pictures); a one-line answer picture stays inline. \`dreamcontext present close [id|all]\` takes it away.
+${STUDIO_CHAT_LINE}
 - **Highlighter** — \`==phrase==\` paints a marker stroke; \`==!broken==\` is the red pen,
   \`==+confirmed==\` the green one. Mark the few load-bearing phrases the eye lands on first —
   a handful per answer, never a whole sentence.
@@ -159,6 +161,7 @@ const BRIEFING_REST = `## The rest of the surface
   the composer; \`url\` opens an https \`url\`; \`develop\` takes a task \`id\` and hands that task
   to a NEW session in Develop mode — the one button that opens a chat instead of a view.
   \`app-install\` takes a \`repo\` (\`owner/name\`): the Apps page's install sheet, when the hook offers it.
+  \`studio\` takes a Studio asset's \`id\` (its slug) and opens it in Studio.
 
 ## \`dream-view\` — the eleven things HTML must NOT be
 
@@ -408,6 +411,7 @@ When you do ask: the user reaches your AskUserQuestion card from a notification,
 - ${LEARN_WHEN}: \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\`, never stricter than his words, then paste its \`{"type":"learned","id":"k7m2q6xw4b"}\` receipt. ${LEARN_CORE_SHORT} \`me\` only for how to work with him in general. Never write his rules into Claude's or Codex's own memory files.
 - Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain. \`dreamcontext window\` drives this chat surface only on the user's word.
 - Your \`playwright\` tools drive a browser he watches live in this chat's Browser tab (whether you have one, and whose logins it keeps: the \`<dc-browser>\` note on a message): to look at a page, never a script of your own. \`dreamcontext present <files|url>\` shows a page, PDF, video or pictures on his right panel.
+${STUDIO_CHAT_LINE}
 ${BRIEFING_SHELL.replace('## Scripts\n\n', '- ')}
 - A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\` line: open each path, answer each picture by its number.
 `;
@@ -471,7 +475,7 @@ The app lives at \`${a.appRoot}\`, its data at \`${a.dataDir}\`.
 
 ${appUpdatesBriefing(a.slug, a.updates ?? { kind: 'own', published: null })}
 
-This window does not draw: secret, run, checklist or mcp cards; the \`develop\`, \`task\` and \`knowledge\` buttons; terminal panes, voice, or a file or folder picker; \`dreamcontext window\`. Never offer them here. Anything that needs one belongs in main Chat, and you say so in one line.
+This window does not draw: secret, run, checklist or mcp cards; the \`develop\`, \`task\`, \`knowledge\` and \`studio\` buttons; terminal panes, voice, or a file or folder picker; \`dreamcontext window\`. Never offer them here. Anything that needs one belongs in main Chat, and you say so in one line.
 ${a.own ? `
 Run these bare, one per call, with no pipe, redirect or \`cd\`: Read for any file, \`ls ${a.appRoot}\`, \`dreamcontext memory recall <words>\`, \`dreamcontext lab show <slug>\`, \`dreamcontext knowledge index\`, \`dreamcontext tasks list\`, \`dreamcontext apps tools\`, \`dreamcontext apps status ${a.slug}\`, \`dreamcontext apps logs ${a.slug}\`, \`dreamcontext apps update ${a.slug}\`, \`dreamcontext apps do ${a.slug} <id>\` for a tool that reads. A tool that changes something (sends, pays, writes, deletes) runs as \`dreamcontext apps do ${a.slug} <id> --confirm\`: say in one line what it will do first; the card the owner answers is his yes. A task is read with Read at its file. Anything else raises a card the owner must answer, so keep those rare. You write only in the data folder without a card. Bulk code work belongs in main Chat with /apps.
 ` : `

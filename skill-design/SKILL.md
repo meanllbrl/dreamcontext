@@ -5,7 +5,8 @@ description: >-
   for action, every state designed, tokens on a 4px grid, contrast in both themes, done means
   measured on the rendered screen. Sub-skills: product-ui, frontend-principles, design-web,
   design-mobile, onboarding-design, design-board (a design asked for before code, with a theme
-  or components whose copies follow one edit: a Figma-like whiteboard, `whiteboard design`).
+  or components whose copies follow one edit: a Figma-like whiteboard, `whiteboard design`),
+  studio (any image or video: made, found, commented and versioned in Studio, `studio.md`).
 alwaysApply: true
 ruleType: "Design System"
 version: "2.0"

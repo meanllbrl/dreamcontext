@@ -36,7 +36,9 @@ describe('size: the point of the lean text', () => {
   it('is under half of the full text it replaces, and names the reference', () => {
     // 7100 → 7400 (2026-12-02, yetenek-ogretimi): the browser + present line came back from the
     // reference after a probe showed a child reaching for Claude in Chrome instead of its own browser.
-    expect(LEAN.length).toBeLessThan(7400);
+    // 7400 → 7650 (2026-12-08, studio-ajan-farkindalik): the Studio line (STUDIO_CHAT_LINE): probes
+    // asked for an image, a video or an old video reached Studio 0 of 3 times without it.
+    expect(LEAN.length).toBeLessThan(7650);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });

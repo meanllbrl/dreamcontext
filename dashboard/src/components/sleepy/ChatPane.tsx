@@ -71,7 +71,7 @@ import {
   useAutomationQuestions, useAnswerQuestion,
   type AutomationQuestion, type AnswerQuestionInput,
 } from '../../hooks/useAutomations';
-import type { ChatAction } from './chat/chatActions';
+import type { ChatAction, ChatOpenPage } from './chat/chatActions';
 import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
@@ -772,7 +772,7 @@ export function ChatPane({
    *  link, which needs a Shell-level listener outside this task's file ownership. Omitted
    *  entirely degrades to "Open in app" simply not being offered (SlideOver already gates
    *  the button on `reference.appNav` existing at all). */
-  onOpenAppPage?: (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps', id: string, vault?: string) => void;
+  onOpenAppPage?: (page: ChatOpenPage, id: string, vault?: string) => void;
   /** Open a terminal pane that runs the sign-in command — the only surface the flow exists on
    *  (this engine is headless; it answers `/login` with "isn't available in this environment").
    *  Fires from the SignInBanner and from typing `/login` into the composer. A conversation on
@@ -2381,7 +2381,7 @@ export function ChatPane({
       requestAnimationFrame(() => session.focus());
     },
   };
-  const handleNavApp = useCallback((page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps', id: string, vault?: string) => {
+  const handleNavApp = useCallback((page: ChatOpenPage, id: string, vault?: string) => {
     setSlideOver(null);
     onOpenAppPage?.(page, id, vault);
   }, [onOpenAppPage]);
@@ -2396,6 +2396,10 @@ export function ChatPane({
     switch (action.action) {
       case 'task': case 'knowledge': case 'core':
         handleNavApp(action.action === 'task' ? 'tasks' : action.action, action.id!, action.vault);
+        break;
+      case 'studio':
+        // The Design page's Studio, on this asset (designModel `asset:<slug>`).
+        handleNavApp('design', `asset:${action.id!}`);
         break;
       case 'file': case 'board':
         handleOpenFile(action.path!);

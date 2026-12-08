@@ -6,6 +6,8 @@ version: "1.0"
 
 # Local Remotion video workspace
 
+**In a dreamcontext project the result lives in Studio**: register it, add each fix as a new version, and propose any paid generation there (`dreamcontext studio gen propose`: the owner's click on its cost card spends). Read the design skill's `studio.md` first.
+
 For producing short-form video with Remotion on the user's own machine. The point: the agent does
 **not rediscover Remotion from scratch**. Setup is one command, the template is verified, and the kit
 components are tested. Every rule below was paid for with at least one broken output.
@@ -16,7 +18,7 @@ Answer in the user's language.
 **The user is often a non-technical designer.** Act accordingly:
 - Don't hand them terminal commands; run everything yourself. Avoid jargon: say "video" not
   "composition", "settings" not "props".
-- **Show results visually**: put key-frame PNGs side by side, then open Studio.
+- **Show results visually**: put key-frame PNGs side by side, then open Remotion Studio.
 - Ask the user to drop assets into a folder. Open it yourself (`open ~/remotion/<name>/public`), read the
   file names yourself, never ask for paths.
 

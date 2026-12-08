@@ -6,6 +6,8 @@ version: "1.0"
 
 # Video edit patterns — short-form vertical video
 
+**In a dreamcontext project the result lives in Studio**: register it, add each fix as a new version, and propose any paid generation there (`dreamcontext studio gen propose`: the owner's click on its cost card spends). Read the design skill's `studio.md` first.
+
 Tool-agnostic editing craft. Rendering lives in `video-remotion` (animated, layered builds) and `video-ffmpeg`
 (file work, captions burn-in, variants). Asset generation discipline lives in `image-generation-craft`.
 

@@ -26,8 +26,10 @@ export function studioCommentPlace(contextRoot: string, slug: string, frontmatte
   if (frontmatter['design-role'] !== 'asset') return null;
   const asset = readStudio(frontmatter, slug);
   if (isProblem(asset)) return { pointer: `Studio asset ${slug}: ${asset.problem} (fix: ${asset.fix})`, place: (c) => ({ line: placeLine(c, 'image') }) };
-  const pointer = studioPointer(contextRoot, asset.kind, slug);
   const home = resolveAssetHome(contextRoot, slug, asset);
+  // Renderable exactly as render.ts decides it: a project folder, an entry and a composition.
+  const project = isProblem(home) ? Boolean(asset.composition) : Boolean(home.project && home.entry && home.composition);
+  const pointer = studioPointer(contextRoot, asset.kind, slug, { project });
   if (isProblem(home)) return { pointer, place: (c) => ({ line: placeLine(c, asset.kind), note: home.problem }) };
   const versions = listVersions(home);
   let timeline: Timeline | null = null;

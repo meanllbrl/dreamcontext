@@ -5,6 +5,8 @@ description: >-
   `_dream_context/` directory, or when the user names a dreamcontext entity in any language: task,
   feature, knowledge, insight, objective, automation, trigger. Work that repeats on a schedule
   ("every morning", "her gün") is an automation here, never a hand-rolled cron or launchd job.
+  Every image or video the user asks for, or refers to, is made, found and versioned in Studio
+  (`dreamcontext studio`, `media find`, the design skill's `studio.md`), never a loose file.
 user-invocable: false
 alwaysApply: true
 hooks:

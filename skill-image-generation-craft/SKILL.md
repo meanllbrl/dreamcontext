@@ -6,6 +6,8 @@ version: "1.0"
 
 # Generation craft — right tool, right cost, first-time-right prompts
 
+**In a dreamcontext project the result lives in Studio**: register it, add each fix as a new version, and propose any paid generation there (`dreamcontext studio gen propose`: the owner's click on its cost card spends). Read the design skill's `studio.md` first.
+
 Applies to every generation provider and model (image, video, voice, music, analysis). Other skills that call a
 generator (`video-remotion`, `video-edit-patterns`) follow these rules too.
 

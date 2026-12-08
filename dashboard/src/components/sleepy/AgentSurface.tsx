@@ -87,7 +87,7 @@ import { STAGE_UPLOAD_TIMEOUT_MS, addAttachments, dropScratch, nextAttachmentId,
 import { stageElementChip } from './chat/elementChip';
 import type { WebPick } from '../../lib/webPick';
 import { deliverToChat, postToSession } from './chat/postToSession';
-import { parseChatActions } from './chat/chatActions';
+import { parseChatActions, type ChatOpenPage } from './chat/chatActions';
 import { Glyph, Notice } from './chat/Notice';
 import { cleanTabTitle } from '../../lib/chatViewSpec';
 import { CLAUDE_SIGNIN_EVENT } from '../../lib/claudeAuth';
@@ -2898,7 +2898,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // On the INSTANCE bus. `id` is a task/knowledge slug that means something in exactly one
   // vault: broadcast, every mounted project's bridge would navigate, and all but one would
   // be deep-linking to a slug that does not exist in their brain.
-  const onOpenAppPage = useCallback((page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps', id: string) => {
+  const onOpenAppPage = useCallback((page: ChatOpenPage, id: string) => {
     setExpanded(false);
     emitInstance(bus, 'dreamcontext-agent-open-page', { page, id });
   }, [bus]);

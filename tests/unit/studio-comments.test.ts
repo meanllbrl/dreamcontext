@@ -73,4 +73,24 @@ describe('the agent\'s list (criterion 10)', () => {
     expect(text).toContain('frame: ');
     expect(text).toContain('region crop: ');
   });
+
+  // studio-ajan-farkindalik (2026-12-08): a comment on an imported video told the agent to fix
+  // Remotion code that was not there, and `studio render` refuses such a video.
+  it('a video with no Remotion project is fixed as a new version, never by a render', async () => {
+    const { slug } = await video();
+    const c = await addComment(w.root, slug, { ...owner, text: 'trim the end', x: 1, y: 1, t: 500, version: 1 });
+    const { pointer } = commentsForAgent(w.root, slug, [c.id]);
+    expect(pointer).toContain('This video has no Remotion project');
+    expect(pointer).toContain(`dreamcontext studio version add ${slug} <file>`);
+    expect(pointer).not.toContain(`studio render ${slug}`);
+  });
+
+  it('a video with a Remotion project is fixed in its code and rendered', async () => {
+    w.remotion('notch');
+    const slug = await createAssetBoard(w.root, { name: 'Notch', kind: 'video', repo: '~remotion', dir: 'notch', composition: 'Main' });
+    const c = await addComment(w.root, slug, { ...owner, text: 'logo late', x: 1, y: 1, t: 500 });
+    const { pointer } = commentsForAgent(w.root, slug, [c.id]);
+    expect(pointer).toContain(`dreamcontext studio render ${slug}`);
+    expect(pointer).not.toContain('no Remotion project');
+  });
 });
