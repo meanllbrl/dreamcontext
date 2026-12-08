@@ -12,6 +12,7 @@ import { handOff } from '../../../components/apps/askAgent';
 import type { BoardComment } from '../../../hooks/useBoardComments';
 import { fmt } from '../designModel';
 import { regionOf } from './assetComments';
+import { changeFields, changingOf, type Changing } from './genChange';
 import { mediaUrl, useGen, useStudioRefresh, type AssetState, type Card, type ModelRow, type Region, type VersionRow } from './studioApi';
 import { StateBlock } from './LibraryPage';
 
@@ -38,10 +39,10 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
   // focused at the moment of the click, so Change keeps the region it changes.
   const [pick, setPick] = useState<{ comment: string | null; region: Region; on?: number } | null>(null);
   const [usePick, setUsePick] = useState(false);
-  const [params, setParams] = useState<Record<string, string | number>>({});
+  // The card being changed: its id, model and parameters in one value, read only by changeFields.
+  const [changing, setChanging] = useState<Changing | null>(null);
   const [prompt, setPrompt] = useState('');
   const [modelId, setModelId] = useState<string>('');
-  const [replaces, setReplaces] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -72,25 +73,23 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
     setNote(null);
     try {
       await api.ownerPost('/studio/gen', {
-        asset: a.slug, model: model.id, prompt: prompt.trim(), target, params,
+        asset: a.slug, model: model.id, prompt: prompt.trim(), target,
+        ...changeFields(changing, model.id),
         refs: withRefs && useVersion && versionRef ? [versionRef] : [],
         ...(region && pick ? { region, ...(pick.comment ? { comment: pick.comment } : {}), ...(typeof pick.on === 'number' ? { on: pick.on } : {}) } : {}),
         ...(target === 'layer' && audioLayer ? { layer: audioLayer } : {}),
-        ...(replaces ? { replaces } : {}),
       });
-      setReplaces(null);
-      setParams({});
+      setChanging(null);
       await gen.refetch();
     } catch (e) { setNote((e as Error).message); } finally { setBusy(false); }
   };
 
   const change = (c: Card) => {
-    setReplaces(c.id);
+    setChanging(changingOf(c));
     setPrompt(c.prompt);
     setModelId(c.model.id);
     setTab(c.model.kind === 'video' ? 'video' : c.model.kind === 'audio' ? 'audio' : 'image');
     setUseVersion(c.refs.some((r) => !r.ref.includes('-crop.png')));
-    setParams(c.params);
     // The card's own region, comment and version: the re-priced edit is about the same box.
     if (c.region) { setPick({ comment: c.comment ?? null, region: c.region, ...(typeof c.on === 'number' ? { on: c.on } : {}) }); setUsePick(true); } else setUsePick(false);
   };
@@ -139,7 +138,7 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
                 )}
                 <p className="dsn-meta">{t(`std.target.${target}`)}</p>
                 {note && <p className="dsn-error" role="alert">{note}</p>}
-                <button type="submit" className="dsn-btn dsn-btn--block" disabled={!model || !prompt.trim() || busy} data-testid="std-gen-price">{replaces ? t('std.repriceIt') : t('std.priceIt')}</button>
+                <button type="submit" className="dsn-btn dsn-btn--block" disabled={!model || !prompt.trim() || busy} data-testid="std-gen-price">{changing ? t('std.repriceIt') : t('std.priceIt')}</button>
               </form>
             )}
             {g.assetSpent > 0 && <p className="dsn-meta">{fmt(t('std.spentHere'), { usd: usd(g.assetSpent) })}</p>}

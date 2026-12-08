@@ -21,6 +21,7 @@ import { shrink } from '../frames.js';
 import { indexVersion } from '../index.js';
 import { writeLayerField } from '../layers.js';
 import { addVersion, dropTemp, versionExt } from '../versions.js';
+import { modelById } from './catalog.js';
 import { download, FalError, readFalKey, resultUrl, submit, waitResult, type FetchLike } from './fal.js';
 import { checkProposal, GenError, isOwned, mutateProposals, readProposals, shownHash, type Checked, type Proposal } from './proposals.js';
 
@@ -195,9 +196,18 @@ function indexQuietly(fn: () => unknown): string | null {
   try { fn(); return null; } catch (e) { return `saved, but not indexed for search: ${(e as Error).message}`.slice(0, 400); }
 }
 
-/** A failure of reading a paid job (status, result JSON, the download), not of the job itself. */
+/**
+ * A failure of reading a paid job (the network, a 5xx, 408/429, our own wait), not of the job
+ * itself. A lasting 4xx (an unknown or expired request id, a key of another account, an expired
+ * result file) never gets through on a later look either, so it ends the job instead of polling
+ * fal forever with a card the owner cannot clear.
+ */
 function stillFetchable(e: unknown): boolean {
-  return e instanceof FalError && (e.code === 'http' || e.code === 'timeout');
+  if (!(e instanceof FalError)) return false;
+  if (e.code === 'timeout') return true;
+  if (e.code !== 'http') return false;
+  const s = e.status;
+  return s === undefined || s === 408 || s === 429 || s >= 500;
 }
 
 /** fal's request ids: the same shape `submit` accepts, checked again when read back from disk. */
@@ -226,10 +236,13 @@ export async function resumeRunning(contextRoot: string, slug: string, deps: Run
     }
     // A paid job waits for its key to come back; it is never given up for a missing key.
     if (!key) { if (p.error !== NO_KEY_WAIT) await setState(home, p.id, { error: NO_KEY_WAIT }); continue; }
-    let checked: Checked;
-    try { checked = checkProposal(home, p, { makeCrop: false }); } catch (e) { await setState(home, p.id, { state: 'failed', error: errText(e) }); continue; }
+    // A paid job is fetched, never validated again: a newer version or a catalog change since the
+    // claim must not abandon what fal already made. Only its model's endpoint and output are needed;
+    // its price was fixed when it was claimed.
+    const model = modelById(p.model);
+    if (!model) { await setState(home, p.id, { state: 'failed', error: `the model '${p.model}' is no longer in Studio's catalog; fetch the result on fal (request ${p.requestId})` }); continue; }
     const fetchFn = deps.fetch ?? (globalThis.fetch as unknown as FetchLike);
-    const done = finish(contextRoot, slug, title, asset, home, { ...p, usd: p.usd ?? checked.price.total }, checked.model.endpoint, checked.model.output, p.requestId, key, fetchFn, deps);
+    const done = finish(contextRoot, slug, title, asset, home, p, model.endpoint, model.output, p.requestId, key, fetchFn, deps);
     inFlight.set(p.id, done);
     void done.finally(() => inFlight.delete(p.id));
     n++;

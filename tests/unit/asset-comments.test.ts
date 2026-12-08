@@ -3,6 +3,7 @@ import {
   MIN_DRAG_PX, commentSecond, dragRegion, fitSize, markLeft, onFrame, regionOf, seekTarget, stepTime, storedT, timeLabel, timeMarks, toStage, toVersionPx,
 } from '../../dashboard/src/pages/design/studio/assetComments';
 import { audible, layerTime, mixLive, needsRealign } from '../../dashboard/src/pages/design/studio/liveMix';
+import { changeFields, changingOf } from '../../dashboard/src/pages/design/studio/genChange';
 
 const own = { w: 1080, h: 1920 };
 const drawn = { w: 270, h: 480 };
@@ -99,5 +100,21 @@ describe('Studio live mix', () => {
     expect(layerTime({ from: 30, dur: 60 }, 3, 30)).toBeNull();
     expect(needsRealign(1, 1.05)).toBe(false);
     expect(needsRealign(1, 1.1)).toBe(true);
+  });
+});
+
+describe('Change re-prices a card (criterion 14)', () => {
+  const card = { id: 'g1', model: { id: 'nano-banana' }, params: { aspect_ratio: '9:16', num_images: 1 } };
+  it('sends the card\'s params only while its own model is the one sent, and always replaces the card', () => {
+    const c = changingOf(card);
+    expect(changeFields(c, 'nano-banana')).toEqual({ params: { aspect_ratio: '9:16', num_images: 1 }, replaces: 'g1' });
+    expect(changeFields(c, 'flux-schnell')).toEqual({ params: {}, replaces: 'g1' });
+    expect(changeFields(null, 'flux-schnell')).toEqual({ params: {} });
+  });
+  it('keeps its own copy of the card\'s params', () => {
+    const p = { duration: '6' };
+    const c = changingOf({ id: 'g2', model: { id: 'hailuo-02' }, params: p });
+    p.duration = '10';
+    expect(changeFields(c, 'hailuo-02').params).toEqual({ duration: '6' });
   });
 });

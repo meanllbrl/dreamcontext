@@ -121,4 +121,16 @@ describe('a failed run (S5)', () => {
     const done = await (await startProposal(w.root, slug, p.id, cardOf(home, slug, p).shown, { fetch: f, sleep: async () => {} })).done;
     expect(done.state).toBe('failed');
   });
+
+  it('a lasting 4xx on a paid job (an expired request id) ends it instead of polling forever', async () => {
+    writeFileSync(join(w.project, '.env'), `FAL_KEY=${KEY}\n`);
+    const slug = await createAssetBoard(w.root, { name: 'Logo', kind: 'image' });
+    const home = resolveAssetHome(w.root, slug, readAsset(w.root, slug)!.asset as StudioAsset) as AssetHome;
+    const p = await addProposal(home, slug, { target: 'new-version', model: 'nano-banana', params: {}, prompt: 'a logo', refs: [] });
+    const f: FetchLike = async (_url, init) => (init?.method === 'POST' ? res(200, { request_id: 'req-abcdefgh' }) : res(404, { detail: 'not found' }));
+    const done = await (await startProposal(w.root, slug, p.id, cardOf(home, slug, p).shown, { fetch: f, sleep: async () => {} })).done;
+    expect(done.state).toBe('failed');
+    expect(done.error).toMatch(/404/);
+    expect(await resumeRunning(w.root, slug, { fetch: f, sleep: async () => {} })).toBe(0);
+  });
 });

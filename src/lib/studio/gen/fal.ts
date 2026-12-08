@@ -21,7 +21,7 @@ export const DOWNLOAD_TIMEOUT_MS = 120_000;
 export const RUN_TIMEOUT_MS = 15 * 60_000;
 
 export class FalError extends Error {
-  constructor(public code: 'no_key' | 'refused_host' | 'http' | 'timeout' | 'too_big' | 'bad_answer' | 'failed', message: string) { super(message); }
+  constructor(public code: 'no_key' | 'refused_host' | 'http' | 'timeout' | 'too_big' | 'bad_answer' | 'failed', message: string, public status?: number) { super(message); }
 }
 
 /** `FAL_KEY` from the vault's project-root `.env`, or null. Never cached, never logged. */
@@ -88,7 +88,7 @@ async function falJson(fetchFn: FetchLike, url: string, key: string, init: { met
     try { body = await res.json(); } catch { body = null; }
     if (!res.ok) {
       const detail = body && typeof body === 'object' ? JSON.stringify((body as Record<string, unknown>).detail ?? body).slice(0, 300) : '';
-      throw new FalError('http', scrub(`fal answered ${res.status}${detail ? `: ${detail}` : ''}`, key));
+      throw new FalError('http', scrub(`fal answered ${res.status}${detail ? `: ${detail}` : ''}`, key), res.status);
     }
     return body && typeof body === 'object' ? body as Record<string, unknown> : {};
   } catch (e) {
@@ -156,7 +156,7 @@ export async function download(fetchFn: FetchLike, url: string, dest: string, ki
         target = next;
         continue;
       }
-      if (!res.ok) throw new FalError('http', `the result download answered ${res.status}`);
+      if (!res.ok) throw new FalError('http', `the result download answered ${res.status}`, res.status);
       const len = Number(res.headers.get('content-length') ?? '0');
       if (len > MAX_RESULT_BYTES[kind]) throw new FalError('too_big', 'the result is larger than Studio takes');
       const buf = Buffer.from(await res.arrayBuffer());
