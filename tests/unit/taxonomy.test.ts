@@ -13,6 +13,7 @@ import {
   nearDuplicates,
   aliasGroups,
   auditCorpus,
+  taxonomyAuditable,
   planTagRewrites,
   serializeVocabulary,
   parseVocabularyJson,
@@ -739,5 +740,23 @@ describe('addVocabularyAlias', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+// ── taxonomyAuditable: App search keywords are not tags ──────────────────────
+
+describe('taxonomyAuditable', () => {
+  const corpus = [
+    // An App tool doc: its "tags" are search keywords + the app slug (synthetic).
+    { type: 'app', slug: 'demo-app/report', tags: ['demo-keyword', 'another-keyword', 'demo-app'] },
+    { type: 'knowledge', slug: 'real-note', tags: ['totally-unknown-tag', 'domain:database'] },
+  ];
+
+  it('keeps App keywords out of the orphan list and still reports a real orphan', () => {
+    const naive = auditCorpus(corpus, DEFAULT_VOCABULARY).orphan;
+    expect(naive).toContain('demo-keyword');
+
+    const fixed = auditCorpus(taxonomyAuditable(corpus), DEFAULT_VOCABULARY).orphan;
+    expect(fixed).toEqual(['totally-unknown-tag']);
   });
 });
