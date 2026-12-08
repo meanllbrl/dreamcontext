@@ -54,6 +54,8 @@ describe('resolveGo / resolveLinks', () => {
     expect(resolveGo('back', ctx)).toEqual({ go: 'back', target: 'back', broken: false });
     expect(resolveGo('takvim/yok', ctx).broken).toBe(true);
     expect(resolveGo('nowhere/x', ctx).broken).toBe(true);
+    expect(resolveGo('constructor/x', ctx).broken).toBe(true);
+    expect(resolveGo('__proto__/x', ctx).broken).toBe(true);
     expect(resolveGo('ekran-p-finans:giderler', ctx).broken).toBe(true);
   });
   it('reads data-go from html in order, each value once, empty skipped', () => {

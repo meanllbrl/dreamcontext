@@ -88,6 +88,24 @@ describe('roles (C1)', () => {
   it('flow create without a system is refused with the init hint', async () => {
     await expect(createFlow(root, 'Takvim')).rejects.toThrow(/design system init/);
   });
+  it('a refused folder leaves no board behind, and a folder given is the flow\'s sidebar folder', async () => {
+    await initSystem(root, { preset: 'none' });
+    const before = listWhiteboards(root).map((b) => b.slug).sort();
+    await expect(createFlow(root, 'Takvim', { folder: 'Takvim/' })).rejects.toThrow();
+    expect(listWhiteboards(root).map((b) => b.slug).sort()).toEqual(before);
+    const { slug } = await createFlow(root, 'Takvim', { folder: 'Lead' });
+    expect(slug).toBe('takvim');
+    expect(readWhiteboard(root, slug).board.frontmatter.group).toBe('Lead');
+  });
+  it('a system without themes of its own still makes a flow (no theme written on it), no orphan', async () => {
+    const { slug: sys } = createWhiteboard(root, 'Kit', '', { design: true });
+    await setBoardRole(root, sys, 'system');
+    const { slug } = await createFlow(root, 'Finans');
+    const fm = readWhiteboard(root, slug).board.frontmatter;
+    expect(fm['design-role']).toBe('flow');
+    expect(fm['theme-from']).toBeUndefined();
+    expect(listWhiteboards(root).filter((b) => b.slug.startsWith('finans'))).toHaveLength(1);
+  });
 });
 
 describe('the agent gate (C2)', () => {

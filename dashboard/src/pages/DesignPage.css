@@ -208,3 +208,4 @@
 .dsn-stage[data-phone] .dsn-stage-main { padding: var(--space-2); }
 .dsn-page[data-phone] .dsn-component { flex-direction: column; }
 .dsn-page[data-phone] .dsn-props { border-left: 0; border-top: 1px solid var(--color-border); }
+.dsn-head-right .wbx-field { width: 200px; margin: 0; }

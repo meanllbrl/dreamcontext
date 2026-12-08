@@ -1,5 +1,5 @@
 /**
- * Studio's reads: the one state (C5) re-read when its cheap rev changes, a screen card's page, a
+ * Studio's reads: the one state (C5) and the comment threads re-read when its cheap rev changes, a screen card's page, a
  * master's specimen and the themes, each cached by the state's rev so a token or master edit
  * redraws everything once.
  */
@@ -28,7 +28,10 @@ export function useDesignState() {
     let live = true;
     const id = window.setInterval(() => {
       void api.get<{ rev: string }>('/design/rev').then((r) => {
-        if (live && r.rev !== rev) void qc.invalidateQueries({ queryKey: designKey(vault) });
+        if (!live || r.rev === rev) return;
+        void qc.invalidateQueries({ queryKey: designKey(vault) });
+        // The rev covers the role boards' comments too: the open thread re-reads (a reply, another window).
+        void qc.invalidateQueries({ queryKey: ['whiteboards', 'comments'] });
       }).catch(() => {});
     }, REV_POLL_MS);
     return () => { live = false; window.clearInterval(id); };

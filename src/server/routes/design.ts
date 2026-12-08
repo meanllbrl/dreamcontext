@@ -6,7 +6,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseJsonBody, sendJson } from '../middleware.js';
 import { createFlow, initSystem } from '../../lib/whiteboards/design-roles.js';
-import { setWhiteboardGroup } from '../../lib/whiteboards/store.js';
 import { designRev, designState } from '../../lib/whiteboards/design-state.js';
 import { designCardPage, designSpecimen, designThemes } from '../../lib/whiteboards/design-pages.js';
 import { sendWhiteboardError } from './whiteboards.js';
@@ -74,10 +73,8 @@ export async function handleDesignFlowCreate(req: IncomingMessage, res: ServerRe
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   if (!name || name.length > 200) { sendJson(res, 400, { error: 'invalid', message: 'Send {name}: 1-200 characters.' }); return; }
   try {
-    const flow = await createFlow(contextRoot, name);
     const folder = typeof body?.folder === 'string' ? body.folder.trim() : '';
-    if (folder) await setWhiteboardGroup(contextRoot, flow.slug, folder, { by: 'owner' });
-    sendJson(res, 201, flow);
+    sendJson(res, 201, await createFlow(contextRoot, name, { folder: folder || null }));
   } catch (err) {
     sendWhiteboardError(res, err);
   }

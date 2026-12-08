@@ -231,6 +231,7 @@ export function levelLabel(level: string): string {
 export type ProtoMessage =
   | { type: 'dc-proto-go'; go: string }
   | { type: 'dc-proto-miss' }
+  | { type: 'dc-proto-ready' }
   | { type: 'dc-proto-key'; key: 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r' }
   | { type: 'dc-proto-point'; x: number; y: number }
   | { type: 'dc-proto-scroll'; y: number };
@@ -245,6 +246,7 @@ export function readProtoMessage(event: { source: unknown; data: unknown }, fram
   switch (d.type) {
     case 'dc-proto-go': return typeof d.go === 'string' && d.go.length <= 300 ? { type: 'dc-proto-go', go: d.go } : null;
     case 'dc-proto-miss': return { type: 'dc-proto-miss' };
+    case 'dc-proto-ready': return { type: 'dc-proto-ready' };
     case 'dc-proto-scroll': return typeof d.y === 'number' && Number.isFinite(d.y) && d.y >= 0 && d.y < 20000 ? { type: 'dc-proto-scroll', y: d.y } : null;
     case 'dc-proto-key': return typeof d.key === 'string' && KEYS[d.key] ? { type: 'dc-proto-key', key: KEYS[d.key] } : null;
     case 'dc-proto-point': {
@@ -267,7 +269,8 @@ export const PROTO_BRIDGE = `(function () {
   var sy = -1;
   function scrolled() { var y = Math.max(0, window.scrollY || 0); if (y !== sy) { sy = y; post({ type: 'dc-proto-scroll', y: y }); } }
   window.addEventListener('scroll', scrolled, { passive: true });
-  window.addEventListener('load', scrolled);
+  // Every new document starts in nav mode: say so on load, and the host answers with its mode.
+  window.addEventListener('load', function () { post({ type: 'dc-proto-ready' }); scrolled(); });
   function flash() {
     var els = document.querySelectorAll('[data-go]');
     for (var i = 0; i < els.length; i++) { els[i].style.outline = '2px solid #7c5cff'; els[i].style.outlineOffset = '2px'; }

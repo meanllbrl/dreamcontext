@@ -19,7 +19,46 @@ interface Props {
   query: string;
   slot: HTMLElement | null;
   footSlot: HTMLElement | null;
-  onNewFlow: (name: string, folder: string | null) => void;
+  /** The New flow / New folder field: the page's, so its head button opens the same one. */
+  nf: NewFlowField;
+}
+
+type FieldState = null | { kind: 'flow'; folder: string | null } | { kind: 'folder' };
+export interface NewFlowField { field: FieldState; open: (f: Exclude<FieldState, null>) => void; commit: (value: string) => void; cancel: () => void }
+
+/** Why a flow cannot be started here, or null: the ONE predicate every New flow button uses. */
+export function newFlowBlocked(state: DesignStateDto | undefined): string | null {
+  return state?.system ? null : 'Start the design system first';
+}
+
+/** The field's state: a folder name first leads to the flow's name; a flow name creates it. */
+export function useNewFlowField(onNewFlow: (name: string, folder: string | null) => void): NewFlowField {
+  const [field, setField] = useState<FieldState>(null);
+  const commit = (value: string) => {
+    const v = value.trim();
+    const f = field;
+    setField(null);
+    if (!v || !f) return;
+    if (f.kind === 'folder') setField({ kind: 'flow', folder: v });
+    else onNewFlow(v, f.folder);
+  };
+  return { field, open: setField, commit, cancel: () => setField(null) };
+}
+
+/** The field itself, wherever it is shown (the tree's Flows section, or the head without a sidebar). */
+export function NewFlowInput({ nf }: { nf: NewFlowField }) {
+  const f = nf.field;
+  if (!f) return null;
+  return (
+    <InlineField
+      key={f.kind === 'folder' ? 'folder' : `flow:${f.folder ?? ''}`}
+      initial=""
+      label={f.kind === 'folder' ? 'New folder' : 'New flow'}
+      placeholder={f.kind === 'folder' ? 'Folder name' : f.folder ? `Flow in ${f.folder}` : 'Flow name'}
+      onDone={nf.commit}
+      onCancel={nf.cancel}
+    />
+  );
 }
 
 const fold = (s: string) => s.toLocaleLowerCase('tr').normalize('NFKD').replace(/\p{M}/gu, '');
@@ -41,9 +80,9 @@ function ArchiveGlyph() {
   return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden><rect x="2" y="3" width="12" height="3" rx=".8" /><path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 9h3" /></svg>;
 }
 
-export function DesignTree({ state, view, go, query, slot, footSlot, onNewFlow }: Props) {
+export function DesignTree({ state, view, go, query, slot, footSlot, nf }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
-  const [field, setField] = useState<null | { kind: 'flow'; folder: string | null } | { kind: 'folder' }>(null);
+  const field = nf.field;
   const toggle = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   // The current place's ancestors open, so the lit row is in sight.
   useEffect(() => {
@@ -153,15 +192,6 @@ export function DesignTree({ state, view, go, query, slot, footSlot, onNewFlow }
   }
   const archive = state?.archive ?? [];
 
-  const commit = (value: string) => {
-    const v = value.trim();
-    const f = field;
-    setField(null);
-    if (!v || !f) return;
-    if (f.kind === 'folder') setField({ kind: 'flow', folder: v });
-    else onNewFlow(v, f.folder);
-  };
-
   const body = (
     <aside className="wbx dsn-tree" data-embedded="" aria-label="Studio">
       <div className="wbx-scroll" data-testid="dsn-tree">
@@ -169,15 +199,7 @@ export function DesignTree({ state, view, go, query, slot, footSlot, onNewFlow }
         <section className="wbx-sec">
           <div className="wbx-label"><span>Flows</span></div>
           {flowRows}
-          {field && (
-            <InlineField
-              initial=""
-              label={field.kind === 'folder' ? 'New folder' : 'New flow'}
-              placeholder={field.kind === 'folder' ? 'Folder name' : field.folder ? `Flow in ${field.folder}` : 'Flow name'}
-              onDone={commit}
-              onCancel={() => setField(null)}
-            />
-          )}
+          <NewFlowInput nf={nf} />
           {state && state.flows.length === 0 && !field && <p className="wbx-hint">No flows yet</p>}
         </section>
         {componentRows.length > 0 && (
@@ -197,10 +219,10 @@ export function DesignTree({ state, view, go, query, slot, footSlot, onNewFlow }
   );
   const foot = (
     <div className="wbx-foot" data-testid="dsn-foot">
-      <button type="button" className="wbx-foot-btn wbx-foot-btn--primary" disabled={!state?.system} title={state?.system ? undefined : 'Start the design system first'} onClick={() => setField({ kind: 'flow', folder: null })}>
+      <button type="button" className="wbx-foot-btn wbx-foot-btn--primary" disabled={!!newFlowBlocked(state)} title={newFlowBlocked(state) ?? undefined} onClick={() => nf.open({ kind: 'flow', folder: null })}>
         <PlusGlyph /> New flow
       </button>
-      <button type="button" className="wbx-foot-btn" disabled={!state?.system} onClick={() => setField({ kind: 'folder' })}>
+      <button type="button" className="wbx-foot-btn" disabled={!!newFlowBlocked(state)} title={newFlowBlocked(state) ?? undefined} onClick={() => nf.open({ kind: 'folder' })}>
         <FolderGlyph /> New folder
       </button>
     </div>

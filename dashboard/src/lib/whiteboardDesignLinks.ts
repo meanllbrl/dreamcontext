@@ -84,7 +84,7 @@ export function resolveGo(go: string, ctx: LinkContext): ResolvedLink {
   if (ref === null) return { go, target: null, broken: go.trim() !== '' };
   if (ref === 'back') return { go, target: 'back', broken: false };
   const flow = ref.flow ?? ctx.flow;
-  const screens = flow === ctx.flow ? ctx.screens : ctx.flows[flow];
+  const screens = flow === ctx.flow ? ctx.screens : Object.prototype.hasOwnProperty.call(ctx.flows, flow) ? ctx.flows[flow] : undefined;
   if (!screens) return { go, target: null, broken: true };
   const hit = pick(screens, ref.master, ref.variant);
   return hit ? { go, target: { flow, key: hit.key }, broken: false } : { go, target: null, broken: true };

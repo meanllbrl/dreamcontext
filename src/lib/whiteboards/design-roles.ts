@@ -8,7 +8,8 @@
  * vault-wide lock. Two made by hand (a sync, an edit): the first by slug is used, and
  * `design status` and the Design tab say so; nothing locks.
  */
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
 import {
   DESIGN_ROLE_KEY,
@@ -21,6 +22,7 @@ import { initDesign, markDesign, setThemeSource, themeSourcePlan } from './desig
 import { loadLibrary } from './design-libraries.js';
 import { DesignError } from './errors.js';
 import { createWhiteboard, ensureWhiteboardsDir, listWhiteboards, mutateWhiteboard, type WhiteboardSummary } from './store.js';
+import type { Whiteboard } from './format.js';
 
 export { boardDesignRole, isReusableLevel, normalizeLevel, type BoardDesignRole };
 
@@ -90,6 +92,23 @@ export async function setBoardRole(root: string, slug: string, role: 'system' | 
 }
 
 /**
+ * Creates a role board and fills it in one step: everything refusable (the folder) is checked
+ * before the board exists, and a fill that throws removes the board it just made, so a failed
+ * create never leaves an orphan behind (a retry would pile up `name-2`, `name-3`).
+ */
+async function createRoleBoard(root: string, title: string, description: string, group: string | null, fill: (board: Whiteboard, slug: string) => void): Promise<string> {
+  const { slug, path } = createWhiteboard(root, title, description, { design: true, by: group ? 'owner' : 'agent', ...(group ? { group } : {}) });
+  try {
+    await mutateWhiteboard(root, slug, (board) => fill(board, slug));
+  } catch (err) {
+    // The folder was made by this call (mkdir without recursion) and holds only the new file.
+    try { rmSync(dirname(path), { recursive: true, force: true }); } catch { /* the error below is the one to see */ }
+    throw err;
+  }
+  return slug;
+}
+
+/**
  * `design system init`: the project's ONE system board, with the starter themes and atoms. A
  * second init finds the one there and writes nothing.
  */
@@ -97,9 +116,8 @@ export async function initSystem(root: string, opts: { name?: string; lang?: 'en
   return withDesignVaultLock(root, async () => {
     const have = systemBoard(root);
     if (have) return { slug: have, created: false, cards: 0 };
-    const { slug } = createWhiteboard(root, opts.name?.trim() || 'Design system', 'The project\'s design system: its theme and every reusable part', { design: true, by: 'agent' });
     let cards = 0;
-    await mutateWhiteboard(root, slug, (board) => {
+    const slug = await createRoleBoard(root, opts.name?.trim() || 'Design system', 'The project\'s design system: its theme and every reusable part', null, (board) => {
       board.frontmatter = { ...board.frontmatter, [DESIGN_ROLE_KEY]: 'system' };
       cards = initDesign(board, { preset: opts.preset ?? 'starter', lang: opts.lang ?? 'en' }).created.length;
     });
@@ -109,17 +127,21 @@ export async function initSystem(root: string, opts: { name?: string; lang?: 'en
 
 /**
  * `design flow create <name>`: a flow board drawing in the system's theme (frontmatter
- * `theme-from: <system>`, no theme section). Refused without a system.
+ * `theme-from: <system>`, no theme section; a system without themes of its own leaves the flow
+ * without any, never presets a flow may not hold). Refused without a system. `folder` is the
+ * sidebar folder, checked before the board is made.
  */
-export async function createFlow(root: string, name: string, opts: { lang?: 'en' | 'tr' } = {}): Promise<{ slug: string; system: string }> {
+export async function createFlow(root: string, name: string, opts: { lang?: 'en' | 'tr'; folder?: string | null } = {}): Promise<{ slug: string; system: string }> {
   const system = requireSystem(root);
   const library = loadLibrary(root, system);
-  const { slug } = createWhiteboard(root, name, '', { design: true, by: 'agent' });
-  await mutateWhiteboard(root, slug, (board) => {
+  const folder = opts.folder?.trim() || null;
+  const slug = await createRoleBoard(root, name, '', folder, (board, made) => {
     markDesign(board);
     board.frontmatter = { ...board.frontmatter, [DESIGN_ROLE_KEY]: 'flow' };
-    if (library.state === 'ok' && library.design.themes.size > 0) setThemeSource(board, themeSourcePlan(board, slug, system, library));
-    initDesign(board, { preset: 'none', lang: opts.lang ?? 'en' });
+    if (library.state === 'ok' && library.design.themes.size > 0) {
+      setThemeSource(board, themeSourcePlan(board, made, system, library));
+      initDesign(board, { preset: 'none', lang: opts.lang ?? 'en' });
+    }
   });
   return { slug, system };
 }

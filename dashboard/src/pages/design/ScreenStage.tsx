@@ -79,8 +79,12 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const [stageRef, box] = useBox<HTMLDivElement>();
 
   // A new screen: the size it was picked at stays (owner, comment #9), the draft goes.
-  useEffect(() => { setDraft(null); setScrollY(0); }, [flow, screenKey, size]);
-  useEffect(() => { frame.current?.post({ type: 'dc-proto-mode', mode: commenting ? 'comment' : 'nav' }); }, [commenting, page.data]);
+  // The scroll top resets with the screen; a size switch keeps the same document, so its scroll stays.
+  useEffect(() => { setDraft(null); setScrollY(0); }, [flow, screenKey]);
+  useEffect(() => { setDraft(null); }, [size]);
+  // The mode reaches the frame on a toggle and on every new document (its `dc-proto-ready`).
+  const postMode = () => frame.current?.post({ type: 'dc-proto-mode', mode: commenting ? 'comment' : 'nav' });
+  useEffect(() => { postMode(); }, [commenting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ids = useMemo(() => new Set(screen?.cardIds ?? []), [screen]);
   const mine = comments.comments.filter((c) => c.elementId && ids.has(c.elementId));
@@ -116,6 +120,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
 
   // DesignFrame keeps the newest handler in a ref: a plain function is enough.
   const onMessage = (m: ProtoMessage) => {
+    if (m.type === 'dc-proto-ready') { postMode(); return; }
     if (m.type === 'dc-proto-key') { onKey(m.key); return; }
     if (m.type === 'dc-proto-point') { if (commenting) setDraft({ x: m.x, y: m.y }); return; }
     if (m.type === 'dc-proto-scroll') { setScrollY(m.y); return; }

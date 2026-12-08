@@ -17,7 +17,7 @@ import { sendFromPageAwait } from '../lib/superPageBridge';
 import { WhiteboardEditor } from '../components/whiteboard/WhiteboardEditor';
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
 import { focusMasterOnOpen } from '../hooks/boardLibraryRecords';
-import { DesignTree } from './design/DesignTree';
+import { DesignTree, NewFlowInput, newFlowBlocked, useNewFlowField, type NewFlowField } from './design/DesignTree';
 import { DesignFrame } from './design/DesignFrame';
 import { ScreenStage, useBox } from './design/ScreenStage';
 import { useCardPage, useDesignState, useSpecimen, useThemes } from './design/useDesign';
@@ -51,6 +51,8 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   }, [bus, view]);
 
   const sidebarSlot = isActive ? (slots.boards ?? null) : null;
+  // The tree (and its New flow field) is drawn only into the sidebar; without one the head shows the field.
+  const treeSlot = inSidebar ? sidebarSlot : null;
   const newFlow = async (name: string, folder: string | null) => {
     setError(null);
     try {
@@ -59,6 +61,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
       go({ kind: 'flow', flow: r.slug });
     } catch (e) { setError((e as Error).message); }
   };
+  const nf = useNewFlowField((n, f) => void newFlow(n, f));
   const startEmpty = async () => {
     setError(null);
     try { await api.post('/design/system', {}); await design.refresh(); go({ kind: 'theme' }); } catch (e) { setError((e as Error).message); }
@@ -67,8 +70,8 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   const tree = (
     <DesignTree
       state={state} view={view} go={go} query={chrome.sidebarQuery ?? ''}
-      slot={inSidebar ? sidebarSlot : null} footSlot={inSidebar && isActive ? (slots.boardsFoot ?? null) : null}
-      onNewFlow={(n, f) => void newFlow(n, f)}
+      slot={treeSlot} footSlot={inSidebar && isActive ? (slots.boardsFoot ?? null) : null}
+      nf={nf}
     />
   );
 
@@ -94,7 +97,8 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
             ))}
           </nav>
           <div className="dsn-head-right" ref={setBar}>
-            {headActions(state, view, go, theme, setTheme)}
+            {!treeSlot && <NewFlowInput nf={nf} />}
+            {headActions(state, view, go, theme, setTheme, nf)}
           </div>
         </header>
         {error && <p className="dsn-error" role="alert">{error}</p>}
@@ -158,7 +162,7 @@ function MoonGlyph() {
   return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z" /></svg>;
 }
 
-function headActions(s: DesignStateDto, v: DesignView, go: (v: DesignView) => void, theme: 'light' | 'dark', setTheme: (t: 'light' | 'dark') => void): ReactNode {
+function headActions(s: DesignStateDto, v: DesignView, go: (v: DesignView) => void, theme: 'light' | 'dark', setTheme: (t: 'light' | 'dark') => void, nf: NewFlowField): ReactNode {
   const moon = (
     <button type="button" className="dsn-icon-btn dsn-theme" aria-pressed={theme === 'dark'} title={theme === 'dark' ? 'Show the light theme' : 'Show the dark theme'} aria-label="Theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} data-testid="dsn-theme-toggle">
       <MoonGlyph />
@@ -168,7 +172,7 @@ function headActions(s: DesignStateDto, v: DesignView, go: (v: DesignView) => vo
     const first = s.flows[0];
     return <>
       <button type="button" className="dsn-btn" disabled={!first} onClick={() => first && go({ kind: 'flow', flow: first.slug })} title="Draw a new screen on a flow's canvas: ask Claude there">New screen</button>
-      <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => document.querySelector<HTMLButtonElement>('[data-testid="dsn-foot"] .wbx-foot-btn--primary')?.click()}>New flow</button>
+      <button type="button" className="dsn-btn dsn-btn--primary" disabled={!!newFlowBlocked(s)} title={newFlowBlocked(s) ?? undefined} onClick={() => nf.open({ kind: 'flow', folder: null })} data-testid="dsn-new-flow">New flow</button>
     </>;
   }
   if (v.kind === 'flow') {
