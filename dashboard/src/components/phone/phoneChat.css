@@ -374,6 +374,69 @@ body[data-phone-glass] .pg-info-row-l { flex: none; font-size: 15px; }
 body[data-phone-glass] .pg-info-row-v { flex: 1; min-width: 0; text-align: right; color: var(--pg-ink-muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-info-chev { flex: none; width: 8px; height: 8px; border-right: 2px solid var(--pg-ink-faint); border-top: 2px solid var(--pg-ink-faint); transform: rotate(45deg); }
 body[data-phone-glass] .pg-shared-seg { align-self: stretch; }
+
+/* ─── A message's actions on the phone (PhoneMessageActions, owner 2026-12-08) ───
+   No hover bar: a swipe left replies, a long press opens the menu under the message (the owner's
+   reference recording, 07:15). The row lets the browser have
+   vertical pans only, so a sideways finger reaches the swipe; iOS's own press menu and text
+   selection stay off (Copy is in the sheet). */
+body[data-phone-glass] [data-pg-msg] { position: relative; touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+body[data-phone-glass] [data-pg-msg][data-swiping] > :not(.pg-swipe-reply) { transform: translate3d(var(--pg-swipe-x, 0px), 0, 0); }
+body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: transform var(--pg-dur-fast) var(--pg-ease); }
+body[data-phone-glass] .pg-swipe-reply {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-primary);
+  opacity: var(--pg-swipe-p, 0);
+  transform: translateY(-50%) scale(calc(0.6 + 0.4 * var(--pg-swipe-p, 0)));
+  pointer-events: none;
+}
+body[data-phone-glass] [data-pg-msg][data-swiping] > .pg-swipe-reply { display: flex; }
+/* The long press's menu: the sheet's own backdrop, darker, no live blur (the phone draws none, owner
+   2026-12-07 "frame rate"), the message's words where the message was, the menu under them. */
+body[data-phone-glass] .pg-msg-menu-layer { position: fixed; inset: 0; top: var(--app-top, 0px); bottom: var(--app-bottom, 0px); z-index: 60; }
+body[data-phone-glass] .pg-msg-menu-scrim { -webkit-backdrop-filter: var(--pg-glass-filter); backdrop-filter: var(--pg-glass-filter); background: color-mix(in srgb, var(--color-ink) 68%, transparent); animation-duration: var(--pg-dur-fast); }
+body[data-phone-glass] .pg-msg-menu-stack {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: pg-msg-menu-in var(--pg-dur-fast) var(--pg-ease);
+}
+body[data-phone-glass] .pg-msg-menu-stack[data-side='start'] { align-items: flex-start; }
+body[data-phone-glass] .pg-msg-menu-stack[data-side='end'] { align-items: flex-end; }
+body[data-phone-glass] .pg-msg-menu-bubble {
+  max-width: 100%;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: var(--pg-surface);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink);
+  font-size: 15px;
+  line-height: 21px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+body[data-phone-glass] .pg-msg-menu-bubble[data-side='end'] { background: var(--pg-bubble-own); }
+body[data-phone-glass] .pg-msg-menu { width: 230px; box-shadow: var(--pg-edge-shadow); }
+body[data-phone-glass] .pg-msg-row .pg-icon { flex: none; color: var(--pg-ink-muted); }
+@keyframes pg-msg-menu-in { from { opacity: 0; transform: scale(0.96); } }
+@media (prefers-reduced-motion: reduce) { body[data-phone-glass] .pg-msg-menu-stack { animation: none; } }
 body[data-phone-glass] .pg-shared-empty { margin: 24px 0; text-align: center; color: var(--pg-ink-muted); font-size: 14px; }
 body[data-phone-glass] .pg-shared-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 body[data-phone-glass] .pg-shared-row {
@@ -550,3 +613,14 @@ body[data-phone-glass] .mchat-toast {
 }
 body[data-phone-glass] .mchat-toast-dot { background: var(--pg-waiting); }
 body[data-phone-glass] .mchat-toast-go { color: var(--pg-primary); }
+
+/* The reply a swipe started: a "Reply to…" strip above the text, one line, its ✕ a full finger
+   target (owner 2026-12-08: as the reference recording draws it, not a chip in the words). */
+body[data-phone-glass] .chat-cmp-reply-strip { align-items: center; gap: 10px; padding: 6px 4px 6px 10px; border-left-color: var(--pg-primary); background: var(--pg-surface); color: var(--pg-primary); }
+body[data-phone-glass] .chat-cmp-reply-strip .chat-cmp-quote-label { color: var(--pg-primary); font-size: 13px; }
+body[data-phone-glass] .chat-cmp-reply-strip .chat-cmp-quote-text { color: var(--pg-ink-muted); font-size: 13px; }
+body[data-phone-glass] .chat-cmp-reply-strip-x { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -6px 0; font-size: 14px; color: var(--pg-ink-muted); }
+body[data-phone-glass] .chat-cmp-reply-strip > svg { flex: none; width: 18px; height: 18px; }
+/* "Select text" from the menu: this one message is selectable again (the selection bar works on it). */
+body[data-phone-glass] [data-pg-msg][data-pg-select] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+@media (prefers-reduced-motion: reduce) { body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: none; } }

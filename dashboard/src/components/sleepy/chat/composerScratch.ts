@@ -33,7 +33,7 @@
 
 import { ABOUT_AGENDA_RE, ABOUT_CARD_RE, MAX_MESSAGE_REFS, REPLY_TO_RE } from '../../../lib/superTypes';
 import { stripSentinelChars } from '../../../lib/chatProtocol';
-import { GLYPH_IMAGE, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refKey, refTokenId, stripTokens, type RefTokenSpan } from './composerRefs';
+import { GLYPH_IMAGE, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refKey, refToken, refTokenId, stripTokens, type RefTokenSpan } from './composerRefs';
 
 export interface Attachment {
   id: string;
@@ -82,6 +82,11 @@ export interface Attachment {
   /** `about` (and an `inline` image): staged and its token not yet in the draft. The composer puts
    *  it at the caret (or at the end, mounting) and clears this (`markInserted`). */
   pending?: boolean;
+  /** `about` only, the phone's reply: drawn as a "Reply to…" strip ABOVE the box (owner
+   *  2026-12-08, his reference recording of a phone messenger), never a token in the draft. One per
+   *  swipe, stacked in order (`addReplyStrip`); the send writes them exactly as chips at the very
+   *  start of the draft, so a message still answers several (owner 2026-10-24). */
+  strip?: boolean;
   /** Drawn as a chip IN the draft at the caret (owner 2026-10-27 for a picture: a comment written
    *  after each photo must stay that photo's; 2026-10-30 for everything else he attaches: a
    *  file, a folder, a picked element, a board item — no row above the text any more). A send
@@ -370,6 +375,28 @@ export function insertRef(convId: string, att: Attachment): 'added' | 'flash' | 
   return 'added';
 }
 
+/** The phone's reply (`Attachment.strip`): `att` becomes a strip above the box, after the ones a
+ *  previous swipe left. The same message again flashes its strip; at the cap nothing is added. */
+export function addReplyStrip(convId: string, att: Attachment): 'added' | 'flash' | 'max' {
+  const cur = readScratch(convId);
+  const key = refKey(att);
+  const same = key ? cur.attachments.find((a) => a.strip && refKey(a) === key) : undefined;
+  if (same) {
+    commit(convId, { ...cur, attachments: cur.attachments.map((a) => (a === same ? { ...a, flash: ++flashSeq } : a)) });
+    return 'flash';
+  }
+  if (cur.attachments.filter((a) => a.kind === 'about').length >= MAX_MESSAGE_REFS) return 'max';
+  commit(convId, { ...cur, attachments: [...cur.attachments, { ...att, kind: 'about', strip: true, pending: false }] });
+  return 'added';
+}
+
+/** The strip's ✕: that reply is cancelled (every strip, with no id). */
+export function dropReplyStrip(convId: string, id?: string): void {
+  const cur = readScratch(convId);
+  const rest = cur.attachments.filter((a) => !(a.strip && (id === undefined || a.id === id)));
+  if (rest.length !== cur.attachments.length) commit(convId, { ...cur, attachments: rest });
+}
+
 /** The composer has put these pending refs' tokens in the draft, each drawn with `chips[id]`. */
 export function markInserted(convId: string, ids: readonly string[], chips: Readonly<Record<string, string>> = {}): void {
   const cur = readScratch(convId);
@@ -423,9 +450,10 @@ export function stageRefs(convId: string, refs: readonly Attachment[], draft = '
   const named = new Set(parseRefTokens(draft).map((t) => t.id));
   // An inline attachment the new draft does not hold is not dropped: its chip is put back (pending).
   // A card chip, like an About one, is the draft's own: one the new draft does not hold leaves
-  // (unless it is still waiting for the caret).
+  // (unless it is still waiting for the caret). The phone's reply strips are no part of the draft's
+  // text, so a replaced draft (a rewind, a recall) keeps them.
   const kept = cur.attachments
-    .filter((a) => (a.kind === 'card' ? a.pending || named.has(refTokenId(a)) : a.kind !== 'about' || (!a.pending && named.has(refTokenId(a)))))
+    .filter((a) => a.strip || (a.kind === 'card' ? a.pending || named.has(refTokenId(a)) : a.kind !== 'about' || (!a.pending && named.has(refTokenId(a)))))
     .map((a) => (isMediaRef(a) && !named.has(refTokenId(a)) ? { ...a, pending: true } : a));
   const add = refs.filter((r) => !kept.some((a) => a.id === r.id))
     .map((a): Attachment => (a.kind === 'card' ? { ...a, inline: true, pending: false } : { ...a, kind: 'about', pending: false }));
@@ -530,9 +558,13 @@ function composeBody(
   draft: string, staged: readonly Attachment[], quote: string | null, quotePath: (p: string) => string,
   opts: { superView?: boolean } = {},
 ): { message: string; quoted: string; slash: boolean } {
+  // The phone's reply strips go out exactly as their chips would at the very start of the draft,
+  // in order (a slash command carries no chip, so the strips stay staged for the next message).
+  const strips = staged.filter((a) => a.strip && a.kind === 'about' && !!a.text);
+  const lead = strips.length && !draft.trimStart().startsWith('/') ? `${strips.map((a) => refToken(a)).join(' ')} ${draft}` : draft;
   // A stage card's chip is words he could have typed: it goes out as them, where it stands, and
   // everything after reads the draft as if he had (the wire is today's, owner 2026-10-31).
-  const { text, attachments } = expandCardChips(draft, staged);
+  const { text, attachments } = expandCardChips(lead, staged);
   const abouts = attachments.filter((a) => a.kind === 'about' && !!a.text);
   const media = attachments.filter(isMediaRef);
   const byId = new Map([...abouts, ...media].map((a) => [refTokenId(a), a] as const));

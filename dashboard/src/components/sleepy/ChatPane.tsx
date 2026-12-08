@@ -31,7 +31,7 @@ import {
   nextFirstShown, splitWindow, anchorHoldCorrection, WINDOW_REVEAL_PX, shouldAutoReveal, revealPath,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
   countCards, headForCards, noticeCut, WINDOW_TAIL_CARDS, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
-  isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf,
+  isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf, movesWithContent,
   type SubAgentRun, type ScrollIntent, type RunSegment, type CardWindow,
 } from './chat/chatEntities';
 import { teamDoneRepeats, teamDoneText } from './chat/dreamCommand';
@@ -82,7 +82,7 @@ import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { Composer } from './chat/Composer';
 import { SelectionScope } from './chat/SelectionBar';
-import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, subscribeScratch } from './chat/composerScratch';
+import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, addReplyStrip, subscribeScratch, type Attachment } from './chat/composerScratch';
 import { ownerRefOf, messagePart, replyGroups, replyHeadsById as headsById, type ReplyHead } from './chat/replyLinks';
 import { PartStrip, ReplyStrip } from './chat/AgendaAboutStrip';
 import { msgRef, splitPageContext } from '../../lib/superTypes';
@@ -202,6 +202,8 @@ const TEAM_IN_VIEW_PX = 64;
  *  One would do for every row keyed by `item.id`; the spares exist because the combined
  *  `SubAgentCard`'s key can migrate on the very reveal being measured — see `revealEarlier`. */
 const ANCHOR_CANDIDATES = 5;
+/** A drag this long on the transcript puts the phone's keyboard away. */
+const KEYBOARD_DRAG_PX = 12;
 
 /** An element's offset inside the scroller's CONTENT box. Deliberately not `offsetTop`
  *  (whose `offsetParent` sits outside the scroller, so a growing composer moves it) and
@@ -970,6 +972,12 @@ export function ChatPane({
   const draggingRef = useRef(false);
   /** The last touch Y, so a touch drag's direction can be read off consecutive moves. */
   const touchYRef = useRef(0);
+  /** Where the finger came down on the transcript: a drag past KEYBOARD_DRAG_PX of it puts the
+   *  phone's keyboard away, as a phone messenger does (owner's reference recording, 2026-12-08). */
+  const touchFromYRef = useRef(0);
+  const touchFromXRef = useRef(0);
+  /** Which way this touch went once past the slop (v: a scroll, h: sideways), or null not yet. */
+  const touchWayRef = useRef<'v' | 'h' | null>(null);
   /** Where the reader is, for the re-home hook to put back — see `nextRestoreTop`. Held apart
    *  from `prevTopRef`, which is a raw per-event direction sample and is deliberately allowed
    *  to record positions (a clamp, a re-home's 0) that are nobody's reading position. */
@@ -1704,6 +1712,9 @@ export function ChatPane({
     for (const node of rows) {
       if (candidates.length >= ANCHOR_CANDIDATES) break;
       if (node.getBoundingClientRect().bottom <= fold) continue;
+      // Never a row that does not ride the content (the phone's stuck day chip): it moves with
+      // the reader's own scroll, and a hold on it fights every step (`movesWithContent`).
+      if (!movesWithContent(node)) continue;
       candidates.push({ node, top: contentTopOf(node, el) });
     }
     // A reveal keeps its hold even with no visible row to name (an empty or fully-clipped
@@ -2316,11 +2327,14 @@ export function ChatPane({
    *  second ↩ adds one, the same message again flashes the chip it has) whose block names the
    *  message and quotes its first words, never the whole of it (owner 2026-10-23). Anywhere
    *  else, a chip at the caret too whose block is the quote (owner 2026-10-30). His own message's words are its parts' words, never header text. */
+  // The phone (owner 2026-12-08, his reference recording): a reply is a "Reply to…" strip above
+  // the box (one per message replied to), never a chip at the caret; the bytes sent are the chip's (addReplyStrip).
+  const stageReply = (att: Attachment) => (glass ? addReplyStrip : insertRef)(session.scratchId || convId, att);
   const handleQuote = useCallback((item: ChatUserItem | ChatTextItem) => {
     if (!superView) {
       // A chip at the caret, like every other attachment (owner 2026-10-30), its block the quote.
       const label = t(item.kind === 'user' ? 'super.ref.own' : 'chat.ref.claude');
-      insertRef(session.scratchId || convId, chatReplyRef(item.text, label));
+      stageReply(chatReplyRef(item.text, label));
       requestAnimationFrame(() => session.focus());
       return;
     }
@@ -2331,9 +2345,9 @@ export function ChatPane({
         : splitAbout(splitPageContext(item.text).text).text;
     const quote = replyAboutBlock(item.text, from, words, item.kind === 'user' ? item.ref : undefined);
     const name = `${t(from === 'super' ? 'super.ref.super' : 'super.ref.own')} ${JSON.parse(quote.split('\nquote: ')[1]) as string}`;
-    insertRef(session.scratchId || convId, { id: nextAttachmentId(), kind: 'about', name, text: quote });
+    stageReply({ id: nextAttachmentId(), kind: 'about', name, text: quote });
     requestAnimationFrame(() => session.focus());
-  }, [superView, convId, session, t]);
+  }, [superView, convId, session, t, glass]);
   /** Comment on selected words (owner 2026-10-31): a chip at the caret like ↩'s, its quote the
    *  selection. In a Super view it replies to the message it was selected in, so a passage that
    *  is in no message (a tool row) offers Copy alone. */
@@ -3511,10 +3525,18 @@ export function ChatPane({
             // to scroll, no event, ever. Reading upward is the ask either way.
             armRevealFromInput(intent);
           }}
-          onTouchStart={(e) => { touchYRef.current = e.touches[0]?.clientY ?? 0; }}
+          onTouchStart={(e) => { touchYRef.current = e.touches[0]?.clientY ?? 0; touchFromYRef.current = touchYRef.current; touchFromXRef.current = e.touches[0]?.clientX ?? 0; touchWayRef.current = null; }}
           onTouchMove={(e) => {
             markActivity();
             const y = e.touches[0]?.clientY ?? touchYRef.current;
+            // A drag through the transcript closes the phone's keyboard (a tap already does, below): only a
+            // VERTICAL one. A sideways swipe on a message is a reply, and it keeps the keyboard up. The
+            // way is decided ONCE, when the finger first leaves the slop, so an arc that turns sideways
+            // later never drops the keyboard on the way.
+            const dy = Math.abs(y - touchFromYRef.current);
+            const dx = Math.abs((e.touches[0]?.clientX ?? touchFromXRef.current) - touchFromXRef.current);
+            if (touchWayRef.current === null && Math.max(dx, dy) > KEYBOARD_DRAG_PX) touchWayRef.current = dy > dx ? 'v' : 'h';
+            if (glass && touchWayRef.current === 'v') blurTextField(e.target as Element);
             const intent = touchIntent(y - touchYRef.current);
             markIntent(intent);
             touchYRef.current = y;

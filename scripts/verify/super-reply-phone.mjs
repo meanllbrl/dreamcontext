@@ -138,7 +138,21 @@ async function until(fn, ms = 15000, step = 150) {
   while (Date.now() < end) { try { if (await fn()) return true; } catch { /* retry */ } await sleep(step); }
   return false;
 }
-const cli = (args, cwd = PROJ) => spawnSync(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, HOME }, encoding: 'utf-8' });
+/** The phone's Reply (owner 2026-12-08: no hover bar on a finger): a long press on the message
+ *  opens its menu, its Reply row stages a "Reply to…" strip above the box. */
+async function replyByMenu(page, row) {
+  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await row.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: r.left + 30, clientY: r.top + Math.min(20, r.height / 2) };
+    el.dispatchEvent(new PointerEvent('pointerdown', at));
+    return new Promise((res) => setTimeout(() => { el.dispatchEvent(new PointerEvent('pointerup', at)); res(); }, 650));
+  });
+  await page.locator('[data-testid="pg-msg-reply"]').waitFor({ timeout: 4000 });
+  await page.locator('[data-testid="pg-msg-reply"]').click();
+  await page.waitForTimeout(300);
+}
+const cli =(args, cwd = PROJ) => spawnSync(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, HOME }, encoding: 'utf-8' });
 
 function setupScratch() {
   rmSync(SCRATCH, { recursive: true, force: true });
@@ -300,17 +314,17 @@ try {
   report.check('no `<!-- re:` in the DOM', await phone.evaluate(() => !document.body.innerHTML.includes('&lt;!-- re:') && !document.body.innerText.includes('<!-- re:')));
   await phone.screenshot({ path: join(SHOTS, '390x844-strips.png') });
 
-  console.log('\n── 4. A tap shows ↩; the reply goes through the mirror');
+  console.log('\n── 4. Long press → Reply; the reply goes through the mirror');
   const answer = vis('.chat-msg-assistant-row').filter({ hasText: 'Birinci mesajına' }).first();
   await answer.tap();
-  const quote = answer.locator('[aria-label="Quote-reply"]');
-  report.check('a tap on the answer shows its ↩ (the bar is visible)', await until(async () => Number(await quote.evaluate((el) => getComputedStyle(el.closest('.chat-m-hoverbar')).opacity)) === 1, 4000));
-  await phone.screenshot({ path: join(SHOTS, '390x844-tap-bar.png') });
-  await quote.tap();
-  // Owner 2026-10-24: the chip is IN the text (a token the mirror tints), never a row above.
-  const chip = vis('.chat-cmp-hl mark.chat-cmp-hl-ref');
-  report.check('↩ drops ONE chip into the text: "↩ Super: …"', await until(async () => (await chip.count()) === 1 && /\u21a9\u00a0Super:\u00a0Birinci/.test(await box.inputValue()), 5000), JSON.stringify(await box.inputValue()));
-  report.check('…no chip row above the box', (await vis('.chat-cmp-attachment-about').count()) === 0);
+  // Owner 2026-12-08: a tap pops no hover bar on the phone any more.
+  report.check('a tap on the answer shows no hover bar', (await answer.locator('.chat-m-hoverbar').count()) === 0);
+  await replyByMenu(phone, answer);
+  await phone.screenshot({ path: join(SHOTS, '390x844-reply-strip.png') });
+  // Owner 2026-12-08 (his reference recording): a "Reply to…" strip above the box, no chip in the words.
+  const strips = vis('[data-testid="chat-cmp-reply-strip"]');
+  report.check('Reply draws ONE strip above the box: "Super: Birinci…"', await until(async () => (await strips.count()) === 1 && /Super:\s*Birinci/.test(await strips.first().innerText()), 5000));
+  report.check('…and no chip in the text', (await vis('.chat-cmp-hl mark.chat-cmp-hl-ref').count()) === 0 && (await box.inputValue()) === '', JSON.stringify(await box.inputValue()));
   await box.click();
   await phone.keyboard.type('teşekkürler');
   await phone.waitForTimeout(150);
@@ -396,42 +410,23 @@ try {
   await submit(phone);
   await until(async () => (await vis('.chat-msg-assistant-row').filter({ hasText: 'WWWWWWWWWW' }).count()) > 0, 15000);
   for (const word of ['Birinci mesajına', 'İkinci mesajına']) {
-    // The tap that shows the bar is proven in section 4; here the ↩ is pressed directly.
-    const ans = vis('.chat-msg-assistant-row').filter({ hasText: word }).first();
-    await ans.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-    await ans.locator('[aria-label="Quote-reply"]').evaluate((el) => el.click());
-    await phone.waitForTimeout(400);
+    await replyByMenu(phone, vis('.chat-msg-assistant-row').filter({ hasText: word }).first());
   }
-  const marks2 = vis('.chat-cmp-hl mark.chat-cmp-hl-ref');
-  report.check('two ↩: two chips in the text, slots 1 and 2', await until(async () => (await marks2.count()) === 2
-    && JSON.stringify(await marks2.evaluateAll((ms) => ms.map((m) => m.getAttribute('data-slot')))) === '["1","2"]', 5000));
-  // The widest possible chip: a reply to an answer of forty W's, clipped to fit this field.
-  const wAns = vis('.chat-msg-assistant-row').filter({ hasText: 'WWWWWWWWWW' }).last();
-  await wAns.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-  await wAns.locator('[aria-label="Quote-reply"]').evaluate((el) => el.click());
-  await phone.waitForTimeout(500);
-  const fit = await phone.evaluate(() => {
-    const ta = [...document.querySelectorAll('.chat-cmp-input')].find((e) => e.getBoundingClientRect().height > 0);
-    const field = ta.closest('.chat-cmp-field').getBoundingClientRect().width;
-    const real = [...document.querySelectorAll('.chat-cmp-hl mark.chat-cmp-hl-ref')].filter((m) => m.getBoundingClientRect().height > 0)
-      .map((m) => ({ w: Math.round(m.getBoundingClientRect().width), rects: m.getClientRects().length, label: (m.textContent || '').replace(/[\u2061-\u2069]/g, '') }));
-    return { field: Math.round(field), real };
-  });
+  // Owner 2026-12-08: on the phone each reply is a strip above the box, in order (still several
+  // references in one message, owner 2026-10-24); none is a chip in the words.
+  const strips2 = vis('[data-testid="chat-cmp-reply-strip"]');
+  report.check('two replies: two strips above the box, in order', await until(async () => (await strips2.count()) === 2
+    && /Birinci/.test(await strips2.nth(0).innerText()) && /İkinci/.test(await strips2.nth(1).innerText()), 5000));
+  // The widest possible reply: an answer of forty W's, clipped to one line inside the screen.
+  await replyByMenu(phone, vis('.chat-msg-assistant-row').filter({ hasText: 'WWWWWWWWWW' }).last());
+  const fit = await phone.evaluate(() => [...document.querySelectorAll('[data-testid="chat-cmp-reply-strip"]')].filter((s) => s.getBoundingClientRect().height > 0)
+    .map((s) => { const r = s.getBoundingClientRect(); const t = s.querySelector('.chat-cmp-quote-text'); return { h: Math.round(r.height), right: Math.round(r.right), oneLine: t.getClientRects().length === 1 && t.scrollWidth >= t.clientWidth }; }));
   console.log(`      measured: ${JSON.stringify(fit)}`);
-  const widest = Math.max(...fit.real.map((m) => m.w));
-  report.check(`three chips, the widest (forty W's, clipped) at most 60% of the ${fit.field}px field: ${widest}px`, fit.real.length === 3 && widest <= 0.6 * fit.field, JSON.stringify(fit));
-  report.check('…a chip of ordinary words keeps its 24 letters', fit.real.some((m) => Array.from(m.label).length >= 24), JSON.stringify(fit.real.map((m) => m.label)));
-  report.check('the chips in the box never break across lines', fit.real.every((m) => m.rects === 1), JSON.stringify(fit.real));
-  // The mirror draws the tint under the textarea's own text: the two must share one size.
-  const sizes = await phone.evaluate(() => {
-    const ta = [...document.querySelectorAll('.chat-cmp-input')].find((e) => e.getBoundingClientRect().height > 0);
-    const hl = ta.parentElement.querySelector('.chat-cmp-hl');
-    return [getComputedStyle(ta).fontSize, hl ? getComputedStyle(hl).fontSize : null];
-  });
-  report.check(`the chip tints sit under their words (mirror and box both ${sizes[0]})`, sizes[0] === sizes[1], JSON.stringify(sizes));
-  report.check('no horizontal overflow with two chips', await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
-  await phone.screenshot({ path: join(SHOTS, '390x844-two-chips.png') });
-  // The voice take: the caret is after chip 2 (the last ↩); hold, speak, let go.
+  report.check('three strips, each one line inside the screen', fit.length === 3 && fit.every((s) => s.oneLine && s.right <= 390 && s.h <= 48), JSON.stringify(fit));
+  report.check('no chip in the text with three replies', (await vis('.chat-cmp-hl mark.chat-cmp-hl-ref').count()) === 0);
+  report.check('no horizontal overflow with three strips', await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  await phone.screenshot({ path: join(SHOTS, '390x844-three-strips.png') });
+  // The voice take: the three replies stand as strips above the box; hold, speak, let go.
   const mic = vis('.chat-cmp-mic').first();
   report.check('the hold-to-talk mic is drawn (dictation on)', await until(async () => (await mic.count()) === 1, 10000));
   const cdp2 = await ctx.newCDPSession(phone);

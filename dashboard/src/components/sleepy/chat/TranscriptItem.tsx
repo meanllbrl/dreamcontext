@@ -25,6 +25,7 @@ import { ChatBlockSegment, ChatViewNotices } from './ChatViews';
 import { Caret, IconButton } from './atoms';
 import { Notice, NoticeRow, TokenDrop, ContextShrink, Glyph } from './Notice';
 import { HoverActions, ConfirmPrompt, ThinkingPill } from './molecules';
+import { PhoneMessageMenu, SwipeReplyMark, messageExcerpt, phoneActionRow, selectMessageText, usePhoneMessageGestures } from './PhoneMessageActions';
 import { ToolCard } from './ToolCard';
 import { useSpokenHighlight } from './useSpokenHighlight';
 import { splitAbout, splitAboutParts, type MessagePart } from '../super/superHandover';
@@ -149,6 +150,8 @@ function UserMessage({
   // this phone holds the take's audio. Off the phone neither is drawn.
   const glass = usePhoneGlass();
   const takeAudio = useTakeAudio(item, session?.claudeId ?? '', glass);
+  // The phone: no hover bar; a swipe left replies, a long press opens the actions menu (PhoneMessageActions).
+  const gestures = usePhoneMessageGestures({ enabled: glass && !readOnly, onReply: onQuote ? () => onQuote(item) : undefined });
   // What was attached is drawn; what was typed stays in the bubble. Copy/quote/rewind all
   // keep `item.text` — the real message, paths and all, is what was sent.
   const { text, media, refs, about, parts, page, boardComments } = useMemo(() => {
@@ -171,7 +174,8 @@ function UserMessage({
     return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged };
   }, [item.text, superView]);
   return (
-    <div className="chat-msg-user-row" data-item-id={item.id} tabIndex={-1}>
+    <div className="chat-msg-user-row" data-item-id={item.id} tabIndex={-1} {...gestures.rowProps}>
+      {glass && !readOnly && <SwipeReplyMark />}
       {about?.kind === 'reply'
         ? (
           <ReplyStrip
@@ -224,7 +228,7 @@ function UserMessage({
           <span aria-hidden>⤵</span> sent mid-turn
         </div>
       )}
-      {!readOnly && (
+      {!readOnly && !glass && (
         <HoverActions>
           <IconButton label="Copy" onClick={() => copyText(item.text)}>⧉</IconButton>
           {session && !session.savedOnly && (
@@ -232,6 +236,20 @@ function UserMessage({
           )}
           {onQuote && <IconButton label="Quote-reply" onClick={() => onQuote(item)}>↩</IconButton>}
         </HoverActions>
+      )}
+      {gestures.open && (
+        <PhoneMessageMenu
+          anchor={gestures.row.current}
+          side="end"
+          excerpt={messageExcerpt(text || item.text)}
+          onClose={() => gestures.setOpen(false)}
+          actions={[
+            ...(onQuote ? [phoneActionRow('reply', t, () => onQuote(item))] : []),
+            phoneActionRow('copy', t, () => copyText(item.text)),
+            phoneActionRow('select', t, () => selectMessageText(gestures.row.current)),
+            ...(session && !session.savedOnly ? [phoneActionRow('edit', t, () => setConfirming(true))] : []),
+          ]}
+        />
       )}
       {confirming && session && (
         <ConfirmPrompt
@@ -541,6 +559,10 @@ function AssistantMessage({
   // that is not on this project's AI Team has no Scorecard: no Rate for either (ratableMember).
   // The roster is read by RateReplyButton, mounted only for an agent's chat.
   const member = session && session.agent && !session.superMirror ? session.agent : null;
+  // The phone: no hover bar; a swipe left replies, a long press opens the actions menu (PhoneMessageActions).
+  const glass = usePhoneGlass();
+  const { t: tr } = useI18n();
+  const gestures = usePhoneMessageGestures({ enabled: glass && !readOnly, onReply: onQuote ? () => onQuote(item) : undefined });
 
   // What the answer asked the view to render (buttons, boards, rendered HTML, insight
   // cards, checklists) versus what it asked it to READ. Re-derived per token while
@@ -613,7 +635,8 @@ function AssistantMessage({
 
   return (
     <SelectionItemContext.Provider value={item.id}>
-    <div className="chat-msg-assistant-row" data-done={item.done} data-item-id={item.id} data-reply-grp={replyGroup} tabIndex={-1}>
+    <div className="chat-msg-assistant-row" data-done={item.done} data-item-id={item.id} data-reply-grp={replyGroup} tabIndex={-1} {...gestures.rowProps}>
+      {glass && !readOnly && <SwipeReplyMark />}
       {/* WRITTEN ORDER. Prose runs and blocks are siblings in the row's own flex column, so
           a card sits between the paragraph that introduces it and the one that says what to
           notice — which is how the answer was written and, before 2026-08-27, not how it
@@ -660,7 +683,7 @@ function AssistantMessage({
           under the answer that made it, and a click brings it back (owner 2026-11-08). */}
       {item.done && stageCards && <TurnCardTiles turn={stageCards} superSid={superSid} onOpenFile={onOpenFile} />}
       {onAction && <ActionRow actions={actions} onAction={onAction} />}
-      {!readOnly && (
+      {!readOnly && !glass && (
         <HoverActions>
           <IconButton label="Copy" onClick={() => copyText(item.text)}>⧉</IconButton>
           {onQuote && <IconButton label="Quote-reply" onClick={() => onQuote(item)}>↩</IconButton>}
@@ -669,6 +692,21 @@ function AssistantMessage({
           )}
           {member && item.done && session && <RateReplyButton session={session} onRate={() => setRating(true)} />}
         </HoverActions>
+      )}
+      {gestures.open && (
+        <PhoneMessageMenu
+          anchor={gestures.row.current}
+          side="start"
+          excerpt={messageExcerpt(item.text)}
+          onClose={() => gestures.setOpen(false)}
+          actions={[
+            ...(onQuote ? [phoneActionRow('reply', tr, () => onQuote(item))] : []),
+            phoneActionRow('copy', tr, () => copyText(item.text)),
+            phoneActionRow('select', tr, () => selectMessageText(gestures.row.current)),
+            ...(session && !session.savedOnly ? [phoneActionRow('retry', tr, () => setConfirming(true))] : []),
+          ]}
+          rate={member && item.done && session ? { session, run: () => setRating(true) } : undefined}
+        />
       )}
       {rating && member && session && (
         <ChatReplyRate member={member} sessionId={session.claudeId} text={item.text} onClose={() => setRating(false)} />

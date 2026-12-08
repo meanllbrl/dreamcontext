@@ -1,0 +1,312 @@
+import {
+  useCallback, useEffect, useLayoutEffect, useRef, useState,
+  type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
+import '../super/PhoneSheet.css';
+import { PgIcon, type PgIconName } from '../../phone/glass/icons';
+import { useAgents } from '../../../hooks/useAgents';
+import { ratableMember } from '../super/ChatReplyRate';
+import { useI18n } from '../../../context/I18nContext';
+
+/**
+ * A message's actions on the phone (owner, 2026-12-08 06:30: "bilgisayarda hover yapıldığında olan
+ * o reply kopyala vs. aksiyonları burada tık sonrasında çıkmamalı, reply için whatsapp gibi
+ * kaydıralım ya da uzun bastığımızda seçenekler çıkmalı ve mobile uygun olmalı"; 07:15, with a
+ * reference recording of a phone messenger: "mesaj kopyalama cevap verme ve klavye kapanması vs.
+ * bunlar mobilde bu şekilde kusursuz olmalı").
+ *
+ * A finger has no hover, so the desktop's floating bar is never drawn on the phone. The reference's
+ * pattern instead:
+ *   - SWIPE LEFT on a message: Reply. The message follows the finger, a reply arrow fades in at its
+ *     right edge, the haptic ticks at the point of no return; released past it, the reply chip
+ *     lands in the composer and the keyboard comes up (the focus is given in the same gesture, or
+ *     iOS keeps the keyboard down).
+ *   - LONG PRESS: the screen dims and blurs, the message stays where it is, its actions open in a
+ *     menu right under it (over it when there is no room), one 48 px row each. A tap outside or
+ *     Escape closes it; a row closes it and acts.
+ * A tap does nothing (it reads, scrolls, or opens what it lands on), so no bar ever pops up.
+ */
+
+/** How far the finger travels before the gesture picks a direction (a tap stays a tap). */
+export const SWIPE_SLOP_PX = 10;
+/** Past this the reply is armed; released here, it is started. */
+export const SWIPE_REPLY_PX = 56;
+/** The message never travels further than this (it stretches with resistance past the arm point). */
+export const SWIPE_MAX_PX = 84;
+/** A press held this long, still, opens the actions. */
+export const LONG_PRESS_MS = 450;
+
+/** How far LEFT a drag puts the message, in px, as a positive number (pure): 1:1 up to the arm
+ *  point, then resisted, never past the cap. A rightward drag does not move it. */
+export function swipeOffset(dxLeft: number): number {
+  if (dxLeft <= 0) return 0;
+  if (dxLeft <= SWIPE_REPLY_PX) return dxLeft;
+  return Math.min(SWIPE_MAX_PX, SWIPE_REPLY_PX + (dxLeft - SWIPE_REPLY_PX) * 0.35);
+}
+
+/** Which way a first movement goes (pure): a leftward swipe, a scroll, or not yet decided. */
+export function swipeIntent(dx: number, dy: number): 'swipe' | 'scroll' | null {
+  if (Math.abs(dx) < SWIPE_SLOP_PX && Math.abs(dy) < SWIPE_SLOP_PX) return null;
+  return dx < 0 && Math.abs(dx) > Math.abs(dy) * 1.4 ? 'swipe' : 'scroll';
+}
+
+/** Where the menu stack (the message's copy, then the menu) starts, in px from the top (pure):
+ *  at the message itself, moved up just enough to end above `floor`, never above `ceil`. */
+export function menuTop(anchorTop: number, stackH: number, ceil: number, floor: number): number {
+  return Math.max(ceil, Math.min(anchorTop, floor - stackH));
+}
+
+export interface MessageAction {
+  key: string;
+  label: string;
+  icon: PgIconName;
+  run: () => void;
+  /** A row that leads into typing (Reply): the composer takes the focus in the tap itself. */
+  typing?: boolean;
+}
+
+const buzz = () => { try { navigator.vibrate?.(10); } catch { /* no haptics */ } };
+
+/** Focus the composer of the chat `from` sits in, synchronously: inside a tap or a release, so iOS
+ *  brings the keyboard up (a focus given a frame later leaves it down). */
+export function focusComposerOf(from: Element | null): void {
+  const pane = from?.closest('.chat-pane') ?? null;
+  const box = (pane ?? document).querySelector<HTMLTextAreaElement>('.chat-cmp-input');
+  box?.focus({ preventScroll: true });
+}
+
+/**
+ * The gestures for one message row. Spread `rowProps` on the row; `open` is the menu's state and
+ * `row` the element it was opened on. Off (`enabled` false: the desktop) it hands back nothing and
+ * the row is untouched.
+ */
+export function usePhoneMessageGestures({ enabled, onReply }: { enabled: boolean; onReply?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const rowRef = useRef<HTMLElement | null>(null);
+  const press = useRef<{ id: number; x: number; y: number; timer: number; mode: 'swipe' | 'scroll' | null; armed: boolean; fired: boolean; row: HTMLElement } | null>(null);
+  const replyRef = useRef(onReply);
+  replyRef.current = onReply;
+
+  const place = (row: HTMLElement, x: number, animate: boolean) => {
+    row.style.setProperty('--pg-swipe-x', `${-x}px`);
+    row.style.setProperty('--pg-swipe-p', String(Math.min(1, x / SWIPE_REPLY_PX)));
+    if (animate) row.setAttribute('data-swipe-back', '');
+    else row.removeAttribute('data-swipe-back');
+    if (x > 0) row.setAttribute('data-swiping', '');
+  };
+  const reset = (row: HTMLElement) => {
+    place(row, 0, true);
+    window.setTimeout(() => { if (!press.current || press.current.row !== row) { row.removeAttribute('data-swiping'); row.removeAttribute('data-swipe-back'); } }, 220);
+  };
+  const end = useCallback(() => {
+    const p = press.current;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    press.current = null;
+  }, []);
+  useEffect(() => () => end(), [end]);
+
+  if (!enabled) return { rowProps: {}, open: false, setOpen, row: rowRef };
+
+  const rowProps = {
+    'data-pg-msg': '',
+    'data-pressed': open ? '' : undefined,
+    onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
+      if (e.pointerType === 'mouse' || !e.isPrimary) return;
+      // The menu is portaled out of the row but its events still bubble here through React: a
+      // press on the scrim is never a press on the message behind it.
+      if (!e.currentTarget.contains(e.target as Node)) return;
+      // "Select text" handed this message to the browser's own selection: no gesture on it.
+      if (e.currentTarget.hasAttribute('data-pg-select')) return;
+      // A control inside the message (a link, a chip, a button) keeps its own press.
+      if ((e.target as Element).closest('a, button, input, textarea, select, audio, video, [role="button"]')) return;
+      end();
+      const row = e.currentTarget;
+      rowRef.current = row;
+      const { clientX: x, clientY: y, pointerId: id } = e;
+      press.current = {
+        id, x, y, row, mode: null, armed: false, fired: false,
+        timer: window.setTimeout(() => {
+          const p = press.current;
+          if (!p || p.mode) return;
+          p.fired = true;
+          buzz();
+          // The keyboard goes down for the menu, as in the reference.
+          (document.activeElement as HTMLElement | null)?.blur?.();
+          setOpen(true);
+        }, LONG_PRESS_MS),
+      };
+    },
+    onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
+      const p = press.current;
+      if (!p || e.pointerId !== p.id || p.fired) return;
+      const dx = e.clientX - p.x;
+      const dy = e.clientY - p.y;
+      if (!p.mode) {
+        p.mode = swipeIntent(dx, dy);
+        if (!p.mode) return;
+        window.clearTimeout(p.timer);
+        if (p.mode === 'scroll' || !replyRef.current) { end(); return; }
+        try { p.row.setPointerCapture(p.id); } catch { /* released already */ }
+      }
+      const off = swipeOffset(-dx - SWIPE_SLOP_PX);
+      place(p.row, off, false);
+      const armed = off >= SWIPE_REPLY_PX;
+      if (armed && !p.armed) buzz();
+      p.armed = armed;
+    },
+    onPointerUp: (e: ReactPointerEvent<HTMLElement>) => {
+      const p = press.current;
+      if (!p || e.pointerId !== p.id) return;
+      const reply = p.mode === 'swipe' && p.armed;
+      if (p.mode === 'swipe') reset(p.row);
+      // The click that ends a long press or a swipe opens nothing under the finger.
+      if (p.fired || p.mode === 'swipe') {
+        const row = p.row;
+        const swallow = (ev: Event) => { ev.preventDefault(); ev.stopPropagation(); };
+        row.addEventListener('click', swallow, { capture: true, once: true });
+        window.setTimeout(() => row.removeEventListener('click', swallow, { capture: true }), 400);
+      }
+      end();
+      if (reply) {
+        replyRef.current?.();
+        focusComposerOf(p.row);
+      }
+    },
+    onPointerCancel: (e: ReactPointerEvent<HTMLElement>) => {
+      const p = press.current;
+      if (!p || e.pointerId !== p.id) return;
+      if (p.mode === 'swipe') reset(p.row);
+      end();
+    },
+    // iOS's own long-press menu (copy, look up) would open over ours.
+    onContextMenu: (e: ReactMouseEvent<HTMLElement>) => { if (!e.currentTarget.hasAttribute('data-pg-select')) e.preventDefault(); },
+  };
+  return { rowProps, open, setOpen, row: rowRef };
+}
+
+/** The reply arrow the swipe reveals at the message's right edge. Drawn only on the phone. */
+export function SwipeReplyMark() {
+  return <span className="pg-swipe-reply" aria-hidden="true"><PgIcon name="reply" size={18} /></span>;
+}
+
+/** The side of the screen a message sits on: his own on the right, an answer on the left. */
+export type MenuSide = 'start' | 'end';
+
+/**
+ * The long press's menu: the screen dims and blurs (the sheet's own backdrop), the pressed
+ * message's words stay where the message was, and the actions open right under them, one row each.
+ */
+export function PhoneMessageMenu({ anchor, side, excerpt, actions, rate, onClose }: {
+  anchor: HTMLElement | null;
+  side: MenuSide;
+  excerpt: string;
+  actions: MessageAction[];
+  /** An AI Team member's reply: a Rate row, shown when the member is on this project's roster. */
+  rate?: { session: { agent?: string | null; superMirror?: boolean }; run: () => void };
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const stackRef = useRef<HTMLDivElement | null>(null);
+  const [top, setTop] = useState<number | null>(null);
+  const rect = anchor?.getBoundingClientRect() ?? null;
+
+  useLayoutEffect(() => {
+    const stack = stackRef.current;
+    if (!stack) return;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    // Under the header capsules, above the composer's line at the bottom.
+    setTop(menuTop(rect?.top ?? vh / 3, stack.offsetHeight, 64, vh - 16));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- measured once, on open
+  }, []);
+
+  // The callers pass a fresh onClose each render (a streaming answer renders per token): read it
+  // through a ref, so the open menu neither re-takes the focus nor re-binds its key each time.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); } };
+    window.addEventListener('keydown', onKey);
+    stackRef.current?.querySelector<HTMLElement>('.pg-msg-row')?.focus({ preventScroll: true });
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const pick = (a: MessageAction) => {
+    onClose();
+    a.run();
+    if (a.typing) focusComposerOf(anchor);
+  };
+
+  return createPortal(
+    <div className="pg-msg-menu-layer" data-testid="pg-msg-menu" role="dialog" aria-modal="true" aria-label={t('phone.msg.title')}>
+      <div className="phone-agenda-backdrop pg-msg-menu-scrim" data-testid="pg-msg-scrim" onClick={onClose} />
+      <div
+        ref={stackRef}
+        className="pg-msg-menu-stack"
+        data-side={side}
+        style={{ top: top ?? rect?.top ?? 0, visibility: top === null ? 'hidden' : undefined }}
+      >
+        {excerpt ? <div className="pg-msg-menu-bubble" data-side={side} data-testid="pg-msg-quote">{excerpt}</div> : null}
+        <div className="pg-info-list pg-msg-menu" role="menu">
+          {actions.map((a) => <MenuRow key={a.key} action={a} onPick={pick} />)}
+          {rate ? <RateRow session={rate.session} onPick={pick} run={rate.run} /> : null}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function MenuRow({ action, onPick }: { action: MessageAction; onPick: (a: MessageAction) => void }) {
+  return (
+    <button type="button" role="menuitem" className="pg-info-row pg-msg-row" data-testid={`pg-msg-${action.key}`} onClick={() => onPick(action)}>
+      <PgIcon name={action.icon} size={20} />
+      <span className="pg-info-row-l">{action.label}</span>
+    </button>
+  );
+}
+
+function RateRow({ session, run, onPick }: { session: { agent?: string | null; superMirror?: boolean }; run: () => void; onPick: (a: MessageAction) => void }) {
+  const { t } = useI18n();
+  const roster = useAgents();
+  if (!ratableMember(session, roster.data)) return null;
+  return <MenuRow action={{ key: 'rate', label: t('phone.msg.rate'), icon: 'star', run }} onPick={onPick} />;
+}
+
+/** The message's words for the menu's copy of it: the text, markdown marks out, a few lines. */
+export function messageExcerpt(text: string): string {
+  const body = text.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[*_`]+/g, '').trim()).filter(Boolean).join('\n');
+  return body.length > 280 ? `${body.slice(0, 279)}…` : body;
+}
+
+/** A menu row's label and icon, by action. */
+/**
+ * "Select text" (the reference messenger's pattern): the rows are unselectable so a press can be a
+ * gesture; this hands ONE message back to the browser's selection, its words selected, so the
+ * selection bar's Copy and Comment work on part of it. A press anywhere outside it ends that.
+ */
+export function selectMessageText(row: HTMLElement | null): void {
+  if (!row) return;
+  row.setAttribute('data-pg-select', '');
+  const body = row.querySelector('.chat-msg-user-bubble, .chat-md, p') ?? row;
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  } catch { /* no selection API */ }
+  const end = (e: PointerEvent) => {
+    if (row.contains(e.target as Node)) return;
+    row.removeAttribute('data-pg-select');
+    document.removeEventListener('pointerdown', end, true);
+  };
+  // Armed after this tap, so the tap that chose the row does not end it.
+  window.setTimeout(() => document.addEventListener('pointerdown', end, true), 0);
+}
+
+export function phoneActionRow(key: 'reply' | 'copy' | 'edit' | 'retry' | 'select', t: (k: string) => string, run: () => void): MessageAction {
+  const icon: Record<typeof key, PgIconName> = { reply: 'reply', copy: 'copy', edit: 'compose', retry: 'retry', select: 'select' };
+  return { key, label: t(`phone.msg.${key}`), icon: icon[key], run, typing: key === 'reply' };
+}

@@ -1,5 +1,5 @@
 import { useLayoutEffect } from 'react';
-import { keyboardShown } from './useKeyboardUp';
+import { keyboardOrientation, keyboardShown, readKeyboard } from './useKeyboardUp';
 
 /**
  * The phone app's box, MEASURED instead of guessed in CSS (owner, 2026-12-06: "üst taraf blurlu
@@ -40,9 +40,12 @@ export function appBox(input: {
   safeTop: number;
   screenH: number;
   standalone: boolean;
+  /** The height the keyboard is measured against (`readKeyboard`): the tallest layout height this
+   *  orientation has had, since iOS may shrink `innerH` with the keyboard too. Default `innerH`. */
+  keyboardBase?: number;
 }): AppBox {
   const { innerH, vvH, vvTop, safeTop, screenH, standalone } = input;
-  if (keyboardShown(innerH, vvH)) {
+  if (keyboardShown(Math.max(innerH, input.keyboardBase ?? 0), vvH)) {
     const top = Math.max(0, vvTop);
     return { h: vvH, top, bottom: innerH - (top + vvH) };
   }
@@ -81,7 +84,7 @@ export function useAppViewport(enabled: boolean): void {
     const write = () => {
       raf = 0;
       const innerH = window.innerHeight;
-      const landscape = window.innerWidth > innerH;
+      const landscape = keyboardOrientation(window) === 'landscape';
       const sw = window.screen?.width ?? 0;
       const sh = window.screen?.height ?? 0;
       const box = appBox({
@@ -91,6 +94,7 @@ export function useAppViewport(enabled: boolean): void {
         safeTop,
         screenH: landscape ? Math.min(sw, sh) : Math.max(sw, sh),
         standalone,
+        keyboardBase: readKeyboard(window).base,
       });
       root.style.setProperty('--app-h', `${Math.round(box.h)}px`);
       root.style.setProperty('--app-top', `${Math.round(box.top)}px`);

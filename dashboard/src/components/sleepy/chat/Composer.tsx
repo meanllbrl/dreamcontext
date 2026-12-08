@@ -7,6 +7,7 @@ import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, L
 import { bubbleOnTakeEvent, nextVoiceToSend, publishPendingVoice, readPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
+import { PgIcon } from '../../phone/glass/icons';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
 import { putTake } from '../../phone/phoneVoiceStore';
 import { recGesture, recRelease } from '../../phone/recGesture';
@@ -64,7 +65,7 @@ import {
   promptHistory, canRecallHistory, stepHistory, NO_HISTORY_NAV, type HistoryNav,
 } from './chatEntities';
 import {
-  addAttachments, armTypedSend, composeOutgoing, unattachedInText, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
+  addAttachments, armTypedSend, composeOutgoing, dropReplyStrip, unattachedInText, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
   readScratch, removeAttachment, repend, setQuote, stagePicked, restoreRefs, setAttachmentPreview, settleAttachment, stageRefs, stageUpload, subscribeScratch, trackUpload, wasSent, type Attachment,
 } from './composerScratch';
 import { noteThreadSend, withThreadAbout } from '../super/superThreadFilter';
@@ -1651,6 +1652,8 @@ export function Composer({
   // A reply chip (its ↩ on one message, owner 2026-10-23) asks for his answer, not "about".
   const aboutPlaceholder = attachments.some((a) => a.kind === 'about' && (REPLY_TO_RE.test(a.text ?? '') || isChatReply(a)))
     ? t('super.reply.placeholder') : t('super.agenda.aboutPlaceholder');
+  // The phone's replies, each drawn as a strip above the text (addReplyStrip), never a chip in it.
+  const replyStrips = attachments.filter((a) => a.strip && a.kind === 'about');
   const uploadingCount = attachments.filter((a) => a.uploading).length;
   // The phone's line under its photo and file chips: how many, how many still on their way, the cap.
   const photoCount = attachments.filter((a) => a.kind === 'image').length;
@@ -2735,7 +2738,7 @@ export function Composer({
       ref={rootRef}
       // An open menu hangs off this composer and something typed is about to be sent: neither
       // folds out from under the finger, whatever the transcript behind them does.
-      data-folded={folded && menu.open === null && !hasSendableContent && !quote ? '' : undefined}
+      data-folded={folded && menu.open === null && !hasSendableContent && !quote && !replyStrips.length ? '' : undefined}
     >
       {/* Anchored to `.chat-cmp`, NOT to the row it belongs to: the card clips its own
           overflow (safe for the toolbar's menus, which are portaled — this one is not), so
@@ -2890,7 +2893,35 @@ export function Composer({
           paint) — composer.css's own two-line fallback holds the box until then, rather
           than a JS constant that would drift from the tokens the moment one moved. */}
       <div className="chat-cmp-body" ref={bodyRef} data-instant={instantH ? '1' : undefined} style={bodyHeight == null ? undefined : { ['--chat-cmp-h' as string]: `${bodyHeight}px` }}>
-        {/* Every attachment is a chip IN the text (below): nothing sits above it. */}
+        {/* Every attachment is a chip IN the text (below): nothing sits above it, but the
+            phone's reply (Attachment.strip), a "Reply to…" strip as a phone messenger draws it. */}
+        {replyStrips.map((replyStrip) => (
+          <div key={replyStrip.id} className="chat-cmp-quote chat-cmp-reply-strip" data-testid="chat-cmp-reply-strip">
+            <PgIcon name="reply" size={16} />
+            <div className="chat-cmp-quote-body">
+              <span className="chat-cmp-quote-label">{t('phone.msg.replyTo')}</span>
+              <span className="chat-cmp-quote-text">{replyStrip.name}</span>
+            </div>
+            <button
+              type="button"
+              className="chat-cmp-chip-x chat-cmp-reply-strip-x"
+              aria-label={t('phone.msg.cancelReply')}
+              data-testid="chat-cmp-reply-strip-x"
+              // The box keeps the focus (the keyboard stays up): a finger's tap acts on touchend and
+              // cancels the click that would move the focus; a mouse never takes it on mousedown.
+              // (WebKit drops the click itself when pointerdown is cancelled, so not that.)
+              onTouchEnd={(e) => {
+                e.preventDefault();
+                const p = e.changedTouches[0];
+                const r = e.currentTarget.getBoundingClientRect();
+                // Only a tap that ends on the ✕ (a finger slid off it cancels nothing).
+                if (!p || (p.clientX >= r.left && p.clientX <= r.right && p.clientY >= r.top && p.clientY <= r.bottom)) dropReplyStrip(convId, replyStrip.id);
+              }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => dropReplyStrip(convId, replyStrip.id)}
+            >✕</button>
+          </div>
+        ))}
 
         <div className="chat-cmp-row" ref={rowRef}>
           <div className="chat-cmp-field">

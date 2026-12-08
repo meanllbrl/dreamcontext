@@ -50,6 +50,8 @@ import { registerUnsentSource } from '../../../lib/unsentText';
 export interface DraftChip {
   kind: Attachment['kind'];
   name: string;
+  /** The phone's reply strip (Attachment.strip): it comes back a strip, never a token-less chip. */
+  strip?: true;
   path?: string;
   text?: string;
   /** An inline chip: drawn as a token in the draft's text (picture, file, element, ↩ reply, About line). */
@@ -145,6 +147,7 @@ export function keptChips(attachments: readonly Attachment[]): DraftChip[] {
     // A card chip keeps its icon and an image card its picture (a server URL, not a blob).
     ...(a.kind === 'card' && a.cardKind ? { cardKind: a.cardKind } : {}),
     ...(a.kind === 'card' && a.url ? { url: a.url } : {}),
+    ...(a.strip ? { strip: true as const } : {}),
     ...(isTokenRef(a) ? { tid: refTokenId(a) } : {}),
     ...(unattached(a) ? { failed: true as const } : {}),
   }));
@@ -270,6 +273,7 @@ export function coerceDraft(raw: unknown): SavedDraft | null {
         ...(r.kind === 'card' && typeof r.cardKind === 'string' && /^[a-z]{1,16}$/.test(r.cardKind) ? { cardKind: r.cardKind } : {}),
         // Only this app's own file route: the URL is painted as a CSS background.
         ...(r.kind === 'card' && typeof r.url === 'string' && CARD_PICTURE_URL_RE.test(r.url) ? { url: r.url } : {}),
+        ...(r.strip === true && r.kind === 'about' ? { strip: true as const } : {}),
         ...(r.failed === true && (r.kind === 'image' || r.kind === 'file') ? { failed: true as const } : {}),
       }];
     })
