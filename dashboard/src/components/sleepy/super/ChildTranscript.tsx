@@ -22,7 +22,7 @@ const ACTIONS: ChatSurfaceActions = {
 const LIVE_REFRESH_MS = 4_000;
 
 /** A child's saved transcript, re-read while it runs. One query, whoever reads it. */
-export function useChildHistory(claudeId: string, live: boolean) {
+export function useChildHistory(claudeId: string, live: boolean, enabled = true) {
   const api = useApi();
   // The rev the held items came from, kept WITH them: a poll that names it gets `unchanged` and the
   // same array back, so the pane does not load again (plan canli-veri-katmani C12).
@@ -36,6 +36,7 @@ export function useChildHistory(claudeId: string, live: boolean) {
       held.current = { id: claudeId, ...next };
       return next.items;
     },
+    enabled,
     staleTime: live ? 0 : 15_000,
     refetchInterval: live ? () => pollMs(LIVE_REFRESH_MS) : false,
   });
@@ -48,7 +49,7 @@ export function useChildHistory(claudeId: string, live: boolean) {
  * folder); no `claude` is started for it. The live chat takes the slot back the moment the child
  * runs again (`super resume`), because the card then has a session and draws the slot instead.
  */
-export function ChildTranscript({ claudeId, live = false, foot, prepare, parked = false, endSlot }: {
+export function ChildTranscript({ claudeId, live = false, foot, prepare, parked = false, endSlot, kept }: {
   claudeId: string;
   /** The job still runs on the Mac (the phone reads it from here): the transcript keeps refreshing. */
   live?: boolean;
@@ -61,12 +62,18 @@ export function ChildTranscript({ claudeId, live = false, foot, prepare, parked 
   parked?: boolean;
   /** At the end of the transcript, with the pane's file opener (a run's document tile). Stable. */
   endSlot?: (ctx: { openFile: (path: string) => void }) => ReactNode;
+  /** The Super's conversation held until the server confirms its record (super/superKept.ts):
+   *  its kept tail, drawn as it is with nothing read; `null` = held with no tail kept (read from
+   *  the server). Either way it reads silent, never "finished". */
+  kept?: HistoryEntry[] | null;
 }) {
   const modelConfig = useAgentModelConfig().data ?? FALLBACK_MODEL_CONFIG;
   const [session] = useState(() => createTranscriptSession(claudeId));
   const hostRef = useRef<HTMLDivElement>(null);
-  const history = useChildHistory(claudeId, live);
-  useEffect(() => { if (history.data) session.load(prepare ? prepare(history.data) : history.data); }, [history.data, session, prepare]);
+  const history = useChildHistory(claudeId, live, !kept);
+  const held = kept !== undefined;
+  const data = kept ?? history.data;
+  useEffect(() => { if (data) session.load(prepare ? prepare(data) : data); }, [data, session, prepare]);
   // The job just ended: its last lines landed after the last refresh.
   const wasLive = useRef(live);
   const refetch = history.refetch;
@@ -92,15 +99,15 @@ export function ChildTranscript({ claudeId, live = false, foot, prepare, parked 
       canSignInInApp={false}
       signInCommand="claude auth login"
       // A run's steps are nobody's chat to write in, and whatever stands under them is the host's.
-      readOnly={foot === 'own' ? 'silent' : live || parked ? true : 'finished'}
+      readOnly={foot === 'own' || held ? 'silent' : live || parked ? true : 'finished'}
       endSlot={endSlot}
     />
-  ), [session, modelConfig, live, foot, parked, endSlot]);
+  ), [session, modelConfig, live, foot, parked, endSlot, held]);
   // A read-only transcript never draws a new chat's "Say something to start": until the history
   // is read the pane stays hidden behind a loading line, and an empty one says so (super-team.mjs T4).
   const { t } = useI18n();
-  const loaded = !!history.data;
-  const shown = prepare && history.data ? prepare(history.data) : history.data;
+  const loaded = !!data;
+  const shown = prepare && data ? prepare(data) : data;
   const empty = loaded && (shown?.length ?? 0) === 0;
   return (
     <div className="super-slot" data-testid="super-child-transcript" data-loaded={loaded ? 'true' : 'false'}>

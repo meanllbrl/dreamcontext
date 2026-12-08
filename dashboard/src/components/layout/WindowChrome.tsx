@@ -85,6 +85,7 @@ import { readShownSurface } from '../../lib/projectSwitchPage';
 import { PAGE_LABEL_KEY } from '../../lib/pageLabels';
 import { DEVICE_HIDDEN_PAGES } from './newshell/railModel';
 import type { Page } from './Sidebar';
+import { prefetchSupers } from '../sleepy/super/superKept';
 import './newshell/NewShell.css';
 import './ProjectTabs.css';
 import './Header.css';
@@ -116,6 +117,9 @@ const DRAWER_LEAVE_MS = 200;
  * ceiling rather than a UI preference.
  */
 export const MAX_LIVE_INSTANCES = 6;
+
+/** How long after the drawer's projects settle their Super records are read ahead. */
+const SUPER_PREFETCH_DELAY_MS = 1_500;
 
 /** How long a refusal stays on screen before it stops being an answer and starts being noise. */
 const NOTICE_MS = 6_000;
@@ -1493,6 +1497,17 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       ...(deviceShell ? { device: deviceChats } : {}),
     });
   }, [newShell, drawerProjects, activeVault, sidebarOpen, drawerFacts, fanout, deviceShell, deviceChats]);
+  // A click on a project's Super Agent row draws its stage and conversation at once (masaustu-
+  // super-anlik): the projects this window has not opened get their Super read into the kept
+  // store once, one at a time, a moment after the window settles (super/superKept.ts).
+  const prefetchKey = newShell && !deviceShell
+    ? drawerProjects.filter((p) => !p.mounted && !drawerHidden.includes(p.name)).map((p) => p.name).join('\n')
+    : '';
+  useEffect(() => {
+    if (!prefetchKey) return undefined;
+    const timer = window.setTimeout(() => { void prefetchSupers(prefetchKey.split('\n')); }, SUPER_PREFETCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [prefetchKey]);
   /** The projects and boards modes' rows: every project folded, the active one too (C3). */
   const navRows = useMemo(() => {
     if (!navMode) return [];

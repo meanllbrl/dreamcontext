@@ -19,7 +19,7 @@ import {
   runReportText, reportFromHistory, reportStandfirst, reportableRuns,
   isRunFinished, runGroupPhase, isGroupOpen, groupOutcomeNote, startSubAgentRun,
   nextFirstShown, splitWindow, noticeCut, anchorHoldCorrection, WINDOW_TAIL, WINDOW_STEP, clampLines,
-  rememberMediaBox, knownMediaBox, shouldAutoReveal, WINDOW_REVEAL_PX, TRIM_SLACK,
+  rememberMediaBox, knownMediaBox, shouldAutoReveal, WINDOW_REVEAL_PX, revealZonePx, chainedRevealStep, TRIM_SLACK,
   remainingSettleMs, SCROLL_SETTLE_MS,
   countCards, headForCards, WINDOW_TAIL_CARDS, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
   promptHistory, canRecallHistory, stepHistory, NO_HISTORY_NAV,
@@ -1986,6 +1986,50 @@ describe('shouldAutoReveal', () => {
     expect(shouldAutoReveal(at({ scrollTop: WINDOW_REVEAL_PX - 1 }))).toBe(true);
     expect(shouldAutoReveal(at({ scrollTop: WINDOW_REVEAL_PX }))).toBe(false);
     expect(shouldAutoReveal(at({ scrollTop: 9999 }))).toBe(false);
+  });
+
+  it('mounts the next step two screens ahead on a tall scroller, so a glide does not reach the ceiling first', () => {
+    // masaustu-proje-hiz: a 1000px pane reveals from 2000px up, not only from 800px.
+    expect(revealZonePx(1000)).toBe(2000);
+    expect(shouldAutoReveal(at({ scrollTop: 1999, clientHeight: 1000 }))).toBe(true);
+    expect(shouldAutoReveal(at({ scrollTop: 2000, clientHeight: 1000 }))).toBe(false);
+    // A short or unmeasured scroller keeps the floor.
+    expect(revealZonePx(300)).toBe(WINDOW_REVEAL_PX);
+    expect(revealZonePx(0)).toBe(WINDOW_REVEAL_PX);
+    expect(revealZonePx(undefined)).toBe(WINDOW_REVEAL_PX);
+  });
+});
+
+// ─── chainedRevealStep (a reveal waiting on an older page) ──────────────────────
+//
+// masaustu-proje-hiz: a reveal asked while an older page loads waits for it. On a busy Mac that
+// load takes seconds; a reader who went back to the bottom meanwhile is following the live
+// answer, and revealing then would unpin him.
+
+describe('chainedRevealStep', () => {
+  const m = (o: Partial<Parameters<typeof chainedRevealStep>[0]> = {}) => chainedRevealStep({
+    armed: true, olderLoading: false, stuck: false, firstShown: 30, ...o,
+  });
+
+  it('does nothing when no reveal is chained', () => {
+    expect(m({ armed: false })).toBe('none');
+  });
+
+  it('waits while the page is still loading', () => {
+    expect(m({ olderLoading: true })).toBe('wait');
+  });
+
+  it('reveals once the page landed under a reader still reading up', () => {
+    expect(m()).toBe('reveal');
+  });
+
+  it('drops the reveal when the reader went back to the bottom, loading or landed', () => {
+    expect(m({ stuck: true })).toBe('drop');
+    expect(m({ stuck: true, olderLoading: true })).toBe('drop');
+  });
+
+  it('drops it when nothing landed above the window (a failed page)', () => {
+    expect(m({ firstShown: 0 })).toBe('drop');
   });
 });
 

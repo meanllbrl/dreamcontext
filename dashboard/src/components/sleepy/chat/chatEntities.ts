@@ -1807,6 +1807,31 @@ export const WINDOW_STEP = 40;
  *  continuous rather than like hitting a wall and waiting. */
 export const WINDOW_REVEAL_PX = 800;
 
+/** How many screens above the reader the next step is already mounted (masaustu-proje-hiz,
+ *  owner 2026-12-08: "scroll yapıyorum pagination çok yavaş"). The reveal waits for quiet, so a
+ *  zone of only 800px let a fast glide reach the ceiling first and wait there for the step. */
+export const WINDOW_REVEAL_SCREENS = 2;
+
+/**
+ * What a reveal chained to an older page does on a commit: 'wait' while the page loads,
+ * 'reveal' once it landed under a reader still reading up, 'drop' when the reader went back to
+ * the bottom meanwhile (a page can take seconds on a busy Mac; revealing then would unpin a
+ * reader who is following the live answer) or nothing is above the window.
+ */
+export function chainedRevealStep(m: { armed: boolean; olderLoading: boolean; stuck: boolean; firstShown: number }): 'none' | 'wait' | 'reveal' | 'drop' {
+  if (!m.armed) return 'none';
+  if (m.stuck) return 'drop';
+  if (m.olderLoading) return 'wait';
+  return m.firstShown > 0 ? 'reveal' : 'drop';
+}
+
+/** The reveal zone for a scroller this tall: {@link WINDOW_REVEAL_PX}, or two screens when that
+ *  is more. A scroller not laid out (0 tall) keeps the floor. */
+export function revealZonePx(clientHeight: number | undefined): number {
+  const h = Number.isFinite(clientHeight) && (clientHeight ?? 0) > 0 ? (clientHeight as number) : 0;
+  return Math.max(WINDOW_REVEAL_PX, Math.round(h * WINDOW_REVEAL_SCREENS));
+}
+
 /**
  * How long the scroller must be QUIET — no scroll, wheel, touch or key activity — before
  * the pane may run an action that is paid for by writing `scrollTop` (a reveal's prepend
@@ -2050,6 +2075,8 @@ export interface AutoRevealMetrics {
   settled: boolean;
   /** An older page of the pane's feed can still be loaded. Absent: no feed. */
   feedHasMore?: boolean;
+  /** The scroller's height: the reveal zone grows with it ({@link revealZonePx}). Absent: the floor. */
+  clientHeight?: number;
 }
 
 /**
@@ -2081,7 +2108,7 @@ export function shouldAutoReveal(m: AutoRevealMetrics): boolean {
   // Older pages the pane can still load (an agent's history) count as hidden: the same gesture
   // that reveals mounted-but-hidden entries asks for the next page once none are left.
   if (m.hiddenCount <= 0 && !m.feedHasMore) return false;
-  if (m.scrollTop >= WINDOW_REVEAL_PX) return false;
+  if (m.scrollTop >= revealZonePx(m.clientHeight)) return false;
   if (m.dragging) return false;
   if (!m.settled) return false;
   return m.userDriven;

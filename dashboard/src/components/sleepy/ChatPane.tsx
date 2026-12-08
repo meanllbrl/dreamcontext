@@ -28,9 +28,9 @@ import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
   classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
-  nextFirstShown, splitWindow, anchorHoldCorrection, WINDOW_REVEAL_PX, shouldAutoReveal, revealPath,
+  nextFirstShown, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
-  countCards, headForCards, noticeCut, WINDOW_TAIL_CARDS, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
+  countCards, headForCards, noticeCut, WINDOW_TAIL_CARDS, WINDOW_STEP, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
   isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf,
   type SubAgentRun, type ScrollIntent, type RunSegment, type CardWindow,
 } from './chat/chatEntities';
@@ -1034,7 +1034,11 @@ export function ChatPane({
     const last = ready ? itemRows().at(-1) ?? null : null;
     superAnchorRef.current = { own, after: last, afterId: last?.dataset.itemId ?? null, taken: ready };
   }, [itemRows]);
+  /** A reveal chained to an older page still on its way (`chainedRevealStep`). */
+  const chainRevealRef = useRef(false);
   const setStick = useCallback((next: boolean) => {
+    // Back at the bottom: a reveal still waiting on an older page is no longer wanted.
+    if (next) chainRevealRef.current = false;
     // The follow begins afresh (his arrival at the bottom): what is on screen now is read, so the
     // new answer is the row after today's newest.
     if (next && !stickRef.current) takeAnchor(null);
@@ -1228,7 +1232,7 @@ export function ChatPane({
       if (wait > 0) { settleTimerRef.current = window.setTimeout(tick, wait); return; }
       if (draggingRef.current) return;
       const el = scrollRef.current;
-      if (!el || el.clientHeight === 0 || el.scrollTop >= WINDOW_REVEAL_PX) return;
+      if (!el || el.clientHeight === 0 || el.scrollTop >= revealZonePx(el.clientHeight)) return;
       revealEarlierRef.current();
     };
     settleTimerRef.current = window.setTimeout(tick, SCROLL_SETTLE_MS);
@@ -1258,7 +1262,7 @@ export function ChatPane({
       // dragging still extends the window — it just does it once, on release, instead of
       // once per frame while the browser is overwriting every correction.
       const el = scrollRef.current;
-      if (el && el.clientHeight > 0 && el.scrollTop < WINDOW_REVEAL_PX) revealEarlierRef.current();
+      if (el && el.clientHeight > 0 && el.scrollTop < revealZonePx(el.clientHeight)) revealEarlierRef.current();
     };
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
@@ -1793,13 +1797,15 @@ export function ChatPane({
     // that is not coming. With an agent's feed, the gesture asks for its next page instead: the
     // page lands above the window (the head follows its row) and one reveal is chained to it.
     if (next === firstShown) {
-      if (feed && feedHasMore && !feed.olderLoading) {
+      // A page already on its way (asked ahead, below) takes this gesture too: the reveal is
+      // chained to its landing instead of being dropped while it loads.
+      if (feed && feedHasMore) {
         setStick(false);
         chainRevealRef.current = true;
         // Hold the reader's rows NOW: a short history is mounted whole, so the page lands in the
         // same commit that mounts it, above the reader — the hold settles it before paint.
         captureAnchor(true);
-        feed.onLoadOlder();
+        if (!feed.olderLoading) feed.onLoadOlder();
       }
       return;
     }
@@ -1809,16 +1815,19 @@ export function ChatPane({
     setStick(false);
     captureAnchor(true);
     setFirstShownState(next);
+    // Ask an agent's feed for its next page now, while the reader still has this step to read:
+    // it lands hidden above the window (the head follows its row, `feedShift`), so the next
+    // step mounts it from memory instead of waiting on the Mac (masaustu-proje-hiz).
+    if (next < WINDOW_STEP && feed && feedHasMore && !feed.olderLoading) feed.onLoadOlder();
   };
   revealEarlierRef.current = revealEarlier;
-  // The chained reveal: an older page just landed above the window (the head moved by its rows).
-  const chainRevealRef = useRef(false);
   // Any change of the feed's rows above an unpinned reader (an older page, a live merge) is held.
   useLayoutEffect(() => { holdAnchorSteady(); }, [feedLen, feedItems, inlineFeed, holdAnchorSteady]);
   useLayoutEffect(() => {
-    if (!chainRevealRef.current || feed?.olderLoading) return;
+    const step = chainedRevealStep({ armed: chainRevealRef.current, olderLoading: !!feed?.olderLoading, stuck: stickRef.current, firstShown });
+    if (step === 'none' || step === 'wait') return;
     chainRevealRef.current = false;
-    if (firstShown > 0) revealEarlierRef.current();
+    if (step === 'reveal') revealEarlierRef.current();
   }, [feedLen, feed?.olderLoading, firstShown]);
 
   /** The INPUT-side arm for the settled reveal — the path that works when there is nothing
@@ -1834,7 +1843,7 @@ export function ChatPane({
     if (intent !== 'up') return;
     if ((hiddenCount <= 0 && !feedHasMore) || draggingRef.current) return;
     const el = scrollRef.current;
-    if (!el || el.clientHeight === 0 || el.scrollTop >= WINDOW_REVEAL_PX) return;
+    if (!el || el.clientHeight === 0 || el.scrollTop >= revealZonePx(el.clientHeight)) return;
     armSettledReveal();
   };
 
@@ -3497,7 +3506,7 @@ export function ChatPane({
             if (shouldAutoReveal({
               hiddenCount, scrollTop: el.scrollTop,
               userDriven: metrics.userDriven, dragging: draggingRef.current,
-              settled: true, feedHasMore,
+              settled: true, feedHasMore, clientHeight: el.clientHeight,
             })) {
               armSettledReveal();
             }

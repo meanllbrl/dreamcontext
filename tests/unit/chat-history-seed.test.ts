@@ -74,3 +74,41 @@ describe('the resume seed says when it has landed', () => {
     s.dispose();
   });
 });
+
+describe('the Super chat draws its kept tail before the history arrives (masaustu-super-anlik)', () => {
+  const CID = '6f1c2e9a-a001-4a5b-8c9d-0123456789ab';
+  async function openSuper() {
+    const { createChatSession } = await import('../../dashboard/src/components/sleepy/chatSession');
+    return createChatSession('demo', false, () => {}, CID, true, '', '', '', '', false, 'super', '', '', null, '');
+  }
+  // The window's own kept store (memory, never localStorage), seeded and read through its API.
+  async function kept() {
+    const k = await import('../../dashboard/src/components/sleepy/super/superKept');
+    k.resetSuperPrefetchForTests();
+    return k;
+  }
+  const text = (t: string, ts: number) => ({ kind: 'text', text: t, ts }) as never;
+
+  it('the kept tail shows at once, still pending; the server answer replaces it and is kept', async () => {
+    const k = await kept();
+    k.keepSuperTranscript('demo', CID, [text('kept answer', 1)]);
+    const s = await openSuper();
+    expect(s.getModel().history.length).toBe(1);
+    expect(s.getModel().historyPending).toBe(true);
+    release([{ kind: 'text', text: 'server one', ts: 2 }, { kind: 'text', text: 'server two', ts: 3 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.getModel().history.length).toBe(2);
+    expect(s.getModel().historyPending).toBeUndefined();
+    expect(k.readKeptSuperTranscript('demo', CID)).toHaveLength(2);
+    s.dispose();
+  });
+
+  it('another project\'s or an older conversation\'s kept tail is never drawn', async () => {
+    const k = await kept();
+    k.keepSuperTranscript('other', CID, [text('not mine', 1)]);
+    k.keepSuperTranscript('demo', 'an-older-session', [text('old', 1)]);
+    const s = await openSuper();
+    expect(s.getModel().history.length).toBe(0);
+    s.dispose();
+  });
+});

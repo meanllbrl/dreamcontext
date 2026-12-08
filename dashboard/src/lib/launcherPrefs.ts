@@ -12,6 +12,7 @@
  * the synchronous, flash-free mirror for the rest of THIS launch. Same shape as
  * `lib/agentSettings.ts`'s config; see `knowledge/patterns/shared-local-config-split.md`.
  */
+import { keep, readKept } from './keptAnswer';
 import { api } from '../api/client';
 
 /** Which surface the launcher opens on. */
@@ -129,27 +130,66 @@ function names(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, MAX_LAYOUT_PROJECTS) : [];
 }
 
+/** One server answer (or its kept copy) into this window's prefs. */
+function applyServerPrefs(raw: Record<string, unknown>): void {
+  const view = coerce(raw.view);
+  if (view) writeLocal(view);
+  shellPref = raw.shell === 'new' || raw.shell === 'classic' ? raw.shell : null;
+  shellAnswered = true;
+  layout = {
+    lastVault: typeof raw.lastVault === 'string' ? raw.lastVault : null,
+    projectOrder: names(raw.projectOrder),
+    drawerExpanded: names(raw.drawerExpanded),
+    hiddenProjects: names(raw.hiddenProjects),
+    drawerWidth: typeof raw.drawerWidth === 'number' ? raw.drawerWidth : null,
+    drawerOpen: typeof raw.drawerOpen === 'boolean' ? raw.drawerOpen : null,
+    teamListWidth: typeof raw.teamListWidth === 'number' ? raw.teamListWidth : null,
+    teamHideTeammates: names(raw.teamHideTeammates),
+  };
+}
+
+const KEPT_PREFS = 'launcher-ui-settings';
+/** Layout keys this window wrote since it opened: the live answer never overwrites them. */
+const writtenKeys = new Set<string>();
+
+/** A layout (or part) in the server file's own shape, for the kept copy. */
+function layoutToRaw(l: Partial<LayoutPrefs>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(l)) if (v !== undefined) out[k] = v;
+  return out;
+}
+
 /** Read the server file once for this window: the launcher view's mirror, the shell switch and
  *  the layout. Later calls share the first answer. A missing route or a failed read settles as
- *  "nothing stored", which every reader treats as classic. */
+ *  "nothing stored", which every reader treats as classic.
+ *
+ *  The last answer is kept in this window's storage (masaustu-proje-hiz, owner 2026-12-08): a
+ *  window opened while the server is busy settles at once on it, instead of waiting out the 3 s
+ *  cap and falling back to the classic shell. The live answer lands behind and refreshes the
+ *  layout, unless this window has already changed it. */
 export function initLauncherPrefsFromServer(): Promise<void> {
   if (!settled) {
-    settled = api.get<Record<string, unknown>>('/launcher/ui-settings').then((raw) => {
-      const view = coerce(raw.view);
-      if (view) writeLocal(view);
-      shellPref = raw.shell === 'new' || raw.shell === 'classic' ? raw.shell : null;
-      shellAnswered = true;
-      layout = {
-        lastVault: typeof raw.lastVault === 'string' ? raw.lastVault : null,
-        projectOrder: names(raw.projectOrder),
-        drawerExpanded: names(raw.drawerExpanded),
-        hiddenProjects: names(raw.hiddenProjects),
-        drawerWidth: typeof raw.drawerWidth === 'number' ? raw.drawerWidth : null,
-        drawerOpen: typeof raw.drawerOpen === 'boolean' ? raw.drawerOpen : null,
-        teamListWidth: typeof raw.teamListWidth === 'number' ? raw.teamListWidth : null,
-        teamHideTeammates: names(raw.teamHideTeammates),
-      };
-    }, () => { /* older backend or offline: nothing stored */ });
+    const live = api.get<Record<string, unknown>>('/launcher/ui-settings');
+    const kept = readKept<Record<string, unknown>>(KEPT_PREFS);
+    if (kept && typeof kept === 'object') {
+      applyServerPrefs(kept);
+      settled = Promise.resolve();
+      live.then((raw) => {
+        // The live answer wins for every key this window has not written since it opened; a key
+        // it wrote keeps its own value (its write is on its way to the server).
+        const mine = { ...layout };
+        const frozenShell = shellPref;
+        applyServerPrefs(raw);
+        for (const k of writtenKeys) (layout as unknown as Record<string, unknown>)[k] = (mine as unknown as Record<string, unknown>)[k];
+        layout = { ...layout };
+        // The shell is frozen for this window at settle; the next window reads the new one.
+        shellPref = frozenShell;
+        keep(KEPT_PREFS, { ...raw, ...layoutToRaw(layout) });
+      }, () => { /* offline: the kept answer stands */ });
+    } else {
+      settled = live.then((raw) => { keep(KEPT_PREFS, raw); applyServerPrefs(raw); },
+        () => { /* older backend or offline: nothing stored */ });
+    }
   }
   return settled;
 }
@@ -247,6 +287,10 @@ function writeDeviceProjectOrder(order: string[]): void {
  *  origin), debounced: a drawer drag or a run of project switches writes once. */
 export function writeLayoutPrefs(partial: Partial<LayoutPrefs>): void {
   layout = { ...layout, ...partial };
+  for (const k of Object.keys(partial)) writtenKeys.add(k);
+  // The kept copy mirrors every write, so the next window (or a reload) opens on it.
+  const kept = readKept<Record<string, unknown>>(KEPT_PREFS);
+  if (kept && !deviceShellPrefs) keep(KEPT_PREFS, { ...kept, ...layoutToRaw(partial) });
   // A device shell keeps its layout in memory only, except the project order (shared, above).
   if (deviceShellPrefs) {
     if (partial.projectOrder) writeDeviceProjectOrder(partial.projectOrder);
@@ -293,6 +337,7 @@ export function resetLauncherPrefsForTests(): void {
   shellAnswered = false;
   layout = NO_LAYOUT;
   settled = null;
+  writtenKeys.clear();
   pendingLayout = {};
   if (layoutTimer) clearTimeout(layoutTimer);
   layoutTimer = null;

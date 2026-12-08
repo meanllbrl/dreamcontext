@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { isMacPhoneSurface, phoneAllows } from '../lib/phoneSurface';
 import { pollMs } from '../lib/windowActivity';
+import { CAPS_KEPT_KEY, keptQuery } from '../lib/keptAnswer';
 import type { Capabilities } from '../components/sleepy/agentSession';
 import {
   FALLBACK_MODEL_CONFIG, type ModelConfig, type SessionStats, type UsageLimitsResponse,
@@ -35,7 +36,7 @@ export function useAgentCapabilities() {
   const api = useApi();
   return useQuery({
     queryKey: ['agent-capabilities'],
-    queryFn: () => api.get<Capabilities>('/agent/capabilities'),
+    ...keptQuery(CAPS_KEPT_KEY, () => api.get<Capabilities>('/agent/capabilities')),
     staleTime: 30_000,
     refetchInterval: () => pollMs(30_000),
     retry: false,
@@ -57,7 +58,7 @@ export function usePhoneDictation(): boolean {
   const phone = isMacPhoneSurface();
   const { data } = useQuery({
     queryKey: ['agent-capabilities'],
-    queryFn: () => api.get<Capabilities>('/agent/capabilities'),
+    ...keptQuery(CAPS_KEPT_KEY, () => api.get<Capabilities>('/agent/capabilities')),
     enabled: phone,
     staleTime: 30_000,
     retry: false,
@@ -75,7 +76,7 @@ export function usePanelTerminalOk(): boolean {
   const phone = isMacPhoneSurface();
   const { data } = useQuery({
     queryKey: ['agent-capabilities'],
-    queryFn: () => api.get<Capabilities>('/agent/capabilities'),
+    ...keptQuery(CAPS_KEPT_KEY, () => api.get<Capabilities>('/agent/capabilities')),
     enabled: !phone,
     staleTime: 30_000,
     retry: false,

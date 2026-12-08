@@ -5,7 +5,10 @@
  * A project that was just opened draws itself in steps: its frame, then its data, then its chat.
  * Shown at the press, those steps were the transition: an empty card, then content popping in.
  * So the project being LEFT stays on screen, over the arriving one, until the arriving one has
- * stopped growing, and then fades away over it.
+ * drawn its first frame, and then fades away over it. Never longer: the sidebar already names the
+ * arriving project, and the left one's chat under that name read as the wrong project's chat
+ * (masaustu-proje-hiz-2, owner 2026-12-08). The arriving project draws its frame from kept
+ * answers at once, so the hold is one look long; a project with nothing kept is held to the cap.
  *
  * Nothing about `isActive` moves. The left project is `hidden` and `inert` from the press, as
  * before: its polling stops, it takes no key and no click, and every `:not([hidden])` reader
@@ -19,15 +22,22 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { fadeIn, fadeOut } from '../../lib/softMotion';
 
-/** How often the arriving project is looked at. Two looks alike in a row: it is drawn. */
+/** How often the arriving project is looked at, until one look finds it drawn. */
 const LOOK_MS = 50;
-/** "Alike": a streaming answer or a ticking clock adds a few elements and is not a step of the
- *  page drawing itself, so the count may move by this share between two looks. */
-const SAME_SHARE = 0.03;
 /** The longest the left project stays, whatever the arriving one is doing. */
 export const HOLD_CAP_MS = 900;
 /** Fewer elements than this is a frame with nothing in it yet. */
 const DRAWN_ELEMENTS = 150;
+
+/**
+ * Whether the arriving project shows a frame of its own: enough elements, or its plain arrival
+ * wait (`.agent-arriving`, AgentSurface), which is small but is that project's screen, not an
+ * empty one. A drawer click lands on that wait first; counted as empty, it kept the left
+ * project's chat on screen to the cap under the arriving project's name.
+ */
+export function drawnFrame(next: Pick<HTMLElement, 'getElementsByTagName'> & Partial<Pick<HTMLElement, 'querySelector'>>): boolean {
+  return next.getElementsByTagName('*').length >= DRAWN_ELEMENTS || !!next.querySelector?.('.agent-arriving');
+}
 
 function instanceEl(id: string): HTMLElement | null {
   const el = document.querySelector(`.project-instance[data-instance="${CSS.escape(id)}"]`);
@@ -58,11 +68,10 @@ export function holdInstance(old: HTMLElement, next: HTMLElement): () => void {
   };
   // Counted, not observed: an observer of every change never goes quiet under a chat that is
   // streaming, and the project would wait out the whole cap behind it.
-  const watch = (before: number) => {
+  const watch = () => {
     look = window.setTimeout(() => {
-      const now = next.getElementsByTagName('*').length;
-      if (now >= DRAWN_ELEMENTS && Math.abs(now - before) <= Math.max(2, now * SAME_SHARE)) release();
-      else watch(now);
+      if (drawnFrame(next)) release();
+      else watch();
     }, LOOK_MS);
   };
   const cap = window.setTimeout(release, HOLD_CAP_MS);
@@ -70,7 +79,7 @@ export function holdInstance(old: HTMLElement, next: HTMLElement): () => void {
   // The held project is `inert`, so a click on it would fall through to the arriving one, on a
   // control the owner cannot see. Until the arriving one shows, it takes no pointer.
   next.style.pointerEvents = 'none';
-  watch(-1);
+  watch();
   return clear;
 }
 
