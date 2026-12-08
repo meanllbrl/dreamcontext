@@ -25,6 +25,10 @@ import {
   GOAL_SKILL_SHIPPED_SHAS,
   MULTI_REVIEW_SHIPPED_SHAS,
   VIDEO_WATCHING_SHIPPED_SHAS,
+  VIDEO_REMOTION_SHIPPED_SHAS,
+  VIDEO_FFMPEG_SHIPPED_SHAS,
+  VIDEO_EDIT_PATTERNS_SHIPPED_SHAS,
+  IMAGE_GENERATION_CRAFT_SHIPPED_SHAS,
 } from './core-guarded-skill/shipped.js';
 
 export type ShippedShas = Readonly<Record<string, readonly string[]>>;
@@ -40,6 +44,9 @@ export const designFilter = (rel: string): boolean => !rel.includes('/') && rel.
 /** A whole skill folder, minus installed deps and Finder litter. */
 export const wholeFolderFilter = (rel: string): boolean =>
   !rel.split('/').includes('node_modules') && !rel.endsWith('.DS_Store');
+/** A Studio skill: its whole folder minus Python caches. */
+export const studioSkillFilter = (rel: string): boolean =>
+  wholeFolderFilter(rel) && !rel.split('/').includes('__pycache__') && !rel.endsWith('.pyc');
 /** draw ships its whole folder, minus boards an example run generated and installed deps. */
 export const drawFilter = (rel: string): boolean =>
   wholeFolderFilter(rel) && !/^examples\/[^/]*\.excalidraw\.md$/.test(rel);
@@ -66,6 +73,12 @@ export const GUARDED_SKILLS: readonly GuardedSkillSpec[] = [
   { name: 'multi-review', source: 'skill-multi-review', shippedShas: MULTI_REVIEW_SHIPPED_SHAS, filter: wholeFolderFilter },
   { name: 'goal-skill', source: 'skill-goal-skill', shippedShas: GOAL_SKILL_SHIPPED_SHAS, filter: wholeFolderFilter },
   { name: 'video-watching', source: 'skill-video-watching', shippedShas: VIDEO_WATCHING_SHIPPED_SHAS, filter: wholeFolderFilter },
+  // Studio's production skills (plan studio-video decision 17, 8 Dec): the owner's bundle, shipped so
+  // the Studio pointer never names a skill that is not installed.
+  { name: 'video-remotion', source: 'skill-video-remotion', shippedShas: VIDEO_REMOTION_SHIPPED_SHAS, filter: studioSkillFilter },
+  { name: 'video-ffmpeg', source: 'skill-video-ffmpeg', shippedShas: VIDEO_FFMPEG_SHIPPED_SHAS, filter: studioSkillFilter },
+  { name: 'video-edit-patterns', source: 'skill-video-edit-patterns', shippedShas: VIDEO_EDIT_PATTERNS_SHIPPED_SHAS, filter: studioSkillFilter },
+  { name: 'image-generation-craft', source: 'skill-image-generation-craft', shippedShas: IMAGE_GENERATION_CRAFT_SHIPPED_SHAS, filter: studioSkillFilter },
 ];
 
 /** Each guarded skill's shipped table. Append, never remove (tests/unit/draw-core-skill.test.ts). */

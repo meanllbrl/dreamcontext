@@ -1,0 +1,13 @@
+[
+  {"text": "Just", "startMs": 0, "endMs": 300, "timestampMs": 150, "confidence": 1},
+  {"text": " ten", "startMs": 300, "endMs": 650, "timestampMs": 475, "confidence": 1},
+  {"text": " minutes", "startMs": 650, "endMs": 1100, "timestampMs": 875, "confidence": 1},
+  {"text": " a", "startMs": 1100, "endMs": 1250, "timestampMs": 1175, "confidence": 1},
+  {"text": " day,", "startMs": 1250, "endMs": 1700, "timestampMs": 1475, "confidence": 1},
+  {"text": " every", "startMs": 1700, "endMs": 2050, "timestampMs": 1875, "confidence": 1},
+  {"text": " day.", "startMs": 2050, "endMs": 2500, "timestampMs": 2275, "confidence": 1},
+  {"text": " The", "startMs": 2900, "endMs": 3100, "timestampMs": 3000, "confidence": 1},
+  {"text": " result", "startMs": 3100, "endMs": 3500, "timestampMs": 3300, "confidence": 1},
+  {"text": " surprised", "startMs": 3500, "endMs": 4000, "timestampMs": 3750, "confidence": 1},
+  {"text": " me.", "startMs": 4000, "endMs": 4400, "timestampMs": 4200, "confidence": 1}
+]
