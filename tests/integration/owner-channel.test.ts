@@ -213,11 +213,16 @@ describe("a child's permission follows the Super that owns it (end review r3)", 
     fromPhone(MID, 'ph0006');
     expect(childTelegramCarries(KID)).toBe(false);
     expect(childTelegramCarries(MAIN_KID)).toBe(true);
-    // The reverse: main on the phone, the member on Telegram.
+    // The reverse: main on the phone, the member on Telegram. A member child that is not his own
+    // talk goes to main's bot (at the Mac now), so the phone is pushed: never lost.
     fromPhone('main', 'ph0007');
     noteOwnerChannel(root, MID, 'telegram');
-    expect(childTelegramCarries(KID)).toBe(true);
+    expect(childTelegramCarries(KID)).toBe(false);
     expect(childTelegramCarries(MAIN_KID)).toBe(false);
+    // Both on Telegram: whichever bot carries it, Telegram does; the phone stays quiet.
+    noteOwnerChannel(root, 'main', 'telegram');
+    expect(childTelegramCarries(KID)).toBe(true);
+    expect(childTelegramCarries(MAIN_KID)).toBe(true);
   });
 });
 

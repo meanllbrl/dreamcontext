@@ -445,14 +445,18 @@ export function superTelegramCarries(sessionId: string): boolean {
   return !!s && channelIs(s.root, s.superId, 'telegram', TURN_ROUTABLE_MS);
 }
 
-/** A child's permission is carried by the Super that owns it (end review r3): a member he talks
- *  with (it has a channel record) decides by its own channel, as its bot carries his talk's items
- *  (asks.ts `ownerTalkBinding`); main's child, or a member's he never wrote, by main's channel. */
+/** Telegram surely carries this child's permission, so the phone may stay quiet (end review r3/r4).
+ *  Main's child: main's bot, when he is on Telegram with main. A member's child reaches Telegram as
+ *  a mirror on main's queue: on the member's own bot when it is his own talk with that member
+ *  (asks.ts `ownerTalkBinding`), else on main's bot; the push cannot see which, so it stays quiet
+ *  only when BOTH would carry it (main on Telegram, and the member on Telegram or never written).
+ *  Never a lost permission; a mixed state may reach both, the safe side. */
 export function childTelegramCarries(childSessionId: string): boolean {
   const owner = handedOverChildRoot(childSessionId);
   if (!owner) return false;
-  const decider = owner.superId !== 'main' && ownerChannelOf(owner.root, owner.superId) ? owner.superId : 'main';
-  return channelIs(owner.root, decider, 'telegram', TURN_ROUTABLE_MS);
+  if (!channelIs(owner.root, 'main', 'telegram', TURN_ROUTABLE_MS)) return false;
+  if (owner.superId === 'main') return true;
+  return !ownerChannelOf(owner.root, owner.superId) || channelIs(owner.root, owner.superId, 'telegram', TURN_ROUTABLE_MS);
 }
 
 /** The three pushes, fed by the chat registry. Armed once per process; inert while Mac mode is off. */
