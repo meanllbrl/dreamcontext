@@ -5,8 +5,6 @@
 
 .dsn-page {
   position: relative;
-  /* The layout follows the pane's width, not the device: a narrow window or split pane stacks too. */
-  container: dsn / inline-size;
   display: flex;
   height: 100%;
   min-height: 0;
@@ -122,6 +120,7 @@
 .dsn-device--phone { border: 1px solid var(--color-border-hover); border-radius: 40px; box-shadow: var(--shadow-lg); }
 .dsn-device--phone .dsn-device-screen { border-radius: 30px; }
 .dsn-device--tablet { border: 1px solid var(--color-border-hover); border-radius: 24px; box-shadow: var(--shadow-lg); }
+.dsn-device--tablet .dsn-device-screen { border-radius: 10px; }
 .dsn-device--window { border: 1px solid var(--color-border); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-lg); }
 .dsn-window-bar { display: flex; gap: 6px; align-items: center; height: 28px; padding: 0 10px; border-bottom: 1px solid var(--color-border); background: var(--color-bg-tertiary); }
 .dsn-window-bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--color-border-hover); }
@@ -201,25 +200,51 @@
 .dsn-send { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 16px; background: var(--color-accent-strong); color: #fff; font-size: 16px; cursor: pointer; }
 .dsn-send:disabled { opacity: .45; cursor: default; }
 
-/* ── a phone-wide window: the comments become a sheet, the prototype fills the screen ── */
-.dsn-page[data-phone] { padding: 0; }
-.dsn-page[data-phone] .dsn-card { border: 0; border-radius: 0; }
-.dsn-page[data-phone] .dsn-crumbs { display: none; }
-.dsn-stage[data-phone] { flex-direction: column; }
-.dsn-stage[data-phone] .dsn-comments { flex: 0 0 auto; max-height: 45%; border-left: 0; border-top: 1px solid var(--color-border); border-radius: 16px 16px 0 0; }
-.dsn-stage[data-phone] .dsn-stage-main { padding: var(--space-2); }
-.dsn-page[data-phone] .dsn-component { flex-direction: column; }
-.dsn-page[data-phone] .dsn-props { border-left: 0; border-top: 1px solid var(--color-border); }
+/* ── narrow (a phone, or a pane under 640 px; measured by the page, data-narrow) ──
+   The tree is a picker in the head, the head's actions wrap under it, the comments are a bottom
+   sheet over the stage (the screen keeps its size), the properties sit under the specimen. */
 .dsn-head-right .wbx-field { width: 200px; margin: 0; }
+.dsn-page[data-narrow] { padding: var(--space-1); }
+.dsn-page[data-narrow] .dsn-head { flex-wrap: wrap; height: auto; min-height: 48px; padding: var(--space-2); row-gap: var(--space-2); }
+.dsn-page[data-narrow] .dsn-crumbs { display: none; }
+.dsn-page[data-narrow] .dsn-picker { flex: 1; max-width: none; min-width: 0; }
+.dsn-page[data-narrow] .dsn-head-right { margin-left: 0; width: 100%; flex-wrap: wrap; row-gap: var(--space-2); }
+.dsn-page[data-narrow] .dsn-head-right .wbx-field { width: 100%; }
+.dsn-page[data-narrow] .dsn-overview { padding: var(--space-3); }
+.dsn-page[data-narrow] .dsn-component { flex-direction: column; overflow: auto; }
+.dsn-page[data-narrow] .dsn-component-main { overflow: visible; }
+.dsn-page[data-narrow] .dsn-props { flex: 0 0 auto; border-left: 0; border-top: 1px solid var(--color-border); overflow: visible; }
+.dsn-page[data-narrow] .dsn-theme-page { padding: var(--space-2); overflow-x: auto; }
 
-/* A narrow pane (a phone width, a split window): the head wraps its actions under the crumbs, the
-   comments sit under the screen, the properties under the specimen. */
-@container dsn (max-width: 640px) {
-  .dsn-head { flex-wrap: wrap; height: auto; min-height: 48px; padding: var(--space-2) var(--space-3); row-gap: var(--space-2); }
-  .dsn-head-right { margin-left: 0; width: 100%; overflow-x: auto; }
-  .dsn-stage { flex-direction: column; }
-  .dsn-comments { flex: 0 0 auto; max-height: 45%; border-left: 0; border-top: 1px solid var(--color-border); }
-  .dsn-stage-main { padding: var(--space-2); }
-  .dsn-component { flex-direction: column; }
-  .dsn-props { flex: 0 0 auto; border-left: 0; border-top: 1px solid var(--color-border); }
+.dsn-stage[data-narrow] { position: relative; }
+.dsn-stage[data-narrow] .dsn-stage-main { padding: var(--space-2); }
+.dsn-comments[data-sheet] {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
+  max-height: 65%; border-left: 0; border: 1px solid var(--color-border); border-bottom: 0;
+  border-radius: 16px 16px 0 0; box-shadow: var(--shadow-xl);
 }
+.dsn-comments[data-sheet][data-open='false'] .dsn-comments-list,
+.dsn-comments[data-sheet][data-open='false'] .dsn-comments-foot { display: none; }
+.dsn-comments[data-sheet] .dsn-comments-head { flex-wrap: wrap; row-gap: var(--space-2); padding: var(--space-2) var(--space-3); }
+.dsn-comments[data-sheet][data-open='false'] .dsn-comments-head { border-bottom: 0; }
+.dsn-sheet-toggle { position: relative; flex: 1; display: flex; align-items: center; gap: var(--space-2); min-height: 40px; padding: 8px 0 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dsn-sheet-grip { position: absolute; top: 0; left: 50%; width: 32px; height: 4px; margin-left: -16px; border-radius: 2px; background: var(--color-border-hover); }
+
+/* The prototype full screen (narrow): over the whole window, its own bar on top. */
+.dsn-stage[data-full] {
+  position: fixed; inset: 0; z-index: 900; flex-direction: column;
+  background: var(--color-bg-tertiary); color: var(--color-text); font-size: var(--font-size-sm);
+}
+.dsn-stage[data-full] .dsn-stage-main { background: var(--color-bg-tertiary); }
+.dsn-full-bar { flex-shrink: 0; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2); border-bottom: 1px solid var(--color-border); background: var(--color-bg-secondary); }
+.dsn-full-actions { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); }
+.dsn-full-actions .dsn-seg-btn { padding: 0 var(--space-2); }
+
+/* A post that failed keeps its text and says why, under the field. */
+.dsn-draft { flex-direction: column; align-items: stretch; }
+.dsn-draft-row { display: flex; align-items: center; gap: 6px; }
+.dsn-draft-error { margin: 6px 4px 2px; color: var(--color-error-ink, var(--color-danger, #d33)); font-size: var(--font-size-xs); }
+
+.dsn-chip--btn { border: 0; font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
+.dsn-chip--btn:hover { background: var(--color-border); color: var(--color-text); }
+.dsn-empty-archive { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }

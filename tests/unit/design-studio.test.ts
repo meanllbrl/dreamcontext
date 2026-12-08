@@ -14,11 +14,12 @@ import { designState } from '../../src/lib/whiteboards/design-state.js';
 import { designCardPage, designSpecimen, designThemes, tokenGroup } from '../../src/lib/whiteboards/design-pages.js';
 import { addComment, listComments } from '../../src/lib/whiteboards/comments.js';
 import {
-  OVERVIEW, componentTree, drawWidth, followGo, frameOf, parseViewId, pinToPoint, pointToPin, readProtoMessage,
+  OVERVIEW, componentTree, drawWidth, followGo, frameChrome, frameOf, parseViewId, pinToPoint, pointToPin, readProtoMessage,
   sizeOfWidth, viewId, type DesignStateDto, type DesignView, type StateMaster, type StateScreen,
 } from '../../dashboard/src/pages/design/designModel';
 import { tabsModel, TAB_PAGES } from '../../dashboard/src/components/layout/newshell/railModel';
 import { sidebarMode } from '../../dashboard/src/components/layout/newshell/drawerModel';
+import { readableTopView } from '../../dashboard/src/components/whiteboard/boardPlace';
 
 describe('where the tab is', () => {
   const views: DesignView[] = [
@@ -62,11 +63,40 @@ describe('sizes and frames', () => {
     expect(frameOf(390)).toBe('phone');
     expect(frameOf(1440)).toBe('window');
   });
+  it('a phone screen at Tablet size draws a tablet case, not a window', () => {
+    expect(frameOf(drawWidth(screen(390), 'tablet'))).toBe('tablet');
+    expect(frameOf(834)).toBe('tablet');
+    expect(frameChrome('tablet').bezel).toBeGreaterThan(0);
+    expect(frameChrome('window').head).toBeGreaterThan(0);
+  });
   it("a screen keeps its own width in its own size; another size draws at that size's width", () => {
     expect(drawWidth(screen(375), 'phone')).toBe(375);
     expect(drawWidth(screen(375), 'desktop')).toBe(1440);
     expect(drawWidth(screen(1440), 'desktop')).toBe(1440);
     expect(frameOf(drawWidth(screen(1440), 'desktop'))).toBe('window');
+  });
+});
+
+describe("a flow canvas opens readable (not at 10%)", () => {
+  const inset = { top: 112, right: 32, bottom: 32, left: 32 };
+  const row = (n: number, h = 872) => Array.from({ length: n }, (_, i) => ({ x: i * 430, y: 83, width: 390, height: h }));
+  it('a board that fits at 30% or more keeps the normal fit', () => {
+    expect(readableTopView(row(2), 1116, 724, inset)).toBeNull();
+  });
+  it('a wide, tall flow opens fitted to its width, never under 30%, its top at the insets', () => {
+    const v = readableTopView([...row(14, 2000)], 1116, 724, inset)!;
+    expect(v.zoom).toBeCloseTo(0.3, 5);
+    // The first card's top-left lands at the insets: screen = (scene + scroll) * zoom.
+    expect((0 + v.scrollX) * v.zoom).toBeCloseTo(inset.left, 5);
+    expect((83 + v.scrollY) * v.zoom).toBeCloseTo(inset.top, 5);
+  });
+  it('a flow wider than tall reads at its width when that is above the floor', () => {
+    const v = readableTopView(row(6, 2600), 1116, 724, inset)!;
+    expect(v.zoom).toBeCloseTo((1116 - 64) / (5 * 430 + 390), 5);
+  });
+  it('nothing to place, or no viewport yet: the normal fit', () => {
+    expect(readableTopView([], 1116, 724, inset)).toBeNull();
+    expect(readableTopView(row(9), 0, 0, inset)).toBeNull();
   });
 });
 

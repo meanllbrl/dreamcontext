@@ -5,7 +5,7 @@ import { RequestError } from '../api/client';
 import { deliverDownload, deliveredNote, type ExportNote } from '../lib/exportDownload';
 import type { WhiteboardCanvasApi, WhiteboardScene } from '../components/whiteboard/LazyWhiteboardCanvas';
 import { BoardPictures, isPictureOf, liveFileIds, putOriginal, type PictureFile } from '../components/whiteboard/boardPictures';
-import { readViewport, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
+import { readViewport, readableTopView, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
 import { adoptBoardCards } from '../components/whiteboard/boardAgentScratch';
 import { agentCardsOf } from '../components/whiteboard/agentCards';
 import { sceneSignature } from '../components/whiteboard/sceneSync';
@@ -391,7 +391,8 @@ export type WhiteboardLoad =
  */
 /** `keepView`: false for a second view of the board (a chat's panel), whose fitted view is never
  *  kept as where the owner left the board (the page reopens where HE left it). */
-export function useWhiteboardEditor(slug: string, keepView = true) {
+/** `openAt: 'readable'` (Studio's flow canvas): a board too wide to read whole opens fitted to its width, top first. */
+export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit' | 'readable' = 'fit') {
   const api = useApi();
   const qc = useQueryClient();
   const { isActive, vault } = useVault();
@@ -640,6 +641,11 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
             x.updateScene({ appState: { scrollX: saved.scrollX, scrollY: saved.scrollY, zoom: { value: saved.zoom as never } } });
             return;
           }
+          const top = openAt === 'readable' ? readableTopView(x.getSceneElements(), st.width, st.height, FIT_INSETS) : null;
+          if (top) {
+            x.updateScene({ appState: { scrollX: top.scrollX, scrollY: top.scrollY, zoom: { value: top.zoom as never } } });
+            return;
+          }
           x.scrollToContent(undefined, {
             fitToViewport: true, viewportZoomFactor: 0.9, maxZoom: 1, minZoom: 0.1, animate: false,
             canvasOffsets: FIT_INSETS,
@@ -647,7 +653,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         },
       }, expectContentRef.current);
     }
-  }, [slug, saveViewport, showRequested]);
+  }, [slug, saveViewport, showRequested, openAt]);
 
   const onSceneChange = useCallback((elements: readonly unknown[]) => {
     // Hand the loop the changed scene itself: if the board closes before the debounce fires,

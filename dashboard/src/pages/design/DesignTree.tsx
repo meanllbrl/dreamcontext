@@ -7,8 +7,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRightGlyph, FolderGlyph, GridGlyph, PlusGlyph, BoardGlyph } from '../whiteboards/boardGlyphs';
 import { InlineField } from '../whiteboards/BoardExplorer';
+import { useI18n } from '../../context/I18nContext';
 import {
-  componentTree, levelLabel, screenTitle, type DesignStateDto, type DesignView, type FolderNode,
+  componentTree, fmt, screenTitle, type DesignStateDto, type DesignView, type FolderNode,
 } from './designModel';
 import '../whiteboards/BoardExplorer.css';
 
@@ -26,9 +27,9 @@ interface Props {
 type FieldState = null | { kind: 'flow'; folder: string | null } | { kind: 'folder' };
 export interface NewFlowField { field: FieldState; open: (f: Exclude<FieldState, null>) => void; commit: (value: string) => void; cancel: () => void }
 
-/** Why a flow cannot be started here, or null: the ONE predicate every New flow button uses. */
+/** Why a flow cannot be started here (a copy key), or null: the ONE predicate every New flow button uses. */
 export function newFlowBlocked(state: DesignStateDto | undefined): string | null {
-  return state?.system ? null : 'Start the design system first';
+  return state?.system ? null : 'studio.startFirst';
 }
 
 /** The field's state: a folder name first leads to the flow's name; a flow name creates it. */
@@ -47,14 +48,15 @@ export function useNewFlowField(onNewFlow: (name: string, folder: string | null)
 
 /** The field itself, wherever it is shown (the tree's Flows section, or the head without a sidebar). */
 export function NewFlowInput({ nf }: { nf: NewFlowField }) {
+  const { t } = useI18n();
   const f = nf.field;
   if (!f) return null;
   return (
     <InlineField
       key={f.kind === 'folder' ? 'folder' : `flow:${f.folder ?? ''}`}
       initial=""
-      label={f.kind === 'folder' ? 'New folder' : 'New flow'}
-      placeholder={f.kind === 'folder' ? 'Folder name' : f.folder ? `Flow in ${f.folder}` : 'Flow name'}
+      label={f.kind === 'folder' ? t('studio.newFolder') : t('studio.newFlow')}
+      placeholder={f.kind === 'folder' ? t('studio.folderName') : f.folder ? fmt(t('studio.flowIn'), { folder: f.folder }) : t('studio.flowName')}
       onDone={nf.commit}
       onCancel={nf.cancel}
     />
@@ -81,6 +83,7 @@ function ArchiveGlyph() {
 }
 
 export function DesignTree({ state, view, go, query, slot, footSlot, nf }: Props) {
+  const { t } = useI18n();
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const field = nf.field;
   const toggle = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
@@ -177,12 +180,12 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf }: Props
   };
   const componentRows: ReactNode[] = [];
   if (state?.system) {
-    componentRows.push(row('theme', 'Theme', { icon: <ThemeGlyph />, count: state.system.themes.join(' · ') || undefined, current: view.kind === 'theme', onClick: () => go({ kind: 'theme' }), testId: 'dsn-theme' }));
+    componentRows.push(row('theme', t('studio.theme'), { icon: <ThemeGlyph />, count: state.system.themes.join(' · ') || undefined, current: view.kind === 'theme', onClick: () => go({ kind: 'theme' }), testId: 'dsn-theme' }));
     for (const l of tree) {
       if (searching && l.total === 0) continue;
       const k = `l:${l.level}`;
       const o = isOpen(k);
-      componentRows.push(row(k, levelLabel(l.level), { icon: <CubeGlyph />, count: l.total, twisty: o, onClick: () => toggle(k), testId: `dsn-level-${l.level}` }));
+      componentRows.push(row(k, t(`studio.level.${l.level}`), { icon: <CubeGlyph />, count: l.total, twisty: o, onClick: () => toggle(k), testId: `dsn-level-${l.level}` }));
       if (!o) continue;
       for (const f of l.folders) componentRows.push(...folderRows(l.level, f, 1));
       for (const m of l.masters.filter((x) => hit(x.name))) {
@@ -193,24 +196,24 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf }: Props
   const archive = state?.archive ?? [];
 
   const body = (
-    <aside className="wbx dsn-tree" data-embedded="" aria-label="Studio">
+    <aside className="wbx dsn-tree" data-embedded="" aria-label={t('nav.design')}>
       <div className="wbx-scroll" data-testid="dsn-tree">
-        {row('overview', 'Overview', { icon: <GridGlyph />, current: view.kind === 'overview', onClick: () => go({ kind: 'overview', tab: 'flows' }), testId: 'dsn-overview' })}
+        {row('overview', t('studio.overview'), { icon: <GridGlyph />, current: view.kind === 'overview', onClick: () => go({ kind: 'overview', tab: 'flows' }), testId: 'dsn-overview' })}
         <section className="wbx-sec">
-          <div className="wbx-label"><span>Flows</span></div>
+          <div className="wbx-label"><span>{t('studio.flows')}</span></div>
           {flowRows}
           <NewFlowInput nf={nf} />
-          {state && state.flows.length === 0 && !field && <p className="wbx-hint">No flows yet</p>}
+          {state && state.flows.length === 0 && !field && <p className="wbx-hint">{t('studio.noFlowsShort')}</p>}
         </section>
         {componentRows.length > 0 && (
           <section className="wbx-sec">
-            <div className="wbx-label"><span>Components</span></div>
+            <div className="wbx-label"><span>{t('studio.components')}</span></div>
             {componentRows}
           </section>
         )}
         {archive.length > 0 && (
           <section className="wbx-sec">
-            {row('archive', 'Archive', { icon: <ArchiveGlyph />, count: archive.length, twisty: isOpen('archive'), onClick: () => toggle('archive'), testId: 'dsn-archive' })}
+            {row('archive', t('studio.archive'), { icon: <ArchiveGlyph />, count: archive.length, twisty: isOpen('archive'), onClick: () => toggle('archive'), testId: 'dsn-archive' })}
             {isOpen('archive') && archive.map((a) => row(`a:${a.slug}`, a.title, { depth: 1, icon: <BoardGlyph />, current: view.kind === 'archive' && view.slug === a.slug, onClick: () => go({ kind: 'archive', slug: a.slug }) }))}
           </section>
         )}
@@ -219,11 +222,11 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf }: Props
   );
   const foot = (
     <div className="wbx-foot" data-testid="dsn-foot">
-      <button type="button" className="wbx-foot-btn wbx-foot-btn--primary" disabled={!!newFlowBlocked(state)} title={newFlowBlocked(state) ?? undefined} onClick={() => nf.open({ kind: 'flow', folder: null })}>
-        <PlusGlyph /> New flow
+      <button type="button" className="wbx-foot-btn wbx-foot-btn--primary" disabled={!!newFlowBlocked(state)} title={newFlowBlocked(state) ? t(newFlowBlocked(state)!) : undefined} onClick={() => nf.open({ kind: 'flow', folder: null })}>
+        <PlusGlyph /> {t('studio.newFlow')}
       </button>
-      <button type="button" className="wbx-foot-btn" disabled={!!newFlowBlocked(state)} title={newFlowBlocked(state) ?? undefined} onClick={() => nf.open({ kind: 'folder' })}>
-        <FolderGlyph /> New folder
+      <button type="button" className="wbx-foot-btn" disabled={!!newFlowBlocked(state)} title={newFlowBlocked(state) ? t(newFlowBlocked(state)!) : undefined} onClick={() => nf.open({ kind: 'folder' })}>
+        <FolderGlyph /> {t('studio.newFolder')}
       </button>
     </div>
   );

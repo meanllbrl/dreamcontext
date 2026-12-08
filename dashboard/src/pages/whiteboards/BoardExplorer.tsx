@@ -855,9 +855,9 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         )}
         {!view.searching && studioCount > 0 && (
           <div className="wbx-row" data-testid="wbx-studio">
-            <button type="button" className="wbx-row-open" title="Design boards are in Studio" onClick={() => openStudio(bus)}>
+            <button type="button" className="wbx-row-open" title={t('studio.designBoardsHint')} onClick={() => openStudio(bus)}>
               <BoardGlyph />
-              <span className="wbx-name">Studio</span>
+              <span className="wbx-name">{t('nav.design')}</span>
               <span className="wbx-count">{studioCount}</span>
             </button>
           </div>

@@ -3,34 +3,37 @@
  * live prototype (d, d2, d3: Phone | Tablet | Desktop, Comment, theme; hotspots lead on; ← → Esc C R)
  * and comment mode (e: a click leaves a pin on that screen's card, with its size). One component, so
  * the three never drift. Comments are the flow board's own (`<flow>.comments.json`).
+ *
+ * Narrow (a phone, a narrow pane): the prototype fills the whole screen with its own bar, and the
+ * comments are a bottom sheet over the stage (a peeking head that opens), so the screen keeps its size.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVault } from '../../context/VaultContext';
+import { useI18n } from '../../context/I18nContext';
 import { useBoardComments, type BoardComment } from '../../hooks/useBoardComments';
 import { sendFromPageAwait } from '../../lib/superPageBridge';
 import { commentsMessage } from '../../components/whiteboard/commentsAskLogic';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { useCardPage } from './useDesign';
 import {
-  DEVICE_SIZES, cardFor, commentSize, drawWidth, followGo, frameOf, pinToPoint, playOrder, pointToPin,
+  DEVICE_SIZES, cardFor, commentSize, drawWidth, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
   screenOf, screenTitle, sizeOfWidth, type DesignStateDto, type DesignView, type DeviceSize, type ProtoMessage,
 } from './designModel';
 
-const SIZE_LABEL: Record<DeviceSize, string> = { phone: 'Phone', tablet: 'Tablet', desktop: 'Desktop' };
-
-export function useBox<T extends HTMLElement>(): [React.RefObject<T | null>, { w: number; h: number }] {
-  const ref = useRef<T | null>(null);
+/** An element's size, kept current; a callback ref, so a remounted element (a portal) is followed. */
+export function useBox<T extends HTMLElement>(): [(el: T | null) => void, { w: number; h: number }] {
+  const [el, setEl] = useState<T | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
-    const el = ref.current;
     if (!el) return undefined;
-    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    const read = () => setBox((b) => (b.w === el.clientWidth && b.h === el.clientHeight ? b : { w: el.clientWidth, h: el.clientHeight }));
+    const ro = new ResizeObserver(read);
     ro.observe(el);
-    setBox({ w: el.clientWidth, h: el.clientHeight });
+    read();
     return () => ro.disconnect();
-  }, []);
-  return [ref, box];
+  }, [el]);
+  return [setEl, box];
 }
 
 function CommentGlyph() {
@@ -42,6 +45,12 @@ function RestartGlyph() {
 function SendGlyph() {
   return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>;
 }
+function MoonGlyph() {
+  return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z" /></svg>;
+}
+function CloseGlyph() {
+  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden><path d="M4 4l8 8M12 4l-8 8" /></svg>;
+}
 
 export interface StageProps {
   state: DesignStateDto;
@@ -51,14 +60,20 @@ export interface StageProps {
   commenting: boolean;
   setCommenting: (on: boolean) => void;
   theme: 'light' | 'dark';
+  setTheme: (t: 'light' | 'dark') => void;
   go: (v: DesignView) => void;
   /** The head bar's right side (the page's element): the stage draws its controls there. */
   barSlot: HTMLElement | null;
-  phone: boolean;
+  /** A phone or a narrow pane: the prototype goes full screen, the comments become a sheet. */
+  narrow: boolean;
 }
 
-export function ScreenStage({ state, flow, screenKey, mode, commenting, setCommenting, theme, go, barSlot, phone }: StageProps) {
+/** A draft comment: where it was clicked, what is typed, and why the last post failed. */
+interface Draft { x: number; y: number; text: string; busy: boolean; error: string | null }
+
+export function ScreenStage({ state, flow, screenKey, mode, commenting, setCommenting, theme, setTheme, go, barSlot, narrow }: StageProps) {
   const { bus } = useVault();
+  const { t } = useI18n();
   const found = screenOf(state, flow, screenKey);
   const screen = found?.screen ?? null;
   const own = sizeOfWidth(screen?.size?.[0]);
@@ -68,15 +83,18 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const page = useCardPage(flow, card?.id ?? null, state.rev);
   const comments = useBoardComments(flow);
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
-  const [draft, setDraft] = useState<null | { x: number; y: number }>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   // The frame's scroll top (design px): the pin layer moves with the page.
   const [scrollY, setScrollY] = useState(0);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
+  // Narrow: the comments sheet peeks; a tap on its head (or a new comment) opens it.
+  const [sheetOpen, setSheetOpen] = useState(false);
   const frame = useRef<DesignFrameHandle | null>(null);
   const history = useRef<{ flow: string; key: string }[]>([]);
   const [stageRef, box] = useBox<HTMLDivElement>();
+  const full = narrow && mode === 'proto';
 
   // A new screen: the size it was picked at stays (owner, comment #9), the draft goes.
   // The scroll top resets with the screen; a size switch keeps the same document, so its scroll stays.
@@ -95,21 +113,23 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const drawW = screen ? drawWidth(screen, size) : 390;
   const designH = page.data?.size?.[1] ?? 844;
   const frameKind = frameOf(drawW);
-  const bezel = frameKind === 'phone' ? 12 : 0;
-  const head = frameKind === 'window' ? 28 : 0;
-  const fitW = Math.max(120, box.w - 48 - bezel * 2);
-  const fitH = Math.max(160, box.h - 96 - bezel * 2 - head);
+  const { bezel, head } = frameChrome(frameKind);
+  // Narrow: the sheet's peeking head sits over the stage's foot, so the screen fits above it.
+  const sheetPeek = narrow && (mode === 'page' || commenting) ? 60 : 0;
+  const fitW = Math.max(120, box.w - (narrow ? 16 : 48) - bezel * 2);
+  const fitH = Math.max(160, box.h - (narrow ? 84 : 96) - sheetPeek - bezel * 2 - head);
   const viewH = size === 'phone' ? Math.min(designH, 844) : size === 'tablet' ? 1112 : 900;
   const scale = Math.min(1, fitW / drawW, fitH / viewH);
   // The draft sits on the stage, outside the scaled and clipped screen: unscaled at every size,
   // never wider than the stage, and pulled back inside it near an edge, so Post always shows.
   const deviceRef = useRef<HTMLDivElement>(null);
-  const draftBox = (d: { x: number; y: number }) => {
+  const draftBox = (d: Draft) => {
     const dev = deviceRef.current;
     const w = Math.max(120, Math.min(248, box.w - 16));
     const x = (dev?.offsetLeft ?? 0) + bezel + d.x * scale;
     const y = (dev?.offsetTop ?? 0) + bezel + head + (d.y - scrollY) * scale;
-    return { width: w, left: Math.max(8, Math.min(x, box.w - w - 8)), top: Math.max(8, Math.min(y, box.h - 52)) };
+    const tall = d.error ? 104 : 52;
+    return { width: w, left: Math.max(8, Math.min(x, box.w - w - 8)), top: Math.max(8, Math.min(y, box.h - tall - sheetPeek)) };
   };
   const shownPage = useMemo(() => (page.data ? { ...page.data, size: [drawW, viewH] as [number, number] } : undefined), [page.data, drawW, viewH]);
 
@@ -132,13 +152,17 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const onMessage = (m: ProtoMessage) => {
     if (m.type === 'dc-proto-ready') { postMode(); return; }
     if (m.type === 'dc-proto-key') { onKey(m.key); return; }
-    if (m.type === 'dc-proto-point') { if (commenting) setDraft({ x: m.x, y: m.y }); return; }
+    if (m.type === 'dc-proto-point') {
+      // A new spot keeps what was typed (a failed post's text is never lost to a second click).
+      if (commenting) setDraft((d) => ({ x: m.x, y: m.y, text: d?.text ?? '', busy: false, error: null }));
+      return;
+    }
     if (m.type === 'dc-proto-scroll') { setScrollY(m.y); return; }
     if (m.type === 'dc-proto-miss') { if (mode === 'proto') frame.current?.post({ type: 'dc-proto-flash' }); return; }
     if (m.type === 'dc-proto-go' && mode === 'proto') {
-      const t = followGo(state, flow, m.go);
-      if (t === 'back') { const prev = history.current.pop(); if (prev) go({ kind: 'proto', ...prev }); return; }
-      if (t) { history.current.push({ flow, key: screenKey }); go({ kind: 'proto', flow: t.flow, key: t.key }); }
+      const tgt = followGo(state, flow, m.go);
+      if (tgt === 'back') { const prev = history.current.pop(); if (prev) go({ kind: 'proto', ...prev }); return; }
+      if (tgt) { history.current.push({ flow, key: screenKey }); go({ kind: 'proto', flow: tgt.flow, key: tgt.key }); }
       else frame.current?.post({ type: 'dc-proto-flash' });
     }
   };
@@ -157,8 +181,8 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   }
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key === 'C' ? 'c' : e.key === 'R' ? 'r' : e.key;
       if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Escape' || k === 'c' || k === 'r') { e.preventDefault(); onKey(k); }
@@ -167,12 +191,21 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     return () => window.removeEventListener('keydown', on);
   });
 
-  const leave = async (text: string) => {
-    if (!draft || !card || !page.data || !text.trim()) { setDraft(null); return; }
-    const pin = pointToPin(draft, drawW, card, page.data.size, page.data.hasUx);
-    setDraft(null);
-    const c = await comments.add({ text: text.trim(), elementId: card.id, ox: pin.ox, oy: pin.oy, size });
-    if (c) setFocusId(c.id);
+  // Post: the draft stays until the server has the comment; a failure keeps the text and says why.
+  const leave = async () => {
+    const d = draft;
+    if (!d || d.busy) return;
+    const text = d.text.trim();
+    if (!text || !card || !page.data) { if (!text) setDraft(null); return; }
+    const pin = pointToPin(d, drawW, card, page.data.size, page.data.hasUx);
+    setDraft({ ...d, busy: true, error: null });
+    try {
+      const c = await comments.add({ text, elementId: card.id, ox: pin.ox, oy: pin.oy, size });
+      setDraft(null);
+      if (c) { setFocusId(c.id); setFilter('open'); setSheetOpen(true); }
+    } catch (e) {
+      setDraft((cur) => (cur ? { ...cur, busy: false, error: (e as Error).message || 'network error' } : cur));
+    }
   };
   const send = async () => {
     const msg = commentsMessage(flow, open.map((c) => c.id));
@@ -180,82 +213,106 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     setSending(true);
     try {
       const r = await sendFromPageAwait(bus, msg, { show: false });
-      setSent(r.accepted ? `Sent ${open.length} to Claude` : 'Claude could not take it now');
+      setSent(r.accepted ? fmt(t('studio.sentN'), { n: open.length }) : t('studio.notTaken'));
+    } catch {
+      setSent(t('studio.notTaken'));
     } finally { setSending(false); }
   };
 
-  // The head bar's right side: the screen page's actions, or the prototype's bar (size, Comment, theme).
+  // The bar: the screen page's actions, or the prototype's (size, Comment, theme). Full screen draws it on the stage.
   const sizeSeg = (
-    <div className="dsn-seg" role="tablist" aria-label="Size">
+    <div className="dsn-seg" role="tablist" aria-label={t('studio.size')}>
       {DEVICE_SIZES.map((s) => (
         <button key={s} type="button" role="tab" aria-selected={size === s} className="dsn-seg-btn" onClick={() => setPicked(s === own ? null : s)} data-testid={`dsn-size-${s}`}>
-          {SIZE_LABEL[s]}{countBy(s) > 0 ? <span className="dsn-seg-n"> · {countBy(s)}</span> : null}
+          {t(`studio.size.${s}`)}{countBy(s) > 0 ? <span className="dsn-seg-n"> · {countBy(s)}</span> : null}
         </button>
       ))}
     </div>
   );
   const commentBtn = (
-    <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={() => setCommenting(!commenting)} title="Comment · C" data-testid="dsn-comment">
-      <CommentGlyph /> Comment {mode === 'page' && open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : <kbd>C</kbd>}
+    <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={() => setCommenting(!commenting)} title={t('studio.commentKey')} data-testid="dsn-comment">
+      <CommentGlyph /> {t('studio.comment')} {mode === 'page' && open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}
     </button>
   );
-  const bar = mode === 'proto' ? <>{sizeSeg}{commentBtn}</> : (<>
+  const moon = (
+    <button type="button" className="dsn-icon-btn dsn-theme" aria-pressed={theme === 'dark'} title={theme === 'dark' ? t('studio.showLight') : t('studio.showDark')} aria-label={t('studio.themeToggle')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} data-testid="dsn-theme-toggle">
+      <MoonGlyph />
+    </button>
+  );
+  const bar = mode === 'proto' ? <>{sizeSeg}{commentBtn}<span className="dsn-bar-end">{moon}</span></> : (<>
     {commentBtn}
-    <button type="button" className="dsn-btn" onClick={() => go({ kind: 'flow', flow })}>Open in canvas</button>
-    <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => go({ kind: 'proto', flow, key: screenKey })} data-testid="dsn-present">▷ Present</button>
+    <button type="button" className="dsn-btn" onClick={() => go({ kind: 'flow', flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
+    <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => go({ kind: 'proto', flow, key: screenKey })} data-testid="dsn-present">▷ {t('studio.present')}</button>
   </>);
 
-  if (!found || !screen) return <div className="dsn-empty-note">This screen is not in the flow any more.</div>;
+  if (!found || !screen) return <div className="dsn-empty-note">{t('studio.screenGone')}</div>;
   const showPanel = mode === 'page' || commenting;
   const list = filter === 'open' ? open : resolved;
 
-  return (
-    <div className="dsn-stage" data-mode={mode} data-phone={phone ? '' : undefined}>
-      {barSlot && createPortal(bar, barSlot)}
-      <div className="dsn-stage-main" ref={stageRef}>
+  const stage = (
+    <div className="dsn-stage" data-mode={mode} data-narrow={narrow ? '' : undefined} data-full={full ? '' : undefined} data-testid={full ? 'dsn-proto-full' : undefined}>
+      {!full && barSlot && createPortal(bar, barSlot)}
+      {full && (
+        <div className="dsn-full-bar">
+          <button type="button" className="dsn-icon-btn" onClick={() => onKey('Escape')} aria-label={t('studio.close')} title={t('studio.close')} data-testid="dsn-proto-close"><CloseGlyph /></button>
+          <div className="dsn-full-actions">{bar}</div>
+        </div>
+      )}
+      <div className="dsn-stage-main" ref={stageRef} style={sheetPeek ? { paddingBottom: sheetPeek + 8 } : undefined}>
         {mode === 'page' && <div className="dsn-stage-top">{sizeSeg}</div>}
-        {mode === 'proto' && <p className="dsn-hint">{commenting ? 'Click a spot on the screen to comment · Esc to stop' : 'Click anywhere to see what you can tap'}</p>}
-        <div ref={deviceRef} className={`dsn-device dsn-device--${frameKind === 'phone' ? size : 'window'}`} style={{ padding: bezel }}>
+        {mode === 'proto' && <p className="dsn-hint">{commenting ? t('studio.hintComment') : t('studio.hintTap')}</p>}
+        <div ref={deviceRef} className={`dsn-device dsn-device--${frameKind}`} style={{ padding: bezel }} data-testid="dsn-device" data-frame={frameKind}>
           {frameKind === 'window' && <div className="dsn-window-bar" style={{ width: Math.round(drawW * scale) }}><i /><i /><i /></div>}
           <div className="dsn-device-screen" style={{ width: Math.round(drawW * scale), height: Math.round(viewH * scale) }}>
             <DesignFrame ref={frame} page={shownPage} width={drawW} fitW={drawW * scale} fitH={viewH * scale} bridge interactive title={screenTitle(screen)} onMessage={onMessage} />
             <div className="dsn-pins" style={{ transform: `scale(${scale}) translateY(${-scrollY}px)`, width: drawW, height: viewH + scrollY }}>
               {open.map((c, i) => {
                 const p = pinOf(c);
-                return p ? <button key={c.id} type="button" className="dsn-pin" data-focus={focusId === c.id ? '' : undefined} style={{ left: p.x, top: p.y }} onClick={() => setFocusId(c.id)} aria-label={`Comment ${i + 1}`}>{i + 1}</button> : null;
+                return p ? <button key={c.id} type="button" className="dsn-pin" data-focus={focusId === c.id ? '' : undefined} style={{ left: p.x, top: p.y }} onClick={() => { setFocusId(c.id); setSheetOpen(true); }} aria-label={fmt(t('studio.commentN'), { n: i + 1 })}>{i + 1}</button> : null;
               })}
             </div>
           </div>
         </div>
         {draft && (
-          <form className="dsn-draft" style={draftBox(draft)} data-testid="dsn-draft" onSubmit={(e) => { e.preventDefault(); void leave(new FormData(e.currentTarget).get('t') as string); }}>
-            <input name="t" autoFocus placeholder="Add a comment" aria-label="Comment" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
-            <button type="submit" aria-label="Post"><SendGlyph /></button>
+          <form className="dsn-draft" style={draftBox(draft)} data-testid="dsn-draft" data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); void leave(); }}>
+            <div className="dsn-draft-row">
+              <input name="t" autoFocus placeholder={t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
+                onChange={(e) => { const v = e.target.value; setDraft((d) => (d ? { ...d, text: v } : d)); }}
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
+              <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}><SendGlyph /></button>
+            </div>
+            {draft.error && <p className="dsn-draft-error" role="alert">{fmt(t('studio.notSent'), { why: draft.error })}</p>}
           </form>
         )}
         {mode === 'proto' && (
           <div className="dsn-steps">
             <div className="dsn-step-pill">
-              <button type="button" onClick={() => step(-1)} disabled={at <= 0} aria-label="Previous screen">‹</button>
+              <button type="button" onClick={() => step(-1)} disabled={at <= 0} aria-label={t('studio.prev')}>‹</button>
               <span><b>{at + 1}</b> / {order.length}</span>
               <span className="dsn-step-name">{screenTitle(screen)}</span>
-              <button type="button" onClick={() => step(1)} disabled={at >= order.length - 1} aria-label="Next screen">›</button>
+              <button type="button" onClick={() => step(1)} disabled={at >= order.length - 1} aria-label={t('studio.next')}>›</button>
             </div>
-            {!commenting && <button type="button" className="dsn-icon-btn" onClick={restart} title="Restart · R" aria-label="Restart"><RestartGlyph /></button>}
+            {!commenting && <button type="button" className="dsn-icon-btn" onClick={restart} title={t('studio.restart')} aria-label={t('studio.restartLabel')}><RestartGlyph /></button>}
           </div>
         )}
       </div>
       {showPanel && (
-        <aside className="dsn-comments" data-testid="dsn-comments">
+        <aside className="dsn-comments" data-testid="dsn-comments" data-sheet={narrow ? '' : undefined} data-open={narrow ? String(sheetOpen) : undefined}>
           <div className="dsn-comments-head">
-            <h3>Comments</h3>
-            <div className="dsn-seg">
-              <button type="button" className="dsn-seg-btn" aria-selected={filter === 'open'} onClick={() => setFilter('open')}>Open · {open.length}</button>
-              <button type="button" className="dsn-seg-btn" aria-selected={filter === 'resolved'} onClick={() => setFilter('resolved')}>Resolved · {resolved.length}</button>
-            </div>
+            {narrow
+              ? <button type="button" className="dsn-sheet-toggle" aria-expanded={sheetOpen} onClick={() => setSheetOpen(!sheetOpen)} title={sheetOpen ? t('studio.hideComments') : t('studio.showComments')} data-testid="dsn-sheet-toggle">
+                  <span className="dsn-sheet-grip" aria-hidden /><h3>{t('studio.comments')}</h3><span className="dsn-meta">{fmt(t('studio.openN'), { n: open.length })}</span>
+                </button>
+              : <h3>{t('studio.comments')}</h3>}
+            {(!narrow || sheetOpen) && (
+              <div className="dsn-seg">
+                <button type="button" className="dsn-seg-btn" aria-selected={filter === 'open'} onClick={() => setFilter('open')}>{fmt(t('studio.openN'), { n: open.length })}</button>
+                <button type="button" className="dsn-seg-btn" aria-selected={filter === 'resolved'} onClick={() => setFilter('resolved')}>{fmt(t('studio.resolvedN'), { n: resolved.length })}</button>
+              </div>
+            )}
           </div>
           <div className="dsn-comments-list">
-            {list.length === 0 && <p className="dsn-hint">{filter === 'open' ? 'No open comments on this screen.' : 'Nothing resolved yet.'}</p>}
+            {list.length === 0 && <p className="dsn-hint">{filter === 'open' ? t('studio.noOpen') : t('studio.noResolved')}</p>}
             {list.map((c, i) => {
               const cs = commentSize(c, own);
               const other = cs !== size;
@@ -264,8 +321,8 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
                   onClick={() => { setFocusId(c.id); if (other) setPicked(cs === own ? null : cs); }}>
                   <div className="dsn-thread-head"><span className="dsn-avatar">{c.author.charAt(0).toUpperCase()}<i>{i + 1}</i></span><b>{c.author}</b><time>{new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
                   <p>{c.text}</p>
-                  <div className="dsn-thread-meta">on {screenTitle(screen)} <span className="dsn-chip">{SIZE_LABEL[cs]}</span>
-                    {!c.resolvedAt && <button type="button" className="dsn-link" onClick={(e) => { e.stopPropagation(); void comments.act(c.id, 'resolve'); }}>Resolve</button>}
+                  <div className="dsn-thread-meta">{fmt(t('studio.onScreen'), { screen: screenTitle(screen) })} <span className="dsn-chip">{t(`studio.size.${cs}`)}</span>
+                    {!c.resolvedAt && <button type="button" className="dsn-link" onClick={(e) => { e.stopPropagation(); void comments.act(c.id, 'resolve'); }}>{t('studio.resolve')}</button>}
                   </div>
                   {c.replies.map((r) => (
                     <div key={r.id} className="dsn-reply"><b>{r.by === 'agent' ? 'Claude' : r.author}</b><p>{r.text}</p></div>
@@ -276,12 +333,14 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
           </div>
           <div className="dsn-comments-foot">
             <button type="button" className="dsn-btn dsn-btn--primary dsn-btn--block" disabled={open.length === 0 || sending} onClick={() => void send()} data-testid="dsn-send-comments">
-              Send {open.length} open comment{open.length === 1 ? '' : 's'} to Claude
+              {open.length === 1 ? t('studio.sendOne') : fmt(t('studio.sendN'), { n: open.length })}
             </button>
-            <p className="dsn-hint">{sent ?? 'Claude answers in each thread; you resolve.'}</p>
+            <p className="dsn-hint">{sent ?? t('studio.answersHint')}</p>
           </div>
         </aside>
       )}
     </div>
   );
+  // Full screen: over the whole window (a portal, so no pane's layout clips or contains it).
+  return full ? createPortal(stage, document.body) : stage;
 }

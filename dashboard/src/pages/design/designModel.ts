@@ -85,6 +85,14 @@ export function parseViewId(id: string | null | undefined): DesignView {
   return OVERVIEW;
 }
 
+/** A copy string with its `{name}` slots filled (the app's `t()` hands the raw string). */
+export function fmt(text: string, vars: Record<string, string | number>): string {
+  return text.replace(/\{(\w+)\}/g, (all, k: string) => (k in vars ? String(vars[k]) : all));
+}
+
+/** Narrower than this, Studio is a phone layout: a picker for the tree, the prototype full screen. */
+export const NARROW_PX = 640;
+
 // ─── lookups ─────────────────────────────────────────────────────────────────
 
 export function flowOf(s: DesignStateDto | undefined, slug: string): StateFlow | undefined {
@@ -145,9 +153,19 @@ export function sizeOfWidth(w: number | null | undefined): DeviceSize {
   return w <= 1024 ? 'tablet' : 'desktop';
 }
 
-/** The prototype's frame: a phone case for a phone-wide screen, a plain window otherwise (Karar 11). */
-export function frameOf(width: number): 'phone' | 'window' {
-  return width <= 600 ? 'phone' : 'window';
+/**
+ * The prototype's frame by the drawn width (Karar 11): a phone case up to 600, a tablet case up to
+ * 1024 (a phone screen shown at Tablet size is a tablet, not a window), a plain window past it.
+ */
+export type FrameKind = 'phone' | 'tablet' | 'window';
+export function frameOf(width: number): FrameKind {
+  const size = sizeOfWidth(width);
+  return size === 'desktop' ? 'window' : size;
+}
+
+/** The case around the screen: its bezel and its title bar, in screen px. */
+export function frameChrome(kind: FrameKind): { bezel: number; head: number } {
+  return kind === 'phone' ? { bezel: 12, head: 0 } : kind === 'tablet' ? { bezel: 16, head: 0 } : { bezel: 0, head: 28 };
 }
 
 /** The width a screen is drawn at in a chosen size: its own when it is that size, else the size's. */
