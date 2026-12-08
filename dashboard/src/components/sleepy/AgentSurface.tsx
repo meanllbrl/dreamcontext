@@ -226,7 +226,7 @@ import {
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
-import { keepSuperRecord, readKeptSuperRecord } from './super/superKept';
+import { keepSuperRecord, readKeptSuperRecord, readKeptSuperTranscript } from './super/superKept';
 import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, postPanelBrowser, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
 import { panelBrowserWiring } from './super/panelBrowserWiring';
 import { postChatBrowser } from './chat/chatPanelStore';
@@ -4395,6 +4395,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // refusal rejects and the rows stay new (no optimistic flip).
   // ── First paint after a reload: the record, once. Afterwards only pushes. ──────────
   const capsLoaded = caps !== null;
+  /** Main's record drawn from what this window kept, until the server's answer confirms it: while
+   *  it shows, its chat is NOT started (a stale record, rotated by a hand-over or turned off from
+   *  the phone, would open a live composer on an old conversation). Its kept tail shows read only. */
+  const [keptMain, setKeptMain] = useState<SuperStateView | null>(null);
   useEffect(() => {
     // Known: no record to wait for (no desktop, a phone), or the GET answered (a failed one
     // too: an unread record must not hold a question for ever). Held alarms are released.
@@ -4416,12 +4420,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (kept && activeSuperIdRef.current === MAIN_SUPER) {
       keptShown = withPendingEdits(kept);
       superStateRef.current = keptShown;
+      setKeptMain(keptShown);
       setMainSuperState(keptShown);
       settle();
       if (kept.enabled) setSuperView('super');
     }
     void fetchSuperState(scopedApi).then((st) => {
       if (cancelled) return;
+      // Answered (a failed read too: the kept record is then the best there is, and the stage
+      // must not stay read only for ever): the hold ends.
+      setKeptMain(null);
       // MAIN's record (a member's stage opened first reads its own on the open).
       const mainShows = activeSuperIdRef.current === MAIN_SUPER;
       // A push that landed first is newer; never overwrite it with the GET. The kept copy is
@@ -4439,8 +4447,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       if (st.enabled && mainShows) setSuperView('super');
       else if (keptShown?.enabled && mainShows) setSuperView('panes');
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; setKeptMain(null); };
   }, [capsLoaded, caps?.desktop, scopedApi]);
+  /** Held: the shown record is still the kept one's conversation and no answer has come. A server
+   *  write naming another session (a hand-over, a new conversation) is an answer of its own. */
+  const mainHeld = !!keptMain && !!mainSuperState && mainSuperState.session === keptMain.session;
+  const heldSession = mainHeld && keptMain?.enabled ? keptMain.session : null;
+  const heldItems = useMemo(() => (heldSession && vault ? readKeptSuperTranscript(vault, heldSession) ?? undefined : undefined), [heldSession, vault]);
+  const heldTranscript = useMemo(() => (heldSession
+    ? <ChildTranscript key={heldSession} claudeId={heldSession} kept={heldItems} />
+    : null), [heldSession, heldItems]);
   // Every record main shows is kept for the next open of this project (the GET and each push).
   useEffect(() => { if (vault && mainSuperState) keepSuperRecord(vault, mainSuperState); }, [vault, mainSuperState]);
 
@@ -4568,8 +4584,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // A remote computer joins the Super's chat as a mirror, only while the Mac runs it.
     if (isMacPhoneSurface() && !(remoteDesktop && remoteSuperRow?.live)) return;
     // Main's chat, whichever stage shows (it is never closed by a switch).
-    if (mainSuperState?.enabled && mainSuperState.session && canSpawn) ensureSuperSession(mainSuperState.session);
-  }, [mainSuperState?.enabled, mainSuperState?.session, canSpawn, ensureSuperSession, remoteDesktop, remoteSuperRow?.live]);
+    // Never on a kept record the server has not confirmed yet (`mainHeld`): its tail shows read only.
+    if (mainSuperState?.enabled && mainSuperState.session && canSpawn && !mainHeld) ensureSuperSession(mainSuperState.session);
+  }, [mainSuperState?.enabled, mainSuperState?.session, canSpawn, ensureSuperSession, remoteDesktop, remoteSuperRow?.live, mainHeld]);
   // ── Spawning a cold member (plan-r10 1): main gave it work that waits for delivery and no chat
   // of this window holds its Super. Started ONCE per member per window (the server delivers on
   // attach, so two windows starting it never deliver twice); a member whose chat ended may be
@@ -7632,7 +7649,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // ── Body ──────────────────────────────────────────────────────────────────────
   // The panes (and therefore the header's tab strip) are live only in this exact state —
   // one const so the header and the body branch below can never disagree about it.
-  const panesLive = !capsError && !!caps && caps.desktop && started
+  // The Super's kept conversation, held until the server confirms its record (`heldSession`),
+  // counts as started: the stage it stands on draws before any chat of this window exists.
+  const panesLive = !capsError && !!caps && caps.desktop && (started || !!heldSession)
     && (caps.embeddedTerminal || (caps.claudeCli && agentSettings.chatView));
   // The Super Agent's ONE button (owner decision 9), a tab pinned at the START of the chat tabs
   // (owner pick 2026-10-29): hand over every open chat, or take it back. Chat screen only (the
@@ -8068,6 +8087,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             vault={vault ?? ''}
             sessionFor={chatByClaudeId}
             childTranscript={renderChildTranscript}
+            heldTranscript={activeSuperId === MAIN_SUPER ? heldTranscript : undefined}
             // Kept through the shrink to the dock (its card keeps the talk), handed back once folded.
             teamConversation={(expanded || closing) && !windowActivity.hidden ? renderTeamJob : undefined}
             titleFor={superTitleFor}

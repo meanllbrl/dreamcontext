@@ -81,14 +81,17 @@ describe('the Super chat draws its kept tail before the history arrives (masaust
     const { createChatSession } = await import('../../dashboard/src/components/sleepy/chatSession');
     return createChatSession('demo', false, () => {}, CID, true, '', '', '', '', false, 'super', '', '', null, '');
   }
-  function memStorage(seed: Record<string, string> = {}) {
-    const m = new Map(Object.entries(seed));
-    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); }, m };
+  // The window's own kept store (memory, never localStorage), seeded and read through its API.
+  async function kept() {
+    const k = await import('../../dashboard/src/components/sleepy/super/superKept');
+    k.resetSuperPrefetchForTests();
+    return k;
   }
+  const text = (t: string, ts: number) => ({ kind: 'text', text: t, ts }) as never;
 
   it('the kept tail shows at once, still pending; the server answer replaces it and is kept', async () => {
-    const store = memStorage({ ['dreamcontext:kept:super-transcript:demo:main']: JSON.stringify({ claudeId: CID, items: [{ kind: 'text', text: 'kept answer', ts: 1 }] }) });
-    vi.stubGlobal('localStorage', store);
+    const k = await kept();
+    k.keepSuperTranscript('demo', CID, [text('kept answer', 1)]);
     const s = await openSuper();
     expect(s.getModel().history.length).toBe(1);
     expect(s.getModel().historyPending).toBe(true);
@@ -96,12 +99,14 @@ describe('the Super chat draws its kept tail before the history arrives (masaust
     await vi.advanceTimersByTimeAsync(0);
     expect(s.getModel().history.length).toBe(2);
     expect(s.getModel().historyPending).toBeUndefined();
-    expect(JSON.parse(store.m.get('dreamcontext:kept:super-transcript:demo:main') ?? '{}').items).toHaveLength(2);
+    expect(k.readKeptSuperTranscript('demo', CID)).toHaveLength(2);
     s.dispose();
   });
 
   it('another project\'s or an older conversation\'s kept tail is never drawn', async () => {
-    vi.stubGlobal('localStorage', memStorage({ ['dreamcontext:kept:super-transcript:other:main']: JSON.stringify({ claudeId: CID, items: [{ kind: 'text', text: 'not mine', ts: 1 }] }), ['dreamcontext:kept:super-transcript:demo:main']: JSON.stringify({ claudeId: 'an-older-session', items: [{ kind: 'text', text: 'old', ts: 1 }] }) }));
+    const k = await kept();
+    k.keepSuperTranscript('other', CID, [text('not mine', 1)]);
+    k.keepSuperTranscript('demo', 'an-older-session', [text('old', 1)]);
     const s = await openSuper();
     expect(s.getModel().history.length).toBe(0);
     s.dispose();

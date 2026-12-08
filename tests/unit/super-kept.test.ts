@@ -3,6 +3,7 @@
  * conversation from what this window kept of THAT project, and the server's answers replace it.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   keepSuperRecord, keepSuperTranscript, prefetchSupers, readKeptSuperRecord, readKeptSuperTranscript,
   resetSuperPrefetchForTests, transcriptTail,
@@ -105,8 +106,8 @@ describe('prefetch', () => {
     const s = memStore();
     const calls: string[] = [];
     const api = fakeApi({ A: record('A') }, calls);
-    await prefetchSupers(['A'], s, api);
-    await prefetchSupers(['A'], s, api);
+    await prefetchSupers(['A'], s, api, s);
+    await prefetchSupers(['A'], s, api, s);
     expect(calls).toEqual(['A /health', 'A /super/state', 'A /agent/chat-history?claudeId=s-A']);
     // The project's root too: the "Loading project…" wait draws from it (ProjectContext).
     expect(readKeptRoot('A', s)).toBe('/roots/A');
@@ -117,7 +118,7 @@ describe('prefetch', () => {
   it('a project not handed over: its record only', async () => {
     const s = memStore();
     const calls: string[] = [];
-    await prefetchSupers(['A'], s, fakeApi({ A: record('A', { enabled: false, session: null }) }, calls));
+    await prefetchSupers(['A'], s, fakeApi({ A: record('A', { enabled: false, session: null }) }, calls), s);
     expect(calls).toEqual(['A /health', 'A /super/state']);
     expect(readKeptSuperRecord('A', s)?.enabled).toBe(false);
   });
@@ -128,9 +129,46 @@ describe('prefetch', () => {
     keepSuperRecord('A', readSuperStateView(record('A')), s);
     const calls: string[] = [];
     const api = (vault: string) => ({ get: async () => { calls.push(vault); throw new Error('busy'); } });
-    await prefetchSupers(['A', 'B'], s, api as never);
+    await prefetchSupers(['A', 'B'], s, api as never, s);
     expect(calls).toEqual(['B', 'B']); // its root and its record, each refused
     expect(readKeptSuperRecord('B', s)).toBeNull();
     expect(readKeptRoot('B', s)).toBeNull();
+  });
+});
+
+describe('end review r2 (masaustu-super-anlik)', () => {
+  beforeEach(() => resetSuperPrefetchForTests());
+
+  it('the default store is this window\'s memory: nothing is written to localStorage', () => {
+    const writes: string[] = [];
+    const g = globalThis as { localStorage?: unknown };
+    const before = g.localStorage;
+    g.localStorage = { getItem: () => null, setItem: (k: string) => { writes.push(k); } };
+    try {
+      keepSuperRecord('A', record('A'));
+      keepSuperTranscript('A', 's-A', [entry(1)]);
+      expect(readKeptSuperRecord('A')?.session).toBe('s-A');
+      expect(readKeptSuperTranscript('A', 's-A')).toEqual([entry(1)]);
+      expect(writes).toEqual([]);
+    } finally { g.localStorage = before; }
+  });
+
+  it('the tail kept per Super stays small (every project of the drawer keeps one)', () => {
+    const big = Array.from({ length: 400 }, (_, i) => entry(i, 'x'.repeat(500)));
+    keepSuperTranscript('A', 's-A', big);
+    expect(JSON.stringify(readKeptSuperTranscript('A', 's-A')).length).toBeLessThanOrEqual(60_000);
+  });
+
+  it('the Super\'s chat is never started on a kept record the server has not confirmed', () => {
+    const surface = readFileSync(new URL('../../dashboard/src/components/sleepy/AgentSurface.tsx', import.meta.url), 'utf8');
+    // The spawn waits while the shown record is the kept one's conversation.
+    expect(surface).toMatch(/canSpawn && !mainHeld\) ensureSuperSession\(mainSuperState\.session\)/);
+    expect(surface).toMatch(/const mainHeld = !!keptMain && !!mainSuperState && mainSuperState\.session === keptMain\.session;/);
+    // The server's answer (or its failure) ends the hold; meanwhile the kept tail shows read only.
+    const firstPaint = surface.slice(surface.indexOf('void fetchSuperState(scopedApi).then'), surface.indexOf('const mainHeld'));
+    expect(firstPaint).toMatch(/if \(cancelled\) return;\s+(\/\/[^\n]*\n\s+)*setKeptMain\(null\);/);
+    expect(surface).toMatch(/<ChildTranscript key=\{heldSession\} claudeId=\{heldSession\} kept=\{heldItems\} \/>/);
+    // The stage stands while only the held conversation exists (no chat of this window yet).
+    expect(surface).toMatch(/const panesLive = [^\n]*\(started \|\| !!heldSession\)/);
   });
 });

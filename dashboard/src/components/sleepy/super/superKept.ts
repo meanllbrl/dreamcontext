@@ -5,14 +5,18 @@
  * Measured on a busy server (every answer 3 s): the stage waited for the record, then the
  * conversation for its transcript, two full round trips before anything showed.
  *
+ * Kept in this window's memory, never in localStorage: the desktop app opens every launch on a
+ * new origin (desktop/src-tauri/src/lib.rs pick_free_port), so a stored copy would only start
+ * empty and stay on disk forever, and a transcript tail per project would crowd the storage
+ * quota other kept answers share. The memory dies with the window; the prefetch fills it again.
+ *
  * Per project, under the project's own name: one project's copy is never read for another.
  * The record is kept as the server sent it and read back through `readSuperStateView`, so a
  * copy from an older build that no longer parses is simply not there. The transcript keeps
  * only its tail (what the stage shows first), and the server's full answer replaces it.
  *
- * The desktop app opens every launch on a new origin, so this storage starts empty each
- * launch: `prefetchSupers` fills it for the projects the window has not opened yet, once, one
- * project at a time, while the owner has not clicked them.
+ * `prefetchSupers` fills it for the projects the window has not opened yet, once, one project
+ * at a time, while the owner has not clicked them.
  */
 import { ApiClient } from '../../../api/client';
 import { keep, readKept } from '../../../lib/keptAnswer';
@@ -26,10 +30,18 @@ const recordKey = (vault: string) => `super-record:${vault}`;
 const transcriptKey = (vault: string, superSlot: string) => `super-transcript:${vault}:${superSlot || 'main'}`;
 
 /** The tail kept of a transcript: about what the stage shows, never the whole conversation. */
-export const KEPT_TRANSCRIPT_BYTES = 120_000;
+export const KEPT_TRANSCRIPT_BYTES = 60_000;
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
-const store = (): StorageLike | null => {
+/** This window's memory: one entry per project record and per project Super transcript. */
+const windowMemory = new Map<string, string>();
+const memoryStore: StorageLike = {
+  getItem: (k) => windowMemory.get(k) ?? null,
+  setItem: (k, v) => { windowMemory.set(k, v); },
+};
+const store = (): StorageLike => memoryStore;
+/** The project root stays in localStorage (ProjectContext): one short string per project. */
+const rootStore = (): StorageLike | null => {
   try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
 };
 
@@ -78,13 +90,13 @@ const prefetched = new Set<string>();
  * One project at a time, never what this window has kept already. A failed read keeps nothing
  * (the click then waits for the server, as before).
  */
-export async function prefetchSupers(vaults: readonly string[], s: StorageLike | null = store(), makeApi: (vault: string) => Pick<ApiClient, 'get'> = (v) => new ApiClient(v)): Promise<void> {
+export async function prefetchSupers(vaults: readonly string[], s: StorageLike | null = store(), makeApi: (vault: string) => Pick<ApiClient, 'get'> = (v) => new ApiClient(v), roots: StorageLike | null = rootStore()): Promise<void> {
   for (const vault of vaults) {
     if (!vault || prefetched.has(vault)) continue;
     prefetched.add(vault);
     const api = makeApi(vault);
     // The root and the Super do not wait for each other: asked together.
-    await Promise.all([keepRootAhead(vault, api, s), keepSuperAhead(vault, api, s)]);
+    await Promise.all([keepRootAhead(vault, api, roots), keepSuperAhead(vault, api, s)]);
   }
 }
 
@@ -109,5 +121,5 @@ async function keepSuperAhead(vault: string, api: Pick<ApiClient, 'get'>, s: Sto
   } catch { /* nothing kept: the click reads the server */ }
 }
 
-/** Tests only. */
-export function resetSuperPrefetchForTests(): void { prefetched.clear(); }
+/** Tests only: forget what was read and what this window kept. */
+export function resetSuperPrefetchForTests(): void { prefetched.clear(); windowMemory.clear(); }

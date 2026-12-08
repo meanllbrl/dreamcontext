@@ -112,6 +112,9 @@ export interface SuperSurfaceProps {
   sessionFor: (claudeId: string) => ChatSession | undefined;
   /** A shown child with no live chat: its transcript, read only (SuperContainer's `childTranscript`). */
   childTranscript?: (claudeId: string) => ReactNode;
+  /** The Super's conversation as this window kept it, read only, while the server has not yet
+   *  confirmed the kept record (no chat is started on a record that may be stale). */
+  heldTranscript?: ReactNode;
   /** The new shell's chat drawer stands beside the stage: the centre leans right and widens. */
   leanRight?: boolean;
   /** A tight presentation draws its live jobs as one-line cards (the new shell). */
@@ -1997,6 +2000,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               <JobBar state={state} head={head} waiting={bandCount(state)} vault={props.vault} look={jobLook} superSession={superSession}
                 sessionFor={props.sessionFor} titleFor={props.titleFor} onReplyToSuper={props.onReplyToSuper} onShowChild={showChild} remote={!!remote} />
             )}
+            {!superSession && props.heldTranscript}
             <div className="super-slot" data-super-slot="centre" />
           </div>
           {hot === 'centre' && <div className="super-ask-target" data-testid="super-ask-target" aria-hidden>{t('super.card.askAbout')}</div>}
