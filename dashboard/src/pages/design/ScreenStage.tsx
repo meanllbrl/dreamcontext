@@ -101,15 +101,15 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const fitH = Math.max(160, box.h - 96 - bezel * 2 - head);
   const viewH = size === 'phone' ? Math.min(designH, 844) : size === 'tablet' ? 1112 : 900;
   const scale = Math.min(1, fitW / drawW, fitH / viewH);
-  // The draft sits on the device, outside the scaled and clipped screen: unscaled at every
-  // size, and pulled back inside the device when the click was near its right edge.
-  const DRAFT_W = 248;
+  // The draft sits on the stage, outside the scaled and clipped screen: unscaled at every size,
+  // never wider than the stage, and pulled back inside it near an edge, so Post always shows.
+  const deviceRef = useRef<HTMLDivElement>(null);
   const draftBox = (d: { x: number; y: number }) => {
-    const deviceW = Math.round(drawW * scale) + bezel * 2;
-    const x = bezel + d.x * scale;
-    const deviceH = Math.round(viewH * scale) + bezel * 2 + head;
-    const y = bezel + head + (d.y - scrollY) * scale;
-    return { left: Math.max(0, Math.min(x, deviceW - DRAFT_W)), top: Math.max(0, Math.min(y, deviceH - 44)) };
+    const dev = deviceRef.current;
+    const w = Math.max(120, Math.min(248, box.w - 16));
+    const x = (dev?.offsetLeft ?? 0) + bezel + d.x * scale;
+    const y = (dev?.offsetTop ?? 0) + bezel + head + (d.y - scrollY) * scale;
+    return { width: w, left: Math.max(8, Math.min(x, box.w - w - 8)), top: Math.max(8, Math.min(y, box.h - 52)) };
   };
   const shownPage = useMemo(() => (page.data ? { ...page.data, size: [drawW, viewH] as [number, number] } : undefined), [page.data, drawW, viewH]);
 
@@ -215,7 +215,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
       <div className="dsn-stage-main" ref={stageRef}>
         {mode === 'page' && <div className="dsn-stage-top">{sizeSeg}</div>}
         {mode === 'proto' && <p className="dsn-hint">{commenting ? 'Click a spot on the screen to comment · Esc to stop' : 'Click anywhere to see what you can tap'}</p>}
-        <div className={`dsn-device dsn-device--${frameKind === 'phone' ? size : 'window'}`} style={{ padding: bezel }}>
+        <div ref={deviceRef} className={`dsn-device dsn-device--${frameKind === 'phone' ? size : 'window'}`} style={{ padding: bezel }}>
           {frameKind === 'window' && <div className="dsn-window-bar" style={{ width: Math.round(drawW * scale) }}><i /><i /><i /></div>}
           <div className="dsn-device-screen" style={{ width: Math.round(drawW * scale), height: Math.round(viewH * scale) }}>
             <DesignFrame ref={frame} page={shownPage} width={drawW} fitW={drawW * scale} fitH={viewH * scale} bridge interactive title={screenTitle(screen)} onMessage={onMessage} />
@@ -226,13 +226,13 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
               })}
             </div>
           </div>
-          {draft && (
-            <form className="dsn-draft" style={draftBox(draft)} data-testid="dsn-draft" onSubmit={(e) => { e.preventDefault(); void leave(new FormData(e.currentTarget).get('t') as string); }}>
-              <input name="t" autoFocus placeholder="Add a comment" aria-label="Comment" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
-              <button type="submit" aria-label="Post"><SendGlyph /></button>
-            </form>
-          )}
         </div>
+        {draft && (
+          <form className="dsn-draft" style={draftBox(draft)} data-testid="dsn-draft" onSubmit={(e) => { e.preventDefault(); void leave(new FormData(e.currentTarget).get('t') as string); }}>
+            <input name="t" autoFocus placeholder="Add a comment" aria-label="Comment" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
+            <button type="submit" aria-label="Post"><SendGlyph /></button>
+          </form>
+        )}
         {mode === 'proto' && (
           <div className="dsn-steps">
             <div className="dsn-step-pill">

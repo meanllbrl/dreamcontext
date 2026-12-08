@@ -148,6 +148,10 @@ for (dark of [false, true]) {
     if (box) await pg.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
     await sleep(800);
     if (!(await pg.locator('.dsn-draft input').isVisible().catch(() => false))) app.findings.push(`comment mode: a click on the screen opened no draft (${w.name})`);
+    // Post shows whole: its box lies inside the visible stage at every width.
+    const post = await pg.locator('.dsn-draft button[type="submit"]').boundingBox().catch(() => null);
+    const stage = await pg.locator('.dsn-stage-main').first().boundingBox().catch(() => null);
+    if (post && stage && (post.x < stage.x || post.x + post.width > stage.x + stage.width || post.y < stage.y || post.y + post.height > stage.y + stage.height)) app.findings.push(`comment draft: Post is cut off by the stage (${w.name})`);
     await shot(pg, w, 'e');
     // The draft is posted from the UI and comes back as a thread and a pin.
     const text = `Kaydet daha belirgin olsun (${w.name}${dark ? ' koyu' : ''})`;

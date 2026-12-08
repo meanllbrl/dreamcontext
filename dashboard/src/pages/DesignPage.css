@@ -115,7 +115,7 @@
 
 /* ── screen page and prototype ── */
 .dsn-stage { flex: 1; min-height: 0; display: flex; }
-.dsn-stage-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); overflow: hidden; }
+.dsn-stage-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); overflow: hidden; }
 .dsn-stage[data-mode='proto'] .dsn-stage-main { background: var(--color-bg-tertiary); }
 .dsn-stage-top { display: flex; justify-content: center; }
 .dsn-device { position: relative; flex-shrink: 0; background: var(--color-bg-secondary); }
@@ -133,7 +133,7 @@
   font: 600 12px/1 var(--font-family, system-ui); pointer-events: auto; cursor: pointer; box-shadow: var(--shadow-md);
 }
 .dsn-pin[data-focus] { outline: 3px solid var(--color-accent-soft); }
-.dsn-draft { position: absolute; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-bg-elevated); box-shadow: var(--shadow-lg); pointer-events: auto; width: 248px; z-index: 2; }
+.dsn-draft { position: absolute; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-bg-elevated); box-shadow: var(--shadow-lg); pointer-events: auto; z-index: 2; }
 .dsn-draft input { flex: 1; min-width: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-size: 14px; outline: none; }
 .dsn-draft button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 12px; background: var(--color-accent-strong); color: #fff; cursor: pointer; }
 .dsn-steps { display: flex; align-items: center; gap: var(--space-2); }
