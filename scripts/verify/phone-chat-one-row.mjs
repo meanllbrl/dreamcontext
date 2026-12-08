@@ -285,7 +285,9 @@ try {
   report.check(`the history is on screen ${timings.tapToHistoryMs ?? '>40000'} ms after the tap`, shown, (await paneText()).slice(0, 200));
   report.check(`…before the wake answered (${timings.tapToWakeAnswerMs ?? '-'} ms)`, shown && !!wake && timings.tapToHistoryMs < timings.tapToWakeAnswerMs, JSON.stringify(seen.map((n) => [n.what, n.status, n.at - t0])));
   report.check(`…in the member's own chat, not the read-only stage (${timings.historyShownIn})`, timings.historyShownIn === 'member chat');
-  report.check(`the member's chat (history + composer) is up ${timings.tapToMemberChatMs ?? '>40000'} ms after the tap, before the wake`, !!wake && timings.tapToMemberChatMs !== null && timings.tapToMemberChatMs < timings.tapToWakeAnswerMs);
+  // Bounded by time, not by the wake: this scratch member wakes in ~0.4 s, a sleeping one on the
+  // owner's Mac in 8 s and more (his recording, 2026-12-08), so "before the wake" proves nothing here.
+  report.check(`the member's chat (history + composer, no read-only stage) is up ${timings.tapToMemberChatMs ?? '>40000'} ms after the tap`, timings.tapToMemberChatMs !== null && timings.tapToMemberChatMs < 2000);
   report.check(`the transcript is read once before the wake (${timings.historyReadsUntilWake})`, timings.historyReadsUntilWake <= 1);
   report.check('the woken member still takes the owner\'s words', await until(composerUp, 40000) && await (async () => {
     const b = vis('.chat-cmp-input').first(); await b.click(); await b.fill('ikinci mesaj'); await submit(phone);
