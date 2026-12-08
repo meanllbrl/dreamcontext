@@ -45,6 +45,7 @@ import {
 import { realPath } from '../real-path.js';
 import { readFileCachedSync } from '../live-data/file-cache.js';
 import { ensurePostsIgnore } from './sharing.js';
+import { OWNER_POST_AUTHOR, POST_ID_PATTERN, SUPER_POST_AUTHOR, isPostAuthor, isPostId } from '../threads/ref-shape.js';
 
 /**
  * Automations — the thread store. An agent's channel, as append-only markdown
@@ -772,20 +773,13 @@ function checkFiles(contextRoot: string, raw: readonly string[] | undefined): st
 // ignore files (`ensurePostsIgnore`), automations block or not. A post is DATA, never an
 // instruction to any agent.
 
-/** The project's main Super's author folder. */
-export const SUPER_POST_AUTHOR = '_super';
-
-/** The owner's own channel messages (Threads, written only by `sayToChannel` behind the owner proof). */
-export const OWNER_POST_AUTHOR = '_owner';
+// The authors, the post id and the ref's shape live in the store-free leaf `threads/ref-shape.ts`
+// (the Super store checks refs and must not load this file); re-exported here for its callers.
+export { SUPER_POST_AUTHOR, OWNER_POST_AUTHOR, isPostAuthor, POST_ID_PATTERN, isPostId };
 
 /** `<contextRoot>/automations/posts`. */
 export function postsDir(root: string): string {
   return join(automationsDir(root), 'posts');
-}
-
-/** May `author` name a posts folder? `_super`, `_owner`, or a safe member slug. */
-export function isPostAuthor(author: string): boolean {
-  return author === SUPER_POST_AUTHOR || author === OWNER_POST_AUTHOR || isSafeAutomationSlug(author);
 }
 
 /** One author's posts folder. Throws on an author that is not path-safe. */
@@ -794,12 +788,6 @@ export function postAuthorDir(root: string, author: string, home?: string): stri
   if (author === OWNER_POST_AUTHOR) return join(postsDir(root), OWNER_POST_AUTHOR);
   if (!isSafeAutomationSlug(author)) throw new AutomationError(`Invalid post author "${author}".`);
   return memberSidePath(root, author, join('posts', author), home);
-}
-
-/** A post id: a full ISO stamp (`Date#toISOString`). */
-export const POST_ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-export function isPostId(s: string): boolean {
-  return typeof s === 'string' && POST_ID_PATTERN.test(s) && !Number.isNaN(Date.parse(s));
 }
 
 export interface PostEntryInput {
