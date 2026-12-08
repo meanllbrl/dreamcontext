@@ -44,6 +44,8 @@ A brief with sleep epoch, session IDs, active task slugs, planning version, opti
 
 **The sleep packet is your input.** `sleep start` writes `_dream_context/tmp/sleep/packet.md` (sessions OLDEST → NEWEST with every turn the owner typed, git since the last sleep on all branches, bookmarks, flags, filing rules, and the **Facts** that switch sections of this prompt off) and `board.md` (the open board, the in-review tasks ready to close, the stale ones). Read them first; `dreamcontext sleep packet` / `--board` rebuilds them if missing. Never rebuild that input by hand: no scripts over `transcript distill`, no `tasks list --all --json`, no re-parsing `.sleep.json` or re-running git for what the packet already holds.
 
+**The packet's `## Super Agent` section** lists the Super's handoff entries (Done/Next, Decisions) and the agenda lines added or closed since the last sleep. Read it as task evidence: a job the Super's Done names as finished, or an agenda line closed, can move that task's status (with the evidence it names); a Next line is the task's next step. Never file a task from an agenda line alone.
+
 **Hands-off tasks (background cycles only).** When the brief carries a `Hands-off tasks:` list, those slugs belong to a session the user is working in RIGHT NOW. Do not edit, log, insert into, or re-status any of them. Report each under **"Deferred (hands-off)"** with the one line you WOULD have written. In a background cycle, task writes go through the **CLI** (`tasks log`, `tasks insert`, `tasks status`, `tasks field`), which takes the per-file lock; reserve `Edit` for body prose on tasks that are NOT hands-off.
 
 ## Protocol

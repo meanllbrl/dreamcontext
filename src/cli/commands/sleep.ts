@@ -1328,7 +1328,7 @@ export function registerSleepCommand(program: Command): void {
 
         // Write sleep history entry to its own file (LIFO).
         const history = readSleepHistory(root);
-        history.unshift(buildHistoryEntry(previousDebt, result, summary, today_));
+        history.unshift(buildHistoryEntry(previousDebt, result, summary, today_, epoch ?? null));
         writeSleepHistory(root, history);
 
         // SL-9 — automation output counts as consumed only when sleep-product
@@ -1346,6 +1346,8 @@ export function registerSleepCommand(program: Command): void {
           epoch,
           nowISO,
         });
+        // The next packet's Super section reads from this cycle's start (sleep-super.ts).
+        finalState.last_cycle_epoch = epoch ?? null;
         writeSleepState(root, finalState);
         return { previousDebt, epoch, today_, finalState, pendingOutputs };
       });

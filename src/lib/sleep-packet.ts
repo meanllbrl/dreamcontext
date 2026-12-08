@@ -30,7 +30,7 @@ import { humanTurnText } from './transcript-records.js';
 import { slugify } from './id.js';
 import { resolveTranscript } from './transcript-locate.js';
 import { readSleepFlags, type SleepFlag } from './sleep-flags.js';
-import type { SleepState, SleepHistoryEntry } from './sleep-consolidation.js';
+import { historyBoundary, packetBoundary, type SleepState, type SleepHistoryEntry } from './sleep-consolidation.js';
 import type { TaskData, TaskSummary } from './task-backend/types.js';
 import { isTerminal, type StatusDef } from './task-status.js';
 import {
@@ -38,6 +38,7 @@ import {
   tallyToolErrors, toolErrorTallyFile, toolErrorsOf, writeToolErrorTally,
   type OwnerWordsBlock, type RepeatedError, type ToolError,
 } from './sleep-learns.js';
+import { renderSuperBlocks, superBlocks, type SuperBlock } from './sleep-super.js';
 
 /** Where `sleep start` writes the packet, relative to `_dream_context/` (gitignored `tmp/`). */
 export const PACKET_DIR_REL = 'tmp/sleep';
@@ -135,6 +136,7 @@ export interface PacketFacts {
 export interface SleepPacket {
   generated_at: string;
   epoch: string | null;
+  /** Every section's lower bound: the last completed cycle's start (`packetBoundary`). */
   since: string | null;
   sessions: PacketSession[];
   owner_turns: { total_chars: number; budget: number; per_turn_cap: number | null; cut_turns: number };
@@ -152,16 +154,21 @@ export interface SleepPacket {
   owner_words?: OwnerWordsBlock;
   /** Tool errors seen in two or more sessions on two or more days (D16a). */
   repeated_errors?: RepeatedError[];
+  /** The Super Agent's own handoff entries and agenda changes since the last sleep (sleep-super.ts). */
+  super?: SuperBlock[];
 }
 
 // ─── Owner turns ─────────────────────────────────────────────────────────────
 
 /**
  * Harness blocks that ride inside a typed user record: CLAUDE.md and hook reminders, slash
- * command echoes, local command output, the app's own context blocks. Their text is not the
- * owner's, so the packet strips them and keeps what is left.
+ * command echoes, local command output, the app's own context blocks, and the blocks the Super
+ * Agent's server wraps around his message (`<owner-language>`, `<dc-browser>`, `<super-owed>`, …:
+ * they used to fill a Super session's turn budget, so his own words were the part cut). Their
+ * text is not the owner's, so the packet strips them and keeps what is left. Blocks that carry his
+ * words (`<owner-relay>`, `<owner-block>`, `<owner-file-…>`) are kept.
  */
-const INJECTED_BLOCK = /<(system-reminder|command-name|command-message|local-command-stdout|local-command-stderr|dreamcontext-[a-z-]+|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
+const INJECTED_BLOCK = /<(system-reminder|command-name|command-message|local-command-stdout|local-command-stderr|local-command-caveat|dreamcontext-[a-z-]+|ide_[a-z_]+|dc-browser|owner-language|owner-voice|super-(?:owed|ask-still-open|ask-closed|while-you-asked|agent-note|brief|undelivered|agenda-moved|owner-marks|team|tools|models))(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
 /** What the owner typed after a slash command: kept, as `/cmd <args>`. */
 const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/g;
 /** A turn the server or the app wrote on the user role: never an owner ask. */
@@ -306,10 +313,11 @@ export function capTurnsEvenly(sessions: PacketSession[], budget: number = OWNER
   return { cap, cutTurns, total };
 }
 
-/** When the last consolidation that covered `sessionId` ran (the `transcript distill` rule). */
+/** When the last cycle that covered `sessionId` STARTED (its consolidation time on older entries):
+ *  a turn typed while that cycle ran is read again, never lost (`historyBoundary`). */
 export function turnsSince(sessionId: string, history: SleepHistoryEntry[]): string | null {
   const h = history.find((e) => Array.isArray(e.session_ids) && e.session_ids.includes(sessionId));
-  return h?.consolidated_at ?? null;
+  return h ? historyBoundary(h) : null;
 }
 
 /** The cycle's sessions, oldest → newest, with their typed turns. */
@@ -524,7 +532,9 @@ export interface PacketInputs {
 
 export function buildSleepPacket(i: PacketInputs): SleepPacket {
   const now = i.now ?? new Date();
-  const since = i.state.last_consolidated_at ?? null;
+  // One boundary for every section: the last cycle's START (packetBoundary), so what was written
+  // while it ran (a commit, his words, a handoff) reaches this packet instead of none.
+  const since = packetBoundary(i.state);
   const sessions = packetSessions(i.contextRoot, i.state, i.history);
   const capped = capTurnsEvenly(sessions);
   const open = boardRows(i.tasks, i.statuses);
@@ -547,6 +557,8 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
     writeToolErrorTally(file, tally);
     repeated = repeatedErrors(tally, knownIssuesText(i.contextRoot));
   } catch { repeated = undefined; }
+  let superFiles: SuperBlock[] | undefined;
+  try { superFiles = superBlocks(i.contextRoot, since); } catch { superFiles = undefined; }
   return {
     generated_at: now.toISOString(),
     epoch: i.state.sleep_started_at ?? null,
@@ -576,6 +588,7 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
     },
     ...(ownerWords ? { owner_words: ownerWords } : {}),
     ...(repeated ? { repeated_errors: repeated } : {}),
+    ...(superFiles ? { super: superFiles } : {}),
   };
 }
 
@@ -615,7 +628,7 @@ export function renderSleepPacket(p: SleepPacket): string {
   L.push('# Sleep packet');
   L.push('');
   L.push(`Built ${p.generated_at} · epoch ${p.epoch ?? 'none'} · since ${p.since ?? 'never consolidated'} · depth ${p.facts.depth ?? 'n/a'} · active version ${p.active_version ?? 'NONE (create one before filing)'}`);
-  L.push(`Read this instead of rebuilding it: sessions, owner turns, git and flags are here; the task board is in ${PACKET_BOARD_REL.split('/').pop()} next to it (sleep-tasks reads both). Sessions run OLDEST → NEWEST: a later session overrides an earlier one.`);
+  L.push(`Read this instead of rebuilding it: sessions, owner turns, git and flags are here; the task board is in ${PACKET_BOARD_REL.split('/').pop()} next to it (sleep-tasks reads both). Sessions run OLDEST → NEWEST: a later session overrides an earlier one. "Since" is the last cycle's START, so what was written while that cycle ran is here too and may already be consolidated: skip what the brain already holds.`);
   L.push('');
   L.push('## Facts (sections they switch)');
   for (const s of factSwitches(p.facts)) L.push(`- ${s}`);
@@ -641,6 +654,7 @@ export function renderSleepPacket(p: SleepPacket): string {
     });
   }
   if (p.owner_words) { L.push(''); L.push(...renderOwnerWords(p.owner_words)); }
+  if (p.super) { L.push(''); L.push(...renderSuperBlocks(p.super, p.since)); }
   if (p.repeated_errors) { L.push(''); L.push(...renderRepeatedErrors(p.repeated_errors)); }
   L.push('');
   L.push('## Git since the last consolidation (all branches)');

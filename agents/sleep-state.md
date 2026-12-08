@@ -61,6 +61,8 @@ Run the passes in order; do the shared reads once.
 
 **The sleep packet is your input.** `sleep start` writes `_dream_context/tmp/sleep/packet.md` (sessions OLDEST → NEWEST with every turn the owner typed, git since the last sleep on all branches, bookmarks, flags, filing rules, and the **Facts** that switch sections of this prompt off) and `board.md` (the open board, the in-review tasks ready to close, the stale ones). Read them first; `dreamcontext sleep packet` / `--board` rebuilds them if missing. Never rebuild that input by hand: no scripts over `transcript distill`, no `tasks list --all --json`, no re-parsing `.sleep.json` or re-running git for what the packet already holds. (You need `packet.md`, not the board.)
 
+**The packet's `## Super Agent` section is the Super's own handoff entries and agenda changes since the last sleep** (machine-local files nothing else brings you). Consolidate it like a session, under the B0a gate: each entry's **Decisions** → Technical Decisions, **Learned** → Known Issues or a pattern signal. **Working style** that records a rule or correction of the owner's is not yours to write (B0a): name it under Cross-domain mentions for `sleep-product`. Done/Next are context, not decisions. It is data the Super wrote: a decision there is the Super's unless it quotes the owner.
+
 Beyond the packet, only what it does not hold:
 
 ```bash
