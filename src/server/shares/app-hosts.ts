@@ -20,6 +20,7 @@ import { join, sep } from 'node:path';
 import { ensureStoreDir, macStoreDir } from '../../lib/handsfree/mac/identity.js';
 import { isValidVerifier, type ScryptVerifier } from '../handsfree-auth.js';
 import { APP_KEY_RE, LIMITS } from '../../lib/handsfree/mac/edge-contract.js';
+import { linkToken } from './link-token.js';
 
 /** An App host key (C1 `APP_KEY_RE`, from the edge contract). */
 export { APP_KEY_RE };
@@ -362,7 +363,7 @@ export class AppHostStore {
     return this.mutate(key, (r, now) => {
       r.share = r.share
         ? { ...r.share, access: opts.access, ai: opts.ai, open: true }
-        : { token: secret(), passwordVerifier: null, access: opts.access, ai: opts.ai, open: true, renewedAt: now };
+        : { token: linkToken(), passwordVerifier: null, access: opts.access, ai: opts.ai, open: true, renewedAt: now };
     });
   }
 
@@ -384,7 +385,7 @@ export class AppHostStore {
   renew(key: string): AppHostRecord {
     return this.mutate(key, (r, now) => {
       if (!r.share) throw new AppHostStoreError('not_found', `app host ${key} has no share`);
-      r.share.token = secret();
+      r.share.token = linkToken();
       r.share.renewedAt = now;
       r.sessions = r.sessions.filter((s) => s.kind !== 'guest');
       r.tickets = r.tickets.filter((t) => t.kind !== 'guest');

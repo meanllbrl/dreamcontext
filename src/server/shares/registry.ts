@@ -80,6 +80,7 @@ export interface GuestSession {
 /** The probe answers this header with the share's per-start nonce (public: proves routing only). */
 export { SHARE_PROBE_HEADER, SHARE_PROBE_PATH } from '../../lib/shares/edge/contract.js';
 import { SHARE_PROBE_HEADER, SHARE_PROBE_PATH } from '../../lib/shares/edge/contract.js';
+import { linkToken } from './link-token.js';
 export const PASSWORD_MIN = 10;
 export const PASSWORD_MAX = 200;
 /** Download, URL and probe deadlines (C5). */
@@ -372,7 +373,7 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
     vault: input.vault, slug: input.slug, name: target.name, key: target.key,
     ownerName: input.ownerName ?? null,
     state: 'starting', stage: 'download', error: null,
-    token: randomBytes(32).toString('base64url'),
+    token: linkToken(),
     password, passwordDigest: password === null ? null : digest(password),
     ai: input.kind === 'app' && input.ai === true,
     openedAt: new Date(deps.now()).toISOString(),

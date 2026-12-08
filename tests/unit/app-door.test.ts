@@ -303,6 +303,57 @@ describe('the three mint sites and no other', () => {
   });
 });
 
+describe('one link, every device (2026-12-08: phone in, tablet got the closed page)', () => {
+  it('a phone and then a tablet (Safari\'s desktop User-Agent), two cookie jars, both get in; the token is chat-safe', async () => {
+    const a = app();
+    expect(a.token).toMatch(/^[A-Za-z0-9]{43}$/);
+    const phone = await guestOnPhone(a);
+    const use = await send(a, `/__share/install?i=${phone.ticket}`, { ua: IPHONE, site: 'same-origin', cookie: phone.cookie });
+    expect(use.status).toBe(200);
+    expect((await send(a, '/', { ua: IPHONE, site: 'same-origin', cookie: phone.cookie })).text).toBe('APP');
+    // The tablet: another address, no cookie, the same link, after the phone.
+    const tab = await send(a, `/k/${a.token}`, { ua: DESKTOP, site: 'cross-site', ip: '198.51.100.9' });
+    expect(tab.status).toBe(303);
+    expect(tab.headers.location).toBe('/');
+    const tabCookie = cookieFrom(tab);
+    expect(tabCookie).not.toBe(phone.cookie);
+    expect((await send(a, '/', { ua: DESKTOP, site: 'cross-site', cookie: tabCookie, ip: '198.51.100.9' })).text).toBe('APP');
+    // And the phone is still in.
+    expect((await send(a, '/', { ua: IPHONE, site: 'same-origin', cookie: phone.cookie })).text).toBe('APP');
+    expect(sessions(a).filter((s) => s.kind === 'guest')).toHaveLength(2);
+  });
+
+  it('closing the link closes it on both devices; a third device sees the closed page', async () => {
+    const a = app();
+    const phone = await guestOnPhone(a);
+    const tab = cookieFrom(await send(a, `/k/${a.token}`, { site: 'cross-site', ip: '198.51.100.9' }));
+    store.closeShare(a.key);
+    for (const cookie of [phone.cookie, tab]) {
+      const r = await send(a, '/', { site: 'same-origin', cookie });
+      expect(r.text).not.toBe('APP');
+      expect(r.text).toContain(OFF_TEXT);
+    }
+    const third = await send(a, `/k/${a.token}`, { site: 'cross-site', ip: '192.0.2.4' });
+    expect(third.headers.location).toBe('/__share/closed');
+    expect(served).toEqual([]);
+  });
+
+  it('with a password both devices still need it, each on its own', async () => {
+    const a = app();
+    store.updateShare(a.key, { passwordVerifier: await shareVerifier('a long secret pw') });
+    for (const ip of ['203.0.113.7', '198.51.100.9']) {
+      const page = await send(a, `/k/${a.token}`, { site: 'cross-site', ip });
+      expect(page.status).toBe(200);
+      expect(page.text).toContain('Şifre');
+      expect(page.cookies.some((c) => c.startsWith('__Host-dcs='))).toBe(false);
+      const ticket = cookieFrom(page, '__Host-dct');
+      const ok = await send(a, '/__share/login', { method: 'POST', site: 'same-origin', cookie: ticket, body: 'p=a+long+secret+pw', ip });
+      expect(ok.status).toBe(303);
+      expect((await send(a, '/', { site: 'same-origin', cookie: cookieFrom(ok), ip })).text).toBe('APP');
+    }
+  });
+});
+
 describe('G3: a paused session is never shown as lost', () => {
   it('closed share: the installed guest sees the off page, reopen opens the App; a revoked chain sees open-once', async () => {
     const a = app();
