@@ -27,7 +27,7 @@ import { isNanoDownloaded, nanoEmbedQuery } from './embeddings/nano.js';
 import { refreshEmbeddings, type DenseIndex } from './embeddings/store.js';
 import { loadVectorIndex } from './embeddings/vector-store.js';
 import {
-  DELIVER_MIN, JUDGE_TIMEOUT_MS, decide, pickPrompt, runJudge,
+  DELIVER_MIN, JUDGE_TIMEOUT_MS, decide, pickPrompt, runJudge, searchPrompt,
   type JudgeCandidate, type JudgeDecision, type PickLevel, type RunJudgeOpts, type WhenLinesOf,
 } from './recall-judge.js';
 
@@ -52,6 +52,11 @@ export interface ShortlistOpts {
   exclude?: (doc: CorpusDoc) => boolean;
   /** The keyword channel's question field (doc2query, behind `recall_questions`); absent = off. */
   questions?: QuestionField;
+  /**
+   * An agent's own search (`memory recall --judge`): patterns are candidates too (the turn's list leaves
+   * them to their own block, but an agent that searches is often looking for one).
+   */
+  withPatterns?: boolean;
 }
 
 /**
@@ -146,7 +151,7 @@ export function isRecallNoise(doc: CorpusDoc): boolean {
 export async function judgeShortlist(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<Shortlist> {
   const t0 = Date.now();
   const byKey = new Map(corpus.map((d) => [docKey(d), d]));
-  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && !isPattern(d) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
+  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && (o.withPatterns || !isPattern(d)) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
   const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
   const now = o.now ?? new Date();
 
@@ -284,6 +289,10 @@ export interface JudgedRecallOpts extends ShortlistOpts {
   about?: string | null;
   /** The shortlist of this search, already built (by the dashboard server): `corpus` is then not read. */
   shortlist?: Shortlist;
+  /** The query is an agent's own search, judged with {@link searchPrompt} (no previous turn, no subject). */
+  search?: boolean;
+  /** Lowest pick level returned in `hits`; default {@link DELIVER_MIN} (an agent search also lists the 0.5 picks). */
+  deliverMin?: PickLevel;
 }
 
 /**
@@ -316,11 +325,13 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
     if (!doc) continue;
     cands.push({ key: k, relPath: doc.relPath, title: doc.title, description: doc.description, section: doc.section });
   }
-  const prompt = pickPrompt({ text: query, prev, about }, cands, o.whenLines ?? (() => null));
+  const prompt = o.search
+    ? searchPrompt(query, cands, o.whenLines ?? (() => null))
+    : pickPrompt({ text: query, prev, about }, cands, o.whenLines ?? (() => null));
   const d = await decide(prompt, cands, o.deadlineAt ?? Date.now() + JUDGE_TIMEOUT_MS, o.judge ?? {});
   const order = new Map(cands.map((c, i) => [c.key, i]));
   const hits: JudgedHit[] = Object.entries(d.picks)
-    .filter(([, v]) => v >= DELIVER_MIN)
+    .filter(([, v]) => v >= (o.deliverMin ?? DELIVER_MIN))
     .sort((a, b) => (b[1] - a[1]) || (order.get(a[0])! - order.get(b[0])!))
     .map(([k, level]) => {
       const c = cands[order.get(k)!]!;

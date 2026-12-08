@@ -4,7 +4,8 @@ import { Command } from 'commander';
 import { request as httpRequest } from 'node:http';
 import { listVaults } from '../../lib/vaults.js';
 import { appChatField } from '../../lib/apps/tools.js';
-import { resolveRecallServerPort } from './hook.js';
+import { judgeFor, resolveRecallServerPort } from './hook.js';
+import { agentJudgedRecall, type AgentJudged } from '../../lib/recall-agent-judged.js';
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join, dirname, resolve as resolvePath } from 'node:path';
 import chalk from 'chalk';
@@ -456,6 +457,61 @@ export function queryViaServer(
   });
 }
 
+const PICK_LABEL: Record<number, string> = { 2: 'must', 1: 'helps', 0.5: 'related' };
+
+/**
+ * `memory recall --judge`: this vault's candidates read by one Haiku judge, printed as the files that
+ * answer the search with the judge's reason and the passage it read. Returns false (and prints nothing
+ * on stdout) when no judgement came back, so the caller prints the plain search instead.
+ */
+async function printJudgedRecall(
+  root: string, query: string, types: CorpusType[] | undefined, minLevel: number | undefined,
+  pictures: PictureHit[], opts: { json?: boolean; plain?: boolean },
+): Promise<boolean> {
+  const mode = resolveRecallMode(root);
+  if (judgeFor(mode) === null) {
+    console.error(chalk.dim(`  (--judge: no judge in this tool or recall mode "${mode}"; plain search below)`));
+    return false;
+  }
+  const tier = mode === 'hybrid' ? resolvePromptTier(root).tier : 'local';
+  const { whenLinesLookup } = await import('../../lib/when-lines.js');
+  const r = await agentJudgedRecall(root, query, { tier, ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root) });
+  if (r.outcome !== 'picked') {
+    console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${r.cause})` : ''}; plain search below)`));
+    return false;
+  }
+  const where = r.channel === 'voyage' ? 'cloud index' : r.channel === 'e5' ? 'local search' : 'keyword search';
+  const one = (h: AgentJudged['picks'][number]) => ({
+    type: h.doc.type, slug: h.doc.slug, path: h.doc.relPath, title: h.doc.title, pick: PICK_LABEL[h.level],
+    reason: h.reason, section: h.section,
+  });
+  if (opts.json) {
+    console.log(JSON.stringify({
+      query, judged: true, channel: r.channel, candidates: r.candidates,
+      hits: r.picks.map(one), related: r.related.map(one),
+      ...(pictures.length ? { pictures: picturesJson(pictures) } : {}),
+    }, null, 2));
+    return true;
+  }
+  const c = (f: (s: string) => string, s: string): string => (opts.plain ? s : f(s));
+  console.log(c(header, `Recall (judged · Haiku · ${where}): "${query}"`) + c(chalk.dim, `  ${r.picks.length} of ${r.candidates} candidates`));
+  if (r.picks.length === 0) console.log(`  Nothing in memory answers this search (the judge read ${r.candidates} candidates).`);
+  for (const h of r.picks) {
+    console.log(`  [${PICK_LABEL[h.level]}] ${c(chalk.magentaBright, h.doc.relPath)}  ${h.doc.title}`);
+    if (h.reason) console.log(`    why: ${h.reason}`);
+    const text = h.section.text.trim();
+    if (text) console.log(`    ${c(chalk.dim, h.section.heading ? `§ ${h.section.heading}: ` : '§ ')}${text}`);
+    console.log('');
+  }
+  if (r.related.length) {
+    console.log(c(chalk.dim, '  Related, most likely not what you are after:'));
+    for (const h of r.related) console.log(`    ${h.doc.relPath}  ${c(chalk.dim, h.doc.title)}`);
+  }
+  console.log(c(chalk.dim, '  (the ranked list: the same search without --judge)'));
+  printPictures(pictures, opts.plain);
+  return true;
+}
+
 /**
  * The current vault's own recall, in the vault's recall mode (the SAME source of truth the hook and
  * the dashboard read): hybrid BM25+dense fusion when it is selected AND already warm, else plain BM25.
@@ -514,10 +570,12 @@ export function registerMemoryCommand(program: Command): void {
     .option('--vault <name>', 'Also search this vault (repeatable; registered name or path)', collectVault, [])
     .option('--connected', 'Span the current vault + its out/both connections')
     .option('--all-vaults', 'Span the current vault + every registered vault')
+    .option('--judge', "One Haiku call reads this vault's candidates and returns only the files that answer the search, each with its reason and passage (~10 s, ~$0.004)")
     .action(
       async (
         queryParts: string[],
         opts: {
+          judge?: boolean;
           top?: string;
           types?: string;
           level?: string;
@@ -551,6 +609,11 @@ export function registerMemoryCommand(program: Command): void {
         const thisVaultOnly = process.env[QUICK_RECALL_SCOPE_ENV] === QUICK_RECALL_SCOPE;
         if (thisVaultOnly) { opts.vault = []; opts.connected = false; opts.allVaults = false; }
         const explicitVaults = opts.vault ?? [];
+        // --judge reads this vault's own candidates; a federated search, and a quick edit's scoped run,
+        // keep the ranked list.
+        const federated = explicitVaults.length > 0 || !!opts.connected || !!opts.allVaults;
+        if (opts.judge && (federated || thisVaultOnly)) console.error(chalk.dim('  (--judge reads this vault only; the ranked list below)'));
+        else if (opts.judge && await printJudgedRecall(root, query, types, minLevel, pictures, opts)) return;
         // A hybrid vault answers for itself first (see recallFederated's `localHits`); a BM25 vault
         // stays inside the one BM25 merge, byte-identical to before.
         const ownHits = async (): Promise<RecallHit[] | undefined> =>

@@ -71,7 +71,7 @@ export interface ListedVerb {
 
 /** Each with its flag allowlist; a drift test compares them against `createProgram`. */
 export const LISTED_VERBS: readonly ListedVerb[] = [
-  { words: ['memory', 'recall'], flags: ['-t', '--top', '--types', '--level', '--json', '--plain'] },
+  { words: ['memory', 'recall'], flags: ['-t', '--top', '--types', '--level', '--json', '--plain', '--judge'] },
   { words: ['lab', 'show'], flags: ['--select', '--json'] },
   { words: ['knowledge', 'index'], flags: ['--plain', '--tag'] },
   {
