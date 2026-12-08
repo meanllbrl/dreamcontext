@@ -276,6 +276,50 @@ describe('crash recovery (AC12)', () => {
     expect(existsSync(statePathOf(home))).toBe(true);
   });
 
+  it('the phone link comes back by itself after an app restart (quit or crash) while a kept phone is paired; a Return keeps it off', async () => {
+    auth.store.setPassphrase(await hashPassphrase('a b c d e f'));
+    const phone = auth.store.createDevice('iPhone', { kept: true });
+    const projects = () => ['proj', 'other'];
+    // A quit (the SIGTERM path): the next boot starts the same run again, no "ended" notice.
+    const first = new MacSession(deps({ listProjects: projects }));
+    await first.start({ vaults: ['proj', 'gone'] });
+    await first.stop({ shutdown: true });
+    expect(first.status().phase).toBe('off');
+    const second = new MacSession(deps({ listProjects: projects }));
+    expect(await second.recoverOnBoot()).toBe(true);
+    expect(second.status()).toMatchObject({ phase: 'on', exposedVaults: ['proj'] });
+    expect(auth.store.isValidDevice(phone)).toBe(true);
+    expect(notes).toEqual([]);
+    await second.stop();
+    // A crash (state left on by a dead server): repaired, then started again.
+    plantState(0);
+    writeFileSync(statePathOf(home), JSON.stringify({ ...readMacState(home)!, exposedVaults: ['other'] }), { mode: 0o600 });
+    const third = new MacSession(deps({ listProjects: projects }));
+    expect(await third.recoverOnBoot()).toBe(true);
+    expect(third.status()).toMatchObject({ phase: 'on', exposedVaults: ['other'] });
+    expect(notes).toEqual([]);
+    // The owner's Return: the next boot leaves it off.
+    await third.stop();
+    const fourth = new MacSession(deps({ listProjects: projects }));
+    await fourth.recoverOnBoot();
+    expect(fourth.status().phase).toBe('off');
+  });
+
+  it('a Return the app dies in the middle of never comes back at the next boot', async () => {
+    auth.store.setPassphrase(await hashPassphrase('a b c d e f'));
+    auth.store.createDevice('iPhone', { kept: true });
+    // The Return hangs in its tab landing; the process dies there, state.json still on disk.
+    const first = new MacSession(deps({ listProjects: () => ['proj'], landPhoneTabs: () => new Promise<number>(() => {}) }));
+    await first.start({ vaults: ['proj'] });
+    void first.stop();
+    void first.stop({ shutdown: true });
+    expect(readMacState(home)).toMatchObject({ on: true, ending: true });
+    const next = new MacSession(deps({ listProjects: () => ['proj'] }));
+    expect(await next.recoverOnBoot()).toBe(true);
+    expect(next.status().phase).toBe('off');
+    expect(notes.map((n) => n[0])).toEqual(['Hands-free ended']);
+  });
+
   it('nothing to recover without a state file', async () => {
     mkdirSync(join(home, '.dreamcontext', 'handsfree-mac'), { recursive: true });
     expect(await new MacSession(deps()).recoverOnBoot()).toBe(false);
