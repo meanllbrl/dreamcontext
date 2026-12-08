@@ -5,6 +5,7 @@ import type { AutomationRunRef } from '../../lib/automationRunChat';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ChatSession } from './chatSession';
 import type { ToolPick } from './chat/ComposerMenus';
+import type { ChatOpenPage } from './chat/chatActions';
 import type { ChatTool } from '../../lib/chatToolBinding';
 import { useI18n } from '../../context/I18nContext';
 import { codexModelConfig, useAgentModelConfig, useAgentTools, useRuntimeTools } from '../../hooks/useAgentCapabilities';
@@ -69,7 +70,7 @@ export interface ChatSurfaceActions {
    *  tab. Fired by a `develop` action button the plan agent wrote into its own message. */
   handoffToDevelop: (cs: ChatSession, taskSlug: string) => void;
   /** `vault` is set only by the dreamcontext Assistant's detail buttons (see `ChatAction`). */
-  openAppPage: (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps', id: string, vault?: string) => void;
+  openAppPage: (page: ChatOpenPage, id: string, vault?: string) => void;
   /** Sign THIS conversation's account in again. Resolves once the terminal is open or the
    *  account is signed in and the chat resumed; rejects with the reason it could not. */
   signIn: (cs?: ChatSession) => Promise<void>;
@@ -134,7 +135,7 @@ function ChatPaneHostInner({
     (taskSlug: string) => actions.handoffToDevelop(session, taskSlug), [actions, session],
   );
   const onOpenAppPage = useCallback(
-    (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps', id: string, vault?: string) => actions.openAppPage(page, id, vault), [actions],
+    (page: ChatOpenPage, id: string, vault?: string) => actions.openAppPage(page, id, vault), [actions],
   );
   const onSignIn = useCallback(() => actions.signIn(session), [actions, session]);
   // D6: an open chat shows the list of the account its process runs on (C4 `?account=`); a new

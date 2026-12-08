@@ -6,6 +6,26 @@ you. You fix the source and add a new version. Read this before you add, render,
 generation for a Studio asset. The commands: `studio --help` and the Studio section of
 `cli-reference.md`.
 
+This file is the one source of the Studio rules: the core skill, the chat briefing and the media skills
+(`image-generation-craft`, `video-remotion`, `video-edit-patterns`, `video-ffmpeg`) only point here.
+
+## When it is Studio's
+
+- The owner asks for a new image or video: it becomes an asset first, then its versions. A new image:
+  `studio add "<name>" --kind image`, then `studio gen propose <slug> --prompt "<prompt>"` (the cost card).
+  A new video: Remotion code (the `video-remotion` skill), `studio add … --kind video --repo ~remotion
+  --dir <name> --composition <id>`, then `studio render <slug>`. A file you made with another tool:
+  `studio version add <slug> <file>`. Never a loose file in the project or `tmp/` as the result.
+- The owner names an old one in words: the Pictures block of his prompt, or `media find`, below.
+- When it is in Studio, say its name and version and give him the button that opens it:
+
+```dream-actions
+[{"label": "Open in Studio", "action": "studio", "id": "<asset slug>"}]
+```
+
+  `studio list` prints the slugs. Its newest version shows inline too: `![v3](.studio/<slug>/v3.png)`,
+  a video as a link (`[r2](<its render path>)`).
+
 ## The asset
 
 - An **asset** is an image or a video: a board with `design-role: asset`. It never shows in the

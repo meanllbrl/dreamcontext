@@ -6,6 +6,8 @@ version: "1.0"
 
 # ffmpeg for short-form video
 
+**In a dreamcontext project the result lives in Studio**: register it, add each fix as a new version, and propose any paid generation there (`dreamcontext studio gen propose`: the owner's click on its cost card spends). Read the design skill's `studio.md` first.
+
 File jobs on a finished or half-finished video: change aspect ratio, compress, trim, join, audio,
 text and captions, logo/label overlays, variant batches. Goal: the agent does **not** rediscover ffmpeg;
 it runs the tested recipe scripts. Every rule here came from a broken output or hours lost.

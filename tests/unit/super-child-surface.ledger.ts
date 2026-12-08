@@ -112,6 +112,7 @@ export const TO_REFERENCE: readonly string[] = [
   "`dreamcontext present close",
   "whether this chat has one, and whose logins it holds,",
   "`app-install` takes a `repo` (`owner/nam",
+  "`studio` takes a studio asset's `id` (it",
   "`view`:",
   "`card` (default) or `full`; a breakdown",
   "it only reads.",

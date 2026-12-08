@@ -37,9 +37,15 @@ import {
 // `buildSegments`. Imported rather than re-typed: the rule has one home.
 import { LINK_DEF_RE } from '../../../lib/markdownBlocks';
 
-export type ChatActionKind = 'task' | 'knowledge' | 'core' | 'file' | 'board' | 'reveal' | 'ask' | 'url' | 'develop' | 'app-install';
+export type ChatActionKind = 'task' | 'knowledge' | 'core' | 'file' | 'board' | 'reveal' | 'ask' | 'url' | 'develop' | 'app-install' | 'studio';
 
-const ACTION_KINDS = new Set<string>(['task', 'knowledge', 'core', 'file', 'board', 'reveal', 'ask', 'url', 'develop', 'app-install']);
+const ACTION_KINDS = new Set<string>(['task', 'knowledge', 'core', 'file', 'board', 'reveal', 'ask', 'url', 'develop', 'app-install', 'studio']);
+
+/** Every app page a chat button can open, one list for every surface that forwards the click. */
+export type ChatOpenPage = 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps' | 'design';
+
+/** A Studio asset's slug, the Design page's own rule (designModel.ts `SLUG`). */
+export const STUDIO_ASSET_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 /** A GitHub `owner/name`, the only payload an `app-install` button carries (catalog.ts's rule). */
 export const APP_REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
@@ -47,7 +53,7 @@ export const APP_REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 export interface ChatAction {
   label: string;
   action: ChatActionKind;
-  /** dreamcontext slug — `task` / `knowledge` / `core` / `develop`. */
+  /** dreamcontext slug — `task` / `knowledge` / `core` / `develop`; a Studio asset's slug — `studio`. */
   id?: string;
   /** The PROJECT a `task` / `knowledge` / `core` page belongs to. Only the dreamcontext
    *  Assistant writes it (it speaks about every project); a project's own chat ignores it. */
@@ -259,6 +265,10 @@ export function toAction(raw: unknown): ChatAction | null {
     // hand-off — a malformed one would seed an agent with a brief pointing nowhere.
     case 'develop':
       return SAFE_SLUG_RE.test(id) ? { label, action: 'develop', id } : null;
+    // A Studio asset (an image or a video): the Design page opens on that asset, its newest
+    // version and its comments. The agent learns the slug from `studio list` or recall.
+    case 'studio':
+      return STUDIO_ASSET_RE.test(id) ? { label, action: 'studio', id } : null;
     case 'file': case 'board': case 'reveal':
       return path ? { label, action: action as ChatActionKind, path } : null;
     case 'ask':

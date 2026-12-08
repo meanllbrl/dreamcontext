@@ -10,10 +10,23 @@ export type BriefIntent = 'new' | 'add-existing';
 
 const SPEND_RULE = 'Never spend on a paid generation yourself: propose it with `dreamcontext studio gen propose` (the owner sees its cost card in Studio and presses Approve). Edit, do not regenerate: a fix of a part is an edit of that part.';
 
+/**
+ * Studio as every chat is told it (task studio-ajan-farkindalik, 2026-12-08): the one line the
+ * full chat briefing and a Super child's lean one both carry, so main Chat, the Super, its children,
+ * AI Team members, app windows and Codex or Antigravity chats read the same words. It only POINTS:
+ * the rules themselves live in the design skill's `studio.md`. Probes before it: asked for an image,
+ * a video or "last week's blue terminal video", 3 of 3 agents never reached Studio.
+ */
+export const STUDIO_CHAT_LINE = '- **Studio** — every image and video here is made, found (`media find`) and versioned in Studio, never a loose file: read the design skill\'s `studio.md` first. A paid generation only as `studio gen propose` (his click spends). Open one with a `studio` button (`id`: the asset slug).';
+
 /** The pointer an asset's comment list carries (C2): its kind's skills and how a fix lands. */
-export function studioPointer(contextRoot: string, kind: 'image' | 'video', slug: string): string {
+export function studioPointer(contextRoot: string, kind: 'image' | 'video', slug: string, opts: { project?: boolean } = {}): string {
   const skills = studioSkills(contextRoot, kind).join(', ');
-  const how = kind === 'video'
+  // A video imported with no Remotion project cannot render (`studio render` refuses it): the
+  // scratch-vault run of task studio-ajan-farkindalik told the agent to fix code that was not there.
+  const how = kind === 'video' && opts.project === false
+    ? `This video has no Remotion project: make the fix on the newest render with ffmpeg (the video-ffmpeg skill), then \`dreamcontext studio version add ${slug} <file>\`; if its project turns up, register it with \`dreamcontext studio set ${slug} --repo <repo|~remotion> --dir <folder> --composition <id>\` and fix it there instead. Reply "Fixed in rN: ..." to each comment.`
+    : kind === 'video'
     ? `Fix a video in its Remotion code; check one frame with \`npx remotion still\`; then \`dreamcontext studio render ${slug}\` (one render at the end). Reply "Fixed in rN: ..." to each comment.`
     : `Fix an image by proposing an edit of the region: \`dreamcontext studio gen propose ${slug} --comment <id>\` (the region crop goes as a reference, the comment as the instruction). Reply "Proposed vN ($x): approve the card".`;
   return `Studio ${kind} ${slug}: read the skills ${skills} first. ${how} ${SPEND_RULE}`;
