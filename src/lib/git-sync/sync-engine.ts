@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { readSetupConfig, readBrainLocal, writeBrainLocal, type SetupConfig } from '../setup-config.js';
 import * as git from './git.js';
 import { APP_DATA_HELD_NOTE, APP_DATA_PULL_NOTE, appDataInPushRange, appsExcludeSpec, dropStagedAppData, incomingAppData, underApps } from '../apps/data-stage.js';
@@ -16,7 +16,8 @@ import { parkSessionFiles, restoreLeftoverSessionPark, restoreSessionPark, settl
 import { GitSyncError } from './git.js';
 import { scrubStagedFiles, scrubCommitRange, summarizeScrub, type ScrubHit } from './scrub.js';
 import { resolveConflicts } from './semantic-merge.js';
-import { writeConflictReport, readConflictReport, clearConflictReport } from './conflict-report.js';
+import { commandsDir, syncPatternShims } from '../patterns.js';
+import { writeConflictReport, readConflictReport, clearConflictReport, setReportCodeConflicts } from './conflict-report.js';
 import { autoMergeable, hasConflictMarkers, keepBothMarkedSides, mergeProse, validMarkdown } from './auto-merge.js';
 import { exchangeBoards, type BoardExchangeResult } from './board-exchange.js';
 import {
@@ -273,11 +274,18 @@ export interface SyncEngineDeps {
   underSleepStateLock: typeof underSleepStateLock;
   /** An unattended sync's merge of one prose file both sides changed (model, else line union). */
   mergeProse: typeof mergeProse;
+  /** Regenerate the files sync derives from brain sources (pattern shims); returns the absolute
+   *  paths it wrote or removed. */
+  regenerateDerived: (projectRoot: string, contextRoot: string) => string[];
 }
 
 const defaultDeps: SyncEngineDeps = {
   git,
   resolveConflicts,
+  regenerateDerived: (projectRoot, contextRoot) => {
+    const r = syncPatternShims(projectRoot, contextRoot);
+    return [...r.written, ...r.removed].map((name) => join(commandsDir(projectRoot), name));
+  },
   scrubStagedFiles,
   scrubCommitRange,
   resolveBrainSyncToken,
@@ -711,26 +719,41 @@ async function guardedSync(ctx: Ctx, opts: SyncOptions): Promise<SyncResult> {
         note: 'Finish your in-progress git merge first, then run sync again.',
       };
     }
-    // A full-repo CODE conflict left in the tree for the human — never an agent job.
+    // A full-repo CODE conflict left in the tree for the human — never an agent job. An older
+    // version left generated files there too (a pattern's command shim): those are settled first,
+    // so a merge stuck only on them finishes by itself instead of stopping at the same place again.
     if (report.codeConflicts && report.codeConflicts.length > 0) {
-      return {
-        action: 'code-conflict',
-        scrub: EMPTY_SCRUB,
-        conflicts: report.codeConflicts,
-        codeConflicts: report.codeConflicts,
-        report: 'state/.brain-merge/report.json',
-        note: codeConflictNote(report.codeConflicts),
-      };
+      const still = settleDerivedInOpenMerge(ctx, report.codeConflicts);
+      if (still.length > 0) {
+        return {
+          action: 'code-conflict',
+          scrub: EMPTY_SCRUB,
+          conflicts: still,
+          codeConflicts: still,
+          report: 'state/.brain-merge/report.json',
+          note: codeConflictNote(still),
+        };
+      }
+      // Only generated files held it: with no prose left either, the merge is committed now.
+      if (d.git.listConflictedFiles(gitCwd).length === 0) {
+        const done = await autoResolveOpenMerge(ctx, opts.mode === 'pull-only' && !ctx.foreground, { fresh: true });
+        if (!done.ok) return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: done.note };
+        if (done.result) return done.result;
+        ctx.autoNote = done.note;
+      }
     }
     // Nobody can run /dream-sync now: finish the merge an earlier sync left open (an old
     // post-sleep sync did, unwatched), then sync as usual. Left as found when it cannot be.
-    if (!ctx.autoResolve) {
-      return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: 'A team merge is awaiting resolution — run /dream-sync to reconcile.' };
+    // (Already committed above when only generated files held it.)
+    if (d.git.hasMergeHead(gitCwd)) {
+      if (!ctx.autoResolve) {
+        return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: 'A team merge is awaiting resolution — run /dream-sync to reconcile.' };
+      }
+      const auto = await autoResolveOpenMerge(ctx, opts.mode === 'pull-only' && !ctx.foreground);
+      if (!auto.ok) return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: auto.note };
+      if (auto.result) return auto.result;
+      ctx.autoNote = auto.note;
     }
-    const auto = await autoResolveOpenMerge(ctx, opts.mode === 'pull-only' && !ctx.foreground);
-    if (!auto.ok) return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: auto.note };
-    if (auto.result) return auto.result;
-    ctx.autoNote = auto.note;
   } else if (pending && !hasMerge && !opts.resume) {
     if (!ctx.autoResolve) {
       return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: 'A team merge is awaiting resolution — run /dream-sync to reconcile.' };
@@ -809,6 +832,7 @@ interface MergeAndMaybeDeferOpts {
  */
 function scrubAndCommitMerge(ctx: Ctx, effectiveStrict: boolean, message: string): SyncResult | null {
   const { d, gitCwd } = ctx;
+  if (d.git.hasMergeHead(gitCwd)) regenerateDerivedFiles(ctx);
   const hits = d.scrubStagedFiles(gitCwd);
   const scrub = summarizeScrub(hits);
   const strict = effectiveStrict || ctx.strict;
@@ -822,6 +846,26 @@ function scrubAndCommitMerge(ctx: Ctx, effectiveStrict: boolean, message: string
   }
   d.git.commit(gitCwd, message, authorFor(ctx));
   return null;
+}
+
+/**
+ * A merge about to be committed: the files dreamcontext generates from brain sources (pattern
+ * shims under `.claude/commands/`) are rewritten from the MERGED sources and staged, so a side
+ * the resolver took for a `derived` conflict (or a pattern both teammates changed) never lands
+ * out of step with its source. full-repo only (in-tree mode syncs `_dream_context/` alone).
+ * Never throws: a shim it cannot write is regenerated at the next session start.
+ */
+function regenerateDerivedFiles(ctx: Ctx): void {
+  if (ctx.mode !== 'full-repo') return;
+  try {
+    for (const abs of ctx.d.regenerateDerived(ctx.projectRoot, ctx.contextRoot)) {
+      const rel = relative(ctx.gitCwd, abs).replace(/\\/g, '/');
+      if (rel.startsWith('..') || isAbsolute(rel)) continue;
+      try { ctx.d.git.addPath(ctx.gitCwd, rel); } catch { /* an untracked shim removed: nothing to stage */ }
+    }
+  } catch {
+    // Left as merged; the session-start shim sync settles it.
+  }
 }
 
 /**
@@ -917,7 +961,31 @@ async function mergeResolving(ctx: Ctx, opts: MergeAndMaybeDeferOpts): Promise<M
   return { result: { ...out.result, note: auto.note }, needsTaskSync: out.needsTaskSync };
 }
 
-type AutoResolveOutcome = { ok: true; result: SyncResult | null; note?: string } | { ok: false; note: string };
+/**
+ * An open merge whose report lists code conflicts (a foreground sync of an older version left it):
+ * the ones that are generated files (`derived`) take a side now and leave the report. Returns the
+ * code conflicts still the owner's. A report whose files are no longer unmerged (settled by hand,
+ * merge not yet committed) is returned as it was.
+ */
+function settleDerivedInOpenMerge(ctx: Ctx, codePaths: string[]): string[] {
+  const { d, gitCwd, contextRoot } = ctx;
+  if (ctx.mode !== 'full-repo') return codePaths;
+  try {
+    const unmerged = new Set(d.git.listConflictedFiles(gitCwd));
+    const open = codePaths.filter((p) => unmerged.has(p));
+    if (open.length === 0) return codePaths;
+    const res = d.resolveConflicts(gitCwd, open, { fullRepo: true, contextRoot });
+    if (!res.derived || res.derived.length === 0) return codePaths;
+    const settled = new Set(res.derived);
+    const still = codePaths.filter((p) => !settled.has(p));
+    setReportCodeConflicts(contextRoot, still);
+    return still;
+  } catch {
+    return codePaths;
+  }
+}
+
+type AutoResolveOutcome ={ ok: true; result: SyncResult | null; note?: string } | { ok: false; note: string };
 
 /**
  * An open merge an attended sync left is somebody's live /dream-sync (or hand) work for this long;
@@ -1394,6 +1462,7 @@ async function pushOnlySync(ctx: Ctx): Promise<SyncResult> {
 
 async function continueMerge(ctx: Ctx): Promise<SyncResult> {
   const { d, gitCwd, contextRoot, projectRoot } = ctx;
+  regenerateDerivedFiles(ctx);
   stageForSync(ctx);
   const hits = d.scrubStagedFiles(gitCwd);
   const scrub = summarizeScrub(hits);

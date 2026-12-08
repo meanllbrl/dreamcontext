@@ -13,6 +13,7 @@ import { TASKS_MAP_REL } from '../task-backend/paths.js';
 import { PEOPLE_JSON_REL, PEOPLE_SCHEMA_VERSION } from '../people-store.js';
 import { inspectJsonArray } from '../json-file.js';
 import { addPath, readOursTheirsBase, takeSide, unmergedStages } from './git.js';
+import { isPatternShim } from '../patterns.js';
 import { loadStatuses } from '../overrides.js';
 import { DEFAULT_STATUSES, pickMergedStatus, type StatusDef } from '../task-status.js';
 import { parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
@@ -91,6 +92,13 @@ export type MergeClass =
    * conflict store, the path `conflict`. A modify/delete keeps the side that was not deleted.
    */
   | 'app-data'
+  /**
+   * full-repo only: a file dreamcontext GENERATES outside `_dream_context/` (a pattern's
+   * `.claude/commands/pattern-*.md` shim). Never a person's work, so never the owner's to settle: one side is taken (theirs, or the side that
+   * was not deleted) and the merge commit regenerates it from the merged source
+   * (`regenerateDerived`). Hand-written commands carry no marker and stay `code`.
+   */
+  | 'derived'
   /**
    * full-repo only: a real project/code file (anything NOT under `_dream_context/`).
    * NEVER semantically merged and NEVER deferred to the prose agent — a code
@@ -800,6 +808,8 @@ export interface MergeResult {
    * buried; pull `overrides/task.md` to learn it). Absent/empty when nothing to say.
    */
   notes?: string[];
+  /** full-repo: generated files (class `derived`) settled by taking a side; also in `resolved`. */
+  derived?: string[];
 }
 
 export interface ResolveConflictsOptions {
@@ -843,6 +853,26 @@ export function resolveAppDataConflict(cwd: string, relPath: string): 'theirs' |
   const side = stages.includes(3) ? 'theirs' : 'ours';
   takeSide(cwd, relPath, side);
   return side;
+}
+
+/**
+ * True for a conflicted full-repo path dreamcontext generates (class `derived`): a pattern shim
+ * under `.claude/commands/`, every side that exists carrying the shim marker. Installed skill,
+ * agent and settings copies are NOT derived: a person may have tuned them (a guarded skill, an
+ * edited agent, settings.json), so they stay `code` for the owner.
+ */
+export function isDerivedPath(cwd: string, relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, '/');
+  if (!/^\.claude\/commands\/[^/]+\.md$/.test(norm)) return false;
+  const { ours, theirs } = readOursTheirsBase(cwd, norm);
+  const present = [ours, theirs].filter((t) => t !== '');
+  return present.length > 0 && present.every((t) => isPatternShim(t));
+}
+
+/** Take one side of a derived file: theirs, or the side that was not deleted. THROWS. */
+function resolveDerivedConflict(cwd: string, relPath: string): void {
+  const stages = unmergedStages(cwd, relPath);
+  takeSide(cwd, relPath, stages.includes(3) ? 'theirs' : 'ours');
 }
 
 /** True for a conflicted path that is a real project/code file in full-repo mode (not a brain file). */
@@ -907,6 +937,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
   const deferredToAgent: { path: string; class: MergeClass }[] = [];
   const deferredToHuman: { path: string; class: MergeClass }[] = [];
   const notes: string[] = [];
+  const derived: string[] = [];
   let statuses: readonly StatusDef[] | undefined;
   const statusSet = (): readonly StatusDef[] => {
     if (!statuses) statuses = opts.contextRoot ? loadStatuses(opts.contextRoot) : DEFAULT_STATUSES;
@@ -928,6 +959,18 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         deferredToHuman.push({ path: relPath, class: 'app-data' });
       }
       continue;
+    }
+    // A file dreamcontext generates is nobody's work: one side now, regenerated from the merged
+    // source before the merge commit. Only what is left after it is real code for the human.
+    if (isCodePath(relPath, opts) && isDerivedPath(cwd, relPath)) {
+      try {
+        resolveDerivedConflict(cwd, relPath);
+        resolved.push(relPath);
+        derived.push(relPath);
+        continue;
+      } catch {
+        // git could not take a side: the human, like code.
+      }
     }
     // A real code file in full-repo mode never touches the semantic merge — it
     // stays exactly as git left it (native conflict markers) for the human.
@@ -1098,5 +1141,8 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
     }
   }
 
-  return { resolved, deferredToAgent, deferredToHuman, notes };
+  if (derived.length > 0) {
+    notes.push(`Took one side of ${derived.length} generated file${derived.length === 1 ? '' : 's'} (${derived.slice(0, 3).join(', ')}${derived.length > 3 ? ` +${derived.length - 3}` : ''}); regenerated from the merged source.`);
+  }
+  return { resolved, deferredToAgent, deferredToHuman, notes, ...(derived.length > 0 ? { derived } : {}) };
 }
