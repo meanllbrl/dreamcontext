@@ -6520,7 +6520,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       const known = windowChrome.deviceChats.members?.find((e) => e.vault === vault)?.members.find((m) => m.slug === slug)?.session;
       const early = known ? showMirror(known) : null;
       // Never judged while its wake runs: the "taken back" sweep leaves it alone until then.
-      if (known) wakingMirrorsRef.current.add(known);
+      // And ON SCREEN now (owner 2026-12-08, "ai team hala yüklenemiyor"): the mirror is the shown
+      // chat from the tap, with the history its resume reads at once. Before, `phoneMirror` was set
+      // only after the wake, so the read-only stage covered it for the whole wake (8 s and more for
+      // a sleeping member) and read the same transcript a second time.
+      if (known) {
+        wakingMirrorsRef.current.add(known);
+        setPhoneMirror({ slug, session: known, at: Date.now() });
+      }
       let plan: Awaited<ReturnType<typeof phoneMemberOpen>>;
       try {
         plan = await phoneMemberOpen(scopedApi, slug, undefined, { wanted: () => seq === openMemberSeq.current && activeSuperIdRef.current === sid });
@@ -6532,7 +6539,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // words he parked in it during the wake, its pins and drafts all stay.
       const dropEarly = () => { if (known && early?.opened) dropMemberMirrorTab(known); };
       // Refused (off, waiting for its approval card, gone): as before, the stage says why.
-      if (plan.kind === 'refused') { dropEarly(); setMemberRefusal({ slug, refusal: plan.refusal }); return; }
+      if (plan.kind === 'refused') {
+        dropEarly();
+        setPhoneMirror((cur) => (cur?.slug === slug ? null : cur));
+        setMemberRefusal({ slug, refusal: plan.refusal });
+        return;
+      }
       if (plan.session !== known) { dropEarly(); showMirror(plan.session); }
       else {
         // Woken: the same tab joins now, not on its reconnect backoff. One the Mac turned away
@@ -7109,7 +7121,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const check = () => {
       const meta = sessionListRef.current.find((m) => m.claudeId === phoneMirror.session);
       const live = meta ? sessions.current.get(meta.id) : undefined;
-      const verdict = memberMirrorVerdict(live?.status, Date.now() - phoneMirror.at);
+      const verdict = memberMirrorVerdict(live?.status, Date.now() - phoneMirror.at, wakingMirrorsRef.current.has(phoneMirror.session));
       if (verdict === 'wait') return false;
       if (verdict === 'fall-back') {
         if (meta) dropMemberMirrorTab(phoneMirror.session); else memberMirrorsRef.current.delete(phoneMirror.session);

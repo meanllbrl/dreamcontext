@@ -38,7 +38,8 @@ const SCRATCH = join(realpathSync(tmpdir()), 'dreamcontext-verify-phone-chat-one
 const HOME = join(SCRATCH, 'home');
 const PROJ = join(SCRATCH, 'proj');
 const SHOTS = process.argv[2] ? resolve(process.argv[2]) : join(REPO, 'tmp', 'verify-phone-chat-one-row');
-const CLI = join(REPO, 'dist', 'index.js');
+// DC_VERIFY_CLI: another build (an installed one) for a before/after timing on the same steps.
+const CLI = process.env.DC_VERIFY_CLI ? resolve(process.env.DC_VERIFY_CLI) : join(REPO, 'dist', 'index.js');
 const MEMBER = 'rota';
 const START_MS = 6000;
 const HISTORY_TURNS = 150;
@@ -266,12 +267,19 @@ try {
   await memberRow().first().click();
   const shown = await until(async () => (await paneText()).includes(`Geçmiş mesaj ${HISTORY_TURNS}`), 40000, 25);
   timings.tapToHistoryMs = shown ? Date.now() - t0 : null;
+  // Which view drew it: the member's own chat (the mirror, writable) or the read-only stage over it.
+  timings.historyShownIn = (await phone.locator('[data-testid="phone-member-stage"]:visible').count()) > 0 ? 'read-only stage' : 'member chat';
+  // The member's own chat on screen: its history, its composer, no read-only stage over it (owner 2026-12-08).
+  const chatUp = await until(async () => (await phone.locator('[data-testid="phone-member-stage"]:visible').count()) === 0
+    && (await composerUp()) && (await paneText()).includes(`Geçmiş mesaj ${HISTORY_TURNS}`), 40000, 25);
+  timings.tapToMemberChatMs = chatUp ? Date.now() - t0 : null;
   await phone.screenshot({ path: join(SHOTS, 'member-history-dark.png') });
   await until(() => seen.some((n) => n.what === 'wake'), 40000);
   const wake = seen.find((n) => n.what === 'wake');
   const hist = seen.find((n) => n.what === 'history');
   timings.tapToWakeAnswerMs = wake ? wake.at - t0 : null;
   timings.historyRequest = hist ? { bytes: hist.bytes, ms: Math.round(hist.timing.responseEnd), status: hist.status } : null;
+  timings.historyReadsUntilWake = seen.filter((n) => n.what === 'history' && (!wake || n.at <= wake.at)).length;
   // The order before the fix: the history was asked for only once the wake had answered.
   timings.beforeFixTapToHistoryMs = wake && hist ? (wake.at - t0) + Math.round(hist.timing.responseEnd) : null;
   report.check(`the history is on screen ${timings.tapToHistoryMs ?? '>40000'} ms after the tap`, shown, (await paneText()).slice(0, 200));

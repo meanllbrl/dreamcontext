@@ -79,8 +79,13 @@ describe('a member\'s chat opens at once', () => {
     expect(shown).toBeLessThan(open.indexOf('await phoneMemberOpen('));
     expect(open.indexOf('setPhoneMirror({ slug, session: plan.session, at: Date.now() })')).toBeGreaterThan(open.indexOf('await phoneMemberOpen('));
   });
+  it('the known conversation is the SHOWN chat from the tap, not hidden behind the read-only stage until the wake', () => {
+    const onScreen = open.indexOf('setPhoneMirror({ slug, session: known, at: Date.now() });');
+    expect(onScreen).toBeGreaterThan(open.indexOf('wakingMirrorsRef.current.add(known);'));
+    expect(onScreen).toBeLessThan(open.indexOf('await phoneMemberOpen('));
+  });
   it('a refusal or another conversation drops only the early TAB; the same one reattaches', () => {
-    expect(open).toContain("if (plan.kind === 'refused') { dropEarly(); setMemberRefusal({ slug, refusal: plan.refusal }); return; }");
+    expect(open).toMatch(/if \(plan\.kind === 'refused'\) \{\s*dropEarly\(\);\s*setPhoneMirror\(\(cur\) => \(cur\?\.slug === slug \? null : cur\)\);\s*setMemberRefusal\(\{ slug, refusal: plan\.refusal \}\);\s*return;\s*\}/);
     expect(open).toContain('if (plan.session !== known) { dropEarly(); showMirror(plan.session); }');
     expect(open).toContain("else if (s.kind === 'chat' && s.status !== 'open') (s as ChatSession).reconnectSoon();");
     // A closed one (turned away while it slept) never reconnects: its tab alone goes, and a fresh

@@ -498,7 +498,7 @@ describe('the phone opens a member (super-members.mjs step i)', () => {
     // Its first attach is judged once the wake answered (owner 2026-12-07: shown at once, phone-chat-one-row).
     expect(open).toContain('setPhoneMirror({ slug, session: plan.session, at: Date.now() });');
     // A refused or not-running member keeps no tab: one opened early on its known conversation goes, its line instead.
-    expect(open).toContain("if (plan.kind === 'refused') { dropEarly(); setMemberRefusal({ slug, refusal: plan.refusal }); return; }");
+    expect(open).toMatch(/if \(plan\.kind === 'refused'\) \{\s*dropEarly\(\);\s*setPhoneMirror\(\(cur\) => \(cur\?\.slug === slug \? null : cur\)\);\s*setMemberRefusal\(\{ slug, refusal: plan\.refusal \}\);\s*return;\s*\}/);
   });
   it('the "taken back" cleanup spares a member mirror the phone opened (live-chats lists no member Super row)', () => {
     const clean = surface.slice(surface.indexOf('A Super mirror the Mac\'s read no longer names'), surface.indexOf('The member mirror\'s first attach'));
@@ -512,8 +512,12 @@ describe('the phone opens a member (super-members.mjs step i)', () => {
     expect(memberMirrorVerdict('connecting', 1000)).toBe('wait');
     expect(memberMirrorVerdict(undefined, 1000)).toBe('wait');
     expect(memberMirrorVerdict('connecting', PHONE_MIRROR_WAIT_MS)).toBe('fall-back');
+    // While the Mac wakes the member its mirror is on screen and never judged (owner 2026-12-08).
+    expect(memberMirrorVerdict('closed', 100, true)).toBe('wait');
+    expect(memberMirrorVerdict('connecting', PHONE_MIRROR_WAIT_MS * 3, true)).toBe('wait');
+    expect(memberMirrorVerdict('open', 0, true)).toBe('keep');
     const watch = surface.slice(surface.indexOf('The member mirror\'s first attach'), surface.indexOf('}, [phoneMirror, closeSessionById]);'));
-    expect(watch).toMatch(/const verdict = memberMirrorVerdict\(live\?\.status, Date\.now\(\) - phoneMirror\.at\);/);
+    expect(watch).toMatch(/const verdict = memberMirrorVerdict\(live\?\.status, Date\.now\(\) - phoneMirror\.at, wakingMirrorsRef\.current\.has\(phoneMirror\.session\)\);/);
     // Its tab only: the member's conversation (parked words, pins, drafts) stays (phone-chat-one-row).
     expect(watch).toMatch(/if \(verdict === 'fall-back'\) \{\s*if \(meta\) dropMemberMirrorTab\(phoneMirror\.session\); else memberMirrorsRef\.current\.delete\(phoneMirror\.session\);\s*setPhoneMirror/);
   });
