@@ -379,10 +379,13 @@ export const PHONE_MIRROR_WAIT_MS = 8_000;
 /**
  * A member's mirror tab on the phone, at its first attach: `keep` once its socket is open (the Mac
  * took it: the member's Super is live), `fall-back` when the Mac refused it (closed) or it has not
- * opened in time (the read-only view takes over), else `wait`. Pure.
+ * opened in time (the read-only view takes over), else `wait`. While the Mac still wakes the member
+ * (`waking`) its mirror is never judged: it is on screen with its history from the tap, and a socket
+ * the sleeping member turned away is not a refusal yet (owner 2026-12-08). Pure.
  */
-export function memberMirrorVerdict(status: 'connecting' | 'open' | 'closed' | string | undefined, waitedMs: number): 'keep' | 'fall-back' | 'wait' {
+export function memberMirrorVerdict(status: 'connecting' | 'open' | 'closed' | string | undefined, waitedMs: number, waking = false): 'keep' | 'fall-back' | 'wait' {
   if (status === 'open') return 'keep';
+  if (waking) return 'wait';
   if (status === 'closed') return 'fall-back';
   return waitedMs >= PHONE_MIRROR_WAIT_MS ? 'fall-back' : 'wait';
 }
