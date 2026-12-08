@@ -52,9 +52,37 @@ export interface BoardComment {
   oy?: number;
   /** The device size a prototype comment was left at (the Design tab draws only that size's pins). */
   size?: CommentSize;
+  /**
+   * Studio assets only (C2 studio): a region box from (x, y) in the asset's own pixels, the second
+   * of a video it was left at (ms), the version it was left on, and the layer it is about (P3).
+   */
+  w?: number;
+  h?: number;
+  t?: number;
+  version?: number;
+  layer?: string;
   text: string;
   resolvedAt?: string;
   replies: CommentReply[];
+}
+
+/** The Studio fields of a comment (C2 studio): every one optional, each checked on read and write. */
+export type CommentPlace = Pick<BoardComment, 'w' | 'h' | 't' | 'version' | 'layer'>;
+const LAYER_RE = /^[a-z0-9_-]{1,64}$/;
+/** A day: no video is longer; a `t` past it is not a second of one. */
+const T_MAX_MS = 24 * 3600 * 1000;
+
+/** The Studio fields of `raw`, each kept only when valid (a size > 0, 0 ≤ t ≤ 24 h, version ≥ 1). */
+export function readPlace(raw: Record<string, unknown>): CommentPlace {
+  const out: CommentPlace = {};
+  const pos = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= COORD_MAX ? v : null;
+  const w = pos(raw.w);
+  const h = pos(raw.h);
+  if (w !== null && h !== null) { out.w = w; out.h = h; }
+  if (typeof raw.t === 'number' && Number.isFinite(raw.t) && raw.t >= 0 && raw.t <= T_MAX_MS) out.t = Math.round(raw.t);
+  if (typeof raw.version === 'number' && Number.isInteger(raw.version) && raw.version >= 1 && raw.version <= 1e6) out.version = raw.version;
+  if (typeof raw.layer === 'string' && LAYER_RE.test(raw.layer)) out.layer = raw.layer;
+  return out;
 }
 
 export const COMMENT_SIZES = ['phone', 'tablet', 'desktop'] as const;
@@ -115,6 +143,7 @@ function readComment(raw: unknown): BoardComment | null {
   }
   const size = readSize(r.size);
   if (size) out.size = size;
+  Object.assign(out, readPlace(r));
   const resolved = isoOr(r.resolvedAt, null);
   if (resolved) out.resolvedAt = resolved;
   const seen = new Set<string>();
@@ -267,6 +296,12 @@ export interface AddCommentInput {
   oy?: unknown;
   /** phone | tablet | desktop: a prototype comment's size; anything else is dropped. */
   size?: unknown;
+  /** Studio assets only (C2 studio): region size, video second (ms), version, layer. */
+  w?: unknown;
+  h?: unknown;
+  t?: unknown;
+  version?: unknown;
+  layer?: unknown;
   author: string;
   by: CommentBy;
   /** Where the global `.secrets.json` is looked for (tests point it away from the real one). */
@@ -283,6 +318,33 @@ function outward<T extends { text: unknown; author: string; by: CommentBy; home?
   const home = input.home ?? homedir();
   const text = typeof input.text === 'string' ? agentText(root, input.text, home) : input.text;
   return { ...input, text, author: agentText(root, input.author, home) };
+}
+
+/**
+ * The Studio fields of a new comment (C2 studio). Accepted only on a Studio asset board, `t` only
+ * on a video; the point and the box are kept inside the asset's own size when it is known.
+ */
+function studioPlace(root: string, slug: string, input: AddCommentInput, x: number, y: number): { x: number; y: number; fields: CommentPlace } {
+  const fields = readPlace(input as unknown as Record<string, unknown>);
+  const asked = ['w', 'h', 't', 'version', 'layer'].some((k) => (input as unknown as Record<string, unknown>)[k] !== undefined && (input as unknown as Record<string, unknown>)[k] !== null);
+  if (!asked) return { x, y, fields: {} };
+  let fm: Record<string, unknown> = {};
+  try { fm = readWhiteboard(root, slug).board.frontmatter; } catch { /* checked below */ }
+  const studio = fm['design-role'] === 'asset' && fm.studio && typeof fm.studio === 'object' ? fm.studio as Record<string, unknown> : null;
+  if (!studio) throw new WhiteboardValidationError('a region, a second, a version or a layer is only for a Studio image or video');
+  if (fields.t !== undefined && studio.kind !== 'video') throw new WhiteboardValidationError('a second (t) is only for a video');
+  const size = Array.isArray(studio.size) && studio.size.length === 2 && studio.size.every((n) => typeof n === 'number' && n > 0) ? studio.size as [number, number] : null;
+  let px = Math.max(0, x);
+  let py = Math.max(0, y);
+  if (size) {
+    px = Math.min(px, size[0]);
+    py = Math.min(py, size[1]);
+    if (fields.w !== undefined && fields.h !== undefined) {
+      fields.w = Math.max(1, Math.min(fields.w, size[0] - px));
+      fields.h = Math.max(1, Math.min(fields.h, size[1] - py));
+    }
+  }
+  return { x: px, y: py, fields };
 }
 
 /**
@@ -307,6 +369,9 @@ export async function addComment(root: string, slug: string, raw: AddCommentInpu
     anchor = { elementId: input.elementId, ox: num(input.ox) ?? x - ex, oy: num(input.oy) ?? y - ey };
   }
   if (x === null || y === null) throw new WhiteboardValidationError('a comment needs a place: x and y, or an elementId');
+  const place = studioPlace(root, slug, input, x, y);
+  x = place.x;
+  y = place.y;
   const comment: BoardComment = {
     id: newCommentId(),
     author: cleanAuthor(input.author),
@@ -316,6 +381,7 @@ export async function addComment(root: string, slug: string, raw: AddCommentInpu
     y,
     ...anchor,
     ...(readSize(input.size) ? { size: readSize(input.size)! } : {}),
+    ...place.fields,
     text,
     replies: [],
   };
@@ -412,6 +478,10 @@ function mergeOne(b: BoardComment | undefined, o: BoardComment, t: BoardComment)
     text: pick(b?.text, o.text, t.text),
     replies,
   };
+  // The prototype size and the Studio place (C2 studio) take the side that changed them.
+  const placeOf = (c: BoardComment | undefined) => (c ? { size: c.size, w: c.w, h: c.h, t: c.t, version: c.version, layer: c.layer } : null);
+  const place = pick(placeOf(b), placeOf(o), placeOf(t));
+  if (place) for (const [k, v] of Object.entries(place)) if (v !== undefined) (merged as unknown as Record<string, unknown>)[k] = v;
   const anchorOf = (c: BoardComment | undefined) => (c?.elementId ? { elementId: c.elementId, ox: c.ox ?? 0, oy: c.oy ?? 0 } : null);
   const anchor = pick(anchorOf(b), anchorOf(o), anchorOf(t));
   if (anchor) Object.assign(merged, anchor);

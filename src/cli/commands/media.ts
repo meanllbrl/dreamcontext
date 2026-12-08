@@ -21,7 +21,7 @@ import chalk from 'chalk';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { addAndCaption, captionAllowed, captionRecord } from '../../lib/media/caption.js';
 import { ingestSessions, type IngestSession } from '../../lib/media/ingest.js';
-import { mediaSearch, pictureLines, statusLabel } from '../../lib/media/recall.js';
+import { assetAddress, mediaSearch, pictureLines, statusLabel } from '../../lib/media/recall.js';
 import { listRecords, markCurrent, picturePathOf, readRecord, recordRelPath, resolveRecord, uncaptioned } from '../../lib/media/store.js';
 import { readSleepState, resolveRecallMode } from './sleep.js';
 
@@ -94,16 +94,40 @@ export function registerMediaCommand(program: Command): void {
     .command('find')
     .argument('<query...>', 'What the picture shows')
     .option('-t, --top <n>', 'Number of pictures', '5')
+    .option('--kind <kind>', 'Only Studio assets of this kind: image | video | screen')
+    .option('--since <date>', 'Only pictures recorded on or after this date (YYYY-MM-DD)')
     .option('--json', 'Emit JSON')
-    .description('Pictures by meaning, the current one of each subject first')
-    .action((q: string[], opts: { top?: string; json?: boolean }) => {
+    .description('Pictures by meaning, the current one of each subject first; Studio assets print their address (studio:<slug> rN)')
+    .action(async (q: string[], opts: { top?: string; kind?: string; since?: string; json?: boolean }) => {
       const root = ensureContextRoot();
-      const hits = mediaSearch(root, q.join(' '), { topK: Math.max(1, Number.parseInt(opts.top ?? '5', 10) || 5), intent: true });
-      if (opts.json) {
-        console.log(JSON.stringify(hits.map((h) => ({ id: h.record.id, path: h.display, status: h.record.status, label: statusLabel(h), current: h.current?.display, subjects: h.record.subjects, caption: h.record.caption })), null, 2));
+      const query = q.join(' ');
+      const top = Math.max(1, Number.parseInt(opts.top ?? '5', 10) || 5);
+      const kind = opts.kind;
+      if (kind !== undefined && kind !== 'image' && kind !== 'video' && kind !== 'screen') { console.error('--kind is image, video or screen'); process.exitCode = 1; return; }
+      const sinceMs = opts.since ? Date.parse(opts.since) : NaN;
+      if (opts.since && !Number.isFinite(sinceMs)) { console.error('--since is a date, e.g. 2026-12-01'); process.exitCode = 1; return; }
+      if (kind === 'screen') {
+        // Design screens are listed by name and date, never described (plan studio-video C6).
+        const { libraryState } = await import('../../lib/studio/state.js');
+        const items = libraryState(root, { q: query, kind: 'screen' }).groups.flatMap((g) => g.items)
+          .filter((i) => !opts.since || Date.parse(i.when) >= sinceMs).slice(0, top);
+        if (opts.json) { console.log(JSON.stringify(items.map((i) => ({ kind: 'screen', flow: i.screen?.flow, screen: i.screen?.key, title: i.title, when: i.when })), null, 2)); return; }
+        if (items.length === 0) { console.log(`No screen for "${query}".`); return; }
+        for (const i of items) console.log(`  screen ${i.screen?.flow}/${i.screen?.key}  ${i.title}`);
         return;
       }
-      if (hits.length === 0) { console.log(`No picture for "${q.join(' ')}".`); return; }
+      let records = listRecords(root);
+      if (kind) records = records.filter((r) => r.asset?.kind === kind);
+      if (opts.since) records = records.filter((r) => Date.parse(r.taken) >= sinceMs);
+      const hits = records.length ? mediaSearch(root, query, { topK: top, intent: true, records }) : [];
+      if (opts.json) {
+        console.log(JSON.stringify(hits.map((h) => ({
+          id: h.record.id, path: h.display, status: h.record.status, label: statusLabel(h), current: h.current?.display, subjects: h.record.subjects, caption: h.record.caption,
+          ...(h.record.asset ? { asset: h.record.asset, address: assetAddress(h.record.asset) } : {}),
+        })), null, 2));
+        return;
+      }
+      if (hits.length === 0) { console.log(`No picture for "${query}".`); return; }
       for (const h of hits) console.log(pictureLines(h).join('\n'));
     });
 

@@ -66,6 +66,7 @@ const VOICE = 'laptop-only: this Mac\'s microphone, speaker and voice setup';
 const DESKTOP = 'laptop-only: acts on the Mac\'s desktop (Finder, Terminal, Downloads, macOS banners, file grants)';
 const BRAIN_WRITE = 'laptop-only: brain sync writes (git remote, fetch, sync) run from the laptop';
 const ONBOARDING = 'laptop-only: first-run setup of this Mac';
+const STUDIO_MAC = 'laptop-only: Studio renders, generations (spend), layer writes and briefs run from the owner\'s own click on the Mac (S2, S3)';
 const LIVE_LINK = 'laptop-only: live links (a public link to one app or board) are opened, listed and closed on the laptop';
 
 // ─── Allow reasons ──────────────────────────────────────────────────────────
@@ -745,6 +746,20 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/design/themes': allow(READ),
   'POST /api/design/system': allow(PROJECT_WRITE),
   'POST /api/design/flows': allow(PROJECT_WRITE),
+  // Studio (plan studio-video decision 18): the phone browses, watches and comments; render,
+  // layers, briefs and every generation step are the Mac's (S2, S3).
+  'GET /api/studio/library': allow(READ),
+  'GET /api/studio/assets/:slug': allow(`${READ}; the project path is dropped on the phone`),
+  'GET /api/studio/assets/:slug/v/:n': allow('read of a Studio version: a raster image or a video (S1, sniffed, nosniff, never SVG)', 'media'),
+  'GET /api/studio/assets/:slug/thumb/:n': allow('read of a Studio poster: a small JPEG (S1, nosniff)', 'media'),
+  'GET /api/studio/assets/:slug/file': allow('read of a Studio file through S1: raster image, video or audio inside the asset\'s own folders (never SVG, nosniff)', 'media'),
+  'POST /api/studio/assets/:slug/render': deny(STUDIO_MAC),
+  'POST /api/studio/assets/:slug/layers/:id': deny(STUDIO_MAC),
+  'POST /api/studio/brief': deny(STUDIO_MAC),
+  'GET /api/studio/gen': allow(READ),
+  'POST /api/studio/gen': deny(STUDIO_MAC),
+  'POST /api/studio/gen/:id/dismiss': deny(STUDIO_MAC),
+  'POST /api/studio/gen/:id/run': deny(STUDIO_MAC),
   'GET /api/whiteboards': allow(READ),
   'POST /api/whiteboards': allow(PROJECT_WRITE),
   'GET /api/whiteboards/default': allow(READ),

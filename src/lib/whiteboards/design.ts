@@ -350,7 +350,7 @@ export function isDesignBoard(frontmatter: Record<string, unknown> | null | unde
  * `archive` (frontmatter `archive-of`). Frontmatter `design-role: system | flow`.
  * Not to be confused with {@link DesignRole}, a CARD's role.
  */
-export type BoardDesignRole = 'system' | 'flow' | 'archive';
+export type BoardDesignRole = 'system' | 'flow' | 'archive' | 'asset';
 export const DESIGN_ROLE_KEY = 'design-role';
 export const ARCHIVE_OF_KEY = 'archive-of';
 
@@ -359,6 +359,8 @@ export function boardDesignRole(frontmatter: Record<string, unknown> | null | un
   if (!frontmatter) return null;
   const r = frontmatter[DESIGN_ROLE_KEY];
   if (r === 'system' || r === 'flow') return r;
+  // A Studio asset (an image or a video, C1 studio): never part of the Design tree.
+  if (r === 'asset') return r;
   const a = frontmatter[ARCHIVE_OF_KEY];
   if (typeof a === 'string' && a.length > 0) return 'archive';
   return null;

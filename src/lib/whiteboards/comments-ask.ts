@@ -4,6 +4,7 @@ import { readWhiteboard } from './store.js';
 import { cleanName } from './text-guard.js';
 import { DESIGN_POINTER, boardDesignOf, designElementsOf, designRoleOf, directUses, isDesignBoard, libraryName, masterEntryOf, parseRef, resolveTheme, useKey, type BoardDesign, type DesignUse } from './design.js';
 import { loadLibraries } from './design-libraries.js';
+import { studioCommentPlace } from '../studio/ask.js';
 
 export { DESIGN_POINTER };
 
@@ -42,6 +43,20 @@ export interface AskOn {
   /** For an instance whose master nests others: the `design pick` command that names the part under the pin. */
   pick?: string;
 }
+
+/** Where a comment on a Studio asset sits (C2 studio): the place line, the frame and the region crop. */
+export interface AskPlace {
+  /** `at 0:12.400 on r5, point (540, 300), box 200×120` */
+  line: string;
+  /** The frame (a video) or the version file (an image) the comment was left on, absolute. */
+  frame?: string;
+  /** The region's crop, absolute. */
+  crop?: string;
+  /** P3: the layers on screen at that second (from the layer map). */
+  layers?: string[];
+  /** Why no frame could be made (no ffmpeg, the version is gone). */
+  note?: string;
+}
 export interface AskReply { author: string; guest: boolean; by: CommentBy; at: string; text: string }
 export interface AskComment {
   id: string;
@@ -52,6 +67,7 @@ export interface AskComment {
   at: string;
   resolved: boolean;
   on: AskOn | null;
+  place?: AskPlace;
   text: string;
   replies: AskReply[];
 }
@@ -99,6 +115,8 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
     frontmatter = board.frontmatter;
     marked = isDesignBoard(board.frontmatter);
   } catch { /* comments without a readable board */ }
+  // A Studio asset (C2 studio): each comment's place, frame and region crop; the Studio pointer.
+  const studio = studioCommentPlace(root, slug, frontmatter);
   let design: BoardDesign | null = null;
   const designOf = () => { const els = designElementsOf({ elements: elements as never, frontmatter }); return (design ??= boardDesignOf(els, loadLibraries(root, els, slug), slug)); };
   const byId = new Map(elements.map((e) => [e.id, e]));
@@ -147,12 +165,14 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
     by: c.by,
     at: c.at,
     resolved: Boolean(c.resolvedAt),
-    on: onOf(c),
+    on: studio ? null : onOf(c),
+    ...(studio ? { place: studio.place(c) } : {}),
     text: c.text,
     replies: c.replies.map((r) => ({ author: cleanName(r.author) || 'Someone', guest: r.by === 'guest', by: r.by, at: r.at, text: r.text })),
   }));
   const anyGuest = comments.some((c) => c.guest || c.replies.some((r) => r.guest));
-  return { rules: [ASK_RULES, ...(anyGuest ? ASK_GUEST_RULES : [])], comments, unknown, reply: askReplyLine(slug), ...(marked ? { pointer: DESIGN_POINTER } : {}) };
+  const pointer = studio ? studio.pointer : marked ? DESIGN_POINTER : null;
+  return { rules: [ASK_RULES, ...(anyGuest ? ASK_GUEST_RULES : [])], comments, unknown, reply: askReplyLine(slug), ...(pointer ? { pointer } : {}) };
 }
 
 /** The same list as plain lines (no colour: an agent reads it). */
@@ -165,6 +185,13 @@ export function renderCommentsForAgent(list: AskList): string {
     lines.push(`#${c.n} ${c.id} ${c.resolved ? 'resolved' : 'open'}${on}  ${who(c)} ${c.at}`);
     if (c.on?.design) lines.push(`   design: ${c.on.design}`);
     if (c.on?.pick) lines.push(`   ${c.on.pick}`);
+    if (c.place) {
+      lines.push(`   ${c.place.line}`);
+      if (c.place.frame) lines.push(`   frame: ${c.place.frame}`);
+      if (c.place.crop) lines.push(`   region crop: ${c.place.crop}`);
+      if (c.place.layers?.length) lines.push(`   layers on screen: ${c.place.layers.join(', ')}`);
+      if (c.place.note) lines.push(`   (${c.place.note})`);
+    }
     lines.push(quotedLines(c.text, '   '));
     for (const r of c.replies) lines.push(`   ↳ ${who(r)} ${r.at}:`, quotedLines(r.text, '     '));
   }

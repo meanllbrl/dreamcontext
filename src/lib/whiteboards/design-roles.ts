@@ -45,7 +45,8 @@ export async function withDesignVaultLock<T>(root: string, fn: () => Promise<T> 
 
 /** Every board with a design role, from the list's cached rows. */
 export function roleBoards(root: string): WhiteboardSummary[] {
-  return listWhiteboards(root).filter((b) => !!b.role);
+  // A Studio asset (C1 studio) has a role but is never a Design board.
+  return listWhiteboards(root).filter((b) => !!b.role && b.role !== 'asset');
 }
 
 /** The system boards, by slug (normally one; two only by hand). */

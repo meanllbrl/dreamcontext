@@ -1,0 +1,47 @@
+/**
+ * What the agent is told when Studio hands it work (plan studio-video decision 16, 17): the one
+ * source of the Studio pointer (comments sent to Claude, the Library's New / Add existing). It names
+ * the skills to read for that kind and the CLI verbs, and the rule every paid step follows: the
+ * agent only PROPOSES a generation; the owner's click on the cost card spends.
+ */
+import { studioSkills } from './skills.js';
+
+export type BriefIntent = 'new' | 'add-existing';
+
+const SPEND_RULE = 'Never spend on a paid generation yourself: propose it with `dreamcontext studio gen propose` (the owner sees its cost card in Studio and presses Approve). Edit, do not regenerate: a fix of a part is an edit of that part.';
+
+/** The pointer an asset's comment list carries (C2): its kind's skills and how a fix lands. */
+export function studioPointer(contextRoot: string, kind: 'image' | 'video', slug: string): string {
+  const skills = studioSkills(contextRoot, kind).join(', ');
+  const how = kind === 'video'
+    ? `Fix a video in its Remotion code; check one frame with \`npx remotion still\`; then \`dreamcontext studio render ${slug}\` (one render at the end). Reply "Fixed in rN: ..." to each comment.`
+    : `Fix an image by proposing an edit of the region: \`dreamcontext studio gen propose ${slug} --comment <id>\` (the region crop goes as a reference, the comment as the instruction). Reply "Proposed vN ($x): approve the card".`;
+  return `Studio ${kind} ${slug}: read the skills ${skills} first. ${how} ${SPEND_RULE}`;
+}
+
+export interface Brief { prompt: string; title: string }
+
+/** The full text of a New / Add existing request, built on the server (one source, never the page). */
+export function studioBrief(contextRoot: string, intent: BriefIntent, kind: 'image' | 'video', text: string): Brief {
+  const ask = text.replace(/\s+$/g, '').slice(0, 4000);
+  const skills = studioSkills(contextRoot, kind).join(', ');
+  const lines: string[] = [];
+  if (intent === 'add-existing') {
+    lines.push(kind === 'video'
+      ? `Add the owner's existing video to Studio. The owner wrote: "${ask}".`
+      : `Add the owner's existing image to Studio. The owner wrote: "${ask}".`);
+    lines.push(kind === 'video'
+      ? 'Find it (a Remotion project under ~/remotion/<name> or a linked repo; its rendered mp4 under out/). Register it: `dreamcontext studio add "<name>" --kind video --repo <linked repo | ~remotion> --dir <project folder> --composition <id> --import <rendered mp4> --tags "<what it shows>"`. With no project, `--import <mp4>` alone keeps it as a local video.'
+      : 'Find the file. Register it: `dreamcontext studio add "<name>" --kind image --import <file> --tags "<what it shows>"`.');
+  } else {
+    lines.push(kind === 'video' ? `Make a new video. The owner wrote: "${ask}".` : `Make a new image. The owner wrote: "${ask}".`);
+    lines.push(kind === 'video'
+      ? 'Build it as Remotion code (the video-remotion skill: a project under ~/remotion/<name>), register it with `dreamcontext studio add "<name>" --kind video --repo ~remotion --dir <name> --composition <id>`, then `dreamcontext studio render <slug>`.'
+      : 'Create the asset with `dreamcontext studio add "<name>" --kind image`, then propose its first version with `dreamcontext studio gen propose <slug> --prompt "<prompt>"`; the owner approves the cost card in Studio.');
+  }
+  lines.push(`Read these skills first: ${skills}.`);
+  lines.push(SPEND_RULE);
+  lines.push('When it is in Studio, say its name and that it is in the Library.');
+  const title = intent === 'add-existing' ? (kind === 'video' ? 'Add a video' : 'Add an image') : (kind === 'video' ? 'New video' : 'New image');
+  return { prompt: lines.join('\n'), title };
+}

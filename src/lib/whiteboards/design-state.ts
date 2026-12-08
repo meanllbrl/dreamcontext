@@ -97,7 +97,7 @@ function revOf(root: string, boards: readonly WhiteboardSummary[]): string {
 
 /** The signal the tab polls: changes whenever a role board, its role or its comments change. */
 export function designRev(root: string): string {
-  return revOf(root, listWhiteboards(root).filter((b) => !!b.role));
+  return revOf(root, listWhiteboards(root).filter((b) => !!b.role && b.role !== 'asset'));
 }
 
 const cache = new Map<string, DesignState>();
@@ -152,7 +152,7 @@ function flowScreens(design: BoardDesign, comments: ReturnType<typeof listCommen
 /** Compute (or reuse) the Design tab's summary for a vault. */
 export function designState(root: string): DesignState {
   const all = listWhiteboards(root);
-  const roleRows = all.filter((b) => !!b.role);
+  const roleRows = all.filter((b) => !!b.role && b.role !== 'asset');
   const rev = revOf(root, roleRows);
   const hit = cache.get(root);
   if (hit && hit.rev === rev) return hit;

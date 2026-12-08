@@ -22,6 +22,12 @@ export interface BoardComment extends CommentAuthor, CommentPlace {
   text: string;
   /** A prototype comment's device size (Design tab). */
   size?: 'phone' | 'tablet' | 'desktop';
+  /** Studio assets (C2 studio): region size, the video second in ms, the version, the layer. */
+  w?: number;
+  h?: number;
+  t?: number;
+  version?: number;
+  layer?: string;
   resolvedAt?: string;
   replies: CommentReply[];
 }

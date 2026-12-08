@@ -263,6 +263,7 @@ import {
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
 import { handleDesignPage, handleDesignRev, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
+import { handleStudioAsset, handleStudioBrief, handleStudioFile, handleStudioGenDismiss, handleStudioGenList, handleStudioGenPropose, handleStudioGenRun, handleStudioLayer, handleStudioLibrary, handleStudioRender, handleStudioThumb, handleStudioVersionFile } from './routes/studio.js';
 import {
   handleAgentCapabilities,
   handleOpenTerminal,
@@ -1334,6 +1335,19 @@ export function buildRouter(): Router {
   router.get('/api/design/themes', handleDesignThemes);
   router.post('/api/design/system', handleDesignSystemInit);
   router.post('/api/design/flows', handleDesignFlowCreate);
+  // Studio (plan studio-video C7, C9): the Library, one asset, its files, render, layers, briefs, generation.
+  router.get('/api/studio/library', handleStudioLibrary);
+  router.get('/api/studio/assets/:slug', handleStudioAsset);
+  router.get('/api/studio/assets/:slug/v/:n', handleStudioVersionFile);
+  router.get('/api/studio/assets/:slug/thumb/:n', handleStudioThumb);
+  router.get('/api/studio/assets/:slug/file', handleStudioFile);
+  router.post('/api/studio/assets/:slug/render', handleStudioRender);
+  router.post('/api/studio/assets/:slug/layers/:id', handleStudioLayer);
+  router.post('/api/studio/brief', handleStudioBrief);
+  router.get('/api/studio/gen', handleStudioGenList);
+  router.post('/api/studio/gen', handleStudioGenPropose);
+  router.post('/api/studio/gen/:id/dismiss', handleStudioGenDismiss);
+  router.post('/api/studio/gen/:id/run', handleStudioGenRun);
   router.get('/api/whiteboards', handleWhiteboardsList);
   router.post('/api/whiteboards', handleWhiteboardsCreate);
   router.get('/api/whiteboards/default', handleWhiteboardDefault);

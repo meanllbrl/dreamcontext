@@ -300,7 +300,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     } catch (err) {
       // A board that does not parse keeps its design role when its frontmatter still says it, so
       // the Design tab reports it instead of losing it.
-      const role = /^\uFEFF?---\r?\n[\s\S]*?^["']?design-role["']?[ \t]*:[ \t]*["']?(system|flow)["']?[ \t]*\r?$/m.exec(text)?.[1] as BoardDesignRole | undefined;
+      const role = /^\uFEFF?---\r?\n[\s\S]*?^["']?design-role["']?[ \t]*:[ \t]*["']?(system|flow|asset)["']?[ \t]*\r?$/m.exec(text)?.[1] as BoardDesignRole | undefined;
       summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message, ...(role ? { role } : {}) };
     }
     summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}) });
