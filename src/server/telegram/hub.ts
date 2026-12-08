@@ -2068,29 +2068,28 @@ export class TelegramHub implements TelegramHubApi {
     if (ownerChannelOfKey(key)?.via === 'telegram') forgetOwnerChannelKey(key);
   }
 
-  /** THE per-agent gate on a question, a permission or a prompt sent to THIS binding's bot (owner
-   *  8 Dec 2026): his last message to this agent came through Telegram (`onTelegram`), or a
-   *  hands-free run is on. Another agent being on Telegram never sends this one's questions there:
-   *  when he wrote this agent from the phone, they reach the phone app only. */
+  /** THE per-agent gate on a question, a permission or a prompt of THIS binding's own agent. */
   awayFor(ab: ActiveBinding): boolean {
-    // Written from the phone: the phone app only, even while a hands-free run is on (that run is
-    // what lets the phone be pushed at all; end review r2).
-    if (ab.disabled || this.onPhone(ab)) return false;
-    try { if (this.deps.handsfree?.isOn?.()) return true; } catch { /* unknown: the channel decides */ }
-    return this.onTelegram(ab);
+    return !ab.disabled && this.agentAway(this.channelOf(ab));
   }
 
-  /** The gate for an item the bot `ab` CARRIES but that belongs to another agent of its project
-   *  (a member's item mirrored on main's queue goes out on main's bot; end review r5): that
-   *  agent's own channel decides. Written from the phone: never; on Telegram or a hands-free run:
-   *  yes; no record of his for it (or the Mac): the carrying bot's own gate. */
+  /** The same gate for an item the bot `ab` CARRIES that belongs to another agent of its project
+   *  (a member's item mirrored on main's queue; end review r5): the ITEM's agent decides, never the
+   *  carrying bot's, so main's bot and the member's own bot answer alike. */
   awayForAgentOn(ab: ActiveBinding, superId: string): boolean {
     const root = this.rootOf(ab);
-    const m = root ? ownerChannelOf(root, superId) : null;
-    if (ab.disabled || m?.via === 'phone') return false;
+    return !ab.disabled && this.agentAway(root ? ownerChannelOf(root, superId) : null);
+  }
+
+  /** ONE rule for every agent (owner 8 Dec 2026): written from the phone → the phone app only,
+   *  even while a hands-free run is on (that run is what lets the phone be pushed; end review r2);
+   *  written on Telegram → Telegram; no record of its own, or the Mac → today's machine-wide rule
+   *  (`ownerAway`: on Telegram with any bot, or a hands-free run; end review r6). */
+  private agentAway(m: ChannelMark | null): boolean {
+    if (m?.via === 'phone') return false;
     try { if (this.deps.handsfree?.isOn?.()) return true; } catch { /* unknown: the channel decides */ }
     if (m?.via === 'telegram' && this.now() - m.at < TURN_ROUTABLE_MS) return true;
-    return this.awayFor(ab);
+    return this.ownerAway();
   }
 
   /** Is this bot (main's) owed a flush: he is on Telegram with its own agent, or with any member

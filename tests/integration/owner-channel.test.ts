@@ -14,7 +14,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
-import { TelegramHub, type ActiveBinding } from '../../src/server/telegram/hub.js';
+import { TelegramHub, setTelegramHub, type ActiveBinding } from '../../src/server/telegram/hub.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
 import { readSuperState, resetSuperIndex, superIdOfMember } from '../../src/lib/super/store.js';
 import { writeSuper } from '../../src/lib/super/inbox.js';
@@ -211,37 +211,44 @@ describe("a child's permission follows the Super that owns it (end review r3)", 
     reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
     await onTelegram(SUPER_TOKEN, injector(SID), 'merhaba');
     fromPhone(MID, 'ph0006');
+    setTelegramHub(hub);
+    try {
+      expect(childTelegramCarries(KID)).toBe(false);
+      expect(childTelegramCarries(MAIN_KID)).toBe(true);
+      // The reverse: main on the phone, the member on Telegram: the member's gate is open on
+      // whichever bot carries its child (main's is live), main's own child pushes the phone.
+      fromPhone('main', 'ph0007');
+      noteOwnerChannel(root, MID, 'telegram');
+      expect(childTelegramCarries(KID)).toBe(true);
+      expect(childTelegramCarries(MAIN_KID)).toBe(false);
+    } finally { setTelegramHub(null); }
+    // No hub to carry it: the phone is pushed.
     expect(childTelegramCarries(KID)).toBe(false);
-    expect(childTelegramCarries(MAIN_KID)).toBe(true);
-    // The reverse: main on the phone, the member on Telegram. A member child that is not his own
-    // talk goes to main's bot (at the Mac now), so the phone is pushed: never lost.
-    fromPhone('main', 'ph0007');
-    noteOwnerChannel(root, MID, 'telegram');
-    expect(childTelegramCarries(KID)).toBe(false);
-    expect(childTelegramCarries(MAIN_KID)).toBe(false);
-    // Both on Telegram: whichever bot carries it, Telegram does; the phone stays quiet.
-    noteOwnerChannel(root, 'main', 'telegram');
-    expect(childTelegramCarries(KID)).toBe(true);
-    expect(childTelegramCarries(MAIN_KID)).toBe(true);
   });
 });
 
-describe("a member's item on main's queue follows the member's channel, whichever bot carries it (end review r5)", () => {
-  it('member on Telegram, main never written: main bot is gated open for it and owed a flush; member on the phone, main on Telegram: gated shut and the phone is pushed', async () => {
+describe("an item follows the channel of the agent it belongs to, whichever bot carries it (end reviews r5, r6)", () => {
+  it('phone → shut on every bot; Telegram → open; no record of its own or the Mac → today\'s machine-wide rule', async () => {
     reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
     reg.registerChat({ sessionId: MSID, conversationId: null, vault: 'acme', mode: 'super' });
-    await onTelegram(MEMBER_TOKEN, injector(MSID), 'izin lazım olacak');
     const main = bindingOf('super');
-    expect(hub.awayFor(main)).toBe(false);
+    const member = bindingOf(SLUG);
+    // Member on Telegram, main never written: main follows today's rule (he is away on Telegram).
+    await onTelegram(MEMBER_TOKEN, injector(MSID), 'izin lazım olacak');
     expect(hub.awayForAgentOn(main, MID)).toBe(true);
-    expect(hub.awayForProject(main)).toBe(true);
-    expect(superTelegramCarries(SID, SLUG)).toBe(true);
-    // The reverse.
+    expect(hub.awayForAgentOn(member, MID)).toBe(true);
+    expect(hub.awayFor(main)).toBe(true);
+    // He typed on the Mac (everyone `mac`), then wrote main on Telegram: the member's own-talk
+    // item still reaches Telegram on its bot (review r6), as it did before this change.
+    noteOwnerAtMac();
     await onTelegram(SUPER_TOKEN, injector(SID), 'merhaba');
+    expect(hub.awayForAgentOn(member, MID)).toBe(true);
+    // The member written from the phone: shut on BOTH bots.
     fromPhone(MID, 'ph0008');
     expect(hub.awayForAgentOn(main, MID)).toBe(false);
-    expect(superTelegramCarries(SID, SLUG)).toBe(false);
-    expect(superTelegramCarries(SID)).toBe(true);
+    expect(hub.awayForAgentOn(member, MID)).toBe(false);
+    expect(hub.awayFor(member)).toBe(false);
+    expect(hub.awayFor(main)).toBe(true);
   });
 });
 
@@ -281,15 +288,16 @@ describe('the phone push reads the same record', () => {
     entry: { sessionId, conversationId: null, vault: 'acme', status: 'idle', title: 'UA', lastTurn: { endedAt: new Date().toISOString(), interrupted: false, resultSeq: 1 } } as unknown as reg.ChatEntry,
   } as reg.ChatChange);
 
-  it('a turn and a question of an agent on Telegram do not push; an agent on the phone pushes; a phone result pushes once', async () => {
+  it('a turn of an agent on Telegram does not push, one on the phone does; a queue question pushes as asked (owner-question decides by what Telegram took); a phone result pushes once', async () => {
     carries.add(SID);
     expect(await n.onChange(turnEnded(SID))).toBe(0);
     expect(await n.onChange(turnEnded(MSID))).toBe(1);
-    expect(n.pushOwnerQuestion({ vault: 'acme', sessionId: SID, key: 'q1', title: 'Super Agent asks', body: '?' }).targeted).toBe(0);
+    expect(n.pushOwnerQuestion({ vault: 'acme', sessionId: SID, key: 'q1', title: 'Super Agent asks', body: '?' }).targeted).toBe(1);
     expect(n.pushOwnerQuestion({ vault: 'acme', sessionId: MSID, key: 'q2', title: 'UA asks', body: '?' }).targeted).toBe(1);
     const r = n.pushPhoneResult({ vault: 'acme', sessionId: SID, conversationId: null, ref: 'ph0004', title: 'Super' });
     expect(await r.done).toBe(1);
     expect(n.pushPhoneResult({ vault: 'acme', sessionId: SID, conversationId: null, ref: 'ph0004', title: 'Super' }).targeted).toBe(0);
-    expect(sent.map((p) => p.kind)).toEqual(['turn', 'question', 'turn']);
+    await new Promise((res) => setTimeout(res, 0));
+    expect(sent.map((p) => p.kind).sort()).toEqual(['question', 'question', 'turn', 'turn']);
   });
 });

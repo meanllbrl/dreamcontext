@@ -13,7 +13,7 @@ import { isLoopback } from './agent-spawn-shared.js';
 import { AUTH_COOKIE } from '../network-auth.js';
 import { notifyViaBundle } from '../../lib/automations/notifier.js';
 import { listVaults } from '../../lib/vaults.js';
-import { handedOverChildRoot, isHandedOverChild, superEntry, superIdOfMember, superOfSession } from '../../lib/super/store.js';
+import { handedOverChildRoot, isHandedOverChild, superEntry, superOfSession } from '../../lib/super/store.js';
 import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onMacSignIn, onWakeKeysChanged } from '../handsfree-auth.js';
 import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
 import { fromOwnerPage } from './assistant.js';
@@ -22,7 +22,8 @@ import { setMacPhoneSource } from '../handsfree-login.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
 import { landPhoneRosterOnDesktop } from './agent-sessions.js';
 import { getChat, onChatChange } from '../../lib/assistant/chat-registry.js';
-import { channelIs, ownerChannelOf, setPhoneResultSink } from '../../lib/owner-channel.js';
+import { channelIs, setPhoneResultSink } from '../../lib/owner-channel.js';
+import { telegramHub } from '../telegram/hub.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
@@ -439,32 +440,25 @@ export function setPushForTests(next: { store?: PushStore | null; vapid?: VapidK
 let notifier: PushNotifier | null = null;
 
 /** Does this chat's agent (a main or member Super) answer him on Telegram now: his last message to
- *  it came through its bot, under the 24 h routing cap (`lib/owner-channel.ts`)? */
-export function superTelegramCarries(sessionId: string, member?: string): boolean {
+ *  it came through its bot, under the 24 h routing cap (`lib/owner-channel.ts`)? Then its turn and
+ *  its own prompt go to that bot and the phone is not pushed for them. */
+export function superTelegramCarries(sessionId: string): boolean {
   const s = superOfSession(sessionId);
-  if (!s) return false;
-  // A member's item mirrored on this queue: the member's own channel decides, as the Telegram
-  // gate does (hub `awayForAgentOn`); no record of his for it: this queue's own Super decides.
-  if (member) {
-    const m = ownerChannelOf(s.root, superIdOfMember(member));
-    if (m?.via === 'phone') return false;
-    if (m?.via === 'telegram') return channelIs(s.root, superIdOfMember(member), 'telegram', TURN_ROUTABLE_MS);
-  }
-  return channelIs(s.root, s.superId, 'telegram', TURN_ROUTABLE_MS);
+  return !!s && channelIs(s.root, s.superId, 'telegram', TURN_ROUTABLE_MS);
 }
 
-/** Telegram surely carries this child's permission, so the phone may stay quiet (end review r3/r4).
- *  Main's child: main's bot, when he is on Telegram with main. A member's child reaches Telegram as
- *  a mirror on main's queue: on the member's own bot when it is his own talk with that member
- *  (asks.ts `ownerTalkBinding`), else on main's bot; the push cannot see which, so it stays quiet
- *  only when BOTH would carry it (main on Telegram, and the member on Telegram or never written).
- *  Never a lost permission; a mixed state may reach both, the safe side. */
+/** Telegram surely carries this child's permission, so the phone may stay quiet (end reviews r3-r6):
+ *  the agent that owns the child (main, or a member) was last written on Telegram, so its gate is
+ *  open (hub `awayFor` / `awayForAgentOn`, the same rule for whichever bot carries it), AND its
+ *  project's main bot is live: main's bot carries main's children and every member item that is not
+ *  his own talk, and is the fallback when a member's own bot is gone. Anything less: the phone is
+ *  pushed (a double send at worst, never none). */
 export function childTelegramCarries(childSessionId: string): boolean {
   const owner = handedOverChildRoot(childSessionId);
-  if (!owner) return false;
-  if (!channelIs(owner.root, 'main', 'telegram', TURN_ROUTABLE_MS)) return false;
-  if (owner.superId === 'main') return true;
-  return !ownerChannelOf(owner.root, owner.superId) || channelIs(owner.root, owner.superId, 'telegram', TURN_ROUTABLE_MS);
+  if (!owner || !channelIs(owner.root, owner.superId, 'telegram', TURN_ROUTABLE_MS)) return false;
+  const root = resolve(owner.root);
+  const hub = telegramHub();
+  return !!hub && [...hub.active.values()].some((ab) => ab.target === 'super' && !ab.disabled && !!ab.contextRoot && resolve(ab.contextRoot) === root);
 }
 
 /** The three pushes, fed by the chat registry. Armed once per process; inert while Mac mode is off. */
@@ -487,7 +481,7 @@ export function armPushNotifier(): PushNotifier {
       const name = memberNameOf(sid);
       return name ? { name, mainWork: isMainWork(memberTurnOrigin(sid)) } : null;
     },
-    telegramCarries: (sid, member) => superTelegramCarries(sid, member),
+    telegramCarries: (sid) => superTelegramCarries(sid),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
   });
