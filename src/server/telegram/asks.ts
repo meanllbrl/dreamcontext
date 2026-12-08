@@ -449,7 +449,7 @@ export function ownerTalkBinding(hub: Pick<TelegramHub, 'bindingOfSuper'>, vault
 export function wireTelegramAsks(hub: TelegramHub): () => void {
   logHome = hub.home;
   setOwnerQuestionSinks({
-    // At the Mac (`hub.ownerAway()` false) the Mac card is the only one: `at_mac`, nothing taken,
+    // At the Mac (`hub.awayFor(ab)` false: he did not last write THIS agent on Telegram) the Mac card is the only one: `at_mac`, nothing taken,
     // so the turn-away flush below sends it once he is away.
     telegram: ({ vault, sessionId, item }) => {
       // Owner 2026-11-15: a child's question never goes to Telegram by itself. The Super reads it
@@ -462,7 +462,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
       if (item.kind === 'member' && item.of === 'question') return false;
       const ab = ownerTalkBinding(hub, vault, item) ?? hub.superBindingOfVault(vault);
       if (!ab) return 'no_bot';
-      if (!hub.ownerAway()) return 'at_mac';
+      if (!hub.awayFor(ab)) return 'at_mac';
       // One at a time: not taken now, offered again by the write his answer makes.
       if (oneAtATime(item) && turnOpen(ab.projectName, item.id)) return false;
       return offerItem(hub, ab, sessionId, item);
@@ -484,7 +484,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
     // A copy kept from before a restart whose item closed meanwhile: closed now, on any bot.
     await closeKeptClosed(hub, ab).catch(() => {});
     // The main Super's queue, on the main Super's bot only (a member's bot never carries it, B2).
-    if (ab.target !== 'super' || !ab.contextRoot || !hub.ownerAway()) return;
+    if (ab.target !== 'super' || !ab.contextRoot || !hub.awayFor(ab)) return;
     const s = await readSuperState(ab.contextRoot);
     if (!s.enabled || !s.session) return;
     offerOwnerItemsToTelegram(ab.projectName, s);
@@ -499,7 +499,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
   // item that never reached Telegram goes now as its first message, once.
   const offReturned = onLaterReturned((root) => {
     if (!hub.ownerAway()) return;
-    for (const ab of hub.active.values()) if (ab.target === 'super' && !ab.disabled && ab.contextRoot === root) void flush(ab).catch(() => {});
+    for (const ab of hub.active.values()) if (ab.target === 'super' && !ab.disabled && ab.contextRoot === root && hub.awayFor(ab)) void flush(ab).catch(() => {});
   });
   const prev = hub.extraButton;
   hub.extraButton = async (ab, rec, idx) => rec.kind === 'owner-card'
@@ -756,14 +756,16 @@ async function sendAllowCard(hub: TelegramHub, ab: ActiveBinding, item: SuperQue
 async function onChildAsking(hub: TelegramHub, entry: ChatEntry): Promise<void> {
   const pq = entry.pendingQuestion;
   if (entry.status !== 'asking' || !pq?.isPermission) return;
-  // At the Mac: the Mac card only, nothing claimed (the turn-away flush sends it).
-  if (!hub.ownerAway()) return;
+  // Only the project's Super bot he last wrote on Telegram (owner 8 Dec 2026: per agent). Else the
+  // Mac card (and the phone's push) only, nothing claimed (the turn-away flush sends it).
+  const bots = [...hub.active.values()].filter((ab) => ab.target === 'super' && !ab.disabled && !!ab.contextRoot && entry.vault === ab.projectName && hub.awayFor(ab));
+  if (!bots.length) return;
   // Claimed before any await: two `asking` emits for one request send one message.
   const claim = `req:${entry.sessionId}:${pq.requestId}`;
   if (sentItems.has(claim)) return;
   sentItems.add(claim);
-  for (const ab of hub.active.values()) {
-    if (ab.target !== 'super' || ab.disabled || !ab.contextRoot || entry.vault !== ab.projectName) continue;
+  for (const ab of bots) {
+    if (!ab.contextRoot) continue;
     const s = await readSuperState(ab.contextRoot);
     if (!s.enabled || !s.session || !Object.prototype.hasOwnProperty.call(s.children, entry.sessionId)) continue;
     const item = s.queue.find((q) => q.kind === 'permission' && q.state !== 'done' && q.sessionId === entry.sessionId && q.requestId === pq.requestId);

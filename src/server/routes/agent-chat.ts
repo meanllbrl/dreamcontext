@@ -164,6 +164,7 @@ import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/
 import { memberPhotoStamp, projectLogoStamp } from '../../lib/super/phone-pictures.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
+import { noteOwnerChannel, noteRefChannel } from '../../lib/owner-channel.js';
 import { isFirstReadChild, isSleepChild, isSuperChild, superFirstReadRunning } from '../../lib/super/store.js';
 import { crewBridgeMode, crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
 import { ordinaryWorkAllows, ordinaryWorkMode } from '../../lib/super/ordinary-work.js';
@@ -4944,6 +4945,12 @@ export function startChatSession(
     // His permissions waiting right now, read as he writes: what his words can be about.
     if (words) {
       const rec = superOfSession(chatRegistryId);
+      // This agent's channel, from the source the server proved (owner 8 Dec 2026: replies and
+      // notifications go where he last wrote THIS agent from): the phone app, Telegram, the Mac.
+      // Each message's refs keep their channel too, so its result follows it (`owner-channel.ts`).
+      const channel = words.via === 'phone' ? 'phone' : words.via === 'telegram' ? 'telegram' : 'mac';
+      if (rec) noteOwnerChannel(rec.root, rec.superId, channel);
+      for (const r of [words.ref, ...words.parts]) noteRefChannel(r, channel);
       noteOwnerWords(chatRegistryId, {
         ...words,
         waiting: rec ? readSuperState(rec.root, rec.superId, superSanitizeOpts()).then((s) => waitingCards(s.queue)) : Promise.resolve(null),

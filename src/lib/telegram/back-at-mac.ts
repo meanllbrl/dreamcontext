@@ -15,6 +15,8 @@
  * row drained later, an app report or a server continue never reaches it. Memory only.
  */
 
+import { markAllMac } from '../owner-channel.js';
+
 type Listener = (at: number) => void;
 const listeners = new Set<Listener>();
 
@@ -26,6 +28,8 @@ export function onOwnerAtMac(fn: Listener): () => void {
 
 /** The owner wrote a message on the Mac just now. Server-only. */
 export function noteOwnerAtMac(at = Date.now()): void {
+  // Every agent's channel first (`owner-channel.ts`): the listeners below read it.
+  markAllMac(at);
   for (const fn of [...listeners]) {
     try { fn(at); } catch { /* a listener's failure is its own */ }
   }
