@@ -5,13 +5,13 @@
  * too), bounded; a failure leaves no half file and is not retried.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { allowedMediaUrl, allowedQueueUrl, download, FalError, MAX_RESULT_BYTES, readFalKey, submit, type FetchLike } from '../../src/lib/studio/gen/fal.js';
 import { createAssetBoard, readAsset, resolveAssetHome, type AssetHome, type StudioAsset } from '../../src/lib/studio/asset.js';
 import { addVersion } from '../../src/lib/studio/versions.js';
 import { addProposal, cardOf } from '../../src/lib/studio/gen/proposals.js';
-import { startProposal } from '../../src/lib/studio/gen/run.js';
+import { resumeRunning, runningOf, startProposal } from '../../src/lib/studio/gen/run.js';
 import { studioWorld, type StudioWorld } from '../helpers/studio-fixtures.js';
 
 let w: StudioWorld;
@@ -82,5 +82,43 @@ describe('a failed run (S5)', () => {
     expect(readdirSync(join(home.local, 'gen')).filter((n) => n.endsWith('.download'))).toEqual([]);
     expect(readdirSync(home.versions).filter((n) => /^v\d+\.png$/.test(n))).toEqual(['v1.png']);
     expect(JSON.stringify(done)).not.toContain(KEY);
+  });
+
+  it('a paid job whose status read fails stays running and is fetched on the next look, never paid again', async () => {
+    writeFileSync(join(w.project, '.env'), `FAL_KEY=${KEY}\n`);
+    const slug = await createAssetBoard(w.root, { name: 'Logo', kind: 'image' });
+    const home = resolveAssetHome(w.root, slug, readAsset(w.root, slug)!.asset as StudioAsset) as AssetHome;
+    await addVersion(home, w.png('v1.png'));
+    const p = await addProposal(home, slug, { target: 'new-version', model: 'nano-banana', params: {}, prompt: 'a logo', refs: [] });
+    let submits = 0;
+    let down = true;
+    const png = readFileSync(w.png('out.png', 64, 64, 'red'));
+    const f: FetchLike = async (url, init) => {
+      if (init?.method === 'POST') { submits++; return res(200, { request_id: 'req-abcdefgh' }); }
+      if (down) return res(503, {});
+      if (url.endsWith('/status')) return res(200, { status: 'COMPLETED' });
+      if (url.includes('/requests/')) return res(200, { images: [{ url: 'https://v3.fal.media/files/x.png' }] });
+      return { ...res(200, {}, { 'content-length': String(png.length) }), arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.length) };
+    };
+    const first = await (await startProposal(w.root, slug, p.id, cardOf(home, slug, p).shown, { fetch: f, sleep: async () => {} })).done;
+    expect(first.state).toBe('running');
+    expect(first.requestId).toBe('req-abcdefgh');
+    expect(first.error).toMatch(/checked again/);
+    down = false;
+    expect(await resumeRunning(w.root, slug, { fetch: f, sleep: async () => {} })).toBe(1);
+    const after = await runningOf(p.id)!;
+    expect(after).toMatchObject({ state: 'done', result: { version: 2 } });
+    expect(after.error).toBeUndefined();
+    expect(submits).toBe(1);
+  });
+
+  it('fal\'s own FAILED answer ends the job', async () => {
+    writeFileSync(join(w.project, '.env'), `FAL_KEY=${KEY}\n`);
+    const slug = await createAssetBoard(w.root, { name: 'Logo', kind: 'image' });
+    const home = resolveAssetHome(w.root, slug, readAsset(w.root, slug)!.asset as StudioAsset) as AssetHome;
+    const p = await addProposal(home, slug, { target: 'new-version', model: 'nano-banana', params: {}, prompt: 'a logo', refs: [] });
+    const f: FetchLike = async (_url, init) => (init?.method === 'POST' ? res(200, { request_id: 'req-abcdefgh' }) : res(200, { status: 'FAILED' }));
+    const done = await (await startProposal(w.root, slug, p.id, cardOf(home, slug, p).shown, { fetch: f, sleep: async () => {} })).done;
+    expect(done.state).toBe('failed');
   });
 });

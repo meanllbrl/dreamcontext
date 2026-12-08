@@ -11,6 +11,12 @@
 
 export type GenKind = 'image' | 'image-edit' | 'video' | 'audio';
 export const PRICES_AS_OF = '2026-12-08';
+/**
+ * How many outputs one run may ask for: a run keeps ONE result (one version, one asset or one layer
+ * file), so a price never counts an image that would be thrown away. Raise it only together with
+ * `resultUrl` and the run keeping every output.
+ */
+export const KEPT_OUTPUTS = 1;
 
 export interface ParamSpec {
   type: 'enum' | 'int' | 'number' | 'string';
@@ -54,7 +60,7 @@ export const MODELS: readonly GenModel[] = [
     id: 'nano-banana', kind: 'image', label: 'Nano Banana', endpoint: 'fal-ai/nano-banana', output: 'image',
     params: {
       aspect_ratio: { type: 'enum', enum: ASPECT, default: '9:16', label: 'Aspect' },
-      num_images: { type: 'int', min: 1, max: 4, default: 1, label: 'Images' },
+      num_images: { type: 'int', min: 1, max: KEPT_OUTPUTS, default: 1, label: 'Images' },
     },
     refs: 'none', refsMin: 0, refsMax: 0, promptField: 'prompt',
     price: (p) => { const q = Number(p.num_images ?? 1); return { unit: 0.0398, unitLabel: 'per image', qty: q, qtyLabel: `${q} image${q > 1 ? 's' : ''}`, total: usd(0.0398 * q) }; },
@@ -63,7 +69,7 @@ export const MODELS: readonly GenModel[] = [
     id: 'flux-schnell', kind: 'image', label: 'FLUX schnell (draft)', endpoint: 'fal-ai/flux/schnell', output: 'image',
     params: {
       image_size: { type: 'enum', enum: Object.keys(FLUX_SIZES), default: 'portrait_16_9', label: 'Size' },
-      num_images: { type: 'int', min: 1, max: 4, default: 1, label: 'Images' },
+      num_images: { type: 'int', min: 1, max: KEPT_OUTPUTS, default: 1, label: 'Images' },
     },
     refs: 'none', refsMin: 0, refsMax: 0, promptField: 'prompt',
     price: (p) => {
@@ -75,14 +81,14 @@ export const MODELS: readonly GenModel[] = [
   },
   {
     id: 'nano-banana-edit', kind: 'image-edit', label: 'Nano Banana edit', endpoint: 'fal-ai/nano-banana/edit', output: 'image',
-    params: { num_images: { type: 'int', min: 1, max: 4, default: 1, label: 'Images' } },
+    params: { num_images: { type: 'int', min: 1, max: KEPT_OUTPUTS, default: 1, label: 'Images' } },
     refs: 'image_urls', refsMin: 1, refsMax: 4, promptField: 'prompt',
     note: 'Edits by instruction: "change only X, keep everything else identical".',
     price: (p) => { const q = Number(p.num_images ?? 1); return { unit: 0.0398, unitLabel: 'per image', qty: q, qtyLabel: `${q} image${q > 1 ? 's' : ''}`, total: usd(0.0398 * q) }; },
   },
   {
     id: 'seedream-edit', kind: 'image-edit', label: 'Seedream 4 edit', endpoint: 'fal-ai/bytedance/seedream/v4/edit', output: 'image',
-    params: { num_images: { type: 'int', min: 1, max: 4, default: 1, label: 'Images' } },
+    params: { num_images: { type: 'int', min: 1, max: KEPT_OUTPUTS, default: 1, label: 'Images' } },
     refs: 'image_urls', refsMin: 1, refsMax: 4, promptField: 'prompt',
     price: (p) => { const q = Number(p.num_images ?? 1); return { unit: 0.03, unitLabel: 'per image', qty: q, qtyLabel: `${q} image${q > 1 ? 's' : ''}`, total: usd(0.03 * q) }; },
   },

@@ -133,6 +133,7 @@ export interface Card {
   refs: { ref: string; url: string }[];
   region?: Region;
   comment?: string;
+  on?: number;
   price: { unit: number; qty: number; qtyLabel: string; unitLabel?: string; total: number; worst: number; asOf: string; cheaper: { id: string; label: string; total: number } | null };
   uploads: string;
   uploadCount: number;
@@ -173,13 +174,14 @@ export function useLibrary(q: string, kind: LibraryKind) {
 
 export function useAsset(slug: string) {
   const api = useApi();
-  const { vault } = useVault();
+  const { vault, isActive } = useVault();
   return useQuery({
     queryKey: [...studioKey(vault), 'asset', slug],
     queryFn: () => api.get<AssetState>(`/studio/assets/${encodeURIComponent(slug)}`),
     // A render in progress: its progress line moves, and the new version opens when it is done.
     // A version Claude adds (a render from the CLI, a fix) shows up without a reload.
-    refetchInterval: (q) => (q.state.data?.view === 'rendering' ? 1500 : 5000),
+    // A project in the background does not poll.
+    refetchInterval: (q) => (!isActive ? false : q.state.data?.view === 'rendering' ? 1500 : 5000),
   });
 }
 

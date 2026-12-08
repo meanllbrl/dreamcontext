@@ -220,6 +220,12 @@ for (dark of themes) {
   }, { name: `video${dark ? '-dark' : ''}`, init: () => theme(dark) });
 }
 
+// The second a comment was left at reaches the agent in ms (the player was past 1 s).
+{
+  const got = JSON.parse(dc(['whiteboard', 'comments', 'list', 'mavi-terminal', '--json']));
+  for (const c of got.comments ?? got) if (!(typeof c.t === 'number' && c.t >= 1000)) app.findings.push(`video comment ${c.id} stored t=${c.t}: not the player's second in ms`);
+}
+
 // ── layers: writable (Mute → Live mix) and read-only ─────────────────────────
 for (dark of themes) {
   await app.look('/?vault=proj', async (page, w) => {

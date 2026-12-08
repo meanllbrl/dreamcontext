@@ -220,6 +220,8 @@ export interface Card {
   refs: { ref: string; url: string }[];
   region?: Region;
   comment?: string;
+  /** The version the region was marked on. */
+  on?: number;
   price: Price & { worst: number; asOf: string; estimate: true; cheaper: { id: string; label: string; total: number } | null };
   /** What leaves the Mac: "The image and 1 reference are uploaded to fal". */
   uploads: string;
@@ -255,6 +257,7 @@ export function cardOf(home: AssetHome, slug: string, p: Proposal): Card {
       refs: c.refFiles.map((r) => ({ ref: r.ref, url: `/api/studio/assets/${enc}/file?path=${encodeURIComponent(r.ref)}` })),
       ...(c.proposal.region ? { region: c.proposal.region } : {}),
       ...(p.comment ? { comment: p.comment } : {}),
+      ...(typeof p.on === 'number' ? { on: p.on } : {}),
       price: { ...c.price, worst: Math.round(c.price.total * 2 * 10000) / 10000, asOf: PRICES_AS_OF, estimate: true, cheaper },
       uploads: uploadsLine(c.refFiles), uploadCount: c.refFiles.length,
       shown: shownHash(c),

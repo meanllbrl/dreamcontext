@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  MIN_DRAG_PX, dragRegion, fitSize, markLeft, onFrame, regionOf, seekTarget, stepTime, timeLabel, timeMarks, toStage, toVersionPx,
+  MIN_DRAG_PX, commentSecond, dragRegion, fitSize, markLeft, onFrame, regionOf, seekTarget, stepTime, storedT, timeLabel, timeMarks, toStage, toVersionPx,
 } from '../../dashboard/src/pages/design/studio/assetComments';
 import { audible, layerTime, mixLive, needsRealign } from '../../dashboard/src/pages/design/studio/liveMix';
 
@@ -55,7 +55,7 @@ describe('Studio time', () => {
   });
 
   it('places numbered marks for the comments that carry a second, numbered as the list', () => {
-    const marks = timeMarks([{ id: 'c1', t: 5 }, { id: 'c2' }, { id: 'c3', t: 15 }], 20);
+    const marks = timeMarks([{ id: 'c1', t: 5000 }, { id: 'c2' }, { id: 'c3', t: 15000 }], 20);
     expect(marks).toEqual([{ id: 'c1', n: 1, t: 5, left: 25 }, { id: 'c3', n: 3, t: 15, left: 75 }]);
     expect(markLeft(30, 20)).toBe(100);
     expect(markLeft(5, 0)).toBeNull();
@@ -63,9 +63,18 @@ describe('Studio time', () => {
 
   it('seeks within a frame of the comment and shows a comment only on its own frame', () => {
     expect(Math.abs(seekTarget(12.345, 30) - 12.345)).toBeLessThanOrEqual(1 / 30);
-    expect(onFrame({ t: 12 }, 12.3)).toBe(true);
-    expect(onFrame({ t: 12 }, 13)).toBe(false);
+    expect(onFrame({ t: 12000 }, 12.3)).toBe(true);
+    expect(onFrame({ t: 12000 }, 13)).toBe(false);
     expect(onFrame({}, 99)).toBe(true);
+  });
+
+  it('crosses seconds and stored ms in one place: the page posts what the server and the agent read', () => {
+    expect(storedT(1.533)).toBe(1533);
+    expect(storedT(12.4)).toBe(12400);
+    expect(storedT(-0.2)).toBe(0);
+    expect(commentSecond({ t: 12400 })).toBe(12.4);
+    expect(commentSecond({})).toBeUndefined();
+    expect(seekTarget(commentSecond({ t: storedT(12.4) })!, 30)).toBeCloseTo(12.4, 5);
   });
 });
 

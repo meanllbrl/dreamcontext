@@ -4,13 +4,14 @@
  * served or uploaded file sniffed. Asset boards stay out of the Design tree.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   assetBoards, createAssetBoard, ensureGitignored, isProblem, readAsset, readStudio, resolveAssetFile, resolveAssetHome, safeRel, sniffMedia,
   type AssetHome,
 } from '../../src/lib/studio/asset.js';
 import { designState } from '../../src/lib/whiteboards/design-state.js';
+import { addStudioSkill } from '../../src/lib/studio/skills.js';
 import { initSystem } from '../../src/lib/whiteboards/design-roles.js';
 import { studioWorld, type StudioWorld } from '../helpers/studio-fixtures.js';
 
@@ -112,5 +113,30 @@ describe('asset boards (C1)', () => {
   it('a bad studio block never makes a board', async () => {
     await expect(createAssetBoard(w.root, { name: 'X', kind: 'video', repo: 'bad name', composition: 'M' })).rejects.toThrow(/invalid repo name/);
     expect(assetBoards(w.root)).toEqual([]);
+  });
+  it('an asset made again under a slug whose folder is still on disk starts empty; the old one is set aside', async () => {
+    const stale = join(w.project, '.studio', 'logo');
+    mkdirSync(stale, { recursive: true });
+    writeFileSync(join(stale, 'v3.png'), 'old');
+    writeFileSync(join(stale, 'gen.json'), '[]');
+    const slug = await createAssetBoard(w.root, { name: 'Logo', kind: 'image' });
+    expect(slug).toBe('logo');
+    expect(existsSync(join(stale, 'v3.png'))).toBe(false);
+    const aside = readdirSync(join(w.project, '.studio')).filter((n) => n.startsWith('logo.earlier-'));
+    expect(aside.length).toBe(1);
+    expect(readFileSync(join(w.project, '.studio', aside[0]!, 'v3.png'), 'utf-8')).toBe('old');
+  });
+});
+
+describe('the skill slot config', () => {
+  it('refuses to rewrite a .config.json it cannot read; the file is left as it was', () => {
+    const file = join(w.root, 'state', '.config.json');
+    mkdirSync(join(w.root, 'state'), { recursive: true });
+    writeFileSync(file, '{ "linkedRepos": [ <<<<<<< ours');
+    expect(() => addStudioSkill(w.root, 'my-gen-tools', 'image')).toThrow(/not valid JSON/);
+    expect(readFileSync(file, 'utf-8')).toBe('{ "linkedRepos": [ <<<<<<< ours');
+    writeFileSync(file, '{"sleep":{"x":1}}');
+    addStudioSkill(w.root, 'my-gen-tools', 'image');
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).toMatchObject({ sleep: { x: 1 }, studio: { skills: [{ name: 'my-gen-tools', for: 'image' }] } });
   });
 });

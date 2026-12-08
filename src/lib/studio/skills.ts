@@ -43,6 +43,22 @@ function readRaw(contextRoot: string): Record<string, unknown> {
   }
 }
 
+/**
+ * The config as it will be rewritten: absent is an empty object, but a file that is there and
+ * cannot be read (a sync conflict, bad JSON, not an object) or is a link is REFUSED, never written
+ * over: every other setting in it (linked repos, people, sleep) would be lost.
+ */
+function readForWrite(contextRoot: string): Record<string, unknown> {
+  const file = configFile(contextRoot);
+  let st;
+  try { st = lstatSync(file); } catch { return {}; }
+  if (st.isSymbolicLink() || !st.isFile()) throw new Error('.config.json is a link or not a file: refusing to rewrite it');
+  let parsed: unknown;
+  try { parsed = JSON.parse(readFileSync(file, 'utf-8')); } catch (e) { throw new Error(`.config.json is not valid JSON, refusing to rewrite it (fix it first): ${(e as Error).message}`); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('.config.json is not a JSON object: refusing to rewrite it');
+  return parsed as Record<string, unknown>;
+}
+
 /** The owner's own Studio skills from `.config.json` (malformed rows dropped). */
 export function ownerSkills(contextRoot: string): StudioSkill[] {
   const studio = readRaw(contextRoot).studio;
@@ -68,7 +84,7 @@ export function studioSkills(contextRoot: string, kind: 'image' | 'video' | 'aud
 export function addStudioSkill(contextRoot: string, name: string, kind: SkillKind): StudioSkill[] {
   if (!SKILL_NAME_RE.test(name)) throw new Error('a skill name is lowercase letters, digits and dashes (at most 64)');
   if (!SKILL_KINDS.includes(kind)) throw new Error('--for is image, video, audio or all');
-  const raw = readRaw(contextRoot);
+  const raw = readForWrite(contextRoot);
   const skills = ownerSkills(contextRoot).filter((s) => s.name !== name);
   skills.push({ name, for: kind });
   const studio = raw.studio && typeof raw.studio === 'object' && !Array.isArray(raw.studio) ? raw.studio as Record<string, unknown> : {};

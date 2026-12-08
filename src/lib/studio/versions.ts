@@ -139,7 +139,11 @@ export function commitVersion(home: AssetHome, n: number, src: string, meta: Par
   }
   const name = `${home.prefix}${n}${ext}`;
   const abs = join(home.versions, name);
-  copyFileSync(src, abs, constants.COPYFILE_EXCL);
+  // Copied under a name no listing reads, then renamed: a poll during a long copy never shows a
+  // half-written file as a version.
+  if (existsSync(abs)) throw new Error(`refused: ${name} is already there`);
+  const part = join(home.versions, `.${name}.${process.pid}.part`);
+  try { copyFileSync(src, part, constants.COPYFILE_EXCL); renameSync(part, abs); } catch (e) { rmSync(part, { force: true }); throw e; }
   const prev = readMeta(home, n) ?? { n, state: 'reserved' as const, at: new Date().toISOString() };
   const next: VersionMeta = { ...prev, ...meta, n, state: 'ready', file: name };
   writeMeta(home, next);

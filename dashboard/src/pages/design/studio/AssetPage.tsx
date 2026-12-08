@@ -17,7 +17,7 @@ import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { useBox } from '../ScreenStage';
 import { fmt, type DesignView } from '../designModel';
 import {
-  dragRegion, fitSize, onFrame, regionOf, seekTarget, stepTime, timeLabel, timeMarks, toStage, toVersionPx, DEFAULT_FPS, type Box, type Size,
+  commentSecond, dragRegion, fitSize, onFrame, regionOf, seekTarget, stepTime, storedT, timeLabel, timeMarks, toStage, toVersionPx, DEFAULT_FPS, type Box, type Size,
 } from './assetComments';
 import { mediaUrl, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
 import { StateBlock, whenLabel } from './LibraryPage';
@@ -64,7 +64,7 @@ export function AssetPage({ slug, go, barSlot, narrow }: { slug: string; go: (v:
 function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement | null; narrow: boolean }) {
   const api = useApi();
   const qc = useQueryClient();
-  const { vault, bus } = useVault();
+  const { vault, bus, isActive } = useVault();
   const { t } = useI18n();
   const refresh = useStudioRefresh();
   const slug = a.slug;
@@ -98,14 +98,15 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const seen = useRef(lastN);
   useEffect(() => { if (lastN !== seen.current) { seen.current = lastN; setShownN(null); } }, [lastN]);
 
-  // Agent replies, another window: the comments follow the board's rev.
+  // Agent replies, another window: the comments follow the board's rev (only while this project is on screen).
   useEffect(() => {
+    if (!isActive) return undefined;
     let live = true;
     const id = window.setInterval(() => {
       void api.get<{ commentsRev?: string }>(`/whiteboards/${encodeURIComponent(slug)}/rev`).then((r) => { if (live) noteCommentsRev(qc, slug, r.commentsRev); }).catch(() => {});
     }, 3000);
     return () => { live = false; window.clearInterval(id); };
-  }, [api, qc, slug]);
+  }, [api, qc, slug, isActive]);
 
   const open = comments.comments.filter((c) => !c.resolvedAt);
   const resolved = comments.comments.filter((c) => !!c.resolvedAt);
@@ -121,13 +122,18 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const reserve = a.kind === 'video' ? 64 : 0;
   const drawn: Size = own ? fitSize(own, { w: Math.max(0, stageBox.w - 32), h: Math.max(0, stageBox.h - 24 - reserve) }) : { w: 0, h: 0 };
 
-  // Live mix: built for the video and its audio layers, torn down when it goes.
+  // Live mix: built for the video and its audio layers, torn down when it goes. A mixer built again
+  // (a layer write, another version, a new render) starts from the mix on screen, so what is shown
+  // pressed is what is heard.
+  const mixNow = useRef(mix);
+  mixNow.current = mix;
   useEffect(() => {
     const v = video.current;
     const tl = a.layers?.timeline;
     if (!v || !tl) return undefined;
     const m = new LiveMix(v, tl.layers, a.layers?.audio ?? {}, tl.fps);
     mixer.current = m;
+    m.set(mixNow.current);
     return () => { m.stop(); mixer.current = null; };
   }, [a.layers, shown?.n]);
   useEffect(() => { mixer.current?.set(mix); }, [mix]);
@@ -151,8 +157,10 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     else { video.current?.pause(); setSide('comments'); }
   }, []);
 
-  // Keys: Space plays, ← → a frame, Shift a second, C comments, Esc steps back.
+  // Keys: Space plays, ← → a frame, Shift a second, C comments, Esc steps back. Only the project on
+  // screen listens: a hidden one never plays or swallows a key.
   useEffect(() => {
+    if (!isActive) return undefined;
     const on = (e: KeyboardEvent) => {
       if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') { if (draft) setDraft(null); else if (commenting) setCommenting(false); return; }
@@ -167,7 +175,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
-  }, [a.kind, commenting, draft, duration, fps, seek, startComment, toggle]);
+  }, [a.kind, commenting, draft, duration, fps, seek, startComment, toggle, isActive]);
 
   // Drawing a comment: pointer down, a drag is a region, a click is a point.
   const dragFrom = useRef<{ x: number; y: number } | null>(null);
@@ -210,8 +218,8 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
       const c = await comments.add({
         text, x: d.pt.x, y: d.pt.y, version: shown.n,
         ...(d.box ? { w: d.box.w, h: d.box.h } : {}),
-        ...(typeof d.t === 'number' ? { t: Math.round(d.t * 1000) / 1000 } : {}),
-        ...(layer ? { layer } : {}),
+        ...(typeof d.t === 'number' ? { t: storedT(d.t) } : {}),
+        ...(layer && mode === 'layers' ? { layer } : {}),
       });
       setDraft(null);
       if (c) { setFocusId(c.id); setFilter('open'); setSheetOpen(true); }
@@ -220,10 +228,20 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     }
   };
 
+  // A comment on another render: its source loads first (which resets the clock to 0), then the
+  // player goes to the comment's second, so the wait is held here until the new source is ready.
+  const pendingSeek = useRef<number | null>(null);
   const focus = (c: BoardComment) => {
     setFocusId(c.id);
-    if (typeof c.version === 'number' && c.version !== shown?.n && a.versions.some((v) => v.n === c.version)) setShownN(c.version);
-    if (a.kind === 'video' && typeof c.t === 'number') seek(seekTarget(c.t, fps));
+    const sec = a.kind === 'video' ? commentSecond(c) : undefined;
+    const target = typeof sec === 'number' ? seekTarget(sec, fps) : null;
+    if (typeof c.version === 'number' && c.version !== shown?.n && a.versions.some((v) => v.n === c.version)) {
+      video.current?.pause();
+      pendingSeek.current = target;
+      setShownN(c.version === latest?.n ? null : c.version);
+      return;
+    }
+    if (target !== null) seek(target);
   };
 
   const send = async () => {
@@ -283,7 +301,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
           {a.kind === 'image'
             ? <img src={shownMedia!} alt={a.title} draggable={false} onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
             : <video ref={video} src={shownMedia!} playsInline preload="auto" data-testid="std-video"
-                onLoadedMetadata={(e) => { setDuration(e.currentTarget.duration || 0); setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight }); }}
+                onLoadedMetadata={(e) => { setDuration(e.currentTarget.duration || 0); setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight }); const p = pendingSeek.current; pendingSeek.current = null; if (p !== null) seek(p); else setNow(e.currentTarget.currentTime); }}
                 onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)}
                 onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={() => { if (!commenting) toggle(); }} />}
           <div className="std-overlay" data-commenting={commenting ? '' : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} data-testid="std-overlay">
@@ -349,7 +367,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
                 <div className="dsn-thread-head"><span className="dsn-avatar">{c.author.charAt(0).toUpperCase()}<i>{filter === 'open' ? i + 1 : '·'}</i></span><b>{c.author}</b><time>{new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
                 <p>{c.text}</p>
                 <div className="dsn-thread-meta">
-                  {typeof c.t === 'number' && <span className="dsn-chip">{timeLabel(c.t)}</span>}
+                  {typeof c.t === 'number' && <span className="dsn-chip">{timeLabel(commentSecond(c) ?? 0)}</span>}
                   {v && <span className="dsn-chip">{fmt(t('std.onVersion'), { v: versionName(a, v) })}</span>}
                   {regionOf(c) && <span className="dsn-chip">{t('std.region')}</span>}
                   {c.layer && <span className="dsn-chip">{c.layer}</span>}

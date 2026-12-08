@@ -13,7 +13,7 @@
  * root) and must stay inside its root by `lstat` (no symlink) + `realpath`. Every file Studio
  * serves, reads or uploads comes through {@link resolveAssetFile}.
  */
-import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { resolveLinkedRepos } from '../linked-repos.js';
@@ -354,7 +354,25 @@ export async function createAssetBoard(contextRoot: string, input: NewAssetInput
   await mutateWhiteboard(contextRoot, slug, (board) => {
     board.frontmatter = { ...board.frontmatter, [DESIGN_ROLE_KEY]: 'asset', [STUDIO_KEY]: block };
   });
+  setAsideEarlier(contextRoot, slug);
   return slug;
+}
+
+/**
+ * A new asset starts empty. Its slug is free on the board side, but the per-slug folders of an
+ * earlier asset under the same slug (trashed, deleted by hand, removed by a sync) can still be on
+ * disk: their versions, proposals and render job would show as this asset's. They are moved aside,
+ * never deleted, so a restore can still find them.
+ */
+function setAsideEarlier(contextRoot: string, slug: string): void {
+  const row = readAsset(contextRoot, slug);
+  if (!row || isProblem(row.asset)) return;
+  const home = resolveAssetHome(contextRoot, slug, row.asset);
+  const dirs = isProblem(home) ? [join(projectRootOf(contextRoot), STUDIO_LOCAL_DIR, slug)] : [...new Set([home.local, home.versions])];
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const d of dirs) {
+    try { if (lstatSync(d).isDirectory()) renameSync(d, `${d}.earlier-${stamp}`); } catch { /* not there: nothing to set aside */ }
+  }
 }
 
 /** Change fields of an asset's `studio:` block (checked whole before it is written). */

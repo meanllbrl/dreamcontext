@@ -5,13 +5,13 @@
  * prompt. Its button names the total; pressing it is the one call that spends (owner key + the
  * card's hash). Claude's proposals wait here as "Claude suggests": Approve, Change, Dismiss.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApi, useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import { handOff } from '../../../components/apps/askAgent';
 import type { BoardComment } from '../../../hooks/useBoardComments';
 import { fmt } from '../designModel';
-import { regionOf, timeLabel } from './assetComments';
+import { regionOf } from './assetComments';
 import { mediaUrl, useGen, useStudioRefresh, type AssetState, type Card, type ModelRow, type Region, type VersionRow } from './studioApi';
 import { StateBlock } from './LibraryPage';
 
@@ -33,25 +33,32 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
   const versionRef = shown?.file ?? null;
   const [tab, setTab] = useState<GenTab>(a.kind === 'video' ? 'video' : 'image');
   const [useVersion, setUseVersion] = useState(a.kind === 'image' && !!versionRef);
-  const [useRegion, setUseRegion] = useState<string | null>(null);
+  // The region an edit is about, with the comment and version it came from: taken when a region
+  // comment is picked on the stage, or from the card being changed. Never read from whatever is
+  // focused at the moment of the click, so Change keeps the region it changes.
+  const [pick, setPick] = useState<{ comment: string | null; region: Region; on?: number } | null>(null);
+  const [usePick, setUsePick] = useState(false);
+  const [params, setParams] = useState<Record<string, string | number>>({});
   const [prompt, setPrompt] = useState('');
   const [modelId, setModelId] = useState<string>('');
   const [replaces, setReplaces] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
-  // A region comment picked on the stage becomes the edit's region and instruction (C6).
-  const region: Region | null = useMemo(() => {
-    const c = focused && useRegion === focused.id ? focused : null;
-    return c ? regionOf(c) : null;
-  }, [focused, useRegion]);
+  // A region comment picked on an image becomes the edit's region and instruction (C6). Keyed on the
+  // comment's id: a refetch of the same comment (an agent reply) changes nothing the owner set.
+  const focusedRegion = focused && a.kind === 'image' ? regionOf(focused) : null;
+  const focusedId = focusedRegion ? focused!.id : null;
   useEffect(() => {
-    if (!focused || !regionOf(focused) || a.kind !== 'image') return;
-    setUseRegion(focused.id);
+    if (!focusedId || !focused || !focusedRegion) return;
+    setPick({ comment: focusedId, region: focusedRegion, ...(typeof focused.version === 'number' ? { on: focused.version } : {}) });
+    setUsePick(true);
     setUseVersion(true);
     setTab('image');
     setPrompt((p) => p || focused.text);
-  }, [focused, a.kind]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedId]);
+  const region: Region | null = usePick && pick ? pick.region : null;
 
   const withRefs = tab === 'image' && (useVersion || !!region);
   const models = g ? modelsFor(g.models, tab, withRefs) : [];
@@ -65,13 +72,14 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
     setNote(null);
     try {
       await api.ownerPost('/studio/gen', {
-        asset: a.slug, model: model.id, prompt: prompt.trim(), target,
+        asset: a.slug, model: model.id, prompt: prompt.trim(), target, params,
         refs: withRefs && useVersion && versionRef ? [versionRef] : [],
-        ...(region ? { region, comment: useRegion, on: focused?.version } : {}),
+        ...(region && pick ? { region, ...(pick.comment ? { comment: pick.comment } : {}), ...(typeof pick.on === 'number' ? { on: pick.on } : {}) } : {}),
         ...(target === 'layer' && audioLayer ? { layer: audioLayer } : {}),
         ...(replaces ? { replaces } : {}),
       });
       setReplaces(null);
+      setParams({});
       await gen.refetch();
     } catch (e) { setNote((e as Error).message); } finally { setBusy(false); }
   };
@@ -82,7 +90,9 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
     setModelId(c.model.id);
     setTab(c.model.kind === 'video' ? 'video' : c.model.kind === 'audio' ? 'audio' : 'image');
     setUseVersion(c.refs.some((r) => !r.ref.includes('-crop.png')));
-    setUseRegion(c.region && focused && regionOf(focused) ? focused.id : null);
+    setParams(c.params);
+    // The card's own region, comment and version: the re-priced edit is about the same box.
+    if (c.region) { setPick({ comment: c.comment ?? null, region: c.region, ...(typeof c.on === 'number' ? { on: c.on } : {}) }); setUsePick(true); } else setUsePick(false);
   };
 
   const askKey = () => {
@@ -121,9 +131,9 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
                 {tab === 'image' && (
                   <div className="std-refs">
                     {versionRef && <label className="std-check"><input type="checkbox" checked={useVersion} onChange={(e) => setUseVersion(e.target.checked)} />{fmt(t('std.useVersion'), { v: versionRef.replace(/\.[a-z0-9]+$/, '') })}</label>}
-                    {focused && regionOf(focused) && (
-                      <label className="std-check"><input type="checkbox" checked={useRegion === focused.id} onChange={(e) => setUseRegion(e.target.checked ? focused.id : null)} />
-                        {fmt(t('std.useRegion'), { n: numberOf.get(focused.id) ?? 0 })}{typeof focused.t === 'number' ? ` · ${timeLabel(focused.t)}` : ''}</label>
+                    {pick && (
+                      <label className="std-check"><input type="checkbox" checked={usePick} onChange={(e) => setUsePick(e.target.checked)} />
+                        {fmt(t('std.useRegion'), { n: (pick.comment && numberOf.get(pick.comment)) || 0 })}</label>
                     )}
                   </div>
                 )}

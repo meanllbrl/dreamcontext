@@ -180,13 +180,15 @@ export async function runRenderWorker(contextRoot: string, slug: string, n: numb
     writeJob(home, job);
   });
   if (res.code !== 0 || !existsSync(out)) return fail(res.tail.trim().split('\n').filter(Boolean).slice(-2).join(' ') || `remotion exited ${res.code}`);
+  let v;
   try {
-    const v = commitVersion(home, n, out, { from: 'render', render: kind });
+    v = commitVersion(home, n, out, { from: 'render', render: kind });
     rmSync(out, { force: true });
-    indexVersion(contextRoot, { slug, title: row.name, asset: row.asset, home, version: v, captionAllowed: deps.captionAllowed ?? false });
   } catch (e) {
     return fail((e as Error).message);
   }
+  // The render is saved: an index failure leaves it a good version (found later by its name), never "failed".
+  try { indexVersion(contextRoot, { slug, title: row.name, asset: row.asset, home, version: v, captionAllowed: deps.captionAllowed ?? false }); } catch { /* searchable by name and tags; the next version indexes again */ }
   clearJob(home);
   return { ok: true };
 }

@@ -152,6 +152,7 @@ async function finish(contextRoot: string, slug: string, title: string, asset: S
     const by = isOwned(p.id) ? 'owner' as const : 'agent' as const;
     const meta = { from: 'generate' as const, by, prompt: p.prompt, model: p.model, usd: p.usd, gen: p.id, ...(p.comment ? { comment: p.comment } : {}), ...(p.region ? { region: p.region } : {}) };
     let result: NonNullable<Proposal['result']>;
+    let indexed: string | null = null;
     if (p.target === 'layer') {
       if (!home.project) throw new GenError(409, 'problem', 'this video has no project to put a layer file in');
       const pub = join(home.project, 'public', 'studio');
@@ -165,22 +166,43 @@ async function finish(contextRoot: string, slug: string, title: string, asset: S
       const newSlug = await createAssetBoard(contextRoot, { name: `${title} (${p.model})`, kind, description: p.prompt.slice(0, 200) });
       const row = readAsset(contextRoot, newSlug);
       if (!row || isProblem(row.asset)) throw new Error('the new asset could not be read back');
+      const newAsset = row.asset;
       const newHome = resolveAssetHome(contextRoot, newSlug, row.asset);
       if (isProblem(newHome)) throw new Error(newHome.problem);
       const v = await addVersion(newHome, file, meta);
-      indexVersion(contextRoot, { slug: newSlug, title: row.name, asset: row.asset, home: newHome, version: v, prompt: p.prompt, captionAllowed: deps.captionAllowed ?? false });
+      indexed = indexQuietly(() => indexVersion(contextRoot, { slug: newSlug, title: row.name, asset: newAsset, home: newHome, version: v, prompt: p.prompt, captionAllowed: deps.captionAllowed ?? false }));
       result = { file: v.name, version: v.n, asset: newSlug };
     } else {
       const v = await addVersion(home, file, meta);
-      indexVersion(contextRoot, { slug, title, asset, home, version: v, prompt: p.prompt, captionAllowed: deps.captionAllowed ?? false });
+      indexed = indexQuietly(() => indexVersion(contextRoot, { slug, title, asset, home, version: v, prompt: p.prompt, captionAllowed: deps.captionAllowed ?? false }));
       result = { file: v.name, version: v.n };
     }
-    return setState(home, p.id, { state: 'done', result, error: undefined });
+    // A saved result is done even when its index entry failed: the owner never pays for it twice.
+    return setState(home, p.id, { state: 'done', result, error: indexed ?? undefined });
   } catch (e) {
     dropTemp(part);
+    // The job is paid and fal holds it under its request id. A read that did not get through (the
+    // network, a 5xx, our own wait running out) ends nothing: the job stays `running` and the next
+    // look at the panel polls it again, free. Only fal's own failure, or a result Studio refuses,
+    // ends it.
+    if (stillFetchable(e)) return setState(home, p.id, { error: `${errText(e)}; it is checked again when Studio is open` });
     return setState(home, p.id, { state: 'failed', error: errText(e) });
   }
 }
+
+/** Index a saved version; a failure is a note on the done card, never a failed run. */
+function indexQuietly(fn: () => unknown): string | null {
+  try { fn(); return null; } catch (e) { return `saved, but not indexed for search: ${(e as Error).message}`.slice(0, 400); }
+}
+
+/** A failure of reading a paid job (status, result JSON, the download), not of the job itself. */
+function stillFetchable(e: unknown): boolean {
+  return e instanceof FalError && (e.code === 'http' || e.code === 'timeout');
+}
+
+/** fal's request ids: the same shape `submit` accepts, checked again when read back from disk. */
+const REQUEST_ID_RE = /^[A-Za-z0-9-]{8,80}$/;
+const NO_KEY_WAIT = 'FAL_KEY is gone; the paid result is fetched once it is back';
 
 /**
  * After a restart: a proposal left `running` with fal's request id is polled to its end (never
@@ -198,10 +220,12 @@ export async function resumeRunning(contextRoot: string, slug: string, deps: Run
     const startedMs = Date.parse(p.startedAt ?? '');
     // A run claimed a moment ago in another process is still submitting.
     if (!p.requestId && Number.isFinite(startedMs) && Date.now() - startedMs < 60_000) continue;
-    if (!p.requestId || !key) {
-      await setState(home, p.id, { state: 'failed', error: p.requestId ? 'FAL_KEY is gone; the result could not be fetched' : 'the app stopped before fal answered; check fal before running it again' });
+    if (!p.requestId || !REQUEST_ID_RE.test(p.requestId)) {
+      await setState(home, p.id, { state: 'failed', error: 'the app stopped before fal answered; check fal before running it again' });
       continue;
     }
+    // A paid job waits for its key to come back; it is never given up for a missing key.
+    if (!key) { if (p.error !== NO_KEY_WAIT) await setState(home, p.id, { error: NO_KEY_WAIT }); continue; }
     let checked: Checked;
     try { checked = checkProposal(home, p, { makeCrop: false }); } catch (e) { await setState(home, p.id, { state: 'failed', error: errText(e) }); continue; }
     const fetchFn = deps.fetch ?? (globalThis.fetch as unknown as FetchLike);

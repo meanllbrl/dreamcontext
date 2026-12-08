@@ -67,6 +67,18 @@ export function stepTime(now: number, dir: -1 | 1, opts: { shift: boolean; fps?:
   return clamp(Math.round(next * fps) / fps, 0, end);
 }
 
+/**
+ * A comment's `t` is whole milliseconds on the wire and on disk (the server, `comments list`, the
+ * frame grab and the layers on screen all read ms). The player works in seconds: these two are the
+ * page's only crossings, so no reader converts on its own.
+ */
+export function commentSecond(c: Pick<BoardComment, 't'>): number | undefined {
+  return typeof c.t === 'number' ? c.t / 1000 : undefined;
+}
+export function storedT(seconds: number): number {
+  return Math.max(0, Math.round(seconds * 1000));
+}
+
 /** Where a comment's second sits on the time bar (0-100 %), or null for a comment with no second. */
 export function markLeft(t: number | undefined, duration: number): number | null {
   if (typeof t !== 'number' || !(duration > 0)) return null;
@@ -79,8 +91,9 @@ export interface TimeMark { id: string; n: number; t: number; left: number }
 export function timeMarks(open: readonly Pick<BoardComment, 'id' | 't'>[], duration: number): TimeMark[] {
   const out: TimeMark[] = [];
   open.forEach((c, i) => {
-    const left = markLeft(c.t, duration);
-    if (left !== null) out.push({ id: c.id, n: i + 1, t: c.t as number, left });
+    const t = commentSecond(c);
+    const left = markLeft(t, duration);
+    if (left !== null) out.push({ id: c.id, n: i + 1, t: t as number, left });
   });
   return out;
 }
@@ -92,7 +105,8 @@ export function seekTarget(t: number, fps = DEFAULT_FPS): number {
 
 /** Whether a comment is shown on the frame now on screen: its second within half a second, or none. */
 export function onFrame(c: Pick<BoardComment, 't'>, now: number): boolean {
-  return typeof c.t !== 'number' || Math.abs(c.t - now) <= 0.5;
+  const t = commentSecond(c);
+  return t === undefined || Math.abs(t - now) <= 0.5;
 }
 
 /** The size a version is drawn at inside `box`, keeping its own aspect. */

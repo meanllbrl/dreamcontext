@@ -55,6 +55,7 @@ describe('validation (C9, criterion 13)', () => {
     const cases = [
       { ...base, model: 'gpt-image' },
       { ...base, model: 'nano-banana-edit', params: { num_images: 9 } },
+      { ...base, model: 'nano-banana-edit', params: { num_images: 2 } },
       { ...base, model: 'nano-banana-edit', refs: ['../../../etc/passwd.png'] },
       { ...base, model: 'nano-banana-edit', region: { x: 300, y: 10, w: 100, h: 10 } },
     ];
