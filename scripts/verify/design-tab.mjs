@@ -5,7 +5,8 @@
  * screen and a phone screen) with comments at different sizes. Each view of the owner's approved
  * drawing is opened by clicking, as he would, and photographed in light and dark:
  *   a overview flows, a2 overview screens, a3 a screen page, b a component page, c a flow canvas,
- *   d/d2/d3 the prototype at phone/tablet/desktop, e comment mode with its pins, f the empty state.
+ *   d/d2/d3 the prototype at phone/tablet/desktop, d4 the prototype after a tap on a linked button,
+ *   e comment mode with an open draft, e2 the comment posted from that draft, f the empty state.
  * The desktop run (1440) writes result-<n>[-dark].png into --out; the phone run (390) writes
  * result-<n>-phone[-dark].png. Console errors, failed requests and sideways overflow are findings.
  *   node scripts/verify/design-tab.mjs [--out <dir>]
@@ -92,11 +93,13 @@ for (const [flow, name, meta, html] of screens) {
 const state = await (await fetch(`${app.base}/api/design/state`)).json();
 const card = state.flows.find((f) => f.slug === 'takvim').groups[0].screens[0].cardIds[0];
 const post = (body) => fetch(`${app.base}/api/whiteboards/takvim/comments`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-for (const [text, ox, oy, size] of [['Kartlar arası boşluk az', 120, 190, 'phone'], ['Hafta şeridi ortalansın', 200, 110, 'phone'], ['Tablette iki sütun olsun', 300, 220, 'tablet'], ['Masaüstünde yan menü', 500, 120, 'desktop']]) {
+for (const [text, ox, oy, size] of [['Kartlar arası boşluk az', 120, 190, 'phone'], ['Hafta şeridi ortalansın', 200, 110, 'phone'], ['Tablette iki sütun olsun', 300, 220, 'tablet'], ['Masaüstünde yan menü', 260, 120, 'desktop']]) {
   const r = await post({ text, elementId: card, ox, oy, size, author: 'Mehmet' });
   if (!r.ok) app.findings.push(`seed comment ${r.status}: ${await r.text()}`);
 }
 
+const SPOTS = [[0.5, 0.6], [0.3, 0.72], [0.7, 0.5], [0.45, 0.85]];
+let run = 0;
 for (dark of [false, true]) {
   await app.look('/?vault=proj', async (pg, w) => {
     await openStudio(pg);
@@ -124,15 +127,37 @@ for (dark of [false, true]) {
       await shot(pg, w, 'd3');
       await pg.locator('[data-testid="dsn-size-phone"]').click();
     }
+    // The prototype runs: a tap on the first screen's linked button (Kaydet, data-go="hafta") plays the next screen.
+    const proto = pg.frameLocator('.dsn-device-screen iframe').first();
+    const stepNow = async () => (await pg.locator('.dsn-step-pill b').first().textContent().catch(() => '')).trim();
+    const before = await stepNow();
+    await proto.locator('[data-go="hafta"]').first().click({ timeout: 15_000 }).catch((e) => app.findings.push(`prototype: no linked button to tap (${w.name}): ${e.message.split('\n')[0]}`));
+    await sleep(1500);
+    const after = await stepNow();
+    if (!(before === '1' && after === '2')) app.findings.push(`prototype: a tap on data-go="hafta" went from step ${before} to ${after}, expected 1 to 2 (${w.name})`);
+    await shot(pg, w, 'd4');
+    await pg.locator('[aria-label="Previous screen"]').click();
+    await sleep(1500);
     await pg.locator('[data-testid="dsn-comment"]').click();
     await sleep(800);
     // A click on the screen in comment mode opens the draft (the frame reports the point).
     const frame = pg.locator('.dsn-device-screen iframe').first();
     const box = await frame.boundingBox();
-    if (box) await pg.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.6);
+    // Each run clicks its own spot: an earlier run's posted pin sits on the spot it clicked.
+    const [fx, fy] = SPOTS[run++ % SPOTS.length];
+    if (box) await pg.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
     await sleep(800);
     if (!(await pg.locator('.dsn-draft input').isVisible().catch(() => false))) app.findings.push(`comment mode: a click on the screen opened no draft (${w.name})`);
     await shot(pg, w, 'e');
+    // The draft is posted from the UI and comes back as a thread and a pin.
+    const text = `Kaydet daha belirgin olsun (${w.name}${dark ? ' koyu' : ''})`;
+    const pinsBefore = await pg.locator('.dsn-pin').count();
+    await pg.locator('.dsn-draft input').fill(text).catch(() => {});
+    await pg.locator('.dsn-draft button[type="submit"]').click({ timeout: 5_000 }).catch((e) => app.findings.push(`comment draft: Post not clickable (${w.name}): ${e.message.split('\n')[0]}`));
+    await pg.locator('.dsn-thread', { hasText: text }).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => app.findings.push(`comment draft: the posted comment did not appear in the panel (${w.name})`));
+    await sleep(800);
+    if ((await pg.locator('.dsn-pin').count()) !== pinsBefore + 1) app.findings.push(`comment draft: pins went ${pinsBefore} -> ${await pg.locator('.dsn-pin').count()}, expected one more (${w.name})`);
+    await shot(pg, w, 'e2');
     await pg.keyboard.press('Escape');
     await crumb(pg, 'Takvim');
     await crumb(pg, 'Takvim');

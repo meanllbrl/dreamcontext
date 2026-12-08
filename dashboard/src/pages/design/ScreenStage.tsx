@@ -101,6 +101,16 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const fitH = Math.max(160, box.h - 96 - bezel * 2 - head);
   const viewH = size === 'phone' ? Math.min(designH, 844) : size === 'tablet' ? 1112 : 900;
   const scale = Math.min(1, fitW / drawW, fitH / viewH);
+  // The draft sits on the device, outside the scaled and clipped screen: unscaled at every
+  // size, and pulled back inside the device when the click was near its right edge.
+  const DRAFT_W = 248;
+  const draftBox = (d: { x: number; y: number }) => {
+    const deviceW = Math.round(drawW * scale) + bezel * 2;
+    const x = bezel + d.x * scale;
+    const deviceH = Math.round(viewH * scale) + bezel * 2 + head;
+    const y = bezel + head + (d.y - scrollY) * scale;
+    return { left: Math.max(0, Math.min(x, deviceW - DRAFT_W)), top: Math.max(0, Math.min(y, deviceH - 44)) };
+  };
   const shownPage = useMemo(() => (page.data ? { ...page.data, size: [drawW, viewH] as [number, number] } : undefined), [page.data, drawW, viewH]);
 
   const order = playOrder(found?.flow);
@@ -214,14 +224,14 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
                 const p = pinOf(c);
                 return p ? <button key={c.id} type="button" className="dsn-pin" data-focus={focusId === c.id ? '' : undefined} style={{ left: p.x, top: p.y }} onClick={() => setFocusId(c.id)} aria-label={`Comment ${i + 1}`}>{i + 1}</button> : null;
               })}
-              {draft && (
-                <form className="dsn-draft" style={{ left: draft.x, top: draft.y }} onSubmit={(e) => { e.preventDefault(); void leave(new FormData(e.currentTarget).get('t') as string); }}>
-                  <input name="t" autoFocus placeholder="Add a comment" aria-label="Comment" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
-                  <button type="submit" aria-label="Post"><SendGlyph /></button>
-                </form>
-              )}
             </div>
           </div>
+          {draft && (
+            <form className="dsn-draft" style={draftBox(draft)} data-testid="dsn-draft" onSubmit={(e) => { e.preventDefault(); void leave(new FormData(e.currentTarget).get('t') as string); }}>
+              <input name="t" autoFocus placeholder="Add a comment" aria-label="Comment" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
+              <button type="submit" aria-label="Post"><SendGlyph /></button>
+            </form>
+          )}
         </div>
         {mode === 'proto' && (
           <div className="dsn-steps">
