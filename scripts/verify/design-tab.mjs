@@ -158,9 +158,9 @@ for (dark of [false, true]) {
     await pg.locator('[data-testid="dsn-flow-present"]').click();
     await sleep(1500);
     if (w.name === 'phone') {
-      // The prototype fills the whole screen at a phone width.
-      const full = await pg.locator('[data-testid="dsn-proto-full"]').boundingBox().catch(() => null);
-      if (!full || full.width < w.width - 1 || full.height < w.height - 1) app.findings.push(`prototype: not full screen at 390 (${full ? `${Math.round(full.width)}x${Math.round(full.height)}` : 'not shown'})`);
+      // The prototype fills the screen at a phone width: the app's overlay, edge to edge under the app bar.
+      const full = await pg.locator('.fullscreen-overlay').filter({ has: pg.locator('[data-testid="dsn-proto-full"]') }).boundingBox().catch(() => null);
+      if (!full || full.width < w.width - 1 || full.y + full.height < w.height - 1) app.findings.push(`prototype: not full screen at 390 (${full ? `${Math.round(full.width)}x${Math.round(full.height)} at y ${Math.round(full.y)}` : 'not shown'})`);
     }
     await shot(pg, w, 'd');
     if (w.name === 'desktop') {

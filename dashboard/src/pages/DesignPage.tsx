@@ -209,27 +209,27 @@ function OpenCanvas({ slug, master, go }: { slug: string; master?: string; go: (
 /** No sidebar or a narrow pane (a phone): the tree as one picker in the head bar, every place in it. */
 function ViewPicker({ state, view, go }: { state: DesignStateDto; view: DesignView; go: (v: DesignView) => void }) {
   const { t } = useI18n();
-  const groups: { label: string; options: { id: string; label: string }[] }[] = [
-    { label: t('studio.overview'), options: (['flows', 'screens', 'components'] as const).map((tab) => ({ id: viewId({ kind: 'overview', tab }), label: `${t('studio.overview')} · ${t(`studio.${tab}`)}` })) },
+  const groups: { key: string; label: string; options: { id: string; label: string }[] }[] = [
+    { key: 'overview', label: t('studio.overview'), options: (['flows', 'screens', 'components'] as const).map((tab) => ({ id: viewId({ kind: 'overview', tab }), label: `${t('studio.overview')} · ${t(`studio.${tab}`)}` })) },
   ];
   for (const f of state.flows) {
     const options = [{ id: viewId({ kind: 'flow', flow: f.slug }), label: `${f.title} · ${t('studio.canvas')}` }];
     for (const sc of playOrder(f)) options.push({ id: viewId({ kind: 'screen', flow: f.slug, key: sc.key }), label: screenTitle(sc) });
-    groups.push({ label: f.title, options });
+    groups.push({ key: `flow:${f.slug}`, label: f.title, options });
   }
   if (state.system) {
     const options = [{ id: 'theme', label: t('studio.theme') }];
     for (const m of state.system.masters.filter((x) => x.level !== 'screen')) options.push({ id: viewId({ kind: 'component', name: m.name }), label: `${t(`studio.level.${m.level}`)} › ${m.name}` });
-    groups.push({ label: t('studio.components'), options });
+    groups.push({ key: 'components', label: t('studio.components'), options });
   }
-  if (state.archive.length) groups.push({ label: t('studio.archive'), options: state.archive.map((a) => ({ id: viewId({ kind: 'archive', slug: a.slug }), label: a.title })) });
+  if (state.archive.length) groups.push({ key: 'archive', label: t('studio.archive'), options: state.archive.map((a) => ({ id: viewId({ kind: 'archive', slug: a.slug }), label: a.title })) });
   // The place shown even when the list has no row for it (a prototype, the system's own canvas).
   const current = viewId(view);
   const listed = groups.some((g) => g.options.some((o) => o.id === current));
   return (
     <select className="dsn-picker" aria-label={t('studio.open')} value={current} onChange={(e) => go(parseViewId(e.target.value))} data-testid="dsn-picker">
       {!listed && <option value={current}>{view.kind === 'proto' ? `▷ ${screenOf(state, view.flow, view.key) ? screenTitle(screenOf(state, view.flow, view.key)!.screen) : view.key}` : t('studio.canvas')}</option>}
-      {groups.map((g) => <optgroup key={g.label} label={g.label}>{g.options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</optgroup>)}
+      {groups.map((g) => <optgroup key={g.key} label={g.label}>{g.options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</optgroup>)}
     </select>
   );
 }

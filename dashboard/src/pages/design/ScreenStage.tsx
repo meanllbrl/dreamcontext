@@ -4,8 +4,9 @@
  * and comment mode (e: a click leaves a pin on that screen's card, with its size). One component, so
  * the three never drift. Comments are the flow board's own (`<flow>.comments.json`).
  *
- * Narrow (a phone, a narrow pane): the prototype fills the whole screen with its own bar, and the
- * comments are a bottom sheet over the stage (a peeking head that opens), so the screen keeps its size.
+ * Narrow (a phone, a narrow pane): the prototype fills the screen in the app's FullscreenOverlay
+ * (under the app bar, so the window's own controls stay free; focus trapped; Esc steps back), and
+ * the comments are a bottom sheet over the stage (a peeking head that opens), so the screen keeps its size.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -14,6 +15,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useBoardComments, type BoardComment } from '../../hooks/useBoardComments';
 import { sendFromPageAwait } from '../../lib/superPageBridge';
 import { commentsMessage } from '../../components/whiteboard/commentsAskLogic';
+import { FullscreenOverlay } from '../../components/layout/FullscreenOverlay';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { useCardPage } from './useDesign';
 import {
@@ -47,9 +49,6 @@ function SendGlyph() {
 }
 function MoonGlyph() {
   return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z" /></svg>;
-}
-function CloseGlyph() {
-  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden><path d="M4 4l8 8M12 4l-8 8" /></svg>;
 }
 
 export interface StageProps {
@@ -154,7 +153,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     if (m.type === 'dc-proto-key') { onKey(m.key); return; }
     if (m.type === 'dc-proto-point') {
       // A new spot keeps what was typed (a failed post's text is never lost to a second click).
-      if (commenting) setDraft((d) => ({ x: m.x, y: m.y, text: d?.text ?? '', busy: false, error: null }));
+      if (commenting) setDraft((d) => (d?.busy ? d : { x: m.x, y: m.y, text: d?.text ?? '', busy: false, error: null }));
       return;
     }
     if (m.type === 'dc-proto-scroll') { setScrollY(m.y); return; }
@@ -196,7 +195,8 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     const d = draft;
     if (!d || d.busy) return;
     const text = d.text.trim();
-    if (!text || !card || !page.data) { if (!text) setDraft(null); return; }
+    if (!text) { setDraft(null); return; }
+    if (!card || !page.data) { setDraft({ ...d, error: t('studio.notReady') }); return; }
     const pin = pointToPin(d, drawW, card, page.data.size, page.data.hasUx);
     setDraft({ ...d, busy: true, error: null });
     try {
@@ -204,7 +204,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
       setDraft(null);
       if (c) { setFocusId(c.id); setFilter('open'); setSheetOpen(true); }
     } catch (e) {
-      setDraft((cur) => (cur ? { ...cur, busy: false, error: (e as Error).message || 'network error' } : cur));
+      setDraft((cur) => (cur ? { ...cur, busy: false, error: (e as Error).message || t('studio.notReady') } : cur));
     }
   };
   const send = async () => {
@@ -252,12 +252,6 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const stage = (
     <div className="dsn-stage" data-mode={mode} data-narrow={narrow ? '' : undefined} data-full={full ? '' : undefined} data-testid={full ? 'dsn-proto-full' : undefined}>
       {!full && barSlot && createPortal(bar, barSlot)}
-      {full && (
-        <div className="dsn-full-bar">
-          <button type="button" className="dsn-icon-btn" onClick={() => onKey('Escape')} aria-label={t('studio.close')} title={t('studio.close')} data-testid="dsn-proto-close"><CloseGlyph /></button>
-          <div className="dsn-full-actions">{bar}</div>
-        </div>
-      )}
       <div className="dsn-stage-main" ref={stageRef} style={sheetPeek ? { paddingBottom: sheetPeek + 8 } : undefined}>
         {mode === 'page' && <div className="dsn-stage-top">{sizeSeg}</div>}
         {mode === 'proto' && <p className="dsn-hint">{commenting ? t('studio.hintComment') : t('studio.hintTap')}</p>}
@@ -281,7 +275,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
                 onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
               <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}><SendGlyph /></button>
             </div>
-            {draft.error && <p className="dsn-draft-error" role="alert">{fmt(t('studio.notSent'), { why: draft.error })}</p>}
+            {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('studio.notSent')}</p>}
           </form>
         )}
         {mode === 'proto' && (
@@ -301,7 +295,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
           <div className="dsn-comments-head">
             {narrow
               ? <button type="button" className="dsn-sheet-toggle" aria-expanded={sheetOpen} onClick={() => setSheetOpen(!sheetOpen)} title={sheetOpen ? t('studio.hideComments') : t('studio.showComments')} data-testid="dsn-sheet-toggle">
-                  <span className="dsn-sheet-grip" aria-hidden /><h3>{t('studio.comments')}</h3><span className="dsn-meta">{fmt(t('studio.openN'), { n: open.length })}</span>
+                  <span className="dsn-sheet-grip" aria-hidden /><span className="dsn-sheet-title">{t('studio.comments')}</span><span className="dsn-meta">{fmt(t('studio.openN'), { n: open.length })}</span>
                 </button>
               : <h3>{t('studio.comments')}</h3>}
             {(!narrow || sheetOpen) && (
@@ -341,6 +335,9 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
       )}
     </div>
   );
-  // Full screen: over the whole window (a portal, so no pane's layout clips or contains it).
-  return full ? createPortal(stage, document.body) : stage;
+  // Full screen: the app's overlay, inside this project's instance (a hidden project hides it too).
+  // Its Esc and close step back as Esc does here: the draft, then comment mode, then the screen page.
+  return full
+    ? <FullscreenOverlay label={screenTitle(screen)} actions={<div className="dsn-full-actions">{bar}</div>} onClose={() => onKey('Escape')}>{stage}</FullscreenOverlay>
+    : stage;
 }

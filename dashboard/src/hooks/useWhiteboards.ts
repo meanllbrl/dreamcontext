@@ -5,7 +5,7 @@ import { RequestError } from '../api/client';
 import { deliverDownload, deliveredNote, type ExportNote } from '../lib/exportDownload';
 import type { WhiteboardCanvasApi, WhiteboardScene } from '../components/whiteboard/LazyWhiteboardCanvas';
 import { BoardPictures, isPictureOf, liveFileIds, putOriginal, type PictureFile } from '../components/whiteboard/boardPictures';
-import { readViewport, readableTopView, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
+import { keepsSavedView, readViewport, readableTopView, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
 import { adoptBoardCards } from '../components/whiteboard/boardAgentScratch';
 import { agentCardsOf } from '../components/whiteboard/agentCards';
 import { sceneSignature } from '../components/whiteboard/sceneSync';
@@ -637,7 +637,7 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
           if (showRequested(x)) return;
           const saved = vaultRef.current ? readViewport(vaultRef.current, slug) : null;
           const st = x.getAppState();
-          if (saved && viewportShowsAny(saved, st.width, st.height, x.getSceneElements())) {
+          if (saved && keepsSavedView(saved, openAt) && viewportShowsAny(saved, st.width, st.height, x.getSceneElements())) {
             x.updateScene({ appState: { scrollX: saved.scrollX, scrollY: saved.scrollY, zoom: { value: saved.zoom as never } } });
             return;
           }

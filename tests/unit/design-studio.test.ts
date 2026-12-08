@@ -19,7 +19,7 @@ import {
 } from '../../dashboard/src/pages/design/designModel';
 import { tabsModel, TAB_PAGES } from '../../dashboard/src/components/layout/newshell/railModel';
 import { sidebarMode } from '../../dashboard/src/components/layout/newshell/drawerModel';
-import { readableTopView } from '../../dashboard/src/components/whiteboard/boardPlace';
+import { keepsSavedView, readableTopView } from '../../dashboard/src/components/whiteboard/boardPlace';
 
 describe('where the tab is', () => {
   const views: DesignView[] = [
@@ -93,6 +93,11 @@ describe("a flow canvas opens readable (not at 10%)", () => {
   it('a flow wider than tall reads at its width when that is above the floor', () => {
     const v = readableTopView(row(6, 2600), 1116, 724, inset)!;
     expect(v.zoom).toBeCloseTo((1116 - 64) / (5 * 430 + 390), 5);
+  });
+  it('a remembered view under the floor (the old 10% fit) gives way to the readable open; one at or above it is kept', () => {
+    expect(keepsSavedView({ scrollX: 0, scrollY: 0, zoom: 0.1 }, 'readable')).toBe(false);
+    expect(keepsSavedView({ scrollX: 0, scrollY: 0, zoom: 0.3 }, 'readable')).toBe(true);
+    expect(keepsSavedView({ scrollX: 0, scrollY: 0, zoom: 0.1 }, 'fit')).toBe(true);
   });
   it('nothing to place, or no viewport yet: the normal fit', () => {
     expect(readableTopView([], 1116, 724, inset)).toBeNull();
