@@ -91,10 +91,9 @@ const decodeId = (digits: string) => Array.from(digits, (c) => String(c.charCode
 
 /** A staged attachment drawn as a token in the draft: an About line (or a chat's reply quote), or
  *  anything staged `inline` (a picture, a file, a folder, a picked element, a board item). The
- *  page the Super dock is open on is context, never a chip in the text; nor is the phone's reply
- *  strip, drawn above the box (`Attachment.strip`). */
-export function isTokenRef(a: Pick<Attachment, 'kind' | 'inline'> & { strip?: boolean }): boolean {
-  return (a.kind === 'about' && !a.strip) || (!!a.inline && a.kind !== 'page');
+ *  page the Super dock is open on is context, never a chip in the text. */
+export function isTokenRef(a: Pick<Attachment, 'kind' | 'inline'>): boolean {
+  return a.kind === 'about' || (!!a.inline && a.kind !== 'page');
 }
 
 /** An inline chip that is not an About line: drawn in the picture's room (a thumbnail or an icon). */

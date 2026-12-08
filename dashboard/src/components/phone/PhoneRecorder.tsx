@@ -31,6 +31,8 @@ export interface PhoneRecorderProps {
   onPause: () => void;
   onResume: () => void;
   onSend: () => void;
+  /** The ↑ when the take is dictated into a box that holds something (it adds, it does not send). */
+  sendLabel?: string;
   /** A streamed take's one line under the clock: saved on the Mac, the connection down, or
    *  iOS having stopped the microphone (`warn`). Null on a take that is not streamed. */
   status?: { text: string; warn?: boolean } | null;
@@ -119,7 +121,7 @@ function Preview({ preview }: { preview: TakePreview | null }) {
   );
 }
 
-export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, onDelete, onPause, onResume, onSend, status }: PhoneRecorderProps) {
+export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, onDelete, onPause, onResume, onSend, sendLabel, status }: PhoneRecorderProps) {
   const { t } = useI18n();
   const warn = maxS - elapsed <= REC_WARN_LEFT_S;
   const atCap = elapsed >= maxS;
@@ -160,7 +162,7 @@ export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, on
                 <MicIcon /><span>{t('phone.rec.more')}</span>
               </button>
             )}
-            <button type="button" className="chat-cmp-send is-enabled pg-rec-send" aria-label={t('phone.chat.send')} onClick={onSend} data-testid="pg-rec-send"><span aria-hidden>↑</span></button>
+            <button type="button" className="chat-cmp-send is-enabled pg-rec-send" aria-label={sendLabel ?? t('phone.chat.send')} onClick={onSend} data-testid="pg-rec-send"><span aria-hidden>↑</span></button>
           </>
         )}
       </div>

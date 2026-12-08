@@ -7,7 +7,6 @@ import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, L
 import { bubbleOnTakeEvent, nextVoiceToSend, publishPendingVoice, readPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
-import { PgIcon } from '../../phone/glass/icons';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
 import { putTake } from '../../phone/phoneVoiceStore';
 import { recGesture, recRelease } from '../../phone/recGesture';
@@ -65,7 +64,7 @@ import {
   promptHistory, canRecallHistory, stepHistory, NO_HISTORY_NAV, type HistoryNav,
 } from './chatEntities';
 import {
-  addAttachments, armTypedSend, composeOutgoing, dropReplyStrip, unattachedInText, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
+  addAttachments, armTypedSend, boxHoldsSomething, composeOutgoing, unattachedInText, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
   readScratch, removeAttachment, repend, setQuote, stagePicked, restoreRefs, setAttachmentPreview, settleAttachment, stageRefs, stageUpload, subscribeScratch, trackUpload, wasSent, type Attachment,
 } from './composerScratch';
 import { noteThreadSend, withThreadAbout } from '../super/superThreadFilter';
@@ -1652,8 +1651,6 @@ export function Composer({
   // A reply chip (its ↩ on one message, owner 2026-10-23) asks for his answer, not "about".
   const aboutPlaceholder = attachments.some((a) => a.kind === 'about' && (REPLY_TO_RE.test(a.text ?? '') || isChatReply(a)))
     ? t('super.reply.placeholder') : t('super.agenda.aboutPlaceholder');
-  // The phone's replies, each drawn as a strip above the text (addReplyStrip), never a chip in it.
-  const replyStrips = attachments.filter((a) => a.strip && a.kind === 'about');
   const uploadingCount = attachments.filter((a) => a.uploading).length;
   // The phone's line under its photo and file chips: how many, how many still on their way, the cap.
   const photoCount = attachments.filter((a) => a.kind === 'image').length;
@@ -1757,6 +1754,8 @@ export function Composer({
   const [takeModeState, setTakeModeState] = useState<TakeMode>(readTakeMode);
   const takeModeRef = useRef(takeModeState);
   takeModeRef.current = takeModeState;
+  /** A take now would be dictated into the box, never sent (`onTranscript`): what the recorder says. */
+  const takeDictates = takeModeState === 'paste' || boxHoldsSomething(draft, attachments, quote);
   useEffect(() => { setTakeModeState(readTakeMode()); return onTakeMode(setTakeModeState); }, []);
   /** Read by the press through a ref: a fresh array each render must not rebuild `startTake`,
    *  which the hotkey listener depends on (a listener rebuilt mid-take would strand the take). */
@@ -1775,6 +1774,10 @@ export function Composer({
   const [voiceSubmitTick, setVoiceSubmitTick] = useState(0);
   const submitRef = useRef<(m?: SubmitMode) => void>(() => {});
   const [voiceNotice, setVoiceNotice] = useState('');
+  // "Added to draft" says what the box holds: once the box is empty (sent, or cleared) it is gone.
+  useEffect(() => {
+    if (!draft.trim()) setVoiceNotice((cur) => (cur === ADDED_TO_DRAFT_NOTICE ? '' : cur));
+  }, [draft]);
   /** Voice messages sent before their words (owner 2026-12-07: "önce gitmeli, orada çevrilmeye
    *  çalışılmalı"): drawn as his voice bubble at the chat's end (`pendingVoice.ts`) the moment
    *  the take is sent; the one being written out is `activeVoiceIdRef`. A failed one stays,
@@ -1896,38 +1899,32 @@ export function Composer({
       sendVoiceWords(pendingId, text, take);
       return;
     }
-    // PASTE mode (owner, 2026-11-22): the take is inserted at the caret, whatever is in the box
-    // stays, and nothing is sent: the owner fixes the words and sends them.
-    if (takeModeRef.current === 'paste') {
+    // DICTATION: the take is INSERTED at the caret and nothing is sent, in PASTE mode (owner,
+    // 2026-11-22) and whenever the box holds anything at all, chips, a photo, a file or typed
+    // words (owner 2026-12-08: a reply chip, then his voice, then another chip and more voice,
+    // all sent together with one press). Every chip and every typed word stays where it was: the
+    // words go in at the caret (after the chip a ↩ just put there), never in place of the draft.
+    // The same on the phone and the Mac (one composer).
+    const scratch = readScratch(convId);
+    const holds = boxHoldsSomething(typed, scratch.attachments, liveRef.current.quote);
+    if (takeModeRef.current === 'paste' || holds) {
       const ins = insertTakeAt(typed, lastCaretRef.current, text);
       setDraft(ins.draft);
       session.syncDraft(ins.draft);
       setNavBoth(NO_HISTORY_NAV);
       lastCaretRef.current = ins.caret;
-      voiceTakeRef.current = !superView && !typed.trim() && take ? { text: ins.draft, ref: take } : null;
+      // No words of his own beside the chips (a photo, a reply): the message still names its take,
+      // so its bubble plays his voice. Any edit before the send drops the link (`take.text === text`).
+      voiceTakeRef.current = !superView && !stripTokens(typed).trim() && take ? { text: ins.draft, ref: take } : null;
+      // Said in the row: the words wait in the box for his send (paste mode is that by choice).
+      if (holds && takeModeRef.current !== 'paste') setVoiceNotice(ADDED_TO_DRAFT_NOTICE);
       // Caret after the pasted words, once the new draft is rendered (not on the phone: a focus
       // there would raise the keyboard under a hands-free take).
       const ta = taRef.current;
       if (ta && isDesktop()) requestAnimationFrame(() => { try { ta.focus(); ta.setSelectionRange(ins.caret, ins.caret); } catch { /* detached */ } });
       return;
     }
-    // Chips in the box (the Super view, plan R2-2): the take is INSERTED at the caret (after a
-    // ↩, right after the new chip), never replacing the draft; words typed before the take stay
-    // and the auto-send still runs, so "↩, then hold and speak" sends the chip's block with them.
-    if (parseRefTokens(typed).length) {
-      const untouchedWords = stripTokens(typed) === stripTokens(draftAtTakeRef.current);
-      const ins = insertTakeAt(typed, lastCaretRef.current, text);
-      setDraft(ins.draft);
-      session.syncDraft(ins.draft);
-      setNavBoth(NO_HISTORY_NAV);
-      lastCaretRef.current = ins.caret;
-      // A normal chat's take beside its pictures still names its take (the Super's never did).
-      voiceTakeRef.current = !superView && untouchedWords && take ? { text: ins.draft, ref: take } : null;
-      if (!untouchedWords) { setVoiceNotice(ADDED_TO_DRAFT_NOTICE); return; }
-      setVoiceSubmitTick((n) => n + 1);
-      return;
-    }
-    // AC3f: an async transcript NEVER overwrites what the owner typed while it was in flight.
+    // An empty box: the take is the message. AC3f: an async transcript NEVER overwrites what the owner typed while it was in flight.
     // The busy guard stops a second TAKE, but it cannot stop a keyboard, so the arriving text
     // has to notice. Untouched, it becomes the message. Touched, it is appended and LEFT for
     // the owner to send: their sentence is theirs to finish, and clobbering it — or sending a
@@ -1942,7 +1939,7 @@ export function Composer({
       return;
     }
     setVoiceSubmitTick((n) => n + 1);
-  }, [session, superView, voiceWords]);
+  }, [session, superView, voiceWords, convId]);
 
   /**
    * The live input level, fanned out to whoever is drawing it.
@@ -2011,10 +2008,13 @@ export function Composer({
     const id = activeVoiceIdRef.current;
     if (!id) {
       if (voice.state !== 'transcribing' || !voice.audio) return;
-      if (takeModeRef.current !== 'send' || draftAtTakeRef.current.trim()) return;
-      // Something staged beside the words (a page, a picture, a quote) goes with them through the
-      // box, as it always did: only a bare take is a voice message of its own.
-      if (readScratch(convId).attachments.length > 0 || liveRef.current.quote) return;
+      if (takeModeRef.current !== 'send') return;
+      // A box that holds anything, when the take began or now (the same test `onTranscript` asks):
+      // the take is dictated into it. The Super dock's page also goes through the box, with the
+      // words: only a bare take is a voice message of its own.
+      const scratch = readScratch(convId);
+      if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) return;
+      if (scratch.attachments.some((a) => a.kind === 'page')) return;
       const audio = voice.audio;
       const next = `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       setVoiceBubbles((list) => [...list, { id: next, audio, status: 'transcribing', at: Date.now(), retryable: canRetryTake(audio, phoneTake) }]);
@@ -2738,7 +2738,7 @@ export function Composer({
       ref={rootRef}
       // An open menu hangs off this composer and something typed is about to be sent: neither
       // folds out from under the finger, whatever the transcript behind them does.
-      data-folded={folded && menu.open === null && !hasSendableContent && !quote && !replyStrips.length ? '' : undefined}
+      data-folded={folded && menu.open === null && !hasSendableContent && !quote ? '' : undefined}
     >
       {/* Anchored to `.chat-cmp`, NOT to the row it belongs to: the card clips its own
           overflow (safe for the toolbar's menus, which are portaled — this one is not), so
@@ -2893,35 +2893,7 @@ export function Composer({
           paint) — composer.css's own two-line fallback holds the box until then, rather
           than a JS constant that would drift from the tokens the moment one moved. */}
       <div className="chat-cmp-body" ref={bodyRef} data-instant={instantH ? '1' : undefined} style={bodyHeight == null ? undefined : { ['--chat-cmp-h' as string]: `${bodyHeight}px` }}>
-        {/* Every attachment is a chip IN the text (below): nothing sits above it, but the
-            phone's reply (Attachment.strip), a "Reply to…" strip as a phone messenger draws it. */}
-        {replyStrips.map((replyStrip) => (
-          <div key={replyStrip.id} className="chat-cmp-quote chat-cmp-reply-strip" data-testid="chat-cmp-reply-strip">
-            <PgIcon name="reply" size={16} />
-            <div className="chat-cmp-quote-body">
-              <span className="chat-cmp-quote-label">{t('phone.msg.replyTo')}</span>
-              <span className="chat-cmp-quote-text">{replyStrip.name}</span>
-            </div>
-            <button
-              type="button"
-              className="chat-cmp-chip-x chat-cmp-reply-strip-x"
-              aria-label={t('phone.msg.cancelReply')}
-              data-testid="chat-cmp-reply-strip-x"
-              // The box keeps the focus (the keyboard stays up): a finger's tap acts on touchend and
-              // cancels the click that would move the focus; a mouse never takes it on mousedown.
-              // (WebKit drops the click itself when pointerdown is cancelled, so not that.)
-              onTouchEnd={(e) => {
-                e.preventDefault();
-                const p = e.changedTouches[0];
-                const r = e.currentTarget.getBoundingClientRect();
-                // Only a tap that ends on the ✕ (a finger slid off it cancels nothing).
-                if (!p || (p.clientX >= r.left && p.clientX <= r.right && p.clientY >= r.top && p.clientY <= r.bottom)) dropReplyStrip(convId, replyStrip.id);
-              }}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => dropReplyStrip(convId, replyStrip.id)}
-            >✕</button>
-          </div>
-        ))}
+        {/* Every attachment is a chip IN the text (below): nothing sits above it. */}
 
         <div className="chat-cmp-row" ref={rowRef}>
           <div className="chat-cmp-field">
@@ -3358,6 +3330,7 @@ export function Composer({
             onPause={voice.pause}
             onResume={voice.resume}
             onSend={glassLockedSend}
+            sendLabel={takeDictates ? t('phone.rec.addToMessage') : undefined}
           />
         )}
         {voiceEnabled && (voiceNotice || (voice.state === 'error' && !bubbleSaysIt) || voice.state === 'unconfigured') && (
@@ -3398,7 +3371,7 @@ export function Composer({
                 disabled={!canCompose || voice.state === 'transcribing'}
                 title={
                   micSteps.length > 0 && voice.state === 'idle' ? t('micmenu.mic.setup')
-                  : voice.state === 'recording' ? `${t(takeModeState === 'paste' ? 'voice.rec.paste' : 'voice.rec.send')} ${voice.elapsed}s`
+                  : voice.state === 'recording' ? `${t(takeDictates ? 'voice.rec.paste' : 'voice.rec.send')} ${voice.elapsed}s`
                     : voice.state === 'transcribing' ? 'Transcribing…'
                           : voice.state === 'too-short' ? 'Hold the button while you speak.'
                             : voice.state === 'silent' ? 'Nothing was heard in that take.'

@@ -82,7 +82,7 @@ import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { Composer } from './chat/Composer';
 import { SelectionScope } from './chat/SelectionBar';
-import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, addReplyStrip, subscribeScratch, type Attachment } from './chat/composerScratch';
+import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, subscribeScratch } from './chat/composerScratch';
 import { ownerRefOf, messagePart, replyGroups, replyHeadsById as headsById, type ReplyHead } from './chat/replyLinks';
 import { PartStrip, ReplyStrip } from './chat/AgendaAboutStrip';
 import { msgRef, splitPageContext } from '../../lib/superTypes';
@@ -2327,14 +2327,13 @@ export function ChatPane({
    *  second ↩ adds one, the same message again flashes the chip it has) whose block names the
    *  message and quotes its first words, never the whole of it (owner 2026-10-23). Anywhere
    *  else, a chip at the caret too whose block is the quote (owner 2026-10-30). His own message's words are its parts' words, never header text. */
-  // The phone (owner 2026-12-08, his reference recording): a reply is a "Reply to…" strip above
-  // the box (one per message replied to), never a chip at the caret; the bytes sent are the chip's (addReplyStrip).
-  const stageReply = (att: Attachment) => (glass ? addReplyStrip : insertRef)(session.scratchId || convId, att);
+  // The phone's swipe and its menu's Reply land here too: the same chip at the caret, never a strip
+  // above the box (owner 2026-12-08: "yanıt vereceğin zaman çip olarak kompozörün içerisine katılır").
   const handleQuote = useCallback((item: ChatUserItem | ChatTextItem) => {
     if (!superView) {
       // A chip at the caret, like every other attachment (owner 2026-10-30), its block the quote.
       const label = t(item.kind === 'user' ? 'super.ref.own' : 'chat.ref.claude');
-      stageReply(chatReplyRef(item.text, label));
+      insertRef(session.scratchId || convId, chatReplyRef(item.text, label));
       requestAnimationFrame(() => session.focus());
       return;
     }
@@ -2345,9 +2344,9 @@ export function ChatPane({
         : splitAbout(splitPageContext(item.text).text).text;
     const quote = replyAboutBlock(item.text, from, words, item.kind === 'user' ? item.ref : undefined);
     const name = `${t(from === 'super' ? 'super.ref.super' : 'super.ref.own')} ${JSON.parse(quote.split('\nquote: ')[1]) as string}`;
-    stageReply({ id: nextAttachmentId(), kind: 'about', name, text: quote });
+    insertRef(session.scratchId || convId, { id: nextAttachmentId(), kind: 'about', name, text: quote });
     requestAnimationFrame(() => session.focus());
-  }, [superView, convId, session, t, glass]);
+  }, [superView, convId, session, t]);
   /** Comment on selected words (owner 2026-10-31): a chip at the caret like ↩'s, its quote the
    *  selection. In a Super view it replies to the message it was selected in, so a passage that
    *  is in no message (a tool row) offers Copy alone. */

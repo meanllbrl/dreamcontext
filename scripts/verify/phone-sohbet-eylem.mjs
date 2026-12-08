@@ -218,23 +218,18 @@ try {
   const box = page.locator('.chat-cmp-card textarea').first();
   const quoted = () => page.evaluate(() => {
     const ta = document.querySelector('.chat-cmp-card textarea');
-    const s = document.querySelector('[data-testid="chat-cmp-reply-strip"]');
-    return { text: ta?.value ?? '', strip: s ? s.textContent : '', stripAboveText: !!s && !!ta && s.getBoundingClientRect().bottom <= ta.getBoundingClientRect().top + 1, focused: document.activeElement === ta };
+    // Owner 2026-12-08: the reply is the composer's chip IN the text, never a strip above it.
+    const chips = [...document.querySelectorAll('.chat-cmp-hl mark.chat-cmp-hl-ref')].filter((m) => m.getBoundingClientRect().height > 0).length;
+    return { text: ta?.value ?? '', chips, strip: !!document.querySelector('[data-testid="chat-cmp-reply-strip"], .chat-cmp-reply-strip'), focused: document.activeElement === ta };
   });
-  const waitQuoted = async () => { for (let i = 0; i < 20; i++) { const q = await quoted(); if (q.strip && q.focused) return q; await page.waitForTimeout(150); } return quoted(); };
+  const waitQuoted = async () => { for (let i = 0; i < 20; i++) { const q = await quoted(); if (q.chips && q.focused) return q; await page.waitForTimeout(150); } return quoted(); };
   await press(page, '.chat-msg-assistant-row', { ms: 650 });
   await release(page);
   await menu.waitFor({ timeout: 3000 });
   await page.locator('[data-testid="pg-msg-reply"]').tap();
   const q1 = await waitQuoted();
-  check('A4 Reply draws a "Reply to…" strip ABOVE the text (no chip in the words) and the composer takes the focus (reference 0:06-0:07)', !!q1.strip && q1.stripAboveText && q1.text === '' && q1.focused && await menu.count() === 0, JSON.stringify(q1));
+  check('A4 Reply drops ONE chip into the text (no strip) and the composer takes the focus (reference 0:06-0:07)', q1.chips === 1 && !q1.strip && q1.text.length > 0 && q1.focused && await menu.count() === 0, JSON.stringify(q1));
   if (RESULT) await page.screenshot({ path: join(RESULT, 'result-5.png') });
-  const xHit = await page.evaluate(() => { const b = document.querySelector('[data-testid="chat-cmp-reply-strip-x"]').getBoundingClientRect(); const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return at?.closest('[data-testid="chat-cmp-reply-strip-x"]') ? 'x' : (at?.className || at?.tagName || 'none'); });
-  await page.locator('[data-testid="chat-cmp-reply-strip-x"]').tap();
-  const gone = await page.locator('[data-testid="chat-cmp-reply-strip"]').waitFor({ state: 'detached', timeout: 2000 }).then(() => true, () => false);
-  const kept = await page.evaluate(() => document.activeElement?.classList.contains('chat-cmp-input') ?? false);
-  check('A4b the strip\'s ✕ cancels the reply (a finger tap on it) and the keyboard stays up', gone && kept, JSON.stringify({ xHit, focused: await page.evaluate(() => document.activeElement?.className ?? '') }));
-  if (!gone) await page.locator('[data-testid="chat-cmp-reply-strip-x"]').evaluate((el) => el.click());
   await box.fill('');
   await page.evaluate(() => document.activeElement?.blur());
   await page.waitForTimeout(300);
@@ -244,7 +239,7 @@ try {
   await release(page);
   check('A5 a swipe LEFT moves the message and shows the reply arrow at its right (reference 0:05)', !!swiping && parseFloat(swiping.x) <= -56 && swiping.mark === 'flex' && swiping.markRight <= 8, JSON.stringify(swiping));
   const q2 = await waitQuoted();
-  check('A6 released past the arm point, the reply strip appears above the text and the composer has the focus', !!q2.strip && q2.stripAboveText && q2.focused, JSON.stringify(q2));
+  check('A6 released past the arm point, the reply chip is in the text (no strip) and the composer has the focus', q2.chips === 1 && !q2.strip && q2.focused, JSON.stringify(q2));
   // A drag through the transcript puts the keyboard away (reference 0:09).
   // WebKit builds no Touch: a plain event carrying `touches`, which is all React reads.
   const dismissed = await page.evaluate(async () => {

@@ -155,8 +155,10 @@ body[data-phone-glass] .chat-cmp-card .chat-cmp-mic { background: var(--pg-prima
 body[data-phone-glass] .chat-cmp-card .chat-cmp-mic:disabled { background: var(--pg-fill); color: var(--pg-ink-faint); }
 body[data-phone-glass] .chat-cmp-card .chat-cmp-input,
 body[data-phone-glass] .chat-cmp-card .chat-cmp-hl { font-size: 16px; line-height: 22px; padding-top: 9px; padding-bottom: 6px; }
-/* Text in the field: the send arrow; an empty field: the mic (a non-stop send is hidden). */
-body[data-phone-glass] .chat-cmp-card[data-glass-text='1'] .chat-cmp-mic { display: none; }
+/* The mic is ALWAYS there (owner 2026-12-08: "text yazsam bile ... yanına ses kaydı alabilmeliyim"):
+   something to send in the field (words, a photo, a file) adds the send arrow beside it, which takes the
+   fill; the mic steps down to a plain disc. An empty field: the mic alone (a non-stop send is hidden). */
+body[data-phone-glass] .chat-cmp-card[data-glass-text='1'] .chat-cmp-mic:not(.is-recording):not(:disabled) { background: var(--pg-fill); color: var(--pg-ink); }
 body[data-phone-glass] .chat-cmp-card[data-glass-text='0'] .chat-cmp-send:not(.is-stop):not(.pg-rec-send) { display: none; }
 /* Stop: a small red pill in the button row, never a second disc beside the text. */
 body[data-phone-glass] .chat-cmp-card .chat-cmp-send.is-stop {
@@ -614,13 +616,6 @@ body[data-phone-glass] .mchat-toast {
 body[data-phone-glass] .mchat-toast-dot { background: var(--pg-waiting); }
 body[data-phone-glass] .mchat-toast-go { color: var(--pg-primary); }
 
-/* The reply a swipe started: a "Reply to…" strip above the text, one line, its ✕ a full finger
-   target (owner 2026-12-08: as the reference recording draws it, not a chip in the words). */
-body[data-phone-glass] .chat-cmp-reply-strip { align-items: center; gap: 10px; padding: 6px 4px 6px 10px; border-left-color: var(--pg-primary); background: var(--pg-surface); color: var(--pg-primary); }
-body[data-phone-glass] .chat-cmp-reply-strip .chat-cmp-quote-label { color: var(--pg-primary); font-size: 13px; }
-body[data-phone-glass] .chat-cmp-reply-strip .chat-cmp-quote-text { color: var(--pg-ink-muted); font-size: 13px; }
-body[data-phone-glass] .chat-cmp-reply-strip-x { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -6px 0; font-size: 14px; color: var(--pg-ink-muted); }
-body[data-phone-glass] .chat-cmp-reply-strip > svg { flex: none; width: 18px; height: 18px; }
 /* "Select text" from the menu: this one message is selectable again (the selection bar works on it). */
 body[data-phone-glass] [data-pg-msg][data-pg-select] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 @media (prefers-reduced-motion: reduce) { body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: none; } }

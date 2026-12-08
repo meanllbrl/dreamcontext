@@ -1,16 +1,16 @@
 /**
  * The phone chat screen, owner 2026-12-08 morning (three findings on one screen):
  *   1. a tap no longer pops the desktop hover bar; a swipe left replies, a long press opens the
- *      actions in a menu under the message (PhoneMessageActions); the reply is a strip above the box;
+ *      actions in a menu under the message (PhoneMessageActions); the reply is the composer's own
+ *      chip at the caret (owner, later that day: "bizde bir yanıt şeridi diye bir şey yok");
  *   2. the keyboard flag no longer reads only `innerHeight - visualViewport.height` (useKeyboardUp);
  *   3. a scroll hold never measures a sticky row (the stuck day chip), the flicker's root.
+ * And the mic: always there, and a take spoken into a box that holds anything is dictated into it.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { composeOutgoing, readScratch, addReplyStrip, dropReplyStrip, stageRefs, type Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
-import { isTokenRef, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
-import { coerceDraft, keptChips, restoreDraftBody } from '../../dashboard/src/components/sleepy/chat/composerDrafts.js';
-import { coerceDraft as serverCoerceDraft } from '../../src/server/routes/agent-sessions.js';
+import { boxHoldsSomething, insertRef, readScratch, type Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
+import { insertTakeAt, isTokenRef, parseRefTokens, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import { keyboardOrientation, readKeyboard } from '../../dashboard/src/hooks/useKeyboardUp.js';
 import {
   SWIPE_MAX_PX, SWIPE_REPLY_PX, SWIPE_SLOP_PX, menuTop, messageExcerpt, swipeIntent, swipeOffset,
@@ -63,7 +63,7 @@ describe('the phone draws no hover bar; the desktop keeps it', () => {
   it('every new word exists in EN and TR', () => {
     const i18n = read('dashboard/src/context/I18nContext.tsx');
     const tr = i18n.indexOf('const TR_PARTIAL');
-    for (const k of ['title', 'reply', 'copy', 'select', 'edit', 'retry', 'rate', 'replyTo', 'cancelReply']) {
+    for (const k of ['title', 'reply', 'copy', 'select', 'edit', 'retry', 'rate']) {
       expect(i18n.slice(0, tr)).toContain(`'phone.msg.${k}':`);
       expect(i18n.slice(tr)).toContain(`'phone.msg.${k}':`);
     }
@@ -125,76 +125,85 @@ describe('the keyboard goes away the way the reference does it', () => {
   });
 });
 
-describe('the phone reply strip (owner 2026-12-08: "Reply to…" above the box, as the reference)', () => {
-  const reply: Attachment = { id: 'r1', kind: 'about', name: 'Claude: the plan is ready', text: '> the plan is ready' };
-
-  it('stacks one strip per message replied to, in order; the ✕ drops one, no id drops all', () => {
-    const conv = 'strip-stack';
-    expect(addReplyStrip(conv, reply)).toBe('added');
-    expect(addReplyStrip(conv, { ...reply, id: 'r2', name: 'Claude: other', text: '> other' })).toBe('added');
-    const staged = readScratch(conv).attachments.filter((a) => a.strip);
-    expect(staged.map((a) => a.id)).toEqual(['r1', 'r2']);
-    expect(staged.every((a) => a.pending === false && a.kind === 'about')).toBe(true);
-    dropReplyStrip(conv, 'r1');
-    expect(readScratch(conv).attachments.filter((a) => a.strip).map((a) => a.id)).toEqual(['r2']);
-    dropReplyStrip(conv);
-    expect(readScratch(conv).attachments.filter((a) => a.strip)).toEqual([]);
+describe('no reply strip: a reply is the composer\'s chip at the caret (owner 2026-12-08)', () => {
+  it('no strip exists anywhere in the composer, its scratch, its kept draft or the phone CSS', () => {
+    const files = [
+      'dashboard/src/components/sleepy/chat/Composer.tsx',
+      'dashboard/src/components/sleepy/chat/composerScratch.ts',
+      'dashboard/src/components/sleepy/chat/composerRefs.ts',
+      'dashboard/src/components/sleepy/chat/composerDrafts.ts',
+      'dashboard/src/components/sleepy/ChatPane.tsx',
+      'dashboard/src/components/phone/phoneChat.css',
+      'src/server/routes/agent-sessions.ts',
+    ];
+    for (const f of files) {
+      const src = read(f);
+      expect(src, f).not.toMatch(/chat-cmp-reply-strip|addReplyStrip|dropReplyStrip|strip\?: (true|boolean)/);
+    }
   });
-
-  it('is never a token in the draft, so no reconcile drops it and no insert puts it in', () => {
-    expect(isTokenRef({ ...reply, strip: true })).toBe(false);
-    expect(isTokenRef(reply)).toBe(true);
+  it('swipe and the menu\'s Reply stage through insertRef on every surface (the Mac\'s and the agenda\'s chip)', () => {
+    const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
+    expect(pane).toContain('insertRef(session.scratchId || convId, chatReplyRef(item.text, label));');
+    expect(pane).toContain("insertRef(session.scratchId || convId, { id: nextAttachmentId(), kind: 'about', name, text: quote });");
   });
-
-  it('sends exactly the bytes a chip at the start of the draft sends', () => {
-    const viaChip = composeOutgoing(`${refToken(reply)} yes, ship it`, [reply], null, (p) => p).message;
-    const viaStrip = composeOutgoing('yes, ship it', [{ ...reply, strip: true }], null, (p) => p).message;
-    expect(viaStrip).toBe(viaChip);
-    expect(viaStrip).toContain('> the plan is ready');
-    expect(viaStrip).toContain('yes, ship it');
-  });
-
-  it('two strips send what two chips at the start send: both references, then his words', () => {
-    const r2: Attachment = { ...reply, id: 'r2', name: 'Claude: other', text: '> other' };
-    const viaChips = composeOutgoing(`${refToken(reply)} ${refToken(r2)} both done`, [reply, r2], null, (p) => p).message;
-    const viaStrips = composeOutgoing('both done', [{ ...reply, strip: true }, { ...r2, strip: true }], null, (p) => p).message;
-    expect(viaStrips).toBe(viaChips);
-    expect(viaStrips.indexOf('> the plan is ready')).toBeLessThan(viaStrips.indexOf('> other'));
-    expect(viaStrips.endsWith('both done')).toBe(true);
-  });
-
-  it('leaves a slash command alone and stays staged for the next message', () => {
-    const out = composeOutgoing('/compact', [{ ...reply, strip: true }], null, (p) => p);
-    expect(out.slash).toBe(true);
-    expect(out.message).not.toContain('the plan is ready');
+  it('two replies are two chips, each placed at the caret, each followed by its own comment', () => {
+    const conv = 'reply-two-chips';
+    const a: Attachment = { id: 'r1', kind: 'about', name: 'Super: the plan', text: '> the plan' };
+    const b: Attachment = { id: 'r2', kind: 'about', name: 'Super: the shot', text: '> the shot' };
+    expect(insertRef(conv, a)).toBe('added');
+    expect(insertRef(conv, b)).toBe('added');
+    const staged = readScratch(conv).attachments;
+    expect(staged.map((x) => x.id)).toEqual(['r1', 'r2']);
+    expect(staged.every((x) => isTokenRef(x) && x.pending)).toBe(true);
+    // In the box: chip 1, his typed comment, chip 2, his dictated comment (inserted at the caret).
+    const typed = `${refToken(a)} ship it ${refToken(b)} `;
+    const out = insertTakeAt(typed, typed.length, 'but crop it first');
+    expect(parseRefTokens(out.draft).map((t) => t.id)).toEqual(parseRefTokens(typed).map((t) => t.id));
+    expect(out.draft.indexOf('ship it')).toBeLessThan(out.draft.indexOf(refToken(b)));
+    expect(out.draft.indexOf('but crop it first')).toBeGreaterThan(out.draft.indexOf(refToken(b)));
   });
 });
 
-describe('a reply strip survives every rebuild of the staged chips (edge-cases review r1)', () => {
-  const strip: Attachment = { id: 's1', kind: 'about', name: 'Super: the plan', text: '> the plan', strip: true };
-
-  it('kept draft → stored → coerced → restored: still a strip, same bytes sent', () => {
-    const saved = { text: 'ok, go', chips: keptChips([strip]), quote: null, savedAt: 1 };
-    const back = restoreDraftBody(coerceDraft(JSON.parse(JSON.stringify(saved)))!);
-    expect(back.attachments).toHaveLength(1);
-    expect(back.attachments[0].strip).toBe(true);
-    expect(isTokenRef(back.attachments[0])).toBe(false);
-    expect(composeOutgoing(back.text, back.attachments, null, (p) => p).message)
-      .toBe(composeOutgoing('ok, go', [strip], null, (p) => p).message);
+describe('the mic works beside anything in the box (owner 2026-12-08)', () => {
+  const chip = (kind: Attachment['kind']) => [{ kind }] as Pick<Attachment, 'kind'>[];
+  it('a chip, a photo, a video or a file, typed words or a quote: the take is dictated, not sent', () => {
+    expect(boxHoldsSomething('', chip('about'), null)).toBe(true);
+    expect(boxHoldsSomething('', chip('image'), null)).toBe(true);
+    expect(boxHoldsSomething('', chip('file'), null)).toBe(true);
+    expect(boxHoldsSomething('', chip('card'), null)).toBe(true);
+    expect(boxHoldsSomething('two or three sentences', [], null)).toBe(true);
+    expect(boxHoldsSomething('', [], '> a quote')).toBe(true);
   });
-
-  it('the server keeps the flag too', () => {
-    const d = serverCoerceDraft({ text: 'x', chips: [{ kind: 'about', name: 'n', text: '> q', strip: true }], quote: null, savedAt: 1 });
-    expect(d?.chips[0].strip).toBe(true);
+  it('an empty box (or only the page the Super dock is open on): the take is a message and goes', () => {
+    expect(boxHoldsSomething('', [], null)).toBe(false);
+    expect(boxHoldsSomething('   ', [], null)).toBe(false);
+    expect(boxHoldsSomething('', chip('page'), null)).toBe(false);
   });
-
-  it('a replaced draft (rewind, recall) keeps the strips', () => {
-    const conv = 'strip-rewind';
-    addReplyStrip(conv, strip);
-    stageRefs(conv, [], 'an older message');
-    expect(readScratch(conv).attachments.filter((a) => a.strip).map((a) => a.id)).toEqual(['s1']);
+  it('the composer dictates into a box that holds anything, before the one auto-send', () => {
+    const c = read('dashboard/src/components/sleepy/chat/Composer.tsx');
+    const body = c.slice(c.indexOf('const onTranscript'), c.indexOf('const startTake'));
+    expect(body).toContain("if (takeModeRef.current === 'paste' || holds) {");
+    expect(body.indexOf('boxHoldsSomething(')).toBeLessThan(body.indexOf('setVoiceSubmitTick'));
+    expect(body.match(/setVoiceSubmitTick/g)).toHaveLength(1);
+    // A take beside chips alone still names its take, so its bubble plays his voice (edge review r1).
+    expect(body).toContain('voiceTakeRef.current = !superView && !stripTokens(typed).trim() && take ?');
+  });
+  it('the send-first gate asks the same question (one predicate), and the recorder says "add" then', () => {
+    const c = read('dashboard/src/components/sleepy/chat/Composer.tsx');
+    expect(c).toContain('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) return;');
+    expect(c).toContain("const takeDictates = takeModeState === 'paste' || boxHoldsSomething(draft, attachments, quote);");
+    expect(c).toContain("t(takeDictates ? 'voice.rec.paste' : 'voice.rec.send')");
+    expect(c).toContain("sendLabel={takeDictates ? t('phone.rec.addToMessage') : undefined}");
+    // The "Added to draft" line leaves with the words (a send empties the box).
+    expect(c).toContain("if (!draft.trim()) setVoiceNotice((cur) => (cur === ADDED_TO_DRAFT_NOTICE ? '' : cur));");
+  });
+  it('the phone never hides the mic when the field has text (the send arrow joins it)', () => {
+    const css = read('dashboard/src/components/phone/phoneChat.css');
+    expect(css).not.toMatch(/\[data-glass-text='1'\] \.chat-cmp-mic \{ display: none/);
+    expect(css).toMatch(/\[data-glass-text='1'\] \.chat-cmp-mic:not\(\.is-recording\):not\(:disabled\) \{ background: var\(--pg-fill\)/);
   });
 });
+
 
 describe('the keyboard reading keeps its orientation (frontend review r2)', () => {
   const frozen = { width: 390, height: 844 }; // iOS keeps the portrait numbers when the phone turns

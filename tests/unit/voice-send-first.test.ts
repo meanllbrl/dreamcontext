@@ -116,7 +116,9 @@ describe('the composer sends the voice message first', () => {
   it('a take spoken into an empty box, to be sent, becomes a bubble when its transcription starts', () => {
     const effect = body.slice(body.indexOf('SENT FIRST (owner 2026-12-07). A take'));
     expect(effect).toContain("voice.state !== 'transcribing' || !voice.audio");
-    expect(effect).toContain("takeModeRef.current !== 'send' || draftAtTakeRef.current.trim()");
+    expect(effect).toContain("if (takeModeRef.current !== 'send') return;");
+    // An empty box only: the one test `onTranscript` asks too (owner 2026-12-08: a box holding anything is dictation).
+    expect(effect).toContain('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) return;');
     expect(effect).toContain("status: 'transcribing'");
   });
   it('its words go as that message, before any box logic, and never touch the box', () => {
@@ -143,9 +145,9 @@ describe('the composer sends the voice message first', () => {
     // A take the bubble could not take over (it resolved in that very tick) still keys the box's silence.
     expect(composer).toContain('if (voice.audio) setBubbleAudio(voice.audio);');
   });
-  it('a take with something staged beside it (a page, a picture, a quote) goes through the box as before', () => {
+  it('a take with something staged beside it (a page, a picture, a quote) goes through the box', () => {
     const effect = body.slice(body.indexOf('SENT FIRST (owner 2026-12-07). A take'));
-    expect(effect.indexOf('readScratch(convId).attachments.length > 0 || liveRef.current.quote) return;'))
+    expect(effect.indexOf("if (scratch.attachments.some((a) => a.kind === 'page')) return;"))
       .toBeLessThan(effect.indexOf('activeVoiceIdRef.current = next;'));
   });
   it('the bubble goes only once the chat really took the words, even a chat taken back from the Mac later', () => {

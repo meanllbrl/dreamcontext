@@ -114,11 +114,13 @@ describe('AC3f — a take in flight cannot be raced', () => {
     // on the voice path, so it is enough to prove it is unreachable when `untouched` is false.
     const onTranscript = composer.slice(composer.indexOf('const onTranscript'), composer.indexOf('const startTake'));
     const notUntouched = onTranscript.indexOf('if (!untouched)');
-    // The Super view's chip branch has its own guard (`untouchedWords`) before its tick; the plain
-    // path's tick is the last one.
-    const chipGuard = onTranscript.indexOf('if (!untouchedWords)');
-    expect(onTranscript.indexOf('setVoiceSubmitTick')).toBeGreaterThan(chipGuard);
-    expect(chipGuard).toBeGreaterThan(-1);
+    // A box that holds anything (chips, a photo, typed words) is dictation (owner 2026-12-08):
+    // that branch returns before the one tick, which only an empty box reaches.
+    const dictation = onTranscript.indexOf('boxHoldsSomething(');
+    expect(dictation).toBeGreaterThan(-1);
+    expect(onTranscript.match(/setVoiceSubmitTick/g)?.length).toBe(1);
+    expect(onTranscript.indexOf('setVoiceSubmitTick')).toBeGreaterThan(notUntouched);
+    expect(onTranscript.slice(dictation, onTranscript.indexOf('// An empty box'))).toContain('return;');
     const tick = onTranscript.lastIndexOf('setVoiceSubmitTick');
     expect(notUntouched).toBeGreaterThan(-1);
     expect(tick).toBeGreaterThan(notUntouched); // the early return for edited text comes first
