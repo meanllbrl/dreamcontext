@@ -85,7 +85,7 @@ import { parseReaction, shortQuote, telegramReactionNotes } from '../../lib/tele
 import { displayNameFor, syncBotIdentity, type IdentityIssue, type JpegConverter } from './identity.js';
 import { TextLedger, turnOf } from './sent-once.js';
 import { PhoneLedger } from '../../lib/telegram/phone-ledger.js';
-import { agentKey, answersPhoneOnly, forgetOwnerChannelKey, noteOwnerChannelKey, ownerChannelOfKey, pushPhoneResult, type ChannelMark } from '../../lib/owner-channel.js';
+import { agentKey, answersPhoneOnly, anyAgentOn, ownerChannelOf, forgetOwnerChannelKey, noteOwnerChannelKey, ownerChannelOfKey, pushPhoneResult, type ChannelMark } from '../../lib/owner-channel.js';
 
 /** What a `room-voice` or `room-file` send carries (`sendRoom`). */
 export type RoomPayload = { kind: 'voice'; file: UploadFile; seconds: number } | { kind: 'file'; file: UploadFile; photo: boolean };
@@ -2080,6 +2080,27 @@ export class TelegramHub implements TelegramHubApi {
     return this.onTelegram(ab);
   }
 
+  /** The gate for an item the bot `ab` CARRIES but that belongs to another agent of its project
+   *  (a member's item mirrored on main's queue goes out on main's bot; end review r5): that
+   *  agent's own channel decides. Written from the phone: never; on Telegram or a hands-free run:
+   *  yes; no record of his for it (or the Mac): the carrying bot's own gate. */
+  awayForAgentOn(ab: ActiveBinding, superId: string): boolean {
+    const root = this.rootOf(ab);
+    const m = root ? ownerChannelOf(root, superId) : null;
+    if (ab.disabled || m?.via === 'phone') return false;
+    try { if (this.deps.handsfree?.isOn?.()) return true; } catch { /* unknown: the channel decides */ }
+    if (m?.via === 'telegram' && this.now() - m.at < TURN_ROUTABLE_MS) return true;
+    return this.awayFor(ab);
+  }
+
+  /** Is this bot (main's) owed a flush: he is on Telegram with its own agent, or with any member
+   *  of its project whose mirrored items it carries? */
+  awayForProject(ab: ActiveBinding): boolean {
+    if (this.awayFor(ab)) return true;
+    const root = this.rootOf(ab);
+    return !ab.disabled && ab.target === 'super' && !!root && anyAgentOn(root, 'telegram', TURN_ROUTABLE_MS, this.now());
+  }
+
   /** His last message to this binding's agent came from the phone app. */
   onPhone(ab: ActiveBinding): boolean {
     return this.channelOf(ab)?.via === 'phone';
@@ -2114,7 +2135,7 @@ export class TelegramHub implements TelegramHubApi {
     writeAwayState(true, this.home, this.now());
     for (const ab of [...this.active.values()]) {
       // Only the bots of agents he is on Telegram with (owner 8 Dec 2026: per agent).
-      if (ab.disabled || !this.superOf(ab) || !this.awayFor(ab)) continue;
+      if (ab.disabled || !this.superOf(ab) || !this.awayForProject(ab)) continue;
       void (async () => {
         const s = await this.readBound(ab);
         if (s?.enabled && s.session) {

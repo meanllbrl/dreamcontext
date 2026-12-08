@@ -13,7 +13,7 @@ import { isLoopback } from './agent-spawn-shared.js';
 import { AUTH_COOKIE } from '../network-auth.js';
 import { notifyViaBundle } from '../../lib/automations/notifier.js';
 import { listVaults } from '../../lib/vaults.js';
-import { handedOverChildRoot, isHandedOverChild, superEntry, superOfSession } from '../../lib/super/store.js';
+import { handedOverChildRoot, isHandedOverChild, superEntry, superIdOfMember, superOfSession } from '../../lib/super/store.js';
 import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onMacSignIn, onWakeKeysChanged } from '../handsfree-auth.js';
 import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
 import { fromOwnerPage } from './assistant.js';
@@ -440,9 +440,17 @@ let notifier: PushNotifier | null = null;
 
 /** Does this chat's agent (a main or member Super) answer him on Telegram now: his last message to
  *  it came through its bot, under the 24 h routing cap (`lib/owner-channel.ts`)? */
-export function superTelegramCarries(sessionId: string): boolean {
+export function superTelegramCarries(sessionId: string, member?: string): boolean {
   const s = superOfSession(sessionId);
-  return !!s && channelIs(s.root, s.superId, 'telegram', TURN_ROUTABLE_MS);
+  if (!s) return false;
+  // A member's item mirrored on this queue: the member's own channel decides, as the Telegram
+  // gate does (hub `awayForAgentOn`); no record of his for it: this queue's own Super decides.
+  if (member) {
+    const m = ownerChannelOf(s.root, superIdOfMember(member));
+    if (m?.via === 'phone') return false;
+    if (m?.via === 'telegram') return channelIs(s.root, superIdOfMember(member), 'telegram', TURN_ROUTABLE_MS);
+  }
+  return channelIs(s.root, s.superId, 'telegram', TURN_ROUTABLE_MS);
 }
 
 /** Telegram surely carries this child's permission, so the phone may stay quiet (end review r3/r4).
@@ -479,7 +487,7 @@ export function armPushNotifier(): PushNotifier {
       const name = memberNameOf(sid);
       return name ? { name, mainWork: isMainWork(memberTurnOrigin(sid)) } : null;
     },
-    telegramCarries: (sid) => superTelegramCarries(sid),
+    telegramCarries: (sid, member) => superTelegramCarries(sid, member),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
   });

@@ -71,6 +71,15 @@ export function channelIs(root: string, superId: string, via: OwnerChannel, with
   return !!m && m.via === via && now - m.at < withinMs;
 }
 
+/** Is any agent of this project (main or a member) on `via`, marked under `withinMs` ago? */
+export function anyAgentOn(root: string, via: OwnerChannel, withinMs: number, now: number = Date.now()): boolean {
+  const main = agentKey(root);
+  for (const [k, m] of marks) {
+    if ((k === main || k.startsWith(`${main}\u0000`)) && m.via === via && now - m.at < withinMs) return true;
+  }
+  return false;
+}
+
 /** He typed on the Mac (any chat, any project): every agent with a record is at the Mac now. */
 export function markAllMac(at: number = Date.now()): void {
   for (const [k, m] of marks) if (m.via !== 'mac') marks.set(k, { via: 'mac', at });

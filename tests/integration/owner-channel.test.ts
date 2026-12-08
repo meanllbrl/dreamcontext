@@ -226,6 +226,25 @@ describe("a child's permission follows the Super that owns it (end review r3)", 
   });
 });
 
+describe("a member's item on main's queue follows the member's channel, whichever bot carries it (end review r5)", () => {
+  it('member on Telegram, main never written: main bot is gated open for it and owed a flush; member on the phone, main on Telegram: gated shut and the phone is pushed', async () => {
+    reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+    reg.registerChat({ sessionId: MSID, conversationId: null, vault: 'acme', mode: 'super' });
+    await onTelegram(MEMBER_TOKEN, injector(MSID), 'izin lazım olacak');
+    const main = bindingOf('super');
+    expect(hub.awayFor(main)).toBe(false);
+    expect(hub.awayForAgentOn(main, MID)).toBe(true);
+    expect(hub.awayForProject(main)).toBe(true);
+    expect(superTelegramCarries(SID, SLUG)).toBe(true);
+    // The reverse.
+    await onTelegram(SUPER_TOKEN, injector(SID), 'merhaba');
+    fromPhone(MID, 'ph0008');
+    expect(hub.awayForAgentOn(main, MID)).toBe(false);
+    expect(superTelegramCarries(SID, SLUG)).toBe(false);
+    expect(superTelegramCarries(SID)).toBe(true);
+  });
+});
+
 describe("a bot that stops takes its agent off Telegram (end review r1)", () => {
   it('unbound: the agent no longer counts as carried by Telegram, so the phone is pushed again; the other agent keeps its channel', async () => {
     reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });

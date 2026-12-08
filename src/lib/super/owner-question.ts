@@ -67,6 +67,9 @@ export interface OwnerQuestionPush {
   key: string;
   title: string;
   body: string;
+  /** The agent the item belongs to, when it is a member's item mirrored on this queue: its own
+   *  channel decides whether Telegram carries it (owner-channel.ts; end review r5). */
+  member?: string;
 }
 
 export interface OwnerQuestionSinks {
@@ -293,7 +296,7 @@ function announceHead(vault: string, session: string, state: { children?: SuperS
       else if (posted) via.push('banner');
     } catch { /* the other channels still stand */ }
   }
-  try { if (sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body }) > 0) via.push('phone'); } catch { /* idem */ }
+  try { if (sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body, ...(head.kind === 'member' && head.member ? { member: head.member } : {}) }) > 0) via.push('phone'); } catch { /* idem */ }
   // Telegram is composed in at read time (`ownerQuestionReach`), from its real outcome.
   remember(head.id, { shown: true, ahead: 0, via, reached: via.some((x) => x !== 'notch'), note: '', ...(held ? { held: true as const } : {}) });
 }

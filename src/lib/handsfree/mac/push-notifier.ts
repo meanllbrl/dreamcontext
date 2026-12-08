@@ -64,7 +64,7 @@ export interface PushNotifierDeps {
   /** Does this chat's agent answer him on Telegram now (his last message to it came through its
    *  bot, `lib/owner-channel.ts`)? Then Telegram carries it and the phone is not pushed (owner
    *  8 Dec 2026: one channel per agent, never both). Absent = never. */
-  telegramCarries?: (sessionId: string) => boolean;
+  telegramCarries?: (sessionId: string, member?: string) => boolean;
   /** The same for a CHILD: is the Super that owns it (main, or a member) answering him on Telegram
    *  now? Absent = never. */
   childTelegramCarries?: (childSessionId: string) => boolean;
@@ -184,10 +184,10 @@ export class PushNotifier {
    * edge of its own, `lib/super/owner-question.ts`). A `question` push into the super chat, once
    * per key. `targeted` = the devices it goes to, known before any send.
    */
-  pushOwnerQuestion(q: { vault: string; sessionId: string; key: string; title: string; body: string }): { targeted: number; done: Promise<number> } {
+  pushOwnerQuestion(q: { vault: string; sessionId: string; key: string; title: string; body: string; member?: string }): { targeted: number; done: Promise<number> } {
     if (!q.vault || !this.d.exposed().includes(q.vault)) return { targeted: 0, done: Promise.resolve(0) };
     // That Super answers him on Telegram: its bot carries the question (asks.ts), not the phone.
-    try { if (this.d.telegramCarries?.(q.sessionId) === true) return { targeted: 0, done: Promise.resolve(0) }; } catch { /* unknown: push */ }
+    try { if (this.d.telegramCarries?.(q.sessionId, q.member) === true) return { targeted: 0, done: Promise.resolve(0) }; } catch { /* unknown: push */ }
     return this.deliver(q.key, q.sessionId, { kind: 'question', vault: q.vault, conversationId: q.sessionId, title: clip(q.title, 80), body: clip(q.body) });
   }
 

@@ -462,7 +462,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
       if (item.kind === 'member' && item.of === 'question') return false;
       const ab = ownerTalkBinding(hub, vault, item) ?? hub.superBindingOfVault(vault);
       if (!ab) return 'no_bot';
-      if (!hub.awayFor(ab)) return 'at_mac';
+      if (!(item.kind === 'member' && item.member ? hub.awayForAgentOn(ab, superIdOfMember(item.member)) : hub.awayFor(ab))) return 'at_mac';
       // One at a time: not taken now, offered again by the write his answer makes.
       if (oneAtATime(item) && turnOpen(ab.projectName, item.id)) return false;
       return offerItem(hub, ab, sessionId, item);
@@ -484,7 +484,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
     // A copy kept from before a restart whose item closed meanwhile: closed now, on any bot.
     await closeKeptClosed(hub, ab).catch(() => {});
     // The main Super's queue, on the main Super's bot only (a member's bot never carries it, B2).
-    if (ab.target !== 'super' || !ab.contextRoot || !hub.awayFor(ab)) return;
+    if (ab.target !== 'super' || !ab.contextRoot || !hub.awayForProject(ab)) return;
     const s = await readSuperState(ab.contextRoot);
     if (!s.enabled || !s.session) return;
     offerOwnerItemsToTelegram(ab.projectName, s);
@@ -499,7 +499,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
   // item that never reached Telegram goes now as its first message, once.
   const offReturned = onLaterReturned((root) => {
     if (!hub.ownerAway()) return;
-    for (const ab of hub.active.values()) if (ab.target === 'super' && !ab.disabled && ab.contextRoot === root && hub.awayFor(ab)) void flush(ab).catch(() => {});
+    for (const ab of hub.active.values()) if (ab.target === 'super' && !ab.disabled && ab.contextRoot === root && hub.awayForProject(ab)) void flush(ab).catch(() => {});
   });
   const prev = hub.extraButton;
   hub.extraButton = async (ab, rec, idx) => rec.kind === 'owner-card'
