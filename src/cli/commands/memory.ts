@@ -1,4 +1,4 @@
-import { AGENT_CHAT_ENV } from '../../lib/automations/types.js';
+import { AGENT_CHAT_ENV, FIRST_READ_ENV } from '../../lib/automations/types.js';
 import { QUICK_RECALL_SCOPE, QUICK_RECALL_SCOPE_ENV, quickReadable } from '../../lib/whiteboards/quick-readable.js';
 import { Command } from 'commander';
 import { request as httpRequest } from 'node:http';
@@ -548,7 +548,12 @@ export function registerMemoryCommand(program: Command): void {
         // recall.
         // A whiteboard quick edit's run (quick-readable.ts): this vault only, whatever flag it
         // passed, and only the brain's shared pages.
-        const thisVaultOnly = process.env[QUICK_RECALL_SCOPE_ENV] === QUICK_RECALL_SCOPE;
+        // A project's first read (FIRST_READ_ENV) too: its own brain only, flags and the default
+        // span alike, so a hostile folder's text cannot copy the owner's other brains into the one
+        // it ships with.
+        // The quick edit also keeps to the shared pages; the first read sees its whole brain.
+        const quickEdit = process.env[QUICK_RECALL_SCOPE_ENV] === QUICK_RECALL_SCOPE;
+        const thisVaultOnly = quickEdit || process.env[FIRST_READ_ENV] === '1';
         if (thisVaultOnly) { opts.vault = []; opts.connected = false; opts.allVaults = false; }
         const explicitVaults = opts.vault ?? [];
         // A hybrid vault answers for itself first (see recallFederated's `localHits`); a BM25 vault
@@ -585,7 +590,7 @@ export function registerMemoryCommand(program: Command): void {
 
         const found = await currentVaultRecall(root, query, topK, types, minLevel);
         const corpusSize = found.corpusSize;
-        const hits = thisVaultOnly ? found.hits.filter((h) => quickReadable(h.doc.relPath)) : found.hits;
+        const hits = quickEdit ? found.hits.filter((h) => quickReadable(h.doc.relPath)) : found.hits;
 
         if (opts.json) {
           const payload = hits.map((h) => ({

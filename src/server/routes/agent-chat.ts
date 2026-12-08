@@ -155,7 +155,8 @@ import { assistantToken, clearTaint, markTainted, setAssistantSurface } from '..
 import { collectRoster, renderRoster } from '../../lib/assistant/roster.js';
 import { deliverResult, failAllCommands } from '../../lib/assistant/relay.js';
 import { attachAssistantInbox } from '../../lib/assistant/delegations.js';
-import { DEFAULT_AGENT_AUTONOMY, MEMBER_CREW_ENV, MEMBER_SUPER_ENV, SUPER_CREW_ENV } from '../../lib/automations/types.js';
+import { DEFAULT_AGENT_AUTONOMY, FIRST_READ_ENV, MEMBER_CREW_ENV, MEMBER_SUPER_ENV, SUPER_CREW_ENV } from '../../lib/automations/types.js';
+import { brainHasLink, firstReadEnvelope, firstReadPluginDir, type FirstReadEnvelope } from '../../lib/first-read.js';
 import { levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agents/permission.js';
 import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
@@ -881,6 +882,27 @@ export function chatPermissionParts(spec: SurfaceSpec): ChatPermissionParts {
 }
 
 /**
+ * The first read's permission parts (Next work K1): its envelope REPLACES the chat's, whatever
+ * the pane, URL or mode said. `dontAsk` + the allowlist, no setting source, the app's plugin, no
+ * extra root, no Super or Assistant tools; the chat's own denies stay and the envelope's join them.
+ */
+export function firstReadArgParts(base: ChatPermissionParts, env: FirstReadEnvelope): ChatPermissionParts & Pick<ChatChildArgParts, 'pluginArgs'> {
+  return {
+    ...base,
+    permissionArgs: [...env.permissionArgs],
+    extraArgs: [...env.toolsArgs],
+    allowed: [...env.allowed],
+    settingSources: env.settingSources,
+    addDirs: [],
+    assistantTools: [],
+    superTools: [],
+    deniedArgs: chatDeniedToolArgs(false, env.denied),
+    assistantSettingArgs: [],
+    pluginArgs: [...env.pluginArgs],
+  };
+}
+
+/**
  * Who may open a chat on a tool other than Claude (plan gemini-esitlik D2, D16): asked of the tool's
  * capabilities, never of its id. The Assistant stays on Claude (out of scope); the Super leader,
  * a member's own tab and a card chat each need their capability. Null = it may open.
@@ -949,7 +971,9 @@ export function chatChildArgs(p: ChatChildArgParts): string[] {
       ...p.permissionArgs,
       ...p.extraArgs,
       ...(p.allowed.length ? ['--allowedTools', ...p.allowed] : []),
-      ...(p.settingSources ? ['--setting-sources', p.settingSources] : []),
+      // `''` is a value (no source at all: the first read), only null leaves the flag out.
+      ...(p.settingSources !== null ? ['--setting-sources', p.settingSources] : []),
+      ...(p.pluginArgs ?? []),
       ...p.addDirs.flatMap((d) => ['--add-dir', d]),
       ...p.briefingArg,
       ...p.agentsArg,
@@ -2870,6 +2894,26 @@ export function startChatSession(
   const noteLeanChildFailed = (why: string): void => {
     if (opts.leanMcp && pinId) void noteChildStartFailed(contextRoot, pinId, why).catch((err) => { console.warn(`[super] child ${pinId}: its start failure was not recorded: ${(err as Error).message}`); });
   };
+  // The project's first read runs ISOLATED, on every spawn of it (new, resume, reconnect, the
+  // server's own start, a successor), clicked or automatic (Next work N1, N7, K1): nothing of the
+  // folder loads (`--setting-sources ''`, strict MCP with no file), the initializer comes from the
+  // app's plugin, and `dontAsk` with the first-read allowlist decides every tool. Claude only.
+  // It cannot run isolated (no plugin, a link inside the brain, another tool): it does not run.
+  const firstReadPlugin = opts.firstRead ? firstReadPluginDir() : null;
+  const firstReadEnv = firstReadPlugin ? firstReadEnvelope(firstReadPlugin) : null;
+  if (opts.firstRead) {
+    const why = !firstReadPlugin ? 'the app\'s first-read plugin is missing'
+      : bridgeTool || opts.adapterTool ? 'a first read runs on Claude only'
+        : brainHasLink(projectRoot) ? 'the project\'s brain holds a link'
+          : '';
+    if (why) {
+      const say = `The first read cannot run isolated: ${why}.`;
+      noteLeanChildFailed(say);
+      try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'not_isolated', message: say })); } catch { /* gone */ }
+      try { ws.close(); } catch { /* already closed */ }
+      return;
+    }
+  }
   const leanProjectMcp = narrowMcp && !opts.firstRead ? projectMcpJson(projectRoot) : null;
   const leanProjectMcpSafe = leanProjectMcp && tmpPathOk(leanProjectMcp) ? leanProjectMcp : null;
   /** The claude.ai connectors a lean Claude child was given (`--mcp notion`), each with the URL its
@@ -2881,7 +2925,8 @@ export function startChatSession(
   if (narrowMcp && !scopedCard) {
     try {
       const childMcp = knownChildMcp(projectRoot);
-      if (!app) {
+      // A first read is offered no server: it starts with none and is never granted one.
+      if (!app && !opts.firstRead) {
         try {
           leanMcpOffer = childMcpOfferLine({
             have: narrowMcp, local: childMcp.local, connectors: childMcp.connectors, bridge: !!bridgeTool,
@@ -2949,7 +2994,7 @@ export function startChatSession(
   // card, an app, the Assistant and the Super keep their own MCP rules, a bridge tool its own config.
   // A LEAN Codex or Antigravity child too (owner 2026-11-22: every tool gets the same rule): its
   // grant is the project's own servers only (connectors are Claude's), on the same in-place respawn.
-  const mcpGrantable = !scopedCard && !app && !isAssistant && !isSuper && (!bridgeTool || !!opts.leanMcp);
+  const mcpGrantable = !scopedCard && !app && !isAssistant && !isSuper && !opts.firstRead && (!bridgeTool || !!opts.leanMcp);
   // The Super's process outlives its MCP set (its Fresh session is a `/clear` in the same process),
   // so it FOLLOWS the project's set: a server set up after it started joins it on an in-place
   // respawn at an idle turn end (`followMcpDrift`; owner 2026-11-12, a teammate's Super blind to
@@ -3070,7 +3115,8 @@ export function startChatSession(
   // A scoped agent's allowlist disallows the Agent tool, so a roster there would name a door it lacks.
   // A Codex or Antigravity pane never gets the `--agents` definitions, so it is not told about them
   // either (docs/tool-parity.md: the AI Team as sub-agents is Claude-only for now).
-  if (!isAssistant && !card && !scopedCard && !isSuper && !bridgeTool && !app?.own) {
+  // A first read gets no `--agents` file: its workers are the app plugin's, nothing else.
+  if (!isAssistant && !card && !scopedCard && !isSuper && !bridgeTool && !app?.own && !opts.firstRead) {
     try { subagents = chatSpawnRoster(contextRoot, { exclude: opts.agent ?? app?.member ?? undefined, routing: teamRouting }); } catch { subagents = null; }
   }
   // The Super's `## Your AI Team` ('' without a team; a failed read costs the block, never the spawn).
@@ -3334,7 +3380,7 @@ export function startChatSession(
   };
   // The argv's order and every piece are the builder's (`chatChildArgs`); the comments live there.
   const argv = chatChildArgs({
-    ...chatPermissionParts(chatSpec),
+    ...(firstReadEnv ? firstReadArgParts(chatPermissionParts(chatSpec), firstReadEnv) : chatPermissionParts(chatSpec)),
     briefingArg,
     agentsArg,
     idArg,
@@ -3551,7 +3597,7 @@ export function startChatSession(
   const ordinaryWork = superCrewEnv === '1' && !bridgeCommand && !adapterChat && !app && !scopedCard && !card && !isAssistant
     && spawnModeAt >= 0 && ordinaryWorkMode(argv[spawnModeAt + 1]);
   const ordinaryRoots = ordinaryWork ? linkedWritableRoots(projectRoot) : [];
-  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
+  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(firstReadEnv ? { [FIRST_READ_ENV]: '1' } : {}), ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
   // An app chat's hook and listed verbs call `dreamcontext` with no login-shell PATH behind them.
   if (app) childEnv.PATH = cliAwarePath(childEnv.PATH ?? '');
   // On the app's own Node the CLI lives only in its launcher folder: every chat's hooks need it.
@@ -7037,7 +7083,8 @@ export function startChatSession(
     // A card switches only within its agent's level: never past it (owner 2026-11-07).
     const cardCapped = !!card && (msg.mode === 'auto' || msg.mode === 'bypass')
       && narrowerMode(permissionModeFor(msg.mode === 'bypass'), card.levelMode) !== permissionModeFor(msg.mode === 'bypass');
-    if (msg.type === 'setPermissionMode' && !app && !isAssistant && !scopedCard && !agentChat?.levelArgs && !cardCapped && !(opts.firstRead && msg.mode === 'bypass') && (msg.mode === 'auto' || msg.mode === 'bypass')) {
+    // A first read's `dontAsk` envelope is its spawn's, never the pane's: no switch moves it.
+    if (msg.type === 'setPermissionMode' && !app && !isAssistant && !scopedCard && !agentChat?.levelArgs && !cardCapped && !opts.firstRead && (msg.mode === 'auto' || msg.mode === 'bypass')) {
       const requestId = sanitizeControlId(msg.requestId) || randomUUID();
       // Off Bypass: its leftover asks are the owner's again, from this moment and for good
       // (a switch back never re-arms the Super's say: fail closed).

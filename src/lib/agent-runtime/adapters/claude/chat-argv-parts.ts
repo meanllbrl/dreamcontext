@@ -11,6 +11,8 @@ export interface ChatChildArgParts {
   extraArgs: readonly string[];
   allowed: readonly string[];
   settingSources: string | null;
+  /** `--plugin-dir <path>`: the first read's app-owned plugin only. */
+  pluginArgs?: readonly string[];
   addDirs: readonly string[];
   briefingArg: readonly string[];
   agentsArg: readonly string[];

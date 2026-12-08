@@ -1236,6 +1236,10 @@ export const MEMBER_SUPER_ENV = 'DREAMCONTEXT_MEMBER_SUPER';
  *  for them, so no owner-only verb runs there, and their permission mode never exceeds the member's. */
 export const MEMBER_CREW_ENV = 'DREAMCONTEXT_MEMBER_CREW';
 
+/** Env var on a project's FIRST READ (plan ilk-acilis Next work): `insideAgentRun` is true there, so no
+ *  owner-only verb runs, and `memory recall` stays in this vault. */
+export const FIRST_READ_ENV = 'DREAMCONTEXT_FIRST_READ';
+
 /** True when a create must leave its approval to the owner: an agent's run or conversation, or the
  *  Super Agent's crew. The owner's own Chat keeps "the human who wrote it approved it". */
 export function createNeedsOwner(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -1246,7 +1250,7 @@ export function createNeedsOwner(env: NodeJS.ProcessEnv = process.env): boolean 
  *  with it. The ONE predicate every owner-only CLI verb asks (autonomy, filing approval, assign). */
 export function insideAgentRun(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[AGENT_SELF_ENV] !== undefined || env.DREAMCONTEXT_AUTOMATION_RUN !== undefined || env[AGENT_CHAT_ENV] !== undefined
-    || !!env[MEMBER_CREW_ENV];
+    || !!env[MEMBER_CREW_ENV] || env[FIRST_READ_ENV] === '1';
 }
 
 /**
