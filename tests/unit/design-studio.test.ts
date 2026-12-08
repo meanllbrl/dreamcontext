@@ -79,6 +79,9 @@ describe('the prototype bridge (C7)', () => {
     expect(readProtoMessage({ source: win, data: { type: 'dc-proto-key', key: 'Enter' } }, win)).toBeNull();
     expect(readProtoMessage({ source: win, data: { type: 'dc-proto-point', x: -1, y: 4 } }, win)).toBeNull();
     expect(readProtoMessage({ source: win, data: { type: 'dc-proto-point', x: 12, y: 1800 } }, win)).toEqual({ type: 'dc-proto-point', x: 12, y: 1800 });
+    expect(readProtoMessage({ source: win, data: { type: 'dc-proto-scroll', y: 640 } }, win)).toEqual({ type: 'dc-proto-scroll', y: 640 });
+    expect(readProtoMessage({ source: win, data: { type: 'dc-proto-scroll', y: -3 } }, win)).toBeNull();
+    expect(readProtoMessage({ source: {}, data: { type: 'dc-proto-scroll', y: 10 } }, win)).toBeNull();
     expect(readProtoMessage({ source: win, data: 'dc-proto-miss' }, win)).toBeNull();
   });
 });

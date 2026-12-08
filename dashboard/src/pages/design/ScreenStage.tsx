@@ -70,6 +70,8 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
   const [draft, setDraft] = useState<null | { x: number; y: number }>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  // The frame's scroll top (design px): the pin layer moves with the page.
+  const [scrollY, setScrollY] = useState(0);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const frame = useRef<DesignFrameHandle | null>(null);
@@ -77,7 +79,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const [stageRef, box] = useBox<HTMLDivElement>();
 
   // A new screen: the size it was picked at stays (owner, comment #9), the draft goes.
-  useEffect(() => { setDraft(null); }, [flow, screenKey]);
+  useEffect(() => { setDraft(null); setScrollY(0); }, [flow, screenKey, size]);
   useEffect(() => { frame.current?.post({ type: 'dc-proto-mode', mode: commenting ? 'comment' : 'nav' }); }, [commenting, page.data]);
 
   const ids = useMemo(() => new Set(screen?.cardIds ?? []), [screen]);
@@ -116,6 +118,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const onMessage = (m: ProtoMessage) => {
     if (m.type === 'dc-proto-key') { onKey(m.key); return; }
     if (m.type === 'dc-proto-point') { if (commenting) setDraft({ x: m.x, y: m.y }); return; }
+    if (m.type === 'dc-proto-scroll') { setScrollY(m.y); return; }
     if (m.type === 'dc-proto-miss') { if (mode === 'proto') frame.current?.post({ type: 'dc-proto-flash' }); return; }
     if (m.type === 'dc-proto-go' && mode === 'proto') {
       const t = followGo(state, flow, m.go);
@@ -201,7 +204,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
           {frameKind === 'window' && <div className="dsn-window-bar" style={{ width: Math.round(drawW * scale) }}><i /><i /><i /></div>}
           <div className="dsn-device-screen" style={{ width: Math.round(drawW * scale), height: Math.round(viewH * scale) }}>
             <DesignFrame ref={frame} page={shownPage} width={drawW} fitW={drawW * scale} fitH={viewH * scale} bridge interactive title={screenTitle(screen)} onMessage={onMessage} />
-            <div className="dsn-pins" style={{ transform: `scale(${scale})`, width: drawW, height: viewH }}>
+            <div className="dsn-pins" style={{ transform: `scale(${scale}) translateY(${-scrollY}px)`, width: drawW, height: viewH + scrollY }}>
               {open.map((c, i) => {
                 const p = pinOf(c);
                 return p ? <button key={c.id} type="button" className="dsn-pin" data-focus={focusId === c.id ? '' : undefined} style={{ left: p.x, top: p.y }} onClick={() => setFocusId(c.id)} aria-label={`Comment ${i + 1}`}>{i + 1}</button> : null;

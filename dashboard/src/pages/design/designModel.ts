@@ -232,7 +232,8 @@ export type ProtoMessage =
   | { type: 'dc-proto-go'; go: string }
   | { type: 'dc-proto-miss' }
   | { type: 'dc-proto-key'; key: 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r' }
-  | { type: 'dc-proto-point'; x: number; y: number };
+  | { type: 'dc-proto-point'; x: number; y: number }
+  | { type: 'dc-proto-scroll'; y: number };
 
 const KEYS: Record<string, 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r'> = { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Escape: 'Escape', c: 'c', C: 'c', r: 'r', R: 'r' };
 
@@ -244,6 +245,7 @@ export function readProtoMessage(event: { source: unknown; data: unknown }, fram
   switch (d.type) {
     case 'dc-proto-go': return typeof d.go === 'string' && d.go.length <= 300 ? { type: 'dc-proto-go', go: d.go } : null;
     case 'dc-proto-miss': return { type: 'dc-proto-miss' };
+    case 'dc-proto-scroll': return typeof d.y === 'number' && Number.isFinite(d.y) && d.y >= 0 && d.y < 20000 ? { type: 'dc-proto-scroll', y: d.y } : null;
     case 'dc-proto-key': return typeof d.key === 'string' && KEYS[d.key] ? { type: 'dc-proto-key', key: KEYS[d.key] } : null;
     case 'dc-proto-point': {
       const x = d.x; const y = d.y;
@@ -256,11 +258,16 @@ export function readProtoMessage(event: { source: unknown; data: unknown }, fram
 /**
  * The frame's half: clicks on `[data-go]` go, other clicks miss, comment mode reports the
  * document point instead (design px, scroll included), ← → Esc C R reach the host even while the
- * frame has focus (never from a field). The host answers with `dc-proto-mode` and `dc-proto-flash`.
+ * frame has focus (never from a field), and its scroll top rides out so the host's pins move with
+ * the page. The host answers with `dc-proto-mode` and `dc-proto-flash`.
  */
 export const PROTO_BRIDGE = `(function () {
   var mode = 'nav';
   function post(m) { try { parent.postMessage(m, '*'); } catch (e) {} }
+  var sy = -1;
+  function scrolled() { var y = Math.max(0, window.scrollY || 0); if (y !== sy) { sy = y; post({ type: 'dc-proto-scroll', y: y }); } }
+  window.addEventListener('scroll', scrolled, { passive: true });
+  window.addEventListener('load', scrolled);
   function flash() {
     var els = document.querySelectorAll('[data-go]');
     for (var i = 0; i < els.length; i++) { els[i].style.outline = '2px solid #7c5cff'; els[i].style.outlineOffset = '2px'; }

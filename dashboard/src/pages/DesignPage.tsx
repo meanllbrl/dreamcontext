@@ -16,6 +16,7 @@ import { publishPageDetail } from '../lib/pageContext';
 import { sendFromPageAwait } from '../lib/superPageBridge';
 import { WhiteboardEditor } from '../components/whiteboard/WhiteboardEditor';
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
+import { focusMasterOnOpen } from '../hooks/boardLibraryRecords';
 import { DesignTree } from './design/DesignTree';
 import { DesignFrame } from './design/DesignFrame';
 import { ScreenStage, useBox } from './design/ScreenStage';
@@ -184,7 +185,7 @@ function headActions(s: DesignStateDto, v: DesignView, go: (v: DesignView) => vo
     return <>
       {m && <span className="dsn-chip">{levelLabel(m.level).replace(/s$/, '')}</span>}
       {m && <span className="dsn-chip">{m.variants.length + 1} variants · {m.states.length + 1} states</span>}
-      {s.system && <OpenCanvas slug={s.system.slug} go={go} />}
+      {s.system && <OpenCanvas slug={s.system.slug} master={v.name} go={go} />}
     </>;
   }
   if (v.kind === 'theme') return s.system ? <OpenCanvas slug={s.system.slug} go={go} /> : null;
@@ -193,8 +194,11 @@ function headActions(s: DesignStateDto, v: DesignView, go: (v: DesignView) => vo
   return null;
 }
 
-function OpenCanvas({ slug, go }: { slug: string; go: (v: DesignView) => void }) {
-  return <button type="button" className="dsn-btn" onClick={() => go({ kind: 'archive', slug })}>Open in canvas</button>;
+/** Opens the board's canvas; with `master`, the canvas lands on that master (as a library link does). */
+function OpenCanvas({ slug, master, go }: { slug: string; master?: string; go: (v: DesignView) => void }) {
+  const { vault } = useVault();
+  const open = () => { if (master) focusMasterOnOpen(vault, slug, master); go({ kind: 'archive', slug }); };
+  return <button type="button" className="dsn-btn" onClick={open}>Open in canvas</button>;
 }
 
 /** No sidebar (a device shell, a phone): the tree as one picker in the head bar. */
