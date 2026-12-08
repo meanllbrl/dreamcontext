@@ -1,20 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeFakeModel } from '../helpers/fake-model.js';
+import { NANO_MODEL_FILES } from '../../src/lib/embeddings/model-files.js';
 import {
   NANO_MODEL, VOYAGE_DIMS, VOYAGE_QUERY_PROMPT, getNanoStatus, isNanoDownloaded, nanoEmbedQuery, poolAndNormalize,
   setNanoLoader, startNanoDownload, type NanoLoader,
 } from '../../src/lib/embeddings/nano.js';
 
 let home: string;
-const FILES = ['onnx/model_quantized.onnx', 'onnx/model_quantized.onnx_data', 'tokenizer.json', 'config.json'];
 function installModel(): void {
-  for (const f of FILES) {
-    const p = join(home, '.dreamcontext', 'models', NANO_MODEL, f);
-    mkdirSync(join(p, '..'), { recursive: true });
-    writeFileSync(p, 'x');
-  }
+  writeFakeModel(join(home, '.dreamcontext', 'models', NANO_MODEL), NANO_MODEL_FILES);
 }
 const norm = (v: Float32Array): number => Math.sqrt([...v].reduce((s, x) => s + x * x, 0));
 
@@ -49,6 +46,19 @@ describe('availability', () => {
     expect(isNanoDownloaded(home)).toBe(true);
     rmSync(join(home, '.dreamcontext', 'models', NANO_MODEL, 'onnx', 'model_quantized.onnx_data'));
     expect(isNanoDownloaded(home)).toBe(false);
+  });
+
+  it('a damaged copy (stub weights) is not downloaded, never loads, and the status says so', async () => {
+    installModel();
+    writeFileSync(join(home, '.dreamcontext', 'models', NANO_MODEL, 'onnx', 'model_quantized.onnx_data'), 'x');
+    expect(isNanoDownloaded(home)).toBe(false);
+    const loader = vi.fn() as unknown as NanoLoader;
+    setNanoLoader(loader);
+    expect(await nanoEmbedQuery('hello', { home })).toBeNull();
+    expect(loader).not.toHaveBeenCalled();
+    const s = getNanoStatus(home);
+    expect(s.state).toBe('error');
+    expect(s.error).toMatch(/damaged.*model_quantized\.onnx_data/);
   });
 
   it('returns null WITHOUT touching the loader when the model is absent (never downloads)', async () => {
@@ -100,5 +110,18 @@ describe('the explicit download door', () => {
     startNanoDownload(home);
     await vi.waitFor(() => expect(loader).toHaveBeenCalled());
     expect((loader as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({ allowRemote: true });
+  });
+
+  it('drops a damaged copy\'s bad files and fetches again, even after a load this process already made', async () => {
+    installModel();
+    const loader = vi.fn(async () => ({ run: async () => ({ hidden: [1], mask: [1], tokens: 1, width: 1 }) })) as unknown as NanoLoader;
+    setNanoLoader(loader);
+    expect(await nanoEmbedQuery('hello', { home })).not.toBeNull(); // ready, in memory
+    const data = join(home, '.dreamcontext', 'models', NANO_MODEL, 'onnx', 'model_quantized.onnx_data');
+    writeFileSync(data, 'x'); // damaged on disk afterwards
+    startNanoDownload(home);
+    expect(existsSync(data)).toBe(false);
+    await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+    expect((loader as unknown as ReturnType<typeof vi.fn>).mock.calls[1][0]).toMatchObject({ allowRemote: true });
   });
 });

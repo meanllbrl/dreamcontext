@@ -1,8 +1,8 @@
-import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { modelHost, modelHostViolation, type EmbedModelStatus, type EmbedModelFileProgress } from './embedder.js';
 import { LEAN_SESSION_OPTIONS } from './lean-model.js';
+import { NANO_MODEL_FILES, checkModelFiles, damagedModelMessage, removeBadModelFiles } from './model-files.js';
 
 /**
  * voyage-4-nano: the LOCAL query encoder of the `cloud-index` tier. Documents are embedded in the
@@ -18,11 +18,10 @@ const MAX_QUERY_TOKENS = 512;
 
 const nanoDir = (home: string): string => join(home, '.dreamcontext', 'models', NANO_MODEL);
 
-/** The weights (graph + external data), tokenizer and config are all present: a finished download, not a partial. */
+/** The weights (graph + external data), tokenizer and config are all present and pass a cheap
+ *  integrity check (size, JSON parse): a finished download, not a partial or a damaged copy. */
 export function isNanoDownloaded(home: string = homedir()): boolean {
-  const dir = nanoDir(home);
-  return ['onnx/model_quantized.onnx', 'onnx/model_quantized.onnx_data', 'tokenizer.json', 'config.json']
-    .every((f) => existsSync(join(dir, f)));
+  return checkModelFiles(nanoDir(home), NANO_MODEL_FILES).ok;
 }
 
 // ── pooling (pure) ───────────────────────────────────────────────────────────
@@ -142,11 +141,13 @@ function loadRunner(home: string, allowRemote: boolean): Promise<NanoRunner | nu
 }
 
 export function getNanoStatus(home: string = homedir()): EmbedModelStatus {
-  const downloaded = isNanoDownloaded(home);
+  const check = checkModelFiles(nanoDir(home), NANO_MODEL_FILES);
+  const downloaded = check.ok;
+  const damaged = !downloaded && status.state !== 'downloading' && check.damaged ? check.bad : null;
   const files = [...status.files.values()];
   const totalBytes = files.reduce((s, f) => s + (f.total || 0), 0);
   const loadedBytes = files.reduce((s, f) => s + (f.loaded || 0), 0);
-  const state: EmbedModelStatus['state'] = status.state === 'error' ? 'error' : downloaded ? 'ready' : status.state === 'downloading' ? 'downloading' : 'not_downloaded';
+  const state: EmbedModelStatus['state'] = status.state === 'error' ? 'error' : downloaded ? 'ready' : status.state === 'downloading' ? 'downloading' : damaged ? 'error' : 'not_downloaded';
   return {
     model: NANO_MODEL,
     state,
@@ -156,18 +157,22 @@ export function getNanoStatus(home: string = homedir()): EmbedModelStatus {
     loadedBytes,
     totalBytes,
     files,
-    error: status.error ?? null,
-    errorCode: status.errorCode ?? null,
+    error: status.error ?? (damaged ? damagedModelMessage(damaged) : null),
+    errorCode: status.errorCode ?? (damaged ? 'download_failed' : null),
   };
 }
 
 /** The explicit download door (a Settings button or `recall cloud` command). The only path allowed to fetch the model. */
 export function startNanoDownload(home: string = homedir()): EmbedModelStatus {
-  if (status.state === 'error' || status.state === 'not_downloaded') {
+  // A copy damaged on disk after this process loaded it is retried too (the same Retry, not a restart).
+  const damagedOnDisk = status.state === 'ready' && checkModelFiles(nanoDir(home), NANO_MODEL_FILES).damaged;
+  if (status.state === 'error' || status.state === 'not_downloaded' || damagedOnDisk) {
     runnerPromise = null;
     status.files.clear();
     status.error = undefined;
     status.errorCode = undefined;
+    // A damaged copy would be served from the cache as is: drop its bad files so they are fetched again.
+    removeBadModelFiles(nanoDir(home), NANO_MODEL_FILES);
   }
   void loadRunner(home, true);
   return getNanoStatus(home);

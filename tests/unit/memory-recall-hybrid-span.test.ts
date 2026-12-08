@@ -10,6 +10,8 @@ import { registerMemoryCommand } from '../../src/cli/commands/memory.js';
 import { buildCorpusCached } from '../../src/lib/recall-corpus-cache.js';
 import { NANO_MODEL, VOYAGE_DIMS, setNanoLoader } from '../../src/lib/embeddings/nano.js';
 import { axisVector, consentAndIndex, ENV_KEYS } from './_hybrid-fixture.js';
+import { writeFakeModel } from '../helpers/fake-model.js';
+import { NANO_MODEL_FILES } from '../../src/lib/embeddings/model-files.js';
 
 // `memory recall` in a vault with a connected peer used to take the federated path, which is BM25 for
 // every vault: a hybrid (cloud-index) vault never ran its own tier there and printed nothing about it.
@@ -50,8 +52,7 @@ function writeKnowledge(projectRoot: string, slug: string, body: string): void {
 /** The four files `isNanoDownloaded` checks; their content is never read (the loader is injected). */
 function fakeNanoOnDisk(home: string): void {
   const dir = join(home, '.dreamcontext', 'models', NANO_MODEL);
-  mkdirSync(join(dir, 'onnx'), { recursive: true });
-  for (const f of ['onnx/model_quantized.onnx', 'onnx/model_quantized.onnx_data', 'tokenizer.json', 'config.json']) writeFileSync(join(dir, f), 'x');
+  writeFakeModel(dir, NANO_MODEL_FILES);
 }
 
 async function runMemory(argv: string[]): Promise<{ out: string; err: string }> {

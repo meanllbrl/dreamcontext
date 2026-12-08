@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFakeModel } from '../helpers/fake-model.js';
+import { NANO_MODEL_FILES } from '../../src/lib/embeddings/model-files.js';
 import { cloudTierReady, hybridReady, localReady } from '../../src/lib/embeddings/hybrid.js';
 import { getNanoStatus, NANO_MODEL } from '../../src/lib/embeddings/nano.js';
 import { refreshEmbeddings } from '../../src/lib/embeddings/store.js';
@@ -21,11 +22,7 @@ let env: Env;
 
 /** Put a complete nano model on disk (what `isNanoDownloaded` checks), without running it. */
 function installNano(home: string): void {
-  const dir = join(home, '.dreamcontext', 'models', NANO_MODEL);
-  for (const f of ['onnx/model_quantized.onnx', 'onnx/model_quantized.onnx_data', 'tokenizer.json', 'config.json']) {
-    mkdirSync(join(dir, f, '..'), { recursive: true });
-    writeFileSync(join(dir, f), 'x');
-  }
+  writeFakeModel(join(home, '.dreamcontext', 'models', NANO_MODEL), NANO_MODEL_FILES);
 }
 
 beforeEach(() => {
