@@ -441,6 +441,24 @@ Refusals exit non-zero with the reason: an invalid slug, ref (including a page p
 
 ---
 
+## Studio (images and videos — the design skill's `studio.md`)
+
+An image or a video is a Studio **asset**: a board with `design-role: asset` (kept out of the Whiteboard list and the Design tree), its numbered versions (`v1.png`, `r3.mp4`; never written over, never deleted) and the owner's comments by place, region and second. Every version is indexed in the brain's picture store, so `media find` and the Pictures block of each prompt find it later by what it shows.
+
+| Command | Description |
+|---|---|
+| `studio add <name> --kind image\|video` | Register an asset. A video made in a Remotion project: `--repo <linked repo>\|~remotion --dir <folder> --composition <id>` (`--entry`, `--timeline <timeline.json>` for the layer map). `--import <file>` writes its first version (an image, or a rendered mp4) and indexes it. `--tags <a,b>`, `--description <text>`, `--json` (`{slug, kind, version, problem}`). An absolute path, `..`, a symlink, a bad repo name or a file that is not the kind it claims is refused; a repo that does not resolve is kept with its `problem` and the fix to run. |
+| `studio list` | Every asset with its newest version. `--json`. |
+| `studio show <asset>` | One asset: where it lives, its versions, its render job. `--json`. |
+| `studio set <asset>` | Change where it lives (`--repo`, `--dir`, `--composition`, `--entry`, `--timeline`, `--home local\|repo`, `--tags`), checked whole before it is written. |
+| `studio render <video>` | A new numbered render in a detached worker (half-scale preview; `--export` full quality, `--poster <seconds>` the thumbnail's second, `--wait`). A second render while one runs is refused (`already rendering`); a failed render keeps its number unused. |
+| `studio version add <asset> <file>` | Add a file as the next version and index it (`--prompt`, `--tags`, `--comment <id>` the comment it answers). `studio version` alone lists the subcommand. |
+| `studio skills list\|add <name> --for <kind>` | The skills Studio's agent reads per kind of work (`studio skills` lists them): the shipped ones (`video-remotion`, `video-edit-patterns`, `video-ffmpeg`, `video-watching`, `image-generation-craft`) and the owner's own, kept in `.config.json` `studio.skills`. |
+| `studio gen propose <asset>` | Propose a generation: `--comment <id>` (its region becomes the edit's reference, its text the instruction) or `--prompt`, `--region x,y,w,h`, `--model`, `--param k=v`, `--ref <v3.png\|local:<f>\|public:<f>>`, `--target new-version\|new-asset\|layer` (`--layer <id>`), `--json` (the cost card). **Nothing here spends**: the card waits in Studio until the owner presses its button (owner key, the card he saw); there is no CLI verb that approves. |
+| `studio gen list <asset>` | The asset's proposals: state, model, price, result or error. `studio gen` alone lists the subcommands. `--json`. |
+
+Comments: `whiteboard comments list <asset> --ids <c…>` prints each comment's place, second and version, the frame's PNG and the region crop, and (video) the layers on screen at that second; answer with `whiteboard comments reply`. Search: `media find "<words>" --kind image\|video\|screen --since <YYYY-MM-DD>` (each hit names `studio:<slug> rN`). `FAL_KEY` lives in the project root's `.env` (the app's secret card writes it); never read or print it.
+
 ## Theses (Hypotheses)
 
 Opt-in proactive learning layer (`learning.enabled`, default OFF). Falsifiable claims validated/invalidated across sleep cycles in `_dream_context/theses/`; dashboard label is "Hypotheses", code/CLI say theses throughout. Commands stay callable when the layer is off (a dim hint prints first). See [learning.md](learning.md) for the full lifecycle, derived-confidence formula, and sleep-learn contract.
@@ -517,7 +535,7 @@ Sections for `features insert`: `changelog`, `notes`, `technical_details`, `cons
 | `memory delete <slug>` | Delete a knowledge file (irreversible; recover via git). `-f/--force`. |
 | `media add <path>` | Record a picture and describe it once (Haiku, cached by content hash; under `raw`/`off` recall nothing leaves the Mac and the words around it describe it). `--subject <s>` (repeatable), `--caption <text>` (your own description, no model call), `--words <text>`, `--json`. |
 | `media current <path\|id> --subject <s>` | The owner approved this picture as the final one: it becomes the subject's CURRENT picture (a copy kept in `media/files/`), every other picture of the subject and each `--drafts <ref>` (repeatable) is stamped superseded, pointing at it. Never inferred from recency. |
-| `media find <query...>` | Pictures by meaning, current first (`-t/--top`, `--json`). `memory recall` prints the same list under its documents; `--types media` alone returns only pictures. |
+| `media find <query...>` | Pictures by meaning, current first (`-t/--top`, `--json`). `--kind image\|video\|screen` keeps Studio assets of that kind, `--since <YYYY-MM-DD>` the newer ones; a Studio hit names its `studio:<slug> rN` and its asset in `--json`. `memory recall` prints the same list under its documents; `--types media` alone returns only pictures. |
 | `media list` / `media show <ref>` | Every picture record with its status / one record. Records live in `media/<id>.md` (id = first 12 hex of the sha256). |
 | `media caption` / `media scan` | Describe every record not yet described / read session transcripts (`--transcript <path>`, default: the sessions since the last sleep): record owner and agent pictures, describe new ones, apply explicit approvals of exactly one picture (others are printed as not applied). `sleep start` runs `media scan` in the background. |
 | `memory list` | List the corpus by type. `--types <csv>`, `--level 1\|2\|3`, `--plain`. |

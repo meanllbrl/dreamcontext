@@ -3742,13 +3742,15 @@
     },
     {
       "path": "media find",
-      "desc": "Pictures by meaning, the current one of each subject first",
+      "desc": "Pictures by meaning, the current one of each subject first; Studio assets print their address (studio:<slug> rN)",
       "args": [
         "<query...>"
       ],
       "valueFlags": [
         "-t",
-        "--top"
+        "--top",
+        "--kind",
+        "--since"
       ]
     },
     {
@@ -4694,6 +4696,147 @@
       "args": [],
       "valueFlags": [
         "--vault"
+      ]
+    },
+    {
+      "path": "studio",
+      "desc": "Studio: images and videos with numbered versions, comments by place and second, indexed in the brain (search: media find)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio __render",
+      "desc": "",
+      "args": [
+        "<asset>",
+        "<n>",
+        "<kind>"
+      ]
+    },
+    {
+      "path": "studio add",
+      "desc": "Register an image or a video as a Studio asset (and its first version with --import)",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--kind",
+        "--repo",
+        "--dir",
+        "--composition",
+        "--entry",
+        "--timeline",
+        "--import",
+        "--tags",
+        "--description"
+      ]
+    },
+    {
+      "path": "studio gen",
+      "desc": "Generation proposals: the owner approves each cost card in Studio (nothing here spends)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio gen list",
+      "desc": "",
+      "args": [
+        "<asset>"
+      ]
+    },
+    {
+      "path": "studio gen propose",
+      "desc": "Propose a generation; its cost card waits in Studio for the owner's click",
+      "args": [
+        "<asset>"
+      ],
+      "valueFlags": [
+        "--comment",
+        "--prompt",
+        "--region",
+        "--model",
+        "--param",
+        "--ref",
+        "--target",
+        "--layer"
+      ]
+    },
+    {
+      "path": "studio list",
+      "desc": "Every Studio asset with its newest version",
+      "args": []
+    },
+    {
+      "path": "studio render",
+      "desc": "Render a new numbered version in the background (half-scale preview; --export full quality)",
+      "args": [
+        "<video>"
+      ],
+      "valueFlags": [
+        "--poster"
+      ]
+    },
+    {
+      "path": "studio set",
+      "desc": "Change where an asset lives (checked whole before it is written)",
+      "args": [
+        "<asset>"
+      ],
+      "valueFlags": [
+        "--repo",
+        "--dir",
+        "--composition",
+        "--entry",
+        "--timeline",
+        "--home",
+        "--tags"
+      ]
+    },
+    {
+      "path": "studio show",
+      "desc": "One asset: where it lives, its versions, its render job",
+      "args": [
+        "<asset>"
+      ]
+    },
+    {
+      "path": "studio skills",
+      "desc": "The skills Studio's agent reads, per kind",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio skills add",
+      "desc": "Add one of your skills to Studio's pointer for a kind of work",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--for"
+      ]
+    },
+    {
+      "path": "studio skills list",
+      "desc": "",
+      "args": []
+    },
+    {
+      "path": "studio version",
+      "desc": "Numbered versions (never written over, never deleted)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio version add",
+      "desc": "Add a file as the asset's next version and index it",
+      "args": [
+        "<asset>",
+        "<file>"
+      ],
+      "valueFlags": [
+        "--prompt",
+        "--tags",
+        "--comment"
       ]
     },
     {

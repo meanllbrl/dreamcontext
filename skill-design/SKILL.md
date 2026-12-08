@@ -21,6 +21,7 @@ version: "2.0"
 | Design mobile apps (iOS/Android), keyboard and safe-area layout, haptics, transitions, widgets, store screenshots | `design-mobile.md` |
 | Design onboarding flows, paywalls, signup funnels, first-run UX, rating prompts | `onboarding-design.md` |
 | Design screens or a component set before code (a theme, light and dark, components whose every copy follows one edit; "like Figma", "tasarım hazırla"), or work on a design board | `design-board.md` |
+| Add, render, fix or propose a generation for an image or a video in Studio, or answer the owner's comments on one | `studio.md` |
 
 ---
 

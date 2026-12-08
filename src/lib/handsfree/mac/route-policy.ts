@@ -750,9 +750,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // layers, briefs and every generation step are the Mac's (S2, S3).
   'GET /api/studio/library': allow(READ),
   'GET /api/studio/assets/:slug': allow(`${READ}; the project path is dropped on the phone`),
-  'GET /api/studio/assets/:slug/v/:n': allow('read of a Studio version: a raster image or a video (S1, sniffed, nosniff, never SVG)', 'media'),
-  'GET /api/studio/assets/:slug/thumb/:n': allow('read of a Studio poster: a small JPEG (S1, nosniff)', 'media'),
-  'GET /api/studio/assets/:slug/file': allow('read of a Studio file through S1: raster image, video or audio inside the asset\'s own folders (never SVG, nosniff)', 'media'),
+  'GET /api/studio/assets/:slug/v/:n': allow('side-effect free read of a Studio version, a file inside this project: a raster image or a video (S1, sniffed, nosniff, never SVG)', 'media'),
+  'GET /api/studio/assets/:slug/thumb/:n': allow('side-effect free read of a Studio poster, a file inside this project: a small JPEG (S1, nosniff)', 'media'),
+  'GET /api/studio/assets/:slug/file': allow('side-effect free read of a Studio file, a file inside this project through S1: raster image, video or audio inside the asset\'s own folders (never SVG, nosniff)', 'media'),
   'POST /api/studio/assets/:slug/render': deny(STUDIO_MAC),
   'POST /api/studio/assets/:slug/layers/:id': deny(STUDIO_MAC),
   'POST /api/studio/brief': deny(STUDIO_MAC),
