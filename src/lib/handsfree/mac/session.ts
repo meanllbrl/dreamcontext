@@ -200,6 +200,39 @@ function clearState(home: string): void {
   rmSync(telegramEndedPathOf(home), { force: true });
 }
 
+/**
+ * A phone run the app's own going-away ended (a quit, an update relaunch, a crash), to be started
+ * again by the next boot: the installed phone app's fixed link keeps working across restarts
+ * (owner 8 Dec, rule 4xdphrpy7v). Written by the SIGTERM path; a crash leaves `state.json`, which
+ * says the same. A Return the owner pressed (or any other end) removes it: only he turns it off.
+ */
+export function resumePathOf(home: string = homedir()): string { return join(macDirOf(home), 'resume.json'); }
+
+interface ResumeIntent { exposedVaults: string[]; bagMode?: boolean }
+
+function writeResume(home: string, r: ResumeIntent): void {
+  try {
+    const p = resumePathOf(home);
+    const tmp = `${p}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ exposedVaults: r.exposedVaults, ...(typeof r.bagMode === 'boolean' ? { bagMode: r.bagMode } : {}) }), { mode: 0o600 });
+    renameSync(tmp, p);
+  } catch (err) { console.warn(`[handsfree-mac] could not remember to resume: ${(err as Error)?.message ?? err}`); }
+}
+
+function readResume(home: string): ResumeIntent | null {
+  try {
+    const r = JSON.parse(readFileSync(resumePathOf(home), 'utf8')) as Partial<ResumeIntent> | null;
+    if (r && Array.isArray(r.exposedVaults)) {
+      return { exposedVaults: r.exposedVaults.filter((v): v is string => typeof v === 'string'), ...(typeof r.bagMode === 'boolean' ? { bagMode: r.bagMode } : {}) };
+    }
+  } catch { /* none */ }
+  return null;
+}
+
+function clearResume(home: string): void {
+  try { rmSync(resumePathOf(home), { force: true }); } catch { /* gone */ }
+}
+
 /** The tick's marker for this state, if it already announced its end (F4, F6). */
 export function readTelegramEnded(home: string = homedir()): string | null {
   try {
@@ -1248,6 +1281,9 @@ export class MacSession {
     if (!this.stopWhy) this.stopWhy = { reason: o.reason ?? (o.shutdown ? 'shutdown' : 'mac'), keyed: o.keyed ?? true };
     // A second stop never runs teardown again: the first one holds the governor and its ledger.
     if (this.stopping) return this.stopping;
+    // The app going away is not the owner's Return: a phone run comes back at the next boot.
+    if (o.shutdown && this.phase === 'on' && (this.state?.channel ?? 'full') === 'full') writeResume(this.home, { exposedVaults: [...this.vaults], bagMode: this.bagMode ?? undefined });
+    else clearResume(this.home);
     // The shutdown budget counts from here (SIGTERM), not from the release itself.
     const releaseDeadlineAt = o.shutdown ? Date.now() + MAC_SHUTDOWN_RELEASE_DEADLINE_MS : undefined;
     this.phase = 'stopping';
@@ -1317,15 +1353,54 @@ export class MacSession {
   /**
    * Boot recovery (a desktop server start): a state left `on` by a server that is gone means a
    * crash. Kill its cloudflared ONLY if that pid still runs one of OUR pinned binaries, revoke
-   * every Mac device, restore power, clear the state, tell the owner. True when it repaired.
+   * every Mac device, restore power, clear the state. Then a phone run the restart ended (a crash,
+   * or the SIGTERM path's `resume.json`) starts again while a kept phone is paired; otherwise the
+   * owner is told it ended. True when it repaired or resumed.
    */
   async recoverOnBoot(): Promise<boolean> {
     await this.releasePendingThermal();
     await this.releasePendingPower();
     const s = readMacState(this.home);
-    if (!s) return false;
+    if (s) {
+      const alive = this.d.isAlive ?? defaultAlive;
+      if (s.serverPid !== (this.d.serverPid ?? process.pid) && alive(s.serverPid)) return false;
+    }
+    // A phone run the app's going-away ended (SIGTERM's marker, or a crash's state) comes back.
+    const intent = readResume(this.home) ?? (s && (s.channel ?? 'full') === 'full' ? { exposedVaults: s.exposedVaults ?? [], bagMode: s.bagMode } : null);
+    clearResume(this.home);
+    const repaired = s ? await this.repairCrash(s) : null;
+    if (intent && (await this.resumeRun(intent))) return true;
+    if (repaired) this.d.notify('Hands-free ended', endedBody('dreamcontext closed while Mac mode was on.', repaired));
+    return s !== null;
+  }
+
+  /**
+   * Start again the phone run a restart ended, as the app's own start does (same address, the
+   * projects it had that are still registered). Only while a kept device (the installed phone
+   * app) is paired: with none, nobody could reach it. A start that fails stays off, logged.
+   */
+  private async resumeRun(intent: ResumeIntent): Promise<boolean> {
+    if (this.phase !== 'off') return false;
+    let kept = false;
+    try { kept = this.d.auth().store.listDevices().some((x) => x.kept); } catch { /* none */ }
+    if (!kept) return false;
+    const registered = this.d.listProjects ? new Set(this.d.listProjects()) : null;
+    const vaults = intent.exposedVaults.filter((v) => !registered || registered.has(v));
+    if (!vaults.length) return false;
+    try {
+      // The dead server's keeper record is ended first (memoized): a lease opened before it would
+      // overwrite that record and leave its cloudflared behind.
+      try { await this.leaseKeeper().recoverOnBoot(); } catch { /* its own log */ }
+      return (await this.start({ vaults, ...(typeof intent.bagMode === 'boolean' ? { bagMode: intent.bagMode } : {}) })).phase === 'on';
+    } catch (e) {
+      console.warn(`[handsfree-mac] resuming the phone run after the restart failed (${e instanceof MacModeError ? e.code : (e as Error)?.message ?? String(e)})`);
+      return false;
+    }
+  }
+
+  /** A crashed run's leftovers: its tunnel, session devices, phone tabs, power, thermal clamps, state. */
+  private async repairCrash(s: MacState): Promise<{ revoked: boolean; powerRestored: boolean; keptStay: boolean }> {
     const alive = this.d.isAlive ?? defaultAlive;
-    if (s.serverPid !== (this.d.serverPid ?? process.pid) && alive(s.serverPid)) return false;
     // The keeper's own record first (keeper.json: the fixed tunnel and its lease, C2); state.json's
     // tunnelPid is the quick fallback's. One recovery per record: a pid is never ended twice.
     let keeperKilled: number[] = [];
@@ -1357,8 +1432,7 @@ export class MacSession {
     if (s.startedVia && !announced) {
       this.emit({ type: 'ended', channel: s.channel ?? 'full', reason: 'crash', keyed: true, startedVia: s.startedVia });
     }
-    this.d.notify('Hands-free ended', endedBody('dreamcontext closed while Mac mode was on.', { revoked, powerRestored, keptStay }));
-    return true;
+    return { revoked, powerRestored, keptStay };
   }
 
   /** `overwriteDns` only after the owner confirmed replacing a record the hostname already has. */
