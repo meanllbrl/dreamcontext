@@ -23,7 +23,7 @@ import { parseTelegramPrefix } from '../../src/lib/telegram/contract.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import { noteOwnerAtMac } from '../../src/lib/telegram/back-at-mac.js';
 import { noteOwnerChannel, noteRefChannel, ownerChannelOf, resetOwnerChannels, setPhoneResultSink } from '../../src/lib/owner-channel.js';
-import { superTelegramCarries } from '../../src/server/routes/handsfree-mac.js';
+import { childTelegramCarries, superTelegramCarries } from '../../src/server/routes/handsfree-mac.js';
 import { PushNotifier, type PushPayload } from '../../src/lib/handsfree/mac/push-notifier.js';
 import { PushStore } from '../../src/lib/handsfree/mac/push-store.js';
 
@@ -199,6 +199,25 @@ describe('a hands-free run (what lets the phone be pushed) never pulls a phone a
     assistant(hm, 'Bir not daha: yarın tekrar bakarım, ayrıntısı uygulamada.');
     await quiet();
     expect(textsOf(MEMBER_TOKEN).slice(before)).toEqual([]);
+  });
+});
+
+describe("a child's permission follows the Super that owns it (end review r3)", () => {
+  it("main on Telegram, the member written from the phone: the member's child pushes the phone; main's own child does not", async () => {
+    const KID = '77777777-2222-4333-8444-555555555555';
+    const MAIN_KID = '66666666-2222-4333-8444-555555555555';
+    await writeSuper(root, MID, (s) => { s.children[KID] = { sessionId: KID, brief: 'Rapor', adopted: true, startedAt: 1 }; });
+    await writeSuper(root, 'main', (s) => { s.children[MAIN_KID] = { sessionId: MAIN_KID, brief: 'Derleme', adopted: true, startedAt: 1 }; });
+    reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+    await onTelegram(SUPER_TOKEN, injector(SID), 'merhaba');
+    fromPhone(MID, 'ph0006');
+    expect(childTelegramCarries(KID)).toBe(false);
+    expect(childTelegramCarries(MAIN_KID)).toBe(true);
+    // The reverse: main on the phone, the member on Telegram.
+    fromPhone('main', 'ph0007');
+    noteOwnerChannel(root, MID, 'telegram');
+    expect(childTelegramCarries(KID)).toBe(true);
+    expect(childTelegramCarries(MAIN_KID)).toBe(false);
   });
 });
 

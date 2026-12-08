@@ -13,7 +13,7 @@ import { isLoopback } from './agent-spawn-shared.js';
 import { AUTH_COOKIE } from '../network-auth.js';
 import { notifyViaBundle } from '../../lib/automations/notifier.js';
 import { listVaults } from '../../lib/vaults.js';
-import { isHandedOverChild, superEntry, superOfSession } from '../../lib/super/store.js';
+import { handedOverChildRoot, isHandedOverChild, superEntry, superOfSession } from '../../lib/super/store.js';
 import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onMacSignIn, onWakeKeysChanged } from '../handsfree-auth.js';
 import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
 import { fromOwnerPage } from './assistant.js';
@@ -22,7 +22,7 @@ import { setMacPhoneSource } from '../handsfree-login.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
 import { landPhoneRosterOnDesktop } from './agent-sessions.js';
 import { getChat, onChatChange } from '../../lib/assistant/chat-registry.js';
-import { channelIs, setPhoneResultSink } from '../../lib/owner-channel.js';
+import { channelIs, ownerChannelOf, setPhoneResultSink } from '../../lib/owner-channel.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
@@ -445,6 +445,16 @@ export function superTelegramCarries(sessionId: string): boolean {
   return !!s && channelIs(s.root, s.superId, 'telegram', TURN_ROUTABLE_MS);
 }
 
+/** A child's permission is carried by the Super that owns it (end review r3): a member he talks
+ *  with (it has a channel record) decides by its own channel, as its bot carries his talk's items
+ *  (asks.ts `ownerTalkBinding`); main's child, or a member's he never wrote, by main's channel. */
+export function childTelegramCarries(childSessionId: string): boolean {
+  const owner = handedOverChildRoot(childSessionId);
+  if (!owner) return false;
+  const decider = owner.superId !== 'main' && ownerChannelOf(owner.root, owner.superId) ? owner.superId : 'main';
+  return channelIs(owner.root, decider, 'telegram', TURN_ROUTABLE_MS);
+}
+
 /** The three pushes, fed by the chat registry. Armed once per process; inert while Mac mode is off. */
 export function armPushNotifier(): PushNotifier {
   if (notifier) return notifier;
@@ -466,6 +476,7 @@ export function armPushNotifier(): PushNotifier {
       return name ? { name, mainWork: isMainWork(memberTurnOrigin(sid)) } : null;
     },
     telegramCarries: (sid) => superTelegramCarries(sid),
+    childTelegramCarries: (sid) => childTelegramCarries(sid),
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
   });
   const n = notifier;
