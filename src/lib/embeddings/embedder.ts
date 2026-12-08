@@ -1,8 +1,8 @@
-import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { LEAN_SESSION_OPTIONS, compactUnigramTrie, mappedModelFileName } from './lean-model.js';
+import { E5_MODEL_FILES, checkModelFiles, damagedModelMessage, removeBadModelFiles } from './model-files.js';
 
 /**
  * Local embedding model wrapper — pure Node, offline after first download,
@@ -22,8 +22,17 @@ export const EMBED_MODEL = process.env.DREAMCONTEXT_EMBED_MODEL ?? 'Xenova/multi
 export const EMBED_DIMS = 384;
 
 /** Where the model files are cached — survives npm reinstalls (the library
- *  default is node_modules/.cache, wiped on install). */
-export const EMBED_MODEL_CACHE_DIR = join(homedir(), '.dreamcontext', 'models');
+ *  default is node_modules/.cache, wiped on install). Read from HOME at every call, never once at
+ *  import: a constant captured with the real HOME is how a test that faked HOME afterwards wrote
+ *  its stub model into the developer's real ~/.dreamcontext/models (2026-12-07). */
+export function embedModelCacheDir(): string {
+  return join(homedir(), '.dreamcontext', 'models');
+}
+
+/** The e5 model's own folder inside the cache. */
+export function embedModelDir(): string {
+  return join(embedModelCacheDir(), EMBED_MODEL);
+}
 
 /** Batch size for passage embedding — spike showed ~3 ms/doc at 16. */
 const BATCH_SIZE = 16;
@@ -168,32 +177,38 @@ export function isEmbedPackageInstalled(): boolean {
 /**
  * True when the model files are cached on disk (a completed download). We check
  * the big ONNX weights plus the two small metadata files transformers.js writes
- * alongside them — all three present means the download finished, not a partial.
+ * alongside them — all three present means the download finished, not a partial —
+ * and each must pass a cheap integrity check (size, JSON parse): a damaged copy is
+ * NOT downloaded, so recall never loads it and the status says so.
  */
 export function isEmbedModelDownloaded(): boolean {
-  const root = join(EMBED_MODEL_CACHE_DIR, EMBED_MODEL);
-  return (
-    existsSync(join(root, 'onnx', 'model_quantized.onnx')) &&
-    existsSync(join(root, 'config.json')) &&
-    existsSync(join(root, 'tokenizer.json'))
-  );
+  return checkModelFiles(embedModelDir(), E5_MODEL_FILES).ok;
+}
+
+/** The damaged files of a complete-but-broken copy, or null when the copy is fine or not all there. */
+function damagedEmbedFiles(): string[] | null {
+  const c = checkModelFiles(embedModelDir(), E5_MODEL_FILES);
+  return c.damaged ? c.bad : null;
 }
 
 /** Snapshot the model download/readiness status for the dashboard. */
 export function getEmbedModelStatus(): EmbedModelStatus {
   const downloaded = isEmbedModelDownloaded();
   if (host !== null) return hostModelStatus(downloaded);
+  const damaged = downloaded || modelStatus.state === 'downloading' ? null : damagedEmbedFiles();
   const files = [...modelStatus.files.values()];
   const totalBytes = files.reduce((s, f) => s + (f.total || 0), 0);
   const loadedBytes = files.reduce((s, f) => s + (f.loaded || 0), 0);
 
   // Precedence: an explicit failure is the most useful thing to show; otherwise a
   // model on disk is ready (a cache load is instant, so there's no download to
-  // report); a live fetch with nothing on disk yet is 'downloading'.
+  // report); a live fetch with nothing on disk yet is 'downloading'; a complete but
+  // damaged copy is an error the owner sees (its Retry downloads it again).
   let state: EmbedModelState;
   if (modelStatus.state === 'error') state = 'error';
   else if (downloaded) state = 'ready';
   else if (modelStatus.state === 'downloading') state = 'downloading';
+  else if (damaged) state = 'error';
   else state = 'not_downloaded';
 
   const progress =
@@ -210,8 +225,8 @@ export function getEmbedModelStatus(): EmbedModelStatus {
     loadedBytes,
     totalBytes,
     files,
-    error: modelStatus.error ?? null,
-    errorCode: modelStatus.errorCode ?? null,
+    error: modelStatus.error ?? (damaged ? damagedModelMessage(damaged) : null),
+    errorCode: modelStatus.errorCode ?? (damaged ? 'download_failed' : null),
   };
 }
 
@@ -223,7 +238,8 @@ export function getEmbedModelStatus(): EmbedModelStatus {
 function hostModelStatus(downloaded: boolean): EmbedModelStatus {
   if (hostDownload.running && hostDownload.last) return { ...hostDownload.last, downloaded };
   const loadError = hostModelError?.() ?? null;
-  const state: EmbedModelState = hostDownload.error !== null ? 'error' : downloaded ? 'ready' : hostDownload.running ? 'downloading' : 'not_downloaded';
+  const damaged = downloaded || hostDownload.running ? null : damagedEmbedFiles();
+  const state: EmbedModelState = hostDownload.error !== null ? 'error' : downloaded ? 'ready' : hostDownload.running ? 'downloading' : damaged ? 'error' : 'not_downloaded';
   return {
     model: EMBED_MODEL,
     state,
@@ -233,8 +249,8 @@ function hostModelStatus(downloaded: boolean): EmbedModelStatus {
     loadedBytes: 0,
     totalBytes: 0,
     files: [],
-    error: hostDownload.error ?? (loadError ? `The recall worker could not load the model (${loadError}).` : null),
-    errorCode: hostDownload.errorCode ?? null,
+    error: hostDownload.error ?? (damaged ? damagedModelMessage(damaged) : loadError ? `The recall worker could not load the model (${loadError}).` : null),
+    errorCode: hostDownload.errorCode ?? (damaged ? 'download_failed' : null),
   };
 }
 
@@ -261,13 +277,18 @@ export function startEmbedModelDownload(): EmbedModelStatus {
     }
     return getEmbedModelStatus();
   }
-  if (modelStatus.state === 'not_downloaded' || modelStatus.state === 'error') {
+  // A copy damaged on disk after this process loaded it is retried too: the Retry the card offers
+  // must not answer with the same error until a restart.
+  const damagedOnDisk = modelStatus.state === 'ready' && checkModelFiles(embedModelDir(), E5_MODEL_FILES).damaged;
+  if (modelStatus.state === 'not_downloaded' || modelStatus.state === 'error' || damagedOnDisk) {
     // Fresh start or retry-after-error: clear the memoised (failed/unstarted)
-    // promise so getExtractor re-attempts. Never disturb an in-flight or ready load.
+    // promise so getExtractor re-attempts. Never disturb an in-flight load.
     extractorPromise = null;
     modelStatus.files.clear();
     modelStatus.error = undefined;
     modelStatus.errorCode = undefined;
+    // A damaged copy would be served from the cache as is: drop its bad files so they are fetched again.
+    removeBadModelFiles(embedModelDir(), E5_MODEL_FILES);
   }
   void getExtractor();
   return getEmbedModelStatus();
@@ -288,7 +309,7 @@ async function getExtractor(): Promise<Extractor | null> {
     extractorPromise = (async () => {
       try {
         const tf = await import('@huggingface/transformers');
-        tf.env.cacheDir = EMBED_MODEL_CACHE_DIR;
+        tf.env.cacheDir = embedModelCacheDir();
         // Offline once the model is on disk: the hook and the index build must never touch
         // the network (a revalidation fetch is seconds in front of a prompt). Only a load with
         // the model ABSENT — the explicit download door, POST /api/embeddings/download — may
@@ -303,7 +324,7 @@ async function getExtractor(): Promise<Extractor | null> {
           ...(modelFileName ? { model_file_name: modelFileName } : {}),
         });
         // The weights mapped from the downloaded file instead of copied (lean-model.ts); any failure loads it as is.
-        const mapped = downloaded ? mappedModelFileName(join(EMBED_MODEL_CACHE_DIR, EMBED_MODEL)) : null;
+        const mapped = downloaded ? mappedModelFileName(embedModelDir()) : null;
         const pipe = mapped ? await load(mapped).catch(() => load(null)) : await load(null);
         compactUnigramTrie((pipe as unknown as { tokenizer?: unknown }).tokenizer);
         modelStatus.state = 'ready';
