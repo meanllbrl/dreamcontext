@@ -114,6 +114,8 @@ const timeline = (drives) => JSON.stringify({
 for (const [dir, drives] of [['demo', true], ['demo2', false]]) {
   const p = join(remotion, dir);
   mkdirSync(join(p, 'public'), { recursive: true });
+  mkdirSync(join(p, 'src'), { recursive: true });
+  writeFileSync(join(p, 'src', 'index.ts'), '// the Remotion entry (never rendered here)\n');
   writeFileSync(join(p, 'timeline.json'), timeline(drives));
   writeFileSync(join(p, 'package.json'), '{"name":"demo","private":true}\n');
   for (const [name, hz, dur] of [['voice.wav', 300, 2], ['music.wav', 220, 3], ['click.wav', 900, 0.2]]) ff(['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=${dur}`, join(p, 'public', name)]);
@@ -161,9 +163,11 @@ for (dark of themes) {
     await page.keyboard.press('Enter');
     await sleep(1200);
     if (await need(page, '.std-region', w, 'the posted region box')) await shot(page, w, 'img-region');
+    // A phone opens the comments sheet after a post (as Design does): the owner closes it to reach the strip.
+    const sheet = page.locator('[data-testid="std-sheet-toggle"]');
+    if (await sheet.isVisible().catch(() => false) && (await sheet.getAttribute('aria-expanded')) === 'true') { await sheet.click(); await sleep(400); }
     await page.locator('[data-testid="std-version-1"]').click();
     await sleep(800);
-    const sheet = page.locator('[data-testid="std-sheet-toggle"]');
     if (await sheet.isVisible().catch(() => false)) { await sheet.click(); await sleep(400); }
     const said = await page.locator('[data-testid="std-comments"]').innerText().catch(() => '');
     if (!/on v2/.test(said)) app.findings.push(`a comment left on v2 does not say "on v2" while v1 shows (${w.name})`);

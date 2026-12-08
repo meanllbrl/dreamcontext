@@ -145,6 +145,7 @@
 .dsn-comments-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3); border-bottom: 1px solid var(--color-border); }
 .dsn-comments-head h3 { margin: 0; font-size: var(--font-size-sm); }
 .dsn-comments-list { flex: 1; min-height: 0; overflow: auto; }
+.dsn-comments-list > .dsn-hint { padding: var(--space-3); }
 .dsn-thread { padding: var(--space-3); border-bottom: 1px solid var(--color-border); cursor: pointer; }
 .dsn-thread[data-focus] { background: var(--color-accent-soft); }
 .dsn-thread[data-other] { opacity: .55; }

@@ -109,7 +109,8 @@ export function registerStudioCommand(program: Command): void {
       let problem: string | null = null;
       if (!isProblem(row.asset)) {
         const home = resolveAssetHome(root, slug, row.asset);
-        if (isProblem(home)) problem = `${home.problem}. Fix: ${home.fix}`;
+        // The file is never dropped in silence: the line names the command that adds it after the fix.
+        if (isProblem(home)) problem = `${home.problem}. Fix: ${home.fix}${opts.import ? `. ${opts.import} was not added; after the fix: dreamcontext studio version add ${slug} <file>` : ''}`;
         else if (opts.import) version = await importVersion(root, slug, opts.import, { from: 'import', tags });
       }
       if (opts.json) { console.log(JSON.stringify({ slug, kind: opts.kind, version, problem }, null, 2)); return; }

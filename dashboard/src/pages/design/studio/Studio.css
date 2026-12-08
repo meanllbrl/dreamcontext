@@ -75,9 +75,9 @@
 /* ─── layers ──────────────────────────────────────────────────────────────── */
 .std-layers { display: flex; flex-direction: column; gap: var(--space-2); }
 .std-layers-body { display: flex; gap: var(--space-3); min-width: 0; }
-.std-tracks { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.std-tracks { --std-name: 96px; position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .std-track { display: flex; align-items: center; height: 28px; }
-.std-track-name { flex: 0 0 96px; color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+.std-track-name { flex: 0 0 var(--std-name); color: var(--color-text-secondary); font-size: var(--font-size-xs); }
 .std-track-lane { position: relative; flex: 1; height: 100%; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); }
 .std-clip { position: absolute; top: 3px; bottom: 3px; min-width: 6px; padding: 0 6px; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-elevated); color: var(--color-text); font: inherit; font-size: var(--font-size-2xs); white-space: nowrap; text-overflow: ellipsis; text-align: left; cursor: pointer; }
 .std-track[data-row='voice'] .std-clip, .std-track[data-row='music'] .std-clip, .std-track[data-row='sfx'] .std-clip { background: var(--color-accent-soft); color: var(--color-accent-ink); border-color: transparent; }
@@ -114,7 +114,7 @@
 /* ─── narrow (a phone, a split pane) ──────────────────────────────────────── */
 .std-asset[data-narrow] .std-layer-panel { flex-basis: 100%; }
 .std-asset[data-narrow] .std-layers-body { flex-wrap: wrap; }
-.std-asset[data-narrow] .std-track-name { flex-basis: 64px; }
+.std-asset[data-narrow] .std-tracks { --std-name: 64px; }
 @media (max-width: 640px) {
   .std-lib { padding: var(--space-3); }
   .std-lib-actions { margin-left: 0; }

@@ -61,7 +61,7 @@ export function assetView(opts: { problem: boolean; versions: number; job: 'runn
 export function assetCopy(view: AssetView, opts: { kind: 'image' | 'video'; problem?: string; fix?: string; progress?: number; n?: number; error?: string; canRender?: boolean }): ViewCopy {
   switch (view) {
     case 'problem':
-      return { state: view, title: 'Studio cannot find this asset', body: `${opts.problem ?? 'Something is missing.'}${opts.fix ? ` Fix: ${opts.fix}` : ''}`, buttons: [{ action: 'copy-fix', label: 'Copy the fix' }, { action: 'ask-claude', label: 'Ask Claude to fix it', primary: true }] };
+      return { state: view, title: 'Studio cannot find this asset', body: `${(opts.problem ?? 'Something is missing').replace(/\.$/, '')}.${opts.fix ? ` Fix: ${opts.fix}` : ''}`, buttons: [{ action: 'copy-fix', label: 'Copy the fix' }, { action: 'ask-claude', label: 'Ask Claude to fix it', primary: true }] };
     case 'no-version':
       return opts.kind === 'video'
         ? { state: view, title: 'No render yet', body: opts.canRender ? 'Render a preview to watch and comment on it.' : 'Ask Claude to add the video file.', buttons: opts.canRender ? [{ action: 'render', label: 'Render preview', primary: true }] : [{ action: 'ask-claude', label: 'Ask Claude', primary: true }] }

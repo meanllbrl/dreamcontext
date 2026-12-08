@@ -99,7 +99,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
       {tree}
       <div className="dsn-card">
         <header className="dsn-head">
-          {(!inSidebar || narrow) && <ViewPicker state={state} view={view} go={go} />}
+          {(!inSidebar || narrow) && <ViewPicker state={state} view={view} go={go} assetTitle={assetTitle} />}
           <nav className="dsn-crumbs" aria-label={t('studio.whereYouAre')}>
             {crumbs.map((c, i) => (
               <span key={i} className="dsn-crumb" data-last={i === crumbs.length - 1 ? '' : undefined}>
@@ -217,7 +217,7 @@ function OpenCanvas({ slug, master, go }: { slug: string; master?: string; go: (
 }
 
 /** No sidebar or a narrow pane (a phone): the tree as one picker in the head bar, every place in it. */
-function ViewPicker({ state, view, go }: { state: DesignStateDto; view: DesignView; go: (v: DesignView) => void }) {
+function ViewPicker({ state, view, go, assetTitle }: { state: DesignStateDto; view: DesignView; go: (v: DesignView) => void; assetTitle: string | null }) {
   const { t } = useI18n();
   const groups: { key: string; label: string; options: { id: string; label: string }[] }[] = [
     { key: 'overview', label: t('studio.overview'), options: (['flows', 'screens', 'components'] as const).map((tab) => ({ id: viewId({ kind: 'overview', tab }), label: `${t('studio.overview')} · ${t(`studio.${tab}`)}` })) },
@@ -239,7 +239,7 @@ function ViewPicker({ state, view, go }: { state: DesignStateDto; view: DesignVi
   const listed = groups.some((g) => g.options.some((o) => o.id === current));
   return (
     <select className="dsn-picker" aria-label={t('studio.open')} value={current} onChange={(e) => go(parseViewId(e.target.value))} data-testid="dsn-picker">
-      {!listed && <option value={current}>{view.kind === 'proto' ? `▷ ${screenOf(state, view.flow, view.key) ? screenTitle(screenOf(state, view.flow, view.key)!.screen) : view.key}` : view.kind === 'asset' ? view.slug : t('studio.canvas')}</option>}
+      {!listed && <option value={current}>{view.kind === 'proto' ? `▷ ${screenOf(state, view.flow, view.key) ? screenTitle(screenOf(state, view.flow, view.key)!.screen) : view.key}` : view.kind === 'asset' ? (assetTitle ?? view.slug) : t('studio.canvas')}</option>}
       {groups.map((g) => <optgroup key={g.key} label={g.label}>{g.options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</optgroup>)}
     </select>
   );

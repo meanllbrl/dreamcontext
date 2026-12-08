@@ -101,6 +101,8 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
       <div className="dsn-comments-list std-gen-body">
         {!g ? <p className="dsn-hint">{t('studio.loading')}</p> : g.phone ? <p className="dsn-hint" data-testid="std-gen-phone">{g.phone}</p> : (
           <>
+            {/* A card waiting on the owner (Claude's proposal, a priced request) comes first: on a phone sheet it is what he opened the panel for. */}
+            {live.map((c) => <CostCard key={c.id} c={c} slug={a.slug} vault={vault ?? null} canRun={g.hasKey} onChange={() => change(c)} onDone={() => { void gen.refetch(); void refresh(); }} />)}
             {!g.hasKey && <StateBlock copy={g.copy} onAction={(b) => { if (b.action === 'set-key') askKey(); }} testId="std-gen-no-key" />}
             {g.hasKey && (
               <form className="std-gen-form" onSubmit={(e) => { e.preventDefault(); void propose(); }} data-testid="std-gen-form">
@@ -130,7 +132,6 @@ export function GeneratePanel({ a, shown, focused, numberOf, onClose, narrow }: 
                 <button type="submit" className="dsn-btn dsn-btn--block" disabled={!model || !prompt.trim() || busy} data-testid="std-gen-price">{replaces ? t('std.repriceIt') : t('std.priceIt')}</button>
               </form>
             )}
-            {live.map((c) => <CostCard key={c.id} c={c} slug={a.slug} vault={vault ?? null} canRun={g.hasKey} onChange={() => change(c)} onDone={() => { void gen.refetch(); void refresh(); }} />)}
             {g.assetSpent > 0 && <p className="dsn-meta">{fmt(t('std.spentHere'), { usd: usd(g.assetSpent) })}</p>}
             <p className="dsn-meta">{fmt(t('std.pricesAsOf'), { date: g.pricesAsOf })}</p>
           </>

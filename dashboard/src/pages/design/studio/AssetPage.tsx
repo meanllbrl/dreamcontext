@@ -40,9 +40,13 @@ function SendGlyph() {
   return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>;
 }
 
+/** Keys belong to a text field; a scrubber, checkbox or button with focus still lets the player's keys through. */
+const NOT_TEXT = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file']);
 const typing = (el: EventTarget | null): boolean => {
   const n = el as HTMLElement | null;
-  return !!n && (n.tagName === 'INPUT' || n.tagName === 'TEXTAREA' || n.tagName === 'SELECT' || n.isContentEditable);
+  if (!n) return false;
+  if (n.tagName === 'INPUT') return !NOT_TEXT.has((n as HTMLInputElement).type);
+  return n.tagName === 'TEXTAREA' || n.tagName === 'SELECT' || n.isContentEditable;
 };
 
 export function AssetPage({ slug, go, barSlot, narrow }: { slug: string; go: (v: DesignView) => void; barSlot: HTMLElement | null; narrow: boolean }) {
@@ -368,7 +372,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   return (
     <div className="dsn-stage std-asset" data-kind={a.kind} data-narrow={narrow ? '' : undefined} data-testid="std-asset">
       {barSlot && createPortal(bar, barSlot)}
-      <div className="dsn-stage-main std-main">
+      <div className="dsn-stage-main std-main" style={narrow ? { paddingBottom: 68 } : undefined}>
         {(a.view === 'rendering' || a.view === 'failed' || a.view === 'problem') && shown && (
           <div className="std-banner" data-state={a.view} data-testid={`std-banner-${a.view}`}>
             <b>{a.copy.title}</b><span>{a.copy.body}</span>
@@ -378,7 +382,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
         )}
         {error && <p className="dsn-error" role="alert">{error}</p>}
         {a.phone && <p className="dsn-hint" data-testid="std-phone-line">{a.phone}</p>}
-        <div className="std-stage-box" ref={stageRef} style={narrow ? { paddingBottom: 68 } : undefined}>{stage}</div>
+        <div className="std-stage-box" ref={stageRef}>{stage}</div>
         {mode === 'layers' && a.kind === 'video' && a.layers && (
           <LayersView a={a} layers={a.layers} now={now} duration={duration || (a.layers.timeline ? a.layers.timeline.durationInFrames / a.layers.timeline.fps : 0)}
             selected={layer} onSelect={setLayer} mix={mix} setMix={setMix} onSeek={(s) => seek(s)} onAsk={ask} />

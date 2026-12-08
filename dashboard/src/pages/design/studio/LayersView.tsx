@@ -54,7 +54,7 @@ export function LayersView({ a, layers, now, duration, selected, onSelect, mix, 
       {error && <p className="dsn-error" role="alert">{error}</p>}
       <div className="std-layers-body">
         <div className="std-tracks" onClick={(e) => { if (e.target === e.currentTarget) onSelect(null); }}>
-          <div className="std-playhead" style={{ left: `calc(96px + (100% - 96px) * ${Math.min(1, now / total)})` }} aria-hidden />
+          <div className="std-playhead" style={{ left: `calc(var(--std-name) + (100% - var(--std-name)) * ${Math.min(1, now / total)})` }} aria-hidden />
           {ROWS.map((r) => {
             const inRow = tl.layers.filter((l) => rowOf(l) === r);
             return (

@@ -81,7 +81,8 @@ export function LibraryPage({ filter, go }: { filter: LibraryFilter; go: (v: Des
             </button>
           ))}
         </div>
-        {!data?.phone && <div className="std-lib-actions">
+        {/* An empty state carries its own New and Add existing: the head does not repeat them. */}
+        {data && !data.phone && data.view !== 'empty' && data.view !== 'empty-kind' && <div className="std-lib-actions">
           <button type="button" className="dsn-btn" onClick={() => setAsking('add-existing')} data-testid="std-add-existing">{t('std.addExisting')}</button>
           <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => setAsking('new')} data-testid="std-new">{t('std.new')}</button>
         </div>}
