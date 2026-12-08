@@ -19,7 +19,7 @@ import {
   runReportText, reportFromHistory, reportStandfirst, reportableRuns,
   isRunFinished, runGroupPhase, isGroupOpen, groupOutcomeNote, startSubAgentRun,
   nextFirstShown, splitWindow, noticeCut, anchorHoldCorrection, WINDOW_TAIL, WINDOW_STEP, clampLines,
-  rememberMediaBox, knownMediaBox, shouldAutoReveal, WINDOW_REVEAL_PX, TRIM_SLACK,
+  rememberMediaBox, knownMediaBox, shouldAutoReveal, WINDOW_REVEAL_PX, revealZonePx, TRIM_SLACK,
   remainingSettleMs, SCROLL_SETTLE_MS,
   countCards, headForCards, WINDOW_TAIL_CARDS, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
   promptHistory, canRecallHistory, stepHistory, NO_HISTORY_NAV,
@@ -1986,6 +1986,17 @@ describe('shouldAutoReveal', () => {
     expect(shouldAutoReveal(at({ scrollTop: WINDOW_REVEAL_PX - 1 }))).toBe(true);
     expect(shouldAutoReveal(at({ scrollTop: WINDOW_REVEAL_PX }))).toBe(false);
     expect(shouldAutoReveal(at({ scrollTop: 9999 }))).toBe(false);
+  });
+
+  it('mounts the next step two screens ahead on a tall scroller, so a glide does not reach the ceiling first', () => {
+    // masaustu-proje-hiz: a 1000px pane reveals from 2000px up, not only from 800px.
+    expect(revealZonePx(1000)).toBe(2000);
+    expect(shouldAutoReveal(at({ scrollTop: 1999, clientHeight: 1000 }))).toBe(true);
+    expect(shouldAutoReveal(at({ scrollTop: 2000, clientHeight: 1000 }))).toBe(false);
+    // A short or unmeasured scroller keeps the floor.
+    expect(revealZonePx(300)).toBe(WINDOW_REVEAL_PX);
+    expect(revealZonePx(0)).toBe(WINDOW_REVEAL_PX);
+    expect(revealZonePx(undefined)).toBe(WINDOW_REVEAL_PX);
   });
 });
 
