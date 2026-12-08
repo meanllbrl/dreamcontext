@@ -81,6 +81,49 @@ export function readKeptSuperTranscript(vault: string, claudeId: string, s: Stor
   return raw.items.filter((e): e is HistoryEntry => !!e && typeof e === 'object');
 }
 
+/**
+ * A kept record is never the server's word. While one is drawn unconfirmed, its conversation
+ * (`held`) is not started as the Super's chat, whichever path asks (the auto-start, the dock,
+ * a row): a stale copy (a hand-over rotated the session, or the phone turned the Super off)
+ * would resume an old conversation as the live Super. Another session (one a server answer
+ * named) is not held.
+ */
+export function heldBack(held: string | null, superIsMain: boolean, session: string): boolean {
+  return superIsMain && !!held && held === session;
+}
+
+/** How long a failed read of a held record waits before it is asked again. */
+export const HELD_RETRY_MS = 2_000;
+
+/**
+ * Read main's record until the server ANSWERS. A failed read (`null`) while a kept copy is held
+ * is not an answer: the stage stays read only and the read is tried again. With nothing held, a
+ * failed read is passed on (the stage then settles on no record, as before). Returns the stop.
+ */
+export function readUntilAnswered<T>(read: () => Promise<T | null>, opts: {
+  held: () => boolean;
+  onAnswer: (st: T | null) => void;
+  /** A failed read while held: the caller still settles what waits on the first read. */
+  onWait?: () => void;
+  retryMs?: number;
+}): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const go = () => {
+    void read().then((st) => {
+      if (stopped) return;
+      if (st === null && opts.held()) {
+        opts.onWait?.();
+        timer = setTimeout(go, opts.retryMs ?? HELD_RETRY_MS);
+        return;
+      }
+      opts.onAnswer(st);
+    });
+  };
+  go();
+  return () => { stopped = true; if (timer !== undefined) clearTimeout(timer); };
+}
+
 /** Projects already read (or being read) by this window: once each. */
 const prefetched = new Set<string>();
 

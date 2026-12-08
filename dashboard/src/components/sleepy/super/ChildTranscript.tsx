@@ -62,14 +62,16 @@ export function ChildTranscript({ claudeId, live = false, foot, prepare, parked 
   parked?: boolean;
   /** At the end of the transcript, with the pane's file opener (a run's document tile). Stable. */
   endSlot?: (ctx: { openFile: (path: string) => void }) => ReactNode;
-  /** What this window kept of the conversation (the Super's, held until the server confirms it,
-   *  super/superKept.ts): drawn as it is, nothing read from the server. */
-  kept?: HistoryEntry[];
+  /** The Super's conversation held until the server confirms its record (super/superKept.ts):
+   *  its kept tail, drawn as it is with nothing read; `null` = held with no tail kept (read from
+   *  the server). Either way it reads silent, never "finished". */
+  kept?: HistoryEntry[] | null;
 }) {
   const modelConfig = useAgentModelConfig().data ?? FALLBACK_MODEL_CONFIG;
   const [session] = useState(() => createTranscriptSession(claudeId));
   const hostRef = useRef<HTMLDivElement>(null);
   const history = useChildHistory(claudeId, live, !kept);
+  const held = kept !== undefined;
   const data = kept ?? history.data;
   useEffect(() => { if (data) session.load(prepare ? prepare(data) : data); }, [data, session, prepare]);
   // The job just ended: its last lines landed after the last refresh.
@@ -97,10 +99,10 @@ export function ChildTranscript({ claudeId, live = false, foot, prepare, parked 
       canSignInInApp={false}
       signInCommand="claude auth login"
       // A run's steps are nobody's chat to write in, and whatever stands under them is the host's.
-      readOnly={foot === 'own' || kept ? 'silent' : live || parked ? true : 'finished'}
+      readOnly={foot === 'own' || held ? 'silent' : live || parked ? true : 'finished'}
       endSlot={endSlot}
     />
-  ), [session, modelConfig, live, foot, parked, endSlot, kept]);
+  ), [session, modelConfig, live, foot, parked, endSlot, held]);
   // A read-only transcript never draws a new chat's "Say something to start": until the history
   // is read the pane stays hidden behind a loading line, and an empty one says so (super-team.mjs T4).
   const { t } = useI18n();

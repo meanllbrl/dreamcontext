@@ -2,11 +2,11 @@
  * masaustu-super-anlik: a click on a project's Super Agent row draws the stage and its
  * conversation from what this window kept of THAT project, and the server's answers replace it.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  keepSuperRecord, keepSuperTranscript, prefetchSupers, readKeptSuperRecord, readKeptSuperTranscript,
-  resetSuperPrefetchForTests, transcriptTail,
+  heldBack, keepSuperRecord, keepSuperTranscript, prefetchSupers, readKeptSuperRecord, readKeptSuperTranscript,
+  readUntilAnswered, resetSuperPrefetchForTests, transcriptTail,
 } from '../../dashboard/src/components/sleepy/super/superKept';
 import { readSuperStateView, SUPER_STATE_VERSION } from '../../dashboard/src/lib/superTypes';
 import { keepRoot, readKeptRoot } from '../../dashboard/src/context/ProjectContext';
@@ -159,16 +159,64 @@ describe('end review r2 (masaustu-super-anlik)', () => {
     expect(JSON.stringify(readKeptSuperTranscript('A', 's-A')).length).toBeLessThanOrEqual(60_000);
   });
 
-  it('the Super\'s chat is never started on a kept record the server has not confirmed', () => {
+  it('a held kept conversation is never started as main\'s Super; another session, or a member\'s, is', () => {
+    expect(heldBack('s-old', true, 's-old')).toBe(true);
+    expect(heldBack('s-old', true, 's-new')).toBe(false);
+    expect(heldBack('s-old', false, 's-old')).toBe(false);
+    expect(heldBack(null, true, 's-old')).toBe(false);
+  });
+
+  it('every path that starts main\'s Super passes the hold: the gate sits in ensureSuperSession', () => {
     const surface = readFileSync(new URL('../../dashboard/src/components/sleepy/AgentSurface.tsx', import.meta.url), 'utf8');
-    // The spawn waits while the shown record is the kept one's conversation.
-    expect(surface).toMatch(/canSpawn && !mainHeld\) ensureSuperSession\(mainSuperState\.session\)/);
-    expect(surface).toMatch(/const mainHeld = !!keptMain && !!mainSuperState && mainSuperState\.session === keptMain\.session;/);
-    // The server's answer (or its failure) ends the hold; meanwhile the kept tail shows read only.
-    const firstPaint = surface.slice(surface.indexOf('void fetchSuperState(scopedApi).then'), surface.indexOf('const mainHeld'));
-    expect(firstPaint).toMatch(/if \(cancelled\) return;\s+(\/\/[^\n]*\n\s+)*setKeptMain\(null\);/);
-    expect(surface).toMatch(/<ChildTranscript key=\{heldSession\} claudeId=\{heldSession\} kept=\{heldItems\} \/>/);
-    // The stage stands while only the held conversation exists (no chat of this window yet).
+    const ensure = surface.slice(surface.indexOf('const ensureSuperSession = useCallback'));
+    expect(ensure.split('\n').slice(0, 3).join('\n')).toMatch(/if \(heldBack\(heldMainRef\.current, superId === MAIN_SUPER, session\)\) return null;/);
+    // Only a server answer ends it: the first read's answer, or a hand-over the server named.
+    expect(surface).toMatch(/onAnswer: \(st\) => \{\s+(\/\/[^\n]*\n\s+)*releaseMainHold\(\);/);
+    expect(surface).toMatch(/releaseMainHold\(\);\s+ensureSuperSession\(session\);/);
+    expect(surface).not.toMatch(/return \(\) => \{ cancelled = true; setKeptMain\(null\); \};/);
+    // Meanwhile the kept tail (or, none kept, the server's) shows read only, on a standing stage.
+    expect(surface).toMatch(/<ChildTranscript key=\{heldSession\} claudeId=\{heldSession\} kept=\{heldItems \?\? null\} \/>/);
     expect(surface).toMatch(/const panesLive = [^\n]*\(started \|\| !!heldSession\)/);
+  });
+});
+
+describe('readUntilAnswered (end review r2)', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('a failed read while held is no answer: it waits and reads again until the server answers', async () => {
+    const replies: Array<string | null> = [null, null, 'record'];
+    const read = vi.fn(async () => replies.shift() ?? null);
+    const answers: Array<string | null> = [];
+    let waits = 0;
+    readUntilAnswered(read, { held: () => true, onWait: () => { waits++; }, onAnswer: (st) => answers.push(st), retryMs: 100 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toEqual([]);
+    expect(waits).toBe(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(answers).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(answers).toEqual(['record']);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('nothing held: a failed read is passed on at once, never retried', async () => {
+    const read = vi.fn(async () => null);
+    const answers: Array<string | null> = [];
+    readUntilAnswered(read, { held: () => false, onAnswer: (st) => answers.push(st), retryMs: 100 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(answers).toEqual([null]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('stopped (the pane went): no answer and no further read', async () => {
+    const read = vi.fn(async () => null);
+    const answers: Array<string | null> = [];
+    const stop = readUntilAnswered(read, { held: () => true, onAnswer: (st) => answers.push(st), retryMs: 100 });
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(answers).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });
