@@ -1328,7 +1328,7 @@ export function registerSleepCommand(program: Command): void {
 
         // Write sleep history entry to its own file (LIFO).
         const history = readSleepHistory(root);
-        history.unshift(buildHistoryEntry(previousDebt, result, summary, today_));
+        history.unshift(buildHistoryEntry(previousDebt, result, summary, today_, epoch ?? null));
         writeSleepHistory(root, history);
 
         // SL-9 — automation output counts as consumed only when sleep-product

@@ -28,22 +28,6 @@ import type { SuperPadItem } from './super/types.js';
 /** Done and Next are context, not what sleep learns from: one line each, this long at most. */
 export const CONTEXT_FIELD_CHARS = 240;
 
-/**
- * The Super section's lower bound: the last completed cycle's START, not its end. The packet is
- * built at `sleep start` and `last_consolidated_at` is stamped at `sleep done`, so a handoff the
- * Super writes while a cycle runs would fall between the two and reach no packet. Reading from the
- * previous epoch may show such an entry twice (once more after it was consolidated); twice is
- * safe, never is not. The earlier of the two wins; older state files fall back to the last
- * consolidation.
- */
-export function superSince(state: { last_consolidated_at: string | null; last_cycle_epoch?: string | null }): string | null {
-  const epoch = typeof state.last_cycle_epoch === 'string' && !Number.isNaN(Date.parse(state.last_cycle_epoch)) ? state.last_cycle_epoch : null;
-  const done = state.last_consolidated_at;
-  if (!epoch) return done;
-  if (!done || Number.isNaN(Date.parse(done))) return epoch;
-  return Date.parse(epoch) < Date.parse(done) ? epoch : done;
-}
-
 export interface SuperHandoffEntry {
   at: string;
   /** Decisions, Learned, Working style: whole (the writer caps each field already). */

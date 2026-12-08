@@ -88,6 +88,9 @@ export interface SleepHistoryEntry {
   sessions_processed: number;
   bookmarks_processed: number;
   session_ids: string[];
+  /** The cycle's start (`sleep_started_at`): a covered session's turns are read again from here
+   *  (`historyBoundary`). Absent on older entries. */
+  epoch?: string | null;
 }
 
 export interface CompactionRecord {
@@ -1023,8 +1026,10 @@ export function buildHistoryEntry(
   result: ConsolidationResult,
   summary: string,
   today: string,
+  epoch: string | null = null,
 ): SleepHistoryEntry {
   return {
+    ...(epoch ? { epoch } : {}),
     date: today,
     consolidated_at: new Date().toISOString(),
     summary: summary.trim(),
@@ -1060,6 +1065,31 @@ export function finalizeSleepState(state: SleepState, summary: string, today: st
   // on the next cycle.
   next.cycle_tasks_filed = [];
   return next;
+}
+
+/** The earlier of two ISO times; an unreadable one is ignored. */
+function earlier(a: string | null | undefined, b: string | null | undefined): string | null {
+  const ok = (x: string | null | undefined): x is string => typeof x === 'string' && !Number.isNaN(Date.parse(x));
+  if (!ok(a)) return ok(b) ? b : null;
+  if (!ok(b)) return a;
+  return Date.parse(a) <= Date.parse(b) ? a : b;
+}
+
+/**
+ * The sleep packet's lower bound, for EVERY section (git, his words, the Super's files): the last
+ * completed cycle's START, not its end. The packet is built at `sleep start` and
+ * `last_consolidated_at` is stamped at `sleep done`, so whatever was written while a cycle ran
+ * (a commit, a message of his, a handoff) fell between the two and reached no packet. Reading
+ * from the previous epoch may show it twice (once more after it was consolidated); twice is safe,
+ * never is not. Older state files, without `last_cycle_epoch`, fall back to the last consolidation.
+ */
+export function packetBoundary(state: Pick<SleepState, 'last_consolidated_at'> & { last_cycle_epoch?: string | null }): string | null {
+  return earlier(state.last_cycle_epoch, state.last_consolidated_at);
+}
+
+/** A session's turn boundary: the start of the last cycle that covered it (same rule as `packetBoundary`). */
+export function historyBoundary(h: Pick<SleepHistoryEntry, 'consolidated_at' | 'epoch'>): string | null {
+  return earlier(h.epoch, h.consolidated_at);
 }
 
 /** The automation-output consumption boundary: its own field, else the last consolidation. */
