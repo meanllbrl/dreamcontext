@@ -49,7 +49,7 @@ async function main(): Promise<void> {
   const arg = (k: string, d: string): string => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1]! : d; };
   const out = arg('--out', join(process.env.TMPDIR ?? '/tmp', 'hafiza-ajan-recall', 'runs'));
   const split = arg('--split', 'train');
-  mkdirSync(out, { recursive: true });
+  mkdirSync(out, { recursive: true, mode: 0o700 });
 
   if (cmd === 'run') {
     const gold = readJsonl(arg('--gold', '')).filter((g) => g.split === split);
@@ -121,9 +121,21 @@ async function main(): Promise<void> {
   if (cmd === 'score') {
     const arms = arg('--arms', 'bm25,hybrid-local,hybrid-cloud,judge-turn-local,judge-search-local,judge-search-cloud').split(',');
     const rows: Any[] = [];
+    // A judge arm is scored twice: as the judge answered, and as the product answers, where a judge
+    // that did not pick (failed, timed out, or picked nothing at level 1+) prints the ranked list of
+    // the same tier (`memory recall --judge` falls back to the plain search).
+    const scored: Array<{ arm: string; rs: Any[]; fallbacks?: number }> = [];
     for (const arm of arms) {
       const rs = readJsonl(join(out, `${split}.${arm}.jsonl`)).filter((r) => r.gold.length > 0);
       if (!rs.length) continue;
+      scored.push({ arm, rs });
+      if (!arm.startsWith('judge')) continue;
+      const plain = new Map(readJsonl(join(out, `${split}.hybrid-${arm.endsWith('-cloud') ? 'cloud' : 'local'}.jsonl`)).map((r) => [r.q, r]));
+      const noPick = (r: Any): boolean => r.outcome !== 'picked' || !(r.levels ?? []).some((l: number) => l >= 1);
+      const eff = rs.map((r) => (noPick(r) && plain.has(r.q) ? { ...plain.get(r.q), ms: r.ms + plain.get(r.q).ms, usd: r.usd } : r));
+      scored.push({ arm: `${arm} (product)`, rs: eff, fallbacks: rs.filter(noPick).length });
+    }
+    for (const { arm, rs, fallbacks } of scored) {
       const pct = (a: number, b: number): string => b ? `${(100 * a / b).toFixed(1)}%` : '-';
       const hit = (list: string[], gold: string[]): number => list.filter((p) => gold.some((g) => matches(p, g))).length;
       const found = (k: number, lvl?: number) => rs.filter((r) => hit(sel(r, k, lvl), r.gold) > 0).length;
@@ -141,13 +153,13 @@ async function main(): Promise<void> {
       const q = (p: number) => ms[Math.min(ms.length - 1, Math.floor(p * ms.length))];
       const usd = rs.reduce((s, r) => s + (r.usd ?? 0), 0);
       const p5 = prec(5); const p1 = prec(5, 1); const pAll = prec(99, 1);
-      const sl = rs[0].shortlist ? rs.filter((r) => hit(r.shortlist, r.gold) > 0).length : null;
+      const sl = rs.some((r) => r.shortlist) ? rs.filter((r) => hit(r.shortlist ?? [], r.gold) > 0).length : null;
       const avgN = (lvl?: number) => (rs.reduce((s, r) => s + sel(r, 99, lvl).length, 0) / rs.length).toFixed(1);
       rows.push({
-        arm, n: rs.length,
+        arm, n: rs.length, ...(fallbacks !== undefined ? { fallbacks } : {}),
         'found@1': pct(found(1), rs.length), 'found@5': pct(found(5), rs.length),
         'prec@5': pct(p5.h, p5.n),
-        ...(rs[0].levels ? { 'found(>=1)': pct(found(99, 1), rs.length), 'prec(>=1)': pct(pAll.h, pAll.n), 'shown(>=1)': avgN(1), 'shown(all)': avgN() } : {}),
+        ...(rs.some((r) => r.levels) ? { 'found(>=1)': pct(found(99, 1), rs.length), 'prec(>=1)': pct(pAll.h, pAll.n), 'shown(>=1)': avgN(1), 'shown(all)': avgN() } : {}),
         ...(sl !== null ? { 'in shortlist': pct(sl, rs.length) } : {}),
         'p50 ms': q(0.5), 'p90 ms': q(0.9), usd: usd.toFixed(3), 'usd/q': (usd / rs.length).toFixed(4),
       });

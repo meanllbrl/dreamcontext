@@ -462,7 +462,7 @@ const PICK_LABEL: Record<number, string> = { 2: 'must', 1: 'helps', 0.5: 'relate
 /**
  * `memory recall --judge`: this vault's candidates read by one Haiku judge, printed as the files that
  * answer the search with the judge's reason and the passage it read. Returns false (and prints nothing
- * on stdout) when no judgement came back, so the caller prints the plain search instead.
+ * on stdout) when no judgement came back or it picked nothing, so the caller prints the plain search.
  */
 async function printJudgedRecall(
   root: string, query: string, types: CorpusType[] | undefined, minLevel: number | undefined,
@@ -480,6 +480,12 @@ async function printJudgedRecall(
     console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${r.cause})` : ''}; plain search below)`));
     return false;
   }
+  // A judge that picked nothing at "must" or "helps" is no answer: the ranked list had hits (the judge
+  // only runs on candidates), so the agent gets that list, never an empty "nothing in memory".
+  if (r.picks.length === 0) {
+    console.error(chalk.dim(`  (--judge: nothing picked from ${r.candidates} candidates; plain search below)`));
+    return false;
+  }
   const where = r.channel === 'voyage' ? 'cloud index' : r.channel === 'e5' ? 'local search' : 'keyword search';
   const one = (h: AgentJudged['picks'][number]) => ({
     type: h.doc.type, slug: h.doc.slug, path: h.doc.relPath, title: h.doc.title, pick: PICK_LABEL[h.level],
@@ -495,7 +501,6 @@ async function printJudgedRecall(
   }
   const c = (f: (s: string) => string, s: string): string => (opts.plain ? s : f(s));
   console.log(c(header, `Recall (judged · Haiku · ${where}): "${query}"`) + c(chalk.dim, `  ${r.picks.length} of ${r.candidates} candidates`));
-  if (r.picks.length === 0) console.log(`  Nothing in memory answers this search (the judge read ${r.candidates} candidates).`);
   for (const h of r.picks) {
     console.log(`  [${PICK_LABEL[h.level]}] ${c(chalk.magentaBright, h.doc.relPath)}  ${h.doc.title}`);
     if (h.reason) console.log(`    why: ${h.reason}`);
@@ -570,7 +575,7 @@ export function registerMemoryCommand(program: Command): void {
     .option('--vault <name>', 'Also search this vault (repeatable; registered name or path)', collectVault, [])
     .option('--connected', 'Span the current vault + its out/both connections')
     .option('--all-vaults', 'Span the current vault + every registered vault')
-    .option('--judge', "One Haiku call reads this vault's candidates and returns only the files that answer the search, each with its reason and passage (~10 s, ~$0.004)")
+    .option('--judge', "One Haiku call reads this vault's candidates and returns only the files that answer the search, each with its reason and passage (~10-20 s, ~$0.005)")
     .action(
       async (
         queryParts: string[],
