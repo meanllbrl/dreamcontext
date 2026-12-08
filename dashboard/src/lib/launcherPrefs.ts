@@ -149,6 +149,15 @@ function applyServerPrefs(raw: Record<string, unknown>): void {
 }
 
 const KEPT_PREFS = 'launcher-ui-settings';
+/** Layout keys this window wrote since it opened: the live answer never overwrites them. */
+const writtenKeys = new Set<string>();
+
+/** A layout (or part) in the server file's own shape, for the kept copy. */
+function layoutToRaw(l: Partial<LayoutPrefs>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(l)) if (v !== undefined) out[k] = v;
+  return out;
+}
 
 /** Read the server file once for this window: the launcher view's mirror, the shell switch and
  *  the layout. Later calls share the first answer. A missing route or a failed read settles as
@@ -164,14 +173,18 @@ export function initLauncherPrefsFromServer(): Promise<void> {
     const kept = readKept<Record<string, unknown>>(KEPT_PREFS);
     if (kept && typeof kept === 'object') {
       applyServerPrefs(kept);
-      const drawn = layout;
       settled = Promise.resolve();
       live.then((raw) => {
-        keep(KEPT_PREFS, raw);
+        // The live answer wins for every key this window has not written since it opened; a key
+        // it wrote keeps its own value (its write is on its way to the server).
+        const mine = { ...layout };
         const frozenShell = shellPref;
-        if (layout === drawn) applyServerPrefs(raw);
+        applyServerPrefs(raw);
+        for (const k of writtenKeys) (layout as unknown as Record<string, unknown>)[k] = (mine as unknown as Record<string, unknown>)[k];
+        layout = { ...layout };
         // The shell is frozen for this window at settle; the next window reads the new one.
         shellPref = frozenShell;
+        keep(KEPT_PREFS, { ...raw, ...layoutToRaw(layout) });
       }, () => { /* offline: the kept answer stands */ });
     } else {
       settled = live.then((raw) => { keep(KEPT_PREFS, raw); applyServerPrefs(raw); },
@@ -274,6 +287,10 @@ function writeDeviceProjectOrder(order: string[]): void {
  *  origin), debounced: a drawer drag or a run of project switches writes once. */
 export function writeLayoutPrefs(partial: Partial<LayoutPrefs>): void {
   layout = { ...layout, ...partial };
+  for (const k of Object.keys(partial)) writtenKeys.add(k);
+  // The kept copy mirrors every write, so the next window (or a reload) opens on it.
+  const kept = readKept<Record<string, unknown>>(KEPT_PREFS);
+  if (kept && !deviceShellPrefs) keep(KEPT_PREFS, { ...kept, ...layoutToRaw(partial) });
   // A device shell keeps its layout in memory only, except the project order (shared, above).
   if (deviceShellPrefs) {
     if (partial.projectOrder) writeDeviceProjectOrder(partial.projectOrder);
@@ -320,6 +337,7 @@ export function resetLauncherPrefsForTests(): void {
   shellAnswered = false;
   layout = NO_LAYOUT;
   settled = null;
+  writtenKeys.clear();
   pendingLayout = {};
   if (layoutTimer) clearTimeout(layoutTimer);
   layoutTimer = null;
