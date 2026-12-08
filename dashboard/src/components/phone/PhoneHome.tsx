@@ -18,7 +18,7 @@ import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
 import { PhoneApps } from './PhoneApps';
 import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
-import { ThreadsBell, threadsRowState } from '../layout/newshell/ThreadsRow';
+import { threadsRowState } from '../layout/newshell/ThreadsRow';
 import { useThreadsUnread } from '../../hooks/useThreads';
 import { threadsCountLabel } from '../threads/threadsModel';
 import { PHONE_PREPARE_COLD_MS } from '../../lib/revealGate';
@@ -265,6 +265,8 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     </label>
   );
 
+  const tabLabels = { chats: t('phone.tabs.chats'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') };
+
   return (
     <div className="pg-home" data-layout={layout} data-tab={tab} data-testid="pg-home" data-opening={opening ?? undefined}>
       <PhoneAppHeader
@@ -280,7 +282,6 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
           {pages.map((pg) => (
             <div key={pg.key} className="pg-home-scroll pg-page" data-page={pg.key} aria-hidden={pg.key !== selected || undefined}>
               <div className="pg-home-pane">
-                {onThreads && <PhoneThreadsEntry onOpen={onThreads} />}
                 <PhoneChatList
                   rows={pg.rows}
                   logos={chats.logos}
@@ -336,22 +337,20 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
           labels={{ title: t('phone.strip.reorder'), hint: t('phone.strip.reorderHint'), up: t('phone.strip.moveUp'), down: t('phone.strip.moveDown'), done: t('phone.strip.done'), close: t('phone.row.close') }}
         />
       ) : null}
-      <PhoneTabBar tab={tab} onTab={setTab} waiting={totalWaiting} labels={{ chats: t('phone.tabs.chats'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') }} />
+      {onThreads
+        ? <PhoneTabBarWithThreads tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} onThreads={onThreads} />
+        : <PhoneTabBar tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} />}
     </div>
   );
 }
 
-/** The phone's Threads entry above the chat list (plan threads, W2): the bell, "Threads" and the
- *  unread count of the projects on this phone (the server answers the phone view). */
-function PhoneThreadsEntry({ onOpen }: { onOpen: () => void }) {
+/** The tab bar with the Threads door (owner 8 Dec: Threads lives in the bar, not above the chat
+ *  list): the bell, "Threads" and the unread count of the projects on this phone (the server
+ *  answers the phone view). Its own component so the unread read runs only where Threads exists. */
+function PhoneTabBarWithThreads({ onThreads, ...bar }: Omit<React.ComponentProps<typeof PhoneTabBar>, 'threads'> & { onThreads: () => void }) {
   const { t } = useI18n();
   const state = threadsRowState(useThreadsUnread());
   return (
-    <button type="button" className="pg-threads-entry" onClick={onOpen} data-testid="pg-threads"
-      aria-label={threadsCountLabel(t('threads.row'), state, t)}>
-      <ThreadsBell size={18} />
-      <span className="pg-threads-t">{t('threads.row')}</span>
-      {state.count !== null && <span className={`pg-threads-n${state.hot ? ' is-hot' : ''}`} data-testid="pg-threads-count">{state.count}</span>}
-    </button>
+    <PhoneTabBar {...bar} threads={{ label: t('threads.row'), count: state.count, aria: threadsCountLabel(t('threads.row'), state, t), onOpen: onThreads }} />
   );
 }
