@@ -5732,6 +5732,7 @@ const translations: Record<string, Record<string, string>> = {
     'super.firstRead.refused.super_off': 'The Super Agent is still starting. Try again in a moment.',
     'super.firstRead.refused.in_flight': 'A reading is already running.',
     'super.firstRead.refused.other': 'The reading could not start. Try again.',
+    'super.firstRead.refused.not_isolated': 'The reading cannot run apart from this folder\'s own settings here, so it did not start.',
     'chat.empty.title': 'Say something to start',
     'chat.empty.sub': 'Ask a question, hand off a task, or just say hi.',
     // The Chat page's landing (no chat open): quiet ways in under the welcome's chips.
@@ -11500,6 +11501,7 @@ const TR_PARTIAL: Record<string, string> = {
   'super.firstRead.refused.super_off': 'Süper Ajan hâlâ açılıyor. Birazdan yeniden dene.',
   'super.firstRead.refused.in_flight': 'Bir okuma zaten çalışıyor.',
   'super.firstRead.refused.other': 'Okuma başlayamadı. Yeniden dene.',
+  'super.firstRead.refused.not_isolated': 'Okuma burada bu klasörün kendi ayarlarından ayrı çalışamıyor, bu yüzden başlamadı.',
   'chat.empty.title': 'Başlamak için bir şey yaz',
   'chat.empty.sub': 'Bir soru sor, bir iş ver ya da sadece merhaba de.',
   'chat.landing.terminal': 'Yeni terminal',

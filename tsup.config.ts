@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { t3EsbuildPlugin } from './scripts/t3-aliases.mjs';
 import { writeBuildStamp } from './scripts/build-stamp.mjs';
 import { corpusSourceStamp } from './scripts/corpus-source.mjs';
+import { buildFirstReadPlugin } from './scripts/build-first-read-plugin.mjs';
 
 /**
  * The version to stamp INTO the bundle, read from package.json at build time.
@@ -139,6 +140,9 @@ export default defineConfig({
   onSuccess: async () => {
     cpSync('src/templates', 'dist/templates', { recursive: true });
     cpSync('agents', 'dist/agents', { recursive: true });
+    // The project's first read runs with ONLY this plugin (`--setting-sources ''` + `--plugin-dir`):
+    // the initializer and its workers come from the app, never from the folder being read.
+    buildFirstReadPlugin({ outDir: 'dist/first-read-plugin', version: versionToStamp() });
     // The draw skill's builder is code `whiteboard draw --spec` runs (spec-draw.ts kitDir): the
     // copy beside the bundle is the one it loads, never a folder further up. Generated example
     // boards are left out.

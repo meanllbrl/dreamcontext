@@ -156,7 +156,7 @@ import type { HomeRow } from './phoneHome';
 import { arrivalCovers, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
-const FIRST_READ_REASONS = new Set(['limited', 'claude_not_ready', 'cap_full', 'super_off', 'in_flight']);
+const FIRST_READ_REASONS = new Set(['limited', 'claude_not_ready', 'cap_full', 'super_off', 'in_flight', 'not_isolated']);
 /** How often a "Reading started" with no child seen yet asks whether the start really opened. */
 const FIRST_READ_RECHECK_MS = 10_000;
 
@@ -3491,6 +3491,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const startIntentKindRef = useRef<StartChatIntentDetail['intent']>('initializer');
   // `handOver` is declared further down; the landing reaches it through this ref.
   const handOverRef = useRef<(opts?: unknown) => Promise<string | null>>(async () => null);
+  // The first read's landing start (Next work N5): declared further down, reached through this ref.
+  const startFirstReadRef = useRef<(trigger?: 'landing') => Promise<void>>(async () => undefined);
   useInstanceEvent<StartChatIntentDetail>(START_CHAT_INTENT_EVENT, (detail) => {
     if (detail?.intent !== 'initializer' && detail?.intent !== 'super-landing') return;
     startIntentKindRef.current = detail.intent;
@@ -3513,13 +3515,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // `handover` item is queued, so the Super takes no turn until the owner writes (C8a).
       if (!canSpawn) return undefined;
       setExpanded(true);
+      // The first install's first project is then read by itself (N5): ONE start per landing, after
+      // the quiet enable; the server starts it only when the offer is up, else nothing happens.
       if (superStateRef.current?.enabled) {
         setActiveSuperId(MAIN_SUPER);
         setSuperView('super');
+        void startFirstReadRef.current('landing');
         return undefined;
       }
       void handOverRef.current({ adoptNone: true, quiet: true }).then((session) => {
         if (!session) emitInstance(bus, START_CHAT_REFUSED_EVENT);
+        else void startFirstReadRef.current('landing');
       });
       return undefined;
     }
@@ -7638,7 +7644,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // The main Super stage's empty state (plan ilk-acilis C13, v2-03j): the project's question,
   // the gem in place of ">_" (owner 2026-11-20), three chips. ONE object per vault and language.
   // The first-read offer (C17): GET only asks whether it is up; POST goes out ONLY from the
-  // Start reading click (S6), never on mount, reconnect or a timer.
+  // Start reading click (S6) or once from the onboarding landing (Next work N5, after a GET says
+  // the offer is up), never on mount, reconnect or a timer.
   const [firstReadPending, setFirstReadPending] = useState(false);
   const [firstReadOut, setFirstReadOut] = useState(false);
   const [firstReadRefused, setFirstReadRefused] = useState<string | null>(null);
@@ -7688,23 +7695,32 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     }, FIRST_READ_RECHECK_MS);
     return () => { live = false; clearInterval(timer); };
   }, [vault, firstReadStarted, firstReadLive, scopedApi]);
-  const startFirstRead = useCallback(async () => {
+  const startFirstRead = useCallback(async (trigger?: 'landing') => {
     if (firstReadOut) return;
     setFirstReadOut(true);
     setFirstReadRefused(null);
+    // The landing asks first: no offer up (a project added later, a second landing) sends nothing.
+    if (trigger === 'landing') {
+      const offer = await scopedApi.ownerGet<{ pending?: boolean }>('/super/first-read').catch(() => null);
+      if (offer?.pending !== true) { setFirstReadOut(false); return; }
+      setFirstReadPending(true);
+    }
     try {
-      const r = await scopedApi.ownerPost<{ ok?: boolean; error?: string }>('/super/first-read', {});
+      const r = await scopedApi.ownerPost<{ ok?: boolean; error?: string }>('/super/first-read', trigger === 'landing' ? { trigger: 'landing' } : {});
       if (r?.ok === false) throw new RequestError('', 409, r.error ?? 'other');
       setFirstReadPending(false);
       setFirstReadStarted(true);
     } catch (e) {
       const code = e instanceof RequestError ? e.code : '';
-      if (code === 'not_eligible') setFirstReadPending(false);
+      // A landing that finds a read already in flight (a click got there first) says nothing:
+      // that read's own line is on screen, and no stale offer comes back when it ends.
+      if (code === 'not_eligible' || (trigger === 'landing' && code === 'in_flight')) setFirstReadPending(false);
       else setFirstReadRefused(FIRST_READ_REASONS.has(code) ? code : 'other');
     } finally {
       setFirstReadOut(false);
     }
   }, [firstReadOut, scopedApi]);
+  startFirstReadRef.current = startFirstRead;
   const firstReadSub = useMemo<ReactNode | undefined>(() => {
     const name = vault ?? '';
     if (firstReadLive || firstReadStarted) {

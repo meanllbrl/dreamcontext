@@ -78,7 +78,7 @@ import { linkLineRef, ownerLine, padDoneNeedsReached, padJobOver, unlinkIfJobOve
 import { tryOwnerMark } from '../../lib/super/owner-marks.js';
 import { agendaDays, agendaDoneOn, okDay, localDay } from '../../lib/super/pad-archive.js';
 import { hasOwnerKey } from '../owner-key.js';
-import { clearPending, FIRST_READ_PROMPT, firstReadEligible, serverCanStartClaude, writeFirstReadClaim } from '../../lib/first-read.js';
+import { brainHasLink, clearPending, FIRST_READ_PROMPT, firstReadEligible, firstReadPluginDir, serverCanStartClaude, writeFirstReadClaim } from '../../lib/first-read.js';
 import { pickedAgents } from '../../lib/agent-pick.js';
 import { getReadiness } from '../../lib/onboarding/readiness.js';
 import { serverProbeContext } from '../install-runs.js';
@@ -2939,6 +2939,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // The owner's own chat is never taken over: its card would move while it keeps running.
     if (succeeds !== undefined && c.state.children[succeeds].adopted) {
       refuse(res, 409, 'adopted', 'that is the owner\'s own chat; it hands its work on only when he says so');
+      return;
+    }
+    // The project's first read runs isolated from the folder's own settings; a successor would not.
+    if (succeeds !== undefined && c.state.children[succeeds].firstRead === true) {
+      refuse(res, 409, 'first_read', 'the project\'s first read hands its work to no one; let it finish, or stop it and delegate anew');
       return;
     }
     // `--note "<line>"`: its Now line on the agenda, linked to the child it starts (pad.ts).
@@ -6167,7 +6172,7 @@ export const handleSuperOwedDrop = ownerRoute('owed');
 // ─── The first read (plan ilk-acilis C15) ─────────────────────────────────────────
 
 /** Why a first read did not start, as the window says it (C17). */
-export type FirstReadRefusal = 'not_eligible' | 'claude_not_ready' | 'super_off' | 'limited' | 'cap_full' | 'in_flight' | 'no_window' | 'failed';
+export type FirstReadRefusal = 'not_eligible' | 'claude_not_ready' | 'super_off' | 'limited' | 'cap_full' | 'in_flight' | 'no_window' | 'failed' | 'not_isolated';
 
 /** The 1 h ceiling past which a usage reading is too old to refuse on. */
 const USAGE_READ_CEILING_MS = 60 * 60_000;
@@ -6185,6 +6190,11 @@ export interface FirstReadDeps {
   claudeReady: () => Promise<boolean>;
   usage: () => Pick<UsageLimitsResponse, 'limits' | 'fetchedAtMs'>;
   now: () => number;
+  /** Can the read run isolated here (the app's plugin, no link inside the brain)? */
+  isolated: (root: string) => boolean;
+  /** How long a landing start waits for the Super's chat to come up, and how often it looks. */
+  landingWaitMs: number;
+  landingPollMs: number;
 }
 
 const defaultFirstReadDeps: FirstReadDeps = {
@@ -6197,6 +6207,10 @@ const defaultFirstReadDeps: FirstReadDeps = {
   },
   usage: () => readUsageLimits(resolveConfigDir(null)),
   now: Date.now,
+  isolated: (root) => firstReadPluginDir() !== null && !brainHasLink(root),
+  // Under the window's own request deadline (25 s), with room for the delegate's answer.
+  landingWaitMs: 12_000,
+  landingPollMs: 500,
 };
 let firstReadDeps: FirstReadDeps = defaultFirstReadDeps;
 /** Tests only. */
@@ -6226,8 +6240,9 @@ function requireFirstReadOwner(req: IncomingMessage, res: ServerResponse): boole
 
 /**
  * GET /api/super/first-read: `{ pending }` only (is the offer up for this project?), never the
- * marker's path. POST: start the read (C15), from the Start reading click only. No body field is
- * read. Main's Super only; vault-scoped.
+ * marker's path. POST: start the read (C15), from the Start reading click or the onboarding
+ * landing's one start; the only body field read is `trigger: "landing"`. Main's Super only;
+ * vault-scoped.
  */
 export async function handleSuperFirstReadGet(req: IncomingMessage, res: ServerResponse, _params: Params, contextRoot: string): Promise<void> {
   if (!requireFirstReadOwner(req, res)) return;
@@ -6242,7 +6257,12 @@ export async function handleSuperFirstReadGet(req: IncomingMessage, res: ServerR
 
 export async function handleSuperFirstReadPost(req: IncomingMessage, res: ServerResponse, _params: Params, contextRoot: string): Promise<void> {
   if (!requireFirstReadOwner(req, res)) return;
-  const r = await startFirstRead(contextRoot);
+  // `trigger: "landing"` (Next work K4): the onboarding landing's one start, the same route and
+  // checks as the click; it only waits for the Super's chat, which the landing has just started.
+  // Any other value, or none, is the click.
+  let body: Record<string, unknown> = {};
+  try { body = ((await parseJsonBody(req)) ?? {}) as Record<string, unknown>; } catch { body = {}; }
+  const r = await startFirstRead(contextRoot, body.trigger === 'landing' ? 'landing' : 'click');
   sendJson(res, r.ok ? 200 : 409, r);
 }
 
@@ -6259,29 +6279,46 @@ const FIRST_READ_WORDS: Record<FirstReadRefusal, string> = {
   in_flight: 'A first read is already running.',
   no_window: 'The app window did not open the reading.',
   failed: 'The reading could not start.',
+  not_isolated: 'The reading cannot run apart from this folder\'s own settings here.',
 };
 
 const refusal = (error: FirstReadRefusal): FirstReadStart => ({ ok: false, error, message: FIRST_READ_WORDS[error] });
 
 /** C15, in order: every refusal writes nothing; the claim is written where the start is recorded. */
-export async function startFirstRead(contextRoot: string): Promise<FirstReadStart> {
+export async function startFirstRead(contextRoot: string, trigger: 'click' | 'landing' = 'click'): Promise<FirstReadStart> {
   const root = dirname(contextRoot);
   const d = firstReadDeps;
   // 1. Refusals, each writing nothing.
   let eligible = false;
   try { eligible = d.eligible(root); } catch { eligible = false; }
   if (!eligible) return refusal('not_eligible');
+  // Every first read runs isolated (N1); one that cannot does not start, and the offer stays.
+  let isolated = false;
+  try { isolated = d.isolated(root); } catch { isolated = false; }
+  if (!isolated) return refusal('not_isolated');
   if (!(await d.claudeReady().catch(() => false))) return refusal('claude_not_ready');
-  let state: SuperState;
-  try { state = await readSuperState(contextRoot, 'main', superSanitizeOpts()); } catch { return refusal('super_off'); }
-  const token = state.enabled && state.session ? superTokenOfSession(state.session) : null;
-  const who = token ? identityOf(token) : null;
-  if (!token || !who) return refusal('super_off');
+  // The Super's chat token is minted by its spawn, after the landing's quiet hand-over resolved:
+  // a landing start waits for it (bounded); a click finds it there.
+  const superUp = async (): Promise<{ state: SuperState; token: string; who: NonNullable<ReturnType<typeof identityOf>> } | null> => {
+    let st: SuperState;
+    try { st = await readSuperState(contextRoot, 'main', superSanitizeOpts()); } catch { return null; }
+    const tk = st.enabled && st.session ? superTokenOfSession(st.session) : null;
+    const id = tk ? identityOf(tk) : null;
+    return tk && id ? { state: st, token: tk, who: id } : null;
+  };
+  let up = await superUp();
+  for (const until = d.now() + (trigger === 'landing' ? d.landingWaitMs : 0); !up && d.now() < until;) {
+    await new Promise((r) => setTimeout(r, d.landingPollMs));
+    up = await superUp();
+  }
+  if (!up) return refusal('super_off');
+  const { state, token, who } = up;
   if (usageLimitedNow(d.usage(), d.now())) return refusal('limited');
   const live = Object.values(state.children).some((ch) => ch.firstRead === true && ch.endedAt === undefined && ch.row !== 'done' && ch.row !== 'gone' && ch.row !== 'stuck');
   if (live || firstReadLockHeld(contextRoot)) return refusal('in_flight');
   // 2. The in-process lock.
   if (!takeFirstReadLock(contextRoot, firstReadLockMs())) return refusal('in_flight');
+  appendOpenLog('first_read_start', { trigger });
   // 3. The delegate core, captured (no HTTP reply of its own), never pooled.
   let status = 0;
   let json: Record<string, unknown> = {};
