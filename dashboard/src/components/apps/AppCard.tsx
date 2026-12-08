@@ -168,32 +168,58 @@ export function phoneOpenErrorKey(status: number, code: string): string | null {
 
 export type PhoneOpenResult = { ok: true } | { ok: false; key: string | null; message: string };
 
-function errFacts(e: unknown): { status: number; code: string; message: string } {
-  const x = e as { status?: unknown; code?: unknown; message?: unknown } | null;
+/**
+ * Where one tap's open stands, for the line under its button: `ask` = the Mac is being asked,
+ * `address` = the App's permanent address is being made at dreamcontext.app, `reach` = it is made
+ * and the Mac waits for it to answer through Cloudflare (the server's `step`).
+ */
+export type PhoneOpenStep = 'ask' | 'address' | 'reach';
+
+function errFacts(e: unknown): { status: number; code: string; message: string; step: string; name: string } {
+  const x = e as { status?: unknown; code?: unknown; message?: unknown; step?: unknown; name?: unknown } | null;
   return {
+    name: typeof x?.name === 'string' ? x.name : '',
     status: typeof x?.status === 'number' ? x.status : 0,
     code: typeof x?.code === 'string' ? x.code : '',
     message: typeof x?.message === 'string' ? x.message : String(e),
+    step: typeof x?.step === 'string' ? x.step : '',
   };
 }
 
 /**
- * How long one tap keeps "Açılıyor" while the App's address comes up. A cold start (the edge's
- * lease, cloudflared, its own reachability probe of up to 30 s) takes far longer than one ask's
- * 5 s, so a single retry always ended in "try again" (telefon-akici 11).
+ * How long one tap keeps "Açılıyor" while the App's address comes up. A fresh host record takes
+ * 60-200 s to route at Cloudflare (measured 7 Dec: 66 s on the Mac, 150-200 s on the phone), so
+ * 40 s ended in "try again" while the address was still coming (telefon-app-acilis-hiz). Every
+ * phone-openable App is now kept warm, so this is the rare cold path's ceiling, not its wait.
  */
-export const PHONE_OPEN_PATIENCE_MS = 40_000;
+export const PHONE_OPEN_PATIENCE_MS = 180_000;
+
+/**
+ * A failure on the way to the Mac, not its answer: the phone's own request deadline (`timeout`) or
+ * a connection that dropped (fetch's TypeError, "Load failed"). Asked again within the patience.
+ * A 2xx whose body is not JSON (a captive portal page) is neither: it fails at once.
+ */
+function lostOnTheWay(f: { status: number; code: string; name: string }): boolean {
+  if (f.status === 0) return f.code === 'timeout' || f.name === 'TypeError';
+  // Cloudflare's own page while the tunnel is down (no JSON code from the Mac): still on the way.
+  return (f.status === 502 || f.status === 504 || f.status === 530) && f.code === '';
+}
+
+/** The longest pause between asks while the connection keeps dropping at once (an offline phone). */
+const LOST_PAUSE_MAX_MS = 5000;
 
 /**
  * Ask the Mac for the App's install page and go there. `503 host_not_ready` (its address is still
- * coming up; the minted ticket keeps the host in the set) is asked again until
- * {@link PHONE_OPEN_PATIENCE_MS} ran out, then "Birkaç saniye sonra tekrar dene". Every other
- * refusal (`address_down` included: the lease failed, waiting will not help) answers at once.
+ * coming up; the minted ticket keeps the host in the set) and a request lost on the way are asked
+ * again until {@link PHONE_OPEN_PATIENCE_MS} ran out (the last ask may still run its own 25 s
+ * deadline), then the reason in the owner's words; each
+ * answer's step goes to `onStep`. Every other refusal (`address_down` included: the lease failed,
+ * waiting will not help) answers at once.
  * `post`, `go` and `now` are injected so the flow is tested without a browser.
  */
 export async function openAppOnPhone(
   hash: string, post: (path: string) => Promise<unknown>, go: (url: string) => void,
-  o: { now?: () => number; patienceMs?: number; pauseMs?: number; alive?: () => boolean } = {},
+  o: { now?: () => number; patienceMs?: number; pauseMs?: number; alive?: () => boolean; onStep?: (step: PhoneOpenStep) => void } = {},
 ): Promise<PhoneOpenResult> {
   const now = o.now ?? Date.now;
   // The tile left the screen (another tab, another project): stop asking and never move the phone.
@@ -201,6 +227,9 @@ export async function openAppOnPhone(
   const gone: PhoneOpenResult = { ok: false, key: null, message: '' };
   const until = now() + (o.patienceMs ?? PHONE_OPEN_PATIENCE_MS);
   const pause = o.pauseMs ?? 500;
+  // Doubles on each dropped connection (an offline phone fails at once), back to `pause` on an answer.
+  let lostPause = pause;
+  o.onStep?.('ask');
   for (;;) {
     try {
       const r = await post(phoneOpenPath(hash));
@@ -212,12 +241,26 @@ export async function openAppOnPhone(
     } catch (e) {
       const f = errFacts(e);
       if (!alive()) return gone;
-      if (f.status === 503 && f.code === 'host_not_ready' && now() < until) {
-        if (pause > 0) await new Promise((res) => setTimeout(res, pause));
+      // A request that timed out on the way (the phone's 25 s deadline over a slow tunnel) is asked
+      // again too: it was the owner's "timeout" and a second Open (telefon-app-acilis-hiz).
+      const lost = lostOnTheWay(f);
+      const notReady = f.status === 503 && f.code === 'host_not_ready';
+      if ((lost || notReady) && now() < until) {
+        if (f.step === 'address' || f.step === 'reach') o.onStep?.(f.step);
+        const wait = lost ? lostPause : pause;
+        // `pause` 0 (the tests) turns the backoff off too.
+        lostPause = lost && pause > 0 ? Math.min(lostPause * 2, LOST_PAUSE_MAX_MS) : pause;
+        if (wait > 0) await new Promise((res) => setTimeout(res, wait));
         if (!alive()) return gone;
         continue;
       }
-      return { ok: false, key: phoneOpenErrorKey(f.status, f.code), message: f.message };
+      // Patience ran out on the way: the Mac never answered, said in the owner's words, never the
+      // browser's or the request layer's English.
+      if (lost) return { ok: false, key: 'apps.phone.err.unreachable', message: f.message };
+      // No code from the Mac (a 2xx that was not JSON, a captive portal or an edge HTML page): the
+      // answer never came from the Mac, so its words are ours, never the browser's or a bare status.
+      const key = phoneOpenErrorKey(f.status, f.code) ?? (f.code === '' ? 'apps.phone.err.unreachable' : null);
+      return { ok: false, key, message: f.message };
     }
   }
 }
@@ -254,28 +297,63 @@ export function watchPhoneReturn(win: ReturnWatchTarget, release: () => void, ms
   return () => { done = true; cleanup(); };
 }
 
+/**
+ * The progress line of an open in flight: its step, and past the first moment the seconds since the
+ * tap ("Adresi hazırlanıyor" · "24 sn"). Two parts: only the step is a live region, so a screen
+ * reader says each new step once, never a number every second.
+ */
+export function phoneOpenProgress(step: PhoneOpenStep, elapsedMs: number, t: (key: string) => string): { step: string; seconds: string | null } {
+  const s = Math.max(0, Math.floor(elapsedMs / 1000));
+  return { step: t(`apps.phone.step.${step}`), seconds: s < 2 ? null : t('apps.phone.step.seconds').replace('{n}', String(s)) };
+}
+
+/** The line under "Açılıyor…" while an open runs (tile and page alike). */
+function PhoneOpenProgressLine({ progress }: { progress: { step: string; seconds: string | null } | null }) {
+  if (!progress) return null;
+  return (
+    <p className="app-card__muted" data-testid="app-phone-progress">
+      <span role="status">{progress.step}</span>
+      {progress.seconds && <span aria-hidden="true"> · {progress.seconds}</span>}
+    </p>
+  );
+}
+
 function usePhoneOpen(hash: string) {
   const api = useApi();
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(0);
+  const [step, setStep] = useState<PhoneOpenStep | null>(null);
+  const [since, setSince] = useState(0);
+  const [, tick] = useState(0);
+  // The line's seconds move while the open runs (and stop once the phone has left for the App).
+  useEffect(() => {
+    if (!busy || !step) return;
+    const id = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [busy, step]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // The page may never unload (bfcache, a return from the installed app): busy is cleared then.
   useEffect(() => {
     if (!leaving) return;
-    return watchPhoneReturn(window, () => setBusy(false));
+    return watchPhoneReturn(window, () => { setBusy(false); setStep(null); });
   }, [leaving]);
   const open = async () => {
     if (busy) return;
-    setBusy(true); setErr(null);
-    const r = await openAppOnPhone(hash, (path) => api.post(path, {}), (url) => window.location.assign(url), { alive: () => mounted.current });
+    setBusy(true); setErr(null); setSince(Date.now()); setStep(null);
+    const r = await openAppOnPhone(hash, (path) => api.post(path, {}), (url) => window.location.assign(url), {
+      alive: () => mounted.current,
+      onStep: (s) => { if (mounted.current) setStep(s); },
+    });
     if (!mounted.current) return;
+    setStep(null);
     if (r.ok) { setLeaving((n) => n + 1); return; }
     setErr(r.key ? t(r.key) : r.message); setBusy(false);
   };
-  return { busy, err, open };
+  const progress = busy && step ? phoneOpenProgress(step, Date.now() - since, t) : null;
+  return { busy, err, open, progress };
 }
 
 /**
@@ -348,6 +426,7 @@ export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onCha
       {/* Its data is not decided yet (app-veri-ortak K9): said here on its own tile, never as a row above the shelves. */}
       <AppDataTileLine app={app} canLaunch={canLaunch} />
       {err && <p className="app-card__note app-card__note--bad">{err}</p>}
+      <PhoneOpenProgressLine progress={phone.progress} />
       {phone.err && <p className="app-card__note app-card__note--bad" role="alert">{phone.err}</p>}
     </article>
   );
@@ -494,6 +573,7 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
       />
       <FactStrip facts={facts} />
       <div className="pp-notes-block">
+        <PhoneOpenProgressLine progress={phone.progress} />
         {phone.err && <p className="app-card__note app-card__note--bad" role="alert">{phone.err}</p>}
         {canLaunch && !following && app.publish && <SharedWith app={app} vault={vault} />}
         {topErr && <p className="app-card__note app-card__note--bad" role="alert">{topErr}</p>}

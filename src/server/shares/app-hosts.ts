@@ -583,8 +583,8 @@ export interface DesiredAppHostsInput {
 }
 
 /**
- * `warm`: an App already in the host store (opened once on the phone, shared or a widget) of an
- * exposed project, kept live while a kept phone exists, so its next open finds a routed DNS name
+ * `warm`: an App in the host store of an exposed project (the root gives every phone-openable App
+ * its key while a kept phone exists, telefon-app-acilis-hiz), kept live while a kept phone exists, so its next open finds a routed DNS name
  * instead of waiting ~60-90 s for a fresh one. It never takes a phone hold (only `owner` does).
  */
 export type HostReason = 'share' | 'widget' | 'owner' | 'warm';
@@ -609,11 +609,19 @@ function ownerActivity(r: AppHostRecord, kept: ReadonlySet<string>, now: number)
   return at;
 }
 
+/** The owner's latest touch of a record, expired or not (0 = never): the warm order. */
+function lastTouch(r: AppHostRecord): number {
+  let at = 0;
+  for (const s of r.sessions) if (s.kind === 'owner') at = Math.max(at, s.lastSeen);
+  for (const t of r.tickets) if (t.kind === 'owner') at = Math.max(at, t.createdAt);
+  return at;
+}
+
 /**
  * The App keys whose host is live (D3, W-D3): open fixed shares, then widget-on Apps, then Apps of
  * exposed projects with a live owner session or owner ticket on a kept device (latest activity
  * first), then the rest of the stored Apps of exposed projects while a kept phone exists (`warm`,
- * by key), cut at `appHostsPerSlug`. A stopped App leaves the set unless its widget is on.
+ * the owner's latest touch first, then by key), cut at `appHostsPerSlug`. A stopped App leaves the set unless its widget is on.
  * Hands-free state is not an input.
  */
 export function desiredAppHosts(input: DesiredAppHostsInput): DesiredAppHosts {
@@ -635,7 +643,8 @@ export function desiredAppHosts(input: DesiredAppHostsInput): DesiredAppHosts {
   }
   shares.sort(byKey);
   widgets.sort(byKey);
-  warm.sort(byKey);
+  // The Apps the owner used last stay warm first when the cap cuts (an expired session still counts).
+  warm.sort((a, b) => lastTouch(b) - lastTouch(a) || byKey(a, b));
   owners.sort((a, b) => b.at - a.at || byKey(a.r, b.r));
   const ordered: Array<[string, HostReason]> = [
     ...shares.map((r): [string, HostReason] => [r.key, 'share']),

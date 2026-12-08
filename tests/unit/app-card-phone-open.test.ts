@@ -35,7 +35,7 @@ vi.mock('../../dashboard/src/lib/phoneSurface.js', () => ({
 
 const { VaultProvider } = await import('../../dashboard/src/context/VaultContext.js');
 const card = await import('../../dashboard/src/components/apps/AppCard.js');
-const { AppTile, AppPage, openAppOnPhone, phoneOpenUrl, phoneOpenErrorKey, phoneOpenPath, canOpenOnPhone, watchPhoneReturn, PHONE_OPEN_RELEASE_MS } = card;
+const { AppTile, AppPage, openAppOnPhone, phoneOpenUrl, phoneOpenErrorKey, phoneOpenPath, canOpenOnPhone, watchPhoneReturn, PHONE_OPEN_RELEASE_MS, PHONE_OPEN_PATIENCE_MS, phoneOpenProgress } = card;
 
 const bus = new EventTarget();
 const inWindow = (child: ReactNode) => createElement(VaultProvider, { vault: 'funnelcan', instanceId: 'i1', isActive: true, bus, children: child });
@@ -114,9 +114,60 @@ describe('openAppOnPhone (C5 phone route)', () => {
     n = 0;
     let clock = 0;
     const bad = await openAppOnPhone('h', async () => { n++; clock += 5_000; throw refusal(503, 'host_not_ready'); }, () => { throw new Error('must not navigate'); }, { now: () => clock, pauseMs: 0 });
-    // 40 s of patience at 5 s per ask: the ninth answer is past it.
-    expect(n).toBe(8);
+    // 180 s of patience at 5 s per ask (a fresh record routes in 60-200 s): the 37th answer is past it.
+    expect(PHONE_OPEN_PATIENCE_MS).toBe(180_000);
+    expect(n).toBe(36);
     expect(bad).toEqual({ ok: false, key: 'apps.phone.err.notReady', message: 'refused' });
+  });
+
+  it('a request lost on the way (the 25 s timeout over a slow tunnel) is asked again, not "try again" (telefon-app-acilis-hiz)', async () => {
+    let n = 0;
+    const went: string[] = [];
+    const r = await openAppOnPhone('h', async () => { n++; if (n === 1) throw refusal(0, 'timeout', 'The app did not answer in time. Try again.'); return { url: INSTALL }; }, (u) => went.push(u), { pauseMs: 0 });
+    expect(r).toEqual({ ok: true });
+    expect(n).toBe(2);
+    expect(went).toEqual([INSTALL]);
+  });
+
+  it('each answer\'s step reaches the progress line: asking, then the address, then its answer', async () => {
+    let n = 0;
+    const steps: string[] = [];
+    const answers = [Object.assign(refusal(503, 'host_not_ready'), { step: 'address' }), Object.assign(refusal(503, 'host_not_ready'), { step: 'reach' })];
+    const r = await openAppOnPhone('h', async () => { const a = answers[n++]; if (a) throw a; return { url: INSTALL }; }, () => {}, { pauseMs: 0, onStep: (s) => steps.push(s) });
+    expect(r).toEqual({ ok: true });
+    expect(steps).toEqual(['ask', 'address', 'reach']);
+  });
+
+  it('the progress line names the step and, past the first moment, the seconds', () => {
+    const t = (k: string) => (k === 'apps.phone.step.seconds' ? '{n} sn' : k);
+    expect(phoneOpenProgress('ask', 400, t)).toEqual({ step: 'apps.phone.step.ask', seconds: null });
+    expect(phoneOpenProgress('address', 24_900, t)).toEqual({ step: 'apps.phone.step.address', seconds: '24 sn' });
+  });
+
+  it('a dropped connection is asked again; past the patience it says so in the owner\'s words, never the browser\'s', async () => {
+    let n = 0;
+    let clock = 0;
+    const dropped = () => Object.assign(new TypeError('Load failed'));
+    const r = await openAppOnPhone('h', async () => { n++; clock += 30_000; throw dropped(); }, () => { throw new Error('must not navigate'); }, { now: () => clock, pauseMs: 0 });
+    expect(n).toBe(6);
+    expect(r).toEqual({ ok: false, key: 'apps.phone.err.unreachable', message: 'Load failed' });
+    clock = 0; n = 0;
+    const t = await openAppOnPhone('h', async () => { n++; clock += 30_000; throw refusal(0, 'timeout', 'The app did not answer in time. Try again.'); }, () => { throw new Error('must not navigate'); }, { now: () => clock, pauseMs: 0 });
+    expect(t).toMatchObject({ ok: false, key: 'apps.phone.err.unreachable' });
+  });
+
+  it('a 200 whose body is not JSON (a captive portal page) fails at once, never 3 minutes of asking', async () => {
+    let n = 0;
+    const r = await openAppOnPhone('h', async () => { n++; throw new SyntaxError('The string did not match the expected pattern.'); }, () => { throw new Error('must not navigate'); }, { pauseMs: 0 });
+    expect(n).toBe(1);
+    expect(r).toMatchObject({ ok: false, key: 'apps.phone.err.unreachable' });
+  });
+
+  it('Cloudflare\'s own 502/530 page while the tunnel is down is asked again, a 502 the Mac coded is not', async () => {
+    let n = 0;
+    const r = await openAppOnPhone('h', async () => { n++; if (n === 1) throw refusal(530, '', 'Request failed: 530'); return { url: INSTALL }; }, () => {}, { pauseMs: 0 });
+    expect(r).toEqual({ ok: true });
+    expect(n).toBe(2);
   });
 
   it('a tile that left the screen stops asking and never moves the phone', async () => {
