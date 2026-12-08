@@ -161,6 +161,7 @@ for (dark of [false, true]) {
       // The prototype fills the screen at a phone width: the app's overlay, edge to edge under the app bar.
       const full = await pg.locator('.fullscreen-overlay').filter({ has: pg.locator('[data-testid="dsn-proto-full"]') }).boundingBox().catch(() => null);
       if (!full || full.width < w.width - 1 || full.y + full.height < w.height - 1) app.findings.push(`prototype: not full screen at 390 (${full ? `${Math.round(full.width)}x${Math.round(full.height)} at y ${Math.round(full.y)}` : 'not shown'})`);
+      await inView(pg, '.fullscreen-overlay-close', w, 'full-screen prototype: close button');
     }
     await shot(pg, w, 'd');
     if (w.name === 'desktop') {

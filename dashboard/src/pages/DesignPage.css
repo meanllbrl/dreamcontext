@@ -246,3 +246,9 @@
 .dsn-chip--btn { border: 0; font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
 .dsn-chip--btn:hover { background: var(--color-border); color: var(--color-text); }
 .dsn-empty-archive { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+
+/* At a phone width the overlay header keeps its close button on screen: actions wrap, the title gives way. */
+.fullscreen-overlay-actions:has(.dsn-full-actions) { flex-shrink: 1; min-width: 0; flex-wrap: wrap; margin-left: auto; justify-content: flex-end; }
+@media (max-width: 640px) {
+  .fullscreen-overlay:has(.dsn-full-actions) .fullscreen-overlay-title { display: none; }
+}

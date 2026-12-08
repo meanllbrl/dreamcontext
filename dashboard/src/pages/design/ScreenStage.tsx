@@ -71,7 +71,7 @@ export interface StageProps {
 interface Draft { x: number; y: number; text: string; busy: boolean; error: string | null }
 
 export function ScreenStage({ state, flow, screenKey, mode, commenting, setCommenting, theme, setTheme, go, barSlot, narrow }: StageProps) {
-  const { bus } = useVault();
+  const { bus, isActive } = useVault();
   const { t } = useI18n();
   const found = screenOf(state, flow, screenKey);
   const screen = found?.screen ?? null;
@@ -179,6 +179,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     }
   }
   useEffect(() => {
+    if (!isActive) return;
     const on = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
