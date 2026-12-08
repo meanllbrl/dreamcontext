@@ -2119,6 +2119,125 @@
       ]
     },
     {
+      "path": "design",
+      "desc": "The project's design system and its flows (the Design tab): `design status` first. A verb without a board writes to the system; screens go to a flow",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design flow",
+      "desc": "Flows: one board per flow, its screens drawn in the system's theme",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design flow create",
+      "desc": "A new flow board taking its theme from the system (refused without a system)",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--lang"
+      ]
+    },
+    {
+      "path": "design folder",
+      "desc": "Put a system master in a folder of the Design tab's tree (\"Actions\", \"Takvim/Sheets\"); --clear takes it out",
+      "args": [
+        "<master>",
+        "[folder]"
+      ]
+    },
+    {
+      "path": "design links",
+      "desc": "Every screen's prototype links (data-go) and where each leads; broken ones first",
+      "args": [
+        "[flow]"
+      ]
+    },
+    {
+      "path": "design master",
+      "desc": "Upsert a master from an HTML file. One name: the design system (atoms, molecules, organisms). Board + name: that flow (screens). A reusable part is refused on a flow",
+      "args": [
+        "<boardOrName>",
+        "[name]"
+      ],
+      "valueFlags": [
+        "--file",
+        "--level",
+        "--ux",
+        "--title",
+        "--tag",
+        "--lang",
+        "--out"
+      ]
+    },
+    {
+      "path": "design role",
+      "desc": "Give an existing board its place: system (refused when the project has one) or flow (takes the system's theme)",
+      "args": [
+        "<board>",
+        "<role>"
+      ]
+    },
+    {
+      "path": "design screen",
+      "desc": "Place a screen in its flow: its group and its step (a variant of a screen master is its own screen: --variant)",
+      "args": [
+        "<flow>",
+        "<master>"
+      ],
+      "valueFlags": [
+        "--variant",
+        "--group",
+        "--step"
+      ]
+    },
+    {
+      "path": "design status",
+      "desc": "The system (theme, atoms, molecules, organisms), every flow's screens by group and step, the archive and what needs attention; the Design tab shows the same numbers",
+      "args": []
+    },
+    {
+      "path": "design system",
+      "desc": "The project's one design system board",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design system init",
+      "desc": "Make the project's design system: one board with the starter themes and atoms (a second init finds it and writes nothing)",
+      "args": [],
+      "valueFlags": [
+        "--name",
+        "--preset",
+        "--lang"
+      ]
+    },
+    {
+      "path": "design theme",
+      "desc": "Upsert a theme of the design system from a JSON file",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--file",
+        "--css",
+        "--out"
+      ]
+    },
+    {
+      "path": "design token",
+      "desc": "Set tokens on the design system's theme: key=value … (key= removes it); every flow redraws",
+      "args": [
+        "<pairs...>"
+      ],
+      "valueFlags": [
+        "--theme",
+        "--out"
+      ]
+    },
+    {
       "path": "disconnect",
       "desc": "Remove a federation connection to a peer",
       "args": [

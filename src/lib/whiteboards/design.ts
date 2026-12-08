@@ -17,8 +17,55 @@
 
 // ─── contract ──────────────────────────────────────────────────────────────
 
-export const DESIGN_LEVELS = ['atom', 'component', 'screen', 'frame'] as const;
+export const DESIGN_LEVELS = ['atom', 'component', 'molecule', 'organism', 'screen', 'frame'] as const;
 export type DesignLevel = (typeof DESIGN_LEVELS)[number];
+
+/**
+ * The levels shown and written from now on (Design tab): a stored `component` READS as `molecule`
+ * ({@link normalizeLevel}); the file is never rewritten for it.
+ */
+export const SHOWN_LEVELS = ['atom', 'molecule', 'organism', 'screen', 'frame'] as const;
+export type ShownLevel = (typeof SHOWN_LEVELS)[number];
+
+/** A master's level as the Design tab and the agent gate read it: absent or `component` is `molecule`. */
+export function normalizeLevel(level: DesignLevel | string | undefined | null): ShownLevel {
+  if (level === 'atom' || level === 'molecule' || level === 'organism' || level === 'screen' || level === 'frame') return level;
+  return 'molecule';
+}
+
+/** A level a screen reuses (atom, molecule, organism): it lives on the project's design system only. */
+export function isReusableLevel(level: DesignLevel | string | undefined | null): boolean {
+  const n = normalizeLevel(level);
+  return n === 'atom' || n === 'molecule' || n === 'organism';
+}
+
+/** Does a master of this level carry its UX note as a footer (the reusable levels do)? */
+export function hasUxFooter(level: DesignLevel | string | undefined | null): boolean {
+  return isReusableLevel(level);
+}
+
+/** A folder segment (`Actions`, `Takvim`): letters, digits, space . _ -, 1-40; at most two segments. */
+export const FOLDER_SEGMENT_RE = /^[\p{L}\p{N} ._-]{1,40}$/u;
+export const MAX_FOLDER_DEPTH = 2;
+export const MAX_GROUP_NAME = 60;
+export const MAX_STEP = 999;
+
+/** A screen's place in its flow: the group it sits in and its order there. */
+export interface ScreenMeta { group?: string; step?: number }
+
+/** One screen's identity: a screen master and, for a variant screen, its variant (`ekran-p-finans:odemeler`). */
+export function screenKey(master: string, variant?: string | null): string {
+  return master + (variant ? `:${variant}` : '');
+}
+
+/** Why a folder path is refused, or null (`Actions`, `Takvim/Sheets`). */
+export function folderProblem(raw: unknown): string | null {
+  if (typeof raw !== 'string') return 'folder is text like "Actions" or "Takvim/Sheets"';
+  const parts = raw.split('/');
+  if (parts.length > MAX_FOLDER_DEPTH) return `a folder is at most ${MAX_FOLDER_DEPTH} levels ("Takvim/Sheets")`;
+  for (const part of parts) if (!FOLDER_SEGMENT_RE.test(part) || part.trim() !== part || part === '.' || part === '..') return `invalid folder segment '${part.slice(0, 50)}' (letters, digits, space . _ -, 1-40, no leading or trailing space)`;
+  return null;
+}
 
 /** The states a master may declare (D20). `default` is always declared. */
 export const DESIGN_STATES = ['default', 'hover', 'pressed', 'focus', 'disabled', 'loading', 'selected', 'error'] as const;
@@ -45,6 +92,13 @@ export interface DesignMaster {
   size?: [number, number];
   states?: string[];
   ux?: string;
+  /** Where it sits in the Design tab's tree under its level (`Actions`, `Takvim/Sheets`). */
+  folder?: string;
+  /**
+   * A screen master's screens: key `*` (the master without a variant) or one of its variant names,
+   * value its group and step in the flow. A variant of a screen master is its own screen.
+   */
+  screens?: Record<string, ScreenMeta>;
 }
 
 export interface DesignUse {
@@ -159,6 +213,27 @@ function propsProblem(raw: unknown, what: string): string | null {
   return null;
 }
 
+/**
+ * Why a master's `screens` map is refused, or null: keys `*` or a variant-shaped name, values
+ * `{ group?: text <= 60, step?: integer 0-999 }`. A key naming a variant the master does not
+ * declare is NOT refused here (a rename may race it): it is a reported problem.
+ */
+export function screensProblem(raw: unknown): string | null {
+  if (!isObj(raw)) return 'master screens is an object: { "*": { "group": "…", "step": 1 } }';
+  const keys = Object.keys(raw);
+  if (keys.length > MAX_VARIANTS + 1) return `master screens has at most ${MAX_VARIANTS + 1} entries`;
+  for (const k of keys) {
+    if (k !== '*' && !MASTER_NAME_RE.test(k)) return `master screens: invalid key '${k.slice(0, 50)}' (* or a variant name)`;
+    const v = raw[k];
+    if (!isObj(v)) return `master screens.${k} is { group?, step? }`;
+    const extra = Object.keys(v).filter((x) => x !== 'group' && x !== 'step');
+    if (extra.length) return `master screens.${k}: unknown keys ${extra.join(', ')}`;
+    if (v.group !== undefined && (typeof v.group !== 'string' || !v.group.trim() || v.group.length > MAX_GROUP_NAME || /[\u0000-\u001f]/.test(v.group))) return `master screens.${k}.group is text of 1-${MAX_GROUP_NAME} characters`;
+    if (v.step !== undefined && (typeof v.step !== 'number' || !Number.isInteger(v.step) || v.step < 0 || v.step > MAX_STEP)) return `master screens.${k}.step is a whole number 0-${MAX_STEP}`;
+  }
+  return null;
+}
+
 function statesProblem(raw: unknown, what: string): string | null {
   if (raw === undefined) return null;
   if (!Array.isArray(raw)) return `${what} is a list of states`;
@@ -236,6 +311,14 @@ export function designFieldsProblem(dc: Record<string, unknown>): string | null 
     const sp = statesProblem(m.states, 'master states');
     if (sp) return sp;
     if (m.ux !== undefined && (typeof m.ux !== 'string' || m.ux.length > MAX_UX)) return `master ux is text of at most ${MAX_UX} characters`;
+    if (m.folder !== undefined) {
+      const fp = folderProblem(m.folder);
+      if (fp) return `master ${fp}`;
+    }
+    if (m.screens !== undefined) {
+      const sp2 = screensProblem(m.screens);
+      if (sp2) return sp2;
+    }
   }
   if (dc.use !== undefined) {
     const u = dc.use;
@@ -259,6 +342,26 @@ export const DESIGN_KIND = 'design';
 /** Only the exact string `design` marks a design board; anything else (or nothing) is plain. */
 export function isDesignBoard(frontmatter: Record<string, unknown> | null | undefined): boolean {
   return !!frontmatter && frontmatter[DESIGN_KIND_KEY] === DESIGN_KIND;
+}
+
+/**
+ * A design board's place in the project (C1, Design tab): `system` (the ONE board holding the
+ * theme and every reusable part), `flow` (one flow's screens, drawing in the system's theme) or
+ * `archive` (frontmatter `archive-of`). Frontmatter `design-role: system | flow`.
+ * Not to be confused with {@link DesignRole}, a CARD's role.
+ */
+export type BoardDesignRole = 'system' | 'flow' | 'archive';
+export const DESIGN_ROLE_KEY = 'design-role';
+export const ARCHIVE_OF_KEY = 'archive-of';
+
+/** The board's design role from its frontmatter, or null (an ordinary board, or a design board without one). */
+export function boardDesignRole(frontmatter: Record<string, unknown> | null | undefined): BoardDesignRole | null {
+  if (!frontmatter) return null;
+  const r = frontmatter[DESIGN_ROLE_KEY];
+  if (r === 'system' || r === 'flow') return r;
+  const a = frontmatter[ARCHIVE_OF_KEY];
+  if (typeof a === 'string' && a.length > 0) return 'archive';
+  return null;
 }
 
 /**
@@ -735,6 +838,9 @@ export interface ParsedMasterSource {
   html: string;
 }
 
+/** The keys a master's meta block may hold, in the order they are printed. */
+export const MASTER_META_KEYS = ['level', 'folder', 'props', 'variants', 'size', 'states', 'ux', 'screens'] as const;
+
 /** Split a master source file into its meta block (optional, first) and its HTML. */
 export function parseMasterSource(src: string): ParsedMasterSource {
   const m = META_RE.exec(src);
@@ -743,10 +849,10 @@ export function parseMasterSource(src: string): ParsedMasterSource {
   try { meta = JSON.parse(m[1]); } catch (err) { throw new Error(`the data-dc-master block is not valid JSON: ${(err as Error).message}`); }
   if (!isObj(meta)) throw new Error('the data-dc-master block is a JSON object');
   const out: Omit<DesignMaster, 'name'> = {};
-  for (const k of ['level', 'props', 'variants', 'size', 'states', 'ux'] as const) {
+  for (const k of MASTER_META_KEYS) {
     if (meta[k] !== undefined) (out as Record<string, unknown>)[k] = meta[k];
   }
-  const unknown = Object.keys(meta).filter((k) => !['level', 'props', 'variants', 'size', 'states', 'ux'].includes(k));
+  const unknown = Object.keys(meta).filter((k) => !(MASTER_META_KEYS as readonly string[]).includes(k));
   if (unknown.length) throw new Error(`the data-dc-master block has unknown keys: ${unknown.join(', ')}`);
   return { meta: out, html: src.slice(m[0].length) };
 }
@@ -754,7 +860,7 @@ export function parseMasterSource(src: string): ParsedMasterSource {
 /** The master as a source file again (`show --raw`): meta block first, then the HTML. */
 export function printMasterSource(master: DesignMaster, html: string): string {
   const meta: Record<string, unknown> = {};
-  for (const k of ['level', 'props', 'variants', 'size', 'states', 'ux'] as const) if (master[k] !== undefined) meta[k] = master[k];
+  for (const k of MASTER_META_KEYS) if (master[k] !== undefined) meta[k] = master[k];
   if (Object.keys(meta).length === 0) return html;
   return `<script type="application/json" data-dc-master>${JSON.stringify(meta, null, 2).replace(/</g, '\\u003c')}</script>\n${html}`;
 }
@@ -978,7 +1084,7 @@ function resolveMaster(ctx: ExpandCtx, scope: string | null, ref: MasterRef, top
 }
 
 function expandMaster(
-  ref: MasterRef, scope: string | null, variant: string | undefined, own: Record<string, string>, state: string[], extra: { style?: string; cls?: string },
+  ref: MasterRef, scope: string | null, variant: string | undefined, own: Record<string, string>, state: string[], extra: { style?: string; cls?: string; go?: string },
   slot: string, path: string, stack: string[], ctx: ExpandCtx,
 ): string {
   if (stack.length >= MAX_DEPTH) throw new ExpansionBound('depth');
@@ -1032,6 +1138,7 @@ function expandMaster(
   if (state.length) attrs.push(`data-dc-state="${escapeHtml(state.join(' '))}"`);
   if (extra.cls) attrs.push(`class="${escapeHtml(extra.cls)}"`);
   if (extra.style) attrs.push(`style="${escapeHtml(extra.style)}"`);
+  if (extra.go !== undefined) attrs.push(`data-go="${escapeHtml(extra.go.slice(0, MAX_PROP_VALUE))}"`);
   const out = `<div ${attrs.join(' ')}>${withSlot}</div>`;
   ctx.size += out.length;
   if (ctx.size > MAX_OUTPUT * 4) throw new ExpansionBound('size');
@@ -1048,7 +1155,8 @@ function expandHtml(html: string, path: string, stack: string[], ctx: ExpandCtx,
   for (const t of tags) {
     out += html.slice(at, t.start);
     at = t.end;
-    const { master, variant, state, style, class: cls, ...rest } = t.attrs;
+    // C4: a prototype link written on the <dc-use> itself is never a prop: it rides to the wrapper.
+    const { master, variant, state, style, class: cls, 'data-go': go, ...rest } = t.attrs;
     const ref = parseRef(master);
     if (!ref) {
       pushProblem(ctx, { code: 'bad-use', message: `a <dc-use> in '${stack[stack.length - 1] ?? 'the instance'}' names no valid master` });
@@ -1063,7 +1171,7 @@ function expandHtml(html: string, path: string, stack: string[], ctx: ExpandCtx,
     seen.set(name, n);
     const children = t.children ? expandHtml(t.children, path, stack, ctx, scope) : '';
     const childPath = `${path}>${name}#${n}`;
-    out += expandMaster(ref, scope, variant || undefined, own, cleanStates(state, ctx, `<dc-use master="${refText(ref)}">`), { style, cls }, children, childPath, stack, ctx);
+    out += expandMaster(ref, scope, variant || undefined, own, cleanStates(state, ctx, `<dc-use master="${refText(ref)}">`), { style, cls, go }, children, childPath, stack, ctx);
   }
   return out + html.slice(at);
 }
@@ -1259,7 +1367,7 @@ export function designPageOf(design: BoardDesign, el: DesignElementLike, fallbac
   const label = isMaster
     ? `${use.master} (${level})`
     : [key, use.variant, use.state?.length ? use.state.join('+') : null, r.name].filter(Boolean).join(' · ');
-  const ux = (level === 'atom' || level === 'component') && def?.ux ? cleanUx(def.ux) : undefined;
+  const ux = hasUxFooter(level) && def?.ux ? cleanUx(def.ux) : undefined;
   return {
     role, css, body: x.body, scheme: r.scheme, level, size: layoutSizeOf(def, fitOf(dc)), ...(ux ? { ux } : {}),
     ...(x.aborted ? { notice: x.problems[x.problems.length - 1]?.message ?? 'too big to draw' } : {}),
@@ -1364,9 +1472,19 @@ export function pinToFrame(pin: { ox: number; oy: number }, el: { width: number;
   return { x: fx, y: fy };
 }
 
+/**
+ * C8: a point in the frame's layout px (what the prototype reports: the document coordinate at the
+ * design width, scroll included) mapped to a pin offset on the card (board px from its top-left).
+ * The exact inverse of {@link pinToFrame}: `pinToFrame(frameToPin(p)) ≈ p`.
+ */
+export function frameToPin(point: { x: number; y: number }, el: { width: number; height: number }, size: [number, number] | undefined, hasUx: boolean): { ox: number; oy: number } {
+  const lay = designLayout(size, designBodyBox(el, hasUx));
+  return { ox: point.x * lay.scale, oy: point.y * lay.scale + DESIGN_HEAD_H };
+}
+
 /** A new instance card's element size for a master: design size + header (+ footer), else by level. */
 export function instanceBox(master: DesignMaster | undefined): { w: number; h: number } {
-  const foot = master?.ux && (master.level === 'atom' || master.level === 'component' || !master.level) ? DESIGN_FOOT_H : 0;
+  const foot = master?.ux && hasUxFooter(master.level) ? DESIGN_FOOT_H : 0;
   if (master?.size) return { w: master.size[0], h: master.size[1] + DESIGN_HEAD_H + foot };
   if (master?.level === 'atom') return { w: 376, h: 180 + foot };
   return { w: 376, h: 376 + foot };
@@ -1724,6 +1842,10 @@ export function problemsOf(design: BoardDesign, fallback?: { scheme: 'light' | '
     for (const c of endlessAnimations(css)) add({ code: 'endless-animation', message: `master '${name}' has an infinite animation outside a loading rule (${c})`, ids: [e.id] });
     for (const s of missingStateSelectors(e.master, e.html)) add({ code: 'state-selector', message: `master '${name}' declares state '${s}' but has no [data-dc-state~=${s}] > selector`, ids: [e.id] });
     if (e.master.ux && (e.master.level === 'screen' || e.master.level === 'frame')) add({ code: 'ux-level', message: `master '${name}' is a ${e.master.level}: a UX note goes on atoms and components and is ignored here`, ids: [e.id] });
+    // Decision 8: a `screens` key names the master itself (`*`) or one of its variants.
+    for (const k of Object.keys(e.master.screens ?? {})) {
+      if (k !== '*' && !(e.master.variants && Object.prototype.hasOwnProperty.call(e.master.variants, k))) add({ code: 'screen-variant-unknown', message: `master '${name}' places screen '${k}' in its flow, but it has no variant '${k}'`, ids: [e.id] });
+    }
   }
   // Expansion problems and undefined tokens, per instance on its resolved theme. A library
   // master is read against THIS board's themes (D3), and so is the library's shared CSS (D4).
@@ -1758,7 +1880,7 @@ export function problemsOf(design: BoardDesign, fallback?: { scheme: 'light' | '
     checkReads(x.used, u.use.theme, u.id);
     const m = masterEntryOf(design, useKey(design, u.use))?.master;
     if (m?.size && u.width > 0) {
-      const ux = m.ux && (m.level === 'atom' || m.level === 'component') ? DESIGN_FOOT_H : 0;
+      const ux = m.ux && hasUxFooter(m.level) ? DESIGN_FOOT_H : 0;
       const wantRatio = m.size[0] / (layoutSizeOf(m, u.fitH)![1]);
       const haveRatio = u.width / Math.max(1, u.height - DESIGN_HEAD_H - ux);
       if (Math.abs(wantRatio - haveRatio) / wantRatio > 0.05) add({ code: 'size-mismatch', message: `instance ${u.id} of '${useKey(design, u.use)}' is not at the master's shape ${m.size[0]}x${m.size[1]}; place it again (design use --replace ${u.id})`, ids: [u.id] });

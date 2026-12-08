@@ -262,6 +262,7 @@ import {
   handleWhiteboardGuestUndo,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
+import { handleDesignRev, handleDesignState } from './routes/design.js';
 import {
   handleAgentCapabilities,
   handleOpenTerminal,
@@ -1325,6 +1326,9 @@ export function buildRouter(): Router {
 
   // Whiteboards — editable Excalidraw boards under whiteboards/<slug>/. `default`, `pages`, `trash` and `:slug/rev` before
   // `:slug` (first match wins); every write goes through the store's lock + merge.
+  // The Design tab (C5): one summary of the project's design system, flows and archive.
+  router.get('/api/design/state', handleDesignState);
+  router.get('/api/design/rev', handleDesignRev);
   router.get('/api/whiteboards', handleWhiteboardsList);
   router.post('/api/whiteboards', handleWhiteboardsCreate);
   router.get('/api/whiteboards/default', handleWhiteboardDefault);

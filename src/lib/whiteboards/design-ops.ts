@@ -25,6 +25,10 @@ import {
   designRoleOf,
   directUses,
   growsToContent,
+  boardDesignRole,
+  hasUxFooter,
+  isReusableLevel,
+  normalizeLevel,
   instanceBox,
   parseRef,
   rewriteUses,
@@ -57,7 +61,7 @@ import {
   type PresetMaster,
 } from './design-presets.js';
 import { createHash } from 'node:crypto';
-import { WhiteboardValidationError } from './errors.js';
+import { DesignError, WhiteboardValidationError } from './errors.js';
 import type { Whiteboard } from './format.js';
 import { boxesOverlap } from './layout.js';
 import { bumpVersion, elementBBox, liveElements, tombstone, unionBBox, type BBox } from './ops.js';
@@ -320,11 +324,30 @@ function assertOwnThemes(board: Whiteboard): void {
   throw new WhiteboardValidationError(`this board's themes come from '${src.slug}': change them there (dreamcontext whiteboard design token ${src.slug} key=value), or take them back with \`dreamcontext whiteboard design theme-source <board> --clear\``);
 }
 
+// ─── the agent's write gate (C2) ────────────────────────────────────────────
+
+/**
+ * C2: a flow board holds screens only. A reusable part (atom, molecule, organism) and every theme
+ * and token live on the project's design system; the refusal names the command that writes there.
+ * Boards without a role are as before. The owner's canvas and the generic PUT never come here.
+ */
+export function assertFlowWrite(board: Whiteboard, what: { level?: DesignLevel | string | null; name?: string } | 'theme'): void {
+  if (boardDesignRole(board.frontmatter) !== 'flow') return;
+  if (what === 'theme') {
+    throw new DesignError('theme-on-flow', 'a flow board draws in the design system\'s theme and holds no theme or token of its own: change it on the system with `dreamcontext design token key=value` (or `dreamcontext design theme <name> --file <theme.json>`)');
+  }
+  if (isReusableLevel(what.level)) {
+    const name = what.name ?? '<name>';
+    throw new DesignError('reusable-on-flow', `a ${normalizeLevel(what.level)} is a reusable part: it lives on the project's design system, never on a flow board. Write it there with \`dreamcontext design master ${name} --file <x.html> --level ${normalizeLevel(what.level)}\`, then use it here with <dc-use master="<system>/${name}">`);
+  }
+}
+
 /** Upsert a theme by name (D10): the winning card is replaced in place; a new one goes to the theme section. */
 export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string | undefined, lang?: 'en' | 'tr'): { id: string; created: boolean } {
   if (!THEME_NAME_RE.test(theme.name)) throw new WhiteboardValidationError(`invalid theme name '${theme.name}'`);
   if (theme.from !== undefined) throw new WhiteboardValidationError('a theme source is set with `design theme-source <board> --from <board>`, not with a theme file');
   check({ theme, ...(css !== undefined ? { css } : {}) });
+  assertFlowWrite(board, 'theme');
   assertOwnThemes(board);
   const existing = designOf(board).themes.get(theme.name);
   if (existing) {
@@ -342,6 +365,7 @@ export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string |
  * it inherits again; a removed key on a theme with no `extends` leaves it undefined (reported).
  */
 export function setTokens(board: Whiteboard, name: string | undefined, pairs: readonly [string, string | null][]): { id: string; theme: string; missingBase: string[] } {
+  assertFlowWrite(board, 'theme');
   assertOwnThemes(board);
   const design = designOf(board);
   const target = name ?? design.defaultTheme;
@@ -500,7 +524,7 @@ export function clearThemeSource(board: Whiteboard, copy: BoardDesign | null, la
 
 // ─── masters ────────────────────────────────────────────────────────────────
 
-const hasFooter = (m: DesignMaster | undefined): boolean => !!m?.ux && (m.level === 'atom' || m.level === 'component' || !m.level);
+const hasFooter = (m: DesignMaster | undefined): boolean => !!m?.ux && hasUxFooter(m.level);
 
 /** Upsert a master by name (D10): same id, position and width; the height follows a UX footer added or dropped. */
 export function upsertMaster(
@@ -513,6 +537,7 @@ export function upsertMaster(
   const clean: DesignMaster = { ...master, ...(master.ux !== undefined ? { ux: cleanUx(master.ux) } : {}) };
   if (clean.ux === '') delete clean.ux;
   check({ master: clean, html });
+  assertFlowWrite(board, { level: clean.level, name: clean.name });
   const existing = designOf(board).masters.get(master.name);
   if (existing) {
     const oldEl = board.elements.find((e) => e.id === existing.id)!;

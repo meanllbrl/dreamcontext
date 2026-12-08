@@ -738,6 +738,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/chat/html-kit': allow(`${CHAT}: the dream-html kit; side-effect free`),
   'PUT /api/board/shared': allow(PROJECT_WRITE),
   'PUT /api/board/local': allow(PROJECT_WRITE),
+  'GET /api/design/state': allow(READ),
+  'GET /api/design/rev': allow(READ),
   'GET /api/whiteboards': allow(READ),
   'POST /api/whiteboards': allow(PROJECT_WRITE),
   'GET /api/whiteboards/default': allow(READ),
