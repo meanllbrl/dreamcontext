@@ -47,6 +47,7 @@
     "test:t3": "vitest run -c vitest.t3.config.ts",
     "test:e2e": "playwright test",
     "verify:look": "node scripts/verify/look.mjs",
+    "verify:phone-speed": "node scripts/verify/phone-speed-nav.mjs",
     "verify:browser-import": "node scripts/verify/browser-import.mjs",
     "verify:shares": "node scripts/verify/shares.mjs",
     "verify:people": "node scripts/verify/people-first.mjs",
