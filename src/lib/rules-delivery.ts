@@ -5,8 +5,10 @@
  * most turns, so rules reach agents by POSITION, never by matching his words:
  *   - session start (and again after a compaction): every active rule in short form with its id
  *     ({@link preferencesBlock}, the snapshot's "His preferences");
- *   - each owner turn and finished-work event (P1): the `always`, hot and `report`/`ask` rules as
- *     "Before you answer him:" lines;
+ *   - each owner turn (P1): the `always`, hot, own-member and language rules as "Before you answer
+ *     him:" lines (`report`/`ask` ride the session start, where they are obeyed: talimat-yuku D4);
+ *   - finished-work events: only this member's own rules and a language rule when the turn carries
+ *     no `[owner language]` line of its own (the rest are in the session start, talimat-yuku D4);
  *   - a sub-agent's start and a dispatch prompt: the `always` and hot rules, and every rule its job
  *     (the dispatch prompt) is about ({@link relevantRules}; never by age: plan hiz-kural-cocuklara);
  *   - a Super child's (or a member child's) first prompt: one {@link briefingBlock} with his general
@@ -159,9 +161,20 @@ function weightOrder(a: RuleView, b: RuleView): number {
 
 // ─── Short form and the host limit ──────────────────────────────────────────
 
-/** One line per rule: its headline and id; a hot rule (said again lately) also carries its text. */
+/**
+ * True when the headline is only the text's own start, cut (`…`): printing both says the rule twice
+ * (talimat-yuku D4), so the text stands alone.
+ */
+export function headlineIsCut(v: Pick<RuleView, 'headline' | 'text'>): boolean {
+  if (!v.text || v.text === v.headline) return false;
+  const head = v.headline.replace(/(?:…|\.\.\.)\s*$/, '').trimEnd();
+  return head.length > 0 && v.text.startsWith(head);
+}
+
+/** One line per rule: its headline and id; a hot rule (said again lately) also carries its text, once. */
 export function shortForm(v: RuleView): string {
   const where = v.scope === 'me' ? '' : v.scope === 'member' ? ', yours' : ', this project';
+  if (v.hot && v.text && headlineIsCut(v)) return `- ${v.text} [${v.id}, said again${where}]`;
   if (v.hot && v.text && v.text !== v.headline) return `- ${v.headline} [${v.id}, said again${where}]: ${v.text}`;
   if (v.hot) return `- ${v.headline} [${v.id}, said again${where}]`;
   return `- ${v.headline} [${v.id}${where}]`;
@@ -182,6 +195,7 @@ export function fallbackShown(v: Pick<RuleView, 'id' | 'headline'>): string {
 
 /** The full text of a rule, for the `act` opening. */
 function fullForm(v: RuleView): string {
+  if (headlineIsCut(v)) return `- ${v.text} [${v.id}]`;
   return v.text && v.text !== v.headline ? `- ${v.headline} [${v.id}]: ${v.text}` : `- ${v.headline} [${v.id}]`;
 }
 
@@ -372,13 +386,21 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
   // turn only; lines are only removed, so the memory room never shrinks).
   const inPrompt = input.surface === 'owner' ? idsInRulesBlock(str(input.prompt)) : new Set<string>();
   const active = inPrompt.size > 0 ? r.active.filter((v) => !inPrompt.has(v.id)) : r.active;
-  // `always` rides first; then this member's own rules (whole, D4), a rule naming his language, hot
-  // rules, and on his turns and finished work the report/ask ones.
+  // Finished work (a Super event, a task notification, a relaunch): the session start already holds
+  // every rule, so only this member's own rules ride, and a language rule when the turn does not
+  // carry its own `[owner language]` line (talimat-yuku D4).
+  if (input.surface === 'finished') {
+    const langLine = str(input.prompt).includes('[owner language]');
+    const own = active.filter((v) => isOwnMemberRule(v, opts.member) || (!langLine && namesLanguage(v)));
+    const lines = foldLines(own.map(shortForm), opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
+    return sized({ always: [], moment: lines, matched: [], considered: r.active.length });
+  }
+  // `always` rides first; then this member's own rules (whole, D4), a rule naming his language and
+  // hot rules. `report`/`ask` rules ride the session start only (talimat-yuku D4, E6).
   const always = active.filter((v) => v.at_tag === 'always');
   const rest = active.filter((v) => v.at_tag !== 'always' && (v.hot
     || isOwnMemberRule(v, opts.member)
-    || namesLanguage(v)
-    || ((input.surface === 'owner' || input.surface === 'finished') && (v.at_tag === 'report' || v.at_tag === 'ask'))));
+    || namesLanguage(v)));
   // A sub-agent and a dispatch prompt also get every other rule its job is about (never by age).
   const taken = new Set([...always, ...rest].map((v) => v.id));
   const relevant = input.surface === 'child' || input.surface === 'dispatch'

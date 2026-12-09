@@ -82,7 +82,7 @@ describe('rules-delivery: session start (criterion 7 as replaced)', () => {
 });
 
 describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
-  it('an owner turn gets always, hot and report/ask rules; a plain rule rides only at session start', () => {
+  it('an owner turn gets always and hot rules; report/ask and plain rules ride only at session start (D4)', () => {
     const a = rule('me', 'Plain Turkish, no jargon', { at: 'always' });
     const r = rule('me', 'Numbers first', { at: 'report' });
     const h = rule('project', 'Never merge without his word', { hot: true, text: 'Merge, push, tag only when he says so' });
@@ -92,7 +92,7 @@ describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
     const text = momentLines(d)!;
     expect(text).toMatch(/^Before you answer him/);
     expect(text).toContain(a.id);
-    expect(text).toContain(r.id);
+    expect(text).not.toContain(r.id);
     expect(text).toContain(`${h.id}, said again, this project]: Merge, push, tag only when he says so`);
     expect(text).not.toContain(plain.id);
     expect(d.matched).toEqual([]);
@@ -130,7 +130,35 @@ describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
     expect(promptSurface('[dreamcontext] The app was restarted while you were working, so go on.')).toBe('finished');
     expect(promptSurface('bunu düzelt')).toBe('owner');
     expect(deliverForTurn(ctx, { surface: 'machine' }, { home, now: NOW }).chars).toBe(0);
-    expect(momentLines(deliverForTurn(ctx, { surface: 'finished' }, { home, now: NOW }))).toContain('Numbers first');
+    expect(momentLines(deliverForTurn(ctx, { surface: 'finished' }, { home, now: NOW }))).toBeNull();
+  });
+
+  it('K4: finished work carries only a language rule, and none when the turn has its own [owner language] line', () => {
+    const a = rule('me', 'Plain words, no jargon', { at: 'always' });
+    const r = rule('me', 'Numbers first', { at: 'report' });
+    const q = rule('me', 'Ask before a paid run', { at: 'ask' });
+    const h = rule('me', 'Opus for sub-agents', { hot: true });
+    const lang = rule('me', 'Write to him in Turkish');
+    seed([a, r, q, h, lang]);
+    const d = deliverForTurn(ctx, { surface: 'finished', prompt: '[super event] child finished' }, { home, now: NOW });
+    const text = momentLines(d)!;
+    expect(text).toContain(lang.id);
+    for (const gone of [a, r, q, h]) expect(text).not.toContain(gone.id);
+    const withLine = deliverForTurn(ctx, { surface: 'finished', prompt: '[super event] done\n[owner language] The owner writes Turkish.' }, { home, now: NOW });
+    expect(momentLines(withLine)).toBeNull();
+    // The owner turn keeps the language rule, always and hot.
+    const owner = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home, now: NOW }))!;
+    for (const kept of [a, h, lang]) expect(owner).toContain(kept.id);
+    for (const gone of [r, q]) expect(owner).not.toContain(gone.id);
+  });
+
+  it('K4: a hot rule whose headline is its own text cut prints the text once', () => {
+    const long = 'Soru kartları azalsın: ajan karar verebildiği yerde soru kartı açmaz, kararı verir ve söyler';
+    const h = rule('me', 'Soru kartları azalsın: ajan karar verebildiği yerde soru…', { hot: true, text: long });
+    seed([h]);
+    const text = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home, now: NOW }))!;
+    expect(text).toContain(`- ${long} [${h.id}, said again]`);
+    expect(text.split('Soru kartları azalsın')).toHaveLength(2);
   });
 
   it('a vault whose person shares no email with me.json gets no personal rule, and says so', () => {
