@@ -145,17 +145,6 @@ export interface Card {
   copy: ViewCopy;
 }
 
-export interface GenState {
-  view: 'no-key' | 'idle' | 'proposed' | 'running' | 'done' | 'failed';
-  copy: ViewCopy;
-  cards: Card[];
-  hasKey: boolean;
-  assetSpent: number;
-  pricesAsOf: string;
-  models: ModelRow[];
-  phone: string | null;
-}
-
 /** A server media URL with this window's project on it: an `<img>`/`<video>` sends no headers. */
 export function mediaUrl(vault: string | null | undefined, url: string): string {
   if (!vault) return url;
@@ -184,17 +173,6 @@ export function useAsset(slug: string) {
     // A version Claude adds (a render from the CLI, a fix) shows up without a reload.
     // A project in the background does not poll.
     refetchInterval: (q) => (!isActive ? false : q.state.data?.view === 'rendering' ? 1500 : 5000),
-  });
-}
-
-export function useGen(slug: string, enabled: boolean) {
-  const api = useApi();
-  const { vault } = useVault();
-  return useQuery({
-    queryKey: [...studioKey(vault), 'gen', slug],
-    queryFn: () => api.get<GenState>(`/studio/gen?asset=${encodeURIComponent(slug)}`),
-    enabled,
-    refetchInterval: (q) => (q.state.data?.cards.some((c) => c.state === 'running') ? 2000 : false),
   });
 }
 

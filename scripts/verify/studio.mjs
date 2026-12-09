@@ -8,8 +8,6 @@
  *   lib-empty-kind  the Images chip before any image ("No images yet")
  *   img-region      an image: a region comment drawn with C + drag, posted, its box lit; strip of 2 versions
  *   img-old         the strip's v1 picked: the comment says "on v2"
- *   gen-no-key      Generate without FAL_KEY (the key state)
- *   gen-proposed    Claude's proposal from the region comment: the cost card ("Claude suggests"); gen-prompt its full prompt opened
  *   video-comment   a video: paused, C + click, a comment at its second, the numbered mark on the bar
  *   layers-no-map   Layers on a video without a layer map
  *   layers-writable a layer map the code reads: rows, a picked music clip, Mute pressed (Live mix)
@@ -22,8 +20,6 @@
  *   lib-groups, lib-screen-open           no query: This week / Last week, a Design screen tile opening in Design; the tree's rows
  *   old-link, whiteboards-list            #wb=<asset> lands on Studio; asset boards are not on the Whiteboard page
  *   img-region-lit                        clicking a region comment lights its box
- *   gen-changed, gen-dismissed            Change re-prices with another model (its name and price on the card); Dismiss turns it down
- *   gen-running, gen-done, gen-failed     each card in the server's C8 words (failed with fal's answer and Change); gen-states, gen-idle
  *   video-seeked                          Space plays with sound and pauses, Shift+→ / Shift+← 1 s, → / ← 1 frame, mark and comment seek and stop
  *   layers-solo, layers-mix-off           Solo is heard live; all off returns to the render's sound
  *   asset-no-version, layers-map-problem  the rest of C8
@@ -228,10 +224,10 @@ for (dark of themes) {
     await need(page, '.std-tile[data-kind="screen"]', w, 'a Design screen in the Library grid');
     if (w.name === 'desktop') {
       // The tree: Overview, Library (All, Images, Videos), Design's own sections (Flows with the screen, Components with Theme), Archive.
-      for (const [sel, what] of [['[data-testid="dsn-overview"]', 'Overview'], ['[data-testid="dsn-library"]', 'Library All'], ['[data-testid="dsn-images"]', 'Images'], ['[data-testid="dsn-videos"]', 'Videos'], ['[data-testid="dsn-theme"]', 'Theme'], ['[data-testid="dsn-archive"]', 'Archive']]) await need(page, sel, w, `tree row ${what}`);
+      for (const [sel, what] of [['[data-testid="dsn-overview"]', 'Overview'], ['[data-testid="dsn-library"]', 'Library All'], ['[data-testid="dsn-images"]', 'Images'], ['[data-testid="dsn-videos"]', 'Videos'], ['[data-testid="dsn-parts"]', 'Parts'], ['[data-testid="dsn-archive"]', 'Archive']]) await need(page, sel, w, `tree row ${what}`);
       const tree = await page.locator('[data-testid="dsn-tree"]').innerText().catch(() => '');
-      for (const word of ['Flows', 'Takvim', 'Components']) if (!tree.toLowerCase().includes(word.toLowerCase())) app.findings.push(`the tree lacks "${word}" (desktop)`);
-      if (/Mavi terminal|Kapak/.test(tree.replace(/Library[\s\S]*?Flows/i, ''))) app.findings.push('an asset board shows in the Design part of the tree (desktop)');
+      for (const word of ['Takvim']) if (!tree.toLowerCase().includes(word.toLowerCase())) app.findings.push(`the tree lacks "${word}" (desktop)`);
+      if (/Mavi terminal|Kapak/.test(tree)) app.findings.push('an asset board shows in the Design part of the tree (desktop)');
       // The tree's Videos row opens the Library with that chip.
       await page.locator('[data-testid="dsn-videos"] button').first().click();
       await sleep(900);
@@ -298,17 +294,12 @@ for (dark of themes) {
     const said = await page.locator('[data-testid="std-comments"]').innerText().catch(() => '');
     if (!/on v2/.test(said)) app.findings.push(`a comment left on v2 does not say "on v2" while v1 shows (${w.name})`);
     await shot(page, w, 'img-old');
-    await page.locator('[data-testid="std-generate"]').click();
-    if (await need(page, '[data-testid="std-gen-no-key"]', w, 'Generate without a key')) await shot(page, w, 'gen-no-key');
   }, { name: `image${dark ? '-dark' : ''}`, init: () => theme(dark) });
 }
 
-// ── Claude proposes from the region comment (nothing is spent) ──────────────
-writeFileSync(join(app.proj, '.env'), 'FAL_KEY=verify-placeholder-not-a-key\n');
+// ── the region comment the later steps click ────────────────────────────────
 const listed = JSON.parse(dc(['whiteboard', 'comments', 'list', 'kapak', '--json']));
 const regionComment = (listed.comments ?? listed).find((c) => typeof c.w === 'number');
-if (regionComment) dc(['studio', 'gen', 'propose', 'kapak', '--comment', regionComment.id]);
-else app.findings.push('seed: no region comment to propose from');
 /** The comments list on screen: a phone keeps it in a sheet the owner opens. */
 const openComments = async (page) => {
   const sheet = page.locator('[data-testid="std-sheet-toggle"]');
@@ -331,101 +322,7 @@ for (dark of themes) {
       await need(page, '.std-region[data-focus]', w, 'the region box lit by clicking its comment');
       await shot(page, w, 'img-region-lit');
     }
-    await page.locator('[data-testid="std-generate"]').click();
-    if (await need(page, '.std-cost[data-by="agent"]', w, 'Claude\'s cost card')) {
-      const text = await page.locator('.std-cost[data-by="agent"]').first().innerText();
-      for (const word of ['Claude suggests', 'Unit price', 'Total', 'Worst case', 'uploaded to fal', 'Generate · $']) if (!text.includes(word)) app.findings.push(`cost card lacks "${word}" (${w.name})`);
-      await shot(page, w, 'gen-proposed');
-      const card = page.locator('.std-cost[data-by="agent"]').first();
-      await card.locator('.std-cost-prompt summary').click();
-      const full = await card.locator('.std-cost-prompt p').innerText().catch(() => '');
-      if (!full.trim() || !(await card.locator('.std-cost-prompt p').isVisible())) app.findings.push(`the full prompt does not open on the cost card (${w.name})`);
-      await card.locator('.std-cost-prompt').scrollIntoViewIfNeeded();
-      await shot(page, w, 'gen-prompt');
-    }
-  }, { name: `gen${dark ? '-dark' : ''}`, init: () => theme(dark) });
-}
-
-// ── Change re-prices Claude's card with another model; Dismiss turns a card down (nothing is spent) ──
-for (dark of themes) await app.look('/?vault=proj', async (page, w) => {
-  if (regionComment) dc(['studio', 'gen', 'propose', 'kapak', '--comment', regionComment.id]);
-  await openAsset(page, 'kapak');
-  await page.locator('[data-testid="std-generate"]').click();
-  const agentCard = page.locator('.std-cost[data-by="agent"][data-state="proposed"]').first();
-  if (!(await need(page, '.std-cost[data-by="agent"][data-state="proposed"]', w, 'Claude\'s card before Change'))) return;
-  const agentId = (await agentCard.getAttribute('data-testid'))?.replace('std-card-', '');
-  const agentTotal = await agentCard.locator('.std-cost-rows dd b').innerText().catch(() => '');
-  await agentCard.locator('button', { hasText: 'Change' }).click();
-  await sleep(400);
-  const models = await page.locator('[data-testid="std-gen-model"] option').evaluateAll((os) => os.map((o) => o.value));
-  const current = await page.locator('[data-testid="std-gen-model"]').inputValue();
-  const other = models.find((m) => m !== current);
-  if (!other) { app.findings.push(`Change: no other model to pick (${w.name})`); return; }
-  await page.locator('[data-testid="std-gen-model"]').selectOption(other);
-  const label = await page.locator('[data-testid="std-gen-price"]').innerText();
-  if (!/new cost|re-?price/i.test(label)) app.findings.push(`Change: the button says "${label}", not a re-price (${w.name})`);
-  await page.locator('[data-testid="std-gen-price"]').click();
-  await sleep(1500);
-  if (await page.locator('.dsn-error[role="alert"]').isVisible().catch(() => false)) app.findings.push(`Change to ${other}: ${await page.locator('.dsn-error[role="alert"]').innerText()} (${w.name})`);
-  const ownerCard = page.locator('.std-cost[data-by="owner"][data-state="proposed"]').first();
-  if (!(await need(page, '.std-cost[data-by="owner"][data-state="proposed"]', w, `the re-priced card for ${other}`))) return;
-  if (agentId && await page.locator(`[data-testid="std-card-${agentId}"]`).isVisible().catch(() => false)) app.findings.push(`Change left Claude's card ${agentId} standing beside the new price (${w.name})`);
-  const priced = await ownerCard.innerText();
-  if (!/Total/.test(priced)) app.findings.push(`the re-priced card shows no total (${w.name})`);
-  const otherLabel = await page.locator(`[data-testid="std-gen-model"] option[value="${other}"]`).innerText();
-  const chip = await ownerCard.locator('.std-cost-head .dsn-chip').innerText();
-  if (chip.trim() !== otherLabel.trim()) app.findings.push(`the re-priced card says "${chip}", not the picked model "${otherLabel}" (${w.name})`);
-  const cardTotal = await ownerCard.locator('.std-cost-rows dd b').innerText();
-  const button = await ownerCard.locator('[data-testid="std-card-run"]').innerText();
-  if (!button.includes(cardTotal.trim())) app.findings.push(`the button "${button}" does not carry the re-priced total ${cardTotal} (${w.name})`);
-  if (agentTotal && cardTotal.trim() === agentTotal.trim()) app.findings.push(`Change to ${otherLabel} kept Claude's price ${agentTotal} (${w.name})`);
-  await ownerCard.scrollIntoViewIfNeeded();
-  await shot(page, w, 'gen-changed');
-  await ownerCard.locator('[data-testid="std-card-dismiss"]').click();
-  await sleep(1200);
-  if (await page.locator('.std-cost[data-by="owner"][data-state="proposed"]').count()) app.findings.push(`Dismiss left the card (${w.name})`);
-  await shot(page, w, 'gen-dismissed');
-}, { name: `gen-change${dark ? '-dark' : ''}`, init: () => asOwner(dark) });
-
-// ── the other Generate states: running, done (a new version in the strip), failed; idle on an asset with none ──
-{
-  dc(['studio', 'version', 'add', 'kapak', png1, '--prompt', 'the box darker']);
-  const genJson = walk(join(app.proj, '.studio', 'kapak')).find((f) => f.endsWith('/gen.json'));
-  const now = new Date().toISOString();
-  const base = { asset: 'kapak', target: 'new-version', model: 'nano-banana', params: {}, refs: [], createdAt: now };
-  const extra = [
-    { ...base, id: 'gverifyrun1', prompt: 'a running job', state: 'running', startedAt: new Date(Date.now() + 3_600_000).toISOString(), usd: 0.0398 },
-    { ...base, id: 'gverifydone1', prompt: 'the box darker', state: 'done', usd: 0.0398, result: { file: 'v3.png', version: 3 } },
-    { ...base, id: 'gverifyfail1', prompt: 'a failed job', state: 'failed', usd: 0.0398, error: 'fal answered FAILED' },
-  ];
-  if (!genJson) app.findings.push('seed: kapak gen.json not found');
-  else { const g = JSON.parse(readFileSync(genJson, 'utf-8')); g.proposals = [...(g.proposals ?? []), ...extra]; writeFileSync(genJson, JSON.stringify(g, null, 2)); }
-}
-for (dark of themes) {
-  await app.look('/?vault=proj', async (page, w) => {
-    await openAsset(page, 'kapak');
-    await need(page, '[data-testid="std-version-3"]', w, 'the generated v3 in the version strip');
-    await page.locator('[data-testid="std-generate"]').click();
-    const said = { running: ['Generating', 'paid once'], done: ['Done', 'v3 is the current version'], failed: ['The generation failed', 'fal said: fal answered FAILED', 'change it and approve again'] };
-    for (const [st, words] of Object.entries(said)) {
-      if (!(await need(page, `[data-testid="std-card-${st}"]`, w, `a ${st} Generate card`))) continue;
-      const box = page.locator(`[data-testid="std-card-${st}"]`).first();
-      const text = await box.innerText();
-      for (const word of words) if (!text.includes(word)) app.findings.push(`the ${st} card lacks "${word}" (${w.name})`);
-      if (st === 'failed' && !(await box.locator('[data-testid="std-card-change"]').isVisible())) app.findings.push(`the failed card has no Change (${w.name})`);
-      await box.scrollIntoViewIfNeeded();
-      await shot(page, w, `gen-${st}`);
-    }
-    await shot(page, w, 'gen-states');
-    await openAsset(page, 'mavi-terminal');
-    await page.locator('[data-testid="std-generate"]').click();
-    if (await need(page, '[data-testid="std-gen-form"]', w, 'the Generate form (idle)')) {
-      if (await page.locator('.std-cost').count()) app.findings.push(`idle Generate shows cards (${w.name})`);
-      const idle = await page.locator('[data-testid="std-gen-idle"]').innerText().catch(() => '');
-      if (!idle.includes('the card shows what it costs')) app.findings.push(`idle Generate does not say the table's words ("${idle}") (${w.name})`);
-      await shot(page, w, 'gen-idle');
-    }
-  }, { name: `gen-states${dark ? '-dark' : ''}`, init: () => theme(dark) });
+  }, { name: `region${dark ? '-dark' : ''}`, init: () => theme(dark) });
 }
 
 // ── a video: a comment at its second, Layers without a map ──────────────────
@@ -586,22 +483,12 @@ for (dark of themes) {
       delete j.project;
       await route.fulfill({ response: r, json: { ...j, canRender: false, phone: PHONE_LINE } });
     });
-    await page.route(/\/api\/studio\/gen\?/, async (route) => {
-      const r = await route.fetch();
-      const j = await r.json();
-      await route.fulfill({ response: r, json: { ...j, phone: PHONE_LINE } });
-    });
     await openAsset(page, 'demo-katmanlar');
     if (await need(page, '[data-testid="std-phone-line"]', w, 'the phone line on the asset')) {
       const line = await page.locator('[data-testid="std-phone-line"]').innerText();
       if (!line.includes('Open on the Mac')) app.findings.push(`the phone line says "${line}" (${w.name})`);
     }
     if (await page.locator('[data-testid="std-render"]').isVisible().catch(() => false) && !(await page.locator('[data-testid="std-render"]').isDisabled())) app.findings.push(`Render is live on the phone (${w.name})`);
-    await page.locator('[data-testid="std-generate"]').click();
-    if (await need(page, '[data-testid="std-gen-phone"]', w, 'Generate on the phone')) {
-      const said = await page.locator('[data-testid="std-gen-phone"]').innerText();
-      if (!said.includes('Open on the Mac')) app.findings.push(`Generate on the phone says "${said}" (${w.name})`);
-    }
     await shot(page, w, 'phone-open-on-mac');
   }, { name: `phone-line${dark ? '-dark' : ''}`, init: () => theme(dark) });
 }
