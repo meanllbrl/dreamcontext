@@ -70,14 +70,17 @@ export function requireSystem(root: string): string {
 
 /**
  * Give a board a design role (Claude wiring the owner's existing boards into the system). `system`
- * is refused when another board already is one; `flow` takes its theme from the system when there
+ * is refused when another board already is one in writing (an inferred one is replaced); `flow` takes its theme from the system when there
  * is one. Both mark the board a design board. Under the vault lock.
  */
 export async function setBoardRole(root: string, slug: string, role: 'system' | 'flow'): Promise<{ changed: boolean; themeFrom: string | null }> {
   return withDesignVaultLock(root, async () => {
-    const other = systemBoards(root).find((b) => b.slug !== slug);
-    if (role === 'system' && other) throw new DesignError('second-system', `this project already has a design system: '${other.name}' (${other.slug}). One project has one system; make '${slug}' a flow (\`dreamcontext design role ${slug} flow\`) or move its parts into ${other.slug}`);
-    const system = role === 'flow' ? (other?.slug ?? null) : null;
+    const others = systemBoards(root).filter((b) => b.slug !== slug);
+    // Only a WRITTEN system refuses a second one: an inferred system is a guess (the board most
+    // named by `theme-from`), and the role given here in writing replaces it.
+    const written = others.find((b) => !b.roleInferred);
+    if (role === 'system' && written) throw new DesignError('second-system', `this project already has a design system: '${written.name}' (${written.slug}). One project has one system; make '${slug}' a flow (\`dreamcontext design role ${slug} flow\`) or move its parts into ${written.slug}`);
+    const system = role === 'flow' ? ((written ?? others[0])?.slug ?? null) : null;
     const library = system ? loadLibrary(root, system) : null;
     let themeFrom: string | null = null;
     const res = await mutateWhiteboard(root, slug, (board) => {

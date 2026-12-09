@@ -267,8 +267,10 @@ export function whiteboardSlugs(root: string): string[] {
 export function listWhiteboards(root: string): WhiteboardSummary[] {
   const out: WhiteboardSummary[] = [];
   const seen = new Set<string>();
-  // Each board's frontmatter `theme-from`, for the design-role inference below.
+  // Each board's frontmatter `theme-from`, for the design-role inference below; `themeSources`
+  // also holds an older board's theme source CARD (the system's theme home, see the inference).
   const themeRefs = new Map<string, string>();
+  const themeSources = new Map<string, string>();
   for (const { slug, file } of boardFiles(root)) {
     // Gone between the readdir and here (a delete racing the list): skipped, never a 500.
     let st;
@@ -284,6 +286,8 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
       out.push({ slug, ...cached.summary, updatedAt, ...mark });
       if (cached.themeFromSlug) themeRefs.set(slug, cached.themeFromSlug);
+      const src = cached.themeFromSlug ?? cached.themeFrom?.slug;
+      if (src) themeSources.set(slug, src);
       continue;
     }
     let summary: BoardSummaryBody;
@@ -317,8 +321,10 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}), ...(themeFromSlug ? { themeFromSlug } : {}) });
     out.push({ slug, ...summary, updatedAt, ...mark });
     if (themeFromSlug) themeRefs.set(slug, themeFromSlug);
+    const src = themeFromSlug ?? themeFrom?.slug;
+    if (src) themeSources.set(slug, src);
   }
-  inferDesignRoles(out, themeRefs);
+  inferDesignRoles(out, themeRefs, themeSources);
   // A deleted board's row leaves the cache with it: a board made again under the same slug is
   // read fresh, and the cache never outgrows the boards that exist (this root's, at least).
   const prefix = whiteboardsDir(root) + sep;
@@ -351,12 +357,17 @@ const SYSTEM_NAME = /(^|-)(system|sistem|design-system|tasarim-sistemi|component
  * - a flow, otherwise.
  * An explicit role always wins; an `archive-of` board is already `archive`. Rows are replaced, the
  * cache's rows are never mutated. Read-only: `design repair` writes the result down.
+ *
+ * The board the system takes its themes from (`sources`: frontmatter `theme-from` or an older
+ * board's source card) is the system's theme home: a tokens board beside a parts board, as in
+ * dreamcontext's own brain (pwa-00-tokens beside pwa-01-components). It gets no role, so it is
+ * never an empty flow; the system draws its themes from it.
  */
-export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyMap<string, string>): void {
+export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyMap<string, string>, sources: ReadonlyMap<string, string> = themeRefs): void {
   const bare = rows.filter((r) => r.kind === 'design' && !r.role && !r.corrupt);
   if (bare.length === 0) return;
-  let system: string | null = null;
-  if (!rows.some((r) => r.role === 'system')) {
+  let system: string | null = rows.find((r) => r.role === 'system')?.slug ?? null;
+  if (!system) {
     const bareSlugs = new Set(bare.map((r) => r.slug));
     const votes = new Map<string, number>();
     for (const [from, to] of themeRefs) {
@@ -365,9 +376,11 @@ export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyM
     const ranked = [...votes].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     system = ranked[0]?.[0] ?? bare.find((r) => SYSTEM_NAME.test(r.slug))?.slug ?? null;
   }
+  const home = system ? sources.get(system) : undefined;
+  const themeHome = home !== system ? home : undefined; // a board naming itself is no theme home
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    if (r.kind !== 'design' || r.role || r.corrupt) continue;
+    if (r.kind !== 'design' || r.role || r.corrupt || r.slug === themeHome) continue;
     rows[i] = { ...r, role: r.slug === system ? 'system' : 'flow', roleInferred: true };
   }
 }
