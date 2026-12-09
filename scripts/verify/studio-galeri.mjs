@@ -87,6 +87,14 @@ for (dark of [false, true]) {
     if (w.name === 'desktop') {
       for (const id of ['dsn-overview', 'dsn-waiting', 'dsn-screens', 'dsn-images', 'dsn-videos', 'dsn-parts']) await need(pg, `[data-testid="${id}"]`, w, `tree row ${id}`);
       if (await pg.locator('[data-testid^="dsn-screen-"]').count()) app.findings.push('tree still lists screen rows');
+      // Seni bekleyen filters once; the next tree row opens the Library clean (review r1).
+      await pg.locator('[data-testid="dsn-waiting"]').click();
+      await sleep(1500);
+      if (!(await pg.locator('[data-testid="std-filter-waiting"][aria-pressed="true"]').count())) app.findings.push('Seni bekleyen did not open the Library filtered');
+      await pg.locator('[data-testid="dsn-library"]').click();
+      await sleep(1500);
+      const all = await pg.locator('.std-tile').count();
+      if (all !== 4) app.findings.push(`after Seni bekleyen, All shows ${all} tiles, expected 4 (the filter stuck)`);
       await pg.locator('[data-testid="dsn-screens"]').click();
     } else {
       await pg.locator('[data-testid="dsn-picker"]').selectOption('library:screen');

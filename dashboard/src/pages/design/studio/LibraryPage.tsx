@@ -11,7 +11,7 @@ import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { fmt, type DesignView, type LibraryFilter } from '../designModel';
 import { useLibrary, type LibraryItem, type ViewButton, type ViewCopy } from './studioApi';
 import { StudioAsk, type AskIntent } from './StudioAsk';
-import { GalleryTile, areaName, openItem, useDesignStateData, type LibraryPreset } from './Gallery';
+import { GalleryTile, areaName, isNewVersion, openItem, useDesignStateData, waitingItems, type LibraryPreset } from './Gallery';
 
 type DateFilter = 'any' | 'today' | 'week' | 'month';
 const DAY = 86_400_000;
@@ -53,16 +53,22 @@ export function StateBlock({ copy, onAction, disabled, testId }: { copy: ViewCop
   );
 }
 
-export function LibraryPage({ filter, go, preset }: { filter: LibraryFilter; go: (v: DesignView) => void; preset?: LibraryPreset | null }) {
+/**
+ * `preset` is read once, when the page mounts: the parent remounts the Library (its key) on every
+ * navigation from outside, so an old search or "Seni bekleyen" never sticks. `onKind` switches the
+ * kind chip in place, keeping the filters he set here.
+ */
+export function LibraryPage({ filter, go, preset, onKind }: { filter: LibraryFilter; go: (v: DesignView) => void; preset?: LibraryPreset | null; onKind?: (f: LibraryFilter) => void }) {
   const { t } = useI18n();
   const { vault } = useVault();
   const state = useDesignStateData();
   const [q, setQ] = useState(preset?.q ?? '');
   const [query, setQuery] = useState(preset?.q ?? '');
-  const [openOnly, setOpenOnly] = useState(!!preset?.open);
+  const [openOnly, setOpenOnly] = useState(false);
+  const [fresh, setFresh] = useState(false);
+  const [waiting, setWaiting] = useState(!!preset?.waiting);
   const [date, setDate] = useState<DateFilter>('any');
   const [area, setArea] = useState('');
-  useEffect(() => { if (preset) { setQ(preset.q ?? ''); setQuery(preset.q ?? ''); setOpenOnly(!!preset.open); } }, [preset]);
   const [asking, setAsking] = useState<AskIntent | null>(null);
   // Search as he types, read once he pauses.
   useEffect(() => { const id = window.setTimeout(() => setQuery(q.trim()), 220); return () => window.clearTimeout(id); }, [q]);
@@ -77,12 +83,16 @@ export function LibraryPage({ filter, go, preset }: { filter: LibraryFilter; go:
   const open = (it: LibraryItem) => openItem(it, go);
   // The owner's filters on what the server found: open comment, date, area. Applied here, so the
   // kind counts stay the server's.
-  const now = Date.now();
-  const groups = useMemo(() => (data?.groups ?? []).map((g) => ({
-    ...g,
-    items: g.items.filter((it) => (!openOnly || it.openComments > 0) && inDate(it.when, date, now) && (!area || it.screen?.flow === area)),
-  })).filter((g) => g.items.length > 0), [data, openOnly, date, area, now]);
-  const filtering = openOnly || date !== 'any' || !!area;
+  const groups = useMemo(() => {
+    const now = Date.now();
+    const waits = new Set(waitingItems((data?.groups ?? []).flatMap((g) => g.items)));
+    return (data?.groups ?? []).map((g) => ({
+      ...g,
+      items: g.items.filter((it) => (!waiting || waits.has(it)) && (!openOnly || it.openComments > 0) && (!fresh || isNewVersion(it))
+        && inDate(it.when, date, now) && (!area || it.screen?.flow === area)),
+    })).filter((g) => g.items.length > 0);
+  }, [data, waiting, openOnly, fresh, date, area]);
+  const filtering = waiting || openOnly || fresh || date !== 'any' || !!area;
   return (
     <div className="std-lib" data-testid="std-library">
       <div className="std-lib-top">
@@ -94,7 +104,7 @@ export function LibraryPage({ filter, go, preset }: { filter: LibraryFilter; go:
         </label>
         <div className="dsn-seg" role="tablist" aria-label={t('std.kind')}>
           {FILTERS.map((f) => (
-            <button key={f} type="button" role="tab" className="dsn-seg-btn" aria-selected={filter === f} onClick={() => go({ kind: 'library', filter: f })} data-testid={`std-chip-${f}`}>
+            <button key={f} type="button" role="tab" className="dsn-seg-btn" aria-selected={filter === f} onClick={() => (onKind ? onKind(f) : go({ kind: 'library', filter: f }))} data-testid={`std-chip-${f}`}>
               {t(`std.filter.${f}`)}{data ? <span className="dsn-seg-n"> {data.counts[f]}</span> : null}
             </button>
           ))}
@@ -106,7 +116,9 @@ export function LibraryPage({ filter, go, preset }: { filter: LibraryFilter; go:
         </div>}
       </div>
       <div className="std-filters" data-testid="std-filters">
+        <button type="button" className="dsn-chip dsn-chip--btn" aria-pressed={waiting} data-on={waiting ? '' : undefined} onClick={() => setWaiting(!waiting)} data-testid="std-filter-waiting">{t('std.waiting')}</button>
         <button type="button" className="dsn-chip dsn-chip--btn" aria-pressed={openOnly} data-on={openOnly ? '' : undefined} onClick={() => setOpenOnly(!openOnly)} data-testid="std-filter-open">{t('std.f.open')}</button>
+        <button type="button" className="dsn-chip dsn-chip--btn" aria-pressed={fresh} data-on={fresh ? '' : undefined} onClick={() => setFresh(!fresh)} data-testid="std-filter-fresh">{t('std.f.fresh')}</button>
         <select className="dsn-picker std-filter-select" value={date} onChange={(e) => setDate(e.target.value as DateFilter)} aria-label={t('std.f.date')} data-testid="std-filter-date">
           {(['any', 'today', 'week', 'month'] as const).map((d) => <option key={d} value={d}>{t(`std.f.date.${d}`)}</option>)}
         </select>
@@ -116,7 +128,7 @@ export function LibraryPage({ filter, go, preset }: { filter: LibraryFilter; go:
             {state.flows.map((f) => <option key={f.slug} value={f.slug}>{areaName(f.title)}</option>)}
           </select>
         )}
-        {filtering && <button type="button" className="dsn-link" onClick={() => { setOpenOnly(false); setDate('any'); setArea(''); }}>{t('std.f.clear')}</button>}
+        {filtering && <button type="button" className="dsn-link" onClick={() => { setWaiting(false); setOpenOnly(false); setFresh(false); setDate('any'); setArea(''); }}>{t('std.f.clear')}</button>}
       </div>
       {asking && !data?.phone && <StudioAsk key={`${asking}:${askKind ?? ''}`} intent={asking} kind={askKind} onClose={() => setAsking(null)} />}
       {!data ? (lib.isError ? <p className="dsn-error" role="alert">{(lib.error as Error).message}</p> : <LoadingSkeleton shape="list" label={t('studio.loading')} />)

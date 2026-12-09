@@ -132,7 +132,8 @@ export function waitingItems(items: LibraryItem[]): LibraryItem[] {
   return items.filter((i) => i.openComments > 0 || isNewVersion(i, seen)).sort((a, b) => b.openComments - a.openComments || Date.parse(b.when) - Date.parse(a.when));
 }
 
-export type LibraryPreset = { q?: string; open?: boolean; n: number };
+/** How the Library opens, once: a search, or only what waits on the owner. */
+export type LibraryPreset = { q?: string; waiting?: boolean; n: number };
 
 /** The Home (replaces the Overview): search, kind chips, Seni bekleyen, Alanlar, Bugün / Dün. */
 export function HomePage({ state, go, onSearch, onWaiting }: { state: DesignStateDto; go: (v: DesignView) => void; onSearch: (q: string) => void; onWaiting: () => void }) {

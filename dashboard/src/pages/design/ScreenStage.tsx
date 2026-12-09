@@ -53,6 +53,9 @@ function MoonGlyph() {
   return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z" /></svg>;
 }
 
+/** Keys belong to a text field (one function, so the chrome's key listener is bound once). */
+const typingIn = (el: EventTarget | null): boolean => { const n = el as HTMLElement | null; return !!n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable); };
+
 export interface StageProps {
   state: DesignStateDto;
   flow: string;
@@ -97,7 +100,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const [stageRef, box] = useBox<HTMLDivElement>();
   // Full screen: the button or F on any size (the same chrome the image and video viewers use), and a
   // phone's prototype always. The comments column and the bottom bar fold the same way, remembered here.
-  const chrome = useViewerChrome(isActive, (el) => { const n = el as HTMLElement | null; return !!n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable); });
+  const chrome = useViewerChrome(isActive, typingIn);
   const full = (narrow && mode === 'proto') || chrome.full;
 
   // A new screen: the size it was picked at stays (owner, comment #9), the draft goes.

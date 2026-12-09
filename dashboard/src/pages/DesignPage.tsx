@@ -24,7 +24,7 @@ import { ScreenStage, useBox } from './design/ScreenStage';
 import { useDesignState, useSpecimen, useThemes } from './design/useDesign';
 import {
   NARROW_PX, OVERVIEW, componentTree, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
-  type DesignStateDto, type DesignView, type StateMaster,
+  type DesignStateDto, type DesignView, type LibraryFilter, type StateMaster,
 } from './design/designModel';
 import { LibraryPage } from './design/studio/LibraryPage';
 import { HomePage, areaName, type LibraryPreset } from './design/studio/Gallery';
@@ -46,8 +46,15 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   const [pageRef, pageBox] = useBox<HTMLDivElement>();
   const narrow = phone || (pageBox.w > 0 && pageBox.w < NARROW_PX);
   const [view, setView] = useState<DesignView>(() => parseViewId(focus?.id));
-  useFocusTarget(focus, (id) => setView(parseViewId(id)));
-  const go = useCallback((v: DesignView) => setView(v), []);
+  // The Home's search and the tree's "Seni bekleyen" open the Library with these set.
+  const [preset, setPreset] = useState<LibraryPreset | null>(null);
+  useFocusTarget(focus, (id) => { setPreset(null); setLibKey((k) => k + 1); setView(parseViewId(id)); });
+  // A Library preset (Home's search, "Seni bekleyen") belongs to the one navigation that set it:
+  // any other move drops it, so the Library never reopens filtered by an old intent.
+  // Every navigation from outside the Library remounts it (libKey), so its filters start clean.
+  const [libKey, setLibKey] = useState(0);
+  const go = useCallback((v: DesignView) => { setPreset(null); setLibKey((k) => k + 1); setView(v); }, []);
+  const onKind = useCallback((filter: LibraryFilter) => setView({ kind: 'library', filter }), []);
   const design = useDesignState();
   const state = design.data;
   const [commenting, setCommenting] = useState(false);
@@ -55,9 +62,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const assetTitle = useAssetTitle(view.kind === 'asset' ? view.slug : null);
-  // The Home's search and the tree's "Seni bekleyen" open the Library with these set.
-  const [preset, setPreset] = useState<LibraryPreset | null>(null);
-  const openLibrary = useCallback((p: Omit<LibraryPreset, 'n'>) => { setPreset((cur) => ({ ...p, n: (cur?.n ?? 0) + 1 })); setView({ kind: 'library', filter: 'all' }); }, []);
+  const openLibrary = useCallback((p: Omit<LibraryPreset, 'n'>) => { setPreset((cur) => ({ ...p, n: (cur?.n ?? 0) + 1 })); setLibKey((k) => k + 1); setView({ kind: 'library', filter: 'all' }); }, []);
 
   useEffect(() => { if (view.kind !== 'proto' && view.kind !== 'screen') setCommenting(false); }, [view.kind]);
   useEffect(() => {
@@ -86,7 +91,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
     <DesignTree
       state={state} view={view} go={go} query={chrome.sidebarQuery ?? ''}
       slot={treeSlot} footSlot={inSidebar && isActive ? (slots.boardsFoot ?? null) : null}
-      nf={nf} onWaiting={() => openLibrary({ open: true })}
+      nf={nf} onWaiting={() => openLibrary({ waiting: true })}
     />
   );
 
@@ -103,7 +108,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
       {tree}
       <div className="dsn-card">
         <header className="dsn-head">
-          {(!inSidebar || narrow) && <ViewPicker state={state} view={view} go={go} assetTitle={assetTitle} onWaiting={() => openLibrary({ open: true })} />}
+          {(!inSidebar || narrow) && <ViewPicker state={state} view={view} go={go} assetTitle={assetTitle} onWaiting={() => openLibrary({ waiting: true })} />}
           <nav className="dsn-crumbs" aria-label={t('studio.whereYouAre')}>
             {crumbs.map((c, i) => (
               <span key={i} className="dsn-crumb" data-last={i === crumbs.length - 1 ? '' : undefined}>
@@ -131,7 +136,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
       case 'overview': return view.tab === 'components'
         ? <div className="dsn-overview"><ComponentsGrid state={s} go={go} /></div>
         : view.tab === 'screens' ? <LibraryPage filter="screen" go={go} />
-        : <HomePage state={s} go={go} onSearch={(q) => openLibrary({ q })} onWaiting={() => openLibrary({ open: true })} />;
+        : <HomePage state={s} go={go} onSearch={(q) => openLibrary({ q })} onWaiting={() => openLibrary({ waiting: true })} />;
       case 'flow': return <FlowCanvas key={view.flow} slug={view.flow} go={go} state={s} />;
       case 'archive': return <FlowCanvas key={view.slug} slug={view.slug} go={go} state={s} />;
       case 'screen':
@@ -142,7 +147,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
         );
       case 'component': return <ComponentPage state={s} name={view.name} go={go} />;
       case 'theme': return <ThemePage state={s} />;
-      case 'library': return <LibraryPage filter={view.filter} go={go} preset={preset} />;
+      case 'library': return <LibraryPage key={libKey} filter={view.filter} go={go} preset={preset} onKind={onKind} />;
       case 'asset': return <AssetPage slug={view.slug} go={go} barSlot={bar} narrow={narrow} />;
     }
   }
