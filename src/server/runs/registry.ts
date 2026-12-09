@@ -47,7 +47,7 @@ export interface RunPty {
   kill(signal?: string): void;
 }
 
-export interface SpawnRequest { command: string; cwd: string; env: Record<string, string> }
+export interface SpawnRequest { command: string; cwd: string; env: Record<string, string | undefined> }
 export type RunSpawner = (req: SpawnRequest) => RunPty;
 
 export interface Run {
@@ -107,6 +107,9 @@ interface Deps {
   resolveCwd: (projectRoot: string, rel: string) => string | null;
   delivery: RunDelivery | null;
   trackChild: (kill: () => void) => () => void;
+  /** The account env of the session that posted the card (`CLAUDE_CONFIG_DIR`, or its removal for
+   *  account #0): a `claude` the card runs is that session's account, never the server's. */
+  sessionEnv?: (sessionId: string) => Record<string, string | undefined> | null;
   now: () => number;
   capMs: number;
 }
@@ -177,7 +180,7 @@ export function startRun(
       command: spec.command,
       cwd,
       // The owner's own tap (lib/run-budget.ts ownerRunCard): `builder heavy` never refuses it on the run limits.
-      env: { [RELAYED_PTY_ENV]: '1', [OWNER_RUN_ENV]: '1' },
+      env: { ...(deps.sessionEnv?.(sessionId) ?? {}), [RELAYED_PTY_ENV]: '1', [OWNER_RUN_ENV]: '1' },
     });
   } catch {
     return { refused: 'spawn_failed' };
