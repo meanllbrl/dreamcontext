@@ -136,7 +136,11 @@ export function OwnerCardSlot({ item: queued, title, paused, place = 'tail', car
   };
   // Never silent: a job no stage on screen can show (its card was closed or retired, or no stage
   // is mounted here) says so on the card.
-  const showJob = () => setNote(openJobRow(`c:${item.sessionId}`) ? null : t('ownerCard.cantOpen'));
+  const showJob = () => {
+    const cant = t('ownerCard.cantOpen');
+    if (!openJobRow(`c:${item.sessionId}`)) setNote(cant);
+    else setNote((n) => (n === cant ? null : n));
+  };
 
   let body: ReactNode;
   if (state?.gone) {
