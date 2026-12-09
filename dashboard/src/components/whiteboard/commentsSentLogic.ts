@@ -43,3 +43,8 @@ export function readSent(board: string): SentRecord {
 export function keepSent(board: string, rec: SentRecord): void {
   try { globalThis.sessionStorage?.setItem(KEY(board), JSON.stringify(rec)); } catch { /* private mode: lasts this page */ }
 }
+
+/** A held record is one board's: for another board (the panel moved flows mid-send) the kept record is read. */
+export function recordFor(held: { board: string; rec: SentRecord }, board: string): SentRecord {
+  return held.board === board ? held.rec : readSent(board);
+}

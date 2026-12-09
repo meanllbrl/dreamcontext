@@ -11,7 +11,7 @@ import type { BoardComment } from '../../../hooks/useBoardComments';
 import { sendFromPageAwait } from '../../../lib/superPageBridge';
 import { handOff } from '../../../components/apps/askAgent';
 import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
-import { commentSig, readSent, keepSent, unsentComments, withSent, type SentRecord } from '../../../components/whiteboard/commentsSentLogic';
+import { commentSig, readSent, recordFor, keepSent, unsentComments, withSent, type SentRecord } from '../../../components/whiteboard/commentsSentLogic';
 import { fmt } from '../designModel';
 
 /** The one comment icon of every Studio page (neutral, the text colour). */
@@ -47,7 +47,7 @@ export function useSendComments(board: string, label: string, extra = '', fallba
   const held = useRef<{ board: string; rec: SentRecord }>({ board, rec: readSent(board) });
   if (held.current.board !== board) held.current = { board, rec: readSent(board) };
   const rec = held.current.rec;
-  const mark = (cs: readonly BoardComment[]) => { held.current = { board, rec: withSent(held.current.rec, cs) }; keepSent(board, held.current.rec); bump((n) => n + 1); };
+  const mark = (cs: readonly BoardComment[]) => { const next = withSent(recordFor(held.current, board), cs); keepSent(board, next); held.current = { board, rec: next }; bump((n) => n + 1); };
   const send = async (comments: readonly BoardComment[]) => {
     if (busy.current) return;
     const todo = unsentComments(comments, held.current.rec);

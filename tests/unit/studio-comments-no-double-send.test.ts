@@ -4,7 +4,7 @@
  * Fictional names throughout.
  */
 import { describe, it, expect } from 'vitest';
-import { commentSig, unsentComments, withSent } from '../../dashboard/src/components/whiteboard/commentsSentLogic.js';
+import { commentSig, keepSent, recordFor, unsentComments, withSent } from '../../dashboard/src/components/whiteboard/commentsSentLogic.js';
 import type { BoardComment } from '../../dashboard/src/components/whiteboard/commentsLogic.js';
 import { sendFromPageAwait, SUPER_PAGE_SEND_EVENT } from '../../dashboard/src/lib/superPageBridge.js';
 
@@ -33,6 +33,21 @@ describe('sent record', () => {
     expect(unsentComments([c('caaaaaa1', 'başka söz')], rec)).toHaveLength(1);
     const again = c('caaaaaa1', a.text, [{ id: 'r2', at: 'x', text: 'bir de şuna bak', by: 'owner', author: 'Ayla' }]);
     expect(unsentComments([again], rec)).toHaveLength(1);
+  });
+});
+
+describe('a sent mark lands on the board it was sent from', () => {
+  it('moving to another board mid-send does not overwrite the first board\'s record', () => {
+    const store = new Map<string, string>();
+    (globalThis as { sessionStorage?: unknown }).sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+    const a = c('caaaaaa1');
+    keepSent('flow-a', withSent({}, [a]));
+    // the panel now holds board B's record, while a send that began on A settles
+    const held = { board: 'flow-b', rec: {} };
+    const next = withSent(recordFor(held, 'flow-a'), [c('caaaaaa2')]);
+    expect(Object.keys(next).sort()).toEqual(['caaaaaa1', 'caaaaaa2']);
+    expect(unsentComments([a], next)).toHaveLength(0);
+    delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
   });
 });
 
