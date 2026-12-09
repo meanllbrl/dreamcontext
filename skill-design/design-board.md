@@ -116,8 +116,14 @@ A project has ONE design system board and one board per flow; the Design tab sho
 `design` verbs here, never `whiteboard design`, for these boards. Start with `design status`.
 - No system yet: `design system init`. A new flow: `design flow create "<name>"` (it takes the
   system's theme; a flow has no theme of its own). An existing board: `design role <board> system|flow`.
+- **One design = one folder**: Studio Home shows a folder of flows as ONE design, its flows as
+  sections inside it (a sub-folder labels its sections). Keep every flow of a design in its folder.
+- **A plan mockup is never a flow**: draw it with `whiteboard design init <board> --theme-from
+  <system>` and NO role, outside the design's folder; never `design role <board> flow` (that puts
+  it on the owner's Home as a design).
 - **A design board is a design by its type** (`kind: design`): one without `design-role` (a copy,
-  a move, a sync) still reads as a flow, or as the system when the flows' `theme-from` names it.
+  a move, a sync) still reads as a flow when it sits in the folder its system (or a written flow)
+  sits in, or as the system when the flows' `theme-from` names it; elsewhere it is no flow.
   `design repair` (`--dry`) writes those roles down; it only adds the key, never deletes.
 - **Reusable parts live in the system**: `design master <name> --file part.html --level
   atom|molecule|organism`, then `design folder <name> "<Flow>"` (folder = the flow it came from,

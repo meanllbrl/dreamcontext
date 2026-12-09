@@ -7,7 +7,8 @@ import { designsOf, type StateFlow } from '../../src/lib/whiteboards/design-stat
 import { familyOf, suggestFolder } from '../../src/lib/studio/family.js';
 import { coverJpeg } from '../../src/lib/whiteboards/design-covers.js';
 import { initSystem, createFlow } from '../../src/lib/whiteboards/design-roles.js';
-import { upsertMaster } from '../../src/lib/whiteboards/design-ops.js';
+import { upsertMaster, placeUses } from '../../src/lib/whiteboards/design-ops.js';
+import { designWithLibraries } from '../../src/lib/whiteboards/design-libraries.js';
 import { designState } from '../../src/lib/whiteboards/design-state.js';
 import { mutateWhiteboard } from '../../src/lib/whiteboards/store.js';
 import { coverUrl, designsOf as clientDesigns, parseViewId, viewId, type DesignStateDto } from '../../dashboard/src/pages/design/designModel.js';
@@ -84,6 +85,15 @@ describe('a new asset is filed with its family', () => {
     expect(suggestFolder('Gerçek hoca UGC: Ayşe', existing)).toBe('Gerçek hoca UGC');
     expect(suggestFolder('Koçluk reeli KOC2', existing)).toBe('Koçluk');
   });
+  it('a new number of a series joins the folder the series shares (Tilki: "Reklam videoları")', () => {
+    const shared = [
+      { title: 'Reklam PR1: "A"', folders: ['Reklam videoları'] },
+      { title: 'Reklam PR12 · BA kurgusu: "B"', folders: ['Reklam videoları'] },
+      { title: 'Reklam PA2-R: "C"', folders: ['Reklam videoları'] },
+    ];
+    expect(suggestFolder('Reklam PR13: "Yeni"', shared)).toBe('Reklam videoları');
+    expect(suggestFolder('Reklam PA4 · VP kurgusu: "Yeni"', shared)).toBe('Reklam videoları');
+  });
   it('a new family gets its own folder; PR13 never joins PR1; no family stays unfiled', () => {
     expect(suggestFolder('Reklam PR13 · BA kurgusu: "Yeni"', existing)).toBe('Reklam PR13');
     expect(suggestFolder('Sprint 3 duyuru reeli', existing)).toBeNull();
@@ -106,6 +116,7 @@ describe('screen covers are drawn once and kept by content', () => {
     await initSystem(root, { preset: 'starter' });
     const { slug } = await createFlow(root, 'Chat');
     await mutateWhiteboard(root, slug, (b) => { upsertMaster(b, { name: 'home', level: 'screen', size: [390, 844] }, '<div>Home</div>'); });
+    await mutateWhiteboard(root, slug, (b) => { placeUses(b, { master: 'home', themes: [undefined], states: [[]], props: {}, drawn: designWithLibraries(root, b, slug) }); });
     const s1 = designState(root);
     const f1 = s1.flows.find((f) => f.slug === slug)!;
     const card = f1.groups[0]?.screens[0]?.cardIds[0];

@@ -27,6 +27,11 @@ function mostCommon(lists: readonly string[][]): string | null {
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'tr'))[0]?.[0] ?? null;
 }
 
+/** A family without its trailing number and suffix ("Reklam PR13" / "Reklam PA2-R" → "reklam pr" / "reklam pa"). */
+function series(fam: string): string {
+  return fold(fam).replace(/[\d]+(?:-[a-z0-9]+)?$/u, '').trim();
+}
+
 /** The folder a new asset titled `title` goes in, from the assets already filed. */
 export function suggestFolder(title: string, existing: readonly { title: string; folders?: readonly string[] }[]): string | null {
   const filed = existing.filter((e) => e.folders && e.folders.length > 0);
@@ -35,6 +40,16 @@ export function suggestFolder(title: string, existing: readonly { title: string;
     const f = fold(fam);
     const same = filed.filter((e) => { const ef = familyOf(e.title); return ef !== null && fold(ef) === f; });
     const hit = mostCommon(same.map((e) => [...e.folders!]));
+    if (hit) return hit;
+  }
+  // The same series with another number ("Reklam PR13" beside PR1..PR12): it joins the folder
+  // the series sits in, unless each of those folders is named for its own family (then the new
+  // family gets its own, below).
+  if (fam && series(fam) !== fold(fam)) {
+    const ser = series(fam);
+    const same = filed.filter((e) => { const ef = familyOf(e.title); return ef !== null && series(ef) === ser && ser !== fold(ef); });
+    const shared = same.filter((e) => !e.folders!.some((f) => fold(f) === fold(familyOf(e.title)!)));
+    const hit = mostCommon(shared.map((e) => [...e.folders!]));
     if (hit) return hit;
   }
   const two = lead2(title);

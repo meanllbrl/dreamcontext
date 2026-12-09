@@ -14,7 +14,8 @@ This file is the one source of the Studio rules: the core skill, the chat briefi
 - The owner asks for a new image or video (in any chat, or with Studio's "Claude'a sor"): you make it
   with his skills and it lands as an asset. A new image: make it (the `uretim-araclari` rules: cost
   first, his yes in chat), then `studio add "<name>" --kind image --import <file> --tags "<what it shows>"`.
-  Put it in a folder he named: `studio folder add <slug> "<folder>"`. A new video: Remotion code (the `video-remotion` skill), `studio add … --kind video --repo ~remotion
+  `studio add` files it with its family by itself (a new "Reklam PR13" joins the folder its
+  series sits in); `--folder "<folder>"` names one, `studio folder add <slug> "<folder>"` adds one. A new video: Remotion code (the `video-remotion` skill), `studio add … --kind video --repo ~remotion
   --dir <name> --composition <id>`, then `studio render <slug>`. A file you made with another tool:
   `studio version add <slug> <file>`. Never a loose file in the project or `tmp/` as the result.
 - The owner names an old one in words: the Pictures block of his prompt, or `media find`, below.
