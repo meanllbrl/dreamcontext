@@ -369,6 +369,10 @@ describe('a message about one agenda line', () => {
     expect(note!.endsWith('</super-ask-still-open>')).toBe(true);
     expect(superAskStillOpen(SUPER, [{ kind: 'item', id: 'q-ask-1' }])).toBeNull();
     expect(superAskStillOpen(SUPER, ownerAbouts('[super answer] item=q-ask-1\nx', []))).toBeNull();
+    // A turn he did not write (a server continue, a run report) never invites closing his question (review r1).
+    expect(superAskStillOpen(SUPER, ownerAbouts('boşver, raporu at', []), false)).toBeNull();
+    // An agent's unmarked frame (a window send, a card's talk-back): not proven his (review r2).
+    expect(superAskStillOpen(SUPER, ownerAbouts('boşver, raporu at', []), true, false)).toBeNull();
   });
 
   it('a tapped option (`[super answer] item=<ask>`) answers that card; the prefix counts only at the start', () => {

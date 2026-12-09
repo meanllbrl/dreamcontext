@@ -3328,6 +3328,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   // His message was about something else: the question beside it stays open, decided (it no
   // longer holds his message's debt). Nothing else changes; the card still waits on him.
   'queue-keep': async (c, b, res) => {
+    if (!requireHandedOver(c, res)) return;
     const id = str(b.item);
     const item = id ? c.state.queue.find((q) => q.id === id) : undefined;
     if (!item || !id) { refuse(res, 404, 'unknown_item', 'no such queue item (`dreamcontext super queue list`)'); return; }

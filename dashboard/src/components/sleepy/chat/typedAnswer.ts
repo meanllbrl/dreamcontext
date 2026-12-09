@@ -30,5 +30,8 @@ export function typedAnswerFor(
   if (!card?.questions) return null;
   const picks = superAnswerPicks(card.questions.map((q) => ({ question: q.question, options: q.options ?? [], multiSelect: q.multiSelect })), [], words);
   if (!picks.ok) return null;
-  return { requestId: card.requestId, questions: card.questions, picked: picks.picked, ...(picks.notes ? { notes: picks.notes } : {}) };
+  // A card of several questions: his one message answers them all, so each carries it whole (the
+  // agent reads his words under every question, never "no answer" for the rest).
+  const picked = Object.fromEntries(card.questions.map((q) => [q.question, words]));
+  return { requestId: card.requestId, questions: card.questions, picked: card.questions.length > 1 ? picked : picks.picked, ...(picks.notes ? { notes: picks.notes } : {}) };
 }

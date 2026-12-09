@@ -2870,7 +2870,7 @@ export function createChatSession(
   function setOwnerWordsHook(fn: ((text: string) => boolean) | null): void {
     ownerWordsHook = fn;
   }
-  function ownerWordsTaken(text: string, typed = true): boolean {
+  function ownerWordsTaken(text: string, typed = false): boolean {
     const clean = text.trim();
     if (!clean) return false;
     if (ownerWordsHook) {
@@ -2879,8 +2879,12 @@ export function createChatSession(
     // A question card waits: his words are its answer (typedAnswer.ts), sent through the card's
     // own answer, so the card closes with them. A socket that cannot take it leaves the message
     // to the normal send or queue path, never lost.
-    // A row the server re-sends (`resubmit`) was written before the card: never its answer.
-    const answer = typed ? typedAnswerFor(conv.pending, clean) : null;
+    // Only words HE typed in the Composer now (its armed mark, `typedOwnFor`) answer a card: a
+    // `super send`, a run report, a receipt, a retry or a re-sent row is never his answer, and
+    // waits behind the card as before (review r1, answer provenance).
+    // His own words (the Composer's mark), never the About block, quote or paths it sent with them.
+    const own = typed ? typedOwnFor(text) : null;
+    const answer = own ? typedAnswerFor(conv.pending, own) : null;
     return !!answer && answerQuestion(answer.requestId, answer.questions, answer.picked, answer.notes);
   }
 
@@ -2897,7 +2901,7 @@ export function createChatSession(
   /** `own`: his words for a queued row the Composer marked; else the Composer's armed mark for
    *  exactly this text (`typedOwnFor`), else none. */
   function send(text: string, own?: string | null): boolean {
-    if (ownerWordsTaken(text)) return true;
+    if (ownerWordsTaken(text, !!typedOwnFor(text))) return true;
     return writeUser(withAbout(text), { steered: false, own: own ?? typedOwnFor(text) });
   }
 
@@ -2910,7 +2914,7 @@ export function createChatSession(
    * false→true edge never sees.
    */
   function steer(text: string, own?: string | null): boolean {
-    if (ownerWordsTaken(text)) return true;
+    if (ownerWordsTaken(text, !!typedOwnFor(text))) return true;
     if (!steerable()) return false;
     // The owner just changed the subject mid-turn. Whatever is still playing belongs to the
     // answer they are talking over.
@@ -2983,7 +2987,7 @@ export function createChatSession(
   // ── Message queue (submitted while a turn was in flight) ──────────────────────────
 
   function enqueue(text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean }): void {
-    if (ownerWordsTaken(text, !opts?.resubmit)) return;
+    if (ownerWordsTaken(text, !opts?.resubmit && !!typedOwnFor(text))) return;
     // A row the Composer queued keeps its mark until it is sent (C3); a resubmit never has one.
     const own = opts?.resubmit ? null : typedOwnFor(text);
     applyAndNotify(() => {

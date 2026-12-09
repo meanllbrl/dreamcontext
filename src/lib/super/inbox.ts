@@ -1833,7 +1833,7 @@ export const ASK_CLOSED = '<super-ask-closed';
  * walked past never blocks the queue unseen: answer his message; if it answers the card anyway,
  * or he moved on, `super queue done <id>`. A block starting with `<` the replay drops.
  */
-export function superAskStillOpen(sessionId: string, abouts: readonly AgendaAbout[] = [], ownWords = true): string | null {
+export function superAskStillOpen(sessionId: string, abouts: readonly AgendaAbout[] = [], ownWords = true, proven = true): string | null {
   const root = superKeyOfSession(sessionId);
   if (!root) return null;
   const s = lastStates.get(keyOf(root));
@@ -1854,6 +1854,11 @@ export function superAskStillOpen(sessionId: string, abouts: readonly AgendaAbou
     if (!closing.length) return null;
     return `${ASK_CLOSED} items=${closing.map((q) => q.id).join(',')}>This message closed your open question card to him: in your own chat his next words are its answer, as in any chat. If they answer it, go on. If they are about something else, or say he did not understand it, and the decision is still his by kind: answer this message first, in plain words, then ask ONE reworded \`dreamcontext super ask\` card, never the same one.</super-ask-closed>`;
   }
+  // Only his own words can answer his question: a server continue, a server-written turn, a
+  // receipt or a Telegram run report carries no block inviting the Super to close one (review r1).
+  // `proven`: the frame's own source proves he typed it (`superOwnerWordsOf`: the Composer's mark,
+  // his phone, his Telegram text), never an agent's unmarked `window send` or a card's talk-back.
+  if (!ownWords || !proven) return null;
   const open = questionsBeside(s, abouts);
   if (!open.length) return null;
   const waiting = (s.held ?? []).length;
@@ -1889,11 +1894,14 @@ export function questionsBeside(s: SuperState, abouts: readonly AgendaAbout[]): 
 
 /** One open question as the block beside his message shows it: its id and its words. A child's
  *  words are child text, fenced; the Super's own are its own. */
-function questionBesideLines(vault: string, q: SuperQueueItem): string[] {
+export function questionBesideLines(vault: string, q: SuperQueueItem): string[] {
   if (q.kind === 'question') {
     return [
       `- item=${q.id} kind=child-question child=${q.sessionId}`,
-      ...(q.ownerText ? [`  you put it to him as: ${JSON.stringify(q.ownerText)}`] : []),
+      // Its `ownerText` is the Super's own words only when it put the question to him itself
+      // (`queue ask`); an escalation the server made after two turns holds the child's text there,
+      // which only ever reaches a Super fenced (the line below carries it).
+      ...(q.superAsked && q.ownerText ? [`  you put it to him as: ${JSON.stringify(q.ownerText)}`] : []),
       wrapUntrusted(vault, `The child's question: ${childQuestionText(q.sessionId, q.requestId)}`),
     ];
   }
