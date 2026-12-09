@@ -221,7 +221,11 @@ async function runPhone(browser, storageState, origin, devices, checks) {
   const listed = () => page.locator('[data-testid="pg-list"] .pg-chat-row').count().then((n) => n > 0).catch(() => false);
   // By the end of its key: a Mac chat the phone opened once comes back as the phone's own tab row
   // (another prefix, the same conversation id).
-  const row = (key) => page.locator(`[data-testid^="pg-row-"][data-testid$="${key}"] .pg-chat-row`).first();
+  // A Mac chat the phone opened is kept as the phone's own tab after a reload (`<vault>:tab:<n>`,
+  // the Mac row folded into it): `alt` names that row; its lines prove it is the same chat.
+  const row = (key, alt) => page.locator(alt
+    ? `[data-testid^="pg-row-"][data-testid$="${key}"] .pg-chat-row, [data-testid^="pg-row-${alt}"] .pg-chat-row`
+    : `[data-testid^="pg-row-"][data-testid$="${key}"] .pg-chat-row`).first();
   const toAll = async () => { const c = page.locator('.pg-strip .pg-filter-chip[data-key="*all"]').first(); if (await c.count()) await c.click().catch(() => {}); await sleep(300); };
   const back = async () => {
     const b = page.locator('[data-testid="pg-nav-back"]:visible').first();
@@ -235,10 +239,13 @@ async function runPhone(browser, storageState, origin, devices, checks) {
     await toAll();
   };
   /** Tap a row; time to the chat's first kept line and to its last line. */
-  const open = async (name, key, tag) => {
-    await waitFor(async () => (await row(key).count()) > 0, 30_000);
+  const open = async (name, key, tag, alt) => {
+    if (!await waitFor(async () => (await row(key, alt).count()) > 0, 30_000)) {
+      const ids = await page.locator('[data-testid^="pg-row-"]').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-testid')}=${(e.textContent || '').slice(0, 40)}`)).catch(() => []);
+      console.log(`  (${name}: no row ending ${key}; rows: ${ids.join(' | ')})`);
+    }
     const t0 = Date.now();
-    await row(key).click().catch((e) => console.log(`  (${name}: tap failed ${String(e).split('\n')[0]})`));
+    await row(key, alt).click().catch((e) => console.log(`  (${name}: tap failed ${String(e).split('\n')[0]})`));
     const first = await waitFor(() => textOn(page, `${tag} question`), 30_000) ? Date.now() - t0 : null;
     const last = await waitFor(() => textOn(page, `${tag}-LAST`), 30_000) ? Date.now() - t0 : null;
     const unavailable = await textOn(page, 'Agent unavailable');
@@ -266,7 +273,7 @@ async function runPhone(browser, storageState, origin, devices, checks) {
   await back();
   await open('2 cached super', 'super:lighthouse', 'SUPER');
   await back();
-  await open('2 cached mac chat', MACCHAT, 'MACCHAT');
+  await open('2 cached mac chat', MACCHAT, 'MACCHAT', 'lighthouse:tab:');
   await back();
 
   // 3. The link half down: capabilities and transcripts never answer (a dying tunnel).
@@ -277,6 +284,15 @@ async function runPhone(browser, storageState, origin, devices, checks) {
   await sleep(4000);
   const stillUnavailable = await textOn(page, 'Agent unavailable');
   const stillLines = await textOn(page, 'DARWIN question');
+  // What this phone kept (lib/phoneKeep.ts), to read a red here without another run.
+  const keptKeys = await page.evaluate(() => new Promise((res) => {
+    try {
+      const rq = indexedDB.open('dc-phone-keep');
+      rq.onsuccess = () => { try { const k = rq.result.transaction('kv').objectStore('kv').getAllKeys(); k.onsuccess = () => res(k.result.map(String)); k.onerror = () => res(['(keys failed)']); } catch (e) { res([`(no store: ${e})`]); } };
+      rq.onerror = () => res(['(open failed)']);
+    } catch (e) { res([`(${e})`]); }
+  })).catch((e) => [`(evaluate failed ${e})`]);
+  console.log(`  3 kept on the phone: ${keptKeys.filter((k) => !k.startsWith('dc.phone.pic.')).join(' | ') || '(nothing)'}`);
   await shot('3-broken-after-4s');
   checks.push(['broken link: the member chat shows its kept lines within 1 s', broken.firstMs !== null && broken.firstMs <= 1000, `${broken.firstMs}ms`]);
   checks.push(['broken link: 4 s later the lines are still there, never "Agent unavailable"', stillLines && !stillUnavailable, `lines=${stillLines} unavailable=${stillUnavailable}`]);
