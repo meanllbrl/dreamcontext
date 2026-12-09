@@ -13,12 +13,16 @@
 process.on('disconnect', () => { process.exit(0); });
 
 import '../../lib/frontmatter-cache.js';
-import { describeWorkerFailure, isRecallWorkerOp, recallWorkerBuildId, type FromWorker, type ToWorker } from './protocol.js';
+import { describeWorkerFailure, isRecallWorkerOp, QUEUED_RECALL_OPS, recallWorkerBuildId, type FromWorker, type ToWorker } from './protocol.js';
+import { createQueryLane } from './lane.js';
 import { OpError, runRecallOp } from './ops.js';
 
-function post(msg: FromWorker): void {
-  if (!process.connected) return;
-  try { process.send?.(msg); } catch { /* the channel closed: the disconnect handler ends us */ }
+function post(msg: FromWorker): Promise<void> {
+  return new Promise((done) => {
+    if (!process.connected || !process.send) { done(); return; }
+    // Resolves once the message left: a queued query's result is not held behind the next one's work.
+    try { process.send(msg, undefined, {}, () => { done(); }); } catch { done(); /* the channel closed: the disconnect handler ends us */ }
+  });
 }
 
 process.on('message', (raw: ToWorker) => {
@@ -27,16 +31,21 @@ process.on('message', (raw: ToWorker) => {
   if (raw.t !== 'call' || typeof raw.id !== 'number') return;
   const { id, op, args } = raw;
   if (!isRecallWorkerOp(op)) {
-    post({ t: 'result', id, ok: false, code: 'unknown_op', message: 'unknown op' });
+    void post({ t: 'result', id, ok: false, code: 'unknown_op', message: 'unknown op' });
     return;
   }
-  void runRecallOp(op, args, { progress: (value) => { post({ t: 'progress', id, value }); } }).then(
-    (value) => { post({ t: 'result', id, ok: true, value }); },
-    (err: unknown) => {
-      if (err instanceof OpError) post({ t: 'result', id, ok: false, code: err.code, message: err.code === 'bad_args' ? err.message : describeWorkerFailure(err) });
-      else post({ t: 'result', id, ok: false, code: 'op_failed', message: describeWorkerFailure(err) });
-    },
+  const run = (): Promise<void> => runRecallOp(op, args, { progress: (value) => { void post({ t: 'progress', id, value }); } }).then(
+    (value) => post({ t: 'result', id, ok: true, value }),
+    (err: unknown) => err instanceof OpError
+      ? post({ t: 'result', id, ok: false, code: err.code, message: err.code === 'bad_args' ? err.message : describeWorkerFailure(err) })
+      : post({ t: 'result', id, ok: false, code: 'op_failed', message: describeWorkerFailure(err) }),
   );
+  if (!QUEUED_RECALL_OPS.has(op)) { void run(); return; }
+  // A short query waits its turn in the line (lane.ts); refused when it cannot answer in time.
+  lane.submit(typeof raw.notAfter === 'number' ? raw.notAfter : null, run,
+    () => post({ t: 'result', id, ok: false, code: 'timeout', message: 'timeout' }));
 });
 
-post({ t: 'ready', pid: process.pid, buildId: recallWorkerBuildId() });
+const lane = createQueryLane();
+
+void post({ t: 'ready', pid: process.pid, buildId: recallWorkerBuildId() });

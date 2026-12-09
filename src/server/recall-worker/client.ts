@@ -62,6 +62,8 @@ interface Pending {
   reject: (e: RecallWorkerError) => void;
   onProgress?: (value: unknown) => void;
   timers: ReturnType<typeof setTimeout>[];
+  /** Epoch ms its caller stops waiting (a short call with a deadline): the worker skips it after that. */
+  notAfter?: number;
 }
 
 interface Worker {
@@ -178,6 +180,7 @@ export function callRecallWorker(op: RecallWorkerOp, args: unknown, opts: CallOp
     if (long) longJobs++; else inFlight++;
     lastUsedAt = now();
     if (Number.isFinite(opts.deadlineMs) && opts.deadlineMs > 0) {
+      if (!long) p.notAfter = Date.now() + opts.deadlineMs;
       p.timers.push(setTimeout(() => {
         if (p.answered) return;
         p.answered = true;
@@ -242,7 +245,7 @@ function spawnWorker(entry: string): Worker {
 function send(w: Worker, p: Pending): void {
   if (p.sent) return;
   p.sent = true;
-  const msg: ToWorker = { t: 'call', id: p.id, op: p.op, args: p.args };
+  const msg: ToWorker = { t: 'call', id: p.id, op: p.op, args: p.args, ...(p.notAfter !== undefined ? { notAfter: p.notAfter } : {}) };
   try { w.proc.send(msg); } catch { kill(w); }
 }
 
