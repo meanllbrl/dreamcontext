@@ -151,6 +151,8 @@ export interface GuestContext {
   origin: string;
   cookiePrefix: string;
   access: 'view' | 'edit';
+  /** The owner's own phone session (not a live-link guest): it may read why the App did not start. */
+  owner?: boolean;
   upstream: Set<Duplex>;
   live: () => boolean;
 }
@@ -237,16 +239,55 @@ function errorPage(res: ServerResponse, status: number, title: string, detail: s
  * `{error: 'paused_for_sync'}`.
  */
 export function pausedForSync(req: IncomingMessage, res: ServerResponse, path: string): void {
+  if (!wantsPage(req, path)) { send(res, 503, { error: 'paused_for_sync', message: 'Team data is landing for this app. Try again in a moment.' }); return; }
+  statePage(req, res, {
+    title: 'Ekipten veri geliyor',
+    lines: ['Takım arkadaşlarının verisi yerine konuyor. Bitince app kendiliğinden açılır. Uzun sürerse Claude\'dan ekip eşitlemesini bitirmesini iste.'],
+    en: 'Team data is landing. The app opens again by itself when it is done. If this stays, ask Claude to finish the team sync.',
+    refreshS: 3,
+  });
+}
+
+/** A page navigation (not an API call, not a runner path): it gets a page, never a JSON body. */
+export function wantsPage(req: IncomingMessage, path: string): boolean {
   const method = (req.method ?? 'GET').toUpperCase();
-  const wantsPage = !path.startsWith('/__dc/') && (method === 'GET' || method === 'HEAD') && String(req.headers.accept ?? '').includes('text/html');
-  if (!wantsPage) { send(res, 503, { error: 'paused_for_sync', message: 'Team data is landing for this app. Try again in a moment.' }); return; }
+  return !path.startsWith('/__dc/') && (method === 'GET' || method === 'HEAD') && String(req.headers.accept ?? '').includes('text/html');
+}
+
+/**
+ * The one page an App shows while it is not answering yet (apps-server-off): a held app, a backend
+ * starting, a backend that could not start. Script-free (the gateway CSP); `refreshS` looks again by
+ * itself, `retry` is a plain link that opens the app again (which starts it again). 503, never one
+ * of the codes the phone's service worker turns into its "cannot open" page.
+ */
+export function statePage(req: IncomingMessage, res: ServerResponse, o: { title: string; lines: string[]; en: string; refreshS?: number; retry?: string; detail?: string | null }): void {
   if (res.headersSent) { res.destroy(); return; }
-  const html = '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3"><title>Ekipten veri geliyor</title>'
-    + '<body style="font:14px -apple-system,sans-serif;padding:32px;color:#666"><h1 style="font-size:18px">Ekipten veri geliyor</h1>'
-    + '<p>Takım arkadaşlarının verisi yerine konuyor. Bitince app kendiliğinden açılır. Uzun sürerse Claude\'dan ekip eşitlemesini bitirmesini iste.</p>'
-    + '<p lang="en">Team data is landing. The app opens again by itself when it is done. If this stays, ask Claude to finish the team sync.</p></body>';
-  res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '3', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' });
-  res.end(method === 'HEAD' ? undefined : html);
+  const refresh = o.refreshS ? `<meta http-equiv="refresh" content="${o.refreshS}">` : '';
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh}<title>${escapeHtml(o.title)}</title>`
+    + '<body style="font:15px -apple-system,system-ui,sans-serif;padding:32px 24px;color:#555;max-width:560px;margin:0 auto;line-height:1.45">'
+    + `<h1 style="font-size:19px;color:#222;margin:0 0 10px">${escapeHtml(o.title)}</h1>`
+    + o.lines.map((l) => `<p style="margin:0 0 10px">${escapeHtml(l)}</p>`).join('')
+    + (o.detail ? `<pre style="white-space:pre-wrap;font:12px ui-monospace,monospace;background:rgba(0,0,0,.05);padding:10px 12px;border-radius:8px;color:#444">${escapeHtml(o.detail)}</pre>` : '')
+    + (o.retry ? `<p style="margin:16px 0"><a href="${escapeHtml(o.retry)}" style="display:inline-block;padding:9px 16px;border-radius:10px;background:#5b4bd6;color:#fff;text-decoration:none;font-weight:600">Yeniden dene</a></p>` : '')
+    + `<p lang="en" style="margin-top:18px;font-size:13px;color:#888">${escapeHtml(o.en)}</p></body>`;
+  res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...(o.refreshS ? { 'Retry-After': String(o.refreshS) } : {}), 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' });
+  res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : html);
+}
+
+/** How long a page navigation waits for a starting backend before it gets the "Açılıyor" page. */
+export const OPEN_PAGE_WAIT_MS = 8_000;
+/** A failed App is tried again on an open at most this often (an API poll never loops a broken start). */
+export const ERROR_RETRY_GAP_MS = 5_000;
+
+/** One plain line for why an App did not start, from its last error (owner's eyes only). */
+export function whyNotStarted(lastError: string | null): string {
+  const e = lastError ?? '';
+  if (/dcGuard missing/.test(e)) return 'App\'in sunucusu açıldı ama ilk denetime zamanında cevap vermedi.';
+  if (/health/i.test(e)) return 'App\'in sunucusu açıldı ama "hazırım" demedi.';
+  if (/reachable from the network|bind it to 127\.0\.0\.1/.test(e)) return 'App\'in sunucusu yalnız bu Mac\'e değil, ağa açık dinliyor.';
+  if (/not found|ENOENT|moved or deleted/i.test(e)) return 'App\'in klasörü ya da başlatma komutu bulunamadı.';
+  if (/build/i.test(e)) return 'App derlenirken hata verdi.';
+  return 'App\'in sunucusu başlarken hata verdi.';
 }
 
 function readBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
@@ -644,6 +685,52 @@ export class AppGateway {
     errorPage(res, 503, 'Durduruldu', 'Bu app\'i sahibi durdurdu. / The owner stopped this app.');
   }
 
+  private lastErrorRetry = 0;
+
+  /** A failed App may be started again by this open (not more than once per {@link ERROR_RETRY_GAP_MS}). */
+  private mayRetry(): boolean {
+    if (this.runtime.state !== 'error' || this.runtime.rec.stoppedByOwner) return false;
+    const now = Date.now();
+    if (now - this.lastErrorRetry < ERROR_RETRY_GAP_MS) return false;
+    this.lastErrorRetry = now;
+    return true;
+  }
+
+  /**
+   * The backend is not answering (yet): a page reads "Açılıyor" and looks again while it starts, or
+   * "Açılamadı" with one plain reason (the owner's eyes only), what to do and a retry; an API call
+   * gets 503 JSON the app's own code can read.
+   */
+  private notUp(req: IncomingMessage, res: ServerResponse, page: boolean, guest: GuestContext | null): void {
+    const rt = this.runtime;
+    const starting = rt.state === 'starting' || rt.state === 'updating' || rt.state === 'stopped';
+    if (!page) {
+      send(res, 503, starting ? { error: 'starting', message: 'The app is starting. Try again in a moment.' } : { error: 'backend_down', message: 'The app could not start.' });
+      return;
+    }
+    const name = rt.status().name || rt.rec.slug;
+    if (starting) {
+      statePage(req, res, {
+        title: `${name} açılıyor…`,
+        lines: ['Sunucusu başlıyor; hazır olunca bu sayfa kendiliğinden açılır.'],
+        en: 'The app is starting; this page opens by itself when it is ready.',
+        refreshS: 2,
+      });
+      return;
+    }
+    const seesWhy = !guest || guest.owner === true;
+    const raw = rt.lastError ? rt.scrub(rt.lastError).split('\n')[0].slice(0, 240) : null;
+    statePage(req, res, {
+      title: `${name} açılamadı`,
+      lines: seesWhy
+        ? [whyNotStarted(rt.lastError), `Yeniden dene. Yine açılmazsa Mac'te Claude'a "${name} açılmıyor" de; kaydına bakıp düzeltir.`]
+        : ['Uygulama şu an açılamadı. Biraz sonra yeniden dene.'],
+      detail: seesWhy ? raw : null,
+      en: seesWhy ? 'The app could not start. Try again; if it still fails, ask Claude on the Mac to fix it.' : 'The app could not start. Try again in a while.',
+      retry: /^\/(?![\/\\])/.test(req.url ?? '') ? req.url! : '/',
+    });
+  }
+
   /**
    * To the app (its backend, else `public/`). `guest` = a live-link visitor (C6): its share's
    * origin, cookie prefix and filtered headers, redirects back to the share origin, its upstream
@@ -653,20 +740,27 @@ export class AppGateway {
     const rt = this.runtime;
     if (guest && rt.rec.stoppedByOwner) { req.resume(); this.stoppedPage(res); return; }
     if (!rt.manifest?.backend && rt.state !== 'stopped') { this.serveStatic(req, res); return; }
-    if (rt.state === 'starting' || rt.state === 'stopped') {
-      if (rt.rec.stoppedByOwner) {
-        req.resume();
-        if (guest) this.stoppedPage(res); else errorPage(res, 503, 'Stopped', 'The app was stopped from dreamcontext.');
-        return;
-      }
-      await rt.ensureRunning();
+    const openPath = (req.url ?? '/').split('?')[0];
+    const page = wantsPage(req, openPath);
+    if (rt.rec.stoppedByOwner && (rt.state === 'starting' || rt.state === 'stopped')) {
+      req.resume();
+      if (guest) this.stoppedPage(res); else errorPage(res, 503, 'Stopped', 'The app was stopped from dreamcontext.');
+      return;
     }
-    if (!rt.manifest?.backend) { this.serveStatic(req, res); return; }
+    // An open starts what is not running (apps-server-off): a backend the idle sweep stopped, and a
+    // failed one too (an open is the owner's retry; at most once per ERROR_RETRY_GAP_MS, so an API
+    // poll never loops a broken start). A page waits a moment, then reads "Açılıyor" and looks again.
+    if (!rt.backend && (rt.state === 'starting' || rt.state === 'stopped' || this.mayRetry())) {
+      const up = rt.ensureRunning();
+      if (page) await Promise.race([up, new Promise((r) => setTimeout(r, OPEN_PAGE_WAIT_MS))]);
+      else await up;
+    }
+    if (!rt.manifest?.backend && rt.state !== 'starting') { this.serveStatic(req, res); return; }
     const b = rt.backend;
     if (!b) {
       this.runtime.log.push('[gateway] request while the backend is down');
       req.resume();
-      errorPage(res, 503, 'The app backend is not running', guest ? 'It may be restarting.' : rt.lastError ? rt.scrub(rt.lastError) : 'It may be restarting.');
+      this.notUp(req, res, page, guest);
       return;
     }
     const origin = guest?.origin ?? this.origin;
@@ -772,11 +866,31 @@ export class AppGateway {
     const viewOnlyLink = share.access === 'view';
     if (viewOnlyLink && ((req.method ?? 'GET').toUpperCase() !== 'GET' || String(req.headers.upgrade ?? '').toLowerCase() !== 'websocket')) { deny(400, 'Bad Request'); return; }
     if (this.runtime.pullHeld() || this.runtime.rec.stoppedByOwner) { deny(503, 'Service Unavailable'); return; }
-    const b = this.runtime.backend;
-    if (!b) { deny(503, 'Service Unavailable'); return; }
     delete req.headers[GATEWAY_SECRET_HEADER];
-    const headers = guestUpstreamHeaders(req.headers, { origin: share.origin, cookiePrefix: share.cookiePrefix }, b.port, this.runtime.gatewaySecret);
-    this.pipeUpgrade(req, sock, head, b.port, headers, [this.sockets, share.upstream], deny, viewOnlyLink ? guestFrameFilter() : null);
+    this.withBackend(sock, deny, (b) => {
+      const headers = guestUpstreamHeaders(req.headers, { origin: share.origin, cookiePrefix: share.cookiePrefix }, b.port, this.runtime.gatewaySecret);
+      this.pipeUpgrade(req, sock, head, b.port, headers, [this.sockets, share.upstream], deny, viewOnlyLink ? guestFrameFilter() : null);
+    });
+  }
+
+  /**
+   * A WebSocket reaching an App whose backend the idle sweep stopped starts it (apps-server-off),
+   * like a page does, instead of a dead 503 the app reads as "server off". An owner Stop and a
+   * failed start still refuse (a page open is the retry for those).
+   */
+  private withBackend(sock: Duplex, deny: (code: number, text: string) => void, go: (b: NonNullable<AppRuntime['backend']>) => void): void {
+    const rt = this.runtime;
+    const b = rt.backend;
+    if (b) { go(b); return; }
+    if (rt.rec.stoppedByOwner || rt.state === 'error') { deny(503, 'Service Unavailable'); return; }
+    sock.pause();
+    void rt.ensureRunning().then(() => {
+      const nb = rt.backend;
+      if (sock.destroyed) return;
+      if (!nb) { deny(503, 'Service Unavailable'); return; }
+      sock.resume();
+      go(nb);
+    });
   }
 
   /**
@@ -851,13 +965,13 @@ export class AppGateway {
     if (!this.originOk(req, ident, true)) { deny(403, 'Forbidden'); return; }
     if ((req.url ?? '').startsWith('/__dc')) { deny(404, 'Not Found'); return; }
     if (this.runtime.pullHeld()) { deny(503, 'Service Unavailable'); return; }
-    const b = this.runtime.backend;
-    if (!b) { deny(503, 'Service Unavailable'); return; }
     delete req.headers[GATEWAY_SECRET_HEADER];
-    const headers = upstreamHeaders(req.headers, this.origin, '127.0.0.1', b.port, { identity: false, prefix: this.backendPrefix() });
-    delete headers.authorization;
-    headers[GATEWAY_SECRET_HEADER] = this.runtime.gatewaySecret;
-    this.pipeUpgrade(req, sock, head, b.port, headers, [this.sockets], deny);
+    this.withBackend(sock, deny, (b) => {
+      const headers = upstreamHeaders(req.headers, this.origin, '127.0.0.1', b.port, { identity: false, prefix: this.backendPrefix() });
+      delete headers.authorization;
+      headers[GATEWAY_SECRET_HEADER] = this.runtime.gatewaySecret;
+      this.pipeUpgrade(req, sock, head, b.port, headers, [this.sockets], deny);
+    });
   }
 }
 

@@ -345,6 +345,7 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
     origin: t.origin,
     cookiePrefix: `__Host-${t.record.cookiePrefix}`,
     access: s.kind === 'owner' ? 'edit' : t.record.share?.access ?? 'view',
+    owner: s.kind === 'owner',
     upstream: socketsOf(t.key, s.chain, s.idSha256),
     live: () => sessionState(t.key, s.idSha256) === 'valid',
   });

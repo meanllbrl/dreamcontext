@@ -63,6 +63,12 @@ export interface AppHostRootDeps {
   keptDevices: () => ReadonlySet<string>;
   /** A runtime phone hold on the App (`acquirePhone`); returns its release. */
   phoneHold: (rec: AppRecord) => () => void;
+  /**
+   * The owner opens the App from his phone (apps-server-off): like his Open on the Mac, it clears an
+   * owner Stop and starts the backend now, beside the host coming up. Returns the record as it is
+   * after (the cleared one). Absent: the open only brings the host up (tests).
+   */
+  ownerOpen?: (rec: AppRecord) => AppRecord;
   /** The App's runtime as it is now (a hold on an older one is taken again). */
   holder: (rec: AppRecord) => unknown;
   /** C5 `cutInvalid` of the App host listener. */
@@ -302,6 +308,11 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     // An App being removed is not opened (its host record would be written back for good).
     if (!rec || !exposedOf(rec) || retiring(appHash)) return { ok: false, status: 404, code: 'not_found', message: 'No such app on the projects this phone reaches.' };
     if (!d.keeper.available()) return { ok: false, status: 409, code: 'no_fixed_address', message: "Bu Mac'in kalıcı adresi yok." };
+    // Opening it IS the owner's start (apps-server-off): a Stop he gave on the Mac is cleared and the
+    // backend starts now, so the page answers once the host is live, never "stopped, start it there".
+    if (d.ownerOpen) {
+      try { rec = d.ownerOpen(rec); } catch (e) { d.log(`[app-hosts] the owner's open of ${rec.slug} could not start it: ${(e as Error).message}`); }
+    }
     if (rec.stoppedByOwner) return { ok: false, status: 409, code: 'app_stopped', message: 'Bu app Mac\'te durduruldu; önce Mac\'te başlat.' };
     const input = inputs();
     if (hostCapReached(input, appHash)) return { ok: false, status: 409, code: 'host_cap', message: 'Bu Mac\'te aynı anda en fazla 10 app telefona açık olur.' };
