@@ -74,8 +74,6 @@ export function viewId(v: DesignView): string {
     case 'asset': return `asset:${v.slug}`;
     case 'design': return `design:${encodeURIComponent(v.id)}`;
     case 'folder': return `folder:${encodeURIComponent(v.name)}`;
-    case 'design': return `design:${encodeURIComponent(v.id)}`;
-    case 'folder': return `folder:${encodeURIComponent(v.name)}`;
   }
 }
 

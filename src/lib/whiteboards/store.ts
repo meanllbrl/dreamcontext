@@ -406,7 +406,7 @@ export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyM
 }
 
 /** One board's library references (D14): `lib/master` -> the ids of its instances drawing it. */
-export interface BoardDesignRefs { slug: string; name: string; refs: Record<string, string[]>; themeFrom?: BoardThemeFrom }
+export interface BoardDesignRefs { slug: string; name: string; refs: Record<string, string[]>; themeFrom?: BoardThemeFrom; /** The frontmatter `theme-from` (set even before a card draws in it). */ themeFromSlug?: string }
 
 /** T1: the board a board takes its themes from, and how many of its design cards draw in them. */
 export interface BoardThemeFrom { slug: string; cards: number }
@@ -422,7 +422,7 @@ export function boardDesignRefs(root: string): BoardDesignRefs[] {
   for (const row of rows) {
     const file = files.get(row.slug);
     const hit = file ? summaryCache.get(file) : undefined;
-    if (hit && (Object.keys(hit.designRefs).length || hit.themeFrom)) out.push({ slug: row.slug, name: row.name, refs: hit.designRefs, ...(hit.themeFrom ? { themeFrom: hit.themeFrom } : {}) });
+    if (hit && (Object.keys(hit.designRefs).length || hit.themeFrom || hit.themeFromSlug)) out.push({ slug: row.slug, name: row.name, refs: hit.designRefs, ...(hit.themeFrom ? { themeFrom: hit.themeFrom } : {}), ...(hit.themeFromSlug ? { themeFromSlug: hit.themeFromSlug } : {}) });
   }
   return out;
 }

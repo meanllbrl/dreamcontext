@@ -21,6 +21,8 @@ export function useDesignState() {
     queryFn: () => api.get<DesignStateDto>('/design/state'),
     staleTime: Infinity,
     ...KEYED,
+    // The rev poll starts only once a state arrived: a failed first read tries again by itself.
+    refetchInterval: (q) => (q.state.status === 'error' ? 15_000 : false),
   });
   const rev = query.data?.rev;
   // The cheap signal: a role board, its role or its comments changed → read the state again.

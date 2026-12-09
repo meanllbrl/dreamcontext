@@ -252,13 +252,22 @@ function ViewPicker({ state, view, go, assetTitle, onWaiting }: { state: DesignS
     { id: viewId({ kind: 'overview', tab: 'components' }), label: t('std.parts') },
   ];
   // The designs, each the way it opens (one section: that section; more: its sections page).
-  const areas = designsOf(state).map((d) => ({ id: viewId(d.sections.length === 1 ? { kind: 'flow', flow: d.sections[0].flow } : { kind: 'design', id: d.id }), label: areaName(d.name) }));
+  // A design of several sections lists them under it, so an open section is always a row.
+  const areas = designsOf(state).flatMap((d) => d.sections.length === 1
+    ? [{ id: viewId({ kind: 'flow', flow: d.sections[0].flow }), label: areaName(d.name) }]
+    : [{ id: viewId({ kind: 'design', id: d.id }), label: areaName(d.name) },
+      ...d.sections.map((sec) => ({ id: viewId({ kind: 'flow', flow: sec.flow }), label: `\u00a0\u00a0· ${areaName(flowOf(state, sec.flow)?.title ?? sec.flow)}` }))]);
   const current = viewId(view);
   const listed = main.some((o) => o.id === current) || areas.some((o) => o.id === current);
   const shownScreen = view.kind === 'screen' || view.kind === 'proto' ? screenOf(state, view.flow, view.key) : null;
   const label = view.kind === 'asset' ? (assetTitle ?? view.slug)
     : view.kind === 'screen' || view.kind === 'proto' ? (shownScreen ? screenTitle(shownScreen.screen) : view.key)
-    : view.kind === 'component' ? view.name : t('studio.canvas');
+    : view.kind === 'component' ? view.name
+    : view.kind === 'flow' ? areaName(flowOf(state, view.flow)?.title ?? view.flow)
+    : view.kind === 'design' ? areaName(designsOf(state).find((d) => d.id === view.id)?.name ?? view.id)
+    : view.kind === 'folder' ? view.name
+    : view.kind === 'theme' ? t('studio.theme')
+    : t('studio.canvas');
   return (
     <select className="dsn-picker" aria-label={t('studio.open')} value={current} onChange={(e) => { if (e.target.value === WAITING_ID) onWaiting(); else go(parseViewId(e.target.value)); }} data-testid="dsn-picker">
       {!listed && <option value={current}>{label}</option>}

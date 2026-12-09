@@ -246,7 +246,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
         </button>
       ))}
     </div>
-    {drawnAt.length === 1 && <span className="dsn-meta" data-testid="dsn-size-only">{fmt(t('studio.sizeOnly'), { size: t(`studio.size.${own}`).toLocaleLowerCase() })}</span>}
+    {drawnAt.length < DEVICE_SIZES.length && <span className="dsn-meta" data-testid="dsn-size-only">{fmt(t('studio.sizeOnly'), { size: drawnAt.map((s) => t(`studio.size.${s}`).toLocaleLowerCase()).join(' · ') })}</span>}
   </>);
   const commentBtn = (
     <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={() => setCommenting(!commenting)} title={t('studio.commentKey')} data-testid="dsn-comment">

@@ -54,11 +54,12 @@ function LiveThumb({ flow, screen, rev, w, h }: { flow: string; screen: StateScr
 export function Thumb({ f, screen, rev, w, h }: { f: StateFlow; screen: StateScreen; rev: string; w: number; h: number }) {
   const { vault } = useVault();
   const url = coverUrl(f, cardFor(screen, 'light')?.id);
-  const [live, setLive] = useState(false);
-  if (!url || live) return <LiveThumb flow={f.slug} screen={screen} rev={rev} w={w} h={h} />;
+  // A failed cover falls back to the live page for THAT url; a new cover key tries the picture again.
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!url || failed === url) return <LiveThumb flow={f.slug} screen={screen} rev={rev} w={w} h={h} />;
   return (
     <div className="dsn-thumb std-cover" style={{ height: h }}>
-      <img src={mediaUrl(vault, url)} alt={screenTitle(screen)} loading="lazy" decoding="async" style={{ maxWidth: w, maxHeight: h }} onError={() => setLive(true)} />
+      <img src={mediaUrl(vault, url)} alt="" loading="lazy" decoding="async" style={{ maxWidth: w, maxHeight: h }} onError={() => setFailed(url)} />
     </div>
   );
 }

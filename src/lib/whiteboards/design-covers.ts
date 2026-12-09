@@ -13,9 +13,9 @@ import { designDocument, type DesignPage } from './design.js';
 import { designCardPage } from './design-pages.js';
 import { shootDesignCovers } from './board-shots.js';
 
-/** The picture's width: a gallery tile is at most ~200 css px, 2x on a retina screen. */
-export const COVER_WIDTH = 360;
-const COVER_VERSION = 'cover-1';
+import { COVER_VERSION, COVER_WIDTH } from './design-state.js';
+
+export { COVER_WIDTH };
 
 /** Where covers live: the account's cache, by content hash (the same page in two vaults is one file). */
 export function coversDir(home = homedir()): string {

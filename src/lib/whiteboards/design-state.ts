@@ -20,7 +20,7 @@ import {
 import { resolveLinks, type LinkScreen, type ResolvedLink } from './design-links.js';
 import { designWithLibraries, libraryClosure, libraryUsers } from './design-libraries.js';
 import { commentsRev, listComments } from './comments.js';
-import { listWhiteboards, readWhiteboard, topFolder, whiteboardRev, type WhiteboardSummary } from './store.js';
+import { boardDesignRefs, listWhiteboards, readWhiteboard, topFolder, whiteboardRev, type WhiteboardSummary } from './store.js';
 
 export const OTHER_GROUP = 'Other';
 
@@ -122,16 +122,28 @@ function revOf(root: string, boards: readonly WhiteboardSummary[]): string {
 }
 
 /**
- * The boards the tab's rev follows: every role board and every other design board (a theme home
- * or a library a flow draws from has no role, yet a token edit there redraws the flows).
+ * The boards the tab's rev follows: every role board and the boards they draw from (a theme home
+ * or a library has no role, yet a token edit there redraws the flows). A design board no role
+ * board reaches (an agent's plan mockup) is not followed: editing it reloads nothing.
  */
-function revRows(all: readonly WhiteboardSummary[]): WhiteboardSummary[] {
-  return all.filter((b) => (!!b.role && b.role !== 'asset') || (!b.role && b.kind === 'design'));
+function revRows(root: string, all: readonly WhiteboardSummary[]): WhiteboardSummary[] {
+  const roles = all.filter((b) => !!b.role && b.role !== 'asset');
+  const deps = new Map<string, string[]>();
+  for (const r of boardDesignRefs(root)) {
+    const out = Object.keys(r.refs).map((k) => k.split('/')[0]).filter(Boolean);
+    if (r.themeFrom) out.push(r.themeFrom.slug);
+    if (r.themeFromSlug) out.push(r.themeFromSlug);
+    deps.set(r.slug, out);
+  }
+  const seen = new Set(roles.map((b) => b.slug));
+  const queue = [...seen];
+  while (queue.length) for (const d of deps.get(queue.pop()!) ?? []) if (!seen.has(d)) { seen.add(d); queue.push(d); }
+  return all.filter((b) => seen.has(b.slug));
 }
 
 /** The signal the tab polls: changes whenever a role board, its role or its comments change. */
 export function designRev(root: string): string {
-  return revOf(root, revRows(listWhiteboards(root)));
+  return revOf(root, revRows(root, listWhiteboards(root)));
 }
 
 const cache = new Map<string, DesignState>();
@@ -199,8 +211,17 @@ function flowScreens(design: BoardDesign, comments: ReturnType<typeof listCommen
  * it reaches, its theme home). A cover cached under this key is never fetched again until one of
  * them changes, whatever else changes in the project.
  */
+/** The cover picture's width: a gallery tile is at most ~200 css px, 2x on a retina screen. */
+export const COVER_WIDTH = 360;
+/**
+ * How a cover is drawn (the page wrapper, the size rule, the JPEG). Bump it whenever that changes
+ * (designDocument, the 2.2x height cut, the shooter): it is part of every cover URL, and the
+ * browser keeps a cover URL for good.
+ */
+export const COVER_VERSION = 'cover-1';
+
 function coverKeyOf(root: string, slug: string, themeFrom: unknown): string {
-  const h = createHash('sha1').update(`c1:${slug}:${whiteboardRev(root, slug)}\n`);
+  const h = createHash('sha1').update(`${COVER_VERSION}:${COVER_WIDTH}:${slug}:${whiteboardRev(root, slug)}\n`);
   const deps = new Set(libraryClosure(root, slug));
   if (typeof themeFrom === 'string' && themeFrom.trim()) deps.add(themeFrom.trim());
   for (const d of [...deps].sort()) {
@@ -235,7 +256,7 @@ export function designsOf(flows: readonly StateFlow[]): StateDesign[] {
 export function designState(root: string): DesignState {
   const all = listWhiteboards(root);
   const roleRows = all.filter((b) => !!b.role && b.role !== 'asset');
-  const rev = revOf(root, revRows(all));
+  const rev = revOf(root, revRows(root, all));
   const hit = cache.get(root);
   if (hit && hit.rev === rev) return hit;
 
