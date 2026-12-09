@@ -15,6 +15,9 @@
 export const SUPER_ALLOWED_TOOLS = 'Bash(dreamcontext:*) Read Grep Glob';
 export const SUPER_EVAL_MODEL = 'sonnet';
 export const SUPER_EVAL_EFFORT = 'medium';
+/** The events suite (talimat-yuku D10): the Super's own model, pinned; its cap is the shared ledger's. */
+export const EVENTS_EVAL_MODEL = 'claude-opus-5-5';
+export const EVENTS_EVAL_EFFORT = 'medium';
 /** Per `claude` call, and for the whole run (O3; the plan's hard stop). */
 export const MAX_USD_PER_CALL = 1;
 export const MAX_USD_PER_RUN = 12;

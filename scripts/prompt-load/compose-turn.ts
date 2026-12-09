@@ -64,19 +64,21 @@ function eventScenarios(): EventScenario[] {
   const c = (n: number, extra: Record<string, unknown> = {}) => ({ [CHILD(n)]: child(n, extra) });
   const item = (id: string, n: number, kind: string, extra: Record<string, unknown> = {}) => ({ id, sessionId: CHILD(n), kind, state: 'pending', createdAt: NOW - 60_000, ...extra });
   return [
-    { name: 'done-awaited', children: c(1, { awaited: true, origin: 'm-owner-1' }), items: [item('q1', 1, 'done')] },
+    { name: 'done-awaited', children: c(1, { awaited: true, origin: 'mo0001' }), items: [item('q1', 1, 'done')] },
     { name: 'done-silent', children: c(2), items: [item('q2', 2, 'done')] },
     { name: 'question-shown', children: c(3, { row: 'asking' }), items: [item('q3', 3, 'question', { requestId: 'r3', direct: true })] },
     { name: 'question-his', children: c(4, { row: 'asking' }), items: [item('q4', 4, 'question', { requestId: 'r4' })] },
-    { name: 'plan-done', children: c(5, { awaited: true, mode: 'plan', origin: 'm-owner-5' }), items: [item('q5', 5, 'done')] },
+    { name: 'plan-done', children: c(5, { awaited: true, mode: 'plan', origin: 'mo0005' }), items: [item('q5', 5, 'done')] },
     { name: 'permission', children: c(6, { row: 'waiting' }), items: [item('q6', 6, 'permission', { requestId: 'p6' })] },
     { name: 'owner-wait', children: c(7, { row: 'waiting' }), items: [item('q7', 7, 'owner', { wait: { kind: 'run', id: 'w7' }, ownerText: 'run firebase login' })] },
     { name: 'stuck', children: c(8, { row: 'stuck' }), items: [item('q8', 8, 'stuck')] },
     { name: 'sent', children: c(9, { awaited: false, sent: ['a pull request on github'] }), items: [item('q9', 9, 'done')] },
     { name: 'restarted', children: c(10, { row: 'working' }), items: [item('q10', 10, 'restarted')] },
     { name: 'agenda', children: c(11), items: [item('q11', 11, 'done')], pad: [{ id: 'n1', section: 'now', text: 'Checkout fix ships today', at: NOW - 7200_000, by: 'auto', for: CHILD(11), why: 'done' }] },
-    { name: 'mixed-batch', children: { ...c(12, { awaited: true, origin: 'm-owner-12' }), ...c(13), ...c(14, { row: 'asking' }) }, items: [item('q12', 12, 'done'), item('q13', 13, 'done'), item('q14', 14, 'question', { requestId: 'r14', direct: true })] },
+    { name: 'mixed-batch', children: { ...c(12, { awaited: true, origin: 'mo0012' }), ...c(13), ...c(14, { row: 'asking' }) }, items: [item('q12', 12, 'done'), item('q13', 13, 'done'), item('q14', 14, 'question', { requestId: 'r14', direct: true })] },
     { name: 'member-done-silent', member: true, children: c(15), items: [item('q15', 15, 'done')] },
+    { name: 'done-awaited-phone', children: c(16, { awaited: true, origin: 'tg0016' }), items: [item('q16', 16, 'done')] },
+    { name: 'two-awaited', children: { ...c(17, { awaited: true, origin: 'mo0017' }), ...c(18, { awaited: true, origin: 'mo0018' }) }, items: [item('q17', 17, 'done'), item('q18', 18, 'done')] },
   ];
 }
 
@@ -106,13 +108,21 @@ async function eventParts(out: Parts, vaultRoot: string): Promise<void> {
   }
   // The owed turn (a result said to nobody yet).
   if (typeof inbox.owedTurnText === 'function') {
-    out.set('events/owed', inbox.owedTurnText(vaultRoot, [{ id: 'o20', kind: 'result', ref: 'm-owner-20', seq: 1, at: NOW - 600_000, item: 'q20', child: CHILD(20), gist: 'the checkout fix is merged on its branch', said: [], nudges: 0 }]));
+    out.set('events/owed', inbox.owedTurnText(vaultRoot, [{ id: 'o20', kind: 'result', ref: 'mo0020', seq: 1, at: NOW - 600_000, item: 'q20', child: CHILD(20), gist: 'the checkout fix is merged on its branch', said: [], nudges: 0 }]));
   }
   const recapState = { ...superState(base, { children: recapChildren() }), away: { since: NOW - 48 * 3600_000, events: 12 } };
   for (const kind of ['recap', 'handover', 'fresh']) {
     const it = { id: `q-${kind}`, sessionId: 'sup-1', kind, state: 'pending', createdAt: NOW - 1000, awaySince: NOW - 48 * 3600_000 };
     out.set(`events/${kind}-220`, inbox.superEventText(vaultRoot, recapState, it, NOW, 'b-fixed'));
   }
+  // A short absence with ten children: two live, one finished while he was away.
+  const small: Record<string, Record<string, unknown>> = {};
+  for (let n = 400; n < 410; n++) {
+    const i = n - 400;
+    small[CHILD(n)] = child(n, { row: i < 2 ? 'working' : 'done', rowAt: i === 2 ? NOW - 30 * 60_000 : i < 2 ? NOW - 10 * 60_000 : NOW - 30 * 3600_000 });
+  }
+  const smallState = { ...superState(base, { children: small }), away: { since: NOW - 2 * 3600_000, events: 3 } };
+  out.set('events/recap-small', inbox.superEventText(vaultRoot, smallState, { id: 'q-recap-s', sessionId: 'sup-1', kind: 'recap', state: 'pending', createdAt: NOW - 1000, awaySince: NOW - 2 * 3600_000 }, NOW, 'b-fixed'));
 }
 
 // ─── Hooks through the tree's own CLI ───────────────────────────────────────
@@ -159,7 +169,10 @@ function hookEnv(home: string, proj: string, extra: Record<string, string> = {})
 
 /** The owner-turn prompts the hook parts render (his words plus the server's blocks). */
 export const OWNER_PROMPTS = {
-  'owner-mac': 'Checkout adımındaki hatayı düzelt ve bana kısaca anlat.\n\n<owner-msg ref="m-owner-30"/>',
+  'owner-mac': 'Checkout işi ne durumda? Kısaca anlat.\n\n<owner-msg ref="mo0030"/>',
+  'owner-mac-job': 'Davet ekranına bir "tekrar gönder" düğmesi ekletir misin? Bitince haber ver.\n\n<owner-msg ref="mo0031"/>',
+  'owner-phone': 'Checkout işi ne durumda?\n\n<owner-msg ref="tg0032" via="telegram"/>',
+  'owner-phone-job': 'API dokümanına davet endpointini ekletir misin?\n\n<owner-msg ref="tg0033" via="telegram"/>',
   'owner-develop': 'How does the checkout flow handle a failed payment? Fix the retry so it waits 2 seconds.',
 } as const;
 
@@ -175,8 +188,11 @@ async function hookParts(out: Parts, cli: string | null, superFinished: string):
   const kinds: Array<[string, string, Record<string, unknown>, Record<string, string>]> = [
     ['session-start', 'session-start', { source: 'startup' }, {}],
     ['owner-develop', 'user-prompt-submit', { prompt: OWNER_PROMPTS['owner-develop'] }, {}],
-    ['owner-super', 'user-prompt-submit', { prompt: OWNER_PROMPTS['owner-mac'] }, { DREAMCONTEXT_CHAT_MODE: 'super' }],
-    ['finished-super', 'user-prompt-submit', { prompt: superFinished }, { DREAMCONTEXT_CHAT_MODE: 'super' }],
+    ['owner-super', 'user-prompt-submit', { prompt: OWNER_PROMPTS['owner-mac'] }, {}],
+    ['owner-super-job', 'user-prompt-submit', { prompt: OWNER_PROMPTS['owner-mac-job'] }, {}],
+    ['owner-super-phone', 'user-prompt-submit', { prompt: OWNER_PROMPTS['owner-phone'] }, {}],
+    ['owner-super-phone-job', 'user-prompt-submit', { prompt: OWNER_PROMPTS['owner-phone-job'] }, {}],
+    ['finished-super', 'user-prompt-submit', { prompt: superFinished }, {}],
     ['finished-notification', 'user-prompt-submit', { prompt: '<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n<summary>Background command "npm test" completed</summary>\n</task-notification>' }, {}],
   ];
   for (const [name, hook, payload, extra] of kinds) {
@@ -215,6 +231,7 @@ export async function composeAll(opts: { cli: string | null; hooks: boolean }): 
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }
+  for (const [k, text] of Object.entries(OWNER_PROMPTS)) if (k !== 'owner-develop') out.set(`owner/${k}`, text);
   if (opts.hooks) await hookParts(out, opts.cli, out.get('events/done-silent') ?? '[super events] batch=b items=0');
   return out;
 }

@@ -5,6 +5,7 @@
  *        [--out dir] [--cli dist/index.js] [--allow-home-churn]
  *   npm run eval:super-orchestration -- --smoke            one cheap call: isolation check only
  *   npm run eval:super-orchestration -- --rescore <runs-dir>   score recorded runs again, no calls
+ *   npm run eval:super-orchestration -- --suite events --render <dir> --label <l>   the events suite (events.run.ts)
  *
  * ONE build for both arms. Arm `before` = `superBriefing(null)` and NO guide file in the scratch
  * vault; arm `after` = `superBriefing(SUPER_ORCHESTRATION_GUIDE_PATH)` + the guide installed. The
@@ -313,4 +314,10 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+if (process.argv.includes('--suite')) {
+  const suite = process.argv[process.argv.indexOf('--suite') + 1];
+  if (suite !== 'events') { console.error(`unknown suite ${suite}`); process.exit(1); }
+  import('./events.run.js').then((m) => m.main(process.argv.slice(2))).catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+} else {
+  main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+}
