@@ -195,6 +195,10 @@ export async function handleStudioCurrent(req: IncomingMessage, res: ServerRespo
   const ns = listVersions(r.home).map((v) => v.n);
   const n = Number(body?.n);
   if (!Number.isInteger(n) || !ns.includes(n)) { sendError(res, 400, 'invalid', 'no such version'); return; }
-  await patchStudio(contextRoot, slug, { current: n === ns[ns.length - 1] ? null : n });
-  sendJson(res, 200, { current: n });
+  try {
+    await patchStudio(contextRoot, slug, { current: n === ns[ns.length - 1] ? null : n });
+    sendJson(res, 200, { current: n });
+  } catch (err) {
+    sendError(res, 400, 'invalid', (err as Error).message);
+  }
 }

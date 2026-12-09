@@ -914,7 +914,7 @@ export function registerWhiteboardCommand(program: Command): void {
   // A Studio comment's place (blocker 8): its version, its second, its region.
   const commentPlace = (c: BoardComment): string => {
     const p: string[] = [];
-    if (c.version) p.push(`on v${c.version}`);
+    if (c.version) p.push(`on ${typeof c.t === 'number' ? 'r' : 'v'}${c.version}`);
     if (typeof c.t === 'number') p.push(`at ${(c.t / 1000).toFixed(2)}s`);
     if (c.w && c.h) p.push(`box ${Math.round(c.w)}×${Math.round(c.h)}`);
     if (c.size) p.push(`size ${c.size}`);
