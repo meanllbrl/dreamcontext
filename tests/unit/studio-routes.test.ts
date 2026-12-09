@@ -135,3 +135,34 @@ describe('the phone (criterion 21)', () => {
     expect(onMac.body.phone).toBeNull();
   });
 });
+
+describe('folders and the current version (studio-a-uretim)', () => {
+  it('the owner files an asset in folders; the Library lists them and filters by one; an agent is refused', async () => {
+    const add = await call(routes.handleStudioFolders, { method: 'POST', headers: OWNER, params: { slug }, body: { add: 'Kampanya Ocak' } });
+    expect(add.status).toBe(200);
+    expect(add.body.folders).toEqual(['Kampanya Ocak']);
+    await call(routes.handleStudioFolders, { method: 'POST', headers: OWNER, params: { slug }, body: { add: 'kampanya ocak' } });
+    expect(readAsset(w.root, slug)!.asset).toMatchObject({ folders: ['Kampanya Ocak'] });
+    const lib = await call(routes.handleStudioLibrary, { url: '/?folder=kampanya%20ocak' });
+    expect(lib.body.folders).toEqual([{ name: 'Kampanya Ocak', count: 1 }]);
+    expect(JSON.stringify(lib.body.groups)).toContain(slug);
+    const none = await call(routes.handleStudioLibrary, { url: '/?open=1' });
+    expect(JSON.stringify(none.body.groups)).not.toContain(slug);
+    const agent = await call(routes.handleStudioFolders, { method: 'POST', headers: AGENT, params: { slug }, body: { add: 'x' } });
+    expect(agent.status).toBe(403);
+    const rm = await call(routes.handleStudioFolders, { method: 'POST', headers: OWNER, params: { slug }, body: { remove: 'KAMPANYA OCAK' } });
+    expect(rm.body.folders).toEqual([]);
+    expect(ROUTE_POLICY['POST /api/studio/assets/:slug/folders']).toBeTruthy();
+  });
+
+  it('an older version can be made current; the newest clears the pin', async () => {
+    await addVersion(home, w.png('v2.png', 320, 200, 'red'));
+    const r = await call(routes.handleStudioCurrent, { method: 'POST', headers: OWNER, params: { slug }, body: { n: 1 } });
+    expect(r.status).toBe(200);
+    expect((await call(routes.handleStudioAsset, { params: { slug } })).body.current).toBe(1);
+    await call(routes.handleStudioCurrent, { method: 'POST', headers: OWNER, params: { slug }, body: { n: 2 } });
+    expect(readAsset(w.root, slug)!.asset).not.toHaveProperty('current');
+    expect((await call(routes.handleStudioAsset, { params: { slug } })).body.current).toBe(2);
+    expect((await call(routes.handleStudioCurrent, { method: 'POST', headers: OWNER, params: { slug }, body: { n: 9 } })).status).toBe(400);
+  });
+});

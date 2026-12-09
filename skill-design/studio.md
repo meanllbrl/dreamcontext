@@ -84,11 +84,10 @@ add one that the composition reads (keep the file the single source of those tim
 Set `"unmappedAudio": true` when a sound in the video is not in the map. Change one field yourself
 with `studio layer set <slug> <layer> <hidden|muted|volume|src> <value>`.
 
-## Folders and audio
+## Folders
 
 `studio folder add <slug> "<folder>"` files an asset (an asset can sit in several), `studio folder rm`
-takes it out, `studio folder list` prints every folder with its assets. A sound is an asset too:
-`studio add "<name>" --kind audio --import <mp3|m4a|wav>`.
+takes it out, `studio folder list` prints every folder with its assets.
 
 ## Finding an old one
 
