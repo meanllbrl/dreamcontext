@@ -2155,6 +2155,12 @@ export const SUBAGENT_DISPATCH_REMINDER =
 export const CONTEXT_GATE_REMINDER =
   'If this work rests on a decision, rule or constraint in a recalled file, read that section; load the skill that fits this turn; check for an existing task before opening one.';
 
+/** {@link CONTEXT_GATE_REMINDER} with the skills hook off (`DREAMCONTEXT_SKILLS_HOOK=0`): no skill clause. */
+export const CONTEXT_GATE_NO_SKILLS =
+  'If this work rests on a decision, rule or constraint in a recalled file, read that section; check for an existing task before opening one.';
+
+const contextGateLine = (): string => (process.env.DREAMCONTEXT_SKILLS_HOOK === '0' ? CONTEXT_GATE_NO_SKILLS : CONTEXT_GATE_REMINDER);
+
 /** One project skill a turn falls in (`namedProjectSkills`), by name. A non-Claude tool has no Skill tool: it opens the file (by its folder). */
 export function skillNameLine(skill: { name: string; dir: string }, otherTool: boolean): string {
   return otherTool
@@ -4034,11 +4040,11 @@ export function registerHookCommand(program: Command): void {
       // Pure string ops over local state, so no try/catch needed.
       const skillLines = namedSkills.map((n) => skillNameLine(n, hookTool() !== null));
       if ((hadRecallHits || gatedSkills) && !fullBlock('gate')) {
-        emitPromptBlock('gate', ['', ...skillLines, CONTEXT_GATE_REMINDER].join('\n'));
+        emitPromptBlock('gate', ['', ...skillLines, contextGateLine()].join('\n'));
       } else if (hadRecallHits || gatedSkills) {
         // One line, said once (talimat-yuku C5): the "⛔ not optional" ritual drove ~1.8k tokens of
         // brain reads per Develop turn whether or not the work rested on what it read.
-        const g: string[] = ['', ...skillLines, CONTEXT_GATE_REMINDER];
+        const g: string[] = ['', ...skillLines, contextGateLine()];
         emitPromptBlock('gate', g.join('\n'));
       }
     });
