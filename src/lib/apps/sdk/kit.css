@@ -21,7 +21,17 @@
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
+/* Phone: no double-tap zoom (pinch stays) and no sideways rubber-band on a vertical scroll.
+   Every App that links /__dc/kit.css gets both; a horizontal strip an App wants sets its own
+   overflow-x on that element. */
+html {
+  touch-action: manipulation;
+  overscroll-behavior-x: none;
+  overflow-x: hidden;
+}
 body {
+  touch-action: manipulation;
+  overflow-x: clip;
   margin: 0;
   background: var(--kit-bg);
   color: var(--kit-text);

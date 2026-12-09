@@ -61,10 +61,12 @@ body[data-phone-glass] .pg-home {
 body[data-phone-glass] .pg-home-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  overscroll-behavior-x: none;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
 }
 body[data-phone-glass] .pg-home-pane { animation: pg-fade var(--pg-dur-base) var(--pg-ease); }
@@ -90,7 +92,7 @@ body[data-phone-glass] .pg-pager > .pg-page {
   min-width: 0;
   scroll-snap-align: start;
   scroll-snap-stop: always;
-  touch-action: pan-x pan-y;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 body[data-phone-glass] .pg-page > .pg-home-pane { animation: none; }
 @keyframes pg-fade { from { opacity: 0; } to { opacity: 1; } }

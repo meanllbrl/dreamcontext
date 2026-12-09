@@ -382,7 +382,7 @@ body[data-phone-glass] .pg-shared-seg { align-self: stretch; }
    reference recording, 07:15). The row lets the browser have
    vertical pans only, so a sideways finger reaches the swipe; iOS's own press menu and text
    selection stay off (Copy is in the sheet). */
-body[data-phone-glass] [data-pg-msg] { position: relative; touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+body[data-phone-glass] [data-pg-msg] { position: relative; touch-action: pan-y pinch-zoom; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 body[data-phone-glass] [data-pg-msg][data-swiping] > :not(.pg-swipe-reply) { transform: translate3d(var(--pg-swipe-x, 0px), 0, 0); }
 body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: transform var(--pg-dur-fast) var(--pg-ease); }
 body[data-phone-glass] .pg-swipe-reply {

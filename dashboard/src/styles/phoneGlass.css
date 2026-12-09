@@ -37,6 +37,11 @@ body[data-phone-glass] {
   --pg-edge-shadow: inset 0 1px 0 var(--pg-glass-edge), inset 0 0 0 0.5px var(--pg-glass-line), var(--pg-glass-shadow);
 }
 
+/* No double-tap zoom anywhere on the phone, pinch kept (touch-action is not inherited and a
+   scroll container resets the chain, so it is set on every element at zero specificity: any rule
+   that names its own touch-action, like the pager's pan-x or the mic's none, still wins). */
+:where(body[data-phone-glass] *) { touch-action: manipulation; }
+
 /* The dot stage the glass floats over. */
 body[data-phone-glass] .pg-stage {
   background-color: var(--color-bg);
