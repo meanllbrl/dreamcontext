@@ -396,6 +396,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   // (a mouse, a tablet held sideways) is untouched.
   const phoneLayout = usePhoneLayout();
   const glass = deviceShell && phoneLayout !== 'desktop';
+  const glassRef = useRef(glass);
+  glassRef.current = glass;
   const homeDocked = glass && phoneLayout === 'tablet-portrait';
   const newShellRef = useRef(newShell);
   // The new shell's one switch wrapper (navigation B), set once it is built below.
@@ -1540,6 +1542,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const threadsShownRef = useRef(false);
   threadsShownRef.current = threadsShown;
   const [threadsNonce, setThreadsNonce] = useState(0);
+  /** Threads was opened from the phone's home (its tab bar): leaving it shows the home again. */
+  const threadsFromHomeRef = useRef(false);
   const openGlobalTeam = useCallback(() => {
     setFloatingOpen(false);
     setThreadsShownState(false);
@@ -1548,12 +1552,20 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, []);
   const leaveGlobalTeam = useCallback(() => setGlobalShown(false), []);
   const openThreads = useCallback(() => {
+    threadsFromHomeRef.current = glassRef.current;
     setFloatingOpen(false);
     setGlobalShown(false);
     setThreadsNonce((n) => n + 1);
     setThreadsShownState(true);
   }, []);
-  const leaveThreads = useCallback(() => setThreadsShownState(false), []);
+  // On the phone Threads is a door of the home's tab bar, so leaving it goes back to the home,
+  // on the tab it was on (PhoneHome keeps its tab), never to the chat that sat under the home
+  // (owner 2026-12-09: "olmadığım chat sayfasına geri atıyor beni").
+  const leaveThreads = useCallback(() => {
+    setThreadsShownState(false);
+    if (threadsFromHomeRef.current) setFloatingOpen(true);
+    threadsFromHomeRef.current = false;
+  }, []);
   /** "Üyeleri yönet" for a project not on screen: queued per project (like a drawer intent) and
    *  taken by that project's instance once it is mounted and active, never by a timer. */
   const [pendingManage, setPendingManage] = useState<Record<string, ManageMembersDetail & { nonce: number }>>({});

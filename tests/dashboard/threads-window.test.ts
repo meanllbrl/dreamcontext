@@ -535,6 +535,12 @@ describe('the phone (criterion 16)', () => {
     expect(src('components/layout/WindowChrome.tsx')).toMatch(/onThreads=\{openThreads\}\n\s+\/>/);
     expect(src('components/layout/WindowChrome.tsx')).toMatch(/phone=\{glass\}/);
   });
+
+  it('leaving Threads opened from the phone home shows the home again, never the chat under it', () => {
+    const chrome = src('components/layout/WindowChrome.tsx');
+    expect(chrome).toMatch(/const openThreads = useCallback\(\(\) => \{\n\s+threadsFromHomeRef\.current = glassRef\.current;/);
+    expect(chrome).toMatch(/const leaveThreads = useCallback\(\(\) => \{\n\s+setThreadsShownState\(false\);\n\s+if \(threadsFromHomeRef\.current\) setFloatingOpen\(true\);/);
+  });
 });
 
 describe('both themes from tokens (criterion 16)', () => {
