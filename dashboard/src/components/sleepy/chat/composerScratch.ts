@@ -230,6 +230,44 @@ export function stageUpload(convId: string, file: File, upload: (f: File) => Pro
   trackUpload(convId, Promise.race([job, late]).then((path) => { settleAttachment(convId, id, path); }));
 }
 
+/** A tab as a file drop sees it: its live session (none while parked) and its roster entry. */
+export interface DropTab {
+  live?: { kind: string; scratchId?: string; claudeId?: string } | null;
+  meta?: { dormant?: boolean; parked?: { transport: 'chat' | 'agent' }; claudeId?: string } | null;
+}
+
+/**
+ * The composer a file dropped on this tab goes into, by its conversation key, or null when the tab
+ * has no chat composer (a terminal: the path is typed into it). ONE answer for every chat a drop
+ * can land on: a live chat, the Super's, and a chat PARKED under machine load, which has no live
+ * session but draws the same composer over its transcript, keyed by its conversation (ParkedChat).
+ * Before this a parked chat's drop looked for a live session, found none, and the files were
+ * lost while the Super, never parked, took them (owner 2026-12-09).
+ */
+export function dropComposerKey(tab: DropTab): string | null {
+  const { live, meta } = tab;
+  if (live) return live.kind === 'chat' ? (live.scratchId || live.claudeId || null) : null;
+  if (meta?.dormant && meta.parked?.transport === 'chat' && meta.claudeId) return meta.claudeId;
+  return null;
+}
+
+/**
+ * Dropped files into one composer: every chip at once, the bytes one file at a time (a drop of
+ * forty files must not open forty uploads together). One file whose bytes never come (a
+ * screenshot thumbnail the page cannot read) does not hold the files after it: the next starts
+ * once it is answered or has timed out.
+ */
+export function stageDroppedFiles(convId: string, files: readonly File[], upload: (f: File) => Promise<string | null>): void {
+  let chain: Promise<unknown> = Promise.resolve();
+  for (const file of files) {
+    stageUpload(convId, file, (f) => {
+      const job = chain.then(() => upload(f));
+      chain = Promise.race([job.catch(() => null), new Promise((r) => { setTimeout(r, STAGE_UPLOAD_TIMEOUT_MS); })]);
+      return job;
+    });
+  }
+}
+
 /**
  * What a send must know about the pictures and files in his text (owner report 2026-11-24): how
  * many are NOT attached (a token whose chip is gone, or a picture or file chip whose bytes were

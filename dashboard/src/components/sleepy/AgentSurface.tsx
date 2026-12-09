@@ -83,7 +83,7 @@ import { ReadinessChecklist } from '../../pages/onboarding/ReadinessChecklist';
 import { clearPins } from '../../lib/pinStore';
 import { allDrafts, clearDraft, seedAllDrafts, subscribeAnyDrafts, type SavedDraft } from './chat/composerDrafts';
 import { traceRespawn, traceOrphan, clearOrphan, installRespawnTraceGlobal } from '../../lib/respawnTrace';
-import { STAGE_UPLOAD_TIMEOUT_MS, addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, stageUpload } from './chat/composerScratch';
+import { addAttachments, dropComposerKey, dropScratch, nextAttachmentId, insertRef, setPageContext, stageDroppedFiles, type DropTab } from './chat/composerScratch';
 import { stageElementChip } from './chat/elementChip';
 import type { WebPick } from '../../lib/webPick';
 import { deliverToChat, postToSession } from './chat/postToSession';
@@ -6908,28 +6908,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // can read the file (image, code, text, PDF, …). Binary can't go through `api.post`
   // (JSON-only), so use raw fetch. A CHAT pane takes the drop as composer chips instead (a
   // thumbnail for an image, exactly like a paste) — raw path text in the draft read as
-  // "the photo didn't attach" (owner report 10-16).
+  // "the photo didn't attach" (owner report 10-16). Which composer is `dropComposerKey`'s one
+  // answer: a live chat, the Super's, or a chat parked under load (no live session, the same
+  // composer over its transcript), whose drops were lost before (owner 2026-12-09).
   const deliverDrops = useCallback(async (files: File[], sid: string) => {
     const s0 = sessions.current.get(sid);
-    if (s0?.kind === 'chat') {
-      const target = s0 as ChatSession;
-      const convId = target.scratchId || target.claudeId;
-      if (convId) {
-        // Every chip at once, the bytes one file at a time (as the path-text drop did): a drop of
-        // forty files must not open forty uploads to the loopback server together.
-        let chain: Promise<unknown> = Promise.resolve();
-        for (const file of files) {
-          stageUpload(convId, file, (f) => {
-            const job = chain.then(() => uploadAgentFile(vault, f, f.name));
-            // One file whose bytes never come (a screenshot thumbnail the page cannot read) must not
-            // hold the files after it: the next one starts once this one is answered or timed out.
-            chain = Promise.race([job.catch(() => null), new Promise((r) => { setTimeout(r, STAGE_UPLOAD_TIMEOUT_MS); })]);
-            return job;
-          });
-        }
-        target.focus();
-        return;
-      }
+    const meta = s0 ? undefined : sessionListRef.current.find((m) => m.id === sid);
+    const convId = dropComposerKey({ live: s0 as DropTab['live'], meta });
+    if (convId) {
+      stageDroppedFiles(convId, files, (f) => uploadAgentFile(vault, f, f.name));
+      if (s0) { s0.focus(); return; }
+      // A parked chat's composer has no session to focus through: its pane's input.
+      const pane = panesRef.current.find((p) => p.active === sid);
+      const input = pane ? hostRef.current?.querySelector<HTMLElement>(`.agent-pane-slot[data-pane="${CSS.escape(pane.id)}"] .chat-cmp-input`) : null;
+      input?.focus();
+      return;
     }
     for (const file of files) {
       const path = await uploadAgentFile(vault, file, file.name);
