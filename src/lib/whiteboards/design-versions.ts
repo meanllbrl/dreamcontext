@@ -60,12 +60,14 @@ export function listScreenVersions(root: string, slug: string, name: string): Sc
   } catch {
     return [];
   }
+  let parsed: VersionFile;
   try {
-    const parsed = JSON.parse(raw) as VersionFile;
-    return Array.isArray(parsed?.versions) ? parsed.versions.filter((v) => v && typeof v.n === 'number' && typeof v.html === 'string' && v.master && typeof v.master === 'object') : [];
-  } catch {
-    return [];
+    parsed = JSON.parse(raw) as VersionFile;
+  } catch (err) {
+    // Never treated as empty: the next write would replace every kept version.
+    throw new WhiteboardValidationError(`${slug}/${DIR}/${name}.json does not parse (${(err as Error).message}); fix or move it before writing '${name}' again`);
   }
+  return Array.isArray(parsed?.versions) ? parsed.versions.filter((v) => v && typeof v.n === 'number' && typeof v.html === 'string' && v.master && typeof v.master === 'object') : [];
 }
 
 /** Same screen? (HTML and meta both; key order of the meta does not count.) */
