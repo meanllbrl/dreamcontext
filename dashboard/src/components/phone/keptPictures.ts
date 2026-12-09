@@ -8,9 +8,10 @@
  * (lib/phoneKeep.ts: IndexedDB on the phone, never localStorage's shared quota).
  */
 
-import { phoneKeepStore } from '../../lib/phoneKeep';
+import { PINNED_PREFIX, phoneKeepStore } from '../../lib/phoneKeep';
 
-const PREFIX = 'dc.phone.pic.';
+/** Pinned in the store: never trimmed for the chat tails (phoneKeep.ts). */
+const PREFIX = PINNED_PREFIX;
 /** Pictures already kept by this page, by key and URL: a list remount never encodes them again. */
 const keptThisPage = new Map<string, string>();
 /** Drawn at this many px a side: the largest avatar is 56 css px, 2x on a phone. */

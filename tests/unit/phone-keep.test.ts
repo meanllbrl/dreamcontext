@@ -31,6 +31,14 @@ describe('phone keep store', () => {
     expect(phoneKeepStore.getItem('newest')).toBe(big);
   });
 
+  it('a kept avatar picture is never trimmed for chat tails, however old', () => {
+    phoneKeepStore.setItem('dc.phone.pic.super:A', 'data:image/png;base64,AAAA');
+    const big = 'x'.repeat(Math.floor(BUDGET_BYTES / 3));
+    for (let i = 0; i < 6; i++) phoneKeepStore.setItem(`chat-${i}`, big);
+    expect(phoneKeepStore.getItem('dc.phone.pic.super:A')).toBe('data:image/png;base64,AAAA');
+    expect(phoneKeepStore.getItem('chat-0')).toBeNull();
+  });
+
   it('hydrating where there is no IndexedDB (the desktop, a test) settles at once', async () => {
     await expect(hydratePhoneKeep()).resolves.toBeUndefined();
   });

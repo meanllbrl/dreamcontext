@@ -48,8 +48,12 @@ export function useChildHistory(claudeId: string, live: boolean, enabled = true)
     },
     initialDataUpdatedAt: 0,
     // A failed read is asked again on its own, slower each time, never given up: the kept copy
-    // (or the loading line) stays meanwhile and says so.
-    retry: true,
+    // (or the loading line) stays meanwhile and says so. A refusal (4xx) is an answer: it shows
+    // the failed line with its retry, never "loading" forever.
+    retry: (_n: number, err: unknown) => {
+      const status = (err as { status?: unknown })?.status;
+      return !(typeof status === 'number' && status >= 400 && status < 500);
+    },
     retryDelay: (n: number) => Math.min(30_000, 1000 * 2 ** n),
     enabled,
     staleTime: live ? 0 : 15_000,

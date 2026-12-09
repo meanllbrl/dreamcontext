@@ -77,10 +77,15 @@ function write(k: string, e: Entry | null): void {
   } catch { /* quota or a closed store: memory still has it */ }
 }
 
-/** Oldest writes out until the kept bytes fit the budget again. */
+/** Keys never trimmed: the kept avatar pictures (keptPictures.ts), written once and then only
+ *  read, so by age they would always go first; they are bounded by the identities (one small
+ *  picture per Super and member), never by how much he opens. */
+export const PINNED_PREFIX = 'dc.phone.pic.';
+
+/** Oldest writes out until the kept bytes fit the budget again; a pinned key never. */
 function trim(): void {
   if (size <= BUDGET_BYTES) return;
-  const oldest = [...memory.entries()].sort((a, b) => a[1].at - b[1].at);
+  const oldest = [...memory.entries()].filter(([k]) => !k.startsWith(PINNED_PREFIX)).sort((a, b) => a[1].at - b[1].at);
   for (const [k, e] of oldest) {
     if (size <= BUDGET_BYTES) break;
     memory.delete(k);

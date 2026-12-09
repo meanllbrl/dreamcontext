@@ -3635,7 +3635,12 @@ export function createChatSession(
       // Set before the items enter the model: an image must not paint ahead of the socket's word.
       if (r?.appChat) session.appChat = true;
       return Array.isArray(r?.items) ? r.items : [];
-    } catch { return null; }
+    } catch (err) {
+      // A refusal (4xx: the project left the phone's list, signed out) is an answer: it settles,
+      // never "reconnecting" forever. No answer or a 5xx is the link or a starved Mac: null.
+      const status = (err as { status?: unknown })?.status;
+      return typeof status === 'number' && status >= 400 && status < 500 ? [] : null;
+    }
   }
 
   async function loadEarlier(since: number, before?: number): Promise<ChatItem[] | null> {
