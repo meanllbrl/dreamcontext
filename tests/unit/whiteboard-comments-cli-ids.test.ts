@@ -34,7 +34,7 @@ describe('comments for an agent', () => {
     const text = renderCommentsForAgent(list);
     expect(text).toContain('warning: this board has no comment cnothere1');
     expect(text.split('\n')[0]).toBe(ASK_RULES);
-    expect(text).toContain(`Reply: dreamcontext whiteboard comments reply ${slug} <id> --as "<your name>" "<text>". Never resolve; the owner does.`);
+    expect(text).toContain(`Reply: dreamcontext whiteboard comments reply ${slug} <id> --as "<your name>" "<text>". A comment of the owner's you fixed: reply "vN'de çözüldü`);
   });
 
   it('the rule line always; the guest lines only when a guest is in the list', async () => {

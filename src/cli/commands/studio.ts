@@ -6,13 +6,14 @@
  *   studio add <name> --kind image|video [--repo r --dir d --composition id] [--import file] [--tags]
  *   studio list | show <asset> | set <asset> …
  *   studio render <video> [--export] [--wait] [--poster <seconds>]
- *   studio version add <asset> <file>
+ *   studio version add <asset> <file> [--from <n>] [--comment <id>] | version current <asset> <n>
+ *   studio comments [--all]            open comments across every asset, with second, version, region
+ *   studio layer set <video> <layer> <field> <value>
+ *   studio folder add|rm <asset> <folder> | folder list
  *   studio skills list | add <name> --for image|video|audio|all
- *   studio gen propose <asset> [--comment <id>] [--prompt] [--region x,y,w,h] [--model] [--param k=v]
- *   studio gen list <asset>
  *
- * There is NO verb that spends: a generation is only proposed here; the owner approves its cost
- * card in Studio (S3).
+ * Studio has no generator of its own (owner, 9 Dec): the agent makes an image or a video with the
+ * owner's skills after his "yap" in chat and files it here as an asset or a new version.
  */
 import type { Command } from 'commander';
 import { lstatSync } from 'node:fs';
@@ -27,8 +28,10 @@ import { indexVersion } from '../../lib/studio/index.js';
 import { assetState } from '../../lib/studio/state.js';
 import { readJob, runRenderWorker, startRender } from '../../lib/studio/render.js';
 import { addStudioSkill, ownerSkills, SHIPPED_STUDIO_SKILLS, SKILL_KINDS, SKILL_NAME_RE, type SkillKind } from '../../lib/studio/skills.js';
-import { defaultModel, modelById, MODELS } from '../../lib/studio/gen/catalog.js';
-import { addProposal, cardOf, readProposals, type Proposal } from '../../lib/studio/gen/proposals.js';
+import { currentOf } from '../../lib/studio/state.js';
+import { layerState, writeLayerField } from '../../lib/studio/layers.js';
+import { fmtTime } from '../../lib/studio/ask.js';
+import { cleanFolders } from '../../lib/studio/asset.js';
 import { listComments } from '../../lib/whiteboards/comments.js';
 import { resolveRecallMode } from './sleep.js';
 
@@ -44,7 +47,6 @@ function run<A extends unknown[]>(fn: (...args: A) => Promise<void> | void): (..
 }
 
 const absFromCwd = (p: string): string => (isAbsolute(p) ? p : resolve(process.cwd(), p));
-const collect = (v: string, prev: string[]): string[] => [...prev, v];
 const captionOk = (root: string): boolean => { try { return captionAllowed(resolveRecallMode(root)); } catch { return false; } };
 
 /** An imported file: a plain file (no symlink) whose bytes are what the asset holds. */
@@ -66,20 +68,28 @@ function homeOrThrow(root: string, slug: string) {
   return { row, asset: row.asset, home };
 }
 
-async function importVersion(root: string, slug: string, file: string, meta: { from: 'import' | 'add'; prompt?: string; tags?: string[]; comment?: string }): Promise<string> {
+async function importVersion(root: string, slug: string, file: string, meta: { from: 'import' | 'add'; prompt?: string; tags?: string[]; comment?: string; editedFrom?: number }): Promise<string> {
   const { row, asset, home } = homeOrThrow(root, slug);
   const abs = checkImport(file, asset.kind);
-  const v = await addVersion(home, abs, { from: meta.from, by: 'agent', ...(meta.prompt ? { prompt: meta.prompt } : {}), ...(meta.comment ? { comment: meta.comment } : {}) });
+  if (meta.editedFrom !== undefined && !listVersions(home).some((x) => x.n === meta.editedFrom)) throw new Error(`studio:${slug} has no ${home.prefix}${meta.editedFrom} to edit from`);
+  const v = await addVersion(home, abs, { from: meta.from, by: 'agent', ...(meta.prompt ? { prompt: meta.prompt } : {}), ...(meta.comment ? { comment: meta.comment } : {}), ...(meta.editedFrom ? { editedFrom: meta.editedFrom } : {}) });
+  // The new version is what he sees next: a pinned older current gives way to it.
+  if (asset.current) await patchStudio(root, slug, { current: null });
   const tags = meta.tags?.length ? meta.tags : asset.tags;
   const ix = indexVersion(root, { slug, title: row.name, asset, home, version: v, prompt: meta.prompt, tags, captionAllowed: captionOk(root) });
   if (ix.size) await patchStudio(root, slug, { size: ix.size });
   return `${asset.kind === 'video' ? 'r' : 'v'}${v.n}`;
 }
 
-function parseRegion(raw: string): { x: number; y: number; w: number; h: number } {
-  const n = raw.split(',').map((s) => Number(s.trim()));
-  if (n.length !== 4 || n.some((x) => !Number.isFinite(x))) throw new Error('--region is x,y,w,h in the image\'s pixels');
-  return { x: n[0]!, y: n[1]!, w: n[2]!, h: n[3]! };
+interface CommentRow { asset: string; kind: string; id: string; n: number; author: string; at: string; text: string; t: number | null; version: number | null; region: { x: number; y: number; w: number; h: number } | null; resolved: boolean }
+
+/** `studio:intro r3 at 0:04.000 box 120×40 at (10, 20)`: where a comment sits, in one line. */
+function placeOf(c: CommentRow): string {
+  const p = [`studio:${c.asset}`];
+  if (c.version) p.push(`${c.kind === 'video' ? 'r' : 'v'}${c.version}`);
+  if (c.t !== null) p.push(`at ${fmtTime(c.t)}`);
+  if (c.region) p.push(`box ${Math.round(c.region.w)}×${Math.round(c.region.h)} at (${Math.round(c.region.x)}, ${Math.round(c.region.y)})`);
+  return p.join(' ');
 }
 
 export function registerStudioCommand(program: Command): void {
@@ -148,8 +158,10 @@ export function registerStudioCommand(program: Command): void {
       console.log(`studio:${s.slug}  ${s.kind}  ${s.title}`);
       if (s.view !== 'ready') console.log(`  ${s.copy.title}${s.copy.body ? `: ${s.copy.body}` : ''}`);
       if (s.project) console.log(`  project: ${s.project.path} (composition ${s.project.composition})`);
-      for (const v of s.versions) console.log(`  ${s.kind === 'video' ? 'r' : 'v'}${v.n}  ${v.at}  ${v.from ?? ''}${v.prompt ? `  "${v.prompt.slice(0, 60)}"` : ''}`);
-      if (s.openComments) console.log(`  ${s.openComments} open comment(s): dreamcontext whiteboard comments list ${s.slug} --ids`);
+      const pre = s.kind === 'video' ? 'r' : 'v';
+      for (const v of s.versions) console.log(`  ${pre}${v.n}${v.n === s.current ? ' (current)' : ''}  ${v.at}  ${v.from ?? ''}${v.editedFrom ? ` edited from ${pre}${v.editedFrom}` : ''}${v.prompt ? `  "${v.prompt.slice(0, 60)}"` : ''}`);
+      if (!isProblem(s.asset) && s.asset.folders?.length) console.log(`  folders: ${s.asset.folders.join(', ')}`);
+      if (s.openComments) console.log(`  ${s.openComments} open comment(s): dreamcontext studio comments`);
     }));
 
   studio.command('set <asset>')
@@ -202,10 +214,98 @@ export function registerStudioCommand(program: Command): void {
     .option('--prompt <text>', 'The prompt it was made with')
     .option('--tags <list>', 'What it shows, comma separated')
     .option('--comment <id>', 'The comment it answers')
-    .action(run(async (slug: string, file: string, opts: { prompt?: string; tags?: string; comment?: string }) => {
+    .option('--from <n>', 'The version it edits (default: the current one); recorded as "edited from vN"')
+    .action(run(async (slug: string, file: string, opts: { prompt?: string; tags?: string; comment?: string; from?: string }) => {
       const root = ensureContextRoot();
-      const v = await importVersion(root, slug, file, { from: 'add', prompt: opts.prompt, tags: opts.tags ? cleanTags(opts.tags) : undefined, comment: opts.comment });
-      console.log(`${chalk.green('✓')} studio:${slug} ${v}`);
+      const { asset, home } = homeOrThrow(root, slug);
+      let editedFrom: number | undefined;
+      if (opts.from !== undefined) {
+        const n = Number(String(opts.from).replace(/^[vr]/i, ''));
+        if (!Number.isInteger(n) || n < 1) throw new Error('--from is a version number, e.g. 2');
+        editedFrom = n;
+      } else {
+        editedFrom = currentOf(asset, listVersions(home).map((x) => x.n)) ?? undefined;
+      }
+      const v = await importVersion(root, slug, file, { from: 'add', prompt: opts.prompt, tags: opts.tags ? cleanTags(opts.tags) : undefined, comment: opts.comment, editedFrom });
+      console.log(`${chalk.green('✓')} studio:${slug} ${v}${editedFrom ? ` (edited from ${home.prefix}${editedFrom})` : ''}`);
+      if (opts.comment) console.log(`  reply and close it: dreamcontext whiteboard comments reply ${slug} ${opts.comment} "${v}'de çözüldü: <what changed>" && dreamcontext whiteboard comments resolve ${slug} ${opts.comment}`);
+    }));
+  version.command('current <asset> <n>')
+    .description('Make a version the current one (what Studio shows first); a newer version added later takes over')
+    .action(run(async (slug: string, raw: string) => {
+      const root = ensureContextRoot();
+      const { home } = homeOrThrow(root, slug);
+      const n = Number(String(raw).replace(/^[vr]/i, ''));
+      const vs = listVersions(home);
+      if (!Number.isInteger(n) || !vs.some((x) => x.n === n)) throw new Error(`studio:${slug} has no ${home.prefix}${raw} (it has ${vs.map((x) => `${home.prefix}${x.n}`).join(', ') || 'none'})`);
+      const last = vs[vs.length - 1]!.n;
+      await patchStudio(root, slug, { current: n === last ? null : n });
+      console.log(`${chalk.green('✓')} studio:${slug} shows ${home.prefix}${n}`);
+    }));
+
+  studio.command('comments')
+    .description('Open comments on every Studio asset, each with its second, version and region')
+    .option('--all', 'Resolved ones too')
+    .option('--json', 'Emit JSON')
+    .action(run((opts: { all?: boolean; json?: boolean }) => {
+      const root = ensureContextRoot();
+      const rows: CommentRow[] = [];
+      for (const r of assetBoards(root)) {
+        const kind = isProblem(r.asset) ? 'image' : r.asset.kind;
+        listComments(root, r.slug).forEach((c, i) => {
+          if (c.resolvedAt && !opts.all) return;
+          rows.push({ asset: r.slug, kind, id: c.id, n: i + 1, author: c.author, at: c.at, text: c.text, t: typeof c.t === 'number' ? c.t : null, version: c.version ?? null, region: c.w && c.h ? { x: c.x, y: c.y, w: c.w, h: c.h } : null, resolved: Boolean(c.resolvedAt) });
+        });
+      }
+      if (opts.json) { console.log(JSON.stringify(rows, null, 2)); return; }
+      if (rows.length === 0) { console.log(opts.all ? 'No comment on any Studio asset.' : 'No open comment on any Studio asset.'); return; }
+      for (const c of rows) console.log(`${placeOf(c)}  ${chalk.dim(c.id)}${c.resolved ? chalk.green(' resolved') : ''}  ${chalk.bold(c.author)}: ${c.text.replace(/\s+/g, ' ').slice(0, 160)}`);
+      console.log(chalk.dim('  frames and crops: dreamcontext whiteboard comments list <asset> --ids <id,...>'));
+    }));
+
+  const layer = studio.command('layer').description('A video\'s layers (its timeline.json map)');
+  layer.command('set <video> <layer> <field> <value>')
+    .description('Set one field of a layer: hidden | muted (true/false), volume (0-1), src (a file under public/); only a map with "drives": true')
+    .action(run(async (slug: string, id: string, field: string, raw: string) => {
+      const root = ensureContextRoot();
+      const { asset, home } = homeOrThrow(root, slug);
+      if (asset.kind !== 'video') throw new Error('only a video has layers');
+      const value: unknown = field === 'hidden' || field === 'muted' ? (raw === 'true' ? true : raw === 'false' ? false : raw) : field === 'volume' ? Number(raw) : raw;
+      await writeLayerField(home, id, field, value);
+      const st = layerState(home, slug);
+      console.log(`${chalk.green('✓')} studio:${slug} layer ${id} ${field} = ${raw}${st.view === 'writable' ? '; it shows in the next render' : ''}`);
+    }));
+
+  const folder = studio.command('folder').description('Folders: an asset can sit in several (the left list in Studio)');
+  folder.command('add <asset> <name>')
+    .description('File an asset in a folder (made on first use)')
+    .action(run(async (slug: string, name: string) => {
+      const root = ensureContextRoot();
+      const { asset } = homeOrThrow(root, slug);
+      const clean = cleanFolders([name]);
+      if (!clean.length) throw new Error('a folder name is 1-60 letters, digits, spaces, dots, dashes or apostrophes');
+      await patchStudio(root, slug, { folders: cleanFolders([...(asset.folders ?? []), clean[0]]) });
+      console.log(`${chalk.green('✓')} studio:${slug} is in "${clean[0]}"`);
+    }));
+  folder.command('rm <asset> <name>')
+    .description('Take an asset out of a folder (the asset stays)')
+    .action(run(async (slug: string, name: string) => {
+      const root = ensureContextRoot();
+      const { asset } = homeOrThrow(root, slug);
+      const left = (asset.folders ?? []).filter((f) => f.toLowerCase() !== name.trim().toLowerCase());
+      await patchStudio(root, slug, { folders: left.length ? left : null });
+      console.log(`${chalk.green('✓')} studio:${slug} is out of "${name.trim()}"`);
+    }));
+  folder.command('list')
+    .option('--json', 'Emit JSON')
+    .action(run((opts: { json?: boolean }) => {
+      const root = ensureContextRoot();
+      const by = new Map<string, string[]>();
+      for (const r of assetBoards(root)) if (!isProblem(r.asset)) for (const f of r.asset.folders ?? []) by.set(f, [...(by.get(f) ?? []), r.slug]);
+      const rows = [...by].map(([name, assets]) => ({ name, assets })).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+      if (opts.json) { console.log(JSON.stringify(rows, null, 2)); return; }
+      if (rows.length === 0) { console.log('No folder yet: dreamcontext studio folder add <asset> "<folder>"'); return; }
+      for (const r of rows) console.log(`${chalk.bold(r.name)}  ${r.assets.map((a) => `studio:${a}`).join(', ')}`);
     }));
 
   const skills = studio.command('skills').description('The skills Studio\'s agent reads, per kind');
@@ -226,73 +326,6 @@ export function registerStudioCommand(program: Command): void {
       if (!SKILL_KINDS.includes(opts.for as SkillKind)) throw new Error(`--for is ${SKILL_KINDS.join(', ')}`);
       addStudioSkill(root, name, opts.for as SkillKind);
       console.log(`${chalk.green('✓')} ${name} is read for ${opts.for} work in Studio`);
-    }));
-
-  const gen = studio.command('gen').description('Generation proposals: the owner approves each cost card in Studio (nothing here spends)');
-  gen.command('propose <asset>')
-    .description('Propose a generation; its cost card waits in Studio for the owner\'s click')
-    .option('--comment <id>', 'Answer a comment: its region becomes the edit\'s reference, its text the instruction')
-    .option('--prompt <text>', 'The prompt (or, with --comment, extra instruction)')
-    .option('--region <x,y,w,h>', 'A region of the image to change (pixels)')
-    .option('--model <id>', `The model: ${MODELS.map((m) => m.id).join(', ')}`)
-    .option('--param <k=v>', 'A model parameter (repeatable)', collect, [])
-    .option('--ref <file>', 'A reference: v3.png, local:<file> or public:<file> (repeatable)', collect, [])
-    .option('--target <t>', 'new-version | new-asset | layer', 'new-version')
-    .option('--layer <id>', 'The layer a result goes in (with --target layer)')
-    .option('--json', 'Emit JSON')
-    .action(run(async (slug: string, opts: { comment?: string; prompt?: string; region?: string; model?: string; param: string[]; ref: string[]; target: string; layer?: string; json?: boolean }) => {
-      const root = ensureContextRoot();
-      const { asset, home } = homeOrThrow(root, slug);
-      const params: Record<string, string | number> = {};
-      for (const kv of opts.param) {
-        const i = kv.indexOf('=');
-        if (i < 1) throw new Error('--param is key=value');
-        params[kv.slice(0, i)] = kv.slice(i + 1);
-      }
-      let prompt = opts.prompt ?? '';
-      let region = opts.region ? parseRegion(opts.region) : undefined;
-      let on: number | undefined;
-      const refs = [...opts.ref];
-      if (opts.comment) {
-        const c = listComments(root, slug).find((x) => x.id === opts.comment);
-        if (!c) throw new Error(`no comment '${opts.comment}' on studio:${slug}`);
-        on = c.version;
-        if (c.w && c.h && !region) region = { x: c.x, y: c.y, w: c.w, h: c.h };
-        prompt = region
-          ? `Change only the marked region (the second reference image shows it): ${c.text.trim()}${prompt ? ` ${prompt}` : ''}. Keep everything else in the image identical.`
-          : `${c.text.trim()}${prompt ? ` ${prompt}` : ''}`;
-      }
-      if (!prompt.trim()) throw new Error('say what to make: --prompt "<text>" or --comment <id>');
-      if (asset.kind === 'image' && (opts.comment || region) && refs.length === 0) {
-        const vs = listVersions(home);
-        const v = on ? vs.find((x) => x.n === on) : vs[vs.length - 1];
-        if (!v) throw new Error('the image has no version to edit yet');
-        refs.push(v.name);
-      }
-      const target = opts.target === 'new-asset' || opts.target === 'layer' ? opts.target : 'new-version';
-      const model = opts.model ? modelById(opts.model) : refs.length ? defaultModel('image-edit') : defaultModel(asset.kind === 'video' && target !== 'new-version' ? 'image' : asset.kind);
-      if (!model) throw new Error(`unknown model '${opts.model}' (${MODELS.map((m) => m.id).join(', ')})`);
-      const input: Omit<Proposal, 'id' | 'state' | 'createdAt' | 'asset'> = {
-        target, model: model.id, params, prompt, refs,
-        ...(opts.layer ? { layer: opts.layer } : {}), ...(region ? { region } : {}), ...(opts.comment ? { comment: opts.comment } : {}), ...(on ? { on } : {}),
-      };
-      const p = await addProposal(home, slug, input);
-      const card = cardOf(home, slug, p);
-      if (opts.json) { console.log(JSON.stringify(card, null, 2)); return; }
-      console.log(`${chalk.green('✓')} proposed ${p.id}: ${card.model.label}, ${card.price.qtyLabel}, $${card.price.total.toFixed(4)} (estimate)`);
-      console.log(`  ${card.uploads}`);
-      console.log('  Nothing is spent until the owner presses the button on its card in Studio.');
-      if (opts.comment) console.log(`  reply: dreamcontext whiteboard comments reply ${slug} ${opts.comment} "Proposed ($${card.price.total.toFixed(2)}): approve the card in Studio"`);
-    }));
-  gen.command('list <asset>')
-    .option('--json', 'Emit JSON')
-    .action(run((slug: string, opts: { json?: boolean }) => {
-      const root = ensureContextRoot();
-      const { home } = homeOrThrow(root, slug);
-      const cards = readProposals(home).map((p) => cardOf(home, slug, p));
-      if (opts.json) { console.log(JSON.stringify(cards, null, 2)); return; }
-      if (cards.length === 0) { console.log('No proposal yet.'); return; }
-      for (const c of cards) console.log(`${c.id}  ${c.state}  ${c.model.label}  $${c.price.total.toFixed(4)}${c.invalid ? chalk.yellow(`  invalid: ${c.invalid}`) : ''}${c.result ? `  → ${c.result.asset ? `studio:${c.result.asset} ` : ''}${c.result.file}` : ''}${c.error ? chalk.red(`  ${c.error}`) : ''}`);
     }));
 
   // The detached render worker (`startRender` spawns it); not for hands.

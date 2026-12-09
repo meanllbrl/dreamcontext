@@ -125,14 +125,12 @@ describe('files (S1, C7)', () => {
 });
 
 describe('the phone (criterion 21)', () => {
-  it('an asset and Generate read on the phone listener carry "Open on the Mac"; the Mac\'s own read does not', async () => {
+  it('an asset read on the phone listener carries "Ask Claude"; the Mac\'s own read does not', async () => {
     const onPhone = await call(routes.handleStudioAsset, { params: { slug }, phone: true });
     expect(onPhone.status).toBe(200);
     expect(onPhone.body.phone).toBe(PHONE_ONLY_MAC);
-    expect(PHONE_ONLY_MAC).toMatch(/Open on the Mac/);
+    expect(PHONE_ONLY_MAC).toMatch(/Ask Claude/);
     expect(onPhone.body.project ?? null).toBeNull();
-    const gen = await call(routes.handleStudioGenList, { url: `/api/studio/gen?asset=${slug}`, phone: true });
-    expect(gen.body.phone).toBe(PHONE_ONLY_MAC);
     const onMac = await call(routes.handleStudioAsset, { params: { slug } });
     expect(onMac.body.phone).toBeNull();
   });

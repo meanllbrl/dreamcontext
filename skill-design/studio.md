@@ -2,8 +2,8 @@
 
 Studio is the Design tab's library of finished pictures and videos. The owner searches it, opens one,
 leaves a comment on a region of an image or on a second of a video, and sends the open comments to
-you. You fix the source and add a new version. Read this before you add, render, fix or propose a
-generation for a Studio asset. The commands: `studio --help` and the Studio section of
+you. You fix the source and add a new version. Read this before you add, render, fix or make an
+image or a video for a Studio asset. The commands: `studio --help` and the Studio section of
 `cli-reference.md`.
 
 This file is the one source of the Studio rules: the core skill, the chat briefing and the media skills
@@ -11,9 +11,10 @@ This file is the one source of the Studio rules: the core skill, the chat briefi
 
 ## When it is Studio's
 
-- The owner asks for a new image or video: it becomes an asset first, then its versions. A new image:
-  `studio add "<name>" --kind image`, then `studio gen propose <slug> --prompt "<prompt>"` (the cost card).
-  A new video: Remotion code (the `video-remotion` skill), `studio add … --kind video --repo ~remotion
+- The owner asks for a new image or video (in any chat, or with Studio's "Claude'a sor"): you make it
+  with his skills and it lands as an asset. A new image: make it (the `uretim-araclari` rules: cost
+  first, his yes in chat), then `studio add "<name>" --kind image --import <file> --tags "<what it shows>"`.
+  Put it in a folder he named: `studio folder add <slug> "<folder>"`. A new video: Remotion code (the `video-remotion` skill), `studio add … --kind video --repo ~remotion
   --dir <name> --composition <id>`, then `studio render <slug>`. A file you made with another tool:
   `studio version add <slug> <file>`. Never a loose file in the project or `tmp/` as the result.
 - The owner names an old one in words: the Pictures block of his prompt, or `media find`, below.
@@ -49,20 +50,29 @@ This file is the one source of the Studio rules: the core skill, the chat briefi
   what is inside the box.
 - Fix the SOURCE (the Remotion code, the layer, the prompt), never paint over a render. Then:
   a video, `studio render <slug>`; an image you made with a tool, `studio version add <slug> <file>
-  --comment <id>`. Reply to the comment with what changed and the new version (`r5`, `v3`).
+  --from <n> --comment <id>`.
+- **A new version edits the previous one, never from scratch**: a video's next render is v1's
+  Remotion code edited (an AI clip inside it: regenerate only that scene); an image's next version is
+  an instructed edit with the version the comment is on and its region crop as references. `--from <n>`
+  records "edited from vN" in the version. A from-scratch make only when he asks for a new asset.
+- **You close what you fixed**: reply "v3'te çözüldü: <what changed>" (a video `r5'te`), then
+  `whiteboard comments resolve <slug> <id>`. He can reopen it.
 - A comment on an old version: fix it on the newest, and say which version carries the fix.
+- `studio comments` lists the open comments on every asset, each with its second, version and region.
+  You leave one at a place with `whiteboard comments add <slug> "<text>" --x <n> --y <n> --t <sec>
+  --version <n> --region x,y,w,h`.
+- The version he looks at: `studio version current <slug> <n>` makes an older one current again.
 
-## Generation never spends without the owner
+## Making costs money: you say it, he says yap
 
-- `studio gen propose <slug> --comment <id>` (or `--prompt`) writes a **cost card**: model, unit
-  price, quantity, total, worst case, a cheaper option, the references that will be uploaded, the
-  full prompt. It spends nothing. The owner presses the card's button in Studio; that click is the
-  only way money is spent. There is no CLI verb that approves, and you never call fal yourself.
+- Studio has no generator of its own (owner, 9 Dec). You make an image or a video with his skills
+  (`uretim-araclari` and the Studio production skills, `studio skills list`).
+- Before any paid step, say in chat what it costs (model, quantity, total). His "yap" / yes in that
+  chat, or in the comment thread, is the approval: then make it, no card, no button.
 - An image fix is an instructed edit: the region's crop goes along as a reference and the comment
   is the instruction ("change only the marked region"). No masks.
-- `FAL_KEY` is the owner's: it sits in the project root's `.env`, written by the app's secret card.
-  Never read it, print it, or copy it anywhere.
-- Load the `uretim-araclari` rules if the project has them; show the cost before anything spends.
+- A key (`FAL_KEY` and the like) is his: it reaches you only through the app's secret card. Never
+  read it, print it, or copy it anywhere.
 
 ## Layers (videos)
 
@@ -71,7 +81,14 @@ voice, music, sound effects) with their frames. With `"drives": true` the code r
 Studio may write `hidden`, `muted`, `volume` and `src` of a layer; with `"drives": false` it only
 describes the video and Studio writes nothing. When the owner asks for layers and there is no map,
 add one that the composition reads (keep the file the single source of those times and files).
-Set `"unmappedAudio": true` when a sound in the video is not in the map.
+Set `"unmappedAudio": true` when a sound in the video is not in the map. Change one field yourself
+with `studio layer set <slug> <layer> <hidden|muted|volume|src> <value>`.
+
+## Folders and audio
+
+`studio folder add <slug> "<folder>"` files an asset (an asset can sit in several), `studio folder rm`
+takes it out, `studio folder list` prints every folder with its assets. A sound is an asset too:
+`studio add "<name>" --kind audio --import <mp3|m4a|wav>`.
 
 ## Finding an old one
 

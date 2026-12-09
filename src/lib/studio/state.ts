@@ -29,6 +29,9 @@ export interface LibraryItem {
   when: string;
   openComments: number;
   version: number | null;
+  /** The folders it sits in (assets only; a screen sits in its area). */
+  folders?: string[];
+  tags?: string[];
   problem?: string;
 }
 
@@ -39,6 +42,12 @@ export interface LibraryState {
   kind: LibraryKind;
   counts: { all: number; screen: number; image: number; video: number };
   groups: { label: string; items: LibraryItem[] }[];
+  /** Every folder with how many assets sit in it (the left list under Alanlar), by name. */
+  folders: { name: string; count: number }[];
+  /** The folder filter applied, or null. */
+  folder: string | null;
+  /** Only items with an open comment ("yorumu açık"). */
+  open: boolean;
 }
 
 const DAY = 86_400_000;
@@ -60,7 +69,8 @@ export function dateGroup(iso: string, now: Date = new Date()): string {
 
 function assetItems(contextRoot: string): LibraryItem[] {
   return assetBoards(contextRoot).map((row) => {
-    const base = { slug: row.slug, title: row.name, openComments: openCommentCount(contextRoot, row.slug) };
+    const meta = isProblem(row.asset) ? {} : { ...(row.asset.folders?.length ? { folders: row.asset.folders } : {}), ...(row.asset.tags?.length ? { tags: row.asset.tags } : {}) };
+    const base = { slug: row.slug, title: row.name, openComments: openCommentCount(contextRoot, row.slug), ...meta };
     if (isProblem(row.asset)) return { ...base, kind: 'image' as const, thumb: null, when: row.updatedAt, version: null, problem: row.asset.problem };
     const home = resolveAssetHome(contextRoot, row.slug, row.asset);
     if (isProblem(home)) return { ...base, kind: row.asset.kind, thumb: null, when: row.updatedAt, version: null, problem: home.problem };
@@ -95,10 +105,17 @@ function screenItems(contextRoot: string): LibraryItem[] {
 }
 
 /** The Library: search, kind chip, date groups. An empty query lists newest first. */
-export function libraryState(contextRoot: string, opts: { q?: string; kind?: LibraryKind; now?: Date } = {}): LibraryState {
+export function libraryState(contextRoot: string, opts: { q?: string; kind?: LibraryKind; folder?: string | null; open?: boolean; now?: Date } = {}): LibraryState {
   const q = (opts.q ?? '').trim().slice(0, 200);
   const kind = opts.kind ?? 'all';
-  const all = [...assetItems(contextRoot), ...screenItems(contextRoot)];
+  const folder = opts.folder?.trim() ? opts.folder.trim() : null;
+  const open = opts.open === true;
+  let all = [...assetItems(contextRoot), ...screenItems(contextRoot)];
+  const folderCount = new Map<string, number>();
+  for (const i of all) for (const f of i.folders ?? []) folderCount.set(f, (folderCount.get(f) ?? 0) + 1);
+  const folders = [...folderCount].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  if (folder) { const fl = folder.toLocaleLowerCase('tr'); all = all.filter((i) => (i.folders ?? []).some((f) => f.toLocaleLowerCase('tr') === fl)); }
+  if (open) all = all.filter((i) => i.openComments > 0);
   const counts = {
     all: all.length,
     screen: all.filter((i) => i.kind === 'screen').length,
@@ -132,7 +149,7 @@ export function libraryState(contextRoot: string, opts: { q?: string; kind?: Lib
   }
   const kindTotal = kind === 'all' ? counts.all : counts[kind];
   const view = libraryView({ total: counts.all, kindTotal, shown: items.length, query: q, kind });
-  return { view, copy: libraryCopy(view, kind, q), query: q, kind, counts, groups };
+  return { view, copy: libraryCopy(view, kind, q), query: q, kind, counts, groups, folders, folder, open };
 }
 
 export interface AssetVersionRow extends VersionMeta { url: string; poster: string | null }
@@ -151,6 +168,8 @@ export interface AssetState {
   job: RenderJob | null;
   canRender: boolean;
   openComments: number;
+  /** The version shown as current: the one `studio version current` set, else the newest; null with none. */
+  current: number | null;
 }
 
 export function assetHomeOf(contextRoot: string, slug: string): { row: NonNullable<ReturnType<typeof readAsset>>; asset: StudioAsset; home: AssetHome } | { problem: StudioProblem; row: ReturnType<typeof readAsset> } {
@@ -171,7 +190,7 @@ export function assetState(contextRoot: string, slug: string, opts: { phone?: bo
   if ('problem' in r) {
     const kind = isProblem(row.asset) ? 'image' : row.asset.kind;
     const view = assetView({ problem: true, versions: 0, job: null });
-    return { slug, title: row.name, kind, view, copy: assetCopy(view, { kind, problem: r.problem.problem, fix: r.problem.fix }), asset: row.asset, versions: [], failed: [], job: null, canRender: false, openComments: openCommentCount(contextRoot, slug) };
+    return { slug, title: row.name, kind, view, copy: assetCopy(view, { kind, problem: r.problem.problem, fix: r.problem.fix }), asset: row.asset, versions: [], failed: [], job: null, canRender: false, openComments: openCommentCount(contextRoot, slug), current: null };
   }
   const { asset, home } = r;
   const versions = listVersions(home).map((v) => ({
@@ -188,8 +207,15 @@ export function assetState(contextRoot: string, slug: string, opts: { phone?: bo
   return {
     slug, title: row.name, kind: asset.kind, view, copy, asset, versions, failed, job, canRender,
     openComments: openCommentCount(contextRoot, slug),
+    current: currentOf(asset, versions.map((v) => v.n)),
     ...(home.project && !opts.phone ? { project: { path: home.project, composition: home.composition ?? '' } } : {}),
   };
+}
+
+/** The current version: the pinned one while it still exists, else the newest. */
+export function currentOf(asset: StudioAsset, ns: number[]): number | null {
+  if (asset.current && ns.includes(asset.current)) return asset.current;
+  return ns.length ? ns[ns.length - 1]! : null;
 }
 
 export { indexName };

@@ -1,14 +1,15 @@
 /**
  * What the agent is told when Studio hands it work (plan studio-video decision 16, 17): the one
  * source of the Studio pointer (comments sent to Claude, the Library's New / Add existing). It names
- * the skills to read for that kind and the CLI verbs, and the rule every paid step follows: the
- * agent only PROPOSES a generation; the owner's click on the cost card spends.
+ * the skills to read for that kind and the CLI verbs, and the rule every paid step follows (owner,
+ * 9 Dec): Studio has no generator of its own; the agent states the cost in chat, the owner's "yap"
+ * there approves it, and the agent makes it with his skills and files it as a Studio version.
  */
 import { studioSkills } from './skills.js';
 
 export type BriefIntent = 'new' | 'add-existing';
 
-const SPEND_RULE = 'Never spend on a paid generation yourself: propose it with `dreamcontext studio gen propose` (the owner sees its cost card in Studio and presses Approve). Edit, do not regenerate: a fix of a part is an edit of that part.';
+const SPEND_RULE = 'A paid step (an image or a video model): say what it costs in chat first; the owner\'s "yap" / yes there is the approval, then make it with his skills (uretim-araclari). A new version EDITS the previous one, never from scratch (`--from <n>` records it); a from-scratch make only for a new asset he asked for.';
 
 /**
  * Studio as every chat is told it (task studio-ajan-farkindalik, 2026-12-08): the one line the
@@ -17,7 +18,7 @@ const SPEND_RULE = 'Never spend on a paid generation yourself: propose it with `
  * the rules themselves live in the design skill's `studio.md`. Probes before it: asked for an image,
  * a video or "last week's blue terminal video", 3 of 3 agents never reached Studio.
  */
-export const STUDIO_CHAT_LINE = '- **Studio** — every image and video here is made, found (`media find`) and versioned in Studio, never a loose file: read the design skill\'s `studio.md` first. A paid generation only as `studio gen propose` (his click spends). Open one with a `studio` button (`id`: the asset slug).';
+export const STUDIO_CHAT_LINE = '- **Studio** — every image and video here is made, found (`media find`) and versioned in Studio, never a loose file: read the design skill\'s `studio.md` first. Asked for one, you make it with his skills (uretim-araclari): state the cost, his "yap" in chat approves, then file it (`studio add` / `studio version add <slug> <file> --from <n> --comment <id>`). Open one with a `studio` button (`id`: the asset slug).';
 
 /** The pointer an asset's comment list carries (C2): its kind's skills and how a fix lands. */
 export function studioPointer(contextRoot: string, kind: 'image' | 'video', slug: string, opts: { project?: boolean } = {}): string {
@@ -25,10 +26,10 @@ export function studioPointer(contextRoot: string, kind: 'image' | 'video', slug
   // A video imported with no Remotion project cannot render (`studio render` refuses it): the
   // scratch-vault run of task studio-ajan-farkindalik told the agent to fix code that was not there.
   const how = kind === 'video' && opts.project === false
-    ? `This video has no Remotion project: make the fix on the newest render with ffmpeg (the video-ffmpeg skill), then \`dreamcontext studio version add ${slug} <file>\`; if its project turns up, register it with \`dreamcontext studio set ${slug} --repo <repo|~remotion> --dir <folder> --composition <id>\` and fix it there instead. Reply "Fixed in rN: ..." to each comment.`
+    ? `This video has no Remotion project: make the fix on the newest render with ffmpeg (the video-ffmpeg skill), then \`dreamcontext studio version add ${slug} <file>\`; if its project turns up, register it with \`dreamcontext studio set ${slug} --repo <repo|~remotion> --dir <folder> --composition <id>\` and fix it there instead. Reply "rN'de çözüldü: ..." to each comment and resolve it.`
     : kind === 'video'
-    ? `Fix a video in its Remotion code; check one frame with \`npx remotion still\`; then \`dreamcontext studio render ${slug}\` (one render at the end). Reply "Fixed in rN: ..." to each comment.`
-    : `Fix an image by proposing an edit of the region: \`dreamcontext studio gen propose ${slug} --comment <id>\` (the region crop goes as a reference, the comment as the instruction). Reply "Proposed vN ($x): approve the card".`;
+    ? `Fix a video in its Remotion code; check one frame with \`npx remotion still\`; then \`dreamcontext studio render ${slug}\` (one render at the end). Reply "rN'de çözüldü: ..." to each comment and resolve it.`
+    : `Fix an image as an instructed edit of the version the comment is on (that file and the region crop as references, the comment as the instruction), then \`dreamcontext studio version add ${slug} <file> --from <n> --comment <id>\`. Reply "vN'de çözüldü: ..." to each comment and resolve it.`;
   return `Studio ${kind} ${slug}: read the skills ${skills} first. ${how} ${SPEND_RULE}`;
 }
 
@@ -50,7 +51,7 @@ export function studioBrief(contextRoot: string, intent: BriefIntent, kind: 'ima
     lines.push(kind === 'video' ? `Make a new video. The owner wrote: "${ask}".` : `Make a new image. The owner wrote: "${ask}".`);
     lines.push(kind === 'video'
       ? 'Build it as Remotion code (the video-remotion skill: a project under ~/remotion/<name>), register it with `dreamcontext studio add "<name>" --kind video --repo ~remotion --dir <name> --composition <id>`, then `dreamcontext studio render <slug>`.'
-      : 'Create the asset with `dreamcontext studio add "<name>" --kind image`, then propose its first version with `dreamcontext studio gen propose <slug> --prompt "<prompt>"`; the owner approves the cost card in Studio.');
+      : 'Make it with his skills (uretim-araclari: say the cost first, his yes in chat approves), then `dreamcontext studio add "<name>" --kind image --import <file> --tags "<what it shows>"`.');
   }
   lines.push(`Read these skills first: ${skills}.`);
   lines.push(SPEND_RULE);
