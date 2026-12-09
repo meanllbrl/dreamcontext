@@ -75,9 +75,8 @@ describe('owner-only writes (S2, S3, criterion 5)', () => {
     ['render', routes.handleStudioRender, { slug: 'x' }, {}],
     ['layer', routes.handleStudioLayer, { slug: 'x', id: 'music' }, { field: 'muted', value: true }],
     ['brief', routes.handleStudioBrief, {}, { intent: 'new', kind: 'video', text: 'x' }],
-    ['propose', routes.handleStudioGenPropose, {}, { asset: 'x' }],
-    ['dismiss', routes.handleStudioGenDismiss, { id: 'g1' }, { asset: 'x' }],
-    ['run', routes.handleStudioGenRun, { id: 'g1' }, { asset: 'x', shown: 'y' }],
+    ['folders', routes.handleStudioFolders, { slug: 'x' }, { add: 'a' }],
+    ['current', routes.handleStudioCurrent, { slug: 'x' }, { n: 1 }],
   ];
   for (const [name, h, params, body] of writes) {
     it(`${name}: an agent's call is 403 owner_page_only`, async () => {
@@ -86,10 +85,12 @@ describe('owner-only writes (S2, S3, criterion 5)', () => {
       expect(r.body.error).toBe('owner_page_only');
     });
   }
-  it('every write is denied on the phone; reads are allowed', () => {
+  it('render, layers and briefs are denied on the phone; reads, folders and the current version are allowed', () => {
+    const phoneWrites = new Set(['POST /api/studio/assets/:slug/folders', 'POST /api/studio/assets/:slug/current']);
     for (const [k, v] of Object.entries(ROUTE_POLICY).filter(([k]) => k.includes('/api/studio'))) {
-      expect(v.allow).toBe(k.startsWith('GET '));
+      expect(v.allow).toBe(k.startsWith('GET ') || phoneWrites.has(k));
     }
+    expect(Object.keys(ROUTE_POLICY).some((k) => k.includes('/api/studio/gen'))).toBe(false);
   });
 });
 

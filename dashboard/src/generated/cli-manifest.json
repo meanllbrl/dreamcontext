@@ -4732,33 +4732,51 @@
       ]
     },
     {
-      "path": "studio gen",
-      "desc": "Generation proposals: the owner approves each cost card in Studio (nothing here spends)",
+      "path": "studio comments",
+      "desc": "Open comments on every Studio asset, each with its second, version and region",
+      "args": []
+    },
+    {
+      "path": "studio folder",
+      "desc": "Folders: an asset can sit in several (the left list in Studio)",
       "args": [],
       "group": true
     },
     {
-      "path": "studio gen list",
-      "desc": "",
+      "path": "studio folder add",
+      "desc": "File an asset in a folder (made on first use)",
       "args": [
-        "<asset>"
+        "<asset>",
+        "<name>"
       ]
     },
     {
-      "path": "studio gen propose",
-      "desc": "Propose a generation; its cost card waits in Studio for the owner's click",
+      "path": "studio folder list",
+      "desc": "",
+      "args": []
+    },
+    {
+      "path": "studio folder rm",
+      "desc": "Take an asset out of a folder (the asset stays)",
       "args": [
-        "<asset>"
-      ],
-      "valueFlags": [
-        "--comment",
-        "--prompt",
-        "--region",
-        "--model",
-        "--param",
-        "--ref",
-        "--target",
-        "--layer"
+        "<asset>",
+        "<name>"
+      ]
+    },
+    {
+      "path": "studio layer",
+      "desc": "A video's layers (its timeline.json map)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio layer set",
+      "desc": "Set one field of a layer: hidden | muted (true/false), volume (0-1), src (a file under public/); only a map with \"drives\": true",
+      "args": [
+        "<video>",
+        "<layer>",
+        "<field>",
+        "<value>"
       ]
     },
     {
@@ -4836,7 +4854,16 @@
       "valueFlags": [
         "--prompt",
         "--tags",
-        "--comment"
+        "--comment",
+        "--from"
+      ]
+    },
+    {
+      "path": "studio version current",
+      "desc": "Make a version the current one (what Studio shows first); a newer version added later takes over",
+      "args": [
+        "<asset>",
+        "<n>"
       ]
     },
     {
@@ -6399,6 +6426,9 @@
         "--element",
         "--x",
         "--y",
+        "--t",
+        "--version",
+        "--region",
         "--as"
       ]
     },
