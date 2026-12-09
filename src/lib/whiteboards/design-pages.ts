@@ -24,9 +24,10 @@ export interface PagePayload {
   hasUx: boolean;
 }
 
-function boardDesign(root: string, slug: string): { design: BoardDesign; elements: readonly DesignElementLike[] } {
+function boardDesign(root: string, slug: string): { design: BoardDesign; elements: readonly DesignElementLike[]; own: Set<string> } {
   const { board } = readWhiteboard(root, slug);
-  return { design: designWithLibraries(root, board, slug), elements: board.elements as unknown as DesignElementLike[] };
+  const own = new Set(board.elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
+  return { design: designWithLibraries(root, board, slug), elements: board.elements as unknown as DesignElementLike[], own };
 }
 
 /** One design card of a board as its page, or null when the board has no such card. */
@@ -52,6 +53,8 @@ export interface Specimen {
   states: string[];
   props: Record<string, string>;
   ux: string | null;
+  /** The master's card on the system board (part comments ride on it, C3 takvim); null when borrowed. */
+  cardId: string | null;
   /** The theme tokens its own CSS and markup read (`var(--x)`), sorted. */
   tokens: string[];
   page: PagePayload;
@@ -64,7 +67,7 @@ export interface Specimen {
 export function designSpecimen(root: string, master: string, theme?: string | null): Specimen | null {
   const sys = systemBoard(root);
   if (!sys) return null;
-  const { design } = boardDesign(root, sys);
+  const { design, own } = boardDesign(root, sys);
   const entry = masterEntryOf(design, useKey(design, { master }));
   if (!entry) return null;
   const m = entry.master;
@@ -84,17 +87,26 @@ export function designSpecimen(root: string, master: string, theme?: string | nu
     }
   }
   const level = normalizeLevel(m.level);
-  const css = [themeCss(r.tokens), designResetCss(m.level ?? 'component'), ...[...libCss].filter((c) => c !== design.css), design.css ?? '', [...styles].join('\n'), SPECIMEN_CSS].filter(Boolean);
+  // C5 takvim: the specimen is a grid whose frame is measured to its content, so its body is
+  // sized to it whatever the master's level (a sized part keeps its own size inside its cell).
+  const css = [themeCss(r.tokens), designResetCss('component', false, true), ...[...libCss].filter((c) => c !== design.css), design.css ?? '', [...styles].join('\n'), SPECIMEN_CSS].filter(Boolean);
   const body = `<div class="dc-spec" style="grid-template-columns:auto repeat(${states.length},minmax(0,1fr))">${cells.join('')}</div>`;
   return {
     master, level, variants: variants.map((v) => v || 'default'), states, props: { ...(m.props ?? {}) }, ux: m.ux ?? null,
+    cardId: own.has(entry.id) ? entry.id : null,
     tokens: [...new Set([...`${[...styles].join('\n')}\n${cells.join('')}`.matchAll(/var\(--([a-z][a-z0-9-]{0,47})/g)].map((x) => x[1]))].sort(),
     page: { css, body, scheme: r.scheme, size: null, level, themeName: r.name, hasUx: false },
   };
 }
 
 export interface ThemeRow { key: string; group: string; values: Record<string, { value: string; inherited: boolean }> }
-export interface ThemesView { themes: { name: string; scheme: 'light' | 'dark'; extends: string | null }[]; rows: ThemeRow[] }
+export interface ThemesView {
+  themes: { name: string; scheme: 'light' | 'dark'; extends: string | null }[];
+  rows: ThemeRow[];
+  /** Each theme's card on the system board (theme comments ride on it, C3 takvim); a borrowed theme has none. */
+  cards: Record<string, string>;
+  defaultTheme: string | null;
+}
 
 /** Where a token sits on the theme page: its name's first part (`text-muted` → text). */
 export function tokenGroup(key: string): string {
@@ -113,7 +125,7 @@ export function tokenGroup(key: string): string {
 export function designThemes(root: string): ThemesView | null {
   const sys = systemBoard(root);
   if (!sys) return null;
-  const { design } = boardDesign(root, sys);
+  const { design, own: ownIds } = boardDesign(root, sys);
   const names = [design.defaultTheme, ...[...design.themes.keys()].filter((n) => n !== design.defaultTheme)].filter((n): n is string => !!n);
   const themes = names.map((n) => {
     const t = design.themes.get(n)!.theme as DesignTheme;
@@ -131,5 +143,7 @@ export function designThemes(root: string): ThemesView | null {
     }
     return { key, group: tokenGroup(key), values };
   });
-  return { themes, rows };
+  const cards: Record<string, string> = {};
+  for (const n of names) { const id = design.themes.get(n)!.id; if (ownIds.has(id)) cards[n] = id; }
+  return { themes, rows, cards, defaultTheme: design.defaultTheme ?? null };
 }

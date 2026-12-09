@@ -2236,7 +2236,8 @@
       "valueFlags": [
         "--variant",
         "--group",
-        "--step"
+        "--step",
+        "--title"
       ]
     },
     {
@@ -6651,10 +6652,11 @@
       "desc": "Adopt a library: the named masters and every master they reach are copied into --to where it lacks them (an equal one is reused, a different one refuses the run), then this board's instances and nested <dc-use> draw from the library. Never deletes a local master; --dry-run first",
       "args": [
         "<slug>",
-        "<masters...>"
+        "[masters...]"
       ],
       "valueFlags": [
         "--to",
+        "--from-library",
         "--lang",
         "--out"
       ]

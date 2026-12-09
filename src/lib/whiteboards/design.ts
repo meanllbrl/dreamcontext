@@ -49,9 +49,16 @@ export const FOLDER_SEGMENT_RE = /^[\p{L}\p{N} ._-]{1,40}$/u;
 export const MAX_FOLDER_DEPTH = 2;
 export const MAX_GROUP_NAME = 60;
 export const MAX_STEP = 999;
+/** A screen's plain title (C3 takvim): one line of text. */
+export const MAX_SCREEN_TITLE = 120;
 
-/** A screen's place in its flow: the group it sits in and its order there. */
-export interface ScreenMeta { group?: string; step?: number }
+/** A screen's place in its flow: the group it sits in, its order there and its plain title (C3 takvim). */
+export interface ScreenMeta { group?: string; step?: number; title?: string }
+
+/** A screen title as written: control characters and line breaks become spaces, runs of space one, trimmed. */
+export function cleanScreenTitle(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
 
 /** One screen's identity: a screen master and, for a variant screen, its variant (`ekran-p-finans:odemeler`). */
 export function screenKey(master: string, variant?: string | null): string {
@@ -236,11 +243,13 @@ export function screensProblem(raw: unknown): string | null {
   for (const k of keys) {
     if (k !== '*' && !MASTER_NAME_RE.test(k)) return `master screens: invalid key '${k.slice(0, 50)}' (* or a variant name)`;
     const v = raw[k];
-    if (!isObj(v)) return `master screens.${k} is { group?, step? }`;
-    const extra = Object.keys(v).filter((x) => x !== 'group' && x !== 'step');
+    if (!isObj(v)) return `master screens.${k} is { group?, step?, title? }`;
+    const extra = Object.keys(v).filter((x) => x !== 'group' && x !== 'step' && x !== 'title');
     if (extra.length) return `master screens.${k}: unknown keys ${extra.join(', ')}`;
     if (v.group !== undefined && (typeof v.group !== 'string' || !v.group.trim() || v.group.length > MAX_GROUP_NAME || /[\u0000-\u001f]/.test(v.group))) return `master screens.${k}.group is text of 1-${MAX_GROUP_NAME} characters`;
     if (v.step !== undefined && (typeof v.step !== 'number' || !Number.isInteger(v.step) || v.step < 0 || v.step > MAX_STEP)) return `master screens.${k}.step is a whole number 0-${MAX_STEP}`;
+    if (v.title !== undefined && (typeof v.title !== 'string' || !v.title.trim() || v.title.length > MAX_SCREEN_TITLE || /[\u0000-\u001f\u007f]/.test(v.title))) return `master screens.${k}.title is one line of 1-${MAX_SCREEN_TITLE} characters`;
+    if (v.title !== undefined && (typeof v.title !== 'string' || !v.title.trim() || v.title.length > MAX_SCREEN_TITLE || /[\u0000-\u001f\u007f]/.test(v.title))) return `master screens.${k}.title is one line of 1-${MAX_SCREEN_TITLE} characters`;
   }
   return null;
 }
@@ -1307,9 +1316,21 @@ export function expandUse(design: BoardDesign, use: DesignUse): Expansion {
 // ─── the page (C7's content; the shell is the app's) ────────────────────────
 
 /** The design shell's reset: body paints the theme, the reduced-motion rule (D20), the missing box. */
-export function designResetCss(level: DesignLevel | 'theme', sized = false): string {
+export function designResetCss(level: DesignLevel | 'theme', sized = false, content = false): string {
   // A master with a declared size draws at that size and fills it, whatever its level.
   const fill = sized || level === 'screen' || level === 'frame' || level === 'theme';
+  // C5 takvim: a page whose frame is measured to its content (a part's specimen in Studio) sizes
+  // the body to that content; a filled or centred body grows with the frame it is measured in.
+  if (content && !fill) {
+    return [
+      '*,*::before,*::after{box-sizing:border-box}',
+      'html,body{margin:0;padding:0}',
+      'body{background:var(--bg,#fff);color:var(--text,#111);font:var(--text-body,14px/1.5 Inter,system-ui,sans-serif);-webkit-font-smoothing:antialiased;padding:12px}',
+      'body>[data-dc-use]{width:fit-content;max-width:100%;margin:0 auto}',
+      '.dc-use-missing{display:block;border:2px dashed #d33;color:#b00;background:#fff4f4;padding:6px 8px;font:600 12px/1.3 system-ui,sans-serif;border-radius:6px}',
+      '@media (prefers-reduced-motion: reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}',
+    ].join('\n');
+  }
   return [
     '*,*::before,*::after{box-sizing:border-box}',
     'html,body{margin:0;padding:0;height:100%}',
@@ -1614,11 +1635,15 @@ function canonical(v: unknown): string {
   return JSON.stringify(v ?? null);
 }
 
-/** D15: two masters define the same thing when their html, level, props, variants, size, states and ux match. */
+/**
+ * D15: two masters define the same thing when their html, level, props, variants, size, states and
+ * ux match. The ux note is compared as a write keeps it ({@link cleanUx}): a copy of a master whose
+ * note ends in a space is the same master (relink's copy, then its re-check, never disagree).
+ */
 export function sameMasterDefinition(a: MasterEntry, b: MasterEntry): boolean {
   const def = (e: MasterEntry) => canonical({
     html: e.html, level: e.master.level ?? 'component', props: e.master.props ?? {}, variants: e.master.variants ?? {},
-    size: e.master.size ?? null, states: e.master.states ?? [], ux: e.master.ux ?? '',
+    size: e.master.size ?? null, states: e.master.states ?? [], ux: cleanUx(e.master.ux ?? ''),
   });
   return def(a) === def(b);
 }

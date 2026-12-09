@@ -9,12 +9,12 @@ import { frameToPin, pinToFrame } from '../../lib/whiteboardDesign';
 // ─── the state (mirrors src/lib/whiteboards/design-state.ts) ─────────────────
 
 export type Level = 'atom' | 'molecule' | 'organism' | 'screen' | 'frame';
-export interface StateMaster { name: string; level: Level; folder: string | null; uses: number; usedIn: { slug: string; name: string; cards: number }[]; variants: string[]; states: string[] }
+export interface StateMaster { name: string; level: Level; folder: string | null; /** Its card on the system board (part comments ride on it); null when borrowed or from an older server. */ cardId?: string | null; uses: number; usedIn: { slug: string; name: string; cards: number }[]; variants: string[]; states: string[] }
 export interface StateCard { id: string; theme: string | null; w: number; h: number }
 export interface ResolvedLink { go: string; target: { flow: string; key: string } | 'back' | null; broken: boolean }
 export interface StateDevice { master: string; key: string; size: [number, number] | null; cardIds: string[]; cards: StateCard[]; commentCount: number }
 /** `devices`: the screen's other device layouts in the same frame (blocker 11). */
-export interface StateScreen { key: string; master: string; variant: string | null; step: number | null; commentCount: number; cardIds: string[]; cards: StateCard[]; size: [number, number] | null; links: ResolvedLink[]; devices?: Partial<Record<'tablet' | 'desktop', StateDevice>> }
+export interface StateScreen { key: string; master: string; variant: string | null; step: number | null; /** The owner's plain title (C3 takvim). */ title?: string; commentCount: number; cardIds: string[]; cards: StateCard[]; size: [number, number] | null; links: ResolvedLink[]; devices?: Partial<Record<'tablet' | 'desktop', StateDevice>> }
 export interface StateGroup { name: string; screens: StateScreen[] }
 export interface StateFlow { slug: string; title: string; group: string | null; groups: StateGroup[]; screenCount: number; openComments: number; themes: string[]; coverKey?: string }
 /** One design (a folder of flows; each flow a section, `sub` its sub-folder). */
@@ -31,8 +31,14 @@ export interface DesignStateDto {
 
 /** One drawn page (src/lib/whiteboards/design-pages.ts). */
 export interface PagePayload { css: string[]; body: string; scheme: 'light' | 'dark'; notice?: string; size: [number, number] | null; level: string; themeName: string | null; hasUx: boolean }
-export interface Specimen { master: string; level: string; variants: string[]; states: string[]; props: Record<string, string>; ux: string | null; tokens: string[]; page: PagePayload }
-export interface ThemesView { themes: { name: string; scheme: 'light' | 'dark'; extends: string | null }[]; rows: { key: string; group: string; values: Record<string, { value: string; inherited: boolean }> }[] }
+export interface Specimen { master: string; level: string; variants: string[]; states: string[]; props: Record<string, string>; ux: string | null; cardId?: string | null; tokens: string[]; page: PagePayload }
+export interface ThemesView {
+  themes: { name: string; scheme: 'light' | 'dark'; extends: string | null }[];
+  rows: { key: string; group: string; values: Record<string, { value: string; inherited: boolean }> }[];
+  /** Each theme's card on the system board (theme comments ride on it, C3 takvim); absent on an older server. */
+  cards?: Record<string, string>;
+  defaultTheme?: string | null;
+}
 
 // ─── where the tab is ────────────────────────────────────────────────────────
 
@@ -41,6 +47,8 @@ export type DeviceSize = 'phone' | 'tablet' | 'desktop';
 export type DesignView =
   | { kind: 'overview'; tab: OverviewTab }
   | { kind: 'flow'; flow: string }
+  /** A flow's board itself (D10 takvim: the flow opens its overview; this is "Open in canvas"). */
+  | { kind: 'canvas'; flow: string }
   | { kind: 'screen'; flow: string; key: string }
   | { kind: 'proto'; flow: string; key: string }
   | { kind: 'component'; name: string }
@@ -65,6 +73,7 @@ export function viewId(v: DesignView): string {
   switch (v.kind) {
     case 'overview': return v.tab === 'flows' ? '' : `overview:${v.tab}`;
     case 'flow': return `flow:${v.flow}`;
+    case 'canvas': return `canvas:${v.flow}`;
     case 'screen': return `screen:${v.flow}/${v.key}`;
     case 'proto': return `proto:${v.flow}/${v.key}`;
     case 'component': return `component:${v.name}`;
@@ -124,6 +133,7 @@ export function parseViewId(id: string | null | undefined): DesignView {
   };
   if (head === 'overview' && (rest === 'screens' || rest === 'components' || rest === 'flows')) return { kind: 'overview', tab: rest };
   if (head === 'flow' && SLUG.test(rest)) return { kind: 'flow', flow: rest };
+  if (head === 'canvas' && SLUG.test(rest)) return { kind: 'canvas', flow: rest };
   if (head === 'screen') { const p = pair(); if (p) return { kind: 'screen', ...p }; }
   if (head === 'proto') { const p = pair(); if (p) return { kind: 'proto', ...p }; }
   if (head === 'component' && KEY.test(rest)) return { kind: 'component', name: rest };
@@ -166,8 +176,9 @@ export function screenOf(s: DesignStateDto | undefined, flow: string, key: strin
   return null;
 }
 
-/** A screen's title: its variant, else its master, as words (`ders-ekle` → Ders ekle). */
-export function screenTitle(sc: { master: string; variant: string | null }): string {
+/** A screen's title: the owner's (C3 takvim), else its variant, else its master, as words (`ders-ekle` → Ders ekle). */
+export function screenTitle(sc: { master: string; variant: string | null; title?: string }): string {
+  if (sc.title && sc.title.trim()) return sc.title.trim();
   const raw = sc.variant ?? sc.master;
   const words = raw.replace(/-/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -369,6 +380,8 @@ export const PROTO_BRIDGE = `(function () {
     var d = e.data || {};
     if (d.type === 'dc-proto-mode') { mode = d.mode === 'comment' ? 'comment' : 'nav'; document.documentElement.style.cursor = mode === 'comment' ? 'crosshair' : ''; }
     else if (d.type === 'dc-proto-flash') flash();
+    // C4 takvim: the comment layer over the frame takes the wheel and the finger; it scrolls the page through here.
+    else if (d.type === 'dc-proto-scrollby') { var dy = Number(d.dy); if (isFinite(dy)) window.scrollBy(0, Math.max(-4000, Math.min(4000, dy))); }
   });
   document.addEventListener('click', function (e) {
     if (mode === 'comment') {

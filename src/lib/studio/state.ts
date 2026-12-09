@@ -102,7 +102,8 @@ function screenItems(contextRoot: string): LibraryItem[] {
     for (const g of f.groups) for (const s of g.screens) {
       out.push({
         kind: 'screen', slug: `flow:${f.slug}:${s.key}`, screen: { flow: f.slug, key: s.key },
-        title: `${s.variant ? `${s.master} · ${s.variant}` : s.master}`, thumb: null,
+        // C3 takvim: the owner's plain title when the screen has one (and it is what a search finds).
+        title: s.title ?? `${s.variant ? `${s.master} · ${s.variant}` : s.master}`, thumb: null,
         when: updated.get(f.slug) ?? '', openComments: s.commentCount, version: null,
       });
     }

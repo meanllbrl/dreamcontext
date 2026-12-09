@@ -5,7 +5,7 @@
  * A video plays its last render with sound; Space, ← → (a frame), Shift+← → (a second), the range
  * scrubs, the numbered marks seek. "Send N open comments to Claude" hands them over in one message.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../../context/VaultContext';
@@ -25,6 +25,8 @@ import { StateBlock, whenLabel } from './LibraryPage';
 import { askAboutAsset } from './StudioAsk';
 import { ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
 import { LayersView } from './LayersView';
+import { CommentOverlay } from './CommentOverlay';
+import { CommentGlyph } from './CommentsPanel';
 import { LiveMix, type MixState } from './liveMix';
 
 interface Draft { at: { x: number; y: number }; box: Box | null; pt: { x: number; y: number }; t?: number; text: string; busy: boolean; error: string | null }
@@ -34,9 +36,6 @@ const versionName = (a: Pick<AssetState, 'kind'>, v: Pick<VersionRow, 'n' | 'fil
   return `${p}${v.n}`;
 };
 
-function CommentGlyph() {
-  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" /></svg>;
-}
 function SendGlyph() {
   return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>;
 }
@@ -194,31 +193,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     return () => window.removeEventListener('keydown', on);
   }, [a.kind, commenting, draft, duration, fps, seek, startComment, toggle, isActive]);
 
-  // Drawing a comment: pointer down, a drag is a region, a click is a point.
-  const dragFrom = useRef<{ x: number; y: number } | null>(null);
-  const [dragBox, setDragBox] = useState<Box | null>(null);
-  const local = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
-  };
-  const onDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!commenting || !own || draft?.busy) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragFrom.current = local(e);
-    setDragBox(null);
-  };
-  const onMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const from = dragFrom.current;
-    if (!from) return;
-    const p = local(e);
-    setDragBox({ x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x), h: Math.abs(p.y - from.y) });
-  };
-  const onUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const from = dragFrom.current;
-    dragFrom.current = null;
-    setDragBox(null);
-    if (!from || !own) return;
-    const to = local(e);
+  // Drawing a comment (the shared layer, D7 takvim): a drag is a region, a click is a point.
+  const onPick = (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    if (!own) return;
     const box = dragRegion(from, to, drawn, own);
     const pt = box ? { x: box.x, y: box.y } : toVersionPx(from, drawn, own);
     const at = box ? { x: Math.max(from.x, to.x), y: Math.max(from.y, to.y) } : from;
@@ -339,21 +316,14 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
                 onLoadedMetadata={(e) => { setDuration(e.currentTarget.duration || 0); setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight }); const p = pendingSeek.current; pendingSeek.current = null; if (p !== null) seek(p); else setNow(e.currentTarget.currentTime); }}
                 onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)}
                 onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={() => { if (!commenting) toggle(); }} />}
-          <div className="std-overlay" data-commenting={commenting ? '' : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} data-testid="std-overlay">
-            {own && open.filter(onThisVersion).map((c) => {
+          <CommentOverlay commenting={commenting && !!own} busy={draft?.busy} onPick={onPick} onMark={(id) => { const c = open.find((x) => x.id === id); if (c) focus(c); }}
+            draftBox={draft?.box && own ? toStage(draft.box, drawn, own) : null}
+            marks={own ? open.filter(onThisVersion).map((c) => {
               const n = numberOf.get(c.id) ?? 0;
               const r = regionOf(c);
-              const from = sizeOf(c.version);
-              if (r) {
-                const b = toStage(r, drawn, own, from);
-                return <button key={c.id} type="button" className="std-region" data-focus={focusId === c.id ? '' : undefined} style={{ left: b.x, top: b.y, width: b.w, height: b.h }} onPointerDown={(e) => e.stopPropagation()} onClick={() => focus(c)} aria-label={fmt(t('studio.commentN'), { n })}><i>{n}</i></button>;
-              }
-              const p = toStage({ x: c.x, y: c.y, w: 0, h: 0 }, drawn, own, from);
-              return <button key={c.id} type="button" className="dsn-pin std-pin" data-focus={focusId === c.id ? '' : undefined} style={{ left: p.x, top: p.y }} onPointerDown={(e) => e.stopPropagation()} onClick={() => focus(c)} aria-label={fmt(t('studio.commentN'), { n })}>{n}</button>;
-            })}
-            {dragBox && <div className="std-region std-region--drag" style={{ left: dragBox.x, top: dragBox.y, width: dragBox.w, height: dragBox.h }} />}
-            {draft?.box && own && (() => { const b = toStage(draft.box, drawn, own); return <div className="std-region std-region--drag" style={{ left: b.x, top: b.y, width: b.w, height: b.h }} />; })()}
-          </div>
+              const b = toStage(r ?? { x: c.x, y: c.y, w: 0, h: 0 }, drawn, own, sizeOf(c.version));
+              return { id: c.id, n, x: b.x, y: b.y, ...(r ? { w: b.w, h: b.h } : {}), focus: focusId === c.id, label: fmt(t('studio.commentN'), { n }) };
+            }) : []} />
           {draft && (
             <form className="dsn-draft std-draft" style={{ left: Math.min(draft.at.x + 8, Math.max(0, drawn.w - 260)), top: Math.min(draft.at.y + 8, Math.max(0, drawn.h - 48)) }} data-testid="std-draft" data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); void leave(); }}>
               <div className="dsn-draft-row">

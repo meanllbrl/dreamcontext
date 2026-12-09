@@ -884,6 +884,98 @@ export function relinkBoard(board: Whiteboard, self: string, plan: RelinkPlan): 
   return changed;
 }
 
+// ─── relink from a library (C6 takvim) ─────────────────────────────────────
+//
+// A board that borrows parts from one library (`<dc-use master="<from>/x">` nested in its masters,
+// or a use card with `use.lib === <from>`) is pointed at another library that holds an equal copy
+// of each, typically the design system the borrowed flow's parts moved into. Only the pointer
+// changes: every name (and every master it reaches on <from>) must compare equal on <to>, so each
+// screen draws the same before and after; one that does not refuses the whole call.
+
+export interface LibraryRelinkPlan {
+  from: string;
+  to: string;
+  /** Each borrowed name (and what it reaches on <from>), classed against <to>'s namesake. */
+  names: { name: string; class: RelinkClass; direct: boolean }[];
+  refused: string[];
+  /** Use cards on the board with `use.lib === from` naming a moved master. */
+  instances: string[];
+  /** Masters on the board whose nested `<dc-use>` name `<from>/x`, with how many such refs each holds. */
+  masters: { name: string; refs: number }[];
+}
+
+/** Pure: what `relink <board> --from-library <from> --to <to>` would change. Writes nothing. */
+export function relinkFromLibraryPlan(board: Whiteboard, self: string, from: string, fromDesign: BoardDesign, to: string, toDesign: BoardDesign): LibraryRelinkPlan {
+  const design = boardDesignOf(board.elements, null, self);
+  const refused: string[] = [];
+  if (from === to) refused.push(`--from-library and --to are the same board (${to})`);
+  if (from === self || to === self) refused.push(`a board cannot relink to or from itself (${self})`);
+  const direct = new Set<string>();
+  const instances: string[] = [];
+  for (const u of design.uses) if (u.use.lib === from) { direct.add(u.use.master); instances.push(u.id); }
+  const masters: { name: string; refs: number }[] = [];
+  for (const [name, e] of design.masters) {
+    let refs = 0;
+    for (const raw of directUses(e.html)) {
+      const r = parseRef(raw);
+      if (r?.lib === from) { direct.add(r.master); refs++; }
+    }
+    if (refs) masters.push({ name, refs });
+  }
+  // Everything a borrowed name reaches on <from> (its bare and self-qualified refs) must match too,
+  // or the copy on <to> would draw its own nested part differently.
+  const closure: string[] = [];
+  const queue = [...direct];
+  while (queue.length) {
+    const name = queue.shift()!;
+    if (closure.includes(name)) continue;
+    closure.push(name);
+    const entry = fromDesign.masters.get(name);
+    if (!entry) continue;
+    for (const raw of directUses(entry.html)) {
+      const r = parseRef(raw);
+      if (r && (!r.lib || r.lib === from)) queue.push(r.master);
+    }
+  }
+  const names = closure.map((name) => {
+    const ours = fromDesign.masters.get(name);
+    const theirs = toDesign.masters.get(name);
+    let cls: RelinkClass;
+    if (!ours) { refused.push(`'${name}' is not on ${from}`); cls = 'conflict'; }
+    else if (!theirs) { refused.push(`'${name}' is not on ${to}: relink ${from} ${name} --to ${to} first`); cls = 'absent'; }
+    // A part <from> already re-pointed at <to> nests `<to>/x`: on <to> that is its own bare `x`.
+    else if (sameMasterDefinition(localized(localized(ours, from), to), localized(theirs, to))) cls = 'equal';
+    else { refused.push(`'${name}' on ${from} differs from ${to}'s '${name}'`); cls = 'conflict'; }
+    return { name, class: cls, direct: direct.has(name) };
+  });
+  return { from, to, names, refused, instances, masters };
+}
+
+/** C6 takvim write (the board's lock): `<from>/x` becomes `<to>/x` in nested uses and `use.lib`; nothing else changes. */
+export function relinkFromLibrary(board: Whiteboard, self: string, plan: LibraryRelinkPlan): string[] {
+  if (plan.refused.length) throw new WhiteboardValidationError(`relink refused:\n- ${plan.refused.join('\n- ')}`);
+  const moved = new Set(plan.names.map((r) => r.name));
+  const design = boardDesignOf(board.elements, null, self);
+  const changed: string[] = [];
+  for (const u of design.uses) {
+    if (u.use.lib !== plan.from || !moved.has(u.use.master)) continue;
+    const use: DesignUse = { ...u.use, lib: plan.to };
+    check({ use });
+    replaceAt(board, u.id, (el, dc) => withDc(el, { ...dc, use }));
+    changed.push(u.id);
+  }
+  for (const [, e] of design.masters) {
+    const html = rewriteUses(e.html, (raw) => {
+      const r = parseRef(raw);
+      return r?.lib === plan.from && moved.has(r.master) ? `${plan.to}/${r.master}` : null;
+    });
+    if (html === e.html) continue;
+    replaceAt(board, e.id, (el, dc) => withDc(el, { ...dc, html }));
+    changed.push(e.id);
+  }
+  return changed;
+}
+
 // ─── tall screens (owner, 2026-12-06) ───────────────────────────────────────
 //
 // "bu mobil veya bilgisayar çerçeveleri eğer dikey kaydırma alanı varsa mutlaka uzun olmalı ki

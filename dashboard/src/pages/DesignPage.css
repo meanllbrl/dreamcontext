@@ -126,7 +126,6 @@
 .dsn-window-bar { display: flex; gap: 6px; align-items: center; height: 28px; padding: 0 10px; border-bottom: 1px solid var(--color-border); background: var(--color-bg-tertiary); }
 .dsn-window-bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--color-border-hover); }
 .dsn-device-screen { position: relative; overflow: hidden; background: var(--color-bg); }
-.dsn-pins { position: absolute; top: 0; left: 0; transform-origin: 0 0; pointer-events: none; }
 .dsn-pin {
   position: absolute; display: grid; place-items: center; width: 26px; height: 26px; margin: -13px 0 0 -13px; padding: 0;
   border: 2px solid var(--color-bg-secondary); border-radius: 13px 13px 13px 3px; background: var(--color-accent-strong); color: #fff;
@@ -260,3 +259,15 @@
   .dsn-full-actions .dsn-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dsn-full-actions .dsn-btn { padding: 0 var(--space-2); }
 }
+
+/* Part and theme comments (C7/C8 takvim): a specimen carries the shared overlay, a token row its bubble and notes. */
+.dsn-specimen-stage { position: relative; width: fit-content; }
+.dsn-specimen-stage .dsn-draft { position: absolute; }
+.dsn-tokens-draft td { border-bottom: 0; }
+.dsn-tokens-draft .dsn-draft { position: static; max-width: 360px; box-shadow: var(--shadow-sm); }
+.dsn-token-bubble { width: 40px; text-align: right; }
+.dsn-token-bubble .dsn-icon-btn[data-n] { color: var(--color-accent-ink); font-weight: var(--font-weight-semibold); }
+.dsn-token-note td { background: var(--color-accent-soft); color: var(--color-text); font-size: var(--font-size-sm); cursor: pointer; }
+.dsn-token-note[data-focus] td { box-shadow: inset 3px 0 0 var(--color-accent-strong); }
+.dsn-more { align-self: center; justify-self: start; height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font: inherit; cursor: pointer; }
+.dsn-more:hover { color: var(--color-text); }
