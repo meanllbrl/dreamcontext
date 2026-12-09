@@ -10,7 +10,7 @@
  *   e2 the comment posted from that draft on a retry, f the empty state (with an archived board
  *   under Archive), g the Whiteboard list (role boards hidden, one Studio row), h the theme page.
  * At 390 the tree is a picker in the head, the prototype fills the screen and the comments are a
- * sheet; a tablet-sized phone screen draws a tablet case; the flow canvas opens readable (≥ 25%).
+ * sheet; a phone screen without a tablet layout keeps its phone case at Tablet size; the flow canvas opens readable (≥ 25%).
  * The desktop run (1440) writes result-<n>[-dark].png into --out; the phone run (390) writes
  * result-<n>-phone[-dark].png. Console errors, failed requests and sideways overflow are findings.
  *   node scripts/verify/design-tab.mjs [--out <dir>]
@@ -174,7 +174,8 @@ for (dark of [false, true]) {
       await pg.locator('[data-testid="dsn-size-tablet"]').click();
       await sleep(600);
       const kind = await pg.locator('[data-testid="dsn-device"]').getAttribute('data-frame').catch(() => null);
-      if (kind !== 'tablet') app.findings.push(`prototype: a phone screen at Tablet size draws a '${kind}' frame, expected a tablet case`);
+      // Blocker 11: a phone screen without a tablet layout keeps its phone case (never stretched).
+      if (kind !== 'phone') app.findings.push(`prototype: a phone screen without a tablet layout draws a '${kind}' frame at Tablet size, expected its phone case`);
       await shot(pg, w, 'd2');
       await pg.locator('[data-testid="dsn-size-desktop"]').click();
       await shot(pg, w, 'd3');
