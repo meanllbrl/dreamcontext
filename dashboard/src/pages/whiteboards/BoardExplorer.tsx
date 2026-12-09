@@ -16,6 +16,7 @@
  * search, its fields and its scroll. The pure half is explorerLogic.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { haptic } from '../../lib/haptics';
 import { oweScroll, revealTop, settleScroll, type ScrollDebt } from './scrollToOpen';
 import { BOARD_DRAG_TYPE } from '../../components/whiteboard/paletteLogic';
 import { createPortal } from 'react-dom';
@@ -565,7 +566,7 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         timer: window.setTimeout(() => {
           if (!press.current) return;
           press.current.fired = true;
-          navigator.vibrate?.(10);
+          haptic('medium');
           openMenu({ ...next, ...menuAtPoint({ clientX: x, clientY: y }, el, next.kind === 'board' ? next.slug : null) });
         }, LONG_PRESS_MS),
       };
