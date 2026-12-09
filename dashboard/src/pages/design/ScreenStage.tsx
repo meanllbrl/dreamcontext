@@ -82,7 +82,10 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const screen = found?.screen ?? null;
   const own = sizeOfWidth(screen?.size?.[0]);
   const [picked, setPicked] = useState<DeviceSize | null>(null);
-  const size = picked ?? own;
+  // The sizes this screen is really drawn at (owner, 2026-12-09: Tablet showed the phone, taller):
+  // its own and its device layouts. Another size is never offered as a stretched phone.
+  const drawnAt = DEVICE_SIZES.filter((s) => s === own || (s !== 'phone' && !!screen?.devices?.[s]));
+  const size = picked && drawnAt.includes(picked) ? picked : own;
   // Blocker 11: the chosen device's layout of this screen when it has one (one frame, device pills).
   const shownLayout = screen ? (layoutAt(screen, size) ?? screen) : null;
   const card = shownLayout ? cardFor(shownLayout, theme) : null;
@@ -127,7 +130,8 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const sheetPeek = narrow && (mode === 'page' || commenting) ? 60 : 0;
   const fitW = Math.max(120, box.w - (narrow ? 16 : 48) - bezel * 2);
   const fitH = Math.max(160, box.h - (narrow ? 84 : 96) - sheetPeek - bezel * 2 - head);
-  const viewH = size === 'phone' ? Math.min(designH, 844) : size === 'tablet' ? 1112 : 900;
+  const drawnSize = sizeOfWidth(drawW);
+  const viewH = drawnSize === 'phone' ? Math.min(designH, 844) : drawnSize === 'tablet' ? 1112 : 900;
   const scale = Math.min(1, fitW / drawW, fitH / viewH);
   // The draft sits on the stage, outside the scaled and clipped screen: unscaled at every size,
   // never wider than the stage, and pulled back inside it near an edge, so Post always shows.
@@ -234,15 +238,16 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   };
 
   // The bar: the screen page's actions, or the prototype's (size, Comment, theme). Full screen draws it on the stage.
-  const sizeSeg = (
+  const sizeSeg = (<>
     <div className="dsn-seg" role="tablist" aria-label={t('studio.size')}>
       {DEVICE_SIZES.map((s) => (
-        <button key={s} type="button" role="tab" aria-selected={size === s} className="dsn-seg-btn" onClick={() => setPicked(s === own ? null : s)} data-testid={`dsn-size-${s}`}>
+        <button key={s} type="button" role="tab" aria-selected={size === s} className="dsn-seg-btn" disabled={!drawnAt.includes(s)} title={drawnAt.includes(s) ? undefined : fmt(t('studio.sizeMissing'), { size: t(`studio.size.${s}`).toLocaleLowerCase() })} onClick={() => setPicked(s === own ? null : s)} data-testid={`dsn-size-${s}`}>
           {t(`studio.size.${s}`)}{countBy(s) > 0 ? <span className="dsn-seg-n"> · {countBy(s)}</span> : null}
         </button>
       ))}
     </div>
-  );
+    {drawnAt.length === 1 && <span className="dsn-meta" data-testid="dsn-size-only">{fmt(t('studio.sizeOnly'), { size: t(`studio.size.${own}`).toLocaleLowerCase() })}</span>}
+  </>);
   const commentBtn = (
     <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={() => setCommenting(!commenting)} title={t('studio.commentKey')} data-testid="dsn-comment">
       <CommentGlyph /> <span className="dsn-btn-label">{t('studio.comment')}</span> {mode === 'page' && open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}

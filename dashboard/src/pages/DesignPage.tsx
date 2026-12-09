@@ -23,11 +23,11 @@ import { DesignFrame } from './design/DesignFrame';
 import { ScreenStage, useBox } from './design/ScreenStage';
 import { useDesignState, useSpecimen, useThemes } from './design/useDesign';
 import {
-  NARROW_PX, OVERVIEW, componentTree, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
+  NARROW_PX, OVERVIEW, componentTree, designOfFlow, designsOf, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
   type DesignStateDto, type DesignView, type LibraryFilter, type StateMaster,
 } from './design/designModel';
 import { LibraryPage } from './design/studio/LibraryPage';
-import { HomePage, areaName, type LibraryPreset } from './design/studio/Gallery';
+import { DesignSections, HomePage, areaName, type LibraryPreset } from './design/studio/Gallery';
 import { AssetPage } from './design/studio/AssetPage';
 import { useAssetTitle } from './design/studio/studioApi';
 import './DesignPage.css';
@@ -149,6 +149,8 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
       case 'theme': return <ThemePage state={s} />;
       case 'library': return <LibraryPage key={libKey} filter={view.filter} go={go} preset={preset} onKind={onKind} />;
       case 'asset': return <AssetPage slug={view.slug} go={go} barSlot={bar} narrow={narrow} />;
+      case 'design': return <DesignSections state={s} id={view.id} go={go} />;
+      case 'folder': return <LibraryPage key={`folder:${view.name}`} filter="all" folder={view.name} go={go} />;
     }
   }
 }
@@ -158,20 +160,28 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
 type T = (key: string) => string;
 interface Crumb { label: string; to?: DesignView }
 
+/** The design a flow sits in, as a crumb, when it holds more than this one section. */
+function designCrumb(s: DesignStateDto, flow: string): Crumb[] {
+  const d = designOfFlow(s, flow);
+  return d && d.sections.length > 1 ? [{ label: areaName(d.name), to: { kind: 'design', id: d.id } }] : [];
+}
+
 function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, assetTitle: string | null): Crumb[] {
   const root: Crumb = { label: t('std.home'), to: OVERVIEW };
   const components: Crumb = { label: t('std.parts'), to: { kind: 'overview', tab: 'components' } };
   void project;
   switch (v.kind) {
     case 'overview': return v.tab === 'components' ? [root, { label: t('std.parts') }] : v.tab === 'screens' ? [root, { label: t('std.filter.screen') }] : [{ label: t('std.home') }];
-    case 'flow': return [root, { label: areaName(flowOf(s, v.flow)?.title ?? v.flow) }];
+    case 'flow': return [root, ...designCrumb(s, v.flow), { label: areaName(flowOf(s, v.flow)?.title ?? v.flow) }];
+    case 'design': return [root, { label: areaName(designsOf(s).find((d) => d.id === v.id)?.name ?? v.id) }];
+    case 'folder': return [root, { label: t('std.folders') }, { label: v.name }];
     case 'archive': return v.slug === s.system?.slug
       ? [components, { label: s.system.title }, { label: t('studio.canvas') }]
       : [{ label: t('studio.archive'), to: OVERVIEW }, { label: s.archive.find((a) => a.slug === v.slug)?.title ?? v.slug }];
     case 'screen':
     case 'proto': {
       const f = screenOf(s, v.flow, v.key);
-      const out: Crumb[] = [root, { label: areaName(f?.flow.title ?? v.flow), to: { kind: 'flow', flow: v.flow } }];
+      const out: Crumb[] = [root, ...designCrumb(s, v.flow), { label: areaName(f?.flow.title ?? v.flow), to: { kind: 'flow', flow: v.flow } }];
       out.push(v.kind === 'proto' ? { label: f ? screenTitle(f.screen) : v.key, to: { kind: 'screen', flow: v.flow, key: v.key } } : { label: f ? screenTitle(f.screen) : v.key });
       return out;
     }
@@ -241,7 +251,8 @@ function ViewPicker({ state, view, go, assetTitle, onWaiting }: { state: DesignS
     { id: viewId({ kind: 'library', filter: 'video' }), label: t('std.filter.video') },
     { id: viewId({ kind: 'overview', tab: 'components' }), label: t('std.parts') },
   ];
-  const areas = state.flows.map((f) => ({ id: viewId({ kind: 'flow', flow: f.slug }), label: areaName(f.title) }));
+  // The designs, each the way it opens (one section: that section; more: its sections page).
+  const areas = designsOf(state).map((d) => ({ id: viewId(d.sections.length === 1 ? { kind: 'flow', flow: d.sections[0].flow } : { kind: 'design', id: d.id }), label: areaName(d.name) }));
   const current = viewId(view);
   const listed = main.some((o) => o.id === current) || areas.some((o) => o.id === current);
   const shownScreen = view.kind === 'screen' || view.kind === 'proto' ? screenOf(state, view.flow, view.key) : null;
@@ -252,7 +263,7 @@ function ViewPicker({ state, view, go, assetTitle, onWaiting }: { state: DesignS
     <select className="dsn-picker" aria-label={t('studio.open')} value={current} onChange={(e) => { if (e.target.value === WAITING_ID) onWaiting(); else go(parseViewId(e.target.value)); }} data-testid="dsn-picker">
       {!listed && <option value={current}>{label}</option>}
       {main.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-      {areas.length > 0 && <optgroup label={t('std.areas')}>{areas.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</optgroup>}
+      {areas.length > 0 && <optgroup label={t('std.designs')}>{areas.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</optgroup>}
     </select>
   );
 }

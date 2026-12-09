@@ -385,13 +385,18 @@ export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyM
   const home = system ? sources.get(system) : undefined;
   const themeHome = home !== system ? home : undefined; // a board naming itself is no theme home
   // A flow is a section of a design, and a design is a folder (owner, 2026-12-09: "one design").
-  // Once any board says its role, a bare design board is a flow only inside a folder a written
-  // role or the system sits in; anywhere else it is a design board drawn in the system's theme
-  // (an agent's plan mockup), never a design on Studio's Home. With no written role at all (a
-  // project that never had one) every bare board still reads as before.
+  // Once any board says its role, a bare design board is a flow only where the design lives: in a
+  // folder a written role or the system sits in, or in no folder when the system sits in none.
+  // Anywhere else it is a design board drawn in the system's theme (an agent's plan mockup), never
+  // a design on Studio's Home. With no written role at all every bare board reads as before.
   const written = rows.filter((r) => (r.role === 'system' || r.role === 'flow') && !r.roleInferred);
-  const homes = new Set([...written, ...rows.filter((r) => r.slug === system)].map((r) => topFolder(r.group)).filter((g): g is string => !!g));
-  const inDesign = (r: WhiteboardSummary): boolean => written.length === 0 || r.slug === system || (!!topFolder(r.group) && homes.has(topFolder(r.group)!));
+  const sysRow = rows.find((r) => r.slug === system);
+  const homes = new Set([...written, ...(sysRow ? [sysRow] : [])].map((r) => topFolder(r.group)).filter((g): g is string => !!g));
+  const inDesign = (r: WhiteboardSummary): boolean => {
+    if (written.length === 0 || r.slug === system) return true;
+    const top = topFolder(r.group);
+    return top ? homes.has(top) : !!sysRow && !topFolder(sysRow.group);
+  };
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (r.kind !== 'design' || r.role || r.corrupt || r.slug === themeHome) continue;
