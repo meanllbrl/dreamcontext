@@ -85,7 +85,10 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
   const mine = cardId ? comments.comments.filter((c) => c.elementId === cardId) : [];
   const open = mine.filter((c) => !c.resolvedAt);
   const resolved = mine.filter((c) => c.resolvedAt);
-  const colW = themes.length > 1 ? Math.max(160, (box.w - 32 - 12) / Math.min(2, themes.length)) : Math.max(160, box.w);
+  // A phone stacks the themes so each specimen keeps a legible scale; the width left for the
+  // drawing is the pane's content box less the gaps and the figure's own padding and border.
+  const cols = narrow ? 1 : Math.min(2, Math.max(1, themes.length));
+  const colW = Math.max(160, (box.w - PANE_PAD - (cols - 1) * COL_GAP) / cols - FIGURE_CHROME);
 
   const pick = (scheme: Scheme, from: Pt, to: Pt, scale: number) => {
     if (!commenting || scale <= 0) return;
@@ -127,7 +130,7 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
         <UsedInRow key={m.name} m={m} go={go} />
         {first.data?.ux && <p className="dsn-lede">{first.data.ux}</p>}
         {commenting && <p className="dsn-hint">{t('studio.hintComment')}</p>}
-        <div className="dsn-specimens" style={{ gridTemplateColumns: `repeat(${Math.min(2, Math.max(1, themes.length))}, minmax(0, 1fr))` }}>
+        <div className="dsn-specimens" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
           {themes.slice(0, 2).map((th) => (
             <SpecimenCol key={th} name={name} theme={th} rev={state.rev} w={colW} commenting={commenting} busy={!!draft?.busy}
               marks={marksFor} onPick={pick} onMark={(id) => { setFocusId(id); setSheetOpen(true); }}
@@ -180,9 +183,14 @@ interface SpecimenColProps {
 
 /**
  * The one width every specimen is laid out at. A part comment's ox/oy/w/h are in these pixels, so a
- * pin left at 1440 lands on the same cell at 390 (the column only scales the drawing down).
+ * pin left at 1440 lands on the same cell at 390 (the column only scales the drawing down). 480 is
+ * about a desktop column, so there it draws near 1:1, and a phone's single column keeps ~0.7.
  */
-export const SPECIMEN_W = 640;
+export const SPECIMEN_W = 480;
+/** .dsn-component-main's padding (2 × space-4), the specimens' gap (space-3), a figure's padding + border. */
+const PANE_PAD = 32;
+const COL_GAP = 12;
+const FIGURE_CHROME = 26;
 
 function SpecimenCol({ name, theme, rev, w, commenting, busy, marks, onPick, onMark, draft, setDraft, onPost }: SpecimenColProps) {
   const { t } = useI18n();

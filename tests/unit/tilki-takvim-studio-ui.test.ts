@@ -152,7 +152,10 @@ describe('the wiring', () => {
 describe('end review r1 fixes', () => {
   it('a specimen is laid out at one fixed width, so a part comment means the same spot at any pane width', () => {
     const sys = src('pages/design/SystemPages.tsx');
-    expect(sys).toContain('export const SPECIMEN_W = 640;');
+    expect(sys).toContain('export const SPECIMEN_W = 480;');
+    // A phone stacks the themes (legible scale), and the figure's own chrome is left out of the column.
+    expect(sys).toContain('const cols = narrow ? 1 :');
+    expect(sys).toContain('- FIGURE_CHROME');
     expect(sys).toContain('const width = SPECIMEN_W;');
     expect(sys).not.toMatch(/Math\.max\(320, Math\.round\(w\)\)/);
   });
