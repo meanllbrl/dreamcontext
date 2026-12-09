@@ -75,9 +75,8 @@ describe('owner-only writes (S2, S3, criterion 5)', () => {
     ['render', routes.handleStudioRender, { slug: 'x' }, {}],
     ['layer', routes.handleStudioLayer, { slug: 'x', id: 'music' }, { field: 'muted', value: true }],
     ['brief', routes.handleStudioBrief, {}, { intent: 'new', kind: 'video', text: 'x' }],
-    ['propose', routes.handleStudioGenPropose, {}, { asset: 'x' }],
-    ['dismiss', routes.handleStudioGenDismiss, { id: 'g1' }, { asset: 'x' }],
-    ['run', routes.handleStudioGenRun, { id: 'g1' }, { asset: 'x', shown: 'y' }],
+    ['folders', routes.handleStudioFolders, { slug: 'x' }, { add: 'a' }],
+    ['current', routes.handleStudioCurrent, { slug: 'x' }, { n: 1 }],
   ];
   for (const [name, h, params, body] of writes) {
     it(`${name}: an agent's call is 403 owner_page_only`, async () => {
@@ -86,10 +85,12 @@ describe('owner-only writes (S2, S3, criterion 5)', () => {
       expect(r.body.error).toBe('owner_page_only');
     });
   }
-  it('every write is denied on the phone; reads are allowed', () => {
+  it('render, layers and briefs are denied on the phone; reads, folders and the current version are allowed', () => {
+    const phoneWrites = new Set(['POST /api/studio/assets/:slug/folders', 'POST /api/studio/assets/:slug/current']);
     for (const [k, v] of Object.entries(ROUTE_POLICY).filter(([k]) => k.includes('/api/studio'))) {
-      expect(v.allow).toBe(k.startsWith('GET '));
+      expect(v.allow).toBe(k.startsWith('GET ') || phoneWrites.has(k));
     }
+    expect(Object.keys(ROUTE_POLICY).some((k) => k.includes('/api/studio/gen'))).toBe(false);
   });
 });
 
@@ -125,15 +126,44 @@ describe('files (S1, C7)', () => {
 });
 
 describe('the phone (criterion 21)', () => {
-  it('an asset and Generate read on the phone listener carry "Open on the Mac"; the Mac\'s own read does not', async () => {
+  it('an asset read on the phone listener carries "Ask Claude"; the Mac\'s own read does not', async () => {
     const onPhone = await call(routes.handleStudioAsset, { params: { slug }, phone: true });
     expect(onPhone.status).toBe(200);
     expect(onPhone.body.phone).toBe(PHONE_ONLY_MAC);
-    expect(PHONE_ONLY_MAC).toMatch(/Open on the Mac/);
+    expect(PHONE_ONLY_MAC).toMatch(/Ask Claude/);
     expect(onPhone.body.project ?? null).toBeNull();
-    const gen = await call(routes.handleStudioGenList, { url: `/api/studio/gen?asset=${slug}`, phone: true });
-    expect(gen.body.phone).toBe(PHONE_ONLY_MAC);
     const onMac = await call(routes.handleStudioAsset, { params: { slug } });
     expect(onMac.body.phone).toBeNull();
+  });
+});
+
+describe('folders and the current version (studio-a-uretim)', () => {
+  it('the owner files an asset in folders; the Library lists them and filters by one; an agent is refused', async () => {
+    const add = await call(routes.handleStudioFolders, { method: 'POST', headers: OWNER, params: { slug }, body: { add: 'Kampanya Ocak' } });
+    expect(add.status).toBe(200);
+    expect(add.body.folders).toEqual(['Kampanya Ocak']);
+    await call(routes.handleStudioFolders, { method: 'POST', headers: OWNER, params: { slug }, body: { add: 'kampanya ocak' } });
+    expect(readAsset(w.root, slug)!.asset).toMatchObject({ folders: ['Kampanya Ocak'] });
+    const lib = await call(routes.handleStudioLibrary, { url: '/?folder=kampanya%20ocak' });
+    expect(lib.body.folders).toEqual([{ name: 'Kampanya Ocak', count: 1 }]);
+    expect(JSON.stringify(lib.body.groups)).toContain(slug);
+    const none = await call(routes.handleStudioLibrary, { url: '/?open=1' });
+    expect(JSON.stringify(none.body.groups)).not.toContain(slug);
+    const agent = await call(routes.handleStudioFolders, { method: 'POST', headers: AGENT, params: { slug }, body: { add: 'x' } });
+    expect(agent.status).toBe(403);
+    const rm = await call(routes.handleStudioFolders, { method: 'POST', headers: OWNER, params: { slug }, body: { remove: 'KAMPANYA OCAK' } });
+    expect(rm.body.folders).toEqual([]);
+    expect(ROUTE_POLICY['POST /api/studio/assets/:slug/folders']).toBeTruthy();
+  });
+
+  it('an older version can be made current; the newest clears the pin', async () => {
+    await addVersion(home, w.png('v2.png', 320, 200, 'red'));
+    const r = await call(routes.handleStudioCurrent, { method: 'POST', headers: OWNER, params: { slug }, body: { n: 1 } });
+    expect(r.status).toBe(200);
+    expect((await call(routes.handleStudioAsset, { params: { slug } })).body.current).toBe(1);
+    await call(routes.handleStudioCurrent, { method: 'POST', headers: OWNER, params: { slug }, body: { n: 2 } });
+    expect(readAsset(w.root, slug)!.asset).not.toHaveProperty('current');
+    expect((await call(routes.handleStudioAsset, { params: { slug } })).body.current).toBe(2);
+    expect((await call(routes.handleStudioCurrent, { method: 'POST', headers: OWNER, params: { slug }, body: { n: 9 } })).status).toBe(400);
   });
 });

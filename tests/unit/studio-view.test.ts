@@ -3,7 +3,7 @@
  * the one table; the dashboard draws only these.
  */
 import { describe, expect, it } from 'vitest';
-import { assetCopy, assetView, genCopy, layerCopy, layerView, libraryCopy, libraryView, PHONE_ONLY_MAC } from '../../src/lib/studio/view.js';
+import { assetCopy, assetView, layerCopy, layerView, libraryCopy, libraryView, PHONE_ONLY_MAC } from '../../src/lib/studio/view.js';
 
 describe('Library states', () => {
   it('empty, empty-kind, no-results, results', () => {
@@ -35,26 +35,13 @@ describe('asset states', () => {
   it('each has its words', () => {
     expect(assetCopy('problem', { kind: 'video', problem: 'no linked repo named x', fix: 'dreamcontext link add x <path>' }).body).toContain('dreamcontext link add x');
     expect(assetCopy('no-version', { kind: 'video', canRender: true }).buttons[0]!.action).toBe('render');
-    expect(assetCopy('no-version', { kind: 'image' }).buttons.map((b) => b.action)).toContain('open-generate');
+    expect(assetCopy('no-version', { kind: 'image' }).buttons.map((b) => b.action)).toEqual(['ask-claude']);
     expect(assetCopy('rendering', { kind: 'video', n: 6, progress: 0.42 }).title).toBe('Rendering r6 · 42%');
     expect(assetCopy('failed', { kind: 'video', n: 6 }).title).toBe('Render r6 failed');
   });
 });
 
-describe('generation and layer states', () => {
-  it('every gen state has a title', () => {
-    for (const v of ['no-key', 'idle', 'proposed', 'running', 'done', 'failed'] as const) expect(genCopy(v).title).toBeTruthy();
-    expect(genCopy('no-key').buttons[0]!.action).toBe('set-key');
-    expect(genCopy('proposed').title).toBe('Claude suggests');
-  });
-  it('a finished or failed card names its result or what fal said', () => {
-    expect(genCopy('done', { result: { version: 3 } }).body).toBe('v3 is the current version now, in the version strip.');
-    expect(genCopy('done', { result: { asset: 'kapak-2' } }).body).toBe('Saved as studio:kapak-2 in the Library.');
-    expect(genCopy('done', { result: { layer: 'music' } }).body).toMatch(/music layer uses the new file/);
-    expect(genCopy('failed', { error: 'fal answered FAILED' }).body).toBe('fal said: fal answered FAILED. It is not retried on its own: change it and approve again.');
-    expect(genCopy('failed').buttons).toEqual([{ action: 'change', label: 'Change' }]);
-    expect(genCopy('running').title).toBe('Generating');
-  });
+describe('layer states', () => {
   it('no map, read-only, writable, map problem', () => {
     expect(layerView({ map: false, drives: false })).toBe('no-map');
     expect(layerView({ map: true, drives: false })).toBe('read-only');
@@ -64,6 +51,6 @@ describe('generation and layer states', () => {
     expect(layerCopy('read-only').title).toBe('Ask Claude to change');
   });
   it('the phone line', () => {
-    expect(PHONE_ONLY_MAC).toBe('Open on the Mac to render or generate');
+    expect(PHONE_ONLY_MAC).toMatch(/^Ask Claude/);
   });
 });

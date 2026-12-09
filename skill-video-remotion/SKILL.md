@@ -6,7 +6,7 @@ version: "1.0"
 
 # Local Remotion video workspace
 
-**In a dreamcontext project the result lives in Studio**: register it, add each fix as a new version, and propose any paid generation there (`dreamcontext studio gen propose`: the owner's click on its cost card spends). Read the design skill's `studio.md` first.
+**In a dreamcontext project the result lives in Studio**: register it, add each fix as a new version, and say the cost of any paid step in chat first (his yes there approves it). Read the design skill's `studio.md` first.
 
 For producing short-form video with Remotion on the user's own machine. The point: the agent does
 **not rediscover Remotion from scratch**. Setup is one command, the template is verified, and the kit

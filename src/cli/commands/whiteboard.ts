@@ -906,10 +906,19 @@ export function registerWhiteboardCommand(program: Command): void {
   const who = (m: { author: string; by: BoardComment['by'] }) => (m.by === 'guest' ? `${chalk.bold(m.author)} ${chalk.dim('(guest)')}` : chalk.bold(m.author));
   const printComment = (c: BoardComment & { n: number }) => {
     const state = c.resolvedAt ? chalk.green('resolved') : chalk.yellow('open');
-    const on = c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`;
+    const on = (c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`) + commentPlace(c);
     console.log(`  ${chalk.bold(`#${c.n}`)} ${chalk.dim(c.id)} ${state}${chalk.dim(on)}  ${who(c)} ${chalk.dim(c.at)}`);
     console.log(quotedLines(c.text, '     '));
     for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${who(r)} ${chalk.dim(r.at)}:\n${quotedLines(r.text, '       ')}`);
+  };
+  // A Studio comment's place (blocker 8): its version, its second, its region.
+  const commentPlace = (c: BoardComment): string => {
+    const p: string[] = [];
+    if (c.version) p.push(`on ${typeof c.t === 'number' ? 'r' : 'v'}${c.version}`);
+    if (typeof c.t === 'number') p.push(`at ${(c.t / 1000).toFixed(2)}s`);
+    if (c.w && c.h) p.push(`box ${Math.round(c.w)}×${Math.round(c.h)}`);
+    if (c.size) p.push(`size ${c.size}`);
+    return p.length ? `, ${p.join(', ')}` : '';
   };
   /** A comment named by its id or its pin number (#2 or 2). */
   const commentId = (root: string, slug: string, ref: string): string => {
@@ -944,16 +953,32 @@ export function registerWhiteboardCommand(program: Command): void {
     .option('-e, --element <id>', 'The element the pin rides on (it follows the element when it moves)')
     .option('--x <n>', 'Board x of the pin')
     .option('--y <n>', 'Board y of the pin')
+    .option('--t <seconds>', 'Studio video: the second it is about')
+    .option('--version <n>', 'Studio asset: the version it is about')
+    .option('--region <x,y,w,h>', 'Studio asset: a box in the version\'s pixels (sets the place; no --x/--y needed)')
     .option('--as <name>', 'The name shown on the comment', 'Claude')
     .option('--json', 'Machine-readable output')
-    .action(run(async (slug: string, text: string, opts: { element?: string; x?: string; y?: string; as: string; json?: boolean }) => {
+    .action(run(async (slug: string, text: string, opts: { element?: string; x?: string; y?: string; t?: string; version?: string; region?: string; as: string; json?: boolean }) => {
       assertBoardInScope(slug);
-      if (!opts.element && (opts.x === undefined || opts.y === undefined)) throw new WhiteboardValidationError('give --element <id>, or --x and --y');
+      let region: number[] | null = null;
+      if (opts.region !== undefined) {
+        region = opts.region.split(',').map((v) => Number(v.trim()));
+        if (region.length !== 4 || region.some((v) => !Number.isFinite(v)) || region[2]! <= 0 || region[3]! <= 0) throw new WhiteboardValidationError('--region is x,y,w,h in the version\'s pixels');
+      }
+      const t = opts.t === undefined ? undefined : Number(opts.t);
+      if (t !== undefined && (!Number.isFinite(t) || t < 0)) throw new WhiteboardValidationError('--t is a second, e.g. 4.2');
+      const version = opts.version === undefined ? undefined : Number(String(opts.version).replace(/^[vr]/i, ''));
+      if (version !== undefined && (!Number.isInteger(version) || version < 1)) throw new WhiteboardValidationError('--version is a version number, e.g. 2');
+      const studioPin = region !== null || t !== undefined || version !== undefined;
+      if (!opts.element && !region && (opts.x === undefined || opts.y === undefined) && !studioPin) throw new WhiteboardValidationError('give --element <id>, or --x and --y');
       const c = await addComment(ensureContextRoot(), slug, {
         text,
         elementId: opts.element,
-        x: opts.x === undefined ? undefined : Number(opts.x),
-        y: opts.y === undefined ? undefined : Number(opts.y),
+        x: region ? region[0] : opts.x === undefined ? (studioPin ? 0 : undefined) : Number(opts.x),
+        y: region ? region[1] : opts.y === undefined ? (studioPin ? 0 : undefined) : Number(opts.y),
+        ...(region ? { w: region[2], h: region[3] } : {}),
+        ...(t !== undefined ? { t: Math.round(t * 1000) } : {}),
+        ...(version !== undefined ? { version } : {}),
         author: opts.as,
         by: 'agent',
       });

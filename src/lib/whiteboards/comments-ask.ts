@@ -32,7 +32,7 @@ export function quotedLines(text: string, indent: string): string {
 }
 
 export const askReplyLine = (slug: string): string =>
-  `Reply: dreamcontext whiteboard comments reply ${slug} <id> --as "<your name>" "<text>". Never resolve; the owner does.`;
+  `Reply: dreamcontext whiteboard comments reply ${slug} <id> --as "<your name>" "<text>". A comment of the owner's you fixed: reply "vN'de çözüldü: <what changed>" (a video: rN), then dreamcontext whiteboard comments resolve ${slug} <id>; he can reopen it. A guest comment you only answer, never resolve.`;
 
 export interface AskOn {
   type: string;

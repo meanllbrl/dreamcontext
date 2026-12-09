@@ -29,8 +29,8 @@ export interface VersionMeta {
   usd?: number;
   comment?: string;
   region?: { x: number; y: number; w: number; h: number };
-  /** The proposal it came from (P2). */
-  gen?: string;
+  /** The version it edits (owner, 9 Dec: a new version edits the previous one, never from scratch). */
+  editedFrom?: number;
   size?: [number, number];
   durationMs?: number;
   error?: string;

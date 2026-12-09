@@ -54,7 +54,8 @@ describe('skills: every agent sees Studio without loading anything', () => {
     const md = read('skill-design', 'studio.md');
     expect(md).toMatch(/one source of the Studio rules/);
     expect(md).toContain('studio add "<name>" --kind image');
-    expect(md).toContain('studio gen propose <slug> --prompt');
+    expect(md).toContain('studio version add <slug> <file>');
+    expect(md).not.toContain('studio gen');
     expect(md).toContain('media find "<words>"');
     expect(md).toContain('"action": "studio"');
     const block = /```dream-actions\n([\s\S]*?)\n```/.exec(md)![1].replace('<asset slug>', 'blue-terminal');
@@ -78,8 +79,9 @@ describe('chat briefing: one line, every chat', () => {
 
   it('the line only points: the rules are in studio.md', () => {
     expect(STUDIO_CHAT_LINE).toContain("the design skill's `studio.md`");
-    expect(STUDIO_CHAT_LINE).toContain('studio gen propose');
-    expect(STUDIO_CHAT_LINE.length).toBeLessThan(300);
+    expect(STUDIO_CHAT_LINE).toContain('uretim-araclari');
+    expect(STUDIO_CHAT_LINE).not.toContain('studio gen');
+    expect(STUDIO_CHAT_LINE.length).toBeLessThan(420);
   });
 
   it("an app window says it cannot draw the studio button", () => {

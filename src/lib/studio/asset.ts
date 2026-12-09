@@ -37,6 +37,10 @@ export interface StudioAsset {
   /** The asset's own pixel size (comments are clamped to it), once a version is known. */
   size?: [number, number];
   tags?: string[];
+  /** The folders the owner (or Claude, asked to) filed it in; an asset can sit in several (wgordr 3). */
+  folders?: string[];
+  /** The version shown as current (`studio version current`); absent = the newest. */
+  current?: number;
   /** The poster second of a video (ms), `studio render --poster`. */
   posterMs?: number;
 }
@@ -57,6 +61,22 @@ export function safeRel(raw: unknown): string | null {
   const parts = t.split('/').filter((p) => p && p !== '.');
   if (parts.length === 0 || parts.some((p) => p === '..')) return null;
   return parts.join('/');
+}
+
+const FOLDER_RE = /^[\p{L}\p{N} ._'-]{1,60}$/u;
+export const MAX_FOLDERS = 20;
+
+/** Folder names as written (case kept, trimmed), each once; a bad one is dropped. */
+export function cleanFolders(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [];
+  const out: string[] = [];
+  for (const f of list) {
+    if (typeof f !== 'string') continue;
+    const v = f.trim().replace(/\s+/g, ' ');
+    if (v && FOLDER_RE.test(v) && !out.some((o) => o.toLowerCase() === v.toLowerCase())) out.push(v);
+    if (out.length >= MAX_FOLDERS) break;
+  }
+  return out;
 }
 
 export function cleanTags(raw: unknown): string[] {
@@ -83,6 +103,9 @@ export function readStudio(frontmatter: Record<string, unknown> | null | undefin
   if (Array.isArray(s.size) && s.size.length === 2 && s.size.every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0)) out.size = [s.size[0] as number, s.size[1] as number];
   const tags = cleanTags(s.tags);
   if (tags.length) out.tags = tags;
+  const folders = cleanFolders(s.folders);
+  if (folders.length) out.folders = folders;
+  if (typeof s.current === 'number' && Number.isInteger(s.current) && s.current >= 1) out.current = s.current;
   if (typeof s.posterMs === 'number' && Number.isFinite(s.posterMs) && s.posterMs >= 0) out.posterMs = Math.round(s.posterMs);
   if (out.home === 'local') return out;
   if (out.kind !== 'video') return { problem: 'only a video lives in a project', fix: `dreamcontext studio set ${slug} --home local` };
