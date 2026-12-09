@@ -7,6 +7,9 @@ import { repairDesignRoles, systemBoard } from '../../src/lib/whiteboards/design
 import { designOf, upsertMaster } from '../../src/lib/whiteboards/design-ops.js';
 import { keepBeforeUpsert, listScreenVersions, screenVersion } from '../../src/lib/whiteboards/design-versions.js';
 import { addLink, parseSelector } from '../../src/lib/whiteboards/design-link-add.js';
+import { foldPlan, phoneTwin } from '../../src/lib/whiteboards/design-devices.js';
+import { designFieldsProblem } from '../../src/lib/whiteboards/design.js';
+import { drawWidth, layoutAt, type StateScreen } from '../../dashboard/src/pages/design/designModel.js';
 
 /** Studio A, Part 3: the design type (12), screen versions (10), the link verb (13). */
 
@@ -118,5 +121,34 @@ describe('design link add (blocker 13)', () => {
     expect(() => addLink(html, '#save', 'Not A Screen')).toThrow(/not a link target/);
     expect(() => parseSelector('div > a')).toThrow(/not one the link verb reads/);
     expect(() => addLink(html, '#nope', 'x')).toThrow(/no element matches/);
+  });
+});
+
+describe('device layouts in one frame (blocker 11)', () => {
+  it('names a phone twin by its one-letter segment', () => {
+    expect(phoneTwin('ekran-d-gun-bireysel')).toEqual({ of: 'ekran-p-gun-bireysel', size: 'desktop' });
+    expect(phoneTwin('ekran-t-detay-kurum')).toEqual({ of: 'ekran-p-detay-kurum', size: 'tablet' });
+    expect(phoneTwin('fd-duzenle')).toBeNull();
+  });
+  it('fold marks only twins whose phone screen exists; the device meta is validated', async () => {
+    const slug = createWhiteboard(root, 'Takvim', '', { design: true }).slug;
+    await mutateWhiteboard(root, slug, (b) => {
+      upsertMaster(b, { name: 'ekran-p-gun', level: 'screen', size: [390, 844] }, '<div>p</div>');
+      upsertMaster(b, { name: 'ekran-d-gun', level: 'screen', size: [1440, 900] }, '<div>d</div>');
+      upsertMaster(b, { name: 'ekran-d-yalniz', level: 'screen', size: [1440, 900] }, '<div>d</div>');
+    });
+    expect(foldPlan(readWhiteboard(root, slug).board)).toEqual([{ master: 'ekran-d-gun', of: 'ekran-p-gun', size: 'desktop' }]);
+    expect(designFieldsProblem({ kind: 'html', master: { name: 'a', device: { of: 'b', size: 'desktop' } } })).toBeNull();
+    expect(designFieldsProblem({ kind: 'html', master: { name: 'a', device: { of: 'b', size: 'watch' } } })).toMatch(/master device/);
+    expect(designFieldsProblem({ kind: 'html', master: { name: 'a', device: { of: 'a', size: 'desktop' } } })).toMatch(/not itself/);
+  });
+  it('Desktop on a phone screen draws its desktop layout, or keeps the phone width (never stretched)', () => {
+    const base: StateScreen = { key: 'p', master: 'p', variant: null, step: null, commentCount: 0, cardIds: ['c1'], cards: [{ id: 'c1', theme: null, w: 390, h: 844 }], size: [390, 844], links: [] };
+    expect(drawWidth(base, 'desktop')).toBe(390);
+    expect(layoutAt(base, 'desktop')).toBeNull();
+    const withDesk: StateScreen = { ...base, devices: { desktop: { master: 'd', key: 'd', size: [1440, 900], cardIds: ['c2'], cards: [{ id: 'c2', theme: null, w: 1440, h: 900 }], commentCount: 0 } } };
+    expect(drawWidth(withDesk, 'desktop')).toBe(1440);
+    expect(layoutAt(withDesk, 'desktop')?.cards[0].id).toBe('c2');
+    expect(layoutAt(withDesk, 'phone')?.cards[0].id).toBe('c1');
   });
 });
