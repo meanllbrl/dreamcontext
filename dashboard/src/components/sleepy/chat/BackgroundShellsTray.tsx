@@ -5,8 +5,9 @@ import {
 } from './chatEntities';
 import { AGENT_ROLES, identityForRole } from '../../../lib/agentRoles';
 
-/** A running teammate's name in the tray: its registered role ("Planner"), else its own name. */
+/** A running teammate's name in the tray: the AI Team member it is, its registered role ("Planner"), else its own name. */
 function teammateLabel(run: SubAgentRun): string {
+  if (run.member) return run.member.title;
   const id = identityForRole(run.role);
   return id ? AGENT_ROLES[id.role].label : (run.name.trim() || 'Teammate');
 }

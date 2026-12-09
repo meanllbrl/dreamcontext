@@ -583,6 +583,15 @@ export function toolResultLineCount(result: unknown): number | null {
 // (chatProtocol's `frameParent`). Both halves are needed — the frames build the row, the
 // field suppresses the noise.
 
+/** Who an AI Team member is, as a run carries it: name, photo flag, figure and one role line. */
+export interface RunMember {
+  slug: string;
+  title: string;
+  hasPhoto: boolean;
+  roleLine?: string;
+  face?: import('../../../hooks/useAgents').AgentSummary['face'];
+}
+
 export interface SubAgentRun {
   taskId: string;
   /** The spawning tool's `tool_use_id` (the `Agent`/`Task` call) — the key used to
@@ -631,6 +640,9 @@ export interface SubAgentRun {
   session?: string;
   /** A registered teammate's role id, as the orchestrator named it. Outranks every guess. */
   role?: string;
+  /** The AI Team member (this project's or a global one) this run IS, set once by
+   *  `withMembers` from the roster: every surface names and draws the run as that member. */
+  member?: RunMember;
   /** How a registered teammate joined: `spawn` | `fork` | `resume` | `fresh`. */
   joined?: string;
   /** The final answer, read off the run's own transcript. A teammate's report. */

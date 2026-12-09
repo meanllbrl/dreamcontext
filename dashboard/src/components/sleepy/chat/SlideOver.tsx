@@ -14,10 +14,9 @@ import { peerForAgent, type PeerMention } from '../../../lib/agentComposer';
 import { FileUnavailable } from './FileUnavailable';
 import { MediaEmbed } from './MediaEmbed';
 import { FileActions } from './FileActions';
-import { AgentAvatar, QuestBadge, VerdictChip } from './atoms';
+import { QuestBadge, RunAvatar, VerdictChip } from './atoms';
 import { stepStretches } from './toolAction';
-import { runCarries, runIdentity, runVerdict } from './questModel';
-import { AGENT_ROLES } from '../../../lib/agentRoles';
+import { runCarries, runIdentity, runLabel, runVerdict } from './questModel';
 import { freshExplainer } from '../../../lib/quest';
 import { foldHistory, runHistoryPath, withSince, type HistoryWire } from './teammates';
 import { pollMs } from '../../../lib/windowActivity';
@@ -419,8 +418,8 @@ function SubAgentSlideOver({ run, conversationId, peers = [], onShowOutput, onCl
   return (
     <>
       <div className="chat-slideover-head" data-role={role}>
-        <AgentAvatar
-          name={run.subagentType ?? run.name}
+        <RunAvatar
+          run={run}
           size={32}
           role={role}
           running={run.status === 'running'}
@@ -431,7 +430,7 @@ function SubAgentSlideOver({ run, conversationId, peers = [], onShowOutput, onCl
             <span aria-hidden>←</span> Main chat <span aria-hidden>▸</span> {run.name}
           </button>
           <span className="chat-slideover-subagent-meta">
-            <span className="chat-slideover-subagent-role">{AGENT_ROLES[role].label}</span>
+            <span className="chat-slideover-subagent-role">{runLabel(run)}</span>
             {peer
               ? <span className="chat-slideover-subagent-badge" data-peer="1"><span aria-hidden>◈</span> {peer.vault}</span>
               : run.subagentType && <span className="chat-slideover-subagent-type">{run.subagentType}</span>}

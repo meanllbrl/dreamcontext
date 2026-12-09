@@ -8,14 +8,13 @@ import { SubAgentReport } from './SubAgentReport';
 import { peerForAgent, type PeerMention } from '../../../lib/agentComposer';
 import { peerLogoUrl } from '../../../api/client';
 import { useVaultId } from '../../../context/VaultContext';
-import { AGENT_ROLES, type AgentRoleId } from '../../../lib/agentRoles';
 import { VERDICT_LABELS, freshExplainer, type Verdict } from '../../../lib/quest';
-import { AgentAvatar, QuestBadge, VerdictChip } from './atoms';
+import { QuestBadge, RunAvatar, VerdictChip } from './atoms';
 import { RoleCharacter } from './RoleCharacter';
 import { CardHeader } from './molecules';
 import {
   partyBatches, partyHeadline, partyOutcome, partyTally, partyTitle,
-  runCarries, runDoing, runIdentity, runName, runVerdict,
+  runCarries, runDoing, runIdentity, runLabel, runName, runVerdict,
   type Party, type PartyOutcome,
 } from './questModel';
 
@@ -61,9 +60,9 @@ function resolveParty(runs: SubAgentRun[], party: Party | null | undefined): Par
 }
 
 /** The row's hover text: the whole identity, plumbing included, for whoever wants it. */
-function rowTitle(run: SubAgentRun, role: AgentRoleId): string {
+function rowTitle(run: SubAgentRun): string {
   const kind = run.subagentType ?? (isHeadlessAgentShell(run) ? 'headless' : null);
-  return [AGENT_ROLES[role].label, run.name.trim() || null, kind].filter(Boolean).join(' · ');
+  return [run.member?.roleLine ? `${runLabel(run)} (${run.member.roleLine})` : runLabel(run), run.name.trim() || null, kind].filter(Boolean).join(' · ');
 }
 
 /** "2 Solid · 1 Needs work": the verdicts back so far, only once there is one. */
@@ -85,6 +84,13 @@ export function partyClockMs(runs: readonly Pick<SubAgentRun, 'status' | 'starte
   const from = Math.min(...timed.map((r) => r.startedAt));
   const to = timed.some((r) => r.status === 'running') ? now : Math.max(...timed.map((r) => r.endedAt ?? r.startedAt));
   return Math.max(0, to - from);
+}
+
+/** The header's face: the one AI Team member a party is, else its lead role's character. */
+function PartyGlyph({ party, size }: { party: Party; size: number }) {
+  const only = party.runs[0]?.member;
+  if (only && party.runs.every((r) => r.member?.slug === only.slug)) return <RunAvatar run={party.runs[0]} size={size} />;
+  return <RoleCharacter role={party.lead} size={size} />;
 }
 
 const SEAL_WORDS: Partial<Record<PartyOutcome, string>> = { cleared: 'cleared', 'sent-back': 'sent back' };
@@ -192,7 +198,7 @@ export function SubAgentCard({
       {/* The kicker needs the transcript to know the round, so only a real party has one. */}
       {partyProp && <div className="chat-subagents-stage">{partyTitle(party)}</div>}
       <CardHeader
-        glyph={<RoleCharacter role={party.lead} size={18} />}
+        glyph={<PartyGlyph party={party} size={18} />}
         title={partyHeadline(party)}
         open={open}
         onToggle={onToggle}
@@ -238,11 +244,11 @@ export function SubAgentCard({
               // view's two panes can never scroll each other (no document-wide ids).
               data-subagent-row={run.taskId}
               data-flash={run.taskId === highlightRunId ? '1' : undefined}
-              title={rowTitle(run, role)}
+              title={rowTitle(run)}
               onClick={() => onDrillIn(run)}
             >
-              <AgentAvatar
-                name={run.subagentType ?? run.name}
+              <RunAvatar
+                run={run}
                 size={32}
                 role={role}
                 running={run.status === 'running'}
@@ -250,7 +256,7 @@ export function SubAgentCard({
               />
               <span className="chat-subagents-row-body">
                 <span className="chat-subagents-row-head">
-                  <span className="chat-subagents-row-role">{AGENT_ROLES[role].label}</span>
+                  <span className="chat-subagents-row-role">{runLabel(run)}</span>
                   {peer && <span className="chat-subagents-row-vault">{peer.vault}</span>}
                   {name && <span className="chat-subagents-row-name">{name}</span>}
                   {verdict && <VerdictChip verdict={verdict} />}
@@ -285,7 +291,7 @@ export function SubAgentCard({
                 type="button"
                 className="chat-bgshells-btn danger chat-subagents-stop"
                 data-subagent-stop={run.taskId}
-                aria-label={`Stop ${name || AGENT_ROLES[role].label}`}
+                aria-label={`Stop ${name || runLabel(run)}`}
                 onClick={() => onStop(run)}
               >Stop</button>
             )}
@@ -434,7 +440,7 @@ export function SubAgentRail({ runs: allRuns, party: partyProp, onJump, onWheel,
           title="Scroll to the team"
         >
           <span className="chat-subagents-rail-glyph" aria-hidden>
-            <RoleCharacter role={party.lead} size={16} />
+            <PartyGlyph party={party} size={16} />
           </span>
           {/* The card's own headline — the PARTY is what it names, so a fan-out where one has
               already landed still reads "3 reviewers are reading the plan · 1 back". */}
@@ -448,7 +454,7 @@ export function SubAgentRail({ runs: allRuns, party: partyProp, onJump, onWheel,
           {runs.map((run) => {
             const peer = peerForAgent(run.subagentType, peers);
             const { role } = runIdentity(run);
-            const label = peer ? peer.vault : AGENT_ROLES[role].label;
+            const label = peer ? peer.vault : runLabel(run);
             return (
             <button
               type="button"
@@ -459,11 +465,11 @@ export function SubAgentRail({ runs: allRuns, party: partyProp, onJump, onWheel,
               data-peer={peer ? '1' : undefined}
               // The chip has room for the role only; who it is and what it is doing right
               // now ride the tooltip.
-              title={`${rowTitle(run, role)} · ${runDoing(run)}`}
+              title={`${rowTitle(run)} · ${runDoing(run)}`}
               onClick={() => onJump(run.taskId)}
             >
-              <AgentAvatar
-                name={run.subagentType ?? run.name}
+              <RunAvatar
+                run={run}
                 size={20}
                 role={role}
                 src={peer?.logo ? peerLogoUrl(vault, peer.vault) : undefined}

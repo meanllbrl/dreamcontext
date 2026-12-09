@@ -15,6 +15,7 @@ import { busyNote, isDefaultTool, missingTitle, toolLabel } from '../../lib/runt
 import { normalizeGoalLive } from '../../lib/goalLive';
 import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
+import { useRunMembers } from './chat/runMembers';
 import type { ModelConfig } from '../../lib/agentComposer';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ToolPick } from './chat/ComposerMenus';
@@ -1338,10 +1339,13 @@ export function ChatPane({
   const teammateAnchors = useMemo(() => anchorsBySession(questEntries), [questEntries]);
   const mentionedIds = useMemo(() => [...teammateAnchors.keys()], [teammateAnchors]);
   const teammates = useHeadlessTeammates(session.claudeId, launchedIds, mentionedIds).data?.teammates;
-  const agentRuns = useMemo(
+  const runsWithTeammates = useMemo(
     () => withTeammates(conv.subAgents, teammates ?? [], teammateAnchors, Date.now()),
     [conv.subAgents, teammates, teammateAnchors],
   );
+  // Every run an AI Team member (this project's or a global one) is wears that member's name and
+  // face, resolved here once so the card, rail, board, report and drill-in all agree.
+  const agentRuns = useRunMembers(runsWithTeammates);
   const parties = useMemo(() => partyBatches(questEntries, agentRuns), [questEntries, agentRuns]);
   /** Running teammates, docked in the tray over the composer (see BackgroundShellsTray). */
   const runningTeammates = useMemo(
