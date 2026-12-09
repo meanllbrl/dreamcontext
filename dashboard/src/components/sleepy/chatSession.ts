@@ -3679,12 +3679,13 @@ export function createChatSession(
     // copy per Super (main's, or the member's this chat speaks as); any other chat its own.
     let keptShown = false;
     if (vault) {
-      const kept = superView
-        ? readKeptSuperTranscript(vault, claudeId, undefined, agent || 'main')
-        : readKeptChatTranscript(vault, claudeId);
-      const items = Array.isArray(kept) ? kept : kept?.items ?? null;
+      // By the conversation's own id first: whether this chat reads as a Super mirror or a
+      // member's (superMirrorIds, chatAgentBinding) can be learned only after a reload's first
+      // frame, and a copy kept under one slot must still be found under the other.
+      const own = readKeptChatTranscript(vault, claudeId);
+      const items = own?.items ?? (superView ? readKeptSuperTranscript(vault, claudeId, undefined, agent || 'main') : null);
       // An app chat's copy is drawn under the app-chat rule from its first frame, never ahead of it.
-      if (kept && !Array.isArray(kept) && kept.appChat) session.appChat = true;
+      if (own?.appChat) session.appChat = true;
       const shown = (items ?? []).map(toChatItem).filter((x): x is ChatItem => !!x);
       if (shown.length) { keptShown = true; applyAndNotify(() => { conv = { ...conv, history: shown }; }); }
     }
@@ -3703,7 +3704,7 @@ export function createChatSession(
       const got = entries ?? [];
       if (vault && got.length) {
         if (superView) keepSuperTranscript(vault, claudeId, got, undefined, agent || 'main');
-        else keepChatTranscript(vault, claudeId, got, { appChat: !!session.appChat });
+        keepChatTranscript(vault, claudeId, got, { appChat: !!session.appChat });
       }
       const items = got.map(toChatItem).filter((x): x is ChatItem => !!x);
       // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
