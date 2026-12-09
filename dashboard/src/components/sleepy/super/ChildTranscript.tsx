@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { useApi } from '../../../context/VaultContext';
+import { useApi, useVaultId } from '../../../context/VaultContext';
+import { keepChatTranscript, readKeptChatTranscript } from './superKept';
 import { useAgentModelConfig } from '../../../hooks/useAgentCapabilities';
 import { FALLBACK_MODEL_CONFIG } from '../../../lib/agentComposer';
 import { ChatPaneHost, type ChatSurfaceActions } from '../ChatPaneHost';
@@ -24,6 +25,7 @@ const LIVE_REFRESH_MS = 4_000;
 /** A child's saved transcript, re-read while it runs. One query, whoever reads it. */
 export function useChildHistory(claudeId: string, live: boolean, enabled = true) {
   const api = useApi();
+  const { vault } = useVaultId();
   // The rev the held items came from, kept WITH them: a poll that names it gets `unchanged` and the
   // same array back, so the pane does not load again (plan canli-veri-katmani C12).
   const held = useRef<{ id: string; rev: string | null; items: HistoryEntry[] } | null>(null);
@@ -34,8 +36,13 @@ export function useChildHistory(claudeId: string, live: boolean, enabled = true)
       const r = await api.get<HistoryWire<HistoryEntry>>(withSince(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}`, mine?.rev ?? null));
       const next = foldHistory(mine, r);
       held.current = { id: claudeId, ...next };
+      if (vault && next.items !== mine?.items) keepChatTranscript(vault, claudeId, next.items);
       return next.items;
     },
+    // What this window (on the phone: this phone, across reloads) saw last draws at once; the
+    // read above replaces it (owner 2026-12-09: a sub-agent's history opens in under 1 s).
+    initialData: () => (vault ? readKeptChatTranscript(vault, claudeId) ?? undefined : undefined),
+    initialDataUpdatedAt: 0,
     enabled,
     staleTime: live ? 0 : 15_000,
     refetchInterval: live ? () => pollMs(LIVE_REFRESH_MS) : false,

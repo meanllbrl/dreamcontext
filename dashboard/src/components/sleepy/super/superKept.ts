@@ -23,6 +23,7 @@ import { keep, readKept } from '../../../lib/keptAnswer';
 import { keepRoot, readKeptRoot } from '../../../context/ProjectContext';
 import type { HistoryEntry } from '../chatSession';
 import { readSuperStateView, type SuperStateView } from '../../../lib/superTypes';
+import { phoneKeepStore, resetPhoneKeepForTests } from '../../../lib/phoneKeep';
 
 const recordKey = (vault: string) => `super-record:${vault}`;
 /** ONE transcript per project and Super (main, or a member's): a new conversation of the same
@@ -33,13 +34,9 @@ const transcriptKey = (vault: string, superSlot: string) => `super-transcript:${
 export const KEPT_TRANSCRIPT_BYTES = 60_000;
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
-/** This window's memory: one entry per project record and per project Super transcript. */
-const windowMemory = new Map<string, string>();
-const memoryStore: StorageLike = {
-  getItem: (k) => windowMemory.get(k) ?? null,
-  setItem: (k, v) => { windowMemory.set(k, v); },
-};
-const store = (): StorageLike => memoryStore;
+/** This window's memory (lib/phoneKeep.ts): on the phone it outlives a reload (a fixed origin,
+ *  IndexedDB read back before the first render); on the desktop it dies with the window. */
+const store = (): StorageLike => phoneKeepStore;
 /** The project root stays in localStorage (ProjectContext): one short string per project. */
 const rootStore = (): StorageLike | null => {
   try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
@@ -79,6 +76,22 @@ export function readKeptSuperTranscript(vault: string, claudeId: string, s: Stor
   const raw = readKept<{ claudeId?: unknown; items?: unknown }>(transcriptKey(vault, superSlot), s);
   if (!raw || raw.claudeId !== claudeId || !Array.isArray(raw.items) || !raw.items.length) return null;
   return raw.items.filter((e): e is HistoryEntry => !!e && typeof e === 'object');
+}
+
+/** Any other chat (a Mac chat, a sub-agent's): its own tail, by its conversation id, so the
+ *  phone opens what it saw before at once and the server's answer replaces it. */
+const chatTranscriptKey = (vault: string, claudeId: string) => `chat-transcript:${vault}:${claudeId}`;
+
+export function keepChatTranscript(vault: string, claudeId: string, items: readonly HistoryEntry[], s: StorageLike | null = store()): void {
+  if (!vault || !claudeId || !items.length) return;
+  keep(chatTranscriptKey(vault, claudeId), transcriptTail(items), s);
+}
+
+export function readKeptChatTranscript(vault: string, claudeId: string, s: StorageLike | null = store()): HistoryEntry[] | null {
+  if (!vault || !claudeId) return null;
+  const raw = readKept<unknown>(chatTranscriptKey(vault, claudeId), s);
+  if (!Array.isArray(raw) || !raw.length) return null;
+  return raw.filter((e): e is HistoryEntry => !!e && typeof e === 'object');
 }
 
 /**
@@ -165,4 +178,4 @@ async function keepSuperAhead(vault: string, api: Pick<ApiClient, 'get'>, s: Sto
 }
 
 /** Tests only: forget what was read and what this window kept. */
-export function resetSuperPrefetchForTests(): void { prefetched.clear(); windowMemory.clear(); }
+export function resetSuperPrefetchForTests(): void { prefetched.clear(); resetPhoneKeepForTests(); }
