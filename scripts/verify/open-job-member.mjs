@@ -121,7 +121,35 @@ async function main() {
     const pre = LABEL === 'before' ? 'before' : 'result';
     await shot(1280, 832, `${pre}-1.png`);
     await shot(390, 844, `${pre}-1-390.png`);
-    ok('no console errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+    // The job's card in a presentation taken to its own window (the only tab that can leave the
+    // page: a job tab never detaches). Open job must still show the job, here, never stay silent.
+    // Written before the app's code on the next load (the page that unloads writes its own tabs).
+    await page.addInitScript(([k, id]) => { if (!sessionStorage.getItem('seeded-detach')) { sessionStorage.setItem('seeded-detach', '1'); localStorage.setItem(k, JSON.stringify({ kept: [[id]], jobs: [] })); } }, ['dc.super.tabs:orbit:m:mira', chat.id]);
+    await page.setViewportSize({ width: 1280, height: 832 });
+    await open();
+    await until(page, async () => (await card.count()) >= 1, 30000);
+    await jobTab.first().click();
+    await page.waitForTimeout(600);
+    // No Tauri here: the browser's own window (window.open) stands in for the app's window.
+    await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });
+    const popup = page.context().waitForEvent('page', { timeout: 8000 }).catch(() => null);
+    await page.locator(`${surface} [data-testid="super-page-tab-detach"]`).first().click();
+    const win = await popup;
+    ok('the presentation holding the job went to its own window', !!win && (await page.locator(`${surface} [data-testid="present-detached"]`).count()) >= 1);
+    if (await todayTab.count()) await todayTab.first().click();
+    await page.waitForTimeout(600);
+    await card.first().scrollIntoViewIfNeeded();
+    await card.first().getByTestId('super-owner-open').click();
+    const shown = await until(page, async () => page.evaluate((s) => {
+      const tab = document.querySelector(`${s} [data-testid="super-page-tab"][aria-selected="true"]`);
+      return !!tab && (document.querySelector(s)?.textContent ?? '').includes('Fiyat verisi icin baglanti gerek');
+    }, surface), 5000);
+    ok('detached case: Open job shows the job\'s own tab with its chat on the page', shown);
+    ok('detached case: no silent press (a tab opened or a note says why)', shown || (await card.first().getByTestId('super-owner-note').count()) > 0);
+    await page.screenshot({ path: join(OUT, `${pre}-2-detached.png`) }); log(`  saved ${pre}-2-detached.png`);
+    // The scratch has no owner key: the page's owner-only reads answer 403 there, nothing else.
+    const real = consoleErrors.filter((e) => !/status of 403/.test(e));
+    ok('no console errors (beyond the scratch\'s keyless 403s)', real.length === 0, real.slice(0, 3).join(' | '));
   } catch (e) {
     ok('the run completed', false, String(e).slice(0, 800));
     await page.screenshot({ path: join(OUT, `fail-${LABEL}.png`) }).catch(() => {});
