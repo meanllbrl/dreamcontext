@@ -138,7 +138,7 @@ export interface SuperSurfaceProps {
   onNewSession: () => Promise<boolean>;
   /** The stage's Turn off (asks, then takes the screen back). Absent on a remote screen. */
   onTurnOff?: () => void;
-  onOpenPage: (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards', id: string) => void;
+  onOpenPage: (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'design', id: string) => void;
   /** The slots the surface homes sessions into were (re)created: re-run the placement. */
   onSlotsChanged: () => void;
   /** The stage measured itself (at the folded width) and drew the plan the flights land on (FE4). */
@@ -1712,7 +1712,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       if (key === 'toOthers') return { key, label: t('super.card.toOthers'), go: () => actions.onToOthers(id) };
       if (key === 'openPage') {
         const page = pageOf(panelCard)!;
-        return { key, label: t('super.panel.openPage'), go: () => actions.onOpenPage(page, panelCard.ref) };
+        return { key, label: t('super.panel.openPage'), go: () => actions.onOpenPage(page, page === 'design' ? `asset:${panelCard.ref}` : panelCard.ref) };
       }
       if (key === 'endSession') {
         const busy = panelCard.kind === 'chat' && childBusyOf(props.sessionFor(panelCard.ref));

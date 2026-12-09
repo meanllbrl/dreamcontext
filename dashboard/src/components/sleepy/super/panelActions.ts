@@ -20,8 +20,9 @@ export interface PanelActions {
 }
 
 /** The page a card opens in, for the kinds that have one. */
-export function pageOf(c: Container): 'tasks' | 'knowledge' | 'whiteboards' | null {
+export function pageOf(c: Container): 'tasks' | 'knowledge' | 'whiteboards' | 'design' | null {
   if (c.kind === 'task') return 'tasks';
+  if (c.kind === 'studio') return 'design';
   if (c.kind === 'knowledge') return 'knowledge';
   if (c.kind === 'whiteboard') return 'whiteboards';
   return null;

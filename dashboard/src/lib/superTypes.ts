@@ -13,7 +13,7 @@ import type { ChecklistViewSpec, McpViewSpec, RunViewSpec, SecretViewSpec } from
 
 export const SUPER_STATE_VERSION = 1 as const;
 
-export const CONTAINER_KINDS = ['chat', 'insight', 'task', 'knowledge', 'whiteboard', 'board', 'web', 'image', 'pdf', 'video', 'browser', 'team', 'agenda', 'member'] as const;
+export const CONTAINER_KINDS = ['chat', 'insight', 'task', 'knowledge', 'whiteboard', 'board', 'web', 'image', 'pdf', 'video', 'browser', 'team', 'agenda', 'member', 'studio'] as const;
 export type ContainerKind = typeof CONTAINER_KINDS[number];
 /** A member stage's own cards (plan r4 K1, MIRROR of src/lib/super/types.ts): the owner's, pinned. */
 export const MEMBER_CARD_REFS = ['routines', 'instructions', 'settings', 'scorecard'] as const;
@@ -1106,13 +1106,17 @@ export function partRefs(text: string, baseRef?: string): string[] {
  * About/Reply heads at the start still match. A reference to what he looked at, never an
  * instruction. MIRRORED from the server, src/lib/super/types.ts (super-types-mirror.test.ts).
  */
-export const PAGE_CONTEXT_RE = /\n\n\[On page ([a-z][a-z-]{0,31})(?: view="([^"\]\n]{1,60})")?(?: filters=([0-9]{1,3}))?(?: board=([a-z0-9][a-z0-9-]{0,63}))?(?: insight=([a-z0-9][a-z0-9-]{0,63}))?(?: sel=([1-9][0-9]{0,3}) box=(-?[0-9]{1,7}),(-?[0-9]{1,7}),([0-9]{1,7}),([0-9]{1,7}) ids=([A-Za-z0-9_-]{1,64}(?:,[A-Za-z0-9_-]{1,64}){0,11}))?(?: area=(-?[0-9]{1,7}),(-?[0-9]{1,7}),([0-9]{1,7}),([0-9]{1,7}))?\]$/;
-export const MAX_PAGE_VIEW = 60;
+export const PAGE_CONTEXT_RE = /\n\n\[On page ([a-z][a-z-]{0,31})(?: view="([^"\]\n]{1,200})")?(?: filters=([0-9]{1,3}))?(?: board=([a-z0-9][a-z0-9-]{0,63}))?(?: insight=([a-z0-9][a-z0-9-]{0,63}))?(?: sel=([1-9][0-9]{0,3}) box=(-?[0-9]{1,7}),(-?[0-9]{1,7}),([0-9]{1,7}),([0-9]{1,7}) ids=([A-Za-z0-9_-]{1,64}(?:,[A-Za-z0-9_-]{1,64}){0,11}))?(?: area=(-?[0-9]{1,7}),(-?[0-9]{1,7}),([0-9]{1,7}),([0-9]{1,7}))?(?: place="([^"\]\n]{1,240})")?\]$/;
+/** 200, not 60 (blocker 6, 9 Dec): a Studio asset slug reaches 121 characters. */
+export const MAX_PAGE_VIEW = 200;
+/** The owner's place on the page (Studio: `asset=<slug> v=<n> t=<s> region=x,y,w,h`; design:
+ *  `screen=<flow/key> size=<device>`): plain key=value words, quoted like `view`. */
+export const MAX_PAGE_PLACE = 240;
 /** A whiteboard selection the owner had when he wrote (board writing field, 2026-11-11): `n` the
  *  true count of selected units, `box` their scene bounds [x, y, w, h], `ids` topmost first. */
 export interface PageSelection { n: number; box: [number, number, number, number]; ids: string[] }
 /** `area`: an EMPTY board region the owner dragged out ("put it exactly here"), scene [x, y, w, h]. */
-export interface PageContextRef { page: string; view?: string; filters?: number; board?: string; insight?: string; sel?: PageSelection; area?: [number, number, number, number] }
+export interface PageContextRef { page: string; view?: string; filters?: number; board?: string; insight?: string; sel?: PageSelection; area?: [number, number, number, number]; place?: string }
 /** At most this many element ids ride a page block; `n` and `box` carry the rest. */
 export const MAX_PAGE_SEL_IDS = 12;
 const PAGE_SEL_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -1150,6 +1154,8 @@ export function pageContextBlock(ctx: PageContextRef | null | undefined): string
   if (typeof ctx.insight === 'string' && PAGE_SLUG_RE.test(ctx.insight)) out += ` insight=${ctx.insight}`;
   out += pageSelectionTail(ctx.sel);
   out += pageAreaTail(ctx.area);
+  const place = typeof ctx.place === 'string' ? ctx.place.replace(/[\u0000-\u001f\u007f"\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_PAGE_PLACE).trim() : '';
+  if (place) out += ` place="${place}"`;
   return `${out}]`;
 }
 /** A message's words and the page block it ends with (null: none, the text is unchanged). */
@@ -1164,6 +1170,7 @@ export function splitPageContext(text: string): { text: string; page: PageContex
   if (m[5]) page.insight = m[5];
   if (m[6]) page.sel = { n: Number(m[6]), box: [Number(m[7]), Number(m[8]), Number(m[9]), Number(m[10])], ids: m[11].split(',') };
   if (m[12]) page.area = [Number(m[12]), Number(m[13]), Number(m[14]), Number(m[15])];
+  if (m[16]) page.place = m[16];
   return { text: raw.slice(0, m.index), page };
 }
 /** The super's mark on an answer's first line, `<!-- re:<ref> -->` (lib/replyMark.ts parses it). */

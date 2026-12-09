@@ -4145,6 +4145,23 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     setPageContext(superConvId, { id: nextAttachmentId(), kind: 'page', name, text });
     return () => setPageContext(superConvId, null);
   }, [dockOpen, superConvId, pageKey, locale]);
+  // Blocker 6 (9 Dec): every chat, not only the Super dock, gets his place in Studio (asset,
+  // version, second, comment) as the same removable page chip, sent with his message. Only a page
+  // that carries a place: a plain page name stays the dock's.
+  const focusedConvId = (() => {
+    const meta = focusedSessionId ? sessionList.find((m) => m.id === focusedSessionId) : undefined;
+    const cs = meta?.kind === 'chat' ? sessions.current.get(focusedSessionId) as ChatSession | undefined : undefined;
+    return cs ? (cs.scratchId || cs.claudeId) : '';
+  })();
+  useEffect(() => {
+    const ctx = pageCtxRef.current;
+    if (!focusedConvId || focusedConvId === superConvId || !ctx || !('place' in ctx) || !ctx.place) return undefined;
+    const text = pageBlockOf(ctx);
+    if (!text) return undefined;
+    const name = pageChipName(ctx, (p) => (p in PAGE_LABEL_KEY ? tRef.current(PAGE_LABEL_KEY[p as Page]) : p));
+    setPageContext(focusedConvId, { id: nextAttachmentId(), kind: 'page', name, text });
+    return () => setPageContext(focusedConvId, null);
+  }, [focusedConvId, superConvId, pageKey, locale]);
   // Web containers hold a frame only while the window can be seen (webBudget.ts).
   const windowActivity = useWindowActivity();
   // The tabs a hand-over cannot adopt: terminals, in their own row.

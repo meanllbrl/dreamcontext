@@ -23,6 +23,7 @@ import { deriveSessionStatus, type SessionStatusInfo } from '../agentStatus';
 import type { ChatSession } from '../chatSession';
 import { AgentCard, ChatTile, type AsksOwner } from './AgentCard';
 import { InsightCard } from './InsightCard';
+import { StudioCard } from './StudioCard';
 import { backgroundOf, toneOfStatus } from './superHandover';
 import { KindTile, ResolvedTitle, TaskPageHead } from './SuperTiles';
 import { LAYOUT } from './handoverMotion';
@@ -154,7 +155,7 @@ export interface SuperCardActions {
   onKeepRunning: (id: string) => void;
   onMinimize: (id: string) => void;
   onLoadWeb: (id: string) => void;
-  onOpenPage: (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards', id: string) => void;
+  onOpenPage: (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'design', id: string) => void;
   /** The owner sizes a card (the size menu). */
   onSize: (id: string, size: ContainerSize) => void;
   /** Inspect picked an element in a web card's page: it goes to the Super Agent's composer. */
@@ -1013,6 +1014,13 @@ function viewFor(p: BodyProps, thumb?: number): ReactNode {
       // MediaEmbed (controls, never autoplay). Off the stage the card is not drawn, so a clip
       // stops with it; a floating card's body is inert, so it plays once shown side by side.
       return <div className={`super-card-view super-card-view--${c.kind}`}><DocumentReader path={c.ref} onOpen={() => { /* read-only: links stay closed */ }} embedded /></div>;
+    case 'studio':
+      // The Studio viewer itself (owner 9 Dec #4); beside the Super already, no side-by-side button.
+      return (
+        <StudioCard slug={c.ref} narrow={p.plan.rect.width < 560}
+          onOpenStudio={() => p.onOpenPage('design', `asset:${c.ref}`)}
+          onSideBySide={p.plan.where === 'float' ? () => p.onSideBySide(c.id) : undefined} />
+      );
     case 'browser':
       return <div className="super-card-view super-card-view--browser"><BrowserCard sessionId={p.browserSessionId} live={!!p.browserLive} large who={p.browserWho} job={p.browserJob} /></div>;
     case 'team':

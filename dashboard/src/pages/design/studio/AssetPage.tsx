@@ -14,6 +14,7 @@ import { useBoardComments, noteCommentsRev, type BoardComment } from '../../../h
 import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
 import { sendFromPageAwait } from '../../../lib/superPageBridge';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
+import { publishPageDetail, studioPlace } from '../../../lib/pageContext';
 import { useBox } from '../ScreenStage';
 import { fmt, type DesignView } from '../designModel';
 import {
@@ -92,6 +93,14 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const fps = a.layers?.timeline?.fps ?? DEFAULT_FPS;
   const [mix, setMix] = useState<MixState>({ muted: new Set(), solo: new Set() });
   const mixer = useRef<LiveMix | null>(null);
+
+  // His place, for every chat's place chip (Part 4, blocker 6): the asset, the version shown, the
+  // second (only while paused, so playing does not churn the chip) and the comment in focus.
+  const placeT = a.kind === 'video' && !playing ? Math.round(now) : null;
+  useEffect(() => {
+    publishPageDetail(bus, 'studio-place', { page: 'design', place: studioPlace({ slug, version: shown?.n ?? null, t: placeT, comment: focusId }) });
+    return () => publishPageDetail(bus, 'studio-place', null);
+  }, [bus, slug, shown?.n, placeT, focusId]);
 
   // A new version arrives (a render finished, Claude added one): the newest shows unless he picked one.
   const lastN = latest?.n ?? null;
