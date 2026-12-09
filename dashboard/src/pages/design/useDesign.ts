@@ -20,6 +20,7 @@ export function useDesignState() {
     queryKey: [...designKey(vault), 'state'],
     queryFn: () => api.get<DesignStateDto>('/design/state'),
     staleTime: Infinity,
+    ...KEYED,
   });
   const rev = query.data?.rev;
   // The cheap signal: a role board, its role or its comments changed → read the state again.
@@ -40,6 +41,12 @@ export function useDesignState() {
   return { ...query, refresh };
 }
 
+/**
+ * A query keyed by the state's rev changes only with the rev: the app's 15 s poll and its focus
+ * refetch would fetch every drawn page again and again (owner, 2026-12-09: "scrollda re-load").
+ */
+const KEYED = { refetchInterval: false, refetchOnWindowFocus: false } as const;
+
 /** A card's page, keyed by the state's rev (a change anywhere redraws it once). */
 export function useCardPage(board: string | null, card: string | null, rev: string | undefined) {
   const api = useApi();
@@ -49,6 +56,7 @@ export function useCardPage(board: string | null, card: string | null, rev: stri
     queryFn: () => api.get<PagePayload>(`/design/page/${encodeURIComponent(board!)}/${encodeURIComponent(card!)}`),
     enabled: !!board && !!card && !!rev,
     staleTime: Infinity,
+    ...KEYED,
     placeholderData: (prev) => prev,
   });
 }
@@ -61,6 +69,7 @@ export function useSpecimen(master: string | null, theme: string | null, rev: st
     queryFn: () => api.get<Specimen>(`/design/specimen/${encodeURIComponent(master!)}${theme ? `?theme=${encodeURIComponent(theme)}` : ''}`),
     enabled: !!master && !!rev,
     staleTime: Infinity,
+    ...KEYED,
   });
 }
 
@@ -72,5 +81,6 @@ export function useThemes(rev: string | undefined) {
     queryFn: () => api.get<ThemesView>('/design/themes'),
     enabled: !!rev,
     staleTime: Infinity,
+    ...KEYED,
   });
 }

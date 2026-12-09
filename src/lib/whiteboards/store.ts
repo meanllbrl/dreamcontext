@@ -363,6 +363,12 @@ const SYSTEM_NAME = /(^|-)(system|sistem|design-system|tasarim-sistemi|component
  * dreamcontext's own brain (pwa-00-tokens beside pwa-01-components). It gets no role, so it is
  * never an empty flow; the system draws its themes from it.
  */
+/** A sidebar folder's top level (`PWA/Eski` → `PWA`), or null for a board in no folder. */
+export function topFolder(group: string | null | undefined): string | null {
+  const top = (group ?? '').split('/')[0]?.trim();
+  return top ? top : null;
+}
+
 export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyMap<string, string>, sources: ReadonlyMap<string, string> = themeRefs): void {
   const bare = rows.filter((r) => r.kind === 'design' && !r.role && !r.corrupt);
   if (bare.length === 0) return;
@@ -378,9 +384,18 @@ export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyM
   }
   const home = system ? sources.get(system) : undefined;
   const themeHome = home !== system ? home : undefined; // a board naming itself is no theme home
+  // A flow is a section of a design, and a design is a folder (owner, 2026-12-09: "one design").
+  // Once any board says its role, a bare design board is a flow only inside a folder a written
+  // role or the system sits in; anywhere else it is a design board drawn in the system's theme
+  // (an agent's plan mockup), never a design on Studio's Home. With no written role at all (a
+  // project that never had one) every bare board still reads as before.
+  const written = rows.filter((r) => (r.role === 'system' || r.role === 'flow') && !r.roleInferred);
+  const homes = new Set([...written, ...rows.filter((r) => r.slug === system)].map((r) => topFolder(r.group)).filter((g): g is string => !!g));
+  const inDesign = (r: WhiteboardSummary): boolean => written.length === 0 || r.slug === system || (!!topFolder(r.group) && homes.has(topFolder(r.group)!));
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (r.kind !== 'design' || r.role || r.corrupt || r.slug === themeHome) continue;
+    if (!inDesign(r)) continue;
     rows[i] = { ...r, role: r.slug === system ? 'system' : 'flow', roleInferred: true };
   }
 }

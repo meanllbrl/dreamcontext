@@ -11,7 +11,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { DesignFrame } from '../DesignFrame';
 import { useCardPage, useDesignState } from '../useDesign';
-import { cardFor, fmt, playOrder, screenOf, screenTitle, type DesignStateDto, type DesignView, type StateFlow, type StateScreen } from '../designModel';
+import { cardFor, coverUrl, designsOf, fmt, playOrder, screenOf, screenTitle, type DesignStateDto, type DesignView, type StateDesign, type StateFlow, type StateScreen } from '../designModel';
 import { mediaUrl, useLibrary, type LibraryItem } from './studioApi';
 import { FilmGlyph, ImageGlyph, SearchGlyph, whenLabel } from './LibraryPage';
 
@@ -36,36 +36,96 @@ export function Lazy({ children, h }: { children: ReactNode; h: number }) {
   return <div ref={ref} style={{ minHeight: seen ? undefined : h }}>{seen ? children : null}</div>;
 }
 
-/** A screen's real picture: its light card drawn small (the same page the stage draws). */
-export function Thumb({ flow, screen, rev, w, h }: { flow: string; screen: StateScreen; rev: string; w: number; h: number }) {
+/** The old cover: the screen's live page drawn small (only when the server cannot draw a picture). */
+function LiveThumb({ flow, screen, rev, w, h }: { flow: string; screen: StateScreen; rev: string; w: number; h: number }) {
   const card = cardFor(screen, 'light');
   const page = useCardPage(flow, card?.id ?? null, rev);
   const viewH = Math.min(page.data?.size?.[1] ?? 844, (page.data?.size?.[0] ?? 390) * 2.2);
   const shown = useMemo(() => (page.data ? { ...page.data, size: [page.data.size?.[0] ?? 390, viewH] as [number, number] } : undefined), [page.data, viewH]);
-  return <div className="dsn-thumb" style={{ height: h }}><DesignFrame page={shown} fitW={w} fitH={h} title={screenTitle(screen)} /></div>;
+  return <Lazy h={h}><div className="dsn-thumb" style={{ height: h }}><DesignFrame page={shown} fitW={w} fitH={h} title={screenTitle(screen)} /></div></Lazy>;
 }
 
-/** A Library screen item's thumbnail, from the design state (the server sends no picture for a screen). */
+/**
+ * A screen's cover (owner, 2026-12-09: covers loaded slowly and again on every scroll): its light
+ * card as a small picture the server draws once and the browser keeps under the flow's cover key.
+ * The same URL while nothing it is drawn from changes, so a scroll or a poll never fetches it again.
+ * The live page only when this server cannot draw one.
+ */
+export function Thumb({ f, screen, rev, w, h }: { f: StateFlow; screen: StateScreen; rev: string; w: number; h: number }) {
+  const { vault } = useVault();
+  const url = coverUrl(f, cardFor(screen, 'light')?.id);
+  const [live, setLive] = useState(false);
+  if (!url || live) return <LiveThumb flow={f.slug} screen={screen} rev={rev} w={w} h={h} />;
+  return (
+    <div className="dsn-thumb std-cover" style={{ height: h }}>
+      <img src={mediaUrl(vault, url)} alt={screenTitle(screen)} loading="lazy" decoding="async" style={{ maxWidth: w, maxHeight: h }} onError={() => setLive(true)} />
+    </div>
+  );
+}
+
+/** A Library screen item's cover, from the design state (the server sends no picture for a screen). */
 export function ScreenItemThumb({ state, flow, keyName, w, h }: { state: DesignStateDto | undefined; flow: string; keyName: string; w: number; h: number }) {
   const hit = state ? screenOf(state, flow, keyName) : null;
   if (!state || !hit) return null;
-  return <Lazy h={h}><Thumb flow={flow} screen={hit.screen} rev={state.rev} w={w} h={h} /></Lazy>;
+  return <Thumb f={hit.flow} screen={hit.screen} rev={state.rev} w={w} h={h} />;
 }
 
-/** An area as an album: three real screens, its name, its open comments. */
+/** An album's three pictures and its texts: the one look every album (design, section, folder) shares. */
+function Album({ thumbs, title, sub, badge, onOpen, testId }: { thumbs: ReactNode; title: string; sub: string; badge?: number; onOpen: () => void; testId: string }) {
+  return (
+    <button type="button" className="dsn-tile dsn-tile--flow std-album" onClick={onOpen} data-testid={testId}>
+      <div className="dsn-flow-thumbs">{thumbs}</div>
+      {badge ? <span className="dsn-badge">{badge}</span> : null}
+      <span className="dsn-tile-title">{title}</span>
+      <span className="dsn-tile-sub">{sub}</span>
+    </button>
+  );
+}
+
+const screensLabel = (n: number, t: T) => (n === 1 ? t('studio.oneScreen') : fmt(t('studio.nScreens'), { n }));
+
+/** A section (one flow) as an album: three real screens, its name, its open comments. */
 export function AlbumCover({ f, rev, onOpen }: { f: StateFlow; rev: string; onOpen: () => void }) {
   const { t } = useI18n();
   const first = playOrder(f).slice(0, 3);
   return (
-    <button type="button" className="dsn-tile dsn-tile--flow std-album" onClick={onOpen} data-testid={`dsn-flowcard-${f.slug}`}>
-      <div className="dsn-flow-thumbs">
-        {first.map((sc) => <Lazy key={sc.key} h={120}><Thumb flow={f.slug} screen={sc} rev={rev} w={64} h={120} /></Lazy>)}
-      </div>
-      {f.openComments > 0 && <span className="dsn-badge">{f.openComments}</span>}
-      <span className="dsn-tile-title">{areaName(f.title)}</span>
-      <span className="dsn-tile-sub">{f.screenCount === 1 ? t('studio.oneScreen') : fmt(t('studio.nScreens'), { n: f.screenCount })}</span>
-    </button>
+    <Album testId={`dsn-flowcard-${f.slug}`} onOpen={onOpen} badge={f.openComments} title={areaName(f.title)} sub={screensLabel(f.screenCount, t)}
+      thumbs={first.map((sc) => <Thumb key={sc.key} f={f} screen={sc} rev={rev} w={64} h={120} />)} />
   );
+}
+
+/** A design as an album: the first screen of its first three sections, its name, its sections. */
+export function DesignAlbum({ d, state, onOpen }: { d: StateDesign; state: DesignStateDto; onOpen: () => void }) {
+  const { t } = useI18n();
+  const picks: { f: StateFlow; sc: StateScreen }[] = [];
+  for (const s of d.sections) {
+    const f = state.flows.find((x) => x.slug === s.flow);
+    const sc = playOrder(f)[0];
+    if (f && sc) picks.push({ f, sc });
+    if (picks.length === 3) break;
+  }
+  const sub = d.sections.length > 1 ? `${fmt(t('std.nSections'), { n: d.sections.length })} · ${screensLabel(d.screenCount, t)}` : screensLabel(d.screenCount, t);
+  return (
+    <Album testId={`std-design-${d.id}`} onOpen={onOpen} badge={d.openComments} title={areaName(d.name)} sub={sub}
+      thumbs={picks.map(({ f, sc }) => <Thumb key={`${f.slug}:${sc.key}`} f={f} screen={sc} rev={state.rev} w={64} h={120} />)} />
+  );
+}
+
+/** An asset folder as an album: three of its pictures, its name, how many it holds. */
+export function FolderAlbum({ name, items, count, vault, onOpen }: { name: string; items: LibraryItem[]; count: number; vault: string | null; onOpen: () => void }) {
+  const { t } = useI18n();
+  const shown = items.filter((i) => i.thumb).slice(0, 3);
+  return (
+    <Album testId={`std-folder-${name}`} onOpen={onOpen} title={name} sub={count === 1 ? t('std.oneItem') : fmt(t('std.nItems'), { n: count })}
+      thumbs={shown.map((i) => <div key={i.slug} className="dsn-thumb std-cover" style={{ height: 120 }}><img src={mediaUrl(vault, i.thumb!)} alt="" loading="lazy" decoding="async" style={{ maxWidth: 64, maxHeight: 120 }} /></div>)} />
+  );
+}
+
+/** The asset folders with their items, from one Library read (a folder of a kind the filter hides is left out). */
+export function foldersOf(items: readonly LibraryItem[]): { name: string; items: LibraryItem[] }[] {
+  const by = new Map<string, LibraryItem[]>();
+  for (const it of items) for (const f of it.folders ?? []) by.set(f, [...(by.get(f) ?? []), it]);
+  return [...by].map(([name, list]) => ({ name, items: list })).sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }));
 }
 
 function ScreenGlyph() {
@@ -93,6 +153,35 @@ export function GalleryTile({ it, state, vault, onOpen, waiting }: { it: Library
       <span className="dsn-tile-title">{it.kind === 'screen' ? it.title.replace(/\bdesign\b/gi, '').replace(/\s+/g, ' ').trim() || it.title : it.title}</span>
       <span className="dsn-tile-sub">{it.problem ? t('std.needsFix') : it.version ? `${prefix}${it.version} · ${whenLabel(it.when, t)}` : whenLabel(it.when, t)}</span>
     </button>
+  );
+}
+
+/** A design opens on its sections; a design of one section opens that section straight away. */
+export function openDesign(d: StateDesign, go: (v: DesignView) => void): void {
+  if (d.sections.length === 1) go({ kind: 'flow', flow: d.sections[0].flow });
+  else go({ kind: 'design', id: d.id });
+}
+
+/** One design's page: its sections as albums, a sub-folder's sections under its own heading. */
+export function DesignSections({ state, id, go }: { state: DesignStateDto; id: string; go: (v: DesignView) => void }) {
+  const { t } = useI18n();
+  const d = designsOf(state).find((x) => x.id === id);
+  if (!d) return <p className="dsn-hint">{t('studio.noFlows')}</p>;
+  const subs = [...new Set(d.sections.map((s) => s.sub))];
+  return (
+    <div className="std-lib" data-testid="std-design">
+      {subs.map((sub) => (
+        <section key={sub ?? ''} className="dsn-group std-home-sec">
+          <h3>{sub ?? t('std.sections')} <span className="dsn-meta">{d.sections.filter((s) => s.sub === sub).length}</span></h3>
+          <div className="dsn-grid dsn-grid--flows std-albums">
+            {d.sections.filter((s) => s.sub === sub).map((s) => {
+              const f = state.flows.find((x) => x.slug === s.flow);
+              return f ? <AlbumCover key={f.slug} f={f} rev={state.rev} onOpen={() => go({ kind: 'flow', flow: f.slug })} /> : null;
+            })}
+          </div>
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -145,6 +234,8 @@ export function HomePage({ state, go, onSearch, onWaiting }: { state: DesignStat
   const waiting = waitingItems(items);
   const { today, yesterday } = recentDays(items);
   const counts = lib.data?.counts;
+  const designs = designsOf(state);
+  const folders = useMemo(() => foldersOf(items), [items]);
   const open = (it: LibraryItem) => openItem(it, go);
   const tiles = (list: LibraryItem[], w?: boolean) => list.map((it) => <GalleryTile key={`${it.kind}:${it.slug}:${it.screen?.key ?? ''}`} it={it} state={state} vault={vault ?? null} onOpen={() => open(it)} waiting={w} />);
   return (
@@ -172,11 +263,17 @@ export function HomePage({ state, go, onSearch, onWaiting }: { state: DesignStat
           : <div className="std-grid std-row">{tiles(waiting.slice(0, 12), true)}</div>}
       </section>
       <section className="dsn-group std-home-sec" data-testid="std-home-areas">
-        <h3>{t('std.areas')} <span className="dsn-meta">{state.flows.length}</span></h3>
-        {state.flows.length === 0
+        <h3>{t('std.designs')} <span className="dsn-meta">{designs.length}</span></h3>
+        {designs.length === 0
           ? <p className="dsn-hint">{t('studio.noFlows')}</p>
-          : <div className="dsn-grid dsn-grid--flows std-albums">{state.flows.map((f) => <AlbumCover key={f.slug} f={f} rev={state.rev} onOpen={() => go({ kind: 'flow', flow: f.slug })} />)}</div>}
+          : <div className="dsn-grid dsn-grid--flows std-albums">{designs.map((d) => <DesignAlbum key={d.id} d={d} state={state} onOpen={() => openDesign(d, go)} />)}</div>}
       </section>
+      {folders.length > 0 && (
+        <section className="dsn-group std-home-sec" data-testid="std-home-folders">
+          <h3>{t('std.folders')} <span className="dsn-meta">{folders.length}</span></h3>
+          <div className="dsn-grid dsn-grid--flows std-albums">{folders.map((f) => <FolderAlbum key={f.name} name={f.name} items={f.items} count={f.items.length} vault={vault ?? null} onOpen={() => go({ kind: 'folder', name: f.name })} />)}</div>
+        </section>
+      )}
       {[{ k: 'today', label: t('std.todayAdded'), list: today }, { k: 'yesterday', label: t('std.yesterday'), list: yesterday }].map((d) => d.list.length > 0 && (
         <section key={d.k} className="dsn-group std-home-sec" data-testid={`std-home-${d.k}`}>
           <h3>{d.label} <span className="dsn-meta">{d.list.length}</span></h3>

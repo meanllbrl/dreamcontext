@@ -16,12 +16,15 @@ export interface StateDevice { master: string; key: string; size: [number, numbe
 /** `devices`: the screen's other device layouts in the same frame (blocker 11). */
 export interface StateScreen { key: string; master: string; variant: string | null; step: number | null; commentCount: number; cardIds: string[]; cards: StateCard[]; size: [number, number] | null; links: ResolvedLink[]; devices?: Partial<Record<'tablet' | 'desktop', StateDevice>> }
 export interface StateGroup { name: string; screens: StateScreen[] }
-export interface StateFlow { slug: string; title: string; group: string | null; groups: StateGroup[]; screenCount: number; openComments: number; themes: string[] }
+export interface StateFlow { slug: string; title: string; group: string | null; groups: StateGroup[]; screenCount: number; openComments: number; themes: string[]; coverKey?: string }
+/** One design (a folder of flows; each flow a section, `sub` its sub-folder). */
+export interface StateDesign { id: string; name: string; folder: string | null; sections: { flow: string; sub: string | null }[]; screenCount: number; openComments: number }
 export interface StateProblem { code: string; text: string; board?: string }
 export interface DesignStateDto {
   rev: string;
   system: { slug: string; title: string; themes: string[]; defaultTheme: string | null; masters: StateMaster[] } | null;
   flows: StateFlow[];
+  designs?: StateDesign[];
   archive: { slug: string; title: string }[];
   problems: StateProblem[];
 }
@@ -46,7 +49,11 @@ export type DesignView =
   /** Studio's Library (plan studio-video C1): every screen, image and video; Images and Videos are its chips. */
   | { kind: 'library'; filter: LibraryFilter }
   /** One Studio image or video. */
-  | { kind: 'asset'; slug: string };
+  | { kind: 'asset'; slug: string }
+  /** One design: its sections (owner, 2026-12-09). */
+  | { kind: 'design'; id: string }
+  /** One asset folder: its images and videos. */
+  | { kind: 'folder'; name: string };
 
 export type LibraryFilter = 'all' | 'screen' | 'image' | 'video';
 const LIBRARY_FILTERS: readonly LibraryFilter[] = ['all', 'screen', 'image', 'video'];
@@ -65,11 +72,43 @@ export function viewId(v: DesignView): string {
     case 'archive': return `archive:${v.slug}`;
     case 'library': return v.filter === 'all' ? 'library' : `library:${v.filter}`;
     case 'asset': return `asset:${v.slug}`;
+    case 'design': return `design:${encodeURIComponent(v.id)}`;
+    case 'folder': return `folder:${encodeURIComponent(v.name)}`;
+    case 'design': return `design:${encodeURIComponent(v.id)}`;
+    case 'folder': return `folder:${encodeURIComponent(v.name)}`;
   }
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const KEY = /^[a-z0-9][a-z0-9-]{0,63}(?::[a-z0-9][a-z0-9-]{0,63})?$/;
+
+function safeDecode(s: string): string | null {
+  try { const v = decodeURIComponent(s).trim(); return v && v.length <= 200 ? v : null; } catch { return null; }
+}
+
+/**
+ * The owner's designs (one per folder of flows, sections inside). An older server sends none:
+ * every flow is then a design of its own, as before.
+ */
+export function designsOf(s: DesignStateDto | undefined): StateDesign[] {
+  if (!s) return [];
+  if (s.designs) return s.designs;
+  return s.flows.map((f) => ({ id: `flow:${f.slug}`, name: f.title, folder: null, sections: [{ flow: f.slug, sub: null }], screenCount: f.screenCount, openComments: f.openComments }));
+}
+
+/** The design a flow is a section of. */
+export function designOfFlow(s: DesignStateDto | undefined, flow: string): StateDesign | undefined {
+  return designsOf(s).find((d) => d.sections.some((x) => x.flow === flow));
+}
+
+/**
+ * A screen card's cover: a small JPEG the server draws once and the browser keeps under the
+ * flow's cover key (null: an older server without cover keys, so the caller draws the live page).
+ */
+export function coverUrl(f: StateFlow | undefined, cardId: string | null | undefined): string | null {
+  if (!f?.coverKey || !cardId) return null;
+  return `/api/design/cover/${encodeURIComponent(f.slug)}/${encodeURIComponent(cardId)}?k=${f.coverKey}`;
+}
 
 /** A focus id read back; anything unknown is the overview. An old board slug opens that flow. */
 export function parseViewId(id: string | null | undefined): DesignView {
@@ -94,6 +133,8 @@ export function parseViewId(id: string | null | undefined): DesignView {
   if (head === 'archive' && SLUG.test(rest)) return { kind: 'archive', slug: rest };
   if (head === 'library' && (at < 0 || (LIBRARY_FILTERS as readonly string[]).includes(rest))) return { kind: 'library', filter: (at < 0 ? 'all' : rest) as LibraryFilter };
   if (head === 'asset' && SLUG.test(rest)) return { kind: 'asset', slug: rest };
+  if (head === 'design' && rest) { const id = safeDecode(rest); if (id) return { kind: 'design', id }; }
+  if (head === 'folder' && rest) { const name = safeDecode(rest); if (name) return { kind: 'folder', name }; }
   if (at < 0 && SLUG.test(v)) return { kind: 'flow', flow: v };
   return OVERVIEW;
 }

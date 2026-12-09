@@ -11,11 +11,13 @@ import { statSync } from 'node:fs';
 import { extname } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { fileEtag, mediaContentType, REVALIDATE, serveMedia } from '../media.js';
+
+const KEEP = 'private, max-age=31536000, immutable';
 import { isPhoneSocket } from '../phone-origin.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { cleanFolders, patchStudio, resolveAssetFile } from '../../lib/studio/asset.js';
 import { listVersions } from '../../lib/studio/versions.js';
-import { libraryState, assetState, assetHomeOf, type LibraryKind } from '../../lib/studio/state.js';
+import { libraryState, assetState, assetHomeOf, posterStamp, type LibraryKind } from '../../lib/studio/state.js';
 import { RenderError, startRender, type RenderKind } from '../../lib/studio/render.js';
 import { studioBrief, type BriefIntent } from '../../lib/studio/pointer.js';
 import { posterName } from '../../lib/studio/index.js';
@@ -39,14 +41,14 @@ function slugOf(params: Record<string, string>, res: ServerResponse): string | n
 }
 
 /** Stream one S1-resolved file: raster image, video or audio, never SVG, `nosniff`. */
-function sendFile(req: IncomingMessage, res: ServerResponse, abs: string): void {
+function sendFile(req: IncomingMessage, res: ServerResponse, abs: string, keep = false): void {
   const ext = extname(abs).toLowerCase();
   const type = IMAGE_TYPES[ext] ?? mediaContentType(ext);
   if (!type) { sendError(res, 415, 'unsupported', 'not a media file Studio serves'); return; }
   let st;
   try { st = statSync(abs); } catch { sendError(res, 404, 'not_found', 'no such file'); return; }
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  serveMedia(req, res, abs, st.size, type, REVALIDATE, fileEtag(st));
+  serveMedia(req, res, abs, st.size, type, keep ? KEEP : REVALIDATE, fileEtag(st));
 }
 
 // ─── reads ───────────────────────────────────────────────────────────────────
@@ -96,7 +98,9 @@ export async function handleStudioThumb(req: IncomingMessage, res: ServerRespons
   if (!('home' in r) || !Number.isInteger(n) || n < 1) { sendError(res, 404, 'not_found', 'no such poster'); return; }
   const f = resolveAssetFile(r.home, `local:${posterName(r.home, n)}`);
   if (!f) { sendError(res, 404, 'not_found', 'no such poster'); return; }
-  sendFile(req, res, f.abs);
+  const t = new URL(req.url ?? '/', 'http://x').searchParams.get('t');
+  // The URL names the poster's file time: while it matches, the browser keeps the picture for good (no revalidation per tile).
+  sendFile(req, res, f.abs, !!t && t === String(posterStamp(f.abs)));
 }
 
 /** `GET /api/studio/assets/:slug/file?path=local:…|public:…|r5.mp4`: any S1 file (layer audio, refs, results). */

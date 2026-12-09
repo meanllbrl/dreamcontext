@@ -262,7 +262,7 @@ import {
   handleWhiteboardGuestUndo,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
-import { handleDesignPage, handleDesignRev, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
+import { handleDesignCover, handleDesignPage, handleDesignRev, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
 import { handleStudioAsset, handleStudioBrief, handleStudioCurrent, handleStudioFile, handleStudioFolders, handleStudioLayer, handleStudioLibrary, handleStudioRender, handleStudioThumb, handleStudioVersionFile } from './routes/studio.js';
 import {
   handleAgentCapabilities,
@@ -1331,6 +1331,7 @@ export function buildRouter(): Router {
   router.get('/api/design/state', handleDesignState);
   router.get('/api/design/rev', handleDesignRev);
   router.get('/api/design/page/:slug/:card', handleDesignPage);
+  router.get('/api/design/cover/:slug/:card', handleDesignCover);
   router.get('/api/design/specimen/:master', handleDesignSpecimen);
   router.get('/api/design/themes', handleDesignThemes);
   router.post('/api/design/system', handleDesignSystemInit);

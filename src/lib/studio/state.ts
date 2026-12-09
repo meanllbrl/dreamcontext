@@ -13,7 +13,7 @@ import { listVersions, versionRecords, type VersionMeta } from './versions.js';
 import { readJob, type RenderJob } from './render.js';
 import { assetCopy, assetView, libraryCopy, libraryView, type AssetView, type LibraryView, type ViewCopy } from './view.js';
 import { indexName, posterName } from './index.js';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type LibraryKind = 'all' | 'screen' | 'image' | 'video';
@@ -67,6 +67,11 @@ export function dateGroup(iso: string, now: Date = new Date()): string {
   return d.toLocaleString('en-US', { month: 'long', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }
 
+/** A poster's file time (ms), its URL's `t`: a new poster is a new URL, so the old one can be kept for good. Null: none. */
+export function posterStamp(file: string): number | null {
+  try { return Math.round(statSync(file).mtimeMs); } catch { return null; }
+}
+
 function assetItems(contextRoot: string): LibraryItem[] {
   return assetBoards(contextRoot).map((row) => {
     const meta = isProblem(row.asset) ? {} : { ...(row.asset.folders?.length ? { folders: row.asset.folders } : {}), ...(row.asset.tags?.length ? { tags: row.asset.tags } : {}) };
@@ -77,11 +82,11 @@ function assetItems(contextRoot: string): LibraryItem[] {
     const versions = listVersions(home);
     const pinned = currentOf(row.asset, versions.map((v) => v.n));
     const last = versions.find((v) => v.n === pinned) ?? versions[versions.length - 1];
-    const hasThumb = last ? existsSync(join(home.local, posterName(home, last.n))) : false;
+    const posterAt = last ? posterStamp(join(home.local, posterName(home, last.n))) : null;
     return {
       ...base,
       kind: row.asset.kind,
-      thumb: last && hasThumb ? `/api/studio/assets/${encodeURIComponent(row.slug)}/thumb/${last.n}` : null,
+      thumb: last && posterAt ? `/api/studio/assets/${encodeURIComponent(row.slug)}/thumb/${last.n}?t=${posterAt}` : null,
       when: versions[versions.length - 1]?.meta.at || row.updatedAt,
       version: last?.n ?? null,
     };
@@ -197,7 +202,7 @@ export function assetState(contextRoot: string, slug: string, opts: { phone?: bo
   const versions = listVersions(home).map((v) => ({
     ...v.meta,
     url: `/api/studio/assets/${enc}/v/${v.n}`,
-    poster: existsSync(join(home.local, posterName(home, v.n))) ? `/api/studio/assets/${enc}/thumb/${v.n}` : null,
+    poster: ((t) => (t ? `/api/studio/assets/${enc}/thumb/${v.n}?t=${t}` : null))(posterStamp(join(home.local, posterName(home, v.n)))),
   }));
   const failed = versionRecords(home).filter((m) => m.state === 'failed');
   const job = asset.kind === 'video' ? readJob(home) : null;

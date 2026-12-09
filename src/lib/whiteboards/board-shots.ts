@@ -462,6 +462,37 @@ export const MEASURE_OVERFLOW_JS = `(() => {
   return Math.ceil(need);
 })()`;
 
+/** One page to draw as a small cover: its whole document, its layout size, the width the picture is. */
+export interface CoverRequest { html: string; width: number; height: number; outWidth: number }
+
+/**
+ * Studio's screen covers (owner, 2026-12-09: covers were live pages, slow and fetched again and
+ * again): every page drawn alone in ONE headless page, one after another, each as a small JPEG
+ * `outWidth` px wide. A page that fails is null; the others still draw.
+ */
+export async function shootDesignCovers(pages: readonly CoverRequest[], opts: { chromium?: string | null; quality?: number; onShot?: (i: number, jpeg: Buffer | null) => void } = {}): Promise<(Buffer | null)[]> {
+  if (pages.length === 0) return [];
+  return withBlankPage('drawing a screen cover', opts.chromium, async (c, sessionId) => {
+    const out: (Buffer | null)[] = [];
+    for (const p of pages) {
+      try {
+        const w = Math.max(1, Math.round(p.width));
+        const h = Math.max(1, Math.round(p.height));
+        await setPage(c, sessionId, p.html, w, h, 1);
+        await c.send('Runtime.evaluate', { expression: 'document.fonts ? document.fonts.ready.then(() => 1) : 1', awaitPromise: true, returnByValue: true }, sessionId);
+        await sleep(40);
+        const scale = Math.min(1, Math.max(0.05, p.outWidth / w));
+        const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: opts.quality ?? 78, clip: { x: 0, y: 0, width: w, height: h, scale } }, sessionId);
+        out.push(Buffer.from(shot.data, 'base64'));
+      } catch {
+        out.push(null);
+      }
+      opts.onShot?.(out.length - 1, out[out.length - 1]);
+    }
+    return out;
+  });
+}
+
 export interface MeasureRequest {
   /** The design card's whole document (`designDocument`). */
   html: string;
