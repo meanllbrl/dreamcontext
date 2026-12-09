@@ -14,7 +14,9 @@ import { error } from '../../lib/format.js';
 import { WhiteboardError, WhiteboardValidationError } from '../../lib/whiteboards/errors.js';
 import { mutateWhiteboard } from '../../lib/whiteboards/store.js';
 import { folderProblem, normalizeLevel, parseMasterSource, MAX_GROUP_NAME, MAX_STEP, type DesignMaster } from '../../lib/whiteboards/design.js';
-import { createFlow, initSystem, requireSystem, setBoardRole } from '../../lib/whiteboards/design-roles.js';
+import { createFlow, initSystem, repairDesignRoles, requireSystem, setBoardRole } from '../../lib/whiteboards/design-roles.js';
+import { keepBeforeUpsert, listScreenVersions, screenVersion } from '../../lib/whiteboards/design-versions.js';
+import { addLink } from '../../lib/whiteboards/design-link-add.js';
 import { designState, stateCounts, OTHER_GROUP } from '../../lib/whiteboards/design-state.js';
 import { designOf, upsertMaster } from '../../lib/whiteboards/design-ops.js';
 
@@ -257,6 +259,70 @@ export function registerDesignCommand(program: Command): void {
         const to = r.target === 'back' ? 'back' : r.target ? `${r.target.flow === r.flow ? '' : `${r.target.flow}/`}${r.target.key}` : chalk.red('broken');
         console.log(`${r.broken ? chalk.red('✗') : chalk.green('→')} ${r.flow}/${r.screen}  ${chalk.dim(r.go)}  ${to}`);
       }
+    }));
+
+  design.command('repair')
+    .description('Give every design board (kind: design) that lost or never had its place (system or flow) that place in writing, as the Design tab already reads it; only adds the key, never deletes')
+    .option('--dry', 'Only say what it would write')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (opts: { dry?: boolean; json?: boolean }) => {
+      const r = await repairDesignRoles(ensureContextRoot(), { dry: !!opts.dry });
+      if (opts.json) { console.log(JSON.stringify({ dry: !!opts.dry, boards: r }, null, 2)); return; }
+      if (!r.length) { console.log('Every design board already has its place; nothing written.'); return; }
+      for (const b of r) console.log(`${opts.dry ? chalk.dim('would mark') : chalk.green('✓')} ${b.slug} ${b.role === 'system' ? 'the design system' : 'a flow'}`);
+    }));
+
+  const version = design.command('version').description('A screen\'s numbered versions: every write keeps the screen it replaces');
+  version.command('list <flow> <screen>')
+    .description('The kept versions of one screen, oldest first (the current one is the card on the board)')
+    .option('--json', 'Machine-readable output')
+    .action(run((flowSlug: string, screen: string, opts: { json?: boolean }) => {
+      const all = listScreenVersions(ensureContextRoot(), flowSlug, screen);
+      if (opts.json) { console.log(JSON.stringify(all.map((v) => ({ n: v.n, at: v.at, bytes: v.html.length, ...(v.restoredTo ? { restoredTo: v.restoredTo } : {}) })), null, 2)); return; }
+      if (!all.length) { console.log(`${screen} on ${flowSlug} has no earlier version yet; the next write keeps the current one as v1.`); return; }
+      for (const v of all) console.log(`v${v.n}  ${chalk.dim(v.at)}  ${v.html.length} bytes${v.restoredTo ? chalk.dim(`  (kept when v${v.restoredTo} was restored)`) : ''}`);
+      console.log(chalk.dim(`Restore one: dreamcontext design version restore ${flowSlug} ${screen} <n>`));
+    }));
+  version.command('restore <flow> <screen> <n>')
+    .description('Bring a kept version back as the current screen; the current one is kept first, so a restore is undoable')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (flowSlug: string, screen: string, nRaw: string, opts: { json?: boolean }) => {
+      const root = ensureContextRoot();
+      const n = Number(String(nRaw).replace(/^v/i, ''));
+      if (!Number.isInteger(n) || n < 1) throw new WhiteboardValidationError(`<n> is a version number (got '${nRaw}')`);
+      const v = screenVersion(root, flowSlug, screen, n);
+      let kept: number | null = null;
+      await mutateWhiteboard(root, flowSlug, (b) => {
+        boardMaster(b, screen, flowSlug);
+        const master = { ...v.master, name: screen };
+        kept = keepBeforeUpsert(root, flowSlug, b, { master, html: v.html }, { restoredTo: n });
+        upsertMaster(b, master, v.html);
+      });
+      if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, screen, restored: n, kept }, null, 2)); return; }
+      console.log(chalk.green('✓') + ` ${screen} on ${flowSlug} is v${n} again${kept ? `; the one it replaced is kept as v${kept}` : ' (it already was)'}`);
+    }));
+
+  const link = design.command('link').description('Prototype links on a screen (data-go); `design links` lists them');
+  link.command('add <flow> <screen> <selector> <target>')
+    .description('Make an element of a screen lead to another screen: selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back')
+    .option('--nth <n>', 'Which one, when the selector matches several (1-based)')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (flowSlug: string, screen: string, selector: string, target: string, opts: { nth?: string; json?: boolean }) => {
+      const root = ensureContextRoot();
+      const nth = opts.nth === undefined ? undefined : Number(opts.nth);
+      let res: ReturnType<typeof addLink> | null = null;
+      let kept: number | null = null;
+      await mutateWhiteboard(root, flowSlug, (b) => {
+        const entry = boardMaster(b, screen, flowSlug);
+        res = addLink(entry.html, selector, target, nth);
+        kept = keepBeforeUpsert(root, flowSlug, b, { master: entry.master, html: res.html });
+        upsertMaster(b, entry.master, res.html);
+      });
+      const r = res as unknown as ReturnType<typeof addLink>;
+      const broken = designState(root).flows.find((f) => f.slug === flowSlug)?.groups.flatMap((g) => g.screens).find((sc) => sc.master === screen || sc.key === screen)?.links.find((l) => l.go === target)?.broken ?? false;
+      if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, screen, selector, target, element: r.tag, replaced: r.before, kept, broken }, null, 2)); return; }
+      console.log(chalk.green('✓') + ` <${r.tag}> on ${flowSlug}/${screen} now leads to ${target}${r.before ? chalk.dim(` (was ${r.before})`) : ''}${kept ? chalk.dim(`; the screen before is kept as v${kept}`) : ''}`);
+      if (broken) console.log(chalk.yellow(`  ${target} does not resolve to a screen yet (design links ${flowSlug})`));
     }));
 
   // Unknown verb: point at the board-level verbs that stay under `whiteboard design`.

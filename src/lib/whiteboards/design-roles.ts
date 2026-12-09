@@ -159,3 +159,33 @@ export function withRoleBoards(root: string, design: import('./design.js').Board
   }
   return { ...design, libraries };
 }
+
+/** One board `design repair` wrote (or would write) a role on. */
+export interface RoleRepair { slug: string; role: 'system' | 'flow' }
+
+/**
+ * Blocker 12: write down the role a design board is read as (`kind: design` without `design-role`,
+ * see `inferDesignRoles`): a board that lost the key in a copy, a move or a sync gets it back.
+ * Only adds the one frontmatter key; never deletes, never touches a board that has a role.
+ * `dry`: report only.
+ */
+export async function repairDesignRoles(root: string, opts: { dry?: boolean } = {}): Promise<RoleRepair[]> {
+  return withDesignVaultLock(root, async () => {
+    const todo: RoleRepair[] = listWhiteboards(root)
+      .filter((b) => b.roleInferred && (b.role === 'system' || b.role === 'flow'))
+      .map((b) => ({ slug: b.slug, role: b.role as 'system' | 'flow' }));
+    if (opts.dry) return todo;
+    const done: RoleRepair[] = [];
+    for (const r of todo) {
+      let wrote = false;
+      await mutateWhiteboard(root, r.slug, (board: Whiteboard) => {
+        // Re-read under the board's lock: a role written meanwhile wins.
+        if (boardDesignRole(board.frontmatter)) return;
+        board.frontmatter = { ...board.frontmatter, [DESIGN_ROLE_KEY]: r.role };
+        wrote = true;
+      });
+      if (wrote) done.push(r);
+    }
+    return done;
+  });
+}

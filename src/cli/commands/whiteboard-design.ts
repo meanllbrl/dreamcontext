@@ -87,6 +87,7 @@ import { chainUsers, cyclingLibraries, designWithLibraries, libraryUsers, loadLi
 import { boardDuplicates, duplicateLines, hasDuplicates, isArchiveBoard, repeatMessage, similarMasters, themeInName } from '../../lib/whiteboards/design-duplicates.js';
 import { registerDesignMerge } from './whiteboard-design-merge.js';
 import { withRoleBoards } from '../../lib/whiteboards/design-roles.js';
+import { keepBeforeUpsert } from '../../lib/whiteboards/design-versions.js';
 
 /** What `whiteboard.ts` lends this group (its module-local guards). */
 export interface DesignCliHelpers {
@@ -555,13 +556,17 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         if (why) throw new WhiteboardValidationError(why);
       }
       let out: ReturnType<typeof upsertMaster> | null = null;
+      let kept: number | null = null;
       const res = await mutateWhiteboard(root, slug, (board) => {
         assertMarked(board, slug);
+        // Blocker 10: the screen it replaces is kept as a numbered version, never lost.
+        kept = keepBeforeUpsert(root, slug, board, { master, html: parsed.html });
         out = upsertMaster(board, master, parsed.html, { title: opts.title, tag: opts.tag, lang });
       });
       const o = out as unknown as ReturnType<typeof upsertMaster>;
       h.noteOwnWrite(root, slug, res, [o.id]);
       const lines = [chalk.green('✓') + ` ${o.created ? 'Added' : 'Updated'} master ${chalk.bold(name)} (${o.id}) on ${slug}`];
+      if (kept) lines.push(chalk.dim(`  the screen it replaced is kept as v${kept}: dreamcontext design version list ${slug} ${name}`));
       if (o.oldBox && o.oldBox.h !== o.box.h) lines.push(chalk.dim(`  the card ${o.box.h > o.oldBox.h ? 'grew' : 'shrank'} by its UX footer (${Math.abs(o.box.h - o.oldBox.h)}px)`));
       await finishWrite(h, root, slug, { master: name }, opts, { id: o.id, created: o.created }, lines, { master: name });
     }));
