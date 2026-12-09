@@ -4,13 +4,24 @@
  * it with their chip on), a thumbnail grid grouped by date. Empty, empty-kind and no-results are
  * the server's words and buttons; New and Add existing open the ask box.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { fmt, type DesignView, type LibraryFilter } from '../designModel';
-import { mediaUrl, useLibrary, type LibraryItem, type ViewButton, type ViewCopy } from './studioApi';
+import { useLibrary, type LibraryItem, type ViewButton, type ViewCopy } from './studioApi';
 import { StudioAsk, type AskIntent } from './StudioAsk';
+import { GalleryTile, areaName, openItem, useDesignStateData, type LibraryPreset } from './Gallery';
+
+type DateFilter = 'any' | 'today' | 'week' | 'month';
+const DAY = 86_400_000;
+const inDate = (iso: string, d: DateFilter, now: number): boolean => {
+  if (d === 'any') return true;
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return false;
+  if (d === 'today') return new Date(at).toDateString() === new Date(now).toDateString();
+  return now - at <= (d === 'week' ? 7 : 31) * DAY;
+};
 
 const FILTERS: LibraryFilter[] = ['all', 'screen', 'image', 'video'];
 
@@ -22,9 +33,6 @@ export function FilmGlyph() {
 }
 export function ImageGlyph() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9.5h.01" /></svg>;
-}
-function ScreenGlyph() {
-  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6" /><path d="M7 12h2" /></svg>;
 }
 
 /** A state's words and buttons, as the server sent them (C8). */
@@ -45,11 +53,16 @@ export function StateBlock({ copy, onAction, disabled, testId }: { copy: ViewCop
   );
 }
 
-export function LibraryPage({ filter, go }: { filter: LibraryFilter; go: (v: DesignView) => void }) {
+export function LibraryPage({ filter, go, preset }: { filter: LibraryFilter; go: (v: DesignView) => void; preset?: LibraryPreset | null }) {
   const { t } = useI18n();
   const { vault } = useVault();
-  const [q, setQ] = useState('');
-  const [query, setQuery] = useState('');
+  const state = useDesignStateData();
+  const [q, setQ] = useState(preset?.q ?? '');
+  const [query, setQuery] = useState(preset?.q ?? '');
+  const [openOnly, setOpenOnly] = useState(!!preset?.open);
+  const [date, setDate] = useState<DateFilter>('any');
+  const [area, setArea] = useState('');
+  useEffect(() => { if (preset) { setQ(preset.q ?? ''); setQuery(preset.q ?? ''); setOpenOnly(!!preset.open); } }, [preset]);
   const [asking, setAsking] = useState<AskIntent | null>(null);
   // Search as he types, read once he pauses.
   useEffect(() => { const id = window.setTimeout(() => setQuery(q.trim()), 220); return () => window.clearTimeout(id); }, [q]);
@@ -61,10 +74,15 @@ export function LibraryPage({ filter, go }: { filter: LibraryFilter; go: (v: Des
     else if (b.action === 'add-existing') setAsking('add-existing');
     else if (b.action === 'clear-search') { setQ(''); setQuery(''); }
   };
-  const open = (it: LibraryItem) => {
-    if (it.kind === 'screen' && it.screen) go({ kind: 'screen', flow: it.screen.flow, key: it.screen.key });
-    else go({ kind: 'asset', slug: it.slug });
-  };
+  const open = (it: LibraryItem) => openItem(it, go);
+  // The owner's filters on what the server found: open comment, date, area. Applied here, so the
+  // kind counts stay the server's.
+  const now = Date.now();
+  const groups = useMemo(() => (data?.groups ?? []).map((g) => ({
+    ...g,
+    items: g.items.filter((it) => (!openOnly || it.openComments > 0) && inDate(it.when, date, now) && (!area || it.screen?.flow === area)),
+  })).filter((g) => g.items.length > 0), [data, openOnly, date, area, now]);
+  const filtering = openOnly || date !== 'any' || !!area;
   return (
     <div className="std-lib" data-testid="std-library">
       <div className="std-lib-top">
@@ -87,37 +105,32 @@ export function LibraryPage({ filter, go }: { filter: LibraryFilter; go: (v: Des
           <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => setAsking('new')} data-testid="std-new">{t('std.new')}</button>
         </div>}
       </div>
+      <div className="std-filters" data-testid="std-filters">
+        <button type="button" className="dsn-chip dsn-chip--btn" aria-pressed={openOnly} data-on={openOnly ? '' : undefined} onClick={() => setOpenOnly(!openOnly)} data-testid="std-filter-open">{t('std.f.open')}</button>
+        <select className="dsn-picker std-filter-select" value={date} onChange={(e) => setDate(e.target.value as DateFilter)} aria-label={t('std.f.date')} data-testid="std-filter-date">
+          {(['any', 'today', 'week', 'month'] as const).map((d) => <option key={d} value={d}>{t(`std.f.date.${d}`)}</option>)}
+        </select>
+        {state && state.flows.length > 0 && filter !== 'image' && filter !== 'video' && (
+          <select className="dsn-picker std-filter-select" value={area} onChange={(e) => setArea(e.target.value)} aria-label={t('std.f.area')} data-testid="std-filter-area">
+            <option value="">{t('std.f.area.any')}</option>
+            {state.flows.map((f) => <option key={f.slug} value={f.slug}>{areaName(f.title)}</option>)}
+          </select>
+        )}
+        {filtering && <button type="button" className="dsn-link" onClick={() => { setOpenOnly(false); setDate('any'); setArea(''); }}>{t('std.f.clear')}</button>}
+      </div>
       {asking && !data?.phone && <StudioAsk key={`${asking}:${askKind ?? ''}`} intent={asking} kind={askKind} onClose={() => setAsking(null)} />}
       {!data ? (lib.isError ? <p className="dsn-error" role="alert">{(lib.error as Error).message}</p> : <LoadingSkeleton shape="list" label={t('studio.loading')} />)
         : data.view !== 'results' ? <StateBlock copy={data.copy} onAction={onAction} disabled={data.phone && data.view !== 'no-results' ? data.phone : null} />
-        : data.groups.map((g) => (
+        : groups.length === 0 ? <p className="dsn-hint" data-testid="std-filter-none">{t('std.f.none')}</p>
+        : groups.map((g) => (
           <section key={g.label} className="dsn-group">
             <h3>{g.label} <span className="dsn-meta">{g.items.length}</span></h3>
             <div className="std-grid">
-              {g.items.map((it) => <AssetTile key={`${it.kind}:${it.slug}:${it.screen?.key ?? ''}`} it={it} vault={vault ?? null} onOpen={() => open(it)} />)}
+              {g.items.map((it) => <GalleryTile key={`${it.kind}:${it.slug}:${it.screen?.key ?? ''}`} it={it} state={state} vault={vault ?? null} onOpen={() => open(it)} />)}
             </div>
           </section>
         ))}
     </div>
-  );
-}
-
-function AssetTile({ it, vault, onOpen }: { it: LibraryItem; vault: string | null; onOpen: () => void }) {
-  const { t } = useI18n();
-  const [broken, setBroken] = useState(false);
-  const prefix = it.kind === 'video' ? 'r' : 'v';
-  return (
-    <button type="button" className="dsn-tile std-tile" onClick={onOpen} data-kind={it.kind} data-testid={`std-tile-${it.slug}`} title={it.problem ?? undefined}>
-      <div className="std-thumb">
-        {it.thumb && !broken
-          ? <img src={mediaUrl(vault, it.thumb)} alt="" loading="lazy" onError={() => setBroken(true)} />
-          : <span className="std-thumb-icon">{it.kind === 'video' ? <FilmGlyph /> : it.kind === 'image' ? <ImageGlyph /> : <ScreenGlyph />}</span>}
-        <span className="std-kind">{it.kind === 'video' ? <FilmGlyph /> : it.kind === 'image' ? <ImageGlyph /> : <ScreenGlyph />}{t(`std.kind.${it.kind}`)}</span>
-      </div>
-      {it.openComments > 0 && <span className="dsn-badge">{it.openComments}</span>}
-      <span className="dsn-tile-title">{it.title}</span>
-      <span className="dsn-tile-sub">{it.problem ? t('std.needsFix') : it.version ? `${prefix}${it.version} · ${whenLabel(it.when, t)}` : whenLabel(it.when, t)}</span>
-    </button>
   );
 }
 

@@ -5,7 +5,7 @@
  * Components), a screen, the live prototype, a component, the theme, a flow's canvas (the board
  * editor itself, composer included) and the empty state. Approved drawing: `design-sekmesi-8-aralik-jakob`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useApi, useVault } from '../context/VaultContext';
 import { useI18n } from '../context/I18nContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
@@ -21,12 +21,13 @@ import { focusMasterOnOpen } from '../hooks/boardLibraryRecords';
 import { DesignTree, NewFlowInput, newFlowBlocked, useNewFlowField, type NewFlowField } from './design/DesignTree';
 import { DesignFrame } from './design/DesignFrame';
 import { ScreenStage, useBox } from './design/ScreenStage';
-import { useCardPage, useDesignState, useSpecimen, useThemes } from './design/useDesign';
+import { useDesignState, useSpecimen, useThemes } from './design/useDesign';
 import {
-  NARROW_PX, OVERVIEW, cardFor, componentTree, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
-  type DesignStateDto, type DesignView, type StateMaster, type OverviewTab, type StateFlow, type StateScreen,
+  NARROW_PX, OVERVIEW, componentTree, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
+  type DesignStateDto, type DesignView, type StateMaster,
 } from './design/designModel';
 import { LibraryPage } from './design/studio/LibraryPage';
+import { HomePage, areaName, type LibraryPreset } from './design/studio/Gallery';
 import { AssetPage } from './design/studio/AssetPage';
 import { useAssetTitle } from './design/studio/studioApi';
 import './DesignPage.css';
@@ -54,6 +55,9 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const assetTitle = useAssetTitle(view.kind === 'asset' ? view.slug : null);
+  // The Home's search and the tree's "Seni bekleyen" open the Library with these set.
+  const [preset, setPreset] = useState<LibraryPreset | null>(null);
+  const openLibrary = useCallback((p: Omit<LibraryPreset, 'n'>) => { setPreset((cur) => ({ ...p, n: (cur?.n ?? 0) + 1 })); setView({ kind: 'library', filter: 'all' }); }, []);
 
   useEffect(() => { if (view.kind !== 'proto' && view.kind !== 'screen') setCommenting(false); }, [view.kind]);
   useEffect(() => {
@@ -82,7 +86,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
     <DesignTree
       state={state} view={view} go={go} query={chrome.sidebarQuery ?? ''}
       slot={treeSlot} footSlot={inSidebar && isActive ? (slots.boardsFoot ?? null) : null}
-      nf={nf}
+      nf={nf} onWaiting={() => openLibrary({ open: true })}
     />
   );
 
@@ -99,7 +103,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
       {tree}
       <div className="dsn-card">
         <header className="dsn-head">
-          {(!inSidebar || narrow) && <ViewPicker state={state} view={view} go={go} assetTitle={assetTitle} />}
+          {(!inSidebar || narrow) && <ViewPicker state={state} view={view} go={go} assetTitle={assetTitle} onWaiting={() => openLibrary({ open: true })} />}
           <nav className="dsn-crumbs" aria-label={t('studio.whereYouAre')}>
             {crumbs.map((c, i) => (
               <span key={i} className="dsn-crumb" data-last={i === crumbs.length - 1 ? '' : undefined}>
@@ -124,7 +128,10 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   function renderView(): ReactNode {
     const s = state!;
     switch (view.kind) {
-      case 'overview': return <Overview state={s} tab={view.tab} go={go} />;
+      case 'overview': return view.tab === 'components'
+        ? <div className="dsn-overview"><ComponentsGrid state={s} go={go} /></div>
+        : view.tab === 'screens' ? <LibraryPage filter="screen" go={go} />
+        : <HomePage state={s} go={go} onSearch={(q) => openLibrary({ q })} onWaiting={() => openLibrary({ open: true })} />;
       case 'flow': return <FlowCanvas key={view.flow} slug={view.flow} go={go} state={s} />;
       case 'archive': return <FlowCanvas key={view.slug} slug={view.slug} go={go} state={s} />;
       case 'screen':
@@ -135,7 +142,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
         );
       case 'component': return <ComponentPage state={s} name={view.name} go={go} />;
       case 'theme': return <ThemePage state={s} />;
-      case 'library': return <LibraryPage filter={view.filter} go={go} />;
+      case 'library': return <LibraryPage filter={view.filter} go={go} preset={preset} />;
       case 'asset': return <AssetPage slug={view.slug} go={go} barSlot={bar} narrow={narrow} />;
     }
   }
@@ -147,32 +154,30 @@ type T = (key: string) => string;
 interface Crumb { label: string; to?: DesignView }
 
 function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, assetTitle: string | null): Crumb[] {
-  const root: Crumb = { label: project || t('studio.project'), to: OVERVIEW };
-  const components: Crumb = { label: t('studio.components'), to: { kind: 'overview', tab: 'components' } };
+  const root: Crumb = { label: t('std.home'), to: OVERVIEW };
+  const components: Crumb = { label: t('std.parts'), to: { kind: 'overview', tab: 'components' } };
+  void project;
   switch (v.kind) {
-    case 'overview': return [root, { label: t('nav.design') }];
-    case 'flow': return [{ label: flowOf(s, v.flow)?.title ?? v.flow, to: OVERVIEW }, { label: t('studio.canvas') }];
+    case 'overview': return v.tab === 'components' ? [root, { label: t('std.parts') }] : v.tab === 'screens' ? [root, { label: t('std.filter.screen') }] : [{ label: t('std.home') }];
+    case 'flow': return [root, { label: areaName(flowOf(s, v.flow)?.title ?? v.flow) }];
     case 'archive': return v.slug === s.system?.slug
       ? [components, { label: s.system.title }, { label: t('studio.canvas') }]
       : [{ label: t('studio.archive'), to: OVERVIEW }, { label: s.archive.find((a) => a.slug === v.slug)?.title ?? v.slug }];
     case 'screen':
     case 'proto': {
       const f = screenOf(s, v.flow, v.key);
-      const out: Crumb[] = [{ label: f?.flow.title ?? v.flow, to: { kind: 'flow', flow: v.flow } }];
-      if (f && f.flow.groups.length > 1) out.push({ label: `${f.flow.groups.findIndex((g) => g.name === f.group) + 1} · ${f.group}`, to: { kind: 'flow', flow: v.flow } });
+      const out: Crumb[] = [root, { label: areaName(f?.flow.title ?? v.flow), to: { kind: 'flow', flow: v.flow } }];
       out.push(v.kind === 'proto' ? { label: f ? screenTitle(f.screen) : v.key, to: { kind: 'screen', flow: v.flow, key: v.key } } : { label: f ? screenTitle(f.screen) : v.key });
       return out;
     }
     case 'component': {
-      const m = s.system?.masters.find((x) => x.name === v.name);
       const out: Crumb[] = [components];
-      if (m) out.push({ label: t(`studio.level.${m.level}`) }, ...(m.folder ? m.folder.split('/').map((p) => ({ label: p })) : []));
       out.push({ label: v.name });
       return out;
     }
     case 'theme': return [components, { label: t('studio.theme') }];
-    case 'library': return v.filter === 'all' ? [root, { label: t('std.library') }] : [root, { label: t('std.library'), to: { kind: 'library', filter: 'all' } }, { label: t(`std.filter.${v.filter}`) }];
-    case 'asset': return [{ label: t('std.library'), to: { kind: 'library', filter: 'all' } }, { label: assetTitle ?? v.slug }];
+    case 'library': return v.filter === 'all' ? [root, { label: t('std.filter.all') }] : [root, { label: t(`std.filter.${v.filter}`) }];
+    case 'asset': return [root, { label: assetTitle ?? v.slug }];
   }
 }
 
@@ -216,118 +221,41 @@ function OpenCanvas({ slug, master, go }: { slug: string; master?: string; go: (
   return <button type="button" className="dsn-btn" onClick={open} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>;
 }
 
-/** No sidebar or a narrow pane (a phone): the tree as one picker in the head bar, every place in it. */
-function ViewPicker({ state, view, go, assetTitle }: { state: DesignStateDto; view: DesignView; go: (v: DesignView) => void; assetTitle: string | null }) {
+/**
+ * No sidebar or a narrow pane (a phone): the same short flat list as the tree, as one picker (the
+ * phone shows it as its own sheet). Home, Seni bekleyen, the kinds, Parçalar, then one row per area.
+ */
+const WAITING_ID = '__waiting';
+function ViewPicker({ state, view, go, assetTitle, onWaiting }: { state: DesignStateDto; view: DesignView; go: (v: DesignView) => void; assetTitle: string | null; onWaiting: () => void }) {
   const { t } = useI18n();
-  const groups: { key: string; label: string; options: { id: string; label: string }[] }[] = [
-    { key: 'overview', label: t('studio.overview'), options: (['flows', 'screens', 'components'] as const).map((tab) => ({ id: viewId({ kind: 'overview', tab }), label: `${t('studio.overview')} · ${t(`studio.${tab}`)}` })) },
-    { key: 'library', label: t('std.library'), options: (['all', 'image', 'video'] as const).map((filter) => ({ id: viewId({ kind: 'library', filter }), label: filter === 'all' ? t('std.library') : t(`std.filter.${filter}`) })) },
+  const main = [
+    { id: viewId(OVERVIEW), label: t('std.home') },
+    { id: WAITING_ID, label: t('std.waiting') },
+    { id: viewId({ kind: 'library', filter: 'screen' }), label: t('std.filter.screen') },
+    { id: viewId({ kind: 'library', filter: 'image' }), label: t('std.filter.image') },
+    { id: viewId({ kind: 'library', filter: 'video' }), label: t('std.filter.video') },
+    { id: viewId({ kind: 'overview', tab: 'components' }), label: t('std.parts') },
   ];
-  for (const f of state.flows) {
-    const options = [{ id: viewId({ kind: 'flow', flow: f.slug }), label: `${f.title} · ${t('studio.canvas')}` }];
-    for (const sc of playOrder(f)) options.push({ id: viewId({ kind: 'screen', flow: f.slug, key: sc.key }), label: screenTitle(sc) });
-    groups.push({ key: `flow:${f.slug}`, label: f.title, options });
-  }
-  if (state.system) {
-    const options = [{ id: 'theme', label: t('studio.theme') }];
-    for (const m of state.system.masters.filter((x) => x.level !== 'screen')) options.push({ id: viewId({ kind: 'component', name: m.name }), label: `${t(`studio.level.${m.level}`)} › ${m.name}` });
-    groups.push({ key: 'components', label: t('studio.components'), options });
-  }
-  if (state.archive.length) groups.push({ key: 'archive', label: t('studio.archive'), options: state.archive.map((a) => ({ id: viewId({ kind: 'archive', slug: a.slug }), label: a.title })) });
-  // The place shown even when the list has no row for it (a prototype, the system's own canvas).
+  const areas = state.flows.map((f) => ({ id: viewId({ kind: 'flow', flow: f.slug }), label: areaName(f.title) }));
   const current = viewId(view);
-  const listed = groups.some((g) => g.options.some((o) => o.id === current));
+  const listed = main.some((o) => o.id === current) || areas.some((o) => o.id === current);
+  const shownScreen = view.kind === 'screen' || view.kind === 'proto' ? screenOf(state, view.flow, view.key) : null;
+  const label = view.kind === 'asset' ? (assetTitle ?? view.slug)
+    : view.kind === 'screen' || view.kind === 'proto' ? (shownScreen ? screenTitle(shownScreen.screen) : view.key)
+    : view.kind === 'component' ? view.name : t('studio.canvas');
   return (
-    <select className="dsn-picker" aria-label={t('studio.open')} value={current} onChange={(e) => go(parseViewId(e.target.value))} data-testid="dsn-picker">
-      {!listed && <option value={current}>{view.kind === 'proto' ? `▷ ${screenOf(state, view.flow, view.key) ? screenTitle(screenOf(state, view.flow, view.key)!.screen) : view.key}` : view.kind === 'asset' ? (assetTitle ?? view.slug) : t('studio.canvas')}</option>}
-      {groups.map((g) => <optgroup key={g.key} label={g.label}>{g.options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</optgroup>)}
+    <select className="dsn-picker" aria-label={t('studio.open')} value={current} onChange={(e) => { if (e.target.value === WAITING_ID) onWaiting(); else go(parseViewId(e.target.value)); }} data-testid="dsn-picker">
+      {!listed && <option value={current}>{label}</option>}
+      {main.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+      {areas.length > 0 && <optgroup label={t('std.areas')}>{areas.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</optgroup>}
     </select>
   );
 }
 
 // ─── the overview (a, a2) ────────────────────────────────────────────────────
 
-function Lazy({ children, h }: { children: ReactNode; h: number }) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || seen) return undefined;
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setSeen(true); }, { rootMargin: '200px' });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [seen]);
-  return <div ref={ref} style={{ minHeight: seen ? undefined : h }}>{seen ? children : null}</div>;
-}
-
-function Thumb({ flow, screen, rev, w, h }: { flow: string; screen: StateScreen; rev: string; w: number; h: number }) {
-  const card = cardFor(screen, 'light');
-  const page = useCardPage(flow, card?.id ?? null, rev);
-  const viewH = Math.min(page.data?.size?.[1] ?? 844, (page.data?.size?.[0] ?? 390) * 2.2);
-  const shown = useMemo(() => (page.data ? { ...page.data, size: [page.data.size?.[0] ?? 390, viewH] as [number, number] } : undefined), [page.data, viewH]);
-  return <div className="dsn-thumb" style={{ height: h }}><DesignFrame page={shown} fitW={w} fitH={h} title={screenTitle(screen)} /></div>;
-}
-
 function plural(t: T, n: number, one: string, many: string): string {
   return n === 1 ? t(one) : fmt(t(many), { n });
-}
-
-function Overview({ state, tab, go }: { state: DesignStateDto; tab: OverviewTab; go: (v: DesignView) => void }) {
-  const { t } = useI18n();
-  const screens = state.flows.reduce((n, f) => n + f.screenCount, 0);
-  const comps = state.system?.masters.filter((m) => m.level !== 'frame' && m.level !== 'screen').length ?? 0;
-  const [pressed, setPressed] = useState<string | null>(null);
-  const tabs: OverviewTab[] = ['flows', 'screens', 'components'];
-  return (
-    <div className="dsn-overview">
-      <div className="dsn-tabs-row">
-        <div className="dsn-seg" role="tablist" aria-label={t('studio.show')}>
-          {tabs.map((id) => <button key={id} type="button" role="tab" className="dsn-seg-btn" aria-selected={tab === id} onClick={() => go({ kind: 'overview', tab: id })} data-testid={`dsn-tab-${id}`}>{t(`studio.${id}`)}</button>)}
-        </div>
-        <span className="dsn-meta">
-          {tab === 'components' ? fmt(t('studio.nComponents'), { n: comps }) : `${plural(t, state.flows.length, 'studio.oneFlow', 'studio.nFlows')} · ${plural(t, screens, 'studio.oneScreen', 'studio.nScreens')}`}
-        </span>
-      </div>
-      {tab === 'flows' && (
-        <div className="dsn-grid dsn-grid--flows">
-          {state.flows.map((f) => <FlowCard key={f.slug} f={f} rev={state.rev} onOpen={() => go({ kind: 'flow', flow: f.slug })} />)}
-          {state.flows.length === 0 && <p className="dsn-hint">{t('studio.noFlows')}</p>}
-        </div>
-      )}
-      {tab === 'screens' && state.flows.map((f) => f.groups.map((g, gi) => (
-        <section key={`${f.slug}/${g.name}`} className="dsn-group">
-          <h3>{f.title} › {f.groups.length > 1 ? `${gi + 1} · ` : ''}{g.name} <span className="dsn-meta">{plural(t, g.screens.length, 'studio.oneScreen', 'studio.nScreens')}</span></h3>
-          <div className="dsn-grid dsn-grid--screens">
-            {g.screens.map((sc, i) => (
-              <button key={sc.key} type="button" className="dsn-tile" data-pressed={pressed === `${f.slug}/${sc.key}` ? '' : undefined}
-                onPointerDown={() => setPressed(`${f.slug}/${sc.key}`)} onClick={() => go({ kind: 'screen', flow: f.slug, key: sc.key })} data-testid={`dsn-tile-${sc.key}`}>
-                <Lazy h={150}><Thumb flow={f.slug} screen={sc} rev={state.rev} w={180} h={150} /></Lazy>
-                {sc.commentCount > 0 && <span className="dsn-badge">{sc.commentCount}</span>}
-                <span className="dsn-tile-title">{screenTitle(sc)}</span>
-                <span className="dsn-tile-sub">{fmt(t('studio.step'), { n: sc.step ?? i + 1 })}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )))}
-      {tab === 'components' && <ComponentsGrid state={state} go={go} />}
-    </div>
-  );
-}
-
-function FlowCard({ f, rev, onOpen }: { f: StateFlow; rev: string; onOpen: () => void }) {
-  const { t } = useI18n();
-  const first = playOrder(f).slice(0, 3);
-  return (
-    <button type="button" className="dsn-tile dsn-tile--flow" onClick={onOpen} data-testid={`dsn-flowcard-${f.slug}`}>
-      <div className="dsn-flow-thumbs">
-        {first.map((sc) => <Lazy key={sc.key} h={120}><Thumb flow={f.slug} screen={sc} rev={rev} w={64} h={120} /></Lazy>)}
-      </div>
-      {f.openComments > 0 && <span className="dsn-badge">{f.openComments}</span>}
-      <span className="dsn-tile-title">{f.title}</span>
-      <span className="dsn-tile-sub">{plural(t, f.groups.length, 'studio.oneGroup', 'studio.nGroups')} · {plural(t, f.screenCount, 'studio.oneScreen', 'studio.nScreens')}</span>
-    </button>
-  );
 }
 
 function ComponentsGrid({ state, go }: { state: DesignStateDto; go: (v: DesignView) => void }) {

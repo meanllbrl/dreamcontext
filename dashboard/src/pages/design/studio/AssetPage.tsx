@@ -22,7 +22,7 @@ import {
 import { mediaUrl, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
 import { StateBlock, whenLabel } from './LibraryPage';
 import { askAboutAsset } from './StudioAsk';
-import { GeneratePanel } from './GeneratePanel';
+import { ViewerChromeButtons, useViewerChrome } from './Gallery';
 import { LayersView } from './LayersView';
 import { LiveMix, type MixState } from './liveMix';
 
@@ -73,7 +73,6 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const latest = a.versions[a.versions.length - 1] ?? null;
   const shown = a.versions.find((v) => v.n === shownN) ?? latest;
   const [mode, setMode] = useState<'watch' | 'layers'>('watch');
-  const [side, setSide] = useState<'comments' | 'generate'>('comments');
   const [commenting, setCommenting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -90,6 +89,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const [playing, setPlaying] = useState(false);
   const [natural, setNatural] = useState<Size | null>(null);
   const fps = a.layers?.timeline?.fps ?? DEFAULT_FPS;
+  const chrome = useViewerChrome(isActive, typing);
   const [mix, setMix] = useState<MixState>({ muted: new Set(), solo: new Set() });
   const mixer = useRef<LiveMix | null>(null);
 
@@ -154,7 +154,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const startComment = useCallback((on: boolean) => {
     setCommenting(on);
     if (!on) setDraft(null);
-    else { video.current?.pause(); setSide('comments'); }
+    else video.current?.pause();
   }, []);
 
   // Keys: Space plays, ← → a frame, Shift a second, C comments, Esc steps back. Only the project on
@@ -250,7 +250,10 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     setSending(true);
     try {
       const r = await sendFromPageAwait(bus, msg, { show: false });
-      setSent(r.accepted ? fmt(t('studio.sentN'), { n: open.length }) : t('studio.notTaken'));
+      if (r.accepted) { setSent(fmt(t('studio.sentN'), { n: open.length })); return; }
+      // No Super to take it (off, closed, connecting): the same message starts a new chat.
+      const ok = vault ? await askAboutAsset(bus, vault, slug, a.title, msg) : false;
+      setSent(ok ? t('std.sentNewChat') : t('studio.notTaken'));
     } catch { setSent(t('studio.notTaken')); } finally { setSending(false); }
   };
 
@@ -259,9 +262,23 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     try { await api.ownerPost(`/studio/assets/${encodeURIComponent(slug)}/render`, { kind }); await refresh(); } catch (e) { setError((e as Error).message); }
   };
   const ask = (line: string) => { if (vault) void askAboutAsset(bus, vault, slug, a.title, line); };
+  // "Claude'a sor": a new chat with the place he is on (version, second, region) and the focused
+  // comment as the prompt. Claude states the cost; his "yap" in that chat is the approval.
+  const askHere = () => {
+    const c = open.find((x) => x.id === focusId) ?? null;
+    const r = c ? regionOf(c) : null;
+    const sec = a.kind === 'video' ? (c ? commentSecond(c) : video.current?.currentTime ?? now) : undefined;
+    const place = [
+      shown ? `version=${versionName(a, shown)}` : null,
+      typeof sec === 'number' ? `t=${timeLabel(sec, true)}` : null,
+      r ? `region=${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)}x${Math.round(r.h)}` : null,
+      c ? `comment=${c.id}` : null,
+    ].filter(Boolean).join(' ');
+    ask(`${c ? c.text : t('std.askDefault')}\n\n${t('std.askPlace')}: ${place || '-'}`);
+  };
   const onAction = (b: ViewButton) => {
     if (b.action === 'render' || b.action === 'retry') void render();
-    else if (b.action === 'open-generate') setSide('generate');
+    else if (b.action === 'open-generate') askHere();
     else if (b.action === 'copy-fix') void navigator.clipboard?.writeText(a.asset.fix ?? '').catch(() => {});
     else if (b.action === 'ask-claude') ask(`${a.copy.title}. ${a.copy.body}`);
   };
@@ -278,12 +295,13 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
       <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={() => startComment(!commenting)} disabled={!shown} title={t('studio.commentKey')} data-testid="std-comment">
         <CommentGlyph /> <span className="dsn-btn-label">{t('studio.comment')}</span> {open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}
       </button>
-      <button type="button" className="dsn-btn" data-on={side === 'generate' ? '' : undefined} aria-pressed={side === 'generate'} onClick={() => setSide(side === 'generate' ? 'comments' : 'generate')} data-testid="std-generate">{t('std.generate')}</button>
+      <button type="button" className="dsn-btn" onClick={askHere} title={t('std.askClaudeHint')} data-testid="std-ask-claude">{t('std.askClaude')}</button>
       {a.kind === 'video' && a.canRender && (
         <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => void render()} disabled={a.view === 'rendering'} title={a.project ? `${a.project.path} · ${a.project.composition}` : undefined} data-testid="std-render">
           {a.view === 'rendering' ? t('std.rendering') : t('std.render')}
         </button>
       )}
+      <ViewerChromeButtons c={chrome} narrow={narrow} t={t} />
     </>
   );
 
@@ -294,7 +312,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const noVersion = !shown;
 
   const stage: ReactNode = noVersion
-    ? <StateBlock copy={a.copy} onAction={onAction} disabled={a.phone && a.copy.buttons.some((b) => b.action === 'render' || b.action === 'open-generate') ? a.phone : null} />
+    ? <StateBlock copy={a.copy} onAction={onAction} disabled={a.phone && a.copy.buttons.some((b) => b.action === 'render') ? a.phone : null} />
     : (
       <div className="std-stage-wrap">
         <div className="std-canvas" style={{ width: drawn.w, height: drawn.h }} data-testid="std-canvas">
@@ -340,9 +358,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
       </div>
     );
 
-  const panel = side === 'generate'
-    ? <GeneratePanel a={a} shown={shown} focused={open.find((c) => c.id === focusId) ?? null} numberOf={numberOf} onClose={() => setSide('comments')} narrow={narrow} />
-    : (
+  const panel = chrome.full || (!narrow && !chrome.side) ? null : (
       <aside className="dsn-comments" data-testid="std-comments" data-sheet={narrow ? '' : undefined} data-open={narrow ? String(sheetOpen) : undefined}>
         <div className="dsn-comments-head">
           {narrow
@@ -388,8 +404,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     );
 
   return (
-    <div className="dsn-stage std-asset" data-kind={a.kind} data-narrow={narrow ? '' : undefined} data-testid="std-asset">
-      {barSlot && createPortal(bar, barSlot)}
+    <div className="dsn-stage std-asset" data-kind={a.kind} data-narrow={narrow ? '' : undefined} data-full={chrome.full ? '' : undefined} data-testid="std-asset">
+      {barSlot && !chrome.full && createPortal(bar, barSlot)}
+      {chrome.full && <div className="std-full-bar"><ViewerChromeButtons c={chrome} narrow t={t} /></div>}
       <div className="dsn-stage-main std-main" style={narrow ? { paddingBottom: 68 } : undefined}>
         {(a.view === 'rendering' || a.view === 'failed' || a.view === 'problem') && shown && (
           <div className="std-banner" data-state={a.view} data-testid={`std-banner-${a.view}`}>
@@ -399,13 +416,13 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
           </div>
         )}
         {error && <p className="dsn-error" role="alert">{error}</p>}
-        {a.phone && <p className="dsn-hint" data-testid="std-phone-line">{a.phone}</p>}
+        {a.phone && !chrome.full && <div className="std-phone-ask" data-testid="std-phone-line"><button type="button" className="dsn-btn dsn-btn--primary" onClick={askHere}>{t('std.askClaude')}</button></div>}
         <div className="std-stage-box" ref={stageRef}>{stage}</div>
-        {mode === 'layers' && a.kind === 'video' && a.layers && (
+        {mode === 'layers' && a.kind === 'video' && a.layers && chrome.bar && !chrome.full && (
           <LayersView a={a} layers={a.layers} now={now} duration={duration || (a.layers.timeline ? a.layers.timeline.durationInFrames / a.layers.timeline.fps : 0)}
             selected={layer} onSelect={setLayer} mix={mix} setMix={setMix} onSeek={(s) => seek(s)} onAsk={ask} />
         )}
-        {a.versions.length > 0 && <VersionStrip a={a} shownN={shown?.n ?? null} onPick={(n) => { setDraft(null); setShownN(n === latest?.n ? null : n); }} vault={vault ?? null} />}
+        {a.versions.length > 0 && chrome.bar && !chrome.full && <VersionStrip a={a} shownN={shown?.n ?? null} onPick={(n) => { setDraft(null); setShownN(n === latest?.n ? null : n); }} vault={vault ?? null} />}
       </div>
       {panel}
     </div>
