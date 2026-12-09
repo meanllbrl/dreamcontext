@@ -32,6 +32,8 @@ export interface StateMaster {
   uses: number;
   /** The flows drawing it, most cards first. */
   usedIn: { slug: string; name: string; cards: number }[];
+  /** The master's card on the system board: part comments ride on it (C3 takvim); null when it is borrowed from another board. */
+  cardId: string | null;
   variants: string[];
   states: string[];
 }
@@ -45,6 +47,8 @@ export interface StateScreen {
   master: string;
   variant: string | null;
   step: number | null;
+  /** The owner's plain title (C3 takvim), or absent: the tab names it from its slug. */
+  title?: string;
   /** Open comments on any of its cards. */
   commentCount: number;
   /** Every use card of this identity on the flow board (board order). */
@@ -136,11 +140,12 @@ export function designRev(root: string): string {
 
 const cache = new Map<string, DesignState>();
 
-function stepOf(design: BoardDesign, master: string, variant: string | null): { group: string; step: number | null } {
+function stepOf(design: BoardDesign, master: string, variant: string | null): { group: string; step: number | null; title: string | null } {
   const m = design.masters.get(master)?.master;
   const meta = m?.screens?.[variant ?? '*'];
   const group = meta?.group?.trim() || OTHER_GROUP;
-  return { group, step: typeof meta?.step === 'number' ? meta.step : null };
+  const title = typeof meta?.title === 'string' && meta.title.trim() ? meta.title.trim() : null;
+  return { group, step: typeof meta?.step === 'number' ? meta.step : null, title };
 }
 
 /** One flow's screens (an identity per master + variant), each with the html its links are read from. */
@@ -161,7 +166,7 @@ function flowScreens(design: BoardDesign, comments: ReturnType<typeof listCommen
       let body = '';
       try { body = expandUse(design, u.use).body; } catch { body = ''; }
       row = {
-        key, master: u.use.master, variant, step: place.step, commentCount: 0, cardIds: [], cards: [],
+        key, master: u.use.master, variant, step: place.step, ...(place.title ? { title: place.title } : {}), commentCount: 0, cardIds: [], cards: [],
         size: entry.master.size ?? null, links: [], body, group: place.group,
       };
       byKey.set(key, row);
@@ -251,12 +256,15 @@ export function designState(root: string): DesignState {
       const { board } = readWhiteboard(root, sys.slug);
       const d = designWithLibraries(root, board, sys.slug);
       const users = libraryUsers(root, sys.slug, d);
+      // C3 takvim: a part comment rides on the master's own card; a master borrowed from another board has none here.
+      const ownIds = new Set(board.elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
       const masters: StateMaster[] = [...d.masters.values()]
         .filter((e) => isReusableLevel(e.master.level) || normalizeLevel(e.master.level) === 'frame')
         .map((e) => {
           const usedIn = users.masters[e.master.name] ?? [];
           return {
             name: e.master.name, level: normalizeLevel(e.master.level), folder: e.master.folder ?? null,
+            cardId: ownIds.has(e.id) ? e.id : null,
             uses: usedIn.reduce((n, u) => n + u.cards, 0), usedIn,
             variants: Object.keys(e.master.variants ?? {}), states: e.master.states ?? [],
           };

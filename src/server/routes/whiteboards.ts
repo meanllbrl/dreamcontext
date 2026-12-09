@@ -718,7 +718,7 @@ export async function handleWhiteboardCommentAdd(
   try {
     const comment = await addComment(contextRoot, params.slug, {
       text: body.text, x: body.x, y: body.y, elementId: body.elementId, ox: body.ox, oy: body.oy, size: body.size,
-      w: body.w, h: body.h, t: body.t, version: body.version, layer: body.layer,
+      w: body.w, h: body.h, t: body.t, version: body.version, layer: body.layer, scheme: body.scheme, token: body.token,
       author: ownerName(contextRoot), by: 'owner',
     });
     sendJson(res, 201, { comment });

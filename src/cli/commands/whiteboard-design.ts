@@ -75,11 +75,14 @@ import {
   relinkAddToLibrary,
   relinkBoard,
   relinkPlan,
+  relinkFromLibrary,
+  relinkFromLibraryPlan,
   clearThemeSource,
   setThemeSource,
   themeSourcePlan,
   setTokens,
   type RelinkPlan,
+  type LibraryRelinkPlan,
   upsertMaster,
   upsertTheme,
 } from '../../lib/whiteboards/design-ops.js';
@@ -410,6 +413,64 @@ function dumpAll(h: DesignCliHelpers, root: string, slug: string, name: string |
 }
 
 // ─── the commands ────────────────────────────────────────────────────────────
+
+/**
+ * `relink <board> --from-library <from> --to <to>` (C6 takvim): the board's borrowed parts move
+ * from one library to another holding equal copies. Read and planned outside the lock, re-planned
+ * and written under the board's lock; a name that is not equal on <to> refuses with nothing written.
+ */
+async function relinkFromLibraryRun(
+  h: DesignCliHelpers, slug: string, names: readonly string[],
+  opts: { to: string; dryRun?: boolean; fromLibrary?: string } & ShotOpts,
+): Promise<void> {
+  const from = opts.fromLibrary ?? '';
+  const to = opts.to;
+  if (!parseRef(`${from}/x`)) throw new WhiteboardValidationError(`--from-library names a board slug (got '${from}')`);
+  if (names.length) throw new WhiteboardValidationError('--from-library moves every part borrowed from that library; name no masters');
+  h.assertBoardInScope(slug);
+  const root = ensureContextRoot();
+  const { board } = readWhiteboard(root, slug);
+  assertMarked(board, slug);
+  const fromRead = readWhiteboard(root, from);
+  assertMarked(fromRead.board, from);
+  const toRead = readWhiteboard(root, to);
+  assertMarked(toRead.board, to);
+  assertNoLibraryCycle(root, slug, [to]);
+  const fromDesign = boardDesignOf(fromRead.board.elements, null, from);
+  const toDesign = boardDesignOf(toRead.board.elements, null, to);
+  const plan = relinkFromLibraryPlan(board, slug, from, fromDesign, to, toDesign);
+  const report = (p: LibraryRelinkPlan, done = false): string[] => [
+    `${chalk.bold(`${slug}: ${from} → ${to}`)}: ${p.names.length} part${p.names.length === 1 ? '' : 's'}`,
+    ...p.names.map((r) => `  ${r.class === 'equal' ? chalk.dim('equal   ') : chalk.red(r.class === 'absent' ? 'absent  ' : 'conflict')} ${r.name}${r.direct ? '' : chalk.dim(' (reached)')}`),
+    `  ${p.instances.length} use card${p.instances.length === 1 ? '' : 's'} and ${p.masters.length} master${p.masters.length === 1 ? '' : 's'} (${p.masters.map((m) => `${m.name} ×${m.refs}`).join(', ') || 'none'}) ${done ? 'now draw' : 'would draw'} from ${to}`,
+    ...p.refused.map((r) => chalk.red(`  refused: ${r}`)),
+  ];
+  if (opts.dryRun || plan.refused.length) {
+    if (opts.json) console.log(JSON.stringify({ dryRun: !!opts.dryRun, ...plan }, null, 2));
+    else for (const l of report(plan)) console.log(l);
+    if (plan.refused.length) throw new WhiteboardValidationError(`relink refused (${plan.refused.length}); nothing was written`);
+    if (!opts.json) console.log(chalk.dim('  Dry run: nothing written. Run it again without --dry-run.'));
+    return;
+  }
+  let changed: string[] = [];
+  let final: LibraryRelinkPlan = plan;
+  const res = await mutateWhiteboard(root, slug, (b) => {
+    assertMarked(b, slug);
+    // Under the lock: the libraries as they are now, the board as it is now.
+    final = relinkFromLibraryPlan(
+      b, slug, from,
+      boardDesignOf(readWhiteboard(root, from).board.elements, null, from), to,
+      boardDesignOf(readWhiteboard(root, to).board.elements, null, to),
+    );
+    changed = relinkFromLibrary(b, slug, final);
+  });
+  h.noteOwnWrite(root, slug, res, changed);
+  const lines = [
+    ...report(final, true),
+    chalk.green('✓') + ` ${slug} now borrows from ${to} instead of ${from}: ${changed.length} card${changed.length === 1 ? '' : 's'} re-pointed`,
+  ];
+  await finishWrite(h, root, slug, { ids: changed }, opts, { from, to, changed, names: final.names }, lines);
+}
 
 export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
   const design = wb.command('design')
@@ -867,17 +928,21 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
     }));
 
   // --- relink (D15) ---
-  design.command('relink <slug> <masters...>')
+  design.command('relink <slug> [masters...]')
     .description('Adopt a library: the named masters and every master they reach are copied into --to where it lacks them (an equal one is reused, a different one refuses the run), then this board\'s instances and nested <dc-use> draw from the library. Never deletes a local master; --dry-run first')
+    .addHelpText('after', '\nWith --from-library <lib> (no masters): every part this board borrows from <lib> (nested <dc-use master="<lib>/x"> and use cards) is pointed at --to instead, only where --to holds an equal copy (the draw does not change); one that differs refuses the whole call.')
     .requiredOption('--to <library>', 'The library board\'s slug (a design board: design init <library> --preset none)')
     .option('--dry-run', 'Print what would move, match or conflict, and what would change; write nothing')
+    .option('--from-library <lib>', 'Point this board\'s borrowed parts from <lib> at --to (each must be equal there); no masters named')
     .option('--lang <en|tr>', 'A new library section\'s title language (default: the library\'s titles, else en)')
     .option('--shot', 'Photograph the changed sections of this board after the write')
     .option('--out <dir>', 'Where --shot writes')
     .option('--json', 'Machine-readable output')
-    .action(h.run(async (slug: string, names: string[], opts: { to: string; dryRun?: boolean; lang?: string } & ShotOpts) => {
+    .action(h.run(async (slug: string, names: string[], opts: { to: string; dryRun?: boolean; lang?: string; fromLibrary?: string } & ShotOpts) => {
       const lib = opts.to;
       if (!parseRef(`${lib}/x`)) throw new WhiteboardValidationError(`--to names a board slug (got '${lib}')`);
+      if (opts.fromLibrary !== undefined) { await relinkFromLibraryRun(h, slug, names, opts); return; }
+      if (!names.length) throw new WhiteboardValidationError('name the masters to relink, or give --from-library <lib>');
       for (const n of names) if (!parseRef(n) || parseRef(n)!.lib) throw new WhiteboardValidationError(`'${n}' is not a master name of ${slug}`);
       // Both boards may be written (D10): a board agent relinks only into a library it may write.
       h.assertBoardInScope(slug);

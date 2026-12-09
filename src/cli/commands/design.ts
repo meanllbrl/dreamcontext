@@ -13,7 +13,7 @@ import { ensureContextRoot } from '../../lib/context-path.js';
 import { error } from '../../lib/format.js';
 import { WhiteboardError, WhiteboardValidationError } from '../../lib/whiteboards/errors.js';
 import { mutateWhiteboard, readWhiteboard } from '../../lib/whiteboards/store.js';
-import { DEVICE_LAYOUTS, folderProblem, normalizeLevel, parseMasterSource, printMasterSource, MAX_GROUP_NAME, MAX_STEP, type DesignMaster, type DeviceLayout } from '../../lib/whiteboards/design.js';
+import { DEVICE_LAYOUTS, folderProblem, normalizeLevel, parseMasterSource, printMasterSource, MAX_GROUP_NAME, MAX_STEP, MAX_SCREEN_TITLE, cleanScreenTitle, type DesignMaster, type DeviceLayout } from '../../lib/whiteboards/design.js';
 import { foldPlan } from '../../lib/whiteboards/design-devices.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -246,9 +246,12 @@ export function registerDesignCommand(program: Command): void {
     .option('--variant <v>', 'The variant this screen is (default: the master itself)')
     .option('--group <name>', 'The group it sits in (Other when none)')
     .option('--step <n>', `Its order in the group (0-${MAX_STEP})`)
+    .option('--title <text>', `Its plain title, shown on its tile, crumbs and page (1-${MAX_SCREEN_TITLE} characters; "" clears it)`)
     .option('--json', 'Machine-readable output')
-    .action(run(async (flowSlug: string, master: string, opts: { variant?: string; group?: string; step?: string; json?: boolean }) => {
+    .action(run(async (flowSlug: string, master: string, opts: { variant?: string; group?: string; step?: string; title?: string; json?: boolean }) => {
       const root = ensureContextRoot();
+      const title = opts.title === undefined ? undefined : cleanScreenTitle(opts.title);
+      if (title !== undefined && title.length > MAX_SCREEN_TITLE) throw new WhiteboardValidationError(`--title is at most ${MAX_SCREEN_TITLE} characters`);
       const step = opts.step === undefined ? undefined : Number(opts.step);
       if (step !== undefined && (!Number.isInteger(step) || step < 0 || step > MAX_STEP)) throw new WhiteboardValidationError(`--step is a whole number 0-${MAX_STEP}`);
       if (opts.group !== undefined && (!opts.group.trim() || opts.group.length > MAX_GROUP_NAME)) throw new WhiteboardValidationError(`--group is 1-${MAX_GROUP_NAME} characters`);
@@ -262,10 +265,11 @@ export function registerDesignCommand(program: Command): void {
         const cur = { ...(screens[key] ?? {}) };
         if (opts.group !== undefined) cur.group = opts.group.trim();
         if (step !== undefined) cur.step = step;
+        if (title !== undefined) { if (title) cur.title = title; else delete cur.title; }
         screens[key] = cur;
         upsertMaster(b, { ...entry.master, screens }, entry.html);
       });
-      if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, master, variant: opts.variant ?? null, group: opts.group ?? null, step: step ?? null }, null, 2)); return; }
+      if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, master, variant: opts.variant ?? null, group: opts.group ?? null, step: step ?? null, ...(title !== undefined ? { title: title || null } : {}) }, null, 2)); return; }
       console.log(chalk.green('✓') + ` ${master}${opts.variant ? `:${opts.variant}` : ''} on ${flowSlug}: ${opts.group ?? OTHER_GROUP}${step !== undefined ? ` · step ${step}` : ''}`);
     }));
 
