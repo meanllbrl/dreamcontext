@@ -40,8 +40,10 @@ body[data-phone-glass] .pg-super-seg-n { font-size: 13px; font-weight: 500; colo
 body[data-phone-glass] :is(.pg-super-agenda, .pg-super-stage) {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  overscroll-behavior-x: none;
   padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 24px);
 }
 body[data-phone-glass] .pg-super-agenda { padding: 0 4px calc(env(safe-area-inset-bottom, 0px) + 24px); }
