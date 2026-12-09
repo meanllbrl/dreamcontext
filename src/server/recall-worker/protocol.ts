@@ -23,6 +23,15 @@ export const RECALL_WORKER_OPS = [
 
 export type RecallWorkerOp = (typeof RECALL_WORKER_OPS)[number];
 
+/**
+ * The ops the worker answers one at a time, in arrival order (a hook's or the UI's short query). Run
+ * side by side they share one event loop and the model threads, so a burst of eight finishes all at
+ * once, every one past its caller's deadline; in a line the early ones answer in time.
+ */
+export const QUEUED_RECALL_OPS: ReadonlySet<RecallWorkerOp> = new Set<RecallWorkerOp>([
+  'shortlist', 'promptRecall', 'queryRecall', 'search', 'teamFit', 'embedQuery', 'nanoEmbedQuery',
+]);
+
 export function isRecallWorkerOp(op: unknown): op is RecallWorkerOp {
   return typeof op === 'string' && (RECALL_WORKER_OPS as readonly string[]).includes(op);
 }
@@ -37,7 +46,7 @@ export type RecallWorkerErrorCode =
 
 /** Parent to worker. */
 export type ToWorker =
-  | { t: 'call'; id: number; op: RecallWorkerOp; args: unknown }
+  | { t: 'call'; id: number; op: RecallWorkerOp; args: unknown; notAfter?: number }
   | { t: 'shutdown' };
 
 /** Worker to parent. */
