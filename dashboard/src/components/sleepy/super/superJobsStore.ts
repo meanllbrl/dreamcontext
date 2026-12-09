@@ -13,12 +13,16 @@ import { SUPER_QUESTION_EVENT, type SuperQuestionDetail } from './superUnread';
  * of children, so there is no row to point at). Module state in this window only; no request,
  * no timer. The stage listens while it is mounted; with none nothing happens.
  */
-type Listener = (row: string) => void;
+/** A stage's answer: true when it showed what the row names (the child is one of its cards). */
+type Listener = (row: string) => boolean | void;
 const listeners = new Set<Listener>();
 
-/** Show what `row` names (`c:<child session id>`). */
-export function openJobRow(row: string): void {
-  for (const fn of [...listeners]) fn(row);
+/** Show what `row` names (`c:<child session id>`). False when no stage on screen could show it
+ *  (no stage mounted, or the child's card is no longer on any), so the press says so out loud. */
+export function openJobRow(row: string): boolean {
+  let shown = false;
+  for (const fn of [...listeners]) if (fn(row) === true) shown = true;
+  return shown;
 }
 
 /** The stage's subscription; returns the unsubscribe. */
