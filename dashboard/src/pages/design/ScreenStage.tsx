@@ -13,12 +13,11 @@ import { createPortal } from 'react-dom';
 import { useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { useBoardComments, type BoardComment } from '../../hooks/useBoardComments';
-import { sendFromPageAwait } from '../../lib/superPageBridge';
-import { handOff } from '../../components/apps/askAgent';
-import { commentsMessage } from '../../components/whiteboard/commentsAskLogic';
 import { FullscreenOverlay } from '../../components/layout/FullscreenOverlay';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
+import { CommentOverlay, isRegion, type Pt } from './studio/CommentOverlay';
+import { CommentsPanel, useSendComments } from './studio/CommentsPanel';
 import { useCardPage } from './useDesign';
 import {
   DEVICE_SIZES, cardFor, commentSize, drawWidth, layoutAt, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
@@ -72,11 +71,14 @@ export interface StageProps {
   narrow: boolean;
 }
 
-/** A draft comment: where it was clicked, what is typed, and why the last post failed. */
-interface Draft { x: number; y: number; text: string; busy: boolean; error: string | null }
+/**
+ * A draft comment: where it was left (design px at the drawn width, scroll included; a region's
+ * corner and its size), what is typed, and why the last post failed.
+ */
+interface Draft { x: number; y: number; w?: number; h?: number; text: string; busy: boolean; error: string | null }
 
 export function ScreenStage({ state, flow, screenKey, mode, commenting, setCommenting, theme, setTheme, go, barSlot, narrow }: StageProps) {
-  const { bus, isActive, vault } = useVault();
+  const { isActive } = useVault();
   const { t } = useI18n();
   const found = screenOf(state, flow, screenKey);
   const screen = found?.screen ?? null;
@@ -91,13 +93,10 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const card = shownLayout ? cardFor(shownLayout, theme) : null;
   const page = useCardPage(flow, card?.id ?? null, state.rev);
   const comments = useBoardComments(flow);
-  const [filter, setFilter] = useState<'open' | 'resolved'>('open');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   // The frame's scroll top (design px): the pin layer moves with the page.
   const [scrollY, setScrollY] = useState(0);
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<string | null>(null);
   // Narrow: the comments sheet peeks; a tap on its head (or a new comment) opens it.
   const [sheetOpen, setSheetOpen] = useState(false);
   const frame = useRef<DesignFrameHandle | null>(null);
@@ -145,6 +144,21 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     return { width: w, left: Math.max(8, Math.min(x, box.w - w - 8)), top: Math.max(8, Math.min(y, box.h - tall - sheetPeek)) };
   };
   const shownPage = useMemo(() => (page.data ? { ...page.data, size: [drawW, viewH] as [number, number] } : undefined), [page.data, drawW, viewH]);
+
+  const sender = useSendComments(flow, screen ? screenTitle(screen) : screenKey, `screen=${flow}/${screenKey} size=${size}`);
+  // D7 takvim: the comment layer over the frame. Its pixels are the scaled screen's; design px are
+  // those over the scale, the page's scroll added. A region keeps its size in the same units.
+  const designW = page.data?.size?.[0] ?? card?.w ?? drawW;
+  const onPick = (from: Pt, to: Pt) => {
+    if (!commenting || scale <= 0) return;
+    const region = isRegion(from, to);
+    const x = Math.min(from.x, region ? to.x : from.x) / scale;
+    const y = Math.min(from.y, region ? to.y : from.y) / scale + scrollY;
+    const box = region ? { w: Math.abs(to.x - from.x) / scale, h: Math.abs(to.y - from.y) / scale } : {};
+    // A new spot keeps what was typed (a failed post's text is never lost to a second gesture).
+    setDraft((d) => (d?.busy ? d : { x, y, ...box, text: d?.text ?? '', busy: false, error: null }));
+  };
+  const scrollBy = (dy: number) => { if (scale > 0) frame.current?.post({ type: 'dc-proto-scrollby', dy: dy / scale }); };
 
   const order = playOrder(found?.flow);
   const at = order.findIndex((s) => s.key === screenKey);
@@ -213,30 +227,18 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     if (!text) { setDraft(null); return; }
     if (!card || !page.data) { setDraft({ ...d, error: t('studio.notReady') }); return; }
     const pin = pointToPin(d, drawW, card, page.data.size, page.data.hasUx);
+    // A region: its width scaled like x (to the card's design width), its height kept like y.
+    const region = typeof d.w === 'number' && typeof d.h === 'number' && d.w > 0 && d.h > 0
+      ? { w: Math.max(1, Math.round(d.w * (designW / Math.max(1, drawW)))), h: Math.max(1, Math.round(d.h)) } : {};
     setDraft({ ...d, busy: true, error: null });
     try {
-      const c = await comments.add({ text, elementId: card.id, ox: pin.ox, oy: pin.oy, size });
+      const c = await comments.add({ text, elementId: card.id, ox: Math.max(0, pin.ox), oy: Math.max(0, pin.oy), size, ...region });
       setDraft(null);
-      if (c) { setFocusId(c.id); setFilter('open'); setSheetOpen(true); }
+      if (c) { setFocusId(c.id); setSheetOpen(true); }
     } catch (e) {
       setDraft((cur) => (cur ? { ...cur, busy: false, error: (e as Error).message || t('studio.notReady') } : cur));
     }
   };
-  const send = async () => {
-    const msg = commentsMessage(flow, open.map((c) => c.id));
-    if (!msg || sending) return;
-    setSending(true);
-    try {
-      const r = await sendFromPageAwait(bus, msg, { show: false });
-      if (r.accepted) { setSent(fmt(t('studio.sentN'), { n: open.length })); return; }
-      // No Super to take it: the same message starts a new chat, never a dead end.
-      const ok = vault ? await handOff(bus, vault, `Studio: ${screenTitle(screen!)}`, `${msg}\n\nscreen=${flow}/${screenKey} size=${size}`) : false;
-      setSent(ok ? t('std.sentNewChat') : t('studio.notTaken'));
-    } catch {
-      setSent(t('studio.notTaken'));
-    } finally { setSending(false); }
-  };
-
   // The bar: the screen page's actions, or the prototype's (size, Comment, theme). Full screen draws it on the stage.
   const sizeSeg = (<>
     <div className="dsn-seg" role="tablist" aria-label={t('studio.size')}>
@@ -260,14 +262,13 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   );
   const bar = mode === 'proto' ? <>{sizeSeg}{commentBtn}<span className="dsn-bar-end">{moon}</span>{!narrow && <ViewerChromeButtons c={chrome} narrow t={t} />}</> : (<>
     {commentBtn}
-    <button type="button" className="dsn-btn" onClick={() => go({ kind: 'flow', flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
+    <button type="button" className="dsn-btn" onClick={() => go({ kind: 'canvas', flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
     <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => go({ kind: 'proto', flow, key: screenKey })} data-testid="dsn-present">▷ {t('studio.present')}</button>
     <ViewerChromeButtons c={chrome} narrow={narrow} t={t} />
   </>);
 
   if (!found || !screen) return <div className="dsn-empty-note">{t('studio.screenGone')}</div>;
   const showPanel = (mode === 'page' || commenting) && (narrow || commenting || (chrome.side && !chrome.full));
-  const list = filter === 'open' ? open : resolved;
 
   const stage = (
     <div className="dsn-stage" data-mode={mode} data-narrow={narrow ? '' : undefined} data-full={full ? '' : undefined} data-testid={full ? 'dsn-proto-full' : undefined}>
@@ -279,12 +280,16 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
           {frameKind === 'window' && <div className="dsn-window-bar" style={{ width: Math.round(drawW * scale) }}><i /><i /><i /></div>}
           <div className="dsn-device-screen" style={{ width: Math.round(drawW * scale), height: Math.round(viewH * scale) }}>
             <DesignFrame ref={frame} page={shownPage} width={drawW} fitW={drawW * scale} fitH={viewH * scale} bridge interactive title={screenTitle(screen)} onMessage={onMessage} />
-            <div className="dsn-pins" style={{ transform: `scale(${scale}) translateY(${-scrollY}px)`, width: drawW, height: viewH + scrollY }}>
-              {open.map((c, i) => {
+            <CommentOverlay commenting={commenting} busy={draft?.busy} onPick={onPick} onScrollBy={scrollBy} testId="dsn-overlay"
+              onMark={(id) => { setFocusId(id); setSheetOpen(true); }}
+              draftBox={draft && typeof draft.w === 'number' && typeof draft.h === 'number' ? { x: draft.x * scale, y: (draft.y - scrollY) * scale, w: draft.w * scale, h: draft.h * scale } : null}
+              marks={open.flatMap((c, i) => {
                 const p = pinOf(c);
-                return p ? <button key={c.id} type="button" className="dsn-pin" data-focus={focusId === c.id ? '' : undefined} style={{ left: p.x, top: p.y }} onClick={() => { setFocusId(c.id); setSheetOpen(true); }} aria-label={fmt(t('studio.commentN'), { n: i + 1 })}>{i + 1}</button> : null;
-              })}
-            </div>
+                if (!p) return [];
+                const k = designW > 0 ? drawW / designW : 1;
+                const region = typeof c.w === 'number' && typeof c.h === 'number' ? { w: c.w * k * scale, h: c.h * scale } : {};
+                return [{ id: c.id, n: i + 1, x: p.x * scale, y: (p.y - scrollY) * scale, ...region, focus: focusId === c.id, label: fmt(t('studio.commentN'), { n: i + 1 }) }];
+              })} />
           </div>
         </div>
         {draft && (
@@ -311,47 +316,11 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
         )}
       </div>
       {showPanel && (
-        <aside className="dsn-comments" data-testid="dsn-comments" data-sheet={narrow ? '' : undefined} data-open={narrow ? String(sheetOpen) : undefined}>
-          <div className="dsn-comments-head">
-            {narrow
-              ? <button type="button" className="dsn-sheet-toggle" aria-expanded={sheetOpen} onClick={() => setSheetOpen(!sheetOpen)} title={sheetOpen ? t('studio.hideComments') : t('studio.showComments')} data-testid="dsn-sheet-toggle">
-                  <span className="dsn-sheet-grip" aria-hidden /><span className="dsn-sheet-title">{t('studio.comments')}</span><span className="dsn-meta">{fmt(t('studio.openN'), { n: open.length })}</span>
-                </button>
-              : <h3>{t('studio.comments')}</h3>}
-            {(!narrow || sheetOpen) && (
-              <div className="dsn-seg">
-                <button type="button" className="dsn-seg-btn" aria-selected={filter === 'open'} onClick={() => setFilter('open')}>{fmt(t('studio.openN'), { n: open.length })}</button>
-                <button type="button" className="dsn-seg-btn" aria-selected={filter === 'resolved'} onClick={() => setFilter('resolved')}>{fmt(t('studio.resolvedN'), { n: resolved.length })}</button>
-              </div>
-            )}
-          </div>
-          <div className="dsn-comments-list">
-            {list.length === 0 && <p className="dsn-hint">{filter === 'open' ? t('studio.noOpen') : t('studio.noResolved')}</p>}
-            {list.map((c, i) => {
-              const cs = commentSize(c, own);
-              const other = cs !== size;
-              return (
-                <article key={c.id} className="dsn-thread" data-focus={focusId === c.id ? '' : undefined} data-other={other ? '' : undefined}
-                  onClick={() => { setFocusId(c.id); if (other) setPicked(cs === own ? null : cs); }}>
-                  <div className="dsn-thread-head"><span className="dsn-avatar">{c.author.charAt(0).toUpperCase()}<i>{i + 1}</i></span><b>{c.author}</b><time>{new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
-                  <p>{c.text}</p>
-                  <div className="dsn-thread-meta">{fmt(t('studio.onScreen'), { screen: screenTitle(screen) })} <span className="dsn-chip">{t(`studio.size.${cs}`)}</span>
-                    {!c.resolvedAt && <button type="button" className="dsn-link" onClick={(e) => { e.stopPropagation(); void comments.act(c.id, 'resolve'); }}>{t('studio.resolve')}</button>}
-                  </div>
-                  {c.replies.map((r) => (
-                    <div key={r.id} className="dsn-reply"><b>{r.by === 'agent' ? 'Claude' : r.author}</b><p>{r.text}</p></div>
-                  ))}
-                </article>
-              );
-            })}
-          </div>
-          <div className="dsn-comments-foot">
-            <button type="button" className="dsn-btn dsn-btn--primary dsn-btn--block" disabled={open.length === 0 || sending} onClick={() => void send()} data-testid="dsn-send-comments">
-              {open.length === 1 ? t('studio.sendOne') : fmt(t('studio.sendN'), { n: open.length })}
-            </button>
-            <p className="dsn-hint">{sent ?? t('studio.answersHint')}</p>
-          </div>
-        </aside>
+        <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={sender} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}
+          onResolve={(id) => void comments.act(id, 'resolve')}
+          other={(c) => commentSize(c, own) !== size}
+          onFocus={(c) => { setFocusId(c.id); const cs = commentSize(c, own); if (cs !== size) setPicked(cs === own ? null : cs); }}
+          meta={(c) => <>{fmt(t('studio.onScreen'), { screen: screenTitle(screen) })} <span className="dsn-chip">{t(`studio.size.${commentSize(c, own)}`)}</span></>} />
       )}
     </div>
   );

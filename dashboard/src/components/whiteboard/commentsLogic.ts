@@ -28,6 +28,9 @@ export interface BoardComment extends CommentAuthor, CommentPlace {
   t?: number;
   version?: number;
   layer?: string;
+  /** Studio part and theme comments (C2 takvim): the specimen's scheme, the token row. */
+  scheme?: 'light' | 'dark';
+  token?: string;
   resolvedAt?: string;
   replies: CommentReply[];
 }

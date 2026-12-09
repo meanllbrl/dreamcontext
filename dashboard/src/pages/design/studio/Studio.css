@@ -40,7 +40,7 @@
 .std-canvas { position: relative; background: var(--color-bg-tertiary); border-radius: var(--radius-sm); box-shadow: var(--shadow-md); }
 .std-canvas img, .std-canvas video { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; user-select: none; }
 .std-overlay { position: absolute; inset: 0; pointer-events: none; }
-.std-overlay[data-commenting] { pointer-events: auto; cursor: crosshair; }
+.std-overlay[data-commenting] { pointer-events: auto; cursor: crosshair; touch-action: none; }
 .std-overlay > * { pointer-events: auto; }
 .std-pin { position: absolute; transform: translate(-50%, -100%); }
 .std-region { position: absolute; padding: 0; border: 2px dashed var(--color-accent); border-radius: 4px; background: color-mix(in srgb, var(--color-accent) 8%, transparent); cursor: pointer; }

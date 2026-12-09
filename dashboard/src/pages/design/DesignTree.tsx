@@ -120,7 +120,7 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf, onWaiti
   const archive = state?.archive ?? [];
   const lit = (filter: 'screen' | 'image' | 'video') => (view.kind === 'library' && view.filter === filter) || (filter === 'screen' && view.kind === 'overview' && view.tab === 'screens');
   const parts = (state?.system?.masters ?? []).filter((m) => m.level !== 'frame' && m.level !== 'screen').length;
-  const inArea = (slug: string) => (view.kind === 'flow' && view.flow === slug) || ((view.kind === 'screen' || view.kind === 'proto') && view.flow === slug);
+  const inArea = (slug: string) => ((view.kind === 'flow' || view.kind === 'canvas') && view.flow === slug) || ((view.kind === 'screen' || view.kind === 'proto') && view.flow === slug);
 
   const body = (
     <aside className="wbx dsn-tree" data-embedded="" aria-label={t('nav.design')}>
