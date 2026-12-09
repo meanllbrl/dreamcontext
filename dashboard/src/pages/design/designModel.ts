@@ -12,7 +12,9 @@ export type Level = 'atom' | 'molecule' | 'organism' | 'screen' | 'frame';
 export interface StateMaster { name: string; level: Level; folder: string | null; uses: number; usedIn: { slug: string; name: string; cards: number }[]; variants: string[]; states: string[] }
 export interface StateCard { id: string; theme: string | null; w: number; h: number }
 export interface ResolvedLink { go: string; target: { flow: string; key: string } | 'back' | null; broken: boolean }
-export interface StateScreen { key: string; master: string; variant: string | null; step: number | null; commentCount: number; cardIds: string[]; cards: StateCard[]; size: [number, number] | null; links: ResolvedLink[] }
+export interface StateDevice { master: string; key: string; size: [number, number] | null; cardIds: string[]; cards: StateCard[]; commentCount: number }
+/** `devices`: the screen's other device layouts in the same frame (blocker 11). */
+export interface StateScreen { key: string; master: string; variant: string | null; step: number | null; commentCount: number; cardIds: string[]; cards: StateCard[]; size: [number, number] | null; links: ResolvedLink[]; devices?: Partial<Record<'tablet' | 'desktop', StateDevice>> }
 export interface StateGroup { name: string; screens: StateScreen[] }
 export interface StateFlow { slug: string; title: string; group: string | null; groups: StateGroup[]; screenCount: number; openComments: number; themes: string[] }
 export interface StateProblem { code: string; text: string; board?: string }
@@ -179,10 +181,28 @@ export function frameChrome(kind: FrameKind): { bezel: number; head: number } {
   return kind === 'phone' ? { bezel: 12, head: 0 } : kind === 'tablet' ? { bezel: 16, head: 0 } : { bezel: 0, head: 28 };
 }
 
-/** The width a screen is drawn at in a chosen size: its own when it is that size, else the size's. */
+/**
+ * The layout a screen shows at a chosen size (blocker 11): its own at its own size, its device
+ * layout when it has one for that size, else null (no layout for that size yet).
+ */
+export function layoutAt(screen: StateScreen, size: DeviceSize): StateScreen | null {
+  const own = sizeOfWidth(screen.size?.[0] ?? DEVICE_WIDTH.phone);
+  if (own === size) return screen;
+  const d = size === 'phone' ? undefined : screen.devices?.[size];
+  return d ? { ...screen, cardIds: d.cardIds, cards: d.cards, size: d.size, commentCount: d.commentCount } : null;
+}
+
+/**
+ * The width a screen is drawn at in a chosen size: its own when it is that size, its device
+ * layout's when it has one; a screen with no layout for that size keeps its own width (blocker 11:
+ * a phone layout is never stretched to a desktop window).
+ */
 export function drawWidth(screen: StateScreen, size: DeviceSize): number {
   const own = screen.size?.[0] ?? DEVICE_WIDTH.phone;
-  return sizeOfWidth(own) === size ? own : DEVICE_WIDTH[size];
+  if (sizeOfWidth(own) === size) return own;
+  const d = size === 'phone' ? undefined : screen.devices?.[size];
+  if (d) return d.size?.[0] ?? DEVICE_WIDTH[size];
+  return own;
 }
 
 /** A comment's size; an older comment without one is the screen's own size. */

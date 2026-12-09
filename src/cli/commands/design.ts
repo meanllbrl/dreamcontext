@@ -12,9 +12,15 @@ import chalk from 'chalk';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { error } from '../../lib/format.js';
 import { WhiteboardError, WhiteboardValidationError } from '../../lib/whiteboards/errors.js';
-import { mutateWhiteboard } from '../../lib/whiteboards/store.js';
-import { folderProblem, normalizeLevel, parseMasterSource, MAX_GROUP_NAME, MAX_STEP, type DesignMaster } from '../../lib/whiteboards/design.js';
-import { createFlow, initSystem, requireSystem, setBoardRole } from '../../lib/whiteboards/design-roles.js';
+import { mutateWhiteboard, readWhiteboard } from '../../lib/whiteboards/store.js';
+import { DEVICE_LAYOUTS, folderProblem, normalizeLevel, parseMasterSource, printMasterSource, MAX_GROUP_NAME, MAX_STEP, type DesignMaster, type DeviceLayout } from '../../lib/whiteboards/design.js';
+import { foldPlan } from '../../lib/whiteboards/design-devices.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createFlow, initSystem, repairDesignRoles, requireSystem, setBoardRole } from '../../lib/whiteboards/design-roles.js';
+import { keepBeforeUpsert, listScreenVersions, screenVersion } from '../../lib/whiteboards/design-versions.js';
+import { addLink } from '../../lib/whiteboards/design-link-add.js';
 import { designState, stateCounts, OTHER_GROUP } from '../../lib/whiteboards/design-state.js';
 import { designOf, upsertMaster } from '../../lib/whiteboards/design-ops.js';
 
@@ -150,6 +156,7 @@ export function registerDesignCommand(program: Command): void {
     .option('--tag <tag>', 'The section it sits in')
     .option('--lang <en|tr>', 'A new section\'s title language')
     .option('--new', 'It really is another part, though it looks like one that exists')
+    .option('--device <tablet|desktop>', 'This file is the tablet or desktop layout of the screen <name> (one frame with device pills, never a second screen); written as <name>-<device>')
     .option('--shot', 'Photograph every section the master reaches')
     .option('--out <dir>', 'Where --shot writes')
     .option('--json', 'Machine-readable output')
@@ -165,6 +172,25 @@ export function registerDesignCommand(program: Command): void {
       } else {
         board = a;
         name = b;
+      }
+      const device = opts.device as string | undefined;
+      if (device !== undefined) {
+        // Blocker 11: a device layout of one screen, written with its `device` meta so the flow
+        // shows it in the screen's own frame.
+        if (b === undefined) throw new WhiteboardValidationError(`a device layout belongs to a screen of a flow: dreamcontext design master <flow> ${a} --file ${opts.file} --device ${device}`);
+        if (!(DEVICE_LAYOUTS as readonly string[]).includes(device)) throw new WhiteboardValidationError(`--device is ${DEVICE_LAYOUTS.join(' or ')} (got '${device}')`);
+        const parsed = parseMasterSource(readFileSync(resolve(opts.file), 'utf-8'));
+        const size = parsed.meta.size ?? (device === 'desktop' ? [1440, 900] as [number, number] : [834, 1112] as [number, number]);
+        const meta = { ...parsed.meta, level: 'screen' as const, size, device: { of: name, size: device as DeviceLayout } };
+        const dir = mkdtempSync(join(tmpdir(), 'dc-device-'));
+        const tmp = join(dir, `${name}-${device}.html`);
+        try {
+          writeFileSync(tmp, printMasterSource({ name: `${name}-${device}`, ...meta }, parsed.html));
+          await whiteboardDesign(['master', board, `${name}-${device}`, '--file', tmp, '--new', ...flags(opts, [['ux', '--ux'], ['title', '--title'], ['tag', '--tag'], ['lang', '--lang'], ...SHOT_FLAGS])]);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+        return;
       }
       await whiteboardDesign(['master', board, name, ...flags(opts, [['file', '--file'], ['level', '--level'], ['ux', '--ux'], ['title', '--title'], ['tag', '--tag'], ['lang', '--lang'], ['new', '--new'], ...SHOT_FLAGS])]);
     }));
@@ -259,6 +285,109 @@ export function registerDesignCommand(program: Command): void {
       }
     }));
 
+  design.command('repair')
+    .description('Give every design board (kind: design) that lost or never had its place (system or flow) that place in writing, as the Design tab already reads it; only adds the key, never deletes')
+    .option('--dry', 'Only say what it would write')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (opts: { dry?: boolean; json?: boolean }) => {
+      const r = await repairDesignRoles(ensureContextRoot(), { dry: !!opts.dry });
+      if (opts.json) { console.log(JSON.stringify({ dry: !!opts.dry, boards: r }, null, 2)); return; }
+      if (!r.length) { console.log('Every design board already has its place; nothing written.'); return; }
+      for (const b of r) console.log(`${opts.dry ? chalk.dim('would mark') : chalk.green('✓')} ${b.slug} ${b.role === 'system' ? 'the design system' : 'a flow'}`);
+    }));
+
+  const version = design.command('version').description('A screen\'s numbered versions: every write keeps the screen it replaces');
+  version.command('list <flow> <screen>')
+    .description('The kept versions of one screen, oldest first (the current one is the card on the board)')
+    .option('--json', 'Machine-readable output')
+    .action(run((flowSlug: string, screen: string, opts: { json?: boolean }) => {
+      const all = listScreenVersions(ensureContextRoot(), flowSlug, screen);
+      if (opts.json) { console.log(JSON.stringify(all.map((v) => ({ n: v.n, at: v.at, bytes: v.html.length, ...(v.restoredTo ? { restoredTo: v.restoredTo } : {}) })), null, 2)); return; }
+      if (!all.length) { console.log(`${screen} on ${flowSlug} has no earlier version yet; the next write keeps the current one as v1.`); return; }
+      for (const v of all) console.log(`v${v.n}  ${chalk.dim(v.at)}  ${v.html.length} bytes${v.restoredTo ? chalk.dim(`  (kept when v${v.restoredTo} was restored)`) : ''}`);
+      console.log(chalk.dim(`Restore one: dreamcontext design version restore ${flowSlug} ${screen} <n>`));
+    }));
+  version.command('restore <flow> <screen> <n>')
+    .description('Bring a kept version back as the current screen; the current one is kept first, so a restore is undoable')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (flowSlug: string, screen: string, nRaw: string, opts: { json?: boolean }) => {
+      const root = ensureContextRoot();
+      const n = Number(String(nRaw).replace(/^v/i, ''));
+      if (!Number.isInteger(n) || n < 1) throw new WhiteboardValidationError(`<n> is a version number (got '${nRaw}')`);
+      const v = screenVersion(root, flowSlug, screen, n);
+      let kept: number | null = null;
+      await mutateWhiteboard(root, flowSlug, (b) => {
+        boardMaster(b, screen, flowSlug);
+        const master = { ...v.master, name: screen };
+        kept = keepBeforeUpsert(root, flowSlug, b, { master, html: v.html }, { restoredTo: n });
+        upsertMaster(b, master, v.html);
+      });
+      if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, screen, restored: n, kept }, null, 2)); return; }
+      console.log(chalk.green('✓') + ` ${screen} on ${flowSlug} is v${n} again${kept ? `; the one it replaced is kept as v${kept}` : ' (it already was)'}`);
+    }));
+
+  const devices = design.command('device').description('A screen\'s device layouts in one frame (blocker 11)');
+  devices.command('fold <flow>')
+    .description('Make every separate desktop or tablet master (ekran-d-x, ekran-t-x) the device layout of its phone twin (ekran-p-x) by name; only adds a device mark, keeps every card and a version; unfold undoes it')
+    .option('--dry', 'Only say what it would fold')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (flowSlug: string, opts: { dry?: boolean; json?: boolean }) => {
+      const root = ensureContextRoot();
+      let plan: ReturnType<typeof foldPlan> = [];
+      if (opts.dry) plan = foldPlan(readWhiteboardBoard(root, flowSlug));
+      else {
+        await mutateWhiteboard(root, flowSlug, (b) => {
+          plan = foldPlan(b);
+          for (const f of plan) {
+            const entry = boardMaster(b, f.master, flowSlug);
+            const next: DesignMaster = { ...entry.master, device: { of: f.of, size: f.size } };
+            keepBeforeUpsert(root, flowSlug, b, { master: next, html: entry.html });
+            upsertMaster(b, next, entry.html);
+          }
+        });
+      }
+      if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, dry: !!opts.dry, folded: plan }, null, 2)); return; }
+      if (!plan.length) { console.log(`No separate device masters with a phone twin on ${flowSlug}.`); return; }
+      for (const f of plan) console.log(`${opts.dry ? chalk.dim('would fold') : chalk.green('✓')} ${f.master} -> ${f.size} of ${f.of}`);
+    }));
+  devices.command('unfold <flow> <master>')
+    .description('Make a device layout a screen of its own again (undo fold)')
+    .action(run(async (flowSlug: string, master: string) => {
+      const root = ensureContextRoot();
+      await mutateWhiteboard(root, flowSlug, (b) => {
+        const entry = boardMaster(b, master, flowSlug);
+        if (!entry.master.device) throw new WhiteboardValidationError(`'${master}' is not a device layout`);
+        const next: DesignMaster = { ...entry.master };
+        delete next.device;
+        keepBeforeUpsert(root, flowSlug, b, { master: next, html: entry.html });
+        upsertMaster(b, next, entry.html);
+      });
+      console.log(chalk.green('✓') + ` ${master} is a screen of its own again`);
+    }));
+
+  const link = design.command('link').description('Prototype links on a screen (data-go); `design links` lists them');
+  link.command('add <flow> <screen> <selector> <target>')
+    .description('Make an element of a screen lead to another screen: selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back')
+    .option('--nth <n>', 'Which one, when the selector matches several (1-based)')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (flowSlug: string, screen: string, selector: string, target: string, opts: { nth?: string; json?: boolean }) => {
+      const root = ensureContextRoot();
+      const nth = opts.nth === undefined ? undefined : Number(opts.nth);
+      let res: ReturnType<typeof addLink> | null = null;
+      let kept: number | null = null;
+      await mutateWhiteboard(root, flowSlug, (b) => {
+        const entry = boardMaster(b, screen, flowSlug);
+        res = addLink(entry.html, selector, target, nth);
+        kept = keepBeforeUpsert(root, flowSlug, b, { master: entry.master, html: res.html });
+        upsertMaster(b, entry.master, res.html);
+      });
+      const r = res as unknown as ReturnType<typeof addLink>;
+      const broken = designState(root).flows.find((f) => f.slug === flowSlug)?.groups.flatMap((g) => g.screens).find((sc) => sc.master === screen || sc.key === screen)?.links.find((l) => l.go === target)?.broken ?? false;
+      if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, screen, selector, target, element: r.tag, replaced: r.before, kept, broken }, null, 2)); return; }
+      console.log(chalk.green('✓') + ` <${r.tag}> on ${flowSlug}/${screen} now leads to ${target}${r.before ? chalk.dim(` (was ${r.before})`) : ''}${kept ? chalk.dim(`; the screen before is kept as v${kept}`) : ''}`);
+      if (broken) console.log(chalk.yellow(`  ${target} does not resolve to a screen yet (design links ${flowSlug})`));
+    }));
+
   // Unknown verb: point at the board-level verbs that stay under `whiteboard design`.
   design.on('command:*', (words: string[]) => {
     error(`unknown design verb '${words[0]}'. Board-level verbs (use, list, show, merge, relink, fit…) are under \`dreamcontext whiteboard design\`.`);
@@ -270,4 +399,8 @@ function boardMaster(b: Parameters<typeof upsertMaster>[0], name: string, slug: 
   const e = designOf(b).masters.get(name);
   if (!e) throw new WhiteboardValidationError(`no master '${name}' on ${slug} (dreamcontext whiteboard design list ${slug})`);
   return { master: e.master, html: e.html };
+}
+
+function readWhiteboardBoard(root: string, slug: string): Parameters<typeof upsertMaster>[0] {
+  return readWhiteboard(root, slug).board;
 }

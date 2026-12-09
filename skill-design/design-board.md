@@ -116,6 +116,9 @@ A project has ONE design system board and one board per flow; the Design tab sho
 `design` verbs here, never `whiteboard design`, for these boards. Start with `design status`.
 - No system yet: `design system init`. A new flow: `design flow create "<name>"` (it takes the
   system's theme; a flow has no theme of its own). An existing board: `design role <board> system|flow`.
+- **A design board is a design by its type** (`kind: design`): one without `design-role` (a copy,
+  a move, a sync) still reads as a flow, or as the system when the flows' `theme-from` names it.
+  `design repair` (`--dry`) writes those roles down; it only adds the key, never deletes.
 - **Reusable parts live in the system**: `design master <name> --file part.html --level
   atom|molecule|organism`, then `design folder <name> "<Flow>"` (folder = the flow it came from,
   two levels at most). Writing an atom, molecule, organism, theme or token to a flow is refused,
@@ -123,10 +126,20 @@ A project has ONE design system board and one board per flow; the Design tab sho
 - **Screens live in their flow**: `design master <flow> <name> --file screen.html --level screen`,
   then `design screen <flow> <name> --group "<Group>" --step <n>`. A variant of a screen master is
   its own screen (`--variant done`), drawn light and dark as one screen.
+- **Never overwrite a screen blind**: every `design master` write keeps the screen it replaces as
+  `vN`. `design version list <flow> <screen>`, `design version restore <flow> <screen> <n>` (the
+  current one is kept first, so a restore is undoable).
+- **One frame per screen, device layouts inside it**: the desktop (or tablet) layout of a screen
+  is `design master <flow> <screen> --file desk.html --device desktop`, never a second `ekran-d-*`
+  screen. Old twins by name (`ekran-d-x` beside `ekran-p-x`): `design device fold <flow>` (`--dry`;
+  `unfold <flow> <master>` undoes). A screen without a desktop layout shows its phone layout at
+  Desktop, never stretched.
 - **Prototype links**: any element with `data-go="<master>"`, `"<master>:<variant>"`,
   `"<flow>/<master>"` or `"back"` is a hotspot. A component that links takes a prop:
   `data-go="{{to}}"`, declared with an empty default so an unlinked use is no problem.
-  `design links <flow>` lists every link and the broken ones first; fix those before you finish.
+  Wire one without rewriting the HTML: `design link add <flow> <screen> <selector> <target>`
+  (selector `#id`, `.class`, `tag`, `[attr=value]`, combined, or `text=<its text>`; `--nth <n>` when
+  it matches several). `design links <flow>` lists every link and the broken ones first; fix those before you finish.
 - The owner comments on a screen in the prototype; the comment lands on the flow board under that
   screen's card, with the size it was left at (Phone, Tablet, Desktop). Read with `comments list
   <flow> --ids`, fix at the right level, reply in text.

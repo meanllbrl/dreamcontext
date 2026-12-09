@@ -1,4 +1,4 @@
-import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, boardDesignRole, designElementsOf, isDesignBoard, libraryUsage, type BoardDesignRole } from './design.js';
+import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, boardDesignRole, designElementsOf, isDesignBoard, libraryUsage, themeFromOf, type BoardDesignRole } from './design.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -201,6 +201,12 @@ export interface WhiteboardSummary {
   kind?: 'design';
   /** Its place in the Design tab (C1): `system`, `flow` or `archive`; absent on any other board. */
   role?: BoardDesignRole;
+  /**
+   * Set when {@link role} was read from the board's type (`kind: design`) rather than written in
+   * its frontmatter (blocker 12): a design board that lost or never had `design-role` is still a
+   * design. `design repair` writes the inferred role down; nothing else depends on the mark.
+   */
+  roleInferred?: true;
 }
 
 export interface ReadWhiteboard {
@@ -261,6 +267,8 @@ export function whiteboardSlugs(root: string): string[] {
 export function listWhiteboards(root: string): WhiteboardSummary[] {
   const out: WhiteboardSummary[] = [];
   const seen = new Set<string>();
+  // Each board's frontmatter `theme-from`, for the design-role inference below.
+  const themeRefs = new Map<string, string>();
   for (const { slug, file } of boardFiles(root)) {
     // Gone between the readdir and here (a delete racing the list): skipped, never a 500.
     let st;
@@ -275,11 +283,13 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     const cached = summaryCache.get(file);
     if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
       out.push({ slug, ...cached.summary, updatedAt, ...mark });
+      if (cached.themeFromSlug) themeRefs.set(slug, cached.themeFromSlug);
       continue;
     }
     let summary: BoardSummaryBody;
     let designRefs: Record<string, string[]> = {};
     let themeFrom: BoardThemeFrom | undefined;
+    let themeFromSlug: string | undefined;
     let text = '';
     try {
       text = readFileSync(file, 'utf-8');
@@ -289,6 +299,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
       designRefs = Object.fromEntries(libraryUsage(design));
       // T1: the board its themes come from, and how many of its cards draw in them.
       if (design.themeSource && design.themeSource.slug !== slug) themeFrom = { slug: design.themeSource.slug, cards: design.masters.size + design.uses.length + 1 };
+      themeFromSlug = themeFromOf(board.frontmatter) ?? undefined;
       summary = {
         name: boardName(board, slug),
         description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
@@ -303,9 +314,11 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
       const role = /^\uFEFF?---\r?\n[\s\S]*?^["']?design-role["']?[ \t]*:[ \t]*["']?(system|flow|asset)["']?[ \t]*\r?$/m.exec(text)?.[1] as BoardDesignRole | undefined;
       summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message, ...(role ? { role } : {}) };
     }
-    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}) });
+    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}), ...(themeFromSlug ? { themeFromSlug } : {}) });
     out.push({ slug, ...summary, updatedAt, ...mark });
+    if (themeFromSlug) themeRefs.set(slug, themeFromSlug);
   }
+  inferDesignRoles(out, themeRefs);
   // A deleted board's row leaves the cache with it: a board made again under the same slug is
   // read fresh, and the cache never outgrows the boards that exist (this root's, at least).
   const prefix = whiteboardsDir(root) + sep;
@@ -324,7 +337,40 @@ type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elemen
  * biggest board the price of every refresh. A write changes the mtime, so a changed board is
  * always parsed again.
  */
-const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody; designRefs: Record<string, string[]>; themeFrom?: BoardThemeFrom }>();
+const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody; designRefs: Record<string, string[]>; themeFrom?: BoardThemeFrom; themeFromSlug?: string }>();
+
+/** A board whose name says it holds the theme and the parts (used only when no board is named by `theme-from`). */
+const SYSTEM_NAME = /(^|-)(system|sistem|design-system|tasarim-sistemi|components|bilesenler|bilesenleri|tema|theme)(-|$)/;
+
+/**
+ * Blocker 12: being a design board is the board's TYPE (`kind: design`), never only the removable
+ * `design-role` frontmatter key. A design board without a role (a copy, a move or a sync that
+ * dropped the key; Tilki's boards never had one) is read as:
+ * - the project's system, when no board says `design-role: system`: the design board most named by
+ *   the others' `theme-from` (ties by slug), else the first whose slug names a system or theme;
+ * - a flow, otherwise.
+ * An explicit role always wins; an `archive-of` board is already `archive`. Rows are replaced, the
+ * cache's rows are never mutated. Read-only: `design repair` writes the result down.
+ */
+export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyMap<string, string>): void {
+  const bare = rows.filter((r) => r.kind === 'design' && !r.role && !r.corrupt);
+  if (bare.length === 0) return;
+  let system: string | null = null;
+  if (!rows.some((r) => r.role === 'system')) {
+    const bareSlugs = new Set(bare.map((r) => r.slug));
+    const votes = new Map<string, number>();
+    for (const [from, to] of themeRefs) {
+      if (from !== to && bareSlugs.has(to)) votes.set(to, (votes.get(to) ?? 0) + 1);
+    }
+    const ranked = [...votes].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    system = ranked[0]?.[0] ?? bare.find((r) => SYSTEM_NAME.test(r.slug))?.slug ?? null;
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (r.kind !== 'design' || r.role || r.corrupt) continue;
+    rows[i] = { ...r, role: r.slug === system ? 'system' : 'flow', roleInferred: true };
+  }
+}
 
 /** One board's library references (D14): `lib/master` -> the ids of its instances drawing it. */
 export interface BoardDesignRefs { slug: string; name: string; refs: Record<string, string[]>; themeFrom?: BoardThemeFrom }

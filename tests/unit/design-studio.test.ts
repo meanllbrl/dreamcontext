@@ -64,15 +64,15 @@ describe('sizes and frames', () => {
     expect(frameOf(390)).toBe('phone');
     expect(frameOf(1440)).toBe('window');
   });
-  it('a phone screen at Tablet size draws a tablet case, not a window', () => {
-    expect(frameOf(drawWidth(screen(390), 'tablet'))).toBe('tablet');
+  it('a phone screen without a tablet layout stays in its phone case at Tablet size (blocker 11: never stretched)', () => {
+    expect(frameOf(drawWidth(screen(390), 'tablet'))).toBe('phone');
     expect(frameOf(834)).toBe('tablet');
     expect(frameChrome('tablet').bezel).toBeGreaterThan(0);
     expect(frameChrome('window').head).toBeGreaterThan(0);
   });
-  it("a screen keeps its own width in its own size; another size draws at that size's width", () => {
+  it('a screen keeps its own width in its own size and in a size it has no layout for', () => {
     expect(drawWidth(screen(375), 'phone')).toBe(375);
-    expect(drawWidth(screen(375), 'desktop')).toBe(1440);
+    expect(drawWidth(screen(375), 'desktop')).toBe(375);
     expect(drawWidth(screen(1440), 'desktop')).toBe(1440);
     expect(frameOf(drawWidth(screen(1440), 'desktop'))).toBe('window');
   });

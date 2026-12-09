@@ -21,7 +21,7 @@ import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
 import { useCardPage } from './useDesign';
 import {
-  DEVICE_SIZES, cardFor, commentSize, drawWidth, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
+  DEVICE_SIZES, cardFor, commentSize, drawWidth, layoutAt, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
   screenOf, screenTitle, sizeOfWidth, type DesignStateDto, type DesignView, type DeviceSize, type ProtoMessage,
 } from './designModel';
 
@@ -83,7 +83,9 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const own = sizeOfWidth(screen?.size?.[0]);
   const [picked, setPicked] = useState<DeviceSize | null>(null);
   const size = picked ?? own;
-  const card = screen ? cardFor(screen, theme) : null;
+  // Blocker 11: the chosen device's layout of this screen when it has one (one frame, device pills).
+  const shownLayout = screen ? (layoutAt(screen, size) ?? screen) : null;
+  const card = shownLayout ? cardFor(shownLayout, theme) : null;
   const page = useCardPage(flow, card?.id ?? null, state.rev);
   const comments = useBoardComments(flow);
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
@@ -111,7 +113,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const postMode = () => frame.current?.post({ type: 'dc-proto-mode', mode: commenting ? 'comment' : 'nav' });
   useEffect(() => { postMode(); }, [commenting]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const ids = useMemo(() => new Set(screen?.cardIds ?? []), [screen]);
+  const ids = useMemo(() => new Set([...(screen?.cardIds ?? []), ...Object.values(screen?.devices ?? {}).flatMap((d) => d?.cardIds ?? [])]), [screen]);
   const mine = comments.comments.filter((c) => c.elementId && ids.has(c.elementId));
   const open = mine.filter((c) => !c.resolvedAt);
   const resolved = mine.filter((c) => !!c.resolvedAt);

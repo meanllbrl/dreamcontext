@@ -14,6 +14,7 @@ import {
   screenKey,
   useKey,
   type BoardDesign,
+  type DeviceLayout,
   type ShownLevel,
 } from './design.js';
 import { resolveLinks, type LinkScreen, type ResolvedLink } from './design-links.js';
@@ -52,7 +53,15 @@ export interface StateScreen {
   /** The master's design size, or null (the prototype frames by its width). */
   size: [number, number] | null;
   links: ResolvedLink[];
+  /**
+   * Blocker 11: the screen's other device layouts (a master with `device: { of: <this>, size }`),
+   * shown in this one frame by its device pills; absent = only its own layout.
+   */
+  devices?: Partial<Record<DeviceLayout, StateDevice>>;
 }
+
+/** One device layout of a screen: its master, its size, its cards on the flow board. */
+export interface StateDevice { master: string; key: string; size: [number, number] | null; cardIds: string[]; cards: StateCard[]; commentCount: number }
 
 export interface StateGroup { name: string; screens: StateScreen[] }
 
@@ -138,6 +147,17 @@ function flowScreens(design: BoardDesign, comments: ReturnType<typeof listCommen
   for (const row of byKey.values()) {
     const ids = new Set(row.cardIds);
     row.commentCount = open.filter((c) => c.elementId && ids.has(c.elementId)).length;
+  }
+  // Blocker 11: a device layout joins its screen's frame instead of standing as a screen of its
+  // own; one whose screen is not on the flow (no such master or variant used) stays a screen.
+  for (const row of [...byKey.values()]) {
+    const dev = design.masters.get(row.master)?.master.device;
+    if (!dev) continue;
+    const base = byKey.get(screenKey(dev.of, row.variant)) ?? (row.variant ? null : byKey.get(dev.of) ?? null);
+    if (!base || base === row || design.masters.get(base.master)?.master.device) continue;
+    base.devices = { ...(base.devices ?? {}), [dev.size]: { master: row.master, key: row.key, size: row.size, cardIds: row.cardIds, cards: row.cards, commentCount: row.commentCount } };
+    base.commentCount += row.commentCount;
+    byKey.delete(row.key);
   }
   const groups = new Map<string, (StateScreen & { body: string; group: string })[]>();
   for (const row of byKey.values()) {
