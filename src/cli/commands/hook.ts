@@ -2153,7 +2153,7 @@ export const SUBAGENT_DISPATCH_REMINDER =
 
 /** The "Before you act" gate after its first full print in a session: still names skills (owner 2026-11-20). */
 export const CONTEXT_GATE_REMINDER =
-  'If this work rests on a decision, rule or constraint in a recalled file, read that section; check for an existing task before opening one.';
+  'If this work rests on a decision, rule or constraint in a recalled file, read that section; load the skill that fits this turn; check for an existing task before opening one.';
 
 /** One project skill a turn falls in (`namedProjectSkills`), by name. A non-Claude tool has no Skill tool: it opens the file (by its folder). */
 export function skillNameLine(skill: { name: string; dir: string }, otherTool: boolean): string {
