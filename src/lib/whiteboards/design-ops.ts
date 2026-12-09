@@ -943,7 +943,8 @@ export function relinkFromLibraryPlan(board: Whiteboard, self: string, from: str
     let cls: RelinkClass;
     if (!ours) { refused.push(`'${name}' is not on ${from}`); cls = 'conflict'; }
     else if (!theirs) { refused.push(`'${name}' is not on ${to}: relink ${from} ${name} --to ${to} first`); cls = 'absent'; }
-    else if (sameMasterDefinition(localized(ours, from), localized(theirs, to))) cls = 'equal';
+    // A part <from> already re-pointed at <to> nests `<to>/x`: on <to> that is its own bare `x`.
+    else if (sameMasterDefinition(localized(localized(ours, from), to), localized(theirs, to))) cls = 'equal';
     else { refused.push(`'${name}' on ${from} differs from ${to}'s '${name}'`); cls = 'conflict'; }
     return { name, class: cls, direct: direct.has(name) };
   });

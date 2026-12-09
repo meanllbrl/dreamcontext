@@ -308,3 +308,27 @@ describe('relink: a master whose UX note ends in a space (Tilki ders-detay-oneri
     expect([...design(cal).uses].every((u) => u.use.master !== 'detail' || u.use.lib === lib)).toBe(true);
   });
 });
+
+describe('relink --from-library after the source moved its own parts (Tilki finans-design, 9 Dec)', () => {
+  it('a part the source already re-pointed at the system (nested `<to>/x`) still compares equal', async () => {
+    const mk = async (name: string) => {
+      const { slug } = createWhiteboard(root, name, '', { design: true });
+      await ok(['whiteboard', 'design', 'init', slug, '--preset', 'none']);
+      return slug;
+    };
+    const kit = await mk('Kit');
+    const cal = await mk('Calendar');
+    await ok(['whiteboard', 'design', 'master', cal, 'icon-button', '--file', file('i.html', `${meta({ level: 'atom' })}<button>i</button>`)]);
+    await ok(['whiteboard', 'design', 'master', cal, 'top-bar', '--file', file('t.html', `${meta({ level: 'component' })}<nav><dc-use master="icon-button"></dc-use></nav>`)]);
+    const odev = await mk('Odevler');
+    await ok(['whiteboard', 'design', 'master', odev, 'screen', '--file', file('s.html', `${meta({ level: 'screen', size: [390, 844] })}<main><dc-use master="${cal}/top-bar"></dc-use></main>`)]);
+    await ok(['whiteboard', 'design', 'use', odev, 'screen']);
+    // The source moves its parts first: its own top-bar now nests kit/icon-button.
+    await ok(['whiteboard', 'design', 'relink', cal, 'top-bar', '--to', kit]);
+    const dry = await json(['whiteboard', 'design', 'relink', odev, '--from-library', cal, '--to', kit, '--dry-run']);
+    expect(dry.refused).toEqual([]);
+    expect(dry.names.map((n: { name: string; class: string }) => `${n.name}:${n.class}`)).toEqual(['top-bar:equal', 'icon-button:equal']);
+    await ok(['whiteboard', 'design', 'relink', odev, '--from-library', cal, '--to', kit]);
+    expect(design(odev).masters.get('screen')!.html).toContain(`<dc-use master="${kit}/top-bar">`);
+  });
+});
