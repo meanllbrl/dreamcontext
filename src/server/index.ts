@@ -380,7 +380,7 @@ import { configureFixedShares, restoreFixedShares } from './shares/registry.js';
 import { appsHomeDir, configureAppHostHooks } from './routes/apps.js';
 import { gatewayFor } from './apps/gateway.js';
 import { appLogoPath } from '../lib/apps/app-logo.js';
-import { listApps, projectOfRecord } from '../lib/apps/registry.js';
+import { listApps, projectOfRecord, updateApp } from '../lib/apps/registry.js';
 import { readEdgeRecord } from '../lib/handsfree/mac/identity.js';
 import { appHostname } from '../lib/handsfree/mac/edge-client.js';
 import { probeReachable } from '../lib/handsfree/mac/tunnel.js';
@@ -2174,6 +2174,15 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     widgetOn: () => widgetOnHashes(appsHome, listApps(appsHome)),
     keptDevices: () => auth().keptDeviceHashes(),
     phoneHold: (rec) => appRuntimeOf(rec).acquirePhone(),
+    // The phone's open is the owner's (a kept device): it starts the App like his Open on the Mac.
+    ownerOpen: (rec) => {
+      const next = rec.stoppedByOwner ? updateApp(appsHome, rec.projectRoot, rec.slug, { stoppedByOwner: false }) ?? rec : rec;
+      const rt = appRuntimeOf(next);
+      // Held while it comes up, so a sweep between this start and the phone's first request does not stop it.
+      rt.holdForLaunch();
+      void rt.ensureRunning();
+      return next;
+    },
     holder: (rec) => existingRuntime(rec.hash) ?? null,
     cutInvalid: (key) => listener.cutInvalid(key),
     probeHost: verifyProbe ?? ((host, budgetMs) => (probeNonce

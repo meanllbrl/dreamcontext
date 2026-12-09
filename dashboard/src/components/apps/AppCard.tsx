@@ -87,7 +87,7 @@ function when(iso: string | null | undefined): string {
 }
 
 const STATE_TONE: Record<string, string> = {
-  running: 'good', starting: 'busy', updating: 'busy', error: 'bad', stopped: 'idle',
+  running: 'good', starting: 'busy', updating: 'busy', error: 'bad', stopped: 'idle', idle: 'idle',
 };
 
 /** The icon URL the page may draw: a raster the app really has, never the placeholder letter. */
@@ -97,8 +97,13 @@ export function appIconSrc(app: Pick<AppRow, 'slug' | 'hasIcon' | 'iconPlacehold
   return app.hasIcon && !app.iconPlaceholder && (canLaunch || isMacPhoneSurface()) ? `/api/apps/${encodeURIComponent(app.slug)}/icon?vault=${encodeURIComponent(vault)}${app.iconStamp ? `&r=${app.iconStamp}` : ''}` : null;
 }
 
-function stateOf(app: AppRow): string {
-  return app.stoppedByOwner ? 'stopped' : app.state;
+/**
+ * The state a tile shows. A backend the idle sweep stopped is `idle` ("Açınca başlar"): opening it
+ * starts it, so it never reads as "Durduruldu", which is only the owner's own Stop (apps-server-off).
+ */
+export function stateOf(app: Pick<AppRow, 'state' | 'stoppedByOwner'>): string {
+  if (app.stoppedByOwner) return 'stopped';
+  return app.state === 'stopped' ? 'idle' : app.state;
 }
 
 /** One small badge per tile, the most useful first: settings missing, an update, my own copy. */
@@ -553,7 +558,7 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
         actions={canLaunch ? (
           <>
             <button type="button" className="app-card__launch pp-btn-lg" disabled={busy !== null} onClick={() => void run('launch')}>{busy === 'launch' ? t('apps.opening') : live ? t('apps.focus') : t('store.open')}</button>
-            {app.hasBackend && state !== 'stopped' && <button type="button" className="app-card__stop" disabled={busy !== null} onClick={() => void run('stop')}>{t('apps.stop')}</button>}
+            {app.hasBackend && state !== 'stopped' && state !== 'idle' && <button type="button" className="app-card__stop" disabled={busy !== null} onClick={() => void run('stop')}>{t('apps.stop')}</button>}
             {/* Share sits beside Open (K7): an own app not shared yet. A shared one says so below. */}
             {!following && !app.publish && <button type="button" className="app-card__stop" disabled={handing} onClick={() => void handToClaude('private', false, true)}>{t('share.card.share')}</button>}
             {/* Live link (tunel-paylasim): a temporary door to the app running on this Mac, not a copy. */}

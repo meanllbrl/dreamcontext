@@ -47,6 +47,8 @@ import { killPortable, win32PowerShell, win32System32 } from '../proc.js';
 export type AppState = 'stopped' | 'starting' | 'running' | 'updating' | 'error';
 
 export const WINDOW_LEASE_TTL_MS = 30_000;
+/** How often the guard probe asks before "answered nothing" fails an App (apps-server-off). */
+export const GUARD_PROBE_TRIES = 3;
 export const CALL_LEASE_TTL_MS = 5 * 60_000;
 const HEALTH_TIMEOUT_MS = 15_000;
 const DEBOUNCE_MS = 400;
@@ -761,7 +763,15 @@ export class AppRuntime {
         else return msg;
       }
     }
-    const bare = await httpGet(b.port, be.health, { host: `127.0.0.1:${b.port}` }, 2000);
+    // No answer at all is a busy Mac (a slow first request, a loaded disk), not a missing guard: it is
+    // asked again before the App is failed (apps-server-off: Ege sat in `error` for a 2 s miss). Any
+    // real answer other than 401/403 is judged at once.
+    let bare: number | null = null;
+    for (let i = 0; i < GUARD_PROBE_TRIES; i++) {
+      if (b.child.exitCode !== null) break;
+      bare = await httpGet(b.port, be.health, { host: `127.0.0.1:${b.port}` }, 2000);
+      if (bare !== null) break;
+    }
     if (bare !== 401 && bare !== 403) {
       const msg = `dcGuard missing: ${be.health} answered ${bare ?? 'nothing'} without the gateway secret (it must refuse requests without X-DC-Gateway-Secret)`;
       if (be.unguarded) this.warnings.push(msg);
