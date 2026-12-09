@@ -2153,7 +2153,7 @@ export const SUBAGENT_DISPATCH_REMINDER =
 
 /** The "Before you act" gate after its first full print in a session: still names skills (owner 2026-11-20). */
 export const CONTEXT_GATE_REMINDER =
-  '⛔ Before acting: read the matching sections, load the skill that fits this turn, recall more, check for a task.';
+  'If this work rests on a decision, rule or constraint in a recalled file, read that section; check for an existing task before opening one.';
 
 /** One project skill a turn falls in (`namedProjectSkills`), by name. A non-Claude tool has no Skill tool: it opens the file (by its folder). */
 export function skillNameLine(skill: { name: string; dir: string }, otherTool: boolean): string {
@@ -4036,21 +4036,9 @@ export function registerHookCommand(program: Command): void {
       if ((hadRecallHits || gatedSkills) && !fullBlock('gate')) {
         emitPromptBlock('gate', ['', ...skillLines, CONTEXT_GATE_REMINDER].join('\n'));
       } else if (hadRecallHits || gatedSkills) {
-        const g: string[] = ['', ...skillLines, '⛔ Before you act, get the full picture from project memory — not optional:'];
-        if (hadRecallHits) {
-          // Any non-Claude turn (`--format codex`; hookTool() names the tool) has no Read or Skill tool: its words, not Claude's.
-          g.push(hookTool() !== null
-            ? '  • READ the related knowledge/feature file(s) recalled above: the section that matches this task (each hit shows its size; a big file is not read whole) — plus anything relevant in your knowledge index. The source code will NOT show the decisions and constraints they hold.'
-            : '  • READ the related knowledge/feature file(s) recalled above (Read tool): the section that matches this task (each hit shows its size; a big file is not read whole) — plus anything relevant in your knowledge index. The source code will NOT show the decisions and constraints they hold.');
-        }
-        if (process.env.DREAMCONTEXT_SKILLS_HOOK !== '0') {
-          g.push(hookTool() !== null
-            ? "  • REVIEW the skills in your skill list (dreamcontext's own and this project's) and OPEN the SKILL.md of any that fit this task before acting — do NOT limit yourself to a pre-selected few; scan them all and decide."
-            : '  • REVIEW the skills available to you (the full list is already in your context) and INVOKE any that fit this task via the Skill tool — do NOT limit yourself to a pre-selected few; scan them all and decide.');
-        }
-        g.push('  • For depth, RECALL more: dreamcontext memory recall "<your keywords>" [--types knowledge,feature,task,memory] — try a few keyword sets and read the relevant hits in full.');
-        g.push('  • CHECK whether a task already exists for this work: dreamcontext memory recall "<keywords>" --types task (or look in _dream_context/state/). If one exists, follow it; untracked BIG work gets one task (a small fix opens none; a sub-task only for a part delivered and checked on its own, never one per step or wave).');
-        g.push('  Act only once the relevant memory is in your context — be the agent that has seen the whole picture, not one re-deriving it blind.');
+        // One line, said once (talimat-yuku C5): the "⛔ not optional" ritual drove ~1.8k tokens of
+        // brain reads per Develop turn whether or not the work rested on what it read.
+        const g: string[] = ['', ...skillLines, CONTEXT_GATE_REMINDER];
         emitPromptBlock('gate', g.join('\n'));
       }
     });

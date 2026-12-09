@@ -219,7 +219,7 @@ describe('through the built CLI (hook user-prompt-submit)', () => {
       expect(out).toContain('→ SKILL: chat-bridge (');
       expect(out).not.toContain('→ SKILL: curator');
     }
-    expect(second).toContain('⛔ Before acting: read the matching sections, load the skill that fits this turn');
+    expect(second).toContain('If this work rests on a decision, rule or constraint in a recalled file, read that section');
   });
 });
 
