@@ -3,7 +3,13 @@
  * nothing-lost.mjs: prove every rule and fact removed from an instruction file
  * still exists in a file the reader can reach.
  *
- *   node eval/instructions-slim/nothing-lost.mjs --target skill|sleep-agents|agents|briefings [--strict] [--root <dir>]
+ *   node eval/instructions-slim/nothing-lost.mjs --target skill|sleep-agents|agents|briefings|events|hook [--strict] [--root <dir>] [--render <dir>]
+ *
+ * `events` and `hook` (talimat-yuku K1) compare RENDERED text, not source: the base tree's
+ * compose-turn render frozen into the baseline as `render.<part>.txt` (scripts/prompt-load/
+ * freeze-base.mjs), against the tree under test's render (`--render`, default
+ * tmp/prompt-load/current). A sentence that left an event note may live in the Super prompt; one
+ * that left a turn's hook output may live in the session-start block or a system prompt.
  *
  * `briefings` (2026-11-12, gece-duzeltme B7) checks the chat surface briefing, the mode and Super
  * briefings, the Super orchestration guide, and every product skill's `description:` (units read
@@ -58,7 +64,19 @@ const DESCRIBED_SKILLS = [
 /** What each target compares: baseline file → home files (repo-relative). A home written
  *  `description:<path>` is that file's frontmatter description; a group with `description: true`
  *  takes its units from the baseline's description instead of its body. */
-function targetGroups(target, root) {
+function targetGroups(target, root, verified, render) {
+  if (target === 'events' || target === 'hook') {
+    const cur = (part) => relative(root, join(render, `${part}.txt`));
+    const prefix = target === 'events' ? 'render.events.' : 'render.hook.';
+    const sys = ['sys.super', 'sys.surface', 'sys.super-member', 'sys.develop', 'sys.plan', 'sys.basic'].map((n) => cur(n.replace('.', '/')));
+    return [...verified].filter((n) => n.startsWith(prefix)).sort().map((n) => {
+      const part = n.slice('render.'.length, -'.txt'.length).replace('.', '/');
+      const homes = target === 'events'
+        ? [cur(part), ...sys, 'skill/references/super-orchestration.md', cur('events/telegram-turn')]
+        : [cur(part), cur('hook/session-start'), ...sys];
+      return { baseline: n, homes };
+    });
+  }
   if (target === 'briefings') {
     return [
       { baseline: 'chat-surface.ts', homes: ['src/server/chat-surface.ts', 'skill-draw/references/chat-html.md', 'skill-draw/SKILL.md'] },
@@ -107,7 +125,7 @@ function targetGroups(target, root) {
       { baseline: 'agent-core-SKILL.md', homes: ['skill-agent-core/SKILL.md', 'src/lib/agent-guidance.ts'] },
     ];
   }
-  throw new UsageError('--target must be `skill`, `sleep-agents`, `agents` or `briefings`');
+  throw new UsageError('--target must be `skill`, `sleep-agents`, `agents`, `briefings`, `events` or `hook`');
 }
 
 /** A SKILL.md's frontmatter `description:` as one line ('' when it has none). */
@@ -121,20 +139,22 @@ function frontmatterDescription(text) {
 }
 
 function parseArgs(argv) {
-  const opts = { target: null, strict: false, root: DEFAULT_ROOT };
+  const opts = { target: null, strict: false, root: DEFAULT_ROOT, render: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--strict') opts.strict = true;
     else if (arg === '--target') opts.target = argv[++i] ?? null;
+    else if (arg === '--render') opts.render = resolve(argv[++i] ?? '');
     else if (arg === '--root') {
       const value = argv[++i];
       if (!value) throw new UsageError('--root needs a directory');
       opts.root = resolve(value);
     } else throw new UsageError(`Unknown argument: ${arg}`);
   }
-  if (!['skill', 'sleep-agents', 'agents', 'briefings'].includes(opts.target)) {
-    throw new UsageError('--target must be `skill`, `sleep-agents`, `agents` or `briefings`');
+  if (!['skill', 'sleep-agents', 'agents', 'briefings', 'events', 'hook'].includes(opts.target)) {
+    throw new UsageError('--target must be `skill`, `sleep-agents`, `agents`, `briefings`, `events` or `hook`');
   }
+  opts.render ??= join(opts.root, 'tmp', 'prompt-load', 'current');
   return opts;
 }
 
@@ -259,7 +279,7 @@ function run(opts) {
   const results = [];
   const skippedHomes = new Set();
 
-  for (const group of targetGroups(opts.target, opts.root)) {
+  for (const group of targetGroups(opts.target, opts.root, verified, opts.render)) {
     const baseText = readBaseline(opts.root, verified, group.baseline);
     const units = extractUnits(group.description ? frontmatterDescription(baseText) : baseText, group.baseline);
     const homes = [];
