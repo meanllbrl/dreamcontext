@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
-import { ensureDir, isProblem, readAsset, resolveAssetHome, type AssetHome } from './asset.js';
+import { ensureDir, isProblem, patchStudio, readAsset, resolveAssetHome, type AssetHome } from './asset.js';
 import { commitVersion, failVersion, reserveVersion } from './versions.js';
 import { indexVersion } from './index.js';
 
@@ -187,6 +187,8 @@ export async function runRenderWorker(contextRoot: string, slug: string, n: numb
   } catch (e) {
     return fail((e as Error).message);
   }
+  // The new render is what he sees next: a pinned older current gives way to it (as an import does).
+  if (row.asset.current) { try { await patchStudio(contextRoot, slug, { current: null }); } catch { /* the viewer still falls back to a stale pin by name */ } }
   // The render is saved: an index failure leaves it a good version (found later by its name), never "failed".
   try { indexVersion(contextRoot, { slug, title: row.name, asset: row.asset, home, version: v, captionAllowed: deps.captionAllowed ?? false }); } catch { /* searchable by name and tags; the next version indexes again */ }
   clearJob(home);

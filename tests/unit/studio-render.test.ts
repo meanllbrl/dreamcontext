@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createAssetBoard, readAsset, resolveAssetHome, type AssetHome, type StudioAsset } from '../../src/lib/studio/asset.js';
+import { createAssetBoard, patchStudio, readAsset, resolveAssetHome, type AssetHome, type StudioAsset } from '../../src/lib/studio/asset.js';
 import { jobFile, partFile, readJob, renderArgv, RenderError, runRenderWorker, startRender } from '../../src/lib/studio/render.js';
 import { listVersions, versionRecords } from '../../src/lib/studio/versions.js';
 import { assetState } from '../../src/lib/studio/state.js';
@@ -62,6 +62,13 @@ describe('render (C5, S2)', () => {
     expect(listVersions(home).map((v) => v.name)).toEqual(['r1.mp4']);
     expect(listRecords(w.root).some((r) => r.asset?.slug === slug && r.asset.version === 1)).toBe(true);
     expect(readJob(home)).toBeNull();
+  });
+  it('a finished render replaces a pinned older current', async () => {
+    const src = w.mp4('render.mp4', 2);
+    await patchStudio(w.root, slug, { current: 1 });
+    const job = await startRender(w.root, slug, 'preview', 'agent', { spawnWorker: () => process.pid });
+    await runRenderWorker(w.root, slug, job.n, 'preview', { run: async (_c, args) => { copyFileSync(src, args[5]!); return { code: 0, tail: '' }; } });
+    expect(readAsset(w.root, slug)!.asset).not.toHaveProperty('current');
   });
   it('a failed render skips its number and leaves no part file', async () => {
     const job = await startRender(w.root, slug, 'preview', 'agent', { spawnWorker: () => process.pid });
