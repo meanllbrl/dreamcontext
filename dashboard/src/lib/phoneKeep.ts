@@ -64,8 +64,13 @@ function readAll(d: IDBDatabase): Promise<void> {
   });
 }
 
+/** Writes made while the store was still opening (the first render does not wait past
+ *  `HYDRATE_WAIT_MS`): saved once it opens, so a reload soon after still finds them. */
+const early = new Map<string, Entry | null>();
+let opening = false;
+
 function write(k: string, e: Entry | null): void {
-  if (!db) return;
+  if (!db) { if (opening) early.set(k, e); return; }
   try {
     const s = db.transaction(STORE, 'readwrite').objectStore(STORE);
     if (e) s.put(e, k); else s.delete(k);
@@ -91,7 +96,17 @@ let hydrating: Promise<void> | null = null;
 export function hydratePhoneKeep(): Promise<void> {
   if (hydrating) return hydrating;
   if (typeof indexedDB === 'undefined' || !isPhoneSurface()) { hydrating = Promise.resolve(); return hydrating; }
-  const work = open().then(async (d) => { if (!d) return; db = d; await readAll(d); trim(); });
+  opening = true;
+  const work = open().then(async (d) => {
+    if (d) {
+      await readAll(d);
+      db = d;
+      for (const [k, e] of early) write(k, e);
+      trim();
+    }
+    opening = false;
+    early.clear();
+  });
   hydrating = Promise.race([work, new Promise<void>((r) => setTimeout(r, HYDRATE_WAIT_MS))]).catch(() => undefined);
   return hydrating;
 }
@@ -111,4 +126,4 @@ export const phoneKeepStore: StorageLike = {
 };
 
 /** Tests only: forget everything kept (memory; the database is left to the test's fake). */
-export function resetPhoneKeepForTests(): void { memory.clear(); size = 0; clock = 0; db = null; hydrating = null; }
+export function resetPhoneKeepForTests(): void { memory.clear(); early.clear(); size = 0; clock = 0; db = null; hydrating = null; opening = false; }

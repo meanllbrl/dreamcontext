@@ -82,16 +82,18 @@ export function readKeptSuperTranscript(vault: string, claudeId: string, s: Stor
  *  phone opens what it saw before at once and the server's answer replaces it. */
 const chatTranscriptKey = (vault: string, claudeId: string) => `chat-transcript:${vault}:${claudeId}`;
 
-export function keepChatTranscript(vault: string, claudeId: string, items: readonly HistoryEntry[], s: StorageLike | null = store()): void {
+export function keepChatTranscript(vault: string, claudeId: string, items: readonly HistoryEntry[], opts: { appChat?: boolean } = {}, s: StorageLike | null = store()): void {
   if (!vault || !claudeId || !items.length) return;
-  keep(chatTranscriptKey(vault, claudeId), transcriptTail(items), s);
+  keep(chatTranscriptKey(vault, claudeId), { appChat: !!opts.appChat, items: transcriptTail(items) }, s);
 }
 
-export function readKeptChatTranscript(vault: string, claudeId: string, s: StorageLike | null = store()): HistoryEntry[] | null {
+/** The kept tail and whether its chat is an app chat (untrusted model text: drawn under the
+ *  app-chat rule from the first frame, never ahead of it). */
+export function readKeptChatTranscript(vault: string, claudeId: string, s: StorageLike | null = store()): { items: HistoryEntry[]; appChat: boolean } | null {
   if (!vault || !claudeId) return null;
-  const raw = readKept<unknown>(chatTranscriptKey(vault, claudeId), s);
-  if (!Array.isArray(raw) || !raw.length) return null;
-  return raw.filter((e): e is HistoryEntry => !!e && typeof e === 'object');
+  const raw = readKept<{ appChat?: unknown; items?: unknown }>(chatTranscriptKey(vault, claudeId), s);
+  if (!raw || !Array.isArray(raw.items) || !raw.items.length) return null;
+  return { items: raw.items.filter((e): e is HistoryEntry => !!e && typeof e === 'object'), appChat: raw.appChat === true };
 }
 
 /**

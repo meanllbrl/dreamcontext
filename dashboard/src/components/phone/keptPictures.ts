@@ -4,10 +4,15 @@
  * Mac or a cut link can fail one picture fetch, or send a list without the picture's stamp:
  * either used to drop the row to the bare gem (owner 2026-12-09, IMG_2816 vs IMG_2818). A
  * picture that loaded once is drawn small into a data URL here, so the avatar shows it at
- * once and only swaps it when a fresher one loads.
+ * once and only swaps it when a fresher one loads. Kept in the phone's bounded store
+ * (lib/phoneKeep.ts: IndexedDB on the phone, never localStorage's shared quota).
  */
 
+import { phoneKeepStore } from '../../lib/phoneKeep';
+
 const PREFIX = 'dc.phone.pic.';
+/** Pictures already kept by this page, by key and URL: a list remount never encodes them again. */
+const keptThisPage = new Map<string, string>();
 /** Drawn at this many px a side: the largest avatar is 56 css px, 2x on a phone. */
 const SIDE = 112;
 
@@ -20,13 +25,14 @@ export function memberPictureKey(vault: string | null | undefined, slug: string 
 }
 
 export function keptPicture(key: string | null | undefined): string | null {
-  if (!key || typeof localStorage === 'undefined') return null;
-  try { return localStorage.getItem(PREFIX + key); } catch { return null; }
+  if (!key) return null;
+  return phoneKeepStore.getItem(PREFIX + key);
 }
 
-/** Keeps a picture that just loaded. A canvas the image taints, or a full store, keeps nothing. */
+/** Keeps a picture that just loaded, once per URL per page. A canvas the image taints keeps nothing. */
 export function keepPicture(key: string | null | undefined, img: HTMLImageElement): void {
   if (!key || typeof document === 'undefined' || !img.naturalWidth || !img.naturalHeight) return;
+  if (keptThisPage.get(key) === img.src) return;
   try {
     const canvas = document.createElement('canvas');
     canvas.width = SIDE;
@@ -39,7 +45,8 @@ export function keepPicture(key: string | null | undefined, img: HTMLImageElemen
     const h = img.naturalHeight * scale;
     ctx.drawImage(img, (SIDE - w) / 2, (SIDE - h) / 2, w, h);
     const url = canvas.toDataURL('image/png');
-    if (url.length > 8 && localStorage.getItem(PREFIX + key) !== url) localStorage.setItem(PREFIX + key, url);
+    if (url.length > 8 && phoneKeepStore.getItem(PREFIX + key) !== url) phoneKeepStore.setItem(PREFIX + key, url);
+    keptThisPage.set(key, img.src);
   } catch {
     // A tainted canvas or a full store: the live picture still shows, nothing is kept.
   }

@@ -396,8 +396,9 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   // (a mouse, a tablet held sideways) is untouched.
   const phoneLayout = usePhoneLayout();
   const glass = deviceShell && phoneLayout !== 'desktop';
-  const glassRef = useRef(glass);
-  glassRef.current = glass;
+  /** The phone's home floats over the chat (an upright tablet docks it beside the chat instead). */
+  const floatingHomeRef = useRef(false);
+  floatingHomeRef.current = glass && phoneLayout === 'phone';
   const homeDocked = glass && phoneLayout === 'tablet-portrait';
   const newShellRef = useRef(newShell);
   // The new shell's one switch wrapper (navigation B), set once it is built below.
@@ -1542,7 +1543,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const threadsShownRef = useRef(false);
   threadsShownRef.current = threadsShown;
   const [threadsNonce, setThreadsNonce] = useState(0);
-  /** Threads was opened from the phone's home (its tab bar): leaving it shows the home again. */
+  /** Threads was opened from the phone's floating home (its tab bar): leaving it shows the home again. */
   const threadsFromHomeRef = useRef(false);
   const openGlobalTeam = useCallback(() => {
     setFloatingOpen(false);
@@ -1552,7 +1553,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, []);
   const leaveGlobalTeam = useCallback(() => setGlobalShown(false), []);
   const openThreads = useCallback(() => {
-    threadsFromHomeRef.current = glassRef.current;
+    threadsFromHomeRef.current = floatingHomeRef.current;
     setFloatingOpen(false);
     setGlobalShown(false);
     setThreadsNonce((n) => n + 1);

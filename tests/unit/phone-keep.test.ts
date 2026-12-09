@@ -41,9 +41,14 @@ describe('any chat keeps its tail by its conversation id', () => {
 
   it('a Mac chat or a sub-agent reads back its own tail, never another conversation\'s', () => {
     keepChatTranscript('A', 'c1', [entry(1), entry(2)]);
-    expect(readKeptChatTranscript('A', 'c1')).toEqual([entry(1), entry(2)]);
+    expect(readKeptChatTranscript('A', 'c1')).toEqual({ items: [entry(1), entry(2)], appChat: false });
     expect(readKeptChatTranscript('A', 'c2')).toBeNull();
     expect(readKeptChatTranscript('B', 'c1')).toBeNull();
+  });
+
+  it('an app chat\'s copy says so, so it is drawn under the app-chat rule from its first frame', () => {
+    keepChatTranscript('A', 'app1', [entry(1)], { appChat: true });
+    expect(readKeptChatTranscript('A', 'app1')?.appChat).toBe(true);
   });
 
   it('nothing seen = nothing kept, so the open reads the server as before', () => {

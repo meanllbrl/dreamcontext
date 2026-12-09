@@ -8021,7 +8021,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   let body: React.ReactNode;
   if (capsError && !caps) {
     body = <Centered>
-      <p style={subStyle} role="status" data-testid="agent-reconnecting">{t('agent.reconnecting')}</p>
+      <p style={subStyle} role="status" data-testid="agent-reconnecting">{t(isMacPhoneSurface() ? 'agent.reconnecting' : 'agent.reconnectingLocal')}</p>
     </Centered>;
   } else if (windowed && arriving && !panesLive) {
     // A drawer click landing before the project knows its chats (masaustu-proje-hiz-2): the

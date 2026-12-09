@@ -3633,6 +3633,9 @@ export function ChatPane({
             {showsHistory && (
               <>
                 {historyNodes}
+                {/* The kept copy is on screen and the Mac has not answered: said in one line, the
+                    read is tried again on its own (chatSession seedHistory). */}
+                {conv.historyKept && <div className="chat-feed-note" role="status" data-history-kept>{t('chat.history.kept')}</div>}
                 {(!feed || interleave) && !quietResume && <div className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>}
               </>
             )}

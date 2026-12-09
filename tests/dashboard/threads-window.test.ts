@@ -538,7 +538,9 @@ describe('the phone (criterion 16)', () => {
 
   it('leaving Threads opened from the phone home shows the home again, never the chat under it', () => {
     const chrome = src('components/layout/WindowChrome.tsx');
-    expect(chrome).toMatch(/const openThreads = useCallback\(\(\) => \{\n\s+threadsFromHomeRef\.current = glassRef\.current;/);
+    // Only the phone's floating home: an upright tablet's home is docked beside the chat already.
+    expect(chrome).toMatch(/floatingHomeRef\.current = glass && phoneLayout === 'phone';/);
+    expect(chrome).toMatch(/const openThreads = useCallback\(\(\) => \{\n\s+threadsFromHomeRef\.current = floatingHomeRef\.current;/);
     expect(chrome).toMatch(/const leaveThreads = useCallback\(\(\) => \{\n\s+setThreadsShownState\(false\);\n\s+if \(threadsFromHomeRef\.current\) setFloatingOpen\(true\);/);
   });
 });
