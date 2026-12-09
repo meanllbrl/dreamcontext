@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { useApi } from '../../../context/VaultContext';
+import { useApi, useVaultId } from '../../../context/VaultContext';
+import { keepChatTranscript, readKeptChatTranscript } from './superKept';
 import { useAgentModelConfig } from '../../../hooks/useAgentCapabilities';
 import { FALLBACK_MODEL_CONFIG } from '../../../lib/agentComposer';
 import { ChatPaneHost, type ChatSurfaceActions } from '../ChatPaneHost';
@@ -24,6 +25,7 @@ const LIVE_REFRESH_MS = 4_000;
 /** A child's saved transcript, re-read while it runs. One query, whoever reads it. */
 export function useChildHistory(claudeId: string, live: boolean, enabled = true) {
   const api = useApi();
+  const { vault } = useVaultId();
   // The rev the held items came from, kept WITH them: a poll that names it gets `unchanged` and the
   // same array back, so the pane does not load again (plan canli-veri-katmani C12).
   const held = useRef<{ id: string; rev: string | null; items: HistoryEntry[] } | null>(null);
@@ -31,11 +33,28 @@ export function useChildHistory(claudeId: string, live: boolean, enabled = true)
     queryKey: ['super-child-transcript', claudeId],
     queryFn: async () => {
       const mine = held.current?.id === claudeId ? held.current : null;
-      const r = await api.get<HistoryWire<HistoryEntry>>(withSince(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}`, mine?.rev ?? null));
+      const r = await api.get<HistoryWire<HistoryEntry> & { appChat?: boolean }>(withSince(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}`, mine?.rev ?? null));
       const next = foldHistory(mine, r);
       held.current = { id: claudeId, ...next };
+      // An app chat's words are never kept: this pane has no app-chat rule to draw them under.
+      if (vault && !r?.appChat && next.items !== mine?.items) keepChatTranscript(vault, claudeId, next.items);
       return next.items;
     },
+    // What this window (on the phone: this phone, across reloads) saw last draws at once; the
+    // read above replaces it (owner 2026-12-09: a sub-agent's history opens in under 1 s).
+    initialData: () => {
+      const kept = vault ? readKeptChatTranscript(vault, claudeId) : null;
+      return kept && !kept.appChat ? kept.items : undefined;
+    },
+    initialDataUpdatedAt: 0,
+    // A failed read is asked again on its own, slower each time, never given up: the kept copy
+    // (or the loading line) stays meanwhile and says so. A refusal (4xx) is an answer: it shows
+    // the failed line with its retry, never "loading" forever.
+    retry: (_n: number, err: unknown) => {
+      const status = (err as { status?: unknown })?.status;
+      return !(typeof status === 'number' && status >= 400 && status < 500);
+    },
+    retryDelay: (n: number) => Math.min(30_000, 1000 * 2 ** n),
     enabled,
     staleTime: live ? 0 : 15_000,
     refetchInterval: live ? () => pollMs(LIVE_REFRESH_MS) : false,
@@ -107,6 +126,8 @@ export function ChildTranscript({ claudeId, live = false, foot, prepare, parked 
   // is read the pane stays hidden behind a loading line, and an empty one says so (super-team.mjs T4).
   const { t } = useI18n();
   const loaded = !!data;
+  // The kept copy is on screen and the Mac has not answered it yet (its reads keep failing).
+  const keptOnly = !kept && loaded && history.dataUpdatedAt === 0 && history.failureCount > 0;
   const shown = prepare && data ? prepare(data) : data;
   const empty = loaded && (shown?.length ?? 0) === 0;
   return (
@@ -118,6 +139,7 @@ export function ChildTranscript({ claudeId, live = false, foot, prepare, parked 
         </div>
       )}
       {empty && <div className="run-view-note" data-transcript-empty>{t('aiteam.run.noSteps')}</div>}
+      {keptOnly && <div className="run-view-note" role="status" data-transcript-kept>{t('chat.history.kept')}</div>}
       <div ref={hostRef} style={loaded && !empty ? { display: 'contents' } : { display: 'none' }}>
         {createPortal(pane, session.container)}
       </div>

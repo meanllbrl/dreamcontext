@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { exec } from 'node:child_process';
 import { Router, type RouteHandler } from './router.js';
 import { refreshAll, type CatalogTool } from '../lib/model-catalog.js';
+import { timePhoneRequest } from '../lib/phone-request-log.js';
 import { handleCors, isCrossSiteWrite, isOwnerCardWrite, refuseForeignFrame, sendError, macPhoneGate, macUpgradeRefusal, rejectMacUpgrade } from './middleware.js';
 import { handleProjectLogo } from './routes/project-logo.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
@@ -1735,7 +1736,8 @@ export async function startPhoneListener(opts: { port?: number } = {}): Promise<
   const main = mainServer;
   const sockets = new Set<Duplex>();
   const server = createServer(makeRequestHandler({
-    gate: (req, res) => macPhoneGate(req, res, (m, p) => main.router.match(m, p)),
+    // Every phone request is timed into ~/.dreamcontext/logs/phone-requests.log (phone-request-log.ts).
+    gate: (req, res) => { timePhoneRequest(req, res); return macPhoneGate(req, res, (m, p) => main.router.match(m, p)); },
     router: main.router,
     dashboardDir: main.dashboardDir,
     contextRoot: main.contextRoot,

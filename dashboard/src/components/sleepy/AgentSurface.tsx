@@ -148,6 +148,7 @@ import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
 import { memberPhotoStampOf, memberPictureUrl, superPictureUrl } from '../phone/phonePictures';
+import { memberPictureKey, superPictureKey } from '../phone/keptPictures';
 import { openChatFind, openChatInfo, openSuperDoor, useSuperDoor, PHONE_CHAT_STATE, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PhoneSuperDoorButton } from '../phone/PhoneSuperDoors';
 import { markClosed } from './phoneClosed';
@@ -1471,7 +1472,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     }
     catch { capsLiveRef.current = true; setCapsError(true); return null; }
   }, []);
-  useEffect(() => { void refreshCaps(); }, [refreshCaps]);
+  // A failed read is asked again on its own, slower each time, never given up (owner
+  // 2026-12-09: a starved Mac or a reaped tunnel ended in a bare "Agent unavailable" after a
+  // long wait). While a kept copy is drawn the failure shows nothing: the chats stay usable.
+  useEffect(() => {
+    let stopped = false;
+    let timer: number | undefined;
+    const go = (attempt: number) => {
+      void refreshCaps().then((c) => {
+        if (stopped || c) return;
+        timer = window.setTimeout(() => go(attempt + 1), Math.min(30_000, 2000 * 2 ** attempt));
+      });
+    };
+    go(0);
+    return () => { stopped = true; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [refreshCaps]);
 
   // The SLOW, universal half of account-change detection. `caps` above is fetched once at
   // mount, so it can never notice a switch; this is the app-wide 30s query (already mounted
@@ -1533,7 +1548,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // (useCoveredPageHold.ts) is told at once that no Chat comes.
   useEffect(() => {
     if (!isActive) return;
-    if (capsError) { markChatRestoreDone(false); return; }
+    if (capsError && !caps) { markChatRestoreDone(false); return; }
     if (caps === null || !settingsReady) return;
     if (!(caps.embeddedTerminal || (caps.claudeCli && agentSettings.chatView))) markChatRestoreDone(false);
   }, [isActive, caps, capsError, settingsReady, agentSettings.chatView]);
@@ -7688,7 +7703,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // one const so the header and the body branch below can never disagree about it.
   // The Super's kept conversation, held until the server confirms its record (`heldSession`),
   // counts as started: the stage it stands on draws before any chat of this window exists.
-  const panesLive = !capsError && !!caps && caps.desktop && (started || !!heldSession)
+  const panesLive = !!caps && caps.desktop && (started || !!heldSession)
     && (caps.embeddedTerminal || (caps.claudeCli && agentSettings.chatView));
   // The Super Agent's ONE button (owner decision 9), a tab pinned at the START of the chat tabs
   // (owner pick 2026-10-29): hand over every open chat, or take it back. Chat screen only (the
@@ -7924,6 +7939,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     picture: mobileMemberSlug && vault
       ? memberPictureUrl(vault, mobileMemberSlug, memberPhotoStampOf(windowChrome.deviceChats, vault, mobileMemberSlug))
       : phoneSuperChat ? superPictureUrl(windowChrome.deviceChats, vault) : null,
+    keep: mobileMemberSlug ? memberPictureKey(vault, mobileMemberSlug) : phoneSuperChat ? superPictureKey(vault) : null,
     title: mobileMemberSlug ? mobileMemberName : (phoneSuperChat ? t('phone.row.super') : (mobileActive?.title ?? t('nav.chat'))),
   };
   const phoneBackCount = phoneLayout === 'phone' ? deviceWaitingCount(windowChrome.deviceChats, vault ? { vault, chatId: mobileActive?.id } : null) : 0;
@@ -8003,10 +8019,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     ),
   } : undefined;
   let body: React.ReactNode;
-  if (capsError) {
+  if (capsError && !caps) {
     body = <Centered>
-      <h2 style={titleStyle}>Agent unavailable</h2>
-      <p style={subStyle}>Couldn't reach the agent service. Try reloading the app.</p>
+      <p style={subStyle} role="status" data-testid="agent-reconnecting">{t(isMacPhoneSurface() ? 'agent.reconnecting' : 'agent.reconnectingLocal')}</p>
     </Centered>;
   } else if (windowed && arriving && !panesLive) {
     // A drawer click landing before the project knows its chats (masaustu-proje-hiz-2): the
@@ -8370,7 +8385,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           {isMobile && phoneLayout !== 'desktop' && (
             <PhoneNavHeader
               back={phoneLayout === 'phone' ? { count: phoneBackCount, onBack: () => window.history.back() } : null}
-              avatar={<PhoneAvatar kind={phoneIdentity.avatar} initial={phoneIdentity.initial} src={phoneIdentity.picture} size={32} />}
+              avatar={<PhoneAvatar kind={phoneIdentity.avatar} initial={phoneIdentity.initial} src={phoneIdentity.picture} keep={phoneIdentity.keep} size={32} />}
               title={phoneIdentity.title}
               sub={phoneHeadState === 'working' ? t('phone.row.working') : phoneHeadState === 'asking' ? t('phone.row.asking') : (vault ?? '')}
               state={phoneHeadState}

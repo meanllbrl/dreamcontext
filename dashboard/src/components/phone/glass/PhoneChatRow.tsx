@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { keepPicture, keptPicture } from '../keptPictures';
 
 /** The dreamcontext gem. */
 const Gem = () => <svg viewBox="0 0 24 24"><path d="M5 12.2 9.6 5.7a1.6 1.6 0 0 1 2.1-.45l8 4.7a2.2 2.2 0 0 1 0 3.8l-8 4.7a1.6 1.6 0 0 1-2.1-.45z" /></svg>;
@@ -6,17 +7,42 @@ const Gem = () => <svg viewBox="0 0 24 24"><path d="M5 12.2 9.6 5.7a1.6 1.6 0 0 
 /** The phone's avatar (pwa-01 `avatar`, Mac agent-av). With a picture (`src`): the Super = its
  *  project's logo with a small gem badge, an AI Team member = its profile photo. Without one (or
  *  when it fails to load): the Super = the gem on a soft violet disc, a member = its initial on a
- *  neutral disc. A plain chat = a mono # disc. */
-export function PhoneAvatar({ kind, initial = '', size = 56, src = null }: { kind: 'super' | 'member' | 'chat'; initial?: string; size?: number; src?: string | null }) {
-  // By URL, so a replaced picture gets its own try and a failed one stays on the fallback.
+ *  neutral disc. A plain chat = a mono # disc. `keep` names the identity (keptPictures.ts): the
+ *  last good picture is drawn at once, across reloads, and stays when a fetch fails or the list
+ *  arrives without a stamp; a failed fetch is tried again on its own. */
+export function PhoneAvatar({ kind, initial = '', size = 56, src = null, keep = null }: { kind: 'super' | 'member' | 'chat'; initial?: string; size?: number; src?: string | null; keep?: string | null }) {
+  // By URL, so a replaced picture gets its own try.
   const [loaded, setLoaded] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [kept, setKept] = useState<string | null>(() => (kind === 'chat' ? null : keptPicture(keep)));
+  const tries = useRef(0);
+  useEffect(() => { setKept(kind === 'chat' ? null : keptPicture(keep)); }, [kind, keep]);
+  // A failed fetch (a starved Mac, a cut link) is tried again, slower each time, never given up.
+  useEffect(() => {
+    if (!failed) return undefined;
+    const wait = Math.min(60_000, 3000 * 2 ** tries.current);
+    tries.current += 1;
+    const timer = window.setTimeout(() => setFailed(null), wait);
+    return () => window.clearTimeout(timer);
+  }, [failed]);
   const picture = kind !== 'chat' && src && failed !== src ? src : null;
-  const shown = picture !== null && loaded === picture;
+  const live = picture !== null && loaded === picture;
+  const shownSrc = live ? picture : kind !== 'chat' ? kept : null;
+  const shown = shownSrc !== null;
   return (
     <span className={`pg-avatar pg-avatar--${kind}${shown ? ' pg-avatar--picture' : ''}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.375) }} aria-hidden="true">
       {shown ? null : kind === 'super' ? <Gem /> : <b>{kind === 'chat' ? '#' : (initial.trim().slice(0, 1).toUpperCase() || '#')}</b>}
-      {picture ? <img className="pg-avatar-img" src={picture} alt="" style={shown ? undefined : { opacity: 0 }} onLoad={() => setLoaded(picture)} onError={() => setFailed(picture)} /> : null}
+      {!live && shownSrc ? <img className="pg-avatar-img" src={shownSrc} alt="" data-testid="pg-avatar-kept" /> : null}
+      {picture ? (
+        <img
+          className="pg-avatar-img"
+          src={picture}
+          alt=""
+          style={live ? undefined : { opacity: 0 }}
+          onLoad={(e) => { tries.current = 0; setLoaded(picture); keepPicture(keep, e.currentTarget); }}
+          onError={() => setFailed(picture)}
+        />
+      ) : null}
       {shown && kind === 'super' ? <span className="pg-avatar-badge" data-testid="pg-avatar-badge"><Gem /></span> : null}
     </span>
   );

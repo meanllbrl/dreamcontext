@@ -85,7 +85,7 @@ import { readShownSurface } from '../../lib/projectSwitchPage';
 import { PAGE_LABEL_KEY } from '../../lib/pageLabels';
 import { DEVICE_HIDDEN_PAGES } from './newshell/railModel';
 import type { Page } from './Sidebar';
-import { prefetchSupers } from '../sleepy/super/superKept';
+import { prefetchMemberTails, prefetchSupers } from '../sleepy/super/superKept';
 import './newshell/NewShell.css';
 import './ProjectTabs.css';
 import './Header.css';
@@ -396,6 +396,9 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   // (a mouse, a tablet held sideways) is untouched.
   const phoneLayout = usePhoneLayout();
   const glass = deviceShell && phoneLayout !== 'desktop';
+  /** The phone's home floats over the chat (an upright tablet docks it beside the chat instead). */
+  const floatingHomeRef = useRef(false);
+  floatingHomeRef.current = glass && phoneLayout === 'phone';
   const homeDocked = glass && phoneLayout === 'tablet-portrait';
   const newShellRef = useRef(newShell);
   // The new shell's one switch wrapper (navigation B), set once it is built below.
@@ -1508,6 +1511,15 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     const timer = window.setTimeout(() => { void prefetchSupers(prefetchKey.split('\n')); }, SUPER_PREFETCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [prefetchKey]);
+  // The phone: each AI Team member's conversation tail is read into the kept store as soon as
+  // the home lists it, so a first tap on a member draws its lines at once (superKept.ts).
+  const memberTailKey = deviceShell
+    ? (deviceChats.members ?? []).flatMap((e) => e.members.map((m) => (m.session ? `${e.vault}\t${m.session}` : ''))).filter(Boolean).join('\n')
+    : '';
+  useEffect(() => {
+    if (!memberTailKey) return;
+    void prefetchMemberTails(memberTailKey.split('\n').map((l) => { const [vault, session] = l.split('\t'); return { vault, members: [{ session }] }; }));
+  }, [memberTailKey]);
   /** The projects and boards modes' rows: every project folded, the active one too (C3). */
   const navRows = useMemo(() => {
     if (!navMode) return [];
@@ -1540,6 +1552,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const threadsShownRef = useRef(false);
   threadsShownRef.current = threadsShown;
   const [threadsNonce, setThreadsNonce] = useState(0);
+  /** Threads was opened from the phone's floating home (its tab bar): leaving it shows the home again. */
+  const threadsFromHomeRef = useRef(false);
   const openGlobalTeam = useCallback(() => {
     setFloatingOpen(false);
     setThreadsShownState(false);
@@ -1548,12 +1562,20 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, []);
   const leaveGlobalTeam = useCallback(() => setGlobalShown(false), []);
   const openThreads = useCallback(() => {
+    threadsFromHomeRef.current = floatingHomeRef.current;
     setFloatingOpen(false);
     setGlobalShown(false);
     setThreadsNonce((n) => n + 1);
     setThreadsShownState(true);
   }, []);
-  const leaveThreads = useCallback(() => setThreadsShownState(false), []);
+  // On the phone Threads is a door of the home's tab bar, so leaving it goes back to the home,
+  // on the tab it was on (PhoneHome keeps its tab), never to the chat that sat under the home
+  // (owner 2026-12-09: "olmadığım chat sayfasına geri atıyor beni").
+  const leaveThreads = useCallback(() => {
+    setThreadsShownState(false);
+    if (threadsFromHomeRef.current) setFloatingOpen(true);
+    threadsFromHomeRef.current = false;
+  }, []);
   /** "Üyeleri yönet" for a project not on screen: queued per project (like a drawer intent) and
    *  taken by that project's instance once it is mounted and active, never by a timer. */
   const [pendingManage, setPendingManage] = useState<Record<string, ManageMembersDetail & { nonce: number }>>({});

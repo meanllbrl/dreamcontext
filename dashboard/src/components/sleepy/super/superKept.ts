@@ -23,6 +23,7 @@ import { keep, readKept } from '../../../lib/keptAnswer';
 import { keepRoot, readKeptRoot } from '../../../context/ProjectContext';
 import type { HistoryEntry } from '../chatSession';
 import { readSuperStateView, type SuperStateView } from '../../../lib/superTypes';
+import { phoneKeepStore, resetPhoneKeepForTests } from '../../../lib/phoneKeep';
 
 const recordKey = (vault: string) => `super-record:${vault}`;
 /** ONE transcript per project and Super (main, or a member's): a new conversation of the same
@@ -33,13 +34,9 @@ const transcriptKey = (vault: string, superSlot: string) => `super-transcript:${
 export const KEPT_TRANSCRIPT_BYTES = 60_000;
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
-/** This window's memory: one entry per project record and per project Super transcript. */
-const windowMemory = new Map<string, string>();
-const memoryStore: StorageLike = {
-  getItem: (k) => windowMemory.get(k) ?? null,
-  setItem: (k, v) => { windowMemory.set(k, v); },
-};
-const store = (): StorageLike => memoryStore;
+/** This window's memory (lib/phoneKeep.ts): on the phone it outlives a reload (a fixed origin,
+ *  IndexedDB read back before the first render); on the desktop it dies with the window. */
+const store = (): StorageLike => phoneKeepStore;
 /** The project root stays in localStorage (ProjectContext): one short string per project. */
 const rootStore = (): StorageLike | null => {
   try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
@@ -79,6 +76,24 @@ export function readKeptSuperTranscript(vault: string, claudeId: string, s: Stor
   const raw = readKept<{ claudeId?: unknown; items?: unknown }>(transcriptKey(vault, superSlot), s);
   if (!raw || raw.claudeId !== claudeId || !Array.isArray(raw.items) || !raw.items.length) return null;
   return raw.items.filter((e): e is HistoryEntry => !!e && typeof e === 'object');
+}
+
+/** Any other chat (a Mac chat, a sub-agent's): its own tail, by its conversation id, so the
+ *  phone opens what it saw before at once and the server's answer replaces it. */
+const chatTranscriptKey = (vault: string, claudeId: string) => `chat-transcript:${vault}:${claudeId}`;
+
+export function keepChatTranscript(vault: string, claudeId: string, items: readonly HistoryEntry[], opts: { appChat?: boolean } = {}, s: StorageLike | null = store()): void {
+  if (!vault || !claudeId || !items.length) return;
+  keep(chatTranscriptKey(vault, claudeId), { appChat: !!opts.appChat, items: transcriptTail(items) }, s);
+}
+
+/** The kept tail and whether its chat is an app chat (untrusted model text: drawn under the
+ *  app-chat rule from the first frame, never ahead of it). */
+export function readKeptChatTranscript(vault: string, claudeId: string, s: StorageLike | null = store()): { items: HistoryEntry[]; appChat: boolean } | null {
+  if (!vault || !claudeId) return null;
+  const raw = readKept<{ appChat?: unknown; items?: unknown }>(chatTranscriptKey(vault, claudeId), s);
+  if (!raw || !Array.isArray(raw.items) || !raw.items.length) return null;
+  return { items: raw.items.filter((e): e is HistoryEntry => !!e && typeof e === 'object'), appChat: raw.appChat === true };
 }
 
 /**
@@ -164,5 +179,38 @@ async function keepSuperAhead(vault: string, api: Pick<ApiClient, 'get'>, s: Sto
   } catch { /* nothing kept: the click reads the server */ }
 }
 
+/** Member conversations already read (or being read) by this window: once each. */
+const prefetchedChats = new Set<string>();
+
+/**
+ * The phone's AI Team rows (`live-chats` `members`): each member's conversation tail is read
+ * into the kept store as soon as the home lists it, one at a time, so the first tap on a member
+ * draws its lines at once instead of waiting on the Mac (seedHistory reads the kept copy by the
+ * conversation id). A tail kept already, or a read that fails, is skipped: the tap reads the
+ * server, as before.
+ */
+export async function prefetchMemberTails(
+  entries: ReadonlyArray<{ vault: string; members: ReadonlyArray<{ session?: string | null }> }>,
+  s: StorageLike | null = store(),
+  makeApi: (vault: string) => Pick<ApiClient, 'get'> = (v) => new ApiClient(v),
+): Promise<void> {
+  for (const { vault, members } of entries) {
+    if (!vault) continue;
+    let api: Pick<ApiClient, 'get'> | null = null;
+    for (const m of members) {
+      const sid = typeof m.session === 'string' ? m.session : '';
+      const key = `${vault}\n${sid}`;
+      if (!sid || prefetchedChats.has(key)) continue;
+      prefetchedChats.add(key);
+      if (readKeptChatTranscript(vault, sid, s)) continue;
+      api ??= makeApi(vault);
+      try {
+        const r = await api.get<{ items?: unknown; appChat?: unknown }>(`/agent/chat-history?claudeId=${encodeURIComponent(sid)}`);
+        if (Array.isArray(r?.items)) keepChatTranscript(vault, sid, r.items as HistoryEntry[], { appChat: r.appChat === true }, s);
+      } catch { /* nothing kept: the tap reads the server */ }
+    }
+  }
+}
+
 /** Tests only: forget what was read and what this window kept. */
-export function resetSuperPrefetchForTests(): void { prefetched.clear(); windowMemory.clear(); }
+export function resetSuperPrefetchForTests(): void { prefetched.clear(); prefetchedChats.clear(); resetPhoneKeepForTests(); }

@@ -22,7 +22,7 @@ const MODEL_EVENT = 'dc-phone-composer-model';
 const SUPER_EVENT = 'dc-phone-super-door';
 
 /** Who the chat is, as the header draws it (the pane does not know its tab's title). */
-export interface PhoneChatIdentity { title: string; avatar: 'super' | 'member' | 'chat'; initial: string; picture?: string | null }
+export interface PhoneChatIdentity { title: string; avatar: 'super' | 'member' | 'chat'; initial: string; picture?: string | null; keep?: string | null }
 
 function fire(name: string, sessionId: string, identity?: PhoneChatIdentity): void {
   if (typeof window === 'undefined' || !sessionId) return;

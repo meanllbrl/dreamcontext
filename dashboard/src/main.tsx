@@ -14,6 +14,7 @@ import { installAppLinkListener } from './lib/appLink';
 import { sweepExpiredPins } from './lib/pinStore';
 import { sweepExpired as sweepExpiredChecklists } from './lib/checklistStore';
 import { checkEmbedFrame, isFramedByForeignParent } from './lib/frameGuard';
+import { hydratePhoneKeep } from './lib/phoneKeep';
 
 // A link is the one thing on the page that can destroy the app: the desktop shell has
 // no back button, so following a URL in-place leaves nothing to return with. Install
@@ -66,6 +67,8 @@ const draw = () => createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 );
+// The phone reads back the chats it kept (lib/phoneKeep.ts) first: its first frame then draws
+// what it saw before a reload. Never longer than a moment; a no-op on the desktop.
+if (!isFramedByForeignParent(window)) void hydratePhoneKeep().then(draw, draw);
 // The one framed page that draws: an app's own window, once the server vouches for its token.
-if (!isFramedByForeignParent(window)) draw();
 else void checkEmbedFrame(window).then((ok) => { if (ok) draw(); });

@@ -40,7 +40,7 @@ import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { isDesktop as isDesktopShell, openExternalUrl } from '../../lib/desktop';
 import type { McpConnectState, McpLiveServer } from '../../lib/mcpWire';
 import { clearRefused } from './chat/mcpRows';
-import { keepSuperTranscript, readKeptSuperTranscript } from './super/superKept';
+import { keepChatTranscript, keepSuperTranscript, readKeptChatTranscript, readKeptSuperTranscript } from './super/superKept';
 
 /** The chat's own live MCP status (task mcp-management): the server's last `mcp_status`. */
 export interface McpChatStatus { servers: McpLiveServer[]; at: number }
@@ -341,6 +341,9 @@ export interface ConversationModel {
    *  landed, empty or not, and on a fresh session). Live frames can arrive before it: whatever
    *  must judge the whole transcript (the Super pane's first landing) waits for this to clear. */
   historyPending?: boolean;
+  /** What is drawn is the copy this window (on the phone: this phone) kept, and the server's
+   *  read of it failed: the pane says so in one short line while the read is tried again. */
+  historyKept?: boolean;
   pending: PendingItem[];
   /** Messages submitted while a turn was in flight, oldest first — drained one per turn by
    *  `maybeFlushQueue`. Editable and removable until they go out (see {@link ChatSession.enqueue}).
@@ -3622,12 +3625,22 @@ export function createChatSession(
   // ── Transcript history (resume replay + rewind-anchor uuids) ───────────────────────
 
   async function fetchTranscriptHistory(): Promise<HistoryEntry[]> {
+    return (await readTranscriptHistory()) ?? [];
+  }
+
+  /** The transcript, or null when the server did not answer (a starved Mac, a cut link). */
+  async function readTranscriptHistory(): Promise<HistoryEntry[] | null> {
     try {
       const r = await api.get<{ items: HistoryEntry[]; appChat?: boolean }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}`);
       // Set before the items enter the model: an image must not paint ahead of the socket's word.
       if (r?.appChat) session.appChat = true;
       return Array.isArray(r?.items) ? r.items : [];
-    } catch { return []; }
+    } catch (err) {
+      // A refusal (4xx: the project left the phone's list, signed out) is an answer: it settles,
+      // never "reconnecting" forever. No answer or a 5xx is the link or a starved Mac: null.
+      const status = (err as { status?: unknown })?.status;
+      return typeof status === 'number' && status >= 400 && status < 500 ? [] : null;
+    }
   }
 
   async function loadEarlier(since: number, before?: number): Promise<ChatItem[] | null> {
@@ -3661,20 +3674,43 @@ export function createChatSession(
    *  blank without this. Lands in `conv.history` (never `items`) so the async arrival can't
    *  shift positions the live reducer bookkeeping recorded. */
   async function seedHistory(): Promise<void> {
-    // The Super Agent's conversation draws its kept tail at once (super/superKept.ts); the
-    // server's transcript replaces it below. Still pending: the answer is what settles it.
-    // One copy per Super (main's, or the member's this chat speaks as), never one per conversation.
-    const kept = superView && vault ? readKeptSuperTranscript(vault, claudeId, undefined, agent || 'main') : null;
-    if (kept) {
-      const shown = kept.map(toChatItem).filter((x): x is ChatItem => !!x);
-      if (shown.length) applyAndNotify(() => { conv = { ...conv, history: shown }; });
+    // The conversation draws its kept tail at once (super/superKept.ts; on the phone it outlives
+    // a reload, lib/phoneKeep.ts); the server's transcript replaces it below. A Super keeps one
+    // copy per Super (main's, or the member's this chat speaks as); any other chat its own.
+    let keptShown = false;
+    if (vault) {
+      // By the conversation's own id first: whether this chat reads as a Super mirror or a
+      // member's (superMirrorIds, chatAgentBinding) can be learned only after a reload's first
+      // frame, and a copy kept under one slot must still be found under the other.
+      const own = readKeptChatTranscript(vault, claudeId);
+      const items = own?.items ?? (superView ? readKeptSuperTranscript(vault, claudeId, undefined, agent || 'main') : null);
+      // An app chat's copy is drawn under the app-chat rule from its first frame, never ahead of it.
+      if (own?.appChat) session.appChat = true;
+      const shown = (items ?? []).map(toChatItem).filter((x): x is ChatItem => !!x);
+      if (shown.length) { keptShown = true; applyAndNotify(() => { conv = { ...conv, history: shown }; }); }
     }
-    const entries = await fetchTranscriptHistory();
-    if (disposed) return;
-    if (superView && vault && entries.length) keepSuperTranscript(vault, claudeId, entries, undefined, agent || 'main');
-    const items = entries.map(toChatItem).filter((x): x is ChatItem => !!x);
-    // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
-    applyAndNotify(() => { conv = { ...conv, history: items.length ? items : conv.history, historyPending: undefined }; });
+    // Still pending while the read is out: the server's answer is what settles it. A failed read
+    // with a kept copy on screen keeps it, says so, and is asked again (slower each time) until
+    // the server answers; with nothing kept it settles empty, as before.
+    for (let attempt = 0; ; attempt++) {
+      const entries = await readTranscriptHistory();
+      if (disposed) return;
+      if (entries === null && keptShown) {
+        if (!conv.historyKept) applyAndNotify(() => { conv = { ...conv, historyKept: true }; });
+        await new Promise((r) => setTimeout(r, RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)]));
+        if (disposed) return;
+        continue;
+      }
+      const got = entries ?? [];
+      if (vault && got.length) {
+        if (superView) keepSuperTranscript(vault, claudeId, got, undefined, agent || 'main');
+        keepChatTranscript(vault, claudeId, got, { appChat: !!session.appChat });
+      }
+      const items = got.map(toChatItem).filter((x): x is ChatItem => !!x);
+      // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
+      applyAndNotify(() => { conv = { ...conv, history: items.length ? items : conv.history, historyPending: undefined, historyKept: undefined }; });
+      return;
+    }
   }
 
   /**

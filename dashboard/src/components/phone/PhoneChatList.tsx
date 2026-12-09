@@ -3,6 +3,7 @@ import { highlight, queryTokens } from '../sleepy/phoneList';
 import { phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
 import { PhoneAvatar, PhoneChatRow } from './glass/PhoneChatRow';
 import { memberPictureUrl, superPictureUrl } from './phonePictures';
+import { memberPictureKey, superPictureKey } from './keptPictures';
 
 /** One past chat the header search found ("Earlier chats", D11). */
 export interface EarlierHit { id: string; vault: string; title: string; preview: string; updatedAt: number }
@@ -104,6 +105,7 @@ export function PhoneChatList({
               kind={r.kind === 'super' ? 'super' : r.kind === 'member' ? 'member' : 'chat'}
               initial={title}
               src={r.kind === 'super' ? superPictureUrl({ logos }, r.vault) : r.kind === 'member' ? memberPictureUrl(r.vault, r.slug, r.photo) : null}
+              keep={r.kind === 'super' ? superPictureKey(r.vault) : r.kind === 'member' ? memberPictureKey(r.vault, r.slug) : null}
             />}
             name={<Marked text={title} words={words} />}
             {...(showProject ? { project: r.vault } : {})}

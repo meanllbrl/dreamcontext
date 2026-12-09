@@ -3633,6 +3633,9 @@ export function ChatPane({
             {showsHistory && (
               <>
                 {historyNodes}
+                {/* The kept copy is on screen and the Mac has not answered: said in one line, the
+                    read is tried again on its own (chatSession seedHistory). */}
+                {conv.historyKept && <div className="chat-feed-note" role="status" data-history-kept>{t('chat.history.kept')}</div>}
                 {(!feed || interleave) && !quietResume && <div className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>}
               </>
             )}
@@ -3702,7 +3705,7 @@ export function ChatPane({
         {glass && phoneInfo && (
           <PhoneChatInfo
             title={phoneInfo.title}
-            avatar={<PhoneAvatar kind={phoneInfo.avatar} initial={phoneInfo.initial} src={phoneInfo.picture} size={56} />}
+            avatar={<PhoneAvatar kind={phoneInfo.avatar} initial={phoneInfo.initial} src={phoneInfo.picture} keep={phoneInfo.keep} size={56} />}
             modelLabel={bare ? undefined : modelLabelFor(modelConfig, model)}
             onModel={bare ? undefined : () => openComposerModel(session.claudeId)}
             branch={bare ? null : <CheckoutChips shelf={shelf} onOpenUrl={openExternalUrl} />}
