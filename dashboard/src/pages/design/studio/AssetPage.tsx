@@ -22,7 +22,7 @@ import {
 import { mediaUrl, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
 import { StateBlock, whenLabel } from './LibraryPage';
 import { askAboutAsset } from './StudioAsk';
-import { ViewerChromeButtons, useViewerChrome } from './Gallery';
+import { ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
 import { LayersView } from './LayersView';
 import { LiveMix, type MixState } from './liveMix';
 
@@ -97,6 +97,8 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const lastN = latest?.n ?? null;
   const seen = useRef(lastN);
   useEffect(() => { if (lastN !== seen.current) { seen.current = lastN; setShownN(null); } }, [lastN]);
+  // Opened here: the newest version is seen, so it leaves "Seni bekleyen".
+  useEffect(() => { if (lastN !== null) markSeen(slug, lastN); }, [slug, lastN]);
 
   // Agent replies, another window: the comments follow the board's rev (only while this project is on screen).
   useEffect(() => {

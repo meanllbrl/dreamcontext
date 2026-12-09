@@ -9,7 +9,7 @@ import { ChevronRightGlyph, FolderGlyph, GridGlyph, PlusGlyph, BoardGlyph } from
 import { InlineField } from '../whiteboards/BoardExplorer';
 import { useI18n } from '../../context/I18nContext';
 import { fmt, type DesignStateDto, type DesignView } from './designModel';
-import { areaName } from './studio/Gallery';
+import { areaName, waitingItems } from './studio/Gallery';
 import { useLibrary } from './studio/studioApi';
 import { FilmGlyph, ImageGlyph } from './studio/LibraryPage';
 import '../whiteboards/BoardExplorer.css';
@@ -113,7 +113,7 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf, onWaiti
   // Direction A: a short flat list. Home, Seni bekleyen, the kinds, Parçalar, then one row per area.
   // No nesting, no screen rows, no levels.
   const items = (lib.data?.groups ?? []).flatMap((g) => g.items);
-  const waitingN = items.filter((i) => i.openComments > 0).length;
+  const waitingN = waitingItems(items).length;
   const flows = (state?.flows ?? []).filter((f) => hit(f.title));
   const archive = state?.archive ?? [];
   const lit = (filter: 'screen' | 'image' | 'video') => (view.kind === 'library' && view.filter === filter) || (filter === 'screen' && view.kind === 'overview' && view.tab === 'screens');

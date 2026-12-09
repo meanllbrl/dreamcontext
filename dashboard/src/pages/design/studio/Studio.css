@@ -145,3 +145,4 @@
   .std-albums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .std-lib-top > .dsn-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.std-new-badge { width: auto; min-width: 0; padding: 0 6px; background: var(--color-accent); color: var(--color-text-on-accent, #fff); }

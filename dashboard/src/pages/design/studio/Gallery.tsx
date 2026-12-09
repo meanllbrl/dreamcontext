@@ -89,6 +89,7 @@ export function GalleryTile({ it, state, vault, onOpen, waiting }: { it: Library
         <span className="std-kind">{glyph}{t(`std.kind.${it.kind}`)}</span>
       </div>
       {it.openComments > 0 && <span className="dsn-badge" title={t('std.waitingBadge')}>{it.openComments}</span>}
+      {waiting && it.openComments === 0 && isNewVersion(it) && <span className="dsn-badge std-new-badge" data-testid="std-new-version">{t('std.newVersion')}</span>}
       <span className="dsn-tile-title">{it.kind === 'screen' ? it.title.replace(/\bdesign\b/gi, '').replace(/\s+/g, ' ').trim() || it.title : it.title}</span>
       <span className="dsn-tile-sub">{it.problem ? t('std.needsFix') : it.version ? `${prefix}${it.version} · ${whenLabel(it.when, t)}` : whenLabel(it.when, t)}</span>
     </button>
@@ -111,9 +112,24 @@ export function recentDays(items: LibraryItem[], now = Date.now()): { today: Lib
   return { today: sorted.filter((i) => dayOf(i.when) === today), yesterday: sorted.filter((i) => dayOf(i.when) === yesterday) };
 }
 
-/** Everything with an open comment: what is waiting on the owner. */
+// The newest version the owner has looked at, per asset, on this device.
+const SEEN_KEY = 'dreamcontext.studio.seen';
+function readSeen(): Record<string, number> {
+  try { const v = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '{}'); return v && typeof v === 'object' ? v as Record<string, number> : {}; } catch { return {}; }
+}
+/** The owner looked at this asset's version n: a later version is new to him again. */
+export function markSeen(slug: string, n: number): void {
+  try { const s = readSeen(); if ((s[slug] ?? 0) < n) { s[slug] = n; localStorage.setItem(SEEN_KEY, JSON.stringify(s)); } } catch { /* private mode */ }
+}
+/** A version past the one he last looked at (an asset never opened: anything past v1). */
+export function isNewVersion(it: LibraryItem, seen: Record<string, number> = readSeen()): boolean {
+  return it.kind !== 'screen' && typeof it.version === 'number' && it.version > (seen[it.slug] ?? 1);
+}
+
+/** What waits on the owner: an open comment, or a version he has not seen yet. */
 export function waitingItems(items: LibraryItem[]): LibraryItem[] {
-  return items.filter((i) => i.openComments > 0).sort((a, b) => b.openComments - a.openComments || Date.parse(b.when) - Date.parse(a.when));
+  const seen = readSeen();
+  return items.filter((i) => i.openComments > 0 || isNewVersion(i, seen)).sort((a, b) => b.openComments - a.openComments || Date.parse(b.when) - Date.parse(a.when));
 }
 
 export type LibraryPreset = { q?: string; open?: boolean; n: number };
