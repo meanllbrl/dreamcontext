@@ -25,6 +25,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openApp } from './lib/app.mjs';
 
+// DC_MCP_ACCOUNTS=3|4 adds scratch accounts for the layout check only (§0); the sign-in steps
+// (§1-§3) run with the two field accounts.
+const EXTRA = Math.max(0, Math.min(2, Number(process.env.DC_MCP_ACCOUNTS ?? 2) - 2));
+const FIT_DIR = process.env.DC_MCP_SHOTS ?? '';
+
 const NAME = 'verify-ph';
 const KEY = `${NAME}|0a1b2c3d4e5f6a7b`;
 const OLD_TOKEN = `old-tok-${process.pid}-revoked`;
@@ -106,13 +111,15 @@ const check = (label, cond, detail = '') => { console.log(`  ${cond ? '✓' : '�
 // ── Scratch accounts, the server in this computer's store ──
 const OTHER_BLOB = `{"claudeAiOauth":{"accessToken":"acct-scratch-me","refreshToken":"acct-scratch-me-r","expiresAt":1,"scopes":["user:inference"]},"mcpOAuth":{${JSON.stringify(KEY)}:${JSON.stringify({ serverName: NAME, serverUrl: SERVER_URL, accessToken: OLD_TOKEN, refreshToken: `${OLD_TOKEN}-r`, expiresAt: Date.now() + 150 * 3600e3, scope: 'read' })}},"organizationUuid":"org-scratch"}`;
 function seed() {
-  for (const id of ['me', 'otto']) mkdirSync(acctDir(id), { recursive: true, mode: 0o700 });
+  const ids = ['me', 'otto', 'mia', 'kai'].slice(0, 2 + EXTRA);
+  for (const id of ids) mkdirSync(acctDir(id), { recursive: true, mode: 0o700 });
   writeFileSync(join(acctDir('me'), '.credentials.json'), OTHER_BLOB, { mode: 0o600 });
   writeFileSync(join(home, '.dreamcontext', 'claude-accounts.json'), JSON.stringify({
     autoSwitch: false,
     accounts: [
       { id: 'me', email: 'me@personal.test', configDir: acctDir('me'), preferred: true },
       { id: 'otto', email: 'otto@studio.test', configDir: acctDir('otto') },
+      ...ids.slice(2).map((id) => ({ id, email: `${id}@team.test`, configDir: acctDir(id) })),
     ],
   }));
   writeFileSync(join(home, '.dreamcontext', 'mcp.json'), JSON.stringify({ version: 1, mcpServers: { [NAME]: { type: 'http', url: SERVER_URL } }, ledger: {} }), { mode: 0o600 });
@@ -123,7 +130,18 @@ const W = (page, ms = 300) => page.waitForTimeout(ms);
 async function openMcp(page) {
   await page.getByTestId('settings-window').waitFor({ state: 'visible', timeout: 15_000 });
   await page.click('[data-sw-nav="mcp"]');
-  await page.locator('.mcpm-acc', { hasText: 'otto' }).first().waitFor({ state: 'visible', timeout: 15_000 });
+  await page.locator('.mcpm-dot[aria-label^="otto@studio.test:"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+}
+/** §0 The table fits its card: no sideways scroll, every button inside the card, nothing shifts. */
+async function fits(page, w) {
+  await page.locator('.mcpm-row button', { hasText: /^Connect/ }).first().waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
+  const r = await page.evaluate(() => {
+    const box = document.querySelector('.mcpm-scroll'); const b = box.getBoundingClientRect();
+    const out = [...box.querySelectorAll('button, .mcpm-dot, .mcpm-chip')].filter((e) => e.offsetParent).filter((e) => { const x = e.getBoundingClientRect(); return x.right > b.right + 0.5 || x.left < b.left - 0.5; }).length;
+    return { over: box.scrollWidth - box.clientWidth, out };
+  });
+  check(`${w.name} §0 the table fits the card (no sideways scroll, ${r.out} controls outside)`, r.over <= 1 && r.out === 0, `scrollWidth over by ${r.over}`);
+  if (FIT_DIR) { mkdirSync(FIT_DIR, { recursive: true }); await page.locator('.mcpm-scroll').first().screenshot({ path: join(FIT_DIR, `${process.env.DC_MCP_TAG ?? 'run'}-${2 + EXTRA}acc-${w.width}.png`) }); }
 }
 /** Scroll the table sideways so the first account column sits just right of the sticky Server column. */
 const showAccounts = (page) => page.locator('.mcpm-dot[aria-label^="me@personal.test:"]').first().evaluate((el) => {
@@ -151,6 +169,8 @@ try {
   await app.look('/?vault=proj&page=settings', async (page, w) => {
     console.log(`\n${w.name} (${w.width} px)`);
     await openMcp(page);
+    await fits(page, w);
+    if (EXTRA) { reset(); return; }
     // §1 Every account checked on open: `me`'s far expiry is not "connected".
     const checked = await until(async () => (await statusOf(page, 'me@personal.test')) === 'needs-auth' && (await statusOf(page, 'otto@studio.test')) === 'needs-auth');
     check(`${w.name} §1 me reads needs sign-in from the live probe (expiry 150 h ahead)`, checked, `me=${await statusOf(page, 'me@personal.test')} otto=${await statusOf(page, 'otto@studio.test')}`);

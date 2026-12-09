@@ -279,7 +279,7 @@ export function McpServers({ codex = false }: { codex?: boolean } = {}) {
         />
       )}
 
-      <div className="mcpm-scroll">
+      <div className="mcpm-scroll" data-cols={accounts.length + extraCols}>
         <table className="mcpm-table">
           <thead>
             <tr>
@@ -315,15 +315,15 @@ export function McpServers({ codex = false }: { codex?: boolean } = {}) {
                         {accounts.map((a) => {
                           const c = cells[a.id];
                           return (
-                            <td key={a.id} className="mcpm-cell">
+                            <td key={a.id} className="mcpm-cell" data-acc={a.label}>
                               {c?.status === 'absent'
                                 ? <span className="mcpm-absent" title="not on this account">—</span>
                                 : <span className="mcpm-dot" data-status={c?.status ?? 'unchecked'} title={`${a.label}: ${cellLabel(c)}${c?.at ? ` · ${ago(c.at)}` : ''}`} aria-label={`${a.label}: ${cellLabel(c)}`} />}
                             </td>
                           );
                         })}
-                        {showCodex && <td className="mcpm-cell mcpm-cell--codex">{codexCell(r)}</td>}
-                        {showAgy && <td className="mcpm-cell mcpm-cell--agy">{agyCell(r)}</td>}
+                        {showCodex && <td className="mcpm-cell mcpm-cell--codex" data-acc="Codex">{codexCell(r)}</td>}
+                        {showAgy && <td className="mcpm-cell mcpm-cell--agy" data-acc="Antigravity">{agyCell(r)}</td>}
                         <td className="mcpm-actions">
                           {r.home !== 'claudeai' && codexConnect(r.name)}
                           {needing.length > 0 && (
@@ -389,9 +389,9 @@ export function McpServers({ codex = false }: { codex?: boolean } = {}) {
                         <span className="mcpm-sub">{sourceLabel(o.source)} · {outsideReason(o.reason)}</span>
                       </td>
                       <td><code className="mcpm-chip">outside</code></td>
-                      {accounts.map((a) => <td key={a.id} className="mcpm-cell"><span className="mcpm-absent">—</span></td>)}
-                      {showCodex && <td className="mcpm-cell"><span className="mcpm-absent">—</span></td>}
-                      {showAgy && <td className="mcpm-cell"><span className="mcpm-absent">—</span></td>}
+                      {accounts.map((a) => <td key={a.id} className="mcpm-cell" data-acc={a.label}><span className="mcpm-absent">—</span></td>)}
+                      {showCodex && <td className="mcpm-cell" data-acc="Codex"><span className="mcpm-absent">—</span></td>}
+                      {showAgy && <td className="mcpm-cell" data-acc="Antigravity"><span className="mcpm-absent">—</span></td>}
                       <td className="mcpm-actions">
                         {o.reason === 'removed-in-app' && <button type="button" className="btn btn--secondary btn--sm" onClick={() => { void act('/agent/mcp/import', { name: o.name, source: o.source }, `${o.name} is back.`); }}>Import again</button>}
                         {o.reason === 'differs' && <button type="button" className="btn btn--secondary btn--sm" onClick={() => { void act('/agent/mcp/import', { name: o.name, source: o.source }, `${o.name} now follows Claude Code again.`); }}>Use Claude Code&apos;s</button>}
@@ -416,9 +416,9 @@ export function McpServers({ codex = false }: { codex?: boolean } = {}) {
                       <span className="mcpm-sub">{c.transport}</span>
                     </td>
                     <td><code className="mcpm-chip">codex</code></td>
-                    {accounts.map((a) => <td key={a.id} className="mcpm-cell"><span className="mcpm-absent" title="not on this account">—</span></td>)}
-                    <td className="mcpm-cell mcpm-cell--codex">{codexDot(c)}</td>
-                    {showAgy && <td className="mcpm-cell"><span className="mcpm-muted" data-agy="codex-own" title="This server is in Codex's own config, which Antigravity does not read.">Codex only</span></td>}
+                    {accounts.map((a) => <td key={a.id} className="mcpm-cell" data-acc={a.label}><span className="mcpm-absent" title="not on this account">—</span></td>)}
+                    <td className="mcpm-cell mcpm-cell--codex" data-acc="Codex">{codexDot(c)}</td>
+                    {showAgy && <td className="mcpm-cell" data-acc="Antigravity"><span className="mcpm-muted" data-agy="codex-own" title="This server is in Codex's own config, which Antigravity does not read.">Codex only</span></td>}
                     <td className="mcpm-actions">{codexConnect(c.name)}</td>
                   </tr>
                 ))}
