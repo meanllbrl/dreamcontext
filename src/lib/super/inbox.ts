@@ -11,6 +11,7 @@ import { readRoutineFacts, routineNeeds, type RoutineFacts, type RoutineNeed } f
 import { isOwnerCardKind, refusalWaitId, sameShellCommand, stalledWait, type OwnerWait, type OwnerWaitKind } from './owner-wait.js';
 import { cardHandleOf, getCard } from '../cards/records.js';
 import { redactSecrets } from '../telegram/format.js';
+import { awayStateAt } from '../telegram/away-state.js';
 import {
   commandFromHandles, deliverOwnerReceipt, deliverableOwnerReceipts, dropOwnerReceipts, holdOwnerReceipt, isReceiptTarget, markOwnerReceiptDelivered, readOwnerReceipts, receiptTargetOf,
   takeInterruptedNotices, verifyOwnerReceipt, wakeForOwnerCard,
@@ -2854,6 +2855,60 @@ export async function answerThreadJob(root: string, superId: SuperId, ref: strin
   return closed;
 }
 
+/** Grace before the absence began: `countEvent` sets `away.since` after the first row has moved. */
+export const RECAP_GRACE_MS = 60_000;
+/** With no absence on record and no earlier recap: the last day. */
+export const RECAP_FALLBACK_MS = 24 * 60 * 60_000;
+
+/**
+ * Since when a recap, hand-over or fresh turn lists a finished child (talimat-yuku C3): the absence
+ * the item captured when queued, else the last finished recap or hand-over, else the owner's away
+ * mark, else a day ago.
+ */
+export function recapSince(s: Pick<SuperState, 'queue'>, item: SuperQueueItem, now: number, awayAt: () => number | null = readAwayAt): number {
+  if (typeof item.awaySince === 'number') return item.awaySince;
+  const last = s.queue.filter((q) => q.id !== item.id && (q.kind === 'recap' || q.kind === 'handover') && q.state === 'done')
+    .reduce((m, q) => Math.max(m, q.doneAt ?? q.createdAt), -1);
+  if (last >= 0) return last;
+  const at = awayAt();
+  return typeof at === 'number' && at <= now ? at : now - RECAP_FALLBACK_MS;
+}
+
+function readAwayAt(): number | null {
+  try { return awayStateAt(); } catch { return null; }
+}
+
+/**
+ * Whether a recap lists this child: live or stuck, resuming, with something open to the owner
+ * (a question, an ask, a debt), adopted by the hand-over, an old record with no row time, or a row
+ * that moved during the absence. The rest fold into one line.
+ */
+export function recapListed(s: SuperState, sid: string, since: number, now: number): boolean {
+  const c = s.children[sid];
+  if (!c) return false;
+  const e = getChat(sid);
+  if (e && activityOf(e, now) !== 'gone') return true;
+  if (openShellCount(e, now) > 0) return true;
+  if (c.row === 'working' || c.row === 'asking' || c.row === 'waiting' || c.row === 'stuck') return true;
+  if (c.resuming !== undefined || s.notes[sid] === 'handover') return true;
+  if (s.queue.some((q) => q.sessionId === sid && q.state !== 'done' && (q.kind === 'question' || q.kind === 'ask' || q.kind === 'owner' || q.kind === 'permission'))) return true;
+  if ((s.owed ?? []).some((d) => d.child === sid)) return true;
+  if (typeof c.rowAt !== 'number') return true;
+  return c.rowAt >= since - RECAP_GRACE_MS;
+}
+
+/** The child lines of a recap, hand-over or fresh turn, and the fold line for the rest. */
+function recapChildLines(contextRoot: string, vault: string, state: SuperState, item: SuperQueueItem, now: number): string[] {
+  const since = recapSince(state, item, now);
+  const ids = Object.keys(state.children);
+  const listed = ids.filter((sid) => recapListed(state, sid, since, now));
+  const folded = ids.length - listed.length;
+  return [
+    ...listed.flatMap((sid) => childLine(vault, state, sid, now, rootOf(contextRoot))),
+    ...(folded > 0 ? [`- ${folded} older finished job${folded === 1 ? '' : 's'}, unchanged since he left: \`dreamcontext super state\` lists them`] : []),
+  ];
+}
+
 /** The text of a solo turn (handover, recap); any other item is a batch of one. Exported for tests. */
 export function superEventText(contextRoot: string, state: SuperState, item: SuperQueueItem, now = Date.now(), batch = item.batch ?? newBatchId()): string {
   const vault = superVaultName(contextRoot);
@@ -2870,8 +2925,8 @@ export function superEventText(contextRoot: string, state: SuperState, item: Sup
     const ids = Object.keys(state.children);
     return [
       `[super handover] item=${item.id} children=${ids.length}`,
-      ...ids.flatMap((sid) => childLine(vault, state, sid, now, rootOf(contextRoot))),
-      `The owner handed the Chat screen over to you; every chat above is a card around you and a row in the job list. Write EVERY child's row line now with \`dreamcontext super brief <child> "<doing / next>"\`, arrange the cards if it helps, then tell the owner what is running (${OWNER_VOICE}). End your turn.`,
+      ...recapChildLines(contextRoot, vault, state, item, now),
+      `The owner handed the Chat screen over to you; every chat above is a card around you and a row in the job list. Write the row line of every child listed above now with \`dreamcontext super brief <child> "<doing / next>"\`, arrange the cards if it helps, then tell the owner what is running (${OWNER_VOICE}). End your turn.`,
       // The agenda he is about to read (pad.ts): what moved by itself or went stale, keep or close each.
       ...padNotice(state, now).lines,
     ].join('\n');
@@ -2882,7 +2937,7 @@ export function superEventText(contextRoot: string, state: SuperState, item: Sup
     const childAsks = state.queue.filter((q) => q.kind === 'question' && q.state === 'escalated');
     return [
       `[super fresh] item=${item.id} children=${ids.length}`,
-      ...ids.flatMap((sid) => childLine(vault, state, sid, now, rootOf(contextRoot))),
+      ...recapChildLines(contextRoot, vault, state, item, now),
       ...ownAsk.map((q) => wrapUntrusted(vault, `Your own open question to the owner (it closes now; carry it in --next): ${q.ownerText}`)),
       ...childAsks.map((q) => wrapUntrusted(vault, `A child's question still open with the owner (it stays open; carry it in --next), child ${q.sessionId}: ${q.ownerText ?? childQuestionText(q.sessionId, q.requestId)}`)),
       'The owner pressed New session. Write your handoff now, in ONE command: `dreamcontext super handoff --done "…" --next "…" --decisions "…" --learned "…" --style "…" --files "…"` (each live child above and what it does in --next). Then end your turn with one short sentence; a fresh session opens on the same stage after it and reads that file first.',
@@ -2892,7 +2947,7 @@ export function superEventText(contextRoot: string, state: SuperState, item: Sup
     const ids = Object.keys(state.children);
     return [
       `[super recap] item=${item.id} children=${ids.length}`,
-      ...ids.flatMap((sid) => childLine(vault, state, sid, now, rootOf(contextRoot))),
+      ...recapChildLines(contextRoot, vault, state, item, now),
       `The owner is back. Tell him what finished, what waits on him and what still runs, unless you told him already (${OWNER_VOICE}). End your turn.`,
       ...padNotice(state, now).lines,
     ].join('\n');

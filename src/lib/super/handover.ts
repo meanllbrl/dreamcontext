@@ -129,9 +129,10 @@ export async function enableSuper(
     for (const sid of adopt) s.notes[sid] = 'handover';
     s.enabled = true;
     delete s.released;
+    const awaySince = s.away.since;
     s.away = { since: null, events: 0 };
     s.queue = s.queue.filter((q) => !(q.kind === 'handover' && q.state === 'pending'));
-    if (!quiet) s.queue.push({ id: newQueueId(), sessionId: session, kind: 'handover', state: 'pending', createdAt: now });
+    if (!quiet) s.queue.push({ id: newQueueId(), sessionId: session, kind: 'handover', state: 'pending', createdAt: now, ...(typeof awaySince === 'number' ? { awaySince } : {}) });
     for (const sid of adopt) queueWhatItAsks(s, sid, now);
   }, { onDemoted: (ids) => { for (const id of ids) skip(id, 'phone_held'); } });
   await reconcileRows(contextRoot);

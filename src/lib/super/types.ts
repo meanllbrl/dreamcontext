@@ -1230,6 +1230,10 @@ export interface SuperQueueItem {
   cut?: true;
   /** An `owed` item's debts (`SuperOwed.id`), fixed when it was queued. */
   owed?: string[];
+  /** A `recap` / `handover` / `fresh` item: when the absence it sums up began (ms), captured when it
+   *  was queued, before `away` resets. Its text lists only children that are live or changed since
+   *  then (talimat-yuku C3); the rest fold into one line. Absent on an older record. */
+  awaySince?: number;
   /** A `schedule` item's fire (ISO): the Super automation's turn the owner scheduled (`automation`
    *  names it). The job text is read from the approved manifest at delivery, never stored here. */
   fire?: string;

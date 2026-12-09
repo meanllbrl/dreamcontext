@@ -653,6 +653,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(result ? { result } : {}),
       ...(acceptedAt !== undefined && acceptedAt >= 0 ? { acceptedAt } : {}),
       ...(doneAt !== undefined && doneAt >= 0 ? { doneAt } : {}),
+      ...((q.kind === 'recap' || q.kind === 'handover' || q.kind === 'fresh') && finite(q.awaySince) !== undefined && (q.awaySince as number) >= 0 ? { awaySince: q.awaySince as number } : {}),
       ...(q.kind === 'owner' && q.ofTurn === true && isRecord(q.wait) && q.wait.kind === 'stalled' ? { ofTurn: true as const } : {}),
       ...(answers ? { answers } : {}),
       ...(isReply && q.cancels === true ? { cancels: true as const } : {}),
