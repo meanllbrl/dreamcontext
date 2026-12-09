@@ -29,6 +29,8 @@ export function useBoardComments(slug: string) {
     queryKey: commentsKey(slug),
     queryFn: () => api.get<CommentsDoc>(commentsPath(slug)),
     staleTime: Infinity,
+    // An agent's reply (the CLI, another window) shows without a reload, on every surface that lists comments.
+    refetchInterval: 4000,
     // No board (a vault with no system yet): nothing to read.
     enabled: slug !== '',
   });

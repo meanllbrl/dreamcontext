@@ -11,8 +11,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import { useBoardComments, noteCommentsRev, type BoardComment } from '../../../hooks/useBoardComments';
-import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
-import { sendFromPageAwait } from '../../../lib/superPageBridge';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { publishPageDetail, studioPlace } from '../../../lib/pageContext';
 import { useBox } from '../ScreenStage';
@@ -26,7 +24,7 @@ import { askAboutAsset } from './StudioAsk';
 import { ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
 import { LayersView } from './LayersView';
 import { CommentOverlay } from './CommentOverlay';
-import { CommentGlyph } from './CommentsPanel';
+import { CommentGlyph, SendCommentsButton, useSendComments } from './CommentsPanel';
 import { LiveMix, type MixState } from './liveMix';
 
 interface Draft { at: { x: number; y: number }; box: Box | null; pt: { x: number; y: number }; t?: number; text: string; busy: boolean; error: string | null }
@@ -78,8 +76,6 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const [draft, setDraft] = useState<Draft | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [layer, setLayer] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -238,18 +234,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     if (target !== null) seek(target);
   };
 
-  const send = async () => {
-    const msg = commentsMessage(slug, open.map((c) => c.id));
-    if (!msg || sending) return;
-    setSending(true);
-    try {
-      const r = await sendFromPageAwait(bus, msg, { show: false });
-      if (r.accepted) { setSent(fmt(t('studio.sentN'), { n: open.length })); return; }
-      // No Super to take it (off, closed, connecting): the same message starts a new chat.
-      const ok = vault ? await askAboutAsset(bus, vault, slug, a.title, msg) : false;
-      setSent(ok ? t('std.sentNewChat') : t('studio.notTaken'));
-    } catch { setSent(t('studio.notTaken')); } finally { setSending(false); }
-  };
+  const sender = useSendComments(slug, a.title, '', (msg) => (vault ? askAboutAsset(bus, vault, slug, a.title, msg) : Promise.resolve(false)));
 
   const render = async (kind: 'preview' | 'export' = 'preview') => {
     setError(null);
@@ -381,12 +366,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
             );
           })}
         </div>
-        <div className="dsn-comments-foot">
-          <button type="button" className="dsn-btn dsn-btn--primary dsn-btn--block" disabled={open.length === 0 || sending} onClick={() => void send()} data-testid="std-send-comments">
-            {open.length === 1 ? t('studio.sendOne') : fmt(t('studio.sendN'), { n: open.length })}
-          </button>
-          <p className="dsn-hint">{sent ?? t('studio.answersHint')}</p>
-        </div>
+        <SendCommentsButton open={open} send={sender} testId="std-send-comments" />
       </aside>
     );
 

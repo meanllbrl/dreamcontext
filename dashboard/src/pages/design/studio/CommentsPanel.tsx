@@ -4,13 +4,14 @@
  * resolve, the replies, and one button that sends the open ones to Claude. Narrow, it is the
  * bottom sheet with a peeking head.
  */
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import type { BoardComment } from '../../../hooks/useBoardComments';
 import { sendFromPageAwait } from '../../../lib/superPageBridge';
 import { handOff } from '../../../components/apps/askAgent';
 import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
+import { commentSig, readSent, keepSent, unsentComments, withSent, type SentRecord } from '../../../components/whiteboard/commentsSentLogic';
 import { fmt } from '../designModel';
 
 /** The one comment icon of every Studio page (neutral, the text colour). */
@@ -18,27 +19,69 @@ export function CommentGlyph() {
   return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" /></svg>;
 }
 
-/** Sends a board's open comments to Claude (the Super, else a new chat); `sent` says what happened. */
-export function useSendComments(board: string, label: string, extra = ''): { send: (ids: string[]) => Promise<void>; sending: boolean; sent: string | null } {
+/** What the send button holds: send what is unsent, whether it is in flight, the plain result line. */
+export interface CommentsSender {
+  /** Sends the unsent ones of these comments once; a second call while one is in flight does nothing. */
+  send: (comments: readonly BoardComment[]) => Promise<void>;
+  sending: boolean;
+  /** The result line ("Sent 2 to Claude"), or null. */
+  sent: string | null;
+  /** The open comments not yet sent in their present state (the button's count). */
+  pending: (open: readonly BoardComment[]) => BoardComment[];
+}
+
+/**
+ * Sends a board's open comments to Claude (the Super, else a new chat). The one place every Studio
+ * surface gets its send state from: in flight it is locked (a ref, so two clicks in one tick cannot
+ * both fire), and what was sent stays sent until the comment changes ({@link unsentComments}).
+ * `fallback` hands off when no Super takes it (default: a new chat labelled `label`).
+ */
+export function useSendComments(board: string, label: string, extra = '', fallback?: (msg: string) => Promise<boolean>): CommentsSender {
   const { bus, vault } = useVault();
   const { t } = useI18n();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
-  const send = async (ids: string[]) => {
-    const msg = commentsMessage(board, ids);
-    if (!msg || sending) return;
+  const [, bump] = useState(0);
+  const busy = useRef(false);
+  // The record is the board's own: it is read again whenever the board changes (one panel can move between flows).
+  const held = useRef<{ board: string; rec: SentRecord }>({ board, rec: readSent(board) });
+  if (held.current.board !== board) held.current = { board, rec: readSent(board) };
+  const rec = held.current.rec;
+  const mark = (cs: readonly BoardComment[]) => { held.current = { board, rec: withSent(held.current.rec, cs) }; keepSent(board, held.current.rec); bump((n) => n + 1); };
+  const send = async (comments: readonly BoardComment[]) => {
+    if (busy.current) return;
+    const todo = unsentComments(comments, held.current.rec);
+    const msg = commentsMessage(board, todo.map((c) => c.id));
+    if (!msg) return;
+    busy.current = true;
     setSending(true);
     try {
-      const r = await sendFromPageAwait(bus, msg, { show: false });
-      if (r.accepted) { setSent(fmt(t('studio.sentN'), { n: ids.length })); return; }
+      const r = await sendFromPageAwait(bus, msg, { show: false, onceKey: `${board}\u0000${todo.map((c) => `${c.id}:${commentSig(c)}`).join('\u0001')}` });
+      if (r.accepted) { mark(todo); setSent(fmt(t('studio.sentN'), { n: todo.length })); return; }
       // No Super to take it: the same message starts a new chat, never a dead end.
-      const ok = vault ? await handOff(bus, vault, `Studio: ${label}`, extra ? `${msg}\n\n${extra}` : msg) : false;
+      const ok = fallback ? await fallback(msg) : vault ? await handOff(bus, vault, `Studio: ${label}`, extra ? `${msg}\n\n${extra}` : msg) : false;
+      if (ok) mark(todo);
       setSent(ok ? t('std.sentNewChat') : t('studio.notTaken'));
     } catch {
       setSent(t('studio.notTaken'));
-    } finally { setSending(false); }
+    } finally { busy.current = false; setSending(false); }
   };
-  return { send, sending, sent };
+  const pending = (open: readonly BoardComment[]) => unsentComments(open, rec);
+  return { send, sending, sent, pending };
+}
+
+/** The send button and its line, the same on every Studio surface. */
+export function SendCommentsButton({ open, send, testId }: { open: readonly BoardComment[]; send: CommentsSender; testId: string }) {
+  const { t } = useI18n();
+  const todo = send.pending(open);
+  const done = open.length > 0 && todo.length === 0;
+  const label = send.sending ? t('studio.sending') : done ? t('studio.sentState') : todo.length === 1 ? t('studio.sendOne') : fmt(t('studio.sendN'), { n: todo.length });
+  return (
+    <div className="dsn-comments-foot">
+      <button type="button" className="dsn-btn dsn-btn--primary dsn-btn--block" disabled={todo.length === 0 || send.sending} data-sent={done ? '' : undefined} onClick={() => void send.send(open)} data-testid={testId}>{label}</button>
+      <p className="dsn-hint">{send.sent ?? t('studio.answersHint')}</p>
+    </div>
+  );
 }
 
 /** A comment being written: its text, whether it is on its way, why the last post failed. */
@@ -73,7 +116,7 @@ export interface CommentsPanelProps {
   /** A thread left somewhere not shown now (another size, another specimen): drawn faded. */
   other?: (c: BoardComment) => boolean;
   onResolve: (id: string) => void;
-  send: { send: (ids: string[]) => Promise<void>; sending: boolean; sent: string | null };
+  send: CommentsSender;
   narrow: boolean;
   sheetOpen: boolean;
   setSheetOpen: (open: boolean) => void;
@@ -117,12 +160,7 @@ export function CommentsPanel({ open, resolved, focusId, onFocus, meta, other, o
           </article>
         ))}
       </div>
-      <div className="dsn-comments-foot">
-        <button type="button" className="dsn-btn dsn-btn--primary dsn-btn--block" disabled={open.length === 0 || send.sending} onClick={() => void send.send(open.map((c) => c.id))} data-testid="dsn-send-comments">
-          {open.length === 1 ? t('studio.sendOne') : fmt(t('studio.sendN'), { n: open.length })}
-        </button>
-        <p className="dsn-hint">{send.sent ?? t('studio.answersHint')}</p>
-      </div>
+      <SendCommentsButton open={open} send={send} testId="dsn-send-comments" />
     </aside>
   );
 }
