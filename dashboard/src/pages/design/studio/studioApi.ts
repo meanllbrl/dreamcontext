@@ -27,6 +27,8 @@ export interface LibraryItem {
   openComments: number;
   version: number | null;
   problem?: string;
+  /** The folders an asset is filed in (a screen sits in its design instead). */
+  folders?: string[];
 }
 
 export interface LibraryState {
@@ -36,6 +38,8 @@ export interface LibraryState {
   kind: LibraryKind;
   counts: { all: number; screen: number; image: number; video: number };
   groups: { label: string; items: LibraryItem[] }[];
+  /** Every asset folder with how many assets sit in it. */
+  folders?: { name: string; count: number }[];
   phone: string | null;
 }
 
@@ -155,12 +159,12 @@ export function mediaUrl(vault: string | null | undefined, url: string): string 
 
 export const studioKey = (vault: string | null) => ['studio', vault ?? ''] as const;
 
-export function useLibrary(q: string, kind: LibraryKind) {
+export function useLibrary(q: string, kind: LibraryKind, folder: string | null = null) {
   const api = useApi();
   const { vault } = useVault();
   return useQuery({
-    queryKey: [...studioKey(vault), 'library', q, kind],
-    queryFn: () => api.get<LibraryState>(`/studio/library?q=${encodeURIComponent(q)}&kind=${kind}`),
+    queryKey: [...studioKey(vault), 'library', q, kind, folder ?? ''],
+    queryFn: () => api.get<LibraryState>(`/studio/library?q=${encodeURIComponent(q)}&kind=${kind}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}`),
     placeholderData: (prev) => prev,
   });
 }

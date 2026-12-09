@@ -18,9 +18,9 @@ import {
   type ShownLevel,
 } from './design.js';
 import { resolveLinks, type LinkScreen, type ResolvedLink } from './design-links.js';
-import { designWithLibraries, libraryUsers } from './design-libraries.js';
+import { designWithLibraries, libraryClosure, libraryUsers } from './design-libraries.js';
 import { commentsRev, listComments } from './comments.js';
-import { listWhiteboards, readWhiteboard, whiteboardRev, type WhiteboardSummary } from './store.js';
+import { boardDesignRefs, listWhiteboards, readWhiteboard, topFolder, whiteboardRev, type WhiteboardSummary } from './store.js';
 
 export const OTHER_GROUP = 'Other';
 
@@ -74,6 +74,22 @@ export interface StateFlow {
   openComments: number;
   /** The board's theme names (borrowed from the system when it takes its theme from there). */
   themes: string[];
+  /** Changes whenever anything a screen of this flow is drawn from changes (the board, its libraries, its theme home): a cover's cache key. */
+  coverKey: string;
+}
+
+/**
+ * One design as the owner names it (2026-12-09: "one design, its sections inside"): a sidebar
+ * folder of flow boards, each flow a section (a sub-folder, `PWA/Eski`, labels its sections). A
+ * flow in no folder is a design of its own.
+ */
+export interface StateDesign {
+  id: string;
+  name: string;
+  folder: string | null;
+  sections: { flow: string; sub: string | null }[];
+  screenCount: number;
+  openComments: number;
 }
 
 export interface StateProblem { code: string; text: string; board?: string }
@@ -88,6 +104,7 @@ export interface DesignState {
     masters: StateMaster[];
   } | null;
   flows: StateFlow[];
+  designs: StateDesign[];
   archive: { slug: string; title: string }[];
   problems: StateProblem[];
 }
@@ -104,9 +121,29 @@ function revOf(root: string, boards: readonly WhiteboardSummary[]): string {
   return h.digest('hex').slice(0, 16);
 }
 
+/**
+ * The boards the tab's rev follows: every role board and the boards they draw from (a theme home
+ * or a library has no role, yet a token edit there redraws the flows). A design board no role
+ * board reaches (an agent's plan mockup) is not followed: editing it reloads nothing.
+ */
+function revRows(root: string, all: readonly WhiteboardSummary[]): WhiteboardSummary[] {
+  const roles = all.filter((b) => !!b.role && b.role !== 'asset');
+  const deps = new Map<string, string[]>();
+  for (const r of boardDesignRefs(root)) {
+    const out = Object.keys(r.refs).map((k) => k.split('/')[0]).filter(Boolean);
+    if (r.themeFrom) out.push(r.themeFrom.slug);
+    if (r.themeFromSlug) out.push(r.themeFromSlug);
+    deps.set(r.slug, out);
+  }
+  const seen = new Set(roles.map((b) => b.slug));
+  const queue = [...seen];
+  while (queue.length) for (const d of deps.get(queue.pop()!) ?? []) if (!seen.has(d)) { seen.add(d); queue.push(d); }
+  return all.filter((b) => seen.has(b.slug));
+}
+
 /** The signal the tab polls: changes whenever a role board, its role or its comments change. */
 export function designRev(root: string): string {
-  return revOf(root, listWhiteboards(root).filter((b) => !!b.role && b.role !== 'asset'));
+  return revOf(root, revRows(root, listWhiteboards(root)));
 }
 
 const cache = new Map<string, DesignState>();
@@ -169,11 +206,57 @@ function flowScreens(design: BoardDesign, comments: ReturnType<typeof listCommen
   return { groups, masters: reusable };
 }
 
+/**
+ * A flow's cover key: the revs of everything its screens are drawn from (the board, every library
+ * it reaches, its theme home). A cover cached under this key is never fetched again until one of
+ * them changes, whatever else changes in the project.
+ */
+/** The cover picture's width: a gallery tile is at most ~200 css px, 2x on a retina screen. */
+export const COVER_WIDTH = 360;
+/**
+ * How a cover is drawn (the page wrapper, the size rule, the JPEG). Bump it whenever that changes
+ * (designDocument, the 2.2x height cut, the shooter): it is part of every cover URL, and the
+ * browser keeps a cover URL for good.
+ */
+export const COVER_VERSION = 'cover-1';
+
+function coverKeyOf(root: string, slug: string, themeFrom: unknown): string {
+  const h = createHash('sha1').update(`${COVER_VERSION}:${COVER_WIDTH}:${slug}:${whiteboardRev(root, slug)}\n`);
+  const deps = new Set(libraryClosure(root, slug));
+  if (typeof themeFrom === 'string' && themeFrom.trim()) deps.add(themeFrom.trim());
+  for (const d of [...deps].sort()) {
+    let r = 'x';
+    try { r = whiteboardRev(root, d); } catch { /* a missing library draws as missing */ }
+    h.update(`${d}:${r}\n`);
+  }
+  return h.digest('hex').slice(0, 16);
+}
+
+/** The owner's designs: flows grouped by their top folder, each flow a section; a flow in no folder stands alone. */
+export function designsOf(flows: readonly StateFlow[]): StateDesign[] {
+  const byId = new Map<string, StateDesign>();
+  for (const f of flows) {
+    const folder = topFolder(f.group);
+    const id = folder ? `folder:${folder}` : `flow:${f.slug}`;
+    let d = byId.get(id);
+    if (!d) { d = { id, name: folder ?? f.title, folder, sections: [], screenCount: 0, openComments: 0 }; byId.set(id, d); }
+    const rest = (f.group ?? '').split('/').slice(1).map((p) => p.trim()).filter(Boolean).join('/');
+    d.sections.push({ flow: f.slug, sub: rest || null });
+    d.screenCount += f.screenCount;
+    d.openComments += f.openComments;
+  }
+  const title = new Map(flows.map((f) => [f.slug, f.title]));
+  for (const d of byId.values()) {
+    d.sections.sort((a, b) => (a.sub === null ? 0 : 1) - (b.sub === null ? 0 : 1) || (a.sub ?? '').localeCompare(b.sub ?? '', 'tr') || (title.get(a.flow) ?? '').localeCompare(title.get(b.flow) ?? '', 'tr'));
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+}
+
 /** Compute (or reuse) the Design tab's summary for a vault. */
 export function designState(root: string): DesignState {
   const all = listWhiteboards(root);
   const roleRows = all.filter((b) => !!b.role && b.role !== 'asset');
-  const rev = revOf(root, roleRows);
+  const rev = revOf(root, revRows(root, all));
   const hit = cache.get(root);
   if (hit && hit.rev === rev) return hit;
 
@@ -225,6 +308,7 @@ export function designState(root: string): DesignState {
       flows.push({
         slug: b.slug, title: b.name, group: b.group ?? null, groups: [], screenCount,
         openComments: comments.filter((c) => !c.resolvedAt).length, themes: [...d.themes.keys()], _groups: groups,
+        coverKey: coverKeyOf(root, b.slug, board.frontmatter['theme-from']),
       });
     } catch (err) {
       problems.push({ code: 'unreadable', text: `flow '${b.name}' does not open: ${(err as Error).message}`, board: b.slug });
@@ -254,9 +338,11 @@ export function designState(root: string): DesignState {
 
   const archive = roleRows.filter((b) => b.role === 'archive').map((b) => ({ slug: b.slug, title: b.name }));
   if (!system && flows.length) problems.push({ code: 'no-system', text: 'flows exist but the project has no design system: run `dreamcontext design system init`' });
+  const sortedFlows = flows.map(({ _groups, ...f }) => f).sort((a, b) => a.title.localeCompare(b.title));
   const state: DesignState = {
     rev, system,
-    flows: flows.map(({ _groups, ...f }) => f).sort((a, b) => a.title.localeCompare(b.title)),
+    flows: sortedFlows,
+    designs: designsOf(sortedFlows),
     archive, problems,
   };
   cache.set(root, state);

@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync,
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createWhiteboard, listWhiteboards, mutateWhiteboard, readWhiteboard, inferDesignRoles, type WhiteboardSummary } from '../../src/lib/whiteboards/store.js';
-import { repairDesignRoles, systemBoard } from '../../src/lib/whiteboards/design-roles.js';
+import { repairDesignRoles, setBoardRole, systemBoard } from '../../src/lib/whiteboards/design-roles.js';
 import { designOf, upsertMaster } from '../../src/lib/whiteboards/design-ops.js';
 import { keepBeforeUpsert, listScreenVersions, screenVersion } from '../../src/lib/whiteboards/design-versions.js';
 import { addLink, parseSelector } from '../../src/lib/whiteboards/design-link-add.js';
@@ -53,6 +53,27 @@ describe('a design board is a design by its type (blocker 12)', () => {
     inferDesignRoles(rows, new Map([['x', 'x-arsiv']]));
     expect(rows.map((r) => r.role)).toEqual(['system', 'flow', 'archive']);
     expect(rows[1].roleInferred).toBe(true);
+  });
+
+  it('a tokens board beside a parts board: the written system replaces the guess, its theme home is no flow', async () => {
+    // dreamcontext's own brain: pwa-00-tokens holds the themes, pwa-01-components the parts and
+    // takes its themes from pwa-00 by an older source CARD; a flow names pwa-00 in frontmatter.
+    const tokens = createWhiteboard(root, 'PWA 00 - Tokens', '', { design: true }).slug;
+    const parts = createWhiteboard(root, 'PWA 01 - Components', '', { design: true }).slug;
+    const flowA = createWhiteboard(root, 'Studio video', '', { design: true }).slug;
+    for (const f of [flowA]) await mutateWhiteboard(root, f, (b) => { b.frontmatter = { ...b.frontmatter, 'theme-from': tokens }; });
+    expect(systemBoard(root)).toBe(tokens); // the guess: most named by theme-from
+    await expect(setBoardRole(root, parts, 'system')).resolves.toMatchObject({ changed: true });
+    expect(readWhiteboard(root, parts).board.frontmatter['design-role']).toBe('system');
+    const rows: WhiteboardSummary[] = [
+      { slug: parts, name: 'P', description: '', elements: 0, updatedAt: '', kind: 'design', role: 'system' },
+      { slug: tokens, name: 'T', description: '', elements: 0, updatedAt: '', kind: 'design' },
+      { slug: flowA, name: 'A', description: '', elements: 0, updatedAt: '', kind: 'design' },
+    ];
+    inferDesignRoles(rows, new Map([[flowA, tokens]]), new Map([[flowA, tokens], [parts, tokens]]));
+    expect(rows.map((r) => r.role)).toEqual(['system', undefined, 'flow']);
+    // A written system still refuses a second one.
+    await expect(setBoardRole(root, tokens, 'system')).rejects.toThrow(/already has a design system/);
   });
 
   it('a board copied or moved keeps its design type, and repair writes the role without deleting', async () => {

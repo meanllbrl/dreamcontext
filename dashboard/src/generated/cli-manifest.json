@@ -2125,6 +2125,27 @@
       "group": true
     },
     {
+      "path": "design device",
+      "desc": "A screen's device layouts in one frame (blocker 11)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design device fold",
+      "desc": "Make every separate desktop or tablet master (ekran-d-x, ekran-t-x) the device layout of its phone twin (ekran-p-x) by name; only adds a device mark, keeps every card and a version; unfold undoes it",
+      "args": [
+        "<flow>"
+      ]
+    },
+    {
+      "path": "design device unfold",
+      "desc": "Make a device layout a screen of its own again (undo fold)",
+      "args": [
+        "<flow>",
+        "<master>"
+      ]
+    },
+    {
       "path": "design flow",
       "desc": "Flows: one board per flow, its screens drawn in the system's theme",
       "args": [],
@@ -2149,6 +2170,25 @@
       ]
     },
     {
+      "path": "design link",
+      "desc": "Prototype links on a screen (data-go); `design links` lists them",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design link add",
+      "desc": "Make an element of a screen lead to another screen: selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back",
+      "args": [
+        "<flow>",
+        "<screen>",
+        "<selector>",
+        "<target>"
+      ],
+      "valueFlags": [
+        "--nth"
+      ]
+    },
+    {
       "path": "design links",
       "desc": "Every screen's prototype links (data-go) and where each leads; broken ones first",
       "args": [
@@ -2169,8 +2209,14 @@
         "--title",
         "--tag",
         "--lang",
+        "--device",
         "--out"
       ]
+    },
+    {
+      "path": "design repair",
+      "desc": "Give every design board (kind: design) that lost or never had its place (system or flow) that place in writing, as the Design tab already reads it; only adds the key, never deletes",
+      "args": []
     },
     {
       "path": "design role",
@@ -2235,6 +2281,29 @@
       "valueFlags": [
         "--theme",
         "--out"
+      ]
+    },
+    {
+      "path": "design version",
+      "desc": "A screen's numbered versions: every write keeps the screen it replaces",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design version list",
+      "desc": "The kept versions of one screen, oldest first (the current one is the card on the board)",
+      "args": [
+        "<flow>",
+        "<screen>"
+      ]
+    },
+    {
+      "path": "design version restore",
+      "desc": "Bring a kept version back as the current screen; the current one is kept first, so a restore is undoable",
+      "args": [
+        "<flow>",
+        "<screen>",
+        "<n>"
       ]
     },
     {
@@ -4728,7 +4797,8 @@
         "--timeline",
         "--import",
         "--tags",
-        "--description"
+        "--description",
+        "--folder"
       ]
     },
     {
@@ -5111,7 +5181,7 @@
     },
     {
       "path": "super open",
-      "desc": "Open floating cards: chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | browser | team | agenda. Up to 12 refs of one kind at once.\nref per kind:\n  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board)\n  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist\n  chat, browser  one of your children's session ids\n  team        an AI Team job id (`super state`)\n  task, knowledge, insight  its slug\n  web         an https URL or a dev server on localhost (opens as a tab of the owner's browser;\n              --card for a separate card), or a project file (a card)\n  image, pdf, video  a project-relative file path\n  agenda      no ref: brings back the owner's agenda card (Waiting on you, Now, Done, Up next)",
+      "desc": "Open floating cards: chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda. Up to 12 refs of one kind at once.\nref per kind:\n  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board)\n  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist\n  chat, browser  one of your children's session ids\n  team        an AI Team job id (`super state`)\n  task, knowledge, insight  its slug\n  web         an https URL or a dev server on localhost (opens as a tab of the owner's browser;\n              --card for a separate card), or a project file (a card)\n  image, pdf, video  a project-relative file path\n  studio      a Studio asset slug (`dreamcontext studio list`): its viewer (play, comment at a second,\n              versions) with \"Studio'da aç\" and \"Yan panelde aç\"; the way to show him a video or image he asked for\n  agenda      no ref: brings back the owner's agenda card (Waiting on you, Now, Done, Up next)",
       "args": [
         "<kind>",
         "[refs...]"

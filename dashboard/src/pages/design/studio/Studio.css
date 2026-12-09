@@ -12,7 +12,10 @@
 .std-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr)); }
 .std-tile { position: relative; padding-bottom: var(--space-3); }
 .std-thumb { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: var(--color-bg-tertiary); margin-bottom: var(--space-2); }
-.std-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* A poster fills its tile whatever its shape (a 9:16 video in a 4:3 tile): out of the grid flow, cropped from the centre. */
+.std-thumb > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+/* A screen cover is the whole screen, letterboxed like the live frame it replaces. */
+.std-cover img { display: block; width: auto; height: auto; object-fit: contain; border-radius: var(--radius-sm); }
 .std-thumb-icon { color: var(--color-text-tertiary); transform: scale(1.6); }
 .std-kind { position: absolute; left: 6px; bottom: 6px; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--color-bg-elevated); color: var(--color-text-secondary); font-size: var(--font-size-2xs); box-shadow: var(--shadow-sm); }
 .std-tile .dsn-badge { z-index: 1; }

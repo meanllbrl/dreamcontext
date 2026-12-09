@@ -742,6 +742,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/design/state': allow(READ),
   'GET /api/design/rev': allow(READ),
   'GET /api/design/page/:slug/:card': allow(READ),
+  'GET /api/design/cover/:slug/:card': allow(READ),
   'GET /api/design/specimen/:master': allow(READ),
   'GET /api/design/themes': allow(READ),
   'POST /api/design/system': allow(PROJECT_WRITE),

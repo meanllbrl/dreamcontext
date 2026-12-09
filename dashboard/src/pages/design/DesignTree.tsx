@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { ChevronRightGlyph, FolderGlyph, GridGlyph, PlusGlyph, BoardGlyph } from '../whiteboards/boardGlyphs';
 import { InlineField } from '../whiteboards/BoardExplorer';
 import { useI18n } from '../../context/I18nContext';
-import { fmt, type DesignStateDto, type DesignView } from './designModel';
+import { designsOf, fmt, type DesignStateDto, type DesignView } from './designModel';
 import { areaName, waitingItems } from './studio/Gallery';
 import { useLibrary } from './studio/studioApi';
 import { FilmGlyph, ImageGlyph } from './studio/LibraryPage';
@@ -114,7 +114,9 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf, onWaiti
   // No nesting, no screen rows, no levels.
   const items = (lib.data?.groups ?? []).flatMap((g) => g.items);
   const waitingN = waitingItems(items).length;
-  const flows = (state?.flows ?? []).filter((f) => hit(f.title));
+  const designs = designsOf(state);
+  const flowBySlug = new Map((state?.flows ?? []).map((f) => [f.slug, f]));
+  const folders = lib.data?.folders ?? [];
   const archive = state?.archive ?? [];
   const lit = (filter: 'screen' | 'image' | 'video') => (view.kind === 'library' && view.filter === filter) || (filter === 'screen' && view.kind === 'overview' && view.tab === 'screens');
   const parts = (state?.system?.masters ?? []).filter((m) => m.level !== 'frame' && m.level !== 'screen').length;
@@ -131,15 +133,40 @@ export function DesignTree({ state, view, go, query, slot, footSlot, nf, onWaiti
         {row('videos', t('std.filter.video'), { icon: <FilmGlyph />, count: counts?.video || undefined, current: lit('video'), onClick: () => go({ kind: 'library', filter: 'video' }), testId: 'dsn-videos' })}
         {state?.system && row('parts', t('std.parts'), { icon: <CubeGlyph />, count: parts || undefined, current: (view.kind === 'overview' && view.tab === 'components') || view.kind === 'component' || view.kind === 'theme', onClick: () => go({ kind: 'overview', tab: 'components' }), testId: 'dsn-parts' })}
         <section className="wbx-sec">
-          <div className="wbx-label"><span>{t('std.areas')}</span></div>
-          {flows.map((f) => row(`f:${f.slug}`, areaName(f.title), {
-            icon: <PhoneGlyph />, count: f.openComments > 0 ? f.openComments : f.screenCount, current: inArea(f.slug), testId: `dsn-flow-${f.slug}`,
-            title: f.openComments > 0 ? fmt(t('studio.openN'), { n: f.openComments }) : undefined,
-            onClick: () => go({ kind: 'flow', flow: f.slug }),
-          }))}
+          <div className="wbx-label"><span>{t('std.designs')}</span></div>
+          {designs.map((d) => {
+            const own = d.sections.map((s) => flowBySlug.get(s.flow)).filter((f): f is NonNullable<typeof f> => !!f);
+            const shown = own.filter((f) => hit(f.title) || hit(d.name));
+            if (shown.length === 0) return null;
+            const flowRow = (f: (typeof own)[number], depth?: number) => row(`f:${f.slug}`, areaName(f.title), {
+              icon: <PhoneGlyph />, depth, count: f.openComments > 0 ? f.openComments : f.screenCount, current: inArea(f.slug), testId: `dsn-flow-${f.slug}`,
+              title: f.openComments > 0 ? fmt(t('studio.openN'), { n: f.openComments }) : undefined,
+              onClick: () => go({ kind: 'flow', flow: f.slug }),
+            });
+            if (own.length === 1) return flowRow(own[0]);
+            const key = `d:${d.id}`;
+            const unfolded = isOpen(key) || own.some((f) => inArea(f.slug));
+            return [
+              row(key, areaName(d.name), {
+                icon: <FolderGlyph />, twisty: unfolded, count: d.openComments > 0 ? d.openComments : d.screenCount,
+                current: view.kind === 'design' && view.id === d.id, testId: `dsn-design-${d.id}`,
+                onClick: () => { if (view.kind === 'design' && view.id === d.id) toggle(key); else { setOpen((s) => new Set(s).add(key)); go({ kind: 'design', id: d.id }); } },
+              }),
+              ...(unfolded ? shown.map((f) => flowRow(f, 1)) : []),
+            ];
+          })}
           <NewFlowInput nf={nf} />
           {state && state.flows.length === 0 && !field && <p className="wbx-hint">{t('studio.noFlowsShort')}</p>}
         </section>
+        {folders.length > 0 && (
+          <section className="wbx-sec">
+            <div className="wbx-label"><span>{t('std.folders')}</span></div>
+            {folders.filter((f) => hit(f.name)).map((f) => row(`af:${f.name}`, f.name, {
+              icon: <FolderGlyph />, count: f.count, current: view.kind === 'folder' && view.name === f.name, testId: `dsn-folder-${f.name}`,
+              onClick: () => go({ kind: 'folder', name: f.name }),
+            }))}
+          </section>
+        )}
         {archive.length > 0 && (
           <section className="wbx-sec">
             {row('archive', t('studio.archive'), { icon: <ArchiveGlyph />, count: archive.length, twisty: isOpen('archive'), onClick: () => toggle('archive'), testId: 'dsn-archive' })}

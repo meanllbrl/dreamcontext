@@ -8,10 +8,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
-import { fmt, type DesignView, type LibraryFilter } from '../designModel';
+import { designsOf, fmt, type DesignView, type LibraryFilter } from '../designModel';
 import { useLibrary, type LibraryItem, type ViewButton, type ViewCopy } from './studioApi';
 import { StudioAsk, type AskIntent } from './StudioAsk';
-import { GalleryTile, areaName, isNewVersion, openItem, useDesignStateData, waitingItems, type LibraryPreset } from './Gallery';
+import { DesignAlbum, FolderAlbum, GalleryTile, areaName, foldersOf, isNewVersion, openDesign, openItem, useDesignStateData, waitingItems, type LibraryPreset } from './Gallery';
 
 type DateFilter = 'any' | 'today' | 'week' | 'month';
 const DAY = 86_400_000;
@@ -58,7 +58,7 @@ export function StateBlock({ copy, onAction, disabled, testId }: { copy: ViewCop
  * navigation from outside, so an old search or "Seni bekleyen" never sticks. `onKind` switches the
  * kind chip in place, keeping the filters he set here.
  */
-export function LibraryPage({ filter, go, preset, onKind }: { filter: LibraryFilter; go: (v: DesignView) => void; preset?: LibraryPreset | null; onKind?: (f: LibraryFilter) => void }) {
+export function LibraryPage({ filter, go, preset, onKind, folder = null }: { filter: LibraryFilter; go: (v: DesignView) => void; preset?: LibraryPreset | null; onKind?: (f: LibraryFilter) => void; folder?: string | null }) {
   const { t } = useI18n();
   const { vault } = useVault();
   const state = useDesignStateData();
@@ -72,7 +72,7 @@ export function LibraryPage({ filter, go, preset, onKind }: { filter: LibraryFil
   const [asking, setAsking] = useState<AskIntent | null>(null);
   // Search as he types, read once he pauses.
   useEffect(() => { const id = window.setTimeout(() => setQuery(q.trim()), 220); return () => window.clearTimeout(id); }, [q]);
-  const lib = useLibrary(query, filter);
+  const lib = useLibrary(query, filter, folder);
   const data = lib.data;
   const askKind = filter === 'image' || filter === 'video' ? filter : null;
   const onAction = (b: ViewButton) => {
@@ -93,6 +93,16 @@ export function LibraryPage({ filter, go, preset, onKind }: { filter: LibraryFil
     })).filter((g) => g.items.length > 0);
   }, [data, waiting, openOnly, fresh, date, area]);
   const filtering = waiting || openOnly || fresh || date !== 'any' || !!area;
+  // A set of related items is ONE entry with its parts inside (owner, 2026-12-09): browsing (no
+  // search, no filter, no folder open), a design stands for its screens and a folder for its
+  // images and videos; only what sits in neither shows as a tile. A search finds every item.
+  const browsing = !query && !folder && !filtering;
+  const all = useMemo(() => (data?.groups ?? []).flatMap((g) => g.items), [data]);
+  const designs = browsing && state && (filter === 'all' || filter === 'screen') ? designsOf(state) : [];
+  const folders = useMemo(() => (browsing && filter !== 'screen' ? foldersOf(all) : []), [browsing, filter, all]);
+  const shownGroups = useMemo(() => (!browsing ? groups : groups.map((g) => ({
+    ...g, items: g.items.filter((it) => !(it.kind === 'screen' && designs.length > 0) && !(it.folders?.length)),
+  })).filter((g) => g.items.length > 0)), [browsing, groups, designs.length]);
   return (
     <div className="std-lib" data-testid="std-library">
       <div className="std-lib-top">
@@ -134,14 +144,29 @@ export function LibraryPage({ filter, go, preset, onKind }: { filter: LibraryFil
       {!data ? (lib.isError ? <p className="dsn-error" role="alert">{(lib.error as Error).message}</p> : <LoadingSkeleton shape="list" label={t('studio.loading')} />)
         : data.view !== 'results' ? <StateBlock copy={data.copy} onAction={onAction} disabled={data.phone && data.view !== 'no-results' ? data.phone : null} />
         : groups.length === 0 ? <p className="dsn-hint" data-testid="std-filter-none">{t('std.f.none')}</p>
-        : groups.map((g) => (
+        : <>
+          {designs.length > 0 && state && (
+            <section className="dsn-group" data-testid="std-lib-designs">
+              <h3>{t('std.designs')} <span className="dsn-meta">{designs.length}</span></h3>
+              <div className="dsn-grid dsn-grid--flows std-albums">{designs.map((d) => <DesignAlbum key={d.id} d={d} state={state} onOpen={() => openDesign(d, go)} />)}</div>
+            </section>
+          )}
+          {folders.length > 0 && (
+            <section className="dsn-group" data-testid="std-lib-folders">
+              <h3>{t('std.folders')} <span className="dsn-meta">{folders.length}</span></h3>
+              <div className="dsn-grid dsn-grid--flows std-albums">{folders.map((f) => <FolderAlbum key={f.name} name={f.name} items={f.items} count={f.items.length} vault={vault ?? null} onOpen={() => go({ kind: 'folder', name: f.name })} />)}</div>
+            </section>
+          )}
+          {(designs.length > 0 || folders.length > 0) && shownGroups.length > 0 && <div className="dsn-group" data-testid="std-lib-unfiled"><h3>{t('std.unfiled')}</h3></div>}
+          {shownGroups.map((g) => (
           <section key={g.label} className="dsn-group">
             <h3>{g.label} <span className="dsn-meta">{g.items.length}</span></h3>
             <div className="std-grid">
               {g.items.map((it) => <GalleryTile key={`${it.kind}:${it.slug}:${it.screen?.key ?? ''}`} it={it} state={state} vault={vault ?? null} onOpen={() => open(it)} />)}
             </div>
           </section>
-        ))}
+          ))}
+        </>}
     </div>
   );
 }

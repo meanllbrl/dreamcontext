@@ -8,6 +8,7 @@ import { parseJsonBody, sendJson } from '../middleware.js';
 import { createFlow, initSystem } from '../../lib/whiteboards/design-roles.js';
 import { designRev, designState } from '../../lib/whiteboards/design-state.js';
 import { designCardPage, designSpecimen, designThemes } from '../../lib/whiteboards/design-pages.js';
+import { coverJpeg, coverPlan } from '../../lib/whiteboards/design-covers.js';
 import { sendWhiteboardError } from './whiteboards.js';
 
 export async function handleDesignState(_req: IncomingMessage, res: ServerResponse, _params: Record<string, string>, contextRoot: string): Promise<void> {
@@ -32,6 +33,29 @@ export async function handleDesignPage(_req: IncomingMessage, res: ServerRespons
     const page = designCardPage(contextRoot, params.slug, params.card);
     if (!page) { sendJson(res, 404, { error: 'not_found', message: `no design card '${params.card}' on '${params.slug}'` }); return; }
     sendJson(res, 200, page);
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/**
+ * `GET /api/design/cover/:slug/:card?k=<flow cover key>`: one screen card as a small JPEG (Studio's
+ * gallery covers). Under its cover key the browser keeps it for good (the key changes when
+ * anything the screen is drawn from changes); its ETag is the page's own hash. 503 when this
+ * machine has no browser to draw it: the gallery then shows the live page.
+ */
+export async function handleDesignCover(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  try {
+    const keyed = !!new URL(req.url ?? '/', 'http://x').searchParams.get('k');
+    const plan = coverPlan(contextRoot, params.slug, params.card);
+    if (!plan) { sendJson(res, 404, { error: 'not_found', message: `no design card '${params.card}' on '${params.slug}'` }); return; }
+    const etag = `"${plan.hash}"`;
+    const cache = keyed ? 'private, max-age=31536000, immutable' : 'private, no-cache';
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag, 'Cache-Control': cache }); res.end(); return; }
+    const cover = await coverJpeg(contextRoot, params.slug, params.card, { plan });
+    if (!cover) { sendJson(res, 503, { error: 'no_cover', message: 'this machine has no browser to draw screen covers with' }); return; }
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': cover.jpeg.length, ETag: `"${cover.hash}"`, 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' });
+    res.end(cover.jpeg);
   } catch (err) {
     sendWhiteboardError(res, err);
   }

@@ -32,6 +32,7 @@ import { currentOf } from '../../lib/studio/state.js';
 import { layerState, writeLayerField } from '../../lib/studio/layers.js';
 import { fmtTime } from '../../lib/studio/ask.js';
 import { cleanFolders } from '../../lib/studio/asset.js';
+import { suggestFolder } from '../../lib/studio/family.js';
 import { listComments } from '../../lib/whiteboards/comments.js';
 import { resolveRecallMode } from './sleep.js';
 
@@ -106,14 +107,21 @@ export function registerStudioCommand(program: Command): void {
     .option('--import <file>', 'The first version: an image, or a rendered mp4')
     .option('--tags <list>', 'What it shows, comma separated (helps search)')
     .option('--description <text>', 'One line about it')
+    .option('--folder <name>', 'The folder it is filed in (default: the folder its family already sits in, e.g. "Reklam PR1" for "Reklam PR1 · BA kurgusu")')
     .option('--json', 'Emit JSON')
-    .action(run(async (name: string, opts: { kind: string; repo?: string; dir?: string; composition?: string; entry?: string; timeline?: string; import?: string; tags?: string; description?: string; json?: boolean }) => {
+    .action(run(async (name: string, opts: { kind: string; repo?: string; dir?: string; composition?: string; entry?: string; timeline?: string; import?: string; tags?: string; description?: string; folder?: string; json?: boolean }) => {
       const root = ensureContextRoot();
       if (opts.kind !== 'image' && opts.kind !== 'video') throw new Error('--kind is image or video');
       if (opts.repo && !opts.composition) throw new Error('a video in a project needs --composition <id>');
       if (opts.import) checkImport(opts.import, opts.kind);
       const tags = cleanTags(opts.tags ?? '');
+      if (opts.folder !== undefined && !cleanFolders([opts.folder]).length) throw new Error('a folder name is 1-60 letters, digits, spaces, dots, dashes or apostrophes');
+      // Filed on arrival (owner, 2026-12-09): a named folder, else the one its family sits in.
+      const folder = opts.folder !== undefined
+        ? cleanFolders([opts.folder])[0]
+        : suggestFolder(name, assetBoards(root).map((r) => ({ title: r.name, folders: isProblem(r.asset) ? [] : r.asset.folders ?? [] })));
       const slug = await createAssetBoard(root, { name, kind: opts.kind, repo: opts.repo, dir: opts.dir, composition: opts.composition, entry: opts.entry, timeline: opts.timeline, tags, description: opts.description });
+      if (folder) await patchStudio(root, slug, { folders: [folder] });
       const row = readAsset(root, slug)!;
       let version: string | null = null;
       let problem: string | null = null;
@@ -123,8 +131,9 @@ export function registerStudioCommand(program: Command): void {
         if (isProblem(home)) problem = `${home.problem}. Fix: ${home.fix}${opts.import ? `. ${opts.import} was not added; after the fix: dreamcontext studio version add ${slug} <file>` : ''}`;
         else if (opts.import) version = await importVersion(root, slug, opts.import, { from: 'import', tags });
       }
-      if (opts.json) { console.log(JSON.stringify({ slug, kind: opts.kind, version, problem }, null, 2)); return; }
-      console.log(`${chalk.green('✓')} studio:${slug} (${opts.kind})${version ? ` ${version}` : ''} is in the Library`);
+      if (opts.json) { console.log(JSON.stringify({ slug, kind: opts.kind, version, problem, folder: folder ?? null }, null, 2)); return; }
+      console.log(`${chalk.green('✓')} studio:${slug} (${opts.kind})${version ? ` ${version}` : ''} is in the Library${folder ? `, in folder "${folder}"` : ''}`);
+      if (!folder) console.log(`  not in a folder yet: dreamcontext studio folder add ${slug} "<its family>"`);
       if (problem) console.log(chalk.yellow(`  ${problem}`));
       else if (!version) console.log(opts.kind === 'video' && opts.repo ? `  render it: dreamcontext studio render ${slug}` : `  add a version: dreamcontext studio version add ${slug} <file>`);
     }));
