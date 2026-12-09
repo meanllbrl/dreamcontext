@@ -1332,6 +1332,20 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // A child the agenda points at (a permission waiting on the owner) shows beside the centre,
   // and the agenda stays with it (presented together, the agenda last): a page side by side
   // would send the agenda to Others, and the owner reads on from it.
+  // A child's chat shown on its own (an event line's name, a card's Open job). ON THE PAGE (main's
+  // and a member's) it is the job's own tab, the very verb a job row's "Aç" runs: the stage's
+  // side-by-side view adds no tab for a job whose tab is already open, so the press fell back to
+  // Today and seemed to do nothing (field 2026-12-09, a member's Open job). False: not one of
+  // this stage's cards.
+  const showJobCard = (sid: string): boolean => {
+    const c = state.containers.find((k) => k.kind === 'chat' && k.ref === sid);
+    if (!c) return false;
+    if (props.page) {
+      ptabs.openJob(c.id);
+      setPageSide('panel');
+    } else actions.onSideBySide(c.id);
+    return true;
+  };
   const showChild = (sid: string) => {
     const c = state.containers.find((k) => k.kind === 'chat' && k.ref === sid);
     if (!c) return;
@@ -1339,7 +1353,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
     const wait = state.queue.find((q) => q.sessionId === sid && q.kind === 'owner' && q.state !== 'done');
     const agenda = state.containers.find((k) => k.kind === 'agenda');
     const agendaShown = !!agenda && !!plan.cards[agenda.id] && plan.cards[agenda.id].where !== 'others';
-    if (!agenda || !agendaShown) actions.onSideBySide(c.id);
+    if (props.page || !agenda || !agendaShown) showJobCard(sid);
     else onLayout({ ...(c.place === 'others' ? { cards: [{ id: c.id, place: 'float' as const }] } : {}), view: { mode: 'present', cards: [c.id, agenda.id] } });
     if (wait) showOwnerCard(wait.wait);
   };
@@ -1392,14 +1406,10 @@ export function SuperSurface(props: SuperSurfaceProps) {
     // Focus follows the card back (the pill that held it is gone).
     if (agendaCard) requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(`[data-stage-key="${cssEsc(agendaCard.id)}"]`)?.focus());
   };
-  // A child's name in an event line: that child side by side.
-  const showChildRef = useRef(actions.onSideBySide);
-  showChildRef.current = actions.onSideBySide;
-  useEffect(() => onOpenJobRow((row) => {
-    if (!row.startsWith('c:')) return;
-    const c = stateRef.current.containers.find((k) => k.kind === 'chat' && k.ref === row.slice(2));
-    if (c) showChildRef.current(c.id);
-  }), []);
+  // A child's name in an event line, a card's Open job: that child's chat (showJobCard).
+  const showJobRef = useRef(showJobCard);
+  showJobRef.current = showJobCard;
+  useEffect(() => onOpenJobRow((row) => row.startsWith('c:') && showJobRef.current(row.slice(2))), []);
   // "Write about this" on a line: its About chip goes into the centre's composer. Only while
   // the super chat is there to write in. A narrow stage's open sheet first folds to its tabs, so
   // the composer the chip lands in is in view.
@@ -1611,12 +1621,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   }
   // "Aç" on a job row: its live chat opens as a tab of its own; the presentation keeps its tab
   // (before, the job replaced the view and the presentation was gone).
-  const openJob = (sid: string) => {
-    const c = chatOf(sid);
-    if (!c) return;
-    ptabs.openJob(c.id);
-    setPageSide('panel');
-  };
+  const openJob = (sid: string) => { showJobCard(sid); };
   // A member row (D12): the member's one stage card, its conversation, as a tab at the right.
   const openTeam = (card: string) => {
     if (!hasCard(card)) return;
