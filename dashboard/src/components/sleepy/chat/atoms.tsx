@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   toolGlyph, formatTokenCount, formatDuration, avatarHue, splitInlineCode, pathChipLabel,
+  type SubAgentRun,
 } from './chatEntities';
+import { AgentAvatar as MemberAvatar } from '../../agents/AgentAvatar';
 import { AGENT_ROLES, type AgentRoleId } from '../../../lib/agentRoles';
 import { VERDICT_LABELS, type Carries, type Verdict } from '../../../lib/quest';
 import { RoleCharacter } from './RoleCharacter';
@@ -245,6 +247,35 @@ export function AgentAvatar({ name, size = 32, src, role, running = false }: {
       )}
     </span>
   );
+}
+
+/**
+ * A chat run's face. An AI Team member (`run.member`, project or global) wears its OWN face, the
+ * AI Team's avatar atom (its photo, else its figure), so it looks the same here as on the team
+ * page; running keeps the chat's motion. Any other run is the role character above.
+ */
+export function RunAvatar({ run, size = 32, role, running = false, src }: {
+  run: Pick<SubAgentRun, 'name' | 'subagentType' | 'member'>;
+  size?: number;
+  role?: AgentRoleId;
+  running?: boolean;
+  src?: string | null;
+}) {
+  const m = run.member;
+  if (m) {
+    return (
+      <span
+        className="chat-a-avatar"
+        data-member={m.slug}
+        data-running={running || undefined}
+        style={{ width: size, height: size }}
+        aria-hidden
+      >
+        <MemberAvatar of="agent" slug={m.slug} title={m.title} hasPhoto={m.hasPhoto} face={m.face ?? null} size={size} />
+      </span>
+    );
+  }
+  return <AgentAvatar name={run.subagentType ?? run.name} size={size} role={role} running={running} src={src} />;
 }
 
 const VERDICT_GOOD: Readonly<Record<Verdict, boolean>> = {
