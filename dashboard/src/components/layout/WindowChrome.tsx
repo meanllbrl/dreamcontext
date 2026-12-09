@@ -85,7 +85,7 @@ import { readShownSurface } from '../../lib/projectSwitchPage';
 import { PAGE_LABEL_KEY } from '../../lib/pageLabels';
 import { DEVICE_HIDDEN_PAGES } from './newshell/railModel';
 import type { Page } from './Sidebar';
-import { prefetchSupers } from '../sleepy/super/superKept';
+import { prefetchMemberTails, prefetchSupers } from '../sleepy/super/superKept';
 import './newshell/NewShell.css';
 import './ProjectTabs.css';
 import './Header.css';
@@ -1511,6 +1511,15 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     const timer = window.setTimeout(() => { void prefetchSupers(prefetchKey.split('\n')); }, SUPER_PREFETCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [prefetchKey]);
+  // The phone: each AI Team member's conversation tail is read into the kept store as soon as
+  // the home lists it, so a first tap on a member draws its lines at once (superKept.ts).
+  const memberTailKey = deviceShell
+    ? (deviceChats.members ?? []).flatMap((e) => e.members.map((m) => (m.session ? `${e.vault}\t${m.session}` : ''))).filter(Boolean).join('\n')
+    : '';
+  useEffect(() => {
+    if (!memberTailKey) return;
+    void prefetchMemberTails(memberTailKey.split('\n').map((l) => { const [vault, session] = l.split('\t'); return { vault, members: [{ session }] }; }));
+  }, [memberTailKey]);
   /** The projects and boards modes' rows: every project folded, the active one too (C3). */
   const navRows = useMemo(() => {
     if (!navMode) return [];

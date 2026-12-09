@@ -179,5 +179,38 @@ async function keepSuperAhead(vault: string, api: Pick<ApiClient, 'get'>, s: Sto
   } catch { /* nothing kept: the click reads the server */ }
 }
 
+/** Member conversations already read (or being read) by this window: once each. */
+const prefetchedChats = new Set<string>();
+
+/**
+ * The phone's AI Team rows (`live-chats` `members`): each member's conversation tail is read
+ * into the kept store as soon as the home lists it, one at a time, so the first tap on a member
+ * draws its lines at once instead of waiting on the Mac (seedHistory reads the kept copy by the
+ * conversation id). A tail kept already, or a read that fails, is skipped: the tap reads the
+ * server, as before.
+ */
+export async function prefetchMemberTails(
+  entries: ReadonlyArray<{ vault: string; members: ReadonlyArray<{ session?: string | null }> }>,
+  s: StorageLike | null = store(),
+  makeApi: (vault: string) => Pick<ApiClient, 'get'> = (v) => new ApiClient(v),
+): Promise<void> {
+  for (const { vault, members } of entries) {
+    if (!vault) continue;
+    let api: Pick<ApiClient, 'get'> | null = null;
+    for (const m of members) {
+      const sid = typeof m.session === 'string' ? m.session : '';
+      const key = `${vault}\n${sid}`;
+      if (!sid || prefetchedChats.has(key)) continue;
+      prefetchedChats.add(key);
+      if (readKeptChatTranscript(vault, sid, s)) continue;
+      api ??= makeApi(vault);
+      try {
+        const r = await api.get<{ items?: unknown; appChat?: unknown }>(`/agent/chat-history?claudeId=${encodeURIComponent(sid)}`);
+        if (Array.isArray(r?.items)) keepChatTranscript(vault, sid, r.items as HistoryEntry[], { appChat: r.appChat === true }, s);
+      } catch { /* nothing kept: the tap reads the server */ }
+    }
+  }
+}
+
 /** Tests only: forget what was read and what this window kept. */
-export function resetSuperPrefetchForTests(): void { prefetched.clear(); resetPhoneKeepForTests(); }
+export function resetSuperPrefetchForTests(): void { prefetched.clear(); prefetchedChats.clear(); resetPhoneKeepForTests(); }

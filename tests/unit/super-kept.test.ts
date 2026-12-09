@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  heldBack, keepSuperRecord, keepSuperTranscript, prefetchSupers, readKeptSuperRecord, readKeptSuperTranscript,
+  heldBack, keepChatTranscript, keepSuperRecord, keepSuperTranscript, prefetchMemberTails, prefetchSupers, readKeptChatTranscript, readKeptSuperRecord, readKeptSuperTranscript,
   readUntilAnswered, resetSuperPrefetchForTests, transcriptTail,
 } from '../../dashboard/src/components/sleepy/super/superKept';
 import { readSuperStateView, SUPER_STATE_VERSION } from '../../dashboard/src/lib/superTypes';
@@ -218,5 +218,33 @@ describe('readUntilAnswered (end review r2)', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(answers).toEqual([]);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('prefetchMemberTails (phone: a first tap on a member draws its kept lines)', () => {
+  beforeEach(() => resetSuperPrefetchForTests());
+
+  it('reads each listed member conversation once, under its own id, with its app-chat flag', async () => {
+    const s = memStore();
+    const calls: string[] = [];
+    const api = (vault: string) => ({
+      get: async <T,>(path: string): Promise<T> => { calls.push(`${vault} ${path}`); return { items: [entry(1), entry(2)], appChat: path.includes('m2') } as T; },
+    });
+    const list = [{ vault: 'A', members: [{ session: 'm1' }, { session: null }, { session: 'm2' }] }];
+    await prefetchMemberTails(list, s, api);
+    await prefetchMemberTails(list, s, api);
+    expect(calls).toEqual(['A /agent/chat-history?claudeId=m1', 'A /agent/chat-history?claudeId=m2']);
+    expect(readKeptChatTranscript('A', 'm1', s)).toEqual({ items: [entry(1), entry(2)], appChat: false });
+    expect(readKeptChatTranscript('A', 'm2', s)?.appChat).toBe(true);
+  });
+
+  it('a tail kept already is not read again; a failed read keeps nothing', async () => {
+    const s = memStore();
+    keepChatTranscript('A', 'm1', [entry(1)], {}, s);
+    const calls: string[] = [];
+    const api = (vault: string) => ({ get: async () => { calls.push(vault); throw new Error('busy'); } });
+    await prefetchMemberTails([{ vault: 'A', members: [{ session: 'm1' }, { session: 'm2' }] }], s, api as never);
+    expect(calls).toEqual(['A']);
+    expect(readKeptChatTranscript('A', 'm2', s)).toBeNull();
   });
 });
