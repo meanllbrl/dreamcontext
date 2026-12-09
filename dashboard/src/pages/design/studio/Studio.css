@@ -144,3 +144,4 @@
   .std-row { grid-auto-columns: 46%; }
   .std-albums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.std-lib-top > .dsn-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
