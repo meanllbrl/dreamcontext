@@ -1635,11 +1635,15 @@ function canonical(v: unknown): string {
   return JSON.stringify(v ?? null);
 }
 
-/** D15: two masters define the same thing when their html, level, props, variants, size, states and ux match. */
+/**
+ * D15: two masters define the same thing when their html, level, props, variants, size, states and
+ * ux match. The ux note is compared as a write keeps it ({@link cleanUx}): a copy of a master whose
+ * note ends in a space is the same master (relink's copy, then its re-check, never disagree).
+ */
 export function sameMasterDefinition(a: MasterEntry, b: MasterEntry): boolean {
   const def = (e: MasterEntry) => canonical({
     html: e.html, level: e.master.level ?? 'component', props: e.master.props ?? {}, variants: e.master.variants ?? {},
-    size: e.master.size ?? null, states: e.master.states ?? [], ux: e.master.ux ?? '',
+    size: e.master.size ?? null, states: e.master.states ?? [], ux: cleanUx(e.master.ux ?? ''),
   });
   return def(a) === def(b);
 }

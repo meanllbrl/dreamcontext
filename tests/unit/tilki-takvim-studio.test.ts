@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createProgram } from '../../src/cli/program.js';
-import { createWhiteboard, readWhiteboard, resolveWhiteboardPath } from '../../src/lib/whiteboards/store.js';
+import { createWhiteboard, mutateWhiteboard, readWhiteboard, resolveWhiteboardPath } from '../../src/lib/whiteboards/store.js';
 import { designShotHooks } from '../../src/cli/commands/whiteboard-design.js';
 import { BoardShotError } from '../../src/lib/whiteboards/board-shots.js';
 import { boardDesignOf, designPageOf, designResetCss, screensProblem } from '../../src/lib/whiteboards/design.js';
@@ -278,5 +278,33 @@ describe('C6: relink --from-library', () => {
     // Masters named alongside --from-library are refused.
     expect((await run(['whiteboard', 'design', 'relink', odev, 'screen', '--from-library', cal, '--to', kit])).code).toBe(1);
     expect(bytes(odev)).toBe(before[1]);
+  });
+});
+
+describe('relink: a master whose UX note ends in a space (Tilki ders-detay-oneri, 9 Dec)', () => {
+  it('the dry run and the real run agree, and the real run finishes both writes', async () => {
+    const mk = async (name: string) => {
+      const { slug } = createWhiteboard(root, name, '', { design: true });
+      await ok(['whiteboard', 'design', 'init', slug, '--preset', 'none']);
+      return slug;
+    };
+    const lib = await mk('Kit');
+    const cal = await mk('Calendar');
+    await ok(['whiteboard', 'design', 'master', cal, 'detail', '--file', file('d.html', `${meta({ level: 'component', ux: 'Ders detayı' })}<section>detail</section>`)]);
+    await ok(['whiteboard', 'design', 'use', cal, 'detail']);
+    // A note written before notes were cleaned on write: it ends in a space.
+    await mutateWhiteboard(root, cal, (b) => {
+      const el = b.elements.find((e) => (e.customData as { dc?: { master?: { name?: string } } } | undefined)?.dc?.master?.name === 'detail')!;
+      (el.customData as { dc: { master: { ux: string } } }).dc.master.ux = 'Ders detayı ';
+    });
+    expect(design(cal).masters.get('detail')!.master.ux).toBe('Ders detayı ');
+    const dry = await json(['whiteboard', 'design', 'relink', cal, 'detail', '--to', lib, '--dry-run']);
+    expect(dry.refused).toEqual([]);
+    const libBefore = bytes(lib);
+    const r = await run(['whiteboard', 'design', 'relink', cal, 'detail', '--to', lib]);
+    expect(r.code, r.err || r.out).toBe(0);
+    expect(bytes(lib)).not.toBe(libBefore);
+    expect(design(lib).masters.get('detail')!.master.ux).toBe('Ders detayı');
+    expect([...design(cal).uses].every((u) => u.use.master !== 'detail' || u.use.lib === lib)).toBe(true);
   });
 });
