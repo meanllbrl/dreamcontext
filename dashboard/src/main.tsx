@@ -15,11 +15,14 @@ import { sweepExpiredPins } from './lib/pinStore';
 import { sweepExpired as sweepExpiredChecklists } from './lib/checklistStore';
 import { checkEmbedFrame, isFramedByForeignParent } from './lib/frameGuard';
 import { hydratePhoneKeep } from './lib/phoneKeep';
+import { installHapticDelegate } from './lib/haptics';
 
 // A link is the one thing on the page that can destroy the app: the desktop shell has
 // no back button, so following a URL in-place leaves nothing to return with. Install
 // the interceptor before the first render so no surface can be clicked without it.
 installExternalLinkHandler();
+// The phone's haptics (lib/haptics.ts): one listener gives every shared control its tick.
+installHapticDelegate();
 
 // THE JANITOR. Both TTL sweeps run here, once per boot, because `localStorage` is one
 // ~5MB quota shared by every project this origin has ever opened — and neither store has a

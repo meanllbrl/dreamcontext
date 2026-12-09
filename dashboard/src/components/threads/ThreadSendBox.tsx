@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { haptic } from '../../lib/haptics';
 import { useAgentThreadHost } from '../agents/agentsChannelHost';
 import { Composer } from '../sleepy/chat/Composer';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
@@ -100,7 +101,7 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
       timer = window.setTimeout(() => {
         swallowRef.current = true;
         setMenuOpen(true);
-        navigator.vibrate?.(10);
+        haptic('medium');
       }, LONG_PRESS_MS);
     };
     const stop = () => window.clearTimeout(timer);

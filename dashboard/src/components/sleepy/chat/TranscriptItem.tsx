@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef, useState } from 'react';
+import { writeClipboard } from '../../../lib/clipboard';
 import { TelegramTurnCard } from '../../telegram/TelegramTurnCard';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
@@ -60,7 +61,7 @@ import type {
  */
 
 function copyText(text: string): void {
-  void navigator.clipboard?.writeText(text).catch(() => { /* clipboard unavailable */ });
+  void writeClipboard(text);
 }
 
 /** The user allowing ONE file outside the project root to be shown inline. Resolves false

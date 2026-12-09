@@ -3,6 +3,7 @@ import {
   type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { haptic } from '../../../lib/haptics';
 import '../super/PhoneSheet.css';
 import { PgIcon, type PgIconName } from '../../phone/glass/icons';
 import { useAgents } from '../../../hooks/useAgents';
@@ -66,7 +67,8 @@ export interface MessageAction {
   typing?: boolean;
 }
 
-const buzz = () => { try { navigator.vibrate?.(10); } catch { /* no haptics */ } };
+/** The long press opening the menu: a confirmed action. */
+const buzz = () => haptic('medium');
 
 /** Focus the composer of the chat `from` sits in, synchronously: inside a tap or a release, so iOS
  *  brings the keyboard up (a focus given a frame later leaves it down). */
@@ -153,7 +155,7 @@ export function usePhoneMessageGestures({ enabled, onReply }: { enabled: boolean
       const off = swipeOffset(-dx - SWIPE_SLOP_PX);
       place(p.row, off, false);
       const armed = off >= SWIPE_REPLY_PX;
-      if (armed && !p.armed) buzz();
+      if (armed && !p.armed) haptic('selection');
       p.armed = armed;
     },
     onPointerUp: (e: ReactPointerEvent<HTMLElement>) => {

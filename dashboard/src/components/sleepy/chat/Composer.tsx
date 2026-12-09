@@ -1,4 +1,5 @@
 import { useEmbed } from '../../embed/embedMode';
+import { haptic } from '../../../lib/haptics';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useMemo, type ReactNode } from 'react';
 import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
@@ -2168,7 +2169,7 @@ export function Composer({
   useEffect(() => {
     if (voice.state !== 'too-short') { setMicNudge(false); return; }
     setMicNudge(true);
-    try { navigator.vibrate?.(30); } catch { /* no vibration motor */ }
+    haptic('error');
     const id = window.setTimeout(() => setMicNudge(false), 420);
     return () => window.clearTimeout(id);
   }, [voice.state]);
