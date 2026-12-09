@@ -3856,9 +3856,11 @@ export function registerHookCommand(program: Command): void {
       // Independent of the recall tier and of the network: the installed apps' tools and the
       // project catalog, BM25 over that small set, at most two lines. `must`, never dropped: the
       // line is what stops the agent recomputing what an installed app already answers.
-      if (!isBackgroundAutoSleep()) {
+      // Only on his own turn, matched against his words (talimat-yuku C6): on a Super event note or
+      // a task notification it matched the server's text and cost every such turn ~400 chars.
+      if (!isBackgroundAutoSleep() && ownerText !== null && promptSurface(rawPrompt) === 'owner') {
         try {
-          const prompt = stripSuperModelsBlocks(stripWatchBlocks(stripOwnerBlocks(stripSuperToolsBlocks(stripSuperTeamBlocks(String((input as Record<string, unknown>).prompt ?? ''))))));
+          const prompt = stripSuperModelsBlocks(stripWatchBlocks(stripOwnerBlocks(stripSuperToolsBlocks(stripSuperTeamBlocks(ownerText)))));
           const block = appToolsBlock(prompt, root, homedir());
           if (block) console.log(block);
         } catch (appErr) {
