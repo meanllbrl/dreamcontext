@@ -14,9 +14,11 @@ import { useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { useBoardComments, type BoardComment } from '../../hooks/useBoardComments';
 import { sendFromPageAwait } from '../../lib/superPageBridge';
+import { handOff } from '../../components/apps/askAgent';
 import { commentsMessage } from '../../components/whiteboard/commentsAskLogic';
 import { FullscreenOverlay } from '../../components/layout/FullscreenOverlay';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
+import { ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
 import { useCardPage } from './useDesign';
 import {
   DEVICE_SIZES, cardFor, commentSize, drawWidth, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
@@ -71,7 +73,7 @@ export interface StageProps {
 interface Draft { x: number; y: number; text: string; busy: boolean; error: string | null }
 
 export function ScreenStage({ state, flow, screenKey, mode, commenting, setCommenting, theme, setTheme, go, barSlot, narrow }: StageProps) {
-  const { bus, isActive } = useVault();
+  const { bus, isActive, vault } = useVault();
   const { t } = useI18n();
   const found = screenOf(state, flow, screenKey);
   const screen = found?.screen ?? null;
@@ -93,7 +95,10 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const frame = useRef<DesignFrameHandle | null>(null);
   const history = useRef<{ flow: string; key: string }[]>([]);
   const [stageRef, box] = useBox<HTMLDivElement>();
-  const full = narrow && mode === 'proto';
+  // Full screen: the button or F on any size (the same chrome the image and video viewers use), and a
+  // phone's prototype always. The comments column and the bottom bar fold the same way, remembered here.
+  const chrome = useViewerChrome(isActive, (el) => { const n = el as HTMLElement | null; return !!n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable); });
+  const full = (narrow && mode === 'proto') || chrome.full;
 
   // A new screen: the size it was picked at stays (owner, comment #9), the draft goes.
   // The scroll top resets with the screen; a size switch keeps the same document, so its scroll stays.
@@ -214,7 +219,10 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     setSending(true);
     try {
       const r = await sendFromPageAwait(bus, msg, { show: false });
-      setSent(r.accepted ? fmt(t('studio.sentN'), { n: open.length }) : t('studio.notTaken'));
+      if (r.accepted) { setSent(fmt(t('studio.sentN'), { n: open.length })); return; }
+      // No Super to take it: the same message starts a new chat, never a dead end.
+      const ok = vault ? await handOff(bus, vault, `Studio: ${screenTitle(screen!)}`, `${msg}\n\nscreen=${flow}/${screenKey} size=${size}`) : false;
+      setSent(ok ? t('std.sentNewChat') : t('studio.notTaken'));
     } catch {
       setSent(t('studio.notTaken'));
     } finally { setSending(false); }
@@ -240,14 +248,15 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
       <MoonGlyph />
     </button>
   );
-  const bar = mode === 'proto' ? <>{sizeSeg}{commentBtn}<span className="dsn-bar-end">{moon}</span></> : (<>
+  const bar = mode === 'proto' ? <>{sizeSeg}{commentBtn}<span className="dsn-bar-end">{moon}</span>{!narrow && <ViewerChromeButtons c={chrome} narrow t={t} />}</> : (<>
     {commentBtn}
     <button type="button" className="dsn-btn" onClick={() => go({ kind: 'flow', flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
     <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => go({ kind: 'proto', flow, key: screenKey })} data-testid="dsn-present">▷ {t('studio.present')}</button>
+    <ViewerChromeButtons c={chrome} narrow={narrow} t={t} />
   </>);
 
   if (!found || !screen) return <div className="dsn-empty-note">{t('studio.screenGone')}</div>;
-  const showPanel = mode === 'page' || commenting;
+  const showPanel = (mode === 'page' || commenting) && (narrow || commenting || (chrome.side && !chrome.full));
   const list = filter === 'open' ? open : resolved;
 
   const stage = (
@@ -279,7 +288,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
             {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('studio.notSent')}</p>}
           </form>
         )}
-        {mode === 'proto' && (
+        {mode === 'proto' && (narrow || chrome.bar) && (
           <div className="dsn-steps">
             <div className="dsn-step-pill">
               <button type="button" onClick={() => step(-1)} disabled={at <= 0} aria-label={t('studio.prev')}>‹</button>
@@ -339,6 +348,6 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   // Full screen: the app's overlay, inside this project's instance (a hidden project hides it too).
   // Its Esc and close step back as Esc does here: the draft, then comment mode, then the screen page.
   return full
-    ? <FullscreenOverlay label={screenTitle(screen)} actions={<div className="dsn-full-actions">{bar}</div>} onClose={() => onKey('Escape')}>{stage}</FullscreenOverlay>
+    ? <FullscreenOverlay label={screenTitle(screen)} actions={<div className="dsn-full-actions">{bar}</div>} onClose={() => (chrome.full ? chrome.setFull(false) : onKey('Escape'))}>{stage}</FullscreenOverlay>
     : stage;
 }

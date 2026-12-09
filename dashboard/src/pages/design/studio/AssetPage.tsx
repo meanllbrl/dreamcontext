@@ -404,7 +404,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     );
 
   return (
-    <div className="dsn-stage std-asset" data-kind={a.kind} data-narrow={narrow ? '' : undefined} data-full={chrome.full ? '' : undefined} data-testid="std-asset">
+    <div className="dsn-stage std-asset" data-kind={a.kind} data-narrow={narrow ? '' : undefined} data-max={chrome.full ? '' : undefined} data-testid="std-asset">
       {barSlot && !chrome.full && createPortal(bar, barSlot)}
       {chrome.full && <div className="std-full-bar"><ViewerChromeButtons c={chrome} narrow t={t} /></div>}
       <div className="dsn-stage-main std-main" style={narrow ? { paddingBottom: 68 } : undefined}>
