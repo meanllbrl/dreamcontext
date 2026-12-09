@@ -1854,7 +1854,7 @@ export const ASK_CLOSED = '<super-ask-closed';
  * walked past never blocks the queue unseen: answer his message; if it answers the card anyway,
  * or he moved on, `super queue done <id>`. A block starting with `<` the replay drops.
  */
-export function superAskStillOpen(sessionId: string, abouts: readonly AgendaAbout[] = [], ownWords = true): string | null {
+export function superAskStillOpen(sessionId: string, abouts: readonly AgendaAbout[] = [], ownWords = true, proven = true): string | null {
   const root = superKeyOfSession(sessionId);
   if (!root) return null;
   const s = lastStates.get(keyOf(root));
@@ -1875,13 +1875,72 @@ export function superAskStillOpen(sessionId: string, abouts: readonly AgendaAbou
     if (!closing.length) return null;
     return `${ASK_CLOSED} items=${closing.map((q) => q.id).join(',')}>This message closed your open question card to him: in your own chat his next words are its answer, as in any chat. If they answer it, go on. If they are about something else, or say he did not understand it, and the decision is still his by kind: answer this message first, in plain words, then ask ONE reworded \`dreamcontext super ask\` card, never the same one.</super-ask-closed>`;
   }
+  // Only his own words can answer his question: a server continue, a server-written turn, a
+  // receipt or a Telegram run report carries no block inviting the Super to close one (review r1).
+  // `proven`: the frame's own source proves he typed it (`superOwnerWordsOf`: the Composer's mark,
+  // his phone, his Telegram text), never an agent's unmarked `window send` or a card's talk-back.
+  if (!ownWords || !proven) return null;
+  const open = questionsBeside(s, abouts);
+  if (!open.length) return null;
+  const waiting = (s.held ?? []).length;
+  const vault = superVaultName(root);
+  return [
+    `${ASK_STILL_OPEN} items=${open.map((q) => q.id).join(',')} held=${waiting}>`,
+    ...open.flatMap((q) => questionBesideLines(vault, q)),
+    `These questions to him are open while he wrote this message${waiting ? ` (${waiting} child question${waiting === 1 ? '' : 's'} wait behind them)` : ''}. Read his words against each one FIRST, by their meaning (he often answers in writing instead of tapping): when they answer it (a choice, a yes or no, his own answer), close it before anything else with \`dreamcontext super queue answer <item> "<his answer, in his words>"\`; for a child's question his words reach the child as its answer. When they are about something else, run \`dreamcontext super queue keep <item>\`, answer his message, and never ask that question again. Until you do one of the two, your answer to this message does not count as given.`,
+    '</super-ask-still-open>',
+  ].join('\n');
+}
+
+/**
+ * His questions open beside an owner message in main's Super chat: the Super's own `ask` and a
+ * child's question it put to him (escalated), not answered by this very
+ * message (a tap's answer, his Reply to the card), not put in Later, never main Super's work.
+ * The one reading for the block his message carries and the debt it opens. Exported for tests.
+ */
+export function questionsBeside(s: SuperState, abouts: readonly AgendaAbout[]): SuperQueueItem[] {
   const answered = asksAnswered(s, abouts);
   // An ask he put in Later is not "still open" in his face (C13): nothing waits behind it.
   const later = laterKeys(s);
-  const open = s.queue.filter((q) => q.kind === 'ask' && q.state === 'escalated' && !isMainWork(q.workOrigin) && !answered.includes(q.id) && !later.has(laterKeyOf(q)));
-  if (!open.length) return null;
-  const waiting = (s.held ?? []).length;
-  return `${ASK_STILL_OPEN} items=${open.map((q) => q.id).join(',')} held=${waiting}>This message did not answer your open question card (only a tap or a message written about the card does). Answer this message. If his words answer the card anyway, or he says to drop it, close it with \`dreamcontext super queue done <id>\`${waiting ? ` (${waiting} child question${waiting === 1 ? '' : 's'} wait behind it)` : ''}; otherwise leave it open.</super-ask-still-open>`;
+  const named = (id: string) => abouts.some((a) => a.kind === 'item' && a.id === id);
+  return s.queue.filter((q) => {
+    if (later.has(laterKeyOf(q)) || isMainWork(itemOrigin(s, q))) return false;
+    if (q.kind === 'ask') return q.state === 'escalated' && !answered.includes(q.id);
+    if (q.kind !== 'question' || q.team || named(q.id)) return false;
+    // Escalated only: one the Super put to him. A child's question on his bar from birth
+    // (`direct`) is the Super's to answer first; it hears it in its own event turn.
+    return q.state === 'escalated' && stillAsking(q);
+  });
+}
+
+/** One open question as the block beside his message shows it: its id and its words. A child's
+ *  words are child text, fenced; the Super's own are its own. */
+export function questionBesideLines(vault: string, q: SuperQueueItem): string[] {
+  if (q.kind === 'question') {
+    return [
+      `- item=${q.id} kind=child-question child=${q.sessionId}`,
+      // Its `ownerText` is the Super's own words only when it put the question to him itself
+      // (`queue ask`); an escalation the server made after two turns holds the child's text there,
+      // which only ever reaches a Super fenced (the line below carries it).
+      ...(q.superAsked && q.ownerText ? [`  you put it to him as: ${JSON.stringify(q.ownerText)}`] : []),
+      wrapUntrusted(vault, `The child's question: ${childQuestionText(q.sessionId, q.requestId)}`),
+    ];
+  }
+  const qs = q.ask?.questions ?? [];
+  const words = qs.length
+    ? qs.map((x) => `${JSON.stringify(x.question)}${x.options?.length ? ` (options: ${x.options.map((o) => JSON.stringify(o.label)).join(' | ')})` : ''}`).join('; ')
+    : `${JSON.stringify(q.ownerText ?? '')}${q.options?.length ? ` (options: ${q.options.map((o) => JSON.stringify(o)).join(' | ')})` : ''}`;
+  return [`- item=${q.id} kind=your-question`, `  ${words}`];
+}
+
+/** The ids of his questions open beside this owner message (main's Super chat only; a member's
+ *  own chat closes its card by his message itself): what his message's debt remembers. */
+export function superAsksBeside(sessionId: string, abouts: readonly AgendaAbout[] = []): string[] {
+  const root = superKeyOfSession(sessionId);
+  if (!root || idOf(keyOf(root)) !== 'main') return [];
+  const s = lastStates.get(keyOf(root));
+  if (!s || !s.enabled || s.session !== sessionId) return [];
+  return questionsBeside(s, abouts).map((q) => q.id);
 }
 
 // ─── The owed ledger: what opens and closes it from outside the pump ─────────────
@@ -1937,7 +1996,7 @@ export function ownerGist(text: string, lang: OwnerLanguage | null = null): stri
  * The owner's message was WRITTEN into a Super session (typed, phone, dock, a card answer; never a
  * slash command): one `msg` debt, closed only by a section under its ref (or a part ref).
  */
-export function superOwnerOwes(sessionId: string, text: string, now = Date.now(), tgRef?: string | null, pictures: readonly string[] = []): Promise<void> {
+export function superOwnerOwes(sessionId: string, text: string, now = Date.now(), tgRef?: string | null, pictures: readonly string[] = [], asks: readonly string[] = []): Promise<void> {
   const root = superKeyOfSession(sessionId);
   if (!root || typeof text !== 'string' || !text.trim() || text.startsWith('/')) return Promise.resolve();
   // "Unclear? Ask again" / "Already answered": the Super answers it with a new card or by acting,
@@ -1953,6 +2012,9 @@ export function superOwnerOwes(sessionId: string, text: string, now = Date.now()
     d.gist = ownerGist(text, languageOfKey(keyOf(root)));
     // C8: the pictures he sent with it (checked at intake, S3); a resubmit above keeps the first's.
     if (pictures.length) d.pictures = [...pictures].slice(0, 8);
+    // His questions open beside it (`superAsksBeside`): the Super decides on each before this closes.
+    const open = asks.filter((id) => s.queue.some((q) => q.id === id && q.state !== 'done'));
+    if (open.length) d.asks = [...new Set(open)].slice(0, 20);
   }));
 }
 
@@ -2162,16 +2224,20 @@ export const OWED_PREFIX = '[super owed]';
 /** The last line of a `[super owed]` turn. */
 export const OWED_LAST_LINE = `These are still owed to the owner: the server keeps each one open until a section of yours answers it. Answer each NOW, in the order listed, in its own section opening \`<!-- re:<ref> -->\` on its first line (its line's ref=): his message: answer it (one short line is enough when it needed none); a result: tell it; a send: say plainly what went out. Each line's \`said=\` is what really reached him from you since it opened: said=none means NOTHING you wrote did (what you only thought or planned to write never reaches him), so tell it now in full (a plan: its summary, as long as it needs); said=<n> quotes the start of each of your texts since then: only when one of those told it, open the section and say in one line that it is told above, never tell it again. Nothing else in this turn: no summary, no other subject (${OWNER_VOICE}).`;
 
+/** Told in a `[super owed]` turn when a message of his had a question of his open beside it. */
+export const OWED_ASKS_LINE = 'A line with asks=<items> is a message of his written while those questions to him were open, and you have not decided on them: read his words against each (`dreamcontext super queue list` shows them). When they answer one, close it with `dreamcontext super queue answer <item> "<his answer, in his words>"` (a child\'s question: his words reach the child); when they are about something else, `dreamcontext super queue keep <item>`. answered=yes: your section already answered his message, so only that decision is missing: no new section for it.';
+
 /** The text of a `[super owed]` turn: only the debts still open. Exported for tests. */
 export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[]): string {
   const vault = superVaultName(contextRoot);
   return [
     `${OWED_PREFIX} items=${debts.length}`,
     ...debts.flatMap((d) => [
-      `- owed=${d.id} kind=${d.kind} ref=${d.ref} at=${owedClock(d.at)}${d.sent?.length ? ` sent="${d.sent.join(', ')}"` : ''} said=${d.said?.length ?? 'none'}`,
+      `- owed=${d.id} kind=${d.kind} ref=${d.ref} at=${owedClock(d.at)}${d.sent?.length ? ` sent="${d.sent.join(', ')}"` : ''} said=${d.said?.length ?? 'none'}${d.asks?.length ? ` asks=${d.asks.join(',')}${d.marked ? ' answered=yes' : ''}` : ''}`,
       wrapUntrusted(vault, `${d.kind === 'msg' ? 'His message' : 'The result'}: ${d.gist}`),
       ...(d.said?.length ? [wrapUntrusted(vault, `Your texts since it opened (start of each): ${d.said.map((x) => `[${owedClock(x.at)}] ${x.head}`).join(' | ')}`)] : []),
     ]),
+    ...(debts.some((d) => d.asks?.length) ? [OWED_ASKS_LINE] : []),
     OWED_LAST_LINE,
   ].join('\n');
 }

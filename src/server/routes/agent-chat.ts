@@ -175,7 +175,7 @@ import { OWNER_VOICE_TEXT, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, aboutHeads, msgRe
 import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
 import { childDigestName, MIRROR_CLOSE_ENDED, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
-  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
+  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
 } from '../../lib/super/inbox.js';
 import { answerOwnerItem } from '../../lib/super/answer.js';
@@ -5052,8 +5052,11 @@ export function startChatSession(
     const held = isSuper && !text.startsWith('/') ? superAnswerDigest(chatRegistryId, Date.now(), abouts, ownWords) : null;
     if (held) content.push({ type: 'text', text: held.text });
     // His open question left open by this message: the super is told, so it never blocks unseen.
-    const stillOpen = isSuper && !text.startsWith('/') ? superAskStillOpen(chatRegistryId, abouts, ownWords) : null;
+    const stillOpen = isSuper && !text.startsWith('/') ? superAskStillOpen(chatRegistryId, abouts, ownWords, words !== null) : null;
     if (stillOpen) content.push({ type: 'text', text: stillOpen });
+    // Those questions, remembered on this message's debt: the Super decides on each (answered by
+    // his words, or kept) before its answer to him counts as given. His own words only.
+    const asksBeside = isSuper && ownWords && words !== null && stillOpen ? superAsksBeside(chatRegistryId, abouts) : [];
     // What it still owes him from before rides every message of his (owed.ts), a block the replay drops.
     const owedBlock = isSuper && !text.startsWith('/') ? superOwedBlock(chatRegistryId, text, tgRef) : null;
     if (owedBlock) content.push({ type: 'text', text: owedBlock });
@@ -5075,7 +5078,7 @@ export function startChatSession(
     if (isSuper && wrote && !text.startsWith('/')) superOwnerSpoke(chatRegistryId, Date.now(), held?.items ?? [], abouts, midTurn, ownWords, text);
     // His message is owed an answer until a section of the Super's says it (never the server's own continue).
     // A continue the server writes after a limit, a sign-in or a reset is never his message.
-    if (isSuper && wrote && !text.startsWith('/') && !serverContinue && !serverWritten) void superOwnerOwes(chatRegistryId, text, Date.now(), tgRef, ownerPicturePaths(text, contextRoot));
+    if (isSuper && wrote && !text.startsWith('/') && !serverContinue && !serverWritten) void superOwnerOwes(chatRegistryId, text, Date.now(), tgRef, ownerPicturePaths(text, contextRoot), asksBeside);
     if (handMarks) {
       if (wrote) void superOwnerMarksCarried(handMarks.carry);
       else superOwnerMarksReturned(handMarks.carry);

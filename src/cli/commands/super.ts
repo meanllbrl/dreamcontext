@@ -533,6 +533,12 @@ export function registerSuperCommand(program: Command): void {
   q.command('done <item>')
     .description('Mark an item handled (never a permission: answer one with `super allow`)')
     .action((item: string) => run('queue-done', { item }));
+  q.command('answer <item> <text>')
+    .description('His written message answers one of his open questions (`<super-ask-still-open>` lists them): give his answer in his own words. Your own `super ask` closes everywhere (card, agenda, bar, Telegram); a child\'s question gets his words as its answer, then closes')
+    .action((item: string, text: string) => run('queue-answer', { item, text }));
+  q.command('keep <item>')
+    .description('His message was about something else: that open question stays open and waits on him; your answer to his message counts as given')
+    .action((item: string) => run('queue-keep', { item }));
 
   q.command('allow <item>')
     .description('Pass ONE of the owner\'s own permissions (a permission, a refused call or a member\'s, waiting on him) on a message he wrote you whose whole text is a plain yes (or, with --deny, a plain no). The server checks the ref against what it can prove he wrote (his Telegram or phone; a line typed on the Mac is refused `mac_words`: he taps the card there), after the card was born, used once; when several of his wait, his message must name which (the member\'s name). Refused: `not_owner_message`, `ref_used`, `before_card`, `not_consent`, `several_pending` (ask him which), `outward` (a push, publish, deploy, network or MCP tool, or code the card does not show: only his tap)')

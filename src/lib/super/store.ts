@@ -1119,6 +1119,12 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
       const pics = [...new Set(d.pictures.filter((x: unknown): x is string => typeof x === 'string' && x.startsWith('/') && x.length <= 1024 && !/[\u0000-\u001f]/.test(x) && x.includes('/tmp/agent-drops/')))].slice(0, 8);
       if (pics.length) out.pictures = pics;
     }
+    if (d.kind === 'msg' && Array.isArray(d.asks)) {
+      const asks = [...new Set(d.asks.filter((x: unknown): x is string => typeof x === 'string' && QUEUE_ID_RE.test(x)))].slice(0, 20);
+      if (asks.length) out.asks = asks;
+    }
+    const marked = finite(d.marked);
+    if (d.kind === 'msg' && marked !== undefined && marked > 0) out.marked = marked;
     if (isRecord(d.closed)) {
       const cat = finite(d.closed.at);
       const by = d.closed.by;

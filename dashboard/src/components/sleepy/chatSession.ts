@@ -27,6 +27,7 @@ import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type 
 import * as queue from './chat/chatQueue';
 import { claimParked, releaseParked, saveParked } from './chat/parkedQueueStore';
 import { typedOwnFor } from './chat/composerScratch';
+import { typedAnswerFor } from './chat/typedAnswer';
 import { dropBrowserLive, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
 import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
 import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
@@ -2928,10 +2929,22 @@ export function createChatSession(
   function setOwnerWordsHook(fn: ((text: string) => boolean) | null): void {
     ownerWordsHook = fn;
   }
-  function ownerWordsTaken(text: string): boolean {
+  function ownerWordsTaken(text: string, typed = false): boolean {
     const clean = text.trim();
-    if (!clean || !ownerWordsHook) return false;
-    try { return ownerWordsHook(clean) === true; } catch { return false; }
+    if (!clean) return false;
+    if (ownerWordsHook) {
+      try { if (ownerWordsHook(clean) === true) return true; } catch { /* not taken by the host */ }
+    }
+    // A question card waits: his words are its answer (typedAnswer.ts), sent through the card's
+    // own answer, so the card closes with them. A socket that cannot take it leaves the message
+    // to the normal send or queue path, never lost.
+    // Only words HE typed in the Composer now (its armed mark, `typedOwnFor`) answer a card: a
+    // `super send`, a run report, a receipt, a retry or a re-sent row is never his answer, and
+    // waits behind the card as before (review r1, answer provenance).
+    // His own words (the Composer's mark), never the About block, quote or paths it sent with them.
+    const own = typed ? typedOwnFor(text) : null;
+    const answer = own ? typedAnswerFor(conv.pending, own) : null;
+    return !!answer && answerQuestion(answer.requestId, answer.questions, answer.picked, answer.notes);
   }
 
   /** What the stage wants on top of the owner's next message (a member's task strip:
@@ -2947,7 +2960,7 @@ export function createChatSession(
   /** `own`: his words for a queued row the Composer marked; else the Composer's armed mark for
    *  exactly this text (`typedOwnFor`), else none. */
   function send(text: string, own?: string | null): boolean {
-    if (ownerWordsTaken(text)) return true;
+    if (ownerWordsTaken(text, !!typedOwnFor(text))) return true;
     return writeUser(withAbout(text), { steered: false, own: own ?? typedOwnFor(text) });
   }
 
@@ -2960,7 +2973,7 @@ export function createChatSession(
    * false→true edge never sees.
    */
   function steer(text: string, own?: string | null): boolean {
-    if (ownerWordsTaken(text)) return true;
+    if (ownerWordsTaken(text, !!typedOwnFor(text))) return true;
     if (!steerable()) return false;
     // The owner just changed the subject mid-turn. Whatever is still playing belongs to the
     // answer they are talking over.
@@ -3033,7 +3046,7 @@ export function createChatSession(
   // ── Message queue (submitted while a turn was in flight) ──────────────────────────
 
   function enqueue(text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean }): void {
-    if (ownerWordsTaken(text)) return;
+    if (ownerWordsTaken(text, !opts?.resubmit && !!typedOwnFor(text))) return;
     // A row the Composer queued keeps its mark until it is sent (C3); a resubmit never has one.
     const own = opts?.resubmit ? null : typedOwnFor(text);
     applyAndNotify(() => {

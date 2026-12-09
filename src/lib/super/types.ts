@@ -1983,6 +1983,15 @@ export interface SuperOwed {
   parked?: 'stop' | 'limit';
   parkedAt?: number;
   closed?: { at: number; by: 'mark' | 'owner' | 'takeback' };
+  /** A `msg` debt: his questions that were open beside this message (queue ids: the Super's own
+   *  `ask`, a child's question put to him). The Super reads his words against each and decides:
+   *  they answer it (`super queue answer`) or not (`super queue keep`). While one is undecided and
+   *  still open, a section under its ref does not close the debt, so a turn never ends with his
+   *  written answer unread in silence (owner 2026-12-09, "soruyu kapatsın"). */
+  asks?: string[];
+  /** A section answered this `msg` debt while one of its `asks` was still undecided: it closes as
+   *  soon as the last one is decided or closed. */
+  marked?: number;
   /** C8 (plan iyilesme-360 D8): a `msg` debt's pictures (absolute paths under the project's
    *  `tmp/agent-drops/`, checked at intake and again before any copy). At most 8. */
   pictures?: string[];
@@ -2731,7 +2740,7 @@ export function askSummary(spec: SuperAskSpec): { ownerText: string; options: st
 
 export const SUPER_VERBS = [
   'state', 'delegate', 'open', 'shape', 'half', 'present', 'stack', 'float', 'close', 'group', 'ungroup', 'brief', 'read',
-  'answer', 'allow', 'send', 'queue-list', 'queue-ask', 'queue-done', 'queue-allow', 'merge', 'worktree-list', 'worktree-remove',
+  'answer', 'allow', 'send', 'queue-list', 'queue-ask', 'queue-done', 'queue-answer', 'queue-keep', 'queue-allow', 'merge', 'worktree-list', 'worktree-remove',
   'pool-add', 'pool-remove', 'pool-list', 'ask', 'returns-ask',
   'end', 'resume', 'update', 'adopt',
   'clean', 'team-ask', 'team-amend', 'team-cancel',
