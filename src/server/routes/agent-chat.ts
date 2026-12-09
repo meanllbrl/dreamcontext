@@ -104,6 +104,8 @@ import { ensureSandbox } from '../../lib/claude-account-sandbox.js';
 import { mcpStoreFiles, storeFileRefs, storeServers } from '../../lib/mcp-store.js';
 import { recordConnectorUrls } from '../../lib/mcp-connectors.js';
 import { McpControl, isSafeAuthUrl, readStatusCache, redactContextFor, redactStatus, routeChildLine, writeStatusCache } from '../../lib/mcp-live.js';
+import { registerMcpSession } from '../../lib/mcp-renew.js';
+import { signInFollowUp } from './agent-mcp.js';
 import { offCardQuestionFrame } from '../../lib/card-standalone.js';
 import { planQuestionFrame } from '../../lib/plan-question.js';
 import { removeMcpHealth, writeMcpHealth } from '../../lib/mcp-health.js';
@@ -4371,7 +4373,26 @@ export function startChatSession(
     mcpListTimer = setTimeout(() => { mcpListTimer = null; void mcpPoll(); }, Math.max(0, mcpSpawnedAt + connectorListSettleMs() - Date.now()) + 1000);
     mcpListTimer.unref?.();
   }
+  // This process in the MCP session registry (mcp-renew.ts): its account, the servers it loaded,
+  // and what to do when its account's sign-in for one of them changes under it (a sign-in run
+  // elsewhere spread to this account): it read its tokens at startup, so it restarts in place, on
+  // the MCP grant's path (same conversation, never mid-turn or under background work). A `run`
+  // card it posts takes this account's env from here.
+  const unregisterMcpSession = registerMcpSession({
+    id: chatRegistryId,
+    accountId: mcpAccount,
+    configDir: isRealHomeAccount ? null : accountConfigDir,
+    env: accountEnv,
+    carries: (n) => !bridgeTool && !scopedCard && (spawnedMcp.includes(n) || mcpGranted.includes(n) || !!mcpLast?.some((s) => s.name === n)),
+    renewed: (n) => {
+      if (!alive || handedOff) return;
+      console.info(`[chat] ${chatRegistryId.slice(0, 8)}: restarting in place, its account's ${n} sign-in changed`);
+      mcpGrantPending = true;
+      armMcpGrant();
+    },
+  });
   const mcpStop = (): void => {
+    unregisterMcpSession();
     if (mcpListTimer) { clearTimeout(mcpListTimer); mcpListTimer = null; }
     if (mcpSettleTimer) { clearTimeout(mcpSettleTimer); mcpSettleTimer = null; }
     if (mcpTurnTimer) { clearTimeout(mcpTurnTimer); mcpTurnTimer = null; }
@@ -4404,7 +4425,13 @@ export function startChatSession(
         await new Promise((r) => setTimeout(r, MCP_CONNECT_POLL_MS));
         const servers = await mcpPoll();
         if (servers?.find((x) => x.name === name)?.status === 'connected') {
-          sendMeta({ subtype: 'mcp_connect', name, state: 'connected' });
+          // The CLI's "connected" is its own view of a stored token: the server decides, and the
+          // sign-in goes to every account (a refused one reads failed, never a false Connected).
+          let state: 'connected' | 'failed' = 'connected';
+          if (mcpAccount) {
+            try { state = (await signInFollowUp({ name, from: mcpAccount, except: chatRegistryId, projectRoot })()).state; } catch { /* the CLI's answer stands */ }
+          }
+          sendMeta({ subtype: 'mcp_connect', name, state });
           return;
         }
         if (Date.now() >= deadline) {

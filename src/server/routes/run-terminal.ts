@@ -402,12 +402,13 @@ export async function handleAgentCards(req: IncomingMessage, res: ServerResponse
 
 /** Wire the registry to the real machine (server start). */
 export async function wireRunRegistry(): Promise<void> {
-  const [{ configureRuns, nodePtySpawner }, { loadNodePty, execShellArgs, resolveContainedDir }, { trackChild }, { claudeAwarePath }, { runDelivery }] = await Promise.all([
+  const [{ configureRuns, nodePtySpawner }, { loadNodePty, execShellArgs, resolveContainedDir }, { trackChild }, { claudeAwarePath }, { runDelivery }, { sessionAccountEnv }] = await Promise.all([
     import('../runs/registry.js'),
     import('./agent-terminal.js'),
     import('../lifecycle.js'),
     import('../../lib/claude-path.js'),
     import('../runs/delivery.js'),
+    import('../../lib/mcp-renew.js'),
   ]);
   configureRuns({
     spawner: nodePtySpawner(loadNodePty, execShellArgs, claudeAwarePath),
@@ -415,6 +416,7 @@ export async function wireRunRegistry(): Promise<void> {
     resolveCwd: resolveContainedDir,
     delivery: runDelivery,
     trackChild,
+    sessionEnv: sessionAccountEnv,
   });
 }
 

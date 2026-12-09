@@ -34,6 +34,8 @@ interface ConnectTicketWire {
   state: 'opening' | 'waiting' | 'connected' | 'timeout' | 'failed';
   url?: string;
   host?: string;
+  /** After a sign-in: which accounts got it (ids and status words only). */
+  note?: string;
 }
 
 const GROUPS: Array<{ home: McpHome; title: string; sub: string }> = [
@@ -142,11 +144,11 @@ export function McpServers({ codex = false }: { codex?: boolean } = {}) {
       void api.get<ConnectTicketWire>(`/agent/mcp/connect/${ticket.id}`).then((next) => {
         if (next.url && openedUrl.current !== next.url) { openedUrl.current = next.url; void openExternalUrl(next.url); }
         setTicket(next);
-        if (next.state === 'connected') { setNote(`${next.name} is connected on ${next.accountId === CODEX_ACCOUNT ? 'Codex' : emailOf(data?.accounts ?? [], next.accountId)}.`); void load(); void loadCodex(); }
+        if (next.state === 'connected') { setNote(next.note ?? `${next.name} is connected on ${next.accountId === CODEX_ACCOUNT ? 'Codex' : emailOf(data?.accounts ?? [], next.accountId)}.`); void load(); void loadCodex(); }
         if (next.state === 'timeout' || next.state === 'failed') {
           const row = rowsOf(data).find((r) => r.name === next.name);
           if (row?.home === 'claudeai' && next.accountId !== CODEX_ACCOUNT) setFallback({ name: next.name, email: emailOf(data?.accounts ?? [], next.accountId) });
-          else setError(`${next.name}: the sign-in didn't complete. Try again.`);
+          else setError(next.note ?? `${next.name}: the sign-in didn't complete. Try again.`);
         }
       }).catch(() => { /* the next tick asks again */ });
     }, 1500);

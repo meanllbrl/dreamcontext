@@ -11,9 +11,11 @@ import {
   sourceDefinition, storedDefinition, syncImports, type McpDefinition, type McpScope,
 } from '../../lib/mcp-store.js';
 import {
-  cancelConnect, connectStatus, displayTarget, probeAccount, readStatusCache, serverKey, startConnect,
+  cancelConnect, connectStatus, definitionFor, displayTarget, probeAccount, readStatusCache, redactContextFor, serverKey, startConnect,
+  type ConnectFollowUp, type ReadingOverlay,
 } from '../../lib/mcp-live.js';
 import { readProjectMcp } from '../../lib/mcp-project.js';
+import { recordRenewal, renewMcpSignIn, renewalLine, tokenStatusOverlay } from '../../lib/mcp-renew.js';
 import { MCP_NAME_RE, FORBIDDEN_KEYS } from '../../lib/super/lean-mcp.js';
 import {
   isUsableServerName, type AntigravityMcpList, type CodexMcpAuth, type CodexMcpList, type CodexMcpRow, type McpHome, type McpOverview,
@@ -325,11 +327,70 @@ export async function handleMcpCheck(req: IncomingMessage, res: ServerResponse, 
     const r = configDirFor(id, home);
     if ('error' in r) { sendError(res, 422, 'bad_account', r.error); return; }
   }
-  await Promise.all(ids.map(async (id) => {
+  const readings = await Promise.all(ids.map(async (id) => {
     const r = configDirFor(id, home) as { dir: string };
-    await probeAccount({ files, cwd: projectRoot, env: accountEnvFor(r.dir, home), accountId: id, projectRoot, home });
+    const env = accountEnvFor(r.dir, home);
+    return probeAccount({ files, cwd: projectRoot, env, accountId: id, projectRoot, home, overlay: tokenOverlayFor(id, env, projectRoot, home) });
   }));
+  // An account the server refused while another holds a sign-in it accepts (a refresh on one
+  // account rotated the shared grant): the accepted one is spread, as after a sign-in.
+  const refused = new Set(readings.flatMap((list) => (list ?? []).filter((s) => s.status === 'needs-auth' && s.home !== 'claudeai').map((s) => s.name)));
+  for (const name of refused) { try { await signInFollowUp({ name, projectRoot, home })(); } catch { /* the reading stands */ } }
   sendJson(res, 200, buildOverview(projectRoot, home));
+}
+
+/** The URL a store server's definition names (the token's own entry names it first). */
+function urlOfFor(projectRoot: string, home: string): (name: string, where: McpHome) => string | null {
+  const ctx = redactContextFor(projectRoot, home);
+  return (name, where) => {
+    const url = definitionFor(name, where, ctx)?.url;
+    return typeof url === 'string' ? url : null;
+  };
+}
+
+/** An account's probe, finished by a live check of every OAuth server with that account's token. */
+export function tokenOverlayFor(accountId: string, env: Record<string, string | undefined>, projectRoot: string, home: string): ReadingOverlay {
+  const target = { accountId, configDir: env.CLAUDE_CONFIG_DIR ?? null };
+  return (servers) => tokenStatusOverlay(servers, target, urlOfFor(projectRoot, home), { home });
+}
+
+/** Where a server lives, for its status cell (the same homes the live status names). */
+function homeOfServer(name: string, projectRoot: string, home: string): { home: McpHome; transport: string } {
+  const ctx = redactContextFor(projectRoot, home);
+  const def = ctx.project.get(name) ?? ctx.computer.get(name);
+  const transport = typeof def?.type === 'string' ? def.type : 'http';
+  if (ctx.project.has(name)) return { home: 'project', transport };
+  if (ctx.computer.has(name)) return { home: 'computer', transport };
+  return { home: readProjectMcp(projectRoot).some((t) => t.name === name) ? 'team' : 'outside', transport };
+}
+
+/**
+ * A sign-in finished on `from`: spread it to every account (`renewMcpSignIn`), record each
+ * account's status and say which accounts got it. Shared by Settings and a chat's card.
+ */
+export function signInFollowUp(o: { name: string; from?: string; except?: string; projectRoot: string; home?: string }): ConnectFollowUp {
+  const home = o.home ?? homedir();
+  return async () => {
+    const where = homeOfServer(o.name, o.projectRoot, home);
+    // A claude.ai connector's sign-in is the claude.ai account's: no account store holds it.
+    if (where.home === 'outside' && isClaudeAiConnector(o.name, o.projectRoot, home)) return { state: 'connected' };
+    const report = await renewMcpSignIn({ name: o.name, ...(o.from ? { from: o.from } : {}), ...(o.except ? { except: o.except } : {}), url: urlOfFor(o.projectRoot, home)(o.name, where.home), home });
+    try { recordRenewal(report, { name: o.name, ...where }, redactContextFor(o.projectRoot, home), home); } catch { /* shown anyway */ }
+    const emails = new Map(listClaudeAccounts(home).map((a) => [a.id, a.email || a.id]));
+    const label = (id: string) => emails.get(id) ?? (id === DEFAULT_ACCOUNT ? 'this Mac' : id);
+    // The screen says what is true: a sign-in nothing could spread keeps its own success line.
+    const note = report.verdict === 'none' ? undefined
+      : report.verdict === 'unreachable' && o.from ? `${o.name} is connected on ${label(o.from)}; the server could not be reached to check the other accounts, so nothing was copied.`
+        : renewalLine(o.name, report, label);
+    if (note) console.info(`[mcp] ${note}`);
+    return { state: report.verdict === 'rejected' && !!o.from ? 'failed' : 'connected', ...(note ? { note } : {}) };
+  };
+}
+
+/** Is this name a claude.ai connector of some account (the status cache saw it there)? */
+function isClaudeAiConnector(name: string, projectRoot: string, home: string): boolean {
+  if (redactContextFor(projectRoot, home).computer.has(name)) return false;
+  return Object.values(readStatusCache(home)).some((acc) => Object.hasOwn(acc.cells, `${name}|claudeai`));
 }
 
 const TICKET_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -348,6 +409,7 @@ export async function handleMcpConnect(req: IncomingMessage, res: ServerResponse
   const ticket = startConnect({
     files: mcpStoreFiles({ home, projectRoot }).files, cwd: projectRoot, env: accountEnvFor(r.dir, home),
     accountId: account || DEFAULT_ACCOUNT, name, projectRoot, home,
+    followUp: signInFollowUp({ name, from: account || listClaudeAccounts(home).find((a) => a.preferred)?.id || DEFAULT_ACCOUNT, projectRoot, home }),
   });
   if (ticket === 'busy') { sendError(res, 409, 'busy', 'Another sign-in is running. Finish or cancel it first.'); return; }
   if (!ticket) { sendError(res, 500, 'spawn_failed', 'Could not start the Claude CLI for the sign-in.'); return; }
