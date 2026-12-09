@@ -15,7 +15,7 @@ import { DesignFrame } from './DesignFrame';
 import { useBox } from './ScreenStage';
 import { useSpecimen, useThemes } from './useDesign';
 import { CommentOverlay, isRegion, type OverlayMark, type Pt } from './studio/CommentOverlay';
-import { CommentDraft, CommentsPanel, useSendComments, type DraftText } from './studio/CommentsPanel';
+import { CommentDraft, CommentGlyph, CommentsPanel, useSendComments, type DraftText } from './studio/CommentsPanel';
 import { fmt, type DesignStateDto, type DesignView, type StateMaster } from './designModel';
 
 type Scheme = 'light' | 'dark';
@@ -178,12 +178,19 @@ interface SpecimenColProps {
   onPost: () => void;
 }
 
+/**
+ * The one width every specimen is laid out at. A part comment's ox/oy/w/h are in these pixels, so a
+ * pin left at 1440 lands on the same cell at 390 (the column only scales the drawing down).
+ */
+export const SPECIMEN_W = 640;
+
 function SpecimenCol({ name, theme, rev, w, commenting, busy, marks, onPick, onMark, draft, setDraft, onPost }: SpecimenColProps) {
   const { t } = useI18n();
   const spec = useSpecimen(name, theme, rev);
   const scheme: Scheme = spec.data?.page.scheme ?? 'light';
-  const width = Math.max(320, Math.round(w));
+  const width = SPECIMEN_W;
   const scale = Math.min(1, w / width);
+  const drawnW = width * scale;
   const here = draft && draft.scheme === scheme ? draft : null;
   return (
     <figure className="dsn-specimen" data-scheme={spec.data?.page.scheme}>
@@ -196,7 +203,7 @@ function SpecimenCol({ name, theme, rev, w, commenting, busy, marks, onPick, onM
               onPick={(a, b) => onPick(scheme, a, b, scale)}
               draftBox={here && typeof here.w === 'number' && typeof here.h === 'number' ? { x: here.x * scale, y: here.y * scale, w: here.w * scale, h: here.h * scale } : null} />
             {here && (
-              <CommentDraft draft={here} style={{ left: Math.max(4, Math.min(here.x * scale, w - 236)), top: (here.y + (here.h ?? 0)) * scale + 6, width: Math.min(232, w - 8) }}
+              <CommentDraft draft={here} style={{ left: Math.max(4, Math.min(here.x * scale, drawnW - 236)), top: (here.y + (here.h ?? 0)) * scale + 6, width: Math.min(232, drawnW - 8) }}
                 onText={(v) => setDraft((d) => (d ? { ...d, text: v } : d))} onPost={onPost} onCancel={() => setDraft(() => null)} />
             )}
           </div>
@@ -294,7 +301,7 @@ export function ThemePage({ state, commenting, setCommenting, barSlot, narrow }:
                       <button type="button" className="dsn-icon-btn" data-n={notes.length || undefined} disabled={!defaultCard}
                         aria-label={fmt(t('studio.commentOnToken'), { token: r.key })} title={fmt(t('studio.commentOnToken'), { token: r.key })}
                         onClick={() => setDraft((d) => (d?.busy ? d : { token: r.key, text: d?.text ?? '', busy: false, error: null }))} data-testid={`dsn-token-bubble-${r.key}`}>
-                        {notes.length > 0 ? notes.length : '💬'}
+                        {notes.length > 0 ? notes.length : <CommentGlyph />}
                       </button>
                     </td>
                   </tr>,

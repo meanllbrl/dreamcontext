@@ -29,6 +29,8 @@ export function useBoardComments(slug: string) {
     queryKey: commentsKey(slug),
     queryFn: () => api.get<CommentsDoc>(commentsPath(slug)),
     staleTime: Infinity,
+    // No board (a vault with no system yet): nothing to read.
+    enabled: slug !== '',
   });
   const settle = useCallback(() => {
     void qc.invalidateQueries({ queryKey: commentsKey(slug), exact: true });

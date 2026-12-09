@@ -17,7 +17,7 @@ import { FullscreenOverlay } from '../../components/layout/FullscreenOverlay';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
 import { CommentOverlay, isRegion, type Pt } from './studio/CommentOverlay';
-import { CommentsPanel, useSendComments } from './studio/CommentsPanel';
+import { CommentGlyph, CommentsPanel, useSendComments } from './studio/CommentsPanel';
 import { useCardPage } from './useDesign';
 import {
   DEVICE_SIZES, cardFor, commentSize, drawWidth, layoutAt, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
@@ -39,9 +39,6 @@ export function useBox<T extends HTMLElement>(): [(el: T | null) => void, { w: n
   return [setEl, box];
 }
 
-function CommentGlyph() {
-  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" /></svg>;
-}
 function RestartGlyph() {
   return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v3h3" /></svg>;
 }

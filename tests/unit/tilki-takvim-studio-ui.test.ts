@@ -148,3 +148,29 @@ describe('the wiring', () => {
     expect(sys.match(/<CommentsPanel/g)).toHaveLength(2);
   });
 });
+
+describe('end review r1 fixes', () => {
+  it('a specimen is laid out at one fixed width, so a part comment means the same spot at any pane width', () => {
+    const sys = src('pages/design/SystemPages.tsx');
+    expect(sys).toContain('export const SPECIMEN_W = 640;');
+    expect(sys).toContain('const width = SPECIMEN_W;');
+    expect(sys).not.toMatch(/Math\.max\(320, Math\.round\(w\)\)/);
+  });
+
+  it('out of comment mode a region lets clicks through to the prototype; only its badge opens the note', () => {
+    const css = src('pages/design/studio/Studio.css');
+    expect(css).toContain('.std-overlay:not([data-commenting]) > .std-region { pointer-events: none; }');
+    expect(css).toContain('.std-overlay:not([data-commenting]) > .std-region i { pointer-events: auto;');
+  });
+
+  it('pressed toggles and counts use the ink token, never the fill; one neutral comment icon', () => {
+    const css = src('pages/DesignPage.css');
+    expect(css.match(/\.dsn-btn\[data-on\]\s*\{/g)).toHaveLength(1);
+    expect(css).toMatch(/\.dsn-btn\[data-on\] \{[^}]*color: var\(--color-accent-ink\)/);
+    expect(css).toMatch(/\.dsn-token-bubble \.dsn-icon-btn\[data-n\] \{ color: var\(--color-accent-ink\)/);
+    expect(src('pages/design/SystemPages.tsx')).not.toContain('💬');
+    for (const f of ['pages/design/ScreenStage.tsx', 'pages/design/studio/AssetPage.tsx', 'pages/design/SystemPages.tsx']) {
+      expect(src(f)).not.toContain('function CommentGlyph');
+    }
+  });
+});

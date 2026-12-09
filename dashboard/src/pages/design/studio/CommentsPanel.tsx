@@ -4,7 +4,7 @@
  * resolve, the replies, and one button that sends the open ones to Claude. Narrow, it is the
  * bottom sheet with a peeking head.
  */
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import type { BoardComment } from '../../../hooks/useBoardComments';
@@ -12,6 +12,11 @@ import { sendFromPageAwait } from '../../../lib/superPageBridge';
 import { handOff } from '../../../components/apps/askAgent';
 import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
 import { fmt } from '../designModel';
+
+/** The one comment icon of every Studio page (neutral, the text colour). */
+export function CommentGlyph() {
+  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" /></svg>;
+}
 
 /** Sends a board's open comments to Claude (the Super, else a new chat); `sent` says what happened. */
 export function useSendComments(board: string, label: string, extra = ''): { send: (ids: string[]) => Promise<void>; sending: boolean; sent: string | null } {
@@ -78,6 +83,9 @@ export interface CommentsPanelProps {
 export function CommentsPanel({ open, resolved, focusId, onFocus, meta, other, onResolve, send, narrow, sheetOpen, setSheetOpen, testId = 'dsn-comments' }: CommentsPanelProps) {
   const { t } = useI18n();
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
+  // A newly focused open thread (one just posted) is shown, never hidden under Resolved.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new focus switches; the owner's own tab click stays
+  useEffect(() => { if (focusId && !resolved.some((c) => c.id === focusId)) setFilter('open'); }, [focusId]);
   const list = filter === 'open' ? open : resolved;
   return (
     <aside className="dsn-comments" data-testid={testId} data-sheet={narrow ? '' : undefined} data-open={narrow ? String(sheetOpen) : undefined}>

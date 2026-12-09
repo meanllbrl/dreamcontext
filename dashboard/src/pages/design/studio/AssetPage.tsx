@@ -26,6 +26,7 @@ import { askAboutAsset } from './StudioAsk';
 import { ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
 import { LayersView } from './LayersView';
 import { CommentOverlay } from './CommentOverlay';
+import { CommentGlyph } from './CommentsPanel';
 import { LiveMix, type MixState } from './liveMix';
 
 interface Draft { at: { x: number; y: number }; box: Box | null; pt: { x: number; y: number }; t?: number; text: string; busy: boolean; error: string | null }
@@ -35,9 +36,6 @@ const versionName = (a: Pick<AssetState, 'kind'>, v: Pick<VersionRow, 'n' | 'fil
   return `${p}${v.n}`;
 };
 
-function CommentGlyph() {
-  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" /></svg>;
-}
 function SendGlyph() {
   return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>;
 }

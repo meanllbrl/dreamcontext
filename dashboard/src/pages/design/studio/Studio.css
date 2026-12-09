@@ -47,6 +47,10 @@
 .std-region i { position: absolute; left: -2px; top: -22px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--color-accent-strong); color: var(--color-text-on-brand, #fff); font-style: normal; font-size: var(--font-size-2xs); line-height: 20px; text-align: center; }
 .std-region[data-focus] { border-style: solid; background: color-mix(in srgb, var(--color-accent) 18%, transparent); box-shadow: 0 0 0 3px var(--color-accent-soft); }
 .std-region--drag { pointer-events: none; border-style: solid; }
+/* Out of comment mode a region only shows where a note sits: its body lets the click through to the
+   prototype or player under it, its number badge still opens the note. */
+.std-overlay:not([data-commenting]) > .std-region { pointer-events: none; }
+.std-overlay:not([data-commenting]) > .std-region i { pointer-events: auto; cursor: pointer; }
 .std-draft { min-width: 240px; }
 .std-draft .dsn-meta { font-variant-numeric: tabular-nums; }
 

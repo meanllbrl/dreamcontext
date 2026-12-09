@@ -266,9 +266,8 @@
 .dsn-tokens-draft td { border-bottom: 0; }
 .dsn-tokens-draft .dsn-draft { position: static; max-width: 360px; box-shadow: var(--shadow-sm); }
 .dsn-token-bubble { width: 40px; text-align: right; }
-.dsn-token-bubble .dsn-icon-btn[data-n] { color: var(--color-accent-strong); font-weight: var(--font-weight-semibold); }
+.dsn-token-bubble .dsn-icon-btn[data-n] { color: var(--color-accent-ink); font-weight: var(--font-weight-semibold); }
 .dsn-token-note td { background: var(--color-accent-soft); color: var(--color-text); font-size: var(--font-size-sm); cursor: pointer; }
 .dsn-token-note[data-focus] td { box-shadow: inset 3px 0 0 var(--color-accent-strong); }
 .dsn-more { align-self: center; justify-self: start; height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font: inherit; cursor: pointer; }
 .dsn-more:hover { color: var(--color-text); }
-.dsn-btn[data-on] { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent-strong); }
