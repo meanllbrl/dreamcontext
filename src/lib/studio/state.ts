@@ -75,13 +75,14 @@ function assetItems(contextRoot: string): LibraryItem[] {
     const home = resolveAssetHome(contextRoot, row.slug, row.asset);
     if (isProblem(home)) return { ...base, kind: row.asset.kind, thumb: null, when: row.updatedAt, version: null, problem: home.problem };
     const versions = listVersions(home);
-    const last = versions[versions.length - 1];
+    const pinned = currentOf(row.asset, versions.map((v) => v.n));
+    const last = versions.find((v) => v.n === pinned) ?? versions[versions.length - 1];
     const hasThumb = last ? existsSync(join(home.local, posterName(home, last.n))) : false;
     return {
       ...base,
       kind: row.asset.kind,
       thumb: last && hasThumb ? `/api/studio/assets/${encodeURIComponent(row.slug)}/thumb/${last.n}` : null,
-      when: last?.meta.at || row.updatedAt,
+      when: versions[versions.length - 1]?.meta.at || row.updatedAt,
       version: last?.n ?? null,
     };
   });

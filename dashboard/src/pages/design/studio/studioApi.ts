@@ -101,6 +101,8 @@ export interface AssetState {
   copy: ViewCopy;
   asset: { kind?: AssetKind; home?: 'local' | 'repo'; size?: [number, number]; tags?: string[]; problem?: string; fix?: string };
   project?: { path: string; composition: string };
+  /** The version shown by default: the pinned one, else the newest. */
+  current?: number | null;
   versions: VersionRow[];
   failed: { n: number; error?: string }[];
   job: RenderJob | null;

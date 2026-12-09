@@ -72,7 +72,8 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const comments = useBoardComments(slug);
   const [shownN, setShownN] = useState<number | null>(null);
   const latest = a.versions[a.versions.length - 1] ?? null;
-  const shown = a.versions.find((v) => v.n === shownN) ?? latest;
+  const base = a.versions.find((v) => v.n === a.current) ?? latest;
+  const shown = a.versions.find((v) => v.n === shownN) ?? base;
   const [mode, setMode] = useState<'watch' | 'layers'>('watch');
   const [commenting, setCommenting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -108,6 +109,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const lastN = latest?.n ?? null;
   const seen = useRef(lastN);
   useEffect(() => { if (lastN !== seen.current) { seen.current = lastN; setShownN(null); } }, [lastN]);
+  // `studio version current` moved the pin: the pinned version shows again.
+  const pin = useRef(a.current);
+  useEffect(() => { if (a.current !== pin.current) { pin.current = a.current; setShownN(null); } }, [a.current]);
   // Opened here: the newest version is seen, so it leaves "Seni bekleyen".
   useEffect(() => { if (lastN !== null) markSeen(slug, lastN); }, [slug, lastN]);
 
@@ -251,7 +255,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     if (typeof c.version === 'number' && c.version !== shown?.n && a.versions.some((v) => v.n === c.version)) {
       video.current?.pause();
       pendingSeek.current = target;
-      setShownN(c.version === latest?.n ? null : c.version);
+      setShownN(c.version === base?.n ? null : c.version);
       return;
     }
     if (target !== null) seek(target);
@@ -435,7 +439,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
           <LayersView a={a} layers={a.layers} now={now} duration={duration || (a.layers.timeline ? a.layers.timeline.durationInFrames / a.layers.timeline.fps : 0)}
             selected={layer} onSelect={setLayer} mix={mix} setMix={setMix} onSeek={(s) => seek(s)} onAsk={ask} />
         )}
-        {a.versions.length > 0 && chrome.bar && !chrome.full && <VersionStrip a={a} shownN={shown?.n ?? null} onPick={(n) => { setDraft(null); setShownN(n === latest?.n ? null : n); }} vault={vault ?? null} />}
+        {a.versions.length > 0 && chrome.bar && !chrome.full && <VersionStrip a={a} shownN={shown?.n ?? null} onPick={(n) => { setDraft(null); setShownN(n === base?.n ? null : n); }} vault={vault ?? null} />}
       </div>
       {panel}
     </div>
