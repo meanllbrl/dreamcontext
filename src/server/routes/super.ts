@@ -69,7 +69,7 @@ import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import type { OwnerAnswerRequest, OwnerAnswerResult } from '../../lib/super/types.js';
 import { superPushMark, superPushedSince } from '../../lib/super/inbox.js';
 import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
-import { owedClock, ownerMessageGist } from '../../lib/super/owed.js';
+import { owedClock, ownerMessageGist, settleAsks } from '../../lib/super/owed.js';
 import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isRuleGrant, messageCovers, outwardLine, ruleCovers, type OutwardGrant } from '../../lib/super/outward.js';
 import { locateRule } from './learned.js';
 import { isRotating } from '../../lib/super/fresh-session.js';
@@ -407,6 +407,45 @@ function heldByAnotherSuper(c: { superId?: SuperId; who: { contextRoot: string }
 export interface OpenDoor {
   full(res: ServerResponse, s: Pick<SuperState, 'containers' | 'groups'>, limit: 'stage' | 'record'): void;
   done(res: ServerResponse, result: unknown, state: SuperState): void;
+}
+
+/**
+ * Answer a child's AskUserQuestion with option labels and/or free text, as the window's card
+ * does (the window first, the server itself when no window answers), then close every queue item
+ * on that request. Refuses on `res` and returns null when it cannot; the caller says ok.
+ */
+async function answerChild(c: SuperCaller, child: string, requestId: string, choices: string[], text: string | undefined, res: ServerResponse): Promise<{ byServer: boolean } | null> {
+  if (phoneHeld(child)) { refusePhoneHeld(res); return null; }
+  const pq = pendingRequest(getChat(child), requestId);
+  const asking = getChat(child)?.status === 'asking';
+  // FAIL CLOSED (D7): only the plain question the registry names right now. A permission is
+  // the owner's alone, whoever asks; anything else is stale.
+  if (pq && pq.requestId === requestId && pq.isPermission) {
+    refuse(res, 403, 'permission_refused', 'a permission request is not a question: a Bypass child\'s permission is answered with `dreamcontext super allow <child> <request> [--deny --why <text>]`; any other permission is the owner\'s alone');
+    return null;
+  }
+  if (!asking || !pq || pq.requestId !== requestId || pq.isPermission || pq.toolName !== 'AskUserQuestion') {
+    refuse(res, 409, 'stale_request', 'that child is not asking this question any more');
+    return null;
+  }
+  // A label the card does not offer is refused HERE, by name, before any window or the server's
+  // fallback (field 2026-11-22: "Devam" for "Devam (önerilen)" came back as `no_window`, so the
+  // Super read a delivery failure and went on to `super send`).
+  const picks = pq.questions ? superAnswerPicks(pq.questions, choices, text) : null;
+  if (picks && !picks.ok) {
+    const labels = pq.questions!.map((q, i) => `${pq.questions!.length > 1 ? `question ${i + 1}: ` : ''}${q.options.map((o) => `"${o.label}"`).join(' | ')}`).join('; ');
+    // The labels are the child's own text: fenced (D10), cut BEFORE the fence so it stays whole.
+    refuse(res, 400, picks.error, `that answer does not fit the card; give the option label exactly as it reads, or --text for words of your own. The card's options: ${wrapUntrusted(vaultNameOf(c.who.contextRoot), labels.slice(0, 1500))}`);
+    return null;
+  }
+  const r = await sendSuperCommand(c.token, 'answer', { child, requestId, choices, ...(text ? { text } : {}), deadline: windowDeadline() });
+  // No window answered: the server answers the card itself, built as the window builds it.
+  const byServer = serverDelivers(r, () => answerByServer(child, requestId, (req) => questionResponse(req, choices, text)));
+  if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return null; }
+  await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
+    for (const q of s.queue) if (q.sessionId === child && q.requestId === requestId && q.kind === 'question') q.state = 'done';
+  });
+  return { byServer };
 }
 
 export type SuperVerbHandler = (caller: SuperCaller, body: Record<string, unknown>, res: ServerResponse) => Promise<void>;
@@ -3237,42 +3276,63 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!child) return;
     const requestId = str(b.requestId);
     if (!requestId || requestId.length > 200) { refuse(res, 400, 'invalid_args', 'name the question id'); return; }
-    if (phoneHeld(child)) { refusePhoneHeld(res); return; }
-    const pq = pendingRequest(getChat(child), requestId);
-    const asking = getChat(child)?.status === 'asking';
-    // FAIL CLOSED (D7): only the plain question the registry names right now. A permission is
-    // the owner's alone, whoever asks; anything else is stale.
-    if (pq && pq.requestId === requestId && pq.isPermission) {
-      refuse(res, 403, 'permission_refused', 'a permission request is not a question: a Bypass child\'s permission is answered with `dreamcontext super allow <child> <request> [--deny --why <text>]`; any other permission is the owner\'s alone');
-      return;
-    }
-    if (!asking || !pq || pq.requestId !== requestId || pq.isPermission || pq.toolName !== 'AskUserQuestion') {
-      refuse(res, 409, 'stale_request', 'that child is not asking this question any more');
-      return;
-    }
     const choices = Array.isArray(b.choices)
       ? (b.choices as unknown[]).filter((x): x is string => typeof x === 'string' && !!x.trim() && x.length <= 500).slice(0, 8)
       : [];
     const text = typeof b.text === 'string' && b.text.trim() ? b.text.slice(0, MAX_OWNER_TEXT) : undefined;
     if (!choices.length && !text) { refuse(res, 400, 'invalid_args', 'give an option label or --text'); return; }
-    // A label the card does not offer is refused HERE, by name, before any window or the server's
-    // fallback (field 2026-11-22: "Devam" for "Devam (önerilen)" came back as `no_window`, so the
-    // Super read a delivery failure and went on to `super send`).
-    const picks = pq.questions ? superAnswerPicks(pq.questions, choices, text) : null;
-    if (picks && !picks.ok) {
-      const labels = pq.questions!.map((q, i) => `${pq.questions!.length > 1 ? `question ${i + 1}: ` : ''}${q.options.map((o) => `"${o.label}"`).join(' | ')}`).join('; ');
-      // The labels are the child's own text: fenced (D10), cut BEFORE the fence so it stays whole.
-      refuse(res, 400, picks.error, `that answer does not fit the card; give the option label exactly as it reads, or --text for words of your own. The card's options: ${wrapUntrusted(vaultNameOf(c.who.contextRoot), labels.slice(0, 1500))}`);
+    const r = await answerChild(c, child, requestId, choices, text, res);
+    if (r) ok(res, { child, requestId, answered: true, ...(r.byServer ? { via: 'server' } : {}) });
+  },
+
+  // His written answer to one of his open questions (owner 2026-12-09: "yazılı cevap veriyorum,
+  // super o sorunun cevaplandığını anlayıp soruyu kapatsın"): the Super read his message against
+  // the question beside it (`<super-ask-still-open>`) and judged that it answers it. Its own `ask`
+  // closes everywhere; a child's question gets his words as its answer, then closes. Never a
+  // permission, a member's item or anything else: those have their own verbs.
+  'queue-answer': async (c, b, res) => {
+    if (!requireHandedOver(c, res)) return;
+    const id = str(b.item);
+    const item = id ? c.state.queue.find((q) => q.id === id) : undefined;
+    if (!item || !id) { refuse(res, 404, 'unknown_item', 'no such queue item (`dreamcontext super queue list`)'); return; }
+    const text = typeof b.text === 'string' ? b.text.trim().slice(0, MAX_OWNER_TEXT) : '';
+    if (!text) { refuse(res, 400, 'invalid_args', 'give his answer, in his own words'); return; }
+    if (item.kind !== 'ask' && item.kind !== 'question') {
+      refuse(res, 403, 'not_a_question', item.kind === 'member'
+        ? 'a member\'s question is answered with `super team answer <item> "<answer>"`'
+        : 'only a question to him (your own `super ask`, a child\'s question) is answered with his words; a permission is his alone, anything else closes with `super queue done`');
       return;
     }
-    const r = await sendSuperCommand(c.token, 'answer', { child, requestId, choices, ...(text ? { text } : {}), deadline: windowDeadline() });
-    // No window answered: the server answers the card itself, built as the window builds it.
-    const byServer = serverDelivers(r, () => answerByServer(child, requestId, (req) => questionResponse(req, choices, text)));
-    if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return; }
+    if (item.state === 'done') { refuse(res, 409, 'already_closed', 'that question is closed already: nothing waits on it'); return; }
+    if (item.kind === 'question') {
+      if (!item.requestId) { refuse(res, 409, 'stale_request', 'that child is not asking this question any more'); return; }
+      if (!hasChild(c.state, item.sessionId)) { refuse(res, 403, 'not_your_child', 'only a question of one of your own children'); return; }
+      const r = await answerChild(c, item.sessionId, item.requestId, [], text, res);
+      if (!r) return;
+      await writeSuper(c.who.contextRoot, callerSuper(c), (s) => { settleAsks(s, [id]); });
+      void pumpSuper(c.who.contextRoot, callerSuper(c));
+      ok(res, { item: id, answered: true, child: item.sessionId, ...(r.byServer ? { via: 'server' } : {}) });
+      return;
+    }
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
-      for (const q of s.queue) if (q.sessionId === child && q.requestId === requestId && q.kind === 'question') q.state = 'done';
+      const q = s.queue.find((x) => x.id === id);
+      if (!q || q.kind !== 'ask' || q.state === 'done') return;
+      for (const r of Object.values(s.returnsAsked ?? {})) if (r.askId === id && r.answer === undefined) r.answer = 'done';
+      q.state = 'done';
+      settleAsks(s, [id]);
     });
-    ok(res, { child, requestId, answered: true, ...(byServer ? { via: 'server' } : {}) });
+    void pumpSuper(c.who.contextRoot, callerSuper(c));
+    ok(res, { item: id, answered: true });
+  },
+
+  // His message was about something else: the question beside it stays open, decided (it no
+  // longer holds his message's debt). Nothing else changes; the card still waits on him.
+  'queue-keep': async (c, b, res) => {
+    const id = str(b.item);
+    const item = id ? c.state.queue.find((q) => q.id === id) : undefined;
+    if (!item || !id) { refuse(res, 404, 'unknown_item', 'no such queue item (`dreamcontext super queue list`)'); return; }
+    await writeSuper(c.who.contextRoot, callerSuper(c), (s) => { settleAsks(s, [id]); });
+    ok(res, { item: id, kept: item.state !== 'done' });
   },
 
   // A Bypass child's residual permission, answered by its Super (task super-bypass-taki…). The

@@ -368,11 +368,43 @@ export function closeByMarks(s: SuperState, refs: readonly string[], ceiling: nu
   if (!refs.length || !s.owed?.length) return 0;
   let closed = 0;
   for (const ref of refs) {
-    const d = openDebts(s).find((x) => x.seq <= ceiling && answers(x, ref));
+    const d = openDebts(s).find((x) => x.seq <= ceiling && !x.marked && answers(x, ref));
     if (!d) continue;
+    // His message had a question of his open beside it that the Super has not decided on: the
+    // section is noted, the debt closes once the question is answered, kept or closed.
+    if (undecidedAsks(s, d).length) { d.marked = now; continue; }
     d.closed = { at: now, by: 'mark' };
     delete d.parked; delete d.parkedAt;
     closed += 1;
+  }
+  if (closed) trimClosed(s);
+  return closed;
+}
+
+/** The questions open beside this message the Super has not decided on yet: still in its `asks`
+ *  and not closed in the queue (a tap, `queue answer`, `queue done` or his Reply closed it). */
+export function undecidedAsks(s: Pick<SuperState, 'queue'>, d: Pick<SuperOwed, 'asks'>): string[] {
+  return (d.asks ?? []).filter((id) => s.queue.some((q) => q.id === id && q.state !== 'done'));
+}
+
+/**
+ * The Super decided on a question of his (`super queue answer` / `keep` / `done`): it leaves the
+ * `asks` of every open message debt, and a debt a section already answered closes now. Also
+ * called before a turn end is decided, so a question closed by his own tap settles too. Mutates
+ * `s`; returns how many debts closed.
+ */
+export function settleAsks(s: SuperState, decided: readonly string[] = [], now = Date.now()): number {
+  let closed = 0;
+  for (const d of openDebts(s)) {
+    if (!d.asks?.length) continue;
+    const left = undecidedAsks(s, d).filter((id) => !decided.includes(id));
+    if (left.length) { d.asks = left; continue; }
+    delete d.asks;
+    if (d.marked !== undefined) {
+      d.closed = { at: now, by: 'mark' };
+      delete d.parked; delete d.parkedAt; delete d.marked;
+      closed += 1;
+    }
   }
   if (closed) trimClosed(s);
   return closed;
@@ -450,6 +482,8 @@ export interface OwedEnd { ceiling: number; stopped: boolean; exited: boolean; l
  */
 export function decideOwed(s: SuperState, ends: readonly OwedEnd[], itemPending: (itemId: string) => boolean, now = Date.now()): string[] {
   if (!ends.length || !s.owed?.length) return [];
+  // A question beside his message closed meanwhile (his tap, the Super's verb): its debt settles first.
+  settleAsks(s, [], now);
   for (const e of ends) {
     if (e.exited || !(e.stopped || e.limited)) continue;
     for (const d of openDebts(s)) {

@@ -25,6 +25,7 @@ import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
+import { typedAnswerFor } from './chat/typedAnswer';
 import { dropBrowserLive, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
 import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
 import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
@@ -2869,10 +2870,18 @@ export function createChatSession(
   function setOwnerWordsHook(fn: ((text: string) => boolean) | null): void {
     ownerWordsHook = fn;
   }
-  function ownerWordsTaken(text: string): boolean {
+  function ownerWordsTaken(text: string, typed = true): boolean {
     const clean = text.trim();
-    if (!clean || !ownerWordsHook) return false;
-    try { return ownerWordsHook(clean) === true; } catch { return false; }
+    if (!clean) return false;
+    if (ownerWordsHook) {
+      try { if (ownerWordsHook(clean) === true) return true; } catch { /* not taken by the host */ }
+    }
+    // A question card waits: his words are its answer (typedAnswer.ts), sent through the card's
+    // own answer, so the card closes with them. A socket that cannot take it leaves the message
+    // to the normal send or queue path, never lost.
+    // A row the server re-sends (`resubmit`) was written before the card: never its answer.
+    const answer = typed ? typedAnswerFor(conv.pending, clean) : null;
+    return !!answer && answerQuestion(answer.requestId, answer.questions, answer.picked, answer.notes);
   }
 
   /** What the stage wants on top of the owner's next message (a member's task strip:
@@ -2974,7 +2983,7 @@ export function createChatSession(
   // ── Message queue (submitted while a turn was in flight) ──────────────────────────
 
   function enqueue(text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean }): void {
-    if (ownerWordsTaken(text)) return;
+    if (ownerWordsTaken(text, !opts?.resubmit)) return;
     // A row the Composer queued keeps its mark until it is sent (C3); a resubmit never has one.
     const own = opts?.resubmit ? null : typedOwnFor(text);
     applyAndNotify(() => {

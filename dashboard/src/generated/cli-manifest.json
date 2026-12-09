@@ -4817,6 +4817,14 @@
       ]
     },
     {
+      "path": "super queue answer",
+      "desc": "His written message answers one of his open questions (`<super-ask-still-open>` lists them): give his answer in his own words. Your own `super ask` closes everywhere (card, agenda, bar, Telegram); a child's question gets his words as its answer, then closes",
+      "args": [
+        "<item>",
+        "<text>"
+      ]
+    },
+    {
       "path": "super queue ask",
       "desc": "Escalate a child's question to the owner in your words: a notch row, a banner and his phone carry it, his bar holds its buttons; the reply says whether it `reached` him. A Bypass child's permission you will not decide goes to him too, shown as the child's own request (your words never caption it: say why in your turn)",
       "args": [
@@ -4830,6 +4838,13 @@
     {
       "path": "super queue done",
       "desc": "Mark an item handled (never a permission: answer one with `super allow`)",
+      "args": [
+        "<item>"
+      ]
+    },
+    {
+      "path": "super queue keep",
+      "desc": "His message was about something else: that open question stays open and waits on him; your answer to his message counts as given",
       "args": [
         "<item>"
       ]

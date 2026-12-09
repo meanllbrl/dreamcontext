@@ -358,7 +358,13 @@ describe('a message about one agenda line', () => {
     await heldWhileAsked();
     const note = superAskStillOpen(SUPER, ownerAbouts('boşver, raporu at', []));
     expect(note).toMatch(/^<super-ask-still-open items=q-ask-1 held=1>/);
-    expect(note).toContain('super queue done <id>');
+    // Owner 2026-12-09: the question itself rides beside his words, and the Super reads them by
+    // their meaning: answered (`queue answer`, his words) or about something else (`queue keep`).
+    expect(note).toContain('- item=q-ask-1 kind=your-question');
+    expect(note).toContain('"Ship the login fix now?"');
+    expect(note).toContain('super queue answer <item> "<his answer, in his words>"');
+    expect(note).toContain('super queue keep <item>');
+    expect(note).not.toContain('did not answer');
     expect(note).toContain('1 child question wait');
     expect(note!.endsWith('</super-ask-still-open>')).toBe(true);
     expect(superAskStillOpen(SUPER, [{ kind: 'item', id: 'q-ask-1' }])).toBeNull();

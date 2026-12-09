@@ -194,6 +194,57 @@ describe('super answer — questions only, current only', () => {
   });
 });
 
+// Owner 2026-12-09: "yazılı cevap veriyorum, super o sorunun cevaplandığını anlayıp soruyu
+// kapatsın". The Super judged his written message answers the question beside it.
+describe('super queue answer — his written words close his question', () => {
+  const owed = (asks: string[]) => [{ id: 'o1', kind: 'msg', ref: 'abc123', seq: 1, at: 1, gist: 'yeşil olsun', nudges: 0, asks, marked: 2 }];
+
+  it('a child\'s question he answered in writing: his words reach the child as its answer, the item and his message\'s debt close', async () => {
+    makeVault({ queue: [{ id: 'q-1', sessionId: 'c1', kind: 'question', requestId: 'req-1', state: 'escalated', superAsked: true, createdAt: 1 }], owed: owed(['q-1']), owedSeq: 1 } as never);
+    ask(reg('c1'), 'req-1');
+    const r = await verb('queue-answer', { item: 'q-1', text: 'postgres, the shop already runs it' });
+    expect(r.status).toBe(200);
+    expect(commands()).toEqual([expect.objectContaining({ verb: 'answer', args: { child: 'c1', requestId: 'req-1', choices: [], text: 'postgres, the shop already runs it', deadline: expect.any(Number) } })]);
+    const s = await readSuperState(root);
+    expect(s.queue[0].state).toBe('done');
+    expect(s.owed?.[0].closed?.by).toBe('mark');
+  });
+
+  it('the Super\'s own question closes everywhere, and his message\'s debt with it', async () => {
+    makeVault({ queue: [{ id: 'q-a', sessionId: SUPER, kind: 'ask', state: 'escalated', ownerText: 'Which colour?', createdAt: 1 }], owed: owed(['q-a']), owedSeq: 1 } as never);
+    const r = await verb('queue-answer', { item: 'q-a', text: 'yeşil' });
+    expect(r.status).toBe(200);
+    expect(commands()).toEqual([]);
+    const s = await readSuperState(root);
+    expect(s.queue[0].state).toBe('done');
+    expect(s.owed?.[0].closed?.by).toBe('mark');
+  });
+
+  it('refused: no words, a permission, a closed question, a child no longer asking', async () => {
+    makeVault({ queue: [
+      { id: 'q-a', sessionId: SUPER, kind: 'ask', state: 'escalated', createdAt: 1 },
+      { id: 'q-p', sessionId: 'c1', kind: 'permission', requestId: 'p-1', state: 'escalated', createdAt: 2 },
+      { id: 'q-d', sessionId: SUPER, kind: 'ask', state: 'done', createdAt: 3 },
+      { id: 'q-s', sessionId: 'c1', kind: 'question', requestId: 'gone', state: 'escalated', createdAt: 4 },
+    ] });
+    expect((await verb('queue-answer', { item: 'q-a', text: '  ' })).status).toBe(400);
+    expect((await verb('queue-answer', { item: 'q-p', text: 'yes' })).json.error).toBe('not_a_question');
+    expect((await verb('queue-answer', { item: 'q-d', text: 'yes' })).json.error).toBe('already_closed');
+    expect((await verb('queue-answer', { item: 'q-s', text: 'yes' })).json.error).toBe('stale_request');
+    expect(commands()).toEqual([]);
+    expect((await readSuperState(root)).queue.find((q) => q.id === 'q-a')?.state).toBe('escalated');
+  });
+
+  it('`queue keep`: his message was about something else; the question stays open and his message\'s debt closes', async () => {
+    makeVault({ queue: [{ id: 'q-a', sessionId: SUPER, kind: 'ask', state: 'escalated', createdAt: 1 }], owed: owed(['q-a']), owedSeq: 1 } as never);
+    const r = await verb('queue-keep', { item: 'q-a' });
+    expect(r.status).toBe(200);
+    const s = await readSuperState(root);
+    expect(s.queue[0].state).toBe('escalated');
+    expect(s.owed?.[0].closed?.by).toBe('mark');
+  });
+});
+
 describe('card verbs (AC4, plan-r8 F2)', () => {
   const idOf = async (kind: string, ref: string, extra: Record<string, unknown> = {}) =>
     ((await verb('open', { kind, ref, ...extra })).json.result as { container: { id: string } }).container.id;
