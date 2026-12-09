@@ -5,7 +5,7 @@
  * A video plays its last render with sound; Space, ← → (a frame), Shift+← → (a second), the range
  * scrubs, the numbered marks seek. "Send N open comments to Claude" hands them over in one message.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../../context/VaultContext';
@@ -14,6 +14,7 @@ import { useBoardComments, noteCommentsRev, type BoardComment } from '../../../h
 import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
 import { sendFromPageAwait } from '../../../lib/superPageBridge';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
+import { publishPageDetail, studioPlace } from '../../../lib/pageContext';
 import { useBox } from '../ScreenStage';
 import { fmt, type DesignView } from '../designModel';
 import {
@@ -92,6 +93,16 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const chrome = useViewerChrome(isActive, typing);
   const [mix, setMix] = useState<MixState>({ muted: new Set(), solo: new Set() });
   const mixer = useRef<LiveMix | null>(null);
+
+  // His place, for every chat's place chip (Part 4, blocker 6): the asset, the version shown, the
+  // second (only while paused, so playing does not churn the chip) and the comment in focus.
+  // Each viewer its own key: the Studio page and a stage card may show two assets at once.
+  const placeKey = `studio-place-${useId()}`;
+  const placeT = a.kind === 'video' && !playing ? Math.round(now) : null;
+  useEffect(() => {
+    publishPageDetail(bus, placeKey, { page: 'design', place: studioPlace({ slug, version: shown?.n ?? null, t: placeT, comment: focusId }) });
+    return () => publishPageDetail(bus, placeKey, null);
+  }, [bus, placeKey, slug, shown?.n, placeT, focusId]);
 
   // A new version arrives (a render finished, Claude added one): the newest shows unless he picked one.
   const lastN = latest?.n ?? null;

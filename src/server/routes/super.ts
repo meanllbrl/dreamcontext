@@ -151,6 +151,7 @@ import { padMove } from '../../lib/super/pad-move.js';
 import { realPath } from '../../lib/real-path.js';
 import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
 import { threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
+import { readAsset } from '../../lib/studio/asset.js';
 
 /**
  * The Super Agent's routes (task chat-gets-a-super-agent-mode…, plan-r7 D4).
@@ -618,6 +619,9 @@ function refFor(c: Pick<SuperCaller, 'state'>, kind: ContainerKind, raw: unknown
         return { error: 'a board container names a board file, project-relative (no ".." steps)' };
       }
       return BOARD_EXT_RE.test(ref) ? { ref } : { error: 'a board is a .excalidraw.md file (a dreamcontext whiteboard opens with `super open whiteboard <slug>`)' };
+    case 'studio':
+      // A Studio asset's slug (an image or a video in Studio): the card is its viewer.
+      return /^[a-z0-9][a-z0-9-]{0,160}$/.test(ref) ? { ref } : { error: 'a studio card names a Studio asset slug (`dreamcontext studio list`)' };
     case 'task':
       // Any slug `tasks create` can write (task-slug.ts), not the generic 200-character ref.
       return TASK_SLUG_RE.test(ref) ? { ref } : { error: 'a task container names its slug (lowercase letters, digits and dashes)' };
@@ -714,6 +718,11 @@ const ownerDoor = (contextRoot: string): OpenDoor => ({
   full: ownerTooMany,
   done: (res, result, state) => sendJson(res, 200, { ok: true, result, state: superStateView(contextRoot, state) }),
 });
+
+/** A Studio asset the vault really has (`super open studio <slug>`, owner 9 Dec #4). */
+function studioAssetExists(contextRoot: string, slug: string): boolean {
+  try { return !!readAsset(contextRoot, slug); } catch { return false; }
+}
 
 /** An insight the vault really has (a card naming none would draw an empty tile). */
 function insightExists(contextRoot: string, slug: string): boolean {
@@ -2273,6 +2282,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   for (const [i, raw] of rawRefs.entries()) {
     const r = refFor(c, kind as ContainerKind, raw);
     if ('error' in r) { refuse(res, 400, 'invalid_ref', r.error); return; }
+    if (kind === 'studio' && !studioAssetExists(c.who.contextRoot, r.ref)) { refuse(res, 404, 'unknown_studio_asset', `no Studio asset named ${r.ref} (\`dreamcontext studio list\`)`); return; }
     if (kind === 'insight' && !insightExists(c.who.contextRoot, r.ref)) { refuse(res, 404, 'unknown_insight', `no insight named ${r.ref} (\`dreamcontext insight list\`)`); return; }
     // The default board is made on first ask, as the whiteboards page makes it.
     if (kind === 'whiteboard' && r.ref === DEFAULT_WHITEBOARD.slug) await ensureDefaultWhiteboard(c.who.contextRoot).catch(() => {});

@@ -227,6 +227,8 @@ export const OPEN_REF_HELP = [
   '  web         an https URL or a dev server on localhost (opens as a tab of the owner\'s browser;',
   '              --card for a separate card), or a project file (a card)',
   '  image, pdf, video  a project-relative file path',
+  '  studio      a Studio asset slug (`dreamcontext studio list`): its viewer (play, comment at a second,',
+  '              versions) with "Studio\'da aç" and "Yan panelde aç"; the way to show him a video or image he asked for',
   '  agenda      no ref: brings back the owner\'s agenda card (Waiting on you, Now, Done, Up next)',
 ].join('\n');
 const usage = (message: string) => print({ status: 400, body: { error: 'invalid_args', message } });
@@ -242,7 +244,7 @@ const ORIGIN_HELP = 'The owner message this job answers (its <owner-msg ref>); o
 const RULE_HELP = 'With --outward: the id of his ACTIVE standing rule that reads "staging\'e kendin push et" (instead of --origin); it covers only one plain `git push <remote> <ref>:staging`: no flag, no `&&`/`;`/`|`, redirection, quotes or substitution; a PR, a deploy or anything else is refused (outward_out_of_scope)';
 const OUTWARD_HELP = 'The push, PR or deploy the owner\'s OWN message named, in one line (e.g. "push release/x to origin, open a PR to development"); the child may run exactly that, never a force-push or a default-branch merge. Needs his message: his turn, or --origin <ref>. Kept with the job: its pool row and a --succeeds successor carry it';
 
-const KINDS = 'chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | browser | team | agenda';
+const KINDS = 'chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda';
 
 export function registerSuperCommand(program: Command): void {
   const s = program

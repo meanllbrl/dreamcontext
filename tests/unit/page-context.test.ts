@@ -23,12 +23,25 @@ import {
   __resetScratchForTests, composeOutgoing, countsAsContent, dropSentAttachments, readScratch, setAbout, setPageContext,
   addAttachments, type Attachment,
 } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
-import { pageBlockOf, pageChipName, pageKeyOf, publishPage, publishPageDetail, readPageContext } from '../../dashboard/src/lib/pageContext.js';
+import { pageBlockOf, pageChipName, pageKeyOf, publishPage, publishPageDetail, readPageContext, studioPlace } from '../../dashboard/src/lib/pageContext.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const read = (f: string) => readFileSync(join(ROOT, f), 'utf-8');
 
 describe('the page block', () => {
+  it('carries his place in Studio (blocker 6): a 121-character asset slug, version and second, both sides alike', () => {
+    const slug = 'a'.repeat(121);
+    const ref = { page: 'design', view: `asset:${slug}`, place: studioPlace({ slug, version: 3, t: 12.4, comment: 'c-1' }) };
+    const block = server.pageContextBlock(ref);
+    expect(block).toBe(client.pageContextBlock(ref));
+    expect(block).toContain(`place="asset=${slug} v=3 t=12.4 comment=c-1"`);
+    const back = client.splitPageContext(`fix this\n\n${block}`);
+    expect(back.text).toBe('fix this');
+    expect(back.page).toEqual(ref);
+    expect(server.splitPageContext(`fix this\n\n${block}`).page).toEqual(ref);
+    expect(pageChipName(ref, () => 'Studio')).toBe(`Studio · ${slug} · v3 · 12.4 sn`);
+  });
+
   it('round-trips the four kinds and any other page', () => {
     const cases: [server.PageContextRef, string][] = [
       [{ page: 'tasks', view: 'Current Version', filters: 1 }, '[On page tasks view="Current Version" filters=1]'],
@@ -45,11 +58,11 @@ describe('the page block', () => {
     }
   });
 
-  it('cleans what it writes: a quoted name loses control characters, quotes and ], and is cut at 60', () => {
+  it('cleans what it writes: a quoted name loses control characters, quotes and ], and is cut at 200', () => {
     expect(server.pageContextBlock({ page: 'tasks', view: 'Sprint "A"]\nnext' })).toBe('[On page tasks view="Sprint A next"]');
-    const long = server.pageContextBlock({ page: 'tasks', view: 'x'.repeat(90) });
-    expect(long).toBe(`[On page tasks view="${'x'.repeat(60)}"]`);
-    expect(server.splitPageContext(`hi\n\n${long}`).page?.view).toHaveLength(60);
+    const long = server.pageContextBlock({ page: 'tasks', view: 'x'.repeat(260) });
+    expect(long).toBe(`[On page tasks view="${'x'.repeat(200)}"]`);
+    expect(server.splitPageContext(`hi\n\n${long}`).page?.view).toHaveLength(200);
     // Zero filters, a slug that is not one, a page that is not an id: left out / nothing.
     expect(server.pageContextBlock({ page: 'tasks', view: 'All', filters: 0 })).toBe('[On page tasks view="All"]');
     expect(server.pageContextBlock({ page: 'whiteboards', board: '../etc' })).toBe('[On page whiteboards]');
