@@ -249,5 +249,6 @@ Dropped-but-load-bearing self-check: <none | anything you saw but did NOT promot
 9. **Surgical edits only on core.** Use Edit, not Write, except when restructuring after extraction.
 10. **The `knowledge/archive/` write is scoped and rare** (C1's collision only). Archive-before-delete: write, verify, then replace.
 11. **Report recidivism honestly, every cycle** (C3).
+12. **New entries in a normal voice.** No star ratings (★), no "!!!", no capitalised NEVER / ALWAYS / MUST for emphasis: say the rule once, plainly, with when and why it applies. Existing entries are left as they are.
 </content>
 </invoke>

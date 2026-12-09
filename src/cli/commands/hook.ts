@@ -2180,7 +2180,7 @@ export function dreamcontextSkillDirs(projectRoot: string): Set<string> {
 
 /** The pattern banner after its first full print in a session. */
 export const PATTERN_BANNER_REMINDER =
-  '  ⛔ FOLLOW these; update that file if the user corrects one.';
+  '  Follow these; update that file if the user corrects one.';
 
 /**
  * Show the connected peers' hits? Only when the owner names the peer. The older second arm (a peer
@@ -3921,8 +3921,8 @@ export function registerHookCommand(program: Command): void {
               const fullBanner = fullBlock('patterns');
               if (!fullBanner) lines.push(PATTERN_BANNER_REMINDER);
               else lines.push(
-                '  ⛔ These are DECIDED ways of doing things in this project, not suggestions. ' +
-                  'FOLLOW them; do not re-derive an approach one already settles.',
+                '  These are decided ways of doing things in this project, not suggestions: ' +
+                  'follow them, and do not re-derive an approach one already settles.',
               );
               // The second clause is the one the owner asked for, and it is HERE
               // rather than in skill prose on purpose — see
@@ -3935,13 +3935,13 @@ export function registerHookCommand(program: Command): void {
               // rules he repeats (`dreamcontext learn --by sleep`), as the
               // second net, never the only one.
               if (fullBanner) lines.push(
-                '  ⛔ AND KEEP THEM TRUE: if the user contradicts, narrows, or extends one of these ' +
-                  'patterns — or the two of you settle on something it does not say — you MUST update ' +
-                  'that pattern file BEFORE you finish this task. Not at the end of the session, not ' +
-                  'in sleep. Edit the pattern where it is wrong (do not just append), keep it short, ' +
+                '  Keep them true: when the user contradicts, narrows or extends one of these ' +
+                  'patterns, or the two of you settle on something it does not say, update ' +
+                  'that pattern file before you finish this task (not at the end of the session, not ' +
+                  'in sleep). Edit the pattern where it is wrong rather than appending, keep it short, ' +
                   'and say in your reply which pattern you changed and what changed. If you judge the ' +
-                  'correction to be one-off rather than a rule, say so and leave the pattern alone — ' +
-                  'but say it out loud, do not silently skip it.',
+                  'correction to be one-off rather than a rule, say so and leave the pattern alone, ' +
+                  'out loud, so the skip is visible.',
               );
               // The delimiter and the caveat below exist because this content
               // is not necessarily written by the person at the keyboard: a

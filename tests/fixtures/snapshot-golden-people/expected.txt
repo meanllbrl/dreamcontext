@@ -181,7 +181,7 @@ Detail: `dreamcontext lab show <slug>` · sync: `dreamcontext lab sync <slug>` o
 
 ## Knowledge Index
 
-> !!! ÇOK ÖNEMLİ !!! Kullanıcı bu bilgiyi pinlemiş — yapacağın bir işle ilişkisi varsa MUTLAKA OKU!
+> Pinned by the owner: read the ones your work touches.
 
 - 📌 **arch-overview** (_dream_context/knowledge/arch-overview.md): How the snapshot is assembled from budget sections. [domain:knowledge, kind:architecture]
 

@@ -168,7 +168,7 @@ Detail: `dreamcontext lab show <slug>` · sync: `dreamcontext lab sync <slug>` o
 
 ## Knowledge Index
 
-> !!! ÇOK ÖNEMLİ !!! Kullanıcı bu bilgiyi pinlemiş — yapacağın bir işle ilişkisi varsa MUTLAKA OKU!
+> Pinned by the owner: read the ones your work touches.
 
 - 📌 **arch-overview** (_dream_context/knowledge/arch-overview.md)
 - 📌 **pinned-beacon-5** (_dream_context/knowledge/pinned-beacon-5.md)
@@ -181,7 +181,7 @@ Detail: `dreamcontext lab show <slug>` · sync: `dreamcontext lab sync <slug>` o
 
 ### Patterns (kurallar):
 
-> !!! ÇOK ÖNEMLİ !!! Bu pattern'lar projenin KURALLARIDIR (çoğu soul'dan taşınmıştır) — yapacağın işle ilişkili olanları MUTLAKA OKU!
+> This project's rules: load the ones your work touches.
 
 - 40 pattern(s) in `_dream_context/knowledge/patterns/`, not listed: the prompt hook names the ones your prompt touches · browse: `dreamcontext patterns list` · load one: `/patterns <slug or keywords>`
 

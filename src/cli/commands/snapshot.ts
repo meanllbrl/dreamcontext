@@ -100,18 +100,19 @@ export const DEFAULT_PINNED_PREVIEW_LINES = 60;
  * two surfaces can never word the warning differently.
  */
 const PINNED_BANNER =
-  '> !!! ÇOK ÖNEMLİ !!! Kullanıcı bu bilgiyi pinlemiş — yapacağın bir işle ilişkisi varsa MUTLAKA OKU!\n';
+  '> Pinned by the owner: read the ones your work touches.\n';
 
 /**
- * The patterns block's hard warning — same register as PINNED_BANNER, and like
- * it, NEVER dropped at any rung: the soul-split migration moves rule-bearing
+ * The patterns block's banner — same register as PINNED_BANNER, and like
+ * it, never dropped at any rung (worded in a normal voice since talimat-yuku C7, 2026-12-10:
+ * Opus 5.5 follows a plain instruction and over-applies a shouted one): the soul-split migration moves rule-bearing
  * conditionals into `knowledge/patterns/`, so a patterns list rendered as
  * ordinary inventory would demote RULES to trivia the moment they left the
  * soul (owner requirement 2026-07-30: referenced "pinlenmiş haliyle, sert
  * uyarılarla").
  */
 const PATTERNS_BANNER =
-  '> !!! ÇOK ÖNEMLİ !!! Bu pattern\'lar projenin KURALLARIDIR (çoğu soul\'dan taşınmıştır) — yapacağın işle ilişkili olanları MUTLAKA OKU!\n';
+  '> This project\'s rules: load the ones your work touches.\n';
 
 /**
  * The pinned 📌 block for the DEMOTED (rung-2) knowledge index.
@@ -3002,10 +3003,10 @@ function fullBriefingParts(root: string): BriefingParts {
     neverEvict: true,
     text: [
       '# Agent Context -- Sub-agent Briefing\n',
-      'MANDATORY: This project has documented context files. You MUST check the feature list',
-      'and knowledge index below BEFORE using Glob, Grep, or searching code. If any feature',
-      'name or tag matches your task, Read that feature file first. Searching the codebase',
-      'without checking context wastes tokens and duplicates existing documentation.\n',
+      'This project has documented context files: check the feature list and knowledge index',
+      'below before Glob, Grep or a code search. When a feature name or tag matches your task,',
+      'read that feature file first: searching the code without it costs tokens and re-derives',
+      'what is already written.\n',
       `${RECALL_GUIDANCE}\n`,
     ].join('\n'),
   });
