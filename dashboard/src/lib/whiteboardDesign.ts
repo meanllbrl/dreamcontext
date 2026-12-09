@@ -99,7 +99,18 @@ export interface DesignMaster {
    * value its group and step in the flow. A variant of a screen master is its own screen.
    */
   screens?: Record<string, ScreenMeta>;
+  /**
+   * Blocker 11: this master is another DEVICE's layout of one screen, never a screen of its own:
+   * `of` the screen master it belongs to, `size` the device. The flow shows one frame; its device
+   * pills switch between the layouts.
+   */
+  device?: MasterDevice;
 }
+
+/** The device layouts a screen can have besides its own (its own is the master's `size`). */
+export type DeviceLayout = 'tablet' | 'desktop';
+export const DEVICE_LAYOUTS: readonly DeviceLayout[] = ['tablet', 'desktop'];
+export interface MasterDevice { of: string; size: DeviceLayout }
 
 export interface DesignUse {
   master: string;
@@ -318,6 +329,11 @@ export function designFieldsProblem(dc: Record<string, unknown>): string | null 
     if (m.screens !== undefined) {
       const sp2 = screensProblem(m.screens);
       if (sp2) return sp2;
+    }
+    if (m.device !== undefined) {
+      const d = m.device;
+      if (!isObj(d) || typeof d.of !== 'string' || !MASTER_NAME_RE.test(d.of) || !(DEVICE_LAYOUTS as readonly string[]).includes(d.size as string)) return 'master device is { of: <screen master>, size: tablet | desktop }';
+      if (d.of === m.name) return 'master device names another screen, not itself';
     }
   }
   if (dc.use !== undefined) {
@@ -841,7 +857,7 @@ export interface ParsedMasterSource {
 }
 
 /** The keys a master's meta block may hold, in the order they are printed. */
-export const MASTER_META_KEYS = ['level', 'folder', 'props', 'variants', 'size', 'states', 'ux', 'screens'] as const;
+export const MASTER_META_KEYS = ['level', 'folder', 'props', 'variants', 'size', 'states', 'ux', 'screens', 'device'] as const;
 
 /** Split a master source file into its meta block (optional, first) and its HTML. */
 export function parseMasterSource(src: string): ParsedMasterSource {
