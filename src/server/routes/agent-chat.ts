@@ -3350,6 +3350,9 @@ export function startChatSession(
   // The Super Agent's briefing revision (K9): a new session carries it in its system prompt; a
   // resumed one learns from its transcript whether this revision still has to reach it.
   const superBrief = { inPrompt: true, due: false };
+  // Whether superBrief is known (talimat-yuku K8): a resumed main Super learns it from its
+  // transcript; until that read succeeds, its event notes carry the event rules in full.
+  let superBriefKnown = !(resumeTarget && isSuper && !opts.agent && !isAssistant && !card);
   // A resumed member chat (card chats too): what its transcript holds of the owner block. No
   // transcript: `unknown`, so a non-empty block rides once.
   if (resumeTarget && ownerRef) {
@@ -3371,7 +3374,10 @@ export function startChatSession(
       const jsonl = transcript ? readFileSync(transcript, 'utf-8') : '';
       // No transcript found for a resume: nothing proves the revision arrived, so it rides once.
       // Main's briefing revision only: a member's Super carries its own slot (chat-modes.ts).
-      if (isSuper && !opts.agent) Object.assign(superBrief, transcript ? superBriefState(jsonl, SUPER_BRIEF_REV) : { inPrompt: false, due: true });
+      if (isSuper && !opts.agent) {
+        Object.assign(superBrief, transcript ? superBriefState(jsonl, SUPER_BRIEF_REV) : { inPrompt: false, due: true });
+        superBriefKnown = true;
+      }
       // The team it holds: the header in its birth prompt, or the last `<super-team>` a message
       // carried since its last compaction. No transcript: nothing proves a team arrived.
       if (isSuper && !opts.agent && transcript) Object.assign(superTeam, superTeamState(jsonl));
@@ -6842,6 +6848,9 @@ export function startChatSession(
       attached: () => alive,
       bound: () => alive && !detached && ws.readyState === ws.OPEN,
       idle: () => turnsInFlight === 0 && !superEventTurnOpen && !stdinEnding() && respawnTo === null,
+      // Event notes point at the briefing's rules only while this session holds its revision
+      // (talimat-yuku K8); a member's Super (opts.agent) is never tracked: full lines.
+      briefHeld: () => (opts.agent || !superBriefKnown || superBrief.due ? 'none' : superBrief.inPrompt ? 'prompt' : 'delivered'),
       deliver: (text, event, cancelled) => new Promise<boolean>((resolve) => {
         // `cancelled`: the inbox gave up waiting (a slow account switch); the items are still
         // pending there, so this turn must never be written late.

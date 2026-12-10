@@ -4,6 +4,7 @@
  * block on the owner's next message once per change; an ordinary tab gets the routing rule; a
  * Super's child keeps today's wording; DREAMCONTEXT_TEAM_ROUTE is set on every spawn.
  */
+import { eventsPromptRules } from '../../src/lib/super/event-rules.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { LEARN_CORE, LEARN_WHEN } from '../../src/lib/learn-instruction.js';
@@ -274,7 +275,10 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
     // The two lines rewrapped around `[About card …]` (rev 24) are pinned in super-briefing.
     const card = (l: string) => /is him replying to that message[:,]$|^`quote:` is a pointer|^`\[About card @card:<id>\]` to a card passage/.test(l);
     const gone = before.filter((l) => !after.includes(l) && !card(l));
-    const added = after.filter((l) => !before.includes(l) && !card(l));
+    // talimat-yuku C1: the event rules every note used to carry, now once in `## Events`; pinned by
+    // super-event-forms.test.ts.
+    const events = new Set(eventsPromptRules().split('\n'));
+    const added = after.filter((l) => !before.includes(l) && !card(l) && !events.has(l));
     // The AI Team bullet and the rev are this test's subject; the other lines are the 0.36.2
     // branches merged on top (plan summary, global members, `origin=<ref>`), each pinned by its own test.
     expect(gone).toEqual([

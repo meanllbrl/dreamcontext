@@ -102,18 +102,21 @@ async function eventParts(out: Parts, vaultRoot: string): Promise<void> {
   const inbox = await import(join(TREE, 'src/lib/super/inbox.ts'));
   const types = await import(join(TREE, 'src/lib/super/types.ts'));
   const base = types.emptySuperState();
+  // The form a live session gets (talimat-yuku K8): the main Super holds the current briefing in its
+  // prompt; a member Super is never tracked. A tree without event forms renders as it always did.
+  const formOf = (st: Record<string, unknown>): string | undefined => (typeof inbox.eventForm === 'function' ? inbox.eventForm(st, { briefHeld: () => 'prompt' }) : undefined);
   for (const sc of eventScenarios()) {
     const state = superState(base, sc);
-    out.set(`events/${sc.name}`, inbox.superBatchText(vaultRoot, state, sc.items, 'b-fixed', NOW));
+    out.set(`events/${sc.name}`, inbox.superBatchText(vaultRoot, state, sc.items, 'b-fixed', NOW, null, formOf(state)));
   }
   // The owed turn (a result said to nobody yet).
   if (typeof inbox.owedTurnText === 'function') {
-    out.set('events/owed', inbox.owedTurnText(vaultRoot, [{ id: 'o20', kind: 'result', ref: 'mo0020', seq: 1, at: NOW - 600_000, item: 'q20', child: CHILD(20), gist: 'the checkout fix is merged on its branch', said: [], nudges: 0 }]));
+    out.set('events/owed', inbox.owedTurnText(vaultRoot, [{ id: 'o20', kind: 'result', ref: 'mo0020', seq: 1, at: NOW - 600_000, item: 'q20', child: CHILD(20), gist: 'the checkout fix is merged on its branch', said: [], nudges: 0 }], formOf(base)));
   }
   const recapState = { ...superState(base, { children: recapChildren() }), away: { since: NOW - 48 * 3600_000, events: 12 } };
   for (const kind of ['recap', 'handover', 'fresh']) {
     const it = { id: `q-${kind}`, sessionId: 'sup-1', kind, state: 'pending', createdAt: NOW - 1000, awaySince: NOW - 48 * 3600_000 };
-    out.set(`events/${kind}-220`, inbox.superEventText(vaultRoot, recapState, it, NOW, 'b-fixed'));
+    out.set(`events/${kind}-220`, inbox.superEventText(vaultRoot, recapState, it, NOW, 'b-fixed', formOf(recapState)));
   }
   // A short absence with ten children: two live, one finished while he was away.
   const small: Record<string, Record<string, unknown>> = {};
@@ -122,7 +125,7 @@ async function eventParts(out: Parts, vaultRoot: string): Promise<void> {
     small[CHILD(n)] = child(n, { row: i < 2 ? 'working' : 'done', rowAt: i === 2 ? NOW - 30 * 60_000 : i < 2 ? NOW - 10 * 60_000 : NOW - 30 * 3600_000 });
   }
   const smallState = { ...superState(base, { children: small }), away: { since: NOW - 2 * 3600_000, events: 3 } };
-  out.set('events/recap-small', inbox.superEventText(vaultRoot, smallState, { id: 'q-recap-s', sessionId: 'sup-1', kind: 'recap', state: 'pending', createdAt: NOW - 1000, awaySince: NOW - 2 * 3600_000 }, NOW, 'b-fixed'));
+  out.set('events/recap-small', inbox.superEventText(vaultRoot, smallState, { id: 'q-recap-s', sessionId: 'sup-1', kind: 'recap', state: 'pending', createdAt: NOW - 1000, awaySince: NOW - 2 * 3600_000 }, NOW, 'b-fixed', formOf(smallState)));
 }
 
 // ─── Hooks through the tree's own CLI ───────────────────────────────────────

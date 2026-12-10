@@ -204,3 +204,4 @@
 350 FINDING_FIRST_2026_12_02 # +100 on dev's board-png line (bulgu-kapisi-olay-turu, measured 36,972 with a guide). soru-once-bulgu: every card comes after its finding in the turn's text, an event turn too, `queue ask` too on Telegram (measured 36,904)
 200 LEARN_EDIT_2026_12_04
 140 DALGA_SISME_2026_12_06 # dalga-sisme: a brief adds no per-wave review, gate, e2e or screenshots and no more waves than a dependency forces (measured 37,494 with a guide)
+5440 super/talimat-yuku-c1 # event rules moved once from every [super events] note into ## Events (D1); C2 cuts the prompt

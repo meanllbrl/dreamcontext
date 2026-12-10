@@ -162,7 +162,13 @@ function parseArgs(argv) {
 function extractUnits(text, label) {
   const units = [];
   const seen = new Set();
-  for (const block of extractBlocks(text)) {
+  // A rendered turn (`render.*`, the events and hook targets) is line-based, never markdown
+  // paragraphs: a server data line (`- item=…`, no closing period) must not swallow the rule
+  // sentence on the next line into one unit (talimat-yuku C1 moved those rules).
+  const blocks = label.startsWith('render.')
+    ? text.split('\n').map((t, i) => ({ kind: 'item', text: t, line: i + 1 })).filter((bl) => bl.text.trim() !== '')
+    : extractBlocks(text);
+  for (const block of blocks) {
     const pieces = block.kind === 'row' ? block.cells : [block.text];
     for (const piece of pieces) {
       for (const sentence of splitSentences(piece)) {

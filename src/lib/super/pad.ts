@@ -33,6 +33,7 @@
  * move on the card and can put it back with one press.
  */
 import { MAX_PAD_REFS, MSG_REF_RE, PAD_STALE_MS, type PadAutoWhy, type PadRef, type PadStatus, type SuperPadItem, type SuperState } from './types.js';
+import { padKeepLine, type EventForm } from './event-rules.js';
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -213,7 +214,7 @@ export function settlePad(s: SuperState, now = Date.now()): boolean {
  *  line not yet told. Once: a stale line it left alone rests folded on the card. An unconfirmed
  *  Waiting line is asked about once per DAY: each new day it must be confirmed again to count.
  *  Empty = nothing. */
-export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines: string[]; ids: string[] } {
+export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now(), form: EventForm = 'full'): { lines: string[]; ids: string[] } {
   const lines: string[] = [];
   const ids: string[] = [];
   for (const p of s.pad ?? []) {
@@ -243,7 +244,7 @@ export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines
     lines: [
       '[agenda] The owner reads these lines on his agenda card:',
       ...lines,
-      'For each: a line whose job ended → done (`--reached "<what is true for him now>"`) only once what it says is really reached for him, else keep it; a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); a line moved to Waiting by itself: keep it only if what its job brought really needs him now, else `super note done <id> --reached "<what is true for him now>"`; a Waiting line: keep it only if he must do it NOW and work stops until he does; a "try it later / once installed" note is no Waiting line (`drop <id>`, it goes into the message that hands him that build); one that is over or that he did → `super note done <id>` (a job line: `--reached "<what is true for him now>"`) (or `drop <id>`). No text to the owner for this.',
+      padKeepLine(form),
     ],
     ids,
   };

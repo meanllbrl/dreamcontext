@@ -23,5 +23,25 @@
     "match": "bu pattern'lar projenin kurallaridir",
     "disposition": "deleted",
     "reason": "talimat-yuku C7: the shouting patterns banner becomes 'This project's rules: load the ones your work touches.' (normal voice, same instruction)."
+  },
+  {
+    "match": "read the related knowledge/feature file(s) recalled above",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
+  },
+  {
+    "match": "review the skills available to you",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
+  },
+  {
+    "match": "for depth, recall more",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
+  },
+  {
+    "match": "check whether a task already exists for this work",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
   }
 ]
