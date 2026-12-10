@@ -19,14 +19,17 @@
  *   - an UNSTAMPED record (written before this change) is this Mac's unless git tracks it: a
  *     record in the index or in HEAD came from a commit, and is this Mac's only when its Super
  *     session's transcript is on this Mac, under any Claude account or Codex (a session id is
- *     never shared across machines).
+ *     never shared across machines);
+ *   - a process under a BORROWED HOME (`HOME=/tmp/x`, not the user's own; a scratch server or CLI
+ *     pointed at the real vault) reads this folder's record stamped by another machine id as
+ *     empty and never sets it aside or writes it (`borrowed`): it is the owner's live Super.
  *
  * The decision reads the stamp, the session id and the bytes' git object id; nothing else.
  */
 
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { readMachineIdentity } from '../machine-id.js';
 import * as git from '../git-sync/git.js';
@@ -122,18 +125,63 @@ export function noteOwnWrite(recordPath: string, text: string): void {
 /** Answers that cost git or a transcript search, per path and content, once per process. */
 const verdictCache = new Map<string, boolean>();
 
-export type BindingVerdict = 'mine' | 'legacy' | 'foreign';
+export type BindingVerdict = 'mine' | 'legacy' | 'foreign' | 'borrowed';
+
+/**
+ * This process runs under a HOME that is not its user's own (2026-12-09, super-sonuc-kaybi): a
+ * scratch server or CLI started with `HOME=/tmp/x` against the REAL vault reads a fresh
+ * `machine.json` there, so the owner's live record looks "another Mac's" to it, and its first
+ * write set that record aside and replaced it with an empty one. The owner's Super lost every
+ * child, its owed results and its session at once (22:34:34 a develop child ran
+ * `HOME=$H dashboard` in the brain; 22:34:46 the record was set aside), and a child's later
+ * `done` found no Super to tell. The user's own home comes from the account database
+ * (`os.userInfo()`), never from `$HOME`, so a borrowed HOME is told apart from the real one.
+ */
+let borrowedHomeOverride: boolean | null = null;
+export function homeIsBorrowed(): boolean {
+  if (borrowedHomeOverride !== null) return borrowedHomeOverride;
+  let own: string;
+  try { own = userInfo().homedir; } catch { return false; }
+  if (!own) return false;
+  const real = (p: string): string => { try { return realpathSync.native(p); } catch { return p; } };
+  return real(homedir()) !== real(own);
+}
+/** Tests only: pretend this process runs under a borrowed HOME (true), its own (false), or ask (null). */
+export function _setHomeBorrowedForTests(v: boolean | null): void { borrowedHomeOverride = v; }
+
+/** Not this process's Super to read: another Mac's or folder's, or the owner's seen from a borrowed HOME. */
+export function isForeignVerdict(v: BindingVerdict): boolean {
+  return v === 'foreign' || v === 'borrowed';
+}
+
+/** A record with nothing of a Super in it (no session, no child, no owed result, no queued event):
+ *  replacing it loses nothing, whoever stamped it. */
+function recordIsEmpty(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return true;
+  const r = raw as { session?: unknown; children?: unknown; owed?: unknown; queue?: unknown };
+  const none = (v: unknown): boolean => v === undefined || v === null
+    || (Array.isArray(v) ? v.length === 0 : typeof v === 'object' ? Object.keys(v as object).length === 0 : false);
+  return none(r.session) && none(r.children) && none(r.owed) && none(r.queue);
+}
 
 /**
  * Whose is this record (`raw` parsed from `text`, read from `recordPath`)? `mine`: stamped for
  * this Mac and this folder, and not a copy of what git holds. `legacy`: no stamp, not from git (or
- * its session is here), adopted; the next write stamps it. `foreign`: anything else.
+ * its session is here), adopted; the next write stamps it. `borrowed`: this folder's live record of
+ * another machine id, read from a borrowed HOME: empty, never set aside or written. `foreign`:
+ * anything else.
  */
 export function bindingVerdict(raw: unknown, text: string, contextRoot: string, recordPath: string): BindingVerdict {
   const stamp = readBinding(raw);
   if (stamp) {
     const here = currentBinding(contextRoot);
-    if (stamp.machine !== here.machine || stamp.root !== here.root) return 'foreign';
+    if (stamp.machine !== here.machine || stamp.root !== here.root) {
+      // Under a borrowed HOME, a record of THIS folder stamped by another machine id is the
+      // owner's live one (his real HOME's id): read as empty, never set aside or overwritten.
+      // An empty one loses nothing and stays replaceable.
+      if (stamp.root === here.root && homeIsBorrowed() && !recordIsEmpty(raw)) return 'borrowed';
+      return 'foreign';
+    }
     const blob = blobIdOf(text);
     if (ownWrites.get(recordPath) === blob) return 'mine';
     const key = `${recordPath}\0${blob}`;

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { TASK_SLUG_RE } from '../task-slug.js';
 import { MAX_FILE_BYTES, MEMBER_SUPER_DIR, acceptableWorktree, okMember, superRecordPath } from './store.js';
 import { SUPER_BRANCH_RE } from './types.js';
-import { bindingVerdict } from './record-binding.js';
+import { bindingVerdict, isForeignVerdict } from './record-binding.js';
 import { superHandoffFileOf, superHandoffTask } from './handoff-file.js';
 
 /**
@@ -31,7 +31,7 @@ function readRecord(contextRoot: string, path: string): { session?: unknown; ena
     if (!st.isFile() || st.size > MAX_FILE_BYTES) return null;
     const text = readFileSync(path, 'utf-8');
     const raw = JSON.parse(text);
-    return bindingVerdict(raw, text, contextRoot, path) === 'foreign' ? null : raw;
+    return isForeignVerdict(bindingVerdict(raw, text, contextRoot, path)) ? null : raw;
   } catch { return null; }
 }
 

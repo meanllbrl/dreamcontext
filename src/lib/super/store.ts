@@ -56,7 +56,7 @@ export const SUPER_STATE_REL = join('state', '.super-agent.json');
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 export class SuperStoreRefused extends Error {
-  constructor(public readonly reason: 'symlink' | 'outside' | 'too_large', message: string) {
+  constructor(public readonly reason: 'symlink' | 'outside' | 'too_large' | 'borrowed_home', message: string) {
     super(message);
     this.name = 'SuperStoreRefused';
   }
@@ -1336,9 +1336,9 @@ async function loadSuperState(contextRoot: string, opts: SanitizeOpts, id: Super
 /** A record file as parsed once per change: its JSON and whose it is. The verdict is fixed for one
  *  file stamp: `ownWrites` changes only with a write of ours (which changes the file, noted
  *  before its rename), and this process's binding never changes. Deep-frozen: shared. */
-interface ParsedRecord { parsed: unknown; verdict: 'mine' | 'legacy' | 'foreign' | null }
+interface ParsedRecord { parsed: unknown; verdict: 'mine' | 'legacy' | 'foreign' | 'borrowed' | null }
 
-async function loadSuperRecord(contextRoot: string, opts: SanitizeOpts, id: SuperId): Promise<{ state: SuperState; foreign: boolean }> {
+async function loadSuperRecord(contextRoot: string, opts: SanitizeOpts, id: SuperId): Promise<{ state: SuperState; foreign: boolean; borrowed?: boolean }> {
   const path = await assertContained(contextRoot, id);
   let rec: ParsedRecord;
   try {
@@ -1354,6 +1354,9 @@ async function loadSuperRecord(contextRoot: string, opts: SanitizeOpts, id: Supe
     throw err;
   }
   if (rec.verdict === 'foreign') return { state: ownedBy(emptySuperState(), id), foreign: true };
+  // The owner's live record seen from a borrowed HOME (record-binding.ts `homeIsBorrowed`): empty
+  // here, and never set aside or replaced (its write is refused in withSuperState).
+  if (rec.verdict === 'borrowed') return { state: ownedBy(emptySuperState(), id), foreign: false, borrowed: true };
   // Sanitized on every read (it depends on the clock and the caller's options), into objects of
   // its own: nothing of the shared parse may reach a caller that mutates the state.
   return { state: ownedBy(detachShared(sanitizeSuperState(rec.parsed, opts)), id), foreign: false };
@@ -1599,7 +1602,8 @@ export function withSuperState(
   const { root: contextRoot, superId: id } = splitSuperRoot(rootOrKey, idIn);
   const key = superKey(contextRoot, id);
   return withVaultLock(key, async () => {
-    const { state: draft, foreign } = await loadSuperRecord(contextRoot, opts, id);
+    const { state: draft, foreign, borrowed } = await loadSuperRecord(contextRoot, opts, id);
+    if (borrowed) throw new SuperStoreRefused('borrowed_home', 'this process runs under a HOME that is not its user\'s own; the Super record of this vault belongs to the app under the real HOME and is not changed from here');
     if (foreign) await setAsideForeign(contextRoot, id);
     const before = beforeWrite(draft);
     // `fn` mutates the draft in place: the archive hook diffs against this copy.

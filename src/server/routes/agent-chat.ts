@@ -4147,6 +4147,9 @@ export function startChatSession(
     idleSince: () => Math.max(spawnedAt, live.lastTurnEndedAt ?? 0),
     focusedAt: () => focusedAt,
     transcriptPath: () => liveTranscriptPath(contextRoot, live.conversationId),
+    // A Claude conversation with no transcript yet never got its first turn written: never parked
+    // (chat-park.ts). Claude only: a bridged tool's conversation id need not name its transcript.
+    ...(bridgeTool ? {} : { unstarted: () => liveTranscriptPath(contextRoot, live.conversationId) === null }),
     park: parkThis,
   }) : () => { /* never parked */ };
   /** The context handoff in progress (or the last one), drawn live by the chat as a staged
