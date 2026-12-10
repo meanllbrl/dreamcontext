@@ -25,7 +25,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { readMachineIdentity } from '../machine-id.js';
@@ -68,10 +68,8 @@ function hasBoundKey(raw: unknown): boolean {
 function repoPath(absPath: string): { top: string; rel: string } | null {
   let dir: string;
   try { dir = realpathSync.native(dirname(absPath)); } catch { return null; }
-  const top = git.topLevel(dir);
-  if (!top) return null;
-  let realTop: string;
-  try { realTop = realpathSync.native(top); } catch { return null; }
+  const realTop = cachedTopLevel(dir);
+  if (!realTop) return null;
   let rel = relative(realTop, join(dir, basename(absPath)));
   if (rel.startsWith('..')) return null;
   if (process.platform === 'darwin') rel = rel.normalize('NFC');
@@ -87,8 +85,67 @@ export function trackedInGit(absPath: string): boolean {
 function gitBlobs(absPath: string, which: 'index-and-head' | 'head' = 'index-and-head'): string[] {
   const at = repoPath(absPath);
   if (!at) return [];
-  const specs = which === 'head' ? [`HEAD:${at.rel}`] : [`:${at.rel}`, `HEAD:${at.rel}`];
-  return specs.map((spec) => git.blobId(at.top, spec)).filter((b): b is string => b !== null);
+  const stores: Array<'index' | 'head'> = which === 'head' ? ['head'] : ['index', 'head'];
+  return stores.map((store) => blobIn(at.top, at.rel, store)).filter((b): b is string => b !== null);
+}
+
+/**
+ * Git answers kept for a moment, so one pass over every record (a hook reads them all) costs one
+ * git call per folder instead of two per record: with dozens of members that was a hundred git
+ * processes on every session start. Short-lived, so a long-running server still sees a commit.
+ */
+const GIT_ANSWER_TTL_MS = 2_000;
+const topCache = new Map<string, { at: number; top: string | null }>();
+const dirCache = new Map<string, { at: number; ids: Map<string, string> | null }>();
+
+/** The real repo top around `dir` (already a real path), or null outside a repo. */
+function cachedTopLevel(dir: string): string | null {
+  const hit = topCache.get(dir);
+  if (hit && Date.now() - hit.at < GIT_ANSWER_TTL_MS) return hit.top;
+  let top: string | null = git.topLevel(dir);
+  if (top) {
+    try { top = realpathSync.native(top); } catch { top = null; }
+  }
+  topCache.set(dir, { at: Date.now(), top });
+  return top;
+}
+
+const indexPathCache = new Map<string, string | null>();
+
+/** The git index's size, mtime and inode for the repo at `top`, or null when it cannot be read. */
+function indexStamp(top: string): string | null {
+  let path = indexPathCache.get(top);
+  if (path === undefined) {
+    path = git.gitPathFor(top, 'index');
+    indexPathCache.set(top, path);
+  }
+  if (!path) return null;
+  try {
+    const st = statSync(path, { bigint: true });
+    return `${st.size}:${st.mtimeNs}:${st.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The object id of `rel` in the index or HEAD of `top`, from one listing of its folder. */
+function blobIn(top: string, rel: string, store: 'index' | 'head'): string | null {
+  // A non-ASCII name may be stored in another Unicode form than `rel`: ask git for that one file.
+  if (!/^[\x20-\x7e]+$/.test(rel)) return git.blobId(top, store === 'head' ? `HEAD:${rel}` : `:${rel}`);
+  const slash = rel.lastIndexOf('/');
+  const relDir = slash < 0 ? '' : rel.slice(0, slash);
+  // Every commit, add, checkout and pull rewrites the index: its stamp in the key means a listing
+  // never outlives a change of what git holds (a pulled record must read as git's at once).
+  const stamp = indexStamp(top);
+  if (stamp === null) return git.blobId(top, store === 'head' ? `HEAD:${rel}` : `:${rel}`);
+  const key = `${top}\0${relDir}\0${store}\0${stamp}`;
+  let hit = dirCache.get(key);
+  if (!hit || Date.now() - hit.at >= GIT_ANSWER_TTL_MS) {
+    hit = { at: Date.now(), ids: git.dirBlobIds(top, relDir, store) };
+    dirCache.set(key, hit);
+  }
+  if (!hit.ids) return git.blobId(top, store === 'head' ? `HEAD:${rel}` : `:${rel}`);
+  return hit.ids.get(rel) ?? null;
 }
 
 /** The git (SHA-1) object id of `text` as a blob. */
@@ -199,4 +256,7 @@ export function setAsideForeignRecords(contextRoot: string): string[] {
 export function resetBindingCache(): void {
   verdictCache.clear();
   ownWrites.clear();
+  topCache.clear();
+  dirCache.clear();
+  indexPathCache.clear();
 }
