@@ -7,8 +7,10 @@
  *     ({@link preferencesBlock}, the snapshot's "His preferences");
  *   - each owner turn (P1): the `always`, hot, own-member and language rules as "Before you answer
  *     him:" lines (`report`/`ask` ride the session start, where they are obeyed: talimat-yuku D4);
- *   - finished-work events: only this member's own rules and a language rule when the turn carries
- *     no `[owner language]` line of its own (the rest are in the session start, talimat-yuku D4);
+ *   - finished-work events: the `always` and hot rules, this member's own rules and a language rule
+ *     when the turn carries no `[owner language]` line of its own (`report`/`ask` and the rest are in
+ *     the session start, talimat-yuku D4; measured: dropping the hot report rule there cost the events
+ *     suite ~6 points, so hot stays);
  *   - a sub-agent's start and a dispatch prompt: the `always` and hot rules, and every rule its job
  *     (the dispatch prompt) is about ({@link relevantRules}; never by age: plan hiz-kural-cocuklara);
  *   - a Super child's (or a member child's) first prompt: one {@link briefingBlock} with his general
@@ -387,11 +389,12 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
   const inPrompt = input.surface === 'owner' ? idsInRulesBlock(str(input.prompt)) : new Set<string>();
   const active = inPrompt.size > 0 ? r.active.filter((v) => !inPrompt.has(v.id)) : r.active;
   // Finished work (a Super event, a task notification, a relaunch): the session start already holds
-  // every rule, so only this member's own rules ride, and a language rule when the turn does not
-  // carry its own `[owner language]` line (talimat-yuku D4).
+  // every rule, so `always` and hot rules ride, this member's own rules, and a language rule when the
+  // turn does not carry its own `[owner language]` line (talimat-yuku D4). A finished turn is where a
+  // result is reported: the events suite lost the hot report rule's line when it left (2026-12-10).
   if (input.surface === 'finished') {
     const langLine = str(input.prompt).includes('[owner language]');
-    const own = active.filter((v) => isOwnMemberRule(v, opts.member) || (!langLine && namesLanguage(v)));
+    const own = active.filter((v) => v.at_tag === 'always' || v.hot || isOwnMemberRule(v, opts.member) || (!langLine && namesLanguage(v)));
     const lines = foldLines(own.map(shortForm), opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
     return sized({ always: [], moment: lines, matched: [], considered: r.active.length });
   }

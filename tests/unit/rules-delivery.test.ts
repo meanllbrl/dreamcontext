@@ -133,7 +133,7 @@ describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
     expect(momentLines(deliverForTurn(ctx, { surface: 'finished' }, { home, now: NOW }))).toBeNull();
   });
 
-  it('K4: finished work carries only a language rule, and none when the turn has its own [owner language] line', () => {
+  it('K4: finished work carries always, hot and language rules (not report/ask); the language rule goes when the turn has its own [owner language] line', () => {
     const a = rule('me', 'Plain words, no jargon', { at: 'always' });
     const r = rule('me', 'Numbers first', { at: 'report' });
     const q = rule('me', 'Ask before a paid run', { at: 'ask' });
@@ -142,10 +142,12 @@ describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
     seed([a, r, q, h, lang]);
     const d = deliverForTurn(ctx, { surface: 'finished', prompt: '[super event] child finished' }, { home, now: NOW });
     const text = momentLines(d)!;
-    expect(text).toContain(lang.id);
-    for (const gone of [a, r, q, h]) expect(text).not.toContain(gone.id);
-    const withLine = deliverForTurn(ctx, { surface: 'finished', prompt: '[super event] done\n[owner language] The owner writes Turkish.' }, { home, now: NOW });
-    expect(momentLines(withLine)).toBeNull();
+    // Measured 2026-12-10: the hot report rule left the finished turn and the events suite lost ~6 points.
+    for (const kept of [lang, a, h]) expect(text).toContain(kept.id);
+    for (const gone of [r, q]) expect(text).not.toContain(gone.id);
+    const withLine = momentLines(deliverForTurn(ctx, { surface: 'finished', prompt: '[super event] done\n[owner language] The owner writes Turkish.' }, { home, now: NOW }))!;
+    expect(withLine).not.toContain(lang.id);
+    for (const kept of [a, h]) expect(withLine).toContain(kept.id);
     // The owner turn keeps the language rule, always and hot.
     const owner = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home, now: NOW }))!;
     for (const kept of [a, h, lang]) expect(owner).toContain(kept.id);
