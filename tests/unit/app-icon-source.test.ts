@@ -114,6 +114,10 @@ describe.runIf(process.platform === 'darwin' && existsSync('/usr/bin/sips'))('th
     expect(pngSize(icon.body)).toEqual({ width: 180, height: 180 });
     const m = JSON.parse((await get(host, `/__share/manifest.webmanifest?i=${ticket}`, { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'manifest', 'sec-fetch-site': 'same-origin' })).body.toString('utf8'));
     expect(m.name).toBe('Yük İzleme');
-    expect(m.icons.map((i: { src: string }) => i.src)).toEqual([`/__share/icon-192.png?i=${ticket}`, `/__share/icon-512.png?i=${ticket}`]);
+    const srcs: string[] = m.icons.map((i: { src: string }) => i.src);
+    expect(srcs.map((s) => s.replace(/\?h=.*/, ''))).toEqual(['/__share/icon-192.png', '/__share/icon-512.png']);
+    // The installed App's own icon URL (home token, no cookie, no ticket) is the App's PNG too.
+    const i192 = await get(host, srcs[0], { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image', 'sec-fetch-site': 'same-origin' });
+    expect(pngSize(i192.body)).toEqual({ width: 192, height: 192 });
   });
 });
