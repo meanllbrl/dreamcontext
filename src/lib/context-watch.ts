@@ -10,6 +10,12 @@
  * session silently paid 2–3× for the same task. Artifacts:
  * `_dream_context/inbox/context-ceiling-research/`.
  *
+ * RE-MEASURED 2026-12-10 (talimat-yuku D8): the same replay on the last 400 Opus 5.5 sessions
+ * (32,398 calls) still finds the restart optimum at 200k (150–200k within 2%), so neither
+ * ladder moved (the rule: only for a >= 50k shift). Sessions now rarely grow past 300k (67 of
+ * 400; 2 past 500k), so the gain shrank: a session past 200–300k re-reads ~1.2–1.3× the input
+ * tokens of a restart there (~1.1× the dollars). The nudge texts state that measured multiple.
+ *
  * WHAT IT IS NOT. It is a NUDGE, never a rule. Nothing here forces a compaction, a
  * restart, or a ceiling — the agent reads its own number and decides whether moving
  * its state is worth it. The whole feature is off unless someone opts in.
@@ -809,7 +815,7 @@ export function renderNudge(
   // here" kept 26 of 34 such children going past 300k. The firm band keeps its text.
   if (tone === 'severe' && jobRecord) {
     return [
-      `[context handoff — HAND OFF NOW] This session is carrying ~${k(contextTokens)} context tokens: past ${k(cfg.hardAt)}, the last band of the window. Every turn re-reads all of it, so you are paying roughly 2–3× for work a fresh session would do at full speed.`,
+      `[context handoff — HAND OFF NOW] This session is carrying ~${k(contextTokens)} context tokens: past ${k(cfg.hardAt)}, the last band of the window. Every turn re-reads all of it: measured on 400 recent sessions, going on past the threshold re-read about 1.3× the input tokens a fresh session would.`,
       '',
       `End this turn now with your whole state in your reply, its first line \`${TASKLESS_HANDOFF_MARK}\`: what is done with its evidence, the exact next step, the decisions made, the files in flight, and the path of the brief file you were given. A fresh session of you opens in this same pane after this turn, as the same child, with that reply as its state.`,
       childLine,
@@ -817,7 +823,7 @@ export function renderNudge(
   }
   const lines = tone === 'severe'
     ? [
-      `[context handoff — HAND OFF NOW] This session is carrying ~${k(contextTokens)} context tokens: past ${k(cfg.hardAt)}, the last band of the window. Every turn re-reads all of it, so you are paying roughly 2–3× for work a fresh session would do at full speed.`,
+      `[context handoff — HAND OFF NOW] This session is carrying ~${k(contextTokens)} context tokens: past ${k(cfg.hardAt)}, the last band of the window. Every turn re-reads all of it: measured on 400 recent sessions, going on past the threshold re-read about 1.3× the input tokens a fresh session would.`,
       '',
       'Finish the turn you are in, then hand off before starting anything new:',
       ...steps,
@@ -828,7 +834,7 @@ export function renderNudge(
       `(Next reminder at ~${k(next)}.)`,
     ]
     : [
-      `[context handoff] This session is carrying ~${k(contextTokens)} context tokens, past the ${k(cfg.nudgeAt)} handoff threshold. Every further turn re-reads all of it, so the same remaining work costs roughly 2–3× more from here than it would in a fresh session.`,
+      `[context handoff] This session is carrying ~${k(contextTokens)} context tokens, past the ${k(cfg.nudgeAt)} handoff threshold. Every further turn re-reads all of it: measured on 400 recent sessions, the remaining work re-read about 1.3× the input tokens it would in a fresh session.`,
       '',
       `Hand off unless you have a reason not to — write your whole state into ${into}${jobRecord ? '' : ' in one command'}:`,
       ...steps,

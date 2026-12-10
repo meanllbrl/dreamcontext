@@ -989,9 +989,9 @@ steps that are the same edges the composer's context rings are drawn on:**
 | **300k–650k** | firm | Hand off *unless* the task is nearly done or the state genuinely cannot be written down. "I'm mid-task" is **not** a reason — that is what the `log` is for. |
 | **650k+** | severe | Finish the turn you are in, then hand off before starting anything new. If you decide to keep going anyway, **say so to the user and say why** — do not continue silently. |
 
-Measured over 120 real sessions: `cache_read` is 97.4% of billed input and every further
-turn re-reads the whole window, so the same remaining work costs ~2–3× more from here than
-in a fresh session. Crossing into the severe band always earns its own note, even if the
+Measured over 400 recent sessions (2026-12): `cache_read` is 98% of billed input and every
+further turn re-reads the whole window, so the remaining work re-reads about 1.3× the input
+tokens it would in a fresh session. Crossing into the severe band always earns its own note, even if the
 last one was recent.
 
 If you do hand off, it is ONE command, and every part is required:
