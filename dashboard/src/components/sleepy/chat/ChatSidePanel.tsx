@@ -485,9 +485,10 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const detach = (p: ChatPanelPresentation) => {
     if (!vault) return;
     const at = Math.max(0, p.cards.findIndex((c) => c.path === (slides[p.id] ?? '')));
+    const labels = slideLabels(p.cards.map((c) => c.title));
     void openPresentWindow(vault, `chat:${key}:${p.id}`, {
       name: p.title,
-      slides: p.cards.map((c) => ({ id: c.path, title: c.title, label: c.title, path: c.path })),
+      slides: p.cards.map((c, i) => ({ id: c.path, title: c.title, label: labels[i], path: c.path })),
       pair: !!pairs[p.id],
       at,
     }, () => undefined).then(() => closeTab(p.id)).catch((err) => console.warn('[chat-panel] could not open the presentation window:', err));

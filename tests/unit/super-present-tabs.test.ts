@@ -159,6 +159,8 @@ describe('names, labels, walking (events 2, 3, 4)', () => {
     expect(slideLabels(['Kupon', 'Fatura'], 'Grup')).toEqual(['Kupon', 'Fatura']);
     expect(slideLabels(['Tek resim'])).toEqual(['Tek resim']);
     expect(slideLabels(titles, 'Paket')).toEqual(['Bugün', 'Öneri: liste', 'Öneri: paket detayı']);
+    expect(slideLabels(['Paket', 'Paketlerim · bugün'])).toEqual(['Paket', 'Paketlerim · bugün']);
+    expect(slideLabels(['iPhone ekranı', 'iPhone detay'], 'Grup')).toEqual(['iPhone ekranı', 'iPhone detay']);
   });
   it('a before / after pair, or a compare layout, opens side by side', () => {
     expect(opensSideBySide(['Önce', 'Sonra', 'Telefon'])).toBe(true);

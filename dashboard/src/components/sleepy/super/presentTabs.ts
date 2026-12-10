@@ -227,12 +227,16 @@ export function presentName(titles: readonly string[], group?: string): string {
   return first;
 }
 
+/** `title` starts with `name` as a whole word: "Paket" heads "Paket · bugün", never "Paketlerim · bugün". */
+const headsWith = (title: string, name: string) => !!name && title.startsWith(name) && (title.length === name.length || /[\s:·—–|-]/.test(title.charAt(name.length)));
+
 /** A picture's short label inside its presentation: its title after the shared name ("Önce"). */
 export function slideLabel(title: string, name: string): string {
   let rest = title;
-  if (name && title.startsWith(name) && title.length > name.length) rest = title.slice(name.length).replace(/^\s*[:·—–|-]\s*/, '');
+  if (headsWith(title, name) && title.length > name.length) rest = title.slice(name.length).replace(/^\s*[:·—–|-]\s*/, '');
   const t = rest.trim() || title;
-  return t.charAt(0).toLocaleUpperCase('tr') + t.slice(1);
+  // A word cased on purpose ("iPhone") keeps its case; any other first letter goes up ("bugün" → "Bugün").
+  return /^\p{Ll}\p{Lu}/u.test(t) ? t : t.charAt(0).toLocaleUpperCase('tr') + t.slice(1);
 }
 
 /**
@@ -243,9 +247,7 @@ export function slideLabel(title: string, name: string): string {
  * start with drops off instead.
  */
 export function slideLabels(titles: readonly string[], group?: string): string[] {
-  // A whole-word start only: a group "Paket" never cuts "Paketlerim · bugün" to "Lerim · bugün".
-  const heads = (t: string) => !!group && t.startsWith(group) && (t.length === group.length || /[\s:·—–|-]/.test(t.charAt(group.length)));
-  const name = group && titles.every(heads) ? group : presentName(titles);
+  const name = group && titles.every((t) => headsWith(t, group)) ? group : presentName(titles);
   return titles.map((t) => slideLabel(t, name));
 }
 
