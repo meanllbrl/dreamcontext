@@ -453,14 +453,103 @@ describe('Z2: door headers', () => {
   });
 });
 
-describe('manifest, icons, worker and open-once', () => {
-  it('a live ticket gets the App\'s manifest with ticket-carrying URLs; none gets the generic one', async () => {
+const MANIFEST = { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'manifest', 'sec-fetch-site': 'same-origin' };
+const homeOf = (m: { start_url: string }): string => /[?&]h=([^&]+)$/.exec(m.start_url)![1];
+const DAY = 24 * 60 * 60_000;
+
+/** The installed App's start_url, as the manifest of the install page names it. */
+async function startUrl(a: App, ticket: string): Promise<string> {
+  return JSON.parse((await send(a, `/__share/manifest.webmanifest?i=${ticket}`, { headers: MANIFEST })).text).start_url;
+}
+
+/** A home-screen launch in a jar of its own (no cookie): GET the start_url, then the auto POST. */
+async function launch(a: App, start: string, cookie?: string) {
+  const get = await send(a, start, { ua: IPHONE, cookie });
+  const h = /name="h" value="([^"]+)"/.exec(get.text)?.[1];
+  const post = h ? await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: `h=${encodeURIComponent(h)}&s=1` }) : null;
+  return { get, post };
+}
+
+describe('the home-screen launch (owner 2026-12-10: no link to paste, every time)', () => {
+  it('a guest\'s installed App opens straight in a fresh jar, days after the install ticket is gone', async () => {
     const a = app();
     const g = await guestOnPhone(a);
-    const m = JSON.parse((await send(a, `/__share/manifest.webmanifest?i=${g.ticket}`, { headers: { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'manifest', 'sec-fetch-site': 'same-origin' } })).text);
-    expect(m).toMatchObject({ id: '/', name: 'Yük İzleme', start_url: `/__share/install?i=${g.ticket}`, scope: '/', display: 'standalone' });
-    expect(m.icons.every((i: { src: string }) => i.src.endsWith(`?i=${g.ticket}`))).toBe(true);
-    const generic = JSON.parse((await send(a, '/__share/manifest.webmanifest', { headers: { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'manifest', 'sec-fetch-site': 'same-origin' } })).text);
+    const start = await startUrl(a, g.ticket);
+    now += 3 * DAY; // the guest install ticket (a day) is long gone
+    const { get, post } = await launch(a, start);
+    expect(get.status).toBe(200);
+    expect(get.text).toContain('data-mode="auto"');
+    expect(get.text).not.toContain('Bağlantı');
+    expect(post!.status).toBe(303);
+    expect(post!.headers.location).toBe('/');
+    const cookie = cookieFrom(post!);
+    const ss = sessions(a);
+    expect(ss).toHaveLength(2);
+    expect(new Set(ss.map((s) => s.chain)).size).toBe(1);
+    expect(ss.some((s) => s.installed)).toBe(true);
+    // Next launch, the jar kept its cookie: straight to the App.
+    const again = await send(a, start, { ua: IPHONE, cookie });
+    expect(again.status).toBe(303);
+    expect(again.headers.location).toBe('/');
+    expect((await send(a, '/', { ua: IPHONE, cookie })).text).toBe('APP');
+  });
+
+  it('the owner\'s installed App opens straight in after the hour-long install ticket, while the device is kept', async () => {
+    const a = app();
+    const t = ownerOpen(a);
+    const post = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: `i=${t}&s=0` });
+    const start = await startUrl(a, ticketOf(post.headers.location));
+    now += 2 * DAY;
+    const ok = await launch(a, start);
+    expect(ok.post!.headers.location).toBe('/');
+    expect(sessions(a).every((s) => s.kind === 'owner' && s.deviceId === 'dev1')).toBe(true);
+    kept.delete('dev1');
+    const gone = await launch(a, start);
+    expect(gone.get.headers.location).toBe('/__share/open-once');
+    expect(gone.post).toBeNull();
+  });
+
+  it('a renewed link, a removed device chain or a forged token gets no session', async () => {
+    const a = app();
+    const g = await guestOnPhone(a);
+    const start = await startUrl(a, g.ticket);
+    const h = /h=(.+)$/.exec(start)![1];
+    const forged = `${h.slice(0, -2)}${h.endsWith('AA') ? 'BB' : 'AA'}`;
+    expect((await send(a, `/__share/install?h=${forged}`, { ua: IPHONE })).headers.location).toBe('/__share/open-once');
+    const bad = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: `h=${forged}&s=1` });
+    expect(bad.headers.location).toBe('/__share/open-once');
+    store.revokeChain(a.key, sessions(a)[0].chain);
+    expect((await launch(a, start)).get.headers.location).toBe('/__share/open-once');
+    const b = app('app2');
+    const g2 = await guestOnPhone(b);
+    const start2 = await startUrl(b, g2.ticket);
+    store.renew(b.key);
+    expect((await launch(b, start2)).get.headers.location).toBe('/__share/open-once');
+  });
+
+  it('a POST of a home token from another origin is refused', async () => {
+    const a = app();
+    const g = await guestOnPhone(a);
+    const h = /h=(.+)$/.exec(await startUrl(a, g.ticket))![1];
+    const r = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'cross-site', body: `h=${h}&s=1`, headers: { origin: 'https://evil.example' } });
+    expect(r.headers.location).not.toBe('/');
+    expect(r.cookies).toEqual([]);
+    expect(sessions(a)).toHaveLength(1);
+  });
+});
+
+describe('manifest, icons, worker and open-once', () => {
+  it('a live ticket or a session gets the App\'s manifest whose URLs carry the chain\'s home token; none gets the generic one', async () => {
+    const a = app();
+    const g = await guestOnPhone(a);
+    const m = JSON.parse((await send(a, `/__share/manifest.webmanifest?i=${g.ticket}`, { headers: MANIFEST })).text);
+    const h = homeOf(m);
+    expect(h.startsWith(`${sessions(a)[0].chain}.`)).toBe(true);
+    expect(m).toMatchObject({ id: '/', name: 'Yük İzleme', start_url: `/__share/install?h=${h}`, scope: '/', display: 'standalone' });
+    expect(m.icons.every((i: { src: string }) => i.src.endsWith(`?h=${h}`))).toBe(true);
+    // The same chain's token from the session alone, and stable.
+    expect(homeOf(JSON.parse((await send(a, '/__share/manifest.webmanifest', { cookie: g.cookie, headers: MANIFEST })).text))).toBe(h);
+    const generic = JSON.parse((await send(a, '/__share/manifest.webmanifest', { headers: MANIFEST })).text);
     expect(generic).toMatchObject({ name: 'dreamcontext', start_url: '/' });
   });
 

@@ -380,7 +380,7 @@ import { createAppHostRoot, exposedProjects, OPEN_WAIT_MS, type AppHostRoot } fr
 import { configureFixedShares, restoreFixedShares } from './shares/registry.js';
 import { appsHomeDir, configureAppHostHooks } from './routes/apps.js';
 import { gatewayFor } from './apps/gateway.js';
-import { appLogoPath } from '../lib/apps/app-logo.js';
+import { appIconSource } from '../lib/apps/icon-source.js';
 import { listApps, projectOfRecord, updateApp } from '../lib/apps/registry.js';
 import { readEdgeRecord } from '../lib/handsfree/mac/identity.js';
 import { appHostname } from '../lib/handsfree/mac/edge-client.js';
@@ -2146,7 +2146,8 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     },
     deviceKept: (id) => auth().isKeptDeviceHash(id),
     appName: (hash) => appOf(hash)?.name ?? null,
-    logoPath: (hash) => { const rec = appOf(hash); return rec ? appLogoPath(appsHome, rec.configId) : null; },
+    // The App's own icon (owner logo, else its manifest icon): the phone's home screen shows it.
+    logoPath: (hash) => { const rec = appOf(hash); return rec ? appIconSource(appsHome, rec) : null; },
     defaultIcon: () => icon,
     widgetSummary,
     widgetImage,

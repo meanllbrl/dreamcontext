@@ -62,6 +62,7 @@ import { unpublishedCached, unpublishedChanges } from '../../lib/apps/share/publ
 import { shareStatus } from './apps-share.js';
 import { iconIssue, isDefaultIconCached, servableIcon } from '../../lib/apps/icon.js';
 import { appLogoPath, appLogoStamp, clearAppLogo } from '../../lib/apps/app-logo.js';
+import { appIconSource } from '../../lib/apps/icon-source.js';
 import { icnsToPng } from '../../lib/apps/icns-raster.js';
 import { sendPhotoFile } from './automations.js';
 import { configureGatewayW3 } from '../apps/gateway-w3.js';
@@ -1531,11 +1532,8 @@ export async function handleAppDelete(req: IncomingMessage, res: ServerResponse,
 export function appIconPath(contextRoot: string, slug: string, opts: { own?: boolean } = {}): string | null {
   const rec = getApp(home, projectRootOf(contextRoot), slug);
   if (!rec) return null;
-  // `own`: the app's own icon under the owner's logo (the Settings preview of "reset").
-  const logo = opts.own ? null : appLogoPath(home, rec.configId);
-  if (logo) return logo;
-  const m = readManifest(rec.root);
-  return m.ok ? servableIcon(m.manifest.icon) : null;
+  // The same source the phone's home-screen icon uses (icon-source.ts); an ICNS gets rasterised by the caller.
+  return servableIcon(appIconSource(home, rec, opts));
 }
 
 
