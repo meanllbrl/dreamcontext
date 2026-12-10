@@ -63,7 +63,7 @@ export interface AppDoorDeps {
   now: () => number;
   /** The App's name (manifest, install page), or null once it was removed. */
   appName: (appHash: string) => string | null;
-  /** The App's logo, resolved only through `appLogoPath` (realpath-confined, PNG/JPG), or null. */
+  /** The App's icon file through `appIconSource` (owner logo, else its manifest icon; PNG/JPG/ICNS, confined), or null. */
   logoPath: (appHash: string) => string | null;
   /** The dreamcontext icon (PNG bytes), or null when it cannot be read. */
   defaultIcon: () => Buffer | null;
