@@ -235,6 +235,20 @@ export function slideLabel(title: string, name: string): string {
   return t.charAt(0).toLocaleUpperCase('tr') + t.slice(1);
 }
 
+/**
+ * Every picture's label inside its presentation (the strip, the window), each by what tells it
+ * apart: the head the titles share drops off even when the tab shows its group's name
+ * ("Images 2" over "Paketlerim · bugün", "Paketlerim · öneri: liste" → "Bugün", "Öneri: liste";
+ * owner 2026-12-10, the strip read "Paketlerim · b…" three times). A group name the titles do
+ * start with drops off instead.
+ */
+export function slideLabels(titles: readonly string[], group?: string): string[] {
+  // A whole-word start only: a group "Paket" never cuts "Paketlerim · bugün" to "Lerim · bugün".
+  const heads = (t: string) => !!group && t.startsWith(group) && (t.length === group.length || /[\s:·—–|-]/.test(t.charAt(group.length)));
+  const name = group && titles.every(heads) ? group : presentName(titles);
+  return titles.map((t) => slideLabel(t, name));
+}
+
 const BEFORE = /^(önce|before|eski|old|şimdi|current|bugün|today)\b/i;
 const AFTER = /^(sonra|after|yeni|new|hedef|target)\b/i;
 

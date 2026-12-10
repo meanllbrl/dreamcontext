@@ -39,14 +39,21 @@
 .present-thumbs-row { display: flex; gap: var(--space-3); padding: 0 var(--space-4); overflow-x: auto; scrollbar-width: none; justify-content: safe center; }
 .present-thumb { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; cursor: pointer; font: inherit; color: var(--color-text-secondary); }
 .present-thumb-pic {
-  width: 96px; height: 60px; border-radius: var(--radius-md); overflow: hidden; display: grid; place-items: center;
-  background: var(--color-bg-tertiary); box-shadow: inset 0 0 0 1px var(--color-border);
+  position: relative; width: 96px; height: 60px; border-radius: var(--radius-md); overflow: hidden; display: grid; place-items: center;
+  background: var(--color-bg-tertiary);
 }
-.present-thumb-pic img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+/* The picture fills its box whatever its own size (a 3600 px phone shot included); the ring is drawn over it. */
+.present-thumb-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.present-thumb-pic::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--color-border); pointer-events: none; }
 .present-thumb-glyph { font-size: 20px; color: var(--color-text-tertiary); }
-.present-thumb[aria-selected='true'] .present-thumb-pic { box-shadow: inset 0 0 0 2px var(--color-accent); }
+.present-thumb[aria-selected='true'] .present-thumb-pic::after { box-shadow: inset 0 0 0 2px var(--color-accent); }
 .present-thumb[aria-current='true'] .present-thumb-label { color: var(--color-text); font-weight: var(--font-weight-semibold); }
-.present-thumb-label { font-size: var(--font-size-sm); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two lines before an ellipsis (owner 2026-12-10: three "Paketlerim · …" stubs); the full title is the tooltip. */
+.present-thumb-label {
+  font-size: var(--font-size-sm); line-height: 1.3; width: 112px; text-align: center; overflow: hidden; overflow-wrap: break-word;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+.present-thumbs[data-phone='true'] .present-thumb-label { -webkit-line-clamp: 1; line-clamp: 1; }
 .present-thumb:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: var(--radius-md); }
 
 .present-dots { display: flex; justify-content: center; gap: 6px; }

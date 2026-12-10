@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useI18n } from '../../../context/I18nContext';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { tr } from '../../../lib/assignToAgent';
-import { agentFileUrl } from '../../../api/client';
+import { agentFileUrl, THUMB_SMALL } from '../../../api/client';
 import { openPresentWindow } from '../../../lib/desktop';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import type { PanelBrowserState } from '../../../lib/chatProtocol';
@@ -12,7 +12,7 @@ import { PagePanelView, type PanelBrowserTab, type PanelHead, type PanelTabsMode
 import { PanelBrowser, tabName } from '../super/PanelBrowser';
 import { CloseGlyph, PresentBar, PresentThumbs, type Slide } from '../super/PresentTabParts';
 import { PAGE, panelBounds, type PagePanel } from '../super/superPage';
-import { stepIndex, type PageTab } from '../super/presentTabs';
+import { slideLabels, stepIndex, type PageTab } from '../super/presentTabs';
 import { readPanelWant, writePanelWant, type PanelSlot } from '../super/panelWidthStore';
 import { readBrowserLive, subscribeBrowserLive } from './browserLiveStore';
 import { addAttachments, nextAttachmentId } from './composerScratch';
@@ -74,11 +74,12 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
 
 /** The presentation's pictures as the bar, the strip and the viewers read them. */
 function slidesOf(p: ChatPanelPresentation, vault: string | null, session: string): Slide[] {
-  return p.cards.map((c) => ({
+  const labels = slideLabels(p.cards.map((c) => c.title));
+  return p.cards.map((c, i) => ({
     id: c.path,
-    label: c.title,
+    label: labels[i],
     title: c.title,
-    ...(c.kind === 'image' ? { thumb: agentFileUrl(vault, c.path, { raw: true, session }) } : { glyph: c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤' }),
+    ...(c.kind === 'image' ? { thumb: agentFileUrl(vault, c.path, { raw: true, session, thumb: THUMB_SMALL }) } : { glyph: c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤' }),
   }));
 }
 

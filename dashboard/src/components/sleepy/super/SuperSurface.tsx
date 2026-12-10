@@ -74,11 +74,11 @@ import { pageOf, panelActionsOf } from './panelActions';
 import { localDay } from './agendaGroups';
 import { TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
 import { usePageTabs } from './usePageTabs';
-import { presentName, slideLabel, stepIndex, type PageTab } from './presentTabs';
+import { presentName, slideLabels, stepIndex, type PageTab } from './presentTabs';
 import { PresentBar, PresentThumbs, type Slide, type TabMenuItem } from './PresentTabParts';
 import { KIND_GLYPH, fullscreenOf, whiteboardPath as whiteboardPathOf } from './SuperContainer';
 import { openExternalUrl, openPresentWindow } from '../../../lib/desktop';
-import { agentFileUrl } from '../../../api/client';
+import { agentFileUrl, THUMB_SMALL } from '../../../api/client';
 import { inlineMediaKind } from '../chat/chatEntities';
 import './SuperSurface.css';
 import './superTone.css';
@@ -590,7 +590,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
     view,
     queue: state.presentQueue,
     known: knownCards,
-    labelsOf: (cards) => { const titles = cards.map(quickTitle); const name = presentName(titles); return titles.map((x) => slideLabel(x, name)); },
+    labelsOf: (cards) => slideLabels(cards.map(quickTitle)),
     inOthers: (id) => state.containers.find((c) => c.id === id)?.place === 'others',
     onLayout,
     exitPatch,
@@ -1630,15 +1630,19 @@ export function SuperSurface(props: SuperSurfaceProps) {
     return presentName(titles, presentedGroup(tab.cards, state.groups, state.containers)?.name);
   };
   const activePresent = props.page && !browserSelected && ptabs.active?.kind === 'present' ? ptabs.active : null;
+  const labelsOfTab = (tab: PageTab): string[] => {
+    const titles = tab.cards.map((id) => { const c = byId.get(id); return c ? titleOf(c) : id; });
+    return slideLabels(titles, tab.kind === 'present' ? presentedGroup(tab.cards, state.groups, state.containers)?.name : undefined);
+  };
   const slidesOf = (tab: PageTab): Slide[] => {
-    const name = tabName(tab);
-    return tab.cards.map((id) => {
+    const labels = labelsOfTab(tab);
+    return tab.cards.map((id, i) => {
       const c = byId.get(id);
       const title = c ? titleOf(c) : id;
       const image = !!c && (c.kind === 'image' || (c.kind === 'web' && inlineMediaKind(c.ref) === 'image'));
       return {
-        id, title, label: slideLabel(title, name),
-        ...(image && c ? { thumb: agentFileUrl(props.vault, c.ref, { raw: true }) } : { glyph: c ? KIND_GLYPH[c.kind as keyof typeof KIND_GLYPH] : undefined }),
+        id, title, label: labels[i],
+        ...(image && c ? { thumb: agentFileUrl(props.vault, c.ref, { raw: true, thumb: THUMB_SMALL }) } : { glyph: c ? KIND_GLYPH[c.kind as keyof typeof KIND_GLYPH] : undefined }),
       };
     });
   };
@@ -1699,10 +1703,11 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const detachTab = (tab: PageTab) => {
     if (tab.kind !== 'present' || plan.page?.switch) return;
     const name = tabName(tab);
-    const slides = tab.cards.map((id) => {
+    const labels = labelsOfTab(tab);
+    const slides = tab.cards.map((id, i) => {
       const c = byId.get(id);
       const title = c ? titleOf(c) : id;
-      const label = slideLabel(title, name);
+      const label = labels[i];
       if (!c) return { id, title, label };
       if (c.kind === 'whiteboard') { const path = whiteboardPathOf(c.ref); return path ? { id, title, label, path } : { id, title, label }; }
       if (/^https?:\/\//i.test(c.ref)) return { id, title, label, href: c.ref };
