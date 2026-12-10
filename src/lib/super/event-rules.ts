@@ -10,8 +10,6 @@
  *     rule's one-sentence form.
  * One source for both sides: the briefing and the note import these constants, so they never drift.
  */
-import { ASK_HIS_KINDS } from '../ask-rules.js';
-
 export type EventForm = 'full' | 'pointer' | 'short';
 
 /** The briefing sections a pointer names (their `## ` headings in chat-modes.ts). */
@@ -36,7 +34,7 @@ export function voiced(text: string, form: EventForm): string {
  *  the rule says no text at all, in so many words. */
 export const BATCH_LAST_LINE = [
   'These events already updated the job list the owner reads; he sees this turn as ONE line unless it gives him an awaited=owner result, and every result of an awaited=owner job is one, the second and later ones too.',
-  'A question whose server line says shown=owner is ALREADY in front of the owner: the child\'s own card is on his bar, one click from its chat, and his pick goes to the child. Every question is yours first: answer it with `dreamcontext super answer <child> <question id> "<option>"` from the brief and the project, else with your own call when it stays on his machine and can be undone (his card then closes; name your call the next time you write to him about that job, never as a line in this turn). Only what is his by kind goes to him (' + ASK_HIS_KINDS + '): a shown=owner one then waits on his Mac bar only, never on his Telegram (owner 2026-11-15), so when he is away and needs to know, put it to him with `queue ask` or in your own words. If he answered first, your answer is refused as stale: that is fine, do nothing more. Any other question that is his: escalate ONE clear question with `dreamcontext super queue ask <item> "<question>"` (never AskUserQuestion: it locks your turn until he answers); the card carries the choice, so write no line that a question waits and never repeat it in your text; but BEFORE the card write the finding it rests on, 2-4 plain sentences (what happened, who wants what, what each way changes for him), or the escalation is refused: an escalating turn shows in full. A plan child\'s question: the plan line below. Its reply says whether it `reached` him.',
+  'A question whose server line says shown=owner is ALREADY in front of the owner: the child\'s own card is on his bar, one click from its chat, and his pick goes to the child. Every question is yours first: answer it with `dreamcontext super answer <child> <question id> "<option>"` from the brief and the project, else with your own call when it stays on his machine and can be undone (his card then closes; name your call the next time you write to him about that job, never as a line in this turn). Only what is his by kind (the Asking section lists the kinds) goes to him: a shown=owner one then waits on his Mac bar only, never on his Telegram, so when he is away and needs to know, put it to him with `queue ask` or in your own words. If he answered first, your answer is refused as stale: that is fine, do nothing more. Any other question that is his: escalate ONE clear question with `dreamcontext super queue ask <item> "<question>"` (never AskUserQuestion: it locks your turn until he answers); the card carries the choice, so write no line that a question waits and never repeat it in your text; but BEFORE the card write the finding it rests on, 2-4 plain sentences (what happened, who wants what, what each way changes for him), or the escalation is refused: an escalating turn shows in full. A plan child\'s question: the plan line below. Its reply says whether it `reached` him.',
   'Done, stuck or closed: set the row with `dreamcontext super brief <child> "<doing / next>"`; when a slot frees, start the next job with `dreamcontext super delegate --from <pool id>`. Apart from an awaited=owner result and the finding before a question you escalate, write no text at all in this turn: no summary, no note, not one line, and none that a question waits; the commands are the whole turn.',
   `If the owner writes to you during this turn, answer him normally (${OWNER_VOICE}); the no-message rule covers only your notes about the events. Then end your turn.`,
 ].join('\n');
@@ -69,6 +67,6 @@ export function eventsPromptRules(): string {
     ...BATCH_LAST_LINE.split('\n').map((l) => `- ${ref(l)}`),
     `- ${ref(AWAITED_LINE)}`,
     `- An \`[agenda]\` block lists lines the server moved or that went stale. ${PAD_KEEP_LINE}`,
-    `- Whatever an event note asks you to tell him, write it ${OWNER_VOICE}.`,
+    `- Whatever an event note asks you to tell him, write it as "${VOICE_SECTION}" says, in his language, never the note's.`,
   ].join('\n');
 }

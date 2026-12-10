@@ -77,9 +77,11 @@ describe('C8: the learn paragraph is in every text an agent reads', () => {
     'skill/SKILL.md': read('skill/SKILL.md'),
     'skill/references/knowledge-and-recall.md': read('skill/references/knowledge-and-recall.md'),
     'src/templates/CLAUDE.md': read('src/templates/CLAUDE.md'),
-    'superBriefing()': superBriefing(),
-    'superBriefing(member)': superBriefing(undefined, memberSlotOf({ slug: 'scout-helper', title: 'Scout helper' })),
-    SUPER_BRIEF_TEXT,
+    // A Super's system prompt is the chat surface plus its briefing; `learn` is explained once, in
+    // the surface's "His rules" (talimat-yuku D2d), and the briefing points at it.
+    'superBriefing()': `${CHAT_SURFACE_BRIEFING}\n${superBriefing()}`,
+    'superBriefing(member)': `${CHAT_SURFACE_BRIEFING}\n${superBriefing(undefined, memberSlotOf({ slug: 'scout-helper', title: 'Scout helper' }))}`,
+    SUPER_BRIEF_TEXT: `${CHAT_SURFACE_BRIEFING}\n${SUPER_BRIEF_TEXT}`,
     CHAT_SURFACE_BRIEFING,
     SUPER_CHILD_BRIEFING,
     'superChildSurfaceBriefing()': superChildSurfaceBriefing('/x/surface-reference.md'),
@@ -157,6 +159,13 @@ describe('C8: the learn paragraph is in every text an agent reads', () => {
     expect(member.indexOf('dreamcontext learn "')).toBeLessThan(member.indexOf('automations learn'));
     // Still nothing at all when the member does not learn.
     expect(buildTurnLearningDirective({ slug: 'scout-helper', learning: false, pattern: '' })).toBe('');
+  });
+
+  it('the Super briefing points at His rules instead of saying learn a second time (talimat-yuku D2d)', () => {
+    for (const b of [superBriefing(), SUPER_BRIEF_TEXT]) {
+      expect(b).toContain('- His rule: `dreamcontext learn` in that turn, exactly as "His rules" says');
+      expect(b).not.toContain('--same <id>');
+    }
   });
 
   it('a Super child leaves a rule that reached it only as an Owner: quote to the Super', () => {

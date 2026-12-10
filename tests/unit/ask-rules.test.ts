@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ASK_DECIDED_LINE, ASK_HIS_KINDS, ASK_NEVER_KINDS, ASK_RULES, ASK_RULES_SHORT } from '../../src/lib/ask-rules.js';
-import { SUPER_BRIEF_TEXT, SUPER_TELEGRAM_LINE, memberSlotOf, modeBriefing, superBriefing, superMemberBriefing } from '../../src/server/chat-modes.js';
+import { SUPER_ASK_LINES, SUPER_BRIEF_TEXT, SUPER_TELEGRAM_LINE, memberSlotOf, modeBriefing, superBriefing, superMemberBriefing } from '../../src/server/chat-modes.js';
 import { CHAT_SURFACE_BRIEFING, SUPER_CHILD_BRIEFING } from '../../src/server/chat-surface.js';
 import { BATCH_LAST_LINE, MEMBER_LINE, PLAN_DONE_LINE, PLAN_QUESTION_LINE, heldLastLine } from '../../src/lib/super/inbox.js';
 import { PLAN_REPORT_REFUSAL, START_ASK_NOTE, START_ASK_WARNING } from '../../src/lib/super/ask-summary.js';
@@ -59,14 +59,27 @@ describe('the ask rules are one text, by kind and never by count', () => {
 });
 
 describe('every asker reads the same rule', () => {
-  it('the Super, a member\'s Super and a resumed session carry it whole', () => {
+  it('the Super, a member\'s Super and a resumed session carry its own lines; the rule itself rides once, in the surface (talimat-yuku D2d)', () => {
     for (const b of [superBriefing(), MEMBER, SUPER_BRIEF_TEXT]) {
       expect(b).toContain('## When you ask him');
-      expect(b).toContain(ASK_RULES);
+      expect(b).toContain(SUPER_ASK_LINES);
+      expect(b).not.toContain(ASK_HIS_KINDS);
       expect(b).toContain('Work he asked for or approved never waits for a second yes: a finished plan that changes no screen is\nbuilt at once');
       expect(b).toContain('A\nquestion of a child or a member is yours first (Events).');
-      expect(b).toContain('His words answered your open card:\n`super queue done <ask id>`.');
-      expect(b).toContain('A call of yours he corrected twice: `dreamcontext learn`.');
+      expect(b).toContain('if his words answer the card anyway or he says to drop it, `super queue done <ask id>`');
+      expect(b).toContain('a call of yours he corrected twice: `dreamcontext learn`.');
+    }
+    expect(SUPER_ASK_LINES).toContain('The card rule is **Ask less** in the Asking section');
+    expect(SUPER_ASK_LINES).toContain('**One card, one decision:** the small choices beside it you take as you would recommend and list in your text. An option that is a look: no card before its drawing exists.');
+    expect(SUPER_ASK_LINES).toContain('He corrects a call you made: undo it');
+  });
+
+  it('the kinds list appears exactly once across the Super prompt and any one note (K1)', () => {
+    const count = (t: string): number => t.split(ASK_HIS_KINDS).length - 1;
+    for (const b of [superBriefing(), MEMBER]) expect(count(`${CHAT_SURFACE_BRIEFING}\n${b}`)).toBe(1);
+    expect(count(`${CHAT_SURFACE_BRIEFING}\n${modeBriefing('plan', { worktreeAllowed: false })}`)).toBe(1);
+    for (const note of [BATCH_LAST_LINE, heldLastLine(), PLAN_QUESTION_LINE, MEMBER_LINE]) {
+      expect(count(`${CHAT_SURFACE_BRIEFING}\n${superBriefing()}\n${note}`)).toBe(1);
     }
   });
 
@@ -126,12 +139,12 @@ describe('the lines that pushed towards asking are gone', () => {
 
   it('a child\'s question is the Super\'s first, everywhere the Super is told about one', () => {
     for (const text of [SOURCES, GUIDE]) expect(text).not.toContain('only when the brief and the project settle it');
-    expect(superBriefing()).toContain("A child's QUESTION is yours first");
+    expect(superBriefing()).toContain('Every question is yours first');
     expect(BATCH_LAST_LINE).toContain('Every question is yours first');
-    expect(BATCH_LAST_LINE).toContain(`Only what is his by kind goes to him (${ASK_HIS_KINDS})`);
+    expect(BATCH_LAST_LINE).toContain('Only what is his by kind (the Asking section lists the kinds) goes to him');
     // An event turn stays silent (owner 2026-10-21): the Super's own call is named with the job's result.
     expect(BATCH_LAST_LINE).toContain('name your call the next time you write to him about that job, never as a line in this turn');
-    expect(superBriefing()).toContain('undone (name that call the next time you write to him about that job)');
+    expect(superBriefing()).toContain('name your call the next time you write to him about that job, never as a line in this turn');
     expect(heldLastLine()).toContain('it is yours first');
     expect(PLAN_QUESTION_LINE).toContain('It is yours first');
     expect(MEMBER_LINE).toContain('A waits=ask question is yours first');
@@ -158,13 +171,13 @@ describe('the lines that pushed towards asking are gone', () => {
     expect(superBriefing()).toContain('so answer that message and never ask the open card again');
     expect(SUPER_TELEGRAM_LINE).toContain('When his message left the card open (`<super-ask-still-open>`): answer his message and never ask the open card again, in a card or in prose');
     expect(SUPER_TELEGRAM_LINE).not.toContain('ask again with a new `super ask` card');
-    expect(superBriefing()).toContain('Its card still open (`<super-ask-still-open>`): it stays, never a second one.');
+    expect(superBriefing()).toContain('any other message of his leaves it open (`<super-ask-still-open>` says so)');
   });
 
   it('a card his message CLOSED without deciding, still his by kind, gets one reworded card (end review r1)', () => {
     // The server closes the Super's card on a message written about it, and a member's card on any
     // message of his in its chat (asksAnswered): the decision must not stay in prose alone.
-    expect(superBriefing()).toContain('His message closed it (written about the card, or his "ask again" tap, `[super answer] … unclear`) and the decision\nis still his: ONE reworded card with what was missing, never the same card.');
+    expect(superBriefing()).toContain('A card his message closed without deciding (written about the card, or his "ask again" tap, `[super answer] … unclear`) that is still his by kind: explain in plain words, in text, then ONE reworded card with what was missing, never the same card.');
     expect(SUPER_TELEGRAM_LINE).toContain("When his message closed it without deciding (a reply to the card that he did not understand, `<super-ask-closed>` in a member's chat) and the decision is still his: explain in plain words, then ONE reworded card.");
     expect(GUIDE).toContain('A card his message closed without deciding');
     expect(GUIDE).toContain("in a member's chat any message of his closes it");
@@ -177,7 +190,7 @@ describe('the lines that pushed towards asking are gone', () => {
     // a screen rides on the card as a preview, never a path.
     const plan = modeBriefing('plan', { worktreeAllowed: false });
     expect(plan).toContain('**A call you can recommend is DECIDED, never asked:**');
-    expect(plan).toContain(`only what is his by kind (${ASK_HIS_KINDS}; money is spending his or setting a new price, never\n   showing one he set) and blocks the plan`);
+    expect(plan).toContain('only what is his by kind (the kinds the Asking section lists; money is spending his or setting a new price, never\n   showing one he set) and blocks the plan');
     expect(plan).toContain('A brief that lists\n   decisions for him or tells you to bring them on a card does not make a call his: the kind\n   decides.');
     expect(plan).toContain('A plan that changes a screen asks his yes ONCE, on its drawing: every choice inside\n   that screen is drawn in it, never asked one by one');
     expect(plan).toContain('never as a file path: a path\n   opens nothing on his card or his phone.');

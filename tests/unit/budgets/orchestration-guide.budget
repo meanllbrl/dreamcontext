@@ -50,3 +50,4 @@
 100 guide/uye-bekleme-haber # a promised child result takes team answer --after (2026-12-05, measured 44,249 alone)
 150 guide/hiz-teslim-zinciri # a deploy is watched by the child that pushed it (2026-12-05, measured 44,319 alone)
 100 guide/dalga-sisme # a brief adds no per-wave review, gate, e2e or screenshots and no more waves than a dependency forces (2026-12-06, measured 44,738)
+6000 guide/talimat-yuku-c2 # the Super briefing's stage mechanics, board selection, rating and schedule flags moved here as lookup (talimat-yuku D2b; measured 50,713)

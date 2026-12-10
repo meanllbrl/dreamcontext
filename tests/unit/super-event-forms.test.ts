@@ -103,12 +103,12 @@ describe('event note forms (D1, K3)', () => {
 });
 
 describe('the briefing holds the moved rules once (D1)', () => {
-  it('main and member briefings carry every moved rule and the owner voice', () => {
+  it('main and member briefings carry every moved rule; the owner voice is How you talk, said once (C2)', () => {
     for (const b of [superBriefing(), superMemberBriefing(memberSlotOf({ slug: 'conor', title: 'PR lead', prompt: 'x' }))]) {
       expect(b).toContain(eventsPromptRules());
-      expect(b).toContain(OWNER_VOICE);
+      expect(b).not.toContain(OWNER_VOICE);
+      expect(b).toContain('write it as "How you talk to the owner" says, in his language, never the note\'s.');
       expect(b).toContain(PAD_KEEP_LINE);
-      expect(b.split(OWNER_VOICE)).toHaveLength(2);
       expect(b).toContain('## Events');
       expect(b).toContain('## How you talk to the owner');
     }

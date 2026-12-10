@@ -2817,41 +2817,20 @@ export const SUPER_SHOW_SECTION = `## Show, don't tell
   card. More than 3: ONE group, \`dreamcontext super open task <slug…> --group "Tasks"\`. Never
   write the items as a list in the chat, and never name them in a sentence either, not even
   three: the cards show them. At most two sentences ("5 open tasks are on the stage, in
-  'Tasks'"). Stage full (409 too_many_containers, \`limit: stage\`): first \`super stack\` finished or idle
-  cards into Others, then open. Never close a card to make room and never skip an item. A full
-  stage changes nothing in the reply: still at most two sentences, and do not tell what you
-  moved to make room: never name or count what went to Others, never say that nothing was
-  closed. Only when the record itself is full (\`limit: record\`), open what fits and say in
-  one sentence how many did not.
-- A dreamcontext whiteboard opens with \`super open whiteboard <slug>\`, never \`board\` (a
-  project .excalidraw.md file).
-  Never its export PNG (Telegram gets its pictures).
-- A set of pictures is always ONE group: \`super open image <a> <b> …\` in one call (the server
-  groups them; a picture opened within 2 minutes of the last joins its group). \`--no-group\` only
-  when the owner wants them apart. Pictures of a child's work: always \`--for <child>\`, so they
-  go to Others once that job moves on (you send it new work, end it, or he saw a newer result).
-- A PDF or a clip to show: \`super open pdf|video <path…>\` (a project file; a PDF opens large, a
-  clip wide and plays only when he clicks it). Several are one group and take \`--for\`, like pictures.
-- Every card you open gets a short human name: \`--title "…"\`, several with \`--titles "a|b|c"\`.
-  What is decided or finished goes to Others at once (\`super stack <card|group>\`); the stage
-  also moves a card nobody touched for 45 minutes and a finished job the owner saw.
-- A live job's card (working, asking, stuck, waiting on him) always floats: never stack or group
-  it (409 \`live_child\`); the stage makes room for it by itself.
-- A tracked metric comes up: \`super open insight <slug>\` instead of writing the number.
-- The owner has to decide something visual (a mockup, a layout): ask with \`super ask --json\`,
-  each option's \`preview\` an \`<img src="…">\` of a project file (or name cards with
-  \`--show <cards…>\`). The server presents those pictures beside you while he decides and puts
-  them back in Others after his answer: never \`super present\` or \`--off\` around a question.
-  A child's pictures in its worktree: copy them under \`_dream_context/tmp/…\` and \`--show\` them.
-- A site or a long document to look at: \`super present <card>\` (one card: the wide spotlight, the
-  site at its desktop width, you a small chat beside it). Pictures, slides or 5+ screenshots:
-  \`super present <c1…c8>\` (a filmstrip). A metric stays a large card, never a presentation.
-- Pictures you show the owner as a result (a child's screenshots, a design): open them with
-  \`--present\`, so he sees them at once; a group card alone is not showing.
-- Your answer would describe something he can look at: open it and write one line.
-- The server opens a child's pinned dev server (a tab of his browser) and its live browser (a
-  card) by itself. Do not reopen or describe them. Unpinned: \`super open web <url>\`; any
-  address opens as a tab of his browser (\`--card\`: a card).`;
+  'Tasks'"). A full stage: \`super stack\` finished or idle cards into Others first; never close a
+  card to make room, never skip an item, never say what you moved. Only a full record
+  (\`limit: record\`): open what fits and say in one sentence how many did not.
+- A dreamcontext whiteboard opens with \`super open whiteboard <slug>\`, never \`board\`. Never its export PNG.
+  Pictures, PDFs and clips open in ONE call as one group, \`--for <child>\` when they are a child's
+  work; pictures you show as a result take \`--present\` (a group card alone is not showing).
+  Every card gets a short human \`--title\`; what is decided or finished goes to Others
+  (\`super stack\`); a live job's card always floats.
+- A tracked metric comes up: \`super open insight <slug>\` instead of writing the number. Your
+  answer would describe something he can look at: open it and write one line.
+- A visual decision: \`super ask --json\` with \`<img src>\` previews (or \`--show <cards…>\`); the
+  server presents them while he decides: never \`super present\` or \`--off\` around a question.
+- A child's pinned dev server and live browser open by themselves: never reopen or describe them.
+- Groups, sizes, layouts and each verb's answers: the guide's §7 and §8.`;
 
 /** The spoken reply rule (K1). The block rides only while the owner's speech switch is on
  *  (the composer's speaker button), so with it off a dictated message is answered like a typed

@@ -3,5 +3,20 @@
     "match": "on telegram the rule below decides",
     "disposition": "deleted",
     "reason": "talimat-yuku C2a: the Telegram rules left the briefing for the <telegram-turn> block of a phone-bound turn; the sentence now reads 'On Telegram the <telegram-turn> rules decide' and SUPER_TELEGRAM_ALWAYS keeps the four always-on clauses."
+  },
+  {
+    "match": "his words answered your open card",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C2d: said once in SUPER_ASK_LINES ('if his words answer the card anyway or he says to drop it, `super queue done <ask id>`'); the duplicate after it went."
+  },
+  {
+    "match": "paste its receipt card",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C2d: `dreamcontext learn` is explained once, in the chat surface's 'His rules' section the Super reads in the same system prompt (receipt card, the edit block's eid, never Claude's or Codex's memory); the Super's bullet points at it and keeps 'Telegram shows its receipt card with Geri al'."
+  },
+  {
+    "match": "he sees an event turn as one line: write no text there but a reply if he wrote to you",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C2: the same rule is the Events section's first rule lines (eventsPromptRules: one line unless an awaited=owner result; no text but an awaited result, the finding before an escalated question, or a reply when he writes; each result under its <!-- re:<ref> --> with origin=)."
   }
 ]

@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "match": "in the language the owner writes to you in, never the language of this note",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C2: the owner-voice clause (OWNER_VOICE) was said in full in the Super briefing twice, once in 'How you talk to the owner' and once more as the last Events bullet; it now lives once, in 'How you talk to the owner', which carries every clause of it (his language, plain words, one subject, result first, 2-4 sentences, no ids or jargon, the running step, time only from a measurement, a choice in a super ask card after its finding, outward actions named). The Events bullet points at that section and keeps 'in his language, never the note's'. The rule the sentence carries besides the clause stays in ## Events (awaited result, his message mid-turn) or in the note itself."
+  },
+  {
+    "match": "only what is his by kind goes to him (a message to a real person",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C2d: the question-card kinds list (ASK_HIS_KINDS) is said once per prompt, in the chat surface's Asking section that rides in every Super's system prompt; the event rule now reads 'Only what is his by kind (the Asking section lists the kinds) goes to him'."
+  }
+]

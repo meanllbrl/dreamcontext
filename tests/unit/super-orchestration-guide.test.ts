@@ -140,6 +140,7 @@ describe('super-orchestration guide: shape', () => {
     expect(heads).toEqual([
       '1 Split procedure', '2 When to ask', '3 Models and effort', '4 Flow map', '5 Safety and speed',
       '6 Worked example (fictional project "Orbit": repos `orbit-app`, `orbit-api`)', '7 Presentation layouts',
+      '8 Briefing lookup: the stage, boards',
     ]);
   });
 
@@ -227,7 +228,7 @@ describe('super-orchestration guide: every command, flag, skill and agent exists
 
   it('resolves every --flag in the text to a real option', () => {
     const known = new Set<string>();
-    for (const g of ['super', 'builder', 'tasks', 'memory', 'agents']) {
+    for (const g of ['super', 'builder', 'tasks', 'memory', 'agents', 'whiteboard']) {
       const c = child(program, g);
       if (c) allOptionFlags(c, known);
     }
