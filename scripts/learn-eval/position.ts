@@ -123,7 +123,8 @@ const settingsFor = (arm: Arm): string => {
 const settings: Record<Arm, string> = { A: settingsFor('A'), B: settingsFor('B'), C: settingsFor('C'), P: settingsFor('P') };
 /** The product arm runs pinned to Opus 5.5 (talimat-yuku D10); the others keep the E6 alias. */
 const pinModel = (args: string[]): string[] => (product ? args.map((x, i) => (i > 0 && args[i - 1] === '--model' ? 'claude-opus-5-5' : x)) : args);
-const env = cleanEnv();
+// The signed-in account of this session (CLAUDE_CONFIG_DIR), else the default one: its login may have expired.
+const env = cleanEnv(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {});
 
 // ─── Runs ───────────────────────────────────────────────────────────────────
 interface Row {
