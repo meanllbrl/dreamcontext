@@ -20,7 +20,7 @@ export function useWaitingAppCards(enabled: boolean): string[] {
     queryFn: () => api.get<{ cards?: unknown }>('/apps/requests/waiting').then((r) => (Array.isArray(r.cards) ? r.cards.filter((x): x is string => typeof x === 'string') : [])),
     enabled: enabled && here,
     retry: 0,
-    refetchInterval: () => pollMs(2000),
+    // No 2 s timer (C5): a request's in-memory state is part of the `apps` kind's rev.
   });
   return q.data ?? EMPTY;
 }

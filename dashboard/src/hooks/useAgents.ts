@@ -192,18 +192,15 @@ function invalidateAgent(queryClient: QueryClient, slug?: string): void {
 }
 
 /** The roster. `enabled: false` reads nothing (a surface that only sometimes needs it). */
-export function useAgents(opts: { enabled?: boolean; pollEveryMs?: number } = {}) {
+export function useAgents(opts: { enabled?: boolean } = {}) {
   const api = useApi();
   return useQuery({
     queryKey: ['agents'],
     queryFn: () => api.get<{ agents: AgentSummary[] }>('/agents').then((r) => r.agents),
     retry: 0,
+    // Refreshed by the change hub when its kinds move; a hidden project's drawer rows re-read
+    // it through `onKindsMoved` (DrawerFactsBridge), never on a timer (W2 C10).
     enabled: opts.enabled ?? true,
-    // The new shell's drawer keeps a hidden project's team rows fresh while it is on screen
-    // (D5); every other caller keeps the instance's default cadence.
-    ...(opts.pollEveryMs ? {
-      refetchInterval: () => pollMs(opts.pollEveryMs ?? 0),
-    } : {}),
   });
 }
 
@@ -640,7 +637,7 @@ export function useOwnerInbox() {
     queryKey: ['agents', 'inbox'],
     queryFn: () => api.get<{ rows: OwnerInboxRow[] }>('/agents/inbox').then((r) => r.rows),
     retry: 0,
-    refetchInterval: () => pollMs(30_000),
+    // Hub-bound (the agents and automations kinds): no timer (W2 C10).
   });
 }
 

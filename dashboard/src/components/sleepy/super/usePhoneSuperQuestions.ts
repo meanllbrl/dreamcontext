@@ -6,6 +6,7 @@ import { publishSuperQuestions, type SuperQuestionView } from './superJobsStore'
 import { dropSurveyDraft, surveyDraftKey } from '../chat/surveyDrafts';
 import type { SuperId } from '../../../lib/superTypes';
 import { superRoute } from './superApi';
+import { kindsOfEndpoints, onKindsMoved } from '../../../lib/changeFeedHub';
 
 /**
  * The hands-free phone's Super Agent questions (owner 2026-10-24: a child's 4-question card the
@@ -16,13 +17,19 @@ import { superRoute } from './superApi';
  * asks it) and publishes it for the phone's mirror of the Super's chat, with the route that
  * answers a child's card through the Mac window (`POST /api/agent/super-answer`).
  *
- * Read on open, every {@link PHONE_QUESTIONS_POLL_MS} while the page is visible, and soon after
- * the mirror's transcript grows (a `queue ask` row landing; never on each streamed token), at most
- * once a second. A child question's draft (keyed by the child's request) is dropped when the
+ * Read on open, when the change hub sees the questions' kinds move (the Super record, the
+ * members' records, a chat's status: `live`), on coming forward, and soon after the mirror's
+ * transcript grows (a `queue ask` row landing; never on each streamed token), at most once a
+ * second. Every {@link PHONE_QUESTIONS_POLL_MS} only while the hub is absent or failing (W2 C12). A child question's draft (keyed by the child's request) is dropped when the
  * question leaves the wire.
  */
 
 export const PHONE_QUESTIONS_POLL_MS = 3_000;
+/** What the questions read: the route's kinds plus `live` (a permission that waits is a chat's status). */
+const QUESTION_KINDS = (() => {
+  const k = kindsOfEndpoints('/agent/super-questions');
+  return { vault: k.vault, global: [...new Set([...(k.global ?? []), 'live' as const])].sort() as typeof k.global };
+})();
 const ON_CHANGE_MIN_MS = 1_000;
 
 /** The server's wire (src/server/routes/super-phone-questions.ts). */
@@ -106,8 +113,11 @@ export function usePhoneSuperQuestions(opts: {
   /** Whose questions (plan-r10 AC9): the super the phone shows, a member's from its Ekip sheet.
    *  Absent = main, every request byte-identical to before. */
   superId?: SuperId;
+  /** The project whose Super this is (the change hub asks for its kinds). */
+  vault?: string | null;
 }): void {
   const { enabled, sessionFor } = opts;
+  const vault = opts.vault ?? null;
   const superId = opts.superId ?? 'main';
   // A member's questions and answers go through its own door (`?superId=m:<slug>`).
   const base = opts.api;
@@ -208,18 +218,16 @@ export function usePhoneSuperQuestions(opts: {
     };
 
     void read();
-    // The window's poll cadence (windowActivity.ts), like every other super poll.
-    const tick = (): void => { void read(); };
-    const timer = setInterval(tick, pollMs(PHONE_QUESTIONS_POLL_MS));
+    const offMoves = onKindsMoved(QUESTION_KINDS, vault, () => { void read(); }, pollMs(PHONE_QUESTIONS_POLL_MS));
     const onVisible = () => { if (document.visibilityState === 'visible') void read(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       disposed = true;
-      clearInterval(timer);
+      offMoves();
       if (soon) clearTimeout(soon);
       document.removeEventListener('visibilitychange', onVisible);
       unsubscribe?.();
       unpublish();
     };
-  }, [enabled, api]);
+  }, [enabled, api, vault]);
 }

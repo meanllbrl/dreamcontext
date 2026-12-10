@@ -17,9 +17,6 @@ export function phoneAppsOf(apps: readonly AppRow[], o: { projects: readonly str
     && words.every((w) => foldCase(a.name).includes(w)));
 }
 
-/** How often the phone re-reads the Apps list while the tab is on screen. */
-const APPS_POLL_MS = 10_000;
-
 /**
  * The phone's Apps tab (pwa-06 `apps`, D18): the Mac's own App tiles in two columns, each wrapped in
  * its project's API scope; the strip filters by project, the header search by name. A tap opens
@@ -41,7 +38,7 @@ export function PhoneApps({ readVault, projects, vault, query, asleep, onAsleep 
     // The last known tiles draw at once; the Mac's answer replaces them (telefon-app-acilis-hiz).
     ...lastKnownQuery(`apps:${readVault}`, () => new ApiClient(readVault).get<{ apps: AppRow[] }>('/apps')),
     enabled: !!readVault,
-    refetchInterval: APPS_POLL_MS,
+    // No timer (C5): the change hub re-reads it when this project's Apps move (`vaultAt` in queryKinds).
     retry: false,
   });
   if (isLoading || (!data && !error)) {

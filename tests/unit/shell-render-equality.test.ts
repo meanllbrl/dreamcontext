@@ -44,9 +44,11 @@ vi.mock('../../dashboard/src/hooks/useBrainStatus.js', () => ({
 }));
 vi.mock('../../dashboard/src/hooks/useAutomations.js', () => ({
   useAgentFeed: () => ({ data: { unreadTotal: state.agentUnread } }),
+  useAgentUnread: () => ({ data: { unread: state.agentUnread, working: false } }),
 }));
 vi.mock('../../dashboard/src/hooks/useTheses.js', () => ({
   useTheses: () => ({ data: state.learningEnabled === undefined ? undefined : { enabled: state.learningEnabled } }),
+  useThesesSummary: () => ({ data: state.learningEnabled === undefined ? undefined : { enabled: state.learningEnabled } }),
 }));
 vi.mock('../../dashboard/src/hooks/useAgentCapabilities.js', () => ({
   useAgentCapabilities: () => ({ data: { desktop: state.desktop } }),

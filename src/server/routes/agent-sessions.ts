@@ -579,8 +579,13 @@ function writeSurface(contextRoot: string, surface: SavedSurface, generation: nu
   const dir = join(contextRoot, 'state');
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const path = storePath(contextRoot, phone);
+  const body = serializeSurface(surface, generation);
+  // An unchanged roster (a window re-saving what it just read) is not written: the file's
+  // stamp is a change number (`live`, and the Global team's `agents`), and a no-op rewrite would
+  // send every open window to re-read (plan yeniden-indirme-kok W2).
+  try { if (readFileSync(path, 'utf-8') === body) return; } catch { /* missing or unreadable: write it */ }
   const tmp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, serializeSurface(surface, generation), 'utf-8');
+  writeFileSync(tmp, body, 'utf-8');
   renameSync(tmp, path);
 }
 

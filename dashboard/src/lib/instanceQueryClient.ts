@@ -1,5 +1,9 @@
-import { QueryClient } from '@tanstack/react-query';
-import { onWindowActivity, pollMs } from './windowActivity';
+import { QueryClient, type Query } from '@tanstack/react-query';
+import { getWindowActivity, onWindowActivity, pollMs } from './windowActivity';
+import { ChangeFeedHub, CHANGES_POLL_MS, FALLBACK_POLL_MS, getChangeHub, setHubFactory, stampFetchStart, type HubScope } from './changeFeedHub';
+import { api } from '../api/client';
+import { queryKindOf } from './queryKinds';
+import type { ChangesWire } from '../../../src/lib/live-data/kinds.js';
 
 /**
  * One `QueryClient` per LIVE PROJECT, instead of one per window.
@@ -12,12 +16,47 @@ import { onWindowActivity, pollMs } from './windowActivity';
  */
 
 /**
- * How often a VISIBLE instance re-pulls its page data, at the focused cadence (`pollMs` slows
- * it while the window is unfocused or in Light mode). Background instances stop polling
- * entirely (see {@link setInstanceActive}) — with six projects mounted, six 15-second polls
- * against one local server is five projects' worth of work nobody is looking at.
+ * Page data no longer polls on a timer (plan yeniden-indirme-kok C4): the window's ONE change
+ * hub (`changeFeedHub.ts`) asks `/api/changes` every 5 s while focused and refreshes a query only
+ * when a kind it reads moved. The former 15 s interval survives only as the hub's fallback: a
+ * kind whose rev is an error, or a hub whose own request fails.
  */
-const ACTIVE_REFETCH_MS = 15_000;
+const ACTIVE_REFETCH_MS = FALLBACK_POLL_MS;
+
+setHubFactory(() => {
+  const hub = new ChangeFeedHub({
+    fetchChanges: (vaults) => api.get<ChangesWire>(`/changes${vaults.length ? `?vaults=${vaults.map(encodeURIComponent).join(',')}` : ''}`),
+    now: () => Date.now(),
+    nextDelay: () => pollMs(CHANGES_POLL_MS),
+    visible: () => getWindowActivity().visible,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    warn: (msg) => console.warn(msg),
+  });
+  hub.onFallbackChange = rearmAll;
+  return hub;
+});
+
+/** A fallback turned on or off (an error rev, the hub's request failing): every interval re-reads it. */
+function rearmAll(): void { for (const qc of registered) rearm(qc); }
+
+/** Whether the hub carries this client right now (bound, and its own request not failing). */
+function hubCarries(qc: QueryClient): boolean {
+  const hub = getChangeHub();
+  return !!hub && hub.isRegistered(qc) && !hub.isFailing;
+}
+
+/** Whether this query keeps the former interval (hub failing, an error rev, a client the hub does not carry). */
+function onFallback(qc: QueryClient, query: Query): boolean {
+  const hub = getChangeHub();
+  return !hub || !hub.isRegistered(qc) || hub.fallbackFor(qc, query);
+}
+
+/** Whether the hub vouches for this query (a table `endpoint` entry, or no entry = every kind of its scope). */
+function hubBound(query: Query): boolean {
+  const entry = queryKindOf(query.queryKey);
+  return !entry || 'endpoint' in entry;
+}
 
 /** A window unfocused at least this long refetches its active project's stale data on refocus. */
 export const REFOCUS_REFETCH_MS = 10_000;
@@ -60,9 +99,12 @@ function installRefocus(): void {
   onWindowActivity((next, prev, { unfocusedMs }) => {
     const clients = [...registered].filter(isActive);
     for (const qc of clients) rearm(qc);
-    if (next.focused && !prev.focused && prev.visible && unfocusedMs >= REFOCUS_REFETCH_MS) {
-      for (const qc of clients) qc.getQueryCache().onFocus();
-    }
+    // Coming back into focus after ≥ 10 s away: the hub asks once for what it carries (C4);
+    // React Query's own focus refetch still runs on every client, where the default
+    // `refetchOnWindowFocus` is false only for the queries the hub vouches for.
+    if (!(next.focused && !prev.focused && prev.visible && unfocusedMs >= REFOCUS_REFETCH_MS)) return;
+    if (clients.some(hubCarries)) void getChangeHub()?.tickNow();
+    for (const qc of clients) qc.getQueryCache().onFocus();
   });
 }
 
@@ -80,14 +122,21 @@ export function createInstanceQueryClient(): QueryClient {
       queries: {
         staleTime: 5000,
         retry: 1,
-        refetchOnWindowFocus: () => isActive(qc),
-        // Live-update while the app stays open (sleep debt, tasks, knowledge all
-        // go stale as the agent works). Polls only when the window is visible, and
-        // react-query's structural sharing skips re-renders when nothing changed,
-        // so this is cheap against the local server. The Header also exposes a
-        // manual refresh button for an immediate pull.
-        refetchInterval: () => (isActive(qc) ? pollMs(ACTIVE_REFETCH_MS) : false),
+        // Focus return runs the change hub once (installRefocus) for the queries it vouches for;
+        // an `outside` or `dispatch` query, or a client the hub does not carry, keeps the former
+        // focus refetch.
+        refetchOnWindowFocus: (query) => isActive(qc) && !(hubCarries(qc) && hubBound(query as Query)),
+        // No timer: the hub refreshes a query when its kind moves (C4). Only a query the hub
+        // cannot vouch for (its kind's rev is an error, the hub's request fails) keeps the
+        // former 15 s interval while its project is shown.
+        refetchInterval: (query) => (isActive(qc) && onFallback(qc, query) ? pollMs(ACTIVE_REFETCH_MS) : false),
         refetchIntervalInBackground: false,
+        // Not a persister: React Query calls this around EVERY real network call, which is
+        // where the hub's freshness rule stamps when a fetch began (`fetchStartedAt`).
+        persister: (queryFn, context, query) => {
+          stampFetchStart(query as Query);
+          return queryFn(context as never) as Promise<unknown>;
+        },
       },
       mutations: {
         retry: 0,
@@ -103,6 +152,8 @@ export function createInstanceQueryClient(): QueryClient {
  * (never during render); the returned cleanup removes it, so a closed tab frees its cache.
  * The window client is registered at App boot and stays active for the window's life.
  */
+export function isInstanceActive(qc: QueryClient): boolean { return isActive(qc); }
+
 export function registerInstanceClient(qc: QueryClient): () => void {
   if (!clientState.has(qc)) clientState.set(qc, { active: true, subscribed: true });
   registered.add(qc);
@@ -134,7 +185,27 @@ export function setInstanceActive(qc: QueryClient, active: boolean): void {
   if (active && !s.subscribed) { qc.mount(); s.subscribed = true; }
   if (!active && s.subscribed) { qc.unmount(); s.subscribed = false; }
   rearm(qc);
-  if (!was && active) void qc.resumePausedMutations().then(() => qc.getQueryCache().onFocus());
+  const hub = getChangeHub();
+  hub?.setActive(qc, active);
+  if (!was && active) {
+    // Coming forward: the hub's ask (setActive) settles what it vouches for (C4); the focus
+    // refetch re-pulls the rest (its default is false for hub-bound queries).
+    void qc.resumePausedMutations().then(() => { qc.getQueryCache().onFocus(); });
+  }
+}
+
+/**
+ * Tie a client to the window's change hub for its life (C4). Every caller of
+ * {@link createInstanceQueryClient} calls this in the same file (a test checks): a client the
+ * hub does not know keeps the former 15 s interval.
+ */
+export function bindChangeFeed(qc: QueryClient, scope: HubScope): () => void {
+  const hub = getChangeHub();
+  if (!hub) return () => undefined;
+  hub.onFallbackChange ??= rearmAll;
+  const off = hub.register(qc, scope, isActive(qc));
+  rearm(qc);
+  return () => { off(); rearm(qc); };
 }
 
 /** Tests only: forget every registered client and re-install the refocus listener on the next

@@ -50,7 +50,8 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   const { data, isLoading, error } = useQuery({
     queryKey: key,
     queryFn: () => api.get<{ apps: AppRow[]; others?: AppOther[]; platform?: string; runner?: boolean; macOnly?: boolean; setup?: { scheduler: boolean; notifications: boolean } }>('/apps'),
-    refetchInterval: 3000,
+    // No 3 s timer (C5): the change hub re-reads the list when the project's Apps move; an
+    // install in progress keeps its own 1.5 s follow (the install-status query below).
   });
   const canLaunch = isDesktop() && !isPhoneSurface() && !data?.macOnly && (data?.platform ?? 'darwin') === 'darwin';
   const apps = data?.apps ?? [];

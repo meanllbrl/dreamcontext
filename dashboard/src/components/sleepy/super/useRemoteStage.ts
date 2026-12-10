@@ -2,10 +2,10 @@ import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ApiClient } from '../../../api/client';
 import type { SuperId, SuperStateView } from '../../../lib/superTypes';
-import { pollMs } from '../../../lib/windowActivity';
 import type { LiveChatsWire, SuperChatWire } from '../../handsfree/macContract';
 import { superRowFor } from '../phoneList';
 import { fetchRemoteStage } from './remoteStage';
+import { pollMs } from '../../../lib/windowActivity';
 
 /**
  * The remote stage's lifecycle (hands-free sekmeler W2, D5) for a computer on the tunnel: the live
@@ -29,7 +29,9 @@ export function useRemoteStage(o: {
     queryKey: ['remote-live-chats', o.vault],
     queryFn: () => o.api.get<LiveChatsWire>('/agent/live-chats'),
     enabled: o.remoteDesktop && !!o.vault,
-    refetchInterval: () => pollMs(10_000),
+    // Once the stage is drawn, the change hub re-reads it when the global `live` kind moves (C5);
+    // until then each 10 s re-read is the stage fetch's retry (below).
+    refetchInterval: () => (o.shown ? false : pollMs(10_000)),
     retry: false,
   });
   const superRow = o.remoteDesktop && o.vault ? superRowFor(live, o.vault) : null;

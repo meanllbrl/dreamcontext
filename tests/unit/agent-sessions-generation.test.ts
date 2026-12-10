@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -99,6 +99,19 @@ describe('roster generation', () => {
     const ok = await put({ sessions: [tab('after reload')], baseGeneration: 1 });
     expect(ok).toEqual({ status: 200, body: { ok: true, generation: 1 } });
     expect(await get()).toMatchObject({ generation: 1, sessions: [expect.objectContaining({ title: 'after reload' })] });
+  });
+
+  it('an unchanged roster is not rewritten (its stamp is a change number), a changed one is', async () => {
+    expect((await put({ sessions: [tab('A')] })).status).toBe(200);
+    const before = statSync(file()).mtimeMs;
+    const names = () => readdirSync(join(contextRoot, 'state')).sort().join(',');
+    const listed = names();
+    await new Promise((r) => setTimeout(r, 25));
+    expect((await put({ sessions: [tab('A')] })).status).toBe(200);
+    expect(statSync(file()).mtimeMs).toBe(before);
+    expect(names()).toBe(listed);
+    expect((await put({ sessions: [tab('B')] })).status).toBe(200);
+    expect(stored().sessions[0].title).toBe('B');
   });
 
   it('a roster lock left by a DEAD process is reclaimed at once', async () => {

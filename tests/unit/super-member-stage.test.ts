@@ -18,7 +18,7 @@ import { applyLayoutPatch } from '../../dashboard/src/components/sleepy/super/su
 import { memberHelpersOf, teamChainOf, teamRequestsOf } from '../../dashboard/src/lib/superTypes';
 import { helperMeta, helperStatusKind, shortModel } from '../../dashboard/src/components/sleepy/super/TeamHelpers';
 import { COLD_RETRY_MS, PHONE_MEMBER_RETRY_MS, PHONE_MEMBER_START_MS, PHONE_MIRROR_WAIT_MS, coldRetryAt, coldWaiting, memberMirrorVerdict, memberPlaceholderState, memberRoutineQuestions, newRoutineCardId, phoneMemberOpen } from '../../dashboard/src/components/sleepy/super/memberStageModel';
-import { heldUntilPolled } from '../../dashboard/src/components/sleepy/super/useMemberSummaries';
+import { heldUntilPolled, memberPollDriver } from '../../dashboard/src/components/sleepy/super/useMemberSummaries';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', '..', p), 'utf-8');
 const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
@@ -393,7 +393,7 @@ describe('observed run fixes (super-members.mjs)', () => {
   });
 
   it('its questions are answerable there: the phone polls and answers the super it shows', () => {
-    expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId \}\);/);
+    expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId, vault \}\);/);
     const hook = src('dashboard/src/components/sleepy/super/usePhoneSuperQuestions.ts');
     expect(hook).toMatch(/superId === 'main' \? base : \{/);
     expect(hook).toMatch(/get: <T>\(path: string\) => base\.get<T>\(superRoute\(path, superId\)\)/);
@@ -460,6 +460,16 @@ describe('end review fixes', () => {
     expect(src('dashboard/src/components/sleepy/super/useMemberSummaries.ts')).toMatch(/refetchIntervalInBackground: true,/);
   });
 
+  it('W2: a shown window reads members on the hub; a hidden one and the Global team keep the 15 s timer', () => {
+    expect(memberPollDriver(true, 'big')).toBe('hub');
+    expect(memberPollDriver(false, 'big')).toBe('timer');
+    expect(memberPollDriver(true, '__global__')).toBe('timer');
+    expect(memberPollDriver(true, null)).toBe('timer');
+    const hook = src('dashboard/src/components/sleepy/super/useMemberSummaries.ts');
+    expect(hook).toMatch(/refetchInterval: driver === 'timer' \? pollMs\(MEMBER_POLL_MS\) : false,/);
+    expect(hook).toMatch(/onKindsMoved\(MEMBER_KINDS, vault,/);
+  });
+
   it('the head has no project switch (owner 2026-11-17): another project opens a member from its own Ekip list', () => {
     expect(surface).not.toMatch(/onSwitchProject|otherProjects/);
     expect(surface).not.toMatch(/setTimeout\(\(\) => requestOpenAgents/);
@@ -522,7 +532,7 @@ describe('the phone opens a member (super-members.mjs step i)', () => {
     expect(watch).toMatch(/if \(verdict === 'fall-back'\) \{\s*if \(meta\) dropMemberMirrorTab\(phoneMirror\.session\); else memberMirrorsRef\.current\.delete\(phoneMirror\.session\);\s*setPhoneMirror/);
   });
   it('its question cards are answerable in the mirror: the phone polls and answers the shown member', () => {
-    expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId \}\);/);
+    expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId, vault \}\);/);
   });
   it('the phone shows the member\'s view over its chats: name, its conversation read only, or why not', () => {
     // Shown unless the member's mirror tab stands (then the tab is the stage).

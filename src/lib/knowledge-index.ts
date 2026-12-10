@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import fg from './glob.js';
 import { readFrontmatter } from './frontmatter.js';
+import { isDiagramPage } from './knowledge-paths.js';
 import {
   isExcalidrawPath,
   extractExcalidrawText,
@@ -76,6 +77,23 @@ export interface KnowledgeIndexOptions {
    * there since the standalone Features tab was removed).
    */
   includeFeatures?: boolean;
+}
+
+/** How much of a page's text the light list carries (plan yeniden-indirme-kok C3). */
+export const KNOWLEDGE_EXCERPT_CHARS = 200;
+
+/** A list row without its body: what every list reader needs, ~1% of the bytes. */
+export type LightKnowledgeEntry = Omit<KnowledgeEntry, 'content'> & { excerpt: string; diagram: boolean };
+
+/**
+ * The light form of an index entry (`GET /api/knowledge` without `?full=1`): no `content`, its
+ * first {@link KNOWLEDGE_EXCERPT_CHARS} characters as `excerpt` (a board's: the start of its
+ * extracted text) and `diagram`, the server's own read-only predicate. 289 pages were 5.3 MB per
+ * poll on the owner's brain.
+ */
+export function lightKnowledgeEntry(e: KnowledgeEntry): LightKnowledgeEntry {
+  const { content, ...rest } = e;
+  return { ...rest, excerpt: content.slice(0, KNOWLEDGE_EXCERPT_CHARS), diagram: isDiagramPage(e.slug, content) };
 }
 
 export function buildKnowledgeIndex(

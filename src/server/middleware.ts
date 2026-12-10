@@ -65,17 +65,20 @@ export function sendJson(res: ServerResponse, statusCode: number, data: unknown,
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
   };
-  if (req && req.method === 'GET' && statusCode === 200) {
+  // Every GET 200 carries an ETag, whether or not the caller passed `req` (plan yeniden-indirme-kok
+  // C3): an unchanged list then costs a 304 and no body.
+  const r = req ?? res.req;
+  if (r && r.method === 'GET' && statusCode === 200) {
     const etag = `W/"${Buffer.byteLength(body).toString(16)}-${createHash('sha1').update(body).digest('base64url').slice(0, 22)}"`;
     headers.ETag = etag;
     headers['Cache-Control'] = 'no-cache';
-    if (etagMatches(req.headers['if-none-match'], etag)) {
-      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+    if (etagMatches(r.headers['if-none-match'], etag)) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' });
       res.end();
       return;
     }
   }
-  const out = gzipBody(req ?? res.req, statusCode, body, headers);
+  const out = gzipBody(r, statusCode, body, headers);
   res.writeHead(statusCode, out.headers);
   res.end(out.body);
 }

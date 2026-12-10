@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } from '../../lib/instanceQueryClient';
+import { useChangeFeed } from '../../hooks/useChangeFeed';
 import { useI18n } from '../../context/I18nContext';
 import { useRetryThreadsFeed, useRetryThreadsUnread, useThreadSay, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
 import { ThreadsFeed } from './ThreadsFeed';
@@ -50,6 +51,7 @@ export function ThreadsInstance({ shown, nonce, onExit, phone = false }: {
   if (clientRef.current === null) clientRef.current = createInstanceQueryClient();
   const queryClient = clientRef.current;
   useEffect(() => registerInstanceClient(queryClient), [queryClient]);
+  useChangeFeed(queryClient, 'global');
   useEffect(() => { setInstanceActive(queryClient, shown); }, [queryClient, shown]);
 
   return (
