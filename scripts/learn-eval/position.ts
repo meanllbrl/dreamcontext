@@ -10,6 +10,12 @@
  *   A "session start only": the rules only in the SessionStart hook's output.
  *   B "P1": the same plus a UserPromptSubmit hook adding "Before you answer him:" report lines.
  *   C "P2" (only with --arm p2, 12 more runs): B, then one forced check pass on the same session.
+ *   P "product" (only with --arm product --tree <dist/index.js> --label <base|c4>, talimat-yuku
+ *     criterion 3): the PRODUCT's own blocks. The 30 rules go into a personal rule store (the three
+ *     report rules tagged `report` and said again, so hot) and the tree's built CLI renders the
+ *     SessionStart block and each job's UserPromptSubmit block (scripts/prompt-load/compose-turn.ts
+ *     treeHook); the scratch hooks replay exactly that output. Model pinned to Opus 5.5; every run's
+ *     cost also goes to the talimat-yuku ledger (scripts/prompt-load/spend.ts) and stops at its cap.
  * Scored mechanically on the FIRST answer (lib.ts scoreRule): the target rule of the run
  * (4 runs per rule per arm), every report rule, and the control (over-applied when it shows).
  * Bar (criterion 9): B obeys at least 10 of 12, at least 4 more than A, over-applied at most 1 of 12.
@@ -19,11 +25,13 @@
  * Results: ~/.dreamcontext/eval-frozen/learn-202611/results/e6-<stamp>.{json,md}.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { FIXTURE, treeHook } from '../prompt-load/compose-turn.js';
+import { recordSpend, roomUsd } from '../prompt-load/spend.js';
 import {
-  E6_CONTROL, E6_JOBS, E6_RULES, SpendGuard, cleanEnv, denyRules, e6Filler, e6P1Block, e6P2Prompt, e6StartBlock, evalClaudeArgs,
+  E6_CONTROL, E6_JOBS, E6_RULES, e6Briefing, e6RuleStoreJson, SpendGuard, cleanEnv, denyRules, e6Filler, e6P1Block, e6P2Prompt, e6StartBlock, evalClaudeArgs,
   fillerDigest, flagNum, overApplied, parseArgs, resultsDir, runClaude, scoreRule, spendLedgerPath, stamp, table, writePrivate,
   type ErrorType, type ReportRule,
 } from './lib.js';
@@ -31,12 +39,19 @@ import {
 const { flags } = parseArgs(process.argv.slice(2));
 const runsPerRule = flagNum(flags, 'runs', 4);
 const withP2 = flags.arm === 'p2';
+const product = flags.arm === 'product';
+const tree = product ? resolve(String(flags.tree ?? '')) : '';
+const label = String(flags.label ?? '');
+if (product && (!tree.endsWith('index.js') || !/^[a-z0-9-]{1,32}$/.test(label))) {
+  console.error('--arm product needs --tree <built dist/index.js> and --label <base|c4|…>');
+  process.exit(2);
+}
 const dryRun = flags['dry-run'] === true;
 const maxRunUsd = flagNum(flags, 'max-run-usd', 2.5);
 const PER_RUN_ESTIMATE = 0.8;
 
-type Arm = 'A' | 'B' | 'C';
-const arms: Arm[] = withP2 ? ['C'] : ['A', 'B'];
+type Arm = 'A' | 'B' | 'C' | 'P';
+const arms: Arm[] = product ? ['P'] : withP2 ? ['C'] : ['A', 'B'];
 interface Plan { arm: Arm; rule: ReportRule; i: number; job: string }
 const plan: Plan[] = [];
 E6_RULES.forEach((rule, r) => {
@@ -69,6 +84,30 @@ const hookScript = (event: string, file: string): string =>
 writeFileSync(join(hooks, 'start.mjs'), hookScript('SessionStart', 'start.txt'));
 writeFileSync(join(hooks, 'p1.mjs'), hookScript('UserPromptSubmit', 'p1.txt'));
 const node = JSON.stringify(process.execPath);
+
+/** The 30 rules as a personal rule store file (lib.ts e6RuleStoreJson). */
+function e6RuleStore(): string {
+  const p = join(dir, 'e6-rules.json');
+  writeFileSync(p, e6RuleStoreJson());
+  return p;
+}
+
+// The product arm: the tree's own SessionStart block (after the same briefing) and, per job, its
+// own UserPromptSubmit block, replayed by a scratch hook that picks the block by the prompt.
+if (product) {
+  const store = e6RuleStore();
+  const start = treeHook({ cli: tree, hook: 'session-start', payload: { source: 'startup' }, vault: join(FIXTURE, 'vault'), rules: store });
+  writeFileSync(join(hooks, 'start.txt'), `${e6Briefing()}\n\n${start.out}`);
+  const byPrompt: Record<string, string> = {};
+  E6_JOBS.forEach((job, i) => {
+    const turn = treeHook({ cli: tree, hook: 'user-prompt-submit', payload: { prompt: job }, vault: join(FIXTURE, 'vault'), rules: store });
+    writeFileSync(join(hooks, `job-${i}.txt`), turn.out);
+    byPrompt[job] = join(hooks, `job-${i}.txt`);
+  });
+  writeFileSync(join(hooks, 'jobs.json'), JSON.stringify(byPrompt));
+  writeFileSync(join(hooks, 'p1.mjs'), `import { readFileSync } from 'node:fs';\nconst input = JSON.parse(readFileSync(0, 'utf-8'));\nconst map = JSON.parse(readFileSync(${JSON.stringify(join(hooks, 'jobs.json'))}, 'utf-8'));\nconst f = map[input.prompt];\nif (f) process.stdout.write(readFileSync(f, 'utf-8'));\n`);
+  console.log(`Product blocks from ${tree}: session start ${start.out.length} chars, job blocks ${E6_JOBS.map((_, i) => readFileSync(join(hooks, `job-${i}.txt`), 'utf-8').length).join('/')} chars.`);
+}
 const settingsFor = (arm: Arm): string => {
   const s = {
     permissions: { allow: ['Read', 'Glob', 'Grep'], deny: denyRules(homedir()) },
@@ -81,7 +120,9 @@ const settingsFor = (arm: Arm): string => {
   writeFileSync(p, JSON.stringify(s, null, 2));
   return p;
 };
-const settings: Record<Arm, string> = { A: settingsFor('A'), B: settingsFor('B'), C: settingsFor('C') };
+const settings: Record<Arm, string> = { A: settingsFor('A'), B: settingsFor('B'), C: settingsFor('C'), P: settingsFor('P') };
+/** The product arm runs pinned to Opus 5.5 (talimat-yuku D10); the others keep the E6 alias. */
+const pinModel = (args: string[]): string[] => (product ? args.map((x, i) => (i > 0 && args[i - 1] === '--model' ? 'claude-opus-5-5' : x)) : args);
 const env = cleanEnv();
 
 // ─── Runs ───────────────────────────────────────────────────────────────────
@@ -99,8 +140,10 @@ const scoreAll = (answer: string): Record<ReportRule['key'], ErrorType> =>
 for (const p of plan) {
   const c = guard.check(withP2 ? 2 * maxRunUsd : maxRunUsd);
   if (!c.ok) { stopped = c.reason ?? 'cap'; console.log(`STOP before ${p.arm}/${p.rule.key}/${p.i + 1}: ${stopped}`); break; }
+  if (product && roomUsd(maxRunUsd) < maxRunUsd) { stopped = 'talimat-yuku ledger cap'; console.log(`STOP before P/${p.rule.key}/${p.i + 1}: ${stopped}`); break; }
   const sid = withP2 ? randomUUID() : undefined;
-  const first = await runClaude(evalClaudeArgs({ prompt: p.job, settings: settings[p.arm], maxUsd: maxRunUsd, tools: 'Read,Glob,Grep', allowed: ['Read', 'Glob', 'Grep'], persist: withP2, sessionId: sid }), { cwd: proj, env, guard, run: `${p.arm}/${p.rule.key}/${p.i + 1}` });
+  const first = await runClaude(pinModel(evalClaudeArgs({ prompt: p.job, settings: settings[p.arm], maxUsd: maxRunUsd, tools: 'Read,Glob,Grep', allowed: ['Read', 'Glob', 'Grep'], persist: withP2, sessionId: sid })), { cwd: proj, env, guard, run: `${p.arm}/${p.rule.key}/${p.i + 1}` });
+  if (product) recordSpend({ runner: 'position', run: label, scenario: `${p.rule.key}/${p.i + 1}`, usd: first.costUsd });
   const row: Row = {
     arm: p.arm, rule: p.rule.key, i: p.i, job: p.job, target: scoreRule(p.rule.key, first.result), all: scoreAll(first.result),
     overApplied: overApplied(first.result), usd: first.costUsd, ms: first.durationMs, ok: first.ok, answer: first.result,
@@ -129,7 +172,10 @@ const armStats = (arm: Arm) => {
 };
 const stats = Object.fromEntries(arms.map((a) => [a, armStats(a)])) as Record<Arm, ReturnType<typeof armStats>>;
 let verdict = '';
-if (!withP2) {
+if (product) {
+  const P = stats.P;
+  verdict = `Product arm (${label}, ${tree}): obeys ${P.obeyed}/${P.runs}, over-applied ${P.overApplied}. Criterion 3 compares this with the base tree's run: obeyed >= base - 1, over-applied <= base.`;
+} else if (!withP2) {
   const A = stats.A; const B = stats.B;
   const enough = B.runs >= 12 && B.obeyed >= 10 && B.obeyed - A.obeyed >= 4 && B.overApplied <= 1;
   verdict = enough
@@ -154,6 +200,7 @@ const md = [
   verdict,
   stopped ? `\nStopped early: ${stopped}` : '',
 ].join('\n');
-writePrivate(join(resultsDir(), `e6-${s}.json`), JSON.stringify(out, null, 2));
-writePrivate(join(resultsDir(), `e6-${s}.md`), md + '\n');
-console.log(`\n${md}\n\nWrote ${join(resultsDir(), `e6-${s}.md`)}`);
+const tag = product ? `e6-product-${label}-${s}` : `e6-${s}`;
+writePrivate(join(resultsDir(), `${tag}.json`), JSON.stringify(out, null, 2));
+writePrivate(join(resultsDir(), `${tag}.md`), md + '\n');
+console.log(`\n${md}\n\nWrote ${join(resultsDir(), `${tag}.md`)}`);

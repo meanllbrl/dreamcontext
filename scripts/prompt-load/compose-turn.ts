@@ -190,6 +190,35 @@ function runHook(cli: string | null, s: ReturnType<typeof scratch>, hook: string
   return (r.stdout ?? '').split(s.root).join('<ROOT>');
 }
 
+/**
+ * One hook of a tree's built CLI on a caller's vault and rule store (the owner-turn replay and the
+ * position product arm). `vault` is copied (APFS clone where it can) beside a scratch HOME holding
+ * `rules` as the personal store; the output is the hook's raw stdout, the scratch path masked.
+ * `keep` leaves the scratch for a later hook of the same session (pass the returned root back).
+ */
+export function treeHook(o: {
+  cli: string; hook: 'session-start' | 'user-prompt-submit'; payload: Record<string, unknown>;
+  vault: string; rules: string; scratchRoot?: string; keep?: boolean;
+}): { out: string; root: string } {
+  let root = o.scratchRoot;
+  if (!root) {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'dc-tree-hook-')));
+    const proj = join(root, 'proj');
+    mkdirSync(proj, { recursive: true });
+    const r = spawnSync('cp', ['-c', '-R', join(o.vault, '_dream_context'), join(proj, '_dream_context')]);
+    if (r.status !== 0) cpSync(join(o.vault, '_dream_context'), join(proj, '_dream_context'), { recursive: true });
+    mkdirSync(join(root, 'home', '.dreamcontext', 'me'), { recursive: true });
+    cpSync(o.rules, join(root, 'home', '.dreamcontext', 'me', 'rules.json'));
+    writeFileSync(join(root, 'home', '.dreamcontext', 'me', 'me.json'), '{"emails":[],"local_owner":true}\n');
+  }
+  const s = { root, home: join(root, 'home'), proj: join(root, 'proj'), ctx: join(root, 'proj', '_dream_context') };
+  try {
+    return { out: runHook(o.cli, s, o.hook, { session_id: SESSION, cwd: s.proj, ...o.payload }), root };
+  } finally {
+    if (!o.keep) rmSync(root, { recursive: true, force: true });
+  }
+}
+
 async function hookParts(out: Parts, cli: string | null, superFinished: string): Promise<void> {
   // One fresh scratch per turn kind: each is the first of its session (the full blocks), as the
   // audit's per-turn numbers were taken on a session's first such turn.

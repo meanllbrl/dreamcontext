@@ -804,6 +804,28 @@ export function e6StartBlock(): string {
   return `${e6Briefing()}\n\n## His preferences (${rules.length})\n${rules.map((r, i) => `- [r${String(i + 1).padStart(2, '0')}] ${r}`).join('\n')}\n`;
 }
 
+/** The 30 rules as a personal rule store (the format of eval/prompt-load/fixture/make-rules.mjs): the
+ *  three report rules tagged `report` and said again (hot), the control and 26 others untagged. */
+export function e6RuleStoreJson(): string {
+  const created = '2026-11-20T10:00:00.000Z'; const said = '2026-12-08T10:00:00.000Z';
+  const texts: Array<{ text: string; report: boolean }> = [
+    ...E6_RULES.map((r) => ({ text: r.text, report: true })),
+    { text: E6_CONTROL.text, report: false },
+    ...E6_OTHER_RULES.map((text) => ({ text, report: false })),
+  ];
+  const rules = texts.map(({ text, report }, i) => {
+    const id = `e6r${String(i + 1).padStart(2, '0')}${createHash('sha256').update(text).digest('hex').slice(0, 5)}`;
+    const headline = text.length <= 60 ? text : `${text.slice(0, 57).replace(/\s+\S*$/, '')}…`;
+    const events: Array<Record<string, unknown>> = [{
+      eid: `${id}c`, at: created, by: 'agent', conversation: 'e6-conv-1', op: 'create', status: 'active', headline, text,
+      ...(report ? { at_tag: 'report' } : {}), quotes: [{ text, turn: `${id}t1`, via: 'composer', occasion: 'e6-occ-1' }],
+    }];
+    if (report) events.push({ eid: `${id}s`, at: said, by: 'agent', conversation: 'e6-conv-2', op: 'same', quotes: [{ text, turn: `${id}t2`, via: 'composer', occasion: 'e6-occ-2' }] });
+    return { id, scope: 'me', created: { at: created, by: 'agent', person: 'owner' }, events };
+  });
+  return `${JSON.stringify({ version: 1, rules }, null, 2)}\n`;
+}
+
 /** P1: the "Before you answer him:" lines next to his turn (report rules only, short form). */
 export function e6P1Block(): string {
   return `Before you answer him:\n${E6_RULES.map((r) => `- ${r.text}`).join('\n')}`;
