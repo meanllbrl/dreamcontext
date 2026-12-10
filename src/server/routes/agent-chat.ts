@@ -172,7 +172,7 @@ import { crewBridgeMode, crewToolRefusal, narrowestMode } from '../../lib/super/
 import { ordinaryWorkAllows, ordinaryWorkMode } from '../../lib/super/ordinary-work.js';
 import { clearSuperNote, delegatedChildMcp, handedOverChildRoot, isHandedOverChild, keyOfRef, mainRootOf, memberOfSuperId, peekSuperNote, readSuperState, setPhoneHoldsProbe, superEntry, superIdOfMember, superIndex, superOfChild, superOfEnded, superOfSession } from '../../lib/super/store.js';
 import { remoteViewOf } from './super-remote.js';
-import { telegramTurnBlock } from '../../lib/super/telegram-turn.js';
+import { printedRefs, telegramTurnBlock } from '../../lib/super/telegram-turn.js';
 import { telegramHub } from '../telegram/hub.js';
 import { ownerLanguageBlock, withOwnerLanguage } from '../../lib/super/owner-language.js';
 import { OWNER_VOICE_TEXT, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, aboutHeads, msgRef, ownerMsgBlock, partRefs } from '../../lib/super/types.js';
@@ -4862,10 +4862,13 @@ export function startChatSession(
   // The `<telegram-turn>` block this session last received in full (its hash), null: none yet or
   // a compaction since (talimat-yuku C2a). A respawn starts at null: the full block rides again.
   let telegramTurnHeld: string | null = null;
-  const telegramTurnFor = (refs: readonly string[]): { text: string; hash: string } | null => {
+  // `refs`: the turn's own refs from the records; `parts`: every text part the turn carries, whose
+  // printed refs (owed list, held digest, event lines, any later block) join them (printedRefs).
+  const telegramTurnFor = (refs: readonly string[], parts: readonly (string | null | undefined)[]): { text: string; hash: string } | null => {
     try {
       const hub = telegramHub();
-      if (!hub || !hub.phoneBoundNow(chatRegistryId, refs.filter(Boolean))) return null;
+      const all = [...new Set([...refs.filter(Boolean), ...printedRefs(parts)])];
+      if (!hub || !hub.phoneBoundNow(chatRegistryId, all)) return null;
       return telegramTurnBlock(telegramTurnHeld);
     } catch { return null; }
   };
@@ -5119,7 +5122,7 @@ export function startChatSession(
     }
     // The Telegram rules ride only a turn whose answer can reach his phone (talimat-yuku C2a), last,
     // after every server block, decided by the hub's own route (after his channel was noted above).
-    const tgTurn = isSuper && !text.startsWith('/') ? telegramTurnFor([tgRef ?? msgRef(text), ...partRefs(text, tgRef ?? undefined)]) : null;
+    const tgTurn = isSuper && !text.startsWith('/') ? telegramTurnFor([tgRef ?? msgRef(text), ...partRefs(text, tgRef ?? undefined)], content.map((c) => (c.type === 'text' ? c.text : null))) : null;
     if (tgTurn) content.push({ type: 'text', text: tgTurn.text });
     const wrote = writeStdin({ type: 'user', message: { role: 'user', content } });
     if (tgTurn && wrote) telegramTurnHeld = tgTurn.hash;
@@ -6894,7 +6897,7 @@ export function startChatSession(
             const models = superModelsBlockFor(text);
             // Its results can reach his phone (a Telegram message's job, hands-free, he is on Telegram):
             // the Telegram rules ride last (talimat-yuku C2a), by the hub's own route.
-            const tgTurn = telegramTurnFor(event.refs ?? []);
+            const tgTurn = telegramTurnFor(event.refs ?? [], [text, reactions]);
             const wrote = writeStdin({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...(reactions ? [{ type: 'text' as const, text: reactions }] : []), ...(models.block ? [{ type: 'text' as const, text: models.block }] : []), ...(tgTurn ? [{ type: 'text' as const, text: tgTurn.text }] : [])] } });
             if (wrote) models.commit();
             if (tgTurn && wrote) telegramTurnHeld = tgTurn.hash;

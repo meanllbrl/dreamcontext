@@ -37,3 +37,20 @@ export const SUPER_TELEGRAM_ALWAYS = 'A turn whose answer can reach his phone ca
 export function telegramTurnBlock(held: string | null): { text: string; hash: string } {
   return { text: held === TELEGRAM_TURN_HASH ? TELEGRAM_TURN_POINTER : TELEGRAM_TURN_FULL, hash: TELEGRAM_TURN_HASH };
 }
+
+const UNTRUSTED_FENCE = /<untrusted-project-output\b[^>]*>[\s\S]*?<\/untrusted-project-output>/g;
+const PRINTED_REF = /(?:\bref=|re:)([0-9a-z]{6})\b/g;
+
+/** Every message ref a turn's server-written parts print (`ref=<ref>`, `re:<ref>`), outside a
+ *  child's `<untrusted-project-output>`: the Super answers under these, so the hub may route
+ *  the answer to his phone by any of them, and the `<telegram-turn>` decision must see them all
+ *  (talimat-yuku K2: one place for every block a turn carries, the owed list, the held digest,
+ *  an event's lines, and any block added later). An extra ref only adds the rules, never a send. */
+export function printedRefs(texts: readonly (string | null | undefined)[]): string[] {
+  const out = new Set<string>();
+  for (const t of texts) {
+    if (!t) continue;
+    for (const m of t.replace(UNTRUSTED_FENCE, '').matchAll(PRINTED_REF)) out.add(m[1]);
+  }
+  return [...out];
+}

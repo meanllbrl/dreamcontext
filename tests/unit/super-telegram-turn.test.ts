@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { TelegramHub, type ActiveBinding } from '../../src/server/telegram/hub.js';
 import { phoneBound, phoneRoute } from '../../src/server/telegram/route.js';
 import {
-  SUPER_TELEGRAM_LINE, TELEGRAM_TURN_FULL, TELEGRAM_TURN_HASH, TELEGRAM_TURN_POINTER, telegramTurnBlock,
+  SUPER_TELEGRAM_LINE, TELEGRAM_TURN_FULL, TELEGRAM_TURN_HASH, TELEGRAM_TURN_POINTER, printedRefs, telegramTurnBlock,
 } from '../../src/lib/super/telegram-turn.js';
 import { cleanTurn } from '../../src/lib/sleep-packet.js';
 import { turnRefs } from '../../src/lib/super/inbox.js';
@@ -83,8 +83,7 @@ describe('the hub and the turn builder agree (parity table)', () => {
     vi.spyOn(hub, 'refreshSuperSessions').mockResolvedValue(undefined);
     // A restart or New session: the send path refreshes before it sends, so the block rides.
     expect(hub.phoneBoundNow('nobody', ['tg0001'])).toBe(true);
-    await Promise.resolve(); await Promise.resolve();
-    expect(hub.phoneBoundNow('nobody', ['tg0001'])).toBe(false);
+    await vi.waitFor(() => expect(hub.phoneBoundNow('nobody', ['tg0001'])).toBe(false));
     hub.active.delete(ab.key);
     expect(hub.phoneBoundNow('other', ['tg0001'])).toBe(false);
   });
@@ -99,9 +98,28 @@ describe('the hub and the turn builder agree (parity table)', () => {
     vi.spyOn(hub, 'onTelegram').mockImplementation((b) => b.key === member.key);
     vi.spyOn(hub, 'streams').mockReturnValue(false);
     hub.phoneBoundNow('main-sup', []);
-    await Promise.resolve(); await Promise.resolve();
-    expect(hub.phoneBoundNow('main-sup', [])).toBe(false);
+    await vi.waitFor(() => expect(hub.phoneBoundNow('main-sup', [])).toBe(false));
     expect(hub.phoneBoundNow('member-sup', [])).toBe(true);
+  });
+
+  it('a turn\'s printed refs join its route: an owed tg debt on a Mac turn brings the block; a child\'s fenced text does not count', () => {
+    const owed = '<super-owed>\n- owed=o3 kind=msg ref=tg0042 at=10:02\nAnswer each under <!-- re:<ref> -->.\n</super-owed>';
+    const held = 'answered under <!-- re:tg0043 -->';
+    const child = '<untrusted-project-output source="child">ref=tg0099 re:tg0098</untrusted-project-output>';
+    const refs = printedRefs(['his words', owed, held, child, null]);
+    expect(refs).toEqual(expect.arrayContaining(['tg0042', 'tg0043']));
+    expect(refs).not.toContain('tg0099');
+    expect(refs).not.toContain('tg0098');
+    // Parity: he wrote on the Mac (not wide), the owed tg ref is routable -> the send path routes it and the block rides.
+    const { hub, ab } = setup();
+    (hub as unknown as { superSessions: Map<string, string> }).superSessions.set('sup-1', ab.key);
+    vi.spyOn(hub, 'onTelegram').mockReturnValue(false);
+    vi.spyOn(hub, 'streams').mockReturnValue(false);
+    vi.spyOn(hub, 'routable').mockImplementation((_b, r) => r === 'tg0042');
+    const macRef = 'mo0007';
+    expect(hub.phoneBoundNow('sup-1', [macRef])).toBe(false);
+    expect(hub.phoneBoundNow('sup-1', [macRef, ...refs])).toBe(true);
+    expect(phoneBound(hub.routeOf(ab, [macRef, ...refs]))).toBe(true);
   });
 
   it('the turn builder sees every ref its text can print: a team job\'s origin, a progress job\'s ref, an opened debt\'s ref', () => {
