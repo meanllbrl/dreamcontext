@@ -1084,6 +1084,10 @@ export interface SuperEventFrame {
   child: string;
   batch?: string;
   items?: Array<{ item: string; child: string; kind: QueueKind }>;
+  /** The owner-message refs this turn's results answer (a child's or item's `origin`, an owed
+   *  debt's ref): the bridge asks the Telegram route with them (talimat-yuku K2). Server-side only,
+   *  never sent to the window. */
+  refs?: string[];
 }
 
 export interface SuperInbox {
@@ -4606,6 +4610,13 @@ async function pumpOnce(key: string): Promise<void> {
       // A progress item is about the Super's own jobs, never one child: the window draws no child
       // chip for it (its session is the Super's own), so the frame does not name it.
       : { kind: 'batch', child: items[0]?.sessionId ?? session, batch, items: items.filter((q) => !progressItem(q)).map((q) => ({ item: q.id, child: q.sessionId, kind: q.kind })) };
+    // The refs its results answer, for the Telegram route (talimat-yuku K2): read from the records,
+    // never parsed from the text.
+    const refs = [...new Set([
+      ...items.flatMap((q) => [q.origin, state.children[q.sessionId]?.origin]),
+      ...owedNow.map((d) => d.ref),
+    ].filter((r): r is string => typeof r === 'string' && r.length > 0))];
+    if (refs.length) event.refs = refs;
     // Whose work this turn is (plan-r10 1): a request's or reply's `main:<item>`, a batch's one origin.
     const turnOrigin = turnOriginOf(state, items);
     let ok = false;

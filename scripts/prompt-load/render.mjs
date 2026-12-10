@@ -21,6 +21,7 @@ export const TURN_KINDS = [
   ['Main Super event turn, mixed batch (note + hook)', ['events/mixed-batch', 'hook/finished-super']],
   ['Member Super event turn (note + hook)', ['events/member-done-silent', 'hook/finished-super']],
   ['Super owner turn, Mac (hook)', ['hook/owner-super']],
+  ['Super owner turn, phone-bound, first of session (hook + telegram-turn block)', ['hook/owner-super-phone', 'events/telegram-turn']],
   ['Large recap, 220 children (note)', ['events/recap-220']],
   ['Normal / Develop owner turn (hook)', ['hook/owner-develop']],
   ['Task notification (hook)', ['hook/finished-notification']],

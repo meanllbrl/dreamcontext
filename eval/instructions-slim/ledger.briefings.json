@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "match": "on telegram the rule below decides",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C2a: the Telegram rules left the briefing for the <telegram-turn> block of a phone-bound turn; the sentence now reads 'On Telegram the <telegram-turn> rules decide' and SUPER_TELEGRAM_ALWAYS keeps the four always-on clauses."
+  }
+]

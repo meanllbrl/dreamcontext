@@ -4,6 +4,7 @@
  * message; at the Mac nothing is spoken; every failure says so and sends the text. The hub and the
  * member adapter run for real against a fake transport; the voice itself is injected.
  */
+import { TELEGRAM_TURN_FULL } from '../../src/lib/super/telegram-turn.js';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -218,8 +219,11 @@ describe('the briefings', () => {
     expect(SUPER_TELEGRAM_LINE).toContain('2500 characters');
     expect(SUPER_TELEGRAM_LINE).toContain('Never send one unasked');
     expect(SUPER_TELEGRAM_LINE).toContain('Only the block speaks');
-    expect(superBriefing()).toContain(SUPER_TELEGRAM_LINE);
-    expect(superBriefing(null, { slug: 'strateji', title: 'Atlas', field: 'strateji' } as never)).toContain(SUPER_TELEGRAM_LINE);
+    // It rides the phone-bound turn's <telegram-turn> block, for main and member Supers alike (talimat-yuku C2a).
+    expect(TELEGRAM_TURN_FULL).toContain(SUPER_TELEGRAM_LINE);
+    expect(TELEGRAM_TURN_FULL).toContain('`dream-voice` block, that block ends with it too');
+    expect(superBriefing()).not.toContain(SUPER_TELEGRAM_LINE);
+    expect(superBriefing(null, { slug: 'strateji', title: 'Atlas', field: 'strateji' } as never)).toContain('`<telegram-turn>`');
   });
 
   it("a member's ask block names the block", () => {

@@ -125,6 +125,11 @@ async function eventParts(out: Parts, vaultRoot: string): Promise<void> {
     small[CHILD(n)] = child(n, { row: i < 2 ? 'working' : 'done', rowAt: i === 2 ? NOW - 30 * 60_000 : i < 2 ? NOW - 10 * 60_000 : NOW - 30 * 3600_000 });
   }
   const smallState = { ...superState(base, { children: small }), away: { since: NOW - 2 * 3600_000, events: 3 } };
+  // The Telegram rules a phone-bound turn carries (talimat-yuku C2a), full form, when the tree has them.
+  if (existsSync(join(TREE, 'src/lib/super/telegram-turn.ts'))) {
+    const tg = await import(join(TREE, 'src/lib/super/telegram-turn.ts'));
+    out.set('events/telegram-turn', tg.TELEGRAM_TURN_FULL);
+  }
   out.set('events/recap-small', inbox.superEventText(vaultRoot, smallState, { id: 'q-recap-s', sessionId: 'sup-1', kind: 'recap', state: 'pending', createdAt: NOW - 1000, awaySince: NOW - 2 * 3600_000 }, NOW, 'b-fixed', formOf(smallState)));
 }
 

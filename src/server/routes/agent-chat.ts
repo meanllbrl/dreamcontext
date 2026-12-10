@@ -172,6 +172,8 @@ import { crewBridgeMode, crewToolRefusal, narrowestMode } from '../../lib/super/
 import { ordinaryWorkAllows, ordinaryWorkMode } from '../../lib/super/ordinary-work.js';
 import { clearSuperNote, delegatedChildMcp, handedOverChildRoot, isHandedOverChild, keyOfRef, mainRootOf, memberOfSuperId, peekSuperNote, readSuperState, setPhoneHoldsProbe, superEntry, superIdOfMember, superIndex, superOfChild, superOfEnded, superOfSession } from '../../lib/super/store.js';
 import { remoteViewOf } from './super-remote.js';
+import { telegramTurnBlock } from '../../lib/super/telegram-turn.js';
+import { telegramHub } from '../telegram/hub.js';
 import { ownerLanguageBlock, withOwnerLanguage } from '../../lib/super/owner-language.js';
 import { OWNER_VOICE_TEXT, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, aboutHeads, msgRef, ownerMsgBlock, partRefs } from '../../lib/super/types.js';
 import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
@@ -4857,6 +4859,16 @@ export function startChatSession(
    * delivered once the write landed. Every turn into a Super passes here: his messages, the inbox
    * event turn, a card's feedback and a rotation's turn. Not a Super: nothing.
    */
+  // The `<telegram-turn>` block this session last received in full (its hash), null: none yet or
+  // a compaction since (talimat-yuku C2a). A respawn starts at null: the full block rides again.
+  let telegramTurnHeld: string | null = null;
+  const telegramTurnFor = (refs: readonly string[]): { text: string; hash: string } | null => {
+    try {
+      const hub = telegramHub();
+      if (!hub || !hub.phoneBoundNow(chatRegistryId, refs.filter(Boolean))) return null;
+      return telegramTurnBlock(telegramTurnHeld);
+    } catch { return null; }
+  };
   const superModelsBlockFor = (text: string): { block: string | null; commit: () => void } => {
     if (!isSuper) return { block: null, commit: () => { /* not a Super */ } };
     const now = ecoModelsNow();
@@ -5105,7 +5117,12 @@ export function startChatSession(
       const own = text.startsWith('/') || serverWritten ? null : tgRef ?? msgRef(text);
       noteSuperOwnerMsg(chatRegistryId, own, own ? { parts: partRefs(text, tgRef ?? undefined), words: promptOwnerText(text) ?? '', pictures: ownerPicturePaths(text, contextRoot) } : {});
     }
+    // The Telegram rules ride only a turn whose answer can reach his phone (talimat-yuku C2a), last,
+    // after every server block, decided by the hub's own route (after his channel was noted above).
+    const tgTurn = isSuper && !text.startsWith('/') ? telegramTurnFor([tgRef ?? msgRef(text), ...partRefs(text, tgRef ?? undefined)]) : null;
+    if (tgTurn) content.push({ type: 'text', text: tgTurn.text });
     const wrote = writeStdin({ type: 'user', message: { role: 'user', content } });
+    if (tgTurn && wrote) telegramTurnHeld = tgTurn.hash;
     // Written, and not a slash command: the owner's lease, the running event turn marked
     // steered, an open `ask` answered, the held events it carried delivered (plan r4 D4, D7, D18).
     if (isSuper && wrote && !text.startsWith('/')) superOwnerSpoke(chatRegistryId, Date.now(), held?.items ?? [], abouts, midTurn, ownWords, text);
@@ -5702,6 +5719,8 @@ export function startChatSession(
       superSignals?.observe(obj);
       // A compaction drops the message that carried the briefing update (never the system prompt).
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary' && !superBrief.inPrompt) superBrief.due = true;
+      // ...and the full `<telegram-turn>` block: the next phone-bound turn carries it again.
+      if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') telegramTurnHeld = null;
       // It drops a `<super-team>` a message carried too: what it holds is its system prompt's block.
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') superTeam.delivered = superTeam.inPrompt;
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') superTools.delivered = superTools.inPrompt;
@@ -6863,7 +6882,8 @@ export function startChatSession(
           .then((held) => {
             // An owner message that went first in the chain wins: this event waits for idle.
             if (held || blocked()) return resolve(false);
-            sendMeta({ subtype: SUPER_FRAME_EVENT, ...event });
+            const { refs: _refs, ...frame } = event;
+            sendMeta({ subtype: SUPER_FRAME_EVENT, ...frame });
             syncSuperModel();
             openTurn();
             lastSentText = null;
@@ -6872,8 +6892,12 @@ export function startChatSession(
             // His Telegram reactions ride an event turn too (reactions.ts): a note, never an item.
             const reactions = takeSuperReactionBlock(chatRegistryId);
             const models = superModelsBlockFor(text);
-            const wrote = writeStdin({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...(reactions ? [{ type: 'text' as const, text: reactions }] : []), ...(models.block ? [{ type: 'text' as const, text: models.block }] : [])] } });
+            // Its results can reach his phone (a Telegram message's job, hands-free, he is on Telegram):
+            // the Telegram rules ride last (talimat-yuku C2a), by the hub's own route.
+            const tgTurn = telegramTurnFor(event.refs ?? []);
+            const wrote = writeStdin({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...(reactions ? [{ type: 'text' as const, text: reactions }] : []), ...(models.block ? [{ type: 'text' as const, text: models.block }] : []), ...(tgTurn ? [{ type: 'text' as const, text: tgTurn.text }] : [])] } });
             if (wrote) models.commit();
+            if (tgTurn && wrote) telegramTurnHeld = tgTurn.hash;
             if (!wrote) superEventTurnOpen = false;
             // The owner's "New session" turn is out: its result rotates the pane even when the
             // super writes no handoff (handoff-rotation.ts). Only after a write that landed.

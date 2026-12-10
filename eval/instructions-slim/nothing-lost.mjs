@@ -80,7 +80,7 @@ function targetGroups(target, root, verified, render) {
   if (target === 'briefings') {
     return [
       { baseline: 'chat-surface.ts', homes: ['src/server/chat-surface.ts', 'skill-draw/references/chat-html.md', 'skill-draw/SKILL.md'] },
-      { baseline: 'chat-modes.ts', homes: ['src/server/chat-modes.ts', 'skill/references/super-orchestration.md', 'src/server/chat-surface.ts'] },
+      { baseline: 'chat-modes.ts', homes: ['src/server/chat-modes.ts', 'skill/references/super-orchestration.md', 'src/server/chat-surface.ts', 'src/lib/super/telegram-turn.ts', 'src/lib/super/event-rules.ts'] },
       { baseline: 'super-orchestration.md', homes: ['skill/references/super-orchestration.md', 'src/server/chat-modes.ts'] },
       { baseline: 'skill-draw.SKILL.md', homes: ['skill-draw/SKILL.md', 'skill-draw/references/chat-html.md'] },
       ...DESCRIBED_SKILLS.map((d) => ({

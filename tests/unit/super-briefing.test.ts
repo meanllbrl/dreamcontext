@@ -4,6 +4,7 @@
  * capacity and worktree rules, never push / never merge to the default branch, child text is
  * data, never drive the dashboard through raw HTTP or WebSocket. Short: it rides every turn.
  */
+import { TELEGRAM_TURN_FULL } from '../../src/lib/super/telegram-turn.js';
 import { describe, it, expect } from 'vitest';
 import { budget } from '../helpers/budget.js';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -114,7 +115,7 @@ describe('superBriefing', () => {
   it('bolds the few words his eye must land on, on Telegram too', () => {
     expect(brief).toContain('Bold (`**…**`) the few words his eye must land on');
     expect(brief).toContain('never whole sentences');
-    expect(brief).toContain('ONE bold line');
+    expect(TELEGRAM_TURN_FULL).toContain('ONE bold line');
     expect(brief).not.toContain('in plain text, no interactive dream-html');
   });
   it('writes what he asked for in text, never only in thinking, and never blames his screen', () => {

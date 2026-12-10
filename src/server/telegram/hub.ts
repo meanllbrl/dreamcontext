@@ -27,6 +27,7 @@
  * Super (`ensureMemberSuper`, born on its first message), the Super's bot to the project's main
  * Super (`superOf`). The manager goes through `manager.ts`.
  */
+import { phoneBound, phoneRoute, type PhoneRoute } from './route.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
 import { findLiveChat } from '../routes/agent-chat-live.js';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
@@ -2003,6 +2004,25 @@ export class TelegramHub implements TelegramHubApi {
 
   // ── Outbound: which answer goes back (B1, M1, N7, E3) ──
 
+  /** The send-time route of this binding for these refs (route.ts): the hub's send path and the
+   *  turn builder's `<telegram-turn>` decision both read it. */
+  routeOf(ab: ActiveBinding, refs: readonly string[]): PhoneRoute {
+    return phoneRoute({ streams: this.streams(ab), wide: this.onTelegram(ab), routable: (r) => this.routable(ab, r) }, refs);
+  }
+
+  /** Can a turn of this Super chat with these refs reach his phone through its bot? (talimat-yuku
+   *  K2: the `<telegram-turn>` block rides iff it can.) Synchronous, read as the turn is written.
+   *  No binding known for the chat: no, and the session map refreshes for the next turn. */
+  phoneBoundNow(sessionId: string, refs: readonly string[]): boolean {
+    const ab = this.bindingOfSession(sessionId);
+    if (!ab) {
+      void this.refreshSuperSessions().catch(() => { /* unreadable: no binding */ });
+      return false;
+    }
+    if (ab.disabled) return false;
+    return phoneBound(this.routeOf(ab, refs));
+  }
+
   /** Is `ref` a Telegram ref of this binding, still routable (24 h hard cap from first injection)? */
   routable(ab: ActiveBinding, ref: string): boolean {
     return readTurns(bindingDir(ab.scope, ab.target, this.home), this.home).turns.some((t) => t.ref === ref && this.now() - t.firstAt < TURN_ROUTABLE_MS);
@@ -2630,10 +2650,14 @@ export class TelegramHub implements TelegramHubApi {
       for (const t of turns) t.held = true;
       return true;
     };
-    if (this.streams(ab)) {
+    // THE routing decision (route.ts, talimat-yuku K2): the turn builder asks the same function
+    // whether a turn's answer can reach the phone, so its Telegram rules follow what goes here.
+    const sections = splitReplySections(text);
+    const route = this.routeOf(ab, sections.flatMap((s) => s.refs));
+    if (route.streams) {
       const all = stripReplyMarks(text);
       if (!all.trim() || hold(all)) return false;
-      const refs = splitReplySections(text).flatMap((s) => s.refs);
+      const refs = sections.flatMap((s) => s.refs);
       try {
         return await this.onceThisTurn(ab, sessionId, all, refs, turn, cards, () => this.answerFor(turns, ab!, all, sessionId, { ref: msgRef(whole), quote: all, answers: turns[0]?.ref }, this.extrasMode(), [...refs, ...turns.map((t) => t.ref)]));
       } catch (e) {
@@ -2641,7 +2665,6 @@ export class TelegramHub implements TelegramHubApi {
         throw e;
       }
     }
-    const sections = splitReplySections(text);
     // A short text with no reply mark is the Super talking to itself between tool calls ("No rm in
     // the command ... Allowing.", Doc's report finding 5) until the turn proves it the last word:
     // it waits for the turn's end and goes, by the rules below, only if nothing came after it.
@@ -2656,8 +2679,8 @@ export class TelegramHub implements TelegramHubApi {
     // bubbles came within 3 s of the one before), a reply to the first message they answer.
     // A section answering only phone messages stays the phone's (owner 8 Dec 2026: a result goes
     // where its message came from): never this bot, and the phone is pushed for it instead.
-    const wide = this.onTelegram(ab);
-    const mapped = sections.map((s) => ({ s, hit: s.refs.find((r) => this.routable(ab!, r)) }));
+    const wide = route.wide;
+    const mapped = sections.map((s) => ({ s, hit: s.refs.find((r) => route.routedRefs.includes(r)) }));
     if (wide) {
       for (const { s, hit } of mapped) if (!hit && s.text.trim() && answersPhoneOnly(s.refs)) pushPhoneResult(sessionId, s.refs[0]!);
     }
