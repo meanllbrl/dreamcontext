@@ -1,0 +1,1236 @@
+{
+  "charsPerToken": 3.3,
+  "turns": [
+    {
+      "kind": "Main Super event turn (server note + hook)",
+      "parts": [
+        "events/done-silent",
+        "hook/finished-super"
+      ],
+      "before": 4784,
+      "after": 1178
+    },
+    {
+      "kind": "Main Super event turn, awaited result (note + hook)",
+      "parts": [
+        "events/done-awaited",
+        "hook/finished-super"
+      ],
+      "before": 6417,
+      "after": 1316
+    },
+    {
+      "kind": "Main Super event turn, mixed batch (note + hook)",
+      "parts": [
+        "events/mixed-batch",
+        "hook/finished-super"
+      ],
+      "before": 6798,
+      "after": 1697
+    },
+    {
+      "kind": "Member Super event turn (note + hook)",
+      "parts": [
+        "events/member-done-silent",
+        "hook/finished-super"
+      ],
+      "before": 4787,
+      "after": 4191
+    },
+    {
+      "kind": "Super owner turn, Mac (hook)",
+      "parts": [
+        "hook/owner-super"
+      ],
+      "before": 1131,
+      "after": 1075
+    },
+    {
+      "kind": "Super owner turn, phone-bound, first of session (hook + telegram-turn block)",
+      "parts": [
+        "hook/owner-super-phone",
+        "events/telegram-turn"
+      ],
+      "before": 1131,
+      "after": 6014
+    },
+    {
+      "kind": "Large recap, 220 children (note)",
+      "parts": [
+        "events/recap-220"
+      ],
+      "before": 38975,
+      "after": 2067
+    },
+    {
+      "kind": "Normal / Develop owner turn (hook)",
+      "parts": [
+        "hook/owner-develop"
+      ],
+      "before": 3149,
+      "after": 2073
+    },
+    {
+      "kind": "Task notification (hook)",
+      "parts": [
+        "hook/finished-notification"
+      ],
+      "before": 1131,
+      "after": 868
+    },
+    {
+      "kind": "Session start (hook)",
+      "parts": [
+        "hook/session-start"
+      ],
+      "before": 3301,
+      "after": 3168
+    },
+    {
+      "kind": "Super system prompt (surface + Super)",
+      "parts": [
+        "sys/surface",
+        "sys/super"
+      ],
+      "before": 52974,
+      "after": 46430
+    },
+    {
+      "kind": "Develop system prompt (surface + Develop)",
+      "parts": [
+        "sys/surface",
+        "sys/develop"
+      ],
+      "before": 20788,
+      "after": 20788
+    }
+  ],
+  "parts": {
+    "events/agenda": {
+      "before": 5133,
+      "after": 866,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 595,
+          "after": 595
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "[agenda] The owner reads these lines on his agenda": {
+          "before": 57,
+          "after": 57
+        },
+        "For each: a line whose job ended → done (`--reache": {
+          "before": 1006,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        },
+        "For each: keep, done or drop it, as \"Events\" says.": {
+          "before": 0,
+          "after": 82
+        }
+      }
+    },
+    "events/done-awaited": {
+      "before": 5286,
+      "after": 448,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 217,
+          "after": 217
+        },
+        "An item whose own server line (`- item=…`, never t": {
+          "before": 1594,
+          "after": 0
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "awaited=owner: tell each result now under `<!-- re": {
+          "before": 0,
+          "after": 99
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/done-awaited-phone": {
+      "before": 5289,
+      "after": 451,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 220,
+          "after": 220
+        },
+        "An item whose own server line (`- item=…`, never t": {
+          "before": 1594,
+          "after": 0
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "awaited=owner: tell each result now under `<!-- re": {
+          "before": 0,
+          "after": 99
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/done-silent": {
+      "before": 3653,
+      "after": 310,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 178,
+          "after": 178
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/fresh-220": {
+      "before": 38244,
+      "after": 2214,
+      "sections": {
+        "(header)": {
+          "before": 40,
+          "after": 40
+        },
+        "(item lines)": {
+          "before": 37857,
+          "after": 1737
+        },
+        "The owner pressed New session. Write your handoff ": {
+          "before": 348,
+          "after": 348
+        },
+        "- 210 older finished jobs, unchanged since he left": {
+          "before": 0,
+          "after": 90
+        }
+      }
+    },
+    "events/handover-220": {
+      "before": 39140,
+      "after": 2250,
+      "sections": {
+        "(header)": {
+          "before": 46,
+          "after": 46
+        },
+        "(item lines)": {
+          "before": 37857,
+          "after": 1737
+        },
+        "The owner handed the Chat screen over to you; ever": {
+          "before": 1238,
+          "after": 378
+        },
+        "- 210 older finished jobs, unchanged since he left": {
+          "before": 0,
+          "after": 90
+        }
+      }
+    },
+    "events/member-done-silent": {
+      "before": 3656,
+      "after": 3323,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 181,
+          "after": 181
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 214
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 1390
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 402
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 1100
+        }
+      }
+    },
+    "events/mixed-batch": {
+      "before": 5667,
+      "after": 829,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 598,
+          "after": 598
+        },
+        "An item whose own server line (`- item=…`, never t": {
+          "before": 1594,
+          "after": 0
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "awaited=owner: tell each result now under `<!-- re": {
+          "before": 0,
+          "after": 99
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/owed": {
+      "before": 1964,
+      "after": 1086,
+      "sections": {
+        "(header)": {
+          "before": 21,
+          "after": 21
+        },
+        "(item lines)": {
+          "before": 170,
+          "after": 170
+        },
+        "These are still owed to the owner: the server keep": {
+          "before": 1774,
+          "after": 896
+        }
+      }
+    },
+    "events/owner-wait": {
+      "before": 5477,
+      "after": 1256,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 298,
+          "after": 298
+        },
+        "An item whose own server line says event=owner is ": {
+          "before": 1704,
+          "after": 826
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/permission": {
+      "before": 5614,
+      "after": 2271,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 184,
+          "after": 184
+        },
+        "An item whose own server line says event=permissio": {
+          "before": 1955,
+          "after": 1955
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/plan-done": {
+      "before": 6724,
+      "after": 1886,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 217,
+          "after": 217
+        },
+        "An item whose own server line (`- item=…`, never t": {
+          "before": 1594,
+          "after": 0
+        },
+        "An awaited=owner item whose child ran in plan mode": {
+          "before": 1438,
+          "after": 1438
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "awaited=owner: tell each result now under `<!-- re": {
+          "before": 0,
+          "after": 99
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/question-his": {
+      "before": 3657,
+      "after": 314,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 182,
+          "after": 182
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/question-shown": {
+      "before": 3669,
+      "after": 326,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 194,
+          "after": 194
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/recap-220": {
+      "before": 38975,
+      "after": 2067,
+      "sections": {
+        "(header)": {
+          "before": 40,
+          "after": 40
+        },
+        "(item lines)": {
+          "before": 37857,
+          "after": 1737
+        },
+        "The owner is back. Tell him what finished, what wa": {
+          "before": 1079,
+          "after": 201
+        },
+        "- 210 older finished jobs, unchanged since he left": {
+          "before": 0,
+          "after": 90
+        }
+      }
+    },
+    "events/recap-small": {
+      "before": 2845,
+      "after": 851,
+      "sections": {
+        "(header)": {
+          "before": 41,
+          "after": 41
+        },
+        "(item lines)": {
+          "before": 1726,
+          "after": 522
+        },
+        "The owner is back. Tell him what finished, what wa": {
+          "before": 1079,
+          "after": 201
+        },
+        "- 7 older finished jobs, unchanged since he left: ": {
+          "before": 0,
+          "after": 88
+        }
+      }
+    },
+    "events/restarted": {
+      "before": 4099,
+      "after": 756,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 186,
+          "after": 186
+        },
+        "An item whose own server line says event=restarted": {
+          "before": 438,
+          "after": 438
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/sent": {
+      "before": 5032,
+      "after": 811,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 221,
+          "after": 221
+        },
+        "An item whose own server line says sent=\"…\" is a j": {
+          "before": 1336,
+          "after": 458
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/stuck": {
+      "before": 3654,
+      "after": 311,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 179,
+          "after": 179
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "events/telegram-turn": {
+      "before": 0,
+      "after": 4939,
+      "sections": {
+        "": {
+          "before": 1,
+          "after": 0
+        },
+        "<telegram-turn> This answer can reach his phone. A": {
+          "before": 0,
+          "after": 4940
+        }
+      }
+    },
+    "events/two-awaited": {
+      "before": 5509,
+      "after": 671,
+      "sections": {
+        "(header)": {
+          "before": 37,
+          "after": 37
+        },
+        "(item lines)": {
+          "before": 440,
+          "after": 440
+        },
+        "An item whose own server line (`- item=…`, never t": {
+          "before": 1594,
+          "after": 0
+        },
+        "These events already updated the job list the owne": {
+          "before": 214,
+          "after": 0
+        },
+        "A question whose server line says shown=owner is A": {
+          "before": 1723,
+          "after": 0
+        },
+        "Done, stuck or closed: set the row with `dreamcont": {
+          "before": 402,
+          "after": 0
+        },
+        "If the owner writes to you during this turn, answe": {
+          "before": 1100,
+          "after": 0
+        },
+        "awaited=owner: tell each result now under `<!-- re": {
+          "before": 0,
+          "after": 99
+        },
+        "Event rules (silence, questions, rows, his message": {
+          "before": 0,
+          "after": 96
+        }
+      }
+    },
+    "hook/finished-notification": {
+      "before": 1131,
+      "after": 868,
+      "sections": {
+        "Sub-agent dispatch is pre-authorized by the user for dreamco": {
+          "before": 1133,
+          "after": 870
+        }
+      }
+    },
+    "hook/finished-super": {
+      "before": 1131,
+      "after": 868,
+      "sections": {
+        "Sub-agent dispatch is pre-authorized by the user for dreamco": {
+          "before": 1133,
+          "after": 870
+        }
+      }
+    },
+    "hook/owner-develop": {
+      "before": 3149,
+      "after": 2073,
+      "sections": {
+        "Sub-agent dispatch is pre-authorized by the user for dreamco": {
+          "before": 1132,
+          "after": 1076
+        },
+        "— Memory recall (BM25, top 3) —": {
+          "before": 822,
+          "after": 822
+        },
+        "⛔ Before you act, get the full picture from project memory —": {
+          "before": 1197,
+          "after": 0
+        },
+        "If this work rests on a decision, rule or constraint in a re": {
+          "before": 0,
+          "after": 177
+        }
+      }
+    },
+    "hook/owner-super": {
+      "before": 1131,
+      "after": 1075,
+      "sections": {
+        "Sub-agent dispatch is pre-authorized by the user for dreamco": {
+          "before": 1133,
+          "after": 1077
+        }
+      }
+    },
+    "hook/owner-super-job": {
+      "before": 1131,
+      "after": 1075,
+      "sections": {
+        "Sub-agent dispatch is pre-authorized by the user for dreamco": {
+          "before": 1133,
+          "after": 1077
+        }
+      }
+    },
+    "hook/owner-super-phone": {
+      "before": 1131,
+      "after": 1075,
+      "sections": {
+        "Sub-agent dispatch is pre-authorized by the user for dreamco": {
+          "before": 1133,
+          "after": 1077
+        }
+      }
+    },
+    "hook/owner-super-phone-job": {
+      "before": 1131,
+      "after": 1075,
+      "sections": {
+        "Sub-agent dispatch is pre-authorized by the user for dreamco": {
+          "before": 1133,
+          "after": 1077
+        }
+      }
+    },
+    "hook/session-start": {
+      "before": 3301,
+      "after": 3168,
+      "sections": {
+        "# Agent Context — Auto-loaded": {
+          "before": 31,
+          "after": 31
+        },
+        "## Code lives outside the brain": {
+          "before": 33,
+          "after": 33
+        },
+        "The brain's folder and repo hold NO project code. No code re": {
+          "before": 483,
+          "after": 483
+        },
+        "## Soul (Agent Identity, Principles, Rules)": {
+          "before": 45,
+          "after": 45
+        },
+        "---": {
+          "before": 113,
+          "after": 113
+        },
+        "## Project Identity": {
+          "before": 21,
+          "after": 21
+        },
+        "Orbit is a fictional invite app (a prompt-load fixture): a R": {
+          "before": 90,
+          "after": 90
+        },
+        "## Constraints": {
+          "before": 16,
+          "after": 16
+        },
+        "- Payments retry at most twice, 2 seconds apart.": {
+          "before": 50,
+          "after": 50
+        },
+        "## User (Preferences, Project Details, Rules)": {
+          "before": 47,
+          "after": 47
+        },
+        "> ⚠️ Retired layout — run `dreamcontext update` to migrate t": {
+          "before": 126,
+          "after": 126
+        },
+        "Prefers short answers.": {
+          "before": 24,
+          "after": 24
+        },
+        "### His preferences (learned rules, `dreamcontext learn`)": {
+          "before": 59,
+          "after": 59
+        },
+        "Every rule below is in force. Follow each one; edit one by i": {
+          "before": 957,
+          "after": 901
+        },
+        "## Memory (Technical Decisions, Known Issues, Session Log)": {
+          "before": 60,
+          "after": 60
+        },
+        "## Technical Decisions": {
+          "before": 24,
+          "after": 24
+        },
+        "- Checkout is three steps: cart, address, payment.": {
+          "before": 52,
+          "after": 52
+        },
+        "> Working set only — full history (archived decisions, chang": {
+          "before": 121,
+          "after": 121
+        },
+        "**Note:** This project was last set up by a newer dreamconte": {
+          "before": 210,
+          "after": 210
+        },
+        "## Automations": {
+          "before": 16,
+          "after": 16
+        },
+        "- none yet — schedule recurring/unattended work with `dreamc": {
+          "before": 173,
+          "after": 173
+        },
+        "## Knowledge Index": {
+          "before": 20,
+          "after": 20
+        },
+        "### Patterns (kurallar):": {
+          "before": 26,
+          "after": 26
+        },
+        "> !!! ÇOK ÖNEMLİ !!! Bu pattern'lar projenin KURALLARIDIR (ç": {
+          "before": 135,
+          "after": 0
+        },
+        "- 1 pattern(s) in `_dream_context/knowledge/patterns/`, not ": {
+          "before": 202,
+          "after": 202
+        },
+        "(+1 more knowledge file(s), not listed — search: `dreamconte": {
+          "before": 168,
+          "after": 168
+        },
+        "> This project's rules: load the ones your work touches.": {
+          "before": 0,
+          "after": 58
+        }
+      }
+    },
+    "owner/owner-mac": {
+      "before": 65,
+      "after": 65,
+      "sections": {
+        "Checkout işi ne durumda? Kısaca anlat.": {
+          "before": 40,
+          "after": 40
+        },
+        "<owner-msg ref=\"mo0030\"/>": {
+          "before": 27,
+          "after": 27
+        }
+      }
+    },
+    "owner/owner-mac-job": {
+      "before": 103,
+      "after": 103,
+      "sections": {
+        "Davet ekranına bir \"tekrar gönder\" düğmesi ekletir misin? Bi": {
+          "before": 78,
+          "after": 78
+        },
+        "<owner-msg ref=\"mo0031\"/>": {
+          "before": 27,
+          "after": 27
+        }
+      }
+    },
+    "owner/owner-phone": {
+      "before": 66,
+      "after": 66,
+      "sections": {
+        "Checkout işi ne durumda?": {
+          "before": 26,
+          "after": 26
+        },
+        "<owner-msg ref=\"tg0032\" via=\"telegram\"/>": {
+          "before": 42,
+          "after": 42
+        }
+      }
+    },
+    "owner/owner-phone-job": {
+      "before": 89,
+      "after": 89,
+      "sections": {
+        "API dokümanına davet endpointini ekletir misin?": {
+          "before": 49,
+          "after": 49
+        },
+        "<owner-msg ref=\"tg0033\" via=\"telegram\"/>": {
+          "before": 42,
+          "after": 42
+        }
+      }
+    },
+    "sys/basic": {
+      "before": 383,
+      "after": 383,
+      "sections": {
+        "(head)": {
+          "before": 384,
+          "after": 384
+        }
+      }
+    },
+    "sys/develop": {
+      "before": 5296,
+      "after": 5296,
+      "sections": {
+        "Mode: Develop": {
+          "before": 5297,
+          "after": 5297
+        }
+      }
+    },
+    "sys/plan": {
+      "before": 8587,
+      "after": 8273,
+      "sections": {
+        "Mode: Plan": {
+          "before": 8588,
+          "after": 8274
+        }
+      }
+    },
+    "sys/super": {
+      "before": 37482,
+      "after": 30938,
+      "sections": {
+        "Mode: Super Agent": {
+          "before": 230,
+          "after": 230
+        },
+        "How you talk to the owner": {
+          "before": 11010,
+          "after": 6395
+        },
+        "When you ask him": {
+          "before": 2266,
+          "after": 1880
+        },
+        "Lead, do not do": {
+          "before": 14198,
+          "after": 11684
+        },
+        "The agenda (your notepad)": {
+          "before": 2624,
+          "after": 2498
+        },
+        "Arrange the screen yourself": {
+          "before": 997,
+          "after": 606
+        },
+        "Events": {
+          "before": 2022,
+          "after": 5299
+        },
+        "Show, don't tell": {
+          "before": 3403,
+          "after": 1614
+        },
+        "Voice": {
+          "before": 419,
+          "after": 419
+        },
+        "Trust": {
+          "before": 314,
+          "after": 314
+        }
+      }
+    },
+    "sys/super-member": {
+      "before": 36443,
+      "after": 30345,
+      "sections": {
+        "Mode: Super Agent": {
+          "before": 220,
+          "after": 220
+        },
+        "You are a member's Super": {
+          "before": 3399,
+          "after": 3399
+        },
+        "How you talk to the owner": {
+          "before": 11010,
+          "after": 6395
+        },
+        "When you ask him": {
+          "before": 2266,
+          "after": 1880
+        },
+        "Lead, do not do": {
+          "before": 9770,
+          "after": 7702
+        },
+        "The agenda (your notepad)": {
+          "before": 2624,
+          "after": 2498
+        },
+        "Arrange the screen yourself": {
+          "before": 997,
+          "after": 606
+        },
+        "Events": {
+          "before": 2022,
+          "after": 5299
+        },
+        "Show, don't tell": {
+          "before": 3403,
+          "after": 1614
+        },
+        "Voice": {
+          "before": 419,
+          "after": 419
+        },
+        "Trust": {
+          "before": 314,
+          "after": 314
+        }
+      }
+    },
+    "sys/surface": {
+      "before": 15492,
+      "after": 15492,
+      "sections": {
+        "Surface: dreamcontext Chat (not a terminal)": {
+          "before": 281,
+          "after": 281
+        },
+        "Prose first. Draw only what prose cannot hold": {
+          "before": 869,
+          "after": 869
+        },
+        "Asking — a card read cold": {
+          "before": 2686,
+          "after": 2686
+        },
+        "The rest of the surface": {
+          "before": 3225,
+          "after": 3225
+        },
+        "`dream-view` — the eleven things HTML must NOT be": {
+          "before": 5151,
+          "after": 5151
+        },
+        "Your window — `dreamcontext window`": {
+          "before": 250,
+          "after": 250
+        },
+        "Claude Code's tools vs dreamcontext": {
+          "before": 493,
+          "after": 493
+        },
+        "His rules: `dreamcontext learn`": {
+          "before": 1498,
+          "after": 1498
+        },
+        "Scripts": {
+          "before": 354,
+          "after": 354
+        },
+        "A dictated message": {
+          "before": 402,
+          "after": 402
+        },
+        "Pictures in a message": {
+          "before": 284,
+          "after": 284
+        }
+      }
+    }
+  }
+}
