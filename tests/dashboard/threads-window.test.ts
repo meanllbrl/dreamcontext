@@ -447,7 +447,8 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     const hook = src('hooks/useThreads.ts');
     expect(hook).toMatch(/invalidateQueries\(\{ queryKey: \['threads'\] \}\)/);
     expect(hook).toMatch(/announceThreadsChanged\(\)/);
-    expect(hook).toMatch(/refetchOnWindowFocus: true/);
+    // Hub-bound since yeniden-indirme-kok: the change hub re-reads it when `threads` moves, no own poll.
+    expect(hook).not.toMatch(/refetchInterval: THREADS_POLL_MS/);
   });
 
   it('agentsChannelHost stays shared: TeamConversation still uses it, the panel reuses useAgentThreadHost', () => {

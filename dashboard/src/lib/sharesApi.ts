@@ -101,7 +101,9 @@ export function useLiveShares() {
     refetchInterval: (q) => {
       const rows = (q.state.data ?? []) as LiveShare[];
       if (rows.some((s) => s.state === 'starting' || s.state === 'closing')) return 1_000;
-      return rows.length ? 4_000 : 15_000;
+      // No live link: a slow check only (one is started from this Mac's own windows, which
+      // refresh this key themselves; W2 C12).
+      return rows.length ? 4_000 : 60_000;
     },
     staleTime: 500,
   });

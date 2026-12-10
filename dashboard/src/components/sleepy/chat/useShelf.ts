@@ -136,7 +136,7 @@ export function useShelf(session: ChatSession, vault: string | null): ShelfHandl
   // ── 3. Server-derived session facts ─────────────────────────────────────────────────
   // Scoped to THIS conversation, not to the vault: the session moves (EnterWorktree), and a
   // vault-wide cache entry showed every pane whichever checkout answered last.
-  const factsQuery = useSessionFacts(connected, conversationId || null);
+  const factsQuery = useSessionFacts(connected, conversationId || null, session.busy);
   const factsData = factsQuery.data;
   // ONE chip, not two. This used to push a branch chip AND a worktree chip, which in the
   // ordinary case printed the same word twice (`worktree-run-progress-live` beside

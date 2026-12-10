@@ -57,7 +57,9 @@ describe('the route policy is exhaustive', () => {
     expect(filtered).toEqual([
       // The card records and a secret card's value (Telegram W4, plan H9, I1): the handler checks
       // the RECORD's project with isMacExposed, never the request's.
-      'GET /api/agent/cards', 'GET /api/agents/:slug/scorecard', 'GET /api/brain/team/updates', 'GET /api/connections', 'GET /api/federation/inbox', 'GET /api/peer/logo',
+      'GET /api/agent/cards', 'GET /api/agents/:slug/scorecard', 'GET /api/brain/team/updates',
+      // yeniden-indirme-kok C2: the change numbers of the named projects; a phone gets only the exposed ones.
+      'GET /api/changes', 'GET /api/connections', 'GET /api/federation/inbox', 'GET /api/peer/logo',
       'GET /api/peer/peers', 'GET /api/vaults', 'POST /api/agent/prompt', 'POST /api/agent/secret',
       // app-sabit-pwa C5: "Telefonda aç" checks the App record's project with isMacExposed.
       'POST /api/handsfree/apps/:hash/open',

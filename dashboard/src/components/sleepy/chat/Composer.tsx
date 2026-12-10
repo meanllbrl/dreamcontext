@@ -1551,7 +1551,7 @@ export function Composer({
   // Polled only until the stream has supplied usage of its own (`lastResult`): from then on
   // the stream is fresher than the transcript, and every 5 s poll was a full transcript read.
   // A disabled query keeps its last data, so the fallback reading does not blank.
-  const stats = useAgentSessionStats(session.claudeId, connected && !lastResult).data;
+  const stats = useAgentSessionStats(session.claudeId, connected && !lastResult, busy).data;
   // `used > 0` on the fallback too: a transcript whose only turn was a synthetic notice
   // (e.g. "Please run /login") reports zero tokens, and "0% 0/1.0M" is noise, not a reading.
   const statsLimit = stats?.contextLimit ?? contextLimitFor(stats?.contextTokens ?? 0, conv.model);

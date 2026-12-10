@@ -3,12 +3,10 @@
  * master's specimen and the themes, each cached by the state's rev so a token or master edit
  * redraws everything once.
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../context/VaultContext';
 import type { DesignStateDto, PagePayload, Specimen, ThemesView } from './designModel';
-
-const REV_POLL_MS = 2500;
 
 export const designKey = (vault: string | null) => ['design', vault ?? ''] as const;
 
@@ -21,24 +19,13 @@ export function useDesignState() {
     queryFn: () => api.get<DesignStateDto>('/design/state'),
     staleTime: Infinity,
     ...KEYED,
-    // The rev poll starts only once a state arrived: a failed first read tries again by itself.
+    // A failed first read tries again by itself.
     refetchInterval: (q) => (q.state.status === 'error' ? 15_000 : false),
   });
-  const rev = query.data?.rev;
-  // The cheap signal: a role board, its role or its comments changed → read the state again.
-  useEffect(() => {
-    if (!rev) return undefined;
-    let live = true;
-    const id = window.setInterval(() => {
-      void api.get<{ rev: string }>('/design/rev').then((r) => {
-        if (!live || r.rev === rev) return;
-        void qc.invalidateQueries({ queryKey: designKey(vault) });
-        // The rev covers the role boards' comments too: the open thread re-reads (a reply, another window).
-        void qc.invalidateQueries({ queryKey: ['whiteboards', 'comments'] });
-      }).catch(() => {});
-    }, REV_POLL_MS);
-    return () => { live = false; window.clearInterval(id); };
-  }, [api, qc, vault, rev]);
+  // No 2.5 s `/design/rev` poll any more (C4): the state derives from the whiteboards, so the
+  // change hub re-reads it when the project's `whiteboards` kind moves (a role board, its role
+  // or its comments; the open comment thread is a `whiteboards` query too). A new rev is a new
+  // key for the drawn pages below, so only what changed is fetched again.
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: designKey(vault) }), [qc, vault]);
   return { ...query, refresh };
 }

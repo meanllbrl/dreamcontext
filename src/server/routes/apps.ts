@@ -45,7 +45,7 @@ import { closeGateway, existingGateway, gatewayFor, runningWindowCount } from '.
 import { forgetWidget } from '../apps/widget-service.js';
 import { readLauncherTheme } from './launcher.js';
 import { APP_ID_HEADER, APP_ID_RE, appRef, callerProjectRoot, getApp, getAppById, listApps, projectOfRecord, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
-import { existingRuntime, forgetRuntime, noteOwnerStop, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
+import { bumpAppsListRevision, existingRuntime, forgetRuntime, noteOwnerStop, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
 import { readManifest, ACTION_METHODS, effectOf, toolTimeoutSec, type AppAction, type ToolEffect } from '../../lib/apps/manifest.js';
 import { decodeClaim, RUN_HEADER, type CallClaim } from '../../lib/apps/call-claim.js';
 import { handedOverChildRoot, isSuperChild, isSuperSessionId, superOfSession } from '../../lib/super/store.js';
@@ -806,7 +806,8 @@ export async function shootAppWindow(projectRoot: string, slug: string): Promise
 
 /**
  * "A newer local version is not published yet" (D11). Read from the cache only, so the list stays
- * fast; a miss is computed after the reply (one app at a time) and the page's next poll shows it,
+ * fast; a miss is computed after the reply (one app at a time) and bumps the `apps` change
+ * number, so the page's next read (the change hub) shows it,
  * the last answer for the same publish standing until then.
  * Never an error on the list: a failure reads as nothing to publish.
  */
@@ -822,13 +823,18 @@ function unpublishedField(rec: AppRecord): { unpublished?: boolean } {
   }
   return value ? { unpublished: true } : {};
 }
+let unpublishedMoved = false;
 function drainUnpublished(): void {
   const rec = unpublishedQueue[0];
   if (!rec) return;
-  try { unpublishedChanges(home, rec); } catch { /* the list reads nothing */ }
+  const before = unpublishedCached(rec).value;
+  let now = before;
+  try { now = unpublishedChanges(home, rec); } catch { /* the list reads nothing */ }
+  if (now !== before) unpublishedMoved = true;
   unpublishedPending.delete(rec.hash);
   unpublishedQueue.shift();
-  if (unpublishedQueue.length) setImmediate(drainUnpublished);
+  if (unpublishedQueue.length) { setImmediate(drainUnpublished); return; }
+  if (unpublishedMoved) { unpublishedMoved = false; bumpAppsListRevision(); }
 }
 
 export async function handleAppsList(req: IncomingMessage, res: ServerResponse, _p: Params, contextRoot: string): Promise<void> {

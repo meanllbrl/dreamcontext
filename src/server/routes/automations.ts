@@ -2130,6 +2130,27 @@ export async function handleAutomationsThreads(
 }
 
 /**
+ * GET /api/automations/threads/unread → `{ unread, working }`: the rail's badge without the feed's
+ * messages (plan yeniden-indirme-kok C3). `working`: a run holds a slot or an agent is mid-turn,
+ * which is when the badge polls fast.
+ */
+export async function handleAutomationsThreadsUnread(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    await reconcileReplyThreads(contextRoot);
+    const feed = buildFeed(contextRoot, { limit: 1 });
+    const working = runningAutomationJobs(contextRoot).length > 0 || Object.keys(agentActivities(contextRoot)).length > 0;
+    sendJson(res, 200, { unread: feed.unreadTotal, working }, req);
+  } catch {
+    sendError(res, 500, 'feed_failed', 'Failed to read the agents channel.');
+  }
+}
+
+/**
  * GET /api/automations/:slug/thread?run=<fired-at> — one run's thread, in id
  * order, for the panel that opens from a message.
  *

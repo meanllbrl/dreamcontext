@@ -1,6 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiClient } from '../../../api/client';
-import { pollMs } from '../../../lib/windowActivity';
+import { kindsOfEndpoints, onKindsMoved } from '../../../lib/changeFeedHub';
+import { GLOBAL_TEAM_VAULT } from '../../../lib/openAgents';
+import { pollMs, useWindowActivity } from '../../../lib/windowActivity';
 import type { SuperMemberSummary } from '../../../lib/superTypes';
 import { readMemberHeld, readMemberSummaries } from './memberStageModel';
 
@@ -10,16 +13,38 @@ interface MemberFacts { members: Member[]; held: string[] }
 const NONE: Member[] = [];
 const NO_HELD: string[] = [];
 
-/** The one poll of `GET /agent/sessions?summary=1` both hooks below read (one query key). */
+const MEMBER_POLL_MS = 15_000;
+const MEMBER_KINDS = kindsOfEndpoints('/agent/sessions');
+
+/**
+ * Who wakes the member read (plan yeniden-indirme-kok W2): in a shown window the change hub,
+ * which already asks every 5 s, re-reads it when one of `/agent/sessions`'s kinds moves; in a
+ * hidden one (the hub does not ask there) and for the Global team's machine vault (not a
+ * registry name, so `/api/changes` never answers for it) the 15 s timer, as before.
+ */
+export function memberPollDriver(visible: boolean, vault: string | null): 'hub' | 'timer' {
+  return visible && !!vault && vault !== GLOBAL_TEAM_VAULT ? 'hub' : 'timer';
+}
+
+/** The one read of `GET /agent/sessions?summary=1` both hooks below read (one query key). */
 function useMemberFacts(api: ApiClient, vault: string | null, enabled: boolean): MemberFacts | undefined {
+  const qc = useQueryClient();
+  const driver = memberPollDriver(useWindowActivity().visible, vault);
+  const on = enabled && !!vault;
+  const queryKey = useMemo(() => ['super-member-summaries', vault ?? ''], [vault]);
+  useEffect(() => {
+    if (!on || driver !== 'hub') return undefined;
+    // While the hub is absent or failing, onKindsMoved's own fallback keeps the 15 s cadence.
+    return onKindsMoved(MEMBER_KINDS, vault, () => { void qc.refetchQueries({ queryKey, exact: true }); }, MEMBER_POLL_MS);
+  }, [on, driver, vault, qc, queryKey]);
   return useQuery({
-    queryKey: ['super-member-summaries', vault ?? ''],
+    queryKey,
     queryFn: async (): Promise<MemberFacts> => {
       const raw = await api.get<unknown>('/agent/sessions?summary=1');
       return { members: readMemberSummaries(raw), held: readMemberHeld(raw) };
     },
-    enabled: enabled && !!vault,
-    refetchInterval: pollMs(15_000),
+    enabled: on,
+    refetchInterval: driver === 'timer' ? pollMs(MEMBER_POLL_MS) : false,
     // Main's waiting work must start a cold member even while this window is in the background
     // (end review M3): react-query pauses an interval in a hidden tab unless told otherwise.
     refetchIntervalInBackground: true,

@@ -204,6 +204,8 @@ export const TRANSCRIPT_FREE_SCAN_DIRS = 1_000;
 export const TRANSCRIPT_NEW_DIR_HOT_MS = 10 * 60_000;
 /** Temp project folders that held a found transcript stay hot, the most recent this many. */
 export const TRANSCRIPT_HOT_HITS_MAX = 64;
+/** At most this many temp folders count as new (hot) at once; the oldest leaves first. */
+export const TRANSCRIPT_FRESH_MAX = 256;
 /** Past this many remembered ids the memo starts over (a server lives for days). */
 const LOCATE_MEMO_MAX = 4_096;
 
@@ -226,7 +228,23 @@ const foundAt = new Map<string, string>();
 const missScannedAt = new Map<string, { at: number; gap: number }>();
 
 /** Counters the tests read: how often the projects folder was listed and fully probed. */
-export const locateStats = { listings: 0, fullScans: 0 };
+export const locateStats = { listings: 0, fullScans: 0, indexAnswers: 0 };
+
+/**
+ * The server's id → folder index of a projects base (plan yeniden-indirme-kok C1), built OFF the
+ * request path (`src/server/transcript-index.ts`). Only the server sets one; the CLI, hooks and
+ * workers never do and keep the full probe. While `ready(base)` is false (the first build is
+ * still running) every lookup takes today's full probe, so a null is always a "no".
+ */
+export interface TranscriptIndexHost {
+  /** Is this base the one the index covers, and is its first build complete? */
+  ready(base: string): boolean;
+  /** The project folder (a name under `base`) the index last saw `<id>.jsonl` in, or null. */
+  lookup(base: string, id: string): string | null;
+}
+let indexHost: TranscriptIndexHost | null = null;
+/** Install (server start) or remove (tests, shutdown) the index host. */
+export function setTranscriptIndexHost(host: TranscriptIndexHost | null): void { indexHost = host; }
 
 /** Forget every remembered listing and answer (tests; nothing else needs to). */
 export function resetTranscriptLocateMemo(): void {
@@ -235,6 +253,7 @@ export function resetTranscriptLocateMemo(): void {
   missScannedAt.clear();
   locateStats.listings = 0;
   locateStats.fullScans = 0;
+  locateStats.indexAnswers = 0;
 }
 
 function projectsIndex(base: string, now: number): ProjectsIndex | null {
@@ -261,6 +280,8 @@ function projectsIndex(base: string, now: number): ProjectsIndex | null {
     for (const d of had.hits.keys()) if (live.has(d)) hits.set(d, true);
     const known = new Set(had.dirs);
     for (const d of dirs) if (!known.has(d) && !real.has(d)) fresh.set(d, now);
+    // Bounded: 150 new temp folders a minute must not grow the per-call probe without end.
+    while (fresh.size > TRANSCRIPT_FRESH_MAX) fresh.delete(fresh.keys().next().value as string);
   }
   const idx: ProjectsIndex = { mtimeMs, dirs, real, fresh, hits, lastColdScan: had?.lastColdScan ?? Number.NEGATIVE_INFINITY };
   projectIndexes.set(base, idx);
@@ -310,6 +331,18 @@ export function findInProjectsBase(base: string, id: string, opts: { mode?: Tran
   for (const dir of hot) {
     const p = join(base, dir, `${id}.jsonl`);
     if (existsSync(p)) return hit(dir, p);
+  }
+  // The server's index, once complete, answers the cold folders from memory: no synchronous probe
+  // of 17,000 folders on the only thread (C1). A transcript new in a cold folder is in the index
+  // within one sweep (≤ 60 s), the one accepted delay; every other miss is the index's "no".
+  if (indexHost && indexHost.ready(base)) {
+    locateStats.indexAnswers++;
+    const dir = indexHost.lookup(base, id);
+    if (dir && !hot.has(dir)) {
+      const p = join(base, dir, `${id}.jsonl`);
+      if (existsSync(p)) return hit(dir, p);
+    }
+    return null;
   }
   const last = missScannedAt.get(key);
   if (opts.mode === 'display' && idx.dirs.length > TRANSCRIPT_FREE_SCAN_DIRS) {

@@ -120,8 +120,10 @@ const SQL_FENCE = /```sql\s*\n/i;
 /** A diagram page (a board, or a data-structures page with a ```sql fence): read-only in the app,
  *  never moved or trashed from it (the server's `isDiagramPage` is the gate; this one only hides
  *  the menu rows). */
-export function isDiagramEntry(e: { slug: string; content?: string }): boolean {
+export function isDiagramEntry(e: { slug: string; content?: string; diagram?: boolean }): boolean {
   if (isExcalidrawSlug(e.slug)) return true;
+  // The list carries the server's own verdict instead of the body (C3).
+  if (typeof e.diagram === 'boolean') return e.diagram;
   return e.slug.startsWith('data-structures/') && SQL_FENCE.test(e.content ?? '');
 }
 

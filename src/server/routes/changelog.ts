@@ -68,6 +68,33 @@ export async function handleReleasesGet(
 }
 
 /**
+ * GET /api/releases/names → `{ active, releases: [{ version, name, status, summary, date }] }`: the
+ * version pickers' rows without each release's feature and task lists (plan yeniden-indirme-kok
+ * C3; RELEASES.json was 360 KB on the owner's brain). `GET /api/releases` stays the full file.
+ */
+export async function handleReleaseNamesGet(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const filePath = join(contextRoot, 'core', 'RELEASES.json');
+  let entries: Array<Record<string, unknown>> = [];
+  try { if (existsSync(filePath)) entries = readJsonArray<Record<string, unknown>>(filePath); } catch { entries = []; }
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const releases = entries
+    .filter((e) => typeof e?.version === 'string')
+    .map((e) => ({
+      version: str(e.version),
+      name: str(e.version),
+      status: e.status === 'planning' ? 'planning' : 'released',
+      summary: str(e.summary),
+      date: str(e.date),
+    }));
+  sendJson(res, 200, { active: getActivePlanningVersion(contextRoot), releases }, req);
+}
+
+/**
  * GET /api/releases/unreleased - Get auto-discovered unreleased items
  */
 export async function handleUnreleasedGet(

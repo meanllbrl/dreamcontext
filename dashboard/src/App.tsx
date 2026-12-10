@@ -6,6 +6,7 @@ import { LauncherRoot } from './pages/LauncherRoot';
 import { Component, Suspense, lazy, type ReactNode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createInstanceQueryClient, registerInstanceClient } from './lib/instanceQueryClient';
+import { useChangeFeed } from './hooks/useChangeFeed';
 import { initWindowActivity } from './lib/windowActivity';
 import { initAgentSettingsFromServer, readAgentSettings } from './lib/agentSettings';
 import { initLightMode } from './lib/lightMode';
@@ -144,6 +145,8 @@ const viewerBus = new EventTarget();
 const assistantBus = new EventTarget();
 
 export function App() {
+  // The window client follows the machine's kinds (C4): the launcher list, the Space chips.
+  useChangeFeed(windowQueryClient, 'global');
   // An app's window, embedding one dreamcontext screen (`?embed=`, plan r19 W4).
   const embed = embedGrant();
   if (embed) return <ErrorBoundary><Suspense fallback={null}><EmbedRoot grant={embed} /></Suspense></ErrorBoundary>;

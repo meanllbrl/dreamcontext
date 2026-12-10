@@ -7,6 +7,7 @@ import { useVault, useApi, emitInstance, useInstanceEvent } from '../../context/
 import { useQueryClient } from '@tanstack/react-query';
 import { prefetchTaskBoard } from '../../hooks/useTasks';
 import { LANDING_CAP_MS, startsUnderFirstChat, useCoveredPageHold } from './useCoveredPageHold';
+import { PageCoveredContext, isCovered } from '../../lib/pageCovered';
 import { readScopedRaw, writeScopedRaw } from '../../lib/scopedStorage';
 import { useRailGlide } from './useRailGlide';
 import { publishPage } from '../../lib/pageContext';
@@ -453,6 +454,8 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
   const queryClient = useQueryClient();
   const api = useApi();
   const [startsCovered] = useState(() => startsUnderFirstChat(newShell, isActive, preparing !== null));
+  // The page under the expanded Chat stays mounted but stops its own polls (C6).
+  const pageCovered = isCovered({ surface: 'page', chatOpen });
   const pageHeld = useCoveredPageHold({ startsCovered, chatOpen, nonce, shownNonce: shownNav.nonce },
     () => { if (activePageRef.current === 'tasks') prefetchTaskBoard(queryClient, api); });
   const drawnNav = useMemo(() => (pageHeld ? { ...shownNav, pageHeld: true } : shownNav), [pageHeld, shownNav]);
@@ -508,7 +511,7 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
         />
         <div className="shell-body">
           <main className="shell-main" data-region="page" ref={mainRef}>
-            {children(drawnNav)}
+            <PageCoveredContext.Provider value={pageCovered}>{children(drawnNav)}</PageCoveredContext.Provider>
           </main>
         </div>
         <CommandPalette
@@ -535,7 +538,7 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
         <Sidebar activePage={activePage} onNavigate={handleSidebarNavigate} collapsed={sidebarCollapsed} />
         <div className="sidebar-glide" ref={glideRef} aria-hidden="true"><div className="sidebar-glide-slab" /></div>
         <main className="shell-main" ref={mainRef}>
-          {children(drawnNav)}
+          <PageCoveredContext.Provider value={pageCovered}>{children(drawnNav)}</PageCoveredContext.Provider>
         </main>
       </div>
       <CommandPalette

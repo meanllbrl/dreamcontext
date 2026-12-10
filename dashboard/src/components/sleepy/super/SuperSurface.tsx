@@ -1488,8 +1488,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
     : answerInbox.isError || (indexPressed && (indexRun?.state === 'error' || !!indexRun?.lastError)) ? 'failed' : 'idle';
   // What waits for his approval on this Mac (owner 2026-11-06): asked here, on the main Super's
   // screen, never only on the AI Team page. A member's own stage has its own band.
-  const teamAgents = useAgents({ enabled: !member, pollEveryMs: 15_000 }).data;
-  const teamAutomations = useAutomations({ enabled: !member, pollEveryMs: 15_000 }).data;
+  const teamAgents = useAgents({ enabled: !member }).data;
+  const teamAutomations = useAutomations({ enabled: !member }).data;
   const approvals = useMemo(() => (member ? [] : superApprovals(teamAgents, teamAutomations)), [member, teamAgents, teamAutomations]);
   // Every app card waiting in this project, whoever asked (owner 2026-11-13): drawn here because
   // the request exists, never only when an agent pasted its block.

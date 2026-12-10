@@ -290,6 +290,16 @@ const BACKGROUND_OUTPUT = /Output is being written to:\s*(\/\S+?)\.?(?:\s|$)/;
 const BACKGROUND_STOPPED = /Successfully (?:stopped task|killed shell)/i;
 
 const entries = new Map<string, ChatEntry>();
+
+/**
+ * The live list's change number (plan yeniden-indirme-kok C2, the `live` kind of `/api/changes`):
+ * moves on every chat registered or gone and every status change, never on a streamed frame. A
+ * client polls the number, not the list.
+ */
+let liveRevision = 0;
+export function chatLiveRevision(): number { return liveRevision; }
+/** Move the number from outside (the session list, the parked tabs): one place keeps it. */
+export function bumpChatLiveRevision(): void { liveRevision++; }
 /** Process-wide turn counter for {@link ChatEntry.lastTurn}. */
 let resultSeq = 0;
 const waiters = new Map<string, Set<Waiter>>();
@@ -595,6 +605,7 @@ function answerMap(raw: unknown): Record<string, string> | null {
 }
 
 function emit(e: ChatEntry, from: ChatStatus): void {
+  liveRevision++;
   for (const fn of [...listeners]) {
     try { fn({ entry: clone(e), from }); } catch { /* a listener's failure is its own */ }
   }
@@ -1021,6 +1032,7 @@ export function registerChat(init: {
   const before = entries.get(init.sessionId);
   if (before && before.status !== 'gone') displaced.set(init.sessionId, [...(displaced.get(init.sessionId) ?? []).filter((x) => x !== before), before]);
   entries.set(init.sessionId, e);
+  liveRevision++;
   unheard.delete(init.sessionId);
   let dead = false;
   let interruptAsked = false;
@@ -1426,6 +1438,7 @@ export function registerChat(init: {
         // Only THIS entry's death drops its refs: an old child exiting after its successor
         // registered under the same id never deletes the successor's (F5).
         if (entries.get(init.sessionId) === e) {
+          liveRevision++;
           entries.delete(init.sessionId); unheard.delete(init.sessionId); turnThoughts.delete(init.sessionId); turnTexts.delete(init.sessionId); dropAllRefs(init.sessionId);
           for (const k of [...waitOrigins.keys()]) if (k.startsWith(`${init.sessionId}\n`)) waitOrigins.delete(k);
         }

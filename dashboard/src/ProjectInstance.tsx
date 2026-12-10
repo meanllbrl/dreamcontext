@@ -4,6 +4,7 @@ import { VaultProvider, emitInstance, useInstanceEvent, useVault } from './conte
 import { ProjectProvider } from './context/ProjectContext';
 import { I18nProvider } from './context/I18nContext';
 import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } from './lib/instanceQueryClient';
+import { useChangeFeed } from './hooks/useChangeFeed';
 import { Shell, isShellPage, type ShellNavigation } from './components/layout/Shell';
 import { AgentSurface, PROJECT_ROLLUP_EVENT } from './components/sleepy/AgentSurface';
 import type { ProjectRollup } from './components/sleepy/agentStatus';
@@ -696,6 +697,8 @@ export function ProjectInstance({
 
   // The window's registry reaches this client on refocus; the cleanup frees it with the tab.
   useEffect(() => registerInstanceClient(queryClient), [queryClient]);
+  // Page data refreshes when this project's kinds move on the server (C4).
+  useChangeFeed(queryClient, vault);
   // Page-data polling follows visibility. Nothing else does — see this file's header.
   // A preparing instance loads as the active one does (C2): what it lands on must be there.
   const loading = isActive || preparing !== null;

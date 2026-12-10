@@ -1,3 +1,5 @@
+import { handleChangesGet } from './routes/changes.js';
+import { startTranscriptIndex } from './transcript-index.js';
 import { handleAgentModelCatalog, handleAgentTools } from './routes/agent-tools.js';
 import { handleAgentRuntimeTools } from './routes/agent-runtime.js';
 import { ensureAppCliOnShellPath } from '../lib/app-cli-path.js';
@@ -76,7 +78,7 @@ import {
   handleKnowledgeTrashList, handleKnowledgeTrashRestore, handleKnowledgeBacklinks, handleKnowledgeBodyPut,
   handleKnowledgeMove, handleKnowledgeDelete,
 } from './routes/knowledge.js';
-import { handleChangelogGet, handleReleasesGet, handleUnreleasedGet, handleReleaseGet, handleReleasesCreate, handleReleasesUpdate, handleReleasesDelete, handleActiveVersionGet, handleActiveVersionSet } from './routes/changelog.js';
+import { handleChangelogGet, handleReleaseNamesGet, handleReleasesGet, handleUnreleasedGet, handleReleaseGet, handleReleasesCreate, handleReleasesUpdate, handleReleasesDelete, handleActiveVersionGet, handleActiveVersionSet } from './routes/changelog.js';
 import { handleGraphGet, handleGraphContentGet } from './routes/graph.js';
 import { handleCouncilList, handleCouncilGet, handleCouncilResearchGet } from './routes/council.js';
 import { handleConfigGet, handleConfigUpdate } from './routes/config.js';
@@ -189,6 +191,7 @@ import {
   handleAutomationsAttention,
   handleAutomationsAttentionAck,
   handleAutomationsThreads,
+  handleAutomationsThreadsUnread,
   handleAutomationsThreadGet,
   handleAutomationsThreadRead,
   handleAutomationsThreadReply,
@@ -234,6 +237,7 @@ import {
 } from './routes/agent-sync.js';
 import {
   handleThesesList,
+  handleThesesSummary,
   handleThesesCreate,
   handleThesesShow,
   handleThesesUpdate,
@@ -445,6 +449,7 @@ export function buildRouter(): Router {
 
   // Health
   router.get('/api/health', handleHealthGet);
+  router.get('/api/changes', handleChangesGet);
 
   // Hands-free. The phone's sign-in/out: the Mac store on a Mac-mode phone socket (`authFor`);
   // the desktop has no device store, so 404 there.
@@ -1251,6 +1256,7 @@ export function buildRouter(): Router {
   // rest — and its read/ack is split for the same reason attention's is: a
   // poll that consumed unread would clear a badge for a window nobody was
   // looking at.
+  router.get('/api/automations/threads/unread', handleAutomationsThreadsUnread);
   router.get('/api/automations/threads', handleAutomationsThreads);
   router.post('/api/automations/threads/read', handleAutomationsThreadRead);
   router.post('/api/automations/threads/say', handleAutomationsSay);
@@ -1300,6 +1306,7 @@ export function buildRouter(): Router {
   // routes (Router matches full-pattern regex, not prefix), so registration
   // order between the two groups is not load-bearing — still listed
   // most-specific-first for readability, mirroring the lab/objectives discipline.
+  router.get('/api/theses/summary', handleThesesSummary);
   router.get('/api/theses', handleThesesList);
   router.post('/api/theses', handleThesesCreate);
   router.post('/api/theses/:slug/predictions', handleThesesAddPrediction);
@@ -1387,6 +1394,7 @@ export function buildRouter(): Router {
 
   // Changelog / Releases
   router.get('/api/changelog', handleChangelogGet);
+  router.get('/api/releases/names', handleReleaseNamesGet);
   router.get('/api/releases', handleReleasesGet);
   router.get('/api/releases/unreleased', handleUnreleasedGet);
   // Active planning version ("current sprint"). Static `/active` segments must be
@@ -1410,7 +1418,7 @@ export function buildRouter(): Router {
  * `/api/super/v` (the Super Agent's verbs) is here for the same reason; the owner's
  * `/api/super/*` routes are not — the window names its vault.
  */
-const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team', '/api/threads'];
+const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/changes', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team', '/api/threads'];
 
 /**
  * D4: adding, signing in or removing an account re-asks that tool's model lists right after the
@@ -2064,6 +2072,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     // idle (plan hafiza-sureci C6); the server's own recall memos go on one release clock (C5).
     setModelHost(recallWorkerHost, recallWorkerModelError);
     startMemoClock();
+    // Transcript lookups answer cold folders from an index built off the request path (plan
+    // yeniden-indirme-kok C1): no request probes ~17,000 project folders synchronously.
+    startTranscriptIndex();
     // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
     void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
     void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null })

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PageCoveredContext, isCovered } from '../../lib/pageCovered';
 import { isSuperMirrorId } from '../sleepy/superMirrorIds';
 import { useServerHealth } from '../../hooks/useServerHealth';
 import { useI18n } from '../../context/I18nContext';
@@ -2239,6 +2240,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             {glass && (
               <div className="pg-home-host" data-layout={phoneLayout} data-shown={homeShown ? 'true' : 'false'}
                 ref={homeHostRef} inert={!homeShown || undefined} aria-hidden={!homeShown || undefined}>
+                <PageCoveredContext.Provider value={isCovered({ surface: 'phone-home', homeShown })}>
                 <PhoneHome
                   shown={homeShown}
                   chats={deviceChats}
@@ -2252,6 +2254,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   onReorder={reorder}
                   onThreads={openThreads}
                 />
+                </PageCoveredContext.Provider>
               </div>
             )}
             {!glass && drawerVisible && drawerFloating && !peekOnly && (

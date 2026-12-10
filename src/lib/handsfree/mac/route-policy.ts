@@ -80,6 +80,7 @@ const STAGE = 'the remote stage, read and arrange only; the Mac window stays the
 export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // Health and the phone's own sign-in
   'GET /api/health': agnostic('public: the build version only on a phone socket (and the reachability probe value); side-effect free'),
+  'GET /api/changes': filtered('change numbers per kind of data (no content): the registered projects exposed to the phone only, by name; side-effect free'),
   'POST /api/handsfree/login': agnostic('public: the phone signs in (rate-limited, scrypt-gated)'),
   'POST /api/handsfree/logout': agnostic('the phone signs itself out (only its own device)'),
   'GET /api/handsfree/phone': agnostic('the phone\'s Mac chip (battery, sleep allowed, heat state, Bag mode and when the run started); side-effect free'),
@@ -681,6 +682,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/automations/attention': allow(READ),
   'POST /api/automations/attention/ack': allow(PROJECT_WRITE),
   'GET /api/automations/threads': allow(READ),
+  'GET /api/automations/threads/unread': allow(READ),
   'POST /api/automations/threads/read': allow(PROJECT_WRITE),
   'POST /api/automations/threads/say': allow(PROJECT_WRITE),
   // Threads (plan threads C4): one feed across projects. On a phone every handler answers C2's
@@ -720,6 +722,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
 
   // Theses and learning
   'GET /api/theses': allow(READ),
+  'GET /api/theses/summary': allow(READ),
   'POST /api/theses': allow(PROJECT_WRITE),
   'POST /api/theses/:slug/predictions': allow(PROJECT_WRITE),
   'POST /api/theses/:slug/evidence': allow(PROJECT_WRITE),
@@ -797,6 +800,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/taxonomy': allow(READ),
   'GET /api/changelog': allow(READ),
   'GET /api/releases': allow(READ),
+  'GET /api/releases/names': allow(READ),
   'GET /api/releases/unreleased': allow(READ),
   'GET /api/releases/active': allow(READ),
   'PUT /api/releases/active': allow(PROJECT_WRITE),

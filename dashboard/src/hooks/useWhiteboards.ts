@@ -19,6 +19,7 @@ import { DeltaSaver } from './whiteboardDelta';
 import { syncLibraryRevs, takeMasterFocus } from './boardLibraryRecords';
 import { onElementFocus, takeElementFocus } from '../lib/boardElementFocus';
 import { designRoleOf } from '../lib/whiteboardDesign';
+import { usePageCovered } from '../lib/pageCovered';
 
 /** One row of `GET /api/whiteboards` (mirrors `WhiteboardSummary` in src/lib/whiteboards/store.ts). */
 export interface WhiteboardSummary {
@@ -408,6 +409,11 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
   const pictures = useMemo(() => boardPictures(slug, vault), [slug, vault]);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
+  // Under the expanded Chat the page board stays mounted but stops its rev poll (C6); a write
+  // signal that lands meanwhile is kept and applied when the cover lifts.
+  const covered = usePageCovered();
+  const coveredRef = useRef(covered);
+  coveredRef.current = covered;
   // The one-time fit on open. This hook lives exactly as long as one board is open (the page
   // keys the editor on the slug), so "once per hook" is "once per board open".
   const fittedRef = useRef(false);
@@ -482,7 +488,10 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
     // The same board open elsewhere in this window (the page and a chat's panel): each write
     // here makes the others poll now, and theirs make this one poll (boardWriteSignal.ts).
     const writeKey = boardWriteKey(vault, slug);
-    const follow = followBoardWrites(writeKey, () => { if (visible()) void loop.poll(); });
+    const follow = followBoardWrites(writeKey, () => {
+      // Covered: the uncover poll below reads it.
+      if (visible()) void loop.poll();
+    });
     const loop = new WhiteboardSaveLoop<unknown>({
       snapshot: () => {
         const canvas = canvasRef.current;
@@ -534,7 +543,7 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
     }, ready.rev, sceneSignature(ready.scene.elements));
     loopRef.current = loop;
 
-    const visible = () => document.visibilityState === 'visible' && isActiveRef.current;
+    const visible = () => document.visibilityState === 'visible' && isActiveRef.current && !coveredRef.current;
     const interval = window.setInterval(() => {
       if (!visible()) return;
       void loop.poll();
@@ -557,6 +566,19 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
       if (loopRef.current === loop) loopRef.current = null;
     };
   }, [api, qc, slug, vault, ready, saveViewport, pictures]);
+
+  // The cover starting: what is drawn is saved now (as on a hidden tab), the view kept. The cover
+  // lifting: one poll, so what moved underneath (a chat's write, the CLI) lands; scene and scroll
+  // were never torn down.
+  const wasCoveredRef = useRef(covered);
+  useEffect(() => {
+    const was = wasCoveredRef.current;
+    wasCoveredRef.current = covered;
+    const loop = loopRef.current;
+    if (!loop || was === covered) return;
+    if (covered) { saveViewport(); loop.flush(); return; }
+    if (document.visibilityState === 'visible' && isActiveRef.current) void loop.poll();
+  }, [covered, saveViewport]);
 
   // The open board itself is gone (deleted elsewhere, or never there): the list drops it too.
   const gone = boardIsGone(load, saveState);

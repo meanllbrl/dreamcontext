@@ -1370,7 +1370,7 @@ export function ChatPane({
   const launchedIds = useMemo(() => launchedSessionIds(questEntries), [questEntries]);
   const teammateAnchors = useMemo(() => anchorsBySession(questEntries), [questEntries]);
   const mentionedIds = useMemo(() => [...teammateAnchors.keys()], [teammateAnchors]);
-  const teammates = useHeadlessTeammates(session.claudeId, launchedIds, mentionedIds).data?.teammates;
+  const teammates = useHeadlessTeammates(session.claudeId, launchedIds, mentionedIds, session.busy).data?.teammates;
   const runsWithTeammates = useMemo(
     () => withTeammates(conv.subAgents, teammates ?? [], teammateAnchors, Date.now()),
     [conv.subAgents, teammates, teammateAnchors],
