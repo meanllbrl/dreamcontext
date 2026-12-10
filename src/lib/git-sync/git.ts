@@ -746,6 +746,41 @@ export function blobId(cwd: string, spec: string): string | null {
   }
 }
 
+/**
+ * The object ids of every file directly in `relDir` (repo-relative, `''` for the top), in the
+ * index (`'index'`) or in HEAD (`'head'`), keyed by repo-relative path. One git call for a whole
+ * folder, where {@link blobId} costs one per file. Null when git cannot answer (no HEAD yet, not a
+ * repo): the caller falls back to {@link blobId}.
+ */
+export function dirBlobIds(cwd: string, relDir: string, which: 'index' | 'head'): Map<string, string> | null {
+  const prefix = relDir ? `${relDir.replace(/\/+$/, '')}/` : '';
+  let out: string;
+  try {
+    out = which === 'head'
+      ? run(cwd, ['ls-tree', '-z', 'HEAD', '--', prefix || '.'])
+      : run(cwd, ['ls-files', '-s', '-z', '--', prefix || '.']);
+  } catch {
+    return null;
+  }
+  const ids = new Map<string, string>();
+  for (const entry of out.split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab < 0) continue;
+    const path = entry.slice(tab + 1);
+    // Direct children only: a nested folder's files are not this folder's.
+    if (!path.startsWith(prefix) || path.slice(prefix.length).includes('/')) continue;
+    const meta = entry.slice(0, tab).split(' ');
+    // ls-tree: `<mode> <type> <oid>`; ls-files -s: `<mode> <oid> <stage>` (stage 0 = merged).
+    // Index: stage 0 only, as `:path` resolves (a conflicted path has no stage-0 entry).
+    if (which === 'head') {
+      if (meta[1] === 'blob' && meta[2]) ids.set(path, meta[2]);
+    } else if (meta[1] && meta[2] === '0') {
+      ids.set(path, meta[1]);
+    }
+  }
+  return ids;
+}
+
 /** The text of `spec` (`:path`, `HEAD:path`), or null when absent or unreadable. */
 export function showSpec(cwd: string, spec: string): string | null {
   try {
