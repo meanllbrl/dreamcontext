@@ -2378,6 +2378,19 @@ function itemRef(s: SuperState, item: SuperQueueItem): string {
   return origin ?? owedRef(item.id);
 }
 
+/** Every ref a turn's text can print as `ref=` (talimat-yuku K2): the hub routes the answer by
+ *  these, so the `<telegram-turn>` decision must see the same set. Read from the records (each
+ *  item's {@link itemRef}, which covers its debt, a team job's and a child's origin; a progress
+ *  item's jobs; the owed debts), never parsed from the text. Call it AFTER this turn's debts are
+ *  opened, so their refs are found. */
+export function turnRefs(s: SuperState, items: readonly SuperQueueItem[], owed: readonly { ref: string }[] = []): string[] {
+  const all = [
+    ...items.flatMap((q) => [itemRef(s, q), q.origin, s.children[q.sessionId]?.origin, ...(q.progress?.jobs ?? []).map((j) => j.ref)]),
+    ...owed.map((d) => d.ref),
+  ];
+  return [...new Set(all.filter((r): r is string => typeof r === 'string' && r.length > 0))];
+}
+
 /** Is this item one the Super must tell the owner (and so a debt)? Awaited, or its child sent
  *  something out; never main Super's work, never an item older than the ledger. */
 function owesItem(s: SuperState, q: SuperQueueItem): boolean {
@@ -4610,12 +4623,7 @@ async function pumpOnce(key: string): Promise<void> {
       // A progress item is about the Super's own jobs, never one child: the window draws no child
       // chip for it (its session is the Super's own), so the frame does not name it.
       : { kind: 'batch', child: items[0]?.sessionId ?? session, batch, items: items.filter((q) => !progressItem(q)).map((q) => ({ item: q.id, child: q.sessionId, kind: q.kind })) };
-    // The refs its results answer, for the Telegram route (talimat-yuku K2): read from the records,
-    // never parsed from the text.
-    const refs = [...new Set([
-      ...items.flatMap((q) => [q.origin, state.children[q.sessionId]?.origin]),
-      ...owedNow.map((d) => d.ref),
-    ].filter((r): r is string => typeof r === 'string' && r.length > 0))];
+    const refs = turnRefs(state, items, owedNow);
     if (refs.length) event.refs = refs;
     // Whose work this turn is (plan-r10 1): a request's or reply's `main:<item>`, a batch's one origin.
     const turnOrigin = turnOriginOf(state, items);

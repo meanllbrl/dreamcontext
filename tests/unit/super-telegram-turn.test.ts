@@ -12,6 +12,8 @@ import {
   SUPER_TELEGRAM_LINE, TELEGRAM_TURN_FULL, TELEGRAM_TURN_HASH, TELEGRAM_TURN_POINTER, telegramTurnBlock,
 } from '../../src/lib/super/telegram-turn.js';
 import { cleanTurn } from '../../src/lib/sleep-packet.js';
+import { turnRefs } from '../../src/lib/super/inbox.js';
+import type { SuperQueueItem, SuperState } from '../../src/lib/super/types.js';
 import { resetOwnerChannels } from '../../src/lib/owner-channel.js';
 
 let home: string;
@@ -76,17 +78,51 @@ describe('the hub and the turn builder agree (parity table)', () => {
     if (sent) sends++; else silent++;
   });
 
-  it('no binding for the chat: no block; only a member bot on Telegram: main\'s turn none, the member\'s turn the block', () => {
+  it('no binding for the chat: the block while a bot is live and the map is unread (fail-safe), none once a refresh found none; no bot: none', async () => {
     const { hub, ab } = setup();
+    vi.spyOn(hub, 'refreshSuperSessions').mockResolvedValue(undefined);
+    // A restart or New session: the send path refreshes before it sends, so the block rides.
+    expect(hub.phoneBoundNow('nobody', ['tg0001'])).toBe(true);
+    await Promise.resolve(); await Promise.resolve();
     expect(hub.phoneBoundNow('nobody', ['tg0001'])).toBe(false);
+    hub.active.delete(ab.key);
+    expect(hub.phoneBoundNow('other', ['tg0001'])).toBe(false);
+  });
+
+  it('only a member bot on Telegram: main\'s turn none (after the refresh), the member\'s turn the block', async () => {
+    const { hub, ab } = setup();
+    vi.spyOn(hub, 'refreshSuperSessions').mockResolvedValue(undefined);
     const member = { ...ab, key: '0123456789abcdef/agent:conor', target: 'agent:conor' } as ActiveBinding;
     hub.active.delete(ab.key);
     hub.active.set(member.key, member);
     (hub as unknown as { superSessions: Map<string, string> }).superSessions.set('member-sup', member.key);
     vi.spyOn(hub, 'onTelegram').mockImplementation((b) => b.key === member.key);
     vi.spyOn(hub, 'streams').mockReturnValue(false);
+    hub.phoneBoundNow('main-sup', []);
+    await Promise.resolve(); await Promise.resolve();
     expect(hub.phoneBoundNow('main-sup', [])).toBe(false);
     expect(hub.phoneBoundNow('member-sup', [])).toBe(true);
+  });
+
+  it('the turn builder sees every ref its text can print: a team job\'s origin, a progress job\'s ref, an opened debt\'s ref', () => {
+    const s = {
+      children: { c1: { origin: 'tg0101' } },
+      team: [{ id: 'j1', origin: 'tg0102' }],
+      owed: [{ id: 'o1', kind: 'result', ref: 'tg0103', seq: 1, at: 0, item: 'q3' }],
+    } as unknown as SuperState;
+    const items = [
+      { id: 'q1', sessionId: 'c1', kind: 'done' },
+      { id: 'q2', sessionId: 'team-sess', kind: 'done', team: 'j1' },
+      { id: 'q3', sessionId: 'c9', kind: 'done' },
+      { id: 'q4', sessionId: 'sup', kind: 'progress', progress: { jobs: [{ child: 'c1', ref: 'tg0104' }, { team: 'j1', ref: 'tg0105' }] } },
+    ] as unknown as SuperQueueItem[];
+    const refs = turnRefs(s, items, [{ ref: 'tg0106' }]);
+    for (const r of ['tg0101', 'tg0102', 'tg0103', 'tg0104', 'tg0105', 'tg0106']) expect(refs).toContain(r);
+    // Parity: a routable team or progress ref alone puts the turn on the phone, on both sides.
+    for (const r of ['tg0102', 'tg0104']) {
+      const route = phoneRoute({ streams: false, wide: false, routable: (x) => x === r }, refs);
+      expect(phoneBound(route)).toBe(true);
+    }
   });
 
   it('a job asked from Telegram that finishes after he wrote on the Mac: its routed ref brings the block', () => {

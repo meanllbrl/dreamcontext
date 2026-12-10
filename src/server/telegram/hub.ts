@@ -395,6 +395,9 @@ export class TelegramHub implements TelegramHubApi {
   private turns = new Map<string, TgTurn>();
   /** Super chat pin id → the binding that routes it. */
   private superSessions = new Map<string, BindingKey>();
+  /** Super chats a finished refresh found in no binding: no `<telegram-turn>` block for them
+   *  (cleared when a binding starts). */
+  private unboundSessions = new Set<string>();
   /** Per Super chat: what the running turn's owner inputs were (fallback rule, plan "Which answer"). */
   private turnInputs = new Map<string, { telegram: Set<string>; mac: boolean }>();
   /** Per Super chat: its texts still being sent, chained so they reach Telegram in the order the
@@ -589,6 +592,7 @@ export class TelegramHub implements TelegramHubApi {
     // The bot's phone ledger: what it put in the chat, kept across restarts (phone-ledger.ts).
     ab.transport.ledger = PhoneLedger.forDir(bindingDir(scope, target, this.home), this.home, this.now);
     this.active.set(key, ab);
+    this.unboundSessions.clear();
     this.rateHook?.activated(ab);
     this.recoverJournal(ab);
     let reported = false;
@@ -2012,12 +2016,18 @@ export class TelegramHub implements TelegramHubApi {
 
   /** Can a turn of this Super chat with these refs reach his phone through its bot? (talimat-yuku
    *  K2: the `<telegram-turn>` block rides iff it can.) Synchronous, read as the turn is written.
-   *  No binding known for the chat: no, and the session map refreshes for the next turn. */
+   *  No binding known for the chat yet (a restart, a New session): the send path refreshes the map
+   *  before it sends, so the answer may still reach the phone; while any bot is live the block
+   *  rides (fail-safe) and the map refreshes for the next turn. A chat a finished refresh found in
+   *  no binding, or no live bot at all: no. */
   phoneBoundNow(sessionId: string, refs: readonly string[]): boolean {
     const ab = this.bindingOfSession(sessionId);
     if (!ab) {
-      void this.refreshSuperSessions().catch(() => { /* unreadable: no binding */ });
-      return false;
+      if (this.unboundSessions.has(sessionId)) return false;
+      void this.refreshSuperSessions().then(() => {
+        if (!this.superSessions.has(sessionId)) this.unboundSessions.add(sessionId);
+      }).catch(() => { /* unreadable: no binding */ });
+      return [...this.active.values()].some((b) => !b.disabled);
     }
     if (ab.disabled) return false;
     return phoneBound(this.routeOf(ab, refs));
