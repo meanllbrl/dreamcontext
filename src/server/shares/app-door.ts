@@ -172,7 +172,7 @@ export const OFF_PAGE_HTML = shell(OFF_TEXT, OFF_BODY);
 const CLOSED_PAGE_HTML = shell(CLOSED_TITLE, CLOSED_BODY);
 const BUSY_TITLE = 'Çok fazla deneme';
 const BUSY_PAGE_HTML = shell(BUSY_TITLE, `<h1>${BUSY_TITLE}</h1><p class="sub">Bu linke kısa sürede çok fazla açılış geldi. Bir dakika sonra yeniden dene.</p>`);
-const OPEN_ONCE_TEXT = 'Bu cihazda bu app henüz açılmadı. dreamcontext uygulamasından "Telefonda aç" ile aç ya da sana gelen linki buraya yapıştır.';
+const OPEN_ONCE_TEXT = 'Bu cihazda bu app henüz açılmadı. Ana ekrandaki simgesi eskiyse sil, dreamcontext uygulamasından "Telefonda aç" ile aç ve yeniden ana ekrana ekle; ya da sana gelen linki buraya yapıştır.';
 const OPEN_ONCE_HTML = shell('Bir kez aç', `<h1>Bir kez aç</h1><p class="sub">${escapeHtml(OPEN_ONCE_TEXT)}</p>`
   + '<form method="get" action="/__share/open-once" autocomplete="off"><label for="l">Bağlantı</label>'
   + '<input id="l" name="link" type="url" inputmode="url" required maxlength="300"><button type="submit">Aç</button></form>',
