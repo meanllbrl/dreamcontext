@@ -8,7 +8,7 @@
         "hook/finished-super"
       ],
       "before": 4784,
-      "after": 1178
+      "after": 1385
     },
     {
       "kind": "Main Super event turn, awaited result (note + hook)",
@@ -17,7 +17,7 @@
         "hook/finished-super"
       ],
       "before": 6417,
-      "after": 1316
+      "after": 1523
     },
     {
       "kind": "Main Super event turn, mixed batch (note + hook)",
@@ -26,7 +26,7 @@
         "hook/finished-super"
       ],
       "before": 6798,
-      "after": 1697
+      "after": 1904
     },
     {
       "kind": "Member Super event turn (note + hook)",
@@ -35,7 +35,7 @@
         "hook/finished-super"
       ],
       "before": 4787,
-      "after": 4191
+      "after": 4398
     },
     {
       "kind": "Super owner turn, Mac (hook)",
@@ -76,7 +76,7 @@
         "hook/finished-notification"
       ],
       "before": 1131,
-      "after": 868
+      "after": 1075
     },
     {
       "kind": "Session start (hook)",
@@ -806,21 +806,21 @@
     },
     "hook/finished-notification": {
       "before": 1131,
-      "after": 868,
+      "after": 1075,
       "sections": {
         "Sub-agent dispatch is pre-authorized by the user for dreamco": {
           "before": 1133,
-          "after": 870
+          "after": 1077
         }
       }
     },
     "hook/finished-super": {
       "before": 1131,
-      "after": 868,
+      "after": 1075,
       "sections": {
         "Sub-agent dispatch is pre-authorized by the user for dreamco": {
           "before": 1133,
-          "after": 870
+          "after": 1077
         }
       }
     },
