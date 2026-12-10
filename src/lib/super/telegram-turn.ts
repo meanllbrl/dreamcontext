@@ -39,7 +39,7 @@ export function telegramTurnBlock(held: string | null): { text: string; hash: st
 }
 
 const UNTRUSTED_FENCE = /<untrusted-project-output\b[^>]*>[\s\S]*?<\/untrusted-project-output>/g;
-const PRINTED_REF = /(?:\bref=|re:)([0-9a-z]{6})\b/g;
+const PRINTED_REF = /(?:\b(?:ref|origin)=|\bre:)([0-9a-z]{6})\b/g;
 
 /** Every message ref a turn's server-written parts print (`ref=<ref>`, `re:<ref>`), outside a
  *  child's `<untrusted-project-output>`: the Super answers under these, so the hub may route

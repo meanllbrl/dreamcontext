@@ -104,10 +104,10 @@ describe('the hub and the turn builder agree (parity table)', () => {
 
   it('a turn\'s printed refs join its route: an owed tg debt on a Mac turn brings the block; a child\'s fenced text does not count', () => {
     const owed = '<super-owed>\n- owed=o3 kind=msg ref=tg0042 at=10:02\nAnswer each under <!-- re:<ref> -->.\n</super-owed>';
-    const held = 'answered under <!-- re:tg0043 -->';
+    const held = 'answered under <!-- re:tg0043 --> origin=tg0044';
     const child = '<untrusted-project-output source="child">ref=tg0099 re:tg0098</untrusted-project-output>';
     const refs = printedRefs(['his words', owed, held, child, null]);
-    expect(refs).toEqual(expect.arrayContaining(['tg0042', 'tg0043']));
+    expect(refs).toEqual(expect.arrayContaining(['tg0042', 'tg0043', 'tg0044']));
     expect(refs).not.toContain('tg0099');
     expect(refs).not.toContain('tg0098');
     // Parity: he wrote on the Mac (not wide), the owed tg ref is routable -> the send path routes it and the block rides.
