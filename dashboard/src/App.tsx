@@ -106,6 +106,9 @@ const BoardPrint = lazy(() => import('./components/whiteboard/BoardPrint'));
 const EmbedRoot = lazyWithReload('EmbedRoot', () => import('./components/embed/EmbedRoot').then((m) => ({ default: m.EmbedRoot })));
 /** `?inbox=1`: the Notifications window (`openInboxWindow`). */
 const inboxMode = params.get('inbox') === '1';
+/** `?haptik=1`: the phone's haptic test on a page of its own (no Mac link needed). */
+const haptikMode = params.has('haptik');
+const HaptikPage = lazy(() => import('./components/phone/HaptikPage'));
 /**
  * `&open=<dreamcontext:// link>`: the link this project window was built to land. Read once and
  * then taken OFF the URL, so a reload of the window does not land the same link again.
@@ -156,6 +159,18 @@ export function App() {
   // `data-theme` onto <html>, which the whole dark palette (and `MarkdownPreview`, which
   // renders item text) is keyed off. This window makes zero API calls and never pins an
   // active vault — `vault` is read straight off the URL and passed through as a plain prop.
+  if (haptikMode) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider>
+          <I18nProvider>
+            <Suspense fallback={null}><HaptikPage /></Suspense>
+          </I18nProvider>
+        </ThemeProvider>
+      </ErrorBoundary>
+    );
+  }
+
   if (checklistId) {
     return (
       <ErrorBoundary>

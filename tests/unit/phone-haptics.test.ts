@@ -172,6 +172,31 @@ describe('haptic() on each device', () => {
   });
 });
 
+describe('iOS 26.5+: only the user\'s own tap ticks (owner 2026-12-11 "bu da yok")', () => {
+  const src = readFileSync(join(__dirname, '../../dashboard/src/lib/haptics.ts'), 'utf8');
+  it('arms the shared controls with a label over a hidden switch, on iOS only', () => {
+    expect(src).toMatch(/label\.setAttribute\('data-haptic-engine', 'tap'\)/);
+    expect(src).toMatch(/sw\.setAttribute\('switch', ''\)/);
+    expect(src).toMatch(/if \(hapticMethod\(readHapticEnv\(\)\) === 'ios-switch'\) \{[\s\S]*startArming/);
+  });
+  it('the forwarded switch click and its change never reach the control a second time', () => {
+    for (const ev of ['click', 'change', 'input']) expect(src).toContain(`sw.addEventListener('${ev}', stop)`);
+  });
+  it('never covers a link, a form submit or a control with its own inner buttons', () => {
+    expect(src).toMatch(/NOT_ARMABLE = '[^']*a\[href\][^']*summary, label'/);
+    expect(src).toMatch(/btn\.form && btn\.type !== 'button'/);
+    expect(src).toMatch(/INNER_TAPPABLE/);
+  });
+  it('the test sheet reads the device and engine', async () => {
+    const { iosVersion, tapEngine } = await import('../../dashboard/src/lib/haptics.js');
+    expect(iosVersion('Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X)')).toBe('iOS 27.2');
+    expect(iosVersion('Mozilla/5.0 (Linux; Android 14)')).toBeNull();
+    expect(tapEngine({ touch: true, ios: true, vibrate: false })).toBe('ios-tap');
+    expect(tapEngine({ touch: true, ios: false, vibrate: true })).toBe('vibrate');
+    expect(tapEngine({ touch: false, ios: false, vibrate: true })).toBe('none');
+  });
+});
+
 describe('the wiring: one module, every shared control', () => {
   const src = (p: string) => readFileSync(join(__dirname, '../../dashboard/src', p), 'utf8');
   it('the app installs the delegate once at boot', () => {

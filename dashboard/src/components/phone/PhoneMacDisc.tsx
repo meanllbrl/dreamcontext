@@ -10,6 +10,7 @@ import { usePushOptIn, type PushOptInState } from '../handsfree/phone/PushOptIn'
 import { handOffToOffPage, usePhoneLink, type PhoneLink } from '../handsfree/phone/phoneState';
 import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
 import { PgIcon } from './glass/icons';
+import { PhoneHapticTest } from './PhoneHapticTest';
 
 export type MacDiscState = 'checking' | 'awake' | 'asleep' | 'waking';
 
@@ -138,7 +139,10 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
   const label = state === 'awake' ? t('phone.mac.awake') : state === 'asleep' ? t('phone.mac.asleep') : state === 'waking' ? t('phone.mac.waking') : t('phone.mac.checking');
   const chip = link.state ? phoneChipView(link.state) : null;
   const line = chip ? (chip.pct !== null ? fill(t(chip.key), { pct: chip.pct }) : t(chip.key)) : label;
-  const close = () => setOpen(false);
+  // The haptic test is a second view of the same sheet (owner 2026-12-11: a place on the phone to
+  // feel each kind and see which engine ran).
+  const [view, setView] = useState<'main' | 'haptic'>('main');
+  const close = () => { setOpen(false); setView('main'); };
   return (
     <>
       <button type="button" className={`pg-glass-btn pg-mac-disc pg-mac-disc--${state}`} aria-label={`${t('phone.mac.label')}: ${label}`} title={label} onClick={tap} data-testid="pg-mac-disc" data-state={state}>
@@ -151,13 +155,15 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
           className="pg-disc-sheet"
           label={t('phone.disc.more')}
           onClose={close}
+          focusKey={view}
           handle={(
             <div className="phone-agenda-head">
-              <div className="phone-agenda-titles"><h2 className="phone-agenda-title">{t('phone.mac.label')}</h2></div>
+              <div className="phone-agenda-titles"><h2 className="phone-agenda-title">{view === 'haptic' ? t('phone.haptic.title') : t('phone.mac.label')}</h2></div>
               <PhoneSheetClose testId="pg-disc-close" label={t('phone.present.close')} onClick={close} />
             </div>
           )}
         >
+          {view === 'haptic' ? <PhoneHapticTest onBack={() => setView('main')} /> : (
           <div className="pg-disc-body">
             <div className="pg-disc-state" data-testid="pg-disc-state"><i className={`pg-disc-state-dot pg-disc-state-dot--${chip?.mac ?? 'ok'}`} aria-hidden="true" />{line}</div>
             <div className="pg-disc-row">
@@ -171,10 +177,15 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
               </span>
             </div>
             <PushRow />
+            <div className="pg-disc-row">
+              <span className="pg-disc-row-l">{t('phone.haptic.row')}</span>
+              <button type="button" className="pg-disc-btn" data-haptic="light" onClick={() => setView('haptic')} data-testid="pg-disc-haptic">{t('phone.haptic.try')}</button>
+            </div>
             <InstallApp />
             <div className="pg-disc-row pg-disc-row--log"><PhoneLogSend /></div>
             <p className="pg-disc-note" data-testid="pg-disc-voice">{t('phone.disc.voice')}</p>
           </div>
+          )}
         </PhoneSheet>
       ) : null}
     </>
