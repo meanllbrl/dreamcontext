@@ -1335,13 +1335,14 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin: 4px auto;
-  padding: 0 12px;
-  height: 24px;
+  margin: 10px auto;
+  padding: 0 14px;
+  height: 26px;
   border-radius: var(--radius-full);
-  background: var(--color-accent-soft);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-2xs, 11px);
+  letter-spacing: 0.01em;
   width: fit-content;
 }
 .super-event-chip-mark { color: var(--color-accent); }

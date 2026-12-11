@@ -319,7 +319,7 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.chat-banner-empty--hero .chat-banner-empty-mark { margin-bottom: 18px; }
+.chat-banner-empty-mark { margin-bottom: 18px; }
 .chat-banner-chips {
   display: flex;
   flex-wrap: wrap;
