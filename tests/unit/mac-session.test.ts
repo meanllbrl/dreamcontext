@@ -13,6 +13,7 @@ import { BG_PRI, NORMAL_PRI, T0, World, lstartOf } from '../helpers/thermal-worl
 import { macPrefsPathOf, readMacPrefs } from '../../src/lib/handsfree/mac/prefs.js';
 import { ensureIdentity, macStoreDir, writeEdgeRecord, writeStoreJson } from '../../src/lib/handsfree/mac/identity.js';
 import { KEEPER_FILE, LeaseKeeper, readKeeperRecord } from '../../src/lib/handsfree/mac/lease-keeper.js';
+import { LINK_TUNNEL_FILE } from '../../src/lib/handsfree/mac/phone-link.js';
 import { EdgeError, type EdgeClient, type LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
 
 const CUSTOM = 'Battery Power:\n lowpowermode         0\nAC Power:\n lowpowermode         1\n';
@@ -126,23 +127,31 @@ describe('start (AC3) and Return (AC10)', () => {
     expect(events).toContain('/usr/bin/sudo -n /usr/bin/pmset -b lowpowermode 1');
     expect(events).toContain('/usr/bin/sudo -n /usr/bin/pmset -c lowpowermode 1');
     const state = readMacState(home)!;
-    expect(state).toMatchObject({ on: true, serverPid: 777, tunnelPid: 4242, priorLpm: { battery: 0, ac: 1 }, sleepDisabledByUs: true, mode: 'quick' });
+    // telefon-handsfree-ayir C1 (Superseded row "start: listener → tunnel → probe…"): the run's
+    // state no longer holds the tunnel; the link's own crash record does.
+    expect(state).toMatchObject({ on: true, serverPid: 777, tunnelPid: null, priorLpm: { battery: 0, ac: 1 }, sleepDisabledByUs: true, mode: 'quick' });
+    expect(JSON.parse(readFileSync(join(macStoreDir(home), LINK_TUNNEL_FILE), 'utf8'))).toEqual({ serverPid: 777, pid: 4242 });
     if (process.platform !== 'win32') expect(statSync(statePathOf(home)).mode & 0o777).toBe(0o600); // Windows has no POSIX mode bits
     expect(s.mintQr()).toMatch(/^https:\/\/quiet-lake-1234\.trycloudflare\.com\/login\?t=[A-Za-z0-9_-]{43}$/);
     await s.stop();
+    // The link went down with the run (no fixed address): its record goes with it.
+    expect(existsSync(join(macStoreDir(home), LINK_TUNNEL_FILE))).toBe(false);
   });
 
-  it('D18: start exposes the narrowing (status + state for reporting), else every registered project; stop clears them', async () => {
+  // telefon-handsfree-ayir D9 (Superseded row "D18: start exposes the narrowing…"): the link exposes
+  // every registered project; a start's narrowing is the run's own (state, push, Telegram).
+  it('D18/D9: the link exposes every registered project; a narrowing is only the run\'s (state, runVaults); stop clears them', async () => {
     let exposed: readonly string[] = [];
     const all = new MacSession(deps({ setExposedVaults: (n) => { exposed = n; }, listProjects: () => ['proj', 'other'] }));
     expect((await all.start({})).exposedVaults).toEqual(['proj', 'other']);
     expect(exposed).toEqual(['proj', 'other']);
     await all.stop();
-    const s = new MacSession(deps({ setExposedVaults: (n) => { exposed = n; } }));
+    const s = new MacSession(deps({ setExposedVaults: (n) => { exposed = n; }, listProjects: () => ['proj', 'other', 'third'] }));
     const st = await s.start({ vaults: ['proj', 'other', 'proj'] });
-    expect(st.exposedVaults).toEqual(['proj', 'other']);
-    expect(exposed).toEqual(['proj', 'other']);
+    expect(st.exposedVaults).toEqual(['proj', 'other', 'third']);
+    expect(exposed).toEqual(['proj', 'other', 'third']);
     expect(readMacState(home)!.exposedVaults).toEqual(['proj', 'other']);
+    expect(s.runVaults()).toEqual(['proj', 'other']);
     await s.stop();
     expect(exposed).toEqual([]);
     expect(s.status().exposedVaults).toEqual([]);
@@ -302,6 +311,25 @@ describe('crash recovery (AC12)', () => {
     const s = new MacSession(deps({ isAlive: (pid) => pid === 5151, commandOf: () => '/usr/bin/vim notes.txt', kill }));
     expect(await s.recoverOnBoot()).toBe(true);
     expect(kill).not.toHaveBeenCalled();
+  });
+
+  it('the link\'s own cloudflared a crash left (link-tunnel.json, no run state) is ended at the next boot, only if ours', async () => {
+    const bin = `${join(home, '.dreamcontext', 'bin', 'cloudflared-2026.10.1')} tunnel --no-autoupdate`;
+    writeStoreJson(home, LINK_TUNNEL_FILE, { serverPid: 99999, pid: 5160 });
+    const kill = vi.fn();
+    await new MacSession(deps({ isAlive: (pid) => pid === 5160, commandOf: () => bin, kill })).recoverOnBoot();
+    expect(kill).toHaveBeenCalledWith(5160, 'SIGTERM');
+    expect(existsSync(join(macStoreDir(home), LINK_TUNNEL_FILE))).toBe(false);
+    // Not our binary: never killed. A live server's record: left alone.
+    writeStoreJson(home, LINK_TUNNEL_FILE, { serverPid: 99999, pid: 5161 });
+    const kill2 = vi.fn();
+    await new MacSession(deps({ isAlive: (pid) => pid === 5161, commandOf: () => '/usr/bin/vim notes.txt', kill: kill2 })).recoverOnBoot();
+    expect(kill2).not.toHaveBeenCalled();
+    writeStoreJson(home, LINK_TUNNEL_FILE, { serverPid: 99999, pid: 5162 });
+    const kill3 = vi.fn();
+    await new MacSession(deps({ isAlive: (pid) => pid === 99999 || pid === 5162, commandOf: () => bin, kill: kill3 })).recoverOnBoot();
+    expect(kill3).not.toHaveBeenCalled();
+    expect(existsSync(join(macStoreDir(home), LINK_TUNNEL_FILE))).toBe(true);
   });
 
   it('leaves a state alone while its server still lives (another app instance)', async () => {
@@ -470,15 +498,17 @@ describe('the thermal governor in the session (AC6, AC7)', () => {
     await first;
   });
 
-  it('the shutdown deadline counts from stop(), not from the release: a slow tunnel stop leaves less time', async () => {
+  // telefon-handsfree-ayir D5 (Superseded row "the shutdown deadline counts from stop()…"): a
+  // shutdown's stop() no longer stops the tunnel (the link's own shutdown follows), so the slow
+  // step ahead of the release is the power restore.
+  it('the shutdown deadline counts from stop(), not from the release: a slow power restore leaves less time', async () => {
     const burners = [10, 11, 12, 13, 14];
-    const slowTunnel: MacSessionDeps['makeSupervisor'] = (_o, e) => {
-      const f = fakeSupervisor()(); const st = f.start;
-      f.start = vi.fn(async () => { const r = await st(); e.onUrl(r.url, false); return r; });
-      f.stop = vi.fn(async () => { await new Promise((r) => setTimeout(r, 600)); });
-      return f;
+    const base = powerRun();
+    const slowRestore: PowerRunner = async (file, args) => {
+      if (args.join(' ') === '-n /usr/bin/pmset -a disablesleep 0') await new Promise((r) => setTimeout(r, 600));
+      return base(file, args);
     };
-    const { s } = await hotSession({ makeSupervisor: slowTunnel }, burners);
+    const { s } = await hotSession({ powerRun: slowRestore }, burners);
     world.onTaskpolicy = async (flag) => { if (flag === '-B') await new Promise((r) => setTimeout(r, 150)); };
     const t = Date.now();
     await s.stop({ shutdown: true });
@@ -829,7 +859,9 @@ describe('an end that could not restore power or sign the phones out says so, an
     writeFileSync(statePathOf(home), JSON.stringify({ on: true, serverPid: 99999, tunnelPid: null, tunnelBin: 'x', startedAt: 'x', priorLpm: { battery: 1, ac: 0 }, sleepDisabledByUs: true, url: null, mode: 'quick' }), { mode: 0o600 });
     const s = new MacSession(deps());
     expect(await s.recoverOnBoot()).toBe(true);
-    expect(notes[0][1]).toBe('dreamcontext closed while Mac mode was on. The tunnel is closed, every phone is signed out and sleep is allowed again.');
+    // telefon-handsfree-ayir D4 (Superseded row "a clean boot recovery still says everything it did"): the
+    // tunnel is the phone link's, not hands-free's, so an end no longer claims it closed.
+    expect(notes[0][1]).toBe('dreamcontext closed while Mac mode was on. Every phone is signed out and sleep is allowed again.');
     expect(existsSync(powerPendingPathOf(home))).toBe(false);
   });
 });

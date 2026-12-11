@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { MAC_PROBE_HEADER, type MacAddressReason, type MacErrorCode, type MacTunnelMode } from './contract.js';
 import { reasonOfEdgeCode, type FallbackReason } from './address.js';
 import { EdgeError } from './edge-client.js';
-import { readEdgeRecord, readIdentity } from './identity.js';
+import { readEdgeRecord, readIdentity, readStoreJson, removeStoreFile, writeStoreJson } from './identity.js';
 import { KEEPER_RETRY_MAX_MS, KEEPER_RETRY_MS, type LeaseKeeper } from './lease-keeper.js';
 import { MacModeError } from './errors.js';
 import * as tunnel from './tunnel.js';
@@ -43,6 +43,31 @@ export const PAIRING_WINDOW_MS = 10 * 60_000;
 export const PHONE_LINK_CHECK_MS = 15_000;
 /** setTimeout's ceiling: a longer device expiry is re-armed when this fires. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** The crash record of the link's own cloudflared (quick or own domain; the lease's is keeper.json). */
+export const LINK_TUNNEL_FILE = 'link-tunnel.json';
+export interface LinkTunnelRecord { serverPid: number; pid: number }
+
+/**
+ * Boot: end the cloudflared a dead server's link left running (the watchdog's backstop), only
+ * while it is still OUR pinned binary and not one another recovery already ended. A record of a
+ * server that still runs is left alone. Returns the pid it ended, or null.
+ */
+export function recoverLinkTunnel(home: string, o: {
+  serverPid: number; isAlive: (pid: number) => boolean; commandOf: (pid: number) => string;
+  kill: (pid: number, sig: NodeJS.Signals) => void; skip?: readonly number[];
+}): number | null {
+  const r = readStoreJson<Partial<LinkTunnelRecord>>(home, LINK_TUNNEL_FILE);
+  if (!r || !Number.isInteger(r.pid) || !Number.isInteger(r.serverPid)) { try { removeStoreFile(home, LINK_TUNNEL_FILE); } catch { /* absent */ } return null; }
+  const rec = r as LinkTunnelRecord;
+  if (rec.serverPid !== o.serverPid && o.isAlive(rec.serverPid)) return null;
+  let ended: number | null = null;
+  if (!(o.skip ?? []).includes(rec.pid) && o.isAlive(rec.pid) && tunnel.isOurCloudflared(o.commandOf(rec.pid), home)) {
+    try { o.kill(rec.pid, 'SIGTERM'); ended = rec.pid; } catch { /* gone */ }
+  }
+  try { removeStoreFile(home, LINK_TUNNEL_FILE); } catch { /* absent */ }
+  return ended;
+}
 
 /** Fallback reasons a later try cannot change while this dreamcontext runs: no retry. */
 const NO_RETRY: readonly FallbackReason[] = ['banned', 'client_too_old'];
@@ -102,7 +127,11 @@ export class PhoneLink {
   private mode: MacTunnelMode | null = null;
   private transport: Transport | null = null;
   private reason: FallbackReason | null = null;
-  private sup: LinkSupervisor | null = null;
+  private _sup: LinkSupervisor | null = null;
+  /** The link's own cloudflared (quick or own domain). Every change is written to
+   *  {@link LINK_TUNNEL_FILE}, so a crash's orphan is ended at the next boot ({@link recoverLinkTunnel}). */
+  private get sup(): LinkSupervisor | null { return this._sup; }
+  private set sup(s: LinkSupervisor | null) { this._sup = s; this.recordPid(); }
   /** The keeper's `handsfree` reason is ours (wanted, not dropped), live or not. */
   private kHeld = false;
   /** A bring-up is asking the keeper: its own `up` events are the attempt's, not a recovery. */
@@ -379,6 +408,7 @@ export class PhoneLink {
     sup = make({ bin, macDir: this.macDir, phonePort: this.port!, fixed, lease: null, serverPid: this.d.serverPid ?? process.pid }, {
       onUrl: (url, restarted) => {
         if (!current || this.sup !== sup || !restarted) return;
+        this.recordPid();
         this.url = url;
         this.d.setPublicOrigin(new URL(url).origin);
         this.emit('url', { url, restarted: true });
@@ -513,6 +543,15 @@ export class PhoneLink {
     const sup = this.sup;
     if (sup && sup.running !== false) return;
     this.lost(`the ${this.mode} tunnel is gone (${sup ? 'stopped' : 'no supervisor'})`);
+  }
+
+  /** The crash record of the link's own cloudflared: its pid, or no file. Best-effort. */
+  private recordPid(): void {
+    const pid = this._sup?.pid ?? null;
+    try {
+      if (pid) writeStoreJson(this.home, LINK_TUNNEL_FILE, { serverPid: this.d.serverPid ?? process.pid, pid } satisfies LinkTunnelRecord);
+      else removeStoreFile(this.home, LINK_TUNNEL_FILE);
+    } catch (e) { console.warn(`[phone-link] the tunnel's crash record was not written (${(e as Error)?.message ?? String(e)})`); }
   }
 
   private async stopSupervisor(): Promise<void> {

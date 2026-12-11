@@ -26,7 +26,7 @@ import { deleteEdgeRecord, deleteIdentity, EDGE_FILE, ensureIdentity, IDENTITY_F
 import { removeLeaseFiles } from './lease.js';
 import { KEEPER_PROBE_BUDGET_MS, LeaseKeeper } from './lease-keeper.js';
 import { MacModeError } from './errors.js';
-import { PhoneLink } from './phone-link.js';
+import { PhoneLink, recoverLinkTunnel } from './phone-link.js';
 import * as power from './power.js';
 import { readMacPrefs, writeMacPrefs } from './prefs.js';
 import { StandbySocket, type StandbyOptions } from './standby.js';
@@ -1115,8 +1115,17 @@ export class MacSession {
     const intent = marker ?? crashIntent;
     clearResume(this.home);
     const repaired = s ? await this.repairCrash(s) : null;
-    // The keeper's crash record first (memoized), then the link from `paired`.
-    try { await this.leaseKeeper().recoverOnBoot(); } catch { /* its own log */ }
+    // The keeper's crash record first (memoized), the link's own cloudflared a dead server left
+    // (quick or own domain, link-tunnel.json), then the link from `paired`.
+    let keeperKilled: number[] = [];
+    try { keeperKilled = (await this.leaseKeeper().recoverOnBoot()).killedPids; } catch { /* its own log */ }
+    try {
+      recoverLinkTunnel(this.home, {
+        serverPid: this.d.serverPid ?? process.pid, isAlive: this.d.isAlive ?? defaultAlive,
+        commandOf: this.d.commandOf ?? defaultCommandOf, kill: this.d.kill ?? ((p, sig) => process.kill(p, sig)),
+        skip: [...keeperKilled, ...(s?.tunnelPid ? [s.tunnelPid] : [])],
+      });
+    } catch (e) { console.warn(`[handsfree-mac] ending the phone link's old tunnel failed (${(e as Error)?.message ?? String(e)})`); }
     await this.link.sync();
     if (intent && !openedOnMac(intent.openedBy)) {
       // D13: resume existed to keep a phone-opened run's link; the link carries itself now.

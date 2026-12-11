@@ -54,7 +54,9 @@ describe('the disc and its sheet', () => {
 
   it('the sheet holds the drawer foot\'s parts: state, Theme, Notifications, Install, Send log, the voice line', () => {
     const src = readFileSync(join(__dirname, '../../dashboard/src/components/phone/PhoneMacDisc.tsx'), 'utf8');
-    for (const part of ['<InstallApp />', '<PhoneLogSend />', '<PushRow />', 'pg-theme-${k}', "t('phone.disc.voice')", 'phoneChipView(link.state)']) expect(src).toContain(part);
+    // telefon-handsfree-ayir D11 (Superseded row "the sheet holds the drawer foot's parts"): the push row
+    // takes the hands-free state (its note says notifications come only while hands-free is on).
+    for (const part of ['<InstallApp />', '<PhoneLogSend />', '<PushRow handsfreeOff={hfOff} />', 'pg-theme-${k}', "t('phone.disc.voice')", 'phoneChipView(link.state)']) expect(src).toContain(part);
   });
 });
 
