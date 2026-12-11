@@ -40,7 +40,7 @@ import { isQuestOnlyCommand, stepStretches, type StretchProbe } from './chat/too
 import { chatLineage, deriveChatQuest, questTaskSlug, partyBatches, type Party } from './chat/questModel';
 import { ChatQuestBar } from './chat/ChatQuestBar';
 import { ItemView } from './chat/TranscriptItem';
-import { feedGroups, feedMarks, feedRunWorking, feedShift, firstKnownTs, inlinePlacement, itemTimeMs, liveDividerShown, splitFeedAt, type ChatFeed, type FeedGroup, type FeedItem } from './chat/chatFeed';
+import { feedGroups, feedMarks, feedRunWorking, feedShift, firstKnownTs, inlinePlacement, itemTimeMs, liveDividerShown, resumeBreakShown, splitFeedAt, type ChatFeed, type FeedGroup, type FeedItem } from './chat/chatFeed';
 import { SurveyCard } from './chat/SurveyCard';
 import { AppChatContext } from './chat/appChatContext';
 import { PermissionCard } from './chat/PermissionCard';
@@ -3039,6 +3039,9 @@ export function ChatPane({
       }
     }
   };
+  // "earlier conversation ↑ · resumed" only where he came back after a real break (resumeBreakShown):
+  // never where a reconnect, reopen or handoff happened to split the transcript from the live tail.
+  const resumeDivider = showsHistory && (!feed || interleave) && !quietResume && resumeBreakShown(viewHistory, viewItems);
   // An interleaved feed's runs inside the conversation: each before the first row that came after
   // it, a run in flight (and anything newer than the last row) after the last row.
   const inlineAt = new Map<RunSegment<ChatItem>, FeedGroup[]>();
@@ -3062,7 +3065,7 @@ export function ChatPane({
   };
   const stretches = stepStretches([
     ...historySegments.flatMap((seg) => [...inlineProbesOf(inlineAt.get(seg)), ...stripProbes(seg), ...probesOf(seg), ...questionProbes(seg)]),
-    { key: 'history-divider', step: false, invisible: !showsHistory || (!!feed && !interleave), actor: 'lead', running: false },
+    { key: 'history-divider', step: false, invisible: !resumeDivider, actor: 'lead', running: false },
     ...liveSegments.flatMap((seg, i) => [...noticeProbes(i), ...inlineProbesOf(inlineAt.get(seg)), ...stripProbes(seg), ...probesOf(seg), ...questionProbes(seg)]),
     ...noticeProbes(liveSegments.length),
     ...inlineProbesOf(inlineTail),
@@ -3636,7 +3639,7 @@ export function ChatPane({
                 {/* The kept copy is on screen and the Mac has not answered: said in one line, the
                     read is tried again on its own (chatSession seedHistory). */}
                 {conv.historyKept && <div className="chat-feed-note" role="status" data-history-kept>{t('chat.history.kept')}</div>}
-                {(!feed || interleave) && !quietResume && <div className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>}
+                {resumeDivider && <div className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>}
               </>
             )}
             {liveNodes}
