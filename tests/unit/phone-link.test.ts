@@ -354,6 +354,77 @@ describe('one transport retry (D3, criterion 9)', () => {
     expect(l.status()).toMatchObject({ phase: 'up', mode: 'lease', url: BASE });
   });
 
+  // Moved from mac-session.test.ts (its lease-retry group, Superseded row D3): the same
+  // expectations, now on the link's reasons.
+  it('a run on the quick fallback wins its permanent address back by itself, with a growing wait; the quick tunnel stops', async () => {
+    vi.useFakeTimers();
+    lease();
+    store.kept.clear();
+    keeper.fail = new EdgeError('cf_error', 502, 'x');
+    const l = link();
+    await l.want('run');
+    expect(l.status()).toMatchObject({ mode: 'quick', reason: 'edge_error' });
+    keeper.fail = new EdgeError('edge_full', 503, 'x');
+    await vi.advanceTimersByTimeAsync(KEEPER_RETRY_MS + 10);
+    await l.settleRetry();
+    expect(l.status().mode).toBe('quick');
+    keeper.fail = null;
+    await vi.advanceTimersByTimeAsync(KEEPER_RETRY_MS * 2 + 10);
+    await l.settleRetry();
+    expect(l.status()).toMatchObject({ phase: 'up', mode: 'lease', url: BASE, reason: null });
+    expect(keeper.wants).toBe(3);
+    expect(events).toContain('sup:stop:quick');
+    expect(events).toContain('notify:Hands-free: permanent address back');
+  });
+
+  it('a banned address or a too-old client is never retried', async () => {
+    vi.useFakeTimers();
+    for (const e of [new EdgeError('banned', 403, 'x'), new EdgeError('client_too_old', 426, 'x')]) {
+      lease();
+      store.kept.clear();
+      keeper = new FakeKeeper();
+      keeper.fail = e;
+      const l = link();
+      await l.want('run');
+      await vi.advanceTimersByTimeAsync(KEEPER_RETRY_MAX_MS * 3);
+      await l.settleRetry();
+      expect(keeper.wants).toBe(1);
+      expect(l.status().mode).toBe('quick');
+      await l.drop('run');
+    }
+  });
+
+  it('the last reason dropped before the next try: nothing is tried any more; a try in flight lets its lease go again', async () => {
+    vi.useFakeTimers();
+    lease();
+    store.kept.clear();
+    keeper.fail = new EdgeError('cf_error', 502, 'x');
+    const l = link();
+    await l.want('run');
+    await l.drop('run');
+    await vi.advanceTimersByTimeAsync(KEEPER_RETRY_MAX_MS * 2);
+    await l.settleRetry();
+    expect(keeper.wants).toBe(1);
+    expect(l.status().phase).toBe('off');
+    // In flight: the want resolves after the drop was asked; the queue lets it go again.
+    keeper.fail = null;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const slow = link({ probe: async () => true });
+    keeper.want.mockImplementationOnce(async () => { keeper.wants++; keeper.fail = new EdgeError('cf_error', 502, 'x'); throw keeper.fail; });
+    await slow.want('run');
+    keeper.fail = null;
+    keeper.want.mockImplementationOnce(async () => { keeper.wants++; await gate; keeper.held = true; return BASE; });
+    await vi.advanceTimersByTimeAsync(KEEPER_RETRY_MS + 10);
+    const dropped = slow.drop('run');
+    release();
+    await dropped;
+    await slow.settleRetry();
+    await slow.settle();
+    expect(slow.status().phase).toBe('off');
+    expect(keeper.held).toBe(false);
+  });
+
   it('a wake while retrying tries now (D6): retryNow does not wait for the timer', async () => {
     vi.useFakeTimers();
     lease();

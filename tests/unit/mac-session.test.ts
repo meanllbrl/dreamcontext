@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MacSession, MacModeError, powerPendingPathOf, readMacState, statePathOf, type MacSessionDeps } from '../../src/lib/handsfree/mac/session.js';
+import { MacSession, MacModeError, powerPendingPathOf, readMacState, resumePathOf, statePathOf, type MacSessionDeps } from '../../src/lib/handsfree/mac/session.js';
 import { HandsfreeAuth, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, sha256Hex } from '../../src/server/handsfree-auth.js';
 import type { PowerRunner } from '../../src/lib/handsfree/mac/power.js';
 import { MAC_LOGIN_TOKEN_PARAM } from '../../src/lib/handsfree/mac/contract.js';
@@ -206,41 +206,76 @@ describe('start (AC3) and Return (AC10)', () => {
     await s.stop();
   });
 
-  it('Return lands the phone\'s tabs of the exposed projects AFTER the devices are signed out, before the tunnel stops', async () => {
-    const landed: Array<[readonly string[], number]> = [];
+  // telefon-handsfree-ayir D5 (Superseded rows "Return lands the phone's tabs…" and "quitting the
+  // app with Mac mode on lands them…"): Return COPIES the tabs while a phone stays paired and the
+  // tunnel stays; the move form runs only when the link goes down with the run (no fixed address).
+  it('Return with a kept phone on the permanent address COPIES its tabs; the phone keeps its socket and the tunnel stays', async () => {
+    ensureIdentity(home);
+    writeEdgeRecord(home, 'abcdefghij', 'abcdefghij.dreamcontext.app');
+    const kept = auth.store.createDevice('iPhone', { kept: true });
+    const session = auth.store.createDevice('Tablet');
+    const landed: Array<[readonly string[], number, boolean]> = [];
+    const keeper = { want: vi.fn(async () => 'https://abcdefghij.dreamcontext.app'), drop: vi.fn(async () => {}), on: () => () => {}, recoverOnBoot: async () => ({ killedPids: [] }), setStandby: async () => {} };
+    const s = new MacSession(deps({
+      keeper: keeper as never,
+      listProjects: () => ['proj', 'other'],
+      landPhoneTabs: async (vaults, o) => { landed.push([vaults, o.waitMs, o.copy === true]); events.push('land'); return 2; },
+    }));
+    await s.recoverOnBoot();
+    expect(s.status().phone).toMatchObject({ phase: 'up', mode: 'lease' });
+    await s.start({ vaults: ['proj'] });
+    events = [];
+    await s.stop();
+    expect(landed).toEqual([[['proj', 'other'], 2_000, true]]);
+    expect(events).not.toContain('release');
+    expect(events).not.toContain('listener:stop');
+    expect(keeper.drop).not.toHaveBeenCalled();
+    expect(auth.store.isValidDevice(kept)).toBe(true);
+    expect(auth.store.isValidDevice(session)).toBe(false);
+    expect(s.status()).toMatchObject({ phase: 'off', phone: { phase: 'up' } });
+    expect(events).toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
+  });
+
+  it('Return on a Mac with no fixed address: the link goes with the run, its tabs MOVE after the listener stopped', async () => {
+    const landed: Array<[readonly string[], boolean]> = [];
     let validAtLanding: boolean | null = null;
     let id = '';
     const s = new MacSession(deps({
-      landPhoneTabs: async (vaults, o) => { validAtLanding = auth.store.isValidDevice(id); landed.push([vaults, o.waitMs]); events.push('land'); return 2; },
+      listProjects: () => ['proj', 'other'],
+      landPhoneTabs: async (vaults, o) => { validAtLanding = auth.store.isValidDevice(id); landed.push([vaults, o.copy === true]); events.push('land'); return 2; },
     }));
-    await s.start({ vaults: ['proj', 'other'] });
+    await s.start({ vaults: ['proj'] });
     id = auth.store.createDevice('iPhone');
     events = [];
     await s.stop();
-    expect(landed).toEqual([[['proj', 'other'], 2_000]]);
+    expect(landed).toEqual([[['proj', 'other'], false]]);
     expect(validAtLanding).toBe(false);
-    expect(events.indexOf('release')).toBeLessThan(events.indexOf('land'));
-    expect(events.indexOf('land')).toBeLessThan(events.indexOf('tunnel:stop'));
+    expect(events.indexOf('release')).toBe(0);
+    expect(events.indexOf('tunnel:stop')).toBeLessThan(events.indexOf('land'));
   });
 
-  it('quitting the app with Mac mode on lands them on a short lock wait; a landing that throws never blocks the Return', async () => {
+  it('quitting the app with Mac mode on lands and releases nothing; a landing never blocks the end', async () => {
     const waits: number[] = [];
     const s = new MacSession(deps({ landPhoneTabs: async (_v, o) => { waits.push(o.waitMs); throw new Error('the desktop roster is locked'); } }));
     await s.start({ vaults: ['proj'] });
+    events = [];
     await s.stop({ shutdown: true });
-    expect(waits).toEqual([200]);
+    expect(waits).toEqual([]);
+    expect(events).not.toContain('release');
     expect(s.status().phase).toBe('off');
     expect(existsSync(statePathOf(home))).toBe(false);
   });
 });
 
 describe('crash recovery (AC12)', () => {
-  it('boot recovery lands a crashed run\'s phone tabs for the projects it had exposed', async () => {
+  // telefon-handsfree-ayir D5 (Superseded row "boot recovery lands a crashed run's phone tabs…"):
+  // crash repair lands nothing for kept devices; the phone reconnects to its own chats at this boot.
+  it('boot recovery of a crashed run lands no phone tabs', async () => {
     writeFileSync(statePathOf(home), JSON.stringify({ on: true, serverPid: 99999, tunnelPid: null, tunnelBin: null, startedAt: 'x', priorLpm: null, sleepDisabledByUs: false, url: null, mode: 'quick', exposedVaults: ['proj'] }), { mode: 0o600 });
     const landed: Array<readonly string[]> = [];
     const s = new MacSession(deps({ landPhoneTabs: async (vaults) => { landed.push(vaults); return 1; } }));
     expect(await s.recoverOnBoot()).toBe(true);
-    expect(landed).toEqual([['proj']]);
+    expect(landed).toEqual([]);
   });
 
   function plantState(tunnelPid: number) {
@@ -276,33 +311,58 @@ describe('crash recovery (AC12)', () => {
     expect(existsSync(statePathOf(home))).toBe(true);
   });
 
-  it('the phone link comes back by itself after an app restart (quit or crash) while a kept phone is paired; a Return keeps it off', async () => {
+  // telefon-handsfree-ayir D5/D13 (Superseded row "the phone link comes back by itself after an app
+  // restart … a Return keeps it off"): the link comes back from `paired`, not from a resumed run;
+  // a run the owner opened on the Mac still resumes; a Return leaves the link on.
+  it('the phone link comes back from paired after an app restart; the owner\'s own run resumes; a Return leaves the link on', async () => {
     auth.store.setPassphrase(await hashPassphrase('a b c d e f'));
     const phone = auth.store.createDevice('iPhone', { kept: true });
+    ensureIdentity(home);
+    writeEdgeRecord(home, 'abcdefghij', 'abcdefghij.dreamcontext.app');
+    const keeper = { want: vi.fn(async () => 'https://abcdefghij.dreamcontext.app'), drop: vi.fn(async () => {}), on: () => () => {}, recoverOnBoot: async () => ({ killedPids: [] }), setStandby: async () => {} };
     const projects = () => ['proj', 'other'];
-    // A quit (the SIGTERM path): the next boot starts the same run again, no "ended" notice.
-    const first = new MacSession(deps({ listProjects: projects }));
+    const mk = () => new MacSession(deps({ keeper: keeper as never, listProjects: projects }));
+    // A quit (the SIGTERM path): the next boot brings the link up and starts the owner's run again.
+    const first = mk();
+    await first.recoverOnBoot();
     await first.start({ vaults: ['proj', 'gone'] });
     await first.stop({ shutdown: true });
     expect(first.status().phase).toBe('off');
-    const second = new MacSession(deps({ listProjects: projects }));
+    const second = mk();
     expect(await second.recoverOnBoot()).toBe(true);
-    expect(second.status()).toMatchObject({ phase: 'on', exposedVaults: ['proj'] });
+    expect(second.status()).toMatchObject({ phase: 'on', phone: { phase: 'up', mode: 'lease' } });
     expect(auth.store.isValidDevice(phone)).toBe(true);
     expect(notes).toEqual([]);
+    // The owner's Return: the run ends, the link stays, and the next boot brings only the link.
     await second.stop();
-    // A crash (state left on by a dead server): repaired, then started again.
-    plantState(0);
-    writeFileSync(statePathOf(home), JSON.stringify({ ...readMacState(home)!, exposedVaults: ['other'] }), { mode: 0o600 });
-    const third = new MacSession(deps({ listProjects: projects }));
-    expect(await third.recoverOnBoot()).toBe(true);
-    expect(third.status()).toMatchObject({ phase: 'on', exposedVaults: ['other'] });
-    expect(notes).toEqual([]);
-    // The owner's Return: the next boot leaves it off.
-    await third.stop();
-    const fourth = new MacSession(deps({ listProjects: projects }));
-    await fourth.recoverOnBoot();
-    expect(fourth.status().phase).toBe('off');
+    expect(second.status()).toMatchObject({ phase: 'off', phone: { phase: 'up' } });
+    const third = mk();
+    await third.recoverOnBoot();
+    expect(third.status()).toMatchObject({ phase: 'off', phone: { phase: 'up' } });
+    expect(events.filter((e) => e.endsWith('disablesleep 1') && !e.includes(' -l ')).length).toBe(2);
+  });
+
+  it('D13: a legacy resume.json (no openedBy) or a crashed phone-opened run is not resumed; one notice; power never armed (criterion 15)', async () => {
+    auth.store.setPassphrase(await hashPassphrase('a b c d e f'));
+    auth.store.createDevice('iPhone', { kept: true });
+    ensureIdentity(home);
+    writeEdgeRecord(home, 'abcdefghij', 'abcdefghij.dreamcontext.app');
+    const keeper = { want: vi.fn(async () => 'https://abcdefghij.dreamcontext.app'), drop: vi.fn(async () => {}), on: () => () => {}, recoverOnBoot: async () => ({ killedPids: [] }), setStandby: async () => {} };
+    mkdirSync(join(home, '.dreamcontext', 'handsfree-mac'), { recursive: true });
+    writeFileSync(resumePathOf(home), JSON.stringify({ exposedVaults: ['proj'] }), { mode: 0o600 });
+    const a = new MacSession(deps({ keeper: keeper as never, listProjects: () => ['proj'] }));
+    expect(await a.recoverOnBoot()).toBe(true);
+    expect(a.status()).toMatchObject({ phase: 'off', phone: { phase: 'up' } });
+    expect(notes.map((n) => n[0])).toEqual(['Eller serbest yeniden açılmadı']);
+    expect(events.some((e) => e.endsWith('disablesleep 1') && !e.includes(' -l '))).toBe(false);
+    // A crash state of a phone-opened run: repaired (power restored), never resumed.
+    notes = [];
+    writeFileSync(statePathOf(home), JSON.stringify({ on: true, serverPid: 99999, tunnelPid: null, tunnelBin: null, startedAt: 'x', priorLpm: { battery: 1, ac: 0 }, sleepDisabledByUs: true, url: null, mode: 'lease', exposedVaults: ['proj'], openedBy: 'phone' }), { mode: 0o600 });
+    const b = new MacSession(deps({ keeper: keeper as never, listProjects: () => ['proj'] }));
+    expect(await b.recoverOnBoot()).toBe(true);
+    expect(b.status().phase).toBe('off');
+    expect(events).toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
+    expect(events.some((e) => e.endsWith('disablesleep 1') && !e.includes(' -l '))).toBe(false);
   });
 
   it('a Return the app dies in the middle of never comes back at the next boot', async () => {
@@ -598,93 +658,43 @@ describe('fixed address: an existing DNS record is never replaced unasked', () =
   });
 });
 
-describe('the tunnel gives up: Mac mode ends instead of staying armed', () => {
+// telefon-handsfree-ayir D3 (Superseded rows "ends it the way Return does…" and the rest of this
+// group, the upgrade one deleted with D7): a run no longer depends on the phone. A supervisor
+// give-up or a stopped tunnel arms the LINK's retry; the run, its power and its phones stay.
+describe('the tunnel gives up: the run stays on and the phone link retries (D3)', () => {
   beforeEach(async () => { auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
 
   type Events = Parameters<NonNullable<MacSessionDeps['makeSupervisor']>>[1];
-  const capturing = (sink: { ev: Events | null }) => (_o: unknown, e: Events) => {
-    sink.ev = e;
+  const capturing = (sink: { ev: Events[] }) => (_o: unknown, e: Events) => {
+    sink.ev.push(e);
     const f = fakeSupervisor()();
     const st = f.start;
     f.start = vi.fn(async () => { const r = await st(); e.onUrl(r.url, false); return r; });
     return f;
   };
 
-  it('ends it the way Return does: phones signed out, power restored, governor gone, state cleared, and the notice says so', async () => {
-    const sink: { ev: Events | null } = { ev: null };
-    const s = new MacSession(deps({ makeSupervisor: capturing(sink) as never }));
+  it('a give-up leaves hands-free on (power armed, phones signed in), says so once, and the link comes back after its retry', async () => {
+    const sink: { ev: Events[] } = { ev: [] };
+    const s = new MacSession(deps({ makeSupervisor: capturing(sink) as never, leaseRetryMs: 20 }));
     await s.start({ vaults: ['proj'] });
     const id = auth.store.createDevice('iPhone');
     events = [];
-    sink.ev!.onGiveUp('restart_budget');
-    await vi.waitFor(() => expect(notes.some(([t]) => /Hands-free ended/.test(t))).toBe(true));
-    expect(s.status().phase).toBe('off');
-    expect(s.status().lastError).toBe('mac_tunnel_failed');
-    expect(auth.store.isValidDevice(id)).toBe(false);
-    expect(events).toEqual(expect.arrayContaining(['release', 'tunnel:stop', 'listener:stop', '/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0']));
-    expect(s.status().thermal).toEqual({ state: null, slowed: 0 });
-    expect(existsSync(statePathOf(home))).toBe(false);
-    const [, body] = notes.find(([t]) => /Hands-free ended/.test(t))!;
-    expect(body).toBe('Your phone could not reach this Mac any more, so Mac mode ended. The tunnel is closed, every phone is signed out and sleep is allowed again.');
-  });
-
-  it('a run left on with its own tunnel stopped (no exit seen) ends as a give-up instead of showing a dead address (7 Dec)', async () => {
-    let running = true;
-    const s = new MacSession(deps({
-      makeSupervisor: (_o, e) => {
-        const f = fakeSupervisor()();
-        const st = f.start;
-        f.start = vi.fn(async () => { const r = await st(); e.onUrl(r.url, false); return r; });
-        return Object.defineProperty(f, 'running', { get: () => running });
-      },
-    }));
-    await s.start({ vaults: ['proj'] });
-    // Up, or a restart in flight: left alone.
-    s.checkTunnel();
+    sink.ev[0].onGiveUp('restart_budget');
+    expect(s.status()).toMatchObject({ phase: 'on', phone: { phase: 'retrying' } });
+    expect(auth.store.isValidDevice(id)).toBe(true);
+    expect(events).not.toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
+    expect(notes.map((n) => n[0])).toEqual(['Telefon bağlantısı koptu']);
+    await vi.waitFor(() => expect(s.status().phone?.phase).toBe('up'), { timeout: 2000 });
+    expect(sink.ev).toHaveLength(2);
     expect(s.status().phase).toBe('on');
-    running = false;
-    s.checkTunnel();
-    await vi.waitFor(() => expect(notes.some(([t]) => /tunnel stopped/.test(t))).toBe(true));
-    expect(s.status().phase).toBe('off');
-    expect(s.status().url).toBeNull();
-    expect(existsSync(statePathOf(home))).toBe(false);
-  });
-
-  it('an upgraded run whose tunnel gives up falls back ONCE: the check firing during the fallback changes nothing (r3)', async () => {
-    const VIA = { scope: 'ba9e7119eaab8c22', target: 'super' } as const;
-    const sink: { ev: Events | null } = { ev: null };
-    let releaseLand: (() => void) | null = null;
-    const s = new MacSession(deps({
-      listProjects: () => ['proj'],
-      makeSupervisor: (_o, e) => {
-        sink.ev = e;
-        const f = fakeSupervisor()();
-        const st = f.start;
-        f.start = vi.fn(async () => { const r = await st(); e.onUrl(r.url, false); return r; });
-        // A supervisor that gave up: not stopped, no tunnel.
-        return Object.defineProperty(f, 'running', { get: () => false });
-      },
-      // Only the fallback's landing waits (the stop at the end lands at once).
-      landPhoneTabs: () => (releaseLand ? Promise.resolve() : new Promise<void>((r) => { releaseLand = r; })),
-    }));
-    await s.startPowerOnly({ ...VIA } as never);
-    expect(await s.upgrade({ openedBy: 'phone' })).toBe('starting');
-    sink.ev!.onGiveUp('restart_budget');
-    // The fallback waits on the phone tabs: the check fires in that window.
-    s.checkTunnel();
-    releaseLand!();
-    await vi.waitFor(() => expect(s.channel).toBe('telegram'));
-    await new Promise((r) => setTimeout(r, 10));
-    expect(notes.filter(([t]) => /phone link closed/.test(t))).toHaveLength(1);
-    expect(s.startedVia).toEqual({ scope: VIA.scope, target: VIA.target });
-    expect(readMacState(home)?.startedVia).toEqual({ scope: VIA.scope, target: VIA.target });
     await s.stop();
   });
 
-  it('the tunnel check arms with the run and ends with it', async () => {
+  it('a run whose own tunnel stopped (no exit seen) is retried by the link\'s check, never ended', async () => {
     let running = true;
     const s = new MacSession(deps({
       tunnelCheckMs: 5,
+      leaseRetryMs: 60_000,
       makeSupervisor: (_o, e) => {
         const f = fakeSupervisor()();
         const st = f.start;
@@ -694,52 +704,11 @@ describe('the tunnel gives up: Mac mode ends instead of staying armed', () => {
     }));
     await s.start({ vaults: ['proj'] });
     running = false;
-    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
-    expect(notes.filter(([t]) => /tunnel stopped/.test(t))).toHaveLength(1);
-  });
-
-  it('a give-up while start is still arming power ends Mac mode as soon as it is on', async () => {
-    const sink: { ev: Events | null } = { ev: null };
-    const base = powerRun();
-    const s = new MacSession(deps({
-      makeSupervisor: capturing(sink) as never,
-      powerRun: async (file, args) => {
-        const r = await base(file, args);
-        if (args.join(' ') === '-n /usr/bin/pmset -a disablesleep 1') sink.ev!.onGiveUp('restart_budget');
-        return r;
-      },
-    }));
-    await s.start({ vaults: ['proj'] });
-    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
-    expect(events).toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
-    expect(existsSync(statePathOf(home))).toBe(false);
-  });
-
-  it('an end that throws part way is caught, logged and said: never an unhandled rejection that would kill the server', async () => {
-    const unhandled: unknown[] = [];
-    const onUnhandled = (r: unknown) => { unhandled.push(r); };
-    process.on('unhandledRejection', onUnhandled);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const sink: { ev: Events | null } = { ev: null };
-      const s = new MacSession(deps({
-        makeSupervisor: capturing(sink) as never,
-        // Teardown clears the probe nonce: a registry that throws there rejects stop().
-        setProbeNonce: (n) => { if (n === null) throw new Error('probe registry gone'); },
-      }));
-      await s.start({ vaults: ['proj'] });
-      sink.ev!.onGiveUp('restart_budget');
-      await vi.waitFor(() => expect(notes.length + unhandled.length).toBeGreaterThan(0));
-      // Past the tick in which Node reports an unhandled rejection.
-      await new Promise((r) => setTimeout(r, 50));
-      expect(unhandled).toEqual([]);
-      expect(notes).toEqual([['Hands-free: Mac mode did not fully end', expect.stringMatching(/may still be kept awake\. Press Return in Hands-free on this Mac, or quit and reopen dreamcontext/)]]);
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/\[handsfree-mac\] the tunnel gave up and ending Mac mode failed: probe registry gone/));
-      expect(s.status().lastError).toBe('mac_tunnel_failed');
-    } finally {
-      process.off('unhandledRejection', onUnhandled);
-      warn.mockRestore();
-    }
+    await vi.waitFor(() => expect(s.status().phone?.phase).toBe('retrying'));
+    expect(s.status().phase).toBe('on');
+    expect(existsSync(statePathOf(home))).toBe(true);
+    await s.stop();
+    expect(s.status()).toMatchObject({ phase: 'off', phone: { phase: 'off' } });
   });
 });
 
@@ -975,70 +944,52 @@ describe('AC27: writing on the Mac closes no run (C7, 7 Dec)', () => {
     expect(route).not.toMatch(/onOwnerAtMac/);
   });
 
-  it('a pairing whose phone signed in becomes the owner\'s own run', async () => {
-    const s = new MacSession(deps());
-    const ends: string[] = [];
-    s.onEvent((e) => { if (e.type === 'ended') ends.push(e.reason); });
-    await s.start({ openedBy: 'pairing' });
-    const token = new URL(s.mintQr({ ownerMinted: true })).searchParams.get(MAC_LOGIN_TOKEN_PARAM)!;
+  // telefon-handsfree-ayir D10 (Superseded rows "a pairing whose phone signed in becomes the
+  // owner's own run" and "a sign-in never touches a phone-opened run"): pairing opens no run and
+  // no wake opens one; a sign-in closes the pairing window once the kept phone holds the link.
+  it('pairing opens no run and arms no power; the kept phone\'s sign-in closes the pairing window, the link stays on paired', async () => {
+    ensureIdentity(home);
+    writeEdgeRecord(home, 'abcdefghij', 'abcdefghij.dreamcontext.app');
+    const keeper = { want: vi.fn(async () => 'https://abcdefghij.dreamcontext.app'), drop: vi.fn(async () => {}), on: () => () => {}, recoverOnBoot: async () => ({ killedPids: [] }), setStandby: async () => {} };
+    const s = new MacSession(deps({ keeper: keeper as never, sudoersInstalled: () => false, installSudoers: vi.fn(async () => 'ok' as const) }));
+    const out = await s.pair();
+    expect(out.url).toMatch(/^https:\/\/abcdefghij\.dreamcontext\.app\/login\?t=/);
+    expect(out.passphrase).toBeNull();
+    expect(s.status()).toMatchObject({ phase: 'off', phone: { phase: 'up', mode: 'lease' } });
+    expect(events.some((e) => e.includes('pmset') && !e.includes(' -g '))).toBe(false);
+    const token = new URL(out.url).searchParams.get(MAC_LOGIN_TOKEN_PARAM)!;
     expect(auth.loginWithToken(token, 'phone', 'iPhone').ok).toBe(true);
     s.phoneSignedIn();
-    expect(s.status()).toMatchObject({ phase: 'on', openedBy: 'mac' });
-    expect(readMacState(home)?.openedBy).toBe('mac');
-    expect(ends).toEqual([]);
-    await s.stop();
-  });
-
-  it('a sign-in never touches a phone-opened run', async () => {
-    const s = new MacSession(deps());
-    await s.start({ openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } });
-    s.phoneSignedIn();
-    expect(s.status().openedBy).toBe('phone');
-    await s.stop();
+    await s.phoneLink().settle();
+    expect(s.phoneLink().has('pairing')).toBe(false);
+    expect(s.phoneLink().has('paired')).toBe(true);
+    expect(s.status()).toMatchObject({ phase: 'off', phone: { phase: 'up' } });
+    // A second "Telefon ekle" never re-mints the passphrase: the first phone stays signed in (criterion 7).
+    const again = await s.pair();
+    expect(again.passphrase).toBeNull();
+    expect(auth.store.listDevices().filter((d) => d.kept)).toHaveLength(1);
   });
 });
 
-describe('the in-place upgrade of a power-only run (D19)', () => {
+// telefon-handsfree-ayir D7 (Superseded row "an upgraded run…", "a failed upgrade…", "only a
+// power-only run upgrades…": deleted): the phone works beside a Telegram power-only run.
+describe('a Telegram power-only run beside the phone link (D7, criterion 6)', () => {
   const VIA = { scope: 'ba9e7119eaab8c22', target: 'super' } as const;
   beforeEach(async () => { auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
 
-  it('a Telegram power-only run becomes a full phone run without stopping; `auto` is dropped so Telegram never ends it', async () => {
+  it('no upgrade exists; a wake to an up link answers already_on and the run stays telegram, power untouched', async () => {
     const s = new MacSession(deps({ listProjects: () => ['proj'] }));
+    expect((s as unknown as Record<string, unknown>).upgrade).toBeUndefined();
     await s.startPowerOnly({ ...VIA, auto: true } as never);
     expect(s.channel).toBe('telegram');
-    expect(s.startedVia).toMatchObject({ auto: true });
-    const ends: string[] = [];
-    s.onEvent((e) => { if (e.type === 'ended') ends.push(e.reason); });
-    expect(await s.upgrade({ openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } })).toBe('starting');
-    expect(s.status()).toMatchObject({ phase: 'on', openedBy: 'phone', exposedVaults: ['proj'] });
-    expect(s.channel).toBe('full');
-    expect(s.startedVia).toEqual({ scope: VIA.scope, target: VIA.target });
-    expect(readMacState(home)).toMatchObject({ channel: 'full', openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } });
-    expect(ends).toEqual([]);
-    await s.stop();
-  });
-
-  it('a failed upgrade leaves the power-only run exactly as it was, `auto` restored', async () => {
-    const s = new MacSession(deps({ probe: async () => false }));
-    await s.startPowerOnly({ ...VIA, auto: true } as never);
-    const out = await s.upgrade({ openedBy: 'phone' });
-    expect(out).toMatch(/^refused:/);
-    expect(s.status()).toMatchObject({ phase: 'on' });
+    const before = events.filter((e) => e.includes('disablesleep')).length;
+    await s.phoneLink().want('pairing');
+    expect(s.status().phone?.phase).toBe('up');
     expect(s.channel).toBe('telegram');
     expect(s.startedVia).toMatchObject({ auto: true });
-    expect(events).not.toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
-    await s.stop();
-  });
-
-  it('only a power-only run upgrades; two taps share one upgrade', async () => {
-    const s = new MacSession(deps());
-    expect(await s.upgrade({ openedBy: 'phone' })).toBe('refused:mac_not_on');
-    await s.startPowerOnly(VIA as never);
-    const a = s.upgrade({ openedBy: 'phone' });
-    const b = s.upgrade({ openedBy: 'phone' });
-    expect(a).toBe(b);
-    expect(await a).toBe('starting');
-    expect(await s.upgrade({ openedBy: 'phone' })).toBe('refused:mac_not_on');
+    expect(events.filter((e) => e.includes('disablesleep')).length).toBe(before);
+    await s.phoneLink().drop('pairing');
+    expect(s.status().phase).toBe('on');
     await s.stop();
   });
 });
@@ -1136,14 +1087,18 @@ describe('the lease goes through the keeper (C2, D4)', () => {
     expect(new MacSession(leaseDeps({ keeper: shared })).leaseKeeper()).toBe(shared);
   });
 
-  it('a lease whose tunnel gives up ends hands-free as the supervisor\'s give-up did', async () => {
+  // telefon-handsfree-ayir D3 (Superseded row "ends it the way Return does…"): the keeper's lease
+  // ending no longer ends hands-free; the link retries it.
+  it('a lease whose tunnel gives up leaves hands-free on; the phone link retries', async () => {
     let giveUp: (() => void) | null = null;
-    const base = leaseDeps();
+    const base = leaseDeps({ leaseRetryMs: 60_000 });
     const s = new MacSession({ ...base, makeSupervisor: (o, e) => { giveUp = () => e.onGiveUp('restart_budget'); return base.makeSupervisor!(o, e); } });
     await s.start({ vaults: ['proj'] });
     giveUp!();
-    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
-    expect(notes.some(([t]) => /tunnel stopped/.test(t))).toBe(true);
+    await vi.waitFor(() => expect(s.status().phone?.phase).toBe('retrying'));
+    expect(s.status().phase).toBe('on');
+    expect(notes.some(([t]) => /tunnel stopped/.test(t))).toBe(false);
+    await s.stop();
   });
 
   it('boot recovery: keeper.json and state.json each end their own cloudflared, and one pid is never ended twice', async () => {
@@ -1166,107 +1121,10 @@ describe('the lease goes through the keeper (C2, D4)', () => {
     expect(end2.mock.calls).toEqual([[5170, 'SIGTERM']]);
   });
 
-  describe('a run on the quick fallback wins its permanent address back by itself (5 Dec: "your Mac is off" on the fixed link)', () => {
-    const leases = () => edgeCalls.filter((c) => c.startsWith('lease')).length;
-
-    it('the edge refused at start: the run comes up quick, then moves onto the permanent address without a Return', async () => {
-      refusals = [new EdgeError('cf_error', 502)];
-      const s = new MacSession(leaseDeps({ leaseRetryMs: 20 }));
-      const devicesBefore = auth.store.deviceCount();
-      const st = await s.start({ vaults: ['proj'] });
-      expect(st.mode).toBe('quick');
-      expect(st.addressReason).toBe('edge_error');
-      expect(st.url).toBe('https://quiet-lake-1234.trycloudflare.com');
-      await vi.waitFor(() => expect(s.status().mode).toBe('lease'), { timeout: 2000 });
-      await s.settleLeaseRetry();
-      const now = s.status();
-      expect(now.url).toBe(`https://${BASE}`);
-      expect(now.addressReason).toBeNull();
-      expect(origin).toBe(`https://${BASE}`);
-      expect(readMacState(home)).toMatchObject({ mode: 'lease', url: `https://${BASE}`, tunnelPid: null });
-      expect(readMacState(home)!.addressReason).toBeUndefined();
-      // The quick tunnel stopped; no phone was signed out.
-      expect(events.filter((e) => e === 'tunnel:stop').length).toBeGreaterThanOrEqual(1);
-      expect(auth.store.deviceCount()).toBe(devicesBefore);
-      expect(notes.some(([t]) => /permanent address back/.test(t))).toBe(true);
-      expect(s.leaseKeeper().state().reasons.handsfree).toBe(true);
-      // Return then lets go of the lease as for any lease run.
-      edgeCalls = [];
-      await s.stop();
-      expect(edgeCalls).toEqual(['unlease lease00000000001']);
-    });
-
-    it('keeps trying with a growing wait while the edge still refuses', async () => {
-      refusals = [new EdgeError('cf_error', 502), new EdgeError('edge_full', 503), new EdgeError('cf_error', 502)];
-      const s = new MacSession(leaseDeps({ leaseRetryMs: 15 }));
-      await s.start({ vaults: ['proj'] });
-      await vi.waitFor(() => expect(s.status().mode).toBe('lease'), { timeout: 3000 });
-      await s.settleLeaseRetry();
-      expect(leases()).toBe(4);
-      await s.stop();
-    });
-
-    it('a banned address or a too-old client is never retried', async () => {
-      for (const e of [new EdgeError('banned', 403), new EdgeError('client_too_old', 426)]) {
-        refusals = [e];
-        const s = new MacSession(leaseDeps({ leaseRetryMs: 10 }));
-        await s.start({ vaults: ['proj'] });
-        await new Promise((r) => setTimeout(r, 80));
-        expect(leases()).toBe(1);
-        expect(s.status().mode).toBe('quick');
-        await s.stop();
-      }
-    });
-
-    it('Return before the next try: nothing is tried any more', async () => {
-      refusals = [new EdgeError('cf_error', 502)];
-      const s = new MacSession(leaseDeps({ leaseRetryMs: 40 }));
-      await s.start({ vaults: ['proj'] });
-      await s.stop();
-      await new Promise((r) => setTimeout(r, 120));
-      expect(leases()).toBe(1);
-      expect(s.status().phase).toBe('off');
-    });
-
-    it('Return while a try is in flight: the lease it got is let go again, the run stays off', async () => {
-      refusals = [new EdgeError('cf_error', 502)];
-      let release!: () => void;
-      const gate = new Promise<void>((r) => { release = r; });
-      const base = leaseDeps({ leaseRetryMs: 10 });
-      let probes = 0;
-      const s = new MacSession({ ...base, probe: async () => { probes += 1; if (probes > 1) await gate; return true; } });
-      await s.start({ vaults: ['proj'] });
-      await vi.waitFor(() => expect(leases()).toBe(2), { timeout: 2000 });
-      const stopped = s.stop();
-      release();
-      await stopped;
-      await s.settleLeaseRetry();
-      await vi.waitFor(() => expect(edgeCalls).toContain('unlease lease00000000001'), { timeout: 2000 });
-      expect(s.status().phase).toBe('off');
-      expect(s.leaseKeeper().state().reasons.handsfree).toBe(false);
-    });
-
-    it('Return then a new start while an old try is in flight: the old try never drops the new run\'s reason', async () => {
-      refusals = [new EdgeError('cf_error', 502)];
-      let release!: () => void;
-      const gate = new Promise<void>((r) => { release = r; });
-      const base = leaseDeps({ leaseRetryMs: 10 });
-      let probes = 0;
-      const s = new MacSession({ ...base, probe: async () => { probes += 1; if (probes === 2) await gate; return true; } });
-      await s.start({ vaults: ['proj'] });
-      await vi.waitFor(() => expect(leases()).toBe(2), { timeout: 2000 });
-      await s.stop();
-      const again = s.start({ vaults: ['proj'] });
-      release();
-      const st = await again;
-      await s.settleLeaseRetry();
-      expect(st.mode).toBe('lease');
-      await new Promise((r) => setTimeout(r, 50));
-      expect(s.status().mode).toBe('lease');
-      expect(s.leaseKeeper().state().reasons.handsfree).toBe(true);
-      await s.stop();
-    });
-  });
+  // telefon-handsfree-ayir D3 (Superseded row: the lease-retry group, "the edge refused at
+  // start…", "keeps trying…", "a banned address…", "Return before the next try…", "Return while a
+  // try is in flight…", "Return then a new start…"): moved to tests/unit/phone-link.test.ts, the
+  // same expectations on the link's reasons (the retry is the link's now, not the run's).
 });
 
 describe('the permanent address never changes by itself (6 Dec: wtlftede24 became f4ezxzhb3w)', () => {
