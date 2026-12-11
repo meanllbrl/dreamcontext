@@ -1,3 +1,4 @@
+import { BrandMark } from '../brand/BrandMark';
 import { memo, useCallback } from 'react';
 import { useTabDragActive, useTabDragZone, type TabDragStore } from './tabDrag';
 
@@ -88,7 +89,7 @@ function PaneFragmentInner({
       {dormant && !parkedView && (
         <div className="agent-pane-ended" onMouseDown={stop}>
           <div className="agent-pane-ended-card">
-            <div className="agent-pane-ended-glyph" aria-hidden>&gt;_</div>
+            <BrandMark size={46} className="agent-pane-ended-mark" title="" />
             <div className="agent-pane-ended-title">Session saved</div>
             <div className="agent-pane-ended-sub">This tab’s name is remembered. Resume to start a fresh Claude Code session right here.</div>
             <div className="agent-pane-ended-actions">
