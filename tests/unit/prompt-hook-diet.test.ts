@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { RELAUNCH_FIRST_LEAD, RELAUNCH_PREFIX, TELEGRAM_QUOTED_LABELS, promptOwnerText, recallQuery } from '../../src/lib/agents/team-roster.js';
 import { FIRST_PROMPT_LEAD, REASK_TEXT, RESUME_TEXT } from '../../src/lib/super/outbox.js';
 import { inboundTurnText } from '../../src/lib/telegram/inbound.js';
+import { DISPATCH_RULES_CLOSE, DISPATCH_RULES_OPEN, appendToDispatch } from '../../src/lib/rules-delivery.js';
 import { readFileSync } from 'node:fs';
 import { firstInSession, resetSessionOnce } from '../../src/lib/hook-delivery.js';
 import {
@@ -47,6 +48,14 @@ describe('recallQuery: the owner words, nothing a machine wrote (MM-1)', () => {
     expect(recallQuery(report)).toBeNull();
     expect(recallQuery('<agent-message from="t9">still running the payment tests</agent-message>')).toBeNull();
     expect(recallQuery(report + '\nwhy is the checkout slow?')).toBe('why is the checkout slow?');
+  });
+  it('the owner rules appended to a dispatch or a child\'s first message are not search text', () => {
+    const d = { always: ['- Reply in plain words; no jargon in user copy. [abcdefghij]', '- Ask only when the work truly stops. [klmnopqrst]'], moment: [] } as unknown as Parameters<typeof appendToDispatch>[1];
+    const prompt = appendToDispatch('Fix the invoice total rounding on the billing page.', d)!;
+    expect(prompt).toContain(DISPATCH_RULES_OPEN);
+    expect(recallQuery(prompt)).toBe('Fix the invoice total rounding on the billing page.');
+    expect(recallQuery(`${DISPATCH_RULES_OPEN}\n- Reply in plain words. [abcdefghij]\n${DISPATCH_RULES_CLOSE}`)).toBeNull();
+    expect(recallQuery(`Add a refund button to the orders list.\n${DISPATCH_RULES_OPEN}\n- Reply in plain words, cut off`)).toBe('Add a refund button to the orders list.');
   });
 
   it('the server\'s hidden card-feedback turn is no query (it used to search on its own tag)', () => {

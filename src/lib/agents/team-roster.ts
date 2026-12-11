@@ -546,9 +546,12 @@ const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` 
  * Blocks a harness or the app writes into a turn: a finished background task, a dictation tag, and
  * a sub-agent's or teammate's message (`<agent-message>`, its lead line and the harness note after
  * it). Searching on a sub-agent's report sent several KB of model text to the judge: those turns ran
- * p50 5 s, p90 35 s, and some hit the hook's 120 s cutoff with nothing delivered.
+ * p50 5 s, p90 35 s, and some hit the hook's 120 s cutoff with nothing delivered. The owner's rules
+ * appended to a dispatch or a child's first message (rules-delivery.ts DISPATCH_RULES_OPEN/CLOSE) go too:
+ * standing rules already ride every turn as rule lines, and as search text (~3 KB, most of such a turn)
+ * they pulled the same generic product files into every child, whatever its job.
  */
-const MACHINE_BLOCK_RE = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*/g;
+const MACHINE_BLOCK_RE = /<dreamcontext-owner-rules>[\s\S]*?(?:<\/dreamcontext-owner-rules>|$)|<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*/g;
 /**
  * The labels Telegram's inbound text gives the message he replied to or quoted (telegram/inbound.ts
  * `inboundTurnText`, MIRRORED there, drift test in prompt-hook-diet.test.ts). That text is the
