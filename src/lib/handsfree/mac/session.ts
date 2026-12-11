@@ -1184,7 +1184,8 @@ export class MacSession {
       console.warn('[handsfree-mac] register refused: this Mac holds an address whose key cannot be read; it is kept');
       throw new MacModeError('mac_register_failed', 'This Mac already has a permanent address; it is kept. Use "Adresi bırak" to get a new one.', 'address_kept');
     }
-    const hadIdentity = !!readIdentity(this.home);
+    // On disk, not "readable now": a refused register deletes only a key it made itself.
+    const hadIdentity = storeFileExists(this.home, IDENTITY_FILE);
     let identity;
     try { identity = ensureIdentity(this.home); }
     catch (e) {
