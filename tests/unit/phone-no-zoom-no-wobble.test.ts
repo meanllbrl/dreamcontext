@@ -33,6 +33,16 @@ describe('double-tap zoom is off, pinch is kept', () => {
   });
 });
 
+describe('no automatic focus zoom: fields are 16px on a touch phone', () => {
+  const re = /@media \(hover: none\) and \(pointer: coarse\) and \(max-width: 820px\)\s*\{[^}]*textarea,\s*select\s*\{\s*font-size:\s*16px\s*!important/s;
+  it.each(['dashboard/src/styles/phoneGlass.css', 'src/lib/apps/sdk/kit.css'])('%s', (file) => {
+    expect(read(file)).toMatch(re);
+  });
+  it('the viewport meta still lets the owner pinch', () => {
+    expect(read('dashboard/index.html')).not.toMatch(/maximum-scale|user-scalable\s*=\s*no/);
+  });
+});
+
 describe('a vertical phone scroller cannot move sideways', () => {
   const scrollers: Array<[string, RegExp]> = [
     ['dashboard/src/components/phone/phoneHome.css', /\.pg-home-scroll\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*overscroll-behavior-x:\s*none/s],
