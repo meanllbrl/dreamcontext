@@ -2,8 +2,8 @@
 /**
  * The pictures a Super answer opened, on the glass phone (owner 12 Dec, "telefonda sunum işi daha
  * iyi yapılmalı"): under the answer they are a real preview grid (not four tiny chips), a tap opens
- * the phone's full-screen viewer, swipe steps through them; and one job saying "done" twice in a
- * row is ONE event line. Over the loopback stand-in for the tunnel, with a stand-in Super that runs
+ * the phone's full-screen viewer named for the picture on screen. (One job saying "done" twice in a
+ * row folding into ONE event line is proven in tests/unit/super-jobs.test.ts.) Over the loopback stand-in for the tunnel, with a stand-in Super that runs
  * the REAL `dreamcontext super open image …` (its JSON is what the chat reads).
  *
  *   npm run build && node scripts/verify/super-phone-sunum.mjs [--shots <dir>] [--cli <dist/index.js>] [--before]
@@ -33,9 +33,8 @@ const CLI = args.cli ?? join(REPO, 'dist', 'index.js');
 const PIC_NAMES = ['1-app-alani-once.png', '2-app-alani-sonra.png', '3-excalidraw-kutusu-once.png', '4-excalidraw-kutusu-sonra.png'];
 const TITLES = 'App alanı: önce|App alanı: sonra|Tahta yazısı: önce|Tahta yazısı: sonra';
 
-/** Stand-in `claude -p --input-format stream-json`. OLAYLAR writes two identical "done" event
- *  turns of the child named in it (as the server's inbox would); RESIMLER opens four pictures
- *  with the real CLI and answers. */
+/** Stand-in `claude -p --input-format stream-json`. RESIMLER opens four pictures with the real
+ *  CLI and answers; anything else is one line. */
 const STANDIN = `#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -49,11 +48,11 @@ const transcript = path.join(dir, sid + '.jsonl');
 const row = (o) => fs.appendFileSync(transcript, JSON.stringify({ ...o, cwd: process.cwd(), uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), sessionId: sid }) + '\\n');
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const say = (text) => { const message = { role: 'assistant', content: [{ type: 'text', text }] }; row({ type: 'assistant', message }); out({ type: 'assistant', message }); };
-const tool = (id, command, result, live = true) => {
+const tool = (id, command, result) => {
   const a = { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command, description: 'Run it' } }] };
-  row({ type: 'assistant', message: a }); if (live) out({ type: 'assistant', message: a });
+  row({ type: 'assistant', message: a }); out({ type: 'assistant', message: a });
   const u = { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: result }] }] };
-  row({ type: 'user', message: u }); if (live) out({ type: 'user', message: u });
+  row({ type: 'user', message: u }); out({ type: 'user', message: u });
 };
 const cli = (...a) => spawnSync(${JSON.stringify(process.execPath)}, [${JSON.stringify(CLI)}, ...a], { env: process.env, encoding: 'utf-8', timeout: 60000 });
 let inited = false; let buf = ''; let n = 0;
@@ -70,16 +69,7 @@ process.stdin.on('data', (c) => {
     if (!inited) { inited = true; out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'auto', slash_commands: [] }); }
     row({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
     let said = 'Tamam.';
-    const m = /^OLAYLAR (\\S+)/.exec(text);
-    if (m) {
-      // Two "done" turns of the same child, nothing for him between: as a sleep child sends them.
-      for (const b of ['b-1', 'b-2']) {
-        row({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[super events] batch=' + b + ' items=1\\n- item=q-' + b + ' child=' + m[1] + ' event=done status=idle' }] } });
-        tool('toolu_ev' + (++n), 'git log --oneline -3', 'ok', false);
-        const message = { role: 'assistant', content: [{ type: 'text', text: 'Not aldım.' }] }; row({ type: 'assistant', message });
-      }
-      said = 'Olaylar yazıldı.';
-    } else if (text.startsWith('RESIMLER')) {
+    if (text.startsWith('RESIMLER')) {
       const pics = ${JSON.stringify(PIC_NAMES.map((p) => `tmp/${p}`))};
       const cmd = 'dreamcontext super open image ' + pics.join(' ') + ' --titles ${TITLES}';
       const r = cli('super', 'open', 'image', ...pics, '--titles', ${JSON.stringify(TITLES)});
@@ -218,21 +208,15 @@ try {
   await until(async () => (await superRows(phone)) === 1, 20000);
   await openSuper(phone);
   await phone.getByRole('button', { name: 'OK', exact: true }).first().click({ timeout: 3000 }).catch(() => {});
-  // His two messages, from the phone as he writes them: the events (replayed from the record on
-  // the reload below, as after any reopen) and the pictures.
+  // His message, from the phone as he writes it.
   const box = phone.locator('.chat-cmp-input:visible').first();
   await until(async () => (await box.count()) > 0, 15000);
   const sendText = async (t) => { await box.click(); await box.fill(t); await sleep(150); await submit(phone); };
-  await sendText(`OLAYLAR ${KID}`);
-  await until(async () => /Olaylar yazıldı/.test(await phone.locator('.chat-scroll:visible').first().innerText()), 20000);
   await sendText('RESIMLER: önce/sonra resimlerini göster');
   await until(async () => /resimleri aşağıda/.test(await phone.locator('.chat-scroll:visible').first().innerText()), 20000);
   await sleep(1500);
-  await phone.reload({ waitUntil: 'domcontentloaded' });
-  await sleep(1500);
-  if (await drawerShown(phone)) await openSuper(phone);
   report.check('the answer\'s cards are under it', await until(async () => (await phone.locator('[data-testid="super-turn-cards"]:visible').count()) > 0, 20000));
-  // Scroll so the answer, its pictures and the event lines above sit on screen, as on his phone.
+  // Scroll so the answer and its pictures sit on screen, as on his phone.
   await phone.evaluate(() => {
     const cards = [...document.querySelectorAll('[data-testid="super-turn-cards"]')].find((e) => e.getBoundingClientRect().height > 0);
     cards?.scrollIntoView({ block: 'center' });
@@ -250,11 +234,10 @@ try {
       return { count: g.getAttribute('data-count'), width: Math.round(r.width), loaded: imgs.filter((i) => i.complete && i.naturalWidth > 0).length, imgs: imgs.length, chips: document.querySelectorAll('[data-testid="super-turn-cards"] [data-testid="super-turn-card"]').length };
     });
     report.check('one 2x2 preview of the four pictures, wide as the answer, every picture loaded, no chips', !!grid && grid.count === '4' && grid.width >= 300 && grid.loaded === 4 && grid.chips === 0, JSON.stringify(grid));
-    const lines = await phone.locator('[data-testid="super-event-line"]:visible').count();
-    report.check('the child\'s two "done" turns are ONE event line', lines === 1, String(lines));
     await phone.locator('[data-testid="super-turn-cards"] .pg-present-preview-cell').nth(1).tap();
-    report.check('a tap opens the full-screen viewer at that picture', await until(async () => (await phone.locator('[data-testid="phone-present"]').count()) === 1, 5000)
-      && /2/.test(await phone.getByTestId('phone-present-count').innerText().catch(() => '')));
+    report.check('a tap opens the full-screen viewer at that picture, named for it', await until(async () => (await phone.locator('[data-testid="phone-present"]').count()) === 1, 5000)
+      && /2/.test(await phone.getByTestId('phone-present-count').innerText().catch(() => ''))
+      && (await phone.getByTestId('phone-present-name').innerText().catch(() => '')) === 'App alanı: sonra');
     await sleep(900);
     await shot('after-2-viewer');
     await phone.getByTestId('present-close').tap();
