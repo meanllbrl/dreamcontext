@@ -2,6 +2,7 @@ import { superDecidesPermission, type ChatChange, type ChatEntry } from '../../a
 import { buildAppLink } from '../../app-link.js';
 import type { PushStore } from './push-store.js';
 import type { SendOutcome, PushSubscriptionLike } from './push.js';
+import type { PhoneFront } from './phone-front.js';
 
 /**
  * Hands-free Mac mode — the three pushes. Server-side, because a phone in a pocket runs no
@@ -68,7 +69,17 @@ export interface PushNotifierDeps {
   /** The same for a CHILD: is the Super that owns it (main, or a member) answering him on Telegram
    *  now? Absent = never. */
   childTelegramCarries?: (childSessionId: string) => boolean;
+  /** Which phones have the app in front, and their in-app queue (`phone-front.ts`). A device in
+   *  front gets the notice inside the app instead of an iOS notification (owner 2026-12-11).
+   *  Absent = no phone is ever in front: every notice is a push, as before. */
+  front?: Pick<PhoneFront, 'inFront' | 'frontDevices' | 'queue'>;
   now?: () => number;
+}
+
+/** Where one notice goes: iOS notifications, and devices whose app is in front (in-app). */
+interface Targets {
+  push: Array<[string, PushSubscriptionLike]>;
+  inApp: Array<[string, PushSubscriptionLike | null]>;
 }
 
 export const PER_DEVICE_PER_MIN = 30;
@@ -200,9 +211,10 @@ export class PushNotifier {
     if (!vault || this.sent.has(h.key)) return { targeted: 0, done: Promise.resolve(0) };
     const payload: PushPayload = { kind: 'mac', vault, conversationId: null, title: clip(h.title, 80), body: clip(h.body), url: pushUrl(vault, null) };
     const targets = this.targetsFor(MAC_HEAT_SESSION);
-    if (targets.length === 0) return { targeted: 0, done: Promise.resolve(0) };
+    const targeted = targets.push.length + targets.inApp.length;
+    if (targeted === 0) return { targeted: 0, done: Promise.resolve(0) };
     this.remember(h.key);
-    return { targeted: targets.length, done: this.sendTo(targets, payload) };
+    return { targeted, done: this.dispatch(targets, payload) };
   }
 
   /**
@@ -221,17 +233,43 @@ export class PushNotifier {
     this.remember(key);
     const payload: PushPayload = { ...base, url: pushUrl(base.vault, base.conversationId) };
     const targets = this.targetsFor(sessionId);
-    return { targeted: targets.length, done: this.sendTo(targets, payload) };
+    return { targeted: targets.push.length + targets.inApp.length, done: this.dispatch(targets, payload) };
   }
 
-  /** The devices a push for this chat goes to: signed in (others pruned), not showing it, under the rate limit. */
-  private targetsFor(sessionId: string): Array<[string, PushSubscriptionLike]> {
+  /**
+   * The devices a notice for this chat goes to: signed in (others pruned), not showing it. A
+   * device whose app is in front gets it in-app (no iOS notification on top of the app he is
+   * in, owner 2026-12-11), subscribed or not; any other subscribed device gets the push, under
+   * the rate limit.
+   */
+  private targetsFor(sessionId: string): Targets {
     const store = this.d.store();
     const showing = this.d.showingDevice(sessionId);
-    return store.entries().filter(([device]) => {
-      if (!this.d.deviceValid(device)) { store.remove(device); return false; }
-      return showing !== device && this.allow(device);
-    });
+    const subs = new Map(store.entries());
+    const front = new Set<string>();
+    for (const device of this.d.front?.frontDevices() ?? []) {
+      if (!this.d.deviceValid(device) || device === showing) continue;
+      front.add(device);
+    }
+    const out: Targets = { push: [], inApp: [...front].map((d) => [d, subs.get(d) ?? null]) };
+    for (const [device, sub] of subs) {
+      if (!this.d.deviceValid(device)) { store.remove(device); continue; }
+      if (showing === device || front.has(device)) continue;
+      if (this.allow(device)) out.push.push([device, sub]);
+    }
+    return out;
+  }
+
+  /** Push to the away devices; queue in-app for the ones in front, falling back to their push
+   *  when the app does not take it (it went away first). Resolves to the pushes that landed. */
+  private dispatch(t: Targets, payload: PushPayload): Promise<number> {
+    for (const [device, sub] of t.inApp) {
+      this.d.front!.queue(device, payload, () => {
+        if (!sub || !this.allow(device)) return;
+        void this.sendTo([[device, sub]], payload).catch((err) => { console.warn('[handsfree-push] in-app fallback push failed:', (err as Error)?.message ?? err); });
+      });
+    }
+    return this.sendTo(t.push, payload);
   }
 
   private sendTo(targets: Array<[string, PushSubscriptionLike]>, payload: PushPayload): Promise<number> {

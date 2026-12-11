@@ -4,6 +4,7 @@ import { ChangeFeedHub, CHANGES_POLL_MS, FALLBACK_POLL_MS, getChangeHub, setHubF
 import { api } from '../api/client';
 import { queryKindOf } from './queryKinds';
 import type { ChangesWire } from '../../../src/lib/live-data/kinds.js';
+import { inAppQuery, takeInAppFrom } from '../components/handsfree/phone/inAppNotices';
 
 /**
  * One `QueryClient` per LIVE PROJECT, instead of one per window.
@@ -25,7 +26,11 @@ const ACTIVE_REFETCH_MS = FALLBACK_POLL_MS;
 
 setHubFactory(() => {
   const hub = new ChangeFeedHub({
-    fetchChanges: (vaults) => api.get<ChangesWire>(`/changes${vaults.length ? `?vaults=${vaults.map(encodeURIComponent).join(',')}` : ''}`),
+    // On the phone the same answer carries its in-app notices (owner 2026-12-11, inAppNotices.ts).
+    fetchChanges: (vaults) => {
+      const q = [vaults.length ? `vaults=${vaults.map(encodeURIComponent).join(',')}` : '', inAppQuery()].filter(Boolean).join('&');
+      return api.get<ChangesWire>(`/changes${q ? `?${q}` : ''}`).then((a) => { takeInAppFrom(a); return a; });
+    },
     now: () => Date.now(),
     nextDelay: () => pollMs(CHANGES_POLL_MS),
     visible: () => getWindowActivity().visible,

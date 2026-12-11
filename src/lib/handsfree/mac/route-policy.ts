@@ -80,13 +80,14 @@ const STAGE = 'the remote stage, read and arrange only; the Mac window stays the
 export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // Health and the phone's own sign-in
   'GET /api/health': agnostic('public: the build version only on a phone socket (and the reachability probe value); side-effect free'),
-  'GET /api/changes': filtered('change numbers per kind of data (no content): the registered projects exposed to the phone only, by name; side-effect free'),
+  'GET /api/changes': filtered('change numbers per kind of data (no content): the registered projects exposed to the phone only, by name; side-effect free on the brain (a signed-in phone\'s ask is also its app-in-front beat and hands it its waiting in-app notices, phone-front.ts)'),
   'POST /api/handsfree/login': agnostic('public: the phone signs in (rate-limited, scrypt-gated)'),
   'POST /api/handsfree/logout': agnostic('the phone signs itself out (only its own device)'),
   'GET /api/handsfree/phone': agnostic('the phone\'s Mac chip (battery, sleep allowed, heat state, Bag mode and when the run started); side-effect free'),
   'GET /api/handsfree/push/key': agnostic('the VAPID public key the phone subscribes with; side-effect free'),
   'PUT /api/handsfree/push/subscription': agnostic('the phone stores its own push subscription (device id from its cookie, never the body)'),
   'DELETE /api/handsfree/push/subscription': agnostic('the phone removes its own push subscription'),
+  'POST /api/handsfree/phone/away': agnostic('the phone says its app was hidden (its own device only): its waiting in-app notices go out as iOS notifications'),
   'POST /api/handsfree/phone-log': agnostic('the phone sends its own connection log to this Mac (signed-in phone only, 64 KB, shape-checked, no message text)'),
   'GET /api/handsfree/mac/status': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/setup': deny(MAC_ADMIN),

@@ -48,8 +48,17 @@ export function readNotchState(home: string = homedir(), now: number = Date.now(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'unknown';
   const { visible, at } = raw as { visible?: unknown; at?: unknown };
   if (typeof visible !== 'boolean' || typeof at !== 'number' || !Number.isFinite(at)) return 'unknown';
-  if (at > now + FUTURE_SLACK_MS || now - at > NOTCH_STATE_TTL_MS) return 'unknown';
+  if (!beatBelieved(at, now, NOTCH_STATE_TTL_MS)) return 'unknown';
   return visible ? 'open' : 'closed';
+}
+
+/**
+ * The lease rule every "is it on screen" beat shares (the notch here, the phone app in
+ * `handsfree/mac/phone-front.ts`): a beat is believed only while younger than `ttl` and not
+ * stamped from the future. Anything else is unknown, and unknown sends the OS notification.
+ */
+export function beatBelieved(at: number, now: number, ttl: number): boolean {
+  return Number.isFinite(at) && at <= now + FUTURE_SLACK_MS && now - at <= ttl;
 }
 
 /**

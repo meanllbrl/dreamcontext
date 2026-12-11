@@ -28,6 +28,7 @@ import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
 import { PushNotifier, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
+import { phoneFront } from '../../lib/handsfree/mac/phone-front.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
 import { setThreadPrioritySink } from '../../lib/threads/notify.js';
 import { isMainWork, memberTurnOrigin } from '../../lib/super/inbox.js';
@@ -249,7 +250,7 @@ export function macSession(): MacSession {
     // D7: the wake keys reach the edge on every change; the standby follows them.
     onWakeKeysChanged(() => { if (session === s) s.wakeKeysChanged(); });
     // A revoked device loses its push subscription at once (not only at the next prune).
-    onDeviceRevoked((h) => { try { macPushStore().remove(h); } catch { /* the prune catches it */ } });
+    onDeviceRevoked((h) => { phoneFront.forget(h); try { macPushStore().remove(h); } catch { /* the prune catches it */ } });
     s.syncStandby();
   }
   return session;
@@ -483,6 +484,7 @@ export function armPushNotifier(): PushNotifier {
     },
     telegramCarries: (sid) => superTelegramCarries(sid),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
+    front: phoneFront,
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
   });
   const n = notifier;
@@ -573,6 +575,9 @@ export const handsfreePushRoutes = {
     sendJson(res, 200, { ok: true });
   }),
   unsubscribe: phoneOnly(async (_req, res, device) => { sendJson(res, 200, { ok: true, removed: macPushStore().remove(device) }); }),
+  /** `POST /api/handsfree/phone/away`: the app was hidden (owner 2026-12-11). It is no longer in
+   *  front, and what waited for it in-app goes out as iOS notifications now (`phone-front.ts`). */
+  away: phoneOnly(async (_req, res, device) => { sendJson(res, 200, { ok: true, flushed: phoneFront.away(device) }); }),
 };
 
 /**
@@ -671,6 +676,7 @@ export function registerHandsfreeMacRoutes(router: Router): void {
   router.get('/api/handsfree/push/key', handsfreePushRoutes.key);
   router.put('/api/handsfree/push/subscription', handsfreePushRoutes.subscribe);
   router.delete('/api/handsfree/push/subscription', handsfreePushRoutes.unsubscribe);
+  router.post('/api/handsfree/phone/away', handsfreePushRoutes.away);
   router.post('/api/handsfree/phone-log', handsfreePhoneLogRoute);
   router.post('/api/handsfree/device-key', handsfreeDeviceKeyRoute);
   router.post('/api/handsfree/apps/:hash/open', handsfreeAppOpenRoute);
