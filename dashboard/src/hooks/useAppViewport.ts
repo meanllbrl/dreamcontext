@@ -132,11 +132,18 @@ export function useAppViewport(enabled: boolean): void {
     // The field losing the focus is the slide's start: from there the window glides to the
     // keyboard-down box on the keyboard's own timing, and holds it until the viewport agrees.
     let closing: { from: AppBox; to: AppBox; start: number; frame: number; until: number } | null = null;
-    const endClose = () => {
+    let holdTimer = 0;
+    let flagTimer = 0;
+    /** `settled`: the viewport agreed. The flag then stays a moment longer: `data-keyboard` drops
+     *  in a React commit after this frame, and the composer's gap must not be 0 for a frame between. */
+    const endClose = (settled = false) => {
       if (!closing) return;
       cancelAnimationFrame(closing.frame);
+      window.clearTimeout(holdTimer);
       closing = null;
-      delete root.dataset.kbClosing;
+      window.clearTimeout(flagTimer);
+      if (settled) flagTimer = window.setTimeout(() => { if (!closing) delete root.dataset.kbClosing; }, 300);
+      else delete root.dataset.kbClosing;
     };
     const write = () => {
       raf = 0;
@@ -147,7 +154,7 @@ export function useAppViewport(enabled: boolean): void {
         // report, and the glide's box stands until it agrees.
         if (now < closing.start + KEYBOARD_CLOSE_MS) return;
         if (readKeyboard(window).up && now < closing.until) return;
-        endClose();
+        endClose(true);
       }
       shown = measure(false);
       put(shown);
@@ -156,9 +163,14 @@ export function useAppViewport(enabled: boolean): void {
       if (!closing) return;
       const p = keyboardCurve(Math.min(1, (now - closing.start) / KEYBOARD_CLOSE_MS));
       const { from, to } = closing;
-      put({ h: from.h + (to.h - from.h) * p, top: from.top + (to.top - from.top) * p, bottom: from.bottom + (to.bottom - from.bottom) * p });
+      const h = from.h + (to.h - from.h) * p;
+      const top = from.top + (to.top - from.top) * p;
+      // `--app-bottom` places a fixed layer against the layout viewport AS IT IS NOW: on a Home
+      // Screen app iOS keeps it short by the keyboard until its late report, so it is read per frame.
+      const box = { h, top, bottom: window.innerHeight - (top + h) };
+      put(box);
       if (p < 1) closing.frame = requestAnimationFrame(glide);
-      else { shown = to; schedule(); }
+      else { shown = box; schedule(); }
     };
     const onFocusOut = (e: FocusEvent) => {
       // Focus moving to another field keeps the keyboard; only a real close glides.
@@ -170,7 +182,8 @@ export function useAppViewport(enabled: boolean): void {
       closing = { from: shown, to, start: performance.now(), frame: 0, until: performance.now() + 1200 };
       closing.frame = requestAnimationFrame(glide);
       // A viewport that never reports the close (no event comes) is read again once the hold ends.
-      window.setTimeout(schedule, 1250);
+      window.clearTimeout(holdTimer);
+      holdTimer = window.setTimeout(schedule, 1250);
     };
     // Back in a field before the keyboard was gone: the viewport's own numbers again.
     const onFocusIn = (e: FocusEvent) => { if (closing && typesText(e.target)) { endClose(); schedule(); } };
@@ -191,6 +204,9 @@ export function useAppViewport(enabled: boolean): void {
     return () => {
       if (raf) cancelAnimationFrame(raf);
       endClose();
+      window.clearTimeout(holdTimer);
+      window.clearTimeout(flagTimer);
+      delete root.dataset.kbClosing;
       document.removeEventListener('focusout', onFocusOut);
       document.removeEventListener('focusin', onFocusIn);
       vv?.removeEventListener('resize', unscroll);
