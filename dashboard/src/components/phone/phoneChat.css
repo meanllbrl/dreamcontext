@@ -111,9 +111,22 @@ body[data-phone-glass] .pg-voice-bubble .pg-rec-recovered { flex: 1 1 100%; just
    chat (`[data-phone-cmp]`: the Threads thread and channel boxes) take the same rules. */
 body[data-phone-glass] .agent-surface[data-mobile] .chat-cmp,
 body[data-phone-glass] [data-phone-cmp] .chat-cmp { padding: 6px 10px calc(env(safe-area-inset-bottom, 0px) + 8px); background: transparent; }
-/* The keyboard is up: the home-indicator gap goes, so the card sits right on the keyboard. */
+/* The keyboard is up: no bottom gap at all, the card's edge IS the visible area's edge.
+   On an iPhone (iOS 26+, checked in the simulator with the app on the Home Screen) the visible
+   area ends on top of Safari's form bar (the floating ^ v ✓ pill), not on the keys, and that bar
+   leaves ~10 px of its own above it: any padding here stacked on top of that and read as a grey
+   strip (the card's shadow on it). The bar itself is iOS's: a web page cannot remove it (a
+   textarea and a contenteditable both get it). Owner, 2026-12-11: "klavye ile test arası mesafe var". */
 body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp,
-body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp { padding-bottom: 6px; }
+body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp { padding-bottom: 0; }
+/* With no room under it, the card's drop shadow would be cut flat at the window's edge: keep only
+   its edge lines while the keyboard is up. */
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp-card,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp-card,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp-card:focus-within,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp-card:focus-within {
+  box-shadow: inset 0 1px 0 var(--pg-glass-edge), inset 0 0 0 0.5px var(--pg-glass-line);
+}
 body[data-phone-glass] .chat-cmp-card {
   position: relative;
   display: flex;
