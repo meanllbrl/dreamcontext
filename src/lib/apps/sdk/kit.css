@@ -45,9 +45,9 @@ body {
 /* No automatic focus zoom on the phone: iOS Safari zooms the page when a field under 16px takes
    focus. Every App field is at least 16px on a touch phone, whatever the App's own CSS says.
    Pinch stays: the viewport meta is not changed. */
-@media (hover: none) and (pointer: coarse) and (max-width: 820px) {
+@media (hover: none) and (pointer: coarse) and (max-width: 960px) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]),
-  textarea,
+  textarea:not(.excalidraw-wysiwyg),
   [contenteditable="true"],
   select {
     font-size: 16px !important;

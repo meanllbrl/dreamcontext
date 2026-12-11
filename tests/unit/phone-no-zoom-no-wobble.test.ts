@@ -34,7 +34,7 @@ describe('double-tap zoom is off, pinch is kept', () => {
 });
 
 describe('no automatic focus zoom: fields are 16px on a touch phone', () => {
-  const re = /@media \(hover: none\) and \(pointer: coarse\) and \(max-width: 820px\)\s*\{[^}]*textarea,\s*\[contenteditable="true"\],\s*select\s*\{\s*font-size:\s*16px\s*!important/s;
+  const re = /@media \(hover: none\) and \(pointer: coarse\) and \(max-width: 960px\)\s*\{[^}]*textarea:not\(\.excalidraw-wysiwyg\),\s*\[contenteditable="true"\],\s*select\s*\{\s*font-size:\s*16px\s*!important/s;
   it.each(['dashboard/src/styles/phoneGlass.css', 'src/lib/apps/sdk/kit.css'])('%s', (file) => {
     expect(read(file)).toMatch(re);
   });
