@@ -28,38 +28,73 @@ describe('isIOS', () => {
 describe('installNoFocusZoom', () => {
   // No DOM in the root vitest run: a document with just the things the module touches.
   const ios = { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5 };
-  const target = (sel: string | null) => ({ closest: (q: string) => (q === sel ? {} : null) });
-  function fakeDoc(active: { matches: (q: string) => boolean } | null = null) {
+  type El = { closest: (q: string) => unknown };
+  const el = (sel: string | null): El => ({ closest: (q: string) => (sel && q.includes(sel) ? {} : null) });
+  function fakeDoc() {
     const meta = { content: SHIPPED };
-    const on: Record<string, (e: { target: unknown }) => void> = {};
+    const on: Record<string, (e: { target: unknown; relatedTarget?: unknown }) => void> = {};
+    const state: { active: El | null } = { active: null };
     const doc = {
       querySelector: () => meta,
-      get activeElement() { return active; },
+      get activeElement() { return state.active; },
       addEventListener: (t: string, f: (e: { target: unknown }) => void) => { on[t] = f; },
     };
-    return { doc: doc as unknown as Document, meta, on };
+    return { doc: doc as unknown as Document, meta, on, state };
   }
-  const box = { matches: (q: string) => q === WYSIWYG_SELECTOR };
+  const CAPPED = `${SHIPPED}, maximum-scale=1`;
 
-  it('a touch on the board caps the scale BEFORE the box exists; blur of the box restores it', () => {
+  it('a touch on the board caps the scale BEFORE the box exists and keeps it while the box has focus', () => {
     vi.useFakeTimers();
-    const { doc, meta, on } = fakeDoc(box);
+    const { doc, meta, on, state } = fakeDoc();
     installNoFocusZoom(doc, ios);
-    on.pointerdown!({ target: target(BOARD_SELECTOR) });
-    expect(meta.content).toBe(`${SHIPPED}, maximum-scale=1`);
+    on.pointerdown!({ target: el(BOARD_SELECTOR) });
+    expect(meta.content).toBe(CAPPED);
+    state.active = el(WYSIWYG_SELECTOR);
+    on.focusin!({ target: state.active });
+    vi.advanceTimersByTime(SETTLE_MS * 3);
+    expect(meta.content).toBe(CAPPED);
+    vi.useRealTimers();
+  });
+
+  it('box to colour panel and back keeps the cap the whole time (no zoom gap)', () => {
+    vi.useFakeTimers();
+    const { doc, meta, on, state } = fakeDoc();
+    installNoFocusZoom(doc, ios);
+    on.pointerdown!({ target: el(BOARD_SELECTOR) });
+    const panel = el(BOARD_SELECTOR);
+    state.active = panel;
+    on.focusout!({ target: el(WYSIWYG_SELECTOR), relatedTarget: panel }); // focus moves to the panel
+    on.focusin!({ target: panel });
+    vi.advanceTimersByTime(SETTLE_MS * 3);
+    expect(meta.content).toBe(CAPPED); // still capped while the panel holds focus
+    state.active = el(WYSIWYG_SELECTOR);
+    on.focusout!({ target: panel, relatedTarget: state.active });
+    on.focusin!({ target: state.active }); // the box takes focus back after a colour pick
+    expect(meta.content).toBe(CAPPED);
+    vi.useRealTimers();
+  });
+
+  it('when focus leaves the board for good, the pinch comes back after the settle time', () => {
+    vi.useFakeTimers();
+    const { doc, meta, on, state } = fakeDoc();
+    installNoFocusZoom(doc, ios);
+    on.pointerdown!({ target: el(BOARD_SELECTOR) });
+    state.active = el(WYSIWYG_SELECTOR);
+    on.focusin!({ target: state.active });
+    state.active = el(null);
+    on.focusout!({ target: el(WYSIWYG_SELECTOR), relatedTarget: null });
+    expect(meta.content).toBe(CAPPED);
     vi.advanceTimersByTime(SETTLE_MS + 10);
-    expect(meta.content).toBe(`${SHIPPED}, maximum-scale=1`); // the box has focus: stays capped
-    on.focusout!({ target: target(WYSIWYG_SELECTOR) });
     expect(meta.content).toBe(SHIPPED);
     vi.useRealTimers();
   });
 
   it('a touch on the board that opens no box gives the pinch back after the settle time', () => {
     vi.useFakeTimers();
-    const { doc, meta, on } = fakeDoc(null);
+    const { doc, meta, on } = fakeDoc();
     installNoFocusZoom(doc, ios);
-    on.touchstart!({ target: target(BOARD_SELECTOR) });
-    expect(meta.content).toContain('maximum-scale=1');
+    on.touchstart!({ target: el(BOARD_SELECTOR) });
+    expect(meta.content).toBe(CAPPED);
     vi.advanceTimersByTime(SETTLE_MS + 10);
     expect(meta.content).toBe(SHIPPED);
     vi.useRealTimers();
@@ -68,7 +103,7 @@ describe('installNoFocusZoom', () => {
   it('leaves a touch anywhere else alone', () => {
     const { doc, meta, on } = fakeDoc();
     installNoFocusZoom(doc, ios);
-    on.pointerdown!({ target: target(null) });
+    on.pointerdown!({ target: el(null) });
     expect(meta.content).toBe(SHIPPED);
   });
 

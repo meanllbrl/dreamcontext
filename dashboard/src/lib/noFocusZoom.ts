@@ -5,10 +5,12 @@
 // leaves it alone. Instead the viewport meta gets `maximum-scale=1`, the one thing iOS honours
 // to refuse the focus zoom. It must be there BEFORE the box takes focus (checked in the iOS
 // Simulator: set on focus it is too late), and Excalidraw makes the box AFTER the tap on the
-// board. So: a touch on the board (`.excalidraw`) or on the box caps the scale; it goes back to
-// exactly the shipped meta when the box loses focus, or SETTLE_MS after the touch if no box
-// took focus (a plain tap or a drag on the board). The shipped index.html stays open to pinch
-// (AC17); the owner's own two-finger pinch on a page is never blocked outside that short window.
+// board. So: a touch on the board (`.excalidraw`) caps the scale. It stays while focus is
+// anywhere on the board (the text box, or the colour / property panel that is part of it: the
+// box gets focus back after a colour pick, and that must not zoom either). It goes back to
+// exactly the shipped meta SETTLE_MS after the touch or after focus left the board, unless
+// focus is on the board by then. The shipped index.html stays open to pinch (AC17); outside
+// the board the owner's own two-finger pinch is never blocked.
 
 export const WYSIWYG_SELECTOR = 'textarea.excalidraw-wysiwyg';
 export const BOARD_SELECTOR = '.excalidraw';
@@ -42,18 +44,28 @@ export function installNoFocusZoom(doc: Document = document, nav: Nav = navigato
     if (m && saved !== null) m.content = saved;
     saved = null;
   };
-  const hits = (e: Event, sel: string) => !!(e.target as Element | null)?.closest?.(sel);
+  const onBoard = (n: unknown) => !!(n as Element | null)?.closest?.(`${BOARD_SELECTOR}, ${WYSIWYG_SELECTOR}`);
+  /** After `ms`, give the pinch back unless focus is on the board (box or panel). */
+  const settle = (ms: number) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!onBoard(doc.activeElement)) release(); }, ms);
+  };
 
   const touch = (e: Event) => {
-    if (!hits(e, WYSIWYG_SELECTOR) && !hits(e, BOARD_SELECTOR)) return;
+    if (!onBoard(e.target)) return;
     cap();
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      const active = doc.activeElement as Element | null;
-      if (!active?.matches?.(WYSIWYG_SELECTOR)) release();
-    }, SETTLE_MS);
+    settle(SETTLE_MS);
   };
   doc.addEventListener('touchstart', touch, true);
   doc.addEventListener('pointerdown', touch, true);
-  doc.addEventListener('focusout', (e) => { if (hits(e, WYSIWYG_SELECTOR)) release(); });
+  doc.addEventListener('focusin', (e) => {
+    if (saved === null || !onBoard(e.target)) return;
+    clearTimeout(timer); // focus is on the board: stay capped until it leaves
+  });
+  doc.addEventListener('focusout', (e) => {
+    if (saved === null || !onBoard(e.target)) return;
+    // Focus moving to another part of the board (box to panel and back) keeps the cap.
+    if (onBoard((e as FocusEvent).relatedTarget)) return;
+    settle(SETTLE_MS);
+  });
 }
