@@ -190,7 +190,7 @@ body[data-phone-glass] .pg-filter-chip--lift {
 body[data-phone-glass] .pg-filter-chip--more { padding: 0 10px; color: var(--pg-ink-faint); }
 
 /* The Reorder sheet: one row per project, up and down at the right. */
-body[data-phone-glass] .pg-reorder-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px calc(env(safe-area-inset-bottom, 0px) + 20px); font-family: var(--font-family-text); }
+body[data-phone-glass] .pg-reorder-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px 20px; font-family: var(--font-family-text); }
 body[data-phone-glass] .pg-reorder-sheet-top { display: flex; align-items: flex-start; gap: 12px; }
 body[data-phone-glass] .pg-reorder-sheet-top .pg-reorder-sheet-h { flex: 1; min-width: 0; }
 body[data-phone-glass] .pg-reorder-sheet-h { display: flex; flex-direction: column; gap: 4px; }
@@ -202,8 +202,7 @@ body[data-phone-glass] .pg-reorder-list {
   padding: 4px 0;
   border-radius: var(--radius-lg);
   background: var(--color-bg-secondary);
-  max-height: 52vh;
-  overflow-y: auto;
+  /* No scroller of its own: the sheet's body scrolls the whole sheet (PhoneSheet.css). */
 }
 body[data-phone-glass] .pg-reorder-row { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 8px 0 16px; }
 body[data-phone-glass] .pg-reorder-row + .pg-reorder-row { border-top: 0.5px solid var(--pg-line); }
@@ -537,7 +536,7 @@ body[data-phone-glass] .pg-chat-row-u {
 }
 
 /* ─── PhoneInstallSheet (install-sheet) ─── */
-body[data-phone-glass] .pg-install-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px calc(env(safe-area-inset-bottom, 0px) + 20px); font-family: var(--font-family-text); }
+body[data-phone-glass] .pg-install-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px 20px; font-family: var(--font-family-text); }
 body[data-phone-glass] .pg-install-sheet-h { display: flex; gap: 14px; align-items: center; }
 body[data-phone-glass] .pg-install-sheet-h div { display: flex; flex-direction: column; gap: 4px; }
 body[data-phone-glass] .pg-install-sheet-h b { font-size: 17px; line-height: 22px; font-weight: 600; color: var(--pg-ink); }

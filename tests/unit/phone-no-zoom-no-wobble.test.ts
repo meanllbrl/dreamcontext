@@ -36,8 +36,8 @@ describe('double-tap zoom is off, pinch is kept', () => {
 describe('a vertical phone scroller cannot move sideways', () => {
   const scrollers: Array<[string, RegExp]> = [
     ['dashboard/src/components/phone/phoneHome.css', /\.pg-home-scroll\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*overscroll-behavior-x:\s*none/s],
-    ['dashboard/src/components/phone/phoneSuperDoors.css', /\.pg-super-stage\)\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*overscroll-behavior-x:\s*none/s],
-    ['dashboard/src/components/sleepy/super/PhoneSheet.css', /\.phone-agenda-body\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*overscroll-behavior-x:\s*none/s],
+    // Every bottom sheet (the agenda, Stage, Your Mac, chat info, reorder) scrolls in this ONE body.
+    ['dashboard/src/components/sleepy/super/PhoneSheet.css', /\.phone-sheet-body\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*overscroll-behavior-x:\s*none/s],
   ];
   it.each(scrollers)('%s', (file, re) => {
     expect(read(file)).toMatch(re);

@@ -514,9 +514,25 @@ body[data-phone-glass] .pg-present {
   z-index: 60;
   display: flex;
   flex-direction: column;
-  background: var(--color-bg);
+  background: transparent;
+  overflow: hidden;
   animation: pg-present-in var(--pg-dur-base) var(--pg-ease);
 }
+/* Its background is a layer of its own, so a pull down fades it (PhonePresent.tsx sets
+   --present-fade) and the chat shows through, as iOS Photos does; the chrome fades with it. */
+body[data-phone-glass] .pg-present::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--color-bg);
+  opacity: var(--present-fade, 1);
+  transition: opacity var(--present-fade-ms, 0ms) cubic-bezier(0.32, 0.72, 0, 1);
+}
+body[data-phone-glass] :is(.pg-present-bar, .pg-present-strip, .pg-present-modes) {
+  opacity: var(--present-fade, 1);
+  transition: opacity var(--present-fade-ms, 0ms) cubic-bezier(0.32, 0.72, 0, 1);
+}
+body[data-phone-glass] :is(.pg-present-strip, .pg-present-modes) { position: relative; }
 body[data-phone-glass] .pg-present-bar {
   position: absolute;
   top: 0;
@@ -539,11 +555,26 @@ body[data-phone-glass] .pg-present-stage {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
   padding: calc(env(safe-area-inset-top, 0px) + 72px) 0 8px;
+  /* Sideways and a pull down are PhonePresent.tsx's (it follows the finger); a reader's own
+     vertical scroll and the pinch zoom stay native. */
   touch-action: pan-y pinch-zoom;
+  overscroll-behavior: contain;
+}
+/* The track moves with the finger; a paged track holds the page and its neighbours side by side. */
+body[data-phone-glass] .pg-present-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  will-change: transform;
 }
 body[data-phone-glass] .pg-present-slide { position: relative; flex: 1 1 0; min-height: 0; }
+body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide { position: absolute; inset: 0; }
+body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide[data-place='-1'] { transform: translate3d(calc(-100% - 16px), 0, 0); }
+body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide[data-place='1'] { transform: translate3d(calc(100% + 16px), 0, 0); }
 body[data-phone-glass] .pg-present-strip {
   flex: none;
   display: flex;

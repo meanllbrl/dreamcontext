@@ -36,17 +36,18 @@ body[data-phone-glass] .pg-super-seg .pg-seg-b {
 }
 body[data-phone-glass] .pg-super-seg .pg-seg-b:focus-visible { outline: 2px solid var(--pg-primary); outline-offset: -2px; }
 body[data-phone-glass] .pg-super-seg-n { font-size: 13px; font-weight: 500; color: var(--pg-ink-muted); }
-/* Each tab scrolls on its own under the fixed head and switch (the sheet's drag reads this scroller). */
-body[data-phone-glass] :is(.pg-super-agenda, .pg-super-stage) {
-  flex: 1 1 auto;
+/* Each tab is plain content in the sheet's one scroller (PhoneSheet's `.phone-sheet-body`) under
+   the fixed head and switch: no scroller of its own, so the list runs to the sheet's bottom edge. */
+body[data-phone-glass] :is(.pg-super-agenda, .pg-super-stage) { padding: 0 16px 24px; }
+body[data-phone-glass] .pg-super-agenda { padding: 0 4px 24px; }
+/* The notepad is the Mac's widget, which scrolls inside its own box; in the sheet it lays out at
+   its full height and the sheet scrolls it (a scroller inside a scroller stole the bottom strip). */
+body[data-phone-glass] .pg-super-agenda :is(.super-agenda, .agenda-col, .agenda-scroll) {
+  height: auto;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  overscroll-behavior-x: none;
-  padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 24px);
+  flex: none;
+  overflow: visible;
 }
-body[data-phone-glass] .pg-super-agenda { padding: 0 4px calc(env(safe-area-inset-bottom, 0px) + 24px); }
 body[data-phone-glass] .pg-super-empty { margin: 32px 0; text-align: center; color: var(--pg-ink-muted); font-size: 15px; }
 
 /* ─── Stage rows ─── */
