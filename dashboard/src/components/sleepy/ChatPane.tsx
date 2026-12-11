@@ -712,7 +712,10 @@ function riseFromComposer(scroller: HTMLElement | null, itemId: string): void {
   const row = scroller?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
   if (!row || typeof row.animate !== 'function') return;
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  const parts = Array.from(row.children).filter((p): p is HTMLElement => p instanceof HTMLElement);
+  // The message only: the hover bar and the swipe-reply mark rest hidden, and an opacity
+  // keyframe would show them for the length of the motion.
+  const parts = Array.from(row.children).filter((p): p is HTMLElement => p instanceof HTMLElement
+    && !p.matches('.chat-m-hoverbar, .pg-swipe-reply'));
   const from = { transform: 'translateY(28px) scale(0.94)', transformOrigin: 'bottom right', opacity: '0.35' };
   // Drawn at the start pose from this commit on, and moved from the first frame that is painted:
   // a send's own work (the Working state, the header) can hold the first paint back, and a motion

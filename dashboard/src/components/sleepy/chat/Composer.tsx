@@ -716,6 +716,9 @@ export function Composer({
    *  touch) gives it back inside the same tap, which iOS allows without closing the keyboard. */
   const keepTyping = {
     onPointerDown: () => { typingAtPressRef.current = document.activeElement === taRef.current; },
+    // A press the OS took back (a scroll) leaves no mark for a later key press. Not on pointerleave:
+    // a touch fires it after pointerup and BEFORE the click that reads the mark.
+    onPointerCancel: () => { typingAtPressRef.current = false; },
     onMouseDown: (e: React.MouseEvent) => { if (document.activeElement === taRef.current) e.preventDefault(); },
   };
   const refocusAfterTap = () => {
