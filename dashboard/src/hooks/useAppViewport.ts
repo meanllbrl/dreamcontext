@@ -62,6 +62,29 @@ export function undoPageScroll(win: Pick<Window, 'scrollX' | 'scrollY' | 'scroll
   return true;
 }
 
+/** How long the window takes to follow the keyboard down, and its curve (iOS's keyboard: a gentle
+ *  start, then most of the way, then a soft landing). */
+export const KEYBOARD_CLOSE_MS = 280;
+/** A cubic-bezier(x1, y1, x2, y2) easing as a function of time (0..1), solved by bisection. */
+export function bezierEase(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
+  const at = (a: number, b: number, s: number) => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3;
+  return (t) => {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    let lo = 0; let hi = 1; let s = t;
+    for (let i = 0; i < 24; i++) { s = (lo + hi) / 2; if (at(x1, x2, s) < t) lo = s; else hi = s; }
+    return at(y1, y2, s);
+  };
+}
+const keyboardCurve = bezierEase(0.4, 0, 0.2, 1);
+
+/** A text field the keyboard is up for. */
+function typesText(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(el.type);
+}
+
 function readSafeTop(): number {
   const probe = document.createElement('div');
   probe.style.cssText = 'position:fixed;top:0;left:0;width:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px)';
@@ -81,24 +104,96 @@ export function useAppViewport(enabled: boolean): void {
       || (navigator as Navigator & { standalone?: boolean }).standalone === true;
     let safeTop = readSafeTop();
     let raf = 0;
-    const write = () => {
-      raf = 0;
-      const innerH = window.innerHeight;
+    const measure = (keyboardDown: boolean): AppBox => {
+      const kb = readKeyboard(window);
+      const innerH = keyboardDown ? Math.max(window.innerHeight, kb.base) : window.innerHeight;
       const landscape = keyboardOrientation(window) === 'landscape';
       const sw = window.screen?.width ?? 0;
       const sh = window.screen?.height ?? 0;
-      const box = appBox({
+      return appBox({
         innerH,
-        vvH: vv?.height ?? innerH,
-        vvTop: vv?.offsetTop ?? 0,
+        vvH: keyboardDown ? innerH : vv?.height ?? innerH,
+        vvTop: keyboardDown ? 0 : vv?.offsetTop ?? 0,
         safeTop,
         screenH: landscape ? Math.min(sw, sh) : Math.max(sw, sh),
         standalone,
-        keyboardBase: readKeyboard(window).base,
+        keyboardBase: kb.base,
       });
+    };
+    const put = (box: AppBox) => {
       root.style.setProperty('--app-h', `${Math.round(box.h)}px`);
       root.style.setProperty('--app-top', `${Math.round(box.top)}px`);
       root.style.setProperty('--app-bottom', `${Math.round(box.bottom)}px`);
+    };
+    let shown: AppBox | null = null;
+    // THE KEYBOARD'S CLOSE (owner 2026-12-11, "klavye küt diye kapanıyor"): iOS slides the keyboard
+    // down but reports the visual viewport's new height only once the slide is OVER, so the window
+    // stood at the old height over a blank strip for the whole slide and then dropped in one frame.
+    // The field losing the focus is the slide's start: from there the window glides to the
+    // keyboard-down box on the keyboard's own timing, and holds it until the viewport agrees.
+    let closing: { from: AppBox; to: AppBox; start: number; frame: number; until: number } | null = null;
+    let holdTimer = 0;
+    let flagTimer = 0;
+    /** `settled`: the viewport agreed. The flag then stays a moment longer: `data-keyboard` drops
+     *  in a React commit after this frame, and the composer's gap must not be 0 for a frame between. */
+    const endClose = (settled = false) => {
+      if (!closing) return;
+      cancelAnimationFrame(closing.frame);
+      window.clearTimeout(holdTimer);
+      closing = null;
+      window.clearTimeout(flagTimer);
+      if (settled) flagTimer = window.setTimeout(() => { if (!closing) delete root.dataset.kbClosing; }, 300);
+      else delete root.dataset.kbClosing;
+    };
+    const write = () => {
+      raf = 0;
+      if (closing) {
+        const now = performance.now();
+        // The glide runs to its end whatever the viewport reports meanwhile (an early report would
+        // drop the window mid-slide); after it, a viewport still saying "keyboard up" is its late
+        // report, and the glide's box stands until it agrees.
+        if (now < closing.start + KEYBOARD_CLOSE_MS) return;
+        const stillUp = readKeyboard(window).up;
+        if (stillUp && now < closing.until) return;
+        // Settled down: the flag outlives data-keyboard. Still up (it came back): drop it now.
+        endClose(!stillUp);
+      }
+      shown = measure(false);
+      put(shown);
+    };
+    const glide = (now: number) => {
+      if (!closing) return;
+      const p = keyboardCurve(Math.min(1, (now - closing.start) / KEYBOARD_CLOSE_MS));
+      const { from, to } = closing;
+      const h = from.h + (to.h - from.h) * p;
+      const top = from.top + (to.top - from.top) * p;
+      // `--app-bottom` places a fixed layer against the layout viewport AS IT IS NOW: on a Home
+      // Screen app iOS keeps it short by the keyboard until its late report, so it is read per frame.
+      const box = { h, top, bottom: window.innerHeight - (top + h) };
+      put(box);
+      if (p < 1) closing.frame = requestAnimationFrame(glide);
+      else { shown = box; schedule(); }
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      // Focus moving to another field keeps the keyboard; only a real close glides.
+      if (!typesText(e.target) || typesText(e.relatedTarget) || !shown || !readKeyboard(window).up) return;
+      endClose();
+      const to = measure(true);
+      if (Math.abs(to.h - shown.h) < 1 && Math.abs(to.top - shown.top) < 1) return;
+      root.dataset.kbClosing = '';
+      closing = { from: shown, to, start: performance.now(), frame: 0, until: performance.now() + 1200 };
+      closing.frame = requestAnimationFrame(glide);
+      // A viewport that never reports the close (no event comes) is read again once the hold ends.
+      window.clearTimeout(holdTimer);
+      holdTimer = window.setTimeout(schedule, 1250);
+    };
+    // Back in a field before the keyboard was gone: the viewport's own numbers again.
+    const onFocusIn = (e: FocusEvent) => {
+      if (!typesText(e.target)) return;
+      if (closing) { endClose(); schedule(); }
+      // A field again inside the flag's tail: the keyboard is coming up, its gap is 0 from now.
+      window.clearTimeout(flagTimer);
+      delete root.dataset.kbClosing;
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(write); };
     // iOS's reveal scroll of the document, undone at once (see the header): the window is fixed
@@ -112,8 +207,16 @@ export function useAppViewport(enabled: boolean): void {
     window.addEventListener('scroll', unscroll, { passive: true });
     window.addEventListener('resize', onRotate);
     window.addEventListener('orientationchange', onRotate);
+    document.addEventListener('focusout', onFocusOut);
+    document.addEventListener('focusin', onFocusIn);
     return () => {
       if (raf) cancelAnimationFrame(raf);
+      endClose();
+      window.clearTimeout(holdTimer);
+      window.clearTimeout(flagTimer);
+      delete root.dataset.kbClosing;
+      document.removeEventListener('focusout', onFocusOut);
+      document.removeEventListener('focusin', onFocusIn);
       vv?.removeEventListener('resize', unscroll);
       vv?.removeEventListener('scroll', unscroll);
       window.removeEventListener('scroll', unscroll);
