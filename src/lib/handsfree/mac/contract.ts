@@ -312,6 +312,10 @@ export const MAC_PUBLIC_ROUTES: readonly string[] = [
   'GET /icons/apple-touch-icon-180.png',
 ];
 
+/** Public by prefix: the phone app's opening screen (launch images iOS fetches without a session,
+ *  the clip and its still). Fixed files drawn from the brand, nothing of the owner's. */
+export const MAC_PUBLIC_PREFIXES: readonly string[] = ['GET /splash/'];
+
 /** The only WebSockets the phone opens: the chat, and a run card's narrow terminal (plan H8:
  *  it reads only `session` + `card` and spawns only a pending record's argv). A free PTY, the
  *  Assistant and the browser mirror are refused. */

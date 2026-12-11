@@ -28,7 +28,7 @@
  * never `request`: it is `cross:deny` unless it checks the value with `isMacExposed`.
  */
 
-import { MAC_PUBLIC_ROUTES } from './contract.js';
+import { MAC_PUBLIC_PREFIXES, MAC_PUBLIC_ROUTES } from './contract.js';
 
 export type RouteBody = 'json' | 'media' | 'sandboxed' | 'none';
 export type RouteScope = 'request' | 'none' | 'cross:filter' | 'cross:deny';
@@ -910,6 +910,7 @@ const PUBLIC_SET = new Set(MAC_PUBLIC_ROUTES);
 export function classifyMacRoute(method: string, pathname: string, match: RouteMatcher): MacRouteClass {
   const m = method.toUpperCase() === 'HEAD' ? 'GET' : method.toUpperCase();
   if (PUBLIC_SET.has(`${m} ${pathname}`)) return 'public';
+  if (!pathname.includes('..') && MAC_PUBLIC_PREFIXES.some((x) => `${m} ${pathname}`.startsWith(x))) return 'public';
   if (pathname !== '/api' && !pathname.startsWith('/api/')) return 'device';
   let hit: { method: string; path: string } | null;
   try { hit = match(m, pathname); } catch { return 'unavailable'; }
