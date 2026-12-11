@@ -34,7 +34,7 @@ import { phoneMediaRoots, phoneMediaVerdict } from '../../lib/handsfree/mac/phon
 import { addPhoneFileGrant, hasPhoneFileGrant } from '../phone-file-grants.js';
 import { sniffImageType } from '../../lib/image-sniff.js';
 import { listVaults } from '../../lib/vaults.js';
-import { HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
+import { appPongFrame, HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone } from '../orphan-chats.js';
 
@@ -1858,6 +1858,22 @@ function liveChatTitle(projectRoot: string, conversationId: string): string | nu
  * connection); 'gone' = the holder closed during the probe. ONE probe per holder at a time: a
  * second passive open shares the first one's result. The pong listener is removed when it ends.
  */
+/** The answer to a client's app ping frame (contract.ts `APP_PING`), or null for any other
+ *  frame. A cheap substring test first: most frames are the owner's words or control frames. */
+export function appPongOf(raw: Buffer | string): string | null {
+  const str = typeof raw === 'string' ? raw : raw.toString('utf-8');
+  if (str.length > 200 || !str.includes('"app_ping"')) return null;
+  try { return appPongFrame(JSON.parse(str) as { type?: unknown; n?: unknown }); } catch { return null; }
+}
+
+/** Answer `raw` on `ws` when it is an app ping; true when it was one (nothing else reads it). */
+export function answerAppPing(ws: { readyState: number; OPEN: number; send(d: string): void }, raw: Buffer | string): boolean {
+  const pong = appPongOf(raw);
+  if (pong === null) return false;
+  if (ws.readyState === ws.OPEN) { try { ws.send(pong); } catch { /* closing */ } }
+  return true;
+}
+
 const holderProbes = new WeakMap<object, Promise<'alive' | 'dead' | 'gone'>>();
 export function probeHolder(holder: import('ws').WebSocket, ms: number = HOLDER_PROBE_MS): Promise<'alive' | 'dead' | 'gone'> {
   const running = holderProbes.get(holder);
@@ -1909,7 +1925,10 @@ export async function passiveAdopt(
   // closes the socket itself on a protocol error, so the probe below ends as 'aborted'.
   ws.on('error', () => { /* the close that follows is what we act on */ });
   const held: Array<Buffer | string> = [];
-  const hold = (d: Buffer | string): void => { if (held.length < 64) held.push(d); };
+  // The client's liveness check is answered at once even here: the holder probe can take up to
+  // HOLDER_PROBE_MS, longer than the client waits (APP_PING_TIMEOUT_MS) before it gives up on a
+  // socket, so a held ping would make it close this healthy one (review r1, baglanti-kopuyor).
+  const hold = (d: Buffer | string): void => { if (answerAppPing(ws, d)) return; if (held.length < 64) held.push(d); };
   ws.on('message', hold);
   const adoptNow = (): 'adopted' | 'unadoptable' | 'handed_over' => {
     ws.off('message', hold);
@@ -6954,7 +6973,9 @@ export function startChatSession(
 
   let successorStarted = false;
   let closedDuringHandoff = false;
-  const holdFrame = (raw: Buffer | string): void => { heldForSuccessor.push(raw); };
+  // A held socket still answers the client's liveness check, or a phone back on screen would
+  // replace a healthy socket mid-respawn (review r1, task baglanti-kopuyor).
+  const holdFrame = (raw: Buffer | string): void => { if (!answerAppPing(ws, raw)) heldForSuccessor.push(raw); };
   const holdClose = (): void => { closedDuringHandoff = true; };
 
   /**
@@ -7186,6 +7207,8 @@ export function startChatSession(
    *  Agent's phone mirrors before the chat takes them; re-entries (`onWsMessage` on a held
    *  frame) never echo twice. */
   function onSocketFrame(raw: Buffer | string): void {
+    // The client's own liveness check (a phone back on screen): answered at once, transport only.
+    if (answerAppPing(ws, raw)) return;
     if (mirrors?.size && alive) {
       const text = mirrorOwnerText(raw);
       if (text !== null) mirrors.echo(text, ws);

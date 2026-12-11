@@ -22,7 +22,7 @@ import { applyCardsFrame } from '../../lib/cardRecords';
 import { postToSession } from './chat/postToSession';
 import type { TermStatus } from './agentSession';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
-import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
+import { APP_PING, APP_PING_TIMEOUT_MS, APP_PONG, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { claimParked, releaseParked, saveParked } from './chat/parkedQueueStore';
@@ -1006,6 +1006,30 @@ export const CONNECT_TIMEOUT_MS = 15000;
 export const STABLE_OPEN_MS = 5000;
 /** A CONNECTING attempt older than this is given up on when the owner taps for a reconnect. */
 export const HUNG_ATTEMPT_MS = 3000;
+/** Out of sight at least this long, the socket is checked on the way back: iOS freezes a
+ *  backgrounded app within seconds, and its socket dies while still saying OPEN. */
+export const RETURN_VERIFY_AFTER_MS = 2000;
+/** A drop within this long of a return reconnects at once instead of on the backoff. */
+export const RETURN_FAST_MS = 5000;
+
+/**
+ * What a return to the screen does to the chat's socket, pure:
+ * - `reconnect`: a reconnect was waiting on the backoff; it goes now.
+ * - `verify`: an open socket after a real absence (or a network/bfcache return) is asked whether
+ *   it is alive (APP_PING) before anything is written into it.
+ * - `replace`: an attempt hung while the page was away is replaced (reconnectSoon's rule).
+ * - `none`: a glance away, or an end state whose own banner is the answer.
+ */
+export function returnAction(o: {
+  hiddenMs: number; forced: boolean; socket: 'open' | 'connecting' | 'closed'; timerPending: boolean; sinceAttemptMs: number;
+}): 'reconnect' | 'verify' | 'replace' | 'none' {
+  const away = o.forced || o.hiddenMs >= RETURN_VERIFY_AFTER_MS;
+  if (o.timerPending) return o.sinceAttemptMs >= RECONNECT_BACKOFF_MS[0] || away ? 'reconnect' : 'none';
+  if (!away) return 'none';
+  if (o.socket === 'open') return 'verify';
+  if (o.socket === 'connecting') return o.sinceAttemptMs > HUNG_ATTEMPT_MS ? 'replace' : 'none';
+  return 'none';
+}
 
 /** A restart in place of this chat must wait: a turn runs, a card waits, or an agent of its
  *  process runs on (`agentWork`). THE one gate of every window restart that waits for a
@@ -2486,6 +2510,16 @@ export function createChatSession(
   let sawServerError = false;
   /** This socket is a reconnect: its open edge replays what was missed. */
   let isReconnect = false;
+  /** When the page went out of sight (null while on screen): a return's check needs how long. */
+  let hiddenAt: number | null = typeof document !== 'undefined' && document.visibilityState === 'hidden' ? Date.now() : null;
+  /** The last return to the screen that acted (a drop right after it reconnects at once). */
+  let lastReturnAt = 0;
+  /** A return's liveness check is in flight on the current socket (see `verifySocket`). */
+  let verifying = false;
+  let verifyTimer: ReturnType<typeof setTimeout> | null = null;
+  let verifySeq = 0;
+  /** The socket can take a frame now: open, and not under a return's liveness check. */
+  const socketReady = (): boolean => ws.readyState === WebSocket.OPEN && !verifying;
 
   function clearConnectTimer(): void {
     if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
@@ -2545,6 +2579,8 @@ export function createChatSession(
     clearConnectTimer();
     // A take that never got its socket bound did not take the chat.
     settleTake(false);
+    // A return's check belonged to this socket: its close already answered it.
+    endVerify();
     recordPhoneEvent('close', claudeId, { code });
     // A spoken turn's end may be lost with the socket: the server re-announces it on reattach.
     voiceTurn = false;
@@ -2585,7 +2621,10 @@ export function createChatSession(
    *  cards are left as they are — the turn may well still be running on the server. */
   function scheduleReconnect(): void {
     if (disposed || reconnectTimer) return;
-    const delay = RECONNECT_BACKOFF_MS[Math.min(reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
+    // A drop found right after coming back to the screen is the frozen socket's: no wait.
+    const delay = reconnectAttempt === 0 && Date.now() - lastReturnAt < RETURN_FAST_MS
+      ? 0
+      : RECONNECT_BACKOFF_MS[Math.min(reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
     reconnectAttempt += 1;
     if (session.status !== 'connecting') applyAndNotify(() => { session.status = 'connecting'; });
     reconnectTimer = setTimeout(() => { reconnectTimer = null; reconnectNow(); }, delay);
@@ -2645,15 +2684,71 @@ export function createChatSession(
   /** Coming back to the page (unlocking the phone) or regaining the network is the moment a
    *  reconnect is most likely to work, so a pending wait is cut short — at most once per
    *  backoff floor, so this can never turn into polling. */
-  function onWake(): void {
-    if (!reconnectTimer || document.visibilityState === 'hidden') return;
-    if (Date.now() - lastAttemptAt < RECONNECT_BACKOFF_MS[0]) return;
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
+  function onWake(e?: Event): void {
+    if (typeof document === 'undefined') return;
+    const now = Date.now();
+    if (document.visibilityState === 'hidden') { if (hiddenAt === null) hiddenAt = now; return; }
+    const hiddenMs = hiddenAt === null ? 0 : now - hiddenAt;
+    hiddenAt = null;
+    const how = returnAction({
+      hiddenMs,
+      // A page restored from the back-forward cache, or the network coming back, is a return too.
+      forced: e?.type === 'online' || (e?.type === 'pageshow' && !!(e as PageTransitionEvent).persisted),
+      socket: ws.readyState === WebSocket.OPEN ? 'open' : ws.readyState === WebSocket.CONNECTING ? 'connecting' : 'closed',
+      timerPending: !!reconnectTimer,
+      sinceAttemptMs: now - lastAttemptAt,
+    });
+    if (how === 'none') return;
+    lastReturnAt = now;
+    if (how === 'verify') { verifySocket(); return; }
+    if (how === 'replace') { reconnectSoon(); return; }
+    // 'reconnect': the wait is cut short, from the backoff's first rung again.
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    reconnectAttempt = 0;
     reconnectNow();
   }
   window.addEventListener('online', onWake);
+  window.addEventListener('pageshow', onWake);
   document.addEventListener('visibilitychange', onWake);
+
+  // ── Coming back: is the socket that says OPEN really alive? ──────────────────────
+  // iOS freezes a backgrounded app; its socket dies with it but stays `OPEN` until something is
+  // written into it, and a message sent then is lost with no error. So on a return the socket is
+  // asked (APP_PING); until it answers, nothing is written into it (`socketReady`), a send waits
+  // in the queue, and no answer in APP_PING_TIMEOUT_MS replaces it at once.
+  function endVerify(): void {
+    verifying = false;
+    if (verifyTimer) { clearTimeout(verifyTimer); verifyTimer = null; }
+  }
+  function verifySocket(): void {
+    if (disposed || verifying || ws.readyState !== WebSocket.OPEN) return;
+    const sock = ws;
+    verifying = true;
+    const n = ++verifySeq;
+    try { sock.send(JSON.stringify({ type: APP_PING, n })); } catch { endVerify(); replaceDeadSocket(sock); return; }
+    verifyTimer = setTimeout(() => {
+      verifyTimer = null;
+      if (!verifying || !isCurrentSocket(sock)) return;
+      endVerify();
+      replaceDeadSocket(sock);
+    }, APP_PING_TIMEOUT_MS);
+  }
+  function onAppPong(): void {
+    if (!verifying) return;
+    endVerify();
+    // Whatever was sent while the check ran goes out now.
+    maybeFlushQueue();
+  }
+  /** A socket that did not answer is dead: closed FIRST (a server that still hears it detaches
+   *  the chat at once), then a fresh attempt, from the backoff's first rung. */
+  function replaceDeadSocket(sock: WebSocket): void {
+    if (disposed) return;
+    try { sock.close(); } catch { /* gone */ }
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    reconnectAttempt = 0;
+    if (session.status !== 'connecting') applyAndNotify(() => { session.status = 'connecting'; });
+    reconnectNow();
+  }
 
   /** See {@link ChatSession.reconnectSoon}. Unlike {@link onWake}, a tap inside the floor is
    *  DEFERRED to the floor, never dropped: the owner is holding an answer that waits for it. */
@@ -2707,6 +2802,8 @@ export function createChatSession(
       if (ev?.kind === 'browser-frame') onBrowserFrame(ev);
       return;
     }
+    // The answer to this side's liveness check (coming back to the screen): transport only.
+    if (raw.length < 120 && raw.includes(`"${APP_PONG}"`)) { onAppPong(); return; }
     // The chat's MCP status and sign-ins (task mcp-management): session state, never transcript.
     if (raw.includes('"subtype":"mcp_')) {
       if (applyMcpFrame(raw)) return;
@@ -2884,7 +2981,7 @@ export function createChatSession(
    */
   function writeUser(text: string, opts: { steered: boolean; own?: string | null }): boolean {
     const clean = text.trim();
-    if (!clean || ws.readyState !== WebSocket.OPEN) return false;
+    if (!clean || !socketReady()) return false;
     // Spoken now, or spoken before an account switch restarted this pane (`spokenCarry`).
     const carried = spokenCarry.get(claudeId);
     const saidAloud = (spokenNext !== null && spokenNext === clean) || !!carried?.delete(clean);
@@ -2968,6 +3065,13 @@ export function createChatSession(
    *  exactly this text (`typedOwnFor`), else none. */
   function send(text: string, own?: string | null): boolean {
     if (ownerWordsTaken(text, !!typedOwnFor(text))) return true;
+    // A return's liveness check is running: the words wait in the queue and go out the moment
+    // the socket answers (or its replacement opens), never into a socket that may be dead.
+    // The same while a reconnect's socket is still opening: its open edge drains the queue.
+    if ((verifying && ws.readyState === WebSocket.OPEN) || (isReconnect && ws.readyState === WebSocket.CONNECTING)) {
+      enqueue(text, { steerWhenPossible: true });
+      return true;
+    }
     return writeUser(withAbout(text), { steered: false, own: own ?? typedOwnFor(text) });
   }
 
@@ -3046,7 +3150,7 @@ export function createChatSession(
       busy: session.busy,
       asking: session.asking,
       ended: !!conv.exited || !!conv.authRequired,
-      socketOpen: ws.readyState === WebSocket.OPEN,
+      socketOpen: socketReady(),
     });
   }
 
@@ -3177,7 +3281,7 @@ export function createChatSession(
       asking: session.asking,
       paused: conv.queuePaused,
       ended: !!conv.exited || !!conv.authRequired,
-      socketOpen: ws.readyState === WebSocket.OPEN,
+      socketOpen: socketReady(),
     });
     if (owed) {
       applyAndNotify(() => { conv = { ...conv, queued: conv.queued.filter((q) => q.id !== owed.id) }; });
@@ -3192,7 +3296,7 @@ export function createChatSession(
       // A dead or credential-less session must not silently swallow the queue: the rows stay,
       // and Resume + "Send now" is the recovery path.
       ended: !!conv.exited || !!conv.authRequired,
-      socketOpen: ws.readyState === WebSocket.OPEN,
+      socketOpen: socketReady(),
       queueLength: conv.queued.length,
     });
     if (!drainable) return;
@@ -3834,7 +3938,9 @@ export function createChatSession(
     clearStableTimer();
     if (resubmitTimer) { clearTimeout(resubmitTimer); resubmitTimer = null; }
     window.removeEventListener('online', onWake);
+    window.removeEventListener('pageshow', onWake);
     document.removeEventListener('visibilitychange', onWake);
+    endVerify();
     document.removeEventListener('visibilitychange', onPageVisibility);
     window.removeEventListener(MAC_MODE_ENDED_EVENT, onMacModeEnded);
     // Goodbye on purpose: the server ends the child as it always did on a closed tab, instead

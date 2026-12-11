@@ -107,18 +107,46 @@ function poll(): Promise<void> {
   return inFlight;
 }
 
+/** A poll that has not answered in this long is given up (a frozen app's request can hang). */
+export const POLL_TIMEOUT_MS = 8_000;
+/** Requests that got NO answer in a row before the Mac is shown as not answering. One is the
+ *  phone's own network waking a moment after the app (every return from the background on
+ *  LTE): it flipped the disc to "asleep" for a whole 30 s poll while the Mac was fine. */
+export const DROPS_BEFORE_UNREACHABLE = 2;
+/** After a dropped request the next poll comes this soon, not a full {@link POLL_MS} later. */
+export const DROP_RETRY_MS = 3_000;
+
+/** Pure: does this many dropped requests in a row mean the Mac is not answering? */
+export function dropsMeanUnreachable(streak: number): boolean {
+  return streak >= DROPS_BEFORE_UNREACHABLE;
+}
+
+/** Pure: how long until the next poll, given the dropped requests in a row. */
+export function nextPollDelay(streak: number): number {
+  return streak > 0 && streak <= DROPS_BEFORE_UNREACHABLE + 1 ? DROP_RETRY_MS : POLL_MS;
+}
+
+/** Requests in a row that got no answer at all (reset by any answer). */
+let dropStreak = 0;
+
 async function pollOnce(): Promise<void> {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const giveUp = ctl ? setTimeout(() => ctl.abort(), POLL_TIMEOUT_MS) : null;
   try {
-    const res = await fetch(ROUTE, { cache: 'no-store', credentials: 'same-origin' });
+    const res = await fetch(ROUTE, { cache: 'no-store', credentials: 'same-origin', ...(ctl ? { signal: ctl.signal } : {}) });
     const fromMac = res.headers.get('X-Dreamcontext-Surface') === 'mac';
+    dropStreak = 0;
     lastAnsweredNotMac = !fromMac;
     const state = res.status === 200 && fromMac ? parsePhonePayload(await res.json()) : null;
     // A 401 (signed out) keeps the last known state; the tunnel's own error page does not reach the Mac.
     emit(nextLink(link, { status: res.status, fromMac, state }));
   } catch {
-    /* the tunnel dropped it; the next poll retries */
+    /* no answer at all: the phone's network (often waking) or the tunnel; asked again soon */
     lastAnsweredNotMac = false;
-    emit(nextLink(link, { status: null, fromMac: false, state: null }));
+    dropStreak += 1;
+    if (dropsMeanUnreachable(dropStreak)) emit(nextLink(link, { status: null, fromMac: false, state: null }));
+  } finally {
+    if (giveUp) clearTimeout(giveUp);
   }
 }
 
@@ -128,7 +156,7 @@ function schedule(): void {
     timer = null;
     await poll();
     schedule();
-  }, POLL_MS);
+  }, nextPollDelay(dropStreak));
 }
 
 /**
@@ -174,11 +202,16 @@ function start(): void {
   try { sessionStorage.removeItem(PHONE_WAKE_ON_LOAD_KEY); } catch { /* private mode */ }
   void registerServiceWorker();
   document.addEventListener('visibilitychange', onVisible);
+  // The network coming back, or a page restored from the back-forward cache, is a return too.
+  window.addEventListener('online', onVisible);
+  window.addEventListener('pageshow', onVisible);
   void poll().then(schedule);
 }
 
 function stop(): void {
   document.removeEventListener('visibilitychange', onVisible);
+  window.removeEventListener('online', onVisible);
+  window.removeEventListener('pageshow', onVisible);
   if (timer) clearTimeout(timer);
   timer = null;
 }

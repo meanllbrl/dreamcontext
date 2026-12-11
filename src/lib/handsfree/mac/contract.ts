@@ -46,6 +46,23 @@ export type ReattachValue = typeof REATTACH_EVICT | typeof REATTACH_PASSIVE;
  */
 export const HOLDER_PROBE_MS = 3000;
 
+// ─── The client's own liveness check (a phone coming back to the screen) ─────
+
+/** A browser cannot send a WebSocket ping, and iOS keeps a frozen app's dead socket `OPEN`:
+ *  coming back, the client sends `{type: APP_PING, n}` and the server answers at once with
+ *  `{type: '_meta', subtype: APP_PONG, n}`. No answer within {@link APP_PING_TIMEOUT_MS} =
+ *  a dead socket, replaced at once instead of waiting for its close. */
+export const APP_PING = 'app_ping';
+export const APP_PONG = 'app_pong';
+export const APP_PING_TIMEOUT_MS = 2500;
+
+/** The server's answer to an app ping frame, or null when `msg` is not one. */
+export function appPongFrame(msg: { type?: unknown; n?: unknown }): string | null {
+  if (msg.type !== APP_PING) return null;
+  const n = typeof msg.n === 'number' && Number.isFinite(msg.n) ? msg.n : 0;
+  return JSON.stringify({ type: '_meta', subtype: APP_PONG, n });
+}
+
 // ─── Status ─────────────────────────────────────────────────────────────────
 
 /** `fixed` = the owner's own domain ("Gelişmiş"); `lease` = the dreamcontext.app address (D2). */
