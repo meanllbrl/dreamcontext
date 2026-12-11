@@ -89,7 +89,7 @@ const { emptySuperState } = await import('../../src/lib/super/types.js');
 const { MAC_CLOSE_MODE_ENDED } = await import('../../src/lib/handsfree/mac/contract.js');
 const { _resetSuperInbox, _superInboxFor, isSuperEventTurn, markSuperEventTurn, pushSuperState } = await import('../../src/lib/super/inbox.js');
 const {
-  MAX_MIRRORS, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REPLACED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorCarriesLine, mirrorOwnerText, PHONE_JOB_DONE_MS, PHONE_JOBS_MAX, phoneLiveChats, phoneSuperOpen,
+  MAX_MIRRORS, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REPLACED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorCarriesLine, mirrorOwnerText, PHONE_JOB_DONE_MS, PHONE_JOB_STARTING_MS, PHONE_JOBS_MAX, phoneLiveChats, phoneSuperOpen,
 } = await import('../../src/lib/super/phone-mirror.js');
 
 class FakeWs extends EventEmitter {
@@ -226,6 +226,9 @@ describe('the phone\'s live list (AC1)', () => {
     ];
     const [sup] = phoneLiveChats([live], new Map([['acme', record({ children })]]), now).supers;
     expect(sup.jobs.map((j) => [j.title, j.state])).toEqual([['Running', 'working'], ['noname-c', 'stopped'], ['Finished', 'done']]);
+    // A running job carries its live chat's last line and time (the phone's Stage row draws them).
+    expect(sup.jobs[0]).toMatchObject({ lastLine: live.lastLine ?? undefined });
+    expect(sup.jobs[2].lastLine).toBeUndefined();
     // Every child of the record stays named, so History never lists an old one.
     expect(sup.childIds).toEqual(['old', 'fin', 'run', 'noname-child']);
   });
@@ -240,6 +243,13 @@ describe('the phone\'s live list (AC1)', () => {
     expect(state.formerChildren).toContain(id(0));
     expect(state.formerChildren).toContain(id(1));
     expect(state.formerAdopted).toEqual([id(0)]);
+  });
+
+  it('a job only just given out reads as working while its chat starts, then stopped', () => {
+    const now = 10 * PHONE_JOB_DONE_MS;
+    const at = (startedAt: number) => phoneLiveChats([], new Map([['acme', record({ children: [{ id: 'kid', title: 'New', startedAt }] })]]), now).supers[0].jobs[0].state;
+    expect(at(now - 1000)).toBe('working');
+    expect(at(now - PHONE_JOB_STARTING_MS - 1)).toBe('stopped');
   });
 
   it('never more jobs than the cap', () => {

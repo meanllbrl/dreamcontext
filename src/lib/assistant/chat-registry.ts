@@ -222,6 +222,8 @@ export interface ChatEntry {
     /** The API refused the turn on a usage limit and the bridge moved it to another account:
      *  never a stuck child (plan r4 D6, r2-C1). */
     limited?: boolean;
+    /** The agent wrote text of its own in this turn (a reply the owner may not have read yet). */
+    wrote?: true;
   };
   /** The turn (`lastTurn.resultSeq` while it ran, like the card waits) whose agent wrote its
    *  newest text of its own (never a CLI-own line). Equal to the running turn's number = this turn
@@ -1327,8 +1329,10 @@ export function registerChat(init: {
         delete e.earlierPending;
         openTools.clear();
         syncTools();
+        const wrote = e.textTurn !== undefined && e.textTurn === (e.lastTurn?.resultSeq ?? 0);
         e.lastTurn = {
           endedAt: new Date().toISOString(), interrupted: interruptAsked, resultSeq: ++resultSeq,
+          ...(wrote ? { wrote: true as const } : {}),
           ...(frame.is_error === true ? { isError: true } : {}),
           ...(limitAsked ? { limited: true } : {}),
         };

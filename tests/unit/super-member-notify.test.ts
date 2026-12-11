@@ -3,7 +3,7 @@
  *  - a member Super's own reply to him is a banner titled with the MEMBER, with sound, linking its
  *    session (the window routes it to the member's stage), and a notch row named for the member;
  *  - it raises that member's unread in the Team summary, and its own running turn counts as working;
- *  - a reply he watched arrive never counts; `seen` clears the rest; main's marks are never touched;
+ *  - a reply he watched arrive never counts; `seen` clears the rest; main's marks carry the same line (2026-12-11);
  *  - a turn of main Super's work (also after a restart: an open request on the record), and an
  *    interrupted turn, post and count nothing; an owner message typed into main's turn makes it his;
  *  - the phone push is titled with the member, body generic, and main's work is never pushed.
@@ -150,7 +150,10 @@ describe('a member\'s own reply to the owner', () => {
     h.observe({ type: 'result' });
     await settle();
     expect(banners).toEqual([]);
-    expect(await readReadMarks(root, 'm:rota')).toBeNull();
+    // His own message moved the read line (2026-12-11), but no reply was counted.
+    const marks = await readReadMarks(root, 'm:rota');
+    expect(marks?.replies ?? []).toEqual([]);
+    expect(unseenReplies(marks)).toBe(0);
   });
 
   it('its own running owner turn counts as working; main\'s work does not', () => {
@@ -219,15 +222,19 @@ describe('the member\'s read marks', () => {
     // A read-marks merge keeps the reply fields.
     await applyReadMarks(root, { read: [{ key: 'k', ts: 40 }] }, 40, 'm:rota');
     expect((await readReadMarks(root, 'm:rota'))!.replies).toEqual([10, 20, 30]);
-    expect(await noteReply(root, 'main', 1, false)).toBeNull();
-    expect(await markSeen(root, 'main')).toBeNull();
-    expect(await readReadMarks(root, 'main')).toBeNull();
+    // Main's marks carry the same read line (2026-12-11): the phone list counts its replies.
+    await noteReply(root, 'main', 50, false, 'sleep is done');
+    expect(unseenReplies(await readReadMarks(root, 'main'))).toBe(1);
+    await markSeen(root, 'main', 60);
+    const main = await readReadMarks(root, 'main');
+    expect(main).toMatchObject({ seenAt: 60, lastLine: { text: 'sleep is done', at: 50 } });
+    expect(unseenReplies(main)).toBe(0);
     expect(parseReadPatch({ seen: true })).toEqual({ seen: true });
     expect(parseReadPatch({ seen: 1 })).toBeNull();
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('POST seen is a 400 for main and raises a member\'s seenAt', async () => {
+  it('POST seen is accepted for main and raises a member\'s seenAt', async () => {
     await makeVault();
     const req = (q: string, body: unknown): IncomingMessage => {
       const r = new PassThrough() as unknown as IncomingMessage & PassThrough;
@@ -244,13 +251,12 @@ describe('the member\'s read marks', () => {
     };
     const mainRes = res();
     await handleSuperReadPost(req('', { seen: true }), mainRes, {}, root);
-    expect(mainRes.status).toBe(400);
+    expect(mainRes.status).not.toBe(400);
     await noteReply(root, 'm:rota', 1, false);
     const memRes = res();
     await handleSuperReadPost(req('?superId=m:rota', { seen: true }), memRes, {}, root);
     expect(memRes.status).toBe(200);
     expect((await readReadMarks(root, 'm:rota'))!.seenAt).toBeGreaterThan(1);
-    expect(await readReadMarks(root, 'main')).toBeNull();
   });
 });
 

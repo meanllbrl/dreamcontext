@@ -10,7 +10,7 @@ import { heldIds, type StackTab } from './phoneStack';
  */
 
 export type OpenRow =
-  | { kind: 'tab'; key: string; id: string; paneId: string; title: string; dot: string; stateKey: string | null; label: string; waiting: boolean; rank: number; cids?: string[] }
+  | { kind: 'tab'; key: string; id: string; paneId: string; title: string; dot: string; stateKey: string | null; label: string; waiting: boolean; rank: number; cids?: string[]; attention?: true }
   | { kind: 'mac'; key: string; id: string; chat: LiveChatWire; title: string | null; dot: string; stateKey: string; waiting: boolean; rank: number; lastLine: string };
 
 /** 0 waiting, 1 working, 2 anything else. */
@@ -32,6 +32,8 @@ export function openRows(i: { tabs: readonly StackTab[]; live: readonly LiveChat
       stateKey: asksThere ? liveStateKey('asking') : activeStateKey(t.info), label: t.info.label, waiting: kind === 'asking', rank: rankOf(kind),
       // The conversation(s) it holds: the phone's All list matches a Mac live chat by them (C2).
       ...(t.claudeId || t.altClaudeId ? { cids: [t.claudeId, t.altClaudeId].filter((x): x is string => !!x) } : {}),
+      // A reply he has not looked at yet (the Mac's drawer `flagged`, the same tab flag).
+      ...(t.attention ? { attention: true as const } : {}),
     };
   });
   const openClaudeIds = heldIds(i.tabs);

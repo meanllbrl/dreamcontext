@@ -143,7 +143,7 @@ import {
 } from './chatWindows';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { chatOnScreen } from './chatOnScreen';
-import { deviceRefusesIntent, deviceWaitingCount, historyPickRefused, openChatPlan } from '../layout/newshell/drawerModel';
+import { deviceRefusesIntent, deviceWaitingCount, endedSuperChild, historyPickRefused, openChatPlan } from '../layout/newshell/drawerModel';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
@@ -3433,7 +3433,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     void openMemberStageRef.current(slug);
     return true;
   };
-  const [linkedSession, setLinkedSession] = useState<{ claudeId: string; since: number; pick?: boolean } | null>(null);
+  const [linkedSession, setLinkedSession] = useState<{ claudeId: string; since: number; pick?: boolean; title?: string } | null>(null);
   const [, bumpLinkWait] = useReducer((x: number) => x + 1, 0);
   useInstanceEvent<OpenSessionDetail>(OPEN_SESSION_EVENT, (detail) => {
     if (!detail?.claudeId) return;
@@ -3444,12 +3444,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       detail.accepted = true;
       return;
     }
-    setLinkedSession({ claudeId: detail.claudeId, since: Date.now(), ...(detail.pick ? { pick: true } : {}) });
+    setLinkedSession({ claudeId: detail.claudeId, since: Date.now(), ...(detail.pick ? { pick: true } : {}), ...(typeof detail.title === 'string' && detail.title.trim() ? { title: detail.title.trim().slice(0, 200) } : {}) });
     detail.accepted = true;
   });
   useEffect(() => {
     if (!linkedSession) return undefined;
-    const { claudeId, since, pick } = linkedSession;
+    const { claudeId, since, pick, title: linkedTitle } = linkedSession;
     const existing = sessionList.find((m) => m.claudeId === claudeId);
     // The super record too: a link to the handed-over Super Agent opens its stage, and only the
     // record says which session that is (a resume would fork it as a plain tab).
@@ -3464,7 +3464,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       console.warn('[app-link] cannot open chat', claudeId, 'here: the agent surface is unavailable');
       return undefined;
     }
-    const past = { id: claudeId, title: '', preview: '', updatedAt: 0, startedAt: null, sizeBytes: 0, gitBranch: '' };
+    const past = { id: claudeId, title: linkedTitle ?? '', preview: '', updatedAt: 0, startedAt: null, sizeBytes: 0, gitBranch: '' };
     // A hands-free phone (a notification tap): a chat still running on the Mac is ADOPTED, as
     // the drawer's "Open on Mac" does; a plain resume would displace the running process.
     // A History pick (`pick`) asks the Mac fresh even for a dormant tab, and resumes NOTHING for a
@@ -3477,6 +3477,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         .then((r): LiveChatsWire | null => r, () => null)
         .then((r) => {
           if (pick && historyPickRefused(r, claudeId)) return;
+          if (endedSuperChild(r, claudeId)) return;
           const live = r?.chats.find((c) => c.conversationId === claudeId);
           if (live) adoptLiveChat(live); else resumePastSession(past);
         });

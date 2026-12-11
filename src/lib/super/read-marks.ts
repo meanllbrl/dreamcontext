@@ -36,7 +36,8 @@ export interface ReadMark { key: string; ts: number }
  * A MEMBER Super's marks also say which of its own replies he has seen (plan r4 D7): `replies` =
  * the end times of the member session's owner-origin turns (newest {@link MAX_REPLIES}), `seenAt`
  * = the newest time he looked at the member's stage. Unread = replies newer than `seenAt`. Main's
- * file never carries them (its unread is the window's message count).
+ * file carries them too (2026-12-11): the phone's chat list counts the Super's unread replies
+ * without its chat being open; the open chat still draws its own count from `read`.
  */
 export interface SuperReadMarks {
   since: number; read: ReadMark[]; replies?: number[]; seenAt?: number;
@@ -218,10 +219,9 @@ export function clearReadMarks(contextRoot: string, id: SuperId = 'main'): Promi
  * A member Super's turn for the owner ended at `at` (plan r4 D7). `seen`: he was looking at that
  * member's stage as it arrived, so it never counts (`seenAt` is raised with it). `line`: the
  * reply's last line (C8), kept as the Team list row's line; a turn with no text keeps the older
- * one. Never for main.
+ * one. Main's too: an ended turn that wrote text (the phone list's count).
  */
 export function noteReply(contextRoot: string, id: SuperId, at: number, seen: boolean, line?: string | null): Promise<SuperReadMarks | null> {
-  if (id === 'main') return Promise.resolve(null);
   const path = marksPath(contextRoot, id);
   return serial(path, async () => {
     const cur = (await loadFile(path)) ?? { since: at, read: [] };
@@ -234,9 +234,8 @@ export function noteReply(contextRoot: string, id: SuperId, at: number, seen: bo
   });
 }
 
-/** He has seen the member's stage up to `now`: `seenAt` only ever rises. Never for main. */
+/** He has seen the Super's (main's or a member's) chat up to `now`: `seenAt` only ever rises. */
 export function markSeen(contextRoot: string, id: SuperId, now: number = Date.now()): Promise<SuperReadMarks | null> {
-  if (id === 'main') return Promise.resolve(null);
   const path = marksPath(contextRoot, id);
   return serial(path, async () => {
     const cur = (await loadFile(path)) ?? { since: now, read: [] };

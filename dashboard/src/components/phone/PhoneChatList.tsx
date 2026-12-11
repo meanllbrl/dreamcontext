@@ -1,6 +1,6 @@
 import { useI18n } from '../../context/I18nContext';
 import { highlight, queryTokens } from '../sleepy/phoneList';
-import { phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
+import { phoneRowMark, phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
 import { PhoneAvatar, PhoneChatRow } from './glass/PhoneChatRow';
 import { memberPictureUrl, superPictureUrl } from './phonePictures';
 import { memberPictureKey, superPictureKey } from './keptPictures';
@@ -34,9 +34,6 @@ export function rowTimeLabel(ts: number | null, now: number, yesterday: string, 
     return `${d.getDate()}.${d.getMonth() + 1}`;
   }
 }
-
-const rowState = (r: PhoneRow): 'asking' | 'working' | 'idle' =>
-  (r.section === 'waiting' ? 'asking' : r.section === 'working' ? 'working' : 'idle');
 
 /** The text with every query word marked (the phone list's own highlight, never innerHTML). */
 function Marked({ text, words }: { text: string; words: readonly string[] }) {
@@ -95,7 +92,7 @@ export function PhoneChatList({
     <div className="pg-list" data-testid="pg-list">
       {rows.map((r) => {
         const title = phoneRowTitle(r, superTitle, untitled);
-        const state = rowState(r);
+        const { state, unread } = phoneRowMark(r);
         const tab = r.kind === 'open' && r.row.kind === 'tab';
         return (
           <PhoneChatRow
@@ -113,7 +110,7 @@ export function PhoneChatList({
             line={<Marked text={r.line} words={words} />}
             state={state}
             stateWord={state === 'asking' ? t('phone.row.asking') : state === 'working' ? t('phone.row.working') : undefined}
-            unread={r.kind === 'member' ? r.unread : 0}
+            unread={unread}
             highlight={opening === r.key}
             onOpen={() => onOpen(r)}
             {...(tab ? { onClose: () => onClose(r), closeLabel: t('phone.row.close') } : {})}
