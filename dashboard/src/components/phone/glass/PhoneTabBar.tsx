@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { PgIcon } from './icons';
 
 export type PhoneTab = 'chats' | 'apps';
@@ -6,10 +7,17 @@ export type PhoneTab = 'chats' | 'apps';
  *  "Navigasyon barına threads kısmı ekle"), with the unread count on its icon. */
 export interface PhoneTabThreads { label: string; count: number | null; aria: string; onOpen: () => void }
 
+/** Where the selected capsule sits inside the bar, measured from the selected item. */
+interface PillPlace { x: number; w: number }
+
 /**
  * The floating glass tab bar (pwa-01 `tab-bar`): Chats, Apps and, when the phone has Threads, the
  * Threads door (owner, 3 Dec and 8 Dec). Selected = a neutral glass capsule and primary ink.
  * Chats counts chats waiting on the owner; Threads its unread posts. One item drawing for all.
+ *
+ * The capsule is one element that glides to the tapped tab (owner 2026-12-11, his reference
+ * recording), moved by a transform only. Until it is measured (and with no script at all) the
+ * selected item draws its own capsule, so the bar never shows a tab without one.
  */
 export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
   tab: PhoneTab;
@@ -18,6 +26,24 @@ export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
   labels: { chats: string; apps: string; bar: string };
   threads?: PhoneTabThreads;
 }) {
+  const capRef = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<PillPlace | null>(null);
+  useLayoutEffect(() => {
+    const cap = capRef.current;
+    if (!cap) return undefined;
+    const place = () => {
+      const on = cap.querySelector<HTMLElement>('.pg-tab-item--on');
+      if (!on || on.offsetWidth === 0) return;
+      const next = { x: on.offsetLeft, w: on.offsetWidth };
+      setPill((prev) => (prev && prev.x === next.x && prev.w === next.w ? prev : next));
+    };
+    place();
+    if (typeof ResizeObserver !== 'function') return undefined;
+    const ro = new ResizeObserver(place);
+    ro.observe(cap);
+    return () => ro.disconnect();
+  }, [tab, !!threads, labels.chats, labels.apps]);
+
   const item = (key: string, icon: 'chats' | 'apps' | 'bell', label: string, on: boolean, onClick: () => void, count = 0, aria?: string) => (
     <button
       key={key}
@@ -38,7 +64,14 @@ export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
   );
   return (
     <nav className="pg-tab-bar" aria-label={labels.bar}>
-      <div className="pg-tab-bar-cap" role="tablist">
+      <div className="pg-tab-bar-cap" role="tablist" ref={capRef} data-pill={pill ? '' : undefined}>
+        {pill ? (
+          <span
+            className="pg-tab-pill"
+            aria-hidden="true"
+            style={{ width: pill.w, transform: `translate3d(${pill.x}px, 0, 0)` }}
+          />
+        ) : null}
         {item('chats', 'chats', labels.chats, tab === 'chats', () => onTab('chats'), waiting)}
         {item('apps', 'apps', labels.apps, tab === 'apps', () => onTab('apps'))}
         {threads ? item('threads', 'bell', threads.label, false, threads.onOpen, threads.count ?? 0, threads.aria) : null}

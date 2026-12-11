@@ -58,6 +58,35 @@ body[data-phone-glass] .pg-home {
   color: var(--pg-ink);
   background: var(--color-bg);
 }
+/* The tab deck (owner 2026-12-11, his reference recording): Chats and Apps side by side, each a
+   whole page, moved by a transform only. A tap on a tab to the right slides the new page in from
+   the right while the old one leaves to the left; the way back slides the other way. The header
+   and the bar stay put. A page off screen goes hidden once it has left (scroll kept, not focusable).
+   300 ms on iOS's own sheet curve, the same one the home uses to make way for a chat. */
+body[data-phone-glass] .pg-tab-deck {
+  --pg-tab-dur: 300ms;
+  --pg-tab-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+body[data-phone-glass] .pg-tab-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  transform: translate3d(calc(var(--pg-tab-off, 0) * 100%), 0, 0);
+  backface-visibility: hidden;
+  visibility: hidden;
+  transition: transform var(--pg-tab-dur) var(--pg-tab-ease), visibility 0s linear var(--pg-tab-dur);
+}
+body[data-phone-glass] .pg-tab-page[data-on] {
+  visibility: visible;
+  transition: transform var(--pg-tab-dur) var(--pg-tab-ease), visibility 0s;
+}
 body[data-phone-glass] .pg-home-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -297,6 +326,13 @@ body[data-phone-glass] .pg-shell-notice {
 
 @media (prefers-reduced-motion: reduce) {
   body[data-phone-glass] .pg-home-host { transition: none !important; }
+  /* No slide: the pages stay in place and cross-fade, short. */
+  body[data-phone-glass] .pg-tab-page {
+    transform: none;
+    opacity: 0;
+    transition: opacity 140ms linear, visibility 0s linear 140ms;
+  }
+  body[data-phone-glass] .pg-tab-page[data-on] { opacity: 1; transition: opacity 140ms linear, visibility 0s; }
   body[data-phone-glass] .pg-home-pane,
   body[data-phone-glass] .pg-skel-c,
   body[data-phone-glass] .pg-skel-b i,

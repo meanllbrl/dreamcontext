@@ -40,7 +40,7 @@ const store = new Map<string, string>();
   removeItem: (k: string) => { store.delete(k); },
 };
 
-const { PhoneHome, penProject, stripStep, rowIntent, STRIP_ALL } = await import('../../dashboard/src/components/phone/PhoneHome.js');
+const { PhoneHome, penProject, stripStep, rowIntent, STRIP_ALL, tabPageOffset } = await import('../../dashboard/src/components/phone/PhoneHome.js');
 const { rowTimeLabel } = await import('../../dashboard/src/components/phone/PhoneChatList.js');
 const { phoneAppsOf } = await import('../../dashboard/src/components/phone/PhoneApps.js');
 const { homeRows } = await import('../../dashboard/src/components/sleepy/phoneHome.js');
@@ -124,6 +124,28 @@ describe('the All list (pwa-02, D6)', () => {
     expect(html).toContain('data-testid="pg-tab-apps"');
     expect(html).toMatch(/pg-tab-chats.*?<b class="pg-tab-item-n">1<\/b>/);
     expect(html).not.toMatch(/Tasks|Roadmap|ns-titlebar|ns-rail/);
+  });
+});
+
+describe('the sliding tab deck (owner 2026-12-11)', () => {
+  it('a page sits left of the selected tab, right of it, or on screen', () => {
+    expect(tabPageOffset('chats', 'chats')).toBe(0);
+    expect(tabPageOffset('apps', 'chats')).toBe(1);
+    expect(tabPageOffset('chats', 'apps')).toBe(-1);
+  });
+
+  it('Chats on screen; the Apps page waits to its right, inert and not built before its first visit', () => {
+    const html = render();
+    expect(html).toMatch(/<section class="pg-tab-page" data-page="chats" data-on="true" style="--pg-tab-off:0">/);
+    expect(html).toMatch(/<section class="pg-tab-page" data-page="apps" aria-hidden="true" inert="" style="--pg-tab-off:1"><\/section>/);
+  });
+
+  it('opened on Apps: Apps on screen, Chats kept built one page to the left', () => {
+    store.set('dc-phone-tab', 'apps');
+    S.apps = { apps: [] };
+    const html = render();
+    expect(html).toMatch(/data-page="chats" aria-hidden="true" inert="" style="--pg-tab-off:-1">.*data-testid="pg-pager"/s);
+    expect(html).toMatch(/data-page="apps" data-on="true" style="--pg-tab-off:0"><div class="pg-home-scroll">/);
   });
 });
 

@@ -90,7 +90,11 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   const { t } = useI18n();
   const disc = useMacDisc();
   const [tab, setTabState] = useState<PhoneTab>(() => (readSession(TAB_KEY) === 'apps' ? 'apps' : 'chats'));
-  const setTab = (next: PhoneTab) => { setTabState(next); writeSession(TAB_KEY, next); };
+  // A tab's page is built the first time it is opened and then stays mounted (owner 2026-12-11,
+  // the sliding tab switch): a switch only slides, never rebuilds or reloads, and each page keeps
+  // its scroll. Apps is not built before its first visit, so a cold open stays as light as before.
+  const [appsBuilt, setAppsBuilt] = useState(tab === 'apps');
+  const setTab = (next: PhoneTab) => { setTabState(next); writeSession(TAB_KEY, next); if (next === 'apps') setAppsBuilt(true); };
   const [stored, setStored] = useState<string>(() => readSession(STRIP_KEY) ?? STRIP_ALL);
   const selected = stored === STRIP_ALL || projects.includes(stored) ? stored : STRIP_ALL;
   const select = (key: string) => { setStored(key); writeSession(STRIP_KEY, key); };
@@ -164,7 +168,10 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   // The pages (owner 2026-12-06, his Telegram reference): one page per strip item side by side, a
   // native scroll-snap row the finger drags, the chip following the page under it. Kept mounted:
   // a page is never rebuilt on a switch (the old keyed pane flashed and reloaded every picture).
-  const paging = tab === 'chats' && !searching;
+  // Search turns the Chats page into its result list only while Chats is the tab: a search typed
+  // on Apps never rebuilds the Chats pages out of sight (their scroll is kept for the way back).
+  const chatsSearching = searching && tab === 'chats';
+  const paging = !chatsSearching;
   const pages = useMemo(
     () => (paging ? keys.map((k) => ({ key: k, rows: rowsOf(all, k === STRIP_ALL ? null : k) })) : []),
     [paging, keys, all],
@@ -182,18 +189,20 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     const k = keysRef.current[pageAt(el)];
     if (k && k !== selectedRef.current) select(k);
   };
-  // A chip tap (or a stored pick) brings its page: smoothly while on screen, at once on entry.
+  // A chip tap (or a stored pick) brings its page: smoothly while on screen, at once on entry or
+  // while Chats is out of sight behind Apps (nothing to watch, and no in-between page to pass).
   const placed = useRef(false);
+  const chatsOn = tab === 'chats';
   useLayoutEffect(() => {
     const el = pagerRef.current;
     if (!el || !paging) { placed.current = false; return; }
     const want = Math.max(0, keys.indexOf(selected));
     if (pageAt(el) === want && placed.current) return;
     const left = want * el.clientWidth;
-    if (placed.current && typeof el.scrollTo === 'function') el.scrollTo({ left, behavior: 'smooth' });
+    if (placed.current && chatsOn && typeof el.scrollTo === 'function') el.scrollTo({ left, behavior: 'smooth' });
     else el.scrollLeft = left;
     placed.current = true;
-  }, [selected, keys, paging]);
+  }, [selected, keys, paging, chatsOn]);
   // A turn of the phone changes the page width: the page on screen stays.
   useEffect(() => {
     if (!paging) return undefined;
@@ -216,12 +225,13 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     />
   );
 
-  // The Apps tab has no pages: a sideways swipe there still steps the strip (D7).
+  // The Apps tab and the search list have no pages: a sideways swipe there still steps the strip
+  // (D7). Only those two lists carry these handlers; the pager pages by its own scroll.
   const swipe = useRef<{ x: number; y: number; done: boolean } | null>(null);
   const onDown = (e: React.PointerEvent) => { swipe.current = { x: e.clientX, y: e.clientY, done: false }; };
   const onMove = (e: React.PointerEvent) => {
     const s = swipe.current;
-    if (!s || s.done || paging) return;
+    if (!s || s.done) return;
     const dx = e.clientX - s.x;
     const dy = e.clientY - s.y;
     if (Math.abs(dx) > SWIPE_STRIP_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
@@ -277,6 +287,8 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         strip={strip}
         searching={searching && tab === 'chats'}
       />
+      <div className="pg-tab-deck" data-testid="pg-tab-deck" data-tab={tab}>
+      <PhoneTabPage tab="chats" at={tab}>
       {paging ? (
         <div className="pg-pager" ref={pagerRef} onScroll={onPagerScroll} data-testid="pg-pager">
           {pages.map((pg) => (
@@ -301,22 +313,28 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         </div>
       ) : (
         <div className="pg-home-scroll" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
-          <div className="pg-home-pane" key={`${tab}:${searching ? 'search' : selected}`}>
-            {tab === 'chats' ? (
-              <PhoneChatList
-                rows={shown}
-                logos={chats.logos}
-                showProject
-                loading={!chats.liveAnswered}
-                query={query}
-                earlier={earlierShown}
-                now={now}
-                opening={opening}
-                onOpen={open}
-                onClose={close}
-                onOpenSession={openSession}
-              />
-            ) : (
+          <div className="pg-home-pane" key="chats:search">
+            <PhoneChatList
+              rows={shown}
+              logos={chats.logos}
+              showProject
+              loading={!chats.liveAnswered}
+              query={query}
+              earlier={earlierShown}
+              now={now}
+              opening={opening}
+              onOpen={open}
+              onClose={close}
+              onOpenSession={openSession}
+            />
+          </div>
+        </div>
+      )}
+      </PhoneTabPage>
+      <PhoneTabPage tab="apps" at={tab}>
+        {appsBuilt ? (
+          <div className="pg-home-scroll" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+            <div className="pg-home-pane" key={`apps:${selected}`}>
               <PhoneApps
                 readVault={readVault}
                 projects={projects}
@@ -325,10 +343,11 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
                 asleep={disc.state === 'asleep'}
                 onAsleep={disc.wakeTap}
               />
-            )}
+            </div>
           </div>
-        </div>
-      )}
+        ) : null}
+      </PhoneTabPage>
+      </div>
       {sorting && onReorder ? (
         <PhoneReorderSheet
           projects={projects}
@@ -341,6 +360,37 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         ? <PhoneTabBarWithThreads tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} onThreads={onThreads} />
         : <PhoneTabBar tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} />}
     </div>
+  );
+}
+
+/** The order of the home's tab pages: a switch slides toward the higher index from the right. */
+const TAB_ORDER: readonly PhoneTab[] = ['chats', 'apps'];
+
+/** How far a tab page sits from the screen, in page widths, pure: 0 on screen, -1 one page to
+ *  the left (the tab before the selected one), 1 to the right. */
+export function tabPageOffset(page: PhoneTab, at: PhoneTab): number {
+  return TAB_ORDER.indexOf(page) - TAB_ORDER.indexOf(at);
+}
+
+/**
+ * One page of the home's tab deck (owner 2026-12-11, the sliding tab switch): every page is laid
+ * side by side and moved with a transform only, so a tap on another tab slides the new page in
+ * from its side while the old one leaves the other way. Off screen it is hidden, inert and out of
+ * the accessibility tree, but stays mounted with its scroll.
+ */
+function PhoneTabPage({ tab, at, children }: { tab: PhoneTab; at: PhoneTab; children: React.ReactNode }) {
+  const off = tabPageOffset(tab, at);
+  return (
+    <section
+      className="pg-tab-page"
+      data-page={tab}
+      data-on={off === 0 || undefined}
+      aria-hidden={off !== 0 || undefined}
+      inert={off !== 0}
+      style={{ '--pg-tab-off': off } as React.CSSProperties}
+    >
+      {children}
+    </section>
   );
 }
 
