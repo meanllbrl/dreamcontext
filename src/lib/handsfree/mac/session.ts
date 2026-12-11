@@ -23,7 +23,7 @@ import {
 } from './contract.js';
 import { chooseAddress, reasonOfEdgeCode, type FallbackReason } from './address.js';
 import { EdgeClient, EdgeError, type WakeKeyPublic } from './edge-client.js';
-import { deleteEdgeRecord, deleteIdentity, EDGE_FILE, ensureIdentity, IDENTITY_FILE, readEdgeRecord, readIdentity, removeStoreFile, writeEdgeRecord } from './identity.js';
+import { deleteEdgeRecord, deleteIdentity, EDGE_FILE, ensureIdentity, IDENTITY_FILE, IdentityUnreadableError, readEdgeRecord, readIdentity, removeStoreFile, storeFileExists, writeEdgeRecord } from './identity.js';
 import { removeLeaseFiles } from './lease.js';
 import { KEEPER_PROBE_BUDGET_MS, KEEPER_RETRY_MAX_MS, KEEPER_RETRY_MS, LeaseKeeper } from './lease-keeper.js';
 import * as power from './power.js';
@@ -1157,8 +1157,13 @@ export class MacSession {
   /** GET address: registered, and the registration offer (D13). */
   async address(): Promise<MacAddressInfo> {
     const edge = readEdgeRecord(this.home);
-    if (edge && readIdentity(this.home)) return { registered: true, slug: edge.slug, hostname: edge.hostname, offer: false };
+    const identity = readIdentity(this.home);
+    if (edge && identity) return { registered: true, slug: edge.slug, hostname: edge.hostname, offer: false };
     if (!this.supported || tunnel.readFixedRecord(this.macDir)) return { registered: false, offer: false };
+    // An address this Mac already holds is never offered again: the pairing tap would register it
+    // without asking (MacPanel), and a fresh key is a fresh address (6 Dec). Offered only when its
+    // key is readable (the edge answers the same slug again) or nothing was ever registered.
+    if (!identity && this.heldAddressUnreadable()) return { registered: false, offer: false };
     const up = await this.client().health(3_000);
     return up ? { registered: false, offer: true } : { registered: false, offer: false, edgeDown: true };
   }
@@ -1174,8 +1179,19 @@ export class MacSession {
     const existing = readEdgeRecord(this.home);
     if (existing && readIdentity(this.home)) return { slug: existing.slug, hostname: existing.hostname, passphrase: null };
     if (tunnel.readFixedRecord(this.macDir)) throw new MacModeError('mac_register_failed', 'An own domain is set up: remove it under "Gelişmiş" first.', 'own_domain');
-    const hadIdentity = !!readIdentity(this.home);
-    const identity = ensureIdentity(this.home);
+    // The address this Mac holds stays; only "Adresi bırak" may end it (owner rule 4xdphrpy7v).
+    if (!readIdentity(this.home) && this.heldAddressUnreadable()) {
+      console.warn('[handsfree-mac] register refused: this Mac holds an address whose key cannot be read; it is kept');
+      throw new MacModeError('mac_register_failed', 'This Mac already has a permanent address; it is kept. Use "Adresi bırak" to get a new one.', 'address_kept');
+    }
+    // On disk, not "readable now": a refused register deletes only a key it made itself.
+    const hadIdentity = storeFileExists(this.home, IDENTITY_FILE);
+    let identity;
+    try { identity = ensureIdentity(this.home); }
+    catch (e) {
+      if (e instanceof IdentityUnreadableError) throw new MacModeError('mac_register_failed', 'This Mac already has a permanent address; it is kept.', 'address_kept');
+      throw e;
+    }
     let r: { slug: string; hostname: string };
     try { r = await this.client().register(identity); }
     catch (e) {
@@ -1192,6 +1208,15 @@ export class MacSession {
     const passphrase = await this.setPassword({ ownerMinted: true });
     this.syncStandby();
     return { slug: r.slug, hostname: r.hostname, passphrase };
+  }
+
+  /**
+   * This Mac once got an address it cannot use right now: `identity.json` is there but unreadable,
+   * or `edge.json` is there without its key. Registering then would mint a NEW address by itself,
+   * so both the offer and `register` refuse; "Adresi bırak" is the one way to a new address.
+   */
+  private heldAddressUnreadable(): boolean {
+    return storeFileExists(this.home, IDENTITY_FILE) || storeFileExists(this.home, EDGE_FILE);
   }
 
   /** "Adresi bırak" (an owner act): the edge releases the slug (tombstoned), then the identity,
