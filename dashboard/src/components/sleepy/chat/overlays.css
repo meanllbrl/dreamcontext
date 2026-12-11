@@ -27,6 +27,15 @@
 @keyframes chat-slideover-in { from { transform: translateX(24px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .chat-slideover-panel { animation: none; } }
 
+/* A web page needs room: its panel takes most of the pane (all of a phone's), and the page fills
+   the body edge to edge, scrolling inside itself. */
+.chat-slideover-panel:has(> .chat-slideover-body[data-page]) { width: min(960px, 92%); }
+.chat-slideover-body[data-page='page'] { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.chat-slideover-body[data-page='page'] > .doc-reader { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+@media (max-width: 720px) {
+  .chat-slideover-panel:has(> .chat-slideover-body[data-page]) { width: 100%; }
+}
+
 .chat-slideover-head {
   flex: 0 0 auto;
   display: flex;
