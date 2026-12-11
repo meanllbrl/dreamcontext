@@ -1,8 +1,9 @@
-import { forwardRef, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { agentFileUrl, THUMB_SMALL } from '../../api/client';
 import { DocumentReader } from '../appLink/DocumentReader';
 import type { ChatPanelCard, ChatPanelPresentation } from '../sleepy/chat/chatPanelStore';
+import { SHEET_EASE, SHEET_OUT_MS, sheetRelease } from '../sleepy/super/PhoneSheet';
 import { GlassButton } from './glass/GlassButton';
 import './phoneChat.css';
 
@@ -10,8 +11,14 @@ import './phoneChat.css';
  * The phone's full-screen viewer (plan pwa-liquid-glass D17, pwa-04 `present`): what an agent
  * presented, on a phone that has no right panel. A glass top bar (close, "n of m", share) over the
  * files, in the presentation's own layout: spotlight (one file, swipe sideways), compare (A over
- * B) or filmstrip (one file and its strip). Swipe down closes. Each file is the Mac's own reader
- * (`DocumentReader`: picture zoom, PDF, sandboxed HTML, live board), so nothing renders twice.
+ * B) or filmstrip (one file and its strip). Each file is the Mac's own reader (`DocumentReader`:
+ * picture zoom, PDF, sandboxed HTML, live board), so nothing renders twice.
+ *
+ * The gestures feel like iOS Photos (owner 2026-12-11, "kaydırma hissiyatı berbat"): the page
+ * follows the finger sideways with its neighbour sliding in beside it, turns on a quarter-width
+ * pull or a flick and springs back otherwise, gives a little and stops past the first and the
+ * last; pulled down it follows the finger, the background fades, and it goes on the sheet's own
+ * release rule (`sheetRelease`). Native listeners, transforms only: no React render per frame.
  *
  * Share sends the file's BYTES (`navigator.share({files})`) or is not drawn: never a URL, since
  * every URL here is on the Mac's address, which means nothing outside this phone.
@@ -35,13 +42,45 @@ export function shownCards(cards: ChatPanelCard[], at: number, layout: PresentLa
   return i === cards.length - 1 ? [cards[i - 1], cards[i]] : [cards[i], cards[i + 1]];
 }
 
-/** What a finished touch means: a step sideways, a close downwards, or nothing. */
-export function swipeOf(dx: number, dy: number): 'next' | 'prev' | 'close' | null {
-  const ax = Math.abs(dx);
-  const ay = Math.abs(dy);
-  if (dy > 90 && ay > ax * 1.5) return 'close';
-  if (ax > 50 && ax > ay * 1.5) return dx < 0 ? 'next' : 'prev';
-  return null;
+/** The gap between two pages while they slide (iOS Photos keeps one). */
+const PAGE_GAP_PX = 16;
+/** A sideways flick this fast (px/ms) turns the page from any distance past the slop. */
+const PAGE_FLICK_PX_PER_MS = 0.35;
+/** A finger must travel this far before the viewer decides what the touch is (a tap stays a tap). */
+const PAGE_SLOP_PX = 8;
+
+/**
+ * Where a released sideways drag goes (pure, tested): the next or previous page, or back to rest.
+ * `dx` is how far the page follows the finger (left < 0), `vx` its speed at release (px/ms). Past a
+ * quarter of the width (at most 90 px) or on a flick it turns; never past the first or the last.
+ */
+export function pagerRelease(dx: number, vx: number, width: number, hasPrev: boolean, hasNext: boolean): 'next' | 'prev' | 'back' {
+  const far = Math.abs(dx) >= Math.min(90, Math.max(1, width) * 0.25);
+  const flick = Math.abs(vx) >= PAGE_FLICK_PX_PER_MS && Math.abs(dx) > PAGE_SLOP_PX && Math.sign(vx) === Math.sign(dx);
+  if (dx < 0 && hasNext && (far || flick)) return 'next';
+  if (dx > 0 && hasPrev && (far || flick)) return 'prev';
+  return 'back';
+}
+
+/** A pull past the first or the last page gives a little and stops (the iOS rubber band). */
+export function pagerOffset(dx: number, hasPrev: boolean, hasNext: boolean): number {
+  if ((dx > 0 && hasPrev) || (dx < 0 && hasNext)) return dx;
+  return Math.sign(dx) * Math.min(64, Math.sqrt(Math.abs(dx)) * 4);
+}
+
+/** The pages drawn around the shown one: its neighbours slide in with the finger. No wrap-around. */
+export function pagesAround(cards: ChatPanelCard[], at: number): Array<{ card: ChatPanelCard; place: -1 | 0 | 1 }> {
+  if (cards.length === 0) return [];
+  const i = Math.min(Math.max(0, at), cards.length - 1);
+  const out: Array<{ card: ChatPanelCard; place: -1 | 0 | 1 }> = [];
+  if (i > 0) out.push({ card: cards[i - 1], place: -1 });
+  out.push({ card: cards[i], place: 0 });
+  if (i < cards.length - 1) out.push({ card: cards[i + 1], place: 1 });
+  return out;
+}
+
+function reducedMotion(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
 
 interface ShareNav { share?: unknown; canShare?: unknown }
@@ -104,27 +143,182 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const n = p.cards.length;
   const at = Math.max(0, p.cards.findIndex((c) => c.path === slide));
   const [layout, setLayout] = useState<PresentLayout>(() => presentLayoutOf(p, pair));
+  const paged = layout !== 'compare';
   const shown = useMemo(() => shownCards(p.cards, at, layout), [p.cards, at, layout]);
+  const pages = useMemo(() => (paged ? pagesAround(p.cards, at) : []), [paged, p.cards, at]);
   const canShare = shareable ?? canShareFiles(typeof navigator !== 'undefined' ? (navigator as ShareNav) : undefined);
-  const touch = useRef<{ x: number; y: number } | null>(null);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const setRoot = useCallback((el: HTMLDivElement | null) => {
+    rootRef.current = el;
+    if (typeof ref === 'function') ref(el);
+    else if (ref) ref.current = el;
+  }, [ref]);
 
   const step = (d: -1 | 1) => { if (n >= 2) onSlide(p.cards[(at + d + n) % n].path); };
   const pick = (l: PresentLayout) => { setLayout(l); onPair(l === 'compare'); };
-  const onTouchStart = (e: TouchEvent) => { const x = e.touches[0]; touch.current = x ? { x: x.clientX, y: x.clientY } : null; };
-  const onTouchEnd = (e: TouchEvent) => {
-    const s = touch.current;
-    const x = e.changedTouches[0];
-    touch.current = null;
-    if (!s || !x) return;
-    const what = swipeOf(x.clientX - s.x, x.clientY - s.y);
-    if (what === 'close') onClose();
-    else if (what === 'next') step(1);
-    else if (what === 'prev') step(-1);
-  };
   const count = t('phone.present.count').replace('{n}', String(at + 1)).replace('{m}', String(n));
 
+  // The gesture reads the newest values without re-binding its listeners on every page.
+  const live = useRef({ at, n, paged, cards: p.cards, onSlide, onClose, step });
+  live.current = { at, n, paged, cards: p.cards, onSlide, onClose, step };
+
+  // A turned page is now the shown one: the track goes back to rest in the same frame its pages
+  // move up one place, so the page under the finger never jumps.
+  useLayoutEffect(() => {
+    const tr = trackRef.current;
+    if (!tr) return;
+    tr.style.transition = 'none';
+    tr.style.transform = '';
+    // A page that left the screen stays drawn as a neighbour: what it was playing stops with it.
+    tr.querySelectorAll<HTMLMediaElement>(':scope > [data-place] :is(video, audio)').forEach((m) => { if (!m.paused) m.pause(); });
+  }, [at, layout]);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    let sx = 0; let sy = 0; let lx = 0; let ly = 0; let lt = 0; let vx = 0; let vy = 0;
+    /** null: not decided yet; 'x' pages, 'y' pulls the viewer down. */
+    let mode: 'x' | 'y' | null = null;
+    let tracking = false;
+    /** A page turn or a close is on its way: touches wait for it. */
+    let busy = false;
+    let timer: number | null = null;
+    let scroller: HTMLElement | null = null;
+
+    const scrollerOf = (el: EventTarget | null): HTMLElement | null => {
+      let node = el instanceof HTMLElement ? el : null;
+      while (node && node !== stage) {
+        if (node.scrollHeight > node.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node;
+        node = node.parentElement;
+      }
+      return null;
+    };
+    const move = (x: number, y: number, ms: number) => {
+      const tr = trackRef.current;
+      if (!tr) return;
+      tr.style.transition = ms > 0 ? `transform ${ms}ms ${SHEET_EASE}` : 'none';
+      const h = stage.clientHeight || 1;
+      const shrink = y > 0 ? 1 - Math.min(0.12, (y / h) * 0.25) : 1;
+      tr.style.transform = x === 0 && y === 0 ? '' : `translate3d(${x}px, ${y}px, 0) scale(${shrink})`;
+    };
+    const fade = (y: number, ms: number) => {
+      const root = rootRef.current;
+      if (!root) return;
+      const h = stage.clientHeight || 1;
+      root.style.setProperty('--present-fade-ms', `${ms}ms`);
+      root.style.setProperty('--present-fade', String(Math.max(0, Math.min(1, 1 - Math.max(0, y) / (h * 0.6)))));
+    };
+    const later = (ms: number, then: () => void) => {
+      busy = true;
+      timer = window.setTimeout(() => { timer = null; busy = false; then(); }, ms);
+    };
+
+    const onStart = (e: TouchEvent) => {
+      // A second finger on a page already moving (a pinch begun mid-drag): the page springs back first.
+      if (tracking && mode !== null) { move(0, 0, 300); fade(0, 300); }
+      tracking = false;
+      if (busy || e.touches.length !== 1) return;
+      // Pinched in (the page's own zoom): the finger pans the picture, never the pages.
+      if ((window.visualViewport?.scale ?? 1) > 1.01) return;
+      const tch = e.touches[0];
+      sx = lx = tch.clientX;
+      sy = ly = tch.clientY;
+      lt = e.timeStamp || performance.now();
+      vx = vy = 0;
+      mode = null;
+      tracking = true;
+      scroller = scrollerOf(e.target);
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!tracking) return;
+      const tch = e.touches[0];
+      if (!tch || e.touches.length !== 1) { tracking = false; move(0, 0, 300); fade(0, 300); return; }
+      const dx = tch.clientX - sx;
+      const dy = tch.clientY - sy;
+      if (mode === null) {
+        if (Math.abs(dx) < PAGE_SLOP_PX && Math.abs(dy) < PAGE_SLOP_PX) return;
+        const sideways = Math.abs(dx) > Math.abs(dy);
+        if (sideways && live.current.n >= 2) mode = 'x';
+        else if (!sideways && dy > 0 && (!scroller || scroller.scrollTop <= 0)) mode = 'y';
+        else { tracking = false; return; }
+      }
+      if (e.cancelable) e.preventDefault();
+      const now = e.timeStamp || performance.now();
+      const dt = Math.max(1, now - lt);
+      vx = 0.7 * ((tch.clientX - lx) / dt) + 0.3 * vx;
+      vy = 0.7 * ((tch.clientY - ly) / dt) + 0.3 * vy;
+      lx = tch.clientX; ly = tch.clientY; lt = now;
+      const { at: i, n: m, paged: pg } = live.current;
+      if (mode === 'x') {
+        const x = dx - Math.sign(dx) * PAGE_SLOP_PX;
+        move(pg ? pagerOffset(x, i > 0, i < m - 1) : pagerOffset(x, false, false), 0, 0);
+      } else {
+        const y = dy - PAGE_SLOP_PX;
+        move(0, y >= 0 ? y : -Math.min(24, Math.sqrt(-y) * 2), 0);
+        fade(y, 0);
+      }
+    };
+    const onEnd = () => {
+      if (!tracking) return;
+      tracking = false;
+      const { at: i, n: m, paged: pg, cards, onSlide: go, onClose: close, step: turn } = live.current;
+      const calm = reducedMotion();
+      if (mode === 'x') {
+        const dx = lx - sx - Math.sign(lx - sx) * PAGE_SLOP_PX;
+        const w = stage.clientWidth || 1;
+        if (!pg) {
+          // Compare: the pair gives a little under the finger and steps on release.
+          move(0, 0, 300);
+          const what = pagerRelease(dx, vx, w, true, true);
+          if (what !== 'back') turn(what === 'next' ? 1 : -1);
+          return;
+        }
+        const what = pagerRelease(dx, vx, w, i > 0, i < m - 1);
+        if (what === 'back') { move(0, 0, 300); return; }
+        const to = what === 'next' ? -(w + PAGE_GAP_PX) : w + PAGE_GAP_PX;
+        const target = cards[what === 'next' ? i + 1 : i - 1];
+        if (calm) { go(target.path); return; }
+        // A flick keeps its speed: the faster the finger, the shorter the slide.
+        const rest = Math.abs(to - dx);
+        const ms = Math.round(Math.max(180, Math.min(340, Math.abs(vx) > 0.05 ? rest / (Math.abs(vx) * 1.6) : 340)));
+        move(to, 0, ms);
+        later(ms, () => go(target.path));
+        return;
+      }
+      if (mode === 'y') {
+        const dy = ly - sy - PAGE_SLOP_PX;
+        const h = stage.clientHeight || 1;
+        if (sheetRelease(dy, vy, h) === 'close') {
+          if (calm) { close(); return; }
+          const rest = Math.max(0, h - Math.max(0, dy));
+          const ms = Math.round(Math.max(140, Math.min(SHEET_OUT_MS, vy > 0 ? rest / (vy * 1.4) : SHEET_OUT_MS)));
+          move(0, h, ms);
+          fade(h, ms);
+          later(ms, close);
+        } else {
+          move(0, 0, 300);
+          fade(0, 300);
+        }
+      }
+    };
+    stage.addEventListener('touchstart', onStart, { passive: true });
+    stage.addEventListener('touchmove', onMove, { passive: false });
+    stage.addEventListener('touchend', onEnd, { passive: true });
+    stage.addEventListener('touchcancel', onEnd, { passive: true });
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      stage.removeEventListener('touchstart', onStart);
+      stage.removeEventListener('touchmove', onMove);
+      stage.removeEventListener('touchend', onEnd);
+      stage.removeEventListener('touchcancel', onEnd);
+    };
+  }, []);
+
   return (
-    <div ref={ref} className="chat-panel-sheet pg-present" data-testid="phone-present" data-layout={layout}
+    <div ref={setRoot} className="chat-panel-sheet pg-present" data-testid="phone-present" data-layout={layout}
       role="dialog" aria-modal="true" aria-label={p.title}>
       <div className="pg-present-bar">
         <GlassButton icon="close" label={t('phone.present.close')} onClick={onClose} testId="present-close" />
@@ -137,12 +331,27 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
               onClick={() => { const c = p.cards[at]; if (c) void shareCard(vault, session, c); }} />
           : <span className="pg-present-bar-gap" aria-hidden="true" />}
       </div>
-      <div className="pg-present-stage" data-count={shown.length} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-        {shown.map((c) => (
-          <section key={c.path} className="pg-present-slide chat-panel-slide" data-testid="chat-panel-slide" data-path={c.path} aria-label={c.title}>
-            {renderSlide(c)}
-          </section>
-        ))}
+      <div ref={stageRef} className="pg-present-stage" data-count={shown.length}>
+        <div ref={trackRef} className="pg-present-track" data-paged={paged ? 'true' : undefined}>
+          {paged
+            ? pages.map(({ card: c, place }) => (place === 0
+              ? (
+                <section key={c.path} className="pg-present-slide chat-panel-slide" data-testid="chat-panel-slide" data-path={c.path} aria-label={c.title}>
+                  {renderSlide(c)}
+                </section>
+              ) : (
+                // A neighbour waits beside the page, drawn (so it is there when the finger brings it), never focusable.
+                <section key={c.path} className="pg-present-slide chat-panel-slide" data-place={place} data-testid="phone-present-neighbour"
+                  data-path={c.path} aria-hidden="true" inert>
+                  {renderSlide(c)}
+                </section>
+              )))
+            : shown.map((c) => (
+              <section key={c.path} className="pg-present-slide chat-panel-slide" data-testid="chat-panel-slide" data-path={c.path} aria-label={c.title}>
+                {renderSlide(c)}
+              </section>
+            ))}
+        </div>
       </div>
       {n >= 2 && layout === 'filmstrip' && (
         <div className="pg-present-strip" data-testid="phone-present-strip">
