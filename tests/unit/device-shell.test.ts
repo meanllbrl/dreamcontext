@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  buildDrawerRows, deviceChatsOf, deviceRefusesIntent, deviceWaitingCount, historyPickRefused, openChatPlan, NO_DEVICE_CHATS,
+  buildDrawerRows, deviceChatsOf, deviceRefusesIntent, deviceWaitingCount, endedSuperChild, historyPickRefused, openChatPlan, NO_DEVICE_CHATS,
   type DrawerChild, type DrawerFacts, type DrawerProjectInput,
 } from '../../dashboard/src/components/layout/newshell/drawerModel.js';
 import { morePagesNarrow, DEVICE_HIDDEN_PAGES, DEVICE_MORE_PAGES } from '../../dashboard/src/components/layout/newshell/railModel.js';
@@ -207,6 +207,15 @@ describe('History on a device shell', () => {
     expect(historyPickRefused(null, 'c-old')).toBe(true);
     // The owner's old chat of a handed-over project opens like any other.
     expect(historyPickRefused(wire, 'c-old')).toBe(false);
+  });
+
+  it('no open on the phone resumes an ended Super child (a Stage job, a notification tap)', () => {
+    const wire = { supers: [{ ...sup('globex', 'c-super'), childIds: ['c-run', 'c-ended'], runningIds: ['c-run'] }] };
+    expect(endedSuperChild(wire, 'c-ended')).toBe(true);
+    expect(endedSuperChild(wire, 'c-run')).toBe(false);
+    expect(endedSuperChild(wire, 'c-own')).toBe(false);
+    expect(endedSuperChild(null, 'c-ended')).toBe(false);
+    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/if \(endedSuperChild\(r, claudeId\)\) return;/);
   });
 });
 

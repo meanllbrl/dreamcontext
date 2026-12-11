@@ -555,6 +555,15 @@ export function historyPickRefused(live: Pick<LiveChatsWire, 'supers' | 'drainin
   return (live.draining ?? []).includes(conversationId);
 }
 
+/**
+ * A Super child the Mac's fresh answer names as ended (a child, not running): the phone never
+ * resumes it, from any open (a Stage job, a notification tap). A resume would start the ended job
+ * again on the Mac and list it as a loose chat. Pure.
+ */
+export function endedSuperChild(live: Pick<LiveChatsWire, 'supers'> | null | undefined, conversationId: string): boolean {
+  return (live?.supers ?? []).some((x) => x.childIds.includes(conversationId) && !x.runningIds.includes(conversationId));
+}
+
 /** A drawer intent a device shell's surface refuses: only the hand-over (the Super Agent button
  *  is the Mac's). A new chat is never refused here: the tunnel already serves only the chosen
  *  projects. */

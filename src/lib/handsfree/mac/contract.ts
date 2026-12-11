@@ -207,7 +207,7 @@ export interface LiveChatsWire {
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never
  *  the prompt), a state, no prompt or path. `done`: the Super ended it. `stopped`: not ended, but
  *  no process runs it (a crash, a park, a Mac restart). Either way its transcript reads. */
-export interface SuperJobWire { conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number }
+export interface SuperJobWire { conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number; lastLine?: string; updatedAt?: number }
 
 /** The Super Agent row of a handed-over project. `live` false: the Mac's window is not running
  *  it right now, so the phone cannot open it. `jobs`: what it runs and what it just finished.

@@ -9,7 +9,10 @@ import { shownContextHandoff } from '../../lib/chatProtocol';
 import { useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
 import { CouncilLivePanel } from './CouncilLivePanel';
 import { agentFileUrl } from '../../api/client';
-import { useApi, useVaultId } from '../../context/VaultContext';
+import { emitInstance, useApi, useVaultId } from '../../context/VaultContext';
+import { useChrome } from '../layout/WindowChrome';
+import { OPEN_SESSION_EVENT, type OpenSessionDetail } from '../../lib/openSession';
+import type { SuperJobWire } from '../handsfree/macContract';
 import { useAgentGoalLive, useHeadlessTeammates, useRuntimeTools, useTaskProgress } from '../../hooks/useAgentCapabilities';
 import { busyNote, isDefaultTool, missingTitle, toolLabel } from '../../lib/runtimeTools';
 import { normalizeGoalLive } from '../../lib/goalLive';
@@ -128,7 +131,7 @@ import type {
 } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
-import { PhoneSuperSheet, agendaWaiting, postPhonePadStatus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
+import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhonePadStatus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
 import { fetchRemoteStage } from './super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from './super/superHandover';
 import type { ThreadPress } from './super/SuperAgenda';
@@ -712,6 +715,9 @@ function blurTextField(target: Element): void {
   if (held.matches('.chat-find-input') && target.closest('.chat-find')) return;
   held.blur();
 }
+
+/** No jobs, one array (a memo that returns it changes nothing). */
+const NO_PHONE_JOBS: readonly SuperJobWire[] = [];
 
 export function ChatPane({
   session, modelConfig, model, effort, onModelChange, onEffortChange, onAccountChange,
@@ -2259,6 +2265,23 @@ export function ChatPane({
     return () => { live = false; };
   }, [phoneSuper, api, phoneSuperId, phoneDigest?.key, phonePage === 'stage']);
   useEffect(() => { if (!phoneSuper) setPhonePage(null); }, [phoneSuper]);
+  // The work this Super gave out, from the window's one live list (`live-chats`, kept fresh by the
+  // change hub: no read of its own). Super children show only here, never as loose chats (owner
+  // rule oinulit4b4). A press opens the child's chat, watched from the phone (the notification
+  // tap's path: the Mac keeps it).
+  const chrome = useChrome();
+  const phoneJobs = useMemo<readonly SuperJobWire[]>(() => {
+    if (!phoneSuper || phoneSuperId !== 'main') return NO_PHONE_JOBS;
+    const row = chrome.deviceChats.rows.find((r) => r.kind === 'super' && r.vault === vault);
+    return row && row.kind === 'super' ? row.row.jobs ?? NO_PHONE_JOBS : NO_PHONE_JOBS;
+  }, [phoneSuper, phoneSuperId, chrome.deviceChats.rows, vault]);
+  const openPhoneJob = useCallback((conversationId: string) => {
+    setPhonePage(null);
+    const job = phoneJobs.find((j) => j.conversationId === conversationId);
+    if (!job || !jobRuns(job)) return;
+    const title = job.title;
+    emitInstance<OpenSessionDetail>(projectBus, OPEN_SESSION_EVENT, { claudeId: conversationId, ...(title ? { title } : {}) });
+  }, [projectBus, phoneJobs]);
   const phoneWaiting = useMemo(() => agendaWaiting(phoneDigest, t('super.centre.name')), [phoneDigest, t]);
   // The header's button reads this; a pane that is not a Super on the phone withdraws it.
   useEffect(() => { publishSuperDoor(session.id, phoneSuper ? phoneWaiting : null); }, [session.id, phoneSuper, phoneWaiting]);
@@ -3941,6 +3964,8 @@ export function ChatPane({
           digest={phoneDigest}
           stage={phoneStage.view}
           stageLoading={phoneStage.loading}
+          jobs={phoneJobs}
+          onJob={openPhoneJob}
           vault={vault}
           onClose={() => setPhonePage(null)}
           onPadStatus={(id, status) => postPhonePadStatus(api, id, status, phoneSuperId)}

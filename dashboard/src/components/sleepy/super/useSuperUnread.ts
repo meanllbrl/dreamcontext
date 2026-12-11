@@ -198,10 +198,14 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
   const seenSent = useRef<string>('');
   const lastItem = items.length ? `${items.length}:${items[items.length - 1].id}` : '0';
   const newestIsRead = count === 0;
-  const sendSeenRef = useRef<() => void>(() => {});
-  sendSeenRef.current = () => {
-    if (!enabled || !marks || !getWindowActivity().visible || seenSent.current === lastItem) return;
-    seenSent.current = lastItem;
+  // Reading the newest message sends the line once per message READ, never per item that arrives:
+  // a reply streaming in (no message yet) while he reads older ones higher up would otherwise move
+  // the line over it and over them (reviewer 2026-12-11). The bottom sends once per newest item.
+  const newestUnit = units.length ? unitId(units[units.length - 1]) : '';
+  const sendSeenRef = useRef<(key: string) => void>(() => {});
+  sendSeenRef.current = (key: string) => {
+    if (!enabled || !marks || !getWindowActivity().visible || seenSent.current === key) return;
+    seenSent.current = key;
     void apiRef.current.post<unknown>('/agent/super-read', { seen: true })
       .then((raw) => {
         const got = readMarksOf(raw);
@@ -228,9 +232,9 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
     };
     let dwell: ReturnType<typeof setTimeout> | null = null;
     const look = () => {
-      if (newestIsRead) { sendSeenRef.current(); return; }
+      if (newestIsRead && newestUnit && !atBottom()) { sendSeenRef.current(`u:${newestUnit}`); return; }
       if (!atBottom()) { if (dwell) { clearTimeout(dwell); dwell = null; } return; }
-      if (!dwell) dwell = setTimeout(() => { dwell = null; if (atBottom()) sendSeenRef.current(); }, DWELL_MS);
+      if (!dwell) dwell = setTimeout(() => { dwell = null; if (atBottom()) sendSeenRef.current(lastItem); }, DWELL_MS);
     };
     look();
     const scroller = scrollRef.current;
@@ -239,7 +243,7 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
     return () => { off(); scroller?.removeEventListener('scroll', look); if (dwell) clearTimeout(dwell); };
     // isPinned / isGliding / landed are read live (refs in the pane): not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [superId, enabled, marks, newestIsRead, lastItem, vault, scrollRef]);
+  }, [superId, enabled, marks, newestIsRead, newestUnit, lastItem, vault, scrollRef]);
 
   // The filter's deferred reads (C4.3). A reload drops them: they stay unread, the safe side.
   const hiddenRef = useRef(hidden);
