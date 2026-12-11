@@ -4,7 +4,7 @@
  * screen edge in both Home Screen installs, and right on the keyboard when it is up.
  */
 import { describe, it, expect } from 'vitest';
-import { appBox, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
+import { appBox, bezierEase, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
 
 // iPhone Pro: 874 pt tall, a 62 pt top safe area.
 const S = 874;
@@ -52,5 +52,24 @@ describe('undoPageScroll', () => {
     const { win, calls } = fake(0, 0);
     expect(undoPageScroll(win)).toBe(false);
     expect(calls).toEqual([]);
+  });
+});
+
+// The keyboard's close is followed on its own curve (owner 2026-12-11, "küt diye değil").
+describe('bezierEase', () => {
+  const ease = bezierEase(0.4, 0, 0.2, 1);
+  it('starts at 0, ends at 1 and never goes back', () => {
+    expect(ease(0)).toBe(0);
+    expect(ease(1)).toBe(1);
+    let last = 0;
+    for (let t = 0.05; t < 1; t += 0.05) { const v = ease(t); expect(v).toBeGreaterThanOrEqual(last); last = v; }
+  });
+  it('starts gently and lands softly', () => {
+    expect(ease(0.1)).toBeLessThan(0.1);
+    expect(ease(0.9)).toBeGreaterThan(0.9);
+    expect(ease(0.5)).toBeGreaterThan(0.6);
+  });
+  it('is linear for a linear curve', () => {
+    expect(bezierEase(0, 0, 1, 1)(0.3)).toBeCloseTo(0.3, 3);
   });
 });

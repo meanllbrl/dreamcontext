@@ -707,26 +707,6 @@ export function Composer({
     if (isMcpCommand(draft)) { setDraft(''); session.syncDraft(''); }
   }, [draft, session]);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
-  /** The field held the focus when Send or Stop was pressed: it keeps it after the tap. */
-  const typingAtPressRef = useRef(false);
-  /** Send and Stop leave the keyboard up (owner 2026-12-11, "klavye kut gibi kapanıyor"): a tap on
-   *  a button moves the focus off the field on its mousedown, and iOS puts the keyboard away with
-   *  it, which also resizes the screen and jumps the list. The mousedown's default is refused while
-   *  he is typing, so focus never leaves; a click that still lost it (an engine that moved it on
-   *  touch) gives it back inside the same tap, which iOS allows without closing the keyboard. */
-  const keepTyping = {
-    onPointerDown: () => { typingAtPressRef.current = document.activeElement === taRef.current; },
-    // A press the OS took back (a scroll) leaves no mark for a later key press. Not on pointerleave:
-    // a touch fires it after pointerup and BEFORE the click that reads the mark.
-    onPointerCancel: () => { typingAtPressRef.current = false; },
-    onMouseDown: (e: React.MouseEvent) => { if (document.activeElement === taRef.current) e.preventDefault(); },
-  };
-  const refocusAfterTap = () => {
-    const ta = taRef.current;
-    if (!typingAtPressRef.current || !ta) return;
-    typingAtPressRef.current = false;
-    if (document.activeElement !== ta) { try { ta.focus({ preventScroll: true }); } catch { /* detached */ } }
-  };
   /** The text an app prefilled into this box (C3): a send of a draft that still holds it is the
    *  app's words, not his, so it carries no typed mark. Cleared by the send and by an empty box. */
   const prefilledRef = useRef<string | null>(null);
@@ -3427,7 +3407,7 @@ export function Composer({
           />
         )}
         {busy && (
-          <button type="button" className="chat-cmp-send is-stop" title="Interrupt the in-flight turn (⌃C)" aria-label={glass ? t('phone.chat.stop') : 'Stop'} {...keepTyping} onClick={() => { session.bargeInSpeech?.(); session.interrupt(); refocusAfterTap(); }}>
+          <button type="button" className="chat-cmp-send is-stop" title="Interrupt the in-flight turn (⌃C)" aria-label={glass ? t('phone.chat.stop') : 'Stop'} onClick={() => { session.bargeInSpeech?.(); session.interrupt(); }}>
             <span aria-hidden>■</span>
             {/* The phone's wide card draws Stop as a small labelled pill in its button row. */}
             {glass && <span className="pg-stop-label">{t('phone.chat.stop')}</span>}
@@ -3445,8 +3425,7 @@ export function Composer({
             // Held (not dropped) while a pasted image finishes attaching — `submit` is
             // already waiting on it, so a second press would only be a double-send.
             disabled={!canWrite || !hasSendableContent || awaitingUpload}
-            {...keepTyping}
-            onClick={() => { submit('auto'); refocusAfterTap(); }}
+            onClick={() => submit('auto')}
             title={awaitingUpload ? 'Attaching the pasted image…'
               : busy ? 'Send into the running turn (⏎), picked up at the next step · ⌥⏎ holds it for the next turn'
                 : 'Send (⏎)'}
