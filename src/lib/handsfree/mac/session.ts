@@ -615,12 +615,17 @@ export class MacSession {
    * Mac has none and the edge offers one, the link holds `pairing` (10 minutes), and an
    * owner-minted QR comes back. Never arms power, never needs the sleep permission.
    */
-  async pair(): Promise<{ url: string; passphrase: string | null }> {
+  async pair(): Promise<{ url: string; passphrase: string | null; addressNote: boolean }> {
     this.assertMacOs();
     let passphrase: string | null = null;
+    // The permanent address could not be had now (the edge down or refusing): this pairing goes on
+    // a temporary address and the panel says so in one line (D9 of sabit-link, as before D10).
+    let addressNote = false;
     if (!readEdgeRecord(this.home) && !tunnel.readFixedRecord(this.macDir)) {
       const offer = await this.address().catch(() => ({ offer: false } as MacAddressInfo));
-      if (offer.offer) passphrase = (await this.register()).passphrase;
+      if (offer.offer) {
+        try { passphrase = (await this.register()).passphrase; } catch { addressNote = true; }
+      } else if (offer.edgeDown) addressNote = true;
     }
     if (!this.d.auth().store.passphraseVerifier) passphrase = await this.setPassword({ ownerMinted: true });
     const st = await this.link.want('pairing');
@@ -628,7 +633,7 @@ export class MacSession {
       await this.link.drop('pairing');
       throw new MacModeError(this.link.lastError ?? 'mac_tunnel_failed', 'The phone link did not come up.');
     }
-    return { url: this.mintQr({ ownerMinted: true }), passphrase };
+    return { url: this.mintQr({ ownerMinted: true }), passphrase, addressNote };
   }
 
   /** "Vazgeç" on the QR (D10): `pairing` goes and the QR can no longer be used. */

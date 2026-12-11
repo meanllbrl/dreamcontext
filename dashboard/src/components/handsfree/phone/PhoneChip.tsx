@@ -4,9 +4,11 @@ import { LiveBadge } from '../LiveBadge';
 import { isHotState } from '../macContract';
 import { usePhoneLink, type PhoneState } from './phoneState';
 
-/** What the chip says: a low battery first (the Mac may sleep), then very hot (heavy steps run
- *  one at a time), then cooling down, then in the bag, then the battery. */
+/** What the chip says: hands-free off first (the Mac is on, but there is no run to read a
+ *  battery or heat from, D11), then a low battery (the Mac may sleep), then very hot (heavy steps
+ *  run one at a time), then cooling down, then in the bag, then the battery. */
 export function phoneChipView(s: PhoneState): { mac: 'low' | 'warm' | 'ok'; key: string; pct: number | null } {
+  if (s.handsfree === false) return { mac: 'ok', key: 'phone.disc.hfOff', pct: null };
   if (s.sleepAllowed) return { mac: 'low', key: 'handsfree.mac.chipLow', pct: null };
   if (isHotState(s.thermal.state)) return { mac: 'warm', key: 'handsfree.mac.chipHot', pct: null };
   if (s.thermal.slowed > 0) return { mac: 'warm', key: 'handsfree.mac.chipWarm', pct: null };

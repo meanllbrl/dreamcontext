@@ -375,7 +375,7 @@ export const handsfreeMacRoutes = {
   pair: guarded(async (req, res) => {
     if (!ownerAct(req)) { refuseNotOwner(res); return; }
     const out = await macSession().pair();
-    sendJson(res, 200, { ...macSession().status(), url: out.url, qrUrl: out.url, passphrase: out.passphrase });
+    sendJson(res, 200, { ...macSession().status(), url: out.url, qrUrl: out.url, passphrase: out.passphrase, addressNote: out.addressNote });
   }, 5 * 60_000),
   // "Vazgeç": the pairing window closes and its QR can no longer be used (the link may stay for a paired phone).
   pairCancel: guarded(async (req, res) => {

@@ -45,11 +45,12 @@ const PUSH_KEY: Record<Exclude<PushOptInState, 'hidden' | 'off'>, string> = {
 
 /** Notifications in the disc's sheet: the state, or the one button that turns them on (the
  *  drawer foot's row, moved here unchanged in what it does). */
-function PushRow() {
+function PushRow({ handsfreeOff }: { handsfreeOff: boolean }) {
   const { t } = useI18n();
   const push = usePushOptIn();
   const { state } = push;
   if (state === 'hidden') return null;
+  // Notifications come only while hands-free is on (D4): said where they are turned on.
   return (
     <div className="pg-disc-row" data-testid="push-optin" data-state={state}>
       <span className="pg-disc-row-l">{t('phone.disc.notifications')}</span>
@@ -61,6 +62,7 @@ function PushRow() {
       {state === 'quick' ? <p className="pg-disc-note" data-testid="push-needs-fixed">{t('handsfree.push.needsFixed')}</p> : null}
       {state === 'off' && push.quick ? <p className="pg-disc-note" data-testid="push-quick-note">{t('handsfree.push.quickNote')}</p> : null}
       {push.failed ? <p className="pg-disc-note" role="alert">{t('handsfree.push.failed')}</p> : null}
+      {handsfreeOff ? <p className="pg-disc-note" data-testid="pg-disc-push-note">{t('phone.disc.pushNote')}</p> : null}
     </div>
   );
 }
@@ -138,6 +140,8 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
   const label = state === 'awake' ? t('phone.mac.awake') : state === 'asleep' ? t('phone.mac.asleep') : state === 'waking' ? t('phone.mac.waking') : t('phone.mac.checking');
   const chip = link.state ? phoneChipView(link.state) : null;
   const line = chip ? (chip.pct !== null ? fill(t(chip.key), { pct: chip.pct }) : t(chip.key)) : label;
+  // Hands-free off (D11): "Mac açık · Eller serbest kapalı" and that a closed lid sleeps.
+  const hfOff = link.state?.handsfree === false;
   const close = () => setOpen(false);
   return (
     <>
@@ -160,6 +164,7 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
         >
           <div className="pg-disc-body">
             <div className="pg-disc-state" data-testid="pg-disc-state"><i className={`pg-disc-state-dot pg-disc-state-dot--${chip?.mac ?? 'ok'}`} aria-hidden="true" />{line}</div>
+            {hfOff ? <p className="pg-disc-note" data-testid="pg-disc-hf-off-note">{t('phone.disc.hfOffNote')}</p> : null}
             <div className="pg-disc-row">
               <span className="pg-disc-row-l">{t('phone.disc.theme')}</span>
               <span className="pg-seg" role="radiogroup" aria-label={t('phone.disc.theme')}>
@@ -170,7 +175,7 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
                 ))}
               </span>
             </div>
-            <PushRow />
+            <PushRow handsfreeOff={hfOff} />
             <InstallApp />
             <div className="pg-disc-row pg-disc-row--log"><PhoneLogSend /></div>
             <p className="pg-disc-note" data-testid="pg-disc-voice">{t('phone.disc.voice')}</p>

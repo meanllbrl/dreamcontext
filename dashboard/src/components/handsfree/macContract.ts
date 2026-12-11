@@ -116,6 +116,10 @@ export interface MacStatus {
 
 export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null }
 
+/** POST /api/handsfree/mac/pair (D10): the status, the owner-minted QR URL, the passphrase when
+ *  this tap minted one (shown once), and whether the permanent address could not be had now. */
+export interface MacPairAnswer extends MacStatus { url: string; qrUrl: string; passphrase: string | null; addressNote?: boolean }
+
 export interface MacDevice {
   id: string;
   label: string;
