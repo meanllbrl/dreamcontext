@@ -62,18 +62,22 @@ function verdictOf(text: string): 'pass' | 'fail' | null {
   return m ? (m[1] === 'PASS' ? 'pass' : 'fail') : null;
 }
 
-/** The review and commit marks of a JSONL window, in transcript order. */
-export function reviewMarks(jsonl: string, truncated = false): ReviewMark[] {
+/** A mark with when its line was written (NaN when the line has no timestamp); `review-start` is
+ *  a reviewer call going out, read only by {@link handedBack}. */
+interface TimedMark { mark: ReviewMark | 'review-start'; at: number }
+
+function scanMarks(jsonl: string, truncated: boolean): TimedMark[] {
   const lines = jsonl.split('\n');
   if (truncated) lines.shift();
   const reviewers = new Set<string>();
   const commits = new Set<string>();
-  const out: ReviewMark[] = [];
+  const out: TimedMark[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
     let obj: Record<string, unknown>;
     try { obj = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
     if (obj.isSidechain === true || (obj.type !== 'user' && obj.type !== 'assistant')) continue;
+    const at = typeof obj.timestamp === 'string' ? Date.parse(obj.timestamp) : Number.NaN;
     const content = (obj.message as { content?: unknown } | undefined)?.content;
     if (obj.type === 'user') {
       // A background reviewer's verdict comes back as a task notification.
@@ -82,7 +86,7 @@ export function reviewMarks(jsonl: string, truncated = false): ReviewMark[] {
         const id = NOTIFY_ID_RE.exec(plain)?.[1];
         const result = NOTIFY_RESULT_RE.exec(plain)?.[1];
         const v = id && result && reviewers.has(id) ? verdictOf(result) : null;
-        if (v) out.push(v);
+        if (v) out.push({ mark: v, at });
       }
     }
     if (!Array.isArray(content)) continue;
@@ -91,20 +95,66 @@ export function reviewMarks(jsonl: string, truncated = false): ReviewMark[] {
       const b = raw as Record<string, unknown>;
       if (b.type === 'tool_use' && typeof b.id === 'string') {
         const input = (b.input ?? {}) as Record<string, unknown>;
-        if ((b.name === 'Agent' || b.name === 'Task') && input.subagent_type === 'reviewer') reviewers.add(b.id);
+        if ((b.name === 'Agent' || b.name === 'Task') && input.subagent_type === 'reviewer') { reviewers.add(b.id); out.push({ mark: 'review-start', at }); }
         else if (b.name === 'Bash' && typeof input.command === 'string' && GIT_COMMIT_RE.test(input.command) && !/--dry-run/.test(input.command)) commits.add(b.id);
       } else if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
         const text = textOf(b.content);
         if (reviewers.has(b.tool_use_id)) {
           const v = verdictOf(text);
-          if (v) out.push(v);
+          if (v) out.push({ mark: v, at });
         } else if (commits.has(b.tool_use_id)) {
-          if (COMMIT_OUT_RE.test(text) || (b.is_error !== true && !NO_COMMIT_RE.test(text))) out.push('commit');
+          if (COMMIT_OUT_RE.test(text) || (b.is_error !== true && !NO_COMMIT_RE.test(text))) out.push({ mark: 'commit', at });
         }
       }
     }
   }
   return out;
+}
+
+/** The review and commit marks of a JSONL window, in transcript order. */
+export function reviewMarks(jsonl: string, truncated = false): ReviewMark[] {
+  const out: ReviewMark[] = [];
+  for (const m of scanMarks(jsonl, truncated)) if (m.mark !== 'review-start') out.push(m.mark);
+  return out;
+}
+
+/**
+ * Did the child's turns written after `since` (epoch ms) hand back a result the Super must take:
+ * a reviewer PASS, or a commit that no reviewer was sent to read after it? (owner 2026-12-12,
+ * field 01:50-02:30: an install child ended five turns only waiting in the heavy-slot queue, a
+ * plan child ended turns only waiting on its background reviewers, and each end reached the
+ * owner as a result.) A line with no timestamp counts as inside the window: it never hides a
+ * result.
+ */
+export function handedBack(jsonl: string, since: number, truncated = false): boolean {
+  const marks = scanMarks(jsonl, truncated).filter((m) => !Number.isFinite(m.at) || m.at > since).map((m) => m.mark);
+  if (marks.includes('pass')) return true;
+  const lastCommit = marks.lastIndexOf('commit');
+  return lastCommit >= 0 && marks.lastIndexOf('review-start') < lastCommit;
+}
+
+/** {@link handedBack} of the transcript at `path`, read at most `maxBytes` from its end.
+ *  Missing or unreadable: true, so a wait is never read where a result may be. */
+export function transcriptHandedBack(path: string | null, since: number, maxBytes = REVIEW_SCAN_BYTES): boolean {
+  if (!path) return true;
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, 'r');
+    const st = fstatSync(fd);
+    const start = Math.max(0, st.size - maxBytes);
+    const buf = Buffer.alloc(st.size - start);
+    let read = 0;
+    while (read < buf.length) {
+      const n = readSync(fd, buf, read, buf.length - read, start + read);
+      if (n === 0) break;
+      read += n;
+    }
+    return handedBack(buf.subarray(0, read).toString('utf-8'), since, start > 0);
+  } catch {
+    return true;
+  } finally {
+    if (fd !== null) try { closeSync(fd); } catch { /* closed */ }
+  }
 }
 
 /** A FAIL, a commit after it, and no PASS after the last commit. */

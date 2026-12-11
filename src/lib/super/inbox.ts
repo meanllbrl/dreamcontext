@@ -36,7 +36,7 @@ import { bringLiveCard, floatLiveChildren } from './live.js';
 import { BACKGROUND_CUT_TEXT, REASK_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
 import { turnEndedInTranscript } from './transcript-tail.js';
-import { REVIEW_NUDGE_FAILED_LINE, REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcriptReviewNotRerun } from './review-gate.js';
+import { REVIEW_NUDGE_FAILED_LINE, REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcriptHandedBack, transcriptReviewNotRerun } from './review-gate.js';
 import { settleAskShows } from './ask-show.js';
 import { laterKeyOf, laterKeys, seedLaterTick } from './later.js';
 import {
@@ -2243,7 +2243,7 @@ export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[]): 
 }
 
 /** Beside a `done` whose child still has background shells open (owner 2026-12-03). */
-export const BACKGROUND_DONE_LINE = 'background=N on event=done: its turn ended with its last reply and N background shells it started are still open (listed under it). The done is real: act on its reply now. Whatever those shells still produce is NOT in that reply; if it wakes the child, you get a new event when that turn ends. Ending it with `dreamcontext super end` closes them.';
+export const BACKGROUND_DONE_LINE = 'background=N on event=done: its turn ended with its last reply and N background shells it started are still open (listed under it). The done is real (it handed back a result, or that work ran past half an hour; a turn that only waited on that work never comes as a done): act on its reply now. Whatever those shells still produce is NOT in that reply; if it wakes the child, you get a new event when that turn ends. Ending it with `dreamcontext super end` closes them.';
 /** Added to a batch that carries a team job's item (`super team ask`): no child, no row. */
 /** A result promised to a member is kept by the server, never by memory (uye-bekleme-haber, owner
  *  2026-12-05: Micheal waited 1-2 h for "bitince deploy sonucunu bu işe yeni mesajla vereceğim"). */
@@ -5367,6 +5367,16 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string, gat
     return { added: pushRowItem(s, sid, 'stuck', now), changed: true };
   }
   const stuck = outcome === 'error' || errorTurn(e);
+  // A turn that ended only to wait on its own background work, handing back nothing new: no
+  // `done`, no result owed (owner 2026-12-12). Its row keeps working; the sweep reads it again.
+  const ended = turnEndOf(e, turnEndedAt);
+  if (!stuck && waitsOnBackground(ch, sid, e, ended, now, gate)) {
+    if (ch.waitTurnEnd !== ended) { ch.waitTurnEnd = ended; ch.turnReadAt = ended; changed = true; }
+    if (setRow(ch, 'working', undefined, now)) changed = true;
+    return { added: false, changed };
+  }
+  if (Number.isFinite(ended) && ch.turnReadAt !== ended) { ch.turnReadAt = ended; changed = true; }
+  if (ch.waitTurnEnd !== undefined) { delete ch.waitTurnEnd; changed = true; }
   // A reviewer FAILed, commits followed, no PASS on the final commit (review-gate.ts): asked
   // once to re-run it before done; still flagged after that, the done says so.
   const stale = !stuck && !!gate && gate.stale(sid);
@@ -5406,7 +5416,40 @@ export const REVIEW_NUDGE_WAIT_MS = 5 * 60_000;
 
 /** The settle step's reviewer check: `stale` reads a child's transcript, `nudge` collects the
  *  children to ask (sent after the write: a draft may run on a probe copy). */
-export interface ReviewGate { stale: (sid: string) => boolean; nudge: string[] }
+export interface ReviewGate {
+  stale: (sid: string) => boolean;
+  nudge: string[];
+  /** Did the child hand back a result (a reviewer PASS, a commit no reviewer was sent to read)
+   *  in what it wrote after `since`? Absent: always (every turn end is a result, as before). */
+  handedBack?: (sid: string, since: number) => boolean;
+}
+
+/** How long a turn read as a wait may hold its `done` while its background work still runs: past
+ *  this the end is delivered as a result after all, so a job whose shell never closes is never
+ *  kept from the Super (owner 2026-12-03: a finished child must not read background for good). */
+export const WAIT_RESULT_MAX_MS = 30 * 60_000;
+
+function turnEndOf(e: ChatEntry | null, endedAt?: number): number {
+  return endedAt ?? (e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN);
+}
+
+/**
+ * Is this turn end a WAIT rather than a result (owner 2026-12-12, field 01:50-02:30: a local
+ * install child ended five turns only waiting in the heavy-slot queue with its shells open, each
+ * end reached the Super as `event=done awaited=owner`, and the owner heard "still not installed"
+ * five times; plan and develop children did the same waiting on background reviewers)? A wait:
+ * its own background work is still open (`openBackground`: a server, a follow, a silent or
+ * stopped shell never count) and the turns since the last one read handed back nothing new (no
+ * reviewer PASS, no commit left unreviewed). A turn already read as a wait stays one until that
+ * work closes or WAIT_RESULT_MAX_MS passes; a later turn is read on its own.
+ */
+function waitsOnBackground(ch: SuperChild, sid: string, e: ChatEntry | null, ended: number, now: number, gate?: ReviewGate): boolean {
+  if (!e || !Number.isFinite(ended) || !gate?.handedBack) return false;
+  if (openBackground(e, now).length === 0) return false;
+  if (now - ended >= WAIT_RESULT_MAX_MS) return false;
+  if (ch.waitTurnEnd === ended) return true;
+  return !gate.handedBack(sid, ch.turnReadAt ?? 0);
+}
 
 function turnEndedSince(e: ChatEntry | null, at: number): boolean {
   const ended = e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
@@ -5416,7 +5459,11 @@ function turnEndedSince(e: ChatEntry | null, at: number): boolean {
 /** The gate for one vault's children, read from each child's live transcript. */
 function reviewGateFor(key: string): ReviewGate {
   const root = rootOf(key);
-  return { stale: (sid) => transcriptReviewNotRerun(liveTranscriptPath(root, sid)), nudge: [] };
+  return {
+    stale: (sid) => transcriptReviewNotRerun(liveTranscriptPath(root, sid)),
+    nudge: [],
+    handedBack: (sid, since) => transcriptHandedBack(liveTranscriptPath(root, sid), since),
+  };
 }
 
 /** Send each nudged child its one re-run turn: live when its process runs, else kept for its idle.
