@@ -82,6 +82,38 @@ export function noticeLink(url: string): string | null {
   try { return new URL(url, 'http://x').searchParams.get('open'); } catch { return null; }
 }
 
+/** What a tap lands: a notice's kind, its landing URL and its project. */
+export type NoticeTap = Pick<InAppEvent, 'kind' | 'url' | 'vault'>;
+
+/** A notification tap the service worker hands to this open app (`dc-land`), or null when the
+ *  message is not one. Its project is the URL's `vault`. */
+export function parseLandMessage(data: unknown): NoticeTap | null {
+  const d = data as { type?: unknown; url?: unknown; kind?: unknown } | null;
+  if (!d || typeof d !== 'object' || d.type !== 'dc-land' || typeof d.url !== 'string') return null;
+  let vault = '';
+  try { vault = new URL(d.url, 'http://x').searchParams.get('vault') ?? ''; } catch { return null; }
+  const kind = KINDS.has(String(d.kind)) ? (d.kind as InAppEvent['kind']) : 'turn';
+  return { kind, url: d.url, vault };
+}
+
+let landInstalled = false;
+
+/**
+ * A tapped iOS notification lands in THIS open app, in place, exactly as a tapped in-app banner
+ * (owner 2026-12-11: the old reload landed it as a duplicate session). The service worker posts
+ * `dc-land` with a port; the app answers `landed` so the worker does not reload it.
+ */
+export function installTapLanding(land: (tap: NoticeTap) => void): void {
+  if (landInstalled || typeof navigator === 'undefined' || !navigator.serviceWorker || !isMacPhoneSurface()) return;
+  landInstalled = true;
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const tap = parseLandMessage(e.data);
+    if (!tap) return;
+    try { e.ports?.[0]?.postMessage({ landed: true }); } catch { /* the worker reloads instead */ }
+    land(tap);
+  });
+}
+
 let awayInstalled = false;
 
 /** Say "away" the moment the app is hidden (home swipe, app switcher, lock). `keepalive` lets

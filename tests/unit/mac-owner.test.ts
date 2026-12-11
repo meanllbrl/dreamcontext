@@ -201,7 +201,13 @@ describe('every owner input on the Mac passes the one call; nothing released lat
   });
 
   it('must not count: nothing the server releases (a held or queued turn, a Telegram turn) raises it; only the gate does', () => {
-    expect(read('src/server/routes/agent-chat.ts')).not.toMatch(/noteOwnerAtMac|noteMacOwnerInput|back-at-mac/);
+    const chat = read('src/server/routes/agent-chat.ts');
+    expect(chat).not.toMatch(/noteOwnerAtMac|noteMacOwnerInput/);
+    // The one thing the chat route takes from back-at-mac (owner 2026-12-11): his words from the
+    // PHONE APP, proven by the classifier (his phone's mark), never a turn the server releases.
+    expect(chat.match(/^import .*back-at-mac.*$/gm)).toEqual([`import { isOwnerWords, noteOwnerOnPhone } from '../../lib/telegram/back-at-mac.js';`]);
+    expect(chat.match(/noteOwnerOnPhone\(/g)).toHaveLength(1);
+    expect(chat).toMatch(/if \(source\.writes && source\.via === 'phone' && isOwnerWords\(text\)\) noteOwnerOnPhone\(\);/);
     expect(read('src/server/telegram/hub.ts')).not.toMatch(/noteOwnerAtMac\(|noteMacOwnerInput/);
     expect(read('src/server/routes/automations.ts').match(/noteOwnerAtMac\(/g)).toBeNull();
     const index = read('src/server/index.ts');

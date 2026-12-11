@@ -30,9 +30,10 @@ function avatarKind(e: InAppEvent): 'super' | 'member' {
 
 /**
  * The in-app notice (owner 2026-12-11): while the phone app is in front a notice is drawn here
- * instead of arriving as an iOS notification. A web app cannot draw inside the Dynamic Island,
- * so it drops from the top just under it, in the glass of `PhoneNotice` with the chat list's
- * avatar: who, and one line. Tap opens that chat; an upward swipe or {@link BANNER_SHOW_MS}
+ * instead of arriving as an iOS notification. It is the Mac notch's pill ("uygulamada notch gibi
+ * gelsin"): the notch's own black palette (`surface-notch`, tokens.css) in both themes, compact
+ * and centred, grown out of the Dynamic Island (a web app cannot draw inside it), with the chat
+ * list's avatar: who, and one line. It carries only what the notch shows (the server's filter). Tap opens that chat; an upward swipe or {@link BANNER_SHOW_MS}
  * hides it; it arrives with a light haptic tick. Several notices merge into one banner with a
  * count; the chat already on screen never gets one (the server holds it back there).
  */
@@ -86,7 +87,7 @@ export function PhoneInAppBanner({ onOpen, initial = [], still = false }: {
 
   return (
     <div
-      className={`pg-inapp${leaving ? ' pg-inapp--leaving' : ''}`}
+      className={`pg-inapp surface-night surface-notch${leaving ? ' pg-inapp--leaving' : ''}`}
       style={dragY < 0 ? { transform: `translateY(${dragY}px)` } : undefined}
       role="status"
       aria-live="polite"
@@ -100,7 +101,7 @@ export function PhoneInAppBanner({ onOpen, initial = [], still = false }: {
         onTouchMove={(e) => { if (startY.current !== null) setDragY(Math.min(0, (e.touches[0]?.clientY ?? startY.current) - startY.current)); }}
         onTouchEnd={() => { startY.current = null; if (dragY <= -SWIPE_UP_PX) hide(); else { setDragY(0); arm(); } }}
       >
-        <PhoneAvatar kind={avatarKind(latest)} initial={latest.title} size={36} />
+        <PhoneAvatar kind={avatarKind(latest)} initial={latest.title} size={28} />
         <span className="pg-inapp-t">
           <b>{latest.title}</b>
           <small>{latest.body}</small>

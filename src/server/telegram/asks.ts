@@ -519,7 +519,8 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
   // An agent's app request card (app-onay-karti C6): its own away rule and button kind.
   const offApps = wireTelegramAppRequests(hub);
   // "Mac'e dönünce hatırlat" (K7): his next words on the Mac name every marked card, once.
-  const offRemind = onOwnerAtMac(() => { void remindMarkedCards(hub).catch(() => {}); });
+  // "Remind me at the Mac": only words typed ON the Mac, never the phone app's.
+  const offRemind = onOwnerAtMac((_at, where) => { if (where === 'mac') void remindMarkedCards(hub).catch(() => {}); });
   return () => {
     offRemind(); offApps(); off(); offAnswered(); offReturned(); hub.awayFlushers.delete(flush);
     setOwnerQuestionSinks({ telegram: () => false, telegramClosed: () => {} });

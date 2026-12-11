@@ -59,6 +59,16 @@ export interface PushNotifierDeps {
   superSession?: (vault: string) => string | null;
   /** Is this conversation a child of a handed-over Super Agent? Absent = none is. */
   superChild?: (id: string) => boolean;
+  /** This child's Super, ANY Super of any project (main or a member), found from the
+   *  child itself, never from the vault's name: `session` is the chat its permission lands in.
+   *  Null = not a child. Absent = only `superChild` against the project's main Super decides.
+   *  (Owner 2026-12-11: a Tilki Super child's "Turn finished" reached the phone while the notch,
+   *  which asks the child, kept it quiet.) */
+  childSuper?: (id: string) => { session: string | null } | null;
+  /** THE NOTCH'S OWN RULE for a finished turn (`notch-inbox.ts` `finishIsOwnerNews`): the phone
+   *  gets exactly the turns the notch shows (owner 2026-12-11: "sadece notch seviyesi"). Absent =
+   *  every turn this notifier allows. */
+  turnIsNews?: (entry: ChatEntry) => boolean;
   /** A MEMBER Super's own session (plan r4 D6): its name, and whether the turn now ending is main
    *  Super's work. Read synchronously at the edge. Absent / null = not a member's session. */
   memberOf?: (sessionId: string) => { name: string; mainWork: boolean } | null;
@@ -73,6 +83,9 @@ export interface PushNotifierDeps {
    *  front gets the notice inside the app instead of an iOS notification (owner 2026-12-11).
    *  Absent = no phone is ever in front: every notice is a push, as before. */
   front?: Pick<PhoneFront, 'inFront' | 'frontDevices' | 'queue'>;
+  /** The owner's language for this project (its Super's), so the notice reads as the notch does.
+   *  Absent / null = English. */
+  ownerLanguage?: (vault: string) => NoticeLanguage | null;
   now?: () => number;
 }
 
@@ -102,22 +115,31 @@ export function pushUrl(vault: string, conversationId: string | null): string {
   }
 }
 
+/** The words of a notice in the owner's language (the notch speaks his language too). Unknown =
+ *  English, as before. */
+const WORDS = {
+  English: { permission: 'Permission needed', wantsTool: (t: string) => `Claude wants to use ${t}`, asking: 'Claude is asking', question: 'Claude has a question for you.', finished: 'Turn finished', answered: 'Answered', onPhone: 'allow or deny it on your phone' },
+  Turkish: { permission: 'İzin gerekiyor', wantsTool: (t: string) => `Claude ${t} kullanmak istiyor`, asking: 'Claude soruyor', question: 'Claude sana bir şey soruyor.', finished: 'İşini bitirdi', answered: 'Cevap verdi', onPhone: 'telefondan izin ver ya da reddet' },
+} as const;
+export type NoticeLanguage = keyof typeof WORDS;
+
 /** The push for one registry change, or null when this change is not one of the three. A member
  *  Super's turn is titled with the member and says only that it answered (no reply text on the
- *  lock screen, plan r4 D6). */
-export function pushFor(change: ChatChange, member: { name: string } | null = null): { key: string; payload: Omit<PushPayload, 'url'> } | null {
+ *  lock screen, plan r4 D6). `lang` is the owner's language for this project (null = English). */
+export function pushFor(change: ChatChange, member: { name: string } | null = null, lang: NoticeLanguage | null = null): { key: string; payload: Omit<PushPayload, 'url'> } | null {
   const e: ChatEntry = change.entry;
+  const w = WORDS[lang ?? 'English'];
   const base = { vault: e.vault, conversationId: e.conversationId };
   if (e.status === 'asking' && e.pendingQuestion) {
     const q = e.pendingQuestion;
     if (q.isPermission) {
-      return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'permission', title: `Permission needed · ${clip(e.vault, 40)}`, body: clip(`Claude wants to use ${q.toolName}`) } };
+      return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'permission', title: `${w.permission} · ${clip(e.vault, 40)}`, body: clip(w.wantsTool(q.toolName)) } };
     }
-    return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'question', title: `Claude is asking · ${clip(e.vault, 40)}`, body: clip(q.text || 'Claude has a question for you.') } };
+    return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'question', title: `${w.asking} · ${clip(e.vault, 40)}`, body: clip(q.text || w.question) } };
   }
   if (e.status === 'idle' && (change.from === 'working' || change.from === 'asking') && e.lastTurn && !e.lastTurn.interrupted) {
-    if (member) return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(member.name, 80), body: 'Cevap verdi' } };
-    return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(e.title || 'Claude', 80), body: 'Turn finished' } };
+    if (member) return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(member.name, 80), body: lang === 'English' ? w.answered : WORDS.Turkish.answered } };
+    return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(e.title || 'Claude', 80), body: w.finished } };
   }
   return null;
 }
@@ -154,26 +176,35 @@ export class PushNotifier {
     if (!exposed.length) return 0;
     // Read before anything else: the member's next turn may overwrite the origin (plan r4 D6).
     const member = this.d.memberOf?.(change.entry.sessionId) ?? null;
-    const p = pushFor(change, member);
+    let lang: NoticeLanguage | null = null;
+    try { lang = this.d.ownerLanguage?.(change.entry.vault) ?? null; } catch { /* English */ }
+    const p = pushFor(change, member, lang);
     // A member's turn of main Super's work is not his news, on the phone either.
     if (p && member?.mainWork && p.payload.kind === 'turn') return 0;
     if (!p || !p.payload.vault || !exposed.includes(p.payload.vault)) return 0;
     const sup = this.d.superSession?.(p.payload.vault) ?? null;
     const onTg = (sid: string | null): boolean => { try { return !!sid && this.d.telegramCarries?.(sid) === true; } catch { return false; } };
     const onTgChild = (sid: string | null): boolean => { try { return !!sid && this.d.childTelegramCarries?.(sid) === true; } catch { return false; } };
-    if (!superAllows(sup, change.entry, this.d.superChild ?? (() => false))) {
+    const ownerOf = (sid: string | null) => { try { return sid ? this.d.childSuper?.(sid) ?? null : null; } catch { return null; } };
+    const owner = ownerOf(change.entry.sessionId) ?? ownerOf(change.entry.conversationId);
+    if (owner || !superAllows(sup, change.entry, this.d.superChild ?? (() => false))) {
+      const target = owner ? owner.session : sup;
       // The one exception, as on the laptop (the queue head's permission rings): a permission
       // that waits for the OWNER, so a child would otherwise wait on it unseen. It pushes even to a
       // phone showing the Super's chat (suppressed only by the CHILD's own screen, which the phone
       // never shows), and the tap opens the Super's chat, where the phone draws it with Allow and
       // Deny (GET /api/agent/super-questions). A Bypass child's permission is its Super's to decide
       // first: no push now; if it falls to the owner, owner-question.ts announces it then.
-      if (!sup || p.payload.kind !== 'permission') return 0;
+      if (!target || p.payload.kind !== 'permission') return 0;
       if (superDecidesPermission(change.entry, change.entry.pendingQuestion)) return 0;
       // The Super that OWNS this child decides (main, or a member that started it): when he last
       // wrote that Super on Telegram, its bot carries the permission; else the phone does (end review r3).
       if (onTgChild(change.entry.sessionId) || onTgChild(change.entry.conversationId)) return 0;
-      return this.deliver(p.key, change.entry.sessionId, { ...p.payload, conversationId: sup, body: clip(`${p.payload.body} · allow or deny it on your phone`) }).done;
+      return this.deliver(p.key, change.entry.sessionId, { ...p.payload, conversationId: target, body: clip(`${p.payload.body} · ${WORDS[lang ?? 'English'].onPhone}`) }).done;
+    }
+    // Only the turns the notch shows reach the phone (an Assistant run, a hand-off: never).
+    if (p.payload.kind === 'turn' && this.d.turnIsNews) {
+      try { if (!this.d.turnIsNews(change.entry)) return 0; } catch { /* unknown: the rule above decides */ }
     }
     // This chat's agent answers him on Telegram: its bot carries the turn and the prompt.
     if (onTg(change.entry.sessionId) || onTg(change.entry.conversationId)) return 0;

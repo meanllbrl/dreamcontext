@@ -161,3 +161,22 @@ export class PhoneFront {
 
 /** The server's one instance: the change route beats it, the push notifier reads it. */
 export const phoneFront = new PhoneFront();
+
+/**
+ * Is he using the phone app right now (any signed-in phone has it in front)? Then the phone app
+ * is his channel and wins over Telegram (owner 2026-12-11: "mobil uygulamayı kullanıyorum ama
+ * bildirimler hala telegramdan geliyor"): the hub sends nothing to a bot and streams nothing
+ * while this is true, and the phone gets it in-app. Unknown (no believed beat) is false: Telegram
+ * keeps today's rule the moment the app is put down.
+ */
+export function phoneInFront(vault?: string | null): boolean {
+  if (phoneFront.frontDevices().length === 0) return false;
+  if (vault === undefined) return true;
+  // Only a project the phone carries (Mac mode exposes it): any other keeps Telegram (end review).
+  try { return !!vault && phoneCarries(vault); } catch { return false; }
+}
+
+let phoneCarries: (vault: string) => boolean = () => false;
+
+/** Which projects the phone app carries (the Mac mode route wires its exposed list at arm time). */
+export function setPhoneCarries(fn: (vault: string) => boolean): void { phoneCarries = fn; }

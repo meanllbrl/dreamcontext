@@ -406,20 +406,28 @@ body[data-phone-glass] .pg-notice-a {
 }
 
 /* ─── PhoneInAppBanner (a notice while the app is in front, owner 2026-12-11) ───
-   The notice strip's glass, dropped from the top just under the Dynamic Island (a web app cannot
-   draw inside it): a capsule, who and one line, the chat list's avatar. */
+   The Mac notch's pill on the phone ("uygulamada notch gibi gelsin"): the notch's own palette
+   (`surface-night surface-notch`, tokens.css: the housing black, its hairline) in BOTH themes,
+   compact and centred, grown out of the Dynamic Island just above it (a web app cannot draw
+   inside it): who, and one line. */
 body[data-phone-glass] .pg-inapp {
   position: fixed;
   z-index: 1000;
-  top: calc(env(safe-area-inset-top, 0px) + 6px);
-  left: 10px;
-  right: 10px;
-  animation: pg-inapp-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  left: 0;
+  right: 0;
+  width: fit-content;
+  min-width: 180px;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
+  transform-origin: 50% 0;
+  animation: pg-inapp-in 280ms cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
   transition: transform 120ms ease-out;
 }
 body[data-phone-glass] .pg-inapp--leaving { animation: pg-inapp-out 200ms ease-in both; }
-@keyframes pg-inapp-in { from { transform: translateY(-120%) scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes pg-inapp-out { to { transform: translateY(-120%) scale(0.96); opacity: 0; } }
+/* Out of the island and back into it: narrow and high first, as the notch grows out of the pill. */
+@keyframes pg-inapp-in { from { transform: translateY(-28px) scaleX(0.55) scaleY(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes pg-inapp-out { to { transform: translateY(-28px) scaleX(0.55) scaleY(0.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   body[data-phone-glass] .pg-inapp, body[data-phone-glass] .pg-inapp--leaving { animation-duration: 1ms; }
 }
@@ -427,33 +435,32 @@ body[data-phone-glass] .pg-inapp-b {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px 10px 10px;
-  border: 0;
+  gap: 10px;
+  padding: 7px 14px 7px 7px;
+  border: 1px solid var(--notch-edge);
   border-radius: var(--radius-full);
-  /* Opaque, not the 92 % glass: it sits on the header capsules, whose words would show through. */
-  background: var(--color-bg-elevated);
-  box-shadow: var(--pg-edge-shadow);
+  background: var(--notch-surface);
+  box-shadow: var(--pg-glass-shadow);
   font-family: var(--font-family-text);
   text-align: left;
-  color: inherit;
+  color: var(--color-text);
   cursor: pointer;
   touch-action: none;
 }
 body[data-phone-glass] .pg-inapp-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-body[data-phone-glass] .pg-inapp-t b { font-size: 14px; font-weight: 600; color: var(--pg-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body[data-phone-glass] .pg-inapp-t small { font-size: 13px; line-height: 17px; color: var(--pg-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-inapp-t b { font-size: 13px; line-height: 17px; font-weight: 600; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-inapp-t small { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-inapp-n {
   flex: none;
-  min-width: 26px;
-  height: 22px;
-  padding: 0 7px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
   display: grid;
   place-items: center;
   border-radius: var(--radius-full);
-  background: var(--pg-primary);
-  color: var(--pg-on-primary);
-  font: 600 12px/1 var(--font-family-text);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+  font: 600 11px/1 var(--font-family-text);
 }
 
 /* ─── Avatar ─── */

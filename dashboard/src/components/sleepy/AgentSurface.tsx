@@ -153,7 +153,7 @@ import { openChatFind, openChatInfo, openSuperDoor, useSuperDoor, PHONE_CHAT_STA
 import { PhoneSuperDoorButton } from '../phone/PhoneSuperDoors';
 import { markClosed } from './phoneClosed';
 import { dropParked } from './chat/parkedQueueStore';
-import type { HomeRow } from './phoneHome';
+import { homeRows, linkedHomeRow, type HomeRow } from './phoneHome';
 import { arrivalCovers, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
@@ -3465,7 +3465,26 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       return undefined;
     }
     const past = { id: claudeId, title: '', preview: '', updatedAt: 0, startedAt: null, sizeBytes: 0, gitBranch: '' };
-    // A hands-free phone (a notification tap): a chat still running on the Mac is ADOPTED, as
+    // A hands-free phone, a notification tap (a push or the in-app banner): it lands EXACTLY as a
+    // tap on that chat's row of the list does (`linkedHomeRow` → the drawer's `open-chat`), never
+    // a path of its own. Owner 2026-12-11: the tap opened a duplicate session, because this path
+    // `--resume`d the Super's conversation as a second chat instead of its mirror. A Super's
+    // conversation with no row (the Mac lists none) is never resumed: that would fork it.
+    if (isMacPhoneSurface() && !pick) {
+      void scopedApi.get<LiveChatsWire>('/agent/live-chats')
+        .then((r): LiveChatsWire | null => r, () => null)
+        .then((r) => {
+          const here = vault ?? '';
+          const rows = homeRows({ vault: here, tabs: stackTabsRef.current, projects: [here], live: r ?? undefined, superHeld: isSuperMirrorId });
+          const row = linkedHomeRow(rows, here, claudeId);
+          if (row) { runDrawerIntentRef.current({ kind: 'open-chat', row }); return; }
+          const held = sessionListRef.current.some((m) => m.claudeId === claudeId);
+          if (!held && isSuperMirrorId(claudeId)) { setSuperView('super'); setExpanded(true); return; }
+          resumePastSession(past);
+        });
+      return undefined;
+    }
+    // A hands-free phone (a History pick): a chat still running on the Mac is ADOPTED, as
     // the drawer's "Open on Mac" does; a plain resume would displace the running process.
     // A History pick (`pick`) asks the Mac fresh even for a dormant tab, and resumes NOTHING for a
     // Super's chat or a child of it, a chat still draining, or when the read fails

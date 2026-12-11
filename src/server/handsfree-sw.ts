@@ -156,11 +156,28 @@ self.addEventListener('push', (event) => {
     tag: String(p.conversationId || 'dreamcontext') + ':' + String(p.kind || ''),
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
-    data: { url },
+    data: { url, kind: typeof p.kind === 'string' ? p.kind : '' },
   }));
 });
 
-// A tap opens that chat: an open app window is focused and sent there, else one opens.
+// The open app takes the tap itself (no reload): it lands the chat as a tap on its row does.
+// It answers on the port; an app that does not within this long is sent there by navigation.
+const LAND_ACK_MS = 1500;
+function askToLand(w, url, kind) {
+  return new Promise((resolve) => {
+    let done = false;
+    const end = (ok) => { if (!done) { done = true; resolve(ok); } };
+    try {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = (e) => end(!!(e.data && e.data.landed));
+      setTimeout(() => end(false), LAND_ACK_MS);
+      w.postMessage({ type: 'dc-land', url, kind }, [ch.port2]);
+    } catch { end(false); }
+  });
+}
+
+// A tap opens that chat: an open app window is focused and lands it in place (owner 2026-12-11:
+// a reload there opened a duplicate session), else it is sent there, else one opens.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = landingUrl(event.notification.data && event.notification.data.url, self.location.origin);
@@ -169,6 +186,7 @@ self.addEventListener('notificationclick', (event) => {
     for (const w of wins) {
       if (new URL(w.url).origin !== self.location.origin) continue;
       try { await w.focus(); } catch {}
+      if (await askToLand(w, url, (event.notification.data && event.notification.data.kind) || '')) return;
       try { await w.navigate(url); return; } catch {}
     }
     await self.clients.openWindow(url);

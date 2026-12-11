@@ -130,9 +130,15 @@ async function mac(port, method, path, body) {
 /** A laptop chat that finishes one turn (the edge that pushes). */
 async function laptopTurn(port, text) {
   const { WebSocket: NodeWs } = await import('ws');
-  const ws = new NodeWs(`ws://127.0.0.1:${port}/api/agent/chat?vault=lantern&bypass=0`);
+  // Pinned like the Mac window's tab (`sessionId`): a pinned chat is a live chat the phone can
+  // adopt; an unpinned one is not listed anywhere.
+  const { randomUUID } = await import('node:crypto');
+  const pin = randomUUID();
+  const ws = new NodeWs(`ws://127.0.0.1:${port}/api/agent/chat?vault=lantern&bypass=0&sessionId=${pin}`);
   ws.on('error', () => {});
   await new Promise((r) => ws.on('open', r));
+  ws.sid = pin;
+  // The conversation id this laptop chat runs (the stand-in's init), so a tap can be checked by id.
   ws.send(JSON.stringify({ type: 'user', text }));
   return ws;
 }
@@ -177,14 +183,54 @@ try {
     report.check(`${theme}: two finished turns arrive as ONE in-app banner with "+1"`, shown, shown ? '' : await banner.innerText().catch(() => '(none)'));
     if (shown) {
       await page.waitForTimeout(350);
-      await page.screenshot({ path: join(SHOTS, `result-${n}.png`) });
+      await page.screenshot({ path: join(SHOTS, `result-${n + 2}.png`) });
       const box = await banner.boundingBox();
-      report.check(`${theme}: the banner sits at the top, full width less 10 px margins (${JSON.stringify(box)})`, !!box && box.y < 40 && Math.abs(box.width - 382) <= 2);
+      // The Mac notch's pill (owner 2026-12-11: "uygulamada notch gibi gelsin"): compact, centred
+      // under the Dynamic Island, the housing black in BOTH themes.
+      report.check(`${theme}: the banner is a compact pill centred at the top (${JSON.stringify(box)})`,
+        !!box && box.y < 60 && box.width < 382 && Math.abs(box.x + box.width / 2 - 201) <= 2);
+      const bg = await banner.locator('button').evaluate((el) => getComputedStyle(el).backgroundColor);
+      report.check(`${theme}: it is the notch's black (${bg})`, bg === 'rgb(0, 0, 0)');
       const text = await banner.innerText();
       report.check(`${theme}: it names who and one line ("${text.replace(/\n/g, ' | ')}")`, text.length > 4);
+      const latestTitle = titles[titles.length - 1];
       await banner.locator('button').click();
       report.check(`${theme}: a tap opens that chat on the phone`, await until(async () => (await page.locator('[data-testid="pg-nav-header"]').isVisible().catch(() => false)), 10000));
       report.check(`${theme}: the banner is gone after the tap`, await until(async () => (await banner.count()) === 0, 3000));
+      // An iOS notification's tap for the SAME chat (the service worker hands it to the open app):
+      // it lands on that chat in place, answers the worker (no reload), and opens no second copy.
+      const spawnsBefore = existsSync(SPAWNS) ? readFileSync(SPAWNS, 'utf-8').trim().split('\n').length : 0;
+      const nav0 = await page.evaluate(() => performance.getEntriesByType('navigation').length + ':' + performance.timeOrigin);
+      const latestId = sockets[sockets.length - 1].sid;
+      const landed = await page.evaluate(async (id) => {
+        if (!id) return { ok: false, why: 'no laptop conversation id' };
+        const url = `/?vault=lantern&open=${encodeURIComponent(`dreamcontext://project/lantern/session/${id}`)}`;
+        const ch = new MessageChannel();
+        const ack = new Promise((res) => { ch.port1.onmessage = (e) => res(e.data); setTimeout(() => res(null), 2000); });
+        navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'dc-land', url, kind: 'turn' }, ports: [ch.port2] }));
+        return { ok: true, ack: await ack, id };
+      }, latestId);
+      report.check(`${theme}: the app takes a notification tap itself (${JSON.stringify(landed).slice(0, 160)})`, landed.ok && landed.ack?.landed === true);
+      // That conversation's own reply is on screen (the stand-in answers "Done: <its text>").
+      report.check(`${theme}: the tap lands on that chat`, await until(async () => (await page.locator(`:text("Done: ${latestTitle}"):visible`).count()) > 0, 10000));
+      await page.waitForTimeout(1500);
+      if (n === 2) await page.screenshot({ path: join(SHOTS, 'result-5.png') });
+      const nav1 = await page.evaluate(() => performance.getEntriesByType('navigation').length + ':' + performance.timeOrigin);
+      const spawnsAfter = existsSync(SPAWNS) ? readFileSync(SPAWNS, 'utf-8').trim().split('\n').length : 0;
+      report.check(`${theme}: no reload and no second session (spawns ${spawnsBefore} → ${spawnsAfter})`, nav0 === nav1 && spawnsAfter === spawnsBefore);
+      const back = page.locator('[data-testid="pg-nav-back"]:visible').first();
+      if (await back.count()) await back.click();
+      await until(() => drawerShown(page), 5000);
+      // One row per live conversation: the two taps added no copy of the chat they opened.
+      const liveN = await page.evaluate(async () => ((await fetch('/api/agent/live-chats?vault=lantern', { credentials: 'same-origin' }).then((x) => x.json()))?.chats ?? []).length);
+      await page.waitForTimeout(700); // the home's slide-in ends
+      // The rows on screen (the home keeps its All and per-project pages mounted side by side).
+      const rows = await page.locator('[data-testid="pg-list"] .pg-chat-row').evaluateAll((els) => els.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.left >= -1 && r.right <= window.innerWidth + 1;
+      }).length);
+      report.check(`${theme}: the list holds that chat ONCE after both taps (${rows} rows, ${liveN} live chats)`, rows === liveN && liveN > 0);
+      if (n === 2) await page.screenshot({ path: join(SHOTS, 'result-6.png') });
     }
     const away = await page.evaluate(async () => (await fetch('/api/handsfree/phone/away', { method: 'POST', credentials: 'same-origin' })).status);
     report.check(`${theme}: the away beacon answers for the signed-in phone (${away})`, away === 200);

@@ -47,7 +47,7 @@ import { PhoneHome } from '../phone/PhoneHome';
 import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { PhoneNotice } from '../phone/glass/PhoneNotice';
 import { PhoneInAppBanner } from '../phone/glass/PhoneInAppBanner';
-import { installAwayBeacon, noticeLink, type InAppEvent } from '../handsfree/phone/inAppNotices';
+import { installAwayBeacon, installTapLanding, noticeLink, type NoticeTap } from '../handsfree/phone/inAppNotices';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
 import { useAppViewport } from '../../hooks/useAppViewport';
@@ -1571,15 +1571,22 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     setThreadsNonce((n) => n + 1);
     setThreadsShownState(true);
   }, []);
-  /** A tapped in-app notice: its chat lands like a notification tap, without a reload; a Threads
-   *  notice opens Threads; one without a chat opens its project. */
-  const openInAppNotice = useCallback((e: InAppEvent) => {
+  /** A tapped notice, the in-app banner's or an iOS notification's (the service worker hands it
+   *  here, no reload): its chat lands as a tap on its row does; a Threads notice opens Threads;
+   *  one without a chat opens its project. */
+  const openInAppNotice = useCallback((e: NoticeTap) => {
     if (e.kind === 'thread') { openThreads(); return; }
     const link = noticeLink(e.url);
     if (link) { void landLinkRef.current(link); return; }
     if (e.vault) switchToRef.current(e.vault);
   }, [openThreads]);
-  useEffect(() => { if (tunnel) installAwayBeacon(); }, [tunnel]);
+  const openNoticeRef = useRef(openInAppNotice);
+  openNoticeRef.current = openInAppNotice;
+  useEffect(() => {
+    if (!tunnel) return;
+    installAwayBeacon();
+    installTapLanding((tap) => openNoticeRef.current(tap));
+  }, [tunnel]);
   // On the phone Threads is a door of the home's tab bar, so leaving it goes back to the home,
   // on the tab it was on (PhoneHome keeps its tab), never to the chat that sat under the home
   // (owner 2026-12-09: "olmadığım chat sayfasına geri atıyor beni").
