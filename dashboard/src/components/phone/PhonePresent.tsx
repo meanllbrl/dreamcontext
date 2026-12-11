@@ -172,6 +172,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     if (!tr) return;
     tr.style.transition = 'none';
     tr.style.transform = '';
+    // A page that left the screen stays drawn as a neighbour: what it was playing stops with it.
+    tr.querySelectorAll<HTMLMediaElement>(':scope > [data-place] :is(video, audio)').forEach((m) => { if (!m.paused) m.pause(); });
   }, [at, layout]);
 
   useEffect(() => {
@@ -215,6 +217,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     };
 
     const onStart = (e: TouchEvent) => {
+      // A second finger on a page already moving (a pinch begun mid-drag): the page springs back first.
+      if (tracking && mode !== null) { move(0, 0, 300); fade(0, 300); }
       tracking = false;
       if (busy || e.touches.length !== 1) return;
       // Pinched in (the page's own zoom): the finger pans the picture, never the pages.
