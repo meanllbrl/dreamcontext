@@ -25,6 +25,8 @@
    Every App that links /__dc/kit.css gets both; a horizontal strip an App wants sets its own
    overflow-x on that element. */
 html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   touch-action: manipulation;
   overscroll-behavior-x: none;
   overflow-x: hidden;
@@ -38,6 +40,18 @@ body {
   font-family: var(--kit-font);
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+/* No automatic focus zoom on the phone: iOS Safari zooms the page when a field under 16px takes
+   focus. Every App field is at least 16px on a touch phone, whatever the App's own CSS says.
+   Pinch stays: the viewport meta is not changed. */
+@media (hover: none) and (pointer: coarse) and (max-width: 960px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]),
+  textarea:not(.excalidraw-wysiwyg),
+  [contenteditable="true"],
+  select {
+    font-size: 16px !important;
+  }
 }
 
 /* page frame and a one-line form: layout only */

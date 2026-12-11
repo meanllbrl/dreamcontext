@@ -19,6 +19,9 @@ html,
 body {
   touch-action: manipulation;
   overscroll-behavior-x: none;
+  /* Turning the phone sideways never inflates the text (iOS does it by itself otherwise). */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
