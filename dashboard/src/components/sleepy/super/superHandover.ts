@@ -565,7 +565,13 @@ function isSuperCommand(it: EventItemLike): boolean {
  */
 export function groupSuperEventTurns<T extends EventItemLike>(
   items: readonly T[],
-  opts: { ownerBatches: readonly string[]; expanded: ReadonlySet<string> },
+  opts: {
+    ownerBatches: readonly string[]; expanded: ReadonlySet<string>;
+    /** Items that open a new Claude conversation (a context handoff, super-gecmis-kayip): the
+     *  previous conversation's event turn ends there, so the fresh session's steps and words are
+     *  never filed under it. Its (hidden) handoff note is what used to end it. */
+    breaks?: ReadonlySet<string>;
+  },
 ): { kept: T[]; groups: Map<string, SuperEventGroup> } {
   const groups = new Map<string, SuperEventGroup>();
   const kept: T[] = [];
@@ -573,7 +579,7 @@ export function groupSuperEventTurns<T extends EventItemLike>(
   const owner = new Set(opts.ownerBatches);
   for (const it of items) {
     const ev = it.kind === 'user' && typeof it.text === 'string' ? superBatchOf(it.text) : null;
-    if (it.kind === 'user') open = null;
+    if (it.kind === 'user' || opts.breaks?.has(it.id)) open = null;
     if (ev) {
       const full = ev.kind !== 'recap' && ((ev.batch !== null && owner.has(ev.batch)) || opts.expanded.has(it.id));
       open = { anchor: it.id, kind: ev.kind, batch: ev.batch, items: ev.items, commands: 0, full, folded: [] };

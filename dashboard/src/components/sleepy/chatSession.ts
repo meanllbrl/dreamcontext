@@ -344,6 +344,16 @@ export interface ConversationModel {
   /** What is drawn is the copy this window (on the phone: this phone) kept, and the server's
    *  read of it failed: the pane says so in one short line while the read is tried again. */
   historyKept?: boolean;
+  /** The history has an earlier conversation still to load: one this pane took over by a context
+   *  handoff (super-gecmis-kayip). For the owner the pane is ONE conversation, so its pages land at
+   *  the head of `history` as he reads up ({@link ChatSession.loadOlderHistory}), never behind a
+   *  divider. */
+  historyMore?: true;
+  /** An earlier conversation's page is on its way. */
+  historyOlderLoading?: true;
+  /** The first row of each conversation joined into `history` after the oldest: where a handoff
+   *  opened a new one. Drawn as nothing; an event turn of the one before ends there. */
+  historyBreaks?: string[];
   pending: PendingItem[];
   /** Messages submitted while a turn was in flight, oldest first — drained one per turn by
    *  `maybeFlushQueue`. Editable and removable until they go out (see {@link ChatSession.enqueue}).
@@ -641,6 +651,10 @@ export interface ChatSession {
    *  the pane holds), this conversation's own words said before it come first. Words only; empty
    *  when there are none, null when the read failed (so it is asked again). */
   loadEarlier?: (since: number, before?: number) => Promise<ChatItem[] | null>;
+  /** Load the next earlier conversation of this pane's handoff chain to the head of the history
+   *  ({@link ConversationModel.historyMore}). One page in flight at a time; a no-op when none is
+   *  left. */
+  loadOlderHistory?: () => void;
   /** Take down the account-switch notice. Dismissable for the same reason the branch notice
    *  is: it reports a one-time event, and once read it is history. */
   dismissAccountSwitch: () => void;
@@ -952,6 +966,44 @@ export interface HistoryEntry {
   voiceTake?: string;
 }
 
+/** One conversation's page of `/agent/chat-history`: its rows, which conversation it is, and the
+ *  one it took over by a context handoff (the next page up), when there is one. */
+export interface HistoryPage {
+  items: HistoryEntry[];
+  session?: string;
+  older?: string;
+}
+
+const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A chat-history answer as a page; anything malformed reads as no rows and no chain. */
+export function pageOf(r: unknown): HistoryPage {
+  const o = (r && typeof r === 'object' ? r : {}) as { items?: unknown; session?: unknown; older?: unknown };
+  const id = (v: unknown) => (typeof v === 'string' && CONVERSATION_ID.test(v) ? v : undefined);
+  const session = id(o.session);
+  const older = id(o.older);
+  return { items: Array.isArray(o.items) ? (o.items as HistoryEntry[]) : [], ...(session ? { session } : {}), ...(older ? { older } : {}) };
+}
+
+/** How many rows the first paint holds before it stops pulling earlier conversations in: a fresh
+ *  conversation after a handoff is a handful of steps, never a page to read on its own. */
+export const CHAIN_FILL_MIN = 60;
+
+/** A row of an earlier conversation: shown, never a rewind anchor (it is not this conversation's). */
+function withoutAnchor(it: ChatItem): ChatItem {
+  if (it.kind !== 'user' || !it.uuid) return it;
+  const { uuid: _drop, ...rest } = it;
+  return rest as ChatItem;
+}
+
+/** The server's continue turn after a context handoff (`lib/transcript-history.ts`
+ *  `isHandoffContinueText`, which the server already drops): a copy kept by an older build may
+ *  still hold it, and it is never the owner's message. */
+const HANDOFF_CONTINUE_RE = /^Handoff: (?:you are the Super Agent's fresh session|you are this Super child's fresh session|continue task )/;
+export function isHandoffContinueText(text: string): boolean {
+  return HANDOFF_CONTINUE_RE.test(text.trimStart());
+}
+
 /** The index of the last compaction card `match` accepts, or -1. */
 function lastCompactIndex(items: readonly ChatItem[], match: (c: ChatCompactItem) => boolean): number {
   for (let i = items.length - 1; i >= 0; i--) {
@@ -967,6 +1019,7 @@ export function historyChatItem(h: HistoryEntry, idStr: string): ChatItem | null
   const at = typeof h.at === 'number' && h.at > 0 ? h.at : 0;
   const endAt = typeof h.endAt === 'number' && h.endAt > 0 ? h.endAt : at;
   if (h.kind === 'user' && typeof h.text === 'string') {
+    if (isHandoffContinueText(h.text)) return null;
     const telegram = h.source === 'telegram' && typeof h.ref === 'string' && TG_REF_SHAPE.test(h.ref);
     const vt = typeof h.voiceTake === 'string' && /^vt_[0-9a-f]{32}$/.test(h.voiceTake) ? h.voiceTake : null;
     return { kind: 'user', id: idStr, text: h.text, ts: at, uuid: h.uuid, ...(telegram ? { ref: h.ref, source: 'telegram' as const } : {}), ...(vt ? { voiceTake: { ref: vt } } : {}) };
@@ -1619,6 +1672,7 @@ export function createChatSession(
     retry,
     alwaysAllow,
     loadEarlier,
+    loadOlderHistory: () => { void loadOlderPage(); },
     clearAttention,
     setAgentsWorking,
     setFocusTarget: (el) => { focusTarget = el; },
@@ -3634,24 +3688,142 @@ export function createChatSession(
 
   /** The transcript, or null when the server did not answer (a starved Mac, a cut link). */
   async function readTranscriptHistory(): Promise<HistoryEntry[] | null> {
+    return (await readTranscriptPage())?.items ?? null;
+  }
+
+  /** The current conversation's transcript with its place in the handoff chain, or null. */
+  async function readTranscriptPage(): Promise<HistoryPage | null> {
     try {
-      const r = await api.get<{ items: HistoryEntry[]; appChat?: boolean }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}`);
+      const r = await api.get<HistoryPage & { appChat?: boolean }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}`);
       // Set before the items enter the model: an image must not paint ahead of the socket's word.
       if (r?.appChat) session.appChat = true;
-      return Array.isArray(r?.items) ? r.items : [];
+      return pageOf(r);
     } catch (err) {
       // A refusal (4xx: the project left the phone's list, signed out) is an answer: it settles,
       // never "reconnecting" forever. No answer or a 5xx is the link or a starved Mac: null.
       const status = (err as { status?: unknown })?.status;
-      return typeof status === 'number' && status >= 400 && status < 500 ? [] : null;
+      return typeof status === 'number' && status >= 400 && status < 500 ? { items: [] } : null;
     }
+  }
+
+  // ── The handoff chain (super-gecmis-kayip) ─────────────────────────────────────────
+  // A context handoff starts a new Claude conversation in this pane; for the owner it is still ONE
+  // conversation (2026-12-11: "Mesaj geçmişi kayboluyor"). The history is the current
+  // conversation's transcript with the earlier ones of its chain above it, one whole conversation
+  // per page, newest first: the first paint holds enough to read, the rest lands as he reads up.
+  /** Which conversation the current page is (null: not known yet, or an older server). */
+  let chainHead: string | null = null;
+  /** The next earlier conversation to load, or null when none is left. */
+  let olderCursor: string | null = null;
+  /** The earlier conversations' rows already loaded, oldest first, and their wire entries (kept). */
+  let olderItems: ChatItem[] = [];
+  let olderRaw: HistoryEntry[] = [];
+  /** The first row of each loaded earlier conversation, oldest first, and of the current one. */
+  let olderHeads: string[] = [];
+  let currentHead: string | null = null;
+  /** The oldest conversation loaded (an agenda line's earlier read starts from it). */
+  let olderOldest: string | null = null;
+  let olderInFlight: Promise<boolean> | null = null;
+  /** Every conversation of the chain already read (the current one too). */
+  let chainSeen = new Set<string>();
+
+  /** The server named which conversation answered: a new head (a handoff happened) starts the
+   *  chain over from it. True when the head moved. */
+  function noteChainHead(page: HistoryPage): boolean {
+    if (!page.session) return false;
+    if (page.session === chainHead) {
+      // The log line can land after the first read of a fresh conversation: learned late, kept.
+      if (!olderOldest && !olderCursor && page.older) olderCursor = page.older;
+      return false;
+    }
+    chainHead = page.session;
+    chainSeen = new Set([page.session]);
+    olderCursor = page.older && page.older !== page.session ? page.older : null;
+    olderItems = [];
+    olderRaw = [];
+    olderHeads = [];
+    olderOldest = null;
+    olderInFlight = null;
+    return true;
+  }
+
+  /** Read the next earlier conversation and put it ahead of the loaded ones. False: nothing left
+   *  or the read failed (asked again on the next gesture). */
+  function fetchOlder(): Promise<boolean> {
+    if (olderInFlight) return olderInFlight;
+    const want = olderCursor;
+    const head = chainHead;
+    if (!want) return Promise.resolve(false);
+    olderInFlight = (async () => {
+      try {
+        const r = await api.get<HistoryPage>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}&session=${encodeURIComponent(want)}`);
+        if (disposed || head !== chainHead || want !== olderCursor) return false;
+        const page = pageOf(r);
+        // An earlier conversation is read, never rewound into: its rows carry no rewind anchor.
+        const rows = page.items.map(toChatItem).filter((x): x is ChatItem => !!x).map(withoutAnchor);
+        olderItems = [...rows, ...olderItems];
+        olderRaw = [...page.items, ...olderRaw];
+        if (rows.length) olderHeads = [rows[0].id, ...olderHeads];
+        olderOldest = want;
+        chainSeen.add(want);
+        // A loop in the handoff log ends the walk: a conversation is never paged twice.
+        olderCursor = page.older && !chainSeen.has(page.older) ? page.older : null;
+        return true;
+      } catch { return false; } finally { olderInFlight = null; }
+    })();
+    return olderInFlight;
+  }
+
+  /** Load earlier conversations until the history holds {@link CHAIN_FILL_MIN} rows to read (a
+   *  fresh conversation after a handoff has only a few), or the chain ends. */
+  async function fillOlder(current: number): Promise<void> {
+    while (olderCursor && olderItems.length + current < CHAIN_FILL_MIN) {
+      if (!(await fetchOlder())) return;
+    }
+  }
+
+  /** The history to draw: the loaded earlier conversations, then the current one. */
+  function joinHistory(current: ChatItem[]): Pick<ConversationModel, 'history' | 'historyMore' | 'historyBreaks'> {
+    currentHead = current.length ? current[0].id : null;
+    return { history: olderItems.length ? [...olderItems, ...current] : current, historyMore: olderCursor ? true : undefined, historyBreaks: breaksNow() };
+  }
+
+  /** Where each joined conversation after the oldest one opens (ConversationModel.historyBreaks). */
+  function breaksNow(): string[] | undefined {
+    if (!olderItems.length) return undefined;
+    const ids = [...olderHeads.slice(1), ...(currentHead ? [currentHead] : [])];
+    return ids.length ? ids : undefined;
+  }
+
+  async function loadOlderPage(): Promise<void> {
+    if (!olderCursor || olderInFlight || disposed) return;
+    applyAndNotify(() => { conv = { ...conv, historyOlderLoading: true }; });
+    const before = olderItems.length;
+    const ok = await fetchOlder();
+    if (disposed) return;
+    applyAndNotify(() => {
+      const added = ok ? olderItems.slice(0, olderItems.length - before) : [];
+      conv = { ...conv, history: added.length ? [...added, ...conv.history] : conv.history, historyMore: olderCursor ? true : undefined, historyBreaks: breaksNow(), historyOlderLoading: undefined };
+    });
+    keepJoined();
+  }
+
+  /** The kept copy holds the joined history, so a reopen draws the earlier conversations at once. */
+  let currentRaw: HistoryEntry[] = [];
+  function keepJoined(): void {
+    if (!vault || !currentRaw.length) return;
+    const all = olderRaw.length ? [...olderRaw, ...currentRaw] : currentRaw;
+    if (superView) keepSuperTranscript(vault, claudeId, all, undefined, agent || 'main');
+    keepChatTranscript(vault, claudeId, all, { appChat: !!session.appChat });
   }
 
   async function loadEarlier(since: number, before?: number): Promise<ChatItem[] | null> {
     if (!Number.isFinite(since) || since <= 0) return [];
     const upTo = before !== undefined && Number.isFinite(before) && before > 0 ? `&before=${Math.floor(before)}` : '';
+    // The pane already holds the earlier conversations it loaded: the read goes on from the oldest.
+    const from = olderOldest ? `&from=${encodeURIComponent(olderOldest)}` : '';
     try {
-      const r = await api.get<{ items: HistoryEntry[] }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}&earlier=${Math.floor(since)}${upTo}`);
+      const r = await api.get<{ items: HistoryEntry[] }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}&earlier=${Math.floor(since)}${upTo}${from}`);
       if (!Array.isArray(r?.items)) return null;
       return r.items.map(toChatItem).filter((x): x is ChatItem => !!x);
     } catch { return null; }
@@ -3697,22 +3869,27 @@ export function createChatSession(
     // with a kept copy on screen keeps it, says so, and is asked again (slower each time) until
     // the server answers; with nothing kept it settles empty, as before.
     for (let attempt = 0; ; attempt++) {
-      const entries = await readTranscriptHistory();
+      const page = await readTranscriptPage();
       if (disposed) return;
-      if (entries === null && keptShown) {
+      if (page === null && keptShown) {
         if (!conv.historyKept) applyAndNotify(() => { conv = { ...conv, historyKept: true }; });
         await new Promise((r) => setTimeout(r, RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)]));
         if (disposed) return;
         continue;
       }
-      const got = entries ?? [];
-      if (vault && got.length) {
-        if (superView) keepSuperTranscript(vault, claudeId, got, undefined, agent || 'main');
-        keepChatTranscript(vault, claudeId, got, { appChat: !!session.appChat });
-      }
+      const got = page?.items ?? [];
       const items = got.map(toChatItem).filter((x): x is ChatItem => !!x);
+      // A conversation that took over another by a handoff: the earlier one comes along before the
+      // first paint whenever this one alone is too short to read (super-gecmis-kayip).
+      if (page) { noteChainHead(page); await fillOlder(items.length); }
+      if (disposed) return;
+      // A reconnect's replay saw a newer conversation while this one filled: it owns the history.
+      if (page?.session && chainHead !== page.session) { applyAndNotify(() => { conv = { ...conv, historyPending: undefined, historyKept: undefined }; }); return; }
+      currentRaw = got;
+      keepJoined();
       // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
-      applyAndNotify(() => { conv = { ...conv, history: items.length ? items : conv.history, historyPending: undefined, historyKept: undefined }; });
+      const joined = joinHistory(items);
+      applyAndNotify(() => { conv = { ...conv, ...(joined.history.length ? joined : { historyMore: joined.historyMore }), historyPending: undefined, historyKept: undefined }; });
       return;
     }
   }
@@ -3727,18 +3904,28 @@ export function createChatSession(
   async function replayMissed(): Promise<void> {
     const gen = ++replayGen;
     for (let attempt = 0; ; attempt++) {
-      let entries: HistoryEntry[] | null = null;
+      let page: HistoryPage | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const r = await Promise.race([
-          api.get<{ items: HistoryEntry[]; appChat?: boolean }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}`),
+          api.get<HistoryPage & { appChat?: boolean }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}`),
           new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), CONNECT_TIMEOUT_MS); }),
         ]);
         if (r?.appChat) session.appChat = true;
-        entries = Array.isArray(r?.items) ? r.items : [];
-      } catch { entries = null; } finally { clearTimeout(timer); }
+        page = pageOf(r);
+      } catch { page = null; } finally { clearTimeout(timer); }
       if (disposed || gen !== replayGen) return;
-      if (entries) { applyReplay(entries); return; }
+      if (page) {
+        // A handoff while the socket was away: the transcript is a new conversation now, and the
+        // one he was reading comes back above it (it was the whole history before this fix).
+        if (noteChainHead(page)) {
+          await fillOlder(page.items.length);
+          if (disposed || gen !== replayGen) return;
+        }
+        currentRaw = page.items.length ? page.items : currentRaw;
+        applyReplay(page.items);
+        return;
+      }
       if (attempt >= RECONNECT_BACKOFF_MS.length - 1) return;
       await new Promise((r) => setTimeout(r, RECONNECT_BACKOFF_MS[attempt]));
       if (disposed || gen !== replayGen) return;
@@ -3746,8 +3933,11 @@ export function createChatSession(
   }
 
   function applyReplay(entries: HistoryEntry[]): void {
-    const transcript = entries.map(toChatItem).filter((x): x is ChatItem => !!x);
-    if (!transcript.length) return;
+    const current = entries.map(toChatItem).filter((x): x is ChatItem => !!x);
+    if (!current.length) return;
+    // Matched against the whole chain: a live row of the conversation before a handoff is in an
+    // earlier page now, and must not stay behind as a second copy at the bottom.
+    const { history: transcript, historyMore, historyBreaks } = joinHistory(current);
     const { history, kept } = mergeReplay(transcript, conv.items);
     const remap = new Map<number, number>();
     kept.forEach((oldPos, newPos) => remap.set(oldPos, newPos));
@@ -3762,7 +3952,7 @@ export function createChatSession(
       if (next === undefined) toolCardPos.delete(toolId); else toolCardPos.set(toolId, next);
     }
     const items = kept.map((i) => conv.items[i]);
-    applyAndNotify(() => { conv = { ...conv, history, items }; });
+    applyAndNotify(() => { conv = { ...conv, history, items, historyMore, historyBreaks }; });
   }
 
   /** Backfill transcript uuids onto live-sent user items (the protocol never echoes them),

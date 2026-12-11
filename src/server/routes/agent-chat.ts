@@ -7525,7 +7525,7 @@ export function startChatSession(
 // existing importer — including this file's own handlers and
 // `tests/unit/agent-chat-history.test.ts` — keeps its import path.
 import { parseTranscriptHistory, type ChatHistoryItem } from '../../lib/transcript-history.js';
-import { readHandoffLog } from '../../lib/usage-records.js';
+import { handoffBackMap, handoffPredecessor, inHandoffChain } from '../../lib/handoff-chain.js';
 import { historyOfFile, type FileHistory } from '../../lib/transcript-history-file.js';
 import { titleFromOwnerMessage } from '../../lib/chat-tab-title-nudge.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
@@ -7619,7 +7619,28 @@ export async function handleAgentChatHistory(
     const before = beforeRaw === null ? undefined : Number(beforeRaw);
     if (!contextRoot || sandboxedBridgeTool(tool) || bridgeSub || !Number.isFinite(since) || since <= 0 || (before !== undefined && !Number.isFinite(before))) { sendJson(res, 200, { items: [] }); return; }
     const refused = (p: string) => phoneTranscriptRefused(req, contextRoot, p);
-    sendJson(res, 200, { items: shown(await earlierHistory(contextRoot, liveId || id, since, before, refused)) });
+    // `from=<uuid>`: the oldest earlier conversation the pane already holds (its chain pages); the
+    // read goes on from there so nothing it draws comes twice. Only one of this pane's own chain.
+    const tip = liveId || id;
+    const from = sanitizeUuid(url.searchParams.get('from'));
+    const start = from && inHandoffChain(contextRoot, tip, from) ? from : tip;
+    sendJson(res, 200, { items: shown(await earlierHistory(contextRoot, start, since, before, refused)) });
+    return;
+  }
+  // `session=<uuid>`: ONE earlier conversation of this pane, taken over by a handoff (the chat's
+  // older page, super-gecmis-kayip). Only a conversation of this pane's own handoff chain is
+  // served; anything else answers empty. Its own `older` names the page before it.
+  if (url.searchParams.has('session')) {
+    const want = sanitizeUuid(url.searchParams.get('session'));
+    const tipPath = sandboxedBridgeTool(tool) || bridgeSub ? null : findFirstTranscriptPath([liveId, id]);
+    const tip = tipPath ? basename(tipPath, '.jsonl') : (liveId || id);
+    if (!contextRoot || !want || !inHandoffChain(contextRoot, tip, want)) { sendJson(res, 200, { items: [] }); return; }
+    const p = findFirstTranscriptPath([want]);
+    if (!p) { sendJson(res, 200, { items: [], session: want, ...olderOf(contextRoot, want) }); return; }
+    if (phoneTranscriptRefused(req, contextRoot, p)) { sendError(res, 403, 'phone_unavailable', 'Hands-free does not serve that conversation.'); return; }
+    let page: FileHistory;
+    try { page = await historyOfFile(p); } catch { sendJson(res, 200, { items: [] }); return; }
+    sendJson(res, 200, { items: shown(page.items), session: want, ...olderOf(contextRoot, want) });
     return;
   }
   const path = sandboxedBridgeTool(tool) ? null : findFirstTranscriptPath([liveId, id]);
@@ -7655,7 +7676,19 @@ export async function handleAgentChatHistory(
   // An app's conversation says so with its history: an image in it must not paint before the
   // socket's `app_chat` arrives, or when no socket ever opens.
   const appChat = lookupAppChat(id).kind === 'none' ? {} : { appChat: true };
-  sendJson(res, 200, since === h.rev ? { items: [], unchanged: true, rev: h.rev, ...appChat } : { items: shown(h.items), rev: h.rev, ...appChat });
+  // Which conversation answered, and the one it took over by a handoff (its older page): a pane is
+  // ONE conversation for the owner, whatever rotated under it.
+  const session = basename(path, '.jsonl');
+  // A poll that already holds this rev learned both with it: its answer stays the bare "unchanged".
+  if (since === h.rev) { sendJson(res, 200, { items: [], unchanged: true, rev: h.rev, ...appChat }); return; }
+  const chain = contextRoot ? { session, ...olderOf(contextRoot, session) } : { session };
+  sendJson(res, 200, { items: shown(h.items), rev: h.rev, ...appChat, ...chain });
+}
+
+/** `{ older }` when `session` took over an earlier conversation by a handoff, else nothing. */
+function olderOf(contextRoot: string, session: string): { older?: string } {
+  const prev = handoffPredecessor(contextRoot, session);
+  return prev && sanitizeUuid(prev) ? { older: prev } : {};
 }
 
 /** A conversation's words (his messages, the agent's text), all of them: the thread filter reads
@@ -7689,10 +7722,7 @@ export async function earlierHistory(
       if (first !== undefined && first <= since) return chunks.flat();
     }
   }
-  const back = new Map<string, string>();
-  for (const h of readHandoffLog(contextRoot)) {
-    if (typeof h.toSession === 'string' && typeof h.fromSession === 'string' && h.toSession !== h.fromSession) back.set(h.toSession, h.fromSession);
-  }
+  const back = handoffBackMap(contextRoot);
   const seen = new Set<string>([tip]);
   for (let cur = back.get(tip); cur && !seen.has(cur); cur = back.get(cur)) {
     seen.add(cur);

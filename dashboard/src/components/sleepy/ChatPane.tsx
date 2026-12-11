@@ -1291,6 +1291,14 @@ export function ChatPane({
   // Keyed on `questKey`, not the items array: see `questItemsKey`.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const questEntries = useMemo(() => [...conv.history, ...conv.items], [conv.history, questKey]);
+  // Where a new Claude conversation opens (super-gecmis-kayip): each earlier conversation's first
+  // row in the joined history, and the first row after a handoff that ran while this pane watched.
+  // An event turn of the conversation before never runs past one.
+  const liveBreak = typeof conv.handoff?.at === 'number' ? conv.items[conv.handoff.at]?.id : undefined;
+  const conversationBreaks = useMemo(() => {
+    const ids = [...(conv.historyBreaks ?? []), ...(liveBreak ? [liveBreak] : [])];
+    return ids.length ? new Set(ids) : undefined;
+  }, [conv.historyBreaks, liveBreak]);
   // Which Super answer is to which owner message (owner 2026-10-23): ONE pass over the whole
   // conversation, so the window, the history divider and the notices only look it up.
   const replyMap = useMemo(() => (superView ? replyGroups(questEntries) : null), [superView, questEntries]);
@@ -1613,6 +1621,17 @@ export function ChatPane({
       } else if (c?.reason !== 'gate') threadLandRef.current = true;
     }
   }
+  // An earlier conversation's page landed at the head of the history (super-gecmis-kayip): a head
+  // inside the history follows the row it pointed at, in this same render, like the feed's above.
+  const histHead = viewHistory.length ? viewHistory[0].id : null;
+  const [shownHistHead, setShownHistHead] = useState<string | null>(null);
+  if (histHead !== shownHistHead) {
+    setShownHistHead(histHead);
+    const k = shownHistHead ? viewHistory.findIndex((it) => it.id === shownHistHead) : -1;
+    if (k > 0) setFirstShownState((s) => (s >= feedLen && s < Number.MAX_SAFE_INTEGER ? s + k : s));
+  }
+  // The thread filter reads its own earlier words (loadEarlier); the full chat pages the chain.
+  const historyHasMore = !!conv.historyMore && !thread && !!session.loadOlderHistory;
   const windowTotal = feedLen + viewHistory.length + viewItems.length;
   const settledNow = remainingSettleMs(performance.now(), lastActivityAtRef.current) === 0;
   // The conversation as ONE index space for the card walk — the concatenation the window has
@@ -1812,6 +1831,15 @@ export function ChatPane({
     // that is not coming. With an agent's feed, the gesture asks for its next page instead: the
     // page lands above the window (the head follows its row) and one reveal is chained to it.
     if (next === firstShown) {
+      // The conversation this pane took over by a handoff is next up: its page lands at the head
+      // of the history and one reveal is chained to it, exactly like an agent feed's page.
+      if (historyHasMore) {
+        setStick(false);
+        chainRevealRef.current = true;
+        captureAnchor(true);
+        if (!conv.historyOlderLoading) session.loadOlderHistory?.();
+        return;
+      }
       // A page already on its way (asked ahead, below) takes this gesture too: the reveal is
       // chained to its landing instead of being dropped while it loads.
       if (feed && feedHasMore) {
@@ -1834,16 +1862,20 @@ export function ChatPane({
     // it lands hidden above the window (the head follows its row, `feedShift`), so the next
     // step mounts it from memory instead of waiting on the Mac (masaustu-proje-hiz).
     if (next < WINDOW_STEP && feed && feedHasMore && !feed.olderLoading) feed.onLoadOlder();
+    // The same for the history's earlier conversation, once the step reaches its head.
+    else if (next < feedLen + WINDOW_STEP && historyHasMore && !conv.historyOlderLoading) session.loadOlderHistory?.();
   };
   revealEarlierRef.current = revealEarlier;
-  // Any change of the feed's rows above an unpinned reader (an older page, a live merge) is held.
-  useLayoutEffect(() => { holdAnchorSteady(); }, [feedLen, feedItems, inlineFeed, holdAnchorSteady]);
+  // Any change of the feed's rows above an unpinned reader (an older page, a live merge) is held,
+  // and so is an earlier conversation's page landing at the history's head.
+  useLayoutEffect(() => { holdAnchorSteady(); }, [feedLen, feedItems, inlineFeed, histHead, holdAnchorSteady]);
+  const olderLoading = !!feed?.olderLoading || !!conv.historyOlderLoading;
   useLayoutEffect(() => {
-    const step = chainedRevealStep({ armed: chainRevealRef.current, olderLoading: !!feed?.olderLoading, stuck: stickRef.current, firstShown });
+    const step = chainedRevealStep({ armed: chainRevealRef.current, olderLoading, stuck: stickRef.current, firstShown });
     if (step === 'none' || step === 'wait') return;
     chainRevealRef.current = false;
     if (step === 'reveal') revealEarlierRef.current();
-  }, [feedLen, feed?.olderLoading, firstShown]);
+  }, [feedLen, olderLoading, histHead, firstShown]);
 
   /** The INPUT-side arm for the settled reveal — the path that works when there is nothing
    *  to scroll. When the whole window folds into one collapsed run card the content can be
@@ -1856,7 +1888,7 @@ export function ChatPane({
    *  handlers that call it. */
   const armRevealFromInput = (intent: ScrollIntent) => {
     if (intent !== 'up') return;
-    if ((hiddenCount <= 0 && !feedHasMore) || draggingRef.current) return;
+    if ((hiddenCount <= 0 && !feedHasMore && !historyHasMore) || draggingRef.current) return;
     const el = scrollRef.current;
     if (!el || el.clientHeight === 0 || el.scrollTop >= revealZonePx(el.clientHeight)) return;
     armSettledReveal();
@@ -2701,7 +2733,7 @@ export function ChatPane({
       // A request turn's answer is the member's reply to main Super: drawn, never folded away.
       const requests = piece.filter((it) => it.kind === 'user' && requestTurnOf((it as { text?: string }).text, superCtx.requests) !== null).map((it) => it.id);
       const expanded = requests.length ? new Set([...openEvents, ...requests]) : openEvents;
-      const folded = groupSuperEventTurns(piece as Array<T & { text?: string }>, { ownerBatches: superCtx.ownerBatches, expanded });
+      const folded = groupSuperEventTurns(piece as Array<T & { text?: string }>, { ownerBatches: superCtx.ownerBatches, expanded, breaks: conversationBreaks });
       for (const [k, g] of folded.groups) superGroups.set(k, g);
       const inCard = new Set<string>();
       for (const [k, g] of folded.groups) {
@@ -3253,6 +3285,7 @@ export function ChatPane({
     fold: !!superCtx,
     ownerBatches: superCtx?.ownerBatches ?? NO_BATCHES,
     mainBatches: superCtx?.mainBatches ?? NO_BATCHES,
+    breaks: conversationBreaks,
     openQuestions: superQuestionView?.open ?? NO_QUESTIONS,
     scrollRef,
     contentRef,
@@ -3530,7 +3563,7 @@ export function ChatPane({
             if (shouldAutoReveal({
               hiddenCount, scrollTop: el.scrollTop,
               userDriven: metrics.userDriven, dragging: draggingRef.current,
-              settled: true, feedHasMore, clientHeight: el.clientHeight,
+              settled: true, feedHasMore: feedHasMore || historyHasMore, clientHeight: el.clientHeight,
             })) {
               armSettledReveal();
             }
@@ -3626,7 +3659,12 @@ export function ChatPane({
                 ↑ Show earlier messages ({hiddenCount})
               </button>
             )}
-            {feed && hiddenCount === 0 && feedHasMore && (
+            {hiddenCount === 0 && historyHasMore && (
+              <button type="button" className="chat-window-more" onClick={revealEarlier} disabled={!!conv.historyOlderLoading} data-history-older>
+                {conv.historyOlderLoading ? 'Loading earlier messages…' : '↑ Show earlier messages'}
+              </button>
+            )}
+            {feed && hiddenCount === 0 && feedHasMore && !historyHasMore && (
               <button type="button" className="chat-window-more" onClick={revealEarlier} disabled={feed.olderLoading} data-feed-older>
                 {feed.olderLoading ? feed.labels.loadingOlder : '↑ Show earlier messages'}
               </button>

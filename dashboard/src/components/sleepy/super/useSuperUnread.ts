@@ -64,7 +64,7 @@ const spanOf = (el: HTMLElement): Span => {
  * Painting takes no layout room: a read never moves a row.
  * `enabled` false: nothing runs, no request, no timer.
  */
-export function useSuperUnread({ enabled, vault, superId = 'main', api, items, fold, ownerBatches, mainBatches, openQuestions, scrollRef, contentRef, dividerLabel, isPinned, isGliding, hidden = null }: {
+export function useSuperUnread({ enabled, vault, superId = 'main', api, items, fold, ownerBatches, mainBatches, breaks, openQuestions, scrollRef, contentRef, dividerLabel, isPinned, isGliding, hidden = null }: {
   enabled: boolean;
   /** The project the rail's count goes to; null = this pane publishes none. */
   vault: string | null;
@@ -76,6 +76,8 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
   ownerBatches: readonly string[];
   /** A member's turns for main Super: never unread for the owner. */
   mainBatches?: readonly string[];
+  /** Where a new conversation opens after a handoff (unreadUnits `breaks`). */
+  breaks?: ReadonlySet<string>;
   openQuestions: ReadonlyArray<{ id: string; createdAt: number }>;
   scrollRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
@@ -161,8 +163,8 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
   }, [flush]);
 
   const units = useMemo(
-    () => (enabled ? unreadUnits(items, { fold, ownerBatches, openQuestions, ...(mainBatches?.length ? { mainBatches } : {}) }) : []),
-    [enabled, items, fold, ownerBatches, mainBatches, openQuestions],
+    () => (enabled ? unreadUnits(items, { fold, ownerBatches, openQuestions, ...(mainBatches?.length ? { mainBatches } : {}), ...(breaks?.size ? { breaks } : {}) }) : []),
+    [enabled, items, fold, ownerBatches, mainBatches, openQuestions, breaks],
   );
   const unread = useMemo(() => (enabled && marks ? unreadOf(units, marks) : []), [enabled, marks, units]);
   const unreadRef = useRef(unread);

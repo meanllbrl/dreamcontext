@@ -76,6 +76,8 @@ export function unreadUnits(
     /** A member Super's turns for main Super (plan-r10 1, `mainBatches`): main-handed work is never
      *  the owner's to read, so nothing under such a batch (its event line, its prose) is a unit. */
     mainBatches?: readonly string[];
+    /** Where a new conversation opens after a handoff (groupSuperEventTurns `breaks`). */
+    breaks?: ReadonlySet<string>;
   },
 ): UnreadUnit[] {
   const folded = new Set<string>();
@@ -84,17 +86,17 @@ export function unreadUnits(
   const forMain = new Set<string>();
   if (opts.mainBatches?.length) {
     const main = new Set(opts.mainBatches);
-    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)) });
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)), breaks: opts.breaks });
     let open: string | null = null;
     for (const it of items) {
       const g = groups.get(it.id);
       if (g) { open = g.batch !== null && main.has(g.batch) ? g.anchor : null; if (open) forMain.add(it.id); continue; }
-      if (it.kind === 'user') open = null;
+      if (it.kind === 'user' || opts.breaks?.has(it.id)) open = null;
       if (open) forMain.add(it.id);
     }
   }
   if (opts.fold) {
-    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set() });
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(), breaks: opts.breaks });
     const textIds = new Set(items.filter((it) => it.kind === 'text' && it.done && it.text?.trim()).map((it) => it.id));
     const textOf = new Map(items.map((it) => [it.id, it.text ?? '']));
     for (const g of groups.values()) {
