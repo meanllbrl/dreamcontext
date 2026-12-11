@@ -153,8 +153,10 @@ export function useAppViewport(enabled: boolean): void {
         // drop the window mid-slide); after it, a viewport still saying "keyboard up" is its late
         // report, and the glide's box stands until it agrees.
         if (now < closing.start + KEYBOARD_CLOSE_MS) return;
-        if (readKeyboard(window).up && now < closing.until) return;
-        endClose(true);
+        const stillUp = readKeyboard(window).up;
+        if (stillUp && now < closing.until) return;
+        // Settled down: the flag outlives data-keyboard. Still up (it came back): drop it now.
+        endClose(!stillUp);
       }
       shown = measure(false);
       put(shown);
@@ -186,7 +188,13 @@ export function useAppViewport(enabled: boolean): void {
       holdTimer = window.setTimeout(schedule, 1250);
     };
     // Back in a field before the keyboard was gone: the viewport's own numbers again.
-    const onFocusIn = (e: FocusEvent) => { if (closing && typesText(e.target)) { endClose(); schedule(); } };
+    const onFocusIn = (e: FocusEvent) => {
+      if (!typesText(e.target)) return;
+      if (closing) { endClose(); schedule(); }
+      // A field again inside the flag's tail: the keyboard is coming up, its gap is 0 from now.
+      window.clearTimeout(flagTimer);
+      delete root.dataset.kbClosing;
+    };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(write); };
     // iOS's reveal scroll of the document, undone at once (see the header): the window is fixed
     // to the visible area, so a scrolled document only carries it off the screen.
