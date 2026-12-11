@@ -132,7 +132,7 @@ export function printStatus(s: MacStatus, io: MacCliIo): void {
   io.out(`  Mac mode: ${s.phase}${s.url ? `  ${s.url}` : ''}`);
   io.out(`  setup: sleep permission ${s.setup.sudoers ? 'installed' : 'missing'}, passphrase ${s.setup.passphrase ? 'set' : 'not set'}`);
   io.out(`  address: ${addressLine(s)}`);
-  if (s.phase !== 'off' && s.openedBy && s.openedBy !== 'mac') io.out(`  opened ${s.openedBy === 'phone' ? `from the phone${s.wokenBy ? ` (${s.wokenBy.deviceLabel})` : ''}` : 'for pairing'}: closes when you write on the Mac`);
+  if (s.phase !== 'off' && s.openedBy && s.openedBy !== 'mac') io.out(`  opened ${s.openedBy === 'phone' ? `from the phone${s.wokenBy ? ` (${s.wokenBy.deviceLabel})` : ''}` : 'for pairing'}: stays on until Return`);
   if (s.exposedVaults?.length) io.out(`  projects on the phone: ${s.exposedVaults.join(', ')}`);
   if (typeof s.bagMode === 'boolean') io.out(`  ${bagModeLine(s)}`);
   if (s.phase === 'on') {
