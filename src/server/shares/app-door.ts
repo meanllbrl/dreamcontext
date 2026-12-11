@@ -22,7 +22,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,7 +38,17 @@ export const PASSWORD_TICKET_COOKIE = '__Host-dct';
 export const PASSWORD_TICKET_TTL_MS = 5 * 60_000;
 const FORM_BODY_MAX = 4096;
 const ICON_SIZES = new Set([180, 192, 512]);
+/**
+ * The host-root icons iOS asks for when the page it adds has no `apple-touch-icon` tag: an App's
+ * own pages rarely carry one, so without these the home screen gets iOS's letter. iOS tries the
+ * sized names first (measured on iOS 26: `-120x120-precomposed`, `-120x120`, then the plain one).
+ */
+const ROOT_TOUCH_ICON_RE = /^\/apple-touch-icon(?:-\d{2,3}x\d{2,3})?(?:-precomposed)?\.png$/;
+export function isRootTouchIcon(path: string): boolean {
+  return ROOT_TOUCH_ICON_RE.test(path);
+}
 const SIPS_TIMEOUT_MS = 10_000;
+const ICON_CACHE_MAX = 96;
 const SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** C5: what a session cookie means right now (read per request, never cached at mint). */
@@ -595,15 +605,38 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : text);
   };
 
-  const icon = async (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, url: URL, size: number): Promise<void> => {
+  /**
+   * One resize per logo file version and size, shared by every request (the icon is open to anyone
+   * who knows the host, so a burst of requests must never become a burst of `sips` processes). A
+   * changed logo (new mtime or size) is resized again; a failed resize is not kept.
+   */
+  const resizedCache = new Map<string, Promise<Buffer>>();
+  const resizedOnce = (logo: string, size: number): Promise<Buffer> => {
+    let stamp = '';
+    try { const st = statSync(logo); stamp = `${st.mtimeMs}:${st.size}`; } catch { /* resize reports the missing file */ }
+    const k = `${logo}\0${stamp}\0${size}`;
+    let p = resizedCache.get(k);
+    if (!p) {
+      if (resizedCache.size >= ICON_CACHE_MAX) resizedCache.clear();
+      p = resize(logo, size);
+      resizedCache.set(k, p);
+      p.catch(() => { if (resizedCache.get(k) === p) resizedCache.delete(k); });
+    }
+    return p;
+  };
+
+  /**
+   * This host's App icon, with or without a session: iOS fetches a home-screen icon without the
+   * page's cookies (and long after a ticket expired), so a gated icon became iOS's letter. It only
+   * ever answers this host's own App logo, else the dreamcontext icon.
+   */
+  const icon = async (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, size: number): Promise<void> => {
     req.resume();
-    const allowed = ctx.state === 'valid' || deps.store.peekTicket(ctx.key, url.searchParams.get('i')) !== null
-      || homeOf(ctx, url.searchParams.get('h')) !== null;
     let png: Buffer | null = null;
-    const logo = allowed ? deps.logoPath(ctx.appHash) : null;
+    const logo = deps.logoPath(ctx.appHash);
     if (logo) {
       try {
-        png = await resize(logo, size);
+        png = await resizedOnce(logo, size);
       } catch (e) {
         deps.log(`[app-door] ${ctx.key} icon ${size}: ${(e as Error).message}; the dreamcontext icon instead`);
       }
@@ -654,7 +687,8 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
         if (path === '/__share/manifest.webmanifest') { manifest(ctx, req, res, url); return; }
         if (path === '/__share/sw.js') { worker(req, res); return; }
         const m = /^\/__share\/icon-(\d+)\.png$/.exec(path);
-        if (m && ICON_SIZES.has(Number(m[1]))) { await icon(ctx, req, res, url, Number(m[1])); return; }
+        if (m && ICON_SIZES.has(Number(m[1]))) { await icon(ctx, req, res, Number(m[1])); return; }
+        if (isRootTouchIcon(path)) { await icon(ctx, req, res, 180); return; }
       }
       req.resume();
       sendClosedPage(req, res, 404);

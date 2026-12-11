@@ -553,15 +553,41 @@ describe('manifest, icons, worker and open-once', () => {
     expect(generic).toMatchObject({ name: 'dreamcontext', start_url: '/' });
   });
 
-  it('an icon is the App\'s logo with a ticket or a session, the dreamcontext icon otherwise', async () => {
+  it('an icon is the App\'s logo with or without a session (iOS fetches it cookie-free), the dreamcontext icon when it has none', async () => {
     const a = app();
     logo = '/fake/logo.png';
     const g = await guestOnPhone(a);
     const img = { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image', 'sec-fetch-site': 'same-origin' };
     expect((await send(a, `/__share/icon-180.png?i=${g.ticket}`, { headers: img })).text).toBe('LOGO180');
     expect((await send(a, '/__share/icon-512.png', { cookie: g.cookie, headers: img })).text).toBe('LOGO512');
+    expect((await send(a, '/__share/icon-192.png', { headers: img })).text).toBe('LOGO192');
+    expect(resized).toEqual([{ src: '/fake/logo.png', size: 180 }, { src: '/fake/logo.png', size: 512 }, { src: '/fake/logo.png', size: 192 }]);
+    logo = null;
     expect((await send(a, '/__share/icon-192.png', { headers: img })).text).toBe('DEFAULT');
-    expect(resized).toEqual([{ src: '/fake/logo.png', size: 180 }, { src: '/fake/logo.png', size: 512 }]);
+  });
+
+  it('the host-root apple-touch-icon is the App\'s 180 logo from the door, with or without a session, and never reaches the App', async () => {
+    const a = app();
+    logo = '/fake/logo.png';
+    const g = await guestOnPhone(a);
+    // iOS asks for these when the page it adds (the App's own page) has no apple-touch-icon tag.
+    // iOS 26 tries the sized names first (measured in the Simulator), then the plain one.
+    for (const p of ['/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/apple-touch-icon-120x120-precomposed.png', '/apple-touch-icon-180x180.png']) {
+      for (const o of [{}, { cookie: g.cookie }, { headers: { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image', 'sec-fetch-site': 'same-origin' } }]) {
+        const r = await send(a, p, o);
+        expect(r.status).toBe(200);
+        expect(r.headers['content-type']).toBe('image/png');
+        expect(r.text).toBe('LOGO180');
+        expect(r.cookies).toEqual([]);
+      }
+    }
+    expect(served).toEqual([]);
+    expect(sessions(a)).toHaveLength(1);
+    // Twelve cookie-free fetches, one resize: an open icon never becomes a burst of sips processes.
+    expect(resized).toEqual([{ src: '/fake/logo.png', size: 180 }]);
+    // Any other root path is still the App's (with a session) and nothing without one.
+    expect((await send(a, '/apple-touch-icon.png.bak', { cookie: g.cookie })).text).toBe('APP');
+    expect((await send(a, '/apple-touch-icon-x.png')).headers['content-type']).not.toBe('image/png');
   });
 
   it('the worker keeps nothing in Cache Storage, has no message handler or clients call, and redirects failed door navigations', () => {
