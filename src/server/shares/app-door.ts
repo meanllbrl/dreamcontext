@@ -38,6 +38,15 @@ export const PASSWORD_TICKET_COOKIE = '__Host-dct';
 export const PASSWORD_TICKET_TTL_MS = 5 * 60_000;
 const FORM_BODY_MAX = 4096;
 const ICON_SIZES = new Set([180, 192, 512]);
+/**
+ * The host-root icons iOS asks for when the page it adds has no `apple-touch-icon` tag: an App's
+ * own pages rarely carry one, so without these the home screen gets iOS's letter. iOS tries the
+ * sized names first (measured on iOS 26: `-120x120-precomposed`, `-120x120`, then the plain one).
+ */
+const ROOT_TOUCH_ICON_RE = /^\/apple-touch-icon(?:-\d{2,3}x\d{2,3})?(?:-precomposed)?\.png$/;
+export function isRootTouchIcon(path: string): boolean {
+  return ROOT_TOUCH_ICON_RE.test(path);
+}
 const SIPS_TIMEOUT_MS = 10_000;
 const SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
 
@@ -595,12 +604,15 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : text);
   };
 
-  const icon = async (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, url: URL, size: number): Promise<void> => {
+  /**
+   * This host's App icon, with or without a session: iOS fetches a home-screen icon without the
+   * page's cookies (and long after a ticket expired), so a gated icon became iOS's letter. It only
+   * ever answers this host's own App logo, else the dreamcontext icon.
+   */
+  const icon = async (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, size: number): Promise<void> => {
     req.resume();
-    const allowed = ctx.state === 'valid' || deps.store.peekTicket(ctx.key, url.searchParams.get('i')) !== null
-      || homeOf(ctx, url.searchParams.get('h')) !== null;
     let png: Buffer | null = null;
-    const logo = allowed ? deps.logoPath(ctx.appHash) : null;
+    const logo = deps.logoPath(ctx.appHash);
     if (logo) {
       try {
         png = await resize(logo, size);
@@ -654,7 +666,8 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
         if (path === '/__share/manifest.webmanifest') { manifest(ctx, req, res, url); return; }
         if (path === '/__share/sw.js') { worker(req, res); return; }
         const m = /^\/__share\/icon-(\d+)\.png$/.exec(path);
-        if (m && ICON_SIZES.has(Number(m[1]))) { await icon(ctx, req, res, url, Number(m[1])); return; }
+        if (m && ICON_SIZES.has(Number(m[1]))) { await icon(ctx, req, res, Number(m[1])); return; }
+        if (isRootTouchIcon(path)) { await icon(ctx, req, res, 180); return; }
       }
       req.resume();
       sendClosedPage(req, res, 404);
