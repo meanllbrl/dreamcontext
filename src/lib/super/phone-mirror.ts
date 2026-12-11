@@ -26,6 +26,7 @@
  */
 
 import { getAgent } from '../agents/store.js';
+import { appPongFrame } from '../handsfree/mac/contract.js';
 import { getAutomation } from '../automations/store.js';
 import { OWNER_WAIT_KINDS } from './owner-wait.js';
 import { cleanPadRefs } from './pad.js';
@@ -189,9 +190,17 @@ export class MirrorSet<D> {
     ws.on('error', gone);
     ws.on('pong', () => { m.waiting = false; });
     this.arm();
+    // The phone's own liveness check on coming back to the screen: answered on every mirror,
+    // a read-only one included, before anything reads the frame as the owner's words.
+    ws.on('message', (raw) => {
+      if (!this.mirrors.has(m)) return;
+      const pong = pongFor(raw);
+      if (pong) safeSend(ws, pong);
+    });
     if (this.opts.readOnly) return true;
     ws.on('message', (raw) => {
       if (!this.mirrors.has(m)) return;
+      if (pongFor(raw)) return;
       if (!this.opts.valid(device)) { this.drop(m, MIRROR_CLOSE_REVOKED, 'device signed out'); return; }
       const read = mirrorOwnerFrame(raw);
       if (read === null) return;
@@ -271,6 +280,13 @@ export class MirrorSet<D> {
     clearInterval(this.pingTimer);
     this.pingTimer = null;
   }
+}
+
+/** The answer to an app ping frame (contract.ts `APP_PING`), or null for any other frame. */
+function pongFor(raw: unknown): string | null {
+  const text = typeof raw === 'string' ? raw : Buffer.isBuffer(raw) ? raw.toString('utf8') : '';
+  if (!text.includes('"app_ping"')) return null;
+  try { return appPongFrame(JSON.parse(text) as { type?: unknown; n?: unknown }); } catch { return null; }
 }
 
 function safeSend(ws: MirrorSocket, data: string): void {

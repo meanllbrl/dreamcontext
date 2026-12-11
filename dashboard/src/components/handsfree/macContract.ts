@@ -21,6 +21,11 @@ export const REATTACH_PASSIVE = 'passive';
 /** The longest a passive upgrade waits on the holder's pong (under the 15 s connect timeout). */
 export const HOLDER_PROBE_MS = 3000;
 
+/** The client's own liveness check on coming back to the screen (contract.ts `APP_PING`). */
+export const APP_PING = 'app_ping';
+export const APP_PONG = 'app_pong';
+export const APP_PING_TIMEOUT_MS = 2500;
+
 /** Dashboard-only: the desktop's status poller (`macStore.ts`) fires this on `window` when a run
  *  ends, whoever pressed Return: a chat pane the phone had taken over reattaches by itself and
  *  the agent surface re-reads its roster, where Return put the tabs the phone had open. */
