@@ -1088,7 +1088,7 @@ export const OWNER_LAYOUT_NOTE = 'Shown, in the layout the owner picked for thes
 /** A presentation that joined the queue behind the one the owner is looking at (task
  *  super-sahnesinde-sunum-sirasi, AC1): it is NOT on his screen yet. */
 export function queuedNote(at: number, of: number): string {
-  return `In the presentation queue (${at}/${of}), NOT on his screen: he is looking at another presentation, which stays. Do not say it is on screen; say it is waiting in the queue and opens when he moves on.`;
+  return `In the Mac stage's presentation queue (${at}/${of}): the Mac keeps the presentation he is looking at, so it is NOT on the Mac's screen yet. Under your answer its pictures already show (on his phone as real previews, one tap opens them full screen). Say they are under this answer; on the Mac they come up when he moves on. Never say they are on screen.`;
 }
 /**
  * Where a page `super open` put is for the owner, and what the Super may say about it (owner

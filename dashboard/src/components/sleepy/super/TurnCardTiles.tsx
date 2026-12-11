@@ -1,4 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
+import { PresentPreview } from '../chat/PresentRow';
+import type { ChatPanelCard, ChatPanelPresentation } from '../chat/chatPanelStore';
+import { PhonePresent } from '../../phone/PhonePresent';
+import { phoneCardOf, ViewerLayer } from '../../phone/PhoneSuperDoors';
 import { useI18n } from '../../../context/I18nContext';
 import { useVaultId } from '../../../context/VaultContext';
 import { agentFileUrl, THUMB_SMALL } from '../../../api/client';
@@ -35,14 +41,41 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
   const stage = useSuperStage(superSid);
   const isPhone = useIsMobile();
   const [full, setFull] = useState<{ id: string; subject: CardFullscreen } | null>(null);
-  const tiles = turnTiles(turn, stage?.now ?? null);
-  const gone = useGoneFiles(tiles, vault);
-  if (!tiles.length) return null;
+  const glass = usePhoneGlass();
+  const [viewer, setViewer] = useState<{ slide: string; pair: boolean } | null>(null);
+  const allTiles = turnTiles(turn, stage?.now ?? null);
+  const gone = useGoneFiles(allTiles, vault);
+  // The glass phone (plan pwa-liquid-glass D17, pwa-04 "agent-shows"): what the turn showed is drawn
+  // as itself under the answer, the chat's own preview grid, a tap opens the phone's full-screen
+  // viewer. The Mac's stage (its presentation queue, what is in front of him there) changes nothing
+  // here. Only a card the phone cannot open (a task, the live browser) stays a chip below it.
+  const phone = glass ? phoneShowsOf(allTiles, gone) : null;
+  const tiles = phone ? phone.rest : allTiles;
+  if (!tiles.length && !phone?.cards.length) return null;
+  let preview: ReactNode = null;
+  if (phone && phone.cards.length) {
+    const title = presentName(phone.cards.map((c) => c.title));
+    const p: ChatPanelPresentation = { id: `turn:${phone.cards[0].path}`, title, cards: phone.cards, at: 0, ...(phone.cards.length > 1 ? { layout: 'filmstrip' as const } : {}) };
+    preview = (
+      <>
+        <PresentPreview cards={phone.cards} title={title} vault={vault} onOpen={(i) => setViewer({ slide: phone.cards[i].path, pair: false })} />
+        {viewer && typeof document !== 'undefined' && createPortal(
+          <ViewerLayer onClose={() => setViewer(null)}>
+            <PhonePresent p={p} vault={vault} session="" slide={viewer.slide} pair={viewer.pair}
+              onSlide={(slide) => setViewer((v) => (v ? { ...v, slide } : v))}
+              onPair={(pair) => setViewer((v) => (v ? { ...v, pair } : v))}
+              onClose={() => setViewer(null)} />
+          </ViewerLayer>,
+          document.body,
+        )}
+      </>
+    );
+  }
   const onStage = !!stage && !isPhone;
   // A turn that presented two or more cards on their own (no group) is ONE presentation, one row
   // (owner 25 Nov, "bir sunum bir sekme"): its name, how many pictures, Aç. The click presents
   // them again where a stage is up, the phone's Super page too (its full-page tab).
-  const row = stage ? presentRowCards(tiles) : null;
+  const row = stage && !phone ? presentRowCards(tiles) : null;
   if (stage && row) {
     const cards = row;
     const name = presentName(cards.map(cardName));
@@ -95,7 +128,8 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
   const thumbOf = (cards: readonly KnownCard[]) => thumbOfCards(cards, vault);
 
   return (
-    <div className="super-turn-cards" role="group" aria-label={t('super.turnCards.label')} data-testid="super-turn-cards">
+    <div className="super-turn-cards" role="group" aria-label={t('super.turnCards.label')} data-testid="super-turn-cards" data-phone={phone ? 'true' : undefined}>
+      {preview}
       {tiles.map((tile) => {
         const cards = cardsOf(tile);
         const first = cards[0];
@@ -171,6 +205,32 @@ function useGoneFiles(tiles: readonly TurnTile[], vault: string | null): Readonl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, vault]);
   return gone;
+}
+
+/**
+ * What the phone draws of a turn's tiles: every card it can open in its own viewer (a picture, a
+ * clip, a PDF, a board, a project page), in the order shown, and the tiles left as chips (none of
+ * their cards opens on the phone). A closed card whose file is gone is neither. Pure.
+ */
+export function phoneShowsOf(tiles: readonly TurnTile[], gone: ReadonlySet<string>): { cards: ChatPanelCard[]; rest: TurnTile[] } {
+  const cards: ChatPanelCard[] = [];
+  const rest: TurnTile[] = [];
+  for (const tile of tiles) {
+    const list = tile.kind === 'card' ? [tile.card] : tile.cards;
+    let any = false;
+    for (const c of list) {
+      if (gone.has(c.id)) continue;
+      // A web address (https, a localhost server) is no project file: it stays a chip, whose tap
+      // opens the page itself, as the Stage tab keeps it out of the viewer too.
+      if (!isProjectFileCard(c)) continue;
+      const card = phoneCardOf(c.kind, c.ref, cardName(c));
+      if (!card || cards.some((x) => x.path === card.path)) continue;
+      cards.push(card);
+      any = true;
+    }
+    if (!any) rest.push(tile);
+  }
+  return { cards, rest };
 }
 
 /** The first project picture of these cards, as a small chip picture. */

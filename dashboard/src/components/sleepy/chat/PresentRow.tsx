@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { useVaultId } from '../../../context/VaultContext';
-import { agentFileUrl } from '../../../api/client';
+import { agentFileUrl, THUMB_LARGE } from '../../../api/client';
 import { tr } from '../../../lib/assignToAgent';
 import { hostOf, type PresentRow as Row } from '../../../lib/presentRow';
 import { readBrowserLive, subscribeBrowserLive } from './browserLiveStore';
@@ -33,19 +33,11 @@ export function PresentRow({ row, session }: { row: Row; session: string }) {
     // The glass phone has no right panel: Show opens the full-screen viewer (D17).
     glass ? '' : onScreen ? tr(t, 'chat.panel.shownRight', 'shown on the right') : tr(t, 'chat.panel.shownEarlier', 'shown earlier'),
   ].filter(Boolean);
-  const imagePaths = row.paths.filter((_, i) => row.kinds[i] === 'image');
+  const imageCards = row.paths.filter((_, i) => row.kinds[i] === 'image').map((p) => ({ path: p, kind: 'image' as const }));
   return (
     <div className="chat-present-row" data-testid="chat-present-row" data-id={row.id} data-glass={glass ? 'true' : undefined}>
-      {glass && imagePaths.length > 0 && (
-        <button type="button" className="pg-present-preview" data-count={Math.min(imagePaths.length, 4)} data-testid="chat-present-preview"
-          aria-label={row.title} onClick={() => bus?.show(row)}>
-          {imagePaths.slice(0, imagePaths.length > 1 ? 4 : 1).map((p, i) => (
-            <span key={p} className="pg-present-preview-cell">
-              <img src={agentFileUrl(vault ?? null, p, { raw: true, session })} alt="" loading="lazy" />
-              {i === 3 && imagePaths.length > 4 && <span className="pg-present-more">+{imagePaths.length - 4}</span>}
-            </span>
-          ))}
-        </button>
+      {glass && imageCards.length > 0 && (
+        <PresentPreview cards={imageCards} title={row.title} vault={vault ?? null} session={session} onOpen={() => bus?.show(row)} />
       )}
       <span className="chat-present-thumb" aria-hidden="true">
         {firstImage
@@ -59,6 +51,40 @@ export function PresentRow({ row, session }: { row: Row; session: string }) {
           {tr(t, 'chat.panel.show', 'Show')}
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * The glass phone's inline preview of what an agent presented (plan pwa-liquid-glass D17, pwa-04
+ * "agent-shows"): the files as themselves under the answer, one big, two to four in a 2x2 grid,
+ * "+n" on the fourth. A picture is its own copy (sized for the cell, never megabytes over the
+ * tunnel), a clip its first frame, anything else its kind's mark. A tap on a cell opens the
+ * full-screen viewer at that file. Shared by a chat's `present` row and the Super's turn cards.
+ */
+export function PresentPreview({ cards, title, vault, session, onOpen }: {
+  cards: ReadonlyArray<{ path: string; kind: string }>;
+  title: string;
+  vault: string | null;
+  session?: string | null;
+  onOpen: (index: number) => void;
+}) {
+  if (!cards.length) return null;
+  const shown = cards.slice(0, cards.length > 1 ? 4 : 1);
+  return (
+    <div className="pg-present-preview" role="group" aria-label={title} data-count={shown.length} data-testid="chat-present-preview">
+      {shown.map((c, i) => (
+        <button key={c.path} type="button" className="pg-present-preview-cell" data-kind={c.kind}
+          aria-label={`${title} ${i + 1}/${cards.length}`} onClick={() => onOpen(i)}>
+          {c.kind === 'image'
+            ? <img src={agentFileUrl(vault, c.path, { raw: true, session, thumb: THUMB_LARGE })} alt="" loading="lazy" decoding="async" />
+            : c.kind === 'video'
+              // The first frame: the clip's own bytes, read only as far as that frame.
+              ? <video src={`${agentFileUrl(vault, c.path, { raw: true, session })}#t=0.1`} muted playsInline preload="metadata" />
+              : <span className="pg-present-preview-glyph">{glyphOf(c.kind)}</span>}
+          {i === 3 && cards.length > 4 && <span className="pg-present-more">+{cards.length - 4}</span>}
+        </button>
+      ))}
     </div>
   );
 }

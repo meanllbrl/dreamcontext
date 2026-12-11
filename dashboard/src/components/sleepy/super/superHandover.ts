@@ -549,6 +549,12 @@ export interface SuperEventGroup {
   folded: string[];
 }
 
+/** Two event turns that say the same thing: the same kind about the same jobs, the same way. */
+function sameEvent(a: Pick<SuperEventGroup, 'kind' | 'items'>, b: Pick<SuperEventGroup, 'kind' | 'items'>): boolean {
+  if (a.kind !== b.kind || a.items.length !== b.items.length) return false;
+  return a.items.every((x, i) => x.child === b.items[i].child && x.kind === b.items[i].kind);
+}
+
 function isSuperCommand(it: EventItemLike): boolean {
   if (it.kind !== 'tool' || it.name !== 'Bash') return false;
   const cmd = (it.input && typeof it.input === 'object' ? (it.input as { command?: unknown }).command : undefined);
@@ -570,14 +576,25 @@ export function groupSuperEventTurns<T extends EventItemLike>(
   const groups = new Map<string, SuperEventGroup>();
   const kept: T[] = [];
   let open: SuperEventGroup | null = null;
+  // The last line drawn, while nothing else has been drawn under it: a repeat of it folds into it.
+  let last: SuperEventGroup | null = null;
   const owner = new Set(opts.ownerBatches);
   for (const it of items) {
     const ev = it.kind === 'user' && typeof it.text === 'string' ? superBatchOf(it.text) : null;
     if (it.kind === 'user') open = null;
     if (ev) {
       const full = ev.kind !== 'recap' && ((ev.batch !== null && owner.has(ev.batch)) || opts.expanded.has(it.id));
+      // The same jobs saying the same thing again with nothing drawn between (a sleep child ends
+      // each of its turns with a `done`, owner 12 Dec "aynı satır iki kez"): ONE line, the repeat
+      // and its steps fold under the first, its commands counted there.
+      if (last && !full && !last.full && ev.kind !== 'recap' && sameEvent(last, ev)) {
+        open = last;
+        open.folded.push(it.id);
+        continue;
+      }
       open = { anchor: it.id, kind: ev.kind, batch: ev.batch, items: ev.items, commands: 0, full, folded: [] };
       groups.set(it.id, open);
+      last = open;
       kept.push(it);
       continue;
     }
@@ -586,6 +603,7 @@ export function groupSuperEventTurns<T extends EventItemLike>(
       // A reply to the owner never folds with the steps: it stays drawn under the line.
       if (!open.full && !(open.kind !== 'recap' && isOwnerProse(it))) { open.folded.push(it.id); continue; }
     }
+    last = null;
     kept.push(it);
   }
   return { kept, groups };
