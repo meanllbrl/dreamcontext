@@ -1,7 +1,7 @@
 // Mac mode's orchestrator (AC2 setup, AC3 start, AC10 Return, AC12 crash recovery, AC13, AC15).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MacSession, MacModeError, powerPendingPathOf, readMacState, statePathOf, type MacSessionDeps } from '../../src/lib/handsfree/mac/session.js';
@@ -1266,5 +1266,77 @@ describe('the lease goes through the keeper (C2, D4)', () => {
       expect(s.leaseKeeper().state().reasons.handsfree).toBe(true);
       await s.stop();
     });
+  });
+});
+
+describe('the permanent address never changes by itself (6 Dec: wtlftede24 became f4ezxzhb3w)', () => {
+  // A fake edge with the real one's rule: the same key gets the same slug, a new key a new slug.
+  function edgeDeps() {
+    const slugs = new Map<string, string>();
+    const registered: string[] = [];
+    const client = {
+      health: async () => true,
+      register: async (id: { pub: string }) => {
+        let slug = slugs.get(id.pub);
+        if (!slug) { slug = `slugabcde${'abcdefghijklmnopqrstuvwxyz'[slugs.size]}`; slugs.set(id.pub, slug); }
+        registered.push(slug);
+        return { slug, hostname: `${slug}.dreamcontext.app` };
+      },
+      release: async () => {},
+      boxUrl: () => 'wss://edge.example/v1/box',
+    } as unknown as EdgeClient;
+    return { registered, d: deps({ edgeClient: () => client }) };
+  }
+  const idPath = () => join(macStoreDir(home), 'identity.json');
+  const edgePath = () => join(macStoreDir(home), 'edge.json');
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a key that cannot be read this instant is kept: no offer, no new address, the file untouched', async () => {
+    const { registered, d } = edgeDeps();
+    const s = new MacSession(d);
+    const first = await s.register();
+    expect(await s.address()).toMatchObject({ registered: true, slug: first.slug });
+    const keyBefore = readFileSync(idPath(), 'utf8');
+    // What the server saw on 6 Dec: the key file there but unreadable (EACCES here; EMFILE live).
+    chmodSync(idPath(), 0o000);
+    try {
+      expect(await s.address()).toEqual({ registered: false, offer: false });
+      await expect(s.register()).rejects.toMatchObject({ code: 'mac_register_failed', detail: 'address_kept' });
+    } finally { chmodSync(idPath(), 0o600); }
+    expect(readFileSync(idPath(), 'utf8')).toBe(keyBefore);
+    expect(JSON.parse(readFileSync(edgePath(), 'utf8')).slug).toBe(first.slug);
+    expect(registered).toEqual([first.slug]);
+    expect(await s.address()).toMatchObject({ registered: true, slug: first.slug });
+  });
+
+  it('edge.json without its key: the address is kept, never replaced by a fresh one', async () => {
+    const { registered, d } = edgeDeps();
+    const s = new MacSession(d);
+    const first = await s.register();
+    rmSync(idPath());
+    expect(await s.address()).toEqual({ registered: false, offer: false });
+    await expect(s.register()).rejects.toMatchObject({ detail: 'address_kept' });
+    expect(existsSync(idPath())).toBe(false);
+    expect(JSON.parse(readFileSync(edgePath(), 'utf8')).slug).toBe(first.slug);
+    expect(registered).toEqual([first.slug]);
+  });
+
+  it('a readable key whose edge.json went gets the SAME address back', async () => {
+    const { d } = edgeDeps();
+    const s = new MacSession(d);
+    const first = await s.register();
+    rmSync(edgePath());
+    expect((await s.address()).offer).toBe(true);
+    expect((await s.register()).slug).toBe(first.slug);
+  });
+
+  it('"Adresi bırak" is the one way to a new address', async () => {
+    const { registered, d } = edgeDeps();
+    const s = new MacSession(d);
+    const first = await s.register();
+    await s.release();
+    expect((await s.address()).offer).toBe(true);
+    const second = await s.register();
+    expect(second.slug).not.toBe(first.slug);
+    expect(registered).toEqual([first.slug, second.slug]);
   });
 });
