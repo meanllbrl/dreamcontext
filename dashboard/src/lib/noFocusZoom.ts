@@ -5,16 +5,17 @@
 // leaves it alone. Instead the viewport meta gets `maximum-scale=1`, the one thing iOS honours
 // to refuse the focus zoom. It must be there BEFORE the box takes focus (checked in the iOS
 // Simulator: set on focus it is too late), and Excalidraw makes the box AFTER the tap on the
-// board. So: a touch on the board (`.excalidraw`) caps the scale. It stays while focus is
-// anywhere on the board (the text box, or the colour / property panel that is part of it: the
-// box gets focus back after a colour pick, and that must not zoom either). It goes back to
-// exactly the shipped meta SETTLE_MS after the touch or after focus left the board, unless
-// focus is on the board by then. The shipped index.html stays open to pinch (AC17); outside
+// board. So: a touch on the board (`.excalidraw`) caps the scale. It stays while an edit
+// holds focus (the text box, or a colour / property panel control: the box gets focus back after
+// a colour pick, and that must not zoom either). It goes back to exactly the shipped meta
+// SETTLE_MS after the touch or after focus left the edit, unless an edit holds focus by then.
+// The board's own root (tabindex 0, where Excalidraw parks focus after each submit) is no edit. The shipped index.html stays open to pinch (AC17); outside
 // the board the owner's own two-finger pinch is never blocked.
 
 export const WYSIWYG_SELECTOR = 'textarea.excalidraw-wysiwyg';
 export const BOARD_SELECTOR = '.excalidraw';
 export const SETTLE_MS = 900;
+const CONTROLS = 'input, textarea, select, button, [contenteditable="true"]';
 
 /** The viewport content with `maximum-scale=1` added (or set), every other part kept. */
 export function withMaxScale(content: string): string {
@@ -45,10 +46,18 @@ export function installNoFocusZoom(doc: Document = document, nav: Nav = navigato
     saved = null;
   };
   const onBoard = (n: unknown) => !!(n as Element | null)?.closest?.(`${BOARD_SELECTOR}, ${WYSIWYG_SELECTOR}`);
-  /** After `ms`, give the pinch back unless focus is on the board (box or panel). */
+  /** Focus that really is in the middle of an edit: the text box, or a control of a board panel.
+   *  NOT the board's own root: it has tabindex 0 and Excalidraw parks focus there after every
+   *  submit, which would keep the cap on for good. */
+  const editing = (n: unknown) => {
+    const e = n as Element | null;
+    if (!e?.matches) return false;
+    return e.matches(WYSIWYG_SELECTOR) || (!!e.closest?.(BOARD_SELECTOR) && e.matches(CONTROLS));
+  };
+  /** After `ms`, give the pinch back unless an edit still holds focus. */
   const settle = (ms: number) => {
     clearTimeout(timer);
-    timer = setTimeout(() => { if (!onBoard(doc.activeElement)) release(); }, ms);
+    timer = setTimeout(() => { if (!editing(doc.activeElement)) release(); }, ms);
   };
 
   const touch = (e: Event) => {
@@ -59,13 +68,13 @@ export function installNoFocusZoom(doc: Document = document, nav: Nav = navigato
   doc.addEventListener('touchstart', touch, true);
   doc.addEventListener('pointerdown', touch, true);
   doc.addEventListener('focusin', (e) => {
-    if (saved === null || !onBoard(e.target)) return;
-    clearTimeout(timer); // focus is on the board: stay capped until it leaves
+    if (saved === null || !editing(e.target)) return;
+    clearTimeout(timer); // an edit holds focus: stay capped until it leaves
   });
   doc.addEventListener('focusout', (e) => {
-    if (saved === null || !onBoard(e.target)) return;
-    // Focus moving to another part of the board (box to panel and back) keeps the cap.
-    if (onBoard((e as FocusEvent).relatedTarget)) return;
+    if (saved === null || !editing(e.target)) return;
+    // Focus moving from the box to a panel control (and back) keeps the cap.
+    if (editing((e as FocusEvent).relatedTarget)) return;
     settle(SETTLE_MS);
   });
 }

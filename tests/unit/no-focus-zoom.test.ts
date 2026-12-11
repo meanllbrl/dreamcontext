@@ -28,8 +28,12 @@ describe('isIOS', () => {
 describe('installNoFocusZoom', () => {
   // No DOM in the root vitest run: a document with just the things the module touches.
   const ios = { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5 };
-  type El = { closest: (q: string) => unknown };
-  const el = (sel: string | null): El => ({ closest: (q: string) => (sel && q.includes(sel) ? {} : null) });
+  type El = { closest: (q: string) => unknown; matches: (q: string) => boolean };
+  // `kind`: the text box, a panel control, the board root, or something off the board.
+  const el = (sel: string | null, control = false): El => ({
+    closest: (q: string) => (sel && q.includes(sel) ? {} : null),
+    matches: (q: string) => (sel === WYSIWYG_SELECTOR && q.includes(WYSIWYG_SELECTOR)) || (control && q.includes('button')),
+  });
   function fakeDoc() {
     const meta = { content: SHIPPED };
     const on: Record<string, (e: { target: unknown; relatedTarget?: unknown }) => void> = {};
@@ -61,7 +65,7 @@ describe('installNoFocusZoom', () => {
     const { doc, meta, on, state } = fakeDoc();
     installNoFocusZoom(doc, ios);
     on.pointerdown!({ target: el(BOARD_SELECTOR) });
-    const panel = el(BOARD_SELECTOR);
+    const panel = el(BOARD_SELECTOR, true);
     state.active = panel;
     on.focusout!({ target: el(WYSIWYG_SELECTOR), relatedTarget: panel }); // focus moves to the panel
     on.focusin!({ target: panel });
@@ -84,6 +88,17 @@ describe('installNoFocusZoom', () => {
     state.active = el(null);
     on.focusout!({ target: el(WYSIWYG_SELECTOR), relatedTarget: null });
     expect(meta.content).toBe(CAPPED);
+    vi.advanceTimersByTime(SETTLE_MS + 10);
+    expect(meta.content).toBe(SHIPPED);
+    vi.useRealTimers();
+  });
+
+  it('focus parked on the board root (Excalidraw does this after a submit) does not keep the cap', () => {
+    vi.useFakeTimers();
+    const { doc, meta, on, state } = fakeDoc();
+    installNoFocusZoom(doc, ios);
+    on.pointerdown!({ target: el(BOARD_SELECTOR) });
+    state.active = el(BOARD_SELECTOR); // the container itself, tabindex 0
     vi.advanceTimersByTime(SETTLE_MS + 10);
     expect(meta.content).toBe(SHIPPED);
     vi.useRealTimers();
