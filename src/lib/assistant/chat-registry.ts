@@ -224,6 +224,8 @@ export interface ChatEntry {
     limited?: boolean;
     /** The agent wrote text of its own in this turn (a reply the owner may not have read yet). */
     wrote?: true;
+    /** A message written into the chat started or reached this turn, or it asked a question. */
+    prompted?: true;
   };
   /** The turn (`lastTurn.resultSeq` while it ran, like the card waits) whose agent wrote its
    *  newest text of its own (never a CLI-own line). Equal to the running turn's number = this turn
@@ -1044,6 +1046,12 @@ export function registerChat(init: {
    *  turn's end (field 2026-11-08: `super update --effort` then `super send` gave a false `done`
    *  whose last reply was the effort echo, while the child had just started on the message). */
   let messagesOwed = 0;
+  /** Did this turn start from, or take in, a message written into the chat (an owner text, `super
+   *  send`, `super answer`, a server turn), or ask a question? Stamped on its `lastTurn` as `prompted`:
+   *  such a turn answers someone and is never held as a mere wait (inbox.ts `waitsOnBackground`).
+   *  The chat's very first message (its brief) is no prompt. */
+  let promptedTurn = false;
+  let sentOnce = false;
   /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
   const openTools = new Map<string, OpenTool>();
   const outwardOpen = new Map<string, string[]>();
@@ -1226,6 +1234,7 @@ export function registerChat(init: {
         if (e.pendingQuestion && prevRequestId !== q.requestId) {
           e.earlierPending = [...(e.earlierPending ?? []).filter((p) => p.requestId !== q.requestId), e.pendingQuestion].slice(-MAX_EARLIER_PENDING);
         }
+        if (!q.isPermission) promptedTurn = true;
         e.pendingQuestion = q;
         setStatus(e, 'asking');
         // Still asking, but about something new: the owner has a different question to see.
@@ -1334,8 +1343,10 @@ export function registerChat(init: {
           endedAt: new Date().toISOString(), interrupted: interruptAsked, resultSeq: ++resultSeq,
           ...(wrote ? { wrote: true as const } : {}),
           ...(frame.is_error === true ? { isError: true } : {}),
+          ...(promptedTurn ? { prompted: true as const } : {}),
           ...(limitAsked ? { limited: true } : {}),
         };
+        if (!isLocalCommandFrame(frame)) promptedTurn = false;
         interruptAsked = false;
         limitAsked = false;
         // A model's `result` answers every frame written before it (the CLI folds them).
@@ -1348,6 +1359,7 @@ export function registerChat(init: {
       alive();
       // A new turn: an interrupt asked for while nothing ran belongs to no turn.
       if (e.status !== 'working' && e.status !== 'asking') { interruptAsked = false; limitAsked = false; }
+      if (text.trim() && !text.trimStart().startsWith('/')) { if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
       if (!e.title && text.trim()) e.title = cap(text.trim().replace(/\s+/g, ' '), 80);
       if (text.trim() && !text.trimStart().startsWith('/')) messagesOwed += 1;
       // A send the server noted for an agent (`super send`, an agent's `window send` into the
@@ -1407,6 +1419,7 @@ export function registerChat(init: {
       openTools.clear();
       syncTools();
       e.lastTurn = { endedAt: new Date().toISOString(), interrupted: true, resultSeq: ++resultSeq };
+      promptedTurn = false;
       limitAsked = false;
       setStatus(e, 'idle');
     },

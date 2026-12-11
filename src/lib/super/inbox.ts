@@ -5439,12 +5439,15 @@ function turnEndOf(e: ChatEntry | null, endedAt?: number): number {
  * end reached the Super as `event=done awaited=owner`, and the owner heard "still not installed"
  * five times; plan and develop children did the same waiting on background reviewers)? A wait:
  * its own background work is still open (`openBackground`: a server, a follow, a silent or
- * stopped shell never count) and the turns since the last one read handed back nothing new (no
- * reviewer PASS, no commit left unreviewed). A turn already read as a wait stays one until that
+ * stopped shell never count), the turn was not prompted (no message written to it reached it, it
+ * asked no question: such a turn answers someone and goes at once), and the turns since the last
+ * one read handed back nothing new (no reviewer PASS, no commit left unreviewed). A turn already read as a wait stays one until that
  * work closes or WAIT_RESULT_MAX_MS passes; a later turn is read on its own.
  */
 function waitsOnBackground(ch: SuperChild, sid: string, e: ChatEntry | null, ended: number, now: number, gate?: ReviewGate): boolean {
   if (!e || !Number.isFinite(ended) || !gate?.handedBack) return false;
+  // It answers a message written to it (his text, `super send`, `super answer`) or asks: never held.
+  if (e.lastTurn?.prompted) return false;
   if (openBackground(e, now).length === 0) return false;
   if (now - ended >= WAIT_RESULT_MAX_MS) return false;
   if (ch.waitTurnEnd === ended) return true;

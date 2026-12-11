@@ -141,7 +141,8 @@ describe('a waiting turn end is no result (owner 2026-12-12)', { timeout: 60_000
       await advance(DONE_SETTLE_MS + 3_000, 1_000);
       expect(await doneItems()).toHaveLength(0);
       expect((await state()).children[SID].row).toBe('working');
-      h.userSent('[background notification]');
+      // The CLI wakes it for its background work: no message is written into the chat.
+      say(h, 'Bildirim geldi, bakıyorum.');
     }
     expect(doneTexts(delivered)).toHaveLength(0);
     expect(await owedResults()).toHaveLength(0);
@@ -188,5 +189,54 @@ describe('a waiting turn end is no result (owner 2026-12-12)', { timeout: 60_000
     await advance(BACKGROUND_SILENT_MS + 2 * STALE_SWEEP_MS, 30_000);
     expect(doneTexts(delivered)).toHaveLength(1);
     expect((await state()).children[SID].row).toBe('done');
+  });
+});
+
+describe('a turn that answers someone is never held, shells open or not (owner 2026-12-12)', { timeout: 60_000 }, () => {
+  /** The first turn ends as a held wait; the child sits idle with its shell open. */
+  async function waiting() {
+    const b = await boot(jsonl(text('Sırada bekliyorum.', Date.now())));
+    roster(b.h, 1);
+    say(b.h, 'Sırada bekliyorum.');
+    b.h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(doneTexts(b.delivered)).toHaveLength(0);
+    return b;
+  }
+
+  for (const [how, text] of [
+    ['his own message', 'Durum ne?'],
+    ['a super send', '[super] Neredesin, kurulum bitti mi?'],
+    ['a super answer', 'Cevap: evet, beta kanalına kur.'],
+  ] as const) {
+    it(`a turn answering ${how} is delivered at once, with background=1`, async () => {
+      const { h, delivered } = await waiting();
+      h.userSent(text);
+      appendFileSync(transcriptPath(SID), jsonl(asst([{ type: 'text', text: 'Hâlâ testler sırada.' }], Date.now())));
+      say(h, 'Hâlâ testler sırada; kurulum testlerden sonra.');
+      h.observe({ type: 'result' });
+      await advance(DONE_SETTLE_MS + 3_000, 1_000);
+      const told = doneTexts(delivered);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatch(/event=done[^\n]*awaited=owner[^\n]*background=1/);
+      expect((await state()).children[SID].row).toBe('done');
+    });
+  }
+
+  it('a turn that asked a question is delivered at once too; an unprompted wake after it is held again', async () => {
+    const { h, delivered } = await waiting();
+    say(h, 'Bildirim geldi.');
+    h.observe({ type: 'control_request', request_id: 'q1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Beta mı stabil mi?', options: [{ label: 'beta' }, { label: 'stabil' }] }] } } });
+    h.observe({ type: 'control_cancel_request', request_id: 'q1' });
+    say(h, 'Soruyu sordum, cevabı bekliyorum.');
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
+    // Its next turn, woken by the CLI alone with the shell still open and nothing new: held.
+    say(h, 'Testler hâlâ sırada.');
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
+    expect((await state()).children[SID].row).toBe('working');
   });
 });
