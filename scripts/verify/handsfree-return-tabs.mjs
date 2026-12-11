@@ -11,14 +11,17 @@
  *
  * WHAT IT DRIVES: the real dashboard server (scratch HOME, a `claude` stand-in that logs every
  * spawn, the power runner only logging, `DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL=1` so the "tunnel" is
- * the phone listener on loopback: nothing leaves the machine). A desktop window (Chromium with the
- * Tauri marker) holds one chat; a Chromium phone signs in with the one-time QR link and opens a new
- * chat. Return is pressed from the CLI (`dreamcontext handsfree mac stop`), NOT the desktop sheet.
+ * the phone listener on loopback: nothing leaves the machine). The Mac has an own-domain fixed
+ * address (a `fixed.json` in the scratch HOME), so a KEPT phone keeps the phone link up with
+ * hands-free off (telefon-handsfree-ayir). A desktop window (Chromium with the Tauri marker) holds
+ * one chat; a Chromium phone pairs with the owner's QR (`/pair`) and opens a new chat during a run.
+ * Return is pressed from the CLI (`dreamcontext handsfree mac stop`), NOT the desktop sheet.
  *
- * CHECKS: before Return the desktop roster lacks the phone's chat; after it the desktop roster holds
- * it (as Auto) and the phone's roster no longer does; the open desktop window shows its tab and
- * attaches to it by itself; the Mac started no second `claude` for it (the detached child was
- * adopted); the desktop's own chat is still there.
+ * CHECKS (D5, copy at Return): before Return the desktop roster lacks the phone's chat; after it the
+ * desktop roster holds it (as Auto) AND the phone's roster still does; while the phone holds it the
+ * desktop tab shows the taken-over state with "Take it here" until tapped, then attaches; a chat
+ * whose phone socket is already gone at Return is attached at once; the Mac started no second
+ * `claude` for either (the detached child was adopted); the desktop's own chat is still there.
  *
  * `DC_CLI=<dist/index.js>` runs another build (the pre-fix one must fail the landing checks).
  * FAILURE POLICY: collect, don't fail fast; exit 0 iff every check passed.
@@ -45,6 +48,7 @@ const CLI = process.env.DC_CLI || join(REPO, 'dist', 'index.js');
 const STATE = join(PROJ, '_dream_context', 'state');
 const DESK_ROSTER = join(STATE, '.agent-sessions.json');
 const PHONE_ROSTER = join(STATE, '.agent-sessions.phone.json');
+const OWNER_KEY = crypto.randomBytes(32).toString('base64url');
 
 const STANDIN = `#!${process.execPath}
 /** Inert stand-in for \`claude -p --input-format stream-json\` that logs every spawn. */
@@ -118,6 +122,13 @@ function setupScratch() {
   cli(['init', '-y', '--name', 'proj', '--description', 'A scratch project for the Return tabs check']);
   const r = cli(['vaults', 'add', 'proj', PROJ]);
   if (r.status !== 0) throw new Error(`vaults add: ${r.stderr || r.stdout}`);
+  // An own-domain fixed address: a kept phone holds the link with hands-free off (the fake tunnel
+  // seam serves it on loopback; the credentials are inert).
+  const macDir = join(HOME, '.dreamcontext', 'handsfree-mac');
+  mkdirSync(macDir, { recursive: true, mode: 0o700 });
+  const tunnelId = '6f1c2e9a-a001-4a5b-8c9d-0123456789ab';
+  writeFileSync(join(macDir, 'tunnel.json'), JSON.stringify({ AccountTag: 'acc', TunnelSecret: 'verify-inert', TunnelID: tunnelId }), { mode: 0o600 });
+  writeFileSync(join(macDir, 'fixed.json'), JSON.stringify({ hostname: 'phone.example.com', tunnelId, name: 'dreamcontext-hf' }), { mode: 0o600 });
   // The desktop window's own chat, restored (and resumed) when the window opens.
   writeFileSync(DESK_ROSTER, JSON.stringify({
     sessions: [{ title: DESK_TITLE, bypass: false, minimized: false, size: 1, sessionId: DESK, kind: 'chat', pane: 0, active: true }],
@@ -137,9 +148,11 @@ async function startServer(port) {
   const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath), join(HOME, '.local', 'bin')].join(':');
   const srv = spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], {
     cwd: PROJ,
-    env: { ...process.env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_MAC_VERIFY_POWER_LOG: POWER_LOG, DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL: '1' },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_MAC_VERIFY_POWER_LOG: POWER_LOG, DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL: '1', DREAMCONTEXT_OWNER_KEY_STDIN: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
+  // The owner key the desktop shell hands down: the pairing tap is an owner act (G2).
+  srv.stdin.write(`${OWNER_KEY}\n`);
   srv.stderr.on('data', (d) => { const s = String(d); if (/error/i.test(s)) process.stderr.write(`[server] ${s}`); });
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
@@ -150,9 +163,11 @@ async function startServer(port) {
   throw new Error('dashboard server did not come up');
 }
 
-async function mac(port, method, path, body) {
+async function mac(port, method, path, body, owner = false) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (owner) Object.assign(headers, { 'x-dreamcontext-owner-key': OWNER_KEY, Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' });
   const res = await fetch(`http://127.0.0.1:${port}/api/handsfree/mac/${path}`, {
-    method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+    method, headers, body: body ? JSON.stringify(body) : undefined,
   });
   return { status: res.status, json: await res.json().catch(() => ({})) };
 }
@@ -185,12 +200,12 @@ try {
   report.check('the desktop window restores its own chat', await until(async () => (await deskSockets()).some((u) => u.includes(DESK)), 25000), JSON.stringify(await deskSockets().catch(() => [])));
   await dismiss(desk);
 
-  // ── Mac mode on, the phone opens a new chat ───────────────────────────────────────
-  const setup = await mac(port, 'POST', 'setup', {});
-  report.check('Mac mode is set up', setup.status === 200, JSON.stringify(setup.json).slice(0, 160));
-  const started = await mac(port, 'POST', 'start', { vaults: ['proj'] });
-  report.check('Mac mode starts for the project (loopback stand-in tunnel)', started.status === 200 && !!started.json.url, JSON.stringify(started.json).slice(0, 200));
-  const qr = (await mac(port, 'POST', 'qr')).json.url;
+  // ── The phone pairs (kept, own domain), hands-free on, the phone opens a new chat ──────
+  const setup = await mac(port, 'POST', 'setup', {}, true);
+  report.check('hands-free is set up (the owner\'s passphrase)', setup.status === 200, JSON.stringify(setup.json).slice(0, 160));
+  const paired = await mac(port, 'POST', 'pair', {}, true);
+  report.check('the pairing brings the phone link up on the Mac\'s own domain, no run', paired.status === 200 && paired.json.phone?.phase === 'up' && paired.json.phase === 'off', JSON.stringify(paired.json).slice(0, 240));
+  const qr = paired.json.url;
   const phoneCtx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 } });
   const phone = await phoneCtx.newPage();
   phone.on('pageerror', (e) => errors.push(`phone pageerror: ${String(e).slice(0, 200)}`));
@@ -199,6 +214,8 @@ try {
   report.check('the phone opens with the drawer open', await until(() => drawerShown(phone), 25000));
   await phone.waitForTimeout(2500);
   await dismiss(phone);
+  const started = await mac(port, 'POST', 'start', { vaults: ['proj'] });
+  report.check('hands-free starts for the project (the link was already up)', started.status === 200 && started.json.phase === 'on', JSON.stringify(started.json).slice(0, 200));
   const before = spawns().length;
   await newChat(phone, 'proj');
   report.check('"New chat" on the phone starts one chat on the Mac', await until(() => spawns().length === before + 1, 15000), JSON.stringify(spawns().slice(before)));
@@ -206,26 +223,51 @@ try {
   report.check('the phone\'s roster holds it', await until(() => rosterIds(PHONE_ROSTER).includes(PHONE), 10000), JSON.stringify(rosterOf(PHONE_ROSTER)));
   report.check('before Return the desktop roster does not', !rosterIds(DESK_ROSTER).includes(PHONE), JSON.stringify(rosterIds(DESK_ROSTER)));
   await phone.screenshot({ path: join(SHOTS, 'phone-390-new-chat.png') });
-  // Mac mode was started over the API, so the window learns it is on at its next status poll
+  // Hands-free was started over the API, so the window learns it is on at its next status poll
   // (30 s while off). A real run lasts far longer than that.
   report.check('the desktop window shows Mac mode on', await until(async () => (await desk.locator('[data-testid="hf-button"][data-phase="mac"]').count()) > 0, 40000));
 
-  // ── Return from the CLI (not the desktop's sheet) ─────────────────────────────────
+  // ── Return from the CLI (not the desktop's sheet): the phone keeps its chat (D5) ──────
   const stop = cli(['handsfree', 'mac', 'stop']);
   report.check('Return from the CLI succeeds', stop.status === 0, (stop.stderr || stop.stdout).slice(0, 300));
   const landed = (rosterOf(DESK_ROSTER) ?? []).find((m) => m.sessionId === PHONE);
   report.check('the desktop roster now holds the phone\'s chat, as Auto, beside the desktop\'s own', !!landed && landed.bypass === false && rosterIds(DESK_ROSTER).includes(DESK), JSON.stringify(rosterOf(DESK_ROSTER)));
-  report.check('the phone\'s roster no longer holds it', !rosterIds(PHONE_ROSTER).includes(PHONE), JSON.stringify(rosterOf(PHONE_ROSTER)));
-  report.check('the open desktop window attaches to the phone\'s chat by itself', await until(async () => (await deskSockets()).some((u) => u.includes(PHONE)), 20000), JSON.stringify(await deskSockets()));
+  report.check('D5 the phone\'s roster still holds it (copied, the phone stays connected)', rosterIds(PHONE_ROSTER).includes(PHONE), JSON.stringify(rosterOf(PHONE_ROSTER)));
   const tabTitles = () => desk.evaluate(() => [...document.querySelectorAll('.agent-tab')].map((t) => (t.textContent ?? '').replace(/\s+/g, ' ').trim()));
   report.check('the desktop window shows two tabs: its own and the phone\'s', await until(async () => {
     const t = await tabTitles();
     return t.length >= 2 && t.some((x) => x.includes(DESK_TITLE));
-  }, 10000), JSON.stringify(await tabTitles()));
+  }, 40000), JSON.stringify(await tabTitles()));
+  const takeHere = desk.getByRole('button', { name: /Take it here|Buraya al/ });
+  // The desktop tab of a chat the phone still holds: the taken-over state with "Take it here".
+  for (let i = 0; i < 6 && !(await takeHere.first().isVisible().catch(() => false)); i++) {
+    const tab = desk.locator('.agent-tab').filter({ hasNotText: DESK_TITLE }).first();
+    await tab.click().catch(() => {});
+    await desk.waitForTimeout(800);
+  }
+  report.check('D5 while the phone holds it, the desktop tab shows the taken-over state with "Take it here"', await until(async () => takeHere.first().isVisible(), 20000));
+  await desk.screenshot({ path: join(SHOTS, 'desktop-1440-after-return-taken-over.png') });
+  await takeHere.first().click().catch(() => {});
+  report.check('…and "Take it here" attaches the desktop to the phone\'s chat', await until(async () => (await deskSockets()).some((u) => u.includes(PHONE)), 20000), JSON.stringify(await deskSockets()));
   await desk.waitForTimeout(1500);
   const phoneSpawns = spawns().filter((s) => s.sid === PHONE);
   report.check('the Mac started no second claude for it (the detached child was adopted)', phoneSpawns.length === 1, JSON.stringify(phoneSpawns));
   await desk.screenshot({ path: join(SHOTS, 'desktop-1440-after-return.png') });
+
+  // ── A chat whose phone socket is already gone at Return is attached at once ──────────
+  const again = await mac(port, 'POST', 'start', { vaults: ['proj'] });
+  report.check('hands-free starts again', again.status === 200 && again.json.phase === 'on', JSON.stringify(again.json).slice(0, 200));
+  const before2 = spawns().length;
+  await newChat(phone, 'proj');
+  report.check('a second phone chat starts', await until(() => spawns().length === before2 + 1, 15000), JSON.stringify(spawns().slice(before2)));
+  const PHONE2 = spawns()[before2]?.sid;
+  await until(() => rosterIds(PHONE_ROSTER).includes(PHONE2), 10000);
+  await phoneCtx.close();
+  await sleep(1500);
+  const stop2 = cli(['handsfree', 'mac', 'stop']);
+  report.check('Return again from the CLI', stop2.status === 0, (stop2.stderr || stop2.stdout).slice(0, 300));
+  report.check('D5 the phone\'s socket was gone: the open desktop window attaches to that chat by itself', await until(async () => (await deskSockets()).some((u) => u.includes(PHONE2)), 40000), JSON.stringify(await deskSockets()));
+  report.check('the Mac started no second claude for it either', spawns().filter((s) => s.sid === PHONE2).length === 1, JSON.stringify(spawns().filter((s) => s.sid === PHONE2)));
 
   const errs = errors.filter((e) => !/__TAURI/.test(e));
   report.check('no page errors', errs.length === 0, errs.slice(0, 8).join('\n      '));

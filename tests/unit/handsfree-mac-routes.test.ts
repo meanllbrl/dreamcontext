@@ -224,16 +224,32 @@ describe('D16: what only the owner\'s own tap on the Mac page may do (AC4)', () 
     }
   });
 
-  it('a pairing run is only the owner\'s: without the key `pairing` is ignored and the run is the Mac\'s own', async () => {
+  // telefon-handsfree-ayir D10 (Superseded row "a pairing run is only the owner's…"): pairing is
+  // its own route; without the owner act it is 403 owner_page_only and no run starts either way.
+  it('pairing is only the owner\'s: /pair and /pair/cancel without the key are 403 owner_page_only; neither ever opens a run', async () => {
     await call(handsfreeMacRoutes.setup, req('POST', '/x', { body: {} }));
-    const plain = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { pairing: true } }));
-    expect(plain.status).toBe(200);
-    expect(plain.body.openedBy ?? 'mac').toBe('mac');
-    await call(handsfreeMacRoutes.stop, req('POST', '/x', { body: {} }));
     setOwnerKey(KEY);
-    const owner = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { pairing: true }, headers: { ...PAGE, [OWNER_KEY_HEADER]: KEY } }));
+    const pair = vi.spyOn(macSession(), 'pair').mockResolvedValue({ url: 'https://abcdefghij.dreamcontext.app/login?t=tok', passphrase: null, addressNote: false });
+    const cancel = vi.spyOn(macSession(), 'cancelPair').mockResolvedValue();
+    for (const route of [handsfreeMacRoutes.pair, handsfreeMacRoutes.pairCancel]) {
+      for (const headers of [{}, PAGE, { ...PAGE, [OWNER_KEY_HEADER]: 'not-the-key' }]) {
+        const r = await call(route, req('POST', '/x', { body: {}, headers }));
+        expect(r.status).toBe(403);
+        expect(r.body.error).toBe('owner_page_only');
+      }
+    }
+    expect(pair).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    // A start with the old `pairing` flag is just the owner's hands-free: no pairing window.
+    const legacy = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { pairing: true } }));
+    expect(legacy.body.openedBy ?? 'mac').toBe('mac');
+    await call(handsfreeMacRoutes.stop, req('POST', '/x', { body: {} }));
+    const owner = await call(handsfreeMacRoutes.pair, req('POST', '/x', { body: {}, headers: { ...PAGE, [OWNER_KEY_HEADER]: KEY } }));
     expect(owner.status).toBe(200);
-    expect(owner.body.openedBy).toBe('pairing');
+    expect(owner.body).toMatchObject({ url: 'https://abcdefghij.dreamcontext.app/login?t=tok', qrUrl: 'https://abcdefghij.dreamcontext.app/login?t=tok', passphrase: null, addressNote: false, phase: 'off' });
+    expect(macSession().isOn()).toBe(false);
+    expect((await call(handsfreeMacRoutes.pairCancel, req('POST', '/x', { body: {}, headers: { ...PAGE, [OWNER_KEY_HEADER]: KEY } }))).status).toBe(200);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });
 

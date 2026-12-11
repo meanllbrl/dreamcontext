@@ -91,8 +91,11 @@ describe('service worker and offline page on the phone listener', () => {
     expect(html).toContain("fetch('/api/health'");
     expect(html).toContain("cache:'no-store'");
     expect(html).toContain('Reaching your Mac…');
-    expect(html).toContain('Your Mac is off right now');
-    for (const t of ['Mac\'in şu an kapalı', 'Mesajsız aç (Uyandır)', 'Mac açılıyor…', 'Mac\'e ulaşılamadı', 'Mac yanıt vermedi',
+    // telefon-handsfree-ayir D12 (Superseded row "the offline page fully inline"): the off page
+    // names what cannot be reached, never "start Hands-free again".
+    expect(html).toContain('Your Mac cannot be reached right now');
+    expect(html).not.toMatch(/start Hands-free again|Eller serbest'i yeniden başlat/);
+    for (const t of ['Mac\'ine şu an ulaşılamıyor', 'Mac uyuyor, internetsiz ya da dreamcontext kapalı.', 'Kapak kapalıyken de bağlı kalsın istersen Mac\'te Eller serbest\'i aç.', 'Mesajsız aç (Uyandır)', 'Mac açılıyor…', 'Mac\'e ulaşılamadı', 'Mac yanıt vermedi',
       'Bağlı cihazın uyuyor: Mac kapalı ya da şarjda değil.', 'Mac açık, ama bu adreste değil', 'Telefonunun saati yanlış']) {
       expect(html).toContain(t);
     }
@@ -148,8 +151,11 @@ describe('service worker and offline page on the phone listener', () => {
   it('on the permanent address a phone without a key is told how to get one', () => {
     const { html } = renderOfflinePage('tr');
     const data = JSON.parse(/<script type="application\/json" id="dc-data">([\s\S]*?)<\/script>/.exec(html)![1]);
-    expect(data.strings.en.leadNoKey).toMatch(/Start Hands-free on your Mac once/);
-    expect(data.strings.tr.leadNoKey).toMatch(/bir kez başlat/);
+    // telefon-handsfree-ayir D12 (Superseded row "a phone without a key is told how to get one"):
+    // the key comes from connecting the phone again on the Mac, not from starting Hands-free.
+    expect(data.strings.en.leadNoKey).toMatch(/connect this phone again on the Mac/);
+    expect(data.strings.tr.leadNoKey).toMatch(/bu telefonu Mac'te yeniden bağla/);
+    expect(data.strings.tr.leadNoKey).not.toMatch(/Eller serbest/);
     const js = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
     expect(js).toContain('(slug&&!rec.wakeKey)?s.leadNoKey:s.lead');
   });
