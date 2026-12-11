@@ -11,10 +11,17 @@
 
 /* ─────────────────────────── Window chrome (the title bar) ─────────────────────────── */
 
+/* The window is the visible area, never taller (owner 2026-12-12, the board's field "kayıyor ve
+   klavye kapanınca öyle kalıyor"). In iOS Safari `100vh` is the screen with Safari's bars hidden:
+   taller than what shows by the address and tab bars (110 pt on a sideways iPhone). That made the
+   document scrollable by that much; a field's focus scrolled it to reveal the field, and when the
+   keyboard closed the scroll had somewhere to stay. `100dvh` follows the bars, so the document is
+   never taller than the screen and the scroll falls back to 0. A Mac's dvh is its vh. */
 .window-chrome {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   background: var(--color-bg);
 }
 
