@@ -29,7 +29,7 @@ const app = await openApp({ suite: 'phone-tab-slide' });
 const fails = [];
 const check = (ok, what) => { if (BEFORE) return; process.stdout.write(`${ok ? 'PASS' : 'FAIL'}: ${what}\n`); if (!ok) fails.push(what); };
 
-const env = { ...process.env, HOME: app.home };
+const env = { ...process.env, HOME: app.home, npm_config_cache: join(process.env.HOME ?? app.home, '.npm') };
 for (const name of EXTRA) {
   const dir = join(dirname(app.proj), name);
   mkdirSync(join(dir, '_dream_context', 'state'), { recursive: true });
@@ -95,13 +95,13 @@ check(midApps != null && midApps > 0 && midApps < 390, `Apps slides in from the 
 check(midChats != null && midChats < 0 && midChats > -390, `Chats leaves to the left (mid-slide x=${midChats?.toFixed(0)})`);
 check(chatsPill != null && appsPill != null && appsPill > chatsPill && midPill > chatsPill && midPill < appsPill, `the capsule glides right (${chatsPill?.toFixed(0)} -> ${midPill?.toFixed(0)} -> ${appsPill?.toFixed(0)})`);
 check(await pageX('apps') === 0 && await pageX('chats') === -390, 'settled: Apps on screen, Chats one page to the left');
-check(await page.locator('.pg-tab-page[data-page="chats"]').evaluate((e) => getComputedStyle(e).visibility === 'hidden' && e.inert), 'the page that left is hidden and inert');
+if (!BEFORE) check(await page.locator('.pg-tab-page[data-page="chats"]').evaluate((e) => getComputedStyle(e).visibility === 'hidden' && e.inert), 'the page that left is hidden and inert');
 await page.waitForSelector('.pg-apps .app-tile');
 await page.waitForTimeout(400);
 await save('Apps settled');
 
 // The Apps page keeps its node and its scroll across a round trip.
-const scroller = '.pg-tab-page[data-page="apps"] .pg-home-scroll';
+const scroller = BEFORE ? '.pg-home .pg-home-scroll' : '.pg-tab-page[data-page="apps"] .pg-home-scroll';
 await page.locator(scroller).evaluate((e) => { e.scrollTop = 160; e.dataset.mark = 'kept'; }).catch(() => {});
 await page.waitForTimeout(300);
 const scrolled = await page.locator(scroller).evaluate((e) => e.scrollTop).catch(() => 0);
