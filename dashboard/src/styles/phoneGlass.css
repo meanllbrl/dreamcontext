@@ -248,8 +248,12 @@ body[data-phone-glass] .pg-tab-bar {
   pointer-events: none;
   background: linear-gradient(transparent, var(--pg-glass-fade) 70%);
 }
+/* Every item the same width (the widest), so the gliding capsule keeps one size and only moves. */
 body[data-phone-glass] .pg-tab-bar-cap {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 2px;
   padding: 4px;
   border-radius: var(--radius-full);
@@ -276,6 +280,25 @@ body[data-phone-glass] .pg-tab-item {
   cursor: pointer;
 }
 body[data-phone-glass] .pg-tab-item--on { background: var(--pg-glass-sel); color: var(--pg-primary-ink); }
+/* The selected capsule as one element gliding under the items (owner 2026-12-11): a transform
+   only, the tab deck's 300 ms iOS curve. Once it is placed the item stops drawing its own. */
+body[data-phone-glass] .pg-tab-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-glass-sel);
+  pointer-events: none;
+  transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+body[data-phone-glass] .pg-tab-bar-cap[data-pill] .pg-tab-item { position: relative; }
+body[data-phone-glass] .pg-tab-bar-cap[data-pill] .pg-tab-item--on { background: transparent; }
+body[data-phone-glass] .pg-tab-item { transition: color 200ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-tab-pill,
+  body[data-phone-glass] .pg-tab-item { transition: none; }
+}
 body[data-phone-glass] .pg-tab-item-i { position: relative; display: grid; }
 body[data-phone-glass] .pg-tab-item-n {
   position: absolute;
