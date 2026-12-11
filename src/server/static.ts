@@ -24,8 +24,10 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 /** Long-lived immutable caching is only correct for content-hashed assets. */
-export function cacheControlFor(_pathname: string, ext: string): string {
+export function cacheControlFor(pathname: string, ext: string): string {
   if (ext === '.html') return 'no-cache';
+  // The phone splash files keep fixed names (iOS links them by name): a day, never a year.
+  if (pathname.startsWith('/splash/')) return 'public, max-age=86400';
   return 'public, max-age=31536000, immutable';
 }
 
