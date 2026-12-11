@@ -3261,6 +3261,8 @@ export function ChatPane({
     // still at the bottom (D2).
     isPinned: () => atBottomRef.current,
     isGliding: () => !!glideRef.current,
+    // Declared below with the landing; read only after a render.
+    landed: () => landedRef.current,
     hidden: threadUnitHidden,
   });
   const { rowOf: unreadRowOf, look: lookAtUnread } = superUnread;

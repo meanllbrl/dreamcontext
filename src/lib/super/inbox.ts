@@ -55,7 +55,7 @@ import { migrationEventLine } from './migration-ids.js';
 import { ASK_HIS_KINDS } from '../ask-rules.js';
 import { detectOwnerLanguage, withOwnerLanguage, type OwnerLanguage } from './owner-language.js';
 import { ownerLanguageRule } from './owner-language-rule.js';
-import { isServerTurnText } from '../usage-readers.js';
+import { isServerContinuationText, isServerTurnText } from '../usage-readers.js';
 import { MAX_LEAN_MCP, MCP_NAME_RE } from './lean-mcp.js';
 import { appendRelayLine, learnedOnRelay, ownerRelayBlock, type RelayedOwnerWords } from './owner-relay.js';
 import {
@@ -4745,6 +4745,7 @@ export function noteMemberTurnEnd(superRoot: string, entry: Pick<ChatEntry, 'ses
   if (entry.status !== 'idle' || from !== 'working') return null;
   const { root, superId } = parseSuperKey(superRoot);
   if (entry.lastTurn?.interrupted) return null;
+  if (superId === 'main' && !superEntry(superRoot).enabled) return null;
   if (superId === 'main' ? entry.lastTurn?.wrote !== true : isMainWork(memberTurnOrigin(entry.sessionId))) return null;
   const seen = watchedSession() === entry.sessionId;
   // The Team list row's line (ekip-penceresi-v2 C8): this reply's last line, read now.
@@ -6383,9 +6384,11 @@ function onChange({ entry, from }: ChatChange): void {
  * alike. The server's own turns (an Allow, a `[super …]` event, a steered send) never move it.
  */
 export function noteOwnerWrote(sessionId: string, text: string, now = Date.now()): Promise<unknown> | null {
-  if (!text.trim() || text.startsWith(ALLOW_TURN_HEAD) || /^\s*\[(super[\s\]]|dreamcontext server\])/.test(text)) return null;
+  if (!text.trim() || text.startsWith(ALLOW_TURN_HEAD) || /^\s*\[super[\s\]]/.test(text) || isServerContinuationText(text)) return null;
   const key = superKeyOfSession(sessionId);
   if (!key) return null;
+  // A taken-back Super keeps its session: its read line is not moved (the record is cleared).
+  if (!superEntry(key).enabled) return null;
   const { root, superId } = parseSuperKey(key);
   // Just before his message: a reply to it, however fast, comes after the line.
   return markSeen(root, superId, now - 1).catch((err: unknown) => {

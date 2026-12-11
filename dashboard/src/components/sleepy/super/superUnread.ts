@@ -230,12 +230,30 @@ export function readFloor(marks: Pick<ReadMarks, 'since' | 'seenAt'>, ownerAt = 
   return Math.max(marks.since, marks.seenAt ?? 0, ownerAt);
 }
 
-/** When the owner last wrote in the chat: his newest own message (never an injected super turn). */
+/** The openings of every user turn the server or the app writes by itself (a limit-reset
+ *  continue, a restart note, an interrupt, a run report, a card receipt). MIRRORED from the
+ *  server's `isServerContinuationText` (src/lib/usage-readers.ts), pinned by
+ *  tests/unit/chat-row-state.test.ts: nobody typed these, so they read nothing. */
+export const SERVER_WRITTEN_OPENINGS = [
+  '[Request interrupted', '[ran in chat]', '[delegated-session event]', 'The previous turn ', 'Your previous turn was stopped',
+  'The "Go to development" hand-off', '[dreamcontext server] ',
+  'The usage limit that stopped this chat has reset.', '[dreamcontext] The app was restarted while you were', '[server] ',
+  '[secret submitted', 'Checklist: ', 'MCP connected: ', 'MCP skipped: ', 'Stop hook feedback:', '[super answer]', '[super owed]',
+  '[super recap]', '[super handover]', '[super fresh]', '<dreamcontext-card-feedback>', '<super-undelivered>',
+] as const;
+
+/** A user turn nobody typed (a super event or a server-written turn). */
+export function serverWrote(text: string): boolean {
+  const words = text.trimStart();
+  return !!superEventOf(words) || SERVER_WRITTEN_OPENINGS.some((p) => words.startsWith(p));
+}
+
+/** When the owner last wrote in the chat: his newest own message (never a turn nobody typed). */
 export function ownerWroteAt(items: readonly UnreadItem[]): number {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
     if (it.kind !== 'user' || !(typeof it.ts === 'number' && it.ts > 0)) continue;
-    if (superEventOf(it.text ?? '')) continue;
+    if (serverWrote(it.text ?? '')) continue;
     return it.ts;
   }
   return 0;

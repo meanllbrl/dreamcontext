@@ -64,7 +64,7 @@ const spanOf = (el: HTMLElement): Span => {
  * Painting takes no layout room: a read never moves a row.
  * `enabled` false: nothing runs, no request, no timer.
  */
-export function useSuperUnread({ enabled, vault, superId = 'main', api, items, fold, ownerBatches, mainBatches, openQuestions, scrollRef, contentRef, dividerLabel, isPinned, isGliding, hidden = null }: {
+export function useSuperUnread({ enabled, vault, superId = 'main', api, items, fold, ownerBatches, mainBatches, openQuestions, scrollRef, contentRef, dividerLabel, isPinned, isGliding, landed = () => true, hidden = null }: {
   enabled: boolean;
   /** The project the rail's count goes to; null = this pane publishes none. */
   vault: string | null;
@@ -83,6 +83,8 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
   isPinned: () => boolean;
   /** A jump is under way: nothing counts as seen until it lands. */
   isGliding: () => boolean;
+  /** The pane's opening landing has run: before it, resting at the bottom reads nothing. */
+  landed?: () => boolean;
   /**
    * An agenda row's thread is shown (ajanda-filtre C4.3): which units it hides. While set, nothing
    * is marked read; a unit it hides is never gone, never below, never the line's lead; what he saw
@@ -212,7 +214,18 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
     if (!enabled || !marks) return undefined;
     // The bottom counts after a dwell, like a message (DWELL_MS): the pane's opening may rest at
     // the bottom for a frame before it lands on the first unread.
-    const atBottom = () => isPinned() && !isGliding();
+    // Only a real read (the tick's own test): the window seen AND focused, the pane not covered,
+    // the opening landing done. A follow at the bottom of an unfocused window reads nothing.
+    const atBottom = () => {
+      if (!isPinned() || isGliding() || !landed()) return false;
+      const scroller = scrollRef.current;
+      if (!scroller) return false;
+      const box = scroller.getBoundingClientRect();
+      const view = viewOf(scroller);
+      const onTop = box.width > 0 && view.bottom > view.top ? document.elementFromPoint(box.left + box.width / 2, (view.top + view.bottom) / 2) : null;
+      const activity = getWindowActivity();
+      return ownerCanRead({ docVisible: activity.visible, focused: activity.focused, paneShown: !!onTop && scroller.contains(onTop) });
+    };
     let dwell: ReturnType<typeof setTimeout> | null = null;
     const look = () => {
       if (newestIsRead) { sendSeenRef.current(); return; }
@@ -224,7 +237,7 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
     scroller?.addEventListener('scroll', look, { passive: true });
     const off = onWindowActivity(look);
     return () => { off(); scroller?.removeEventListener('scroll', look); if (dwell) clearTimeout(dwell); };
-    // isPinned / isGliding are read live (refs in the pane): not dependencies.
+    // isPinned / isGliding / landed are read live (refs in the pane): not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [superId, enabled, marks, newestIsRead, lastItem, vault, scrollRef]);
 

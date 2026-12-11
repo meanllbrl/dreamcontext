@@ -21,7 +21,8 @@ import { noteMemberTurnEnd, noteOwnerWrote } from '../../src/lib/super/inbox.js'
 import { superKey } from '../../src/lib/super/store.js';
 import { readReadMarks, unseenReplies } from '../../src/lib/super/read-marks.js';
 import { homeRows, phoneRowMark, activityRows } from '../../dashboard/src/components/sleepy/phoneHome.js';
-import { mergeMarks, ownerWroteAt, readFloor, readMarksOf, unreadOf, type UnreadUnit } from '../../dashboard/src/components/sleepy/super/superUnread.js';
+import { mergeMarks, ownerWroteAt, readFloor, readMarksOf, SERVER_WRITTEN_OPENINGS, serverWrote, unreadOf, type UnreadUnit } from '../../dashboard/src/components/sleepy/super/superUnread.js';
+import { isServerContinuationText, SERVER_CONTINUATION_OPENINGS } from '../../src/lib/usage-readers.js';
 import type { LiveChatsWire, SuperChatWire } from '../../dashboard/src/components/handsfree/macContract.js';
 import type { StackTab } from '../../dashboard/src/components/sleepy/phoneStack.js';
 import type { SuperState } from '../../src/lib/super/types.js';
@@ -136,6 +137,16 @@ describe('the chat\'s one read line (the Unread divider)', () => {
     expect(unreadOf(units, { since: 0, read: [] }, ownerWroteAt(items)).map((u) => u.key)).toEqual(['t:c']);
     expect(readFloor({ since: 10, seenAt: 20 }, 5)).toBe(20);
   });
+  it('a turn nobody typed (a limit-reset continue, a restart note) reads nothing; the list mirrors the server', () => {
+    const items = [
+      { kind: 'user', id: 'u1', text: 'Selam', ts: 150 },
+      { kind: 'user', id: 's1', text: 'The usage limit that stopped this chat has reset. Go on.', ts: 280 },
+    ];
+    expect(ownerWroteAt(items)).toBe(150);
+    for (const p of SERVER_WRITTEN_OPENINGS) expect(isServerContinuationText(`${p} x`), p).toBe(true);
+    for (const p of SERVER_CONTINUATION_OPENINGS) expect(serverWrote(`${p} x`), p).toBe(true);
+    expect(serverWrote('Selam')).toBe(false);
+  });
   it('the line travels on the wire and only ever rises in a merge', () => {
     const a = readMarksOf({ since: 1, read: [], seenAt: 300 })!;
     expect(a.seenAt).toBe(300);
@@ -145,15 +156,14 @@ describe('the chat\'s one read line (the Unread divider)', () => {
 });
 
 describe('main\'s replies are counted for the phone list', () => {
-  it('an ended turn that wrote text is one unread reply with its line; one with no text is none', async () => {
+  it('an ended turn of a Super not handed over counts nothing (a taken-back record stays cleared)', async () => {
     const root = mkdtempSync(join(tmpdir(), 'main-reply-'));
     try {
       const key = superKey(root, 'main');
-      expect(noteMemberTurnEnd(key, { sessionId: 's', status: 'idle', lastTurn: { endedAt: '', interrupted: false, resultSeq: 3 }, lastAssistantText: ['x'] }, 'working', 10)).toBeNull();
-      await noteMemberTurnEnd(key, { sessionId: 's', status: 'idle', lastTurn: { endedAt: '', interrupted: false, resultSeq: 4, wrote: true }, lastAssistantText: ['Uyku bitti.'] }, 'working', 20);
-      const m = await readReadMarks(root, 'main');
-      expect(unseenReplies(m)).toBe(1);
-      expect(m!.lastLine).toEqual({ text: 'Uyku bitti.', at: 20 });
+      expect(noteMemberTurnEnd(key, { sessionId: 's', status: 'idle', lastTurn: { endedAt: '', interrupted: false, resultSeq: 4, wrote: true }, lastAssistantText: ['Uyku bitti.'] }, 'working', 20)).toBeNull();
+      expect(await readReadMarks(root, 'main')).toBeNull();
+      // Counting itself (noteReply for main) is pinned in super-member-notify.test.ts.
+      expect(unseenReplies(null)).toBe(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
