@@ -65,11 +65,18 @@ if (isTauri && navigator.platform.toLowerCase().includes('mac')) {
 // Framed by a page of another origin (an approved web card redirecting its frame here, a site
 // clickjacking an "allow" button): draw nothing. The server's frame gate is the first wall;
 // this is the one an old WebKit without Fetch Metadata still meets.
-const draw = () => createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const draw = () => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+  // The phone's opening animation (index.html `#dc-splash`) ends once the first screen has been
+  // painted: two frames after the render is queued, never a fixed wait. A no-op everywhere else.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    (window as unknown as { __dcSplashDone?: () => void }).__dcSplashDone?.();
+  }));
+};
 // The phone reads back the chats it kept (lib/phoneKeep.ts) first: its first frame then draws
 // what it saw before a reload. Never longer than a moment; a no-op on the desktop.
 if (!isFramedByForeignParent(window)) void hydratePhoneKeep().then(draw, draw);

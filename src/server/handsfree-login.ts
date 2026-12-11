@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { listVaults } from '../lib/vaults.js';
 import { clearDeviceCookieHeader, deviceCookieValue, deviceIdHash, hasValidDeviceSession, macHandsfreeAuth } from './handsfree-auth.js';
+import { splashLaunchLinks } from '../lib/handsfree/mac/splash-images.js';
 import { isPhoneSocket, macExposedVaults, macOnFixedHost } from './phone-origin.js';
 import { liveChatsSnapshot } from './routes/agent-chat-live.js';
 import {
@@ -373,6 +374,7 @@ export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFaile
 <meta name="apple-mobile-web-app-title" content="dreamcontext">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png">
+${splashLaunchLinks()}
 `;
   const body = `<header class="hf-hero">
 ${HANDSFREE_MARK_SVG}
