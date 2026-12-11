@@ -25,6 +25,8 @@
    Every App that links /__dc/kit.css gets both; a horizontal strip an App wants sets its own
    overflow-x on that element. */
 html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   touch-action: manipulation;
   overscroll-behavior-x: none;
   overflow-x: hidden;
@@ -46,6 +48,7 @@ body {
 @media (hover: none) and (pointer: coarse) and (max-width: 820px) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]),
   textarea,
+  [contenteditable="true"],
   select {
     font-size: 16px !important;
   }
