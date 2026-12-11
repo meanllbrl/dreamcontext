@@ -14,8 +14,10 @@ import { AUTH_COOKIE } from '../network-auth.js';
 import { notifyViaBundle } from '../../lib/automations/notifier.js';
 import { listVaults } from '../../lib/vaults.js';
 import { handedOverChildRoot, isHandedOverChild, superEntry, superOfSession } from '../../lib/super/store.js';
-import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onMacSignIn, onWakeKeysChanged } from '../handsfree-auth.js';
-import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
+import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onKeptDevicesChanged, onMacSignIn, onWakeKeysChanged, setMacRunHeld } from '../handsfree-auth.js';
+import { processAwakeHold } from '../shares/awake.js';
+import { setPhoneActivitySink } from '../phone-activity.js';
+import { isPhoneSocket, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
 import { fromOwnerPage } from './assistant.js';
 import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
@@ -184,9 +186,10 @@ function verifyFakeTunnelSeam(): Partial<MacSessionDeps> {
   };
 }
 
-/** Return: each exposed project's phone tabs move into its desktop roster. A registered NAME
- *  only (never a path); a project that fails is logged and the others still land. */
-async function landPhoneTabs(vaults: readonly string[], o: { waitMs: number }): Promise<number> {
+/** Each exposed project's phone tabs into its desktop roster: COPIED at Return (the phone stays
+ *  connected), MOVED when the phone link goes down for good (D5). A registered NAME only (never a
+ *  path); a project that fails is logged and the others still land. */
+async function landPhoneTabs(vaults: readonly string[], o: { waitMs: number; copy?: boolean }): Promise<number> {
   const registered = new Map(listVaults().map((v) => [v.name, v.path]));
   let n = 0;
   for (const name of vaults) {
@@ -218,6 +221,8 @@ export function macSession(): MacSession {
       edgeClient: () => new EdgeClient({ origin: edgeOrigin() }),
       releasePhoneSessions,
       landPhoneTabs,
+      // D8: a phone in use keeps an awake Mac awake, on the process's one caffeinate.
+      awake: processAwakeHold(),
       notify,
       // The first very-hot reading of a run: one phone push (the owner-question pattern below).
       onHeat: (_s, run) => {
@@ -240,8 +245,16 @@ export function macSession(): MacSession {
     };
     const s = new MacSession(deps);
     session = s;
-    // AC14: every new phone sign-in posts a notification on the Mac.
-    // A pairing run whose phone signed in stays on until Return (writing on the Mac no longer closes it).
+    // G6: a session (non-kept) device is admitted only while a full run holds the phone link.
+    setMacRunHeld(() => (session === s ? s.runHeld() : true));
+    // D8: an authenticated phone request or socket keeps an awake Mac awake (kept devices only).
+    setPhoneActivitySink((h) => { if (session === s) s.touchPhone(h); });
+    // D2: `paired` is decided again on every device change (a sign-in, "Çıkar", "Hepsini çıkar",
+    // a new passphrase); the last kept phone gone takes the link down within the event (G3).
+    onKeptDevicesChanged(() => { if (session === s) void s.phoneLink().sync(); });
+    onDeviceSessionsChanged(() => { if (session === s) void s.phoneLink().sync(); });
+    // AC14: every new phone sign-in posts a notification on the Mac; a used "Telefon ekle" QR
+    // closes the pairing window (the kept phone holds the link from here).
     onMacSignIn((label) => {
       if (session === s) s.phoneSignedIn();
       notify('Hands-free: a phone signed in', `${label} signed in to this Mac. Not you? Open Hands-free and press "Hepsini çıkar".`);
@@ -353,10 +366,23 @@ export const handsfreeMacRoutes = {
       sendError(res, 400, 'invalid_bag_mode', 'bagMode must be true or false.');
       return;
     }
-    // `pairing` only with the owner act (G9, G12); otherwise ignored (a `mac` run).
-    const openedBy = b?.pairing === true && ownerAct(req) ? 'pairing' as const : 'mac' as const;
-    sendJson(res, 200, await macSession().start({ ...(vaults ? { vaults } : {}), openedBy, ...(typeof b?.bagMode === 'boolean' ? { bagMode: b.bagMode } : {}) }));
+    // Every run is the owner's hands-free (power, Telegram, push); pairing is its own route (D10).
+    sendJson(res, 200, await macSession().start({ ...(vaults ? { vaults } : {}), ...(typeof b?.bagMode === 'boolean' ? { bagMode: b.bagMode } : {}) }));
   }, 5 * 60_000),
+  // D10: "Telefonu bağla" / "Telefon ekle", the owner's own tap only (G2): a passphrase only when
+  // none exists, the address when the Mac has none, the link's `pairing` reason, an owner-minted
+  // QR. Never hands-free, never the administrator prompt. A fresh lease probe can take 90 s.
+  pair: guarded(async (req, res) => {
+    if (!ownerAct(req)) { refuseNotOwner(res); return; }
+    const out = await macSession().pair();
+    sendJson(res, 200, { ...macSession().status(), url: out.url, qrUrl: out.url, passphrase: out.passphrase });
+  }, 5 * 60_000),
+  // "Vazgeç": the pairing window closes and its QR can no longer be used (the link may stay for a paired phone).
+  pairCancel: guarded(async (req, res) => {
+    if (!ownerAct(req)) { refuseNotOwner(res); return; }
+    await macSession().cancelPair();
+    sendJson(res, 200, macSession().status());
+  }),
   address: guarded(async (_req, res) => { sendJson(res, 200, await macSession().address()); }),
   register: guarded(async (req, res) => {
     if (!ownerAct(req)) { refuseNotOwner(res); return; }
@@ -466,7 +492,8 @@ export function armPushNotifier(): PushNotifier {
   if (notifier) return notifier;
   verifyPushSeam();
   notifier = new PushNotifier({
-    exposed: () => (session?.isOn() ? macExposedVaults() : []),
+    // Pushes are hands-free's (D4): the run's own projects (a `--project` narrowing, D9), none while off.
+    exposed: () => session?.runVaults() ?? [],
     store: () => macPushStore(),
     deviceValid: (h) => macHandsfreeAuth().store.isValidDeviceHash(h),
     showingDevice: (sid) => phoneDeviceShowing(sid),
@@ -683,6 +710,8 @@ export function registerHandsfreeMacRoutes(router: Router): void {
   router.post('/api/handsfree/mac/setup', handsfreeMacRoutes.setup);
   router.post('/api/handsfree/mac/start', handsfreeMacRoutes.start);
   router.post('/api/handsfree/mac/stop', handsfreeMacRoutes.stop);
+  router.post('/api/handsfree/mac/pair', handsfreeMacRoutes.pair);
+  router.post('/api/handsfree/mac/pair/cancel', handsfreeMacRoutes.pairCancel);
   router.post('/api/handsfree/mac/qr', handsfreeMacRoutes.qr);
   router.post('/api/handsfree/mac/password', handsfreeMacRoutes.password);
   router.get('/api/handsfree/mac/devices', handsfreeMacRoutes.devices);

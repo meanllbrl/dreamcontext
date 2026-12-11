@@ -679,13 +679,21 @@ export function phoneTabsLanding(desktop: readonly SavedMeta[], phone: readonly 
 }
 
 /**
- * Mac mode's Return for one project: the phone's tabs move into the desktop's roster
- * ({@link phoneTabsLanding}). Both generations are bumped, so a desktop window still holding the
- * old roster gets 409 on its next save and re-hydrates (the landed tabs appear) instead of
- * saving them away. Nothing is written when nothing moves. Returns how many tabs landed; throws
- * when a roster lock stays held past `waitMs`.
+ * The phone's tabs of one project into the desktop's roster ({@link phoneTabsLanding}).
+ *
+ * MOVE (the phone link went down for good: the last phone removed, the address released): both
+ * generations are bumped, so a desktop window still holding the old roster gets 409 on its next
+ * save and re-hydrates (the landed tabs appear) instead of saving them away.
+ *
+ * COPY (`copy: true`, hands-free's Return while the phone stays connected, plan
+ * telefon-handsfree-ayir D5): the tabs are added to the desktop's roster and the phone's roster is
+ * left exactly as it is (no write, no phone generation bump, so the phone's open tabs never
+ * re-hydrate). A desktop tab he closes lands again at the next Return while the phone still has it.
+ *
+ * Nothing is written when nothing lands (copy) or moves (move). Returns how many tabs landed;
+ * throws when a roster lock stays held past `waitMs`.
  */
-export async function landPhoneRosterOnDesktop(contextRoot: string, opts: { waitMs?: number } = {}): Promise<number> {
+export async function landPhoneRosterOnDesktop(contextRoot: string, opts: { waitMs?: number; copy?: boolean } = {}): Promise<number> {
   if (!existsSync(storePath(contextRoot, true))) return 0;
   const waitMs = opts.waitMs ?? 2_000;
   // Desktop first, then phone; a PUT only ever holds one of the two.
@@ -698,6 +706,11 @@ export async function landPhoneRosterOnDesktop(contextRoot: string, opts: { wait
       const { generation: deskGen, ...desk } = readSurface(contextRoot);
       const { generation: phoneGen, ...phone } = readSurface(contextRoot, true);
       const { land, keep } = phoneTabsLanding(desk.sessions, phone.sessions);
+      if (opts.copy) {
+        if (!land.length) return 0;
+        writeSurface(contextRoot, withWindows({ ...desk, sessions: [...desk.sessions, ...land] }, desk.windows), deskGen + 1);
+        return land.length;
+      }
       if (keep.length === phone.sessions.length) return 0;
       if (land.length) writeSurface(contextRoot, withWindows({ ...desk, sessions: [...desk.sessions, ...land] }, desk.windows), deskGen + 1);
       writeSurface(contextRoot, { ...phone, sessions: keep }, phoneGen + 1, true);

@@ -1981,7 +1981,10 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         const macStopped = isDesktop() && macSession().isOn() ? macSession().stop({ shutdown: true }).catch(() => undefined) : Promise.resolve();
         // Then the lease keeper drops the lease and the App host listener closes (C2); no fixed
         // share's `open` flag changes (D15: the next boot reopens them).
-        const macDone = macStopped.then(() => stopAppHosts()).catch(() => undefined);
+        // The phone link (plan telefon-handsfree-ayir C1) stops its listener and own tunnel; it lands
+        // and releases nothing: the phone reconnects at the next boot.
+        const linkStopped = macStopped.then(() => (isDesktop() ? macSession().phoneLink().shutdown() : undefined)).catch(() => undefined);
+        const macDone = linkStopped.then(() => stopAppHosts()).catch(() => undefined);
         void Promise.all([macDone, sharesDone]).finally(() => {
           // A child tracked while the Mac-mode stop ran is reaped too (no-op otherwise).
           killTrackedChildren();
