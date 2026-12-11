@@ -2864,6 +2864,10 @@ export function createChatSession(
     if (watchOnly !== undefined) settleTake(watchOnly !== true);
     applyAndNotify(() => {
       session.busy = busy;
+      // Joined a turn already running: Claude started long ago, and its `system:init` went out
+      // before this socket, so it never comes here. Without this the live line said "Starting
+      // Claude…" for the whole turn on a reopened phone (owner 2026-12-11).
+      if (busy) session.opened = true;
       if (watchOnly !== undefined) session.handedOver = watchOnly;
       if (!busy) {
         session.asking = false;
