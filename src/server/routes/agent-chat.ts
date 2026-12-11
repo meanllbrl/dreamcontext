@@ -187,6 +187,8 @@ import type { OwnerReceiptMark } from '../../lib/assistant/chat-registry.js';
 import { listNotchEvents, lookingAt, recordAccountSwitch } from '../../lib/assistant/notch-inbox.js';
 import { buildLiveContextParts } from '../../lib/assistant/live-context.js';
 import { seedForConversation } from '../../lib/assistant/chat-seed.js';
+import { seededLastLine, superRowFacts } from '../../lib/super/row-facts.js';
+import { readReadMarks, unseenReplies } from '../../lib/super/read-marks.js';
 import { ensureComputerMcpConfig } from '../../lib/assistant/computer-mcp.js';
 import {
   childMcpNarrowed, childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
@@ -1730,7 +1732,7 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
     .filter((e) => !e.draining)
     .map((e) => {
       const vault = byPath.get(e.projectRoot.replace(/\/+$/, '')) ?? null;
-      const entries = registry.filter((r) => r.conversationId === e.conversationId);
+      const entries = liveChatEntries(registry, e.conversationId);
       return {
         conversationId: e.conversationId, vault, title: vault ? liveChatTitle(e.projectRoot, e.conversationId) : null,
         ...(e.tool ? { tool: e.tool } : {}),
@@ -1760,8 +1762,16 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
       : null;
     // An adopted chat is the owner's once the record lets it go: History keeps listing it.
     const formerAdopted = new Set(state?.formerAdopted ?? []);
+    // The row's facts, the Mac side menu's own rule, and its read line (row-facts.ts, read-marks).
+    const marks = idx.enabled ? await readReadMarks(ctx).catch(() => null) : null;
+    const facts = state ? superRowFacts(state) : null;
+    const stored = marks?.lastLine ?? null;
     records.set(name, {
       session: idx.session, enabled: idx.enabled, former: (state?.formerChildren ?? []).filter((id) => !formerAdopted.has(id)),
+      ...(facts ? { facts: {
+        working: facts.working, asking: facts.asking, unread: unseenReplies(marks),
+        lastLine: stored?.text ?? seededLastLine(ctx, idx.session, transcriptLastLine), lastAt: stored?.at ?? null,
+      } } : {}),
       children: Object.entries(state?.children ?? {}).filter(([id]) => !phoneReadsAsRun(ctx, [id])).map(([id, c]) => ({
         id, title: childDigestName(state!, id), startedAt: c.startedAt,
         ...(c.endedAt !== undefined ? { endedAt: c.endedAt } : {}), ...(c.adopted ? { adopted: true } : {}),
@@ -1784,7 +1794,9 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
         vault: name,
         members: members.map((m) => {
           const photo = memberPhotoStamp(ctx, m.slug);
-          return { ...phoneMemberRow(m), ...(photo !== undefined ? { photo } : {}) };
+          // A member whose replies predate the stored line (Doc, 2026-12-11) reads its transcript once.
+          const lastLine = m.lastLine ?? seededLastLine(ctx, m.session, transcriptLastLine);
+          return { ...phoneMemberRow(m), ...(lastLine ? { lastLine } : {}), ...(photo !== undefined ? { photo } : {}) };
         }),
       });
     }
@@ -1798,6 +1810,13 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
   }
   const ownChats = memberHeld.size ? view.chats.filter((c) => !memberHeld.has((c as { conversationId: string }).conversationId)) : view.chats;
   sendJson(res, 200, { chats: ownChats, draining, ...(view.supers.length ? { supers: view.supers } : {}), ...(view.parked.length ? { parked: view.parked } : {}), ...(memberRows.length ? { members: memberRows } : {}), ...(Object.keys(logos).length ? { logos } : {}) });
+}
+
+/** A live chat's registry entries. By the pin too (2026-12-11): a live chat is keyed by its pin,
+ *  the registry entry by the Claude session the pin runs now. They part after a /clear or a
+ *  handoff (the Super's every handoff), and the row lost its line, its question and its work. */
+export function liveChatEntries<E extends Pick<ChatEntry, 'sessionId' | 'conversationId'>>(registry: readonly E[], id: string): E[] {
+  return registry.filter((r) => r.conversationId === id || r.sessionId === id);
 }
 
 /** AC18: what the drawer says about a live chat. A question waiting wins; then a turn running
@@ -1834,6 +1853,17 @@ export function liveChatLastLine(entries: readonly Pick<ChatEntry, 'status' | 'p
   }
   for (const e of [...live].reverse()) {
     const line = lastLineOf(e.lastAssistantText[e.lastAssistantText.length - 1]);
+    if (line) return line;
+  }
+  return null;
+}
+
+/** A Super's or a member's newest reply line from its transcript (its pin and the session it runs
+ *  now), for a row nothing else gives a line (`seededLastLine` reads it once). */
+function transcriptLastLine(contextRoot: string, sessionId: string): string | null {
+  const texts = seedForConversation(contextRoot, [sessionId, resolveAgentSession(contextRoot, sessionId)]).lastAssistantText ?? [];
+  for (let i = texts.length - 1; i >= 0; i--) {
+    const line = lastLineOf(texts[i]);
     if (line) return line;
   }
   return null;

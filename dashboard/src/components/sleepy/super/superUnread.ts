@@ -12,7 +12,10 @@ import { groupSuperEventTurns, superEventOf } from './superHandover';
  */
 
 export interface ReadMark { key: string; ts: number }
-export interface ReadMarks { since: number; read: readonly ReadMark[] }
+/** `seenAt` (2026-12-11): the chat's ONE read line, shared by every device. He saw the bottom of
+ *  the chat (here, on the phone, on the Mac) or wrote in it at that time: everything older is read.
+ *  The phone list's count reads the same line on the server (`unseenReplies`). */
+export interface ReadMarks { since: number; read: readonly ReadMark[]; seenAt?: number }
 
 export interface UnreadUnit {
   key: string;
@@ -171,15 +174,16 @@ export const SAME_MESSAGE_MS = 3 * 60_000;
 
 /** What is still unread. Null marks (not loaded yet) flag nothing: no flash of false dots. A
  *  unit with no time cannot be placed against the record, so it is never flagged. */
-export function unreadOf(units: readonly UnreadUnit[], marks: ReadMarks | null): UnreadUnit[] {
+export function unreadOf(units: readonly UnreadUnit[], marks: ReadMarks | null, ownerAt = 0): UnreadUnit[] {
   if (!marks) return [];
+  const floor = readFloor(marks, ownerAt);
   const times = new Map<string, number[]>();
   for (const m of marks.read) {
     const held = times.get(m.key);
     if (held) held.push(m.ts); else times.set(m.key, [m.ts]);
   }
   return units.filter((u) => {
-    if (u.ts <= marks.since) return false;
+    if (u.ts <= floor) return false;
     return !times.get(u.key)?.some((t) => Math.abs(u.ts - t) <= SAME_MESSAGE_MS);
   });
 }
@@ -216,21 +220,44 @@ export function firstMountedRow(units: readonly Pick<UnreadUnit, 'itemId'>[], mo
   return units.findIndex((u, i) => mounted[i] && u.itemId);
 }
 
+/**
+ * The chat's read line (2026-12-11, owner: "Selam 21:37" he had long answered sat under the
+ * Unread line): the record's start, the newest time he saw the chat's bottom on any device
+ * (`seenAt`), and his own newest message here (`ownerAt`: writing is reading what came before).
+ * A message at or before it is read whatever the per-message marks say.
+ */
+export function readFloor(marks: Pick<ReadMarks, 'since' | 'seenAt'>, ownerAt = 0): number {
+  return Math.max(marks.since, marks.seenAt ?? 0, ownerAt);
+}
+
+/** When the owner last wrote in the chat: his newest own message (never an injected super turn). */
+export function ownerWroteAt(items: readonly UnreadItem[]): number {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind !== 'user' || !(typeof it.ts === 'number' && it.ts > 0)) continue;
+    if (superEventOf(it.text ?? '')) continue;
+    return it.ts;
+  }
+  return 0;
+}
+
 /** Add-only, like the server's merge, so a slow answer cannot bring a dot back. */
 export function withRead(marks: ReadMarks, read: readonly ReadMark[]): ReadMarks {
-  return { since: marks.since, read: [...marks.read, ...read] };
+  return { ...marks, read: [...marks.read, ...read] };
 }
 
 export function mergeMarks(a: ReadMarks, b: ReadMarks): ReadMarks {
   const byId = new Map([...a.read, ...b.read].map((m) => [`${m.key}|${m.ts}`, m]));
-  return { since: Math.max(a.since, b.since), read: [...byId.values()] };
+  const seenAt = Math.max(a.seenAt ?? -1, b.seenAt ?? -1);
+  return { since: Math.max(a.since, b.since), read: [...byId.values()], ...(seenAt >= 0 ? { seenAt } : {}) };
 }
 
 /** A body of the marks or null, read off the wire. */
 export function readMarksOf(raw: unknown): ReadMarks | null {
   const o = raw as Partial<ReadMarks> | null;
   if (!o || typeof o !== 'object' || typeof o.since !== 'number' || !Array.isArray(o.read)) return null;
-  return { since: o.since, read: o.read.filter((m) => m && typeof m.key === 'string' && typeof m.ts === 'number') };
+  const seenAt = typeof o.seenAt === 'number' && Number.isFinite(o.seenAt) && o.seenAt >= 0 ? o.seenAt : null;
+  return { since: o.since, read: o.read.filter((m) => m && typeof m.key === 'string' && typeof m.ts === 'number'), ...(seenAt !== null ? { seenAt } : {}) };
 }
 
 // ─── The jump ────────────────────────────────────────────────────────────────────

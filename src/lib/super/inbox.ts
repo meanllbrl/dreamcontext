@@ -48,7 +48,7 @@ import { announceOwnerHead, holdOwnerRing, muteOwnerRing, releaseOwnerRing, seed
 import { clearFresh, hasFreshLatch, isRotating, onRotatingChanged } from './fresh-session.js';
 import { readHandoffRecord, type HandoffRecord } from '../context-watch.js';
 import { memberCallState, ownerWords } from '../agents/team-roster.js';
-import { noteReply } from './read-marks.js';
+import { markSeen, noteReply } from './read-marks.js';
 import { lastLineOf } from './last-line.js';
 import { agentTaskById } from '../../migrations/index.js';
 import { migrationEventLine } from './migration-ids.js';
@@ -4735,16 +4735,17 @@ export function setOwnerWatchProbe(fn: () => string | null): void {
 }
 
 /**
- * A member Super's own turn ended (plan r4 D7): an owner-origin turn that was not interrupted is
- * one more reply for the Team count, seen at once when he watched it arrive. Main's work, an
- * interrupted turn and main's own Super append nothing. The origin is taken BEFORE any await.
+ * A Super's own turn ended (plan r4 D7): a turn that was not interrupted is one more reply for
+ * its unread count (the Team row's, and the phone list's), seen at once when he watched it
+ * arrive. A member's turn counts when it was the owner's work (never main's); main's own Super
+ * counts a turn that wrote text (2026-12-11: its phone row had no count, no line). The origin is
+ * taken BEFORE any await.
  */
 export function noteMemberTurnEnd(superRoot: string, entry: Pick<ChatEntry, 'sessionId' | 'status' | 'lastTurn' | 'lastAssistantText'>, from: string | undefined, now = Date.now()): Promise<unknown> | null {
   if (entry.status !== 'idle' || from !== 'working') return null;
   const { root, superId } = parseSuperKey(superRoot);
-  if (superId === 'main') return null;
   if (entry.lastTurn?.interrupted) return null;
-  if (isMainWork(memberTurnOrigin(entry.sessionId))) return null;
+  if (superId === 'main' ? entry.lastTurn?.wrote !== true : isMainWork(memberTurnOrigin(entry.sessionId))) return null;
   const seen = watchedSession() === entry.sessionId;
   // The Team list row's line (ekip-penceresi-v2 C8): this reply's last line, read now.
   const line = lastLineOf(entry.lastAssistantText?.[entry.lastAssistantText.length - 1]);
@@ -6376,6 +6377,23 @@ function onChange({ entry, from }: ChatChange): void {
 }
 
 /** Subscribe to the registry (idempotent). */
+/**
+ * He wrote in a Super's own chat (2026-12-11): writing is reading what came before, so its read
+ * line (`seenAt`) moves to now on every surface, the phone list's count and the pane's Unread line
+ * alike. The server's own turns (an Allow, a `[super …]` event, a steered send) never move it.
+ */
+export function noteOwnerWrote(sessionId: string, text: string, now = Date.now()): Promise<unknown> | null {
+  if (!text.trim() || text.startsWith(ALLOW_TURN_HEAD) || /^\s*\[(super[\s\]]|dreamcontext server\])/.test(text)) return null;
+  const key = superKeyOfSession(sessionId);
+  if (!key) return null;
+  const { root, superId } = parseSuperKey(key);
+  // Just before his message: a reply to it, however fast, comes after the line.
+  return markSeen(root, superId, now - 1).catch((err: unknown) => {
+    console.warn(`[super] ${root} ${superId}: the read line did not move: ${(err as Error)?.message ?? err}`);
+    return null;
+  });
+}
+
 export function wireSuperInbox(): void {
   if (unsubscribe) return;
   const offStatus = onChatChange(onChange);
@@ -6387,7 +6405,8 @@ export function wireSuperInbox(): void {
     if (own && superEntry(own).enabled) void track(syncOwnItems(own, entry.sessionId));
   });
   // The Allow's own server turn went into a session: its next turn end decides whether it ran.
-  const offSent = onChatUserSent((sid, text) => {
+  const offSent = onChatUserSent((sid, text, _source, server) => {
+    if (!server) noteOwnerWrote(sid, text);
     if (!text.startsWith(ALLOW_TURN_HEAD)) return;
     startAllowTurn(sid);
     allowTurns.set(sid, Date.now());

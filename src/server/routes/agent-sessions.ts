@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { needsOwnerItem } from '../../lib/super/owner-needs.js';
-import { laterKeys } from '../../lib/super/later.js';
+import { childRunsNow, superRowFacts } from '../../lib/super/row-facts.js';
 import { join, dirname } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -18,10 +17,9 @@ import { CHAT_MODES, type ChatMode } from '../chat-modes.js';
 import { readSuperState } from '../../lib/super/store.js';
 import { memberSummaries, memberSuperSessions } from '../../lib/super/member-summary.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
-import { backgroundBusy, superSanitizeOpts } from '../../lib/super/inbox.js';
-import { activityOf, getChat } from '../../lib/assistant/chat-registry.js';
+import { superSanitizeOpts } from '../../lib/super/inbox.js';
 import { superRestoreHold, type SuperRestoreHold } from '../../lib/super/restore.js';
-import { emptySuperState, queueCounter, type SuperState } from '../../lib/super/types.js';
+import { emptySuperState, type SuperState } from '../../lib/super/types.js';
 import { parkedSince } from '../chat-park.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { sanitizeEffort } from './agent-spawn-shared.js';
@@ -855,15 +853,6 @@ export interface RosterSummary {
   memberHeld?: string[];
 }
 
-/** Does a process run this child now? A row can outlive its process, so the record alone is not
- *  the drawer's count (the window's `workingChildren` asks its live chats the same question). */
-function childRunsNow(sid: string): boolean {
-  const e = getChat(sid);
-  if (!e) return false;
-  const act = activityOf(e);
-  return act !== 'gone' && (act !== 'idle' || backgroundBusy(e));
-}
-
 export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>, superState: Pick<SuperState, 'enabled' | 'session'> & Partial<Pick<SuperState, 'children' | 'formerChildren' | 'queue' | 'released' | 'presentQueue' | 'later' | 'member'>>, runsNow: (sid: string) => boolean = childRunsNow, memberSessions: ReadonlySet<string> = new Set()): RosterSummary {
   const settled = withWindows({ sessions: saved.sessions }, saved.windows);
   // The drawer's count of a project: the owner's chats, never the Super Agent's sessions (they
@@ -873,13 +862,8 @@ export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>,
   const isSupers = (id: string) => id === superState.session || (!!superState.children?.[id] && !released.has(id)) || former.has(id) || memberSessions.has(id);
   const own = settled.sessions.filter((m) => !m.sessionId || !isSupers(m.sessionId));
   const perWindow = settled.windows.map((w) => ({ id: w.id, name: w.name, tabs: own.filter((m) => m.window === w.id).length }));
-  // The window's `needsOwner`, the agenda's own rule (owner-needs.ts, pinned by its mirror test).
-  // A row he put in Later waits on him only when it comes back (later.ts, the server clock).
-  const later = laterKeys(superState);
-  const superAsking = (superState.queue ?? []).some((q) => needsOwnerItem(q, later));
-  // Off, nothing works for the Super Agent (the window's `superRowMarks` says the same).
-  const superWorking = !superState.enabled ? 0 : Object.entries(superState.children ?? {}).filter(([sid, c]) => c.endedAt === undefined && c.row === 'working' && runsNow(sid)).length;
-  const superWaiting = queueCounter(superState.presentQueue).waiting;
+  // The Super row's facts: the ONE rule the phone's chat list reads too (row-facts.ts).
+  const { working: superWorking, asking: superAsking, waiting: superWaiting } = superRowFacts(superState, runsNow);
   return { windows: perWindow.length, tabs: own.length, superOn: superState.enabled, perWindow, superWorking, superAsking, superWaiting };
 }
 

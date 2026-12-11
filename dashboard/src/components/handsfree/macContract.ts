@@ -152,7 +152,9 @@ export interface SuperJobWire { conversationId: string; title: string; state: 'w
  *  it right now, so the phone cannot open it. `jobs`: what it runs and what it just finished.
  *  `runningIds`: its children that are not ended (a tab holding one is never the owner's row).
  *  `childIds`: every conversation it owns, for History; an adopted chat it ended is the owner's. */
-export interface SuperChatWire extends LiveChatWire { vault: string; live: boolean; jobs: SuperJobWire[]; runningIds: string[]; childIds: string[] }
+/** `unread`: the Super's replies he has not seen on any device (read-marks `unseenReplies`, the
+ *  same line its chat's Unread divider reads); absent = none. */
+export interface SuperChatWire extends LiveChatWire { vault: string; live: boolean; jobs: SuperJobWire[]; runningIds: string[]; childIds: string[]; unread?: number }
 
 export const MAC_ROUTES = {
   status: 'GET /api/handsfree/mac/status',

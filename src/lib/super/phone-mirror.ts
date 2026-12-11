@@ -352,12 +352,30 @@ export interface PhoneSuperRecord {
   children: ReadonlyArray<{ id: string; title: string; startedAt: number; endedAt?: number; adopted?: boolean }>;
   /** Children pruned from the record: still the Super's (`formerChildren`). */
   former?: readonly string[];
+  /** The row's facts (row-facts.ts, the Mac side menu's own rule) and its read line (read-marks):
+   *  the phone row says what the Mac says. Absent = only the live chat speaks. */
+  facts?: { working: number; asking: boolean; unread: number; lastLine: string | null; lastAt: number | null };
 }
 
 /** One line of a Super's work on the phone (`SuperJobWire`). */
 export interface PhoneJob { conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number }
 
-type PhoneSuperRow = LiveRow & { vault: string; live: boolean; jobs: PhoneJob[]; runningIds: string[]; childIds: string[] };
+type PhoneSuperRow = LiveRow & { vault: string; live: boolean; jobs: PhoneJob[]; runningIds: string[]; childIds: string[]; unread?: number };
+
+/**
+ * The Super row's state, line and count (2026-12-11, owner: "sen şu an çalışıyorsun ama burası
+ * boş"): its own chat's live state, raised by the record's facts the Mac's side menu reads (a
+ * question waiting on him, a child at work), so the two lists never disagree. Pure.
+ */
+export function superRowState(row: Pick<LiveRow, 'state' | 'busy' | 'lastLine' | 'updatedAt'> | null, facts: PhoneSuperRecord['facts']): Pick<PhoneSuperRow, 'state' | 'lastLine' | 'updatedAt'> & { unread?: number } {
+  const state: LiveRow['state'] = row?.state === 'asking' || facts?.asking ? 'asking'
+    : row?.state === 'working' || row?.busy || (facts?.working ?? 0) > 0 ? 'working' : 'idle';
+  const lastLine = row?.lastLine ?? facts?.lastLine ?? null;
+  const times = [row?.updatedAt ?? 0, facts?.lastAt ?? 0];
+  const newest = Math.max(...times);
+  const unread = Math.max(0, facts?.unread ?? 0);
+  return { state, lastLine, updatedAt: newest > 0 ? newest : null, ...(unread ? { unread } : {}) };
+}
 
 /**
  * The phone's live list with the Super Agent applied. The Super Agent and the owner's chats live
@@ -385,9 +403,10 @@ export function phoneLiveChats<R extends LiveRow>(chats: readonly R[], records: 
     const childIds = [...record.children.filter((c) => !(c.adopted && c.endedAt !== undefined)).map((c) => c.id), ...(record.former ?? [])];
     const row = chats.find((c) => c.vault === vault && c.conversationId === record.session);
     const jobs = phoneJobs(record.children, chats.filter((c) => c.vault === vault), now);
+    const shown = superRowState(row ?? null, record.facts);
     supers.push(row
-      ? { conversationId: row.conversationId, vault, title: null, busy: row.busy, state: row.state, lastLine: row.lastLine, updatedAt: row.updatedAt, live: true, jobs, runningIds, childIds }
-      : { conversationId: record.session, vault, title: null, busy: false, state: 'idle', lastLine: null, updatedAt: null, live: false, jobs, runningIds, childIds });
+      ? { conversationId: row.conversationId, vault, title: null, busy: row.busy, ...shown, live: true, jobs, runningIds, childIds }
+      : { conversationId: record.session, vault, title: null, busy: false, ...shown, live: false, jobs, runningIds, childIds });
   }
   return { chats: chats.filter((c) => !c.vault || !hidden.has(`${c.vault}\u0000${c.conversationId.toLowerCase()}`)), supers, parked };
 }

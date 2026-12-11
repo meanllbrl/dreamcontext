@@ -54,7 +54,9 @@ export function homeRows(i: HomeInput): HomeRow[] {
     if (superRow) {
       rows.push({
         key: `super:${vault}`, vault, kind: 'super', row: superRow, title: '', line: superRow.lastLine ?? '',
-        section: superRow.live ? liveSection(superRow.state) : 'idle', updatedAt: superRow.updatedAt,
+        // The server's row state (its chat's own, raised by the record's facts, phone-mirror.ts
+        // `superRowState`): a question waits on him even while the Mac runs no Super chat.
+        section: liveSection(superRow.state), updatedAt: superRow.updatedAt,
       });
     }
     // Every conversation the Super owns, live or ended (`childIds`: the record's children and its
@@ -211,6 +213,20 @@ export function projectWaiting(rows: readonly PhoneRow[]): Record<string, number
   const out: Record<string, number> = {};
   for (const r of rows) if (r.section === 'waiting') out[r.vault] = (out[r.vault] ?? 0) + 1;
   return out;
+}
+
+/**
+ * A phone row's end mark (2026-12-11): what it waits on, whether it works, how many replies he has
+ * not read. The SAME facts the Mac's side menu draws (`drawerModel` `RowMark`): the Super's from
+ * the server's row facts and read line, a member's from its summary, a tab's from its `attention`
+ * flag (the drawer's `flagged`). One rule, so the two lists never disagree. Pure.
+ */
+export function phoneRowMark(r: PhoneRow): { state: 'asking' | 'working' | 'idle'; unread: number } {
+  const state = r.section === 'waiting' ? 'asking' : r.section === 'working' ? 'working' : 'idle';
+  const unread = r.kind === 'member' ? r.unread
+    : r.kind === 'super' ? Math.max(0, r.row.unread ?? 0)
+      : r.row.kind === 'tab' && r.row.attention ? 1 : 0;
+  return { state, unread };
 }
 
 /** The title a phone row shows. */

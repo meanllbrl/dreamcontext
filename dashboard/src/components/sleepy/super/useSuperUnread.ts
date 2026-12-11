@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { ApiClient } from '../../../api/client';
 import { getWindowActivity, onWindowActivity } from '../../../lib/windowActivity';
 import {
-  advanceDwell, chooseLine, firstMountedRow, leadIndex, mergeMarks, ownerCanRead, readMarksOf, readsAfterFilter, sideOf, readSide, startSeen, unreadOf, unreadSinceRead, unreadUnits, withRead,
+  DWELL_MS, advanceDwell, chooseLine, firstMountedRow, leadIndex, mergeMarks, ownerCanRead, ownerWroteAt, readMarksOf, readsAfterFilter, sideOf, readSide, startSeen, unreadOf, unreadSinceRead, unreadUnits, withRead,
   type ReadMark, type ReadMarks, type Span, type UnreadItem, type UnreadUnit,
 } from './superUnread';
 import { dropSuperUnread, noteMemberSeen, publishSuperUnread } from './superUnreadStore';
@@ -164,7 +164,9 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
     () => (enabled ? unreadUnits(items, { fold, ownerBatches, openQuestions, ...(mainBatches?.length ? { mainBatches } : {}) }) : []),
     [enabled, items, fold, ownerBatches, mainBatches, openQuestions],
   );
-  const unread = useMemo(() => (enabled && marks ? unreadOf(units, marks) : []), [enabled, marks, units]);
+  // His own newest message is a read line too: writing is reading what came before (2026-12-11).
+  const ownerAt = useMemo(() => (enabled ? ownerWroteAt(items) : 0), [enabled, items]);
+  const unread = useMemo(() => (enabled && marks ? unreadOf(units, marks, ownerAt) : []), [enabled, marks, units, ownerAt]);
   const unreadRef = useRef(unread);
   unreadRef.current = unread;
   // The row's number (main's and a member's alike): only what is newer than the newest message he
@@ -182,24 +184,49 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
   // A MEMBER's stage read to its NEWEST message tells the server (plan r4 D7): its replies stop
   // counting on the Team row. Only once its marks are LOADED (before that nothing is known), only
   // while the window is seen, and again whenever the chat grows (every turn end is a new item), so
-  // a reply that lands while he reads is cleared too. Never for main (the server refuses it).
+  // a reply that lands while he reads is cleared too. Main's too (2026-12-11): the phone's chat
+  // list counts the Super's unread replies from the same server marks.
   // The newest, not every unit: an older unit he never scrolled up to held `seen` back for days,
   // so the row kept its number (owner 2026-11-15, a 12). `count` is already that rule.
+  //
+  // The chat's ONE read line (2026-12-11, owner: the phone's Unread line sat above messages he
+  // had answered): the same `seen` also goes when he rests at the chat's BOTTOM with the window
+  // seen, on any device, so every surface (this pane's line, the phone list's count, the Mac's)
+  // reads one line. Once per newest item, so a streamed token sends nothing.
   const seenSent = useRef<string>('');
   const lastItem = items.length ? `${items.length}:${items[items.length - 1].id}` : '0';
   const newestIsRead = count === 0;
+  const sendSeenRef = useRef<() => void>(() => {});
+  sendSeenRef.current = () => {
+    if (!enabled || !marks || !getWindowActivity().visible || seenSent.current === lastItem) return;
+    seenSent.current = lastItem;
+    void apiRef.current.post<unknown>('/agent/super-read', { seen: true })
+      .then((raw) => {
+        const got = readMarksOf(raw);
+        if (got) setMarks((m) => (m ? mergeMarks(m, got) : got));
+        if (vault && superId !== 'main') noteMemberSeen(vault);
+      })
+      .catch(() => { seenSent.current = ''; });
+  };
   useEffect(() => {
-    if (superId === 'main' || !enabled || !marks || !newestIsRead) return undefined;
-    const send = () => {
-      if (!getWindowActivity().visible || seenSent.current === lastItem) return;
-      seenSent.current = lastItem;
-      void apiRef.current.post<unknown>('/agent/super-read', { seen: true })
-        .then(() => { if (vault) noteMemberSeen(vault); })
-        .catch(() => { seenSent.current = ''; });
+    if (!enabled || !marks) return undefined;
+    // The bottom counts after a dwell, like a message (DWELL_MS): the pane's opening may rest at
+    // the bottom for a frame before it lands on the first unread.
+    const atBottom = () => isPinned() && !isGliding();
+    let dwell: ReturnType<typeof setTimeout> | null = null;
+    const look = () => {
+      if (newestIsRead) { sendSeenRef.current(); return; }
+      if (!atBottom()) { if (dwell) { clearTimeout(dwell); dwell = null; } return; }
+      if (!dwell) dwell = setTimeout(() => { dwell = null; if (atBottom()) sendSeenRef.current(); }, DWELL_MS);
     };
-    send();
-    return onWindowActivity(() => send());
-  }, [superId, enabled, marks, newestIsRead, lastItem, vault]);
+    look();
+    const scroller = scrollRef.current;
+    scroller?.addEventListener('scroll', look, { passive: true });
+    const off = onWindowActivity(look);
+    return () => { off(); scroller?.removeEventListener('scroll', look); if (dwell) clearTimeout(dwell); };
+    // isPinned / isGliding are read live (refs in the pane): not dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [superId, enabled, marks, newestIsRead, lastItem, vault, scrollRef]);
 
   // The filter's deferred reads (C4.3). A reload drops them: they stay unread, the safe side.
   const hiddenRef = useRef(hidden);

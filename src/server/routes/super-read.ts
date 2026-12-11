@@ -14,8 +14,8 @@ import { querySuperId } from '../super-id-query.js';
  *
  *   GET  /api/agent/super-read — the record; `{ since: null }` before its birth. No side effect.
  *   POST /api/agent/super-read — `{ read?: [{ key, ts }], seen?: true }`; answers the record.
- *        `seen` (a MEMBER's stage was read, plan r4 D7) raises its `seenAt` to now; 400 for main,
- *        whose marks are never touched by it.
+ *        `seen` (the Super's chat was read to its newest message, plan r4 D7; main's too since
+ *        2026-12-11, for the phone list's count) raises its `seenAt` to now.
  */
 export async function handleSuperReadGet(req: IncomingMessage, res: ServerResponse, _params: unknown, contextRoot: string): Promise<void> {
   if (!isAgentRequest(req)) { sendError(res, 403, 'forbidden', 'Available only in the desktop app or a signed-in phone.'); return; }
@@ -36,7 +36,6 @@ export async function handleSuperReadPost(req: IncomingMessage, res: ServerRespo
   if (!superId) return;
   const patch = parseReadPatch(await parseJsonBody(req));
   if (!patch) { sendError(res, 400, 'bad_request', 'The body is { read?: [{ key, ts }], seen?: true }.'); return; }
-  if (patch.seen && superId === 'main') { sendError(res, 400, 'bad_request', '`seen` is for a member\'s stage only.'); return; }
   // The record lives as long as the hand-over: a late write must not start a new one.
   if (!superEntry(contextRoot, superId).enabled) { sendError(res, 409, 'not_handed_over', 'The Super Agent is not handed over.'); return; }
   try {
