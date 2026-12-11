@@ -583,6 +583,8 @@ describe('manifest, icons, worker and open-once', () => {
     }
     expect(served).toEqual([]);
     expect(sessions(a)).toHaveLength(1);
+    // Twelve cookie-free fetches, one resize: an open icon never becomes a burst of sips processes.
+    expect(resized).toEqual([{ src: '/fake/logo.png', size: 180 }]);
     // Any other root path is still the App's (with a session) and nothing without one.
     expect((await send(a, '/apple-touch-icon.png.bak', { cookie: g.cookie })).text).toBe('APP');
     expect((await send(a, '/apple-touch-icon-x.png')).headers['content-type']).not.toBe('image/png');
