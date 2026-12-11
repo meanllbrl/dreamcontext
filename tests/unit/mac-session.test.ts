@@ -224,11 +224,13 @@ describe('start (AC3) and Return (AC10)', () => {
     const kept = auth.store.createDevice('iPhone', { kept: true });
     const session = auth.store.createDevice('Tablet');
     const landed: Array<[readonly string[], number, boolean]> = [];
+    let late = '';
     const keeper = { want: vi.fn(async () => 'https://abcdefghij.dreamcontext.app'), drop: vi.fn(async () => {}), on: () => () => {}, recoverOnBoot: async () => ({ killedPids: [] }), setStandby: async () => {} };
     const s = new MacSession(deps({
       keeper: keeper as never,
       listProjects: () => ['proj', 'other'],
-      landPhoneTabs: async (vaults, o) => { landed.push([vaults, o.waitMs, o.copy === true]); events.push('land'); return 2; },
+      // A sign-in that passed its run check while Return was landing tabs (security r1 Minor).
+      landPhoneTabs: async (vaults, o) => { late = auth.store.createDevice('Late'); landed.push([vaults, o.waitMs, o.copy === true]); events.push('land'); return 2; },
     }));
     await s.recoverOnBoot();
     expect(s.status().phone).toMatchObject({ phase: 'up', mode: 'lease' });
@@ -241,6 +243,7 @@ describe('start (AC3) and Return (AC10)', () => {
     expect(keeper.drop).not.toHaveBeenCalled();
     expect(auth.store.isValidDevice(kept)).toBe(true);
     expect(auth.store.isValidDevice(session)).toBe(false);
+    expect(auth.store.isValidDevice(late)).toBe(false);
     expect(s.status()).toMatchObject({ phase: 'off', phone: { phase: 'up' } });
     expect(events).toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
   });
@@ -1000,6 +1003,31 @@ describe('AC27: writing on the Mac closes no run (C7, 7 Dec)', () => {
     const again = await s.pair();
     expect(again.passphrase).toBeNull();
     expect(auth.store.listDevices().filter((d) => d.kept)).toHaveLength(1);
+  });
+
+  // End review r1 (quick-fallback-torn-down-by-its-own-pairing, criterion 9): a phone that signs
+  // in on the temporary address keeps it until the window ends; then the link goes back to the
+  // fixed address's retry, never a quick tunnel for `paired` alone.
+  it('a pairing on the quick fallback: the sign-in keeps the window and the temporary address; the window end goes back to the fixed retry', async () => {
+    ensureIdentity(home);
+    writeEdgeRecord(home, 'abcdefghij', 'abcdefghij.dreamcontext.app');
+    const keeper = { want: vi.fn(async () => { throw new EdgeError('edge_unreachable', 0, 'down'); }), drop: vi.fn(async () => {}), on: () => () => {}, recoverOnBoot: async () => ({ killedPids: [] }), setStandby: async () => {} };
+    const s = new MacSession(deps({ keeper: keeper as never }));
+    const out = await s.pair();
+    expect(out.url).toMatch(/^https:\/\/quiet-lake-1234\.trycloudflare\.com\/login\?t=/);
+    expect(s.status().phone).toMatchObject({ phase: 'up', mode: 'quick', pairing: true });
+    const token = new URL(out.url).searchParams.get(MAC_LOGIN_TOKEN_PARAM)!;
+    expect(auth.loginWithToken(token, 'phone', 'iPhone').ok).toBe(true);
+    s.phoneSignedIn();
+    await s.phoneLink().settle();
+    expect(s.phoneLink().has('pairing')).toBe(true);
+    expect(s.phoneLink().has('paired')).toBe(true);
+    expect(s.status().phone).toMatchObject({ phase: 'up', mode: 'quick' });
+    expect(events).not.toContain('tunnel:stop');
+    // The window ends (its timer, or "Vazgeç"): only `paired` is left, which never keeps quick.
+    await s.phoneLink().drop('pairing');
+    await s.phoneLink().settle();
+    expect(s.status().phone).toMatchObject({ phase: 'retrying', pairing: false });
   });
 });
 

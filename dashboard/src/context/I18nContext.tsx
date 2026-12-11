@@ -4391,7 +4391,7 @@ const translations: Record<string, Record<string, string>> = {
     'handsfree.mac.pairLead': 'Link your phone once. While dreamcontext is open on this Mac, the phone is connected and all your projects are on it. No account, free.',
     'handsfree.mac.pair': 'Link your phone',
     'handsfree.mac.pairBusy': 'Linking…',
-    'handsfree.mac.adminOnce': 'The first Open now asks for your Mac password once.',
+    'handsfree.mac.adminOnce': 'The first time you tap "Open now", your Mac asks for its password once.',
     'handsfree.mac.advanced': 'Advanced',
     'handsfree.mac.badgeOff': 'Off',
     'handsfree.mac.badgeOnPlain': 'On',

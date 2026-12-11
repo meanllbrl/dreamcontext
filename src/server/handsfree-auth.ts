@@ -767,6 +767,8 @@ export class HandsfreeAuth {
       this.limiter.recordFailure(clientKey);
       return { ok: false, status: 401, error: 'invalid_passphrase' };
     }
+    // The run may have ended during the scrypt wait: read it again before a session device exists.
+    if (!runHeldNow() && !this.store.passphraseOwnerMinted) return { ok: false, status: 403, error: 'mac_not_on' };
     this.limiter.recordSuccess(clientKey);
     return { ok: true, deviceId: this.store.createDevice(label, { kept: this.store.passphraseOwnerMinted, pairedVia: 'passphrase' }) };
   }

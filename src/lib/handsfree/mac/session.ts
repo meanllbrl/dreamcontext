@@ -480,7 +480,7 @@ export class MacSession {
       addressReason: link.phase === 'up' && link.mode === 'quick' ? link.reason as MacAddressReason | null : null,
       fixedHostname: fixed?.hostname ?? null,
       url: link.url,
-      phone: { phase: link.phase, url: link.url, mode: link.mode, reason: link.reason },
+      phone: { phase: link.phase, url: link.url, mode: link.mode, reason: link.reason, pairing: this.link.has('pairing') },
       startedAt: this.state?.startedAt ?? null,
       battery: { percent: b.percent, charging: b.charging },
       sleepAllowed: this.battery?.sleepAllowed ?? false,
@@ -763,11 +763,13 @@ export class MacSession {
   /**
    * A phone signed in (`onMacSignIn`, subscribed once by the route module): the "Telefon ekle"
    * QR was used, so the pairing window closes; the new kept phone holds the link from here
-   * (`paired`, recomputed by the device events).
+   * (`paired`, recomputed by the device events). On a quick fallback the window stays open:
+   * `paired` alone never keeps a quick tunnel, so closing it now would take away the temporary
+   * address the phone just signed in on; it ends with the window or "Vazgeç" (criterion 9).
    */
   phoneSignedIn(): void {
     void this.link.sync();
-    if (this.link.has('pairing') && this.link.has('paired')) void this.link.drop('pairing');
+    if (this.link.has('pairing') && this.link.has('paired') && this.link.status().mode !== 'quick') void this.link.drop('pairing');
   }
 
   // ─── Wake, standby, the address (D7, D13) ─────────────────────────────────────
@@ -1062,6 +1064,12 @@ export class MacSession {
     // while a phone is paired (D5). A shutdown does not wait for it and lands nothing: the link's
     // own shutdown follows (the next boot, or the edge's cron, ends what is left).
     const linkDrop = this.link.drop('run', { gone: releaseDeadlineAt === undefined });
+    // G6 c: `run` is gone now, so no new session device can be made; one made between the first
+    // revocation and here (a sign-in that passed its run check meanwhile) goes too.
+    try {
+      const store = this.d.auth().store;
+      if (store.listDevices().some((x) => !x.kept)) store.revokeSessionDevices();
+    } catch { /* best-effort */ }
     this.bagMode = null;
     let powerRestored = true;
     if (sleepDisabled || prior) {

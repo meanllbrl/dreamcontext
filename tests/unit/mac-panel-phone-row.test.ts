@@ -65,6 +65,10 @@ describe('the Telefon card (criterion 12)', () => {
     // Hands-free is its own card, off, with its one line (drawing A).
     expect(html).toContain('data-testid="hf-mac-live">handsfree.mac.badgeOff<');
     expect(html).toContain('data-testid="hf-mac-state-line">handsfree.mac.hfLine<');
+    // End review r1 (drawn-design-not-rendered): a neutral card with a visible title, as drawn.
+    expect(html).toContain('data-testid="hf-mac-hf-title">handsfree.mac.hfTitle<');
+    expect(html).toMatch(/class="hf-card hf-mac-state" data-testid="hf-mac-hero"/);
+    expect(html).toMatch(/data-testid="hf-mac-hero"[\s\S]*data-testid="handsfree-mark"/);
     // The card above names the address: no second address card while not pairing.
     expect(html).not.toContain('data-testid="hf-mac-address-card"');
     // The Telefon card comes first.
@@ -76,6 +80,7 @@ describe('the Telefon card (criterion 12)', () => {
     expect(html).toContain('data-phase="starting"');
     expect(html).toContain('handsfree.mac.phoneRowStarting');
     expect(html).not.toContain('data-testid="hf-mac-phone-why"');
+    expect(html).toContain('data-testid="hf-mac-phone-line"');
   });
 
   it('bağlanamıyor + why while it retries; no reason says it keeps trying', () => {
@@ -85,6 +90,8 @@ describe('the Telefon card (criterion 12)', () => {
     expect(html).toContain('data-testid="hf-mac-phone-why">handsfree.mac.phoneRowReason.edge_unreachable<');
     // The permanent address is still named while it retries.
     expect(html).toContain(`data-testid="hf-mac-phone-host">${HOST}<`);
+    // The "always connects" line only while it holds (end review r1 Minor).
+    expect(html).not.toContain('data-testid="hf-mac-phone-line"');
     const bare = render({ phone: { phase: 'retrying', url: null, mode: null, reason: null } });
     expect(bare).toContain('data-testid="hf-mac-phone-why">handsfree.mac.phoneRowTrying<');
   });
@@ -139,7 +146,8 @@ describe('pairing is one owner act; the administrator prompt comes with "Şimdi 
 
   it('"Vazgeç" closes the pairing window on the server (its QR dies), never stops hands-free', () => {
     const cancel = PANEL.slice(PANEL.indexOf('const cancelPair = async () => {'), PANEL.indexOf('const openNow'));
-    expect(cancel).toContain("call('pair', 'post', 'pair/cancel', {}, true)");
+    // Superseded row (end review r1 nit): its own busy key.
+    expect(cancel).toContain("call('cancelPair', 'post', 'pair/cancel', {}, true)");
     expect(cancel).not.toMatch(/'stop'/);
   });
 

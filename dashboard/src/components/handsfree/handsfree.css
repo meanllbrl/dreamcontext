@@ -179,7 +179,7 @@
 .hf-mac-adv-row { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) 0; }
 .hf-mac-adv-row + .hf-mac-adv-row, .hf-mac-bag-note + .hf-mac-adv-row { border-top: 1px solid var(--color-border); }
 .hf-mac-row.hf-mac-adv-row, .hf-mac-bag.hf-mac-adv-row { flex-direction: row; align-items: center; }
-.hf-mac .hf-card--hero.hf-mac-state { flex-direction: column; gap: var(--space-2); }
+.hf-mac-state-title { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .hf-mac-state .hf-card-row { margin-bottom: 0; }
 .hf-mac-state .hf-lead { margin: 0; }
 .hf-mac-risk { margin: 0; font-size: var(--font-size-xs); color: var(--color-warning-ink, var(--color-text-secondary)); }

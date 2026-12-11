@@ -166,6 +166,9 @@ export interface MacPhoneLinkStatus {
   url: string | null;
   mode: MacTunnelMode | null;
   reason: MacAddressReason | null;
+  /** The owner's "Telefon ekle" window is open (D10): its QR can be shown and used. The panel's
+   *  wait for the permanent address ends when this goes false. */
+  pairing: boolean;
 }
 
 /** One signed-in phone as the sheet lists it (never the session id). */

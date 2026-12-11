@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { CopyButton, fill } from './HandsfreeParts';
 import { macAction, macDevices, readMacStatusFresh, refreshMacStatus, useMacStatus, type MacOutcome } from './macStore';
-import { MAC_BAG_MODE_DEFAULT, isHotState, type MacDevice, type MacPairAnswer } from './macContract';
+import { MAC_BAG_MODE_DEFAULT, isHotState, type MacDevice, type MacPairAnswer, type MacPhoneLinkStatus } from './macContract';
+
+/** The owner's "Telefon ekle" window is open. An older server has no `pairing`: there the link
+ *  going off was the window's end. */
+function pairingWindowOpen(p: MacPhoneLinkStatus | undefined): boolean {
+  return p?.pairing ?? (p?.phase ?? 'off') !== 'off';
+}
 import { STUCK_LINES, isStuckReason, waitsForPermanent } from './macAddressWait';
 import { Toggle } from '../settings/SettingRow';
 import { HandsfreeMark } from '../brand/HandsfreeMark';
@@ -67,17 +73,19 @@ export function MacPanel() {
   }, [deviceCount, qr]);
   useEffect(() => () => { if (qrTimer.current) clearTimeout(qrTimer.current); }, []);
   // The permanent address came back (the link's own retry): the waiting pairing shows its QR there.
-  // The link going down meanwhile (the pairing window closed) drops the wait and says so (never a
-  // card that just vanishes). The store may still hold a read from before this tap's pairing (its
-  // refresh after an action is not awaited, and it polls every 30 s while off), so "ended" is
-  // decided only on a FRESH read taken now, never on the store's last one.
+  // The pairing window closing meanwhile (its 10 minutes) drops the wait and says so (never a card
+  // that just vanishes); a paired phone keeps the link up, so the window, not the link, decides.
+  // The store may still hold a read from before this tap's pairing (its refresh after an action is
+  // not awaited, and it polls every 30 s while off), so "ended" is decided only on a FRESH read
+  // taken now, never on the store's last one.
   const linkPhase = status?.phone?.phase ?? 'off';
   const linkMode = status?.phone?.mode ?? null;
+  const windowOpen = pairingWindowOpen(status?.phone);
   const waitRef = useRef(false);
   waitRef.current = waitPermanent;
   useEffect(() => {
     if (!waitPermanent) return;
-    if (linkPhase !== 'off') {
+    if (windowOpen) {
       if (linkPhase === 'up' && linkMode === 'lease') void showQrRef.current?.();
       return;
     }
@@ -88,14 +96,14 @@ export function MacPanel() {
       void readMacStatusFresh().then((fresh) => {
         if (!live || !waitRef.current) return;
         if (!fresh) { retry = setTimeout(decide, 3_000); return; }
-        if ((fresh.phone?.phase ?? 'off') !== 'off') return;
+        if (pairingWindowOpen(fresh.phone)) return;
         setWaitPermanent(false);
         setNotice(t('handsfree.mac.waitEnded'));
       });
     };
     decide();
     return () => { live = false; if (retry) clearTimeout(retry); };
-  }, [waitPermanent, linkPhase, linkMode, t]);
+  }, [waitPermanent, windowOpen, linkPhase, linkMode, t]);
 
   if (!status) return <section className="hf-sheet-body hf-mac" data-testid="hf-mac-panel" data-phase="off" />;
 
@@ -150,11 +158,14 @@ export function MacPanel() {
     await showQr(shown, r.value.url);
   };
 
-  /** The pairing QR on the address the link is on now (`minted`: the one `/pair` just made). */
+  /** The pairing QR on the address the link is on now (`minted`: the one `/pair` just made).
+   *  With none minted (the permanent address came back, or the owner chose the temporary one) it
+   *  pairs again: a fresh window and a fresh owner QR, so it never outlives the window (`/qr`
+   *  would answer mac_not_on once the 10 minutes are over). */
   const showQr = async (shown: string | null = null, minted: string | null = null) => {
     setBusy('pair');
     const fail = (msg: string) => { setError(fill(t('handsfree.mac.error'), { msg })); setBusy(null); };
-    const q: MacOutcome<{ url: string }> = minted ? { ok: true, value: { url: minted } } : await macAction<{ url: string }>('post', 'qr', {}, { owner: true });
+    const q: MacOutcome<{ url: string }> = minted ? { ok: true, value: { url: minted } } : await macAction<MacPairAnswer>('post', 'pair', {}, { owner: true });
     if (shown) setPassphrase(shown);
     // A failed QR keeps the wait card (and "Vazgeç") with the error under it.
     if (!q.ok) { fail(q.message); return; }
@@ -175,7 +186,7 @@ export function MacPanel() {
   const cancelPair = async () => {
     setQr(null);
     setWaitPermanent(false);
-    await call('pair', 'post', 'pair/cancel', {}, true);
+    await call('cancelPair', 'post', 'pair/cancel', {}, true);
   };
   /** "Şimdi aç": the first one installs the sleep permission (its one administrator prompt, the
    *  only step that needs it); pairing never asks for it. */
@@ -291,11 +302,14 @@ export function MacPanel() {
             </div>
             {phoneHost && <code className="hf-mono hf-url" data-testid="hf-mac-phone-host">{phoneHost}</code>}
             {phoneWhy && <p className="hf-quiet" data-testid="hf-mac-phone-why">{phoneWhy}</p>}
-            <p className="hf-quiet">{t('handsfree.mac.phoneRowLine')}</p>
+            {(link.phase === 'up' || link.phase === 'starting') && <p className="hf-quiet" data-testid="hf-mac-phone-line">{t('handsfree.mac.phoneRowLine')}</p>}
           </div>
-          <div className="hf-card hf-card--hero hf-mac-state" data-testid="hf-mac-hero">
+          <div className="hf-card hf-mac-state" data-testid="hf-mac-hero">
             <div className="hf-card-row">
-              <HandsfreeMark height={28} title={t('handsfree.mac.hfTitle')} />
+              <span className="hf-mac-state-title">
+                <HandsfreeMark height={14} />
+                <p className="hf-hero-title" data-testid="hf-mac-hf-title">{t('handsfree.mac.hfTitle')}</p>
+              </span>
               {badge}
             </div>
             {stateLine && <p className="hf-lead" data-testid="hf-mac-state-line">{stateLine}</p>}

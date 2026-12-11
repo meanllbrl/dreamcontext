@@ -114,7 +114,8 @@ export interface MacStatus {
   bagMode: boolean;
 }
 
-export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null }
+/** `pairing`: the owner's "Telefon ekle" window is open; absent from an older server. */
+export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null; pairing?: boolean }
 
 /** POST /api/handsfree/mac/pair (D10): the status, the owner-minted QR URL, the passphrase when
  *  this tap minted one (shown once), and whether the permanent address could not be had now. */

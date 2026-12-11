@@ -70,6 +70,18 @@ describe('G6: a session device exists only during a run (criterion 16)', () => {
     expect(await auth.attemptLogin(PASS, 'client-1', 'iPhone')).toMatchObject({ ok: true });
   });
 
+  // End review r1 security Minor (session-device-outlives-run): the run ending during the scrypt
+  // wait leaves no session device behind.
+  it('a run that ends during the scrypt verify: 403 mac_not_on and no device is made', async () => {
+    auth.store.setPassphrase(verifier, { ownerMinted: false });
+    runHeld = true;
+    verify.mockImplementationOnce(async (p: string) => { runHeld = false; return p === PASS; });
+    const r = await auth.attemptLogin(PASS, 'client-1', 'iPhone');
+    expect(r).toMatchObject({ ok: false, status: 403, error: 'mac_not_on' });
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(auth.store.listDevices()).toHaveLength(0);
+  });
+
   it('the owner\'s own passphrase pairs a kept device with no run', async () => {
     auth.store.setPassphrase(verifier, { ownerMinted: true });
     const r = await auth.attemptLogin(PASS, 'client-1', 'iPhone');
