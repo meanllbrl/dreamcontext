@@ -193,7 +193,9 @@ try {
     return ws;
   };
   // The window holds the Super's chat (its pin) and the owner's own chat; the child works.
-  await open(`mode=super&sessionId=${SUPER}`, PHASE === 'working' ? 'SLOW: uyku' : null);
+  // Every phase but the divider talks to the Super once, so its process reports the session it
+  // runs (the handoff's split); the divider keeps his last words where the transcript has them.
+  await open(`mode=super&sessionId=${SUPER}`, PHASE === 'working' ? 'SLOW: uyku' : PHASE === 'divider' ? null : '[super fresh] scene start');
   await open(`sessionId=${CHILD}`, 'SLOW: başla');
   await open(`sessionId=${OWNER_LIVE}`, 'devam');
   await until(() => spawns().length >= 2, 15000);
