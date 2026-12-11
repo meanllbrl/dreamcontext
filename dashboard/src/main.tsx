@@ -16,6 +16,7 @@ import { sweepExpired as sweepExpiredChecklists } from './lib/checklistStore';
 import { checkEmbedFrame, isFramedByForeignParent } from './lib/frameGuard';
 import { hydratePhoneKeep } from './lib/phoneKeep';
 import { installHapticDelegate } from './lib/haptics';
+import { installNoFocusZoom } from './lib/noFocusZoom';
 
 // A link is the one thing on the page that can destroy the app: the desktop shell has
 // no back button, so following a URL in-place leaves nothing to return with. Install
@@ -23,6 +24,8 @@ import { installHapticDelegate } from './lib/haptics';
 installExternalLinkHandler();
 // The phone's haptics (lib/haptics.ts): one listener gives every shared control its tick.
 installHapticDelegate();
+// iOS only, only while Excalidraw's text box has focus: no focus zoom there either.
+installNoFocusZoom();
 
 // THE JANITOR. Both TTL sweeps run here, once per boot, because `localStorage` is one
 // ~5MB quota shared by every project this origin has ever opened — and neither store has a

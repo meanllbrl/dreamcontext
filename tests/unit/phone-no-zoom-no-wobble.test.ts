@@ -34,9 +34,14 @@ describe('double-tap zoom is off, pinch is kept', () => {
 });
 
 describe('no automatic focus zoom: fields are 16px on a touch phone', () => {
-  const re = /@media \(hover: none\) and \(pointer: coarse\) and \(max-width: 960px\)\s*\{[^}]*textarea:not\(\.excalidraw-wysiwyg\),\s*\[contenteditable="true"\],\s*select\s*\{\s*font-size:\s*16px\s*!important/s;
-  it.each(['dashboard/src/styles/phoneGlass.css', 'src/lib/apps/sdk/kit.css'])('%s', (file) => {
-    expect(read(file)).toMatch(re);
+  const re = (extra: string) => new RegExp(`@media \\(hover: none\\) and \\(pointer: coarse\\) and \\(max-width: 960px\\)\\s*\\{[^}]*textarea:not\\(\\.excalidraw-wysiwyg\\),\\s*\\[contenteditable="true"\\]${extra}[^}]*select\\s*\\{\\s*font-size:\\s*16px\\s*!important`, "s");
+  it('phoneGlass.css: also the composer mirror, and the two bigger titles keep their own size', () => {
+    const css = read('dashboard/src/styles/phoneGlass.css');
+    expect(css).toMatch(re(':not\\(\\.detail-title\\),\\s*\\.chat-cmp-hl,\\s*'));
+    expect(css).toContain(':not(.odp-title-input)');
+  });
+  it('kit.css: the App base', () => {
+    expect(read('src/lib/apps/sdk/kit.css')).toMatch(re(',\\s*'));
   });
   it('the viewport meta still lets the owner pinch', () => {
     expect(read('dashboard/index.html')).not.toMatch(/maximum-scale|user-scalable\s*=\s*no/);
