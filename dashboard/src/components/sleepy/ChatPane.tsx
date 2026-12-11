@@ -705,6 +705,28 @@ interface PdfState { path: string; label?: string }
 
 // ─── Top level ──────────────────────────────────────────────────────────────────────
 
+/** His sent message rises out of the composer into place (owner 2026-12-11, "mesaj gidiş animasyonu
+ *  berbat": it used to appear in one frame with the list snapped under it). Only the row's CHILDREN
+ *  move, by transform: the row's own box, which every follow and hold measures, never does. */
+function riseFromComposer(scroller: HTMLElement | null, itemId: string): void {
+  const row = scroller?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
+  if (!row || typeof row.animate !== 'function') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const parts = Array.from(row.children).filter((p): p is HTMLElement => p instanceof HTMLElement);
+  const from = { transform: 'translateY(28px) scale(0.94)', transformOrigin: 'bottom right', opacity: '0.35' };
+  // Drawn at the start pose from this commit on, and moved from the first frame that is painted:
+  // a send's own work (the Working state, the header) can hold the first paint back, and a motion
+  // started here would be spent before anyone saw it.
+  for (const p of parts) Object.assign(p.style, from);
+  requestAnimationFrame(() => {
+    for (const p of parts) {
+      p.style.transform = ''; p.style.transformOrigin = ''; p.style.opacity = '';
+      p.animate([{ ...from, opacity: 0.35 }, { transform: 'none', transformOrigin: 'bottom right', opacity: 1 }],
+        { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+    }
+  });
+}
+
 /** Blur the composer's or the find bar's field when it holds the focus and the tap was elsewhere. */
 function blurTextField(target: Element): void {
   const held = document.activeElement;
@@ -3363,6 +3385,7 @@ export function ChatPane({
     // Every chat, as Claude Desktop does (owner 2026-11-15): his send goes to the end and the
     // follow stops with the new answer's start in view; the rest waits behind ↓.
     placeAtBottom(lastUserItemId);
+    riseFromComposer(scrollRef.current, lastUserItemId);
   }, [lastUserItemId, superView, setStick, scrollToBottom, placeAtBottom]);
 
   // The filter's motion (owner 2026-11-17, "küt diye değil"): the shown entries fade up into place
