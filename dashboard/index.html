@@ -9,7 +9,13 @@
     <meta name="description" content="dreamcontext is the persistent brain for your AI agents. Ask Sleepy anything about your project — grounded, local, no tokens." />
     <link rel="icon" type="image/png" href="/logo.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#ffffff" />
+    <!-- The first paint already knows the scheme (owner 2026-12-12: a light keyboard on a dark
+         phone, a black strip under the clock): `color-scheme` is what WebKit reads for the
+         keyboard's look and the canvas, `theme-color` per scheme for the status bar. Both are
+         then pinned to the app's own resolved theme by ThemeContext (`applyTheme`). -->
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#14171f" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="dreamcontext" />
@@ -39,10 +45,14 @@
 
     <!-- The phone app's opening animation (the Mac app's own clip, /splash/splash*.mp4). It exists
          ONLY on a cold start of the home-screen app on the phone surface: standalone display, the
-         surface marker the phone listener injects, and no `dc-splash` mark in sessionStorage (iOS
-         keeps it while the app is merely in the background, so a return from background shows
-         nothing). It ends the moment the first screen is drawn (main.tsx -> __dcSplashDone), with
-         a fail-open timer; it never holds the app back. Backdrop = SPLASH_BACKDROP in
+         surface marker the phone listener injects, and a fresh navigation with no referrer (a
+         reload, a back/forward return or a link inside the app shows nothing; a return from
+         background is no load at all). Owner 2026-12-12 "açılış animasyonu kesinlikle gelmedi":
+         it used to end two frames after the first render (~250 ms, the clip never got to play)
+         and hung on a sessionStorage mark iOS keeps across a home-screen app's relaunch. Now it
+         plays the clip to its end once the first screen is drawn (main.tsx -> __dcSplashDone);
+         a clip that has not started within 1.5 s (a slow tunnel) is not waited for, and
+         4.5 s is the fail-open cap. Backdrop = SPLASH_BACKDROP in
          src/lib/handsfree/mac/splash-images.ts, the same field the launch images are drawn on. -->
     <style>
       #dc-splash{position:fixed;inset:0;z-index:2147483647;display:none;overflow:hidden;opacity:1;transition:opacity 220ms ease-out;background:radial-gradient(ellipse 105vw 66.9vw at 50% 50%, #1b1530 0%, #110e1c 52%, #09080f 100%)}
@@ -57,17 +67,23 @@
       var d=document.documentElement;
       var phone=document.querySelector('meta[name="dreamcontext-surface"][content="mac"]');
       var standalone=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
-      if(!phone||!standalone||sessionStorage.getItem('dc-splash'))return;
-      sessionStorage.setItem('dc-splash','1');
+      var nav=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];
+      var fresh=(!nav||nav.type==='navigate')&&!document.referrer;
+      if(!phone||!standalone||!fresh)return;
       d.classList.add('dc-splash-on');
-      window.__dcSplashDone=function(){
+      var ready=false,clip=false,gone=false;
+      var close=function(){
+        if(gone)return;gone=true;
         var el=document.getElementById('dc-splash');
-        window.__dcSplashDone=function(){};
         if(!el)return;
         el.classList.add('out');
         setTimeout(function(){d.classList.remove('dc-splash-on');el.remove()},260);
       };
-      setTimeout(function(){window.__dcSplashDone()},6000);
+      var tryClose=function(){if(ready&&clip)close()};
+      /* The clip (or the reduced-motion still) says it is done: ended, failed, or never started. */
+      window.__dcSplashClip=function(){clip=true;tryClose()};
+      window.__dcSplashDone=function(){ready=true;tryClose()};
+      setTimeout(close,4500);
     }catch(e){}})();</script>
   </head>
   <body>
@@ -77,14 +93,19 @@
       var light=matchMedia('(prefers-color-scheme: light)').matches,sfx=light?'-light':'';
       var stage=document.getElementById('dc-splash-stage');
       if(matchMedia('(prefers-reduced-motion: reduce)').matches){
-        var im=new Image();im.alt='';im.src='/splash/splash-still'+sfx+'.jpg';stage.appendChild(im);return;
+        var im=new Image();im.alt='';im.src='/splash/splash-still'+sfx+'.jpg';stage.appendChild(im);
+        setTimeout(window.__dcSplashClip,700);return;
       }
+      var done=function(){window.__dcSplashClip()};
       var v=document.createElement('video');
       v.muted=true;v.defaultMuted=true;v.playsInline=true;v.autoplay=true;v.preload='auto';
       v.setAttribute('muted','');v.setAttribute('playsinline','');
+      v.addEventListener('ended',done);v.addEventListener('error',done);
       v.src='/splash/splash'+sfx+'.mp4';
       stage.appendChild(v);
-      var p=v.play();if(p&&p.catch)p.catch(function(){});
+      var p=v.play();if(p&&p.catch)p.catch(done);
+      /* Not playing within 1.5 s (a slow tunnel, a refused autoplay): the app goes on. */
+      setTimeout(function(){if(!(v.currentTime>0))done()},1500);
     }catch(e){}})();</script>
     <div id="root"></div>
     <script>try{var z=localStorage.getItem('dreamcontext-zoom');if(z)document.documentElement.style.setProperty('--zoom',z)}catch(e){}</script>

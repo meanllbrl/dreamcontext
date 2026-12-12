@@ -697,7 +697,7 @@ try {
   await phone.waitForTimeout(2500);
   await dismiss(phone);
   // Signed in again = a NEW device id, and revoke-all dropped the old subscription: the app's start
-  // hands the browser's subscription to the Mac again (PushOptIn resyncPush), and pushes come back.
+  // hands the browser's subscription to the Mac again (PushOptIn ensurePush), and pushes come back.
   const ck2 = (await phoneCtx.cookies()).filter((c) => url.includes(c.domain.replace(/^\./, ''))).map((c) => `${c.name}=${c.value}`).join('; ');
   const reput = await treq('PUT', `${url}/api/handsfree/push/subscription`, { ...ph(), cookie: ck2 }, JSON.stringify(sub));
   report.check('after signing in again the phone hands its subscription back (PUT 200)', reput.status === 200, `${reput.status} ${reput.body}`);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PushSubscriptionLike } from './push.js';
@@ -53,6 +54,13 @@ function keysRefusal(keys: Record<string, unknown>): string | null {
   if (!B64U_RE.test(p256dh) || Buffer.from(p256dh, 'base64url').length !== 65) return 'keys.p256dh is not a P-256 public key.';
   if (!B64U_RE.test(auth) || Buffer.from(auth, 'base64url').length !== 16) return 'keys.auth is not 16 bytes.';
   return null;
+}
+
+/** A short, one-way tag of an endpoint (the first 16 hex of its sha256): lets the phone check that
+ *  the Mac holds ITS current subscription without the endpoint, a bearer capability, ever leaving
+ *  the Mac again. The phone computes the same tag over its own endpoint. */
+export function endpointTag(endpoint: string): string {
+  return createHash('sha256').update(endpoint, 'utf8').digest('hex').slice(0, 16);
 }
 
 export class PushStore {

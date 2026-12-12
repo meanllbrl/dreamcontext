@@ -85,6 +85,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/handsfree/logout': agnostic('the phone signs itself out (only its own device)'),
   'GET /api/handsfree/phone': agnostic('the phone\'s Mac chip (battery, sleep allowed, heat state, Bag mode and when the run started); side-effect free'),
   'GET /api/handsfree/push/key': agnostic('the VAPID public key the phone subscribes with; side-effect free'),
+  'GET /api/handsfree/push/subscription': agnostic('does the Mac hold this phone\'s own push subscription (device id from its cookie): yes/no, the VAPID public key and the endpoint\'s one-way tag, never the endpoint; side-effect free'),
   'PUT /api/handsfree/push/subscription': agnostic('the phone stores its own push subscription (device id from its cookie, never the body)'),
   'DELETE /api/handsfree/push/subscription': agnostic('the phone removes its own push subscription'),
   'POST /api/handsfree/phone/away': agnostic('the phone says its app was hidden (its own device only): its waiting in-app notices go out as iOS notifications'),
