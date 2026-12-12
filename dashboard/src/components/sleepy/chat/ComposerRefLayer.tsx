@@ -8,7 +8,8 @@ import { useDismissOnOutside } from '../../../lib/useDismissOnOutside';
 import { formatFileSize } from '../../../lib/phoneAttach';
 import { cardGlyph } from '../../../lib/cardMention';
 import { boardGroupItems, boardRefOf, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refTokenId } from './composerRefs';
-import type { Attachment } from './composerScratch';
+import { MAX_CHIP_NOTE, isRowChip, type Attachment } from './composerScratch';
+import { clockOf } from '../../../lib/voice/liveTake';
 import { rectOf, usePicturePeek } from './PicturePeek';
 
 /**
@@ -84,7 +85,20 @@ export function chipIcon(att: Pick<Attachment, 'kind' | 'cardKind'>): string {
  * textarea paints them); a sent bubble draws it with `sent` (the words visible, a click opens
  * the picture). `lead` is the glyph's text (the thumbnail's room), `rest` everything after it.
  */
-export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek }: {
+/** What a chip on the attachments row is (owner 2026-12-12, "Çipler üstte"): the same atom, drawn
+ *  as a pill above his words instead of a token inside them. */
+export interface RowChipLook {
+  kind: 'image' | 'video' | 'voice' | 'file' | 'folder';
+  /** "Fotoğraf", a length ("0:12"), a note's first words, a file's short name. */
+  label: string;
+  /** Its ✕ (the composer only): takes the chip off the row. */
+  onRemove?: () => void;
+  removeLabel?: string;
+}
+
+export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek, row }: {
+  /** Drawn on the attachments row (a pill with its thumbnail, label and ✕), not in the text. */
+  row?: RowChipLook;
   img?: string;
   /** No thumbnail (a file, a folder, an element with no picture): its kind's icon in the room. */
   icon?: string;
@@ -110,6 +124,47 @@ export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId,
   const card = usePicturePeek();
   const canPeek = !!(sent && peek && shownImg);
   const peekNow = (e: { currentTarget: Element }) => { if (canPeek) card.show(shownImg!, shownImg!, rectOf(e.currentTarget)); };
+  if (row) {
+    // The row's pill (plan composer-ek-ses, decision 7): a 24 px round thumbnail (a video's first
+    // frame with ▶, a voice note's play disc), a short label, the ✕. One look in the box and in
+    // the sent bubble (`is-sent`, no ✕).
+    const media = row.kind === 'video' || row.kind === 'voice';
+    return (
+      <span
+        className={`chat-chip is-${row.kind}${sent ? ' is-sent' : ''}${flash ? ' is-flash' : ''}`}
+        data-ref-id={refId}
+        data-state={state}
+        data-kind={row.kind}
+        data-testid={testId ?? (sent ? 'chat-msg-chip' : 'chat-row-chip')}
+      >
+        <button
+          type="button"
+          className="chat-chip-main"
+          title={canPeek ? undefined : title}
+          aria-label={title ?? row.label}
+          onClick={() => { card.hide(); onOpen?.(); }}
+          {...(canPeek ? { onMouseEnter: peekNow, onFocus: peekNow, onMouseLeave: card.hide, onBlur: card.hide } : {})}
+        >
+          <span className="chat-chip-thumb" data-icon={row.kind === 'voice' ? undefined : shownIcon ?? (row.kind === 'video' ? '🎞' : undefined)}>
+            {shownImg && row.kind !== 'voice' && <img className="chat-chip-thumb-img" src={shownImg} alt="" draggable={false} onError={() => setBroken(shownImg)} />}
+            {media && <span className="chat-chip-play" aria-hidden />}
+          </span>
+          {row.kind === 'voice' && (
+            <span className="chat-chip-wave" aria-hidden>
+              {[5, 9, 13, 7, 11, 15, 8, 12, 6].map((h, i) => <i key={i} style={{ height: h }} />)}
+            </span>
+          )}
+          <span className="chat-chip-label">{row.label}</span>
+        </button>
+        {row.onRemove && (
+          <button type="button" className="chat-chip-x" aria-label={row.removeLabel ?? row.label} data-testid="chat-row-chip-remove" onClick={row.onRemove}>
+            <span aria-hidden>×</span>
+          </button>
+        )}
+        {card.node}
+      </span>
+    );
+  }
   return (
     <mark
       className={`chat-cmp-hl-ref chat-cmp-hl-img${flash ? ' is-flash' : ''}${sent ? ' is-sent' : ''}`}
@@ -163,7 +218,7 @@ function refDetail(att: Attachment): { from: 'agenda' | 'super' | 'owner' | 'age
 
 /** Where an inline attachment's popover says it came from. */
 const MEDIA_SOURCE_KEY: Partial<Record<Attachment['kind'], string>> = {
-  image: 'chat.photo.chip', file: 'chat.chip.file', folder: 'chat.chip.folder', element: 'chat.chip.element', ref: 'chat.chip.ref', card: 'chat.chip.card',
+  image: 'chat.photo.chip', video: 'chat.chip.video', voice: 'chat.chip.voice', file: 'chat.chip.file', folder: 'chat.chip.folder', element: 'chat.chip.element', ref: 'chat.chip.ref', card: 'chat.chip.card',
 };
 
 /**
@@ -173,8 +228,14 @@ const MEDIA_SOURCE_KEY: Partial<Record<Attachment['kind'], string>> = {
  * Esc closes it from here and from the textarea (the composer's own keydown, which stops the
  * surface's Esc from collapsing the overlay in the same keystroke).
  */
-export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBoard, onClose, toolName }: {
+export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBoard, onClose, toolName, onNote, onRetry, media }: {
   att: Attachment;
+  /** A picture, video or voice chip on the row: its own one-line note (owner 2026-12-12, "Not ekle"). */
+  onNote?: (note: string) => void;
+  /** A voice chip whose words did not come: write the take out again. */
+  onRetry?: () => void;
+  /** What a video or voice chip plays (an object URL of its bytes, or the Mac's file). */
+  media?: string;
   /** The chat's tool, when it is not the default one: a quoted reply names it ("Gemini mesajı"). */
   toolName?: string;
   slot: number;
@@ -190,7 +251,8 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBo
   const ref = useRef<HTMLDivElement | null>(null);
   useDismissOnOutside(true, onClose, [ref]);
   const d = refDetail(att);
-  const picture = isMediaRef(att);
+  const picture = isMediaRef(att) || isRowChip(att);
+  const [note, setNote] = useState(att.comment ?? '');
   const boardRef = boardRefOf(att);
   const source = boardRef ? `${t('chat.chip.board')} · ${boardRef.board}` : picture ? t(MEDIA_SOURCE_KEY[att.kind] ?? 'chat.photo.chip')
     : d.from === 'agent' ? (toolName ? t('chat.ref.fromTool').replace('{tool}', toolName) : t('chat.ref.fromClaude')) : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
@@ -210,14 +272,40 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBo
         {picture && !att.url && <span className="chat-cmp-ref-pop-glyph" aria-hidden>{chipIcon(att)}</span>}
         {source}
       </div>
-      {picture && att.url && <img className="chat-cmp-ref-pop-img" src={att.url} alt={att.name} data-testid="chat-cmp-ref-pop-img" />}
+      {picture && att.url && att.kind === 'image' && <img className="chat-cmp-ref-pop-img" src={att.url} alt={att.name} data-testid="chat-cmp-ref-pop-img" />}
+      {att.kind === 'video' && media && <video className="chat-cmp-ref-pop-img" src={media} poster={att.url} controls playsInline preload="metadata" data-testid="chat-cmp-ref-pop-video" />}
+      {att.kind === 'voice' && media && <audio className="chat-cmp-ref-pop-audio" src={media} controls preload="metadata" data-testid="chat-cmp-ref-pop-audio" />}
       <div className="chat-cmp-ref-pop-text">
-        {picture ? (att.kind === 'file' || att.kind === 'folder' ? att.path ?? att.name : att.name) : d.text}
+        {att.kind === 'voice'
+          ? (att.voice?.state === 'done' ? att.voice.words
+            : att.voice?.state === 'transcribing' ? t('voice.note.transcribing')
+              : att.voice?.state === 'lost' ? t('chat.chip.voiceLost')
+                : `${t('chat.chip.voiceFailed')}${att.voice?.detail ? ` · ${att.voice.detail}` : ''}`)
+          : picture ? (att.kind === 'file' || att.kind === 'folder' ? att.path ?? att.name : att.name) : d.text}
+        {att.kind === 'voice' && att.voice && <span className="chat-cmp-attachment-size">{clockOf(att.voice.ms)}</span>}
         {att.kind === 'file' && att.size !== undefined && <span className="chat-cmp-attachment-size" data-testid="phone-file-size">{formatFileSize(att.size)}</span>}
         {picture && att.uploading && <span className="chat-cmp-attachment-note">{t('chat.photo.attaching')}</span>}
         {picture && att.failed && <span className="chat-cmp-attachment-note">{att.note ?? t(att.kind === 'element' ? 'chat.chip.elementNoPicture' : 'chat.photo.notAttached')}</span>}
       </div>
+      {onNote && (att.kind === 'image' || att.kind === 'video' || att.kind === 'voice') && (
+        <input
+          className="chat-cmp-ref-pop-note"
+          type="text"
+          value={note}
+          maxLength={MAX_CHIP_NOTE}
+          placeholder={t('chat.chip.addNote')}
+          aria-label={t('chat.chip.noteLabel')}
+          data-testid="chat-cmp-ref-note"
+          onChange={(e) => { setNote(e.target.value); onNote(e.target.value); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onClose(); } }}
+        />
+      )}
       <div className="chat-cmp-ref-pop-actions">
+        {onRetry && (
+          <button type="button" className="chat-cmp-ref-pop-btn" data-testid="chat-cmp-ref-retry" onClick={() => { onRetry(); onClose(); }}>
+            {t('chat.chip.voiceRetry')}
+          </button>
+        )}
         {boardRef && onOpenBoard && (
           <button type="button" className="chat-cmp-ref-pop-btn" data-testid="chat-cmp-ref-board" onClick={() => { onClose(); onOpenBoard(boardRef.board, boardRef.ids); }}>
             {t('chat.chip.openBoard')}

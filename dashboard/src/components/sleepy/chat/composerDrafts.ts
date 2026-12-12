@@ -42,8 +42,8 @@
  * keeps the LAST version that fit rather than a truncated one: an earlier whole draft is honest,
  * a cut one is not.
  */
-import { nextAttachmentId, wasSent, type Attachment } from './composerScratch';
-import { isTokenRef, parseRefTokens, refToken, refTokenId } from './composerRefs';
+import { MAX_CHIP_NOTE, isAttachedKind, nextAttachmentId, wasSent, type Attachment } from './composerScratch';
+import { GLYPH_IMAGE, isTokenRef, parseRefTokens, refToken, refTokenId, stripTokens } from './composerRefs';
 import { registerUnsentSource } from '../../../lib/unsentText';
 
 /** A chip as a draft keeps it: what a send needs, never an object URL or a data-URL picture. */
@@ -63,6 +63,12 @@ export interface DraftChip {
   url?: string;
   /** A picture or file that never reached disk: it comes back as a not-attached chip. */
   failed?: true;
+  /** A picture, video or voice chip's own note (owner 2026-12-12, `Attachment.comment`). */
+  comment?: string;
+  /** A video's length. */
+  ms?: number;
+  /** A voice chip's take: its length, and its ref and words once the Mac wrote them out. */
+  voice?: { ms: number; ref?: string; words?: string };
 }
 
 export interface SavedDraft {
@@ -135,7 +141,8 @@ export function subscribeAnyDrafts(fn: () => void): () => void {
 
 /** The chips a draft keeps: what a send would carry. */
 export function keptChips(attachments: readonly Attachment[]): DraftChip[] {
-  return attachments.filter((a) => wasSent(a) || unattached(a)).map((a) => ({
+  // A voice chip is kept whatever its state: one that could not be kept still says so after a restart.
+  return attachments.filter((a) => wasSent(a) || unattached(a) || a.kind === 'voice').map((a) => ({
     kind: a.kind,
     name: a.name,
     ...(a.path ? { path: a.path } : {}),
@@ -147,12 +154,21 @@ export function keptChips(attachments: readonly Attachment[]): DraftChip[] {
     ...(a.kind === 'card' && a.url ? { url: a.url } : {}),
     ...(isTokenRef(a) ? { tid: refTokenId(a) } : {}),
     ...(unattached(a) ? { failed: true as const } : {}),
+    ...(a.comment && (a.kind === 'image' || a.kind === 'video' || a.kind === 'voice') ? { comment: a.comment.slice(0, MAX_CHIP_NOTE) } : {}),
+    ...(a.kind === 'video' && typeof a.ms === 'number' ? { ms: a.ms } : {}),
+    // A voice chip keeps its take by ref with its words; one whose words had not come yet is kept
+    // as its length alone and comes back saying it could not be kept (never silently gone).
+    ...(a.kind === 'voice' && a.voice ? { voice: {
+      ms: a.voice.ms,
+      ...(a.voice.state === 'done' && a.voice.ref ? { ref: a.voice.ref } : {}),
+      ...(a.voice.state === 'done' && a.voice.words ? { words: a.voice.words } : {}),
+    } } : {}),
   }));
 }
 
-/** A picture or file chip with no path: its bytes are still on their way or were refused. */
+/** A picture, video or file chip with no path: its bytes are still on their way or were refused. */
 function unattached(a: Pick<Attachment, 'kind' | 'path'>): boolean {
-  return (a.kind === 'image' || a.kind === 'file') && !a.path;
+  return (a.kind === 'image' || a.kind === 'video' || a.kind === 'file') && !a.path;
 }
 
 /**
@@ -164,15 +180,42 @@ function unattached(a: Pick<Attachment, 'kind' | 'path'>): boolean {
 export function restoreDraftBody(d: SavedDraft): { text: string; attachments: Attachment[] } {
   const attachments: Attachment[] = [];
   const byTid = new Map<string, Attachment>();
-  for (const { tid, ...c } of d.chips) {
-    const att: Attachment = { id: nextAttachmentId(), ...c };
+  for (const { tid, voice, ...c } of d.chips) {
+    const att: Attachment = { id: nextAttachmentId(), ...c, ...(c.kind === 'voice' ? { voice: restoredVoice(voice) } : {}) };
     attachments.push(att);
     if (tid) byTid.set(tid, att);
   }
+  // A draft written before the row (owner 2026-12-12, decision 9): each photo, file and folder
+  // whose token stood in the text becomes a chip on the row, and the words he wrote after a
+  // picture's token (up to the next chip) become that picture's note. Nothing is dropped.
   let text = d.text;
-  const spans = parseRefTokens(text).filter((t) => byTid.has(t.id)).reverse();
-  for (const t of spans) text = text.slice(0, t.start) + refToken(byTid.get(t.id)!) + text.slice(t.end);
+  const spans = parseRefTokens(text).filter((t) => byTid.has(t.id));
+  for (let i = spans.length - 1; i >= 0; i--) {
+    const t = spans[i];
+    const att = byTid.get(t.id)!;
+    if (!isAttachedKind(att.kind)) { text = text.slice(0, t.start) + refToken(att) + text.slice(t.end); continue; }
+    delete att.inline;
+    delete att.chip;
+    let end = t.end;
+    if (att.kind === 'image' && t.glyph === GLYPH_IMAGE) {
+      const next = i + 1 < spans.length ? spans[i + 1].start : text.length;
+      // Only up to the next token of any kind, so an About chip's words stay in the text.
+      const any = parseRefTokens(text).find((x) => x.start >= t.end);
+      const stop = Math.min(next, any ? any.start : text.length);
+      const words = stripTokens(text.slice(t.end, stop)).trim();
+      if (words) { att.comment = [att.comment, words].filter(Boolean).join('\n').slice(0, MAX_CHIP_NOTE); end = stop; }
+    }
+    text = `${text.slice(0, t.start).replace(/[ \t]+$/, '')}${text.slice(0, t.start).trim() && text.slice(end).trim() ? ' ' : ''}${text.slice(end).replace(/^[ \t]+/, '')}`;
+  }
   return { text, attachments };
+}
+
+/** A kept voice chip back: its words (and ref) make it whole again; with none it says it could
+ *  not be kept, with Remove. */
+function restoredVoice(v: DraftChip['voice']): NonNullable<Attachment['voice']> {
+  const ms = v?.ms ?? 0;
+  if (v?.words) return { ms, state: 'done', words: v.words, ...(v.ref ? { ref: v.ref } : {}) };
+  return { ms, state: 'lost' };
 }
 
 function utf8Bytes(v: unknown): number {
@@ -242,11 +285,24 @@ export function allDrafts(vault: string | null): Record<string, SavedDraft> {
 }
 
 /** The chip kinds a kept draft carries (mirrored on the server: agent-sessions.ts). */
-export const DRAFT_CHIP_KINDS: readonly string[] = ['image', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+export const DRAFT_CHIP_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+/** A chip's note, at most this long (mirrored on the server: MAX_DRAFT_CHIP_NOTE). */
+export const MAX_DRAFT_CHIP_NOTE = MAX_CHIP_NOTE;
+const DRAFT_TAKE_REF_RE = /^vt_[0-9a-f]{32}$/;
 
 /** A card chip's picture: the app's own `/api/agent/file?…` URL, nothing that can break out of
  *  `url("…")`. */
 export const CARD_PICTURE_URL_RE = /^\/api\/agent\/file\?[^"'()\\\s]{1,2000}$/;
+
+/** A voice chip's kept take: its length always, its ref and words only when well-formed. */
+function coerceVoice(raw: unknown): NonNullable<DraftChip['voice']> {
+  const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  return {
+    ms: typeof v.ms === 'number' && Number.isFinite(v.ms) && v.ms >= 0 ? v.ms : 0,
+    ...(typeof v.ref === 'string' && DRAFT_TAKE_REF_RE.test(v.ref) ? { ref: v.ref } : {}),
+    ...(typeof v.words === 'string' && v.words.trim() && v.words.length <= MAX_DRAFT_TEXT ? { words: v.words } : {}),
+  };
+}
 
 /** Coerce one stored draft (the roster is hand-editable INPUT), or null. */
 export function coerceDraft(raw: unknown): SavedDraft | null {
@@ -270,7 +326,10 @@ export function coerceDraft(raw: unknown): SavedDraft | null {
         ...(r.kind === 'card' && typeof r.cardKind === 'string' && /^[a-z]{1,16}$/.test(r.cardKind) ? { cardKind: r.cardKind } : {}),
         // Only this app's own file route: the URL is painted as a CSS background.
         ...(r.kind === 'card' && typeof r.url === 'string' && CARD_PICTURE_URL_RE.test(r.url) ? { url: r.url } : {}),
-        ...(r.failed === true && (r.kind === 'image' || r.kind === 'file') ? { failed: true as const } : {}),
+        ...(r.failed === true && (r.kind === 'image' || r.kind === 'video' || r.kind === 'file') ? { failed: true as const } : {}),
+        ...((r.kind === 'image' || r.kind === 'video' || r.kind === 'voice') && typeof r.comment === 'string' && r.comment && r.comment.length <= MAX_DRAFT_CHIP_NOTE ? { comment: r.comment } : {}),
+        ...(r.kind === 'video' && typeof r.ms === 'number' && Number.isFinite(r.ms) && r.ms >= 0 ? { ms: r.ms } : {}),
+        ...(r.kind === 'voice' ? { voice: coerceVoice(r.voice) } : {}),
       }];
     })
     : [];

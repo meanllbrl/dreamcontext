@@ -232,6 +232,16 @@ export function findTake(ref: unknown, home?: string, now: number = Date.now()):
   };
 }
 
+/** A voice chip's line in a message (composerScratch `rowBlock`): `[Voice N: <ref>]` on its own line. */
+const VOICE_MARKER_RE = /^\[Voice \d+: (vt_[0-9a-f]{32})\]$/gm;
+
+/** Every take ref a message names by a voice chip's marker line, in order, each once. */
+export function voiceMarkerRefs(text: string): string[] {
+  const out: string[] = [];
+  for (const m of (text ?? '').matchAll(VOICE_MARKER_RE)) if (!out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+
 /** How long after a take a message may still claim it. */
 export const BIND_WINDOW_MS = 10 * 60 * 1000;
 
@@ -247,13 +257,16 @@ export function bindTake(
   home?: string,
   now: number = Date.now(),
   sentText?: string,
+  windowMs: number = BIND_WINDOW_MS,
 ): (TakeRecord & { file?: string }) | null {
   const take = findTake(ref, home, now);
   if (!take || !session || take.session || take.contextRoot !== contextRoot) return null;
   // A kept long take has no window: the phone may be locked for an hour after the Mac wrote it
   // out, or a take recovered after a reload sent the next day, and the message must still carry
-  // its file (review r1). It binds once, from its vault, with its words in the message.
-  if ((!take.kept && now - take.createdAt > BIND_WINDOW_MS) || take.quality === 'garbled') return null;
+  // its file (review r1). It binds once, from its vault, with its words in the message. A voice
+  // chip's take (`[Voice N: <ref>]`, owner 2026-12-12) waits in a draft as long as he likes: its
+  // caller passes the store's own lifetime as the window.
+  if ((!take.kept && now - take.createdAt > windowMs) || take.quality === 'garbled') return null;
   try {
     if (take.kept) {
       const long = readLongRecord(take.ref, home);

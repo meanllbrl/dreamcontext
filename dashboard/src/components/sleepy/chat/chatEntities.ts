@@ -2658,17 +2658,30 @@ export function splitUserMedia(raw: string): UserMedia {
  * marker): it draws the picture where the chip stood, its words beside it. Pure; the path is
  * unquoted the way `quotePath` quoted it. Null when the text has no such line.
  */
-export interface PicturePart { n: number; path: string; words: string }
-const PICTURE_LINE_RE = /^\[Picture (\d+): ('(?:[^']|'\\'')*'|[^\n\]]+)\]$/gm;
+export interface PicturePart {
+  n: number;
+  /** A picture's or a video's path; a voice note's take ref (`words` when the Mac kept none). */
+  path: string;
+  /** What he wrote about it (a voice note: its spoken words, then his note). */
+  words: string;
+  /** `video` / `voice` (owner 2026-12-12, the row); absent for a picture. */
+  kind?: 'video' | 'voice';
+}
+/** Every attached thing's line (composerScratch `rowBlock`): a picture, a video, a voice note. */
+const ATTACHED_LINE_RE = /^\[(Picture|Video|Voice) (\d+): ('(?:[^']|'\\'')*'|[^\n\]]+)\]$/gm;
+const VOICE_LINE_REF_RE = /^(?:vt_[0-9a-f]{32}|words)$/;
 
 export function splitPictureParts(text: string): { preamble: string; parts: PicturePart[] } | null {
-  const marks = [...text.matchAll(PICTURE_LINE_RE)];
+  // A voice note's line names a take ref (or `words`), never a path: anything else typed in that
+  // shape is his words.
+  const marks = [...text.matchAll(ATTACHED_LINE_RE)].filter((m) => m[1] !== 'Voice' || VOICE_LINE_REF_RE.test(m[3]));
   if (!marks.length) return null;
   const unquote = (p: string) => (p.length > 1 && p.startsWith("'") && p.endsWith("'") ? p.slice(1, -1).replace(/'\\''/g, "'") : p);
-  const parts = marks.map((m, i) => {
+  const parts = marks.map((m, i): PicturePart => {
     const end = (m.index ?? 0) + m[0].length;
     const next = i + 1 < marks.length ? (marks[i + 1].index ?? text.length) : text.length;
-    return { n: Number(m[1]), path: unquote(m[2]), words: text.slice(end, next).trim() };
+    const part: PicturePart = { n: Number(m[2]), path: unquote(m[3]), words: text.slice(end, next).trim() };
+    return m[1] === 'Picture' ? part : { ...part, kind: m[1] === 'Video' ? 'video' : 'voice' };
   });
   return { preamble: text.slice(0, marks[0].index ?? 0).trim(), parts };
 }
@@ -2780,9 +2793,9 @@ export function inlineRuns(text: string): InlineRun[] | null {
  * {@link splitPictureParts} to draw.
  */
 export function splitUserMediaAndPictures(raw: string): UserMedia {
-  PICTURE_LINE_RE.lastIndex = 0;
-  const pic = PICTURE_LINE_RE.exec(raw);
-  PICTURE_LINE_RE.lastIndex = 0;
+  ATTACHED_LINE_RE.lastIndex = 0;
+  const pic = ATTACHED_LINE_RE.exec(raw);
+  ATTACHED_LINE_RE.lastIndex = 0;
   ELEMENT_BLOCK_RE.lastIndex = 0;
   const blk = ELEMENT_BLOCK_RE.exec(raw);
   ELEMENT_BLOCK_RE.lastIndex = 0;

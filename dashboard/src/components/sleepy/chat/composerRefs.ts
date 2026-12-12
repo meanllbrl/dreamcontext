@@ -255,8 +255,10 @@ const asText = (t: Pick<RefTokenSpan, 'glyph' | 'label'>) => `${t.glyph === GLYP
 function unclaimed(t: RefTokenSpan, mint?: () => string): { rep: string; chip?: Attachment } {
   if (!mint || t.glyph !== GLYPH_IMAGE) return { rep: asText(t) };
   const name = t.label.replace(/\u00A0/g, ' ');
-  const chip: Attachment = { id: mint(), kind: LOST_FILE_RE.test(name) ? 'file' : 'image', name, inline: true, failed: true, chip: t.label };
-  return { rep: refToken(chip), chip };
+  // An attached thing lives on the row above the text (owner 2026-12-12): its token leaves the
+  // words and the not-attached chip stands on the row.
+  const chip: Attachment = { id: mint(), kind: LOST_FILE_RE.test(name) ? 'file' : 'image', name, failed: true };
+  return { rep: '', chip };
 }
 
 /** A lost chip's name that ends in a non-picture extension is a file; anything else (a clipped
@@ -649,7 +651,7 @@ function cardChipsIn(
 // and a paste in another composer stages them again. `text/plain` stays readable for anywhere
 // else (Notes, Slack): the chips as their glyph and name, never invisible characters.
 
-const COPY_KINDS: readonly string[] = ['image', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+const COPY_KINDS: readonly string[] = ['image', 'video', 'file', 'folder', 'ref', 'element', 'about', 'card'];
 const COPY_FIELDS = ['kind', 'name', 'url', 'path', 'text', 'size', 'note', 'inline', 'chip', 'cardKind'] as const;
 /** Only the fields a chip is made of, whatever else the payload held. */
 const pick = (src: Attachment): Attachment => {
@@ -733,12 +735,17 @@ export function adoptCopied(
     const usable = src && !have.has(t.id) && (src.kind === 'about' || src.kind === 'card' || !!src.path || !!src.text);
     if (!usable) { text += raw.slice(t.start, t.end); continue; }
     let att = made.get(t.id);
+    // A photo, a video, a file or a folder (a copy from before the row): a chip on the row, its
+    // token out of the words.
+    const row = src.kind === 'image' || src.kind === 'video' || src.kind === 'file' || src.kind === 'folder';
     if (!att) {
-      att = { ...pick(src), id: mint(), inline: src.kind === 'about' ? src.inline : true, pending: false, chip: t.label };
+      att = row
+        ? { ...pick(src), id: mint(), inline: undefined, pending: false }
+        : { ...pick(src), id: mint(), inline: src.kind === 'about' ? src.inline : true, pending: false, chip: t.label };
       made.set(t.id, att);
       adopted.push(att);
     }
-    text += refToken(att);
+    if (!row) text += refToken(att);
   }
   text += raw.slice(pos);
   return { text, adopted };

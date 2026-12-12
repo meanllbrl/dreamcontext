@@ -318,7 +318,7 @@ A message with \`<voice-take ref=…>\` was dictated. Nonsense, an unexpected la
  *  comment per photo that the agent could not pair). Written by composerScratch.composeInline. */
 const BRIEFING_PICTURES = `## Pictures in a message
 
-A line \`[Picture N: <path>]\` is a picture the user put at that place in the message; everything after it, up to the next picture line or \`[About\`/\`[Reply\` header, is what they wrote about THAT picture. Open each path, and answer each picture by its number.`;
+His words come first; then each thing he attached is a line of its own with what he wrote about THAT one under it, up to the next such line: \`[Picture N: <path>]\` a picture, \`[Video N: <path>]\` a video, \`[Voice N: <ref>]\` a voice note whose lines under it are its spoken words (a \`<voice-take>\` block names the same ref; \`dreamcontext voice retry <ref>\` if they read as nonsense). Open each path, and answer each by its number.`;
 
 export const CHAT_SURFACE_BRIEFING = `${BRIEFING_HEAD}
 ${BRIEFING_DRAW_HTML}
@@ -413,7 +413,7 @@ When you do ask: the user reaches your AskUserQuestion card from a notification,
 - Your \`playwright\` tools drive a browser he watches live in this chat's Browser tab (whether you have one, and whose logins it keeps: the \`<dc-browser>\` note on a message): to look at a page, never a script of your own. \`dreamcontext present <files|url>\` shows a page, PDF, video or pictures on his right panel.
 ${STUDIO_CHAT_LINE}
 ${BRIEFING_SHELL.replace('## Scripts\n\n', '- ')}
-- A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\` line: open each path, answer each picture by its number.
+- A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\`, \`[Video N: <path>]\` or \`[Voice N: <ref>]\` line: what he attached, with his note (a voice note: its words) under it; open each path, answer each by its number.
 `;
 }
 

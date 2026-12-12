@@ -20,7 +20,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { sendJson, sendError, parseJsonBody } from '../middleware.js';
 import { isDesktop } from '../desktop.js';
 import { isPhoneSocket } from '../phone-origin.js';
@@ -35,7 +35,12 @@ import { resolveDictation } from '../../lib/voice/dictationInstall.js';
 import { readVoiceConfig } from '../../lib/voice/config.js';
 import { checkPressure } from '../../lib/voice/whisper.js';
 import { buildVoiceLexicon } from '../../lib/voice/lexicon.js';
-import { logVoiceEvent } from '../../lib/voice/voiceLog.js';
+import { findTake, logVoiceEvent } from '../../lib/voice/voiceLog.js';
+
+/** A file's size, or null when it is not there. */
+function fileSize(path: string): number | null {
+  try { return statSync(path).size; } catch { return null; }
+}
 import { cueAudio } from '../../lib/voice/cue.js';
 import type { LongRecord } from '../../lib/voice/longTake.js';
 
@@ -229,9 +234,12 @@ export async function handleTakeDelete(req: IncomingMessage, res: ServerResponse
  */
 export async function handleTakeAudio(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
   if (!gated(res)) return;
-  const rec = ownTake(res, params.ref, contextRoot);
+  // A voice chip's short take (owner 2026-12-12) lives in the take store, not under voice-notes:
+  // its sent bubble plays it by ref the same way, from this vault only.
+  const short = readLongRecord(params.ref) ? null : findTake(params.ref);
+  const rec = short && short.contextRoot === contextRoot ? { ref: short.ref, wavPath: short.wavPath } : ownTake(res, params.ref, contextRoot);
   if (!rec) return;
-  const size = longTakeAudioSize(rec.ref);
+  const size = short ? fileSize(rec.wavPath) : longTakeAudioSize(rec.ref);
   if (size === null) { sendError(res, 404, 'unknown_take', 'No such voice recording.'); return; }
   const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
   let start = 0;
