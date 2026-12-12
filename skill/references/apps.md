@@ -138,6 +138,15 @@ An app gives the owner's iPhone home screen one or more widgets (Scriptable). De
   while the Mac is on its fixed address) and Remove; keep holding and drag to move it. Tapping
   Waiting on you opens the Agenda, an App widget opens the App. An agent never adds, orders or
   installs a widget for him: these are his taps.
+- **Insight widgets**: Add widget → **Insight** → a project → one of its **Lab insights** (search on
+  top) puts that insight on the board at medium; any number, each its own project and insight. It
+  shows the Lab's synced cache (the same number as the Lab card), never a live query; while
+  dreamcontext runs the Mac keeps the board's insights synced at their TTL (a `refresh.auto: false`
+  insight only on a press). Its **↻** asks the Mac to sync that one insight now (`POST
+  /api/lab/sync`, force `user`): amber when the value is stale, failing or never synced. A tap
+  opens the Lab card in a sheet. On the iPhone Home Screen copy (no Parameter) the ↻ opens Safari
+  at the fixed address on that insight with `/yenile`, which runs the same refresh. To get a metric
+  there, make it a Lab insight first (`dreamcontext lab`); the widget follows it.
 
 **Shared apps.** An app installed from someone else lives in `<project>-apps/installed/<slug>/` and
 runs like the owner's own apps; the install screen says who wrote it. Its settings are on this Mac

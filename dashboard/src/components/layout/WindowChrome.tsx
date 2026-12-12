@@ -1981,6 +1981,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const backMarkOn = isMobile && activeOnChat && !drawerVisible && !historyOpen && !homeDocked;
   // The glass home: on screen beside the chat (upright tablet) or over it (phone, when opened).
   const homeShown = glass && (homeDocked || drawerVisible);
+  // A Home Screen insight link (insight-widget D13) opens the home over an open chat.
+  const showHomeForLink = useCallback(() => { if (drawerFloatsRef.current) setFloatingOpen(true); }, []);
   const homeHostRef = useRef<HTMLDivElement>(null);
   // From the chat, a finger from the left edge pulls the list back (usePhoneEdgeBack.ts); the step
   // back is the same history step the iPhone's own back takes, so the mark below unwinds as ever.
@@ -2253,6 +2255,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   onIntent={phoneIntent}
                   onReorder={reorder}
                   onThreads={openThreads}
+                  onDeepLink={showHomeForLink}
                 />
                 </PageCoveredContext.Provider>
               </div>

@@ -7,6 +7,8 @@ import { BrandMark } from '../brand/BrandMark';
 import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/WidgetFace';
 import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
 import { PgIcon } from './glass/icons';
+import { PgSpark } from './PhoneInsightFace';
+import { PhoneInsightPicker, type InsightProjectView } from './PhoneInsightPicker';
 import { BOARD_KEY, type BoardView } from './PhoneWidgets';
 
 /** `GET /api/widgets/gallery` (src/server/apps/widget-board.ts `GallerySource`). */
@@ -93,6 +95,25 @@ function AppThumb({ src, w, onPreview }: { src: GallerySourceView; w: GalleryWid
   );
 }
 
+/** The Insight row's picture: a number over a trend, the shape every insight widget takes. */
+function InsightThumb() {
+  const { t } = useI18n();
+  return (
+    <span className="pg-wg-thumb" data-size="small">
+      <span className="pg-wg-thumb-title">{t('phone.widgets.insight.title')}</span>
+      <b className="pg-wg-thumb-big">126</b>
+      <PgSpark points={[5, 7, 4, 6, 3, 8, 6]} className="pg-wg-thumb-spark" />
+    </span>
+  );
+}
+
+/** The added insights on the board (pure): `vault\nslug` of every visible lab item. */
+export function addedInsights(b: BoardView | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const i of b?.items ?? []) if (i.lab && !('hidden' in i.lab)) out.add(`${i.vault}\n${i.lab.slug}`);
+  return out;
+}
+
 function DcThumb({ w }: { w: GalleryWidget }) {
   const { t } = useI18n();
   const waiting = w.id === 'waiting';
@@ -111,17 +132,33 @@ function DcThumb({ w }: { w: GalleryWidget }) {
  * on top of the board at its first size; the sheet stays open. An App widget's Add is the owner's
  * consent to exactly the declaration its preview showed (`declSha`).
  */
-export function PhoneWidgetGallery({ onClose }: { onClose: () => void }) {
+export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; logos?: Record<string, number> }) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: GALLERY_KEY,
-    queryFn: () => new ApiClient(null).get<{ sources: GallerySourceView[] }>('/widgets/gallery'),
+    queryFn: () => new ApiClient(null).get<{ sources: GallerySourceView[]; insightProjects?: InsightProjectView[] }>('/widgets/gallery'),
     retry: false,
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const previews = useRef(new Map<string, Preview>());
+  // The Insight picker (D4): null = the gallery; { project: null } = the project step.
+  const [pick, setPick] = useState<{ project: string | null } | null>(null);
+  const projects = q.data?.insightProjects ?? [];
+  const added = addedInsights(qc.getQueryData<BoardView>(BOARD_KEY));
+  const choose = () => setPick({ project: projects.length === 1 ? projects[0].vault : null });
+  const back = () => setPick(pick?.project && projects.length > 1 ? { project: null } : null);
+  const addLab = async (vault: string, slug: string) => {
+    if (busy) return;
+    setBusy(`lab:${vault}:${slug}`); setErr(null);
+    try {
+      qc.setQueryData(BOARD_KEY, await new ApiClient(null).post<BoardView>('/widgets/dc', { lab: { vault, slug }, on: true }));
+      haptic('success');
+    } catch (e) {
+      setErr(e instanceof Error && e.message ? e.message : t('phone.widgets.failed'));
+    } finally { setBusy(null); }
+  };
 
   const add = async (src: GallerySourceView, w: GalleryWidget) => {
     const key = `${src.key}:${w.id}`;
@@ -154,13 +191,29 @@ export function PhoneWidgetGallery({ onClose }: { onClose: () => void }) {
   };
 
   const groups = q.data ? galleryGroups(q.data.sources) : null;
+  // The Insight row sits in the first dreamcontext group; with none, it is that group alone.
+  const firstDc = groups?.findIndex((g) => g.source === 'dc') ?? -1;
+  const shown = groups && projects.length && firstDc < 0
+    ? [{ source: 'dc' as const, key: 'insight', name: 'dreamcontext', vault: '', widgets: [], sub: null }, ...groups]
+    : groups;
+  const insightAt = shown?.findIndex((g) => g.source === 'dc') ?? -1;
+  const pickTitle = pick ? (pick.project ?? t('phone.widgets.insight.project')) : '';
   return (
     <PhoneSheet
       testId="pg-wd-gallery"
       className="pg-wg-sheet"
       label={t('phone.widgets.gallery.title')}
       onClose={onClose}
-      handle={(
+      focusKey={pick ? `${pick.project ?? ''}` : undefined}
+      handle={pick ? (
+        <div className="phone-agenda-head pg-wi-head">
+          <button type="button" className="pg-wi-back" onClick={back} data-testid="pg-wi-back">
+            <PgIcon name="back" size={18} />{pick.project && projects.length > 1 ? t('phone.widgets.insight.project') : t('phone.widgets.gallery.title')}
+          </button>
+          <h2 className="phone-agenda-title pg-wi-title">{pickTitle}</h2>
+          <PhoneSheetClose testId="pg-wd-gallery-close" label={t('phone.widgets.gallery.close')} onClick={onClose} />
+        </div>
+      ) : (
         <div className="phone-agenda-head">
           <div className="phone-agenda-titles"><h2 className="phone-agenda-title">{t('phone.widgets.gallery.title')}</h2></div>
           <PhoneSheetClose testId="pg-wd-gallery-close" label={t('phone.widgets.gallery.close')} onClick={onClose} />
@@ -169,11 +222,13 @@ export function PhoneWidgetGallery({ onClose }: { onClose: () => void }) {
     >
       <div className="pg-wg-body">
         {err ? <p className="pg-list-note" role="alert">{err}</p> : null}
-        {!groups ? (
+        {pick ? (
+          <PhoneInsightPicker logos={logos} projects={projects} project={pick.project} onProject={(v) => setPick({ project: v })} added={added} busy={busy} onAdd={(v, s) => void addLab(v, s)} />
+        ) : !shown ? (
           q.error ? <p className="pg-list-note" role="alert">{t('phone.widgets.failed')}</p> : <p className="pg-wg-quiet">{t('phone.widgets.gallery.loading')}</p>
-        ) : groups.length === 0 ? (
+        ) : shown.length === 0 ? (
           <p className="pg-wg-quiet" data-testid="pg-wg-empty">{t('phone.widgets.gallery.empty')}</p>
-        ) : groups.map((g) => (
+        ) : shown.map((g, gi) => (
           <section key={g.key} className="pg-wg-group" data-testid={`pg-wg-group-${g.source}`}>
             <h3 className="pg-wg-group-h">
               {g.source === 'dc'
@@ -202,6 +257,15 @@ export function PhoneWidgetGallery({ onClose }: { onClose: () => void }) {
                 </div>
               );
             })}
+            {gi === insightAt && projects.length ? (
+              <div className="pg-wg-row pg-wi-entry" data-testid="pg-wg-row-insight">
+                <InsightThumb />
+                <span className="pg-wg-tx"><b>{t('phone.widgets.insight.title')}</b><small>{t('phone.widgets.insight.line')}</small></span>
+                <button type="button" className="pg-wg-add" onClick={choose} data-testid="pg-wi-choose">
+                  {t('phone.widgets.insight.choose')}<PgIcon name="forward" size={16} />
+                </button>
+              </div>
+            ) : null}
           </section>
         ))}
       </div>
