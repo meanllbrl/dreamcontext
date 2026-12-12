@@ -222,6 +222,16 @@ describe('the generated service worker', () => {
     expect(off.calls.length - before).toBe(2);
   });
 
+  it('a preload the browser never made (resolves undefined) is no try: one fetch, no retry wait (r1 frontend)', async () => {
+    const w = loadWorker([res(200, true, 'fetched')]);
+    await install(w);
+    const before = w.calls.length;
+    const t0 = Date.now();
+    expect((await navigate(w, '/', 'navigate', 'GET', Promise.resolve(undefined)))?.tag).toBe('fetched');
+    expect(w.calls.length - before).toBe(1);
+    expect(Date.now() - t0).toBeLessThan(300);
+  });
+
   it('turns the navigation preload on at activate, where the browser has it', async () => {
     const w = loadWorker([res(200, true)]);
     await install(w);

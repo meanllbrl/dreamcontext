@@ -122,14 +122,14 @@ async function attempt(url, accept, timeoutMs) {
   }
 }
 
-// The navigation preload as the first try: its answer, or null when there is none, it failed or
-// it took longer than the first try may.
+// The navigation preload as the first try: its answer; undefined when the browser made none
+// (preload off: the first try fetches as usual); null when it failed or took longer than the
+// first try may (a network error).
 async function preloaded(preload, timeoutMs) {
-  if (!preload) return null;
+  if (!preload) return undefined;
   let timer;
   try {
-    const res = await Promise.race([preload, new Promise((r) => { timer = setTimeout(() => r(null), timeoutMs); })]);
-    return res || null;
+    return await Promise.race([preload, new Promise((r) => { timer = setTimeout(() => r(null), timeoutMs); })]);
   } catch {
     return null;
   } finally {
@@ -141,8 +141,10 @@ async function navigate(request, preload) {
   const accept = request.headers.get('Accept') || 'text/html';
   let last = null;
   for (let i = 1; i <= TIMEOUTS.length; i++) {
-    // With a preload, it IS the first try (a failed or slow one counts as a network error).
-    const res = i === 1 && preload ? await preloaded(preload, TIMEOUTS[0]) : await attempt(request.url, accept, TIMEOUTS[i - 1]);
+    // With a preload, it IS the first try (a failed or slow one counts as a network error); a
+    // preload the browser never made (it resolves undefined) is no try at all.
+    const pre = i === 1 ? await preloaded(preload, TIMEOUTS[0]) : undefined;
+    const res = pre === undefined ? await attempt(request.url, accept, TIMEOUTS[i - 1]) : pre;
     if (res) last = res;
     const verdict = decide({
       attempt: i,
