@@ -36,6 +36,7 @@ const P = await import('../../dashboard/src/components/phone/PhoneInsightPicker.
 const SH = await import('../../dashboard/src/components/phone/PhoneInsightSheet.js');
 const G = await import('../../dashboard/src/components/phone/PhoneWidgetGallery.js');
 const L = await import('../../dashboard/src/lib/phoneDeepLink.js');
+const TF = await import('../../dashboard/src/lib/textFold.js');
 const { RequestError } = await import('../../dashboard/src/api/client.js');
 const { landingPath, DEEP_LINK_WHITELIST, renderMacLoginPage } = await import('../../src/server/handsfree-login.js');
 
@@ -224,6 +225,23 @@ describe('the tap sheet (IW-AC9)', () => {
   });
 });
 
+describe('the face against mockup-3 (IW-AC6)', () => {
+  it('small drops a word unit and keeps a currency; large names the peak', () => {
+    S.data = board([
+      lab('fffffffffffffff1', 'small', head()),
+      lab('fffffffffffffff2', 'small', head({ unit: '₺' })),
+      lab('fffffffffffffff3', 'medium', head()),
+      lab('fffffffffffffff4', 'large', head()),
+    ]);
+    const html = renderBoard();
+    expect(cell(html, 'fffffffffffffff1')).not.toContain('pg-wd-lab-unit');
+    expect(cell(html, 'fffffffffffffff2')).toContain('<span class="pg-wd-lab-unit">₺</span>');
+    expect(cell(html, 'fffffffffffffff3')).toContain('<span class="pg-wd-lab-unit">öğretmen</span>');
+    expect(cell(html, 'fffffffffffffff3')).not.toContain('phone.widgets.insight.peak');
+    expect(cell(html, 'fffffffffffffff4')).toContain(' · phone.widgets.insight.peak');
+  });
+});
+
 describe('the picker (IW-AC7)', () => {
   const ins = (slug: string, title: string, category: string | null) => ({ slug, title, category, render: 'line', latest: 1, fetchedAt: null } as never);
   const list = [
@@ -234,6 +252,13 @@ describe('the picker (IW-AC7)', () => {
     expect(P.pickerSections(list, 'aktif', new Set()).count).toBe(4);
     expect(P.pickerSections(list, 'AKTİF', new Set()).count).toBe(4);
     expect(P.pickerSections(list, 'ogretmen', new Set()).count).toBe(2);
+  });
+  it('the search hit is marked in the title in its own letters, Turkish fold included', () => {
+    expect(TF.foldRange('Haftalık Aktif Öğretmen', 'aktif')).toEqual([9, 14]);
+    expect(TF.foldRange('Haftalık Aktif Öğretmen', 'ogret')).toEqual([15, 20]);
+    expect(TF.foldRange('Haftalık', 'lik')).toEqual([5, 8]);
+    expect(TF.foldRange('CAC', 'zz')).toBeNull();
+    expect(TF.foldRange('CAC', '  ')).toBeNull();
   });
   it('grouped by category in the Lab order, uncategorised last, added ones under Added', () => {
     const s = P.pickerSections(list, '', new Set(['mrr']));

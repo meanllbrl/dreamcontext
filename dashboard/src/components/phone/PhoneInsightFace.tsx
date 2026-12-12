@@ -200,11 +200,12 @@ export function LabFace({ item, asleep, logos, onSettled }: {
     <div className="pg-wd-lab-fig" data-busy={refresh === 'running' || undefined}>
       <span className="pg-wd-lab-num">
         <b className="pg-wd-lab-value" data-testid="pg-wd-lab-value">{formatValue(h.value, null)}</b>
-        {h.unit ? <span className="pg-wd-lab-unit">{h.unit}</span> : null}
+        {h.unit && (item.size !== 'small' || h.unit.length <= 2) ? <span className="pg-wd-lab-unit">{h.unit}</span> : null}
       </span>
       {ch ? (
         <span className="pg-wd-lab-change" data-dir={ch.dir}>
           <b>{ch.dir === 'up' ? '▲' : ch.dir === 'down' ? '▼' : '='} {ch.amount}</b>{ch.words ? ` ${ch.words}` : ''}
+          {item.size === 'large' && h.points.length >= 2 ? ` · ${t('phone.widgets.insight.peak').replace('{n}', formatValue(Math.max(...h.points), null))}` : ''}
         </span>
       ) : lastShare !== undefined ? (
         <span className="pg-wd-lab-change">{t('phone.widgets.insight.funnelEnd').replace('{pct}', String(Math.round(lastShare * 100)))}</span>

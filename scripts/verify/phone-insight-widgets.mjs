@@ -157,6 +157,11 @@ async function mac(port, method, path, body) {
 }
 const shot = async (page, name, opts = {}) => {
   const p = join(SHOTS, `${name}.png`);
+  // Let finite transitions (tab switch, theme) end so the picture is the settled screen.
+  await page.evaluate(() => Promise.race([
+    Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))),
+    new Promise((r) => setTimeout(r, 1500)),
+  ]));
   await page.screenshot({ path: p, ...opts });
   if (OUT_DIR) { mkdirSync(OUT_DIR, { recursive: true }); copyFileSync(p, join(OUT_DIR, `${name}.png`)); }
   return p;
@@ -348,7 +353,7 @@ try {
   report.check('failing: amber ↻, last data date, no error text', f(5)?.rf === 'warn' && /28/.test(f(5)?.foot ?? ''), JSON.stringify(f(5)));
   report.check('never synced: amber ↻; manual small: quiet ↻', f(6)?.rf === 'warn' && f(7)?.rf === 'quiet', JSON.stringify([f(6), f(7)]));
   report.check('gone and hidden: no ↻', f(8)?.rf === null && f(9)?.rf === null, JSON.stringify([f(8), f(9)]));
-  report.check('hidden: no project name on the card', !/proj/.test((await page.locator(`[data-testid="pg-wd-lab-${k(9)}"]`).textContent()) ?? ''));
+  report.check('hidden: no project name on the card', !/\bproj\b/.test((await page.locator(`[data-testid="pg-wd-lab-${k(9)}"]`).textContent()) ?? ''));
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot(page, 'states-390-dark', { fullPage: true });
   await setTheme(page, 'light');

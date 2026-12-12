@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useLabInsights, type InsightSummary } from '../../hooks/useLab';
-import { fold } from '../../lib/textFold';
+import { fold, foldRange } from '../../lib/textFold';
 import { formatValue } from '../lab/chartBody';
 import { LabScope } from './LabScope';
 import { ageWords, ProjectMark, shortDate } from './PhoneInsightFace';
@@ -42,7 +42,13 @@ function renderWords(r: string, t: T): string {
   return RENDER_WORDS.has(r) ? t(`phone.widgets.insight.render.${r}`) : r;
 }
 
-function Row({ i, added, busy, onAdd }: { i: InsightSummary; added: boolean; busy: boolean; onAdd: () => void }) {
+function Marked({ text, query }: { text: string; query: string }) {
+  const r = foldRange(text, query);
+  if (!r) return <>{text}</>;
+  return <>{text.slice(0, r[0])}<mark className="pg-wi-hit">{text.slice(r[0], r[1])}</mark>{text.slice(r[1])}</>;
+}
+
+function Row({ i, added, busy, query = '', onAdd }: { i: InsightSummary; added: boolean; busy: boolean; query?: string; onAdd: () => void }) {
   const { t, locale } = useI18n();
   const gran = i.granularity === 'daily' || i.granularity === 'weekly' || i.granularity === 'monthly' ? t(`phone.widgets.insight.gran.${i.granularity}`) : '';
   const failing = !!i.error && (!i.fetchedAt || (i.errorAt ?? '') > i.fetchedAt);
@@ -54,7 +60,7 @@ function Row({ i, added, busy, onAdd }: { i: InsightSummary; added: boolean; bus
     <div className="pg-wg-row pg-wi-row" data-testid={`pg-wi-pick-${i.slug}`}>
       <span className="pg-wi-glyph" aria-hidden="true">{GLYPH[i.render] ?? '▮'}</span>
       <span className="pg-wg-tx">
-        <b>{i.title}</b>
+        <b><Marked text={i.title} query={query} /></b>
         <small>{[renderWords(i.render, t), gran].filter(Boolean).join(' · ')}</small>
       </span>
       <span className="pg-wi-val">
@@ -92,7 +98,7 @@ function InsightStep({ added, busy, onAdd }: { added: ReadonlySet<string>; busy:
           {s.groups.map((g) => (
             <section key={g.category ?? '\u0000'} className="pg-wi-group">
               {!query.trim() ? <h4 className="pg-wi-h">{g.category ?? t('phone.widgets.insight.other')}</h4> : null}
-              {g.rows.map((i) => <Row key={i.slug} i={i} added={false} busy={busy !== null} onAdd={() => onAdd(i.slug)} />)}
+              {g.rows.map((i) => <Row key={i.slug} i={i} added={false} busy={busy !== null} query={query} onAdd={() => onAdd(i.slug)} />)}
             </section>
           ))}
           {s.added.length ? (

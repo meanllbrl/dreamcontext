@@ -242,6 +242,7 @@ body[data-phone-glass] .pg-wd-lab-value { font: 700 40px/1.05 var(--font-family-
 body[data-phone-glass] .pg-wd-lab[data-size='small'] .pg-wd-lab-value { font-size: 34px; }
 body[data-phone-glass] .pg-wd-lab-unit { font-size: 17px; font-weight: 600; color: var(--pg-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-wd-lab-change { font-size: 15px; line-height: 20px; color: var(--pg-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-wd-lab[data-size='small'] .pg-wd-lab-change { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 body[data-phone-glass] .pg-wd-lab-change[data-dir='up'] b { color: var(--color-success-ink); }
 body[data-phone-glass] .pg-wd-lab-change[data-dir='down'] b { color: var(--color-error-ink); }
 body[data-phone-glass] .pg-wd-lab-mid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 12px; }
@@ -316,6 +317,8 @@ body[data-phone-glass] .pg-wi-group { display: flex; flex-direction: column; gap
 body[data-phone-glass] .pg-wi-row { gap: 10px; min-height: 60px; border-bottom: 1px solid var(--pg-line); }
 body[data-phone-glass] .pg-wi-row .pg-wg-tx b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-wi-row .pg-wg-tx small { font-size: 13px; line-height: 18px; }
+body[data-phone-glass] .pg-wi-hit { background: none; color: var(--pg-primary); }
+body[data-phone-glass] .pg-wi-sheet .phone-agenda-title { font: 700 22px/28px var(--font-family-text); letter-spacing: -0.01em; }
 body[data-phone-glass] .pg-wi-glyph { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--pg-primary-tint); color: var(--pg-primary-ink); font: 600 15px/1 var(--font-family-text); }
 body[data-phone-glass] .pg-wi-val { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 30%; }
 body[data-phone-glass] .pg-wi-val b { font: 600 17px/22px var(--font-family-text); color: var(--pg-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
