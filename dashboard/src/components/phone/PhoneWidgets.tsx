@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiClient, RequestError } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { haptic } from '../../lib/haptics';
@@ -51,6 +51,31 @@ export interface BoardView {
 /** A board the Mac just answered, stamped with the phone's read time (pure but for the clock). */
 export function stampRead(b: BoardView, at: number = Date.now()): BoardView {
   return { ...b, readAt: new Date(at).toISOString() };
+}
+
+/** A board the phone changed itself (an optimistic reorder): it keeps the stamp of the last real
+ *  answer, so the asleep foot never claims a contact that did not happen (pure). */
+export function keepRead(b: BoardView, prev: Pick<BoardView, 'readAt'> | undefined): BoardView {
+  const { readAt: _drop, ...rest } = b;
+  return prev?.readAt ? { ...rest, readAt: prev.readAt } : rest;
+}
+
+type BoardCache = Pick<QueryClient, 'setQueryData' | 'getQueryData'>;
+
+/** THE board writers: every write to the board cache goes through one of these two, never
+ *  `setQueryData(BOARD_KEY)` directly. `boardFromMac` = an answer of the Mac (stamped);
+ *  `boardLocal` = a change only the phone made (keeps the last answer's stamp). Both keep the
+ *  last-known copy for the next cold open. */
+export function boardFromMac(qc: BoardCache, answer: BoardView, at: number = Date.now()): BoardView {
+  return writeBoard(qc, stampRead(answer, at));
+}
+export function boardLocal(qc: BoardCache, b: BoardView): BoardView {
+  return writeBoard(qc, keepRead(b, qc.getQueryData<BoardView>(BOARD_KEY)));
+}
+function writeBoard(qc: BoardCache, b: BoardView): BoardView {
+  qc.setQueryData(BOARD_KEY, b);
+  writeLastKnown(LAST_KNOWN, boardForKeeping(b));
+  return b;
 }
 
 export const BOARD_KEY = ['phone-widgets', 'board'] as const;
@@ -382,7 +407,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
     retry: false,
   });
   const board = q.data;
-  const setBoard = (answer: BoardView) => { const b = stampRead(answer); qc.setQueryData(BOARD_KEY, b); writeLastKnown(LAST_KNOWN, boardForKeeping(b)); };
+  const setBoard = (answer: BoardView) => { boardFromMac(qc, answer); };
 
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -521,7 +546,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
     const before = items.map(itemKey);
     if (d.order.join('\n') === before.join('\n') || !board) return;
     const next = d.order.map((k) => byKey.get(k)).filter((i): i is BoardItemView => !!i);
-    setBoard({ ...board, items: next });
+    boardLocal(qc, { ...board, items: next });
     void new ApiClient(null).post<BoardView>('/widgets/board', { items: next.map((i) => ({ key: i.key, id: i.id })) })
       .then((b) => { setNote(null); setBoard(b); })
       .catch((x) => { setNote(errWords(x, t)); void q.refetch(); });

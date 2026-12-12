@@ -9,7 +9,7 @@ import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
 import { PgIcon } from './glass/icons';
 import { PgSpark } from './PhoneInsightFace';
 import { PhoneInsightPicker, type InsightProjectView } from './PhoneInsightPicker';
-import { BOARD_KEY, type BoardView } from './PhoneWidgets';
+import { BOARD_KEY, boardFromMac, type BoardView } from './PhoneWidgets';
 
 /** `GET /api/widgets/gallery` (src/server/apps/widget-board.ts `GallerySource`). */
 export interface GallerySourceView {
@@ -153,7 +153,7 @@ export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; lo
     if (busy) return;
     setBusy(`lab:${vault}:${slug}`); setErr(null);
     try {
-      qc.setQueryData(BOARD_KEY, await new ApiClient(null).post<BoardView>('/widgets/dc', { lab: { vault, slug }, on: true }));
+      boardFromMac(qc, await new ApiClient(null).post<BoardView>('/widgets/dc', { lab: { vault, slug }, on: true }));
       haptic('success');
     } catch (e) {
       setErr(e instanceof Error && e.message ? e.message : t('phone.widgets.failed'));
@@ -167,7 +167,7 @@ export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; lo
     try {
       if (src.source === 'dc') {
         const b = await new ApiClient(null).post<BoardView>('/widgets/dc', { vault: src.vault, id: w.id, on: true });
-        qc.setQueryData(BOARD_KEY, b);
+        boardFromMac(qc, b);
       } else {
         const api = new ApiClient(src.vault);
         const path = `/apps/${encodeURIComponent(src.slug!)}/widget`;

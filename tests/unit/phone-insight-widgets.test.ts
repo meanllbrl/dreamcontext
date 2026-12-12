@@ -304,6 +304,20 @@ describe('the picker (IW-AC7)', () => {
     const stamped = W.stampRead({ items: [], homeScreen: { dc: 'ok' } }, Date.parse('2026-12-12T10:00:00Z'));
     expect(stamped.readAt).toBe('2026-12-12T10:00:00.000Z');
   });
+  it('only an answer of the Mac moves the read stamp; a reorder on the phone keeps it', () => {
+    const cache = new Map<string, unknown>();
+    const qc = { setQueryData: (k: unknown, v: unknown) => { cache.set(JSON.stringify(k), v); return v; }, getQueryData: (k: unknown) => cache.get(JSON.stringify(k)) } as never;
+    const T = Date.parse('2026-12-12T09:00:00Z');
+    const answered = W.boardFromMac(qc, board([]), T);
+    expect(answered.readAt).toBe('2026-12-12T09:00:00.000Z');
+    // An optimistic reorder (the Mac may be down): same stamp, even if the board handed in carries another.
+    const local = W.boardLocal(qc, { ...board([]), readAt: '2026-12-12T11:00:00.000Z' });
+    expect(local.readAt).toBe('2026-12-12T09:00:00.000Z');
+    expect((cache.get(JSON.stringify(W.BOARD_KEY)) as { readAt?: string }).readAt).toBe('2026-12-12T09:00:00.000Z');
+    // No answer yet: a local change carries no stamp at all.
+    cache.clear();
+    expect(W.boardLocal(qc, board([])).readAt).toBeUndefined();
+  });
   it('an insight face asleep names the last time the phone heard the Mac', () => {
     const now = new Date(2026, 11, 12, 23, 50).getTime();
     expect(F.lastSeenAt(new Date(2026, 11, 12, 23, 40).toISOString(), now, 'tr')).toBe('23:40');
