@@ -29,6 +29,14 @@ export interface WidgetConsent {
   size?: WidgetSize;
 }
 
+/** A Home Screen script's version (phone-script PHONE_SCRIPT_VERSION). */
+export type ScriptV = 1 | 2 | 3;
+/** The first version whose copy opens dreamcontext on a tap (phone-script `tap`). */
+export const TAP_SCRIPT_V = 3 as const;
+
+/** A Home Screen copy installed before the tap link: a tap on it opens Scriptable, not dreamcontext. */
+export const isOldCopy = (e: WidgetEntry | undefined): boolean => !!e?.keySha256 && (e.scriptV ?? 1) < TAP_SCRIPT_V;
+
 export interface WidgetEntry {
   /** At least one widget of the App is on. */
   on: boolean;
@@ -37,7 +45,7 @@ export interface WidgetEntry {
   /** When the App's first widget was turned on (ISO); absent on an entry that lost it ("eski kurulum"). */
   since?: string;
   /** The phone script version the last install page handed out (absent = a phone installed before v2, if any). */
-  scriptV?: 1 | 2;
+  scriptV?: ScriptV;
   /** Per widget (absent = an entry written before multi-widget: the legacy arm). */
   widgets?: Record<string, WidgetConsent>;
   /** A dreamcontext source (widget-ekleme-2 D8): the vault root (realpath) whose Super it shows,
@@ -102,7 +110,7 @@ export function readWidgetStore(home: string): WidgetStore {
         on: e.on === true,
         ...(typeof e.keySha256 === 'string' && HEX64.test(e.keySha256) ? { keySha256: e.keySha256 } : {}),
         ...(typeof e.since === 'string' && !Number.isNaN(Date.parse(e.since)) ? { since: e.since } : {}),
-        ...(e.scriptV === 1 || e.scriptV === 2 ? { scriptV: e.scriptV } : {}),
+        ...(e.scriptV === 1 || e.scriptV === 2 || e.scriptV === 3 ? { scriptV: e.scriptV } : {}),
         ...readDc(hash, e.dc),
       };
       // "No map" = the own property is absent; `widgets: {}` is a map (strict arm, nothing served).
@@ -295,7 +303,7 @@ export function keyHash(key: string): string {
 }
 
 /** Store the hash of the key a phone just received (the previous phone's key stops working) and the script version it got; the map is kept. */
-export function setWidgetKey(home: string, hash: string, key: string, scriptV: 1 | 2 = 2): boolean {
+export function setWidgetKey(home: string, hash: string, key: string, scriptV: ScriptV = TAP_SCRIPT_V): boolean {
   assertAppHash(hash);
   const store = readWidgetStore(home);
   const e = store[hash];
@@ -314,7 +322,7 @@ export function keyMatches(entry: WidgetEntry | undefined, key: string): boolean
 }
 
 /** The installed script version: null when no phone has a key; a key without a version is a v1 phone (installed before this work). */
-export function installedScriptV(entry: WidgetEntry | undefined): 1 | 2 | null {
+export function installedScriptV(entry: WidgetEntry | undefined): ScriptV | null {
   if (!entry?.keySha256) return null;
   return entry.scriptV ?? 1;
 }
@@ -452,7 +460,7 @@ export function setDcKey(home: string, of: DcOf, key: string): boolean {
   const store = readWidgetStore(home);
   const e = store[k];
   if (!e?.dc || !e.on) return false;
-  store[k] = { ...e, keySha256: keyHash(key), scriptV: 2 };
+  store[k] = { ...e, keySha256: keyHash(key), scriptV: TAP_SCRIPT_V };
   write(home, store);
   return true;
 }

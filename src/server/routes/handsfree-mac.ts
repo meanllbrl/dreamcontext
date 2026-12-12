@@ -28,7 +28,7 @@ import { channelIs, setPhoneResultSink } from '../../lib/owner-channel.js';
 import { telegramHub } from '../telegram/hub.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
-import { PushStore, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
+import { PushStore, endpointTag, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
 import { PushNotifier, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
 import { phoneFront, phoneInFront, setPhoneCarries } from '../../lib/handsfree/mac/phone-front.js';
 import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
@@ -621,6 +621,14 @@ function phoneOnly(fn: (req: IncomingMessage, res: ServerResponse, device: strin
 
 export const handsfreePushRoutes = {
   key: phoneOnly(async (_req, res) => { sendJson(res, 200, { publicKey: macVapid().publicKey }); }),
+  /** `GET /api/handsfree/push/subscription`: does the Mac hold a subscription for THIS phone, and
+   *  which (the endpoint's one-way tag, never the endpoint). The phone app asks on every open and
+   *  every return, and hands its subscription over again when the answer is no or another one
+   *  (owner 2026-12-12: a Super question found no device to push to after a new sign-in). */
+  status: phoneOnly(async (_req, res, device) => {
+    const sub = macPushStore().get(device);
+    sendJson(res, 200, { publicKey: macVapid().publicKey, subscribed: !!sub, endpointTag: sub ? endpointTag(sub.endpoint) : null });
+  }),
   subscribe: phoneOnly(async (req, res, device) => {
     const body = await readSmallJson(req, 4096);
     const refusal = body === null ? 'The body must be a JSON push subscription of at most 4 KB.' : subscriptionRefusal(body);
@@ -734,6 +742,7 @@ export const handsfreePhoneLogRoute = phoneOnly(async (req, res, device) => {
 export function registerHandsfreeMacRoutes(router: Router): void {
   armPushNotifier();
   router.get('/api/handsfree/push/key', handsfreePushRoutes.key);
+  router.get('/api/handsfree/push/subscription', handsfreePushRoutes.status);
   router.put('/api/handsfree/push/subscription', handsfreePushRoutes.subscribe);
   router.delete('/api/handsfree/push/subscription', handsfreePushRoutes.unsubscribe);
   router.post('/api/handsfree/phone/away', handsfreePushRoutes.away);

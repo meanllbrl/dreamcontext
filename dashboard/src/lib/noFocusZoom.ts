@@ -65,7 +65,7 @@ export function installNoFocusZoom(doc: Document = document, nav: Nav = navigato
     cap();
     settle(SETTLE_MS);
   };
-  doc.addEventListener('touchstart', touch, true);
+  doc.addEventListener('touchstart', touch, { capture: true, passive: true });
   doc.addEventListener('pointerdown', touch, true);
   doc.addEventListener('focusin', (e) => {
     if (saved === null || !editing(e.target)) return;

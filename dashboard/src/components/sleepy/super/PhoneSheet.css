@@ -46,6 +46,12 @@
   cursor: pointer;
 }
 .phone-agenda-close:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+/* The sheet focuses its ✕ when it opens (PhoneSheet.tsx). iPhone Safari counts that programmatic
+   focus as :focus-visible even after a finger tap, so a keyboard ring sat on the ✕ of every sheet a
+   tap opened. A touch screen keeps no ring there; a keyboard Mac keeps it. */
+@media (hover: none) and (pointer: coarse) {
+  .phone-agenda-close:focus-visible { outline: none; }
+}
 /* The sheet's one scroller (PhoneSheet.tsx wraps every body in it). It runs to the sheet's bottom
    edge, so the list fills the sheet and scrolls under the home bar; its padding keeps the last line
    above that bar. Its own bounce stays inside (`contain`), never the page or the chat behind. A

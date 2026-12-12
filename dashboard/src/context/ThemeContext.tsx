@@ -22,12 +22,20 @@ function resolveTheme(theme: Theme): ResolvedTheme {
   return theme === 'system' ? getSystemTheme() : theme;
 }
 
-/** Paint the theme, and tell the phone's status bar: it takes its colour from `theme-color`. */
-function applyTheme(r: ResolvedTheme): void {
-  const root = document.documentElement;
+/**
+ * Paint the theme, and tell the phone what it is (owner 2026-12-12: a light keyboard on a dark
+ * phone, a black strip under the clock). WebKit draws the keyboard and the canvas from the
+ * document's `color-scheme` meta, and the status bar from `theme-color`; index.html ships one per
+ * system scheme for the first paint, and here BOTH follow the theme the app resolved (its own
+ * pick may differ from the phone's), so neither falls back to the system's black or white.
+ */
+export function applyTheme(r: ResolvedTheme, doc: Document = document): void {
+  const root = doc.documentElement;
   root.setAttribute('data-theme', r);
+  root.style.colorScheme = r;
+  doc.querySelector('meta[name="color-scheme"]')?.setAttribute('content', r);
   const bg = getComputedStyle(root).getPropertyValue('--color-bg').trim();
-  if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
+  if (bg) doc.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', bg));
 }
 
 export function ThemeProvider({ children, forced }: { children: ReactNode; /** An app's frame: its own theme, never the app-global file's, never written to it. */ forced?: Theme }) {

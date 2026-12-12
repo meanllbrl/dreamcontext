@@ -163,6 +163,32 @@ describe('Threads in the tab bar (owner 8 Dec)', () => {
   });
 });
 
+describe('Threads is a tab page on the phone (owner 12 Dec, Slack\'s way: the bar stays)', () => {
+  const threads = (over: Record<string, unknown> = {}) => ({ page: createElement('div', { id: 'th-page' }), ask: 0, inside: false, onOn: () => {}, ...over });
+  it('its page waits right of Apps, covering the header, inert until its tab is chosen', () => {
+    expect(tabPageOffset('threads', 'chats')).toBe(3);
+    expect(tabPageOffset('apps', 'threads')).toBe(-1);
+    const html = render({ onThreads: () => {}, threads: threads() });
+    expect(html).toMatch(/<section class="pg-tab-page pg-tab-page--cover" data-page="threads" aria-hidden="true" inert="" style="--pg-tab-off:3"><div id="th-page"><\/div><\/section>/);
+  });
+  it('a reload never lands on Threads (its window mounts at its first open)', () => {
+    store.set('dc-phone-tab', 'threads');
+    const html = render({ onThreads: () => {}, threads: threads() });
+    expect(html).toMatch(/data-page="chats" data-on="true"/);
+  });
+  it('the bar marks Threads selected on its tab, and steps away inside a thread', async () => {
+    const { PhoneTabBar } = await import('../../dashboard/src/components/phone/glass/PhoneTabBar.js');
+    const bar = (away: boolean) => renderToStaticMarkup(createElement(PhoneTabBar, {
+      tab: 'threads', onTab: () => {}, waiting: 0, away,
+      labels: { chats: 'Chats', widgets: 'Widgets', apps: 'Apps', bar: 'Tabs' },
+      threads: { label: 'Threads', count: 0, aria: 'Threads', onOpen: () => {} },
+    }));
+    expect(bar(false)).toMatch(/aria-selected="true" aria-label="Threads" class="pg-tab-item pg-tab-item--on" data-testid="pg-tab-threads"/);
+    expect(bar(false)).not.toContain('data-away');
+    expect(bar(true)).toMatch(/<nav class="pg-tab-bar" aria-label="Tabs" data-away="true" inert="">/);
+  });
+});
+
 describe('the pen (D9) and the intents (D2)', () => {
   it('a project tab: that project; All: the last opened, else the first chosen', () => {
     expect(penProject('beta', 'acme', ['acme', 'beta'])).toBe('beta');

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PHONE_HOLD_CLASS, noContextMenu } from '../../../lib/phoneHold';
 import { keepPicture, keptPicture } from '../keptPictures';
 
 /** The dreamcontext gem. */
@@ -115,13 +116,13 @@ export function PhoneChatRow({
       ) : null}
       <button
         type="button"
-        className={`pg-chat-row pg-chat-row--${state}${highlight ? ' pg-chat-row--hl' : ''}`}
+        className={`pg-chat-row pg-chat-row--${state}${highlight ? ' pg-chat-row--hl' : ''}${onClose ? ` ${PHONE_HOLD_CLASS}` : ''}`}
         style={dx ? { transform: `translateX(${dx}px)` } : undefined}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
-        onContextMenu={onClose ? (e) => e.preventDefault() : undefined}
+        onContextMenu={onClose ? noContextMenu : undefined}
         onClick={(e) => {
           if (swiped.current) { swiped.current = false; e.preventDefault(); return; }
           if (dx !== 0) { e.preventDefault(); setDx(0); return; }

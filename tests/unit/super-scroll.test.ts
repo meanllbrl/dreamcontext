@@ -151,7 +151,7 @@ describe('ONE scroll owner in the Super pane', () => {
     expect(pane).toMatch(/onGone=\{refocusComposer\}/);
   });
   it('the follow re-arms only on HIS scroll to the bottom, in every chat', () => {
-    expect(pane).toMatch(/setStick\(stick && !stickRef\.current && !readerMoving \? false : stick\);/);
+    expect(pane).toMatch(/setStick\(stick && !stickRef\.current && !readerMoving \? false : stick, true\);/);
   });
   it('the ↓ button floats over the text in every chat: no strip is reserved (owner 2026-11-15)', () => {
     const css = readFileSync('dashboard/src/components/sleepy/ChatPane.css', 'utf8');

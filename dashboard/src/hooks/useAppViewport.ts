@@ -43,16 +43,36 @@ export function appBox(input: {
   /** The height the keyboard is measured against (`readKeyboard`): the tallest layout height this
    *  orientation has had, since iOS may shrink `innerH` with the keyboard too. Default `innerH`. */
   keyboardBase?: number;
+  /** How far the visible area really reaches below what the visual viewport reports while the
+   *  keyboard is up (`keyboardGapOf`): the strip above iOS 26's floating form bar. Default 0. */
+  keyboardGap?: number;
 }): AppBox {
   const { innerH, vvH, vvTop, safeTop, screenH, standalone } = input;
   if (keyboardShown(Math.max(innerH, input.keyboardBase ?? 0), vvH)) {
     const top = Math.max(0, vvTop);
-    return { h: vvH, top, bottom: innerH - (top + vvH) };
+    const h = vvH + Math.max(0, input.keyboardGap ?? 0);
+    return { h, top, bottom: innerH - (top + h) };
   }
   // No keyboard: the layout viewport, plus the top strip a Home Screen app may be reported short by.
   let h = innerH;
   if (standalone && safeTop > 0) h = screenH > 0 ? Math.min(screenH, innerH + safeTop) : innerH + safeTop;
   return { h, top: 0, bottom: innerH - h };
+}
+
+/**
+ * THE GAP ABOVE THE KEYBOARD (owner 2026-12-12, phone-1797081203986: "2 boşluğu görebilirsin
+ * klavye ile şey arasında"). On iOS 26 a Home Screen app's keyboard carries a floating form bar
+ * (the ^ v and check pill), and the visual viewport ends 10 pt ABOVE that pill, not on it:
+ * measured in the iOS 26.5 Simulator, the strip between paints the page's background, so a window
+ * cut at the viewport's bottom left a bare band under the composer and then the pill. The pill
+ * itself is the system's and a page cannot remove it, so the window reaches down over the band
+ * and the composer sits on the pill. Earlier iOS, Safari's own tab and every other browser: 0.
+ */
+export const IOS26_FORM_BAR_GAP = 10;
+export function keyboardGapOf(ua: string, standalone: boolean): number {
+  if (!standalone || !/iPhone|iPad|iPod/.test(ua)) return 0;
+  const v = /Version\/(\d+)/.exec(ua);
+  return v && Number(v[1]) >= 26 ? IOS26_FORM_BAR_GAP : 0;
 }
 
 /** Undo a scroll of the document (iOS's reveal scroll, see the header). Answers whether it moved. */
@@ -63,8 +83,10 @@ export function undoPageScroll(win: Pick<Window, 'scrollX' | 'scrollY' | 'scroll
 }
 
 /** How long the window takes to follow the keyboard down, and its curve (iOS's keyboard: a gentle
- *  start, then most of the way, then a soft landing). */
-export const KEYBOARD_CLOSE_MS = 280;
+ *  start, then most of the way, then a soft landing). Measured on the owner's iPhone (iOS 26,
+ *  2026-12-12 16:12 recording): the keys vanish in one frame and the form bar slides down in about
+ *  170-200 ms; at 280 ms the composer trailed the bar and a blank band showed under it. */
+export const KEYBOARD_CLOSE_MS = 220;
 /** A cubic-bezier(x1, y1, x2, y2) easing as a function of time (0..1), solved by bisection. */
 export function bezierEase(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
   const at = (a: number, b: number, s: number) => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3;
@@ -102,6 +124,7 @@ export function useAppViewport(enabled: boolean): void {
     const vv = window.visualViewport;
     const standalone = window.matchMedia?.('(display-mode: standalone)').matches
       || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    const keyboardGap = keyboardGapOf(navigator.userAgent, standalone);
     let safeTop = readSafeTop();
     let raf = 0;
     const measure = (keyboardDown: boolean): AppBox => {
@@ -118,6 +141,7 @@ export function useAppViewport(enabled: boolean): void {
         screenH: landscape ? Math.min(sw, sh) : Math.max(sw, sh),
         standalone,
         keyboardBase: kb.base,
+        keyboardGap,
       });
     };
     const put = (box: AppBox) => {

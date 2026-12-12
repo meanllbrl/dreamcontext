@@ -37,6 +37,21 @@ export function followStep({ scrollTop, maxTop, anchorTop, clearance }: FollowSt
   return { top: Math.max(scrollTop, cap), stop: true };
 }
 
+/**
+ * THE FOLLOW'S GLIDE on a phone (owner 2026-12-12, iPhone: "küt küt her bir yeni satır olduğunda
+ * tak diye öbür tarafa geçiyor"). The follow used to write its target at once, so every new line
+ * of a streaming answer moved the view by a whole line (26-42 pt) in one frame. On a phone it now
+ * closes FOLLOW_EASE of the distance per frame instead: a line arrives as a short glide and a
+ * burst of lines as one continuous one. Never overshoots, never stalls under a pixel.
+ */
+export const FOLLOW_EASE = 0.22;
+export function easeStep(from: number, to: number, ease = FOLLOW_EASE): number {
+  const d = to - from;
+  if (Math.abs(d) <= 1) return to;
+  const step = d * ease;
+  return from + (Math.abs(step) < 1 ? Math.sign(d) : step);
+}
+
 /** A write is worth making: it moves at least a pixel, and no gesture of his is in flight. */
 export function shouldWrite(from: number, to: number, lastInputAt: number, now: number): boolean {
   return Math.abs(to - from) >= 1 && now - lastInputAt >= INPUT_QUIET_MS;

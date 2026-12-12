@@ -40,7 +40,7 @@ import { normalizeHotkey } from '../../lib/voice/hotkey.js';
 import {
   OPENROUTER_BASE, OPENROUTER_HEADERS, logUpstream, resolveModel, clearModelCache, AUDIO_MODELS,
   fallbackVoice, FALLBACK_VOICE_DEFAULT, transcribeCloud,
-  directChain, directPcmRate, isTtsModelSetting, DIRECT_VOICES,
+  directChain, directPcmRate, isTtsModelSetting, directVoice,
 } from '../../lib/voice/openrouter.js';
 import {
   sttGate, ttsGate, focusGate, MAX_STT_BYTES, MAX_TTS_CHARS,
@@ -746,7 +746,7 @@ export async function handleVoiceTts(
       }
       modelId = model.id;
     }
-    const r = await synthChunk({ spoken, prev, key, modelId, direct, voice: cfg.voice || DEFAULT_VOICE, tailMs, gone: gone.signal });
+    const r = await synthChunk({ spoken, prev, key, modelId, direct, voice: cfg.voice || DEFAULT_VOICE, voices: cfg.ttsVoices, tailMs, gone: gone.signal });
     if (r.outcome === 'abandoned') { chunkLog('abandoned', { retried: r.retried }); return; }
     if (r.outcome === 'failed') {
       chunkLog('failed', { retried: r.retried });
@@ -845,6 +845,22 @@ function coolDown(model: string, status: number | null, retryAfter: string | nul
 const cooling = (model: string): boolean => (directCooldown.get(model) ?? 0) > Date.now();
 
 /**
+ * ── A FALLBACK STICKS UNTIL THE SPEECH STOPS ─────────────────────────────────────────────
+ * Every direct model has its own pinned male voice, but two models are two different men. The
+ * Mac's read-aloud and the phone ask for one sentence at a time, and the server cannot tell
+ * which sentences belong to one answer; so without this, one sentence Fish refused (a 400 does
+ * not cool it) or a cooldown ending mid-answer read an answer as Fish, MAI, Fish. Once a chunk
+ * is spoken by a model lower in the chain, the next chunks START at that model while speech
+ * keeps coming (each one renews the window); after {@link STICKY_MS} of quiet the chain starts
+ * from the top again. One answer changes speaker at most once, and never back.
+ */
+let sticky: { model: string; until: number } | null = null;
+const STICKY_MS = 30_000;
+
+/** Forget the sticky fallback. Exported for tests. */
+export function clearStickyFallback(): void { sticky = null; }
+
+/**
  * ONE chunk of speech, made. First the DIRECT chain (`o.direct`, real TTS models on
  * `/audio/speech`: free Fish S3 Pro, then MAI Voice 2.1 Flash); when every one of them fails,
  * the chat model (streamed pcm16) with its verbatim check and one retry, then Gemini when the
@@ -857,6 +873,8 @@ const cooling = (model: string): boolean => (directCooldown.get(model) ?? 0) > D
 export async function synthChunk(o: {
   spoken: string; prev?: string; key: string; modelId?: string; direct?: readonly string[];
   voice: string; tailMs: number; gone: AbortSignal;
+  /** `voice.json` `ttsVoices`: the voice per direct model, over the pinned male defaults. */
+  voices?: Readonly<Record<string, string>>;
 }): Promise<SynthResult> {
   const { spoken, prev, key, tailMs } = o;
   const gone = { signal: o.gone };
@@ -870,12 +888,15 @@ export async function synthChunk(o: {
    * Its pcm is read at the rate the provider states and brought to 24 kHz here, at the edge.
    */
   const speakDirect = async (): Promise<{ pcm: Buffer; model: string } | null> => {
-    const live = direct.filter((m) => !cooling(m));
+    const from = sticky && sticky.until > Date.now() ? direct.indexOf(sticky.model) : -1;
+    // The sticky model cooling too: any healthy model still beats the slower chat chain.
+    const stuck = direct.slice(Math.max(0, from)).filter((m) => !cooling(m));
+    const live = stuck.length ? stuck : direct.filter((m) => !cooling(m));
     for (const [i, model] of live.entries()) {
       if (gone.signal.aborted) return null;
       const input = model.startsWith('fish-audio/') ? spellNumbersForSpeech(spoken) : spoken;
       const body: Record<string, unknown> = { model, input, response_format: 'pcm' };
-      const voice = DIRECT_VOICES[model];
+      const voice = directVoice(model, o.voices);
       if (voice) body.voice = voice;
       try {
         const r = await fetch(`${OPENROUTER_BASE}/audio/speech`, {
@@ -885,8 +906,13 @@ export async function synthChunk(o: {
           body: JSON.stringify(body),
         });
         if (!r.ok) {
-          logUpstream('tts-direct', r.status, await r.text().catch(() => ''), key);
-          if (r.status !== 400) coolDown(model, r.status, r.headers?.get('retry-after'));
+          const text = await r.text().catch(() => '');
+          logUpstream('tts-direct', r.status, text, key);
+          // A 400 is about this line, except a voice the provider no longer has ("Reference not
+          // found", measured on Fish): that fails every line alike, so the model cools long and the
+          // next model's pinned voice reads the rest, rather than every chunk asking again.
+          if (r.status === 400 && /reference not found|voice[^.]{0,40}(not found|invalid|unknown)/i.test(text)) coolDown(model, 404, null);
+          else if (r.status !== 400) coolDown(model, r.status, r.headers?.get('retry-after'));
           continue;
         }
         // A 200 that is not audio (a JSON note, an error page) would play as a burst of noise,
@@ -901,6 +927,10 @@ export async function synthChunk(o: {
         const even = raw.subarray(0, raw.length - (raw.length % 2));
         if (even.length === 0) { coolDown(model, null, null); continue; }
         directCooldown.delete(model);
+        // A fallback sticks; the top of a full chain speaking again ends it (a one-model chain, the
+        // summary re-speaking with its pinned model, leaves it alone).
+        if (direct.indexOf(model) > 0) sticky = { model, until: Date.now() + STICKY_MS };
+        else if (direct.length > 1) sticky = null;
         return { pcm: resamplePcm16(even, directPcmRate(model, type)), model };
       } catch (err) {
         if (gone.signal.aborted) return null;

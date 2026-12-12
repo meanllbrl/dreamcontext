@@ -307,3 +307,48 @@ describe('the Widgets board (widget-ekleme-2)', () => {
     expect((await r.done).body.error).toBe('not_kept');
   });
 });
+
+describe('an App widget sent to the phone before the board (owner 2026-12-12: Halo Lamba, Wallet)', () => {
+  /** The old single `widget` (`main`), sent with the pre-board store shape: on + since, no map. */
+  function legacyApp(hash: string): AppRecord {
+    const root = join(alpha, 'apps', 'halo');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'dreamcontext-app.json'), JSON.stringify({
+      slug: 'halo', name: 'Halo', backend: { command: 'node s.mjs', health: '/health' },
+      actions: [{ id: 'widget', title: 'W', method: 'GET', path: '/api/widget', does: 'W.' }],
+      widget: { tool: 'widget', every: 15 },
+    }));
+    mkdirSync(join(home, '.dreamcontext', 'widgets'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, '.dreamcontext', 'widgets', 'apps.json'), JSON.stringify({ [hash]: { on: true, since: '2026-12-03T20:29:42.662Z' } }), { mode: 0o600 });
+    return { slug: 'halo', vault: '', projectRoot: alpha, root, hash, name: 'Halo', createdAt: '2026-12-03' } as AppRecord;
+  }
+
+  it('is on the board, and the gallery calls it added only then', async () => {
+    apps = [legacyApp('cccccccccccccccc')];
+    expect(readWidgetStore(home).cccccccccccccccc.widgets).toBeUndefined();
+    const g = await call(handleWidgetGalleryGet, 'session');
+    const src = (g.body.sources as Array<{ key: string; widgets: Array<{ id: string; added: boolean }> }>).find((s) => s.key === 'cccccccccccccccc');
+    expect(src?.widgets).toEqual([expect.objectContaining({ id: 'main', added: true })]);
+    // The map is written out once, with the consent it had: the board now draws it.
+    expect(readWidgetStore(home).cccccccccccccccc.widgets?.main).toEqual(expect.objectContaining({ on: true, consentAt: '2026-12-03T20:29:42.662Z' }));
+    const b = await call(handleWidgetBoardGet, 'session');
+    expect((b.body.items as Array<{ key: string; id: string }>).some((i) => i.key === 'cccccccccccccccc' && i.id === 'main')).toBe(true);
+  });
+
+  it('a refused or cross-site read writes nothing', async () => {
+    apps = [legacyApp('cccccccccccccccc')];
+    expect((await call(handleWidgetGalleryGet, 'share')).status).toBe(403);
+    expect(readWidgetStore(home).cccccccccccccccc.widgets).toBeUndefined();
+  });
+
+  it('a Home Screen copy installed before the tap link is marked old; a v3 copy is not (review r1)', async () => {
+    apps = [legacyApp('cccccccccccccccc')];
+    const file = join(home, '.dreamcontext', 'widgets', 'apps.json');
+    const at = (scriptV: number) => writeFileSync(file, JSON.stringify({ cccccccccccccccc: { on: true, since: '2026-12-03T20:29:42.662Z', keySha256: 'a'.repeat(64), scriptV } }), { mode: 0o600 });
+    const old = async () => ((await call(handleWidgetBoardGet, 'session')).body.items as Array<{ key: string; oldCopy?: boolean }>).find((i) => i.key === 'cccccccccccccccc')?.oldCopy;
+    at(2);
+    expect(await old()).toBe(true);
+    at(3);
+    expect(await old()).toBe(false);
+  });
+});

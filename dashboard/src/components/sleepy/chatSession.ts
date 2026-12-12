@@ -22,6 +22,7 @@ import { applyCardsFrame } from '../../lib/cardRecords';
 import { postToSession } from './chat/postToSession';
 import type { TermStatus } from './agentSession';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
+import { softFocus } from '../../lib/softFocus';
 import { APP_PING, APP_PING_TIMEOUT_MS, APP_PONG, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
@@ -1634,7 +1635,7 @@ export function createChatSession(
     dismissHandoff,
     dismissAccountSwitch,
     noteAccountSwitch,
-    focus: () => { focusTarget?.focus(); },
+    focus: () => { softFocus(focusTarget); },
     dispose,
     subscribe,
     getModel: () => conv,

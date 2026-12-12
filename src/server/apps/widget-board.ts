@@ -47,8 +47,8 @@ import { listApps, projectOfRecord, type AppRecord } from '../../lib/apps/regist
 import { WIDGET_SIZES, type WidgetDoc, type WidgetSize } from '../../lib/apps/widget/doc.js';
 import {
   boardSlots, dcEntryForKey, dcLabOf, dcSeeded, dcSourceKey, dcVaultOf, dcVaultRoot, DC_WIDGET_SIZES, isDcWidgetId, isThreadsDc, LAB_WIDGET_ID, labSourceKey,
-  markDcSeeded, markThreadsSeeded, newWidgetKey, placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, threadsSeeded, THREADS_ID,
-  THREADS_SIZES, THREADS_SOURCE, unplaceByKey, unplaceDcWidget, type DcWidgetId, type WidgetEntry, type WidgetStore,
+  isOldCopy, markDcSeeded, markThreadsSeeded, materializeWidgetMap, newWidgetKey, placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, threadsSeeded, THREADS_ID,
+  THREADS_SIZES, THREADS_SOURCE, unplaceByKey, unplaceDcWidget, type DcWidgetId, type ScriptV, type WidgetEntry, type WidgetStore,
 } from '../../lib/apps/widget/store.js';
 import { buildThreadsFeed, threadsViewOpts, type FeedPost } from '../../lib/threads/feed.js';
 import { parseRef } from '../../lib/threads/ref.js';
@@ -65,7 +65,7 @@ import { phoneScript, phoneScriptName } from '../../lib/apps/widget/phone-script
 import { readSuperState, superStatePath } from '../../lib/super/store.js';
 import { superDigestFor } from '../../lib/super/phone-mirror.js';
 import { agendaRowLabel, agendaRowsFromDigest, dcWidgetDoc } from '../../lib/super/agenda-rows.js';
-import { appWidgets, widgetBoardFace } from './widget-service.js';
+import { appWidgets, declStates, widgetBoardFace } from './widget-service.js';
 import { gonePage, installPage, pageLang, sendPage } from './widget-install-page.js';
 import { bumpWidgets } from './widget-stamp.js';
 
@@ -217,7 +217,7 @@ export interface BoardItem {
   key: string;
   /** The vault (project) name. */
   vault: string;
-  app?: { hash: string; slug: string; name: string; vault: string; installed: boolean; scriptV: 1 | 2 | null };
+  app?: { hash: string; slug: string; name: string; vault: string; installed: boolean; scriptV: ScriptV | null };
   id: string;
   title: string;
   size: WidgetSize;
@@ -232,6 +232,8 @@ export interface BoardItem {
   count?: number;
   /** A Home Screen copy holds a key for this source. */
   installed: boolean;
+  /** That copy predates the tap link: a tap on it opens Scriptable; adding it again fixes it. */
+  oldCopy?: boolean;
   every: number;
   /** The Threads widget (threads-widget T3): its scope, and its faces and posts (null: Threads could not be read). */
   scope?: 'threads';
@@ -330,8 +332,25 @@ function threadsItem(slotSize: BoardItem['size'] | undefined, entry: WidgetEntry
     fetchedAt: model ? new Date(deps.now()).toISOString() : null,
     error: model ? null : { code: 'read_failed', text: THREADS_WORDS.failed },
     count: model?.count ?? 0, threads: model,
-    installed: !!entry.keySha256, every: DC_EVERY,
+    installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: DC_EVERY,
   };
+}
+
+/**
+ * An App widget sent to the phone before the board existed (the old single `widget`, consent in
+ * `on` + `since`, no per-widget map) has no board slot: `boardSlots` reads the map only, while the
+ * gallery's `servable` already calls it on, so it showed "Added" and was never on the board (owner
+ * 2026-12-12: Halo Lamba and Wallet). Its map is written out once, with the consent it already has
+ * (`materializeWidgetMap`: the same step the Mac's App sheet takes on its first open). Only on a
+ * read that may write (the phone, the Mac's own page). Exported for the tests.
+ */
+export function writeLegacyMaps(home: string, apps: readonly AppRecord[]): void {
+  const store = readWidgetStore(home);
+  for (const rec of apps) {
+    const e = store[rec.hash];
+    if (!e?.on || e.dc || e.widgets !== undefined) continue;
+    try { materializeWidgetMap(home, rec.hash, declStates(appWidgets(rec, e))); } catch { /* the next read tries again */ }
+  }
 }
 
 export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Promise<Board> {
@@ -340,6 +359,7 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
   if (opts.seed) {
     try { await seed(vaults, facts); } catch { /* the board still answers */ }
     try { seedThreads(vaults); } catch { /* the board still answers */ }
+    try { writeLegacyMaps(deps.home(), deps.apps()); } catch { /* the board still answers */ }
   }
   const home = deps.home();
   const store = readWidgetStore(home);
@@ -356,7 +376,7 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
     const lab = dcLabOf(entry);
     if (lab) {
       if (slot.id !== LAB_WIDGET_ID) continue;
-      const base = { source: 'dc' as const, key: slot.source, id: LAB_WIDGET_ID, state: 'on' as const, doc: null, image: null, error: null, installed: !!entry.keySha256, every: DC_EVERY };
+      const base = { source: 'dc' as const, key: slot.source, id: LAB_WIDGET_ID, state: 'on' as const, doc: null, image: null, error: null, installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: DC_EVERY };
       const v = vaults.find((x) => x.root === lab.vault);
       if (!v) {
         const size = slot.size ?? 'medium';
@@ -385,7 +405,7 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
         source: 'dc', key: slot.source, vault: v.name, id: slot.id, title: DC_WORDS[slot.id].title,
         size: sizeOf(slot.size, sizes), sizes, state: f.enabled ? 'on' : 'super_off', doc: d.doc, image: null,
         fetchedAt: new Date(deps.now()).toISOString(), error: null, rows: d.rows, count: d.count,
-        installed: !!entry.keySha256, every: DC_EVERY,
+        installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: DC_EVERY,
       });
       continue;
     }
@@ -404,7 +424,7 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
       id: w.decl.id, title: w.decl.title, size: sizeOf(slot.size, sizes), sizes,
       state: rec.stoppedByOwner ? 'stopped' : w.state === 'changed' ? 'changed' : 'on',
       doc: face.doc, image: face.image, fetchedAt: face.fetchedAt, error: face.error,
-      installed: !!entry.keySha256, every: w.decl.every,
+      installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: w.decl.every,
     });
   }
   return { items, homeScreen: { dc: deps.fixedHost() ? 'ok' : 'no_fixed_host' } };
@@ -427,10 +447,12 @@ export interface GallerySource {
 /** A project the Insight picker offers (D4): visible, with at least one insight. */
 export interface InsightProject { vault: string; count: number }
 
-export async function buildGallery(c: Caller): Promise<{ sources: GallerySource[]; insightProjects: InsightProject[] }> {
+export async function buildGallery(c: Caller, opts: { seed?: boolean } = {}): Promise<{ sources: GallerySource[]; insightProjects: InsightProject[] }> {
   const vaults = visibleVaults(c);
   const facts = superReader();
   const home = deps.home();
+  // "Added" must mean on the board: an old App widget gets its board slot before it is listed.
+  if (opts.seed) { try { writeLegacyMaps(home, deps.apps()); } catch { /* the gallery still answers */ } }
   const store = readWidgetStore(home);
   const sources: GallerySource[] = [];
   // D9: Threads once, static (no scan when the gallery opens), while the caller sees a project.
@@ -489,7 +511,7 @@ export async function handleWidgetBoardGet(req: IncomingMessage, res: ServerResp
 export async function handleWidgetGalleryGet(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const c = gate(req, res, false);
   if (!c) return;
-  answer(res, await buildGallery(c));
+  answer(res, await buildGallery(c, { seed: c === 'phone' || caller(req, true) !== null }));
 }
 
 const KEY_RE = /^[0-9a-f]{16}$/;
@@ -832,7 +854,7 @@ async function threadsInstall(req: IncomingMessage, res: ServerResponse, ip: str
   const key = newWidgetKey();
   let script: string;
   try {
-    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: THREADS_SOURCE, first: THREADS_ID });
+    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: THREADS_SOURCE, first: THREADS_ID, tap: origin });
   } catch { sendPage(res, 410, gonePage(lang), true); return; }
   if (!setDcKey(deps.home(), 'threads', key)) { sendPage(res, 410, gonePage(lang), true); return; }
   bumpWidgets();
@@ -939,7 +961,7 @@ async function installRows(req: IncomingMessage, res: ServerResponse, ip: string
   const key = newWidgetKey();
   let script: string;
   try {
-    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: source, first });
+    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: source, first, tap: origin });
   } catch { sendPage(res, 410, gonePage(lang), true); return; }
   if (!setDcKey(deps.home(), v.path, key)) { sendPage(res, 410, gonePage(lang), true); return; }
   bumpWidgets();
@@ -964,7 +986,7 @@ function labInstallRows(res: ServerResponse, ip: string, lang: ReturnType<typeof
   const key = newWidgetKey();
   let script: string;
   try {
-    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: source, first: LAB_WIDGET_ID });
+    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: source, first: LAB_WIDGET_ID, tap: origin });
   } catch { sendPage(res, 410, gonePage(lang), true); return; }
   if (!setDcKey(deps.home(), { lab: { vault: v.path, slug: ticket.slug } }, key)) { sendPage(res, 410, gonePage(lang), true); return; }
   bumpWidgets();

@@ -4,7 +4,7 @@
  * screen edge in both Home Screen installs, and right on the keyboard when it is up.
  */
 import { describe, it, expect } from 'vitest';
-import { appBox, bezierEase, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
+import { appBox, bezierEase, keyboardGapOf, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
 
 // iPhone Pro: 874 pt tall, a 62 pt top safe area.
 const S = 874;
@@ -34,6 +34,25 @@ describe('appBox', () => {
   it('the keyboard up: the window ends on the keyboard, where iOS panned the page to', () => {
     expect(appBox({ innerH: S - 62, vvH: 470, vvTop: 40, safeTop: 0, screenH: S, standalone: true }))
       .toEqual({ h: 470, top: 40, bottom: S - 62 - 510 });
+  });
+});
+
+describe('keyboardGapOf (iOS 26 form bar, owner 2026-12-12 "2 boşluk")', () => {
+  const ios26 = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/604.1';
+  const ios18 = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+  it('a Home Screen app on iOS 26 reaches 10 pt below the viewport, onto the pill', () => {
+    expect(keyboardGapOf(ios26, true)).toBe(10);
+    const box = appBox({ innerH: 812, vvH: 470, vvTop: 0, safeTop: 62, screenH: S, standalone: true, keyboardGap: 10 });
+    expect(box).toEqual({ h: 480, top: 0, bottom: 812 - 480 });
+  });
+  it('Safari tab, iOS 18 and the desktop keep the viewport as it is', () => {
+    expect(keyboardGapOf(ios26, false)).toBe(0);
+    expect(keyboardGapOf(ios18, true)).toBe(0);
+    expect(keyboardGapOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/26.0 Safari/605.1.15', true)).toBe(0);
+  });
+  it('the gap never touches the keyboard-down box', () => {
+    expect(appBox({ innerH: S, vvH: S, vvTop: 0, safeTop: 62, screenH: S, standalone: true, keyboardGap: 10 }))
+      .toEqual({ h: S, top: 0, bottom: 0 });
   });
 });
 

@@ -104,6 +104,12 @@ export interface VoiceConfig {
    * `openrouter.ts` `directChain`.
    */
   ttsModel?: string;
+  /**
+   * The voice each read-aloud model speaks with, by model id (2026-12-12), e.g.
+   * `{ "fish-audio/s3-pro:free": "<Fish voice id>" }`. Absent: the pinned male voices in
+   * `openrouter.ts` `DIRECT_VOICES`. Hand-edited only; Settings never writes it.
+   */
+  ttsVoices?: Record<string, string>;
 }
 
 /** The default voice. A deep one — the closest this provider gets to the character. */
@@ -208,6 +214,13 @@ export function readVoiceConfig(home: string = homedir()): VoiceConfig {
     if (raw.dictationEngine === 'local' || raw.dictationEngine === 'cloud') out.dictationEngine = raw.dictationEngine;
     if (isWhisperModelId(raw.dictationModel)) out.dictationModel = raw.dictationModel;
     if (typeof raw.ttsModel === 'string' && raw.ttsModel.trim()) out.ttsModel = raw.ttsModel.trim();
+    if (raw.ttsVoices && typeof raw.ttsVoices === 'object' && !Array.isArray(raw.ttsVoices)) {
+      const voices: Record<string, string> = {};
+      for (const [model, v] of Object.entries(raw.ttsVoices as Record<string, unknown>)) {
+        if (typeof v === 'string' && v.trim() && v.length <= 200 && model.length <= 100) voices[model] = v.trim();
+      }
+      if (Object.keys(voices).length) out.ttsVoices = voices;
+    }
     return out;
   } catch {
     return {};

@@ -261,6 +261,8 @@ const MAC_LOGIN_STRINGS = {
 export const DEEP_LINK_WHITELIST: readonly RegExp[] = [
   /^#threads\/(unread|post\/[A-Za-z0-9%._~!*'()-]{1,1200})$/,
   /^#widgets\/insight\/[0-9a-f]{16}(\/yenile)?$/,
+  // A Home Screen widget's own tap (phone-script `tap`, dashboard phoneDeepLink WIDGET_LINK).
+  /^#widgets\/w\/[0-9a-f]{16}\/([a-z][a-z0-9-]{0,23})?$/,
 ];
 
 /** Where a signed-in phone goes (pure, the page script's own rule): `/` + a whitelisted hash, else `/`. */
