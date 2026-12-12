@@ -33,7 +33,7 @@ function filesUnder(root, rel, out) {
     if (e.name === 'node_modules' || e.name === '.DS_Store') continue;
     const path = `${rel}/${e.name}`;
     // Generated example boards are not copied into dist/ (tsup.config.ts).
-    if (/^skill-draw\/.*\/examples\/[^/]*\.excalidraw\.md$/.test(path)) continue;
+    if (/^skill-draw\/(?:.*\/)?examples\/[^/]*\.excalidraw\.md$/.test(path)) continue;
     if (e.isDirectory()) filesUnder(root, path, out);
     else if (e.isFile()) out.push(path);
   }

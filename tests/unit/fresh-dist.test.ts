@@ -48,6 +48,8 @@ describe('distStaleReason', () => {
     build(root);
     put(root, 'tests/unit/a.test.ts', '');
     put(root, 'README.md', 'x');
+    // Regenerated example boards are not copied into dist/.
+    put(root, 'skill-draw/examples/Chart Kit.excalidraw.md', 'x');
     expect(distStaleReason(root)).toBeNull();
   });
 });
