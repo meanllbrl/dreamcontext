@@ -213,6 +213,40 @@ body[data-phone-glass] .pg-skel-b i + i { height: 12px; width: 45%; }
 body[data-phone-glass] .pg-skel-c,
 body[data-phone-glass] .pg-skel-b i,
 body[data-phone-glass] .pg-app-skel { animation: var(--dc-motion-status-name, pg-pulse) 1.2s ease-in-out infinite alternate; animation-play-state: var(--dc-motion-play, running); }
+
+/* The tapped chat while it lands (PhoneChatOpening.tsx): its header at once, a conversation's
+   skeleton under it and the composer's place, in the chat's own frame, under the home. */
+body[data-phone-glass] .pg-opening {
+  position: fixed;
+  inset: 0;
+  top: var(--app-top, 0px);
+  bottom: var(--app-bottom, 0px);
+  z-index: 34;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+}
+body[data-phone-glass] .pg-opening .pg-nav-header { flex: 0 0 auto; }
+body[data-phone-glass] .pg-opening-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 16px 16px;
+  overflow: hidden;
+}
+body[data-phone-glass] .pg-opening-b { display: block; width: 68%; height: 44px; border-radius: 18px; background: var(--pg-fill); }
+body[data-phone-glass] .pg-opening-b--short { width: 42%; }
+body[data-phone-glass] .pg-opening-b[data-side='end'] { align-self: flex-end; }
+body[data-phone-glass] .pg-opening-cmp {
+  flex: 0 0 auto;
+  height: 48px;
+  margin: 0 12px calc(env(safe-area-inset-bottom, 0px) + 8px);
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .pg-opening-b { animation: var(--dc-motion-status-name, pg-pulse) 1.2s ease-in-out infinite alternate; animation-play-state: var(--dc-motion-play, running); }
 @keyframes pg-pulse { from { opacity: 0.55; } to { opacity: 1; } }
 
 /* The empty state (pwa-01 `empty-state`): only after an answered, empty read. */
@@ -369,6 +403,7 @@ body[data-phone-glass] .pg-shell-notice {
   body[data-phone-glass] .pg-skel-c,
   body[data-phone-glass] .pg-skel-b i,
   body[data-phone-glass] .pg-app-skel,
+  body[data-phone-glass] .pg-opening-b,
   body[data-phone-glass] .pg-mac-disc--waking::after { animation: none; }
 }
 body[data-phone-glass] .pg-haptic-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px 0; }

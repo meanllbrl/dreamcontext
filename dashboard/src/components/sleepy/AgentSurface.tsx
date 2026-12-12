@@ -155,7 +155,7 @@ import { PhoneSuperDoorButton } from '../phone/PhoneSuperDoors';
 import { markClosed } from './phoneClosed';
 import { dropParked } from './chat/parkedQueueStore';
 import { homeRows, linkedHomeRow, type HomeRow } from './phoneHome';
-import { arrivalCovers, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
+import { arrivalCovers, landsOnChat, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
 import { ownerBrief } from '../../../../src/lib/super/owner-brief.js';
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
@@ -6353,6 +6353,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   /** The Super row's hand-over outlives the intent: the wait ends when it does. */
   const arrivalHeldRef = useRef(false);
   const [drawerWait, setDrawerWait] = useState(0);
+  /** A phone click's chat ran its intent and has not shown yet: never the empty Chat page meanwhile. */
+  const [landPending, setLandPending] = useState(false);
+  useEffect(() => {
+    if (!landPending) return undefined;
+    const timer = window.setTimeout(() => setLandPending(false), LINKED_SESSION_WAIT_MS + ARRIVAL_SLACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [landPending]);
   useInstanceEvent<DrawerIntent>(DRAWER_INTENT_EVENT, (intent) => {
     if (intent) setDrawerIntent({ intent, since: Date.now() });
   });
@@ -6370,6 +6377,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     }
     setDrawerIntent(null);
     runDrawerIntentRef.current(drawerIntent.intent);
+    // A chat-landing click on a phone: it is on its way until a chat shows (`phoneLandedNow`).
+    if (isMobile && landsOnChat(drawerIntent.intent)) setLandPending(true);
     if (!arrivalHeldRef.current) setArriving(null);
     return undefined;
   }, [drawerIntent, drawerWait, caps, settingsReady]);
@@ -7973,6 +7982,20 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const phoneBackCount = phoneLayout === 'phone' ? deviceWaitingCount(windowChrome.deviceChats, vault ? { vault, chatId: mobileActive?.id } : null) : 0;
   const phoneMemberShown = isMobile && isMacPhoneSurface() && superView === 'super' && !!stageMember
     && phoneMirror?.slug !== stageMember;
+  // ── The phone's tap has landed ──
+  // The window draws the tapped chat's header and skeleton from the tap (PhoneChatOpening) until
+  // this project, on screen, shows a chat after the tap's intent ran: then it hands over.
+  const phoneOnItsWay = isMobile && (!!arriving || !!drawerIntent || landPending);
+  const phoneLandedNow = isMobile && isActive && expanded && !arriving && !drawerIntent
+    && landPending && (shownPanes.length > 0 || phoneMemberShown);
+  useEffect(() => {
+    if (!phoneLandedNow) return;
+    setLandPending(false);
+    if (vault) windowChrome.phoneLanded(vault);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phoneLandedNow]);
+  /** What a phone chat page shows while a tapped chat is on its way: the plain wait, never "No open chats". */
+  const phoneHold = <div className="agent-arriving" data-testid="agent-arriving" role="status"><span>{t('shell.windows.opening')}</span></div>;
   // A parked TERMINAL tab has no transcript a pane can draw: it comes back the moment it is on
   // screen, so the owner finds the terminal where it was (never a "parked" card).
   const shownParkedTerminals = expanded && !handedOver && !phoneMemberShown
@@ -8245,7 +8268,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           {/* The focused pane's top bar, ONE element that glides between panes on the
               compositor while the panes land in a single layout (usePaneFocusGlide.ts). */}
           <div ref={glideRef} className="agent-pane-glide" aria-hidden />
-          {shownPanes.length === 0 && isMobile && phoneEmpty}
+          {shownPanes.length === 0 && isMobile && (phoneOnItsWay ? phoneHold : phoneEmpty)}
           {shownPanes.length === 0 && !isMobile && (
             <div className="agent-allmin-hint">
               <p className="agent-allmin-title">{windowed ? t('shell.windows.empty') : 'All agents minimized'}</p>
@@ -8315,7 +8338,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       </div>
     );
   } else if (isMobile) {
-    body = <div className="agent-term">{phoneEmpty}</div>;
+    body = <div className="agent-term">{phoneOnItsWay ? phoneHold : phoneEmpty}</div>;
   } else {
     // The AGENT needs BOTH its renderer (node-pty) AND the `claude` binary it spawns.
     // A plain TERMINAL needs only the renderer — no `claude` — so it can start even

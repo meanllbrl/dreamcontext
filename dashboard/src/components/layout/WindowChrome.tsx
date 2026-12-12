@@ -43,6 +43,7 @@ import { PhoneDrawerFoot } from '../handsfree/phone/PhoneDrawerFoot';
 import { PendingSend } from '../handsfree/phone/PendingSend';
 import { phoneGlassAttr, usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { PhoneHome } from '../phone/PhoneHome';
+import { PhoneChatOpening, type PhoneOpeningFace } from '../phone/glass/PhoneChatOpening';
 import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { PhoneNotice } from '../phone/glass/PhoneNotice';
 import { PhoneInAppBanner } from '../phone/glass/PhoneInAppBanner';
@@ -194,6 +195,9 @@ export interface ChromeApi {
   switchTo(vault: string): void;
   /** The active project's Shell says what it shows (C3). */
   reportShown(vault: string, shown: ShownReport): void;
+  /** The phone's chat surface of `vault` shows what a tap asked for, on screen: the tapped chat's
+   *  opening layer (PhoneChatOpening) goes. */
+  phoneLanded(vault: string): void;
   history: ChromeHistory;
   /** The rail's projects, in order: `projectOrder` minus the hidden ones (badge N is ⌘N). */
   projects: string[];
@@ -239,6 +243,7 @@ const DETACHED_CHROME: ChromeApi = {
   goToPlace: () => {},
   switchTo: () => {},
   reportShown: () => {},
+  phoneLanded: () => {},
   history: { canBack: false, canForward: false, back: () => {}, forward: () => {}, backLabel: null, forwardLabel: null },
   projects: [],
   registered: [],
@@ -257,6 +262,10 @@ export function useChrome(): ChromeApi {
 }
 
 /* ─────────────────────────────── window-level chrome bits ─────────────────────────────── */
+
+/** The longest a tapped chat's opening layer stands (a surface that never reports): after it,
+ *  whatever has landed shows. The surface's own intent wait (LINKED_SESSION_WAIT_MS) is shorter. */
+const PHONE_OPENING_MAX_MS = 12_000;
 
 const ZOOM_STORAGE_KEY = 'dreamcontext-zoom';
 
@@ -477,6 +486,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const [preparing, setPreparing] = useState<Prepare | null>(null);
   /** What ending a prepare does beyond the gate (drop its intent, end its move): set below. */
   const prepareEndRef = useRef<(p: Prepare, why: 'cancel' | 'replaced') => void>(() => {});
+  /** The phone's tapped chat did not land (refused, cancelled): its opening layer goes, the list comes back. */
+  const giveBackPhoneOpeningRef = useRef<(vault: string) => void>(() => {});
   const gateRef = useRef<RevealGate | null>(null);
   /** Set by the gate's activation: where focus lands if A going inert drops it (see below). */
   const landFocusRef = useRef<{ vault: string; chat: boolean } | null>(null);
@@ -1850,6 +1861,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
    *  arrival clear, and a cancel by input (no newer move) ends the recorder's move for it. A
    *  newer move ends that move itself (`recorder.move` records what had settled). */
   prepareEndRef.current = (p, why) => {
+    if (why === 'cancel') giveBackPhoneOpeningRef.current(p.vault);
     if (p.nonce !== null && !p.consumed) dropDrawerIntent(p.vault, p.nonce);
     setArrivingVault((v) => (v === p.vault ? null : v));
     if (why === 'cancel' && p.moveId !== null) recorder.refused(p.moveId);
@@ -1991,17 +2003,48 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const openChatRow = useCallback((vault: string, row: HomeRow) => {
     void trackedIntent(vault, { kind: 'open-chat', row });
   }, [trackedIntent]);
+  /** The tapped chat while it lands (PhoneChatOpening): drawn from the tap, gone when the
+   *  surface reports it on screen (`phoneLanded`), when the move is refused or cancelled (the list
+   *  comes back), or at its bound (whatever has landed shows). */
+  const [phoneOpening, setPhoneOpening] = useState<{ vault: string; face: PhoneOpeningFace; at: number } | null>(null);
+  const phoneLanded = useCallback((vault: string) => {
+    setPhoneOpening((o) => (o && o.vault === vault ? null : o));
+  }, []);
+  const phoneOpeningRef = useRef(phoneOpening);
+  phoneOpeningRef.current = phoneOpening;
+  giveBackPhoneOpeningRef.current = (vault: string) => {
+    if (phoneOpeningRef.current?.vault !== vault) return;
+    setPhoneOpening(null);
+    setFloatingOpen(true);
+  };
+  useEffect(() => {
+    if (!phoneOpening) return undefined;
+    const timer = window.setTimeout(() => setPhoneOpening(null), PHONE_OPENING_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [phoneOpening]);
   /** The glass home's intents: the same queue the drawer uses; on a phone a pick lands the chat
    *  and the home steps away (a row's Close keeps it). */
-  const phoneIntent = useCallback((vault: string, intent: DrawerIntent) => {
+  const phoneIntent = useCallback((vault: string, intent: DrawerIntent, face?: PhoneOpeningFace) => {
     if (intent.kind === 'close-chat') { void trackedIntent(vault, intent); return; }
     // Another project is prepared out of sight and comes forward whole, on the chat (owner
     // 2026-12-06: "Super agent'ı seçiyorum super agent'ı direkt yüklemesi gerekirken bu tip bir ara
-    // ekrana düşüyor"). The home stays until then: the project change closes it (the flip above),
-    // a refused move leaves it with its notice. In the project on screen the chat is there at once.
+    // ekrana düşüyor"). On a phone the tap itself moves on (owner 2026-12-13, "Hala tıkladığında
+    // böyle takılıyor bir süre"): the list steps away at once and the tapped chat's own header and
+    // skeleton stand in for it (PhoneChatOpening) until that chat is on screen, in this project or
+    // another; a refused move brings the list back with its notice.
     const elsewhere = vault !== activeRef.current;
-    void trackedIntent(vault, intent, { prepare: elsewhere });
-    if (!homeDocked && !elsewhere) closeOverlay();
+    const opens = !!face && !homeDocked;
+    if (opens) {
+      const next = { vault, face, at: Date.now() };
+      // Read by a refusal that may answer before the next render.
+      phoneOpeningRef.current = next;
+      setPhoneOpening(next);
+    }
+    void trackedIntent(vault, intent, { prepare: elsewhere }).then((r) => {
+      const tab = openRef.current.find((o) => o.vault === vault);
+      if (opens && !intentLands(r, !!tab && !tab.cold)) giveBackPhoneOpeningRef.current(vault);
+    });
+    if (!homeDocked && (!elsewhere || opens)) closeOverlay();
   }, [trackedIntent, homeDocked, closeOverlay]);
   /** Members' names from the mounted projects' rosters, for the phone's member rows. */
   const memberNames = useMemo(() => {
@@ -2065,13 +2108,13 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     () => ({
       open, activeVault, addTab, activate, closeTab, detachToWindow, zoom, setZoom: setZoomLevel, openChatRow, deviceChats, openHistory, dismissDrawer: dismissFloating,
       queueDrawerIntent: (vault: string, intent: DrawerIntent) => { void trackedIntent(vault, intent); },
-      goToPlace, switchTo, reportShown, history, projects: railProjects, registered: projectOrder, places, placeLabel,
+      goToPlace, switchTo, reportShown, phoneLanded, history, projects: railProjects, registered: projectOrder, places, placeLabel,
       preparingVault: preparing?.vault ?? null,
       sidebarQuery: boardQuery,
       seedBoards,
     }),
     [open, activeVault, addTab, activate, closeTab, detachToWindow, zoom, setZoomLevel, openChatRow, deviceChats, openHistory, dismissFloating, trackedIntent,
-      goToPlace, switchTo, reportShown, history, railProjects, projectOrder, places, placeLabel, preparing?.vault, boardQuery, seedBoards],
+      goToPlace, switchTo, reportShown, phoneLanded, history, railProjects, projectOrder, places, placeLabel, preparing?.vault, boardQuery, seedBoards],
   );
   const consumeDrawerIntent = useCallback((vault: string, nonce: number) => {
     gate.consumed(vault, nonce);
@@ -2292,6 +2335,13 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             {deviceShell && !glass && <div className="ns-rail-slot" ref={setRailSlot} />}
             {/* Kept mounted under the chat (Telegram keeps its list): pages, scroll and pictures stay,
                 and it slides away and back instead of being rebuilt on every back. */}
+            {glass && phoneOpening && !homeShown && (
+              <PhoneChatOpening
+                face={phoneOpening.face}
+                onBack={() => { gate.cancel(); giveBackPhoneOpeningRef.current(phoneOpening.vault); }}
+                labels={{ back: t('phone.nav.back'), search: t('phone.nav.search'), closeSearch: t('phone.nav.closeSearch'), info: t('phone.nav.info'), opening: t('shell.windows.opening') }}
+              />
+            )}
             {glass && (
               <div className="pg-home-host" data-layout={phoneLayout} data-shown={homeShown ? 'true' : 'false'}
                 ref={homeHostRef} inert={!homeShown || undefined} aria-hidden={!homeShown || undefined}>

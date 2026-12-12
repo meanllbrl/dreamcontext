@@ -39,7 +39,7 @@ const installed = () => { try { return realpathSync(execFileSync('which', ['drea
 const CLI = resolve(arg('--cli', installed() ?? join(REPO, 'dist', 'index.js')));
 const LABEL = arg('--label', 'run');
 const OUT = resolve(arg('--out', join(REPO, 'tmp', 'verify', 'ios-sim', LABEL)));
-const FLOWS = arg('--flows', '1,2,3,5,6,7,8,11,12').split(',').map(Number);
+const FLOWS = arg('--flows', '1,2,3,5,6,7,8,11,12,13').split(',').map(Number);
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-ios-sim-${process.pid}`);
 const HOME = join(SCRATCH, 'home');
 const ORCHARD = join(SCRATCH, 'orchard');
@@ -566,6 +566,47 @@ async function flow8() {
   else row(8, 'Threads: back returns to the same spot', 'not measured', '0 px', false, 'no post to open');
 }
 
+/** Flow 13: a row tap to its chat (owner 2026-12-13: "Hala tıkladığında böyle takılıyor bir
+ *  süre", "Hala bu ara ekran geliyor loadinglerde"), in the project on screen and in the other
+ *  one. Per frame from the touchend: the tapped chat's header on screen (its opening layer or the
+ *  chat itself), the list still up, "No open chats" drawn, the history drawn. */
+async function tapToChat(n, label, vault) {
+  const match = `/${vault}/`;
+  const sel = '[data-testid="pg-list"] .pg-chat-row';
+  // From the list: back from a chat first.
+  await ev(`const h=document.querySelector('.pg-home-host'); if (h && h.dataset.shown !== 'true') { const b=[...document.querySelectorAll('[data-testid="pg-nav-back"]')].find(__h.vis); if (b) b.click(); } return 1;`);
+  await until(() => ev(`const h=document.querySelector('.pg-home-host'); return !!h && h.dataset.shown === 'true' && !!__h.q(${JSON.stringify(sel)})`), 15000, 300);
+  await sleep(1200);
+  const b = await ev(`const r=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(__h.vis); const hit=r.find(x=>${match}.test(x.textContent)); if (!hit) return null; const n=hit.querySelector('.pg-chat-row-n'); const p=n && n.querySelector('.pg-chat-row-p'); const title=n ? n.textContent.slice(0, n.textContent.length - (p ? p.textContent.length : 0)).trim() : ''; return { ...__h.box(hit), title }`);
+  if (!b) { row(n, `${label}: row`, 'not listed', '-', false); return; }
+  const tr = ev(String.raw`return __h.trace(8000, () => {
+    const home=document.querySelector('.pg-home-host'); const up = !!home && home.dataset.shown === 'true';
+    const op=document.querySelector('[data-testid="pg-opening"]');
+    const heads=[...document.querySelectorAll('[data-testid="pg-nav-header"]')].filter((h)=>{ if (!__h.vis(h) || (home && home.contains(h)) || getComputedStyle(h).visibility === 'hidden') return false; const tb=h.querySelector('.pg-nav-id-tx b'); const sm=h.querySelector('.pg-nav-id-tx small'); return !!tb && tb.textContent.trim() === ${JSON.stringify(b.title)} && !!sm && sm.textContent.includes(${JSON.stringify(vault)}); });
+    const empty=[...document.querySelectorAll('[data-testid="chat-empty"]')].some(__h.vis);
+    const s=__h.scroller(); const hist = !!s && __h.vis(s) && !!s.querySelector('.markdown-body, .chat-msg-user-bubble');
+    return [ heads.length ? 1 : 0, up ? 1 : 0, empty ? 1 : 0, hist ? 1 : 0, op ? 1 : 0 ]; }, 'touchend')`, 30000);
+  await sleep(300);
+  tap(UDID, b.x, b.y + OFF);
+  const r = await tr;
+  RAW[`f${n}-${label}`] = r;
+  const first = (f) => { const x = r.frames.find(f); return x ? x[0] : null; };
+  const head = first((x) => x[1] === 1 && x[2] === 0);
+  row(n, `${label}: tap to its header, list gone`, ms(head), '<= 100 ms', head !== null && head <= 100, 'the tapped chat\'s own header (opening layer or chat), from the touchend');
+  const held = r.frames.filter((x) => x[2] === 1).length;
+  row(n, `${label}: list held under the finger`, held ? `${first((x) => x[2] === 0) ?? 'whole trace'} ms` : 'none', 'info', null);
+  const empty = r.frames.filter((x) => x[3] === 1);
+  row(n, `${label}: "No open chats" drawn`, empty.length ? `${empty.length} frames` : 'none', 'none', empty.length === 0, empty.length ? `${empty[0][0]}-${empty[empty.length - 1][0]} ms after the tap` : '');
+  const hist = first((x) => x[4] === 1 && x[5] === 0);
+  row(n, `${label}: history on screen`, ms(hist), 'info', null, 'the opening layer gone, the chat\'s messages drawn');
+}
+async function flow13() {
+  await rec(13, async () => {
+    await tapToChat(13, 'same project', 'orchard');
+    await tapToChat(13, 'other project', 'lighthouse');
+  });
+}
+
 // ── run ──────────────────────────────────────────────────────────────────────────────────────
 let server = null; let proxy = null; let tunnel = null; let code = 1;
 try {
@@ -578,6 +619,9 @@ try {
   // a sweep (60 s; W4 saw 13 s) and the phone's first reads landed in that window.
   const LONG = randomUUID();
   longTranscript(ORCHARD, LONG);
+  // Flow 13's chat in the other project: a running chat its row opens across projects.
+  const OTHER = randomUUID();
+  longTranscript(LIGHTHOUSE, OTHER);
   const port = await freePort();
   server = await startServer({ cli: CLI, cwd: ORCHARD, home: HOME, port, logFile: join(SCRATCH, 'server.log') });
   const setup = await mac(port, 'POST', 'setup', {});
@@ -585,6 +629,8 @@ try {
   const { WebSocket: NodeWs } = await import('ws');
   const ws = new NodeWs(`ws://127.0.0.1:${port}/api/agent/chat?vault=orchard&bypass=0&sessionId=${LONG}`);
   await new Promise((r) => { ws.on('open', r); ws.on('error', r); });
+  const ws2 = new NodeWs(`ws://127.0.0.1:${port}/api/agent/chat?vault=lighthouse&bypass=0&sessionId=${OTHER}`);
+  await new Promise((r) => { ws2.on('open', r); ws2.on('error', r); });
   // The long chat must be a running chat the phone lists before anything is measured.
   const listed = await until(async () => { const r = await fetch(`http://127.0.0.1:${port}/api/agent/live-chats?vault=orchard`); return r.ok && (await r.text()).includes(LONG); }, 30000, 500);
   if (!listed) throw new Error('the long chat never showed in /api/agent/live-chats (setup)');
@@ -644,6 +690,7 @@ try {
   await run(7, flow7);
   await run(11, flow11);
   await run(8, flow8);
+  await run(13, flow13);
   await run(12, () => flow12(origin));
   row(4, 'voice: tick when recording starts', 'owner device', '-', null, 'iOS 26.5 web: no tick (L1)');
   row(9, 'notification: web push when closed', 'owner device', '-', null);
