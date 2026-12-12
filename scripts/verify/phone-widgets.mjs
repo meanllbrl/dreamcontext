@@ -384,6 +384,19 @@ try {
   report.check('Remove sent off for dreamcontext\'s widget', await until(async () => posts.some((p) => p.path === '/widgets/dc' && p.body.on === false && p.body.id === 'waiting'), 4000));
   report.check('it is gone from the board', await until(async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').count()) === 0, 4000));
 
+  // ── R2-AC5: a widget that is on the iPhone Home Screen asks once before Remove; nothing is sent until yes
+  BOARD = { ...BOARD, homeScreen: { dc: 'ok' }, items: BOARD.items.map((i) => (i.source === 'dc' && i.id === 'now' ? { ...i, installed: true } : i)) };
+  await reloadBoard();
+  await page.waitForTimeout(800);
+  const sentBefore = posts.filter((p) => p.path === '/widgets/dc' && p.body.on === false && p.body.id === 'now').length;
+  await openMenu('[data-testid="pg-wd-dc-now"]');
+  await page.locator('[data-testid="pg-wd-remove"]').click();
+  report.check('on the Home Screen: Remove asks once first', await until(async () => (await page.locator('[data-testid="pg-wd-remove-yes"]').count()) === 1, 3000));
+  report.check('nothing is removed before yes', posts.filter((p) => p.path === '/widgets/dc' && p.body.on === false && p.body.id === 'now').length === sentBefore && (await page.locator('[data-testid="pg-wd-dc-now"]').count()) === 1);
+  await shot(page, 'widgets-remove-confirm-390-dark');
+  await page.locator('[data-testid="pg-wd-remove-yes"]').click();
+  report.check('yes removes it', await until(async () => posts.some((p) => p.path === '/widgets/dc' && p.body.on === false && p.body.id === 'now'), 4000) && await until(async () => (await page.locator('[data-testid="pg-wd-dc-now"]').count()) === 0, 4000));
+
   // ── R2-AC8: the states
   BOARD = {
     homeScreen: { dc: 'ok' },
