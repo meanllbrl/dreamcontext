@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { TEST_TMP_PREFIXES } from '../../src/lib/super/test-tmp-prefixes.js';
-import { forgetLeftovers, isOurTestTmp, measureLeftovers, memoDiskUsage, oldTestTmp, shapeOf, SIZE_TRUST_MS } from '../../src/lib/super/disk-leftovers.js';
+import { forgetLeftovers, isOurTestLeftover, isOurTestTmp, measureLeftovers, memoDiskUsage, oldTestTmp, PRODUCT_TMP_PREFIXES, shapeOf, SIZE_TRUST_MS } from '../../src/lib/super/disk-leftovers.js';
 import { linkedReposFilePath } from '../../src/lib/linked-repos.js';
 import { canonicalRemote } from '../../src/lib/git-sync/origin-setup.js';
 import { createChildWorktree } from '../../src/lib/super/worktrees.js';
@@ -26,6 +26,8 @@ function testPrefixes(): string[] {
   const out = new Set<string>();
   const scan = (s: string) => {
     for (const m of s.matchAll(/mkdtemp(?:Sync)?\(\s*(?:join\(\s*(?:tmpdir|os\.tmpdir)\(\)\s*,\s*|path\.join\(\s*(?:tmpdir|os\.tmpdir)\(\)\s*,\s*)?[`'"]([^`'"$]*)/g)) out.add(m[1]);
+    // The older helpers that build the name themselves: a template name stamped with the time, under tmpdir()..
+    for (const m of s.matchAll(/join\(\s*(?:os\.)?tmpdir\(\)\s*,\s*`([^`$]*-)\$\{(?:Date\.now\(\)|stamp)\}/g)) out.add(m[1]);
     for (const m of s.matchAll(/mkdtemp(?:Sync)?\(\s*`\$\{(?:tmpdir|os\.tmpdir)\(\)\}\/([^`$]*)/g)) out.add(m[1]);
   };
   const walk = (d: string) => {
@@ -55,6 +57,58 @@ describe('the test temp prefixes', () => {
     ['com.google.Chrome.chrome_x_Ab12Cd', false], ['someone-elses-Ab12Cd', false],
   ] as const)('%s is ours: %s', (name, want) => {
     expect(isOurTestTmp(name)).toBe(want);
+  });
+
+  it.each([
+    ['super-end-home-Ab12Cd', true], ['dc-tok-0fq2jn', true], ['dc-t3-todo_list-AVEvpb', true],
+    ['dreamcontext-verify-onboarding', true], ['dreamcontext-verify-super-agent-18582', true],
+    ['dc-verify-studio-14717-after', true], ['dreamcontext-ios-sim-20565', true],
+    ['ac-asset-drift-cache-1795286965667-d8nrqj63ma6', true],
+    ['pantry-03wZum', false], ['slk-home-0PhnkS', false], ['someone-1795286965667-d8nrqj', false],
+    ['another-app-lanes-10255', false], ['playwright-artifacts-0GPydi', false],
+    ['com.google.Chrome.0HiKxg', false], ['dreamcontext-chat-surface', false],
+    ['dc-design-calendar-design', false], ['dc-codex-Ab12Cd', false], ['dc-quick-Ab12Cd', false], ['dc-heavy-1a2b3c.lock', false],
+  ] as const)('%s is a leftover by name: %s', (name, want) => {
+    expect(isOurTestLeftover(name)).toBe(want);
+  });
+
+  it('never claims a temp folder the product itself makes (the list matches src/)', () => {
+    const made = new Set<string>();
+    const walk = (d: string) => {
+      for (const f of readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, f.name);
+        if (f.isDirectory()) { if (f.name !== 'vendor') walk(p); continue; }
+        if (!f.name.endsWith('.ts') || f.name.endsWith('.test.ts') || f.name === 'test-tmp-prefixes.ts') continue;
+        for (const m of readFileSync(p, 'utf-8').matchAll(/tmpdir\(\)\)?\s*,\s*[`'](dc-[a-z0-9-]*-)/g)) made.add(m[1]);
+      }
+    };
+    walk(resolve(__dirname, '../../src'));
+    expect([...PRODUCT_TMP_PREFIXES].sort()).toEqual([...made].sort());
+  });
+
+  it('claims a likely-ours name only when its content proves it', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'super-disk-base-'));
+    try {
+      const make = (name: string, inside: string | null) => {
+        const dir = join(tmp, name);
+        mkdirSync(dir);
+        if (inside) writeFileSync(join(dir, inside), 'x');
+        const t = (Date.now() - 2 * 86_400_000) / 1000;
+        utimesSync(dir, t, t);
+        return dir;
+      };
+      const ours = [
+        make('pantry-Ab12Cd', null),
+        make('olr-Ab12Cd', '.dreamcontext'),
+        make('slk-home-Ab12Cd', '_dream_context'),
+      ];
+      make('pp-Ab12Cd', 'notes.txt');
+      make('slk-home-Zz98Yy', 'notes.txt');
+      make('backup-Ab12Cd', null);
+      expect((await oldTestTmp(tmp)).sort()).toEqual(ours.sort());
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 

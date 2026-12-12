@@ -40,6 +40,72 @@ export function isOurTestTmp(name: string): boolean {
 }
 
 /**
+ * The temp folders the PRODUCT itself makes while running (a drift test scans `src/` for them).
+ * One may belong to a live process (`dc-codex-` is a bridge child's own TMPDIR for as long as it
+ * runs), so the `dc-` rule below never claims them.
+ */
+export const PRODUCT_TMP_PREFIXES: readonly string[] = [
+  'dc-agy-probe-',
+  'dc-app-',
+  'dc-app-dl-',
+  'dc-assetdrift-',
+  'dc-board-',
+  'dc-board-shot-',
+  'dc-codex-',
+  'dc-condition-',
+  'dc-copy-idx-',
+  'dc-default-icon-',
+  'dc-heavy-',
+  'dc-icon-',
+  'dc-media-',
+  'dc-mockup-shot-',
+  'dc-page-pdf-',
+  'dc-page-thumb-',
+  'dc-preview-shot-',
+  'dc-publish-idx-',
+  'dc-quick-',
+  'dc-room-voice-',
+  'dc-sign-',
+  'dc-tg-photo-',
+  'dc-union-',
+  'dc-wb-spec-',
+];
+
+/**
+ * Names only this repo makes, for folders the generated list cannot name: its own `dc-` space
+ * (prefixes a helper was handed, and tests since renamed), the runtime verify scripts' scratch
+ * folders, and a listed prefix followed by the `<epoch ms>-<random>` of the older helpers.
+ */
+export function isOurTestLeftover(name: string): boolean {
+  if (isOurTestTmp(name)) return true;
+  // The random tail has a capital or a digit: `dc-design-calendar-design` is a named scratch folder.
+  if (/^dc-[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*-(?=[a-z]*[A-Z0-9])[A-Za-z0-9]{6}$/.test(name)
+    && !PRODUCT_TMP_PREFIXES.includes(name.slice(0, -6))) return true;
+  if (/^(?:dc|dreamcontext)-verify-[A-Za-z0-9-]+$/.test(name)) return true;
+  if (/^(?:dreamcontext-ios-sim|dc-child-eco-ring)-\d+$/.test(name)) return true;
+  const stamped = /^(.+-)\d{13}(?:-[a-z0-9]{4,13})?$/.exec(name);
+  return !!stamped && TEST_TMP_PREFIXES.includes(stamped[1]);
+}
+
+/** One-word prefixes old test runs left behind. Too generic to claim by name: see the next one. */
+const ONE_WORD_LEFTOVERS = /^(?:ff|halo|olr|pantry|pp|probe)-[A-Za-z0-9]{6}$/;
+
+/**
+ * A name that is only LIKELY ours (a one-word prefix, any `…-home-XXXXXX`): claimed when what
+ * is inside proves it, an empty folder or one holding dreamcontext's own data folder.
+ */
+async function isOursByContent(dir: string, name: string): Promise<boolean> {
+  if (!ONE_WORD_LEFTOVERS.test(name) && !/^[a-z0-9-]+-home-[A-Za-z0-9]{6}$/.test(name)) return false;
+  try {
+    const inside = await fsp.readdir(dir);
+    if (!inside.length) return true;
+    return inside.includes('.dreamcontext') || inside.includes('_dream_context');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * `paths` split into rounds where no path sits inside another of its round. GNU du counts a
  * directory once per call: asked about a worktree and its `target/` together, it prints only the
  * worktree, so the inner path measured 0 (BSD du prints both). Disjoint paths mean the same on both.
@@ -146,8 +212,10 @@ export async function oldTestTmp(tmp: string, now = Date.now()): Promise<string[
   const out: string[] = [];
   for (const d of await dirs(tmp)) {
     const name = d.slice(tmp.replace(/\/$/, '').length + 1);
-    if (!isOurTestTmp(name)) continue;
-    try { if (now - (await fsp.stat(d)).mtimeMs >= TEST_TMP_MIN_AGE_MS) out.push(d); } catch { /* raced */ }
+    try {
+      if (now - (await fsp.stat(d)).mtimeMs < TEST_TMP_MIN_AGE_MS) continue;
+    } catch { continue; /* raced */ }
+    if (isOurTestLeftover(name) || await isOursByContent(d, name)) out.push(d);
   }
   return out;
 }
