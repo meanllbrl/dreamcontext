@@ -314,7 +314,7 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onWriteAbout, onThread, th
         remote
         working={working}
         ctl={ctl}
-        head={<AgendaFind open={searchOpen} query={query} onOpen={() => setSearchOpen(true)} onClose={() => { setSearchOpen(false); setQuery(''); }} onQuery={setQuery} />}
+        head={<div className="pg-super-find" style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 12px 4px' }}><AgendaFind open={searchOpen} query={query} onOpen={() => setSearchOpen(true)} onClose={() => { setSearchOpen(false); setQuery(''); }} onQuery={setQuery} /></div>}
         onShowChild={() => { /* the phone never shows a child */ }}
         onShowQuestion={() => dismiss()}
         onPadStatus={onPadStatus}
