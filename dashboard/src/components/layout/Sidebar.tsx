@@ -6,7 +6,7 @@ import { BrandMark } from '../brand/BrandMark';
 import { MaturityTag } from '../common/MaturityTag';
 import { NavIcon, ChatIcon } from './NavIcons';
 import { RailTip } from './RailTip';
-import { GitHubMark } from '../brain/GitHubLogin';
+import { BrandLogo } from '../brand/BrandLogo';
 import { useAuthStatus, useBrainStatus } from '../../hooks/useBrainStatus';
 import { useNavBadges } from './useNavBadges';
 import { BrainSyncControl } from '../brain/BrainSyncControl';
@@ -312,7 +312,7 @@ export function Sidebar({ activePage, onNavigate, collapsed, navPending = false 
             onClick={openGithubSync}
             {...named(githubSyncLabel)}
           >
-            <span className="sidebar-icon"><GitHubMark size={14} /></span>
+            <span className="sidebar-icon"><BrandLogo name="github" size={14} /></span>
             <span className="sidebar-label">{githubSyncLabel}</span>
           </button>
         )}
