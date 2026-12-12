@@ -83,8 +83,8 @@ describe('the insight face (IW-AC6)', () => {
     const l = cell(html, 'aaaaaaaaaaaaaaa3');
     expect(l).toContain('pg-wd-spark--large');
     // The cell is not a button: the ↻ inside it is.
-    expect(html).toMatch(/role="button" tabindex="0" class="pg-wd-cell"/);
-    expect(html).not.toMatch(/<button[^>]*class="pg-wd-cell"/);
+    expect(html).toMatch(/role="button" tabindex="0" class="pg-wd-cell pg-hold"/);
+    expect(html).not.toMatch(/<button[^>]*class="pg-wd-cell/);
   });
 
   it('states: stale amber ↻ and line, failing keeps the value, manual quiet, never, gone and hidden without ↻', () => {
