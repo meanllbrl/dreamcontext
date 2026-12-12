@@ -5,13 +5,16 @@
  *
  *   npm run build && node scripts/verify/devir-notu-gizli.mjs <outDir> <prefix>
  *
- * Scratch HOME, the real dashboard server from dist, Mac mode over the loopback stand-in, a
- * scripted `claude` (no tokens). The Super gets, in order: one message of his, the real handoff
- * prompt a rotation sends (context-watch.ts `handoffContinuePrompt` + the resume digest line),
- * then one more message of his with a Reply header. Then:
- *   phone  an iPhone 13 (390x844) opens the Super chat: <prefix>-phone.png
- *   mac    the Mac's Super stage at 1440x900: <prefix>-mac.png
- * Checks (exit 1 on a miss): the handoff text is on neither screen; his two messages are.
+ * Scratch HOME, the real dashboard server from dist, a scripted `claude` (no tokens). The Mac's
+ * Super stage gets, in order: one message of his, the real handoff prompt a rotation sends
+ * (context-watch.ts `handoffContinuePrompt` + the resume digest line), then his reply with a Reply
+ * header; each answered. Then:
+ *   mac    live at 1440x900 (<prefix>-mac-live.png), and after a reload, the transcript replay
+ *          (<prefix>-mac.png)
+ *   phone  Mac mode over the loopback stand-in; an iPhone 13 (390x844) opens the Super chat
+ *          (<prefix>-phone.png)
+ * Checks (exit 1 on a miss): the handoff text is on no screen, one quiet "New session" line is,
+ * and his two messages are.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -22,7 +25,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
 import { chatShown, drawerShown, openSuper } from './lib/phone-shell.mjs';
-import { applyTheme, toMainStage, stage } from './lib/super-scratch.mjs';
+import { applyTheme, sayOnStage, toMainStage, stage } from './lib/super-scratch.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-devir-notu-${process.pid}`);
@@ -33,10 +36,11 @@ const OUT = resolve(process.argv[2] || join(REPO, 'tmp', 'verify-devir-notu'));
 const PREFIX = process.argv[3] || 'after';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const { handoffContinuePrompt } = await import(join(REPO, 'dist', 'lib', 'context-watch.js')).catch(() => ({}));
-const BRIEF = 'Start with `dreamcontext super state --brief` (children, open queue, agenda; the plain `super state` adds cards and machine facts, only when you need them).';
-const HANDOFF = `${handoffContinuePrompt ? handoffContinuePrompt({ task: 'super', title: 'Super Agent', kind: 'super' })
-  : "Handoff: you are the Super Agent's fresh session, on the same stage with the same children, pool and cards. Read _dream_context/state/.super/handoff.md first (its top entry is the handoff), run `dreamcontext super state`, then tell the owner in one short sentence that you are back and what runs."} ${BRIEF}`;
+/** The prompt a rotated Super pane gets (handoffContinuePrompt + withResumeDigest), verbatim. */
+const HANDOFF = "Handoff: you are the Super Agent's fresh session, on the same stage with the same children, pool and cards. "
+  + 'Read _dream_context/state/.super/handoff.md first (its top entry is the handoff), run `dreamcontext super state`, '
+  + 'then tell the owner in one short sentence that you are back and what runs. '
+  + 'Start with `dreamcontext super state --brief` (children, open queue, agenda; the plain `super state` adds cards and machine facts, only when you need them).';
 const OWN_1 = 'Gece durum ne, neler sürüyor?';
 const OWN_2 = '[Reply to Super: "Döndüm."]\nTamam, ses modelini öne al.';
 
@@ -64,9 +68,10 @@ process.stdin.on('data', (c) => {
     const blocks = typeof content === 'string' ? [content] : content.filter((b) => b.type === 'text').map((b) => b.text);
     const text = blocks[0] || '';
     if (!inited) { inited = true; out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-opus-5-5', cwd: process.cwd(), permissionMode: 'auto', slash_commands: [] }); }
-    row({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    row({ type: 'user', message: { role: 'user', content } });
     say(text.startsWith('Handoff: ') ? 'Döndüm. İki iş sürüyor: ses modeli ve telefon widget\\'ları.'
-      : text.startsWith('Gece') ? 'Üç iş sürüyor, biri incelemede.' : 'Tamam, ses modeli öne alındı.');
+      : text.startsWith('Gece') ? 'Üç iş sürüyor, biri incelemede.'
+        : text.startsWith('[Reply') ? 'Tamam, ses modeli öne alındı.' : 'Not aldım.');
     out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 }, session_id: sid });
   }
 });
@@ -76,6 +81,10 @@ const cli = (args) => spawnSync(process.execPath, [CLI, ...args], { cwd: PROJ, e
 function setupScratch() {
   rmSync(SCRATCH, { recursive: true, force: true });
   for (const d of [join(HOME, '.dreamcontext'), join(HOME, '.local', 'bin'), PROJ, OUT]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(HOME, '.dreamcontext', 'agent-ui.json'), `${JSON.stringify({
+    enabled: true, restoreTabs: true, defaultAgent: 'claude', autoTitle: false, hotkey: 'Ctrl+A', renderer: 'dom',
+    chatView: true, screenMigrated: true, chatPermissionMode: 'auto', chatDefaultModel: '', chatDefaultEffort: '', lightMode: 'off', superAgent: true,
+  }, null, 2)}\n`);
   spawnSync('git', ['init', '-q'], { cwd: PROJ });
   const bin = join(HOME, '.local', 'bin', 'claude');
   writeFileSync(bin, STANDIN);
@@ -109,36 +118,53 @@ const readChat = (root) => root.evaluate((el, marks) => {
   return { handoff: t.includes(marks[0]), own1: t.includes(marks[1]), own2: t.includes(marks[2]), chip: el.querySelectorAll('[data-testid="super-event-chip"][data-kind="fresh"]').length };
 }, ['fresh session', OWN_1, 'ses modelini öne al']);
 
-let server = null; let browser = null; const sockets = [];
+let server = null; let browser = null;
 try {
   const { chromium, devices } = await import('@playwright/test');
-  const { WebSocket: NodeWs } = await import('ws');
   setupScratch();
   const port = await freePort();
   server = await startServer(port);
+  browser = await chromium.launch();
+
+  // The Mac: his message, the rotation's handoff prompt, his reply; each answered.
+  const mctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  await markAnnouncementsSeen(mctx, `http://127.0.0.1:${port}`);
+  const mac = await mctx.newPage();
+  await mac.goto(`http://127.0.0.1:${port}/?vault=proj`, { waitUntil: 'domcontentloaded' });
+  await applyTheme(mac, 'dark');
+  await mac.waitForTimeout(2500);
+  for (let i = 0; i < 3; i++) { await mac.keyboard.press('Escape'); await mac.waitForTimeout(100); }
+  check('mac: the Super stage opens', await toMainStage(mac));
+  const s = stage(mac, 'main');
+  const answers = ['Üç iş sürüyor', 'Döndüm. İki iş', 'ses modeli öne alındı'];
+  for (const [i, text] of [OWN_1, HANDOFF, OWN_2].entries()) {
+    await sayOnStage(mac, 'main', text);
+    check(`mac: turn ${i + 1} answered`, await until(async () => (await s.textContent()).includes(answers[i]), 20000));
+    await mac.waitForTimeout(800);
+  }
+  await mac.mouse.move(5, 5);
+  await mac.waitForTimeout(1000);
+  const live = await readChat(s);
+  await mac.screenshot({ path: join(OUT, `${PREFIX}-mac-live.png`) });
+  check('mac live: no handoff text', !live.handoff, JSON.stringify(live));
+  check('mac live: his two messages show', live.own1 && live.own2, JSON.stringify(live));
+  // A reload: the transcript replay, the path a reopened chat (Mac or phone) draws from.
+  await mac.reload({ waitUntil: 'domcontentloaded' });
+  await mac.waitForTimeout(2500);
+  for (let i = 0; i < 3; i++) { await mac.keyboard.press('Escape'); await mac.waitForTimeout(100); }
+  await toMainStage(mac);
+  await until(async () => (await readChat(stage(mac, 'main'))).own2, 20000);
+  await mac.waitForTimeout(1200);
+  const m = await readChat(stage(mac, 'main'));
+  await mac.screenshot({ path: join(OUT, `${PREFIX}-mac.png`) });
+  check('mac: no handoff text', !m.handoff, JSON.stringify(m));
+  check('mac: his two messages show', m.own1 && m.own2, JSON.stringify(m));
+  check('mac: one quiet New session line', m.chip === 1, JSON.stringify(m));
+
+  // The phone, through Mac mode.
   await api(port, 'POST', '/api/handsfree/mac/setup', {});
   await api(port, 'POST', '/api/handsfree/mac/start', { vaults: ['proj'] });
   const qr = (await api(port, 'POST', '/api/handsfree/mac/qr')).json.url;
-  const en = await api(port, 'POST', '/api/super/enable', { adopt: [] });
-  const SUPER = en.json.session;
-  check('the Super is on', en.status === 200 && typeof SUPER === 'string', JSON.stringify(en.json).slice(0, 200));
-  const ws = new NodeWs(`ws://127.0.0.1:${port}/api/agent/chat?vault=proj&bypass=0&mode=super&sessionId=${SUPER}`);
-  sockets.push(ws);
-  const frames = [];
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* partial */ } });
-  await new Promise((r) => { ws.on('open', r); ws.on('error', r); });
-  await sleep(1200);
-  const results = () => frames.filter((f) => f.type === 'result').length;
-  for (const text of [OWN_1, HANDOFF, OWN_2]) {
-    const before = results();
-    ws.send(JSON.stringify({ type: 'user', text }));
-    await until(() => results() > before, 15000);
-    await sleep(400);
-  }
-  check('three turns answered', results() >= 3, String(results()));
-
-  browser = await chromium.launch();
-  // The phone.
   const pctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
   await markAnnouncementsSeen(pctx, `http://127.0.0.1:${port}`);
   const phone = await pctx.newPage();
@@ -154,31 +180,12 @@ try {
   check('phone: no handoff text', !p.handoff, JSON.stringify(p));
   check('phone: his two messages show', p.own1 && p.own2, JSON.stringify(p));
   check('phone: one quiet New session line', p.chip === 1, JSON.stringify(p));
-
-  // The Mac.
-  const mctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
-  await markAnnouncementsSeen(mctx, `http://127.0.0.1:${port}`);
-  const mac = await mctx.newPage();
-  await mac.goto(`http://127.0.0.1:${port}/?vault=proj`, { waitUntil: 'domcontentloaded' });
-  await applyTheme(mac, 'dark');
-  await mac.waitForTimeout(2500);
-  for (let i = 0; i < 3; i++) { await mac.keyboard.press('Escape'); await mac.waitForTimeout(100); }
-  check('mac: the Super stage opens', await toMainStage(mac));
-  const s = stage(mac, 'main');
-  await until(async () => (await readChat(s)).own2, 20000);
-  await mac.waitForTimeout(1200);
-  const m = await readChat(s);
-  await mac.screenshot({ path: join(OUT, `${PREFIX}-mac.png`) });
-  check('mac: no handoff text', !m.handoff, JSON.stringify(m));
-  check('mac: his two messages show', m.own1 && m.own2, JSON.stringify(m));
-  check('mac: one quiet New session line', m.chip === 1, JSON.stringify(m));
 } catch (e) {
   check('ran to the end', false, e?.stack ?? String(e));
 } finally {
-  for (const w of sockets) { try { w.close(); } catch { /* gone */ } }
   await browser?.close().catch(() => {});
   server?.kill();
-  rmSync(SCRATCH, { recursive: true, force: true });
+  if (process.env.KEEP) console.log(`scratch kept: ${SCRATCH}`); else { await sleep(1500); try { rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* the server wrote on its way out: a temp folder, left */ } }
 }
 console.log(`\nscreenshots: ${OUT}\n${fails.length ? `${fails.length} FAILED` : 'all passed'}`);
 process.exit(fails.length ? 1 : 0);
