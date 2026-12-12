@@ -24,6 +24,7 @@ import { DEVICE_HIDDEN_PAGES } from './newshell/railModel';
 import { NewShellControls } from './newshell/NewShellControls';
 import type { SettingsWindowFocus } from '../settings/window/SettingsWindow';
 import { lazyWithReload } from '../../lib/lazyWithReload';
+import { VALID_PAGES, isShellPage } from '../../lib/shellPage';
 import './Shell.css';
 
 /** The Settings window loads the first time it opens: it is a third of a megabyte of script the
@@ -31,16 +32,13 @@ import './Shell.css';
 const SettingsWindow = lazyWithReload('SettingsWindow', () => import('../settings/window/SettingsWindow').then((m) => ({ default: m.SettingsWindow })));
 
 const ACTIVE_PAGE_STORAGE_KEY = 'dreamcontext.dashboard.activePage';
-const VALID_PAGES: readonly Page[] = ['tasks', 'roadmap', 'hypotheses', 'lab', 'automations', 'agents', 'core', 'knowledge', 'sleep', 'brain', 'council', 'settings', 'whiteboards', 'design', 'relations', 'stats', 'apps'];
 /** Pages only the new shell offers: classic never lands on one, even from a stored value. */
 /** How many times the background render of a picked page may be restarted before it is forced. */
 const LANDING_ATTEMPTS = 3;
 const NEW_SHELL_ONLY_PAGES: readonly Page[] = ['relations'];
 
-/** A page name this shell knows (a window landing's page is checked against it). */
-export function isShellPage(p: unknown): p is Page {
-  return typeof p === 'string' && (VALID_PAGES as readonly string[]).includes(p);
-}
+// The page names live apart (lib/shellPage.ts) so a first screen checks one without this file.
+export { isShellPage };
 
 /** A chat closing this soon after a navigation is that navigation's doing (it collapses the
  *  chat), never a separate act of the owner's. */

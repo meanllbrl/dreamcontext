@@ -5,7 +5,7 @@ import { useInstanceEvent } from '../../context/VaultContext';
 import { useAppsWaiting } from '../../hooks/useAppsWaiting';
 import { useAgentCapabilities } from '../../hooks/useAgentCapabilities';
 import { AGENT_SURFACE_EXPANDED_EVENT, agentSurfaceSettings, onAgentSettings, readAgentSettings } from '../../lib/agentSettings';
-import { PROJECT_ROLLUP_EVENT } from '../sleepy/AgentSurface';
+import { PROJECT_ROLLUP_EVENT } from '../../lib/projectRollup';
 import type { ProjectRollup } from '../sleepy/agentStatus';
 
 /** Whether Chat is offered here, as the last project of this window to learn it was told. */

@@ -282,7 +282,8 @@ import { CAPS_KEPT_KEY, keep, readKept } from '../../lib/keptAnswer';
  * last. The detail is a {@link ProjectRollup}; the chrome keys it by the vault of the instance
  * that forwarded it, so the surface never has to name itself.
  */
-export const PROJECT_ROLLUP_EVENT = 'dc-project-rollup';
+export { PROJECT_ROLLUP_EVENT } from '../../lib/projectRollup';
+import { PROJECT_ROLLUP_EVENT } from '../../lib/projectRollup';
 
 // ── Layout model ─────────────────────────────────────────────────────────────────
 

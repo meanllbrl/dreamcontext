@@ -32,10 +32,8 @@ import { ASSISTANT_WAKE_EVENT } from '../../lib/assistantBridge';
 import { APP_LINK_OPEN_EVENT, isProjectAppLink, parseAppLink } from '../../lib/appLink';
 import type { ProjectRollup } from '../sleepy/agentStatus';
 import { ProjectInstance, type PendingAppLink, type PendingStartIntent } from '../../ProjectInstance';
-import { GlobalTeamInstance } from '../aiteam/GlobalTeamInstance';
-import { ThreadsInstance } from '../threads/ThreadsInstance';
+import { Part, partNow } from '../../lib/parts';
 import { threadsTargetFromHash, type ThreadsTarget } from '../threads/threadsModel';
-import { ProjectSwitcher } from '../search/ProjectSwitcher';
 import { markProjectSwitch } from '../../lib/projectSwitchPage';
 import { UpgradeRelaunchBanner } from './UpgradeRelaunchBanner';
 import { HandsfreeButton } from '../handsfree/HandsfreeButton';
@@ -61,15 +59,12 @@ import { drawerWidthOf, initDeviceProjectOrder, onDeviceProjectOrderFailed, read
 import { useShellProjects } from '../../hooks/useShellProjects';
 import { useUnregisterVault } from '../../hooks/useLauncher';
 import { confirmRemoveProject, nextProjectAfterRemove } from '../../lib/removeProject';
-import { TitleBar } from './newshell/TitleBar';
 import type { PickerRow } from './newshell/ProjectPicker';
 import { mergeProjectOrder } from './newshell/projectOrder';
 import { ceilingKeep, chill, liveInstanceCount, oldestEvictable } from './instanceCeiling';
 import { createRevealGate, PHONE_PREPARE_COLD_MS, isBareModifier, isMovePress, type Prepare, type PrepareReport, type PrepareTarget, type RevealGate } from '../../lib/revealGate';
-import { ChatDrawer } from './newshell/ChatDrawer';
 import { softMotionOff } from '../../lib/softMotion';
 import { useInstanceHold } from './useInstanceHold';
-import { NewProjectFlow } from './newshell/NewProjectFlow';
 import {
   buildDrawerRows, deviceChatsOf, deviceWaitingCount, DRAWER_INTENT_TTL_MS, dropInOrder, effectiveHidden, intentLands, moveAmong, NO_DEVICE_CHATS,
   sidebarMode, openProjects, type DeviceChats, type DrawerFacts, type SidebarMode,
@@ -83,7 +78,6 @@ import { useDrawerChats } from '../../hooks/useDrawerChats';
 import { recentlyClosed } from '../sleepy/phoneClosed';
 import { chatTailOf, type HomeRow } from '../sleepy/phoneHome';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
-import { ChatHistoryPicker } from '../sleepy/ChatHistoryPicker';
 import { landsOnChat, type DrawerIntent, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { createPlaceHistory, localPlaceStorage, type Place, type PlaceHistory } from '../../lib/placeHistory';
 import { createNavRecorder, targetOf, type MoveTarget, type NavRecorder } from './navRecorder';
@@ -2254,7 +2248,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             <StaleServerBanner />
           </div>
           {/* The glass face draws no title bar (D2): its jobs live in the glass headers. */}
-          {!glass && <TitleBar
+          {/* Desk chrome is a part (lib/parts.ts): the phone's glass face never draws it. */}
+          {!glass && <Part of="deskChrome" render={({ TitleBar }) => <TitleBar
             activeVault={activeVault}
             globalShown={globalShown}
             threadsShown={threadsShown}
@@ -2277,12 +2272,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             setRightSlot={setRightSlot}
             setTabsSlot={setTabsSlot}
             {...(deviceShell ? { device: { tunnel, remote } } : {})}
-          />}
+          />} />}
           {/* The window's refusal over an open chat (the home carries it under its header). */}
           {glass && notice && !(homeDocked || drawerVisible) && (
             <div className="pg-shell-notice"><PhoneNotice tone="error" icon="close" title={notice} /></div>
           )}
-          {newProjectOpen && <NewProjectFlow onClose={() => setNewProjectOpen(false)} onLand={landNewProject} />}
+          {newProjectOpen && <Part of="deskChrome" render={({ NewProjectFlow }) => <NewProjectFlow onClose={() => setNewProjectOpen(false)} onLand={landNewProject} />} />}
           {/* A notice while the app is in front: drawn here instead of an iOS notification (owner 2026-12-11). */}
           {tunnel && glass && <PhoneInAppBanner onOpen={openInAppNotice} />}
           {/* Notifications off on this phone and never asked: the one tap that turns them on. */}
@@ -2318,7 +2313,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   {...(phoneLayout === 'phone' ? {
                     threads: {
                       page: threadsNonce > 0
-                        ? <ThreadsInstance tab shown={homeShown && threadsTabOn} nonce={threadsNonce} onExit={leaveThreads} phone target={threadsTarget} onInside={setThreadsInside} />
+                        ? <Part of="threads" render={({ ThreadsInstance }) => <ThreadsInstance tab shown={homeShown && threadsTabOn} nonce={threadsNonce} onExit={leaveThreads} phone target={threadsTarget} onInside={setThreadsInside} />} />
                         : null,
                       ask: threadsAsk,
                       inside: threadsInside,
@@ -2333,7 +2328,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
               <div className="ns-drawer-scrim" data-sidebar-toggle="true" onClick={closeOverlay} aria-hidden="true" />
             )}
             {!glass && (drawerVisible || drawerGhost) && (
-              <ChatDrawer
+              <Part of="deskChrome" render={({ ChatDrawer }) => <ChatDrawer
                 rows={drawerRows}
                 width={drawerWidth}
                 floating={drawerVisible && drawerFloating}
@@ -2395,7 +2390,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                     setBoardsLandingSlot,
                   },
                 })}
-              />
+              />} />
             )}
             <div className="window-chrome-body">
               {open.filter((p) => !p.cold).map((p) => (
@@ -2426,14 +2421,15 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                 />
               ))}
               {/* The Global team window (C6): desktop only, mounted from its first open on. */}
-              {!deviceShell && globalNonce > 0 && <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />}
+              {!deviceShell && globalNonce > 0 && <Part of="deskChrome" render={({ GlobalTeamInstance }) => <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />} />}
               {/* The Threads window (plan threads, W2): mounted from its first open on; on a phone
                   it covers the screen, one column at a time. */}
-              {threadsNonce > 0 && !(glass && phoneLayout === 'phone') && <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} target={threadsTarget} />}
+              {threadsNonce > 0 && !(glass && phoneLayout === 'phone') && <Part of="threads" render={({ ThreadsInstance }) => <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} target={threadsTarget} />} />}
             </div>
           </div>
-          {/* History across projects (D7): a pick reopens the chat in ITS OWN project. */}
-          <ChatHistoryPicker
+          {/* History across projects (D7): a pick reopens the chat in ITS OWN project. A desk-chrome
+              part: mounted once open (or once the part is here), so the phone loads it on the tap. */}
+          {(historyOpen || partNow('deskChrome')) && <Part of="deskChrome" render={({ ChatHistoryPicker }) => <ChatHistoryPicker
             open={historyOpen}
             onClose={() => setHistoryOpen(false)}
             onPick={() => setHistoryOpen(false)}
@@ -2445,7 +2441,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
               setHistoryOpen(false);
               void trackedIntent(vault, { kind: 'open-session', sessionId: s.id });
             }}
-          />
+          />} />}
         </div>
         </ChromeSlotsProvider>
       </ChromeContext.Provider>
@@ -2537,7 +2533,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
         </div>
 
         {/* One switcher for the window, not one per project. */}
-        <ProjectSwitcher />
+        <Part of="deskChrome" render={({ ProjectSwitcher }) => <ProjectSwitcher />} />
       </div>
       </ChromeSlotsProvider>
     </ChromeContext.Provider>
