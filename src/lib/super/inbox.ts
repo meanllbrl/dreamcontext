@@ -5307,9 +5307,19 @@ function pushRowItem(s: SuperState, sid: string, kind: 'done' | 'stuck', now: nu
 /** Close a child's pending done/stuck items: it moved on (D10). */
 function closeRowItems(s: SuperState, sid: string): boolean {
   let changed = false;
+  let doneDropped = false;
   for (const q of s.queue) {
-    if (q.sessionId === sid && (q.kind === 'done' || q.kind === 'stuck') && q.state === 'pending') { q.state = 'done'; changed = true; }
+    if (q.sessionId === sid && (q.kind === 'done' || q.kind === 'stuck') && q.state === 'pending') {
+      q.state = 'done';
+      changed = true;
+      if (q.kind === 'done' && !q.team) doneDropped = true;
+    }
   }
+  // A done that never reached the Super took its turn's result with it: the turns it read are
+  // unread again, so the next turn end carries that result instead of being held as a wait
+  // (review 2026-12-12: a wake turn while the Super was busy hid a real result for up to 30 min).
+  const ch = s.children[sid];
+  if (doneDropped && ch && ch.turnReadAt !== undefined) delete ch.turnReadAt;
   return changed;
 }
 

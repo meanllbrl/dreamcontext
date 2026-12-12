@@ -89,7 +89,7 @@ const roster = (h: ChatHandle, n: number) => h.observe({
 });
 const say = (h: ChatHandle, t: string) => h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
 
-async function boot(transcript: string, opts: { resumed?: boolean } = {}) {
+async function boot(transcript: string, opts: { resumed?: boolean; busy?: { on: boolean } } = {}) {
   writeFileSync(transcriptPath(SID), transcript);
   root = join(dir, 'acme', '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
@@ -105,7 +105,7 @@ async function boot(transcript: string, opts: { resumed?: boolean } = {}) {
   h.userSent('go');
   await startSuperInbox([root]);
   const delivered: Array<{ text: string; event: SuperEventFrame }> = [];
-  const inbox: SuperInbox = { id: `inbox-${Math.random()}`, sessionId: SUPER, attached: () => true, idle: () => true, deliver: async (t, event) => { delivered.push({ text: t, event }); sup.userSent(''); sup.observe({ type: 'result' }); return true; } };
+  const inbox: SuperInbox = { id: `inbox-${Math.random()}`, sessionId: SUPER, attached: () => true, idle: () => !opts.busy?.on, deliver: async (t, event) => { delivered.push({ text: t, event }); sup.userSent(''); sup.observe({ type: 'result' }); return true; } };
   attachSuperInbox(inbox);
   await drain();
   return { h, delivered };
@@ -157,6 +157,29 @@ describe('a waiting turn end is no result (owner 2026-12-12)', { timeout: 60_000
     expect(told).toHaveLength(1);
     expect(told[0]).toMatch(/event=done[^\n]*awaited=owner/);
     expect(await owedResults()).toHaveLength(1);
+  });
+
+  it('a real result whose done never reached a busy Super is not hidden by the wake turn after it (review 2026-12-12)', async () => {
+    const busy = { on: true };
+    const now = Date.now();
+    const { h, delivered } = await boot(jsonl(commitCall('c1', now - 20), commitOk('c1', now - 10)), { busy });
+    roster(h, 2);
+    say(h, 'Commit hazır; iki iş arka planda.');
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect((await doneItems()).filter((q) => q.state === 'pending')).toHaveLength(1);
+    // One shell ends; the CLI wakes it (its pending done closes), and that turn brings nothing new.
+    roster(h, 1);
+    appendFileSync(transcriptPath(SID), jsonl(text('Bir iş bitti, öteki sürüyor.', Date.now() + 5)));
+    say(h, 'Bir iş bitti, öteki sürüyor.');
+    await advance(1_000, 500);
+    expect((await doneItems()).filter((q) => q.state === 'pending')).toHaveLength(0);
+    h.observe({ type: 'result' });
+    await advance(BACKGROUND_WAKE_MS + 5_000, 1_000);
+    busy.on = false;
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
+    expect((await state()).children[SID].row).toBe('done');
   });
 
   it('a turn end with no shells open is done as before, even with nothing committed', async () => {
