@@ -5,6 +5,7 @@ import {
   channelDisplay, fileCard, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
   streamItems, tintSlot, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
 } from './threadsModel';
+import { followBottom, gliding } from '../../hooks/useChatScroller';
 
 /** A Threads author as a row's face and words (pure). */
 export function threadRowAuthor(author: FeedAuthor, project: string, t: (k: string) => string): ThreadRowAuthor {
@@ -111,12 +112,13 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !lastRef) return;
-    if (!filled.current || atBottom.current) el.scrollTop = el.scrollHeight;
+    // A phone glides to the new post once the feed was drawn (the one scroll engine).
+    if (!filled.current || atBottom.current) followBottom(el, { drawn: filled.current });
     filled.current = true;
   }, [lastRef]);
   const onScroll = () => {
     const el = scrollRef.current;
-    if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX;
+    if (el) atBottom.current = gliding(el) || el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX;
   };
   return (
     <div className="th-main-body">

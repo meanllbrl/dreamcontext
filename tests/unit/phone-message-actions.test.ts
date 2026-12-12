@@ -110,12 +110,12 @@ describe('a scroll hold never measures a row that does not ride the content', ()
 });
 
 describe('the keyboard goes away the way the reference does it', () => {
-  it('a drag through the transcript on the phone blurs the composer (a tap already did)', () => {
+  it('a downward drag through the transcript on the phone blurs the composer (a tap already did)', () => {
     const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
-    expect(pane).toContain("if (touchWayRef.current === null && Math.max(dx, dy) > KEYBOARD_DRAG_PX) touchWayRef.current = dy > dx ? 'v' : 'h';");
-    expect(pane).toContain("if (glass && touchWayRef.current === 'v') blurTextField(e.target as Element);");
-    // Only a vertical drag: a sideways reply swipe keeps the keyboard up (edge-cases review r1).
-    expect(pane).toContain('const dx = Math.abs((e.touches[0]?.clientX ?? touchFromXRef.current) - touchFromXRef.current);');
+    // The drag lives in the one scroll engine now (C7): down only, vertical only, once per gesture
+    // (its cases: tests/unit/use-chat-scroller.test.ts).
+    expect(pane).toContain('useChatScroller(scrollRef, { dismissKeyboardOnDrag: glass });');
+    expect(pane).not.toContain('KEYBOARD_DRAG_PX');
     expect(pane).toMatch(/onClickCapture=\{\(e\) => \{ if \(!window\.matchMedia\('\(hover: hover\)'\)\.matches\) blurTextField/);
   });
   it('Reply gives the composer the focus inside the gesture itself (iOS raises the keyboard only then)', () => {

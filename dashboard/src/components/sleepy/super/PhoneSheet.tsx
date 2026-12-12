@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import './PhoneSheet.css';
+import { setScrollTop } from '../../../hooks/useChatScroller';
 
 const FOCUSABLE = 'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 /** A finger must travel this far before the sheet decides it is a drag (a tap stays a tap). */
@@ -112,7 +113,7 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
   useEffect(() => {
     sheetRef.current?.querySelector<HTMLElement>('.phone-agenda-close:not(.phone-job-back)')?.focus({ preventScroll: true });
     const body = sheetRef.current?.querySelector<HTMLElement>(':scope > .phone-sheet-body');
-    if (body) body.scrollTop = 0;
+    if (body) setScrollTop(body, 0);
   }, [focusKey]);
 
   // Escape closes; Tab stays inside (aria-modal). The surface's own Esc yields to the layer.

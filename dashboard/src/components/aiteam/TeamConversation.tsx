@@ -30,6 +30,7 @@ import '../sleepy/ChatPane.css';
 import '../sleepy/chat/composer.css';
 import '../sleepy/chat/cards.css';
 import '../agents/AgentsFeed.css';
+import { followBottom, gliding, scrollByPx, stopGlide } from '../../hooks/useChatScroller';
 
 /** How many of the newest runs have their threads read: replies, "Routine created", reports. */
 const THREADS_READ = 8;
@@ -169,7 +170,8 @@ export function TeamConversation({
   const toEnd = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    // A phone glides to what arrived once the list was drawn (the one scroll engine).
+    followBottom(el, { drawn: lastBox.current.height > 0 });
     lastBox.current = { height: el.scrollHeight, client: el.clientHeight };
   }, []);
   useEffect(() => { stick.current = true; }, [slug]);
@@ -191,7 +193,7 @@ export function TeamConversation({
     const resized = el.scrollHeight !== lastBox.current.height || el.clientHeight !== lastBox.current.client;
     lastBox.current = { height: el.scrollHeight, client: el.clientHeight };
     if (resized && stick.current) { toEnd(); return; }
-    stick.current = isAtBottom(el);
+    stick.current = gliding(el) || isAtBottom(el);
   };
 
   // A notification or link for this teammate: bring that routine's newest message into view
@@ -203,7 +205,8 @@ export function TeamConversation({
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-item-key="${CSS.escape(focusKey)}"]`);
     if (!el || !scrollRef.current) return;
     const box = scrollRef.current;
-    box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 24;
+    stopGlide(box);
+    scrollByPx(box, el.getBoundingClientRect().top - box.getBoundingClientRect().top - 24);
     stick.current = isAtBottom(box);
     setFlash(focusKey);
     onFocusDone?.();

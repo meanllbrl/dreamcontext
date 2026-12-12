@@ -67,6 +67,12 @@ export function answerRowAfter(rowCount: number, after: number): number {
   return after + 1 < rowCount ? after + 1 : -1;
 }
 
+/** On a phone, after his send the follow stops at the ANSWER's start, never at his own message
+ *  (owner 2026-12-12): the row after his, or -1 until the answer has a row (follow to the end). */
+export function answerAfterOwn(rowCount: number, own: number): number {
+  return own >= 0 && own + 1 < rowCount ? own + 1 : -1;
+}
+
 /** His own message as the anchor, unless it is taller than the view can hold with the answer's
  *  first line under it: then the row after it (the reply's start) is what must stay in view, and
  *  until that row exists there is nothing to stop at yet (-1). */

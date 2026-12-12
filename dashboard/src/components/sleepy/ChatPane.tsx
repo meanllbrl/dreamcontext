@@ -116,7 +116,8 @@ import { isOwnSend } from './chat/ownSend';
 import { lineHostOf, useSuperUnread } from './super/useSuperUnread';
 import { useUnreadJump } from './super/useUnreadJump';
 import { haptic } from '../../lib/haptics';
-import { answerRowAfter, easeStep, followStep, ownAnchorIndex, shouldWrite } from './super/superScroll';
+import { answerAfterOwn, answerRowAfter, followStep, ownAnchorIndex, shouldWrite } from './super/superScroll';
+import { glideScrollTo, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller } from '../../hooks/useChatScroller';
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
 import { requestRowDetail } from './super/agendaRowDetail';
@@ -207,8 +208,6 @@ const TEAM_IN_VIEW_PX = 64;
  *  One would do for every row keyed by `item.id`; the spares exist because the combined
  *  `SubAgentCard`'s key can migrate on the very reveal being measured — see `revealEarlier`. */
 const ANCHOR_CANDIDATES = 5;
-/** A drag this long on the transcript puts the phone's keyboard away. */
-const KEYBOARD_DRAG_PX = 12;
 
 /** An element's offset inside the scroller's CONTENT box. Deliberately not `offsetTop`
  *  (whose `offsetParent` sits outside the scroller, so a growing composer moves it) and
@@ -1048,12 +1047,6 @@ export function ChatPane({
   const draggingRef = useRef(false);
   /** The last touch Y, so a touch drag's direction can be read off consecutive moves. */
   const touchYRef = useRef(0);
-  /** Where the finger came down on the transcript: a drag past KEYBOARD_DRAG_PX of it puts the
-   *  phone's keyboard away, as a phone messenger does (owner's reference recording, 2026-12-08). */
-  const touchFromYRef = useRef(0);
-  const touchFromXRef = useRef(0);
-  /** Which way this touch went once past the slop (v: a scroll, h: sideways), or null not yet. */
-  const touchWayRef = useRef<'v' | 'h' | null>(null);
   /** Where the reader is, for the re-home hook to put back — see `nextRestoreTop`. Held apart
    *  from `prevTopRef`, which is a raw per-event direction sample and is deliberately allowed
    *  to record positions (a clamp, a re-home's 0) that are nobody's reading position. */
@@ -1170,7 +1163,13 @@ export function ChatPane({
     let i = -1;
     if (at.own) {
       const own = rows.findIndex((r) => r.dataset.itemId === at.own);
-      i = ownAnchorIndex(spans, own, el.clientHeight, RAIL_CLEARANCE);
+      // A phone stays at the bottom after his send until the ANSWER's start reaches the top (owner
+      // 2026-12-12: "en aşağıdayım artık en aşağıda değilim oluyor": the stop at his own one-line
+      // message left him off the end two lines into the answer). A computer keeps rule C as it was.
+      if (scrollMirrorsWait() && own >= 0) {
+        i = answerAfterOwn(rows.length, own);
+        if (i < 0) return null;
+      } else i = ownAnchorIndex(spans, own, el.clientHeight, RAIL_CLEARANCE);
     }
     // An ordinary chat stops for HIS send only, as Claude Desktop does: there are no event turns
     // there, and a resumed history arriving row by row is no new answer (else the opening landed
@@ -1200,25 +1199,11 @@ export function ChatPane({
   const captureAnchorRef = useRef<() => void>(() => {});
   /** The follow's glide on a phone (`easeStep`): one loop, its target re-aimed by every step. Any
    *  input of his ends it on the spot (the next frame finds `shouldWrite` false). */
-  const followEaseRef = useRef<{ frame: number; target: number }>({ frame: 0, target: 0 });
   const easeFollowTo = useCallback((el: HTMLElement, target: number) => {
-    const f = followEaseRef.current;
-    f.target = target;
-    if (f.frame) return;
-    const tick = () => {
-      f.frame = 0;
-      const now = performance.now();
-      if (!el.isConnected || glideRef.current || !shouldWrite(el.scrollTop, f.target, lastActivityAtRef.current, now)) return;
-      // Never past the end: content may have shrunk under the glide.
-      const to = Math.min(f.target, el.scrollHeight - el.clientHeight);
-      el.scrollTop = easeStep(el.scrollTop, to);
-      prevTopRef.current = el.scrollTop;
-      restoreTopRef.current = el.scrollTop;
-      if (Math.abs(to - el.scrollTop) >= 1) f.frame = requestAnimationFrame(tick);
-    };
-    f.frame = requestAnimationFrame(tick);
+    glideScrollTo(el, target,
+      (from, to) => !glideRef.current && shouldWrite(from, to, lastActivityAtRef.current, performance.now()),
+      (top) => { prevTopRef.current = top; restoreTopRef.current = top; });
   }, []);
-  useEffect(() => () => cancelAnimationFrame(followEaseRef.current.frame), []);
   /** One follow step of the Super chat: to the bottom, capped at the new answer's start; at the cap
    *  the follow ends and the view rests where it is. Writes nothing during his own gesture. */
   const superStep = useCallback((el: HTMLElement) => {
@@ -1233,7 +1218,7 @@ export function ChatPane({
       // A phone glides there (`easeStep`); a computer's view lands at once, as before.
       if (scrollMirrorsWait() && top > el.scrollTop) easeFollowTo(el, top);
       else {
-        el.scrollTop = top;
+        setScrollTop(el, top);
         prevTopRef.current = el.scrollTop;
         restoreTopRef.current = el.scrollTop;
       }
@@ -1278,7 +1263,8 @@ export function ChatPane({
     if (!el || el.clientHeight === 0) return;
     // Already there (a send at the bottom): no write, a zero-distance write is a frame's work for nothing.
     if (el.scrollHeight - el.clientHeight - el.scrollTop < 1) return;
-    el.scrollTop = el.scrollHeight;
+    stopGlide(el);
+    setScrollTop(el, el.scrollHeight);
     prevTopRef.current = el.scrollTop;
     restoreTopRef.current = el.scrollTop;
   }, [takeAnchor]);
@@ -1922,7 +1908,7 @@ export function ChatPane({
         : 0;
     held.prepend = false;
     if (delta) {
-      el.scrollTop += delta;
+      scrollByPx(el, delta);
       prevTopRef.current = el.scrollTop;
       restoreTopRef.current = el.scrollTop;
     }
@@ -2041,7 +2027,7 @@ export function ChatPane({
     const row = !a.stick && el ? findAnchorRow(el, a, questEntries) : null;
     if (!el || !row) { placeAtBottom(null); return; }
     setStick(false);
-    el.scrollTop += row.getBoundingClientRect().top - settleShiftOf(row) - el.getBoundingClientRect().top - a.offset;
+    scrollByPx(el, row.getBoundingClientRect().top - settleShiftOf(row) - el.getBoundingClientRect().top - a.offset);
     prevTopRef.current = el.scrollTop;
     restoreTopRef.current = el.scrollTop;
     captureAnchor();
@@ -2144,10 +2130,10 @@ export function ChatPane({
     // target instead. A row already mounted glides, then becomes the hold once it is there.
     let settle: ReturnType<typeof setTimeout> | undefined;
     if (replyJump.reveal) {
-      scroller.scrollTop += delta;
+      scrollByPx(scroller, delta);
       captureAnchor();
     } else {
-      scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: 'smooth' });
+      scrollSmooth(scroller, scroller.scrollTop + delta);
       settle = setTimeout(() => captureAnchor(), REPLY_GLIDE_MS);
     }
     row.setAttribute('data-reply-flash', '');
@@ -2239,7 +2225,7 @@ export function ChatPane({
     // Scrolled by delta against OUR scroller rather than `scrollIntoView`, which would also
     // walk (and scroll) every ancestor — this pane is portaled into a host that has its own.
     const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    scroller.scrollTo({ top: scroller.scrollTop + delta - RAIL_CLEARANCE, behavior: 'smooth' });
+    scrollSmooth(scroller, scroller.scrollTop + delta - RAIL_CLEARANCE);
     setJumped((prev) => ({ id: taskId, n: (prev?.n ?? 0) + 1 }));
   }, [subAgentCardEl, setStick]);
 
@@ -2259,7 +2245,7 @@ export function ChatPane({
     const step = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1;
     markActivity();
     markIntent(wheelIntent(e.deltaY));
-    el.scrollTop += e.deltaY * step;
+    scrollByPx(el, e.deltaY * step);
   }, [markActivity, markIntent]);
 
   // Height changes React never rendered: an image or clip finishing its load, a tool card
@@ -2317,7 +2303,7 @@ export function ChatPane({
         // The Super chat back from the garage (the re-parent zeroed the offset): the same offset
         // first, so the follow's never-upward step starts where he was, not at the top.
         if (superRef.current && el && el.clientHeight > 0 && el.scrollTop === 0 && restoreTopRef.current > 0) {
-          el.scrollTop = restoreTopRef.current;
+          setScrollTop(el, restoreTopRef.current);
           prevTopRef.current = el.scrollTop;
         }
         scrollToBottom();
@@ -2327,7 +2313,7 @@ export function ChatPane({
       // nothing at all.
       else if (el && el.clientHeight > 0) {
         if (el.scrollTop !== restoreTopRef.current) {
-          el.scrollTop = restoreTopRef.current;
+          setScrollTop(el, restoreTopRef.current);
           prevTopRef.current = el.scrollTop;
         }
         // Re-take the hold rather than waiting for a scroll event to do it. A garaged scroller
@@ -2399,6 +2385,8 @@ export function ChatPane({
   // pane's find bar, its identity capsule this pane's info sheet (the pane holds the items, the
   // model and the checkout the sheet reads). Nothing fires these on the Mac.
   const glass = usePhoneGlass();
+  // The one scroll engine; on the phone, pulling the messages down puts the keyboard away (C7).
+  useChatScroller(scrollRef, { dismissKeyboardOnDrag: glass });
   const [phoneInfo, setPhoneInfo] = useState<PhoneChatIdentity | null>(null);
   usePhonePaneEvent('find', session.id, () => setFindSignal((n) => n + 1));
   usePhonePaneEvent('info', session.id, (who) => setPhoneInfo(who ?? { title: '', avatar: 'chat', initial: '' }));
@@ -2460,7 +2448,7 @@ export function ChatPane({
   }, [session]);
   const showItemInThread = useCallback((itemId: string) => {
     const row = scrollRef.current?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
-    row?.scrollIntoView({ block: 'center' });
+    if (row) scrollRowIntoView(row, 'center');
   }, []);
   /** A find jump is the reader moving the view — release stick-to-bottom so the next
    *  streamed token does not drag it straight back down. */
@@ -3423,7 +3411,7 @@ export function ChatPane({
       return undefined;
     }
     setStick(false);
-    sc.scrollTop = Math.max(0, contentTopOf(el, sc) - 8);
+    setScrollTop(sc, Math.max(0, contentTopOf(el, sc) - 8));
     captureAnchor();
     feedRef.current?.onDividerScrolled();
     return undefined;
@@ -3764,18 +3752,11 @@ export function ChatPane({
             // to scroll, no event, ever. Reading upward is the ask either way.
             armRevealFromInput(intent);
           }}
-          onTouchStart={(e) => { touchYRef.current = e.touches[0]?.clientY ?? 0; touchFromYRef.current = touchYRef.current; touchFromXRef.current = e.touches[0]?.clientX ?? 0; touchWayRef.current = null; }}
+          onTouchStart={(e) => { touchYRef.current = e.touches[0]?.clientY ?? 0; }}
           onTouchMove={(e) => {
             markActivity();
             const y = e.touches[0]?.clientY ?? touchYRef.current;
-            // A drag through the transcript closes the phone's keyboard (a tap already does, below): only a
-            // VERTICAL one. A sideways swipe on a message is a reply, and it keeps the keyboard up. The
-            // way is decided ONCE, when the finger first leaves the slop, so an arc that turns sideways
-            // later never drops the keyboard on the way.
-            const dy = Math.abs(y - touchFromYRef.current);
-            const dx = Math.abs((e.touches[0]?.clientX ?? touchFromXRef.current) - touchFromXRef.current);
-            if (touchWayRef.current === null && Math.max(dx, dy) > KEYBOARD_DRAG_PX) touchWayRef.current = dy > dx ? 'v' : 'h';
-            if (glass && touchWayRef.current === 'v') blurTextField(e.target as Element);
+            // Pulling the messages DOWN puts the phone's keyboard away: `useChatScroller` (C7).
             const intent = touchIntent(y - touchYRef.current);
             markIntent(intent);
             touchYRef.current = y;
