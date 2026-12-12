@@ -122,6 +122,10 @@ export interface VoiceChip {
   /** Its recording kept on THIS device (the phone voice store, `vc_<hex>`), from its first second:
    *  a restart before its words brings it back with Try again, never lost (rule isme3ydlzb). */
   local?: string;
+  /** Its recording kept on the MAC (`vt_<hex>`, POST /api/agent/voice/chip-take), from its first
+   *  second: the page's own storage does not outlive a restart of the desktop app (its origin
+   *  changes every launch), this does. Never the ref its words bind with (`ref`). */
+  saved?: string;
 }
 
 /** A voice chip's key in the device's voice store. */
@@ -728,7 +732,10 @@ export function rowBlock(row: readonly Attachment[], quotePath: (p: string) => s
     else if (a.kind === 'voice' && a.voice?.state === 'done' && a.voice.words?.trim()) {
       // A take the Mac kept has a ref the agent can play again; one without (an old Mac) still
       // goes with its words.
-      marker = `[Voice ${++n.voice}: ${a.voice.ref && VOICE_REF_RE.test(a.voice.ref) ? a.voice.ref : 'words'}]`;
+      // Its recording kept on the Mac from its first second (`saved`) is what the agent replays;
+      // else the take its words came from.
+      const tref = [a.voice.saved, a.voice.ref].find((r) => !!r && VOICE_REF_RE.test(r));
+      marker = `[Voice ${++n.voice}: ${tref ?? 'words'}]`;
       note = [a.voice.words.trim(), note].filter(Boolean).join('\n\n');
     }
     if (marker) parts.push(note ? `${marker}\n${note}` : marker);

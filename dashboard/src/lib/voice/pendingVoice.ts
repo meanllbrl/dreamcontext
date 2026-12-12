@@ -80,6 +80,27 @@ export function publishPendingVoice(key: object, items: PendingVoice[], actions:
 }
 
 /** What a chat holds now (a composer mounting again picks up the bubbles it left). */
+// ── A held message outlives its session object ─────────────────────────────────────
+// A respawn (an account switch, a permission switch, Resume) swaps the session the bus is keyed
+// by, and the composer remounts against the new one. The held messages the old composer had are
+// parked here by CONVERSATION id as it unmounts, and the new one adopts them: one live owner.
+const parked = new Map<string, PendingVoice[]>();
+/** The composer unmounts: its held messages wait for the next composer of this conversation. */
+export function parkHeld(conv: string, items: readonly PendingVoice[]): void {
+  if (!conv) return;
+  const held = items.filter((p) => !!p.held);
+  if (held.length) parked.set(conv, held); else parked.delete(conv);
+}
+/** A composer mounts: its own list plus the held messages parked for its conversation (none twice). */
+export function withParkedHeld(conv: string, have: readonly PendingVoice[]): PendingVoice[] {
+  const p = parked.get(conv);
+  if (!p) return [...have];
+  const ids = new Set(have.map((x) => x.id));
+  return [...have, ...p.filter((x) => !ids.has(x.id))];
+}
+/** Once adopted (a mount's effect): never adopted twice. */
+export function clearParkedHeld(conv: string): void { parked.delete(conv); }
+
 export function readPendingVoice(key: object): PendingVoice[] {
   return bus.get(key)?.items ?? [];
 }

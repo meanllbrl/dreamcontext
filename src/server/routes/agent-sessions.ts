@@ -191,7 +191,7 @@ const DRAFT_TAKE_REF_RE = /^vt_[0-9a-f]{32}$/;
 export const CARD_PICTURE_URL_RE = /^\/api\/agent\/file\?[^"'()\\\s]{1,2000}$/;
 
 /** A voice chip's kept take: its length always, its ref and words only when well-formed. */
-function coerceDraftVoice(raw: unknown): { ms: number; ref?: string; words?: string; local?: string } {
+function coerceDraftVoice(raw: unknown): { ms: number; ref?: string; words?: string; local?: string; saved?: string } {
   const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   return {
     ms: typeof v.ms === 'number' && Number.isFinite(v.ms) && v.ms >= 0 ? v.ms : 0,
@@ -199,6 +199,8 @@ function coerceDraftVoice(raw: unknown): { ms: number; ref?: string; words?: str
     ...(typeof v.words === 'string' && v.words.trim() && v.words.length <= MAX_DRAFT_VOICE_WORDS ? { words: v.words } : {}),
     // Its recording's key in the device's own voice store (composerScratch VOICE_LOCAL_RE).
     ...(typeof v.local === 'string' && /^vc_[0-9a-f]{16,32}$/.test(v.local) ? { local: v.local } : {}),
+    // Its recording kept on this Mac (POST /api/agent/voice/chip-take): a take ref.
+    ...(typeof v.saved === 'string' && DRAFT_TAKE_REF_RE.test(v.saved) ? { saved: v.saved } : {}),
   };
 }
 

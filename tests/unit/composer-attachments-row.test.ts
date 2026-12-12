@@ -12,7 +12,7 @@ import {
 import { splitPictureParts } from '../../dashboard/src/components/sleepy/chat/chatEntities.js';
 import { keptChips, restoreDraftBody, withHeld } from '../../dashboard/src/components/sleepy/chat/composerDrafts.js';
 import { adoptCopied, copyPayload, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
-import { heldState, patchHeld, nextVoiceToSend, type PendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
+import { heldState, patchHeld, nextVoiceToSend, parkHeld, withParkedHeld, clearParkedHeld, type PendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
 import { quotePath } from '../../dashboard/src/lib/agentComposer.js';
 import { voiceMarkerRefs } from '../../src/lib/voice/voiceLog.js';
 import * as server from '../../src/server/routes/agent-sessions.js';
@@ -150,6 +150,7 @@ describe('drafts and the row', () => {
       { id: 'v1', kind: 'voice', name: 'Ses', voice: { ms: 7000, state: 'done', ref: REF1, words: 'merhaba' } },
       { id: 'v2', kind: 'voice', name: 'Ses', voice: { ms: 2000, state: 'transcribing' } },
       { id: 'v3', kind: 'voice', name: 'Ses', voice: { ms: 3000, state: 'transcribing', local: `vc_${'c'.repeat(16)}` } },
+      { id: 'v4', kind: 'voice', name: 'Ses', voice: { ms: 4000, state: 'failed', saved: REF2 } },
     ];
     const saved = { text: 'söz', chips: keptChips(atts), quote: null, savedAt: 1 };
     const twice = server.coerceDraft(server.coerceDraft(saved));
@@ -162,6 +163,25 @@ describe('drafts and the row', () => {
     expect(back[3].voice).toEqual({ ms: 2000, state: 'lost' });
     // One whose recording is kept on this device comes back with Try again.
     expect(back[4].voice).toEqual({ ms: 3000, state: 'failed', local: `vc_${'c'.repeat(16)}` });
+    // One kept on the Mac (its page storage does not outlive a restart of the app): Try again.
+    expect(back[5].voice).toEqual({ ms: 4000, state: 'failed', saved: REF2 });
+  });
+
+  it('the marker names the recording kept on the Mac first, else the take its words came from', () => {
+    const v = (voice: Attachment['voice']): Attachment => ({ id: 'v', kind: 'voice', name: 'Ses', voice });
+    expect(composeOutgoing('a', [v({ ms: 1, state: 'done', words: 'x', ref: REF1, saved: REF2 })], null, quotePath).message).toContain(`[Voice 1: ${REF2}]`);
+    expect(composeOutgoing('a', [v({ ms: 1, state: 'done', words: 'x', ref: REF1 })], null, quotePath).message).toContain(`[Voice 1: ${REF1}]`);
+  });
+
+  it('a held message outlives a respawn: parked by conversation, adopted once, never twice', () => {
+    const held: PendingVoice = { id: 'hm-1', audio: { ms: 0 }, status: 'failed', at: 1, retryable: false, held: { draft: 'söz', chips: [], quote: null } };
+    const plain: PendingVoice = { id: 'pv-1', audio: { ms: 1 }, status: 'failed', at: 1, retryable: true };
+    parkHeld('conv-a', [held, plain]);
+    expect(withParkedHeld('conv-a', []).map((p) => p.id)).toEqual(['hm-1']);
+    expect(withParkedHeld('conv-a', [held]).map((p) => p.id)).toEqual(['hm-1']);
+    expect(withParkedHeld('conv-b', []).length).toBe(0);
+    clearParkedHeld('conv-a');
+    expect(withParkedHeld('conv-a', []).length).toBe(0);
   });
 
   it('a message held for its voice notes is kept with the box, ahead of it, page chip not twice', () => {

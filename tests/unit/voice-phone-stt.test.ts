@@ -187,9 +187,10 @@ describe('POST /api/agent/voice/stt from the phone (AC2)', () => {
 describe('the route policy opens exactly one voice route (AC2)', () => {
   it('stt is allowed and request-scoped; every other voice route stays laptop-only', () => {
     expect(ROUTE_POLICY['POST /api/agent/voice/stt']).toMatchObject({ allow: true, scope: 'request', body: 'json' });
-    // The live take's six routes (owner 2026-12-05, a voice message is never lost) are the
+    // A voice chip's recording, kept on the Mac before its words (owner 2026-12-12), is the
+    // phone's too (voice-long-take.test.ts). The live take's six routes (owner 2026-12-05, a voice message is never lost) are the
     // phone's too: they are the same voice message, streamed (voice-long-take.test.ts).
-    const others = Object.keys(ROUTE_POLICY).filter((k) => k.includes('/api/agent/voice/') && k !== 'POST /api/agent/voice/stt' && !k.includes('/api/agent/voice/take'));
+    const others = Object.keys(ROUTE_POLICY).filter((k) => k.includes('/api/agent/voice/') && k !== 'POST /api/agent/voice/stt' && !k.includes('/api/agent/voice/take') && k !== 'POST /api/agent/voice/chip-take');
     expect(others.sort()).toEqual([
       'GET /api/agent/voice/dictation', 'GET /api/agent/voice/status', 'POST /api/agent/voice/dictation',
       'POST /api/agent/voice/focus', 'POST /api/agent/voice/log', 'POST /api/agent/voice/retranscribe', 'POST /api/agent/voice/summary', 'POST /api/agent/voice/tts', 'POST /api/agent/voice/warm',

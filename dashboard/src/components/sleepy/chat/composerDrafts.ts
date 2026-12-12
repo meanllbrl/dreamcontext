@@ -68,7 +68,7 @@ export interface DraftChip {
   /** A video's length. */
   ms?: number;
   /** A voice chip's take: its length, and its ref and words once the Mac wrote them out. */
-  voice?: { ms: number; ref?: string; words?: string; local?: string };
+  voice?: { ms: number; ref?: string; words?: string; local?: string; saved?: string };
 }
 
 export interface SavedDraft {
@@ -165,6 +165,7 @@ export function keptChips(attachments: readonly Attachment[]): DraftChip[] {
       ...(a.voice.ref ? { ref: a.voice.ref } : {}),
       ...(a.voice.state === 'done' && a.voice.words ? { words: a.voice.words } : {}),
       ...(a.voice.local ? { local: a.voice.local } : {}),
+      ...(a.voice.saved ? { saved: a.voice.saved } : {}),
     } } : {}),
   }));
 }
@@ -219,10 +220,11 @@ export function restoreDraftBody(d: SavedDraft): { text: string; attachments: At
  *  not be kept, with Remove. */
 function restoredVoice(v: DraftChip['voice']): NonNullable<Attachment['voice']> {
   const ms = v?.ms ?? 0;
-  const kept = { ...(v?.ref ? { ref: v.ref } : {}), ...(v?.local ? { local: v.local } : {}) };
+  const kept = { ...(v?.ref ? { ref: v.ref } : {}), ...(v?.local ? { local: v.local } : {}), ...(v?.saved ? { saved: v.saved } : {}) };
   if (v?.words) return { ms, state: 'done', words: v.words, ...kept };
-  // Its words never came, but its recording is kept on this device: Try again writes it out.
-  if (v?.local) return { ms, state: 'failed', ...kept };
+  // Its words never came, but its recording is kept (on the Mac, or on this device): Try again
+  // writes it out; one that is found nowhere then says it could not be kept.
+  if (v?.saved || v?.local) return { ms, state: 'failed', ...kept };
   return { ms, state: 'lost' };
 }
 
@@ -236,8 +238,16 @@ export function withHeld(
   held: readonly { draft: string; chips: readonly Attachment[]; quote: string | null }[],
 ): { text: string; attachments: readonly Attachment[]; quote: string | null } {
   if (!held.length) return box;
+  // A chip that stayed in the box (a failed picture, an About line) keeps its token in the box's
+  // text: out of the held words, so it is not there twice.
+  const stays = new Set(box.attachments.filter(isTokenRef).map(refTokenId));
+  const without = (t: string) => {
+    let out = t;
+    for (const sp of parseRefTokens(t).filter((x) => stays.has(x.id)).reverse()) out = out.slice(0, sp.start) + out.slice(sp.end);
+    return out;
+  };
   return {
-    text: [...held.map((h) => h.draft), box.text].filter((t) => t.trim()).join('\n\n'),
+    text: [...held.map((h) => without(h.draft)), box.text].filter((t) => t.trim()).join('\n\n'),
     // The page chip a held message carries is the box's own (it never left it).
     attachments: [...held.flatMap((h) => h.chips.filter((c) => c.kind !== 'page')), ...box.attachments],
     quote: box.quote ?? held.find((h) => h.quote)?.quote ?? null,
@@ -328,6 +338,7 @@ function coerceVoice(raw: unknown): NonNullable<DraftChip['voice']> {
     ...(typeof v.ref === 'string' && DRAFT_TAKE_REF_RE.test(v.ref) ? { ref: v.ref } : {}),
     ...(typeof v.words === 'string' && v.words.trim() && v.words.length <= MAX_DRAFT_TEXT ? { words: v.words } : {}),
     ...(typeof v.local === 'string' && VOICE_LOCAL_RE.test(v.local) ? { local: v.local } : {}),
+    ...(typeof v.saved === 'string' && DRAFT_TAKE_REF_RE.test(v.saved) ? { saved: v.saved } : {}),
   };
 }
 

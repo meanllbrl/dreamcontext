@@ -24,7 +24,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { sendJson, sendError, parseJsonBody } from '../middleware.js';
 import { isDesktop } from '../desktop.js';
 import { isPhoneSocket } from '../phone-origin.js';
-import { VoiceGate } from '../../lib/voice/limits.js';
+import { VoiceGate, MAX_STT_BYTES, PHONE_MAX_STT_BYTES } from '../../lib/voice/limits.js';
 import {
   openLongTake, appendChunk, readLongRecord, deleteLongTake, finishLongTake, longTakeStatus,
   longJobRunning, longTakeAudioSize, LONG_CHUNK_MAX_BYTES, type PartTranscriber,
@@ -35,7 +35,7 @@ import { resolveDictation } from '../../lib/voice/dictationInstall.js';
 import { readVoiceConfig } from '../../lib/voice/config.js';
 import { checkPressure } from '../../lib/voice/whisper.js';
 import { buildVoiceLexicon } from '../../lib/voice/lexicon.js';
-import { findTake, logVoiceEvent } from '../../lib/voice/voiceLog.js';
+import { findTake, keepTake, logVoiceEvent } from '../../lib/voice/voiceLog.js';
 
 /** A file's size, or null when it is not there. */
 function fileSize(path: string): number | null {
@@ -151,6 +151,28 @@ function ownTake(res: ServerResponse, ref: string | undefined, contextRoot: stri
     return null;
   }
   return rec;
+}
+
+/**
+ * POST /api/agent/voice/chip-take: a VOICE CHIP's recording (owner 2026-12-12), kept on this Mac
+ * the moment the chip is made, before its words: the app's page origin changes every launch, so a
+ * copy in the page's own storage does not outlive a restart, and a recording is never lost (rule
+ * isme3ydlzb). A WAV, at most the dictation cap (the phone's own, from the phone); stored in the
+ * take store with no words (it binds to no message by itself) and played back by its ref.
+ */
+export async function handleChipTakeKeep(req: IncomingMessage, res: ServerResponse, _p: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!gated(res)) return;
+  await withGate(req, res, async () => {
+    const data = await readCapped(req, res, isPhoneSocket(req) ? PHONE_MAX_STT_BYTES : MAX_STT_BYTES);
+    if (!data) return;
+    if (data.length < 44 || data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WAVE') {
+      sendError(res, 400, 'not_wav', 'A voice recording is sent as a WAV.');
+      return;
+    }
+    const ref = keepTake(data, { kind: 'chip', contextRoot, quality: 'clean', language: 'auto', chars: 0, bytes: data.length });
+    if (!ref) { sendError(res, 500, 'write_failed', 'The recording could not be stored on this Mac.'); return; }
+    sendJson(res, 200, { ref });
+  });
 }
 
 export async function handleTakeOpen(req: IncomingMessage, res: ServerResponse, _p: Record<string, string>, contextRoot: string): Promise<void> {
