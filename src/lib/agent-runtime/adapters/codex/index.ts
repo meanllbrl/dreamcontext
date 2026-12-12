@@ -21,6 +21,7 @@ import { isWholeRefusal } from '../../core/outcome.js';
 import capabilitiesJson from './capabilities.json' with { type: 'json' };
 import { codexHistory } from './history.js';
 import { codexText } from './text.js';
+import { codexModeFor, codexTakesPolicy } from './verbs.js';
 
 const HEADLESS_SURFACES: readonly HeadlessSurface[] = [
   'automation', 'agent', 'light', 'verdict', 'sleep', 'super-child', 'board-agent', 'task-step',
@@ -42,17 +43,8 @@ export function classifyCodex(input: { text: string; exitCode?: number | null; s
   return { kind: 'success' };
 }
 
-/**
- * The narrowest Codex mode the given policy fits, or a refusal (D10, `crewToolRefusal`'s
- * pattern). Codex can deny no read by path, so a policy with read denies is refused; a policy
- * that writes nothing is Codex `default` (read-only); every other one is `auto` (workspace-write,
- * network off, approvals declined), never full access.
- */
-export function codexModeFor(policy: SurfacePolicy): { mode: string } | { refused: string } {
-  if (policy.readDeny) return { refused: 'Codex proved no read-denies (S3).' };
-  if (policy.write.scope === 'none' && policy.write.allow.length === 0) return { mode: 'default' };
-  return { mode: 'auto' };
-}
+/** D3 (plan codex-her-yerde): the Codex mode of a policy start, or its refusal (`verbs.ts`). */
+export { codexModeFor, codexTakesPolicy };
 
 interface CodexRunDoc {
   result: string; isError: boolean; sessionId: string | null; dcLimit: { resetsAtMs?: number | null } | null;
@@ -204,5 +196,6 @@ export const codexAdapter: AgentAdapter = {
   classify: (input) => classifyCodex(input),
   history: codexHistory,
   permissions: { map: (policy) => codexModeFor(policy) },
+  takesPolicy: (open) => codexTakesPolicy(open),
   text: (s) => codexText(s),
 };

@@ -156,7 +156,7 @@ import { collectRoster, renderRoster } from '../../lib/assistant/roster.js';
 import { deliverResult, failAllCommands } from '../../lib/assistant/relay.js';
 import { attachAssistantInbox } from '../../lib/assistant/delegations.js';
 import { DEFAULT_AGENT_AUTONOMY, MEMBER_CREW_ENV, MEMBER_SUPER_ENV, SUPER_CREW_ENV } from '../../lib/automations/types.js';
-import { levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agents/permission.js';
+import { SUPER_VERB_ALLOWED, levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agents/permission.js';
 import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
@@ -553,7 +553,7 @@ export function memberCrewCandidates(conversation: string, contextRoot?: string,
  * Bypass needs nothing. Never on any other spawn.
  */
 export function superAllowedTools(isSuper: boolean, bypass: boolean): string[] {
-  return isSuper && !bypass ? ['--allowedTools', 'Bash(dreamcontext super:*)'] : [];
+  return isSuper && !bypass ? ['--allowedTools', SUPER_VERB_ALLOWED] : [];
 }
 
 /**

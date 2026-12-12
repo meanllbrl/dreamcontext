@@ -12,7 +12,7 @@
  * `/tmp` are excluded, network is off (so the dashboard port is unreachable), and anything under
  * `~/.dreamcontext` is refused as a root even when it was asked for.
  */
-import { realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import nodePath, { isAbsolute, join } from 'node:path';
 import { linkedWritableRoots, ownWorktrees } from './roots.js';
@@ -238,4 +238,74 @@ export function codexRuntimePolicy(input: PolicyInput): CodexRuntimePolicy {
     default:
       return { runtimeMode: 'approval-required', interactionMode: 'default', cwd };
   }
+}
+
+// ─── Codex policy starts (plan codex-her-yerde K1, D3, S-C8) ─────────────────────
+
+/** The commit folders of a linked worktree's git common dir: never `config`, `hooks` or `info`. */
+const COMMIT_DIRS = ['objects', 'refs', 'logs'] as const;
+
+/**
+ * When `cwd` is a linked git worktree (`.git` is a file naming `<common>/worktrees/<name>`), the
+ * folders a commit there writes: `<common>/objects`, `refs`, `logs` and `worktrees/<name>`.
+ * Anything else (a plain repo, no repo, an unreadable `.git`) adds nothing.
+ */
+export function linkedWorktreeCommitRoots(cwd: string): string[] {
+  let text = '';
+  try {
+    const dotGit = join(cwd, '.git');
+    if (!lstatSync(dotGit).isFile()) return [];
+    text = readFileSync(dotGit, 'utf-8');
+  } catch { return []; }
+  const m = /^gitdir:\s*(.+)$/m.exec(text);
+  if (!m) return [];
+  const gitdir = realOrSelf(nodePath.resolve(cwd, m[1]!.trim()));
+  const parent = nodePath.dirname(gitdir);
+  if (nodePath.basename(parent) !== 'worktrees') return [];
+  const common = nodePath.dirname(parent);
+  return [...COMMIT_DIRS.map((d) => join(common, d)), gitdir];
+}
+
+/** Is `p` a brain folder (`_dream_context`, or inside one)? Never a sandbox root (K1). */
+const isBrainPath = (p: string): boolean => /(?:^|[\\/])_dream_context(?:[\\/]|$)/.test(p);
+
+/**
+ * K1, S-C8: the sandbox roots of a Codex policy start. The policy's write roots only
+ * ({@link geminiWriteRoots}: cwd, its `--add-dir` roots, the private temp, linked repos on the
+ * Super crew surfaces) when it writes inside roots; the folders of its `write.allow` globs when it
+ * writes only there; none when it writes nothing. Never a brain folder; in a linked worktree the
+ * four commit folders of its git common dir are added so a step can commit.
+ */
+export function codexPolicyRoots(
+  policy: SurfacePolicy,
+  o: { cwd: string; privateTmp?: string | null; home?: string; linked?: (projectRoot: string) => string[] },
+): string[] {
+  if (policy.denied.includes('write')) return [];
+  const base = policy.write.scope === 'roots' || policy.write.scope === 'any'
+    ? geminiWriteRoots(policy, o)
+    : policy.write.allow.map((g) => { const cut = g.search(/[*?[\]{}]/); return cut < 0 ? nodePath.dirname(g) : nodePath.dirname(g.slice(0, cut) + 'x'); })
+      .filter((d) => isAbsolute(d));
+  if (!base.length) return [];
+  const extra = policy.write.scope === 'none' ? [] : linkedWorktreeCommitRoots(o.cwd);
+  return writableRoots({ mode: 'auto', cwd: base[0]!, extraRoots: [...base.slice(1), ...extra], ...(o.home ? { home: o.home } : {}) })
+    .filter((r) => !isBrainPath(r));
+}
+
+/**
+ * D3: the runtime policy of a Codex policy start, from the mode `codexModeFor` chose. `auto` is
+ * Codex Auto on K1's roots (asks only to escalate); `default` is Codex's ask-every-command shape
+ * (`untrusted`), writing only inside `write.allow`'s folders, read-only when it has none;
+ * `bypassPermissions` (interactive only, `codexModeFor`) is full access.
+ */
+export function codexPolicyRuntime(input: { mode: string; cwd: string; policy: SurfacePolicy; privateTmp?: string | null; home?: string }): CodexRuntimePolicy {
+  const mode = normalizeMode(input.mode);
+  const cwd = input.cwd || null;
+  const roots = codexPolicyRoots(input.policy, { cwd: input.cwd, privateTmp: input.privateTmp ?? null, ...(input.home ? { home: input.home } : {}) });
+  const sandbox = roots.length
+    ? { type: 'workspaceWrite', writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true }
+    : { type: 'readOnly' };
+  if (mode === 'bypassPermissions' && input.policy.run === 'interactive') return { runtimeMode: 'full-access', interactionMode: 'default', cwd };
+  if (mode === 'plan') return { runtimeMode: 'approval-required', interactionMode: 'plan', cwd, approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } };
+  if (mode === 'auto' && roots.length) return { runtimeMode: 'auto-accept-edits', interactionMode: 'default', cwd, approvalPolicy: 'on-request', sandboxPolicy: sandbox };
+  return { runtimeMode: 'approval-required', interactionMode: 'default', cwd, approvalPolicy: 'untrusted', sandboxPolicy: sandbox };
 }

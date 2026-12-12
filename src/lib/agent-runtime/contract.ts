@@ -304,6 +304,8 @@ export interface AgentAdapter {
   history: HistoryApi;
   /** D10: the policy is handed in, computed by core; the adapter maps it to an equal-or-narrower native mode or refuses. */
   permissions: { map(policy: SurfacePolicy): { mode: string } | { refused: string } };
+  /** Plan codex-her-yerde D1: a sandboxed tool that takes the surface policy only on some opens says which (absent: never). */
+  takesPolicy?(open: { surface: string; memberTab?: boolean; agentCard?: boolean }): boolean;
   /** C1 row 15: tool words in our text, and the D6 notice wording. */
   text(s: string): string;
   /** C1 row 18, the Claude adapter only: the argv its launch site's builder produces for this spec. */

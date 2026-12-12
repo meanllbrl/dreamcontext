@@ -13,6 +13,7 @@ import {
   classifyCodex, codexAdapter, codexModeFor, readRunDocument, runCodexHeadless,
 } from '../../src/lib/agent-runtime/adapters/codex/index.js';
 import { SHORT_READ_POLICY } from '../../src/lib/agent-runtime/contract.js';
+import { CODEX_READ_DENY_REFUSAL } from '../../src/lib/agent-runtime/adapters/codex/verbs.js';
 import { policyForSpec } from '../../src/lib/agent-runtime/core/policy-for-spec.js';
 import { baselineOf } from '../../src/lib/agent-runtime/core/surface-policy.js';
 import { HEADLESS_ENVELOPES, envelopeMode, type HeadlessSurface } from '../../src/lib/t3-bridge/headless-envelope.js';
@@ -39,7 +40,7 @@ describe('Codex adapter: relocated, not upgraded (D7)', () => {
   });
 
   it('maps a policy to a sandbox mode that is never full access, and refuses read denies', () => {
-    expect(codexModeFor(SHORT_READ_POLICY)).toEqual({ refused: 'Codex proved no read-denies (S3).' });
+    expect(codexModeFor(SHORT_READ_POLICY)).toEqual({ refused: CODEX_READ_DENY_REFUSAL });
     for (const mode of ['bypassPermissions', 'auto', 'acceptEdits', 'default', 'dontAsk', 'plan']) {
       const got = codexModeFor(baselineOf(mode, 'headless', 'automation'));
       expect('mode' in got, mode).toBe(true);
