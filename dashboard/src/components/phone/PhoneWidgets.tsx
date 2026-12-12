@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiClient, RequestError } from '../../api/client';
+import { ApiClient, RequestError, agentFileUrl, projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { haptic } from '../../lib/haptics';
 import { readLastKnown, writeLastKnown, clearLastKnown } from '../../lib/phoneLastKnown';
@@ -10,6 +10,9 @@ import { openAppOnPhone } from '../apps/AppCard';
 import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/WidgetFace';
 import { menuTop } from '../sleepy/chat/PhoneMessageActions';
 import { PgIcon } from './glass/icons';
+import { AgentAvatar } from '../agents/AgentAvatar';
+import { initials, type ThreadsTarget } from '../threads/threadsModel';
+import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 import './phoneWidgets.css';
 
 // ─── The board's wire (src/server/apps/widget-board.ts `Board`) ───────────────────────────
@@ -32,8 +35,49 @@ export interface BoardItemView {
   count?: number;
   installed: boolean;
   every: number;
+  /** The Threads widget (threads-widget T3): one over every project, its faces and posts. */
+  scope?: 'threads';
+  threads?: ThreadsModelView | null;
 }
 export interface BoardView { items: BoardItemView[]; homeScreen: { dc: 'ok' | 'no_fixed_host' } }
+
+// ─── The Threads widget's model (src/lib/threads/widget-rows.ts `ThreadsWidgetModel`) ────────
+
+export type FaceLookView =
+  | { photo: { slug: string; stamp: number }; figure?: AgentFace }
+  | { figure: AgentFace }
+  | { logo: { project: string; stamp: number } }
+  | { initials: string; tone: number };
+export type AttachView = { kind: 'image'; vault: string; path: string } | { kind: 'file'; ext: string };
+export interface ThreadsFaceView { id: string; who: string; project: string; n: number; priority: boolean; look: FaceLookView; attach?: AttachView; open: string }
+export interface ThreadsPostView { ref: string; who: string; project: string; at: string; title: string; snippet: string; priority: boolean; look: FaceLookView; attach?: AttachView }
+export interface ThreadsModelView { count: number; priority: boolean; more: number; faces: ThreadsFaceView[]; posts: ThreadsPostView[] }
+
+/** Faces per size (D3): small 2x2, medium 4x2, large one row of 4 above the posts. */
+export const THREADS_FACES_AT: Readonly<Record<WidgetSize, number>> = { small: 4, medium: 8, large: 4 };
+
+export type ThreadsCell = { face: ThreadsFaceView } | { plus: number } | { empty: true };
+
+/** The cells a size draws (pure, the server's `faceSlots`): faces, then "+N" when more, then empty circles. */
+export function threadsCells(model: Pick<ThreadsModelView, 'faces' | 'more'>, size: WidgetSize): ThreadsCell[] {
+  const slots = THREADS_FACES_AT[size];
+  const total = model.faces.length + Math.max(0, model.more);
+  const cells: ThreadsCell[] = [];
+  if (total <= slots) {
+    for (const f of model.faces.slice(0, slots)) cells.push({ face: f });
+  } else {
+    for (const f of model.faces.slice(0, slots - 1)) cells.push({ face: f });
+    cells.push({ plus: total - (slots - 1) });
+  }
+  while (cells.length < slots) cells.push({ empty: true });
+  return cells;
+}
+
+/** Where a tap on the Threads widget goes (pure, T5): a face or post row with a ref opens it; the
+ *  small size, "+N", an empty circle or the card's own edge open Threads with Unreads on. */
+export function threadsTapTarget(size: WidgetSize, ref: string | null | undefined): ThreadsTarget {
+  return size !== 'small' && ref ? { kind: 'post', ref } : { kind: 'unread' };
+}
 
 export const BOARD_KEY = ['phone-widgets', 'board'] as const;
 const LAST_KNOWN = 'widgets:board';
@@ -114,10 +158,131 @@ export function menuBox(rect: { left: number; width: number }, vw: number): { ca
   return { cardLeft, cardWidth, menuLeft, menuWidth };
 }
 
+/** A Threads face's picture (D6): the agent's Team face (photo, else figure), a Super's project
+ *  logo, else initials on the author's tone. Round, React text only. */
+function ThreadsAvatar({ look, who, project, size }: { look: FaceLookView; who: string; project: string; size: number }) {
+  const [logoFailed, setLogoFailed] = useState(false);
+  if ('photo' in look || 'figure' in look) {
+    const photo = 'photo' in look ? look.photo : undefined;
+    return (
+      <span className="pg-th-av" aria-hidden="true">
+        <AgentAvatar of="agent" slug={photo?.slug || who} title={who} hasPhoto={!!photo} version={photo?.stamp}
+          face={('figure' in look ? look.figure : undefined) ?? null} vault={project} size={size} />
+      </span>
+    );
+  }
+  if ('logo' in look && !logoFailed) {
+    return (
+      <span className="pg-th-av pg-th-av--logo" aria-hidden="true">
+        <img src={projectLogoUrl(look.logo.project, look.logo.stamp)} alt="" onError={() => setLogoFailed(true)} />
+      </span>
+    );
+  }
+  const tone = 'tone' in look ? look.tone : 0;
+  const letters = 'initials' in look ? look.initials : initials(who);
+  return <span className="pg-th-av pg-th-av--initials" data-tone={tone % 8} aria-hidden="true">{letters}</span>;
+}
+
+/** A face's attachment chip: the picture small through the guarded agent-file route, else (and on
+ *  any refusal) the document glyph. */
+function AttachChip({ attach, box }: { attach: AttachView; box?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const cls = box ? 'pg-th-file' : 'pg-th-chip';
+  if (attach.kind === 'image' && !failed) {
+    return <span className={cls} data-kind="image" aria-hidden="true"><img src={agentFileUrl(attach.vault, attach.path, { raw: true, thumb: 256 })} alt="" onError={() => setFailed(true)} /></span>;
+  }
+  const ext = attach.kind === 'file' ? attach.ext.toUpperCase().slice(0, 5) : '';
+  return (
+    <span className={cls} data-kind="file" aria-hidden="true">
+      <DocGlyph />
+      {box && ext ? <b>{ext}</b> : null}
+    </span>
+  );
+}
+
+const DocGlyph = () => (
+  <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true" className="pg-th-glyph">
+    <path d="M7 3h7l4 4v14H7z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    <path d="M9.5 12.5h6M9.5 16h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+  </svg>
+);
+
+function ThreadsFaceCell({ cell }: { cell: ThreadsCell }) {
+  const { t } = useI18n();
+  if ('plus' in cell) return <span className="pg-th-face pg-th-plus" data-thcell="plus" aria-label={t('phone.widgets.threads.more').replace('{n}', String(cell.plus))}>+{cell.plus}</span>;
+  if ('empty' in cell) return <span className="pg-th-face pg-th-empty" data-thcell="empty" aria-hidden="true" />;
+  const f = cell.face;
+  return (
+    <span className="pg-th-face" data-thref={f.open} data-thcell="face" role="img"
+      aria-label={`${t('phone.widgets.threads.open').replace('{who}', () => f.who)} · ${t('phone.widgets.threads.unread').replace('{n}', String(f.n))}`}>
+      <ThreadsAvatar look={f.look} who={f.who} project={f.project} size={58} />
+      <b className="pg-th-badge" data-priority={f.priority || undefined}>{f.n > 99 ? '99' : f.n}</b>
+      {f.attach ? <AttachChip attach={f.attach} /> : null}
+    </span>
+  );
+}
+
+/** The Threads widget (threads-widget T3, drawing mockup-v2-5): agent faces like the owner's
+ *  Telegram widget; large adds the three newest posts. */
+function ThreadsFace({ item, now }: { item: BoardItemView; now: number }) {
+  const { t } = useI18n();
+  const m = item.threads;
+  if (!m) return <p className="pg-wd-quiet">{t('phone.widgets.error')}</p>;
+  if (m.count === 0 || m.faces.length === 0) {
+    return (
+      <div className="pg-th-done" data-testid="pg-th-done">
+        <span className="pg-th-check" aria-hidden="true"><PgIcon name="check" size={18} /></span>
+        <b>{t('phone.widgets.threads.empty')}</b>
+        {item.size !== 'small' ? <span>{t('phone.widgets.threads.emptyBody')}</span> : null}
+      </div>
+    );
+  }
+  const cells = threadsCells(m, item.size);
+  return (
+    <>
+      <div className="pg-th-grid" data-size={item.size}>
+        {cells.map((c, i) => <ThreadsFaceCell key={'face' in c ? c.face.id : `s${i}`} cell={c} />)}
+      </div>
+      {item.size === 'large' && m.posts.length ? (
+        <ul className="pg-th-posts">
+          {m.posts.slice(0, 3).map((p) => (
+            <li key={p.ref} className="pg-th-post" data-thref={p.ref}>
+              <ThreadsAvatar look={p.look} who={p.who} project={p.project} size={30} />
+              <span className="pg-th-post-tx">
+                <small>{[p.who, p.project, agoText(p.at, now, t)].filter(Boolean).join(' · ')}</small>
+                <span className="pg-th-post-title">
+                  {p.priority ? <i className="pg-th-prio">{t('phone.widgets.threads.priority')}</i> : null}
+                  <b>{p.title}</b>
+                </span>
+                {p.snippet ? <span className="pg-th-snip">{p.snippet}</span> : null}
+              </span>
+              {p.attach ? <AttachChip attach={p.attach} box /> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
 function WidgetCard({ item, asleep, now }: { item: BoardItemView; asleep: boolean; now: number }) {
   const { t } = useI18n();
   const ago = agoText(item.fetchedAt, now, t);
   const dim = asleep || item.state === 'super_off';
+  if (item.scope === 'threads') {
+    // The drawing: no head, the name under the card (as iOS names a widget); a foot only when it
+    // says something (the Mac asleep, a failed read).
+    const foot = asleep ? t('phone.widgets.asleep').replace('{ago}', ago || t('phone.widgets.ago.now')) : item.error ? t('phone.widgets.error') : null;
+    return (
+      <>
+        <div className="pg-wd-card pg-th-card" data-size={item.size} data-source="threads" data-dim={dim || undefined}>
+          <ThreadsFace item={item} now={now} />
+          {foot ? <div className="pg-wd-foot">{foot}</div> : null}
+        </div>
+        <span className="pg-wd-caption">{t('phone.widgets.threads.title')}</span>
+      </>
+    );
+  }
   const foot = asleep
     ? t('phone.widgets.asleep').replace('{ago}', ago || t('phone.widgets.ago.now'))
     : item.state === 'super_off' ? t('phone.widgets.superOff')
@@ -242,7 +407,7 @@ function WidgetMenu({ m, homeScreen, asleep, now, busy, err, confirm, onSize, on
   const it = m.item;
   const noFixed = it.source === 'dc' && homeScreen.dc === 'no_fixed_host';
   const withParam = it.source === 'dc' ? it.installed : !!(it.app?.installed && it.app.scriptV === 2);
-  const title = it.source === 'dc' ? t(it.id === 'waiting' ? 'phone.widgets.waiting.title' : 'phone.widgets.now.title') : it.title;
+  const title = it.scope === 'threads' ? t('phone.widgets.threads.title') : it.source === 'dc' ? t(it.id === 'waiting' ? 'phone.widgets.waiting.title' : 'phone.widgets.now.title') : it.title;
   const box = menuBox(m.rect, window.innerWidth);
   return createPortal(
     <div className="pg-msg-menu-layer pg-wd-layer" data-testid="pg-wd-menu" role="dialog" aria-modal="true" aria-label={t('phone.widgets.menu.title').replace('{title}', () => title)}>
@@ -311,13 +476,15 @@ const errWords = (e: unknown, t: (k: string) => string): string => {
  * widget is about (C7); a long press lifts it with its menu (size, iPhone Home Screen, remove) and
  * keeps holding and dragging moves it. No timer: the change hub re-reads the board on `widgets`.
  */
-export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: nowProp }: {
+export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpenThreads, now: nowProp }: {
   asleep: boolean;
   onWake: () => void;
   /** dreamcontext's own widget: the `main` Super's Agenda of that project (at Now for `now`). */
   onOpenAgenda: (vault: string, focus: 'waiting' | 'now') => void;
   /** Its Super is not handed over: that project's chats. */
   onOpenChats: (vault: string) => void;
+  /** The Threads widget's tap (threads-widget T5): a post, or Threads with Unreads on. Absent: no Threads door. */
+  onOpenThreads?: (target: ThreadsTarget) => void;
   now?: number;
 }) {
   const { t } = useI18n();
@@ -450,10 +617,15 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: n
   };
 
   // ── taps and menu actions
-  const tap = (it: BoardItemView) => {
+  const tap = (it: BoardItemView, target: EventTarget | null) => {
     if (held.current || Date.now() < swallowUntil.current) { held.current = false; return; }
     if (asleep) { onWake(); return; }
     setNote(null);
+    if (it.scope === 'threads') {
+      const ref = target instanceof Element ? target.closest<HTMLElement>('[data-thref]')?.dataset.thref : undefined;
+      onOpenThreads?.(threadsTapTarget(it.size, ref));
+      return;
+    }
     if (it.source === 'dc') {
       if (it.state === 'super_off') onOpenChats(it.vault);
       else onOpenAgenda(it.vault, it.id === 'now' ? 'now' : 'waiting');
@@ -494,7 +666,9 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: n
   });
   const onHome = () => menu && run('home', async () => {
     const it = menu.item;
-    const r = it.source === 'dc'
+    const r = it.scope === 'threads'
+      ? await new ApiClient(null).ownerPost<{ url: string }>('/widgets/dc/install', { scope: 'threads' })
+      : it.source === 'dc'
       ? await new ApiClient(null).ownerPost<{ url: string }>('/widgets/dc/install', { vault: it.vault, id: it.id })
       : await new ApiClient(it.app!.vault).ownerPost<{ url: string }>(`/apps/${encodeURIComponent(it.app!.slug)}/widget/install`, { id: it.id });
     // A plain navigation after the answer: iOS blocks a window opened after an await.
@@ -503,7 +677,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: n
   const remove = () => menu && run('remove', async () => {
     const it = menu.item;
     if (it.source === 'dc') {
-      setBoard(await new ApiClient(null).post<BoardView>('/widgets/dc', { vault: it.vault, id: it.id, on: false }));
+      setBoard(await new ApiClient(null).post<BoardView>('/widgets/dc', it.scope === 'threads' ? { scope: 'threads', on: false } : { vault: it.vault, id: it.id, on: false }));
     } else {
       await new ApiClient(it.app!.vault).post(`/apps/${encodeURIComponent(it.app!.slug)}/widget`, { id: it.id, on: false });
       await q.refetch();
@@ -542,6 +716,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: n
                 className="pg-wd-cell"
                 data-size={it.size}
                 data-wkey={key}
+                data-scope={it.scope}
                 data-lifted={drag?.key === key || (menu && itemKey(menu.item) === key) ? 'true' : undefined}
                 data-testid={`pg-wd-${it.source}-${it.id}`}
                 onPointerDown={(e) => onDown(e, it)}
@@ -549,7 +724,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: n
                 onPointerUp={onUp}
                 onPointerCancel={onUp}
                 onContextMenu={(e) => e.preventDefault()}
-                onClick={() => tap(it)}
+                onClick={(e) => tap(it, e.target)}
               >
                 <WidgetCard item={it} asleep={asleep} now={now} />
               </button>

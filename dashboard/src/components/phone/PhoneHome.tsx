@@ -23,7 +23,7 @@ import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatLi
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
 import { threadsRowState } from '../layout/newshell/ThreadsRow';
 import { useThreadsUnread } from '../../hooks/useThreads';
-import { threadsCountLabel } from '../threads/threadsModel';
+import { threadsCountLabel, type ThreadsTarget } from '../threads/threadsModel';
 import { PHONE_PREPARE_COLD_MS } from '../../lib/revealGate';
 import './phoneHome.css';
 
@@ -69,7 +69,7 @@ export function rowIntent(r: PhoneRow): DrawerIntent {
  * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
  * and the pen's last project.
  */
-export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, shown: onScreen = true, now: nowProp }: {
+export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, onThreadsAt, shown: onScreen = true, now: nowProp }: {
   chats: DeviceChats;
   live: LiveChatsWire | undefined;
   projects: readonly string[];
@@ -85,6 +85,8 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   onReorder?: (order: string[]) => void;
   /** Threads (plan threads, W2): the phone's way into the Threads window. Absent: no entry. */
   onThreads?: () => void;
+  /** A Threads widget's tap (threads-widget T5): open that post, or Threads with Unreads on. */
+  onThreadsAt?: (target: ThreadsTarget) => void;
   /** On screen. The home stays mounted under an open chat (its pages, scroll and pictures kept,
    *  as Telegram keeps its list) and only slides away; false = it is behind the chat. */
   shown?: boolean;
@@ -344,6 +346,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
                 onWake={disc.wakeTap}
                 onOpenAgenda={openAgenda}
                 onOpenChats={openChats}
+                onOpenThreads={onThreadsAt}
                 now={now}
               />
             ) : (

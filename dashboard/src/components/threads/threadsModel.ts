@@ -639,6 +639,37 @@ export function fileCard(path: string): { name: string; type: string } {
   return { name, type: known[ext] ?? (ext ? ext.toUpperCase() : 'File') };
 }
 
+/** Where the Threads widget sends a tap (threads-widget T5): one post, or the feed with Unreads on. */
+export type ThreadsTarget = { kind: 'post'; ref: string } | { kind: 'unread' };
+
+const POST_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const POST_AUTHOR = /^(_super|_owner|[a-z0-9](?:[a-z0-9]|-(?!-))*)$/;
+
+/** A post ref's shape, `<project>:<author>:<ISO stamp>` (src/lib/threads/ref-shape.ts), no store. */
+export function isPostRefShape(ref: unknown): ref is string {
+  if (typeof ref !== 'string' || ref.length > 400 || /[\n\r\0]/.test(ref)) return false;
+  const a = ref.indexOf(':');
+  const b = a > 0 ? ref.indexOf(':', a + 1) : -1;
+  if (a <= 0 || b <= a + 1) return false;
+  const vault = ref.slice(0, a);
+  const author = ref.slice(a + 1, b);
+  const id = ref.slice(b + 1);
+  return vault === vault.trim() && POST_AUTHOR.test(author) && !author.endsWith('-') && POST_STAMP.test(id) && !Number.isNaN(Date.parse(id));
+}
+
+/**
+ * The target a Home Screen tap put in the address (`#threads/post/<encoded ref>` or
+ * `#threads/unread`), or null. A ref that is not a ref's shape opens Unreads, never a guess.
+ */
+export function threadsTargetFromHash(hash: string): ThreadsTarget | null {
+  if (hash === '#threads/unread') return { kind: 'unread' };
+  const m = /^#threads\/post\/([A-Za-z0-9%._~!*'()-]{1,1200})$/.exec(hash);
+  if (!m) return null;
+  let ref: string;
+  try { ref = decodeURIComponent(m[1]); } catch { return { kind: 'unread' }; }
+  return isPostRefShape(ref) ? { kind: 'post', ref } : { kind: 'unread' };
+}
+
 /** The phone's stacked steps (390 px, telefon A): the feed (its channels a chip strip on top, no
  *  channel screen of their own), or one thread. */
 export type PhoneStep = 'feed' | 'thread';

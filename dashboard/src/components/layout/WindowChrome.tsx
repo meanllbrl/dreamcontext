@@ -34,6 +34,7 @@ import type { ProjectRollup } from '../sleepy/agentStatus';
 import { ProjectInstance, type PendingAppLink, type PendingStartIntent } from '../../ProjectInstance';
 import { GlobalTeamInstance } from '../aiteam/GlobalTeamInstance';
 import { ThreadsInstance } from '../threads/ThreadsInstance';
+import { threadsTargetFromHash, type ThreadsTarget } from '../threads/threadsModel';
 import { ProjectSwitcher } from '../search/ProjectSwitcher';
 import { markProjectSwitch } from '../../lib/projectSwitchPage';
 import { UpgradeRelaunchBanner } from './UpgradeRelaunchBanner';
@@ -1562,12 +1563,25 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     setGlobalShown(true);
   }, []);
   const leaveGlobalTeam = useCallback(() => setGlobalShown(false), []);
-  const openThreads = useCallback(() => {
+  /** What the next Threads press opens (threads-widget T5): a widget's post or Unreads; null = plain. */
+  const [threadsTarget, setThreadsTarget] = useState<ThreadsTarget | null>(null);
+  const openThreadsAt = useCallback((target: ThreadsTarget | null) => {
     threadsFromHomeRef.current = floatingHomeRef.current;
     setFloatingOpen(false);
     setGlobalShown(false);
+    setThreadsTarget(target);
     setThreadsNonce((n) => n + 1);
     setThreadsShownState(true);
+  }, []);
+  const openThreads = useCallback(() => openThreadsAt(null), [openThreadsAt]);
+  // A Home Screen widget's tap lands here with `#threads/post/<ref>` or `#threads/unread` (it
+  // survived the sign-in page): read once at load, then dropped from the address.
+  useEffect(() => {
+    const target = threadsTargetFromHash(window.location.hash);
+    if (!target) return;
+    try { window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search); } catch { /* keep going */ }
+    openThreadsAt(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, at load
   }, []);
   // On the phone Threads is a door of the home's tab bar, so leaving it goes back to the home,
   // on the tab it was on (PhoneHome keeps its tab), never to the chat that sat under the home
@@ -2253,6 +2267,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   onIntent={phoneIntent}
                   onReorder={reorder}
                   onThreads={openThreads}
+                  onThreadsAt={openThreadsAt}
                 />
                 </PageCoveredContext.Provider>
               </div>
@@ -2357,7 +2372,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
               {!deviceShell && globalNonce > 0 && <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />}
               {/* The Threads window (plan threads, W2): mounted from its first open on; on a phone
                   it covers the screen, one column at a time. */}
-              {threadsNonce > 0 && <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} />}
+              {threadsNonce > 0 && <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} target={threadsTarget} />}
             </div>
           </div>
           {/* History across projects (D7): a pick reopens the chat in ITS OWN project. */}
