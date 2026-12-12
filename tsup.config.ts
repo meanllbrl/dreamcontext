@@ -7,6 +7,7 @@ import { t3EsbuildPlugin } from './scripts/t3-aliases.mjs';
 import { writeBuildStamp } from './scripts/build-stamp.mjs';
 import { corpusSourceStamp } from './scripts/corpus-source.mjs';
 import { buildFirstReadPlugin } from './scripts/build-first-read-plugin.mjs';
+import { distInputsHash, writeDistInputsStamp } from './scripts/dist-inputs.mjs';
 
 /**
  * The version to stamp INTO the bundle, read from package.json at build time.
@@ -55,6 +56,16 @@ function commitToStamp(): string {
     return '';
   }
 }
+
+/** Read as EACH build starts (`--watch` evaluates this file once): an edit made while it builds
+ *  leaves that dist/ reading as stale. */
+let distInputs = '';
+const distInputsPlugin = {
+  name: 'dist-inputs',
+  setup(build: { onStart(cb: () => void): void }) {
+    build.onStart(() => { distInputs = distInputsHash(); });
+  },
+};
 
 export default defineConfig({
   // The CLI, and the T3 bridge child (Effect + the vendored provider layer), which only
@@ -130,7 +141,7 @@ export default defineConfig({
     /^micromark/,
   ],
   // `@t3tools/*` and `effect-codex-app-server/*` resolve into src/vendor/t3 (scripts/t3-aliases.mjs).
-  esbuildPlugins: [t3EsbuildPlugin],
+  esbuildPlugins: [t3EsbuildPlugin, distInputsPlugin],
   // node-pty is a NATIVE module — it cannot be bundled. It's an optionalDependency,
   // loaded via dynamic import() with graceful degradation (the agent terminal falls
   // back to "Open in Terminal"). Kept external so tsup never tries to inline the .node.
@@ -171,5 +182,7 @@ export default defineConfig({
     }
     // Which commit this dist came from (kesim-geri-donus K6): install:cut and `super returns` read it.
     writeBuildStamp('dist');
+    // What this dist was built from: a test run compares it and builds first when it differs.
+    writeDistInputsStamp('dist', distInputs);
   },
 });
