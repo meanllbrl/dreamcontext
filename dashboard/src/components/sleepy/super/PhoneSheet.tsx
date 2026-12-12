@@ -14,8 +14,8 @@ const CLOSE_MAX_PX = 140;
 const FLICK_PX_PER_MS = 0.5;
 /** How long the slide out takes (the CSS `--sheet-out` below matches it). */
 export const SHEET_OUT_MS = 280;
-/** The iOS sheet curve: a fast start that settles softly. */
-export const SHEET_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+/** The iOS sheet curve: a fast start that settles softly (the phone's token, tokens.css). */
+export const SHEET_EASE = 'var(--pg-ease-spring)';
 
 /**
  * Where a released drag goes (pure, tested): `close` slides the sheet out, `back` springs it to rest.

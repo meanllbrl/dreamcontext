@@ -466,6 +466,15 @@
   --pg-dur-pop-out: 170ms;
   --pg-ease-pop-in: cubic-bezier(0.32, 0.72, 0, 1);
   --pg-ease-pop-out: cubic-bezier(0.4, 0, 1, 1);
+  /* The phone's one motion vocabulary (telefon-premium-cita C5): phone CSS names these, never a raw
+     curve. iOS's sheet and navigation curve (a fast start that settles softly), the standard curve,
+     and the durations of a page slide, a sheet rising, the tab bar, the keyboard's room. */
+  --pg-ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --pg-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --pg-dur-nav: 300ms;
+  --pg-dur-sheet: 380ms;
+  --pg-dur-bar: 260ms;
+  --pg-dur-kb: 280ms;
 }
 
 /* ─── Dark Mode — ClickUp doesn't ship a canonical dark, so we derive:
