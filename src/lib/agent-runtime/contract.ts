@@ -94,6 +94,13 @@ export interface SurfacePolicy {
 /** The env var that carries one surface's policy JSON to the agent's gate (C5). Set only by the bridge and `t3-run`, always overwritten. */
 export const SURFACE_ENV = 'DREAMCONTEXT_SURFACE';
 
+/**
+ * The bridge's mark of a policy start on a sandboxed tool (plan codex-her-yerde D7): only with it does
+ * that tool's Mac-wide gate read {@link SURFACE_ENV}. Set by the bridge next to it, never inherited
+ * by a pane the server spawns (`AGENT_SESSION_VARS`).
+ */
+export const POLICY_GATE_ENV = 'DREAMCONTEXT_POLICY_GATE';
+
 /** The four short read-only surfaces: never derived from Claude's argv, always {@link SHORT_READ_POLICY} (owner's pick). */
 export const SHORT_SURFACES = ['ask', 'board-quick', 'approval-question', 'light'] as const;
 export type ShortSurface = (typeof SHORT_SURFACES)[number];

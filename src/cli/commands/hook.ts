@@ -7,7 +7,8 @@ import { isCodexRollout, readTranscriptText } from '../../lib/codex-rollout.js';
 import { hookTool, setHookTool } from '../../lib/hook-tool.js';
 import { GATE_BEAT_ENV, antigravityCallAsClaude, antigravitySkillsCwd, geminiPolicyVerdict, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded } from '../../lib/agent-runtime/adapters/gemini/gate.js';
 // The light core only (never `agent-runtime/index.js`, which loads every builder on each hook call).
-import { SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
+import { POLICY_GATE_ENV, SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
+import { codexPolicyRefusal, codexToolCallsAsClaude, isCodexGateFile, shellTouchesCodexGate } from '../../lib/agent-runtime/adapters/codex/gate.js';
 import { parseSurfacePolicy } from '../../lib/agent-runtime/core/surface-policy.js';
 import { classifyBash, gateHookOutput, parseGateContext, type BashGateContext } from '../../lib/apps/bash-gate.js';
 import { classifyFileTool } from '../../lib/apps/write-gate.js';
@@ -2802,24 +2803,8 @@ function emitPromptBlock(kind: PromptBlockKind, text: string, compact?: string, 
   else { console.log(text); onShown?.(); }
 }
 
-/**
- * A Codex tool call in the Claude shape the gates read: a patch becomes one Write/Edit per file,
- * a shell call becomes Bash. Anything else is returned as it came.
- */
-export function codexToolCallsAsClaude(toolName: string, toolInput: Record<string, unknown>): Array<{ toolName: string; toolInput: Record<string, unknown> }> {
-  const raw = [toolInput.command, toolInput.patch, toolInput.input, toolInput.cmd]
-    .map((v) => (Array.isArray(v) ? v.join(' ') : typeof v === 'string' ? v : ''))
-    .find((v) => v) ?? '';
-  if (toolName === 'apply_patch' || /\*\*\* Begin Patch/.test(raw)) {
-    const out: Array<{ toolName: string; toolInput: Record<string, unknown> }> = [];
-    const re = /^\*\*\* (Add|Update|Delete) File: (.+)$/gm;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(raw)) !== null) out.push({ toolName: m[1] === 'Add' ? 'Write' : 'Edit', toolInput: { file_path: m[2]!.trim() } });
-    return out.length ? out : [{ toolName, toolInput }];
-  }
-  if (toolName === 'shell' || toolName === 'exec_command' || toolName === 'local_shell') return [{ toolName: 'Bash', toolInput: { command: raw } }];
-  return [{ toolName, toolInput }];
-}
+// A Codex tool call in the Claude shape the gates read lives with the Codex gate (codex-her-yerde D6).
+export { codexToolCallsAsClaude };
 
 /**
  * Is `sessionId` a Super (main's or a member's) of the brain at `contextRoot`? Read off the records
@@ -3583,6 +3568,24 @@ export function registerHookCommand(program: Command): void {
       if (hookTool() === 'codex') {
         const calls = codexToolCallsAsClaude(toolName, toolInput);
         const at = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
+        // S-C6: Codex's own gate and trust files (`~/.codex`, every account home), under every
+        // gate, with or without the policy marker: the gate must not be rewritable by the agent.
+        const codexGate = calls.find((c) => {
+          const file = typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : '';
+          const command = c.toolName === 'Bash' && typeof c.toolInput.command === 'string' ? c.toolInput.command : '';
+          return (!!file && isCodexGateFile(resolve(at, file)))
+            || (!!command && (shellTouchesCodexGate(command) || !!shellWriteTarget(command, at, (abs) => isCodexGateFile(abs))));
+        });
+        if (codexGate) {
+          deny('Blocked: this changes Codex\'s own settings or hooks file, which holds dreamcontext\'s gate. Agents never change it; leave it and say so.');
+          return;
+        }
+        // D7: a policy start (the bridge's marker) is judged under its surface policy; a missing or
+        // malformed policy there is the short read policy. No marker: today's gates alone.
+        if (process.env[POLICY_GATE_ENV]) {
+          const refusal = codexPolicyRefusal(toolName, toolInput, at, { policy: parseSurfacePolicy(process.env[SURFACE_ENV]), env: process.env });
+          if (refusal) { deny(refusal); return; }
+        }
         const pick = calls.find((c) => shareEdgeTarget(c.toolName, c.toolInput))
           ?? calls.find((c) => isMarketingEnvPath(typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : ''))
           ?? calls.find((c) => memberFileWriteTarget(c.toolName, c.toolInput, at))
