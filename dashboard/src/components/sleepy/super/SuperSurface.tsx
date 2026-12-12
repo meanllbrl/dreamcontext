@@ -503,21 +503,6 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const { vault } = useVaultId();
   const liveJobsKey = state.containers.filter((c) => c.kind === 'chat'
     && childIsLive(state, c.ref, props.sessionFor(c.ref) ? chatStatus(props.sessionFor(c.ref)).kind : null)).map((c) => c.id).join(',');
-  const items = useMemo(() => {
-    const live = new Set(liveJobsKey ? liveJobsKey.split(',') : []);
-    const devices = new Map(devicesKey ? devicesKey.split(',').map((e) => e.split('=') as [string, string]) : []);
-    return stageItems(state.containers, state.groups, view, (c) => live.has(c.id), (c) => {
-      const d = devices.get(c.id);
-      return isWebDevice(d) ? deviceAspect(d) : undefined;
-    }, (c) => pageFitOf(pageFitKey(vault, c.ref)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fitsVersion: the store's answers changed
-  }, [state.containers, state.groups, view, liveJobsKey, devicesKey, fitsVersion, vault]);
-  // The agenda minimised to its corner pill (owner 2026-10-22 23:44): not a card on the stage
-  // (stageItems leaves it out) unless the view shows it side by side or presented.
-  const agendaPill = useMemo(() => {
-    const a = state.containers.find((c) => c.kind === 'agenda');
-    return a?.min && !items.some((i) => i.id === a.id) ? a.id : null;
-  }, [state.containers, items]);
   // A presentation's window state (plan-r2 D13, D14): the card made big in a filmstrip, or picked
   // in a narrow sheet's tabs. Never the record; a card no longer presented falls back to the first.
   const [selected, setSelected] = useState<string | null>(null);
@@ -614,6 +599,26 @@ export function SuperSurface(props: SuperSurfaceProps) {
     exitPatch,
     hidden: detachedKeys,
   });
+  // The stage's items, after the page's tabs: the card the panel's selected tab shows is drawn even
+  // when it sits in a group (the Running group of live jobs), so the tab and the body are the same
+  // one thing. Before, the tab came from every card on the record and the body from the stage's
+  // items only: a grouped job's tab was bold over Today's list (owner 12 Dec recording).
+  const pageShows = props.page ? ptabs.plan.show.join('\n') : '';
+  const items = useMemo(() => {
+    const live = new Set(liveJobsKey ? liveJobsKey.split(',') : []);
+    const devices = new Map(devicesKey ? devicesKey.split(',').map((e) => e.split('=') as [string, string]) : []);
+    return stageItems(state.containers, state.groups, view, (c) => live.has(c.id), (c) => {
+      const d = devices.get(c.id);
+      return isWebDevice(d) ? deviceAspect(d) : undefined;
+    }, (c) => pageFitOf(pageFitKey(vault, c.ref)), pageShows ? pageShows.split('\n') : []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fitsVersion: the store's answers changed
+  }, [state.containers, state.groups, view, liveJobsKey, devicesKey, fitsVersion, vault, pageShows]);
+  // The agenda minimised to its corner pill (owner 2026-10-22 23:44): not a card on the stage
+  // (stageItems leaves it out) unless the view shows it side by side or presented.
+  const agendaPill = useMemo(() => {
+    const a = state.containers.find((c) => c.kind === 'agenda');
+    return a?.min && !items.some((i) => i.id === a.id) ? a.id : null;
+  }, [state.containers, items]);
   // A member opened before its page existed may have a record view naming one of its own cards (a
   // half view, a presentation of them): floated ONCE when a live record arrives, so it opens on its
   // panel (plan uye-ekrani-jakob D9). The marker is written only once a live record reads back with
