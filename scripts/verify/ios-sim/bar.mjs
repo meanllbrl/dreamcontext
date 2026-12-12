@@ -279,10 +279,14 @@ async function flow3and5() {
   // A flick = the composer card's bottom moving against its direction of travel during the close.
   const cards = f.map((r) => r[5]).filter((v) => v > 0);
   let rev = 0; let dir = 0;
-  for (let i = 1; i < cards.length; i++) { const d = Math.sign(cards[i] - cards[i - 1]); if (d && dir && d !== dir) rev++; if (d) dir = d; }
-  row(3, 'send: composer flick (reversals)', rev, '0', rev === 0);
-  const back = f.filter((r) => r[6] < -2).map((r) => r[6]);
-  row(3, 'send: list jumps back (px/frame)', back.length ? `${Math.min(...back)} px` : '0 px', '0', back.length === 0);
+  // A 1 px step is layout rounding, not a visible flick: only a move of 2 px or more turns.
+  for (let i = 1; i < cards.length; i++) { const dv = cards[i] - cards[i - 1]; const d = Math.abs(dv) >= 2 ? Math.sign(dv) : 0; if (d && dir && d !== dir) rev++; if (d) dir = d; }
+  row(3, 'send: composer flick (reversals)', rev, '0', rev === 0, 'moves of 2 px or more');
+  // A jump back = the list leaving the bottom. While the keyboard closes the window grows at the
+  // bottom, so a list pinned to the bottom lowers its scrollTop by the same amount and stays 0 px
+  // off (W4: the first run with real keys read that pin-keeping as a 126 px jump).
+  const back = f.filter((r) => r[6] < -2 && r[7] > 4).map((r) => r[6]);
+  row(3, 'send: list jumps back (px/frame)', back.length ? `${Math.min(...back)} px` : '0 px', '0', back.length === 0, 'scroll up that leaves the bottom (more than 4 px off)');
   // Read before the answer starts to grow the list (that is flow 5's business).
   const firstGrow = all.findIndex((r, k) => k > 0 && r[10] > all[k - 1][10] + 4);
   const settledSend = (firstGrow > 0 ? all.slice(0, firstGrow) : f).filter((r) => r[0] <= 2500);
