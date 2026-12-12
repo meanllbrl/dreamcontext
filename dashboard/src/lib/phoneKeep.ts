@@ -3,7 +3,7 @@
  *
  * On the desktop it lives in this window's memory only: the app opens every launch on a new
  * origin, so a stored copy would start empty and stay on disk forever. On the PHONE (Mac mode,
- * a fixed address) it is also written to IndexedDB and read back before the first render:
+ * a fixed address) it is also written to IndexedDB and read back at boot, beside the first render:
  * iOS reloads the page on many reconnects, and a phone that kept nothing had to wait for five
  * answers in a row from a busy Mac before any line showed (owner 2026-12-09: "mesaj geçmişleri
  * hatırlanmalı ve 1 saniyeden kısa sürede açılıyor olmalı"). IndexedDB, not localStorage: the
@@ -13,6 +13,7 @@
  * a copy not written for `MAX_AGE_MS` is dropped when the phone opens, so chats he no longer
  * opens stop taking the room of the ones he does.
  */
+import { useSyncExternalStore } from 'react';
 import { isPhoneSurface } from './phoneSurface';
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
@@ -54,10 +55,11 @@ export function isStaleKept(key: string, at: number, now = Date.now()): boolean 
 /** Keys read back stale: deleted from the database once it is open. */
 const stale: string[] = [];
 
-function readAll(d: IDBDatabase): Promise<void> {
+/** Reads the store into memory (`range`: only those keys; a key already in memory is skipped). */
+function readAll(d: IDBDatabase, range?: IDBKeyRange): Promise<void> {
   return new Promise((resolve) => {
     try {
-      const req = d.transaction(STORE, 'readonly').objectStore(STORE).openCursor();
+      const req = d.transaction(STORE, 'readonly').objectStore(STORE).openCursor(range);
       req.onsuccess = () => {
         const cur = req.result;
         if (!cur) { resolve(); return; }
@@ -109,14 +111,48 @@ function trim(): void {
 
 let hydrating: Promise<void> | null = null;
 
-/** Reads the phone's kept chats into memory. Called once before the first render; a no-op on
- *  the desktop, and never longer than `HYDRATE_WAIT_MS`. */
+/**
+ * What was read back, as a version: 0 until the first read lands, then one more per stage (the
+ * pictures first, then the rest). The first frame no longer waits for IndexedDB (telefon-kucuk-
+ * paket, root 2): what reads a kept copy once at mount (an avatar's picture) reads it again when
+ * this moves; what reads it later (a chat's history) awaits `phoneKeepPending()` first.
+ */
+let version = 0;
+const listeners = new Set<() => void>();
+function bump(): void { version += 1; for (const l of [...listeners]) l(); }
+export function phoneKeepVersion(): number { return version; }
+export function subscribePhoneKeep(l: () => void): () => void { listeners.add(l); return () => { listeners.delete(l); }; }
+/** {@link phoneKeepVersion}, subscribed. */
+export function usePhoneKeepVersion(): number {
+  return useSyncExternalStore(subscribePhoneKeep, phoneKeepVersion, phoneKeepVersion);
+}
+
+/** True once the boot read has settled (or gave up), and while none was started. */
+let settled = true;
+
+/** The boot read still running: a promise that settles once the kept chats are in memory (or the
+ *  read gave up, `HYDRATE_WAIT_MS`). Null when there is nothing to wait for (the desktop, no read
+ *  started, or already settled), so a caller stays synchronous then. */
+export function phoneKeepPending(): Promise<void> | null {
+  return settled ? null : hydrating;
+}
+
+/** The pinned pictures' keys: read before the chat tails, so the home's avatars land first. */
+const pinnedRange = (): IDBKeyRange | undefined => {
+  try { return IDBKeyRange.bound(PINNED_PREFIX, `${PINNED_PREFIX}\uffff`); } catch { return undefined; }
+};
+
+/** Reads the phone's kept chats into memory, pictures first. Started once at boot, NOT awaited by
+ *  the first render; a no-op on the desktop, and its promise never longer than `HYDRATE_WAIT_MS`. */
 export function hydratePhoneKeep(): Promise<void> {
   if (hydrating) return hydrating;
   if (typeof indexedDB === 'undefined' || !isPhoneSurface()) { hydrating = Promise.resolve(); return hydrating; }
   opening = true;
+  settled = false;
   const work = open().then(async (d) => {
     if (d) {
+      const pics = pinnedRange();
+      if (pics) { await readAll(d, pics); bump(); }
       await readAll(d);
       db = d;
       for (const [k, e] of early) write(k, e);
@@ -125,8 +161,10 @@ export function hydratePhoneKeep(): Promise<void> {
     }
     opening = false;
     early.clear();
+    bump();
   });
-  hydrating = Promise.race([work, new Promise<void>((r) => setTimeout(r, HYDRATE_WAIT_MS))]).catch(() => undefined);
+  hydrating = Promise.race([work, new Promise<void>((r) => setTimeout(r, HYDRATE_WAIT_MS))]).catch(() => undefined)
+    .then(() => { settled = true; });
   return hydrating;
 }
 
@@ -145,4 +183,4 @@ export const phoneKeepStore: StorageLike = {
 };
 
 /** Tests only: forget everything kept (memory; the database is left to the test's fake). */
-export function resetPhoneKeepForTests(): void { memory.clear(); early.clear(); stale.length = 0; size = 0; clock = 0; db = null; hydrating = null; opening = false; }
+export function resetPhoneKeepForTests(): void { memory.clear(); early.clear(); stale.length = 0; size = 0; clock = 0; db = null; hydrating = null; opening = false; settled = true; version = 0; listeners.clear(); }

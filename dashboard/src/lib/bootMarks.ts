@@ -1,13 +1,14 @@
 /**
- * Boot marks (telefon-kucuk-paket C6): four `performance.mark`s the phone bar reads to split an
+ * Boot marks (telefon-kucuk-paket C6): five `performance.mark`s the phone bar reads to split an
  * open into its slices. Cheap, idempotent (a mark is set once per page), never throws.
  *
  * - `dc:dispatch`  the dispatcher's own code ran (its static imports evaluated)
  * - `dc:boot`      the chosen entry's code starts (its closure evaluated)
- * - `dc:kept`      the phone's kept chats are hydrated (the first frame can draw them)
+ * - `dc:draw`      the first render is queued (nothing before it waits on storage any more)
+ * - `dc:kept`      the phone's kept chats are read back (beside the first render, not before it)
  * - `dc:render`    React committed the first tree
  */
-export type BootMarkName = 'dc:dispatch' | 'dc:boot' | 'dc:kept' | 'dc:render';
+export type BootMarkName = 'dc:dispatch' | 'dc:boot' | 'dc:draw' | 'dc:kept' | 'dc:render';
 
 export function markBoot(name: BootMarkName): void {
   try {

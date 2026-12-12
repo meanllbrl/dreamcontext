@@ -26,8 +26,16 @@ describe('boot marks', () => {
     }
   });
 
-  it('the boot sets all four marks (dispatch, boot, kept, first commit)', () => {
+  it('the boot sets its marks (dispatch, boot, draw, kept, first commit)', () => {
     const main = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'main.tsx'), 'utf8');
-    for (const m of ['dc:dispatch', 'dc:boot', 'dc:kept', 'dc:render']) expect(main, m).toContain(`markBoot('${m}')`);
+    for (const m of ['dc:dispatch', 'dc:boot', 'dc:draw', 'dc:kept', 'dc:render']) expect(main, m).toContain(`markBoot('${m}')`);
+  });
+});
+
+describe('the first render does not wait for the phone keep (root 2)', () => {
+  it('main.tsx starts the read and draws in the same turn, never draw inside its then', () => {
+    const main = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'main.tsx'), 'utf8');
+    expect(main).not.toMatch(/hydratePhoneKeep\(\)\.then\([^;]*draw/);
+    expect(main).toMatch(/hydratePhoneKeep\(\)[\s\S]{0,120}\n\s*draw\(\);/);
   });
 });

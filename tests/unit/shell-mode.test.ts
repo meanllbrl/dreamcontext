@@ -120,6 +120,14 @@ describe('shell gate', () => {
   it('the provider draws nothing while pending, so no window paints one shell then swaps', () => {
     expect(renderToStaticMarkup(createElement(ux.ShellModeProvider, null, createElement('b', null, 'x')))).toBe('');
   });
+
+  it('on a device shell the provider draws the app in its first render (no empty frame, no server read)', () => {
+    env.stored = { shell: 'classic' };
+    env.macPhone = true;
+    const Probe = () => createElement('i', null, ux.useShellMode());
+    expect(renderToStaticMarkup(createElement(ux.ShellModeProvider, null, createElement(Probe)))).toBe('<i>new</i>');
+    expect(env.gets).toBe(0);
+  });
 });
 
 describe('the Settings switch and the layout writes', () => {

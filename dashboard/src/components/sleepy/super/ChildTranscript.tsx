@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { keepChatTranscript, readKeptChatTranscript } from './superKept';
+import { usePhoneKeepVersion } from '../../../lib/phoneKeep';
 import { useAgentModelConfig } from '../../../hooks/useAgentCapabilities';
 import { FALLBACK_MODEL_CONFIG } from '../../../lib/agentComposer';
 import { ChatPaneHost, type ChatSurfaceActions } from '../ChatPaneHost';
@@ -29,6 +30,13 @@ export function useChildHistory(claudeId: string, live: boolean, enabled = true)
   // The rev the held items came from, kept WITH them: a poll that names it gets `unchanged` and the
   // same array back, so the pane does not load again (plan canli-veri-katmani C12).
   const held = useRef<{ id: string; rev: string | null; items: HistoryEntry[] } | null>(null);
+  // The phone's kept copies land beside the first frame (lib/phoneKeep.ts): re-render then, so a
+  // pane opened before they landed shows its kept tail (placeholderData below) until the read.
+  usePhoneKeepVersion();
+  const keptItems = () => {
+    const kept = vault ? readKeptChatTranscript(vault, claudeId) : null;
+    return kept && !kept.appChat ? kept.items : undefined;
+  };
   return useQuery({
     queryKey: ['super-child-transcript', claudeId],
     queryFn: async () => {
@@ -42,11 +50,9 @@ export function useChildHistory(claudeId: string, live: boolean, enabled = true)
     },
     // What this window (on the phone: this phone, across reloads) saw last draws at once; the
     // read above replaces it (owner 2026-12-09: a sub-agent's history opens in under 1 s).
-    initialData: () => {
-      const kept = vault ? readKeptChatTranscript(vault, claudeId) : null;
-      return kept && !kept.appChat ? kept.items : undefined;
-    },
+    initialData: keptItems,
     initialDataUpdatedAt: 0,
+    placeholderData: keptItems,
     // A failed read is asked again on its own, slower each time, never given up: the kept copy
     // (or the loading line) stays meanwhile and says so. A refusal (4xx) is an answer: it shows
     // the failed line with its retry, never "loading" forever.

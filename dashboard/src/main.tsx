@@ -79,6 +79,7 @@ if (isTauri && navigator.platform.toLowerCase().includes('mac')) {
 // clickjacking an "allow" button): draw nothing. The server's frame gate is the first wall;
 // this is the one an old WebKit without Fetch Metadata still meets.
 const draw = () => {
+  markBoot('dc:draw');
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <App />
@@ -91,11 +92,13 @@ const draw = () => {
     (window as unknown as { __dcSplashDone?: () => void }).__dcSplashDone?.();
   }));
 };
-// The phone reads back the chats it kept (lib/phoneKeep.ts) first: its first frame then draws
-// what it saw before a reload. Never longer than a moment; a no-op on the desktop.
-if (!isFramedByForeignParent(window)) void hydratePhoneKeep().then(
-  () => { markBoot('dc:kept'); draw(); },
-  () => { markBoot('dc:kept'); draw(); },
-);
+// The phone reads back the chats it kept (lib/phoneKeep.ts) BESIDE the first render, never
+// before it (telefon-kucuk-paket, root 2): the home draws from what is ready (its list is kept in
+// localStorage), and the kept pictures and chat tails fill in as the read lands. A no-op on the
+// desktop.
+if (!isFramedByForeignParent(window)) {
+  void hydratePhoneKeep().then(() => markBoot('dc:kept'), () => markBoot('dc:kept'));
+  draw();
+}
 // The one framed page that draws: an app's own window, once the server vouches for its token.
 else void checkEmbedFrame(window).then((ok) => { if (ok) draw(); });
