@@ -145,7 +145,8 @@ describe('no second model rewrites a take (owner, 2026-09-27)', () => {
 
 describe('the composer silences audio from both of its own controls (AC9\'s composer half)', () => {
   it('the mic press barges in synchronously', () => {
-    expect(composer).toMatch(/session\.bargeInSpeech\?\.\(\);\s*\n\s*voice\.start\(\);/);
+    // Only the take's haptic and comments may sit between them (2b32acd5f): never an await.
+    expect(composer).toMatch(/session\.bargeInSpeech\?\.\(\);\n(?:\s*\/\/[^\n]*\n|\s*haptic\('medium'\);\n)*\s*voice\.start\(\);/);
   });
 
   it('Stop silences before it interrupts', () => {

@@ -166,9 +166,13 @@ describe('every owner input on the Mac passes the one call; nothing released lat
     expect(commit.match(/noteOwnerWrote\(/g)).toHaveLength(1);
     // Nothing but a refused send (an unattached picture, resim-ulasmadi), one that waits for an upload
     // and submits again, a disconnected box or an empty message returns before it (whatever it
-    // returns; the voice message's `done` helper is its own function, not a way out).
+    // returns; the voice message's `done` helper is its own function, not a way out). The fifth is
+    // a box held for a voice chip's words (9e819be59): holdIfVoicePending makes the call itself.
     const before = commit.slice(0, called);
-    expect(before.match(/\breturn\b[^;]*;/g)?.filter((r) => r !== 'return ok;')).toHaveLength(4);
+    expect(before.match(/\breturn\b[^;]*;/g)?.filter((r) => r !== 'return ok;')).toHaveLength(5);
+    expect(before).toContain('if (!voiceOnly && holdIfVoicePending()) return true;');
+    const hold = composer.slice(composer.indexOf('  const holdIfVoicePending = (): boolean => {'), composer.indexOf('\n  const commit = (mode: SubmitMode'));
+    expect(hold).toMatch(/noteOwnerWrote\(\);[\s\S]*return true;\s*\};/);
   });
 
   it('path 1, ⏎ while a card is open: the refused steer queues it, after the call', () => {

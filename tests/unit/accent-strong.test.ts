@@ -137,6 +137,9 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'pages/onboarding/ReadinessChecklist.css::.ob-rail-fill': 'progress bar (2px rail)',
   'components/sleepy/super/PresentTabs.css::.super-page-tab-dot--new': 'status dot',
   'pages/knowledge/KnowledgeEditor.css::.kne-host .cm-kdrop': 'drop line (2px)',
+  'pages/design/studio/Studio.css::.std-progress i': 'render progress bar',
+  'pages/design/studio/Studio.css::.std-playhead': 'playhead line (2px, no text)',
+  'components/sleepy/chat/composer.css::.chat-cmp-hl-img.is-voice .chat-cmp-hl-thumb': 'voice chip disc behind a play glyph (non-text, 3:1 rule)',
 };
 
 /** Inline style objects that are non-text fills, matched by file and a distinctive snippet. */

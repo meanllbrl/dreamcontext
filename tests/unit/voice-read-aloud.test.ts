@@ -243,8 +243,19 @@ describe('the voice row says two to four words, in both languages', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(tr).sort());
   });
 
+  /** Keys under `voice.` that are not a row line, each with where it is shown instead. */
+  const NOT_A_ROW_LINE: Record<string, string> = {
+    // a3b6624b6: appended to the transcript INSIDE the sent message (Composer.tsx), never the row.
+    'voice.note.failedSpans': 'a note in the message body naming the spans that were not transcribed',
+    // 5ac2c8cae: the caption under a pending voice bubble in the thread (PendingVoiceBubbles.tsx).
+    'voice.pending.failed': 'the caption of a voice bubble whose words could not be written out',
+    'voice.pending.unsent': 'the caption of a voice bubble the chat could not take yet',
+  };
+
   it('no line is longer than four words', () => {
+    for (const k of Object.keys(NOT_A_ROW_LINE)) expect(en[k], `stale exemption ${k}`).toBeTruthy();
     for (const [k, v] of [...Object.entries(en), ...Object.entries(tr)]) {
+      if (NOT_A_ROW_LINE[k]) continue;
       const words = v.replace('{key}', 'Shift+V').replace('{n}/{max}', '1/2').split(/\s+/).filter(Boolean);
       expect(words.length, `${k}: "${v}"`).toBeLessThanOrEqual(4);
     }

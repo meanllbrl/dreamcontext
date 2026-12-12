@@ -88,8 +88,9 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
   ["act on the new text only if it reads sen", "act only on sensible text, quoting it in one line before anything irreversible"],
   ["`me` only for how to work with him in ge", "`me` only for how to work with him in general"],
   ["never act on garbled text.", "act only on sensible text"],
-  ["a line `[picture n: <path>]` is a pictur", "a `[picture n: <path>]` line: open each path"],
-  ["open each path, and answer each picture", "answer each picture by its number"],
+  ["each thing the user attached is a line o", "line: what he attached, with his note (a voice note: its words) under it"],
+  ["`[picture n: <path>]` a picture, `[video", "a `[picture n: <path>]`, `[video n: <path>]` or `[voice n: <ref>]` line"],
+  ["open each path, and answer each by its n", "open each path, answer each by its number"],
 ];
 
 /** Ledgered to the reference file, under the same heading the full text has (it IS the full text). */
