@@ -1718,7 +1718,7 @@ export function Composer({
   const uploadingCount = attachments.filter((a) => a.uploading).length;
   // The phone's line under its chips says only the cap (owner 2026-12-12, approved chip-2: no
   // '1 fotoğraf · 2 dosya' count line; each chip shows its own upload on itself).
-  const photoMeta = phonePhotos && photoCapNote ? t('chat.photo.max') : null;
+  const photoMeta = phonePhotos && photoCapNote && attachments.some(isRowChip) ? t('chat.photo.max') : null;
   const hasSendableContent = !!plainDraft.trim() || sendableAttachments.length > 0
     || uploadingCount > 0;
 
@@ -3531,8 +3531,8 @@ export function Composer({
             never squeezes the textarea its mirror is aligned to. */}
         <RefSrList id={srListId} refs={srRefs} onRemove={removeRef} />
         {pickNotice && <div className="chat-cmp-ref-notice" role="status" data-testid="chat-cmp-pick-notice">{pickNotice}</div>}
-        {/* The hands-free phone's one status line for its chips ("2 photos · 1 uploading…"): under
-            the text, never above it. */}
+        {/* The hands-free phone's cap notice ("at most 6"), under the text, only while chips are on
+            the row: the chips say their own count and upload. */}
         {photoMeta && <div className="chat-cmp-photo-meta" data-testid="phone-photo-meta">{photoMeta}</div>}
       </div>
 
