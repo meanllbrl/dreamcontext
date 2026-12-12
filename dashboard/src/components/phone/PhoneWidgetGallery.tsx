@@ -17,21 +17,34 @@ export interface GallerySourceView {
   vault: string;
   slug?: string;
   running?: boolean;
+  /** The Threads source: one static row, folded first into the first dreamcontext group. */
+  scope?: 'threads';
   widgets: Array<{ id: string; title: string; line: string; sizes: WidgetSize[]; every: number; added: boolean; state?: 'on' | 'changed' | 'off'; doc?: WidgetDocView | null; rows?: string[]; count?: number }>;
 }
 type GalleryWidget = GallerySourceView['widgets'][number];
 
 export const GALLERY_KEY = ['phone-widgets', 'gallery'] as const;
 
+/** One gallery row: the widget and the source it is added from (the Threads row sits in a
+ *  project's dreamcontext group but is added through its own source). */
+export interface GalleryRow { src: GallerySourceView; w: GalleryWidget }
+export type GalleryGroup = GallerySourceView & { sub: string | null; rows: GalleryRow[] };
+
 /** The sheet's groups in order (pure): dreamcontext's own first, then each App, the project's
- *  name beside an App and beside dreamcontext only when more than one project offers it. */
-export function galleryGroups(sources: readonly GallerySourceView[]): Array<GallerySourceView & { sub: string | null }> {
-  const dc = sources.filter((s) => s.source === 'dc');
+ *  name beside an App and beside dreamcontext only when more than one project offers it. The
+ *  Threads row is the first row of the first dreamcontext group, or its own dreamcontext group
+ *  when no project offers Waiting on you / Now. */
+export function galleryGroups(sources: readonly GallerySourceView[]): GalleryGroup[] {
+  const threads = sources.filter((s) => s.source === 'dc' && s.scope === 'threads');
+  const dc = sources.filter((s) => s.source === 'dc' && s.scope !== 'threads');
   const apps = sources.filter((s) => s.source === 'app');
-  return [
-    ...dc.map((s) => ({ ...s, sub: dc.length > 1 ? s.vault : null })),
-    ...apps.map((s) => ({ ...s, sub: s.vault })),
-  ];
+  const rowsOf = (s: GallerySourceView): GalleryRow[] => s.widgets.map((w) => ({ src: s, w }));
+  const threadRows = threads.flatMap(rowsOf);
+  const dcGroups: GalleryGroup[] = dc.map((s, i) => ({
+    ...s, sub: dc.length > 1 ? s.vault : null, rows: i === 0 ? [...threadRows, ...rowsOf(s)] : rowsOf(s),
+  }));
+  if (!dc.length && threads.length) dcGroups.push({ ...threads[0], sub: null, rows: threadRows });
+  return [...dcGroups, ...apps.map((s) => ({ ...s, sub: s.vault, rows: rowsOf(s) }))];
 }
 
 // Previews wake a sleeping App: two at a time, and only for rows on screen.
@@ -93,6 +106,18 @@ function AppThumb({ src, w, onPreview }: { src: GallerySourceView; w: GalleryWid
   );
 }
 
+function ThreadsThumb() {
+  const { t } = useI18n();
+  return (
+    <span className="pg-wg-thumb" data-size="small" data-testid="pg-wg-thumb-threads">
+      <span className="pg-wg-thumb-title"><BrandMark size={14} />{t('phone.widgets.threads.title')}</span>
+      <span className="pg-wg-th-faces" aria-hidden="true">
+        {[0, 1, 2, 3].map((n) => <i key={n} className="pg-th-av pg-th-av--initials" data-tone={n} />)}
+      </span>
+    </span>
+  );
+}
+
 function DcThumb({ w }: { w: GalleryWidget }) {
   const { t } = useI18n();
   const waiting = w.id === 'waiting';
@@ -128,7 +153,10 @@ export function PhoneWidgetGallery({ onClose }: { onClose: () => void }) {
     if (busy) return;
     setBusy(key); setErr(null);
     try {
-      if (src.source === 'dc') {
+      if (src.source === 'dc' && src.scope === 'threads') {
+        const b = await new ApiClient(null).post<BoardView>('/widgets/dc', { scope: 'threads', on: true });
+        qc.setQueryData(BOARD_KEY, b);
+      } else if (src.source === 'dc') {
         const b = await new ApiClient(null).post<BoardView>('/widgets/dc', { vault: src.vault, id: w.id, on: true });
         qc.setQueryData(BOARD_KEY, b);
       } else {
@@ -182,20 +210,22 @@ export function PhoneWidgetGallery({ onClose }: { onClose: () => void }) {
               <b>{g.name}</b>
               {g.sub ? <small>{g.sub}</small> : null}
             </h3>
-            {g.widgets.map((w) => {
-              const k = `${g.key}:${w.id}`;
-              const title = g.source === 'dc' ? t(w.id === 'waiting' ? 'phone.widgets.waiting.title' : 'phone.widgets.now.title') : w.title;
-              const line = g.source === 'dc'
-                ? t(w.id === 'waiting' ? 'phone.widgets.waiting.line' : 'phone.widgets.now.line')
+            {g.rows.map(({ src, w }) => {
+              const k = `${src.key}:${w.id}`;
+              const threads = src.scope === 'threads';
+              const dcWord = threads ? 'threads' : w.id === 'waiting' ? 'waiting' : 'now';
+              const title = src.source === 'dc' ? t(`phone.widgets.${dcWord}.title`) : w.title;
+              const line = src.source === 'dc'
+                ? t(`phone.widgets.${dcWord}.line`)
                 : w.line || t('phone.widgets.gallery.every').replace('{n}', String(w.every));
               return (
-                <div key={k} className="pg-wg-row" data-testid={`pg-wg-row-${g.source}-${w.id}`}>
-                  {g.source === 'dc' ? <DcThumb w={w} /> : <AppThumb src={g} w={w} onPreview={(p) => previews.current.set(k, p)} />}
+                <div key={k} className="pg-wg-row" data-testid={`pg-wg-row-${src.source}-${w.id}`}>
+                  {threads ? <ThreadsThumb /> : src.source === 'dc' ? <DcThumb w={w} /> : <AppThumb src={src} w={w} onPreview={(p) => previews.current.set(k, p)} />}
                   <span className="pg-wg-tx"><b>{title}</b><small>{line}</small></span>
                   {w.added && w.state !== 'changed' ? (
                     <span className="pg-wg-added" data-testid="pg-wg-added"><PgIcon name="check" size={18} />{t('phone.widgets.gallery.added')}</span>
                   ) : (
-                    <button type="button" className="pg-wg-add" disabled={busy !== null || (g.source === 'app' && g.running === false)} onClick={() => void add(g, w)} data-testid="pg-wg-add">
+                    <button type="button" className="pg-wg-add" disabled={busy !== null || (src.source === 'app' && src.running === false)} onClick={() => void add(src, w)} data-testid="pg-wg-add">
                       <PgIcon name="plus" size={18} />{busy === k ? '…' : t('phone.widgets.gallery.add')}
                     </button>
                   )}

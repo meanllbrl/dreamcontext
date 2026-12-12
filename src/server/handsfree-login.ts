@@ -250,8 +250,26 @@ const MAC_LOGIN_STRINGS = {
   },
 } as const;
 
+/**
+ * The deep links the sign-in page keeps (threads-widget D10, same rule as insight-widget D13): a
+ * Home Screen widget opens the fixed address at one of these, and a phone with no session lands
+ * here first. Only a hash that matches one in full survives the sign-in, restored as `'/' + hash`
+ * after it; never a full URL, never a `next=` parameter, anything else lands on `/` as before.
+ * The app re-checks the ref's shape (threadsTargetFromHash) before opening anything.
+ */
+export const DEEP_LINK_WHITELIST: readonly RegExp[] = [/^#threads\/(unread|post\/[A-Za-z0-9%._~!*'()-]{1,1200})$/];
+
+/** Where a signed-in phone goes (pure, the page script's own rule): `/` + a whitelisted hash, else `/`. */
+export function landingPath(hash: string): string {
+  return DEEP_LINK_WHITELIST.some((r) => r.test(hash)) ? `/${hash}` : '/';
+}
+
 const MAC_LOGIN_JS = `(function(){
   var d=JSON.parse(document.getElementById('dc-data').textContent);
+  var DEEP=[${DEEP_LINK_WHITELIST.map((r) => r.toString()).join(',')}];
+  function deep(h){for(var i=0;i<DEEP.length;i++){if(DEEP[i].test(h))return h;}return '';}
+  var kept=deep(String(location.hash||''));
+  function home(){return '/'+deep(kept);}
   var s=d.s;
   var form=document.getElementById('f'),input=document.getElementById('p'),btn=document.getElementById('go'),msg=document.getElementById('m'),tog=document.getElementById('t');
   var timer=null;
@@ -272,11 +290,11 @@ const MAC_LOGIN_JS = `(function(){
     // A fixed host on Android: offer the install before going on (D6). Never on a quick host.
     if(d.fixed&&deferred&&!standalone()){
       form.hidden=true;document.getElementById('inst').hidden=false;
-      document.getElementById('ia').addEventListener('click',function(){deferred.prompt();deferred.userChoice.then(function(){location.replace('/');},function(){location.replace('/');});});
-      document.getElementById('ig').addEventListener('click',function(){location.replace('/');});
+      document.getElementById('ia').addEventListener('click',function(){deferred.prompt();deferred.userChoice.then(function(){location.replace(home());},function(){location.replace(home());});});
+      document.getElementById('ig').addEventListener('click',function(){location.replace(home());});
       return;
     }
-    location.replace('/');
+    location.replace(home());
   }
   // The wake key rides the sign-in (D7): made here, on an address that never changes, its public
   // half posted WITH the sign-in so the Mac sets it on the device this request pairs; the private

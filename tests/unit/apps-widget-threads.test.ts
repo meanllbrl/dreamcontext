@@ -128,7 +128,10 @@ describe('threads-widget T2: sizes, snippet, attachments', () => {
   });
 
   it('an attachment is a picture by extension, else a file with its extension; the first picture wins', () => {
-    expect(attachOf({ project: 'P', files: ['a/notes.pdf', 'b/shot.PNG'] })).toEqual({ kind: 'image', vault: 'P', path: 'b/shot.PNG' });
+    expect(attachOf({ project: 'P', files: ['a/notes.pdf', 'b/shot.PNG'] })).toEqual({ kind: 'image', vault: 'P', path: '_dream_context/b/shot.PNG' });
+    // A post stores brain-relative paths; the file routes read from the project root.
+    expect(attachOf({ project: 'P', files: ['./state/assets/x.png'] })).toMatchObject({ path: '_dream_context/state/assets/x.png' });
+    expect(attachOf({ project: 'P', files: ['_dream_context/state/x.png'] })).toMatchObject({ path: '_dream_context/state/x.png' });
     expect(attachOf({ project: 'P', files: ['a/clip.mp4'] })).toEqual({ kind: 'file', ext: 'mp4' });
     expect(attachOf({ project: 'P', files: ['a/README'] })).toEqual({ kind: 'file', ext: '' });
     expect(attachOf({ project: 'P', files: [] })).toBeUndefined();

@@ -181,6 +181,137 @@ describe('Add widget (R2-AC3)', () => {
   });
 });
 
+// ─── The Threads widget (threads-widget W2: TW-AC5, AC6, AC7, AC9) ────────────────────────
+
+const TM = await import('../../dashboard/src/components/threads/threadsModel.js');
+const { landingPath, renderMacLoginPage } = await import('../../src/server/handsfree-login.js');
+type Face = import('../../dashboard/src/components/phone/PhoneWidgets.js').ThreadsFaceView;
+const REF = 'acme:pr-mesaj:2026-12-12T09:00:00.000Z';
+const face = (n: number, over: Partial<Face> = {}): Face => ({
+  id: `f${n}`, who: `agent${n}`, project: 'acme', n: n + 1, priority: false, look: { initials: `A${n}`, tone: n }, open: `acme:agent${n}:2026-12-12T0${n % 10}:00:00.000Z`, ...over,
+});
+const threadsItem = (size: 'small' | 'medium' | 'large', model: Item['threads'], over: Partial<Item> = {}): Item => ({
+  source: 'dc', key: 'cccccccccccccccc', vault: '', scope: 'threads', id: 'threads', title: 'Threads', size, sizes: ['small', 'medium', 'large'],
+  state: 'on', doc: null, image: null, fetchedAt: at(1), error: null, installed: false, every: 15, threads: model, ...over,
+});
+const model = (faces: Face[], more = 0, posts: NonNullable<Item['threads']>['posts'] = []) => ({ count: faces.reduce((a, f) => a + f.n, 0), priority: faces.some((f) => f.priority), more, faces, posts });
+
+describe('the Threads widget face (TW-AC6)', () => {
+  it('cells per size: small 4, medium 8, large 4; +N in the last slot when more; empty circles fill', () => {
+    const nine = Array.from({ length: 9 }, (_, i) => face(i));
+    expect(W.threadsCells({ faces: nine.slice(0, 8), more: 1 }, 'medium').map((c) => Object.keys(c)[0])).toEqual([...Array(7).fill('face'), 'plus']);
+    expect(W.threadsCells({ faces: nine.slice(0, 8), more: 1 }, 'medium').at(-1)).toEqual({ plus: 2 });
+    expect(W.threadsCells({ faces: nine.slice(0, 4), more: 0 }, 'small')).toHaveLength(4);
+    expect(W.threadsCells({ faces: nine.slice(0, 5), more: 0 }, 'small').at(-1)).toEqual({ plus: 2 });
+    expect(W.threadsCells({ faces: nine.slice(0, 2), more: 0 }, 'large').map((c) => Object.keys(c)[0])).toEqual(['face', 'face', 'empty', 'empty']);
+    expect(W.threadsCells({ faces: [], more: 0 }, 'medium').every((c) => 'empty' in c)).toBe(true);
+  });
+
+  it('medium draws badges, Priority orange, a picture chip through the guarded thumb route and a file glyph; name under the card', () => {
+    S.data = board([threadsItem('medium', model([
+      face(0, { priority: true, attach: { kind: 'image', vault: 'acme', path: 'state/assets/shot.png' } }),
+      face(1, { attach: { kind: 'file', ext: 'pdf' } }),
+      face(2, { n: 140 }),
+    ]))]);
+    const html = renderBoard();
+    expect(html).toContain('data-scope="threads"');
+    expect((html.match(/data-thcell="face"/g) ?? []).length).toBe(3);
+    expect((html.match(/data-thcell="empty"/g) ?? []).length).toBe(5);
+    expect(html).toMatch(/class="pg-th-badge" data-priority="true">1</);
+    expect(html).toMatch(/class="pg-th-badge">2</);
+    expect(html).toMatch(/class="pg-th-badge">99</);
+    expect(html).toMatch(/class="pg-th-chip" data-kind="image"[^>]*><img src="[^"]*\/agent\/file\?[^"]*thumb=256/);
+    expect(html).toContain('data-kind="file"');
+    expect(html).toContain(`data-thref="${face(0).open}"`);
+    expect(html).toContain('<span class="pg-wd-caption">phone.widgets.threads.title</span>');
+    expect(html).not.toContain('state/assets/shot.png"');
+  });
+
+  it('large adds the three newest posts with who, project, title, snippet and a file box; never a fourth', () => {
+    const post = (i: number, over = {}) => ({ ref: `acme:a${i}:2026-12-12T0${i}:00:00.000Z`, who: `a${i}`, project: 'acme', at: at(i), title: `Başlık ${i}`, snippet: `ilk satır ${i}`, priority: i === 0, look: { initials: 'A', tone: 1 }, ...over });
+    S.data = board([threadsItem('large', model([face(0), face(1)], 0, [post(0), post(1, { attach: { kind: 'file', ext: 'mp4' } }), post(2), post(3)]))]);
+    const html = renderBoard();
+    expect((html.match(/class="pg-th-post"/g) ?? []).length).toBe(3);
+    expect(html).toContain('Başlık 2');
+    expect(html).not.toContain('Başlık 3');
+    expect(html).toContain('ilk satır 0');
+    expect(html).toContain('<i class="pg-th-prio">phone.widgets.threads.priority</i>');
+    expect(html).toMatch(/class="pg-th-file" data-kind="file"[^>]*>.*<b>MP4<\/b>/s);
+    expect(html).toContain(`data-thref="${post(1).ref}"`);
+  });
+
+  it('nothing unread: All caught up (with its line above small); asleep: dimmed with the Mac asleep foot', () => {
+    S.data = board([threadsItem('medium', model([]))]);
+    let html = renderBoard();
+    expect(html).toContain('data-testid="pg-th-done"');
+    expect(html).toContain('phone.widgets.threads.emptyBody');
+    S.data = board([threadsItem('small', model([]))]);
+    html = renderBoard();
+    expect(html).toContain('phone.widgets.threads.empty');
+    expect(html).not.toContain('phone.widgets.threads.emptyBody');
+    S.data = board([threadsItem('medium', model([face(0)]))]);
+    html = renderBoard({ asleep: true });
+    expect(html).toMatch(/pg-th-card"[^>]*data-dim="true"/);
+    expect(html).toContain('phone.widgets.asleep');
+  });
+});
+
+describe('the Threads widget tap (TW-AC7)', () => {
+  it('a face or post opens that post; small, +N, an empty circle or the edge open Unreads', () => {
+    expect(W.threadsTapTarget('medium', REF)).toEqual({ kind: 'post', ref: REF });
+    expect(W.threadsTapTarget('large', REF)).toEqual({ kind: 'post', ref: REF });
+    expect(W.threadsTapTarget('small', REF)).toEqual({ kind: 'unread' });
+    expect(W.threadsTapTarget('medium', null)).toEqual({ kind: 'unread' });
+    expect(W.threadsTapTarget('medium', undefined)).toEqual({ kind: 'unread' });
+  });
+
+  it('the address target: a ref of the right shape opens it, anything else opens Unreads or nothing', () => {
+    expect(TM.threadsTargetFromHash(`#threads/post/${encodeURIComponent(REF)}`)).toEqual({ kind: 'post', ref: REF });
+    expect(TM.threadsTargetFromHash('#threads/unread')).toEqual({ kind: 'unread' });
+    expect(TM.threadsTargetFromHash('#threads/post/not-a-ref')).toEqual({ kind: 'unread' });
+    expect(TM.threadsTargetFromHash('#threads/post/%E0%A4%A')).toEqual({ kind: 'unread' });
+    expect(TM.threadsTargetFromHash('#threads/post/a%3Ab%0Ac')).toEqual({ kind: 'unread' });
+    expect(TM.threadsTargetFromHash('#threads/post/<script>')).toBeNull();
+    expect(TM.threadsTargetFromHash('#widgets')).toBeNull();
+    expect(TM.threadsTargetFromHash('')).toBeNull();
+  });
+});
+
+describe('the Threads widget in Add widget (TW-AC5)', () => {
+  const thr = { source: 'dc' as const, scope: 'threads' as const, key: 'cccccccccccccccc', name: 'dreamcontext', vault: '', widgets: [{ id: 'threads', title: 'Threads', line: '', sizes: ['small', 'medium', 'large'] as const, every: 15, added: false }] };
+  const vaultDc = (vault: string) => ({ source: 'dc' as const, key: `k-${vault}`, name: 'dreamcontext', vault, widgets: [{ id: 'waiting', title: 'w', line: '', sizes: ['medium'] as const, every: 15, added: false }, { id: 'now', title: 'n', line: '', sizes: ['small'] as const, every: 15, added: true }] });
+  it('is the first row of the first dreamcontext group, added through its own source', () => {
+    const gs = G.galleryGroups([thr as never, vaultDc('acme') as never, vaultDc('beta') as never]);
+    expect(gs.map((g) => [g.source, g.sub, g.rows.map((r) => `${r.src.key}:${r.w.id}`)])).toEqual([
+      ['dc', 'acme', ['cccccccccccccccc:threads', 'k-acme:waiting', 'k-acme:now']],
+      ['dc', 'beta', ['k-beta:waiting', 'k-beta:now']],
+    ]);
+  });
+
+  it('with no project offering Waiting on you, Threads is its own dreamcontext group, before the Apps', () => {
+    const gs = G.galleryGroups([{ source: 'app', key: 'ege', name: 'Ege', vault: 'ege', widgets: [] }, thr as never]);
+    expect(gs.map((g) => [g.source, g.rows.map((r) => r.w.id)])).toEqual([['dc', ['threads']], ['app', []]]);
+  });
+});
+
+describe('a Home Screen tap survives the sign-in (TW-AC9)', () => {
+  it('only a Threads target is kept; any other hash lands on /', () => {
+    expect(landingPath('#threads/unread')).toBe('/#threads/unread');
+    const enc = `#threads/post/${encodeURIComponent(REF)}`;
+    expect(landingPath(enc)).toBe(`/${enc}`);
+    for (const h of ['', '#', '#threads', '#threads/post/', '#threads/post/a b', '#threads/post/x"><script>', '#//evil.example', '#threads/unread/x', `#threads/post/${'a'.repeat(1201)}`]) {
+      expect(landingPath(h), h).toBe('/');
+    }
+  });
+
+  it('the page script restores the kept hash in every place it leaves', () => {
+    const { html } = renderMacLoginPage('en', { revoked: false, qrFailed: false, fixedHost: true });
+    expect(html).toContain('function home(){return \'/\'+deep(kept);}');
+    expect(html).not.toContain("location.replace('/')");
+    expect((html.match(/location\.replace\(home\(\)\)/g) ?? []).length).toBe(4);
+  });
+});
+
 describe('a widget\'s tap (R2-AC13)', () => {
   it('the request waits for that project\'s Super chat, is taken once, and goes stale', () => {
     D.requestPhoneAgenda('acme', 'now');

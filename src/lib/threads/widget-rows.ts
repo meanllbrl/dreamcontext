@@ -81,12 +81,20 @@ export function fileExt(path: string): string {
   return /^[a-z0-9]{1,5}$/.test(ext) ? ext : '';
 }
 
+/** A post's file as the project-root path the file routes read: a post stores its files relative
+ *  to the brain (`_dream_context/`, threads handoff `cleanFiles`), while the phone's agent-file
+ *  route and the Home Screen picture resolver both anchor on the project root. */
+export function projectPathOf(brainRel: string): string {
+  const p = brainRel.trim().replace(/^\.\//, '');
+  return p.startsWith('_dream_context/') || p.startsWith('/') ? p : `_dream_context/${p}`;
+}
+
 /** A post's attachment for the widget: its first picture, else its first file, else none. */
 export function attachOf(post: Pick<FeedPost, 'files' | 'project'>): Attach | undefined {
   const files = (post.files ?? []).filter((f) => typeof f === 'string' && f.length > 0);
   if (!files.length) return undefined;
   const pic = files.find((f) => IMAGE_EXT.has(fileExt(f)));
-  if (pic) return { kind: 'image', vault: post.project, path: pic };
+  if (pic) return { kind: 'image', vault: post.project, path: projectPathOf(pic) };
   return { kind: 'file', ext: fileExt(files[0]) };
 }
 

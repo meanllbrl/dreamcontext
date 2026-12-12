@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { attachOf } from '../../src/lib/threads/widget-rows.js';
 import { setThreadsImageDepsForTests, threadsImgDir, threadsWidgetImage, mapLimit } from '../../src/server/apps/threads-widget-images.js';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -54,6 +55,13 @@ describe('threads-widget T4b: Home Screen pictures', () => {
     expect(await attach('_dream_context/state/assets/shot.png')).toBe(a);
     expect(converts).toBe(1);
     expect(readdirSync(threadsImgDir(home)).filter((f) => f.endsWith('.jpg'))).toHaveLength(1);
+  });
+
+  it('a real post\'s brain-relative attachment reaches the picture once the model makes it project-relative', async () => {
+    writeFileSync(join(cr, 'state', 'assets', 'shot.png'), PNG);
+    const a = attachOf({ project: 'proj', files: ['state/assets/shot.png'] });
+    expect(a?.kind).toBe('image');
+    expect(await attach((a as { path: string }).path)).toBe(`data:image/jpeg;base64,${JPEG.toString('base64')}`);
   });
 
   it('a symlink out of the project is refused', async () => {
