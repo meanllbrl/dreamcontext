@@ -9,6 +9,7 @@ import { createContext, runInContext } from 'node:vm';
 import { PHONE_SPLASH_SIZES, SPLASH_BACKDROP, launchImageFile, splashLaunchLinks } from '../../src/lib/handsfree/mac/splash-images.js';
 import { classifyMacRoute } from '../../src/lib/handsfree/mac/route-policy.js';
 import { renderMacLoginPage } from '../../src/server/handsfree-login.js';
+import { PHONE_RESUME_MS, PHONE_SEEN_KEY, launchKind } from '../../dashboard/src/lib/phoneLaunch.js';
 
 const ROOT = join(__dirname, '..', '..');
 const INDEX = readFileSync(join(ROOT, 'dashboard', 'index.html'), 'utf8');
@@ -58,10 +59,14 @@ describe('phone splash', () => {
   // render, so the clip never played. The two inline scripts run here against a fake page.
   describe('the clip plays to its end (owner 2026-12-12)', () => {
     const scripts = [...INDEX.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).filter((s) => s.includes('dc-splash'));
-    function boot(o: { nav?: string; referrer?: string; standalone?: boolean; reduced?: boolean } = {}) {
+    function boot(o: { nav?: string; referrer?: string; standalone?: boolean; reduced?: boolean; phone?: boolean; seenAgoMs?: number | null } = {}) {
       const timers: { at: number; fn: () => void }[] = [];
       let now = 0;
       const listeners: Record<string, () => void> = {};
+      const pageListeners: Record<string, () => void> = {};
+      const store = new Map<string, string>();
+      // Default: never on screen before (a first open).
+      if (o.seenAgoMs !== undefined && o.seenAgoMs !== null) store.set(PHONE_SEEN_KEY, String(Date.now() - o.seenAgoMs));
       const classes = new Set<string>();
       const video = { muted: false, currentTime: 0, setAttribute() {}, addEventListener: (t: string, f: () => void) => { listeners[t] = f; }, play: () => Promise.resolve() } as Record<string, unknown>;
       const splash = { removed: false, classList: { add: (c: string) => classes.add(`splash:${c}`) }, remove() { splash.removed = true; } };
@@ -69,7 +74,9 @@ describe('phone splash', () => {
       const doc = {
         documentElement: { classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c), contains: (c: string) => classes.has(c) } },
         referrer: o.referrer ?? '',
-        querySelector: (s: string) => (s.includes('dreamcontext-surface') ? {} : null),
+        visibilityState: 'visible',
+        addEventListener: (t: string, f: () => void) => { pageListeners[`doc:${t}`] = f; },
+        querySelector: (s: string) => (s.includes('dreamcontext-surface') && o.phone !== false ? {} : null),
         getElementById: (id: string) => (id === 'dc-splash' ? (splash.removed ? null : splash) : id === 'dc-splash-stage' ? stage : null),
         createElement: () => video,
       };
@@ -79,6 +86,9 @@ describe('phone splash', () => {
         performance: { getEntriesByType: () => [{ type: o.nav ?? 'navigate' }] },
         matchMedia: (q: string) => ({ matches: q.includes('reduce') ? !!o.reduced : false }),
         setTimeout: (fn: () => void, ms: number) => { timers.push({ at: now + ms, fn }); return timers.length; },
+        setInterval: () => 0,
+        addEventListener: (t: string, f: () => void) => { pageListeners[`win:${t}`] = f; },
+        localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } },
         Image: function Image(this: Record<string, unknown>) { /* the still */ },
       };
       win.window = win;
@@ -96,8 +106,64 @@ describe('phone splash', () => {
         }
         now = until;
       };
-      return { win, classes, splash, video, listeners, advance };
+      return { win, classes, splash, video, listeners, pageListeners, store, advance };
     }
+
+    // Owner 2026-12-13 "tekrar giriş animasyonu geliyor ... 5 dakika sonra tekrar": iOS ended the
+    // backgrounded app's process after 28-64 s and started it fresh; each start played the clip.
+    describe('a relaunch after iOS ended the process is a return, not an open (owner 2026-12-13)', () => {
+      const launch = (b: ReturnType<typeof boot>) => b.win.__dcLaunch as { kind: string; awaySec: number | null } | undefined;
+
+      it('a fresh start within 30 minutes of the last time on screen plays nothing', () => {
+        for (const ago of [28_000, 64_000, 5 * 60_000, PHONE_RESUME_MS - 60_000]) {
+          const b = boot({ seenAgoMs: ago });
+          expect(b.classes.has('dc-splash-on'), `${ago} ms away`).toBe(false);
+          expect(launch(b)?.kind).toBe('relaunch');
+          expect(launch(b)?.awaySec).toBe(Math.round(ago / 1000));
+        }
+      });
+
+      it('the first open, and an open after 30 minutes away, still play it', () => {
+        const first = boot();
+        expect(first.classes.has('dc-splash-on')).toBe(true);
+        expect(launch(first)).toEqual({ kind: 'open', awaySec: null });
+        const later = boot({ seenAgoMs: PHONE_RESUME_MS + 60_000 });
+        expect(later.classes.has('dc-splash-on')).toBe(true);
+        expect(launch(later)?.kind).toBe('open');
+      });
+
+      it('stamps the last time on screen at load, on every show or hide, and when the page is left', () => {
+        const b = boot({ seenAgoMs: 10 * 60 * 60_000 });
+        const at = () => Number(b.store.get(PHONE_SEEN_KEY));
+        expect(Date.now() - at()).toBeLessThan(1000);
+        b.store.set(PHONE_SEEN_KEY, '1');
+        b.pageListeners['doc:visibilitychange']();
+        expect(Date.now() - at()).toBeLessThan(1000);
+        b.store.set(PHONE_SEEN_KEY, '1');
+        b.pageListeners['win:pagehide']();
+        expect(Date.now() - at()).toBeLessThan(1000);
+      });
+
+      it('off the phone surface it neither stamps nor plays', () => {
+        const b = boot({ phone: false });
+        expect(b.store.has(PHONE_SEEN_KEY)).toBe(false);
+        expect(launch(b)).toBeUndefined();
+        expect(b.classes.has('dc-splash-on')).toBe(false);
+      });
+
+      it('decides exactly as launchKind() does (the inline script and the module never drift)', () => {
+        for (const nav of ['navigate', 'reload', 'back_forward', 'prerender']) {
+          for (const referrer of ['', 'https://phone.example/']) {
+            for (const seenAgoMs of [null, 1000, PHONE_RESUME_MS - 1000, PHONE_RESUME_MS + 1000]) {
+              const b = boot({ nav, referrer, seenAgoMs });
+              const want = launchKind({ navType: nav, referrer, lastSeen: seenAgoMs === null ? null : Number(Date.now() - seenAgoMs), now: Date.now() });
+              expect(launch(b)?.kind, `${nav} ${referrer} ${seenAgoMs}`).toBe(want.kind);
+              expect(b.classes.has('dc-splash-on')).toBe(want.kind === 'open');
+            }
+          }
+        }
+      });
+    });
 
     it('a cold start shows it; a reload, a back/forward return or a link inside the app does not', () => {
       expect(boot().classes.has('dc-splash-on')).toBe(true);

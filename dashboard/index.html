@@ -51,7 +51,8 @@
          ONLY on a cold start of the home-screen app on the phone surface: standalone display, the
          surface marker the phone listener injects, and a fresh navigation with no referrer (a
          reload, a back/forward return or a link inside the app shows nothing; a return from
-         background is no load at all). Owner 2026-12-12 "açılış animasyonu kesinlikle gelmedi":
+         background is no load at all, and a relaunch after iOS ended the process is a return:
+         see the next comment). Owner 2026-12-12 "açılış animasyonu kesinlikle gelmedi":
          it used to end two frames after the first render (~250 ms, the clip never got to play)
          and hung on a sessionStorage mark iOS keeps across a home-screen app's relaunch. Now it
          plays the clip to its end once the first screen is drawn (main.tsx -> __dcSplashDone);
@@ -67,13 +68,31 @@
       @media (prefers-color-scheme: light){#dc-splash{background:radial-gradient(ellipse 105vw 66.9vw at 50% 50%, #ffffff 0%, #f6f4fd 50%, #e9e5f6 100%)}}
       @media (prefers-reduced-motion: reduce){#dc-splash{transition-duration:120ms}}
     </style>
+    <!-- A RETURN is not an open (owner 2026-12-13 "tekrar giriş animasyonu geliyor ... 5 dakika
+         sonra tekrar"): iOS ends a backgrounded Home Screen app's process within seconds when it
+         wants the memory and starts it fresh on the next tap. The page stamps when it was last on
+         screen (localStorage `dc-phone-seen`, kept across that relaunch); a fresh load less than
+         30 minutes after the stamp is a `relaunch` and draws no animation. The kind goes to
+         window.__dcLaunch for the connection log. Same rule as launchKind() in
+         src/lib/phoneLaunch.ts (PHONE_SEEN_KEY, PHONE_RESUME_MS); tests run this script. -->
     <script>(function(){try{
       var d=document.documentElement;
       var phone=document.querySelector('meta[name="dreamcontext-surface"][content="mac"]');
-      var standalone=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+      if(!phone)return;
+      var KEY='dc-phone-seen',RESUME_MS=1800000,now=Date.now(),seen=null;
+      try{var s=Number(localStorage.getItem(KEY));if(s>0&&s<=now)seen=s}catch(e){}
       var nav=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];
-      var fresh=(!nav||nav.type==='navigate')&&!document.referrer;
-      if(!phone||!standalone||!fresh)return;
+      var type=nav&&nav.type?String(nav.type):null;
+      var away=seen===null?null:Math.min(9999,Math.round((now-seen)/1000));
+      var kind=type==='back_forward'?'back':((type!==null&&type!=='navigate')||document.referrer)?'reload':(seen!==null&&now-seen<RESUME_MS)?'relaunch':'open';
+      window.__dcLaunch={kind:kind,awaySec:away};
+      var stamp=function(){try{localStorage.setItem(KEY,String(Date.now()))}catch(e){}};
+      stamp();
+      document.addEventListener('visibilitychange',stamp);
+      addEventListener('pagehide',stamp);
+      setInterval(function(){if(document.visibilityState==='visible')stamp()},15000);
+      var standalone=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+      if(!standalone||kind!=='open')return;
       d.classList.add('dc-splash-on');
       var ready=false,clip=false,gone=false;
       var close=function(){

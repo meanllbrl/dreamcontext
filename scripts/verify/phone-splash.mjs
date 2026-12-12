@@ -14,7 +14,9 @@
  *   - the page links one launch image per size and scheme, each decoding at its pixel size
  *   - a normal browser tab (not standalone) shows no splash and never downloads the clip
  *   - a cold start of the home-screen app (display-mode standalone, faked by an init script)
- *     shows the splash, ends it as soon as the first screen is drawn, and a second load in the
+ *     shows the splash, ends it as soon as the first screen is drawn, a relaunch soon after the
+ *     app was on screen (iOS ended its process) shows none, one after 31 minutes away shows it
+ *     again (owner 2026-12-13), and a second load in the
  *     same session (a return from background) shows none
  *   - reduced motion shows the still lockup, no <video>
  *   - time to the first screen with and without the splash (median of N cold loads)
@@ -145,6 +147,10 @@ try {
   const { chromium, devices } = await import('@playwright/test');
   browser = await chromium.launch();
   const STANDALONE = `(() => { const mm = window.matchMedia.bind(window); window.matchMedia = (q) => /display-mode:\\s*standalone/.test(q) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : mm(q); Object.defineProperty(navigator, 'standalone', { get: () => true }); })();`;
+  // The app plays the clip only on an OPEN: not on screen for 30 min (owner 2026-12-13, a relaunch
+  // after iOS ended the process is a return). Signing in already put the app on screen, so a page
+  // that stands for "opened after a long time away" ages the stamp first.
+  const aged = (p) => p.addInitScript(() => { try { localStorage.setItem('dc-phone-seen', String(Date.now() - 2 * 3600_000)); } catch { /* none */ } });
   const newCtx = async (scheme, extra = {}) => browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, colorScheme: scheme, ...extra });
   const signIn = async (ctx) => {
     const qr = (await mac(port, 'POST', 'qr')).json.url;
@@ -175,6 +181,7 @@ try {
     await ctx2.addInitScript(STANDALONE);
     await signIn(ctx2);
     const app = await ctx2.newPage();
+    await aged(app);
     await app.goto(`${phoneOrigin}/`, { waitUntil: 'commit' });
     const seen = await until(async () => (await app.locator('#dc-splash').count()) > 0 && (await app.locator('html.dc-splash-on').count()) > 0, 8000, 20);
     report.check(`${scheme}: a cold start of the app shows the splash`, seen);
@@ -188,6 +195,23 @@ try {
     await app.reload({ waitUntil: 'commit' });
     await sleep(400);
     report.check(`${scheme}: a return in the same session shows no splash`, (await app.locator('html.dc-splash-on').count()) === 0);
+    // 4. iOS ended the process while the app was away and starts it fresh (a new page, a fresh
+    //    navigation, no referrer): within 30 min of the last time on screen it is a return.
+    await app.close();
+    const back = await ctx2.newPage();
+    await back.goto(`${phoneOrigin}/`, { waitUntil: 'commit' });
+    await sleep(400);
+    const backKind = await back.evaluate(() => window.__dcLaunch?.kind ?? null).catch(() => null);
+    report.check(`${scheme}: a relaunch soon after the app was on screen shows no splash`, (await back.locator('html.dc-splash-on').count()) === 0 && backKind === 'relaunch', String(backKind));
+    await until(async () => (await back.getByTestId('pg-home').count()) > 0, 15000);
+    await back.screenshot({ path: join(OUT, `relaunch-${scheme}.png`) });
+    await back.close();
+    // 5. the same start after 31 minutes away is an open again
+    const later = await ctx2.newPage();
+    await later.addInitScript(() => { try { localStorage.setItem('dc-phone-seen', String(Date.now() - 31 * 60_000)); } catch { /* none */ } });
+    await later.goto(`${phoneOrigin}/`, { waitUntil: 'commit' });
+    const again = await until(async () => (await later.locator('html.dc-splash-on').count()) > 0, 8000, 20);
+    report.check(`${scheme}: an open after 31 minutes away shows the splash again`, again);
     await ctx2.close();
   }
 
@@ -197,6 +221,7 @@ try {
     await ctx.addInitScript(STANDALONE);
     await signIn(ctx);
     const p = await ctx.newPage();
+    await aged(p);
     await p.goto(`${phoneOrigin}/`, { waitUntil: 'commit' });
     await until(async () => (await p.locator('#dc-splash img').count()) > 0, 8000, 20);
     report.check('reduced motion: the still lockup, no video', (await p.locator('#dc-splash img').count()) === 1 && (await p.locator('#dc-splash video').count()) === 0);
@@ -214,6 +239,7 @@ try {
       await signIn(ctx);
       const p = await ctx.newPage();
       if (throttle) await slow(p);
+      if (withSplash) await aged(p);
       await p.addInitScript(() => {
         window.__t0 = performance.now();
         const poll = () => { if (document.querySelector('[data-testid="pg-home"]')) window.__tReady = performance.now(); else requestAnimationFrame(poll); };
@@ -248,7 +274,8 @@ try {
     await until(async () => (await warm.getByTestId('pg-home').count()) > 0, 15000);
     await warm.close();
     const p = await ctx.newPage();
-        const t0 = Date.now();
+    await aged(p);
+    const t0 = Date.now();
     await p.goto(`${phoneOrigin}/`, { waitUntil: 'commit' });
     for (const at of [150, 600, 1000, 1400, 1800, 2200]) {
       const wait = at - (Date.now() - t0);
