@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  __resetHaptics, haptic, hapticKindFor, hapticLog, hapticMethod, softened,
+  __resetHaptics, haptic, hapticKindFor, hapticLog, hapticMethod, softened, typingNow,
 } from '../../dashboard/src/lib/haptics.js';
 
 // ── a tiny stand-in DOM element: enough of `matches` / `closest` for the delegate's selectors ──
@@ -156,6 +156,26 @@ describe('haptic() on each device', () => {
     expect(haptic('success')).toBe('ios-switch');
     expect(clicks).toHaveLength(2);
     expect(hapticLog.at(-1)).toMatchObject({ kind: 'success', method: 'ios-switch' });
+  });
+
+  it('iPhone: no script tick while a text field holds the focus (the click would steal it and drop the keyboard, W4)', () => {
+    const clicks = setEnv({ coarse: true, ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)' });
+    (globalThis as { document: { activeElement?: unknown } }).document.activeElement = { tagName: 'TEXTAREA' };
+    expect(haptic('light')).toBe('none');
+    expect(clicks).toHaveLength(0);
+    (globalThis as { document: { activeElement?: unknown } }).document.activeElement = { tagName: 'BODY' };
+    expect(haptic('light')).toBe('ios-switch');
+    expect(clicks).toHaveLength(1);
+  });
+
+  it('typingNow: text fields and editable areas, never a switch or a button', () => {
+    expect(typingNow({ tagName: 'TEXTAREA' })).toBe(true);
+    expect(typingNow({ tagName: 'INPUT', type: 'text' })).toBe(true);
+    expect(typingNow({ tagName: 'INPUT', type: 'search' })).toBe(true);
+    expect(typingNow({ tagName: 'DIV', isContentEditable: true })).toBe(true);
+    expect(typingNow({ tagName: 'INPUT', type: 'checkbox' })).toBe(false);
+    expect(typingNow({ tagName: 'BUTTON' })).toBe(false);
+    expect(typingNow(null)).toBe(false);
   });
 
   it('reduced motion: one tick for an error', () => {

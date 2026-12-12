@@ -3839,6 +3839,11 @@ export function Composer({
               if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
               setSendTapAt(Date.now());
               submit('auto');
+              // The keyboard closes after a touch Send (owner 2026-12-11), and useAppViewport glides
+              // the window down with it. The tap itself no longer moves the focus: it lands on the
+              // armed haptic label laid over this button, so the field is let go here (W4 Simulator:
+              // the keys stayed up until an answer's tick stole the focus ~1 s later).
+              taRef.current?.blur();
             }}
             onClick={() => { if (sendTapAt !== null) { setSendTapAt(null); return; } submit('auto'); }}
             title={awaitingUpload ? 'Attaching the pasted image…'

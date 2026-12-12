@@ -93,7 +93,19 @@ function reducedMotion(): boolean {
 
 /** The hidden switch the script click toggles (iOS up to 26.4). Kept, not rebuilt per tap. */
 let iosSwitch: HTMLLabelElement | null = null;
+/** A text field holds the focus (the keyboard is up). */
+export function typingNow(el: { tagName?: string; type?: string; isContentEditable?: boolean } | null | undefined): boolean {
+  if (!el || typeof el.tagName !== 'string') return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName.toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  return tag === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image', 'hidden'].includes(String(el.type || 'text').toLowerCase());
+}
 function iosTick(): void {
+  // The script click focuses the hidden switch on iOS WebKit, which takes the focus off a text
+  // field and puts the keyboard away (W4 Simulator: an answer's first-words tick closed the keys
+  // ~1 s after Send, and would while he types). No tick beats a keyboard that vanishes.
+  if (typingNow(document.activeElement)) return;
   if (!iosSwitch || !iosSwitch.isConnected) {
     const label = document.createElement('label');
     label.setAttribute('aria-hidden', 'true');
@@ -136,7 +148,8 @@ export function haptic(kind: HapticKind): HapticMethod {
   try {
     const method = hapticMethod(readHapticEnv());
     if (method === 'none') return 'none';
-    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+    if (method === 'ios-switch' && typingNow(document.activeElement)) return 'none';
+    const ua =(navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
     if (ua && !ua.hasBeenActive) return 'none';
     const now = Date.now();
     // An outcome (success / error) always plays: it follows the tap that asked for it.

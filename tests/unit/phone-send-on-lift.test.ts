@@ -25,4 +25,8 @@ describe('the phone sends on the lift', () => {
     expect(sendButton).toMatch(/disabled=\{\(!canWrite \|\| !hasSendableContent \|\| awaitingUpload\) && sendTapAt === null\}/);
     expect(composer).toMatch(/window\.setTimeout\(\(\) => setSendTapAt\(null\), SEND_TAP_HOLD_MS\)/);
   });
+
+  it('a touch Send lets the field go, so the keyboard closes on the glide (owner 2026-12-11; the armed label kept the focus, W4)', () => {
+    expect(sendButton).toMatch(/submit\('auto'\);[\s\S]{0,500}taRef\.current\?\.blur\(\);\s*\}\}/);
+  });
 });
