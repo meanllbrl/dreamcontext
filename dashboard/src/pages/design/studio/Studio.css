@@ -44,7 +44,7 @@
 .std-overlay > * { pointer-events: auto; }
 .std-pin { position: absolute; transform: translate(-50%, -100%); }
 .std-region { position: absolute; padding: 0; border: 2px dashed var(--color-accent); border-radius: 4px; background: color-mix(in srgb, var(--color-accent) 8%, transparent); cursor: pointer; }
-.std-region i { position: absolute; left: -2px; top: -26px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--color-accent-strong); color: var(--color-text-on-brand, #fff); font-style: normal; font-size: var(--font-size-2xs); line-height: 24px; text-align: center; }
+.std-region i { position: absolute; left: -2px; top: -26px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--color-accent-strong); color: var(--color-accent-text); font-style: normal; font-size: var(--font-size-2xs); line-height: 24px; text-align: center; }
 .std-region[data-focus] { border-style: solid; background: color-mix(in srgb, var(--color-accent) 18%, transparent); box-shadow: 0 0 0 3px var(--color-accent-soft); }
 .std-region--drag { pointer-events: none; border-style: solid; }
 /* Out of comment mode a region only shows where a note sits: its body lets the click through to the
@@ -66,7 +66,7 @@
 .std-time { flex: none; color: var(--color-text-secondary); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
 .std-scrub { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; align-items: center; }
 .std-scrub input[type='range'] { width: 100%; margin: 0; accent-color: var(--color-accent-strong); }
-.std-mark { position: absolute; top: -10px; transform: translateX(-50%); min-width: 18px; height: 18px; padding: 0 4px; border: 0; border-radius: 9px; background: var(--color-accent-strong); color: var(--color-text-on-brand, #fff); font-size: var(--font-size-2xs); line-height: 18px; cursor: pointer; }
+.std-mark { position: absolute; top: -10px; transform: translateX(-50%); min-width: 18px; height: 18px; padding: 0 4px; border: 0; border-radius: 9px; background: var(--color-accent-strong); color: var(--color-accent-text); font-size: var(--font-size-2xs); line-height: 18px; cursor: pointer; }
 .std-mark[data-focus] { box-shadow: 0 0 0 3px var(--color-accent-soft); }
 .std-live { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 
@@ -90,7 +90,7 @@
 .std-track[data-row='voice'] .std-clip, .std-track[data-row='music'] .std-clip, .std-track[data-row='sfx'] .std-clip { background: var(--color-accent-soft); color: var(--color-accent-ink); border-color: transparent; }
 .std-clip[data-on] { outline: 2px solid var(--color-accent); outline-offset: -1px; }
 .std-clip[data-off] { opacity: .4; text-decoration: line-through; }
-.std-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--color-accent-strong); pointer-events: none; z-index: 1; }
+.std-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--color-accent); pointer-events: none; z-index: 1; }
 .std-layer-panel { flex: 0 0 220px; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); }
 .std-layer-panel h4 { margin: 0; }
 .std-layer-panel p { margin: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -152,4 +152,4 @@
   .std-albums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .std-lib-top > .dsn-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
-.std-new-badge { width: auto; min-width: 0; padding: 0 6px; background: var(--color-accent); color: var(--color-text-on-accent, #fff); }
+.std-new-badge { width: auto; min-width: 0; padding: 0 6px; background: var(--color-accent-strong); color: var(--color-accent-text); }

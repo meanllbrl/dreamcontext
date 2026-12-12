@@ -299,8 +299,10 @@ describe('AC-C1-3: a host that dies', () => {
     process.kill(claim.hostPid!, 'SIGKILL');
     process.kill(-claim.childPid!, 'SIGKILL');
     await until('both gone', () => !alive(claim.hostPid) && !alive(claim.childPid));
-    tick(m1);
-    expect(task('a').agent_state).toBe('stopped');
+    const settle = tick(m1);
+    // Seen red once under a loaded multi-file run (2026-12-13) and never reproduced since: the
+    // tick's own output (a reconciler error is logged there) is the message, so the next red names its root.
+    expect(task('a').agent_state, `tick output:\n${settle.out}\nclaims: ${JSON.stringify(readTaskJobs(projectRoot).claims)}`).toBe('stopped');
     expect(existsSync(lockPathFor(contextRoot, 'scout'))).toBe(false);
     const late = spawnSync(process.execPath, [CLI, 'tasks', 'deliver', 'task_a', '--note', 'late'], {
       cwd: projectRoot, env: { ...childEnv(), HOME: m1.home, DREAMCONTEXT_TASK_RUN: claim.runId, DREAMCONTEXT_TASK_TOKEN: 'x'.repeat(48) }, encoding: 'utf8',

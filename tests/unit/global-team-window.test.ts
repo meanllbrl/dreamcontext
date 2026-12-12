@@ -42,7 +42,8 @@ describe('the Global team window', () => {
   });
 
   it('is never the window\'s active vault: the project instances stand down while it is shown', () => {
-    expect(chrome).toContain('isActive={p.vault === activeVault && !globalShown}');
+    // The Threads window (2649a1c78) stands the projects down the same way.
+    expect(chrome).toContain('isActive={p.vault === activeVault && !globalShown && !threadsShown}');
     expect(chrome).not.toMatch(/setActiveState\(GLOBAL_TEAM_VAULT\)|activate\(GLOBAL_TEAM_VAULT\)/);
     expect(chrome).toContain('<GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />');
   });
@@ -68,7 +69,8 @@ describe('the Global team window', () => {
   it('a project\'s Team pressed with the Global window in front waits for that project (never the Global bridge)', () => {
     const at = chrome.indexOf('const manageMembers = useCallback');
     const body = chrome.slice(at, chrome.indexOf('}, [activate, addTab, consumeManage, openGlobalTeam]);', at));
-    expect(body).toMatch(/const fromGlobal = globalShownRef\.current;\s*setGlobalShown\(false\);/);
+    // The Threads window (2649a1c78) is a second overlay the request waits behind the same way.
+    expect(body).toMatch(/const fromGlobal = globalShownRef\.current \|\| threadsShownRef\.current;\s*setGlobalShown\(false\);\s*setThreadsShownState\(false\);/);
     expect(body).toMatch(/if \(target === activeRef\.current && !fromGlobal\) \{ requestManageMembers\(ask\); return; \}/);
     expect(chrome).toMatch(/const globalShownRef = useRef\(false\);\s*globalShownRef\.current = globalShown;/);
   });

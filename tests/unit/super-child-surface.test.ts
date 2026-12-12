@@ -38,7 +38,10 @@ describe('size: the point of the lean text', () => {
     // reference after a probe showed a child reaching for Claude in Chrome instead of its own browser.
     // 7400 → 7650 (2026-12-08, studio-ajan-farkindalik): the Studio line (STUDIO_CHAT_LINE): probes
     // asked for an image, a video or an old video reached Studio 0 of 3 times without it.
-    expect(LEAN.length).toBeLessThan(7650);
+    // 7650 → 7900 (2026-12-13, kirmizi-12aralik-g): two owner-asked lines grew it: the Studio line
+    // now says how to make and file (692f9a882, owner 9 Dec: no built-in generator, "yap" in chat
+    // approves) and the attachment line names videos and voice notes (3defe35d6/b8a1fc05e). Actual 7,854.
+    expect(LEAN.length).toBeLessThan(7900);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });
