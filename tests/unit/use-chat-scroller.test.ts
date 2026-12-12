@@ -53,7 +53,7 @@ describe('one scroll engine (C4)', () => {
 
 describe('the phone glide (C4, flow 5)', () => {
   it('a line arriving glides: never more than FOLLOW_MAX_STEP a frame, and it lands exactly', () => {
-    for (const d of [26, 42, 80]) {
+    for (const d of [26, 42, 80, 87, 120]) {
       let at = 0;
       const frames: number[] = [];
       while (at < d && frames.length < 200) { const next = glideStep(at, d); frames.push(next - at); at = next; }
@@ -75,10 +75,15 @@ describe('the phone glide (C4, flow 5)', () => {
     expect(n).toBeLessThanOrEqual(30);
   });
   it('a line or two still glides at <= FOLLOW_MAX_STEP with the view given', () => {
-    for (const d of [26, 42, 80]) {
+    for (const d of [26, 42, 80, 87, 120]) {
       let at = 0;
       while (at < d) { const next = glideStep(at, d, 700); expect(next - at).toBeLessThanOrEqual(FOLLOW_MAX_STEP); at = next; }
     }
+  });
+  it('no seam: the cap grows smoothly past a paragraph (Simulator 12 Dec: 87 px stepped 13 px)', () => {
+    const first = (d: number) => glideStep(0, d, 700);
+    expect(first(121) - first(120)).toBeLessThan(1);
+    expect(first(87)).toBeLessThanOrEqual(FOLLOW_MAX_STEP);
   });
   it('never moves the wrong way and never overshoots upward either', () => {
     expect(glideStep(100, 40)).toBeGreaterThanOrEqual(100 - FOLLOW_MAX_STEP);

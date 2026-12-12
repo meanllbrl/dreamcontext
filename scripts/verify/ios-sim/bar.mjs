@@ -244,7 +244,7 @@ async function flow3and5() {
     const sb = await ev(`return __h.box(__h.q('.chat-cmp-send'))`);
     // One trace from the send's touchend: the send itself (flow 3), then the streamed answer
     // (flow 5: the stand-in answers ~0.9 s later for ~5 s), then a drag up at 4.5 s.
-    send = ev(String.raw`const s=__h.scroller(); const n0=document.querySelectorAll('.chat-msg-user-bubble').length; let last=s.scrollTop; window.__dragAt=null; addEventListener('touchstart', () => { window.__dragAt = performance.now(); }, { capture:true, passive:true }); return __h.trace(8000, () => { const ta=__h.q('.chat-cmp-input'); const bs=[...document.querySelectorAll('.chat-msg-user-bubble')]; const nb=bs[bs.length-1]; const card=__h.q('.chat-cmp-card'); const st=s.scrollTop; const d=Math.round(st-last); last=st; return [ ta && ta.value === '' ? 1 : 0, bs.length > n0 ? 1 : 0, nb ? Math.round(nb.getBoundingClientRect().top) : -1, Math.round(visualViewport.height), card ? Math.round(card.getBoundingClientRect().bottom) : -1, d, Math.round(s.scrollHeight - s.clientHeight - st), window.__dragAt!==null && window.__traceOut && window.__traceOut.t0!==null && window.__dragAt - window.__traceOut.t0 > 1000 ? 1 : 0, __h.q('[data-testid="chat-jump"]') ? 1 : 0, s.scrollHeight ]; }, 'touchend')`, 30000);
+    send = ev(String.raw`const s=__h.scroller(); const n0=document.querySelectorAll('.chat-msg-user-bubble').length; let last=s.scrollTop; window.__dragAt=null; addEventListener('touchstart', () => { window.__dragAt = performance.now(); }, { capture:true, passive:true }); return __h.trace(8000, () => { const ta=__h.q('.chat-cmp-input'); const bs=[...document.querySelectorAll('.chat-msg-user-bubble')]; const nb=bs[bs.length-1]; const card=__h.q('.chat-cmp-card'); const st=s.scrollTop; const d=Math.round(st-last); last=st; return [ ta && ta.value === '' ? 1 : 0, bs.length > n0 ? 1 : 0, nb ? Math.round(nb.getBoundingClientRect().top) : -1, Math.round(visualViewport.height), card ? Math.round(card.getBoundingClientRect().bottom) : -1, d, Math.round(s.scrollHeight - s.clientHeight - st), window.__dragAt!==null && window.__traceOut && window.__traceOut.t0!==null && window.__dragAt - window.__traceOut.t0 > 1000 ? 1 : 0, __h.q('[data-testid="chat-jump"]') ? 1 : 0, s.scrollHeight, (() => { const rows=[...s.querySelectorAll('[data-item-id]')]; const own=nb ? rows.findIndex((r) => r.contains(nb)) : -1; const ans=own >= 0 ? rows[own+1] : null; return ans ? Math.round(ans.getBoundingClientRect().top - s.getBoundingClientRect().top) : 99999; })() ]; }, 'touchend')`, 30000);
     const mid = await ev(`return __h.box(__h.scroller())`);
     await sleep(300);
     tap(UDID, sb.x, sb.y + OFF);
@@ -282,7 +282,13 @@ async function flow3and5() {
   const dragRow = all.find((r) => r[8] === 1);
   const drag = dragRow ? dragRow[0] : null;
   const grow = all.find((r, k) => k > 0 && r[0] > bubbleAt + 200 && r[10] > all[k - 1][10]);
-  const during = all.filter((r) => grow && r[0] >= grow[0] && (drag === null || r[0] < drag));
+  // The follow stops by design when the answer's start reaches the top (owner-approved flow, as
+  // Claude does): from then on the answer grows below the view and nothing follows. So the follow
+  // is measured from the first growth to that stop (or the drag); the stop itself is a row.
+  const STOP_TOP_PX = 80;
+  const stopRow = all.find((r) => grow && r[0] >= grow[0] && r[11] <= STOP_TOP_PX);
+  const end = Math.min(drag ?? Infinity, stopRow ? stopRow[0] : Infinity);
+  const during = all.filter((r) => grow && r[0] >= grow[0] && r[0] < end);
   const moves = during.filter((r) => r[6] > 0).map((r) => r[6]);
   const maxStep = moves.length ? Math.max(...moves) : 0;
   row(5, 'stream: largest follow step', grow ? `${maxStep} px/frame` : 'no answer', '<= 8 px', !!grow && moves.length > 0 && maxStep <= 8, `${moves.length} moving frames; steps over 8 px: ${moves.filter((v) => v > 8).length}`);
@@ -298,6 +304,7 @@ async function flow3and5() {
     catchUp = Math.max(catchUp, back ? back[0] - during[k][0] : Infinity);
   }
   row(5, 'stream: back at the bottom after a line', grow ? (Number.isFinite(catchUp) ? `${catchUp} ms` : 'stays behind') : '-', '<= 300 ms', !!grow && catchUp <= 300, 'slowest catch-up after any growth');
+  row(5, 'stream: follow stops at the answer\'s start', stopRow ? `${ms(stopRow[0])} (answer top ${stopRow[11]} px)` : 'not reached', 'info', null, 'by design: the answer then grows below the view; measured up to here');
   if (drag !== null) {
     const after = all.filter((r) => r[0] > drag + 600);
     const followedAgain = after.some((r) => r[6] > 0);
