@@ -44,6 +44,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { PhoneBubbleMeta, PhoneVoiceBubble, useTakeAudio } from '../../phone/PhoneVoiceBubble';
 import type { AgentRoleId } from '../../../lib/agentRoles';
+import { usePacedText } from '../../../hooks/usePacedText';
 import type {
   ChatItem, ChatUserItem, ChatTextItem, ChatThinkingItem, ChatCompactItem, ChatSession,
 } from '../chatSession';
@@ -610,10 +611,13 @@ function AssistantMessage({
   // than flashing raw markup.
   const sectionAt = replyHeads && item.replySections && item.replySections.length >= 2 ? item.replySections.map((x) => x.at) : undefined;
   const sectionKey = sectionAt?.join(',') ?? '';
+  // The phone draws a streaming answer a few words a frame, so a chunk never lands three lines at
+  // once under the follow (hooks/usePacedText.ts, telefon-premium-cita F5).
+  const drawnText = usePacedText(item.text, !item.done, glass && !readOnly);
   const { segments, actions, boards, notices } = useMemo(
-    () => parseChatActions(item.text, sectionAt ? { sectionAt } : undefined),
+    () => parseChatActions(drawnText, sectionAt ? { sectionAt } : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sectionKey is sectionAt's content
-    [item.text, sectionKey],
+    [drawnText, sectionKey],
   );
   const units = useMemo(() => unitsOf(segments, replyHeads, sectionAt), [segments, replyHeads, sectionKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const superSid = session && (session.mode === 'super' || session.superMirror) ? session.claudeId : null;
