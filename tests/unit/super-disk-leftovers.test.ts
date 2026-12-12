@@ -67,7 +67,7 @@ describe('the test temp prefixes', () => {
     ['pantry-03wZum', false], ['slk-home-0PhnkS', false], ['someone-1795286965667-d8nrqj', false],
     ['another-app-lanes-10255', false], ['playwright-artifacts-0GPydi', false],
     ['com.google.Chrome.0HiKxg', false], ['dreamcontext-chat-surface', false],
-    ['dc-design-calendar-design', false], ['dc-codex-Ab12Cd', false], ['dc-quick-Ab12Cd', false], ['dc-heavy-1a2b3c.lock', false],
+    ['dc-design-calendar-design', false], ['shots-1795286965667', false], ['trav-1795286965667-d8nrqj', false], ['dc-claude-models-Ab12Cd', false], ['dc-codex-Ab12Cd', false], ['dc-quick-Ab12Cd', false], ['dc-heavy-1a2b3c.lock', false],
   ] as const)('%s is a leftover by name: %s', (name, want) => {
     expect(isOurTestLeftover(name)).toBe(want);
   });
@@ -78,8 +78,8 @@ describe('the test temp prefixes', () => {
       for (const f of readdirSync(d, { withFileTypes: true })) {
         const p = join(d, f.name);
         if (f.isDirectory()) { if (f.name !== 'vendor') walk(p); continue; }
-        if (!f.name.endsWith('.ts') || f.name.endsWith('.test.ts') || f.name === 'test-tmp-prefixes.ts') continue;
-        for (const m of readFileSync(p, 'utf-8').matchAll(/tmpdir\(\)\)?\s*,\s*[`'](dc-[a-z0-9-]*-)/g)) made.add(m[1]);
+        if (!f.name.endsWith('.ts') || f.name.endsWith('.test.ts') || f.name === 'test-tmp-prefixes.ts' || f.name === 'disk-leftovers.ts') continue;
+        for (const m of readFileSync(p, 'utf-8').matchAll(/(?:tmpdir\(\)\)?\s*,\s*|join\(root,\s*|PREFIX = |prefix: )[`'](dc-[a-z0-9-]*-)/g)) made.add(m[1]);
       }
     };
     walk(resolve(__dirname, '../../src'));

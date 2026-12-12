@@ -45,13 +45,17 @@ export function isOurTestTmp(name: string): boolean {
  * runs), so the `dc-` rule below never claims them.
  */
 export const PRODUCT_TMP_PREFIXES: readonly string[] = [
+  'dc-agy-models-',
   'dc-agy-probe-',
   'dc-app-',
   'dc-app-dl-',
+  'dc-app-run-',
   'dc-assetdrift-',
   'dc-board-',
   'dc-board-shot-',
+  'dc-claude-models-',
   'dc-codex-',
+  'dc-codex-models-',
   'dc-condition-',
   'dc-copy-idx-',
   'dc-default-icon-',
@@ -84,7 +88,8 @@ export function isOurTestLeftover(name: string): boolean {
   if (/^(?:dc|dreamcontext)-verify-[A-Za-z0-9-]+$/.test(name)) return true;
   if (/^(?:dreamcontext-ios-sim|dc-child-eco-ring)-\d+$/.test(name)) return true;
   const stamped = /^(.+-)\d{13}(?:-[a-z0-9]{4,13})?$/.exec(name);
-  return !!stamped && TEST_TMP_PREFIXES.includes(stamped[1]);
+  // Two words here too: `shots-<epoch ms>` could be anyone's folder.
+  return !!stamped && TEST_TMP_PREFIXES.includes(stamped[1]) && stamped[1].split('-').filter(Boolean).length >= 2;
 }
 
 /** One-word prefixes old test runs left behind. Too generic to claim by name: see the next one. */
