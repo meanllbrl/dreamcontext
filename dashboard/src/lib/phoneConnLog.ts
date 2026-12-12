@@ -14,6 +14,7 @@
  * phone surface `record` does nothing.
  */
 import { isMacPhoneSurface } from './phoneSurface';
+import { currentPhoneLaunch } from './phoneLaunch';
 
 export const PHONE_LOG_CAP = 500;
 export const PHONE_LOG_WINDOW_MS = 10 * 60_000;
@@ -34,6 +35,9 @@ export const PHONE_LOG_REASONS = [
   'offline', 'unsent',
   // chip
   'shown', 'hidden',
+  // boot: how this page came to be loaded (phoneLaunch.ts), with `code` = seconds since it was
+  // last on screen. A `relaunch` is iOS having ended the app's process while it was away.
+  'open', 'relaunch', 'reload', 'back',
 ] as const;
 export type PhoneLogReason = (typeof PHONE_LOG_REASONS)[number];
 
@@ -78,7 +82,13 @@ function load(): PhoneLogEvent[] {
     if (Array.isArray(parsed)) saved = parsed.filter((e): e is PhoneLogEvent => !!e && typeof e === 'object' && typeof (e as PhoneLogEvent).t === 'number');
   } catch { /* a broken copy is no evidence */ }
   const now = Date.now();
-  events = prune([...saved, { t: now, k: 'boot', cid8: '' }], now);
+  const boot: PhoneLogEvent = { t: now, k: 'boot', cid8: '' };
+  const launch = currentPhoneLaunch();
+  if (launch) {
+    boot.reason = launch.kind;
+    if (launch.awaySec !== null) boot.code = launch.awaySec;
+  }
+  events = prune([...saved, boot], now);
   save();
   return events;
 }
