@@ -45,6 +45,8 @@ export interface SpeakDeps {
   voice?: () => string;
   /** `voice.json` `ttsModel` (see `directChain`). */
   ttsModel?: () => string | undefined;
+  /** `voice.json` `ttsVoices` (see `directVoice`). */
+  voices?: () => Readonly<Record<string, string>> | undefined;
   synth?: typeof synthChunk;
   encode?: typeof pcmToOggOpus;
   gate?: VoiceGate;
@@ -106,6 +108,7 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
     modelId = model.id;
   }
   const voice = (d.voice ?? (() => readVoiceConfig(home).voice || DEFAULT_VOICE))();
+  const voices = (d.voices ?? (() => readVoiceConfig(home).ttsVoices))();
   const synth = d.synth ?? synthChunk;
 
   const chunks = summaryChunks(spoken);
@@ -117,7 +120,7 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
   let failed = false;
   let next = 0;
 
-  const one = async (i: number): Promise<void> => {
+  const one = async (i: number, chain: readonly string[] = direct): Promise<void> => {
     // A slot of the Mac's own gate, per chunk (never bypassed). Busy: wait a little; rate: fail.
     const until = Date.now() + GATE_WAIT_MS;
     for (;;) {
@@ -130,7 +133,7 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
     try {
       const chunk = chunks[i]!;
       const r = await synth({
-        spoken: chunk, prev: i > 0 ? chunks[i - 1] : undefined, key, modelId, direct, voice,
+        spoken: chunk, prev: i > 0 ? chunks[i - 1] : undefined, key, modelId, direct: chain, voice, voices,
         tailMs: lineContinues(chunk) ? CLAUSE_TAIL_MS : SENTENCE_TAIL_MS, gone: gone.signal,
       });
       results[i] = r;
@@ -145,22 +148,47 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
   const worker = async (): Promise<void> => {
     while (!failed && !gone.signal.aborted && next < chunks.length) await one(next++);
   };
+  let respoken = 0;
   try {
     await Promise.all(Array.from({ length: Math.min(SUMMARY_IN_FLIGHT, chunks.length) }, worker));
+    /**
+     * ── ONE MESSAGE, ONE MODEL ─────────────────────────────────────────────────────────────
+     * Each model has its own pinned male voice, but two models are still two different men: a
+     * summary whose chunk 3 fell back from Fish to MAI would change speaker mid-message. So
+     * when the chunks came from more than one model, the ones not spoken by the model the
+     * chain fell back to (the lowest in the chain, the one still answering) are spoken again
+     * by that model alone. Rare by design: a failed model cools down process-wide, so after
+     * the first fallback the rest of the chunks already go to the same model.
+     */
+    const used = [...new Set(results.map((r) => r?.model).filter((m): m is string => !!m))];
+    if (!failed && !gone.signal.aborted && used.length > 1) {
+      const rank = (m: string): number => { const k = direct.indexOf(m); return k < 0 ? direct.length : k; };
+      const pin = used.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+      const chain = direct.includes(pin) ? [pin] : [];
+      const again = results.map((r, i) => (r?.model !== pin ? i : -1)).filter((i) => i >= 0);
+      respoken = again.length;
+      let k = 0;
+      const reworker = async (): Promise<void> => {
+        while (!failed && !gone.signal.aborted && k < again.length) await one(again[k++]!, chain);
+      };
+      await Promise.all(Array.from({ length: Math.min(SUMMARY_IN_FLIGHT, again.length) }, reworker));
+    }
   } finally {
     opts.signal?.removeEventListener('abort', onAbort);
   }
+  // Per chunk, which model spoke (the voice is that model's pinned one, `directVoice`).
+  const models = results.map((r) => r?.model ?? null);
   const outcomes = results.map((r) => r?.outcome ?? 'skipped');
   // How often a longer chunk was answered instead of read (retried, or spoken by the fallback).
   const retried = results.filter((r) => r?.retried || r?.outcome === 'spoken-by-fallback').length;
   if (failed || gone.signal.aborted || results.some((r) => !r?.pcm)) {
-    return done({ ok: false, reason: 'failed' }, { chunks: chunks.length, outcomes, retried });
+    return done({ ok: false, reason: 'failed' }, { chunks: chunks.length, outcomes, retried, models, respoken });
   }
   const pcm = Buffer.concat(results.map((r) => r!.pcm!));
   const seconds = pcm.length / (PCM16_SAMPLE_RATE * 2);
   // The Mac chat's card plays the SAME speech as a WAV (WKWebView has no Ogg/Opus): no ffmpeg.
-  if (opts.format === 'wav') return done({ ok: true, ogg: Buffer.alloc(0), wav: wavFromPcm16(pcm), seconds }, { chunks: chunks.length, retried, format: 'wav' });
+  if (opts.format === 'wav') return done({ ok: true, ogg: Buffer.alloc(0), wav: wavFromPcm16(pcm), seconds }, { chunks: chunks.length, retried, models, respoken, format: 'wav' });
   const enc = await (d.encode ?? pcmToOggOpus)(pcm);
-  if (!enc.ok) return done({ ok: false, reason: enc.reason === 'ffmpeg_missing' ? 'no_ffmpeg' : 'failed' }, { chunks: chunks.length, retried });
-  return done({ ok: true, ogg: enc.ogg, seconds }, { chunks: chunks.length, retried });
+  if (!enc.ok) return done({ ok: false, reason: enc.reason === 'ffmpeg_missing' ? 'no_ffmpeg' : 'failed' }, { chunks: chunks.length, retried, models, respoken });
+  return done({ ok: true, ogg: enc.ogg, seconds }, { chunks: chunks.length, retried, models, respoken });
 }
