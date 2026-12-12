@@ -1010,7 +1010,7 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
     // A team job's question is the member's, asked of him in AI Team: no child here to name.
     // A direct one is listed already, above, as his own.
     for (const q of state.queue.filter((x) => x.kind === 'question' && x.state === 'pending' && !x.team && !x.direct).sort((a, b) => a.createdAt - b.createdAt)) {
-      out.waiting.push({ key: `q:${q.id}`, section: 'waiting', item: q.id, sid: q.sessionId, text: nameOf(q.sessionId), line: '', chip: 'queued', at: q.createdAt });
+      out.waiting.push({ key: `q:${q.id}`, section: 'waiting', item: q.id, sid: q.sessionId, text: nameOf(q.sessionId), line: '', chip: 'queued', at: q.createdAt, ...lat(`q:${q.id}`) });
     }
   }
   // Mirrors src/lib/super/pad.ts (padRolledOff, padStale, ownerLine): a new day drops an earlier

@@ -79,7 +79,7 @@ export function agendaRowsFromDigest(d: SuperDigest, superTitle: string, now: nu
   const open = queue.some((q) => (q.kind === 'question' || q.kind === 'ask') && q.state === 'escalated' && !later.has(`q:${q.id}`));
   if (open) {
     for (const q of queue.filter((x) => x.kind === 'question' && x.state === 'pending' && !x.team && !x.direct).sort(byAge)) {
-      waiting.push({ key: `q:${q.id}`, text: nameOf(q.sessionId), line: '', later: false });
+      waiting.push({ key: `q:${q.id}`, text: nameOf(q.sessionId), line: '', later: later.has(`q:${q.id}`) });
     }
   }
   const day = new Date(now); day.setHours(0, 0, 0, 0);

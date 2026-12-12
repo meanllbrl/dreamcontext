@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../context/I18nContext';
 import type { ApiClient } from '../../api/client';
@@ -37,6 +37,12 @@ export function agendaWaiting(digest: SuperDigestWire | null, superTitle: string
 /** `POST /api/agent/super-stage/pad {id, status}`: his status on a line, from the phone. */
 export async function postPhonePadStatus(api: ApiClient, id: string, status: PadStatus, superId: SuperId = 'main'): Promise<void> {
   await api.post(superRoute('/agent/super-stage/pad', superId), { id, status });
+}
+
+/** `POST /api/agent/super-stage/later {key, until} | {key, clear}` (telefon-ajanda-duzen C6): he puts a
+ *  Waiting row off from the phone, or brings it back now (`null`). Main's record only, as on the Mac. */
+export async function postPhoneLater(api: ApiClient, key: string, until: number | null): Promise<void> {
+  await api.post('/agent/super-stage/later', until === null ? { key, clear: true } : { key, until });
 }
 
 // ─── A widget's tap (widget-ekleme-2 C7) ────────────────────────────────────────────────
@@ -194,7 +200,9 @@ export type SuperSheetTab = 'agenda' | 'stage';
  * a page, a PDF or a set of pictures opens in the full-screen viewer (`PhonePresent`), what only
  * the Mac can open says so and does not open.
  */
-export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs = NO_JOBS, onJob, vault, onClose, onPadStatus, onWriteAbout, onThread, threadRowKey, focusSection }: {
+export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs = NO_JOBS, onJob, vault, onClose, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, focusSection }: {
+  /** Later on a Waiting row (C6, main's sheet only): absent = no Later in the long-press menu. */
+  onLater?: (key: string, until: number | null) => Promise<void>;
   tab: SuperSheetTab;
   /** A widget's tap (C7): `now` scrolls the Agenda to the Super's own lines once it is drawn. */
   focusSection?: AgendaFocus | null;
@@ -227,6 +235,11 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
   // follow a swipe through the pictures, and inside the pane it would sit under the sheet's scrim.
   // Closing it leaves the sheet where he was.
   const [open, setOpen] = useState<{ p: ChatPanelPresentation; slide: string; pair: boolean } | null>(null);
+  // The Agenda's search sits in the sheet's head row beside ✕ (D4), so its state lives here.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const closeSearch = () => { setSearchOpen(false); setQuery(''); };
+  const onSearch = useCallback((o: boolean) => { setSearchOpen(o); if (!o) setQuery(''); }, []);
   // `Now` opens the Agenda at the Super's own lines ("Super is on it"), once they are drawn.
   const hasInput = !!input;
   useEffect(() => {
@@ -254,6 +267,11 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
         <>
           <div className="phone-agenda-head">
             <div className="phone-agenda-titles"><h2 className="phone-agenda-title">{title}</h2></div>
+            {/* A direct child of the head row: open, the field grows over the title (AgendaFind
+                measures from its parent's left edge), ✕ stays beside it. */}
+            {tab === 'agenda' && input && (
+              <AgendaFind open={searchOpen} query={query} onOpen={() => setSearchOpen(true)} onClose={closeSearch} onQuery={setQuery} />
+            )}
             <PhoneSheetClose testId="phone-super-sheet-close" label={t('super.phoneAgenda.close')} onClick={onClose} />
           </div>
           <span className="pg-seg pg-super-seg" role="tablist" aria-label={title}>
@@ -272,7 +290,8 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
       )}
     >
       {tab === 'agenda'
-        ? <AgendaTab input={input} jobs={jobs} onJob={onJob} onPadStatus={onPadStatus} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey} />
+        ? <AgendaTab input={input} jobs={jobs} onJob={onJob} onPadStatus={onPadStatus} onLater={onLater} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey}
+            searchOpen={searchOpen} query={query} onSearch={onSearch} onQuery={setQuery} />
         : <StageTab entries={entries} loading={stageLoading && !stage} vault={vault} onOpen={openEntry} />}
     </PhoneSheet>
     {open && typeof document !== 'undefined' && createPortal(
@@ -327,24 +346,28 @@ export function ViewerLayer({ onClose, children }: { onClose: () => void; childr
   return <>{children}</>;
 }
 
-function AgendaTab({ input, jobs, onJob, onPadStatus, onWriteAbout, onThread, threadRowKey }: {
+function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery }: {
   input: ReturnType<typeof digestToNotepadInput> | null;
   jobs: readonly SuperJobWire[];
   onJob?: (conversationId: string) => void;
   onPadStatus: (id: string, status: PadStatus) => Promise<void>;
+  onLater?: (key: string, until: number | null) => Promise<void>;
   onWriteAbout: (row: AgendaRow) => void;
   onThread: (press: ThreadPress) => boolean;
   threadRowKey: string | null;
+  /** The head row's search (the sheet owns it). */
+  searchOpen: boolean;
+  query: string;
+  onSearch: (open: boolean) => void;
+  onQuery: (q: string) => void;
 }) {
   const { t } = useI18n();
   const dismiss = usePhoneSheetDismiss();
   // The running jobs are the Agenda's own Working lines (the desktop's rows): a press opens that job's chat.
-  // The column has no search of its own (the Mac's tab row drives it): the sheet keeps the phone's search.
+  // The column has no search of its own (the Mac's tab row drives it): the sheet's head row carries it.
   const [picked, setPicked] = useState<string | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
-  const ctl = useMemo<TodayCtl>(() => ({ picked, searchOpen, query, adding, onPick: setPicked, onSearch: setSearchOpen, onQuery: setQuery, onAdding: setAdding }), [picked, searchOpen, query, adding]);
+  const ctl = useMemo<TodayCtl>(() => ({ picked, searchOpen, query, adding, onPick: setPicked, onSearch: onSearch, onQuery: onQuery, onAdding: setAdding }), [picked, searchOpen, query, adding, onSearch, onQuery]);
   const working = useMemo(() => ({
     jobs: jobs.filter(jobRuns).map((j): TodayJob => ({ sid: j.conversationId, title: j.title, startedAt: j.startedAt, ...(j.lastLine ? { lastLine: j.lastLine } : {}), asking: j.state === 'asking' })),
     canOpen: () => !!onJob,
@@ -360,9 +383,11 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onWriteAbout, onThread, th
         canShowChild={() => false}
         canOpenMember={false}
         remote
+        touch
+        filter={false}
         working={working}
         ctl={ctl}
-        head={<div className="pg-super-find" style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 12px 4px' }}><AgendaFind open={searchOpen} query={query} onOpen={() => setSearchOpen(true)} onClose={() => { setSearchOpen(false); setQuery(''); }} onQuery={setQuery} /></div>}
+        onLater={onLater}
         onShowChild={() => { /* the phone never shows a child */ }}
         onShowQuestion={() => dismiss()}
         onPadStatus={onPadStatus}

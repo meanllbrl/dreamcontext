@@ -131,7 +131,7 @@ import type {
 } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
-import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhonePadStatus, usePhoneAgendaRequest, type AgendaFocus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
+import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhoneLater, postPhonePadStatus, usePhoneAgendaRequest, type AgendaFocus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
 import { fetchRemoteStage } from './super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from './super/superHandover';
 import type { ThreadPress } from './super/SuperAgenda';
@@ -4044,6 +4044,7 @@ export function ChatPane({
           onClose={() => { setPhonePage(null); setPhoneFocus(null); }}
           focusSection={phoneFocus}
           onPadStatus={(id, status) => postPhonePadStatus(api, id, status, phoneSuperId)}
+          onLater={phoneSuperId === 'main' ? (key, until) => postPhoneLater(api, key, until) : undefined}
           onWriteAbout={phoneWriteAbout}
           onThread={phoneThread}
           threadRowKey={threadFilter?.rowKey ?? null}
