@@ -25,6 +25,8 @@ const TITLE = 'Super Agent';
 const NOW = new Date('2026-12-12T15:00:00').getTime();
 const TODAY = new Date('2026-12-12T09:00:00').getTime();
 const YESTERDAY = new Date('2026-12-11T09:00:00').getTime();
+// agendaWaiting reads the clock itself: pin it to the same day as the rows, or the test turns red after midnight.
+vi.spyOn(Date, 'now').mockReturnValue(NOW);
 
 function record(over: Partial<SuperState> = {}): SuperState {
   return {
