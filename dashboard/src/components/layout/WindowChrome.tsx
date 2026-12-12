@@ -1584,6 +1584,10 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     setThreadsShownState(true);
   }, []);
   const openThreads = useCallback(() => openThreadsAt(null), [openThreadsAt]);
+  // An upright iPad turning into the phone layout (Split View) leaves no Threads window to close:
+  // its Threads is the home's tab now, so the window's flag must not keep every project inactive.
+  const phoneTabs = glass && phoneLayout === 'phone';
+  useEffect(() => { if (phoneTabs) setThreadsShownState(false); }, [phoneTabs]);
   /** A tapped notice, the in-app banner's or an iOS notification's (the service worker hands it
    *  here, no reload): its chat lands as a tap on its row does; a Threads notice opens Threads;
    *  one without a chat opens its project. */

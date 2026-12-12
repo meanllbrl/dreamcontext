@@ -123,6 +123,10 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   threadsOnRef.current = threadsTab?.onOn;
   const threadsOn = !!threadsTab && tab === 'threads';
   useEffect(() => { threadsOnRef.current?.(threadsOn); }, [threadsOn]);
+  // The phone layout turning into an upright tablet's (Split View): no Threads page any more, so
+  // the home leaves that tab for Chats instead of showing an empty page.
+  const hasThreadsPage = !!threadsTab;
+  useEffect(() => { if (!hasThreadsPage && tab === 'threads') setTabState('chats'); }, [hasThreadsPage, tab]);
   // The Threads tab's tap. A phone: the tab, its page as it was left (channel, scroll); the window
   // is asked to open only on the first visit, or on a tap of the tab already on screen (iOS's own
   // "back to the top": All, nothing open). A tablet: the door to the Threads window, as before.
