@@ -211,8 +211,8 @@ describe('drafts and the row', () => {
       const body = src.slice(at, src.indexOf('}, [', at));
       const carry = body.indexOf(call);
       expect(carry, `${name} does not carry the pending voice list`).toBeGreaterThan(-1);
-      expect(carry, `${name} carries after its panes switch`).toBeLessThan(body.indexOf('setPanes('));
-      expect(carry, `${name} carries before it spawns`).toBeGreaterThan(body.indexOf('spawn('));
+      expect(carry, `${name} carries only after its panes switched (must be before)`).toBeLessThan(body.indexOf('setPanes('));
+      expect(carry, `${name} carries before it spawned (must be after)`).toBeGreaterThan(body.indexOf('spawn('));
     }
     // The composer keeps no hand-over of its own (it would race the carry).
     const composer = readFileSync('dashboard/src/components/sleepy/chat/Composer.tsx', 'utf8');

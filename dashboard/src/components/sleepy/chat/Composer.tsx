@@ -1716,17 +1716,9 @@ export function Composer({
   const aboutPlaceholder = attachments.some((a) => a.kind === 'about' && (REPLY_TO_RE.test(a.text ?? '') || isChatReply(a)))
     ? t('super.reply.placeholder') : t('super.agenda.aboutPlaceholder');
   const uploadingCount = attachments.filter((a) => a.uploading).length;
-  // The phone's line under its photo and file chips: how many, how many still on their way, the cap.
-  const photoCount = attachments.filter((a) => a.kind === 'image').length;
-  const fileCount = phonePhotos ? attachments.filter((a) => a.kind === 'file').length : 0;
-  const photoMeta = phonePhotos && photoCount + fileCount > 0
-    ? [
-      photoCount === 0 ? '' : photoCount === 1 ? t('chat.photo.count.one') : t('chat.photo.count.many').replace('{n}', String(photoCount)),
-      fileCount === 0 ? '' : fileCount === 1 ? t('chat.file.count.one') : t('chat.file.count.many').replace('{n}', String(fileCount)),
-      uploadingCount > 0 ? t('chat.photo.uploading').replace('{n}', String(uploadingCount)) : '',
-      photoCapNote ? t('chat.photo.max') : '',
-    ].filter(Boolean).join(' · ')
-    : null;
+  // The phone's line under its chips says only the cap (owner 2026-12-12, approved chip-2: no
+  // '1 fotoğraf · 2 dosya' count line; each chip shows its own upload on itself).
+  const photoMeta = phonePhotos && photoCapNote ? t('chat.photo.max') : null;
   const hasSendableContent = !!plainDraft.trim() || sendableAttachments.length > 0
     || uploadingCount > 0;
 
