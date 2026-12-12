@@ -3,6 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import type { PadStatus } from '../../../lib/superTypes';
 import { askVerb, type AgendaEntry, type HoverAction, type RowActions } from './agendaGroups';
 import { highlightParts } from './agendaSearch';
+import { PhoneMessageMenu, SwipeReplyMark, usePhoneMessageGestures, type MessageAction } from '../chat/PhoneMessageActions';
 
 /** How long a touch holds the status circle before its five statuses open. */
 export const LONG_PRESS_MS = 500;
@@ -131,6 +132,20 @@ export function RowGutter({ time, ask, strip, testId = 'today-gutter' }: {
   );
 }
 
+/**
+ * A row on the phone's agenda sheet (telefon-ajanda-duzen C1, C2): no buttons on the row. The time
+ * moves into the grey second line; a swipe left writes about the row (its About chip), a long press
+ * lifts it and opens its own menu (the chat's message gestures and menu).
+ */
+export interface AgendaTouch {
+  /** The long press's menu, in phoneRowMenu's order. Empty: the hold opens nothing. */
+  menu: MessageAction[];
+  /** A swipe left past the arm point: its About chip into the composer. Absent: no swipe. */
+  onSwipe?: () => void;
+  /** Where the row came from, said in the second line when it has no line of its own ("From Super"). */
+  source?: string;
+}
+
 /** `column`: the Super page's Today column (Yön 2): flat rows, a second line, the time on the right. */
 export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full' | 'column';
 
@@ -141,8 +156,10 @@ export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full' | 'colum
  * tooltip; large up: labelled); Done and the rest live in the row's detail (owner 2026-11-17).
  * The Today column draws them in the row's gutter instead (RowGutter, owner 27 Nov).
  */
-export function AgendaRowView({ entry, actions, size, menuOpen, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onMarkMenu, onHover, testId, lead }: {
+export function AgendaRowView({ entry, actions, size, menuOpen, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onMarkMenu, onHover, testId, lead, touch }: {
   entry: AgendaEntry;
+  /** The phone sheet's row (C1): no gutter, no hover buttons; gestures instead. Absent: the Mac's row. */
+  touch?: AgendaTouch;
   /** Drawn in the mark's place when the row has no status circle (an AI Team member's photo). */
   lead?: ReactNode;
   actions: RowActions;
@@ -187,8 +204,28 @@ export function AgendaRowView({ entry, actions, size, menuOpen, label, mark, lin
   const compact = size === 'small' || size === 'medium';
   const hit = mark ? highlightParts(label, mark) : null;
   // The Today column (D3): the time and every hover action live in the row's own gutter.
-  const col = size === 'column';
-  const body = (
+  const col = size === 'column' && !touch;
+  const gestures = usePhoneMessageGestures({ enabled: !!touch && (touch.menu.length > 0 || !!touch.onSwipe), onReply: touch?.onSwipe, pressOk: '.super-agenda-row-btn' });
+  // A menu whose items left while it was open (a push answered the row) closes for good, never
+  // re-opening by itself when items come back.
+  const menuGone = !!touch && touch.menu.length === 0 && gestures.open;
+  const { setOpen } = gestures;
+  useEffect(() => { if (menuGone) setOpen(false); }, [menuGone, setOpen]);
+  // The phone's second line: what the row says of itself (its chips, its line, else where it came
+  // from), then its time; the separators are drawn by the stylesheet between what is there.
+  const touchMeta = touch && (
+    <span className="super-agenda-line today-touch-meta" data-testid="phone-agenda-meta">
+      {chips}
+      {line ? <span>{line}</span> : touch.source ? <span>{touch.source}</span> : null}
+      {time ? <span className="agenda-time">{time}</span> : null}
+    </span>
+  );
+  const body = touch ? (
+    <>
+      <span className="super-agenda-name">{hit ? <>{hit.before}<mark className="agenda-hit" data-testid="super-agenda-hit">{hit.hit}</mark>{hit.after}</> : label}</span>
+      {touchMeta}
+    </>
+  ) : (
     <>
       <span className="super-agenda-name" title={label}>{hit ? <>{hit.before}<mark className="agenda-hit" data-testid="super-agenda-hit">{hit.hit}</mark>{hit.after}</> : label}</span>
       {chips && size !== 'small' && size !== 'medium' && <span className="super-agenda-meta">{chips}</span>}
@@ -217,7 +254,10 @@ export function AgendaRowView({ entry, actions, size, menuOpen, label, mark, lin
       data-thread={threadOn ? 'on' : undefined}
       data-hover={hover.length ? hover.join(' ') : undefined}
       data-member={lead ? entry.row?.member : undefined}
+      data-touch={touch ? 'true' : undefined}
+      {...gestures.rowProps}
     >
+      {touch?.onSwipe && <SwipeReplyMark />}
       {actions.mark === 'status' && status && actions.menu && onMenu
         ? (
           <button
@@ -266,7 +306,23 @@ export function AgendaRowView({ entry, actions, size, menuOpen, label, mark, lin
           }))}
         />
       )}
-      {!col && hover.length > 0 && (
+      {touch && gestures.open && touch.menu.length > 0 && (
+        <PhoneMessageMenu
+          testId="phone-agenda-menu"
+          anchor={gestures.row.current}
+          side="start"
+          excerpt=""
+          lift={(
+            <div className="pg-agenda-lift" data-testid="phone-agenda-lift" data-status={status}>
+              <span className="agenda-mark" data-static="true">{actions.mark === 'status' && status ? <StatusGlyph status={status} /> : lead ?? <KindGlyph entry={entry} />}</span>
+              <span className="pg-agenda-lift-tx"><span className="super-agenda-name">{label}</span>{touchMeta}</span>
+            </div>
+          )}
+          actions={touch.menu}
+          onClose={() => gestures.setOpen(false)}
+        />
+      )}
+      {!col && !touch && hover.length > 0 && (
         <span className="agenda-hover" data-compact={compact ? 'true' : undefined}>
           {hover.map((a) => (
             <button

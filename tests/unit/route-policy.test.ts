@@ -96,6 +96,15 @@ describe('the route policy is exhaustive', () => {
     expect(registered).toContain('POST /api/agents/:slug/permissions/remove');
   });
 
+  it('telefon-ajanda-duzen C6: the phone puts a row off through its own stage door only; the Mac\'s Later route stays laptop-only', () => {
+    expect(ROUTE_POLICY['POST /api/agent/super-stage/later']).toMatchObject({ allow: true, scope: 'request', body: 'json' });
+    expect(ROUTE_POLICY['POST /api/super/later']?.allow).toBe(false);
+    expect(registered).toContain('POST /api/agent/super-stage/later');
+    // The stage door's writes are exactly these four: arranging, seen, a line's status, Later.
+    const stageWrites = Object.keys(ROUTE_POLICY).filter((k) => k.startsWith('POST /api/agent/super-stage') && ROUTE_POLICY[k].allow).sort();
+    expect(stageWrites).toEqual(['POST /api/agent/super-stage/later', 'POST /api/agent/super-stage/layout', 'POST /api/agent/super-stage/pad', 'POST /api/agent/super-stage/seen']);
+  });
+
   it('the phone sends a photo and allows one outside picture for itself, never through the desktop\'s grant file', () => {
     // Task hands-free-phone-shows-every-picture… (owner 2026-10-23): the drop takes a phone photo
     // (its caps live in the handler), and the phone's one-tap consent is its own route; the

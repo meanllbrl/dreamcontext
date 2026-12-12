@@ -379,7 +379,8 @@ export function rowActions(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'> & P
   // every other row keeps today's press.
   const threaded = !!entry.row?.thread && (entry.kind === 'line' || entry.kind === 'question' || entry.kind === 'owed');
   let out = threaded ? { ...base, press: 'thread' as const } : base;
-  // Later (D3, D7): only main's own Today offers it, never the phone or a member's page.
+  // Later (D3, D7): main's own Today offers it, and main's phone sheet (owner approved the drawing
+  // with Later in its long-press menu, 12 Dec, telefon-ajanda-duzen C6); never a member's page.
   if (!opts.readOnly && opts.later && entry.group !== undefined && entry.key !== undefined) {
     const e = { ...entry, group: entry.group, key: entry.key };
     if (e.group === 'later') out = { ...out, hover: ['bringBack', ...out.hover.filter((a) => a === 'ask')] };
@@ -390,6 +391,31 @@ export function rowActions(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'> & P
   if (entry.kind === 'line' && out.detail !== 'none' && (opts.size === 'column' || opts.size === 'wide' || opts.size === 'full')) {
     out = { ...out, hover: [...out.hover, 'more'] };
   }
+  return out;
+}
+
+/** One item of a phone agenda row's long-press menu (telefon-ajanda-duzen C3). */
+export type PhoneRowItem = 'ask' | 'done' | 'later' | 'bringBack' | 'notNeeded' | 'openChat';
+
+/**
+ * What a phone agenda row's long press offers (C3): exactly what that row can run there, in one
+ * order: Write about it, Done, Later (or Bring back), Not needed. Read off `rowActions`, so the phone
+ * never offers what the Mac's row would not: Done only on a live line with a status (its pad note),
+ * Later only where `rowActions` put it (the host passed Later), Not needed only on a row that owes
+ * it. A job row offers Open its chat when its chat can open. `can` says which handlers the host has. Pure.
+ */
+export function phoneRowMenu(
+  row: { entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'>; actions: RowActions } | { job: { canOpen: boolean } },
+  can: { ask?: boolean; done?: boolean; notNeeded?: boolean } = {},
+): PhoneRowItem[] {
+  if ('job' in row) return row.job.canOpen ? ['openChat'] : [];
+  const { entry: e, actions: a } = row;
+  const out: PhoneRowItem[] = [];
+  if (can.ask && a.hover.includes('ask')) out.push('ask');
+  if (can.done && a.menu && e.kind === 'line' && e.live && !!e.row?.note && !!e.row.status && e.row.section !== 'done') out.push('done');
+  if (a.hover.includes('later')) out.push('later');
+  if (a.hover.includes('bringBack')) out.push('bringBack');
+  if (can.notNeeded && a.hover.includes('notNeeded') && !!e.row?.owed) out.push('notNeeded');
   return out;
 }
 

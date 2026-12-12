@@ -40,11 +40,13 @@ export const STAGE_VIEW = {
 
 const realFetch = window.fetch.bind(window);
 w.__pad = [];
+w.__later = [];
 window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   const path = url.replace(/^https?:\/\/[^/]+/, '');
   if (!path.startsWith('/api/')) return realFetch(input, init);
   if (path.startsWith('/api/agent/super-stage/pad')) { (w.__pad as unknown[]).push(JSON.parse(String(init?.body ?? '{}'))); return json({ state: STAGE_VIEW }); }
+  if (path.startsWith('/api/agent/super-stage/later')) { (w.__later as unknown[]).push(JSON.parse(String(init?.body ?? '{}'))); return json({ later: [] }); }
   if (path.startsWith('/api/agent/super-stage')) return json(STAGE_VIEW);
   if (path.startsWith('/api/agent/file')) {
     const p = new URL(url, location.href).searchParams.get('path') ?? '';

@@ -31,6 +31,10 @@ export const PG_ICON = {
   retry: 'M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5',
   refresh: 'M20 12a8 8 0 1 1-2.35-5.65L20 8.7M20 3.5v5.2h-5.2',
   forward: 'M9 6l6 6-6 6',
+  /** A circle with a tick: Done. */
+  done: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12.2l2.7 2.7L16.2 9.4',
+  /** A clock: Later. */
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.2 2',
 } as const;
 
 export type PgIconName = keyof typeof PG_ICON;

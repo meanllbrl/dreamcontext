@@ -32,6 +32,7 @@ import { OWNER_WAIT_KINDS } from './owner-wait.js';
 import { cleanPadRefs } from './pad.js';
 import { shownQuestion } from './question-text.js';
 import { MAX_DIGEST_PAD_REFS } from './types.js';
+import { ownerBrief } from './owner-brief.js';
 
 /** The socket surface a mirror needs (the `ws` package's WebSocket satisfies it). */
 export interface MirrorSocket {
@@ -447,7 +448,7 @@ function phoneJobs(children: PhoneSuperRecord['children'], live: readonly LiveRo
       const state: PhoneJob['state'] = c.endedAt !== undefined ? 'done'
         : row?.state ?? (now - c.startedAt < PHONE_JOB_STARTING_MS ? 'working' : 'stopped');
       return {
-        conversationId: c.id, title: c.title || c.id.slice(0, 8), state, startedAt: c.startedAt,
+        conversationId: c.id, title: (c.title && ownerBrief(c.title)) || c.id.slice(0, 8), state, startedAt: c.startedAt,
         ...(row?.lastLine ? { lastLine: row.lastLine } : {}), ...(row?.updatedAt ? { updatedAt: row.updatedAt } : {}),
       };
     });
@@ -570,7 +571,8 @@ function fnv(s: string): string {
 export function childDigestName(state: Pick<SuperDigestSource, 'containers' | 'children'>, sid: string): string {
   const card = state.containers.find((c) => c.kind === 'chat' && c.ref === sid);
   const brief = Object.prototype.hasOwnProperty.call(state.children, sid) ? state.children[sid].brief : undefined;
-  return digestText(card?.title || brief, DIGEST_MAX_NAME);
+  // A job started before the brief lost its machine fields still reads as his words (C4).
+  return digestText(ownerBrief(card?.title || brief || ''), DIGEST_MAX_NAME);
 }
 
 /** Titles a digest names its member and routine rows by, keyed by slug. Read from disk by
@@ -592,6 +594,8 @@ function digestRefs(raw: unknown): Array<{ ref: string; at: number }> | undefine
 /** The digest of `state`. Pure. */
 export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTitles; now?: number } = {}): SuperDigest {
   // Later by the server clock (D6): a row he put off is not on the phone's Waiting until it returns.
+  // It still travels in `waiting`, after the live rows, so the phone draws it in its Later group
+  // with Bring back as the Mac does; every reader leaves a `later` key out of its counts.
   const now = opts.now ?? Date.now();
   const laterRows = state.member ? [] : (state.later ?? []).filter((e) => e.until > now).sort((a, b) => a.until - b.until).map((e) => ({ key: e.key, until: e.until }));
   const laterSet = new Set(laterRows.map((e) => e.key));
@@ -610,7 +614,6 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
   // Main Super's work in a member's Super (`main:*`, plan-r10 1) never waits on the owner.
   const mainWork = (o: string | undefined) => typeof o === 'string' && o.startsWith('main:');
   const owes = (q: SuperDigestSource['queue'][number]) => q.state !== 'done'
-    && !laterSet.has(`q:${q.id}`)
     && !mainWork(q.workOrigin) && !mainWork(Object.prototype.hasOwnProperty.call(state.children, q.sessionId) ? state.children[q.sessionId].workOrigin : undefined)
     // A Bypass child's permission its Super decides first (`toSuper`) waits on nobody's phone.
     && !(q.kind === 'permission' && q.toSuper)
@@ -621,7 +624,9 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
     && (q.kind === 'permission' || q.kind === 'owner' || q.kind === 'member' || q.kind === 'routine' || q.own === true
       || q.state === 'escalated' || (q.kind === 'question' && (q.state === 'pending' || q.direct === true)));
   const titles = opts.titles ?? {};
-  const waiting = state.queue.filter(owes).slice(0, DIGEST_MAX_WAITING).map((q) => {
+  const open = state.queue.filter(owes);
+  const isLater = (q: SuperDigestSource['queue'][number]) => laterSet.has(`q:${q.id}`);
+  const waiting = [...open.filter((q) => !isLater(q)), ...open.filter(isLater)].slice(0, DIGEST_MAX_WAITING).map((q) => {
     const waitKind = (q.kind === 'owner' || (q.kind === 'member' && q.of === 'owner')) && q.wait
       && (OWNER_WAIT_KINDS as readonly string[]).includes(q.wait.kind) ? q.wait.kind : undefined;
     const routine = q.kind === 'routine' ? digestText(q.routine, 100) : '';

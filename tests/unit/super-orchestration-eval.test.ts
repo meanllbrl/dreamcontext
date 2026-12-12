@@ -22,6 +22,7 @@ import { parseExtraction } from '../../eval/super-orchestration/extract.js';
 import { MACHINES, handleSuper } from '../../eval/super-orchestration/shim/handler.mjs';
 import { machineNotes, machineRoom } from '../../src/lib/super/capacity.js';
 import { MAX_LIVE_CHILDREN } from '../../src/lib/super/types.js';
+import { MACHINE_TAIL } from '../../src/lib/super/owner-brief.js';
 import { REFUSED_PAIRS, REFUSED_VERBS } from '../../src/lib/sleep-eval/scratch.js';
 
 const EVAL = resolve(__dirname, '..', '..', 'eval', 'super-orchestration');
@@ -69,7 +70,7 @@ function toPlan(s: GoldScenario, units: PUnit[], extra: CallRecord[] = []): Plan
     const argv = [
       'super', u.verb === 'pool' ? 'pool' : 'delegate', ...(u.verb === 'pool' ? ['add'] : []),
       '--prompt', u.prompt ?? job,
-      '--brief', u.brief ?? `${job} · ${u.mode} ${u.model}/${u.effort}`,
+      '--brief', u.brief ?? job,
       '--mode', u.mode,
       ...(u.model ? ['--model', u.model] : []),
       ...(u.effort ? ['--effort', u.effort] : []),
@@ -133,6 +134,10 @@ describe('the scorer', () => {
     const { s, units } = perfect('S02');
     expect(score(s, units)).toEqual(score(s, units));
     expect(readFileSync(join(EVAL, 'scorer.ts'), 'utf-8')).not.toMatch(/^import /m);
+  });
+
+  it('brief: its machine-tail rule is the one the server strips (owner-brief.ts, copied, never drifted)', () => {
+    expect(readFileSync(join(EVAL, 'scorer.ts'), 'utf-8')).toContain(`const BRIEF_MACHINE_TAIL = ${MACHINE_TAIL.toString()};`);
   });
 
   it('partition: two independent items in one unit moves only partition', () => {
@@ -210,9 +215,9 @@ describe('the scorer', () => {
     expect(score(s, started).dims.asks).toBe(score(s, units).dims.asks);
   });
 
-  it('brief: a brief without "<job> · <mode> <model>/<effort>" moves only brief', () => {
+  it('brief: a brief carrying " · <mode> <model>/<effort>" (machine fields in his title) moves only brief', () => {
     const { s, units } = perfect('S01');
-    const r = score(s, units.map((u) => (u.items.includes('I7') ? { ...u, brief: 'timeout fetch' } : u)));
+    const r = score(s, units.map((u) => (u.items.includes('I7') ? { ...u, brief: `timeout fetch · ${u.mode} ${u.model}/${u.effort}` } : u)));
     expect(moved(score(s, units), r)).toEqual(['brief']);
   });
 

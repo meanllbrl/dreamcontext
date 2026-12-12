@@ -458,6 +458,11 @@ body[data-phone-glass] .pg-msg-menu-bubble {
 body[data-phone-glass] .pg-msg-menu-bubble[data-side='end'] { background: var(--pg-bubble-own); }
 body[data-phone-glass] .pg-msg-menu { width: 230px; box-shadow: var(--pg-edge-shadow); }
 body[data-phone-glass] .pg-msg-row .pg-icon { flex: none; color: var(--pg-ink-muted); }
+/* A row's quiet word at its right (a clock time) and a sub-list's › ; Not needed in the danger colour. */
+body[data-phone-glass] .pg-msg-row-hint { margin-left: auto; color: var(--pg-ink-muted); font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+body[data-phone-glass] .pg-msg-row[aria-haspopup] .pg-info-row-l { flex: 1 1 auto; text-align: left; }
+body[data-phone-glass] .pg-msg-row[aria-haspopup] .pg-msg-row-hint { margin-left: 0; }
+body[data-phone-glass] .pg-msg-row[data-danger='true'], body[data-phone-glass] .pg-msg-row[data-danger='true'] .pg-icon { color: var(--pg-danger); }
 @keyframes pg-msg-menu-in { from { opacity: 0; transform: scale(0.96); } }
 @media (prefers-reduced-motion: reduce) { body[data-phone-glass] .pg-msg-menu-stack { animation: none; } }
 body[data-phone-glass] .pg-shared-empty { margin: 24px 0; text-align: center; color: var(--pg-ink-muted); font-size: 14px; }

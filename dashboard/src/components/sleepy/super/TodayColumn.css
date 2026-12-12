@@ -119,6 +119,84 @@
   .today-strip > [data-action='notNeeded'] { display: none; }
   .today-strip:not(:has(> :not([data-action='notNeeded']))) { display: none; }
 }
+/* ─── The phone's sheet (`touch`, telefon-ajanda-duzen C1, drawings result-1..6) ───
+   One row skeleton for lines, questions and jobs: a 22 pt mark, the title in up to two lines, a grey
+   second line (chips, where it came from, the time); no button column, the actions are the swipe
+   and the long press. The list is drawn on the sheet's own surface: no panel colour inside it. */
+.today-col[data-touch='true'] { padding: 0; background: transparent; --today-rowbg: transparent; --today-pink: var(--pg-waiting, var(--mood-waiting)); }
+.today-col[data-touch='true'] .today-scroll { padding: 0; }
+.today-col[data-touch='true'] .today-sec { margin-top: var(--space-2); }
+.today-col[data-touch='true'] .today-sec-h { height: 44px; gap: 12px; padding: 0 16px; border-radius: 0; font-size: 17px; line-height: 22px; color: var(--color-text-secondary); }
+.today-col[data-touch='true'] .today-sec-h .super-agenda-n { color: var(--color-text-tertiary); }
+.today-col[data-touch='true'] .today-chev { width: 12px; height: 12px; }
+.today-col[data-touch='true'] .today-chev::before { left: 3px; top: 1px; width: 6px; height: 6px; border-width: 0 1.75px 1.75px 0; }
+.today-col[data-touch='true'] .today-sec[data-closed='true'] .today-chev::before { left: 1px; top: 3px; }
+.today-col[data-touch='true'] :is(.super-agenda-row, .today-job, .today-work) { border-radius: 0; }
+.today-col[data-touch='true'] .super-agenda-row { grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; padding-left: 16px; min-height: 0; }
+.today-col[data-touch='true'] :is(.super-agenda-row, .today-job):is(:hover, [data-selected='true'], [data-open='true']):not([data-thread='on']) { background-color: transparent; }
+.today-col[data-touch='true'] :is(.super-agenda-row, .today-job):active:not([data-thread='on']) { background-color: var(--pg-fill, var(--color-bg-tertiary)); }
+.today-col[data-touch='true'] .agenda-mark { position: relative; width: 22px; height: 22px; margin-top: 12px; border-radius: var(--radius-full); }
+.today-col[data-touch='true'] button.agenda-mark::after { content: ''; position: absolute; inset: -11px; }
+.today-col[data-touch='true'] button.agenda-mark:hover { background: none; }
+.today-col[data-touch='true'] .agenda-mark .agenda-glyph { width: 22px; height: 22px; }
+.today-col[data-touch='true'] .super-agenda-row-btn { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 12px 16px 12px 0; border-radius: 0; }
+.today-col[data-touch='true'] .super-agenda-row .super-agenda-name,
+.today-col[data-touch='true'] .today-name { font-size: 16px; line-height: 22px; font-weight: var(--font-weight-medium); color: var(--color-text); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.today-col[data-touch='true'] .super-agenda-row[data-status='done'] .super-agenda-name,
+.today-col[data-touch='true'] .super-agenda-row[data-live='false'] .super-agenda-name { color: var(--color-text-secondary); }
+/* The grey line: what is there, one '·' between each; the time keeps its digits aligned. */
+.today-col[data-touch='true'] :is(.today-touch-meta, .today-line) { display: flex; flex-wrap: wrap; align-items: baseline; font-size: 13px; line-height: 18px; color: var(--color-text-tertiary); }
+.today-col[data-touch='true'] .today-touch-meta:empty { display: none; }
+.today-col[data-touch='true'] :is(.today-touch-meta, .today-line) > * + *::before { content: '·'; margin: 0 6px; color: var(--color-text-tertiary); }
+.today-col[data-touch='true'] :is(.today-touch-meta, .today-line) :is(.agenda-time, .today-time, .super-agenda-chip) { font-size: inherit; line-height: inherit; }
+.today-col[data-touch='true'] .today-line > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+/* Jobs: the same skeleton (mark column, title, grey line). */
+.today-col[data-touch='true'] :is(.today-job, .today-work-top) { grid-template-columns: minmax(0, 1fr); }
+.today-col[data-touch='true'] .today-job-btn { grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; row-gap: 2px; align-items: start; min-height: 0; padding: 12px 16px; border-radius: 0; }
+.today-col[data-touch='true'] .today-job:has(.today-member-mark) .today-job-btn { grid-template-columns: 22px minmax(0, 1fr); }
+.today-col[data-touch='true'] .today-mark { width: 22px; height: 22px; }
+.today-col[data-touch='true'] .today-mark .today-ring { width: 22px; height: 22px; }
+.today-col[data-touch='true'] .today-mark .today-orb { transform: none; }
+.today-col[data-touch='true'] :is(.today-line, .today-stepbar) { grid-column: 2 / -1; }
+.today-col[data-touch='true'] .today-agent { padding: 8px 16px 8px 50px; }
+.today-col[data-touch='true'] .today-steps { padding: 0 16px 0 50px; }
+.today-col[data-touch='true'] .today-undo { padding: 12px 16px; }
+.today-col[data-touch='true'] .today-detail { margin-left: 50px; }
+/* The hairline between two rows starts where the text starts (iOS lists). */
+.today-col[data-touch='true'] :is(.super-agenda-row, .today-job, .today-work) + :is(.super-agenda-row, .today-job, .today-work) {
+  background-image: linear-gradient(var(--pg-line, var(--color-border)), var(--pg-line, var(--color-border)));
+  background-size: calc(100% - 50px) 1px;
+  background-position: right top;
+  background-repeat: no-repeat;
+}
+/* The long-pressed row, lifted over the dimmed screen (PhoneMessageMenu's `lift`, portaled to the
+   body, so the status colours are set here again): its whole text, never clamped. */
+.pg-agenda-lift {
+  --today-run: var(--color-success);
+  --agenda-run: var(--color-success);
+  --agenda-almost: var(--color-success);
+  --agenda-done: var(--color-text-tertiary);
+  --agenda-waiting: var(--pg-waiting, var(--mood-waiting));
+  align-self: stretch;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--color-bg-elevated);
+  box-shadow: var(--pg-edge-shadow, var(--shadow-lg));
+  color: var(--color-text);
+}
+.pg-agenda-lift :is(.agenda-mark, .today-mark) { width: 22px; height: 22px; display: grid; place-items: center; }
+.pg-agenda-lift :is(.agenda-glyph, .today-ring) { width: 22px; height: 22px; }
+.pg-agenda-lift .agenda-glyph:is([data-kind='question'], [data-kind='approval'], [data-status='waiting']) { color: var(--agenda-waiting); }
+.pg-agenda-lift .agenda-glyph[data-kind='owed'] { color: var(--color-warning); }
+.pg-agenda-lift-tx { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pg-agenda-lift .super-agenda-name { font-size: 16px; line-height: 22px; font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
+.pg-agenda-lift :is(.today-touch-meta, .today-line) { display: flex; flex-wrap: wrap; align-items: baseline; font-size: 13px; line-height: 18px; color: var(--color-text-tertiary); }
+.pg-agenda-lift :is(.today-touch-meta, .today-line) > * + *::before { content: '·'; margin: 0 6px; }
+.pg-agenda-lift .super-agenda-chip { background: none; padding: 0; font-size: inherit; color: inherit; }
+
 /* Several agents on one line: the head is the line with its own gutter. */
 .today-work-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-radius: var(--radius-md); }
 

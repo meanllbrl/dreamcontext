@@ -1,6 +1,6 @@
 import {
   useCallback, useEffect, useLayoutEffect, useRef, useState,
-  type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
+  type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { haptic } from '../../../lib/haptics';
@@ -65,6 +65,13 @@ export interface MessageAction {
   run: () => void;
   /** A row that leads into typing (Reply): the composer takes the focus in the tap itself. */
   typing?: boolean;
+  /** A quiet word at the row's right (a clock time, the first choice of a sub-list). */
+  hint?: string;
+  /** A row that opens its own choices in the menu's place (Later's times); `run` is not called.
+   *  A function is read when the list opens, so its clock times are the tap's, not the render's. */
+  sub?: MessageAction[] | (() => MessageAction[]);
+  /** A row that cannot be undone (Not needed): drawn in the danger colour. */
+  danger?: boolean;
 }
 
 /** The long press opening the menu: a confirmed action. */
@@ -83,7 +90,13 @@ export function focusComposerOf(from: Element | null): void {
  * `row` the element it was opened on. Off (`enabled` false: the desktop) it hands back nothing and
  * the row is untouched.
  */
-export function usePhoneMessageGestures({ enabled, onReply }: { enabled: boolean; onReply?: () => void }) {
+export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
+  enabled: boolean;
+  onReply?: () => void;
+  /** A control the gesture MAY start on (a selector): an agenda row is one press button, so its own
+   *  button takes the swipe and the hold; every other control (the status circle) keeps its press. */
+  pressOk?: string;
+}) {
   const [open, setOpen] = useState(false);
   const rowRef = useRef<HTMLElement | null>(null);
   const press = useRef<{ id: number; x: number; y: number; timer: number; mode: 'swipe' | 'scroll' | null; armed: boolean; fired: boolean; row: HTMLElement } | null>(null);
@@ -108,6 +121,8 @@ export function usePhoneMessageGestures({ enabled, onReply }: { enabled: boolean
     press.current = null;
   }, []);
   useEffect(() => () => end(), [end]);
+  // Turned off while open: the menu is closed, so it never re-opens by itself when turned on again.
+  useEffect(() => { if (!enabled) setOpen(false); }, [enabled]);
 
   if (!enabled) return { rowProps: {}, open: false, setOpen, row: rowRef };
 
@@ -122,7 +137,8 @@ export function usePhoneMessageGestures({ enabled, onReply }: { enabled: boolean
       // "Select text" handed this message to the browser's own selection: no gesture on it.
       if (e.currentTarget.hasAttribute('data-pg-select')) return;
       // A control inside the message (a link, a chip, a button) keeps its own press.
-      if ((e.target as Element).closest('a, button, input, textarea, select, audio, video, [role="button"]')) return;
+      const control = (e.target as Element).closest('a, button, input, textarea, select, audio, video, [role="button"]');
+      if (control && !(pressOk && control.matches(pressOk) && e.currentTarget.contains(control))) return;
       end();
       const row = e.currentTarget;
       rowRef.current = row;
@@ -200,18 +216,23 @@ export type MenuSide = 'start' | 'end';
  * The long press's menu: the screen dims and blurs (the sheet's own backdrop), the pressed
  * message's words stay where the message was, and the actions open right under them, one row each.
  */
-export function PhoneMessageMenu({ anchor, side, excerpt, actions, rate, onClose }: {
+export function PhoneMessageMenu({ anchor, side, excerpt, lift, actions, rate, onClose, testId = 'pg-msg-menu' }: {
   anchor: HTMLElement | null;
   side: MenuSide;
   excerpt: string;
+  /** Drawn instead of the excerpt bubble: the pressed row itself, lifted (an agenda row, its full text). */
+  lift?: ReactNode;
   actions: MessageAction[];
   /** An AI Team member's reply: a Rate row, shown when the member is on this project's roster. */
   rate?: { session: { agent?: string | null; superMirror?: boolean }; run: () => void };
   onClose: () => void;
+  testId?: string;
 }) {
   const { t } = useI18n();
   const stackRef = useRef<HTMLDivElement | null>(null);
   const [top, setTop] = useState<number | null>(null);
+  // A row with its own choices (Later's times) shows them in the menu's place; ‹ goes back.
+  const [sub, setSub] = useState<{ action: MessageAction; items: MessageAction[] } | null>(null);
   const rect = anchor?.getBoundingClientRect() ?? null;
 
   useLayoutEffect(() => {
@@ -220,8 +241,8 @@ export function PhoneMessageMenu({ anchor, side, excerpt, actions, rate, onClose
     const vh = window.visualViewport?.height ?? window.innerHeight;
     // Under the header capsules, above the composer's line at the bottom.
     setTop(menuTop(rect?.top ?? vh / 3, stack.offsetHeight, 64, vh - 16));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- measured once, on open
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- measured on open and again when a row's own choices (Later's times) replace the list and change its height
+  }, [sub]);
 
   // The callers pass a fresh onClose each render (a streaming answer renders per token): read it
   // through a ref, so the open menu neither re-takes the focus nor re-binds its key each time.
@@ -235,13 +256,18 @@ export function PhoneMessageMenu({ anchor, side, excerpt, actions, rate, onClose
   }, []);
 
   const pick = (a: MessageAction) => {
+    if (a.sub) {
+      setSub({ action: a, items: typeof a.sub === 'function' ? a.sub() : a.sub });
+      requestAnimationFrame(() => stackRef.current?.querySelector<HTMLElement>('.pg-msg-row')?.focus({ preventScroll: true }));
+      return;
+    }
     onClose();
     a.run();
     if (a.typing) focusComposerOf(anchor);
   };
 
   return createPortal(
-    <div className="pg-msg-menu-layer" data-testid="pg-msg-menu" role="dialog" aria-modal="true" aria-label={t('phone.msg.title')}>
+    <div className="pg-msg-menu-layer" data-testid={testId} role="dialog" aria-modal="true" aria-label={t('phone.msg.title')}>
       <div className="phone-agenda-backdrop pg-msg-menu-scrim" data-testid="pg-msg-scrim" onClick={onClose} />
       <div
         ref={stackRef}
@@ -249,10 +275,22 @@ export function PhoneMessageMenu({ anchor, side, excerpt, actions, rate, onClose
         data-side={side}
         style={{ top: top ?? rect?.top ?? 0, visibility: top === null ? 'hidden' : undefined }}
       >
-        {excerpt ? <div className="pg-msg-menu-bubble" data-side={side} data-testid="pg-msg-quote">{excerpt}</div> : null}
-        <div className="pg-info-list pg-msg-menu" role="menu">
-          {actions.map((a) => <MenuRow key={a.key} action={a} onPick={pick} />)}
-          {rate ? <RateRow session={rate.session} onPick={pick} run={rate.run} /> : null}
+        {lift ?? (excerpt ? <div className="pg-msg-menu-bubble" data-side={side} data-testid="pg-msg-quote">{excerpt}</div> : null)}
+        <div className="pg-info-list pg-msg-menu" role="menu" data-sub={sub ? sub.action.key : undefined}>
+          {sub ? (
+            <>
+              <button type="button" role="menuitem" className="pg-info-row pg-msg-row pg-msg-back" data-testid="pg-msg-back" onClick={() => setSub(null)}>
+                <PgIcon name="back" size={20} />
+                <span className="pg-info-row-l">{sub.action.label}</span>
+              </button>
+              {sub.items.map((a) => <MenuRow key={a.key} action={a} onPick={pick} />)}
+            </>
+          ) : (
+            <>
+              {actions.map((a) => <MenuRow key={a.key} action={a} onPick={pick} />)}
+              {rate ? <RateRow session={rate.session} onPick={pick} run={rate.run} /> : null}
+            </>
+          )}
         </div>
       </div>
     </div>,
@@ -262,9 +300,12 @@ export function PhoneMessageMenu({ anchor, side, excerpt, actions, rate, onClose
 
 function MenuRow({ action, onPick }: { action: MessageAction; onPick: (a: MessageAction) => void }) {
   return (
-    <button type="button" role="menuitem" className="pg-info-row pg-msg-row" data-testid={`pg-msg-${action.key}`} onClick={() => onPick(action)}>
+    <button type="button" role="menuitem" className="pg-info-row pg-msg-row" data-testid={`pg-msg-${action.key}`} data-danger={action.danger ? 'true' : undefined}
+      aria-haspopup={action.sub ? 'menu' : undefined} onClick={() => onPick(action)}>
       <PgIcon name={action.icon} size={20} />
       <span className="pg-info-row-l">{action.label}</span>
+      {action.hint ? <span className="pg-msg-row-hint">{action.hint}</span> : null}
+      {action.sub ? <PgIcon name="forward" size={16} /> : null}
     </button>
   );
 }

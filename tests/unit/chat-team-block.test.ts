@@ -436,7 +436,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  its plan child and later its develop child.',
       '- Several asks: number each, never drop or silently merge one; asks sharing a file are one unit. Start',
       '  every unit with no unmet dependency now, in one message; `super pool add` the rest with "after <unit>".',
-      '  Each `--brief` reads `<job> · <mode> <model>/<effort>`. Never ask him about the split, modes or models.',
+      '  Each `--brief` is the job in his words, no mode, model or effort. Never ask him about',
+      '  the split, modes or models.',
       '- Mode: a small clear fix, `basic` + worktree, no task, its brief asks for one clean `reviewer` pass;',
       '  a build, `plan` then `develop`; a branch review, `/multi-review`; a trade-off, `/council`.',
       // rev 26 (2026-11-02, merged into rev 27 with the weigh-first rule): which tool and model a child runs on.
