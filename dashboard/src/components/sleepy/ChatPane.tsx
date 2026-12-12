@@ -744,6 +744,13 @@ function blurTextField(target: Element): void {
 /** No jobs, one array (a memo that returns it changes nothing). */
 const NO_PHONE_JOBS: readonly SuperJobWire[] = [];
 
+/** How long a touch scroll must be still before its React mirrors are applied (see `scrollMirror`). */
+const SCROLL_MIRROR_QUIET_MS = 120;
+/** A finger-only screen (a phone, a tablet): the scroll's React mirrors wait for it to stop. */
+function scrollMirrorsWait(): boolean {
+  try { return typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none)').matches; } catch { return false; }
+}
+
 export function ChatPane({
   session, modelConfig, model, effort, onModelChange, onEffortChange, onAccountChange,
   taskSlug, onContinueInTerminal,
@@ -1076,17 +1083,45 @@ export function ChatPane({
   }, [itemRows]);
   /** A reveal chained to an older page still on its way (`chainedRevealStep`). */
   const chainRevealRef = useRef(false);
-  const setStick = useCallback((next: boolean) => {
+  // ── The scroll's React mirrors wait for the scroll to stop, on a touch screen ─────────
+  // (owner 2026-12-12, iPhone: "kayarken aşağı dönmeye karar veriyorum ... uygulama bir süre bana
+  // tepki vermiyor"; "gelen mesaj stream olurken ekranımız sarsa sarsa geliyor"). On a phone the
+  // scroll is the compositor's: it keeps moving while the page's script is busy, and everything
+  // the script does meanwhile lands late, in a lump. Each scroll event used to flip React state
+  // (the ↓ button's `atBottom`, `pinned`, the composer's fold), and every flip re-rendered the
+  // whole pane (measured 50-80 ms on a seven-answer chat in the iOS Simulator) and the fold
+  // re-laid the composer, shrinking the scroller under a fling: a 160-240 ms freeze mid-gesture.
+  // The REFS (what the follow and the hold read) still change per event; the React mirrors of
+  // them are applied once the scroller has been quiet for SCROLL_MIRROR_QUIET_MS. A computer's
+  // wheel scroll keeps them per event, as before.
+  const mirrorQueueRef = useRef<(() => void)[]>([]);
+  const mirrorTimerRef = useRef(0);
+  const scrollMirror = useCallback((fn: () => void) => {
+    if (!scrollMirrorsWait()) { fn(); return; }
+    mirrorQueueRef.current.push(fn);
+    window.clearTimeout(mirrorTimerRef.current);
+    mirrorTimerRef.current = window.setTimeout(() => {
+      const queue = mirrorQueueRef.current;
+      mirrorQueueRef.current = [];
+      for (const f of queue) f();
+    }, SCROLL_MIRROR_QUIET_MS);
+  }, []);
+  useEffect(() => () => window.clearTimeout(mirrorTimerRef.current), []);
+
+  const setStick = useCallback((next: boolean, fromScroll = false) => {
     // Back at the bottom: a reveal still waiting on an older page is no longer wanted.
     if (next) chainRevealRef.current = false;
     // The follow begins afresh (his arrival at the bottom): what is on screen now is read, so the
     // new answer is the row after today's newest.
     if (next && !stickRef.current) takeAnchor(null);
     stickRef.current = next;
-    setPinned((prev) => (prev === next ? prev : next));
-    // Not every return to the bottom scrolls (a send at the bottom, a jump already there).
-    if (next) setComposerFolded(false);
-  }, [takeAnchor]);
+    const mirrorIt = () => {
+      setPinned((prev) => (prev === next ? prev : next));
+      // Not every return to the bottom scrolls (a send at the bottom, a jump already there).
+      if (next) setComposerFolded(false);
+    };
+    if (fromScroll) scrollMirror(mirrorIt); else mirrorIt();
+  }, [takeAnchor, scrollMirror]);
 
   /** The new answer's start, in scroll coordinates; null: nothing new yet (or no follow begun);
    *  ANCHOR_GONE: the row it was measured from is gone, so the follow stops where it stands (D4). */
@@ -3544,14 +3579,19 @@ export function ChatPane({
               const stick = nextStickToBottom(stickRef.current, metrics);
               // The Super chat follows again only when HE brings the view to the bottom: the
               // follow's own stop near the end, a clamp or a hold never re-arms it (rule C).
-              setStick(stick && !stickRef.current && !readerMoving ? false : stick);
+              setStick(stick && !stickRef.current && !readerMoving ? false : stick, true);
             }
             // In the Super chat the composer folds on his own scroll only, never on the follow's
             // hold (a report landing must not fold it under him on a phone, r1 E7).
-            setComposerFolded((prev) => (!readerMoving && !stickRef.current ? prev : nextComposerFolded(prev, stickRef.current, metrics)));
+            const stuckNow = stickRef.current;
+            const bottomNow = isAtBottom(metrics);
+            atBottomRef.current = bottomNow;
+            scrollMirror(() => {
+              setComposerFolded((prev) => (!readerMoving && !stuckNow ? prev : nextComposerFolded(prev, stuckNow, metrics)));
+              setAtBottom(bottomNow);
+            });
             restoreTopRef.current = nextRestoreTop(restoreTopRef.current, metrics);
             prevTopRef.current = el.scrollTop;
-            setAtBottom(isAtBottom(metrics));
             syncRail();
             // The hold moves with the reader: wherever they have just come to rest is the new
             // "don't move me from here". A pinned view needs no hold — the bottom is its own

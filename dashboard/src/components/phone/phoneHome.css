@@ -36,6 +36,9 @@ body[data-phone-glass='phone'] .pg-home-host[data-pull] {
   opacity: var(--pg-pull, 0);
 }
 body[data-phone-glass='phone'] .pg-home-host[data-pull='drag'] { transition: none; }
+/* An edge drag that locked sideways: the chat under it holds still (usePhoneEdgeBack, which no
+   longer cancels the touch: its listener is passive so no finger ever waits for the script). */
+html[data-edge-pull] body[data-phone-glass='phone'] .chat-scroll { overflow-y: hidden; }
 body[data-phone-glass='phone'] .pg-home-host[data-pull='settle'] {
   transition: transform 280ms var(--pg-nav-ease), opacity 280ms var(--pg-nav-ease), visibility 0s;
 }
