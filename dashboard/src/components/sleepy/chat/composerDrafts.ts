@@ -42,7 +42,7 @@
  * keeps the LAST version that fit rather than a truncated one: an earlier whole draft is honest,
  * a cut one is not.
  */
-import { MAX_CHIP_NOTE, isAttachedKind, nextAttachmentId, wasSent, type Attachment } from './composerScratch';
+import { MAX_CHIP_NOTE, VOICE_LOCAL_RE, isAttachedKind, nextAttachmentId, wasSent, type Attachment } from './composerScratch';
 import { GLYPH_IMAGE, isTokenRef, parseRefTokens, refToken, refTokenId, stripTokens } from './composerRefs';
 import { registerUnsentSource } from '../../../lib/unsentText';
 
@@ -68,7 +68,7 @@ export interface DraftChip {
   /** A video's length. */
   ms?: number;
   /** A voice chip's take: its length, and its ref and words once the Mac wrote them out. */
-  voice?: { ms: number; ref?: string; words?: string };
+  voice?: { ms: number; ref?: string; words?: string; local?: string };
 }
 
 export interface SavedDraft {
@@ -158,10 +158,13 @@ export function keptChips(attachments: readonly Attachment[]): DraftChip[] {
     ...(a.kind === 'video' && typeof a.ms === 'number' ? { ms: a.ms } : {}),
     // A voice chip keeps its take by ref with its words; one whose words had not come yet is kept
     // as its length alone and comes back saying it could not be kept (never silently gone).
+    // Its recording on this device (`local`) in every state: one whose words had not come comes
+    // back with Try again; only one with neither words nor a kept recording says it was lost.
     ...(a.kind === 'voice' && a.voice ? { voice: {
       ms: a.voice.ms,
-      ...(a.voice.state === 'done' && a.voice.ref ? { ref: a.voice.ref } : {}),
+      ...(a.voice.ref ? { ref: a.voice.ref } : {}),
       ...(a.voice.state === 'done' && a.voice.words ? { words: a.voice.words } : {}),
+      ...(a.voice.local ? { local: a.voice.local } : {}),
     } } : {}),
   }));
 }
@@ -214,8 +217,29 @@ export function restoreDraftBody(d: SavedDraft): { text: string; attachments: At
  *  not be kept, with Remove. */
 function restoredVoice(v: DraftChip['voice']): NonNullable<Attachment['voice']> {
   const ms = v?.ms ?? 0;
-  if (v?.words) return { ms, state: 'done', words: v.words, ...(v.ref ? { ref: v.ref } : {}) };
+  const kept = { ...(v?.ref ? { ref: v.ref } : {}), ...(v?.local ? { local: v.local } : {}) };
+  if (v?.words) return { ms, state: 'done', words: v.words, ...kept };
+  // Its words never came, but its recording is kept on this device: Try again writes it out.
+  if (v?.local) return { ms, state: 'failed', ...kept };
   return { ms, state: 'lost' };
+}
+
+/**
+ * The box as it is kept, with every message he sent that still waits for its voice notes' words
+ * (owner 2026-12-12, a held message: pendingVoice.ts) folded back in ahead of it: a reload before
+ * one went brings his words, chips, notes and recordings back into the box, never loses them. Pure.
+ */
+export function withHeld(
+  box: { text: string; attachments: readonly Attachment[]; quote: string | null },
+  held: readonly { draft: string; chips: readonly Attachment[]; quote: string | null }[],
+): { text: string; attachments: readonly Attachment[]; quote: string | null } {
+  if (!held.length) return box;
+  return {
+    text: [...held.map((h) => h.draft), box.text].filter((t) => t.trim()).join('\n\n'),
+    // The page chip a held message carries is the box's own (it never left it).
+    attachments: [...held.flatMap((h) => h.chips.filter((c) => c.kind !== 'page')), ...box.attachments],
+    quote: box.quote ?? held.find((h) => h.quote)?.quote ?? null,
+  };
 }
 
 function utf8Bytes(v: unknown): number {
@@ -301,6 +325,7 @@ function coerceVoice(raw: unknown): NonNullable<DraftChip['voice']> {
     ms: typeof v.ms === 'number' && Number.isFinite(v.ms) && v.ms >= 0 ? v.ms : 0,
     ...(typeof v.ref === 'string' && DRAFT_TAKE_REF_RE.test(v.ref) ? { ref: v.ref } : {}),
     ...(typeof v.words === 'string' && v.words.trim() && v.words.length <= MAX_DRAFT_TEXT ? { words: v.words } : {}),
+    ...(typeof v.local === 'string' && VOICE_LOCAL_RE.test(v.local) ? { local: v.local } : {}),
   };
 }
 

@@ -111,6 +111,9 @@ export interface TakeRecord {
   kept?: boolean;
   /** Its length, for a kept take. */
   ms?: number;
+  /** A voice chip's take, bound to the message that carried it (owner 2026-12-12): never pruned,
+   *  so the sent bubble plays it and the agent can write it out again for good (rule isme3ydlzb). */
+  pinned?: boolean;
 }
 
 export function takesDir(home?: string): string {
@@ -144,6 +147,7 @@ function readRecord(dir: string, ref: string): TakeRecord | null {
       ...(typeof raw.conv === 'string' && CONV_RE.test(raw.conv) ? { conv: raw.conv } : {}),
       chars: typeof raw.chars === 'number' && raw.chars >= 0 ? raw.chars : 0,
       ...(typeof raw.session === 'string' && raw.session ? { session: raw.session } : {}),
+      ...(raw.pinned === true ? { pinned: true } : {}),
     };
   } catch {
     return null;
@@ -168,6 +172,8 @@ export function pruneTakes(home?: string, now: number = Date.now(), maxBytes: nu
       g.size += st.size;
       groups.set(base, g);
     }
+    // A pinned take (a voice chip's, once sent) is never pruned and holds no room in the cap.
+    for (const base of [...groups.keys()]) if (TAKE_REF_RE.test(base) && readRecord(dir, base)?.pinned) groups.delete(base);
     const drop = (base: string) => {
       rmSync(join(dir, `${base}.wav`), { force: true });
       rmSync(join(dir, `${base}.json`), { force: true });
@@ -222,7 +228,7 @@ export function findTake(ref: unknown, home?: string, now: number = Date.now()):
   if (typeof ref !== 'string' || !TAKE_REF_RE.test(ref)) return null;
   const dir = takesDir(home);
   const rec = readRecord(dir, ref);
-  if (rec && now - rec.createdAt <= TAKE_TTL_MS) return { ...rec, wavPath: join(dir, `${ref}.wav`) };
+  if (rec && (rec.pinned || now - rec.createdAt <= TAKE_TTL_MS)) return { ...rec, wavPath: join(dir, `${ref}.wav`) };
   const long = readLongRecord(ref, home);
   if (!long || long.state !== 'done') return null;
   return {
@@ -258,6 +264,8 @@ export function bindTake(
   now: number = Date.now(),
   sentText?: string,
   windowMs: number = BIND_WINDOW_MS,
+  /** A voice chip's take: pinned once bound, never pruned (`TakeRecord.pinned`). */
+  pin = false,
 ): (TakeRecord & { file?: string }) | null {
   const take = findTake(ref, home, now);
   if (!take || !session || take.session || take.contextRoot !== contextRoot) return null;
@@ -279,7 +287,7 @@ export function bindTake(
       // "Sent unchanged" is checked here too, not only by the page: the message must still hold
       // the words that were heard (a quote or an attachment block may surround them).
       if (sentText !== undefined && !(typeof raw.text === 'string' && raw.text.trim() && sentText.includes(raw.text.trim()))) return null;
-      writeFileSync(file, JSON.stringify({ ...raw, session }, null, 2), { mode: 0o600 });
+      writeFileSync(file, JSON.stringify({ ...raw, session, ...(pin ? { pinned: true } : {}) }, null, 2), { mode: 0o600 });
     }
   } catch {
     return null;

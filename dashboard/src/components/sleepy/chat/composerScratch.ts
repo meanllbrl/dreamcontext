@@ -119,7 +119,13 @@ export interface VoiceChip {
   words?: string;
   /** What a garbled pass heard, or why it failed. */
   detail?: string;
+  /** Its recording kept on THIS device (the phone voice store, `vc_<hex>`), from its first second:
+   *  a restart before its words brings it back with Try again, never lost (rule isme3ydlzb). */
+  local?: string;
 }
+
+/** A voice chip's key in the device's voice store. */
+export const VOICE_LOCAL_RE = /^vc_[0-9a-f]{16,32}$/;
 
 /** A chip's own note, at most this many characters. */
 export const MAX_CHIP_NOTE = 2000;
@@ -950,7 +956,10 @@ export function takeForHold(convId: string): Attachment[] {
   const taken = cur.attachments.filter((a) => a.kind !== 'page' && wasSent(a));
   (cur.recent ?? []).forEach((a) => { if (!cur.attachments.some((x) => x.id === a.id)) revoke(a); });
   commit(convId, { attachments: cur.attachments.filter((a) => !taken.includes(a)), quote: null });
-  return taken;
+  // The page he wrote it from goes with it, as a send of the box would carry it; its chip stays
+  // in the box for the next message (it is never his to remove by sending).
+  const page = cur.attachments.filter((a) => a.kind === 'page' && !!a.text).map((a) => ({ ...a }));
+  return [...taken, ...page];
 }
 
 /** Test seam: forget everything without revoking (jsdom-free unit tests own their own URLs). */

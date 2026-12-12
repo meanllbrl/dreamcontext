@@ -7315,7 +7315,7 @@ export function startChatSession(
       // in a draft); one block per take, so the agent can play or retry each.
       if (contextRoot && !voiceTakes.has(msg.text)) {
         const chips = voiceMarkerRefs(msg.text)
-          .map((ref) => bindTake(ref, chatRegistryId, contextRoot, undefined, undefined, msg.text, TAKE_TTL_MS))
+          .map((ref) => bindTake(ref, chatRegistryId, contextRoot, undefined, undefined, msg.text, TAKE_TTL_MS, true))
           .filter((t): t is NonNullable<typeof t> => !!t);
         if (chips.length) voiceChipTakes.set(msg.text, chips);
       }
