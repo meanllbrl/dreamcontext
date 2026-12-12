@@ -845,7 +845,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // request project; consent and the install link (a key goes to a phone) need a KEPT phone (403 not_kept).
   // The Mac sheet's status and refresh stay at the Mac.
   'GET /api/apps/:slug/widget': deny(LIVE_LINK),
-  'POST /api/apps/:slug/widget': allow('turns one App widget of this project off (the safe direction); the handler refuses a share socket'),
+  'POST /api/apps/:slug/widget': allow('turns one App widget of this project off (the safe direction); the old {on:true} for a legacy App is a KEPT phone or the owner page only; the handler refuses a share socket'),
   'POST /api/apps/:slug/widget/install': allow('a one-time Home Screen page for one App widget of this project; only a KEPT phone (403 not_kept), the key only in that page'),
   'POST /api/apps/:slug/widget/refresh': deny(LIVE_LINK),
   'POST /api/apps/:slug/widget/preview': allow('one read of one App widget of this project for the Add sheet; nothing is kept for the phone'),

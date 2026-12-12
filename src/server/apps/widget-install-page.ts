@@ -84,6 +84,8 @@ export interface InstallPageInput {
   script: string;
   /** Widgets a second Scriptable widget can name by Parameter (shown only when more than one). */
   params: ReadonlyArray<{ id: string; title: string }>;
+  /** The widget the script draws with an empty Parameter (one of `params`): it names the page. */
+  first?: string;
   lang: PageLang;
 }
 
@@ -91,19 +93,23 @@ export function installPage(i: InstallPageInput): { html: string; nonce: string 
   const nonce = randomBytes(16).toString('base64');
   const w = WORDS[i.lang];
   const name = `<code>${esc(i.scriptName)}</code>`;
-  const many = i.params.length > 1;
+  // The widget the owner pressed is the one this script draws by default; the others go by Parameter.
+  const lead = i.first ? i.params.find((p) => p.id === i.first) : undefined;
+  const what = lead ? lead.title : i.what;
+  const others = lead ? i.params.filter((p) => p !== lead) : i.params;
+  const many = lead ? others.length > 0 : others.length > 1;
   const rows = many
-    ? `<p style="margin-top:12px">${esc(w.param)}</p><ul>${i.params.map((p) => `<li>${esc(p.title)}: <code>${esc(p.id)}</code><button class="cp" type="button" data-id="${esc(p.id)}">${esc(w.copyId)}</button></li>`).join('')}</ul>`
+    ? `<p style="margin-top:12px">${esc(w.param)}</p><ul>${others.map((p) => `<li>${esc(p.title)}: <code>${esc(p.id)}</code><button class="cp" type="button" data-id="${esc(p.id)}">${esc(w.copyId)}</button></li>`).join('')}</ul>`
     : '';
   const html = `<!doctype html><html lang="${i.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>${esc(i.scriptName)}</title><style>${STYLE}</style></head><body>
-<h1>${esc(w.title(i.what))}</h1><p class="lead">${esc(w.lead)}</p>
+<h1>${esc(w.title(what))}</h1><p class="lead">${esc(w.lead)}</p>
 <div class="step"><span class="n">1</span><div class="b"><h2>${esc(w.get)}</h2><p>${esc(w.getLine)}</p><a class="store" href="${APP_STORE}" rel="noreferrer">${esc(w.store)}</a></div></div>
 <div class="step"><span class="n">2</span><div class="b"><h2>${esc(w.copy)}</h2><p>${esc(w.copyLine('\u0000')).replace('\u0000', name)}</p>
 <button id="copy" type="button">${esc(w.copyBtn)}</button><textarea id="code" readonly aria-hidden="true" tabindex="-1">${esc(i.script)}</textarea></div></div>
 <div class="step"><span class="n">3</span><div class="b"><h2>${esc(w.add)}</h2><p>${esc(w.addLine('\u0000')).replace('\u0000', name)}</p>${rows}</div></div>
 <p class="foot">${esc(w.foot)}<br>${esc(w.clip)}</p>
-<script nonce="${nonce}">var DONE=${JSON.stringify(w.copied)};async function cp(v,b){try{await navigator.clipboard.writeText(v)}catch(e){var t=document.getElementById('code');var old=t.value;t.value=v;t.select();document.execCommand('copy');t.value=old}b.textContent=DONE;}
+<script nonce="${nonce}">var DONE=${JSON.stringify(w.copied)};async function cp(v,b){var ok=true;try{await navigator.clipboard.writeText(v)}catch(e){var t=document.getElementById('code');var old=t.value;t.value=v;t.removeAttribute('readonly');t.select();t.setSelectionRange(0,v.length);try{ok=document.execCommand('copy')}catch(x){ok=false}t.setAttribute('readonly','');t.value=old}if(ok)b.textContent=DONE;}
 document.getElementById('copy').addEventListener('click',function(){cp(document.getElementById('code').value,this)});
 document.querySelectorAll('.cp').forEach(function(b){b.addEventListener('click',function(){cp(b.getAttribute('data-id'),b)})});</script>
 </body></html>`;

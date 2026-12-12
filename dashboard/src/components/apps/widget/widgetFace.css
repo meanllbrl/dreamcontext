@@ -20,5 +20,5 @@
 .widget-tone--ok { color: var(--color-success-ink); }
 .widget-tone--warn { color: var(--color-warning-ink); }
 .widget-tone--bad { color: var(--color-error-ink); }
-.widget-tone--accent { color: var(--color-accent); }
+.widget-tone--accent { color: var(--color-accent-ink); }
 .widget-tone--muted { color: var(--color-text-secondary); }

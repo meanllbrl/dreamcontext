@@ -89,7 +89,12 @@ const realDeps: BoardDeps = {
 };
 
 let deps: BoardDeps = realDeps;
-const tickets = new Map<string, { root: string; exp: number }>();
+/** `first`: the widget the owner pressed "Put on iPhone Home Screen" on; the script draws it by default. */
+const tickets = new Map<string, { root: string; exp: number; first?: DcWidgetId }>();
+
+/** The widgets of a dc entry that are on, in board order (Waiting on you first). */
+const dcOn = (entry: WidgetStore[string] | undefined): DcWidgetId[] =>
+  (['waiting', 'now'] as const).filter((id) => entry?.widgets?.[id]?.on);
 const fails = new Map<string, number[]>();
 
 /** Tests only: replace the deps (null = the real ones) and clear tickets and fails. */
@@ -172,7 +177,8 @@ export interface BoardItem {
 
 export interface Board { items: BoardItem[]; homeScreen: { dc: 'ok' | 'no_fixed_host' } }
 
-interface DcFacts { handed: boolean; enabled: boolean; waiting: string[]; waitingCount: number; now: string[] }
+/** `failed`: the Super could not be read; its zeros are not a fact (the Home Screen keeps its last copy). */
+interface DcFacts { handed: boolean; enabled: boolean; waiting: string[]; waitingCount: number; now: string[]; failed?: true }
 
 /** One vault's Super read once per request: handed over (ever), on now, its Agenda rows. */
 function superReader(): (v: VaultView) => Promise<DcFacts> {
@@ -192,7 +198,7 @@ function superReader(): (v: VaultView) => Promise<DcFacts> {
             now: rows.now.map((r) => agendaRowLabel(r, SUPER_TITLE)),
           };
         } catch {
-          return { handed: false, enabled: false, waiting: [], waitingCount: 0, now: [] };
+          return { handed: false, enabled: false, waiting: [], waitingCount: 0, now: [], failed: true };
         }
       })();
       cache.set(v.contextRoot, p);
@@ -328,7 +334,8 @@ function answer(res: ServerResponse, body: unknown): void {
 export async function handleWidgetBoardGet(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const c = gate(req, res, false);
   if (!c) return;
-  answer(res, await buildBoard(c, { seed: true }));
+  // The first seed writes the store: only the phone or the Mac's own page (not a cross-site GET).
+  answer(res, await buildBoard(c, { seed: c === 'phone' || caller(req, true) !== null }));
 }
 
 export async function handleWidgetGalleryGet(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -403,7 +410,10 @@ export async function handleDcToggle(req: IncomingMessage, res: ServerResponse):
   answer(res, await buildBoard(c));
 }
 
-/** `POST /api/widgets/dc/install {vault}` (G1, D6): a one-time page on the Mac's fixed phone host. */
+/**
+ * `POST /api/widgets/dc/install {vault, id?}` (G1, D6): a one-time page on the Mac's fixed phone host.
+ * `id`: the widget pressed; its Home Screen copy draws that one with an empty Parameter.
+ */
 export async function handleDcInstall(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const c = caller(req, true);
   if (!c) { sendError(res, 403, 'forbidden', 'Not here.'); return; }
@@ -413,12 +423,15 @@ export async function handleDcInstall(req: IncomingMessage, res: ServerResponse)
   if (!v) return;
   const entry = readWidgetStore(deps.home())[dcSourceKey(v.path)];
   if (!entry?.dc || !entry.on) { sendError(res, 409, 'widget_off', 'Add one of its widgets first.'); return; }
+  if (body.id !== undefined && !isDcWidgetId(body.id)) { sendError(res, 400, 'bad_body', 'Send {"vault", "id": "waiting"|"now"}.'); return; }
+  const first = body.id as DcWidgetId | undefined;
+  if (first && !dcOn(entry).includes(first)) { sendError(res, 409, 'widget_off', 'Add this widget first.'); return; }
   const origin = deps.phoneOrigin();
   if (!deps.fixedHost() || !origin) { sendError(res, 409, 'no_fixed_host', "Needs your Mac's fixed address. It is on a temporary one now."); return; }
   const now = deps.now();
   for (const [k, t] of tickets) if (t.root === v.root || t.exp <= now) tickets.delete(k);
   const ticket = randomBytes(16).toString('hex');
-  tickets.set(ticket, { root: v.root, exp: now + TICKET_TTL_MS });
+  tickets.set(ticket, { root: v.root, exp: now + TICKET_TTL_MS, first });
   res.setHeader('Cache-Control', 'no-store');
   sendJson(res, 200, { url: `${origin}/__widget/install?t=${ticket}`, expiresAt: new Date(now + TICKET_TTL_MS).toISOString() });
 }
@@ -480,15 +493,20 @@ async function answerRows(req: IncomingMessage, res: ServerResponse, pathname: s
   const hit = key ? dcEntryForKey(store, key) : null;
   if (!hit) { failed(ip); gone(res); return; }
   if (!m) { gone(res); return; }
-  const id: DcWidgetId = m[1] === 'now' ? 'now' : 'waiting';
+  // summary.json = the first widget that is on (an App's empty Parameter does the same, `pick(null)`).
+  const id: DcWidgetId | undefined = m[1] === 'summary' ? dcOn(hit.entry)[0] : (m[1] as DcWidgetId);
   const v = liveVault(store, hit.source);
-  if (!v || !deps.fixedHost() || !hit.entry.widgets?.[id]?.on) { gone(res); return; }
+  if (!v || !id || !deps.fixedHost() || !hit.entry.widgets?.[id]?.on) { gone(res); return; }
   const f = await superReader()(v);
-  const d = dcDoc(id, f);
+  const widget = { id, title: DC_WORDS[id].title, sizes: [...DC_WIDGET_SIZES[id]], every: DC_EVERY };
+  // A failed read sends no doc: the script draws its last good copy, never a false "nothing waits".
+  if (f.failed) {
+    sendRows(res, 200, { v: 1, app: { name: 'dreamcontext' }, widget, every: DC_EVERY, fetchedAt: null, doc: null, error: { code: 'read_failed', text: 'Okunamadı' } });
+    return;
+  }
   sendRows(res, 200, {
-    v: 1, app: { name: 'dreamcontext' },
-    widget: { id, title: DC_WORDS[id].title, sizes: [...DC_WIDGET_SIZES[id]], every: DC_EVERY }, every: DC_EVERY,
-    fetchedAt: new Date(deps.now()).toISOString(), doc: d.doc,
+    v: 1, app: { name: 'dreamcontext' }, widget, every: DC_EVERY,
+    fetchedAt: new Date(deps.now()).toISOString(), doc: dcDoc(id, f).doc,
   });
 }
 
@@ -506,19 +524,22 @@ async function installRows(req: IncomingMessage, res: ServerResponse, ip: string
   if (!v || !entry?.dc || !entry.on || !deps.fixedHost() || !origin) { failed(ip); sendPage(res, 410, gonePage(lang), true); return; }
   const many = visibleVaults('rows').filter((x) => store[dcSourceKey(x.path)]?.dc).length > 1;
   const name = many ? `dreamcontext ${v.name}` : 'dreamcontext';
+  const on = dcOn(entry);
+  // The pressed widget, while it is still on; else the script asks the summary (the first one on).
+  const first = ticket?.first && on.includes(ticket.first) ? ticket.first : undefined;
   const key = newWidgetKey();
   let script: string;
   try {
-    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: source });
+    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: source, first });
   } catch { sendPage(res, 410, gonePage(lang), true); return; }
   if (!setDcKey(deps.home(), v.path, key)) { sendPage(res, 410, gonePage(lang), true); return; }
   bumpWidgets();
-  const on = (['waiting', 'now'] as const).filter((id) => entry.widgets?.[id]?.on);
   sendPage(res, 200, installPage({
     what: on.length === 1 ? DC_WORDS[on[0]].title : 'dreamcontext',
     scriptName: phoneScriptName(name),
     script,
     params: on.map((id) => ({ id, title: DC_WORDS[id].title })),
+    first,
     lang,
   }), true);
 }

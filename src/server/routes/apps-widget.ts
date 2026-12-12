@@ -12,7 +12,7 @@
  *   POST /api/apps/:slug/widget/consent {id, declSha} → WidgetStatus   (owner page only; 409 when the declaration changed)
  *   POST /api/apps/:slug/widget {id, on:false}  → WidgetStatus   (one widget off)
  *   POST /api/apps/:slug/widget {on}            → WidgetStatus   (old call: off = all; on only for a legacy App's `main`, owner page only)
- *   POST /api/apps/:slug/widget/install         → {url, expiresAt}   (one-time, 10 min)
+ *   POST /api/apps/:slug/widget/install {id?}   → {url, expiresAt}   (one-time, 10 min; id = the widget its copy draws)
  *   POST /api/apps/:slug/widget/refresh {id?}   → WidgetStatus
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -158,10 +158,12 @@ export async function handleWidgetInstall(req: IncomingMessage, res: ServerRespo
   if (!ownerOnly(req, res)) return;
   const rec = appOf(contextRoot, params.slug, res);
   if (!rec) return;
-  const out = await mintInstallLinkReady(rec.hash);
+  const body = (await parseJsonBody(req)) ?? {};
+  if (body.id !== undefined && (typeof body.id !== 'string' || !WIDGET_ID_RE.test(body.id))) { sendError(res, 400, 'bad_body', 'Send {"id"} of one of its widgets, or nothing.'); return; }
+  const out = await mintInstallLinkReady(rec.hash, body.id as string | undefined);
   res.setHeader('Cache-Control', 'no-store');
   if ('error' in out) {
-    const msg = out.error === 'widget_off' ? 'Turn a widget on first.' : out.error === 'address_not_ready' ? 'The phone address is still starting; try again in a few seconds.' : 'The widget service is not running.';
+    const msg = out.error === 'widget_off' ? (body.id ? 'Turn this widget on first.' : 'Turn a widget on first.') : out.error === 'address_not_ready' ? 'The phone address is still starting; try again in a few seconds.' : 'The widget service is not running.';
     sendError(res, 409, out.error, msg);
     return;
   }

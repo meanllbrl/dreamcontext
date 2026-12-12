@@ -94,6 +94,26 @@ export function dcRowsAt(id: string, size: WidgetSize): number {
 
 // ─── One widget's face ──────────────────────────────────────────────────────────────────
 
+/** The long-press menu's own width: three size buttons fit, whatever the widget's width. */
+export const WIDGET_MENU_W = 260;
+const EDGE = 12;
+
+/**
+ * Where the lifted widget and its menu sit (px from the layer's left edge). The lifted copy keeps
+ * the widget's width; the menu keeps its own and stays inside the screen, under the widget's left
+ * edge, or under its right edge for a widget in the right half.
+ */
+export function menuBox(rect: { left: number; width: number }, vw: number): { cardLeft: number; cardWidth: number; menuLeft: number; menuWidth: number } {
+  const room = Math.max(0, vw - 2 * EDGE);
+  const clamp = (x: number, w: number) => Math.max(EDGE, Math.min(x, vw - EDGE - w));
+  const cardWidth = Math.min(rect.width, room);
+  const cardLeft = clamp(rect.left, cardWidth);
+  const menuWidth = Math.min(WIDGET_MENU_W, room);
+  const right = cardLeft + cardWidth / 2 > vw / 2;
+  const menuLeft = clamp(right ? cardLeft + cardWidth - menuWidth : cardLeft, menuWidth);
+  return { cardLeft, cardWidth, menuLeft, menuWidth };
+}
+
 function WidgetCard({ item, asleep, now }: { item: BoardItemView; asleep: boolean; now: number }) {
   const { t } = useI18n();
   const ago = agoText(item.fetchedAt, now, t);
@@ -216,13 +236,13 @@ function WidgetMenu({ m, homeScreen, asleep, now, busy, err, confirm, onSize, on
   const noFixed = it.source === 'dc' && homeScreen.dc === 'no_fixed_host';
   const withParam = it.source === 'dc' ? it.installed : !!(it.app?.installed && it.app.scriptV === 2);
   const title = it.source === 'dc' ? t(it.id === 'waiting' ? 'phone.widgets.waiting.title' : 'phone.widgets.now.title') : it.title;
-  const left = Math.max(12, Math.min(m.rect.left, window.innerWidth - 12 - Math.min(m.rect.width, window.innerWidth - 24)));
+  const box = menuBox(m.rect, window.innerWidth);
   return createPortal(
     <div className="pg-msg-menu-layer pg-wd-layer" data-testid="pg-wd-menu" role="dialog" aria-modal="true" aria-label={t('phone.widgets.menu.title').replace('{title}', () => title)}>
       <div className="phone-agenda-backdrop pg-msg-menu-scrim" data-testid="pg-wd-scrim" onClick={onClose} />
-      <div ref={stackRef} className="pg-wd-menu-stack" style={{ top: top ?? m.rect.top, left, width: Math.min(m.rect.width, window.innerWidth - 24), visibility: top === null ? 'hidden' : undefined }}>
-        <div className="pg-wd-lifted" style={{ height: m.rect.height }} aria-hidden="true"><WidgetCard item={it} asleep={asleep} now={now} /></div>
-        <div className="pg-info-list pg-msg-menu pg-wd-menu" role="menu">
+      <div ref={stackRef} className="pg-wd-menu-stack" style={{ top: top ?? m.rect.top, visibility: top === null ? 'hidden' : undefined }}>
+        <div className="pg-wd-lifted" style={{ height: m.rect.height, marginLeft: box.cardLeft, width: box.cardWidth }} aria-hidden="true"><WidgetCard item={it} asleep={asleep} now={now} /></div>
+        <div className="pg-info-list pg-msg-menu pg-wd-menu" role="menu" style={{ marginLeft: box.menuLeft, width: box.menuWidth }}>
           {confirm ? (
             <>
               <p className="pg-wd-menu-note">{t('phone.widgets.menu.removeConfirm')}</p>
@@ -418,7 +438,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: n
     const next = d.order.map((k) => byKey.get(k)).filter((i): i is BoardItemView => !!i);
     setBoard({ ...board, items: next });
     void new ApiClient(null).post<BoardView>('/widgets/board', { items: next.map((i) => ({ key: i.key, id: i.id })) })
-      .then(setBoard)
+      .then((b) => { setNote(null); setBoard(b); })
       .catch((x) => { setNote(errWords(x, t)); void q.refetch(); });
   };
 
@@ -426,6 +446,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: n
   const tap = (it: BoardItemView) => {
     if (held.current || Date.now() < swallowUntil.current) { held.current = false; return; }
     if (asleep) { onWake(); return; }
+    setNote(null);
     if (it.source === 'dc') {
       if (it.state === 'super_off') onOpenChats(it.vault);
       else onOpenAgenda(it.vault, it.id === 'now' ? 'now' : 'waiting');
@@ -467,8 +488,8 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: n
   const onHome = () => menu && run('home', async () => {
     const it = menu.item;
     const r = it.source === 'dc'
-      ? await new ApiClient(null).ownerPost<{ url: string }>('/widgets/dc/install', { vault: it.vault })
-      : await new ApiClient(it.app!.vault).ownerPost<{ url: string }>(`/apps/${encodeURIComponent(it.app!.slug)}/widget/install`, {});
+      ? await new ApiClient(null).ownerPost<{ url: string }>('/widgets/dc/install', { vault: it.vault, id: it.id })
+      : await new ApiClient(it.app!.vault).ownerPost<{ url: string }>(`/apps/${encodeURIComponent(it.app!.slug)}/widget/install`, { id: it.id });
     // A plain navigation after the answer: iOS blocks a window opened after an await.
     window.location.assign(r.url);
   });

@@ -12,7 +12,7 @@
  * Block types a later Mac sends that this script does not know are skipped, so new blocks need no
  * reinstall; the script never updates itself (D14).
  */
-import { WIDGET_LIMITS } from './doc.js';
+import { WIDGET_ID_RE, WIDGET_LIMITS } from './doc.js';
 
 export interface PhoneScriptInput {
   /** `https://<host>`: the App's permanent host (fixed) or the quick tunnel. */
@@ -27,6 +27,11 @@ export interface PhoneScriptInput {
   name: string;
   /** The App key, for the addresses and the cache files' names ([0-9a-f]). */
   appKey: string;
+  /**
+   * The widget an empty Parameter draws: the one the owner pressed "Put on iPhone Home Screen" on.
+   * Absent: the summary address, which answers the first widget that is on.
+   */
+  first?: string;
 }
 
 /** The script's version: the install page records it (D14). */
@@ -42,8 +47,9 @@ export function phoneScript(i: PhoneScriptInput): string {
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(i.origin)) throw new Error('bad widget url');
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(i.key)) throw new Error('bad widget key');
   if (!/^[0-9a-f]{16}$/.test(i.appKey)) throw new Error('bad app key');
+  if (i.first !== undefined && !WIDGET_ID_RE.test(i.first)) throw new Error('bad widget id');
   const base = i.fixed ? `${i.origin}/__widget/` : `${i.origin}/w/${i.appKey}/`;
-  const url0 = i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
+  const url0 = i.first ? `${base}${i.first}.json` : i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
   const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText };
   const cfg = JSON.stringify({ base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, lim })
     .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');

@@ -328,6 +328,15 @@ describe('the widget on the permanent host (W-ADDR, W-ROWS)', () => {
     expect(JSON.parse(sum.body)).toMatchObject({ v: 1, app: { name: 'Halo Lamba' }, doc: { big: { value: '07:30' } } });
     expect(sum.headers['set-cookie']).toBeUndefined();
     expect((await onFixedHost((q, r) => widgetSummary(rec.hash, q, r))).status).toBe(404);
+
+    // The pressed widget: its copy draws that one by default; a widget that is not on gets no ticket.
+    expect(mintInstallLink(rec.hash, 'nope')).toEqual({ error: 'widget_off' });
+    const pressed = mintInstallLink(rec.hash, 'main');
+    if ('error' in pressed) throw new Error(pressed.error);
+    const pp = await onFixedHost((q, r) => widgetInstallPage(rec.hash, new URL(pressed.url).searchParams.get('t')!, q, r));
+    expect(pp.status).toBe(200);
+    expect(pp.body).toContain(`https://${FIXED}/__widget/main.json`);
+    expect(pp.body).not.toContain(`https://${FIXED}/__widget/summary.json`);
   });
 
   it('no live permanent host: the quick tunnel carries it (temporary), and a quick ticket never opens on the App host', async () => {

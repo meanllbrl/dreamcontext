@@ -146,6 +146,18 @@ describe('moving and sizing (R2-AC4)', () => {
     expect(W.moveItem(['a', 'b'], 0, 5)).toEqual(['a', 'b']);
   });
 
+  it('the long-press menu keeps its own width inside a 390 screen, whatever the widget', () => {
+    // A small widget in the right column: the lifted copy keeps 172 px, the menu its own 260, on screen.
+    const right = W.menuBox({ left: 202, width: 172 }, 390);
+    expect(right).toEqual({ cardLeft: 202, cardWidth: 172, menuLeft: 114, menuWidth: W.WIDGET_MENU_W });
+    expect(right.menuLeft + right.menuWidth).toBeLessThanOrEqual(390 - 12);
+    // A small widget on the left: the menu starts under its left edge.
+    expect(W.menuBox({ left: 16, width: 172 }, 390)).toMatchObject({ cardLeft: 16, menuLeft: 16, menuWidth: 260 });
+    // A full-width widget, and a screen narrower than the menu.
+    expect(W.menuBox({ left: 16, width: 358 }, 390)).toMatchObject({ cardWidth: 358, menuLeft: 16 });
+    expect(W.menuBox({ left: 10, width: 300 }, 240)).toEqual({ cardLeft: 12, cardWidth: 216, menuLeft: 12, menuWidth: 216 });
+  });
+
   it('rows per size: Waiting 1/3/6, Now 1/4', () => {
     expect([W.dcRowsAt('waiting', 'small'), W.dcRowsAt('waiting', 'medium'), W.dcRowsAt('waiting', 'large')]).toEqual([1, 3, 6]);
     expect([W.dcRowsAt('now', 'small'), W.dcRowsAt('now', 'medium')]).toEqual([1, 4]);

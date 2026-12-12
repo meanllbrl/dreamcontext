@@ -278,6 +278,55 @@ try {
   await until(async () => (await page.locator('[data-testid="pg-wd-menu"]').count()) === 0, 3000);
   await page.waitForTimeout(500);
 
+  // ── R2-AC4: the menu keeps its own width on a small widget: Waiting at Small (three sizes) and a
+  // small widget in the right column; every size button is whole and the menu stays on screen.
+  const menuFits = () => page.evaluate(() => {
+    const m = document.querySelector('.pg-wd-menu')?.getBoundingClientRect();
+    if (!m) return { ok: false, why: 'no menu' };
+    const segs = [...document.querySelectorAll('[data-testid^="pg-wd-size-"]')].map((b) => ({ r: b.getBoundingClientRect(), clip: b.scrollWidth > b.clientWidth + 1 }));
+    const ok = m.left >= 0 && m.right <= window.innerWidth && segs.every((s) => s.r.width > 0 && s.r.right <= m.right + 0.5 && !s.clip);
+    return { ok, menu: [Math.round(m.left), Math.round(m.right)], vw: window.innerWidth, segs: segs.map((s) => [Math.round(s.r.left), Math.round(s.r.right), s.clip]) };
+  });
+  const openMenu = async (sel) => {
+    const at = await hold(sel);
+    await until(async () => (await page.locator('[data-testid="pg-wd-menu"]').count()) === 1, 3000);
+    await lift(sel, at);
+    await page.waitForTimeout(400);
+  };
+  const closeMenuNow = async () => {
+    await page.keyboard.press('Escape');
+    await until(async () => (await page.locator('[data-testid="pg-wd-menu"]').count()) === 0, 3000);
+    await page.waitForTimeout(500);
+  };
+  await openMenu('[data-testid="pg-wd-dc-waiting"]');
+  await page.locator('[data-testid="pg-wd-size-small"]').click();
+  await until(async () => (await page.evaluate(() => document.querySelector('[data-testid="pg-wd-dc-waiting"]')?.dataset.size)) === 'small', 4000);
+  await closeMenuNow();
+  await openMenu('[data-testid="pg-wd-dc-waiting"]');
+  const fitWaiting = await menuFits();
+  report.check('Waiting at Small: the menu shows all three sizes whole, on screen', fitWaiting.ok, JSON.stringify(fitWaiting));
+  await shot(page, 'widgets-menu-small-390-dark');
+  await closeMenuNow();
+  const rightSmall = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('[data-testid="pg-wd-board"] .pg-wd-cell[data-size="small"]')];
+    const c = cells.sort((a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().left)[0];
+    return c && c.getBoundingClientRect().left > window.innerWidth / 2 ? c.dataset.testid : null;
+  });
+  report.check('a small widget sits in the right column', !!rightSmall, String(rightSmall));
+  if (rightSmall) {
+    await openMenu(`[data-testid="${rightSmall}"]`);
+    const fitRight = await menuFits();
+    report.check('right-column small widget: the menu stays inside the screen', fitRight.ok, JSON.stringify(fitRight));
+    await shot(page, 'widgets-menu-right-390-dark');
+    // Put on iPhone Home Screen names the pressed widget (its copy draws that one by default).
+    const pressedId = rightSmall.replace(/^pg-wd-dc-/, '');
+    if (rightSmall.startsWith('pg-wd-dc-')) {
+      await page.locator('[data-testid="pg-wd-home"]').click();
+      report.check('Home Screen asks for the pressed widget', await until(async () => posts.some((p) => p.path === '/widgets/dc/install' && p.body.id === pressedId), 4000), JSON.stringify(posts.filter((p) => p.path === '/widgets/dc/install').slice(-1)));
+    }
+    await closeMenuNow();
+  }
+
   // ── R2-AC4: keep holding and drag Now onto the first widget: the order is saved
   const target = await page.locator('[data-testid="pg-wd-board"] .pg-wd-cell').first().boundingBox();
   const NOW = '[data-testid="pg-wd-dc-now"]';

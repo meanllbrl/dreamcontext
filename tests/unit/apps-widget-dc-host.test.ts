@@ -2,7 +2,7 @@
  * G6 (widget-ekleme-2): dreamcontext's widgets on the Mac's phone host for the Scriptable copy.
  * One identical 404 for a wrong key, an unknown id, a removed widget, an unexposed vault, a
  * temporary host, a missing client IP and any method but GET; 429 after the fail window; no
- * cookie read or set; `summary.json` = waiting; the one-time install page (one use, the key
+ * cookie read or set; `summary.json` = the first on widget; the one-time install page (one use, the key
  * rotates, en/tr); a key of vault A never answers vault B; the quick listener never answers a
  * dc source key.
  */
@@ -153,6 +153,42 @@ describe('G6: dreamcontext widgets on the phone host', () => {
     expect((await hit('/__widget/install?t=' + '0'.repeat(32))).status).toBe(410);
   });
 
+  it('summary.json answers the first widget that is on: Now when only Now is on', async () => {
+    unplaceDcWidget(home, alpha, 'waiting');
+    setDcKey(home, alpha, KEY_A);
+    const s = await hit('/__widget/summary.json', { key: KEY_A });
+    expect(s.status).toBe(200);
+    expect(s.body).toMatchObject({ widget: { id: 'now' }, doc: { rows: [{ label: 'Fixing the paywall' }] } });
+  });
+
+  it('the install page of a pressed widget draws that widget by default and names it; an off one is refused', async () => {
+    const { handleDcInstall } = await import('../../src/server/apps/widget-board.js');
+    const page = await hit(`/__widget/install?t=${await mintFor('alpha', handleDcInstall, 'now')}`);
+    expect(page.status).toBe(200);
+    const text = page.text.replace(/&quot;/g, '"');
+    expect(text).toContain('"url0":"https://phone.example.dreamcontext.app/__widget/now.json"');
+    expect(text).toContain('<h1>Put “Now” on your iPhone Home Screen</h1>');
+    // The other widget is offered by Parameter; the pressed one is the default, not listed.
+    expect(text).toContain('data-id="waiting"');
+    expect(text).not.toContain('data-id="now"');
+    // No id: the summary address, as before.
+    const plain = (await hit(`/__widget/install?t=${await mintFor('alpha', handleDcInstall)}`)).text.replace(/&quot;/g, '"');
+    expect(plain).toContain('"url0":"https://phone.example.dreamcontext.app/__widget/summary.json"');
+    // Beta has no Now on: asking for its copy is refused, no ticket.
+    await expect(mintFor('beta', handleDcInstall, 'now')).rejects.toThrow();
+  });
+
+  it('a Super that cannot be read answers no doc, so the phone keeps its last copy (never a false zero)', async () => {
+    setBoardDepsForTests({
+      home: () => home, apps: () => [], vaults: () => listVaults(home), exposed: (n) => exposed.has(n),
+      fixedHost: () => true, phoneOrigin: () => 'https://phone.example.dreamcontext.app',
+      readSuper: async () => { throw new Error('locked'); }, superMtime: () => 1, now: () => clock,
+    });
+    const r = await hit('/__widget/waiting.json', { key: KEY_A });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ v: 1, widget: { id: 'waiting' }, doc: null, error: { code: 'read_failed' } });
+  });
+
   it('the phone gate answers /__widget before its session and origin checks, and nothing else under it', async () => {
     const q = Object.assign(new PassThrough(), { method: 'POST', url: '/__widget/waiting.json', headers: { host: 'phone.example.dreamcontext.app', 'cf-connecting-ip': '203.0.113.7' }, socket: {} }) as unknown as IncomingMessage;
     let status = 0;
@@ -165,7 +201,7 @@ describe('G6: dreamcontext widgets on the phone host', () => {
 });
 
 /** A ticket for `vault`, minted as the owner's kept phone would (the G1 gate itself is pinned in apps-widget-board.test.ts). */
-async function mintFor(vaultName: string, h: (q: IncomingMessage, s: ServerResponse) => Promise<void>): Promise<string> {
+async function mintFor(vaultName: string, h: (q: IncomingMessage, s: ServerResponse) => Promise<void>, id?: string): Promise<string> {
   const { HandsfreeAuth, DEVICE_COOKIE, setMacHandsfreeAuthForTests } = await import('../../src/server/handsfree-auth.js');
   const { markPhoneSocket } = await import('../../src/server/phone-origin.js');
   mkdirSync(join(home, 'mac'), { recursive: true });
@@ -175,7 +211,7 @@ async function mintFor(vaultName: string, h: (q: IncomingMessage, s: ServerRespo
     const socket = {};
     markPhoneSocket(socket);
     const q = Object.assign(new PassThrough(), { method: 'POST', url: '/api/widgets/dc/install', headers: { host: 'phone.example.dreamcontext.app', cookie: `${DEVICE_COOKIE}=${auth.store.createDevice('iPhone', { kept: true })}` }, socket }) as unknown as IncomingMessage & PassThrough;
-    (q as PassThrough).end(JSON.stringify({ vault: vaultName }));
+    (q as PassThrough).end(JSON.stringify({ vault: vaultName, id }));
     let text = '';
     const r = { statusCode: 200, setHeader() {}, writeHead(s: number) { this.statusCode = s; return this; }, end(t: string) { text = t; } } as unknown as ServerResponse;
     await h(q, r);

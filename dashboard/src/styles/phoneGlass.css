@@ -32,6 +32,11 @@ body[data-phone-glass] {
   --pg-primary: var(--color-vivid-purple);
   --pg-on-primary: var(--color-text-on-brand);
   --pg-waiting: var(--mood-waiting);
+  /* The waiting magenta as TEXT (a swatch colour is not thereby a text colour): the asking
+     magenta of the chart scale, darkened for white. 4.20:1 light, 6.20:1 dark on the card. */
+  --pg-waiting-ink: var(--chart-7);
+  /* A tinted pill that carries --pg-primary-ink text: 4.75:1 light, 5.41:1 dark. */
+  --pg-primary-tint: color-mix(in srgb, var(--pg-primary) 12%, transparent);
   --pg-success: var(--color-success);
   --pg-danger: var(--color-error);
   --pg-edge-shadow: inset 0 1px 0 var(--pg-glass-edge), inset 0 0 0 0.5px var(--pg-glass-line), var(--pg-glass-shadow);
