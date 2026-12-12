@@ -222,7 +222,10 @@ async function seed(vaults: readonly VaultView[], facts: (v: VaultView) => Promi
   let best: VaultView | null = null;
   let bestAt = -1;
   for (const v of vaults) {
-    if (!(await facts(v)).enabled) continue;
+    const f = await facts(v);
+    // A Super that cannot be read is not "off": seed later, never the wrong project now.
+    if (f.failed) return;
+    if (!f.enabled) continue;
     const at = deps.superMtime(v.contextRoot);
     if (at > bestAt) { best = v; bestAt = at; }
   }
@@ -523,10 +526,12 @@ async function installRows(req: IncomingMessage, res: ServerResponse, ip: string
   const entry = v ? store[source] : undefined;
   if (!v || !entry?.dc || !entry.on || !deps.fixedHost() || !origin) { failed(ip); sendPage(res, 410, gonePage(lang), true); return; }
   const many = visibleVaults('rows').filter((x) => store[dcSourceKey(x.path)]?.dc).length > 1;
-  const name = many ? `dreamcontext ${v.name}` : 'dreamcontext';
   const on = dcOn(entry);
   // The pressed widget, while it is still on; else the script asks the summary (the first one on).
   const first = ticket?.first && on.includes(ticket.first) ? ticket.first : undefined;
+  // A copy made for one widget carries its name, so saving it never turns another widget's copy into it.
+  const base = many ? `dreamcontext ${v.name}` : 'dreamcontext';
+  const name = first ? `${base} ${DC_WORDS[first].title}` : base;
   const key = newWidgetKey();
   let script: string;
   try {

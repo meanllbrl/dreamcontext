@@ -217,7 +217,9 @@ describe('phone script (Scriptable), text docs as before', () => {
     // The pressed widget's id goes into the default address only when it is a widget id.
     expect(() => phoneScript({ ...input, first: '../x' })).toThrow();
     expect(phoneScript({ ...input, origin: 'https://demo-mac-abcdefghij.dreamcontext.app', fixed: true, first: 'now' }))
-      .toContain('"url0":"https://demo-mac-abcdefghij.dreamcontext.app/__widget/now.json"');
+      .toContain('"url0":"https://demo-mac-abcdefghij.dreamcontext.app/__widget/now.json","key"');
+    // Its kept copy is its own file (CFG.first), never the file another widget's copy keeps.
+    expect(phoneScript({ ...input, first: 'now' })).toContain('"first":"now"');
   });
 });
 

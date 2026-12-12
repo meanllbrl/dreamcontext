@@ -46,7 +46,7 @@ button{display:flex;align-items:center;justify-content:center;gap:10px;width:100
 button.cp{display:inline;width:auto;margin:0 0 0 6px;padding:2px 4px;background:none;color:#a78bfa;font-size:15px}
 code{font:600 15px ui-monospace,Menlo,monospace;background:#272a36;padding:3px 8px;border-radius:8px;color:#f2f2f7;white-space:nowrap}
 ul{list-style:none;margin:10px 0 0;padding:0}li{margin:8px 0;color:#9a9db0}
-textarea{position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0}
+textarea{position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0}textarea.shown{position:static;display:block;width:100%;height:120px;opacity:1;margin-top:8px;font:12px ui-monospace,monospace}
 .foot{margin-top:26px;color:#9a9db0;font-size:15px}`;
 
 const WORDS = {
@@ -54,7 +54,7 @@ const WORDS = {
     title: (what: string) => `Put “${what}” on your iPhone Home Screen`,
     lead: 'iPhone lets only an installed app draw a Home Screen widget. The free Scriptable app draws it, fed by your Mac.',
     get: 'Get Scriptable', getLine: 'Free, from the App Store. Skip if you have it.', store: 'Open App Store ›',
-    copy: 'Copy the script', copyLine: (n: string) => `Then open Scriptable, tap +, paste it and name it ${n}.`, copyBtn: 'Copy script', copied: 'Copied',
+    copy: 'Copy the script', copyLine: (n: string) => `Then open Scriptable, tap +, paste it and name it ${n}.`, copyBtn: 'Copy script', copied: 'Copied', copyFail: 'Could not copy: hold the text below and copy it',
     add: 'Add the widget', addLine: (n: string) => `Hold the Home Screen → + → Scriptable → Medium. Tap it, pick ${n}.`,
     param: 'For another widget, add one more and set its Parameter:', copyId: 'Copy',
     foot: 'This link works once. Lost this phone? Do this again on the new one: the old copy stops.',
@@ -65,7 +65,7 @@ const WORDS = {
     title: (what: string) => `“${what}” iPhone ana ekranına`,
     lead: "iPhone'da ana ekran widget'ını yalnız yüklü bir uygulama çizebilir. Ücretsiz Scriptable onu Mac'inden beslenerek çizer.",
     get: "Scriptable'ı indir", getLine: "App Store'dan ücretsiz. Varsa geç.", store: "App Store'u aç ›",
-    copy: 'Betiği kopyala', copyLine: (n: string) => `Sonra Scriptable'ı aç, + ile yapıştır, adını ${n} koy.`, copyBtn: 'Betiği kopyala', copied: 'Kopyalandı',
+    copy: 'Betiği kopyala', copyLine: (n: string) => `Sonra Scriptable'ı aç, + ile yapıştır, adını ${n} koy.`, copyBtn: 'Betiği kopyala', copied: 'Kopyalandı', copyFail: 'Kopyalanamadı: aşağıdaki metne basılı tutup kopyala',
     add: "Widget'ı ekle", addLine: (n: string) => `Ana ekrana basılı tut → + → Scriptable → Orta. Ona dokun, ${n} seç.`,
     param: "Başka bir widget için bir tane daha ekle ve Parameter'ını yaz:", copyId: 'Kopyala',
     foot: 'Bu bağlantı bir kez açılır. Telefonu kaybettin mi? Yenisinde bunu tekrar yap: eskisi durur.',
@@ -109,7 +109,7 @@ export function installPage(i: InstallPageInput): { html: string; nonce: string 
 <button id="copy" type="button">${esc(w.copyBtn)}</button><textarea id="code" readonly aria-hidden="true" tabindex="-1">${esc(i.script)}</textarea></div></div>
 <div class="step"><span class="n">3</span><div class="b"><h2>${esc(w.add)}</h2><p>${esc(w.addLine('\u0000')).replace('\u0000', name)}</p>${rows}</div></div>
 <p class="foot">${esc(w.foot)}<br>${esc(w.clip)}</p>
-<script nonce="${nonce}">var DONE=${JSON.stringify(w.copied)};async function cp(v,b){var ok=true;try{await navigator.clipboard.writeText(v)}catch(e){var t=document.getElementById('code');var old=t.value;t.value=v;t.removeAttribute('readonly');t.select();t.setSelectionRange(0,v.length);try{ok=document.execCommand('copy')}catch(x){ok=false}t.setAttribute('readonly','');t.value=old}if(ok)b.textContent=DONE;}
+<script nonce="${nonce}">var DONE=${JSON.stringify(w.copied)},FAIL=${JSON.stringify(w.copyFail)};async function cp(v,b){var ok=true;try{await navigator.clipboard.writeText(v)}catch(e){var t=document.getElementById('code');var old=t.value;t.value=v;t.removeAttribute('readonly');t.select();t.setSelectionRange(0,v.length);try{ok=document.execCommand('copy')}catch(x){ok=false}t.setAttribute('readonly','');t.value=old}if(ok){b.textContent=DONE}else{b.textContent=FAIL;var c=document.getElementById('code');c.removeAttribute('aria-hidden');c.className='shown'}}
 document.getElementById('copy').addEventListener('click',function(){cp(document.getElementById('code').value,this)});
 document.querySelectorAll('.cp').forEach(function(b){b.addEventListener('click',function(){cp(b.getAttribute('data-id'),b)})});</script>
 </body></html>`;

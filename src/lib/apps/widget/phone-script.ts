@@ -51,7 +51,7 @@ export function phoneScript(i: PhoneScriptInput): string {
   const base = i.fixed ? `${i.origin}/__widget/` : `${i.origin}/w/${i.appKey}/`;
   const url0 = i.first ? `${base}${i.first}.json` : i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
   const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText };
-  const cfg = JSON.stringify({ base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, lim })
+  const cfg = JSON.stringify({ base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, first: i.first ?? '', lim })
     .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   // The comment line takes letters, digits, spaces and . _ - only (a line separator would end it).
   return `// dreamcontext widget: ${phoneScriptName(i.name).replace(/[^\p{L}\p{N} ._-]/gu, '')}
@@ -76,7 +76,9 @@ const PARAM = String((typeof args !== 'undefined' && args && args.widgetParamete
 // G1: the Parameter only picks a widget id; anything else makes no request and names no file.
 const BAD_PARAM = PARAM !== '' && !ID_RE.test(PARAM);
 const URL0 = PARAM && !BAD_PARAM ? CFG.base + PARAM + '.json' : CFG.url0;
-const cachePath = fm.joinPath(fm.documentsDirectory(), PARAM && !BAD_PARAM ? 'dc-widget-' + CFG.appKey + '-' + PARAM + '.json' : 'dc-widget-' + CFG.appKey + '.json');
+// The kept copy is per widget: an empty Parameter draws CFG.first when the page named one.
+const WID = PARAM && !BAD_PARAM ? PARAM : (CFG.first || '');
+const cachePath = fm.joinPath(fm.documentsDirectory(), WID ? 'dc-widget-' + CFG.appKey + '-' + WID + '.json' : 'dc-widget-' + CFG.appKey + '.json');
 
 function ago(ms) {
   const m = Math.max(0, Math.round(ms / 60000));

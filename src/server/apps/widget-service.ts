@@ -666,7 +666,7 @@ export async function handleWidgetRequest(s: State, req: IncomingMessage, res: S
     if (!setWidgetKey(s.deps.home(), t.hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 404, gonePage(pageLang(req))); return; }
     s.quickUsed = true;
     const first = firstOn(a, t.first);
-    const script = phoneScript({ origin: s.tunnel.url, fixed: false, key, every: firstEvery(a), name: a.name, appKey: t.hash, first });
+    const script = phoneScript({ origin: s.tunnel.url, fixed: false, key, every: firstEvery(a), name: copyName(a, first), appKey: t.hash, first });
     sendPage(res, 200, appInstallPage(a, script, req, first));
     return;
   }
@@ -679,7 +679,7 @@ function appInstallPage(a: AppWidgets, script: string, req: IncomingMessage, fir
   const on = a.widgets.filter((w) => w.state === 'on');
   return installPage({
     what: on.length === 1 ? on[0].decl.title : a.name,
-    scriptName: phoneScriptName(a.name),
+    scriptName: phoneScriptName(copyName(a, first)),
     script,
     params: on.map((w) => ({ id: w.decl.id, title: w.decl.title })),
     first,
@@ -687,9 +687,15 @@ function appInstallPage(a: AppWidgets, script: string, req: IncomingMessage, fir
   });
 }
 
-/** The widget the owner pressed, while its address answers (pick: not off); its copy draws it by default. */
+/** The widget the owner pressed, while it is on (the page names only on widgets); its copy draws it by default. */
 function firstOn(a: AppWidgets, id: string | undefined): string | undefined {
-  return id && pick(a, id) ? id : undefined;
+  return id && a.widgets.some((w) => w.decl.id === id && w.state === 'on') ? id : undefined;
+}
+
+/** A copy made for one widget carries its title, so saving it never turns another widget's copy into it. */
+function copyName(a: AppWidgets, first: string | undefined): string {
+  const w = first ? a.widgets.find((x) => x.decl.id === first) : undefined;
+  return w && w.decl.title !== a.name ? `${a.name} ${w.decl.title}` : a.name;
 }
 
 /** The refresh time a summary without one falls back to: the first on widget's. */
@@ -789,16 +795,17 @@ export async function widgetInstallPage(hash: string, ticket: string, req: Incom
   const host = address?.liveHost(hash) ?? null;
   if (!a || !host) { failed(s, ip); sendPage(res, 410, gonePage(pageLang(req)), true); return; }
   const key = newWidgetKey();
+  const first = firstOn(a, t!.first);
   let script: string;
   try {
-    script = phoneScript({ origin: `https://${host}`, fixed: true, key, every: firstEvery(a), name: a.name, appKey: hash, first: firstOn(a, t!.first) });
+    script = phoneScript({ origin: `https://${host}`, fixed: true, key, every: firstEvery(a), name: copyName(a, first), appKey: hash, first });
   } catch (e) {
     s.deps.log(`[widgets] the install page of ${hash} could not be built: ${(e as Error).message}`);
     sendPage(res, 410, gonePage(pageLang(req)), true);
     return;
   }
   if (!setWidgetKey(s.deps.home(), hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 410, gonePage(pageLang(req)), true); return; }
-  sendPage(res, 200, appInstallPage(a, script, req, firstOn(a, t!.first)), true);
+  sendPage(res, 200, appInstallPage(a, script, req, first), true);
 }
 
 // ─── The owner's side (routes) ──────────────────────────────────────────────
@@ -811,7 +818,7 @@ export function mintInstallLink(hash: string, first?: string): { url: string; ex
   const s = st;
   if (!s?.running) return { error: 'not_running' };
   const a = onApps(s).get(hash);
-  if (!a || (first !== undefined && !firstOn(a, first))) return { error: 'widget_off' };
+  if (!a || (first !== undefined && !pick(a, first))) return { error: 'widget_off' };
   const host = address?.liveHost(hash) ?? null;
   const tunnel = s.tunnel;
   if (!host && (!tunnel || s.addressState !== 'on')) return { error: 'address_not_ready' };
