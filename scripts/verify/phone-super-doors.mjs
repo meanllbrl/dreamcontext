@@ -6,11 +6,11 @@
  *   node scripts/verify/phone-super-doors.mjs [outDir]
  *
  * Shots per theme: 1 the chat (closed), 2 the sheet on the Agenda, 3 a row tapped (the circle's
- * menu), 4 the line as an About chip in the composer, 5 the sheet on the Stage, 6 a stage item
+ * menu), 4 the line as an About chip in the composer (long press, Write about it), 5 the sheet on the Stage, 6 a stage item
  * full screen.
  * CHECKS: no pills under the header; the Agenda button sits in the header row, 44 px, counting 2
  * waiting; the sheet opens on the Agenda; the status menu is drawn over the sheet and posts
- * { id, status }; the comment icon stages an About chip and the sheet goes; the Stage tab lists
+ * { id, status }; a long press's Write about it stages an About chip and the sheet goes; the Stage tab lists
  * the set, the page, the PDF and the Mac-only browser (not openable); the set opens full screen
  * with "1 of 5"; the close returns to the chat; no horizontal overflow; no console error.
  * Exit 0 iff every check passed.
@@ -70,6 +70,7 @@ const noOverflow = (page) => page.evaluate(() => document.documentElement.scroll
 try {
   for (const theme of THEMES) {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    const cdp = await page.context().newCDPSession(page);
     const errors = [];
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     page.on('pageerror', (e) => errors.push(String(e)));
@@ -123,8 +124,15 @@ try {
     const pad = await page.evaluate(() => window.__pad);
     check(theme, 'the circle posts { id, status }', pad.length >= 1 && typeof pad[0].id === 'string' && typeof pad[0].status === 'string', JSON.stringify(pad));
 
-    // 4 · the comment icon: an About chip in the composer, the sheet slides away
-    await page.locator('[data-testid="phone-super-sheet"] [data-testid="super-agenda-about"]').nth(1).click();
+    // 4 · a long press, Write about it: an About chip in the composer, the sheet slides away
+    // (the phone row has no comment icon since telefon-ajanda-duzen; phone-agenda-sheet.mjs drives the swipe).
+    const rowBox = await page.locator('[data-testid="phone-super-sheet"] .super-agenda-row .super-agenda-row-btn').nth(1).boundingBox();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: rowBox.x + rowBox.width / 2, y: rowBox.y + 16, id: 1 }] });
+    await sleep(650);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForSelector('[data-testid="phone-agenda-menu"]');
+    await sleep(200);
+    await page.click('[data-testid="phone-agenda-menu"] [data-testid="pg-msg-ask"]');
     await page.waitForSelector('[data-testid="phone-super-sheet"]', { state: 'detached' });
     await sleep(250);
     const chips = await page.evaluate(() => document.querySelectorAll('.chat-cmp .chat-cmp-hl-ref, .chat-cmp [data-kind="about"]').length);

@@ -25,7 +25,8 @@ import { VaultProvider, useApi } from '../../../../dashboard/src/context/VaultCo
 import { Composer } from '../../../../dashboard/src/components/sleepy/chat/Composer';
 import type { ComposerHost } from '../../../../dashboard/src/components/sleepy/chat/composerHost';
 import { PhoneNavHeader } from '../../../../dashboard/src/components/phone/glass/PhoneNavHeader';
-import { PhoneSuperDoorButton, PhoneSuperSheet, agendaWaiting, postPhonePadStatus, type SuperSheetTab } from '../../../../dashboard/src/components/phone/PhoneSuperDoors';
+import { PhoneSuperDoorButton, PhoneSuperSheet, agendaWaiting, postPhoneLater, postPhonePadStatus, type SuperSheetTab } from '../../../../dashboard/src/components/phone/PhoneSuperDoors';
+import type { SuperJobWire } from '../../../../dashboard/src/components/handsfree/macContract';
 import { openSuperDoor, publishSuperDoor, usePhonePaneEvent, useSuperDoor } from '../../../../dashboard/src/components/phone/PhoneChatInfo';
 import { remoteStageState } from '../../../../dashboard/src/components/sleepy/super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from '../../../../dashboard/src/components/sleepy/super/superHandover';
@@ -40,7 +41,7 @@ const DIGEST = readSuperDigest({
   key: 'k1',
   pad: [
     { id: 'n1', section: 'waiting', text: 'Phone: pick how agenda and stage open', at: now - 2 * H },
-    { id: 'n2', section: 'waiting', text: 'Install the 5 Dec local cut', at: now - 3 * H },
+    { id: 'n2', section: 'waiting', text: 'OpenRouter hesabına kredi yükle (1 $ kaldı, ses yakında durur) ve sonra telefondaki sesli yanıtı bir kez daha dene', at: now - 3 * H },
     { id: 'n3', section: 'now', text: 'Member insight wrap-up, proved with a real member', at: now - 4 * H, stage: 'almost' },
     { id: 'n4', section: 'now', text: 'Voice note: save, then send', at: now - 5 * H, stage: 'todo' },
     { id: 'n5', section: 'now', text: 'Ege: Migros window in the real Chrome', at: now - 1 * H, author: 'owner' },
@@ -49,6 +50,14 @@ const DIGEST = readSuperDigest({
   ],
   waiting: [], ownerBatches: [], names: {},
 })!;
+
+// A running job as the phone wire carries it: the server already dropped the brief's machine fields
+// (owner-brief.ts), so the title is his words (telefon-ajanda-duzen C4).
+const JOBS: SuperJobWire[] = [
+  { conversationId: '00000000-0000-4000-8000-0000000000j1', title: 'Composer ek çipleri yapımı', state: 'working', startedAt: now - 14 * 60_000, lastLine: 'Writing the chip styles' },
+];
+const jobsOpened: string[] = [];
+(window as unknown as { __jobs: string[] }).__jobs = jobsOpened;
 
 const sent: string[] = [];
 (window as unknown as { __sent: string[] }).__sent = sent;
@@ -139,6 +148,9 @@ function Harness() {
               vault="proj"
               onClose={() => setPage(null)}
               onPadStatus={(id, status) => postPhonePadStatus(api, id, status)}
+              onLater={(key, until) => postPhoneLater(api, key, until)}
+              jobs={JOBS}
+              onJob={(id) => { jobsOpened.push(id); setPage(null); }}
               onWriteAbout={writeAbout}
               onThread={() => true}
               threadRowKey={null}
