@@ -742,6 +742,12 @@ function riseFromComposer(scroller: HTMLElement | null, itemId: string): void {
  * day's first message, it stays). A follow's own scroll never wakes it.
  */
 const DAY_CHIP_REST_MS = 1000;
+/** Stuck = the chip sits at its sticky line (the scroller's top padding + its own `top`), read off
+ *  the chip itself: sibling spacing (flex gap + margins) is never part of the test. */
+function chipIsStuck(scroller: HTMLElement, chip: HTMLElement): boolean {
+  const line = (parseFloat(getComputedStyle(scroller).paddingTop) || 0) + (parseFloat(getComputedStyle(chip).top) || 0);
+  return chip.getBoundingClientRect().top - scroller.getBoundingClientRect().top <= line + 1;
+}
 const dayChipTimers = new WeakMap<HTMLElement, number>();
 function dayChipOnScroll(el: HTMLElement, byHim: boolean): void {
   const chip = el.querySelector<HTMLElement>('.pg-day-chip--current');
@@ -751,9 +757,7 @@ function dayChipOnScroll(el: HTMLElement, byHim: boolean): void {
   dayChipTimers.set(el, window.setTimeout(() => {
     const c = el.querySelector<HTMLElement>('.pg-day-chip--current');
     if (!c) return;
-    const prev = c.previousElementSibling;
-    const stuck = prev ? prev.getBoundingClientRect().bottom < c.getBoundingClientRect().top - 12 : el.scrollTop > 16;
-    if (stuck) c.dataset.rest = ''; else delete c.dataset.rest;
+    if (chipIsStuck(el, c)) c.dataset.rest = ''; else delete c.dataset.rest;
   }, byHim ? DAY_CHIP_REST_MS : 0));
 }
 
@@ -762,7 +766,9 @@ function blurTextField(target: Element): void {
   // The iOS haptic engine's own click (lib/haptics.ts: the armed label forwards the tap to its
   // hidden switch) is the SAME tap a second time. Counted as a tap elsewhere it put away the
   // keyboard the first one had just raised (the long-press menu's Reply, 2026-12-12 Simulator).
-  if (target.closest('[data-haptic-engine]')) return;
+  // Only that forwarded click, on the switch INSIDE the label, is skipped: the label overlays every
+  // armed control, so it is also the first tap's target, and that tap is a tap elsewhere.
+  if (target.matches('[data-haptic-engine] > input')) return;
   const held = document.activeElement;
   if (!(held instanceof HTMLElement) || !held.matches('.chat-cmp-input, .chat-find-input')) return;
   if (held.matches('.chat-find-input') && target.closest('.chat-find')) return;

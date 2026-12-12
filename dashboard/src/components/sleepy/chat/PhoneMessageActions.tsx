@@ -263,7 +263,7 @@ export function PhoneMessageMenu({ anchor, side, excerpt, lift, actions, rate, o
     closingRef.current = true;
     setClosing(true);
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    closeTimer.current = window.setTimeout(() => closeRef.current(), reduce ? 0 : MENU_CLOSE_MS);
+    closeTimer.current = window.setTimeout(() => closeRef.current(), reduce ? 0 : menuCloseMs());
   }, []);
   useEffect(() => () => window.clearTimeout(closeTimer.current), []);
   useEffect(() => {
@@ -288,8 +288,9 @@ export function PhoneMessageMenu({ anchor, side, excerpt, lift, actions, rate, o
   // ONE TAP OUTSIDE CLOSES IT (owner 2026-12-12: "kapatmak istiyorum, kapanmıyor, iki kere üç kere
   // tıklamam gerekiyor"). The scrim closed on `click`, and iOS makes no click of a tap on a plain
   // div that moved a hair or landed while the page was busy: the close now runs on the finger's
-  // release when the press began on the scrim, and the click that may still follow is swallowed so
-  // it never lands on the message behind.
+  // release when the press began on the scrim. The dim stays hit-testable while the menu folds
+  // (phoneChat.css), so the click that may still follow lands on it, ticks its haptic and is the
+  // same close, never a tap on the message, link or composer behind.
   const scrimDown = useRef(false);
   const onScrimDown = (e: ReactPointerEvent<HTMLElement>) => { if (e.isPrimary) scrimDown.current = true; };
   const onScrimUp = (e: ReactPointerEvent<HTMLElement>) => {
@@ -374,8 +375,14 @@ export function blockText(block: HTMLElement | null): string {
   return (block?.innerText ?? block?.textContent ?? '').trim();
 }
 
-/** How long the menu takes to fold away before it is dropped (phoneChat.css pg-msg-menu-out). */
+/** How long the menu takes to fold away before it is dropped: the `--pg-dur-pop-out` token
+ *  (tokens.css) the fold itself runs on; this number only stands in where no token can be read. */
 export const MENU_CLOSE_MS = 170;
+export function menuCloseMs(): number {
+  const raw = typeof document === 'undefined' ? '' : getComputedStyle(document.documentElement).getPropertyValue('--pg-dur-pop-out');
+  const ms = parseFloat(raw);
+  return Number.isFinite(ms) && ms >= 0 ? ms : MENU_CLOSE_MS;
+}
 
 /** The message's words for the menu's copy of it: the text, markdown marks out, a few lines. */
 export function messageExcerpt(text: string): string {

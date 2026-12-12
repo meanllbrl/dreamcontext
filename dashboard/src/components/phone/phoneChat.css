@@ -31,8 +31,8 @@ body[data-phone-glass] .pg-day-chip {
 /* Only the newest day's chip sticks: all chips share one parent, so several sticky ones would pile up. */
 body[data-phone-glass] .pg-day-chip--current { position: sticky; top: 6px; z-index: 2; }
 /* Stuck and at rest it fades away (ChatPane dayChipOnScroll): it never sits on a message's text. */
-body[data-phone-glass] .pg-day-chip--current span { transition: opacity 220ms ease-out; }
-body[data-phone-glass] .pg-day-chip--current[data-rest] span { opacity: 0; transition-duration: 360ms; }
+body[data-phone-glass] .pg-day-chip--current span { transition: opacity var(--pg-dur-base) var(--pg-ease); }
+body[data-phone-glass] .pg-day-chip--current[data-rest] span { opacity: 0; transition-duration: var(--pg-dur-slow); }
 body[data-phone-glass] .pg-day-chip span {
   padding: 4px 12px;
   border-radius: var(--radius-full);
@@ -430,7 +430,7 @@ body[data-phone-glass] [data-pg-msg][data-swiping] > .pg-swipe-reply { display: 
 /* The long press's menu: the sheet's own backdrop, darker, no live blur (the phone draws none, owner
    2026-12-07 "frame rate"), the message's words where the message was, the menu under them. */
 body[data-phone-glass] .pg-msg-menu-layer { position: fixed; inset: 0; top: var(--app-top, 0px); bottom: var(--app-bottom, 0px); z-index: 60; }
-body[data-phone-glass] .pg-msg-menu-scrim { -webkit-backdrop-filter: var(--pg-glass-filter); backdrop-filter: var(--pg-glass-filter); background: color-mix(in srgb, var(--color-ink) 68%, transparent); animation-duration: 220ms; }
+body[data-phone-glass] .pg-msg-menu-scrim { -webkit-backdrop-filter: var(--pg-glass-filter); backdrop-filter: var(--pg-glass-filter); background: color-mix(in srgb, var(--color-ink) 68%, transparent); animation-duration: var(--pg-dur-base); }
 body[data-phone-glass] .pg-msg-menu-stack {
   position: absolute;
   left: 12px;
@@ -441,18 +441,20 @@ body[data-phone-glass] .pg-msg-menu-stack {
   /* Opens from the message's side with the iOS menu's spring-like curve (owner 2026-12-12: "açılırken
      bir şey yok"); the 120 ms fade it had read as no motion at all on the phone. */
   transform-origin: top left;
-  animation: pg-msg-menu-in 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: pg-msg-menu-pop var(--pg-dur-pop-in) var(--pg-ease-pop-in);
 }
 body[data-phone-glass] .pg-msg-menu-stack[data-side='start'] { align-items: flex-start; }
 body[data-phone-glass] .pg-msg-menu-stack[data-side='end'] { align-items: flex-end; transform-origin: top right; }
 /* The close (PhoneMessageActions MENU_CLOSE_MS): the menu folds back, the dim lifts, taps fall through nothing. */
-body[data-phone-glass] .pg-msg-menu-layer[data-closing] { pointer-events: none; }
-body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-stack { animation: pg-msg-menu-out 170ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-scrim { animation: phone-sheet-scrim-out 170ms ease-in forwards; }
+/* Only the menu stops taking taps: the dim stays hit-testable so the closing tap's own click lands on
+   it (and its armed haptic ticks), never on the message, link or composer behind it. */
+body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-stack { pointer-events: none; }
+body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-stack { animation: pg-msg-menu-out var(--pg-dur-pop-out) var(--pg-ease-pop-out) forwards; }
+body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-scrim { animation: phone-sheet-scrim-out var(--pg-dur-pop-out) var(--pg-ease-pop-out) forwards; }
 @keyframes pg-msg-menu-out { to { opacity: 0; transform: scale(0.9); } }
 @keyframes phone-sheet-scrim-out { from { opacity: 1; } to { opacity: 0; } }
 /* A row answers the finger at once: it darkens under the press. */
-body[data-phone-glass] .pg-msg-row { -webkit-tap-highlight-color: transparent; transition: background-color 90ms ease-out; }
+body[data-phone-glass] .pg-msg-row { -webkit-tap-highlight-color: transparent; transition: background-color var(--pg-dur-fast) var(--pg-ease); }
 body[data-phone-glass] .pg-msg-row:active { background: color-mix(in srgb, var(--pg-ink) 10%, transparent); transition-duration: 0ms; }
 body[data-phone-glass] .pg-msg-menu-bubble {
   max-width: 100%;
@@ -478,7 +480,9 @@ body[data-phone-glass] .pg-msg-row-hint { margin-left: auto; color: var(--pg-ink
 body[data-phone-glass] .pg-msg-row[aria-haspopup] .pg-info-row-l { flex: 1 1 auto; text-align: left; }
 body[data-phone-glass] .pg-msg-row[aria-haspopup] .pg-msg-row-hint { margin-left: 0; }
 body[data-phone-glass] .pg-msg-row[data-danger='true'], body[data-phone-glass] .pg-msg-row[data-danger='true'] .pg-icon { color: var(--pg-danger); }
-@keyframes pg-msg-menu-in { from { opacity: 0; transform: scale(0.86); } 60% { opacity: 1; } }
+/* The widget menu keeps its quiet entrance; the message menu has its own pop. */
+@keyframes pg-msg-menu-in { from { opacity: 0; transform: scale(0.96); } }
+@keyframes pg-msg-menu-pop { from { opacity: 0; transform: scale(0.86); } 60% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { body[data-phone-glass] .pg-msg-menu-stack, body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-stack, body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-scrim { animation: none; } }
 body[data-phone-glass] .pg-shared-empty { margin: 24px 0; text-align: center; color: var(--pg-ink-muted); font-size: 14px; }
 body[data-phone-glass] .pg-shared-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }

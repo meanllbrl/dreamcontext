@@ -2529,8 +2529,8 @@ export function Composer({
   // ── The phone's recorder (owner 2026-12-05, the wide card; recGesture.ts) ──────────────
   // Press = record, and the card turns into the recorder at once. A tap keeps it recording hands
   // free (locked); a hold records while held, slide up locks, slide left cancels, and letting go
-  // PAUSES into the preview. Nothing is sent except by the arrow: Send ends the take, the Mac
-  // makes it text and it goes with its take ref. The pointer is captured, so a finger leaving the
+  // ENDS the take (owner 2026-12-12, item 11): an empty box sends it at once, a box holding text or
+  // an attachment gets it as a chip. Send in the hands-free recorder does the same. The pointer is captured, so a finger leaving the
   // disc never ends the take.
   const [glassRec, setGlassRecState] = useState<{ x: number; y: number; locked: boolean; at: number } | null>(null);
   const glassRecRef = useRef(glassRec);

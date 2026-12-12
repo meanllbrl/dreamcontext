@@ -460,6 +460,12 @@
   --pg-dur-base: 240ms;
   --pg-dur-slow: 320ms;
   --pg-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* A popover that opens from where the finger was and folds back (the long-press menu, the day chip):
+     the iOS menu's spring-like enter, a quick accelerating exit. PhoneMessageActions reads the exit. */
+  --pg-dur-pop-in: 280ms;
+  --pg-dur-pop-out: 170ms;
+  --pg-ease-pop-in: cubic-bezier(0.32, 0.72, 0, 1);
+  --pg-ease-pop-out: cubic-bezier(0.4, 0, 1, 1);
 }
 
 /* ─── Dark Mode — ClickUp doesn't ship a canonical dark, so we derive:

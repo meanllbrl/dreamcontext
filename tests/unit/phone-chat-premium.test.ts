@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { softFocus, isTouchOnly } from '../../dashboard/src/lib/softFocus.js';
 import { easeStep, FOLLOW_EASE } from '../../dashboard/src/components/sleepy/super/superScroll.js';
-import { pressedBlock, blockText, MENU_CLOSE_MS } from '../../dashboard/src/components/sleepy/chat/PhoneMessageActions.js';
+import { pressedBlock, blockText, MENU_CLOSE_MS, menuCloseMs } from '../../dashboard/src/components/sleepy/chat/PhoneMessageActions.js';
 import { KEYBOARD_CLOSE_MS } from '../../dashboard/src/hooks/useAppViewport.js';
 
 const g = globalThis as unknown as { window?: unknown; document?: unknown };
@@ -139,6 +139,11 @@ describe('pressedBlock: the long press picks the paragraph under the finger (ite
   });
 });
 
+/** The message menu's rules in phoneChat.css (the menu-layer, -scrim, -stack, -row and the day chip lines). */
+function menuBlock(css: string): string {
+  return css.split('\n').filter((l) => /pg-msg-menu|pg-msg-row \{|pg-day-chip--current/.test(l) && !/^@media/.test(l)).join('\n');
+}
+
 describe('the long-press menu (item 7)', () => {
   const src = readFileSync('dashboard/src/components/sleepy/chat/PhoneMessageActions.tsx', 'utf8');
   const css = readFileSync('dashboard/src/components/phone/phoneChat.css', 'utf8');
@@ -148,9 +153,32 @@ describe('the long-press menu (item 7)', () => {
   });
   it('it folds away before it is dropped, and opens from the message with a visible motion', () => {
     expect(MENU_CLOSE_MS).toBe(170);
-    expect(src).toMatch(/closeTimer\.current = window\.setTimeout\(\(\) => closeRef\.current\(\), reduce \? 0 : MENU_CLOSE_MS\);/);
-    expect(css).toMatch(/\.pg-msg-menu-layer\[data-closing\] \.pg-msg-menu-stack \{ animation: pg-msg-menu-out 170ms/);
-    expect(css).toMatch(/@keyframes pg-msg-menu-in \{ from \{ opacity: 0; transform: scale\(0\.86\); \}/);
+    expect(src).toMatch(/closeTimer\.current = window\.setTimeout\(\(\) => closeRef\.current\(\), reduce \? 0 : menuCloseMs\(\)\);/);
+    expect(css).toMatch(/\.pg-msg-menu-layer\[data-closing\] \.pg-msg-menu-stack \{ animation: pg-msg-menu-out var\(--pg-dur-pop-out\) var\(--pg-ease-pop-out\)/);
+    expect(css).toMatch(/animation: pg-msg-menu-pop var\(--pg-dur-pop-in\) var\(--pg-ease-pop-in\);/);
+    expect(css).toMatch(/@keyframes pg-msg-menu-pop \{ from \{ opacity: 0; transform: scale\(0\.86\); \}/);
+  });
+  it('its motion runs on the phone tokens, and the widget menu keeps its own entrance', () => {
+    const tokens = readFileSync('dashboard/src/styles/tokens.css', 'utf8');
+    expect(tokens).toMatch(/--pg-dur-pop-out: 170ms;/);
+    expect(css).toMatch(/@keyframes pg-msg-menu-in \{ from \{ opacity: 0; transform: scale\(0\.96\); \} \}/);
+    const added = menuBlock(css);
+    expect(added).not.toMatch(/cubic-bezier|\b[1-9]\d*ms\b/);
+  });
+  it('the close duration is read from the token, the constant only stands in', () => {
+    const g2 = globalThis as unknown as { document?: unknown; getComputedStyle?: unknown };
+    const keep = g2.getComputedStyle;
+    g2.document = { documentElement: {} };
+    g2.getComputedStyle = () => ({ getPropertyValue: () => ' 200ms' });
+    expect(menuCloseMs()).toBe(200);
+    g2.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    expect(menuCloseMs()).toBe(MENU_CLOSE_MS);
+    g2.getComputedStyle = keep;
+  });
+  it('while it folds, the dim still takes the closing tap\'s click (nothing behind it does)', () => {
+    expect(css).toMatch(/\.pg-msg-menu-layer\[data-closing\] \.pg-msg-menu-stack \{ pointer-events: none; \}/);
+    expect(css).not.toMatch(/\.pg-msg-menu-layer\[data-closing\] \{ pointer-events: none; \}/);
+    expect(src).toMatch(/onClick=\{close\}/);
   });
   it('a row darkens under the finger, and the scrim\'s tap ticks', () => {
     expect(css).toMatch(/\.pg-msg-row:active \{ background:/);
@@ -160,6 +188,11 @@ describe('the long-press menu (item 7)', () => {
 
 describe('the day chip and the haptics (items 6 and 9)', () => {
   const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+  it('stuck is read off the chip at its sticky line, never off a sibling (gap, margins, absolute layers)', () => {
+    expect(pane).toMatch(/if \(chipIsStuck\(el, c\)\) c\.dataset\.rest = ''; else delete c\.dataset\.rest;/);
+    expect(pane).toMatch(/return chip\.getBoundingClientRect\(\)\.top - scroller\.getBoundingClientRect\(\)\.top <= line \+ 1;/);
+    expect(pane).not.toMatch(/previousElementSibling\.getBoundingClientRect|prev\.getBoundingClientRect\(\)\.bottom/);
+  });
   it('the stuck day chip rests while the list rests, and only his scroll wakes it', () => {
     expect(pane).toMatch(/dayChipOnScroll\(el, draggingRef\.current \|\| performance\.now\(\) - lastActivityAtRef\.current < 1500\);/);
     expect(readFileSync('dashboard/src/components/phone/phoneChat.css', 'utf8')).toMatch(/\.pg-day-chip--current\[data-rest\] span \{ opacity: 0;/);
@@ -173,7 +206,9 @@ describe('the day chip and the haptics (items 6 and 9)', () => {
 describe('the Simulator round (wave 3)', () => {
   const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
   it('the haptic engine\'s own second click never blurs the field the first tap focused (Reply)', () => {
-    expect(pane).toMatch(/function blurTextField\(target: Element\): void \{[\s\S]{0,400}if \(target\.closest\('\[data-haptic-engine\]'\)\) return;/);
+    expect(pane).toMatch(/function blurTextField\(target: Element\): void \{[\s\S]{0,700}if \(target\.matches\('\[data-haptic-engine\] > input'\)\) return;/);
+    // The armed label itself is the first tap's target on every armed control: never skipped.
+    expect(pane).not.toMatch(/if \(target\.closest\('\[data-haptic-engine\]'\)\) return;/);
   });
   it('a view that follows the answer counts as at the end, so the down arrow does not blink mid-glide', () => {
     expect(pane).toMatch(/setAtBottom\(stickRef\.current \|\| isAtBottom\(el\)\)/);
