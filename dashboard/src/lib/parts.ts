@@ -160,4 +160,11 @@ export function Part<N extends PartName>({ of, render, fallback = null, defer }:
 }
 
 /** Tests only. */
-export function resetPartsForTests(): void { loaded.clear(); loading.clear(); listeners.clear(); }
+export function resetPartsForTests(): void { loaded.clear(); loading.clear(); listeners.clear(); for (const k of Object.keys(swapped) as PartName[]) { (LOADERS as Record<PartName, unknown>)[k] = swapped[k]; delete swapped[k]; } }
+
+const swapped: Partial<Record<PartName, unknown>> = {};
+/** Tests only: a part's loader stands in for its dynamic import (undone by resetPartsForTests). */
+export function setPartLoaderForTests<N extends PartName>(name: N, load: () => Promise<PartModules[N]>): void {
+  if (!(name in swapped)) swapped[name] = LOADERS[name];
+  (LOADERS as Record<PartName, unknown>)[name] = load;
+}

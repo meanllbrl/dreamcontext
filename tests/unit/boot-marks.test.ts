@@ -27,15 +27,19 @@ describe('boot marks', () => {
   });
 
   it('the boot sets its marks (dispatch, boot, draw, kept, first commit)', () => {
-    const main = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'main.tsx'), 'utf8');
-    for (const m of ['dc:dispatch', 'dc:boot', 'dc:draw', 'dc:kept', 'dc:render']) expect(main, m).toContain(`markBoot('${m}')`);
+    const src = (...p: string[]) => readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', ...p), 'utf8');
+    // The dispatcher marks its own eval; each entry marks its start; the shared boot the rest.
+    expect(src('main.tsx')).toContain("markBoot('dc:dispatch')");
+    for (const e of ['phone.tsx', 'desk.tsx']) expect(src('entries', e), e).toContain("markBoot('dc:boot')");
+    for (const m of ['dc:draw', 'dc:kept', 'dc:render']) expect(src('boot.tsx'), m).toContain(`markBoot('${m}')`);
   });
 });
 
 describe('the first render does not wait for the phone keep (root 2)', () => {
-  it('main.tsx starts the read and draws in the same turn, never draw inside its then', () => {
-    const main = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'main.tsx'), 'utf8');
+  it('boot.tsx starts the read before the first render, never draw inside its then', () => {
+    const main = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'boot.tsx'), 'utf8');
     expect(main).not.toMatch(/hydratePhoneKeep\(\)\.then\([^;]*draw/);
-    expect(main).toMatch(/hydratePhoneKeep\(\)[\s\S]{0,120}\n\s*draw\(\);/);
+    // Only a part the first screen needs (entries/phone.tsx) may sit between the read and the draw.
+    expect(main).toMatch(/hydratePhoneKeep\(\)[^\n]*\n\s*if \(before\) await before\(\);\n\s*draw\(\);/);
   });
 });

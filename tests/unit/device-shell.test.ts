@@ -270,7 +270,7 @@ describe('the tunnel\'s projects and refusals', () => {
   });
 
   it('the launcher and the window list projects through useShellProjects', () => {
-    expect(read('dashboard/src/pages/LauncherRoot.tsx')).toMatch(/useShellProjects\(newShell\)/);
+    expect(read('dashboard/src/components/layout/LauncherRoot.tsx')).toMatch(/useShellProjects\(newShell\)/);
     expect(read('dashboard/src/components/layout/WindowChrome.tsx')).toMatch(/useShellProjects\(newShell\)/);
   });
 
