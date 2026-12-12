@@ -71,6 +71,15 @@ describe('parts registry', () => {
     expect(calls).toBe(1);
   });
 
+  it('a deferred part that failed tries again when the page is visible, reload once included, and leaving the app does not use the wait up', () => {
+    const src = read('lib/parts.ts');
+    const retry = src.slice(src.indexOf('const attempt = (tapped: boolean)'), src.indexOf('if (defer) cancelWait'));
+    expect(retry).not.toMatch(/once:\s*true/);
+    expect(retry).toMatch(/visibilityState !== 'visible'\) return;/);
+    expect(retry).toMatch(/off\(\);\s*attempt\(true\);/);
+    expect(src).toMatch(/afterFirstPaint\(\(\) => attempt\(false\)\)/);
+  });
+
   it('a failed untapped load rejects, and the next call tries again', async () => {
     let calls = 0;
     const mod = {} as PartModules['insight'];

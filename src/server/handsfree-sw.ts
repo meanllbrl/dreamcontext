@@ -277,9 +277,10 @@ async function keepShell(res, url) {
   const list = phoneList(body);
   if (list === null) return;
   const cache = await caches.open(SHELL);
-  // A build before the split (no list): kept as before.
-  if (list === undefined) { await write(cache); return; }
   const kept = await keptList(cache);
+  // A build before the split (no list): kept as before. Never over a whole build with a list:
+  // a list-less page (a build half written, say) would replace it with files the phone lacks.
+  if (list === undefined) { if (!kept) await write(cache); return; }
   // The same build: refresh its HTML and landing only (no fetch, no purge).
   if (kept && kept.entry === list.entry) { await write(cache); return; }
   await switchTo(list, write);
@@ -290,6 +291,8 @@ async function keepShell(res, url) {
 // the chat first) is in the asset cache: until then the previous complete shell stays, so opening
 // it and any part never needs the Mac. One run per build; only the newest-started build switches.
 const switching = new Map();
+// The file list of each build being kept right now (the trim leaves them alone).
+const switchingFiles = new Map();
 let switchGen = 0;
 async function keptList(cache) {
   try {
@@ -339,6 +342,11 @@ function switchTo(list, write) {
     };
     await Promise.all(Array.from({ length: KEEP_AT_ONCE }, worker));
     if (!whole) return false;
+    // Still whole right before the switch: a file kept early must not have left the cache since.
+    for (const f of list.files) {
+      const url = new URL(f, self.location.origin).href;
+      if (cachesAsset('GET', url, self.location.origin) && !(await assets.match(url))) return false;
+    }
     if (gen !== switchGen) return false;
     const shell = await caches.open(SHELL);
     const cur = await keptList(shell);
@@ -353,11 +361,14 @@ function switchTo(list, write) {
     return true;
   })().catch(() => false).finally(() => { switching.delete(list.entry); });
   switching.set(list.entry, run);
+  switchingFiles.set(list.entry, list.files);
+  run.finally(() => { switchingFiles.delete(list.entry); });
   return run;
 }
-// Names in the two kept lists: today's trim never drops them.
+// Names in the two kept lists and in a build being kept: today's trim never drops them.
 async function keptNames() {
   const out = new Set();
+  for (const files of switchingFiles.values()) for (const f of files) out.add(new URL(f, self.location.origin).href);
   try {
     const shell = await caches.open(SHELL);
     for (const l of [await keptList(shell), await readPrev(shell)]) if (l) for (const f of l.files) out.add(new URL(f, self.location.origin).href);

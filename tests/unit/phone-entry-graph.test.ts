@@ -6,16 +6,18 @@
  */
 import { describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { isC4 } from '../../scripts/verify/phone-bundle.mjs';
 
 const DASH = join(__dirname, '../../dashboard');
 const ENTRY = 'src/entries/phone.tsx';
 
-/** Source bytes of the closure measured on 12 Dec (W6 census: JS 5382 KB, CSS 239 KB) + 10%.
+/** Source bytes of the closure measured on 12 Dec (W6 census: JS 5382 KB, CSS 239 KB, + 37 KB of
+ *  phoneChat.css after the end review: its shared menu rules are used on the first screen) + 10%.
  *  Lower it when the closure shrinks; raising it needs a reason in the task. */
 const JS_CEILING = 5920 * 1024;
-const CSS_CEILING = 263 * 1024;
+const CSS_CEILING = 304 * 1024;
 
 interface Input { bytes: number; imports: Array<{ path: string; kind: string; external?: boolean }> }
 
@@ -48,6 +50,17 @@ async function graph(): Promise<{ parent: Map<string, string | null>; inputs: Re
   return { parent, inputs };
 }
 
+/** Every stylesheet of the dashboard's source. */
+function inputsCss(dir = join(DASH, 'src')): string[] {
+  const out: string[] = [];
+  for (const n of readdirSync(dir)) {
+    const p = join(dir, n);
+    if (statSync(p).isDirectory()) out.push(...inputsCss(p));
+    else if (p.endsWith('.css')) out.push(p);
+  }
+  return out;
+}
+
 describe('the phone entry graph', () => {
   it('reaches no forbidden module, and stays under its ratchet', async () => {
     const { parent, inputs } = await graph();
@@ -66,6 +79,27 @@ describe('the phone entry graph', () => {
     // The closure is real: the home and the boot are in it.
     expect([...parent.keys()].some((k) => k.endsWith('components/phone/PhoneHome.tsx'))).toBe(true);
     expect([...parent.keys()].some((k) => k.endsWith('src/boot.tsx'))).toBe(true);
+
+    // Every phone glass class the first screen's code names is styled by the first screen's CSS:
+    // a rule left in a part's CSS draws that screen bare until the part arrives.
+    // The first screen's CSS: the closure's own plus the base CSS the dispatcher (main.tsx) imports.
+    const rulesOf = (text: string, into: Set<string>) => { for (const m of text.matchAll(/\.(pg-[a-z0-9-]+)/g)) into.add(m[1]); };
+    const used = new Set<string>(); const first = new Set<string>(); const anywhere = new Set<string>();
+    const main = readFileSync(join(DASH, 'src/main.tsx'), 'utf8');
+    for (const m of main.matchAll(/^import '(\.\/[^']+\.css)';/gm)) rulesOf(readFileSync(join(DASH, 'src', m[1]), 'utf8'), first);
+    for (const k of parent.keys()) {
+      if (k.includes('node_modules')) continue;
+      const text = readFileSync(resolve(DASH, k), 'utf8');
+      if (k.endsWith('.css')) rulesOf(text, first);
+      else for (const s of text.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)) {
+        for (const m of (s[1] ?? s[2] ?? '').matchAll(/(?:^|\s)(pg-[a-z0-9-]+)(?=\s|$)/g)) used.add(m[1]);
+      }
+    }
+    for (const f of inputsCss()) rulesOf(readFileSync(f, 'utf8'), anywhere);
+    // A class with a rule somewhere, but not on the first screen (a hook-only class has none).
+    const bare = [...used].filter((c) => anywhere.has(c) && !first.has(c)).sort();
+    expect(first.size, 'the base CSS was read').toBeGreaterThan(50);
+    expect(bare.join(' '), 'pg- classes whose rule is in a part, not on the first screen').toBe('');
   }, 60_000);
 
   it('knows the forbidden list (a path check, not a guess)', () => {

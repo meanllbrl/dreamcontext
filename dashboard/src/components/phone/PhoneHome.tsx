@@ -19,6 +19,10 @@ import { PhoneApps } from './PhoneApps';
 import { PhoneWidgets } from './PhoneWidgets';
 import { PhoneWidgetGallery } from './PhoneWidgetGallery';
 import { parseDeepLink, type PhoneDeepLink } from '../../lib/phoneDeepLink';
+// The phone's shared glass rules (menus, info lists, their motion): components on the first
+// screen and in every part use them, so they land with the first screen, where PhoneSuperDoors
+// used to bring them in before the split.
+import './phoneChat.css';
 import { requestPhoneAgenda } from './phoneAgendaRequest';
 import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';

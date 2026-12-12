@@ -120,19 +120,30 @@ export function usePart<N extends PartName>(name: N, opts: { defer?: boolean } =
     take();
     let cancelWait: (() => void) | null = null;
     const offRetry: Array<() => void> = [];
-    const attempt = () => {
+    const attempt = (tapped: boolean) => {
       if (!live || partNow(name)) return;
-      loadPart(name, { tapped: !defer }).catch(() => {
-        // A deferred part the user did not tap: nothing, and again on the next visible/online.
-        if (!live || !defer) return;
-        const again = () => { if (document.visibilityState === 'visible') attempt(); };
-        document.addEventListener('visibilitychange', again, { once: true });
-        window.addEventListener('online', attempt, { once: true });
-        offRetry.push(() => { document.removeEventListener('visibilitychange', again); window.removeEventListener('online', attempt); });
+      loadPart(name, { tapped }).catch(() => {
+        // A deferred part the user did not tap: nothing now. The next time the page is visible
+        // (or back online) it tries again as a tapped part does, reload once included: WebKit
+        // keeps a failed module import failed for the page, so only a reload can bring it back.
+        // The wait outlives a `hidden` event: leaving the app must not use it up.
+        if (!live || tapped) return;
+        const off = () => {
+          document.removeEventListener('visibilitychange', go);
+          window.removeEventListener('online', go);
+        };
+        const go = () => {
+          if (document.visibilityState !== 'visible') return;
+          off();
+          attempt(true);
+        };
+        document.addEventListener('visibilitychange', go);
+        window.addEventListener('online', go);
+        offRetry.push(off);
       });
     };
-    if (defer) cancelWait = afterFirstPaint(attempt);
-    else attempt();
+    if (defer) cancelWait = afterFirstPaint(() => attempt(false));
+    else attempt(true);
     return () => {
       live = false;
       set.delete(take);

@@ -162,6 +162,43 @@ describe('a whole build, and only a whole build (C5)', () => {
     expect(prev.entry).toBe(a.entry);
   });
 
+  it('a file that left the cache while the build was kept stops the switch; the next keep completes it', async () => {
+    const a = build('a');
+    const b = build('b');
+    let cur = a;
+    let evict = true;
+    let w: W;
+    const base = mac(() => cur);
+    w = loadWorker(async (path) => {
+      // The chat part's file arrives last: by then a trim has dropped B's boot entry.
+      if (evict && path === '/assets/chat-b00000000.js') {
+        await new Promise((r) => setTimeout(r, 20));
+        w.store.get(ASSET_CACHE)?.delete(`${O}/assets/index-b00000000.js`);
+      }
+      return base(path);
+    });
+    await open(w, '/?vault=a');
+    expect(await keptEntry(w)).toBe(a.entry);
+    cur = b;
+    await keep(w);
+    expect(await keptEntry(w)).toBe(a.entry);
+    evict = false;
+    await keep(w);
+    expect(await keptEntry(w)).toBe(b.entry);
+  });
+
+  it('a page with no list never replaces a whole kept build', async () => {
+    const a = build('a');
+    let page = html(a);
+    const base = mac(() => a);
+    const w = loadWorker((path) => (path.startsWith('/?vault=') ? answer(page, path) : base(path)));
+    await open(w, '/?vault=a');
+    expect(await keptEntry(w)).toBe(a.entry);
+    page = '<!doctype html><html><head><script type="module" src="/assets/index-half0000000.js"></script></head></html>';
+    await keep(w);
+    expect(await keptEntry(w)).toBe(a.entry);
+  });
+
   it('at a switch the build that falls out of both lists is purged, and only it', async () => {
     const shared = ['/assets/font-s0000000.woff2'];
     const [a, b, c] = [build('a', shared), build('b', shared), build('c', shared)];
