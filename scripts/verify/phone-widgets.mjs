@@ -298,6 +298,23 @@ try {
   await until(async () => (await page.locator('[data-testid="threads-window"]:visible').count()) === 0, 6000);
   if ((await page.locator('[data-testid="pg-tab-widgets"]').getAttribute('aria-selected').catch(() => null)) !== 'true') await page.locator('[data-testid="pg-tab-widgets"]').click().catch(() => {});
   report.check('TW-AC7: back on the board, the Super\'s badge dropped by one', await until(async () => (await badge(refOf('_super', older))) === '1' || (await badge(refOf('_super', newest))) === '1', 15000), JSON.stringify([await badge(refOf('_super', older)), await badge(refOf('_super', newest))]));
+  await shot(page, 'threads-badge-dropped-390-dark');
+  // TW-AC7: a tap with no post (an empty circle; "+N" and the small size share threadsTapTarget's
+  // no-ref path) opens Threads with Unreads on; a later tab-bar press opens it as before (Unreads off).
+  const unreadBell = page.locator('[data-testid="threads-window"] [data-testid="threads-filter-unread"]:visible').first();
+  const closeThreads = async () => {
+    await page.locator('[data-testid="threads-window"] [data-testid="pg-nav-back"]:visible').first().click().catch(() => {});
+    await until(async () => (await page.locator('[data-testid="threads-window"]:visible').count()) === 0, 6000);
+    if ((await page.locator('[data-testid="pg-tab-widgets"]').getAttribute('aria-selected').catch(() => null)) !== 'true') await page.locator('[data-testid="pg-tab-widgets"]').click().catch(() => {});
+  };
+  await page.locator(`${TH_CELL} .pg-th-empty`).first().click();
+  report.check('TW-AC7: an empty circle opens Threads with Unreads on', await until(async () => (await unreadBell.getAttribute('aria-pressed').catch(() => null)) === 'true', 10000), String(await unreadBell.getAttribute('aria-pressed').catch(() => null)));
+  await shot(page, 'threads-widget-unread-390-dark');
+  await closeThreads();
+  await page.locator('[data-testid="pg-tab-threads"]').click();
+  report.check('TW-AC7: a later tab-bar press opens Threads as before, Unreads off', await until(async () => (await unreadBell.getAttribute('aria-pressed').catch(() => null)) === 'false', 10000), String(await unreadBell.getAttribute('aria-pressed').catch(() => null)));
+  await shot(page, 'threads-tab-plain-390-dark');
+  await closeThreads();
   // From here the board is the owner's kind of board (stubbed); wait out the read's 5 s staleTime.
   realBoard = false;
   await page.waitForTimeout(5300);
@@ -614,6 +631,9 @@ try {
   await shot(page, 'widgets-asleep-390-dark');
   await page.locator('.pg-wd-cell[data-scope="threads"]').scrollIntoViewIfNeeded().catch(() => {});
   await shot(page, 'threads-asleep-390-dark');
+  await setTheme(page, 'light');
+  await shot(page, 'threads-asleep-390-light');
+  await setTheme(page, 'dark');
   await page.unroute(PHONE_LINK);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await until(async () => !/Mac asleep/.test(await boardText()), 10000);
