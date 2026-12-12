@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { GitHubMark } from './GitHubLogin';
+import { BrandLogo } from '../brand/BrandLogo';
 import { GitHubReconnect } from './GitHubReconnect';
 import {
   useBrainStatus,
@@ -266,7 +266,7 @@ export function BrainSyncControl({ onOpenSettings, onOpenGitHub }: BrainSyncCont
         <div className={`brain-sync-panel brain-sync-panel--${failure.kind === 'network' ? 'info' : 'error'}`}>
           <p className="brain-sync-panel-title">{failure.message}</p>
           {(failure.kind === 'auth' || failure.kind === 'no-token') && (
-            <span className="brain-sync-panel-mark" aria-hidden="true"><GitHubMark size={13} /></span>
+            <span className="brain-sync-panel-mark" aria-hidden="true"><BrandLogo name="github" size={13} /></span>
           )}
           {recovery && (
             <button className="brain-sync-panel-btn" onClick={recovery.onClick}>{recovery.label}</button>
@@ -317,7 +317,7 @@ export function BrainSyncControl({ onOpenSettings, onOpenGitHub }: BrainSyncCont
           title={t('brain.sidebar.syncNowTip')}
         >
           <span className={`sidebar-icon${runSync.isPending ? ' sidebar-icon--spin' : ''}`}>
-            {runSync.isPending ? <RefreshIcon size={14} /> : <GitHubMark size={14} />}
+            {runSync.isPending ? <RefreshIcon size={14} /> : <BrandLogo name="github" size={14} />}
           </span>
           <span
             className={`sidebar-label${labelKind ? ` sidebar-label--sync-${labelKind}` : ''}`}

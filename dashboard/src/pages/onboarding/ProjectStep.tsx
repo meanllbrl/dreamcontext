@@ -10,7 +10,7 @@ import {
 } from '../../hooks/useLauncher';
 import { nativeDropWindow, onNativeDrop, openFolderPicker, pickerError } from '../../lib/desktop';
 import type { ReadinessReport } from '../../lib/onboardingTypes';
-import { GitHubMark } from '../../components/brain/GitHubLogin';
+import { BrandLogo } from '../../components/brand/BrandLogo';
 import { CloneFlow, type BareFolder } from './CloneFlow';
 import { homeShort } from './handoffPlan';
 
@@ -260,7 +260,7 @@ export function ProjectStep({ report: _report, onBusyChange, onLand }: Props) {
         </div>
         <div className="ob-row">
           <button type="button" className="ob-row-head" onClick={() => { setError(null); setCloning(true); }} data-testid="ob-clone">
-            <span className="ob-row-icon" aria-hidden="true"><GitHubMark size={14} /></span>
+            <span className="ob-row-icon" aria-hidden="true"><BrandLogo name="github" size={14} /></span>
             <span className="ob-row-text">
               <span className="ob-row-title">{t('onboarding.open.cloneTitle')}</span>
               <span className="ob-row-body">{t('onboarding.open.cloneBody')}</span>
