@@ -83,7 +83,8 @@ describe('the keyboard counts as up even when iOS shrinks innerHeight with it', 
   });
   it('the flag and the box read the same function (they once disagreed)', () => {
     const vp = read('dashboard/src/hooks/useAppViewport.ts');
-    expect(vp).toContain('keyboardBase: readKeyboard(window).base');
+    expect(vp).toContain('const kb = readKeyboard(window);');
+    expect(vp).toContain('keyboardBase: kb.base,');
     const kb = read('dashboard/src/hooks/useKeyboardUp.ts');
     expect(kb).toContain('setUp(readKeyboard(window).up)');
   });
@@ -179,10 +180,15 @@ describe('the mic works beside anything in the box (owner 2026-12-08)', () => {
     expect(boxHoldsSomething('   ', [], null)).toBe(false);
     expect(boxHoldsSomething('', chip('page'), null)).toBe(false);
   });
-  it('the composer dictates into a box that holds anything, before the one auto-send', () => {
+  it('a box that holds anything gets a voice chip (send mode) or the words (paste mode), before the one auto-send', () => {
     const c = read('dashboard/src/components/sleepy/chat/Composer.tsx');
     const body = c.slice(c.indexOf('const onTranscript'), c.indexOf('const startTake'));
-    expect(body).toContain("if (takeModeRef.current === 'paste' || holds) {");
+    expect(body).toContain('const holds = boxHoldsSomething(typed, scratch.attachments, liveRef.current.quote);');
+    // Send mode (owner 2026-12-12): the take joins the message as a chip, never typed into the box.
+    const chipBranch = body.slice(body.indexOf("if (takeModeRef.current !== 'paste' && holds) {"), body.indexOf("if (takeModeRef.current === 'paste') {"));
+    expect(chipBranch).toContain("kind: 'voice'");
+    expect(chipBranch).toContain('return;');
+    expect(chipBranch).not.toContain('setDraft');
     expect(body.indexOf('boxHoldsSomething(')).toBeLessThan(body.indexOf('setVoiceSubmitTick'));
     expect(body.match(/setVoiceSubmitTick/g)).toHaveLength(1);
     // A take beside chips alone still names its take, so its bubble plays his voice (edge review r1).
@@ -190,7 +196,12 @@ describe('the mic works beside anything in the box (owner 2026-12-08)', () => {
   });
   it('the send-first gate asks the same question (one predicate), and the recorder says "add" then', () => {
     const c = read('dashboard/src/components/sleepy/chat/Composer.tsx');
-    expect(c).toContain('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) return;');
+    const gate = c.indexOf('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) {');
+    expect(gate).toBeGreaterThan(-1);
+    // The dock's page alone makes no chip (a chip would sit unsent): it goes through the box, and sends.
+    const page = c.indexOf("if (scratch.attachments.some((a) => a.kind === 'page')) return;");
+    expect(page).toBeGreaterThan(gate);
+    expect(page).toBeLessThan(c.indexOf('activeVoiceIdRef.current = next;'));
     expect(c).toContain("const takeDictates = takeModeState === 'paste' || boxHoldsSomething(draft, attachments, quote);");
     expect(c).toContain("t(takeDictates ? 'voice.rec.paste' : 'voice.rec.send')");
     expect(c).toContain("sendLabel={takeDictates ? t('phone.rec.addToMessage') : undefined}");
