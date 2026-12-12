@@ -9,7 +9,7 @@ import { BrandMark } from '../brand/BrandMark';
 import { openAppOnPhone } from '../apps/AppCard';
 import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/WidgetFace';
 import { menuTop } from '../sleepy/chat/PhoneMessageActions';
-import { takeRefreshLink, type InsightDeepLink } from '../../lib/phoneDeepLink';
+import { deepLinkStep, takeRefreshLink, type InsightDeepLink } from '../../lib/phoneDeepLink';
 import { PgIcon } from './glass/icons';
 import type { RefreshState } from './InsightRefreshButton';
 import { LabFace, LabFoot, type LabFaceItem, type LabItemView } from './PhoneInsightFace';
@@ -371,23 +371,33 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
   const [note, setNote] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const closeMenu = () => { held.current = false; setMenu(null); setErr(null); setConfirm(false); };
-  // The open insight sheet (D5): by board key, so its headline follows the board's re-read.
-  const [sheet, setSheet] = useState<{ key: string; auto: boolean } | null>(null);
+  // The open insight sheet (D5): by board key, so its headline follows the board's re-read; `n`
+  // remounts it, so a `/yenile` link on an already open sheet still starts its refresh.
+  const [sheet, setSheet] = useState<{ key: string; auto: boolean; n: number } | null>(null);
   // A refresh that wrote, checked or lost the cache: the board re-reads now (the change hub does
   // too; this one is for the phone that pressed).
   const onSettled = (s: Exclude<RefreshState, 'idle' | 'running'>) => {
     if (s === 'ok' || s === 'unchanged' || s === 'gone') void q.refetch();
   };
 
-  // A Home Screen link: only a key that is an insight on THIS board opens, once; `/yenile`
-  // starts one refresh per insight per minute (D12, D13).
+  // A Home Screen link: only a key that is an insight on THIS board opens; `/yenile` starts one
+  // refresh per insight per minute, and only once the Mac's own board confirmed the key (D12, D13).
+  const read: 'saved' | 'live' | 'failed' = !q.isFetchedAfterMount ? 'saved' : q.isError ? 'failed' : 'live';
+  const linkOpened = useRef<string | null>(null);
   useEffect(() => {
-    if (!deepLink || !board) return;
-    const hit = board.items.find((i) => i.key === deepLink.key && i.id === 'insight' && insightOf(i));
-    if (hit) setSheet({ key: hit.key, auto: deepLink.refresh && takeRefreshLink(hit.key, Date.now()) });
-    onDeepLinkDone?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once per link, when the board is here
-  }, [deepLink, board]);
+    if (!deepLink) return;
+    const keys = board ? new Set(board.items.filter((i) => i.id === 'insight' && insightOf(i)).map((i) => i.key)) : null;
+    const step = deepLinkStep(deepLink, keys, read);
+    if (step.open) {
+      const auto = step.refresh && takeRefreshLink(step.open, Date.now());
+      if (linkOpened.current !== step.open || auto) setSheet({ key: step.open, auto, n: Date.now() });
+      linkOpened.current = step.open;
+    } else if (step.done && linkOpened.current) {
+      setSheet((s) => (s && s.key === linkOpened.current ? null : s));
+    }
+    if (step.done) { linkOpened.current = null; onDeepLinkDone?.(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link and board read
+  }, [deepLink, board, read]);
 
   // ── hold, lift, drag
   const press = useRef<{ key: string; x: number; y: number; id: number; el: HTMLElement; timer: number } | null>(null);
@@ -502,7 +512,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
   const tap = (it: BoardItemView) => {
     if (held.current || Date.now() < swallowUntil.current) { held.current = false; return; }
     if (it.lab) {
-      if (insightOf(it)) setSheet({ key: it.key, auto: false });
+      if (insightOf(it)) setSheet({ key: it.key, auto: false, n: Date.now() });
       return;
     }
     if (asleep) { onWake(); return; }
@@ -628,7 +638,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
       )}
       {sheetItem && sheetLab?.headline ? (
         <PhoneInsightSheet
-          key={sheetItem.key}
+          key={`${sheetItem.key}:${sheet?.n ?? 0}`}
           vault={sheetItem.vault}
           slug={sheetLab.slug}
           headline={sheetLab.headline}

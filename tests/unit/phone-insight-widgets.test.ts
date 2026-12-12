@@ -169,6 +169,9 @@ describe('the ↻ (IW-AC11)', () => {
     expect(post).toHaveBeenCalledWith({ slug: 'wau', force: 'user' });
     expect(await R.runInsightRefresh('Tilki', 'wau', async () => { throw new RequestError('x', 404, 'not_found'); })).toBe('gone');
     expect(await R.runInsightRefresh('Tilki', 'wau', async () => { throw new TypeError('Failed to fetch'); })).toBe('unreachable');
+    // An answer of the Mac's is never "can't reach the Mac"; a gateway that could not reach it is.
+    for (const st of [400, 401, 500]) expect(await R.runInsightRefresh('Tilki', 'wau', async () => { throw new RequestError('x', st, 'e'); }), String(st)).toBe('failed');
+    for (const st of [0, 502, 504, 524, 530]) expect(await R.runInsightRefresh('Tilki', 'wau', async () => { throw new RequestError('x', st, 'e'); }), String(st)).toBe('unreachable');
     vi.useFakeTimers();
     const slow = R.runInsightRefresh('Tilki', 'wau', () => new Promise(() => undefined));
     await vi.advanceTimersByTimeAsync(R.REFRESH_WAIT_MS);
@@ -223,6 +226,19 @@ describe('the tap sheet (IW-AC9)', () => {
     expect(SH.meaningParagraph('# Title\n\nPlain first paragraph.')).toBe('Plain first paragraph.');
     expect(SH.meaningParagraph(null)).toBe('');
   });
+  it('the freshness line names every state; the green dot only on fresh, working data', () => {
+    const t = (k: string) => k;
+    const muted = { text: 'Tilki', tone: 'muted' as const };
+    const never = SH.sheetFresh(head({ freshness: 'never', value: null, prev: null }), 'idle', muted, t);
+    expect(never).toEqual({ text: 'phone.widgets.insight.never', tone: 'muted', dot: false, never: true });
+    // A value missing while the cache says fresh is the same no-data state, as on the face.
+    expect(SH.sheetFresh(head({ value: null }), 'idle', muted, t).never).toBe(true);
+    expect(SH.sheetFresh(head({ manual: true, freshness: 'stale' }), 'idle', { text: 'manual', tone: 'muted' }, t)).toMatchObject({ text: 'manual', dot: false });
+    expect(SH.sheetFresh(head({ failing: true }), 'idle', { text: 'failing', tone: 'warn' }, t)).toMatchObject({ tone: 'warn', dot: false });
+    expect(SH.sheetFresh(head({ freshness: 'stale' }), 'idle', { text: 'stale', tone: 'warn' }, t)).toMatchObject({ tone: 'warn', dot: false });
+    expect(SH.sheetFresh(head(), 'running', { text: 'busy', tone: 'busy' }, t)).toMatchObject({ tone: 'busy', dot: false });
+    expect(SH.sheetFresh(head(), 'idle', muted, t)).toEqual({ text: 'phone.widgets.insight.updatedAgo', tone: 'muted', dot: true, never: false });
+  });
 });
 
 describe('the face against mockup-3 (IW-AC6)', () => {
@@ -257,6 +273,7 @@ describe('the picker (IW-AC7)', () => {
     expect(TF.foldRange('Haftalık Aktif Öğretmen', 'aktif')).toEqual([9, 14]);
     expect(TF.foldRange('Haftalık Aktif Öğretmen', 'ogret')).toEqual([15, 20]);
     expect(TF.foldRange('Haftalık', 'lik')).toEqual([5, 8]);
+    expect(TF.foldRange('📈 Aktif', 'aktif')).toEqual([3, 8]);
     expect(TF.foldRange('CAC', 'zz')).toBeNull();
     expect(TF.foldRange('CAC', '  ')).toBeNull();
   });
@@ -296,6 +313,22 @@ describe('the deep link (IW-AC12)', () => {
     expect(L.takeRefreshLink('a', NOW + 30_000, s)).toBe(false);
     expect(L.takeRefreshLink('b', NOW + 30_000, s)).toBe(true);
     expect(L.takeRefreshLink('a', NOW + L.REFRESH_LINK_COOLDOWN_MS, s)).toBe(true);
+  });
+  it('the saved board never decides alone: a miss waits, a hit opens without refreshing until the Mac answers', () => {
+    const link = { kind: 'insight' as const, key: 'aaaaaaaaaaaaaaaa', refresh: true };
+    const on = new Set(['aaaaaaaaaaaaaaaa']);
+    const off = new Set(['bbbbbbbbbbbbbbbb']);
+    // The saved copy is older than the widget: wait for the live board.
+    expect(L.deepLinkStep(link, off, 'saved')).toEqual({ open: null, refresh: false, done: false });
+    expect(L.deepLinkStep(link, null, 'saved')).toEqual({ open: null, refresh: false, done: false });
+    // The live board has it: open and refresh, done.
+    expect(L.deepLinkStep(link, on, 'live')).toEqual({ open: 'aaaaaaaaaaaaaaaa', refresh: true, done: true });
+    // On the saved copy: open, no refresh yet; the live board removed it: nothing opens, done.
+    expect(L.deepLinkStep(link, on, 'saved')).toEqual({ open: 'aaaaaaaaaaaaaaaa', refresh: false, done: false });
+    expect(L.deepLinkStep(link, off, 'live')).toEqual({ open: null, refresh: false, done: true });
+    // The Mac did not answer: the saved hit stays open, no refresh is fired at it.
+    expect(L.deepLinkStep(link, on, 'failed')).toEqual({ open: 'aaaaaaaaaaaaaaaa', refresh: false, done: true });
+    expect(L.deepLinkStep({ ...link, refresh: false }, on, 'live').refresh).toBe(false);
   });
   it('a key on this board opens its sheet; with /yenile it starts one refresh; a key not on it opens nothing', () => {
     const done = vi.fn();

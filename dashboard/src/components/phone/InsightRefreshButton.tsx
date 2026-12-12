@@ -35,8 +35,12 @@ export function syncResultKind(r: SyncAnswer | null | undefined, slug: string): 
   return 'failed';
 }
 
-/** One refresh against the Mac: the answer's kind, `gone` on a 404, `unreachable` on a network
- *  error or after {@link REFRESH_WAIT_MS}. */
+/** Statuses a tunnel or the app's own deadline gives when the Mac itself did not answer. */
+const NOT_THE_MAC = new Set([0, 502, 503, 504, 520, 521, 522, 523, 524, 530]);
+
+/** One refresh against the Mac: the answer's kind, `gone` on a 404, `failed` on any other answer
+ *  of the Mac's (the error text is never read), `unreachable` on a network error, a gateway that
+ *  could not reach it, or after {@link REFRESH_WAIT_MS}. */
 export async function runInsightRefresh(
   vault: string,
   slug: string,
@@ -52,6 +56,7 @@ export async function runInsightRefresh(
     ]);
   } catch (e) {
     if (e instanceof RequestError && e.status === 404) return 'gone';
+    if (e instanceof RequestError && !NOT_THE_MAC.has(e.status)) return 'failed';
     return 'unreachable';
   } finally {
     if (timer !== null) clearTimeout(timer);

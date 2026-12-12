@@ -32,6 +32,22 @@ export function meaningParagraph(body: string | null | undefined): string {
   return Array.from(text).slice(0, 400).join('');
 }
 
+/**
+ * The sheet's freshness line (pure): every state named, the green dot only on fresh data that is
+ * not failing. A refresh result first, then: no data yet, failing, stale, manual, fresh.
+ */
+export function sheetFresh(
+  h: InsightHeadlineView,
+  refresh: RefreshState,
+  foot: { text: string; tone: 'muted' | 'warn' | 'ok' | 'busy' },
+  t: (k: string) => string,
+): { text: string; tone: 'muted' | 'warn' | 'ok' | 'busy'; dot: boolean; never: boolean } {
+  if (refresh !== 'idle' && refresh !== 'gone' && foot.tone !== 'muted') return { ...foot, dot: false, never: false };
+  if (h.value === null || h.freshness === 'never') return { text: t('phone.widgets.insight.never'), tone: 'muted', dot: false, never: true };
+  if (foot.tone !== 'muted' || h.failing || h.freshness !== 'fresh' || h.manual) return { ...foot, dot: false, never: false };
+  return { text: t('phone.widgets.insight.updatedAgo').replace('{ago}', ageWords(h.ageMin, t)), tone: 'muted', dot: true, never: false };
+}
+
 const SERIES = new Set(['number', 'line']);
 
 function SheetChart({ slug, h }: { slug: string; h: InsightHeadlineView }) {
@@ -78,9 +94,7 @@ export function PhoneInsightSheet({ vault, slug, headline, asleep, autoRefresh, 
   }, []);
   const ch = changeOf(headline, t);
   const foot = labFoot({ key: '', vault, size: 'large', lab: { slug, title: headline.title, headline } }, refresh, t, locale);
-  const freshLine = foot.tone === 'muted' && headline.freshness === 'fresh' && !headline.failing && !headline.manual
-    ? t('phone.widgets.insight.updatedAgo').replace('{ago}', ageWords(headline.ageMin, t))
-    : foot.text;
+  const fresh = sheetFresh(headline, refresh, foot, t);
   const running = refresh === 'running';
   return (
     <PhoneSheet
@@ -108,9 +122,10 @@ export function PhoneInsightSheet({ vault, slug, headline, asleep, autoRefresh, 
             </div>
             <div className="pg-wi-chart"><SheetChart slug={slug} h={headline} /></div>
           </div>
-          <p className="pg-wi-fresh" data-tone={foot.tone} data-testid="pg-wi-fresh">
-            {foot.tone === 'muted' ? <i className="pg-wi-dot" aria-hidden="true" /> : null}{freshLine}
+          <p className="pg-wi-fresh" data-tone={fresh.tone} data-testid="pg-wi-fresh">
+            {fresh.dot ? <i className="pg-wi-dot" aria-hidden="true" /> : null}{fresh.text}
           </p>
+          {fresh.never ? <p className="pg-wi-note" data-testid="pg-wi-never">{t('phone.widgets.insight.neverBody')}</p> : null}
           {autoRefresh ? <p className="pg-wi-note" data-testid="pg-wi-home-note">{t('phone.widgets.insight.homeNote')}</p> : null}
           <Meaning slug={slug} />
           <div className="pg-wi-actions">
