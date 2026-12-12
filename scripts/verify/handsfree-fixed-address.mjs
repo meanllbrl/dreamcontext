@@ -217,6 +217,8 @@ function startEdgeShim(edgePort, ctx) {
     const isWake = req.url.startsWith('/v1/wake') && req.method === 'POST';
     // A wake reaching the edge is the sleeping Mac waking: the stand-in's "asleep" ends (telefon-handsfree-ayir D6).
     if (isWake) ctx.onWake?.();
+    // The wake's answer is read below: ask the edge for it uncompressed (a gzip body never parses).
+    if (isWake) delete headers['accept-encoding'];
     const up = http.request({ host: '127.0.0.1', port: edgePort, method: req.method, path: req.url, headers }, async (r) => {
       const out = { ...r.headers };
       if (pageOrigin && out['access-control-allow-origin']) out['access-control-allow-origin'] = pageOrigin;
@@ -229,6 +231,7 @@ function startEdgeShim(edgePort, ctx) {
       try { result = JSON.parse(text).result ?? null; } catch { /* not JSON */ }
       ctx.wakes.push(r.statusCode);
       ctx.results.push(result);
+      ctx.answers.push(`${r.statusCode} ${text.slice(0, 160)}`);
       delete out['content-length'];
       res.writeHead(r.statusCode ?? 502, out);
       res.end(text);
@@ -391,7 +394,7 @@ async function main() {
   setupScratch();
   const cf = await startFakeCf(n22);
   const edge = await startEdge(n22, cf.port);
-  const shimCtx = { slug: null, wakes: [], results: [], onWake: null };
+  const shimCtx = { slug: null, wakes: [], results: [], answers: [], onWake: null };
   const shim = await startEdgeShim(edge.port, shimCtx);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -614,7 +617,7 @@ async function main() {
     await wakeWindow();
     await phone.locator('#send').click();
     report.check('D6 the wake to an up link answers already_on and the page goes on', await until(async () => shimCtx.results.at(-1) === 'already_on', 15000)
-      && await until(async () => !phone.url().includes('offline') && (await phone.locator('#wake').count()) === 0, 20000), JSON.stringify({ results: shimCtx.results, url: phone.url() }));
+      && await until(async () => !phone.url().includes('offline') && (await phone.locator('#wake').count()) === 0, 20000), JSON.stringify({ answers: shimCtx.answers, url: phone.url() }));
     const sWoken = await status();
     report.check('D6 opening the app starts no run; the link exposes every project', sWoken.phase === 'off' && JSON.stringify([...(sWoken.exposedVaults ?? [])].sort()) === '["other","proj"]', JSON.stringify(sWoken).slice(0, 300));
     report.check('AC28 the text arrives exactly once in that same conversation in "other"', await until(async () => userTurns(OTHER, 'FROM THE OFF PAGE').length === 1, 45000)
@@ -673,7 +676,7 @@ async function main() {
     await phone.screenshot({ path: join(AUTO_SHOTS, 'autowake-final.png') }).catch(() => {});
     phone.off('request', onWakeReq);
     report.check('opening the app sent exactly one wake, with no button pressed', wakeReqs.length === 1, String(wakeReqs.length));
-    report.check('D6 that wake met an up link: already_on, no run', shimCtx.results.at(-1) === 'already_on' && (await status()).phase === 'off', JSON.stringify({ results: shimCtx.results.slice(-3), phase: (await status()).phase }));
+    report.check('D6 that wake met an up link: already_on, no run', shimCtx.results.at(-1) === 'already_on' && (await status()).phase === 'off', JSON.stringify({ answers: shimCtx.answers.slice(-3), phase: (await status()).phase }));
     report.check('…and the page went on into the app by itself (no login, no off page)', landed && !phone.url().includes('/login'), `${phone.url()} | ${(await phone.locator('body').innerText().catch(() => '')).slice(0, 200)}`);
 
     // ── I: the app closed: mac_offline; reopened: the link comes back by itself (criterion 1) ──
