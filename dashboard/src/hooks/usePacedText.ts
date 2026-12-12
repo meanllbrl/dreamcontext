@@ -36,6 +36,49 @@ export function pacedStep(text: string, shown: number): number {
   return Math.min(len, end);
 }
 
+export interface Pacer {
+  /** The text changed (or the pacer just started): run frames until the drawn text catches up. */
+  poke(): void;
+  stop(): void;
+}
+
+/**
+ * The frame loop behind `usePacedText`, kept out of React so it can be driven with fake frames.
+ * ROOT of the W4 freeze (Simulator, 12 Dec: the answer stopped at "Haklısın, dinliyorum."): the
+ * old loop was an effect keyed on "behind"; a frame that caught up ended the loop while the next
+ * chunk landed in the same render, so "behind" went true -> true, the effect never re-ran and the
+ * answer stayed cut forever. Here every text change pokes the loop, and a poke after a caught-up
+ * frame always starts it again.
+ */
+export function createPacer(
+  getText: () => string,
+  getShown: () => number,
+  setShown: (n: number) => void,
+  raf: (cb: () => void) => number = (cb) => requestAnimationFrame(cb),
+  cancel: (id: number) => void = (id) => cancelAnimationFrame(id),
+): Pacer {
+  let id = 0;
+  let running = false;
+  const tick = () => {
+    const text = getText();
+    const next = pacedStep(text, getShown());
+    setShown(next);
+    if (next < text.length) id = raf(tick);
+    else running = false;
+  };
+  return {
+    poke() {
+      if (running || getShown() >= getText().length) return;
+      running = true;
+      id = raf(tick);
+    },
+    stop() {
+      if (running) cancel(id);
+      running = false;
+    },
+  };
+}
+
 /**
  * `text` as the pane should draw it this frame. `enabled` false (the computer, a history row) =
  * the text itself. `streaming` = the item is still open: only such an item starts paced.
@@ -49,20 +92,28 @@ export function usePacedText(text: string, streaming: boolean, enabled: boolean)
   const shownRef = useRef(shown);
   shownRef.current = shown;
   const paced = pacedRef.current && enabled;
-  const behind = paced && shown < text.length;
 
+  const pacerRef = useRef<Pacer | null>(null);
   useEffect(() => {
-    if (!behind) return undefined;
-    let raf = 0;
-    const tick = () => {
-      const next = pacedStep(textRef.current, shownRef.current);
-      shownRef.current = next;
-      setShown(next);
-      if (next < textRef.current.length) raf = requestAnimationFrame(tick);
+    if (!paced) return undefined;
+    const pacer = createPacer(
+      () => textRef.current,
+      () => shownRef.current,
+      (n) => {
+        shownRef.current = n;
+        setShown(n);
+      },
+    );
+    pacerRef.current = pacer;
+    return () => {
+      pacer.stop();
+      pacerRef.current = null;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [behind]);
+  }, [paced]);
+  // Every new chunk pokes the loop (after the commit, so the pacer reads this text).
+  useEffect(() => {
+    pacerRef.current?.poke();
+  }, [text, paced]);
 
   if (!paced) return text;
   // A text that shrank (a rewrite of the block) never shows past its end.

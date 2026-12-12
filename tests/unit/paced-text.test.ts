@@ -3,7 +3,7 @@
  * phone, so the follow is never a three-line jump behind; the backlog drains in ~DRAIN_FRAMES.
  */
 import { describe, expect, it } from 'vitest';
-import { DRAIN_FRAMES, MIN_STEP, pacedStep } from '../../dashboard/src/hooks/usePacedText';
+import { DRAIN_FRAMES, MIN_STEP, createPacer, pacedStep } from '../../dashboard/src/hooks/usePacedText';
 
 const chunk = 'The phone opens the chat, reads the transcript and draws every line it has. '.repeat(3);
 
@@ -34,5 +34,48 @@ describe('pacedStep', () => {
   it('a long backlog moves faster than the floor (never falls further behind)', () => {
     const long = 'word '.repeat(400);
     expect(pacedStep(long, 0)).toBeGreaterThanOrEqual(Math.ceil(long.length / DRAIN_FRAMES));
+  });
+});
+
+describe('createPacer (the W4 freeze: a caught-up frame and the next chunk in one render)', () => {
+  const rig = () => {
+    let text = 'Haklısın, dinliyorum.';
+    let shown = 0;
+    const frames: Array<() => void> = [];
+    const pacer = createPacer(() => text, () => shown, (n) => { shown = n; }, (cb) => { frames.push(cb); return frames.length; }, () => {});
+    const run = () => { let n = 0; while (frames.length && n < 500) { frames.shift()!(); n++; } return n; };
+    return { pacer, run, grow: (t: string) => { text += t; }, get shown() { return shown; }, get text() { return text; } };
+  };
+
+  it('catches up, then a new chunk poked after the caught-up frame starts the frames again', () => {
+    const r = rig();
+    r.pacer.poke();
+    r.run();
+    expect(r.shown).toBe(r.text.length);
+    r.grow(' Şimdiye kadar not aldıklarım: ' + chunk);
+    r.pacer.poke();
+    r.run();
+    expect(r.shown).toBe(r.text.length);
+  });
+
+  it('a chunk that lands while frames run is drawn too; a poke while running starts no second loop', () => {
+    const r = rig();
+    r.pacer.poke();
+    r.pacer.poke();
+    r.grow(' ' + chunk);
+    expect(r.run()).toBeGreaterThan(1);
+    expect(r.shown).toBe(r.text.length);
+  });
+
+  it('stop cancels; a poke with nothing behind does nothing', () => {
+    const r = rig();
+    r.pacer.poke();
+    r.pacer.stop();
+    r.run(); // the cancelled frame may still be in the fake queue; stop only cancels the real one
+    r.pacer.poke();
+    r.run();
+    expect(r.shown).toBe(r.text.length);
+    r.pacer.poke();
+    expect(r.run()).toBe(0);
   });
 });
