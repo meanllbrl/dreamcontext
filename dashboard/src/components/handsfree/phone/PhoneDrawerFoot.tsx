@@ -4,6 +4,7 @@ import { PhoneSheet, PhoneSheetClose } from '../../sleepy/super/PhoneSheet';
 import { InstallApp } from './InstallApp';
 import { PhoneLogSend } from './PhoneLogSend';
 import { usePushOptIn, type PushOptInState } from './PushOptIn';
+import './phoneFoot.css';
 
 const STATUS_KEY: Record<Exclude<PushOptInState, 'hidden' | 'off'>, 'handsfree.push.statusOn' | 'handsfree.push.statusOff' | 'handsfree.push.statusBlocked'> = {
   on: 'handsfree.push.statusOn',
