@@ -130,6 +130,16 @@ export function countRelatedTests(cwd: string, sources: readonly string[], cap: 
   }
 }
 
+/** How many test files the package at `cwd` tracks: the denominator of a --related file's share. */
+export function countTestFiles(cwd: string): number {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.ts', '*.tsx', '*.mts', '*.js', '*.mjs'], { cwd, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split('\0').filter((f) => f && TEST_FILE.test(f)).length;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * What a waiter may show of its command: words from this fixed list and nothing of the command.
  * A label lands in another repo's transcript and in the ledger for good, and any part of a shell

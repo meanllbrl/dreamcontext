@@ -253,16 +253,18 @@ export function mergeScope(root: string, specs: string[]): MergeScope {
  */
 export const RELATED_FILE_CEILING = 200;
 
-/** The refusal: why, which file did it, and the two ways out. */
-export function wideRelatedMessage(pkg: string, total: number, hubs: { file: string; tests: number }[]): string {
+/** The refusal: why, which file(s) did it with their share of the suite, and the two ways out. */
+export function wideRelatedMessage(pkg: string, total: number, hubs: { file: string; tests: number }[], suite?: number): string {
   const label = pkg === '.' ? 'the root package' : pkg;
+  const count = (n: number) => (n > RELATED_FILE_CEILING && !suite ? `over ${RELATED_FILE_CEILING}` : String(n));
+  const share = (n: number) => (suite && suite > 0 ? `, ${Math.min(100, Math.round((n / suite) * 100))}% of the suite` : '');
   const named = hubs.length > 0
-    ? hubs.map((h) => `${h.file} (${h.tests > RELATED_FILE_CEILING ? `over ${RELATED_FILE_CEILING}` : h.tests} test files)`).join(', ')
+    ? hubs.map((h) => `${h.file} (${count(h.tests)} test files${share(h.tests)})`).join(', ')
     : 'one of the files you gave';
   return [
     `--related would run about ${total > RELATED_FILE_CEILING ? `more than ${RELATED_FILE_CEILING}` : total} test files in ${label}, nearly the whole suite. Nothing was run.`,
-    `  The file pulling them in: ${named}.`,
-    '  Leave it out of --related and name its own tests with --also <test files>; the full suite runs once at the cut.',
+    `  The file(s) pulling them in: ${named}.`,
+    '  Fix: drop that file from --related and name its own tests with --also <test files>; the full suite runs once at the cut.',
     '  If you really want the wide run, repeat the command with --wide-related.',
   ].join('\n');
 }

@@ -55,7 +55,7 @@ import {
   branchOf, buildCommand, cliSpawnTests, distGateApplies, distProof, distProofHeld, judgeSuiteRun, pinTree, recordToplevel, seedDist, splitBaseRed, suiteRecordsHere, summaryFromReport, treeDiff, writeSuiteRecord,
   type BaseRedTest,
 } from '../../lib/suite-record.js';
-import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
+import { countRelatedTests, countTestFiles, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { recordCheck, recordStart } from '../../lib/run-ledger.js';
 import {
   RELATED_FILE_CEILING,
@@ -817,10 +817,12 @@ function refuseWideRelated(root: string, plan: TestPlan): void {
     const cwd = join(root, t.pkg);
     const total = countRelatedTests(cwd, t.related, RELATED_FILE_CEILING);
     if (total === null || total <= RELATED_FILE_CEILING) continue;
-    const hubs = t.related
-      .map((file) => ({ file: t.pkg === '.' ? file : `${t.pkg}/${file}`, tests: countRelatedTests(cwd, [file], RELATED_FILE_CEILING + 1) ?? 0 }))
-      .filter((h) => h.tests > RELATED_FILE_CEILING);
-    throw new BuilderInputError(wideRelatedMessage(t.pkg, total, hubs));
+    const suite = countTestFiles(cwd);
+    const sized = t.related.map((file) => ({ file: t.pkg === '.' ? file : `${t.pkg}/${file}`, tests: countRelatedTests(cwd, [file], suite || RELATED_FILE_CEILING + 1) ?? 0 }));
+    // Alone over the ceiling: that file is the hub. None alone (they widen it together): name the biggest ones.
+    const alone = sized.filter((h) => h.tests > RELATED_FILE_CEILING);
+    const hubs = alone.length > 0 ? alone : sized.filter((h) => h.tests > 0).sort((a, b) => b.tests - a.tests).slice(0, 5);
+    throw new BuilderInputError(wideRelatedMessage(t.pkg, total, hubs, suite));
   }
 }
 
