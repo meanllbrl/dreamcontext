@@ -13,8 +13,9 @@ import { PhonePresent } from './PhonePresent';
 import { GlassButton } from './glass/GlassButton';
 import { PhoneSheet, PhoneSheetClose, usePhoneSheetDismiss } from '../sleepy/super/PhoneSheet';
 import type { SuperJobWire } from '../handsfree/macContract';
-import { PhoneAvatar, PhoneChatRow } from './glass/PhoneChatRow';
-import { rowTimeLabel } from './PhoneChatList';
+import type { TodayJob } from '../sleepy/super/TodayJobs';
+import type { TodayCtl } from '../sleepy/super/TodayTabActions';
+import { AgendaFind } from '../sleepy/super/AgendaFind';
 import './phoneSuperDoors.css';
 
 /**
@@ -121,9 +122,8 @@ export function stageEntries(stage: Pick<SuperStateView, 'containers' | 'groups'
   return out.sort((a, b) => at(b) - at(a));
 }
 
-/** How many rows the Stage tab counts: what opens on the phone, and the jobs still running. */
-export const stageCount = (entries: StageEntry[], jobs: readonly SuperJobWire[] = []) =>
-  entries.filter((e) => e.what !== 'mac').length + jobs.filter(jobRuns).length;
+/** How many rows the Stage tab counts: what opens on the phone. */
+export const stageCount = (entries: StageEntry[]) => entries.filter((e) => e.what !== 'mac').length;
 
 /** A job still at work (or waiting on him): not ended, not stopped. */
 export const jobRuns = (j: Pick<SuperJobWire, 'state'>) => j.state === 'working' || j.state === 'asking' || j.state === 'idle';
@@ -166,7 +166,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
   /** The first stage read is on its way. */
   stageLoading: boolean;
   /** The work the Super gave out (`live-chats` `supers[].jobs`, the change hub keeps it live):
-   *  each job a chat row on the Stage; a press opens that chat, watched from here. */
+   *  each running job is a line of the Agenda's Working section; a press opens that chat, watched from here. */
   jobs?: readonly SuperJobWire[];
   onJob?: (conversationId: string) => void;
   vault: string | null;
@@ -182,7 +182,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
   const input = useMemo(() => (digest ? digestToNotepadInput(digest, t('super.centre.name')) : null), [digest, t]);
   const waiting = input ? agendaWaitingCount(input.state, input.look) : 0;
   const entries = useMemo(() => stageEntries(stage), [stage]);
-  const shown = stageCount(entries, jobs);
+  const shown = stageCount(entries);
   const title = t('super.centre.name');
   // The viewer is drawn on the body after the sheet (which is drawn there too), never inside it: the
   // sheet moves with a transform, which would pin a fixed child to the sheet's box, its drag would
@@ -224,8 +224,8 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
       )}
     >
       {tab === 'agenda'
-        ? <AgendaTab input={input} onPadStatus={onPadStatus} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey} />
-        : <StageTab entries={entries} jobs={jobs} onJob={onJob} loading={stageLoading && !stage && !jobs.length} vault={vault} onOpen={openEntry} />}
+        ? <AgendaTab input={input} jobs={jobs} onJob={onJob} onPadStatus={onPadStatus} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey} />
+        : <StageTab entries={entries} loading={stageLoading && !stage} vault={vault} onOpen={openEntry} />}
     </PhoneSheet>
     {open && typeof document !== 'undefined' && createPortal(
       <ViewerLayer onClose={() => setOpen(null)}>
@@ -279,8 +279,10 @@ export function ViewerLayer({ onClose, children }: { onClose: () => void; childr
   return <>{children}</>;
 }
 
-function AgendaTab({ input, onPadStatus, onWriteAbout, onThread, threadRowKey }: {
+function AgendaTab({ input, jobs, onJob, onPadStatus, onWriteAbout, onThread, threadRowKey }: {
   input: ReturnType<typeof digestToNotepadInput> | null;
+  jobs: readonly SuperJobWire[];
+  onJob?: (conversationId: string) => void;
   onPadStatus: (id: string, status: PadStatus) => Promise<void>;
   onWriteAbout: (row: AgendaRow) => void;
   onThread: (press: ThreadPress) => boolean;
@@ -288,16 +290,31 @@ function AgendaTab({ input, onPadStatus, onWriteAbout, onThread, threadRowKey }:
 }) {
   const { t } = useI18n();
   const dismiss = usePhoneSheetDismiss();
+  // The running jobs are the Agenda's own Working lines (the desktop's rows): a press opens that job's chat.
+  // The column has no search of its own (the Mac's tab row drives it): the sheet keeps the phone's search.
+  const [picked, setPicked] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [adding, setAdding] = useState(false);
+  const ctl = useMemo<TodayCtl>(() => ({ picked, searchOpen, query, adding, onPick: setPicked, onSearch: setSearchOpen, onQuery: setQuery, onAdding: setAdding }), [picked, searchOpen, query, adding]);
+  const working = useMemo(() => ({
+    jobs: jobs.filter(jobRuns).map((j): TodayJob => ({ sid: j.conversationId, title: j.title, startedAt: j.startedAt, ...(j.lastLine ? { lastLine: j.lastLine } : {}), asking: j.state === 'asking' })),
+    canOpen: () => !!onJob,
+    onOpen: (sid: string) => { dismiss(); onJob?.(sid); },
+  }), [jobs, onJob, dismiss]);
   if (!input) return <p className="pg-super-empty" data-testid="phone-agenda-empty">{t('super.phoneAgenda.empty')}</p>;
   return (
     <div className="pg-super-agenda" data-testid="phone-agenda">
       <SuperAgenda
         state={input.state}
         look={input.look}
-        size="large"
+        size="column"
         canShowChild={() => false}
         canOpenMember={false}
         remote
+        working={working}
+        ctl={ctl}
+        head={<div className="pg-super-find" style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 12px 4px' }}><AgendaFind open={searchOpen} query={query} onOpen={() => setSearchOpen(true)} onClose={() => { setSearchOpen(false); setQuery(''); }} onQuery={setQuery} /></div>}
         onShowChild={() => { /* the phone never shows a child */ }}
         onShowQuestion={() => dismiss()}
         onPadStatus={onPadStatus}
@@ -317,29 +334,7 @@ function thumbOf(vault: string | null, e: StageEntry): ReactNode {
 
 const NO_JOBS: readonly SuperJobWire[] = [];
 
-/** A job's row on the Stage: the chat list's own row (owner rule pzmbljspea), its state word and
- *  dot while it works or waits on him, else what it last said, ended or stopped said first. Only a
- *  running job opens (a watch of its chat): an ended one would be started again on the Mac. */
-function JobRow({ job, onOpen }: { job: SuperJobWire; onOpen?: (id: string) => void }) {
-  const { t, locale } = useI18n();
-  const state = job.state === 'working' || job.state === 'asking' ? job.state : 'idle';
-  const word = job.state === 'done' ? t('phone.job.done') : job.state === 'stopped' ? t('phone.job.stopped') : null;
-  const line = [word, job.lastLine].filter(Boolean).join(' · ');
-  return (
-    <PhoneChatRow
-      testId="phone-stage-job"
-      avatar={<PhoneAvatar kind="chat" initial={job.title} />}
-      name={job.title}
-      time={rowTimeLabel(job.updatedAt ?? job.startedAt, Date.now(), t('phone.row.yesterday'), locale)}
-      line={line}
-      state={state}
-      stateWord={state === 'asking' ? t('phone.row.asking') : state === 'working' ? t('phone.row.working') : undefined}
-      onOpen={() => { if (jobRuns(job)) onOpen?.(job.conversationId); }}
-    />
-  );
-}
-
-function StageTab({ entries, jobs, onJob, loading, vault, onOpen }: { entries: StageEntry[]; jobs: readonly SuperJobWire[]; onJob?: (id: string) => void; loading: boolean; vault: string | null; onOpen: (e: StageEntry) => void }) {
+function StageTab({ entries, loading, vault, onOpen }: { entries: StageEntry[]; loading: boolean; vault: string | null; onOpen: (e: StageEntry) => void }) {
   const { t } = useI18n();
   const onPhone = entries.filter((e) => e.what !== 'mac');
   const macOnly = entries.filter((e) => e.what === 'mac');
@@ -363,11 +358,9 @@ function StageTab({ entries, jobs, onJob, loading, vault, onOpen }: { entries: S
   return (
     <div className="pg-super-stage" data-testid="phone-stage">
       {loading ? <p className="pg-super-empty">{t('phone.stage.loading')}</p>
-        : entries.length === 0 && jobs.length === 0 ? <p className="pg-super-empty" data-testid="phone-stage-empty">{t('phone.stage.empty')}</p>
+        : entries.length === 0 ? <p className="pg-super-empty" data-testid="phone-stage-empty">{t('phone.stage.empty')}</p>
         : (
           <>
-            {jobs.length > 0 && <h3 className="pg-super-stage-h">{t('phone.stage.jobs')} <span>{jobs.filter(jobRuns).length || jobs.length}</span></h3>}
-            {jobs.map((j) => <JobRow key={j.conversationId} job={j} onOpen={onJob} />)}
             {onPhone.length > 0 && <h3 className="pg-super-stage-h">{t('phone.stage.onStage')} <span>{onPhone.length}</span></h3>}
             {onPhone.map(row)}
             {macOnly.length > 0 && <h3 className="pg-super-stage-h">{t('phone.stage.macHead')} <span>{macOnly.length}</span></h3>}
