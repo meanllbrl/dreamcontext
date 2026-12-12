@@ -70,6 +70,7 @@ export default defineConfig({
       'src/vendor/t3/apps/server/src/provider/antigravityUsageLimits.test.ts',
     ],
     testNamePattern: new RegExp(`^(?!.*(?:${[...T3_ORCHESTRATOR_TESTS, ...T3_NODE_FLOOR_TESTS].map(escape).join('|')}))`),
+    globalSetup: ['tests/setup/run-tmp.ts'],
     pool: 'forks',
     testTimeout: 60_000,
   },

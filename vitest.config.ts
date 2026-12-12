@@ -37,8 +37,9 @@ export default defineConfig({
     // its own spawn marker or pane boundary leak into the hook processes the tests launch.
     // windows-home: on win32 only, a HOME a test sets is mirrored into USERPROFILE (what
     // os.homedir() reads there), so the suite's home isolation holds on Windows too.
+    // One temp folder per run, removed at the end: no test leaves folders in $TMPDIR.
     // No run starts on a stale or missing dist/: it builds first, however the run was started.
-    globalSetup: ['tests/setup/fresh-dist.ts'],
+    globalSetup: ['tests/setup/run-tmp.ts', 'tests/setup/fresh-dist.ts'],
     setupFiles: ['tests/setup/isolate-spawn-env.ts', 'tests/setup/file-cache-freeze.ts', 'tests/setup/frontmatter-cache.ts', 'tests/setup/windows-home.ts', 'tests/setup/windows-skips.ts'],
     // `forks` (process IPC rather than worker threads) and the teardown margin
     // date from the v0.11.0 CI-red episode and are kept because they are cheap
