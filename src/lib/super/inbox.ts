@@ -5446,8 +5446,10 @@ function turnEndOf(e: ChatEntry | null, endedAt?: number): number {
  */
 function waitsOnBackground(ch: SuperChild, sid: string, e: ChatEntry | null, ended: number, now: number, gate?: ReviewGate): boolean {
   if (!e || !Number.isFinite(ended) || !gate?.handedBack) return false;
-  // It answers a message written to it (his text, `super send`, `super answer`) or asks: never held.
-  if (e.lastTurn?.prompted) return false;
+  // It answers a message written to it (his text, `super send`, `super answer`) or asks: never
+  // held. Any such turn since the last one read counts, so a wake turn right after it holds nothing.
+  const prompted = e.promptedEndedAt ? Date.parse(e.promptedEndedAt) : Number.NaN;
+  if (e.lastTurn?.prompted || (Number.isFinite(prompted) && prompted > (ch.turnReadAt ?? 0))) return false;
   if (openBackground(e, now).length === 0) return false;
   if (now - ended >= WAIT_RESULT_MAX_MS) return false;
   if (ch.waitTurnEnd === ended) return true;

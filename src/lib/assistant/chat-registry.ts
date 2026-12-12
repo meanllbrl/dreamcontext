@@ -227,6 +227,9 @@ export interface ChatEntry {
     /** A message written into the chat started or reached this turn, or it asked a question. */
     prompted?: true;
   };
+  /** When the newest turn marked `prompted` ended: a reader that has not read every turn since
+   *  (a wake turn ending right after it) still sees that a turn answered someone. */
+  promptedEndedAt?: string;
   /** The turn (`lastTurn.resultSeq` while it ran, like the card waits) whose agent wrote its
    *  newest text of its own (never a CLI-own line). Equal to the running turn's number = this turn
    *  already said something, e.g. the finding a Super's question rests on (`wroteInTurn`). */
@@ -1051,7 +1054,7 @@ export function registerChat(init: {
    *  such a turn answers someone and is never held as a mere wait (inbox.ts `waitsOnBackground`).
    *  The chat's very first message (its brief) is no prompt. */
   let promptedTurn = false;
-  let sentOnce = false;
+  let sentOnce = !!init.conversationId; // a resumed conversation: its brief came long ago
   /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
   const openTools = new Map<string, OpenTool>();
   const outwardOpen = new Map<string, string[]>();
@@ -1346,6 +1349,7 @@ export function registerChat(init: {
           ...(promptedTurn ? { prompted: true as const } : {}),
           ...(limitAsked ? { limited: true } : {}),
         };
+        if (promptedTurn) e.promptedEndedAt = e.lastTurn.endedAt;
         if (!isLocalCommandFrame(frame)) promptedTurn = false;
         interruptAsked = false;
         limitAsked = false;

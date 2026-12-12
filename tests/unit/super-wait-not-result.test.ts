@@ -223,6 +223,19 @@ describe('a turn that answers someone is never held, shells open or not (owner 2
     });
   }
 
+  it('a wake turn ending right after the answering turn, before it was read, holds nothing: one done goes', async () => {
+    const { h, delivered } = await waiting();
+    h.userSent('[super] Durum ne?');
+    say(h, 'Hâlâ sırada.');
+    h.observe({ type: 'result' });
+    // The CLI wakes it at once for its other shell; that turn ends unprompted, nothing new.
+    say(h, 'Bir kabuk bitti, öteki sürüyor.');
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
+    expect((await state()).children[SID].row).toBe('done');
+  });
+
   it('a turn that asked a question is delivered at once too; an unprompted wake after it is held again', async () => {
     const { h, delivered } = await waiting();
     say(h, 'Bildirim geldi.');
