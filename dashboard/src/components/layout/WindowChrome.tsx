@@ -81,7 +81,7 @@ import { setMemberEnabled } from '../aiteam/teamModel';
 import { readManageMembersDetail, requestManageMembers, type ManageMembersDetail } from '../../lib/openAgents';
 import { useDrawerChats } from '../../hooks/useDrawerChats';
 import { recentlyClosed } from '../sleepy/phoneClosed';
-import type { HomeRow } from '../sleepy/phoneHome';
+import { chatTailOf, type HomeRow } from '../sleepy/phoneHome';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
 import { ChatHistoryPicker } from '../sleepy/ChatHistoryPicker';
 import { landsOnChat, type DrawerIntent, type PendingDrawerIntent } from '../../lib/drawerIntents';
@@ -1519,8 +1519,14 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, [prefetchKey]);
   // The phone: each AI Team member's conversation tail is read into the kept store as soon as
   // the home lists it, so a first tap on a member draws its lines at once (superKept.ts).
+  // The chat rows too (telefon-premium-cita F2: a chat the phone had never opened waited 320-480 ms
+  // on the Mac for its first lines; one it had opened drew them in the first frame). The list's
+  // rows first, in its order: they are what he taps.
   const memberTailKey = deviceShell
-    ? (deviceChats.members ?? []).flatMap((e) => e.members.map((m) => (m.session ? `${e.vault}\t${m.session}` : ''))).filter(Boolean).join('\n')
+    ? [
+      ...deviceChats.rows.map(chatTailOf),
+      ...(deviceChats.members ?? []).flatMap((e) => e.members.map((m) => (m.session ? `${e.vault}\t${m.session}` : ''))),
+    ].filter(Boolean).join('\n')
     : '';
   useEffect(() => {
     if (!memberTailKey) return;

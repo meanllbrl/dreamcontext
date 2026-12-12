@@ -42,6 +42,19 @@ export interface HomeInput {
   superHeld?: (conversationId: string) => boolean;
 }
 
+/**
+ * The conversation a row opens, as `vault<TAB>conversationId`, so the phone can read its tail into
+ * the kept store before the tap (super/superKept.ts `prefetchMemberTails`); '' when there is none
+ * to read ahead: a Codex or Antigravity chat (its history read names its tool; the tap reads it).
+ */
+export function chatTailOf(r: HomeRow): string {
+  if (r.kind === 'super') return r.row.tool || !r.row.conversationId ? '' : `${r.vault}\t${r.row.conversationId}`;
+  const o = r.row;
+  if (o.kind === 'mac') return o.chat.tool || !o.chat.conversationId ? '' : `${r.vault}\t${o.chat.conversationId}`;
+  const id = o.cids?.[0];
+  return id ? `${r.vault}\t${id}` : '';
+}
+
 /** Every row of every chosen project, in section order (waiting → working → idle);
  *  within a section the active project's rows first, then each project in its order. */
 export function homeRows(i: HomeInput): HomeRow[] {
