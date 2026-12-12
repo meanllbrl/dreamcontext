@@ -51,7 +51,6 @@ export const FIGURE_DRAW: readonly FigureDraw[] = [
   },
 ];
 
-/** The identity tones (`FIGURE_TONES` order) as `--agent-face-<tone>` sets them, light and dark (tokens.css). */
 /** An author's initials face (threadsModel tintSlot) on the Home Screen: the app's
  *  `--agent-tint-N` tokens (dashboard/src/styles/tokens.css), each tint mixed half with onyx
  *  (#202023) so white initials read on it; caution is the one tint that changes with the theme. */
@@ -60,6 +59,7 @@ export const AGENT_TINT_HEX = {
   dark: ['#105991', '#1f673b', '#393652', '#903e2d', '#4e4489', '#4e4489', '#43348a', '#90672f'],
 } as const;
 
+/** The identity tones (`FIGURE_TONES` order) as `--agent-face-<tone>` sets them, light and dark (tokens.css). */
 export const FIGURE_TONE_HEX = {
   light: ['#7b68ee', '#8200a6', '#2535e2', '#0091ff', '#0e9a9a', '#ff5b36', '#e08c0c', '#d63f95'],
   dark: ['#9d8cff', '#c26be0', '#7280ff', '#38a9ff', '#22d3ee', '#ff7a5c', '#ffae3b', '#f472b6'],
