@@ -904,6 +904,17 @@ export interface SuperChild {
   reviewNudgedAt?: number;
   /** The re-run turn could not be queued for it: its done says the nudge did not go out. */
   reviewNudgeFailed?: true;
+  /** The end (epoch ms) of the last turn the settle step read, a wait or a result: the next
+   *  turn's result is looked for in what the child wrote after it (inbox.ts `waitsOnBackground`). */
+  turnReadAt?: number;
+  /** The end (epoch ms) of a turn read as a WAIT: it ended with its own background work still
+   *  open and handed back nothing new, so it is no `done` and owes the owner nothing (owner
+   *  2026-12-12). Its row stays working until a turn hands back a result, that work closes, or
+   *  WAIT_RESULT_MAX_MS passes. */
+  waitTurnEnd?: number;
+  /** The end (epoch ms) of the FIRST turn held as a wait since the last result: WAIT_RESULT_MAX_MS
+   *  counts from it, so a chain of wake turns never restarts the limit. Cleared with a done. */
+  waitSince?: number;
   /** The task this job belongs to (`super brief --task`, `delegate --task`): a slug under state/. */
   task?: string;
   /** Why the row is `stuck`: an error turn, a working turn silent past the stale bar, or a child

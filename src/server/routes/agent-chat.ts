@@ -3816,6 +3816,8 @@ export function startChatSession(
     sessionId: chatRegistryId,
     conversationId: heldConversation || null,
     vault: vaultName,
+    // A conversation that goes on (a resume, a mapped bridge pane), never a fresh `--session-id` one.
+    ...(heldConversation && !freshPin ? { resumed: true } : {}),
     mode,
     ...(delegated ? { origin: 'assistant' as const } : {}),
     ...(launchedBypass ? { bypass: true } : {}),
