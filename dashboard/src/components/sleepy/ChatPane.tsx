@@ -115,7 +115,8 @@ import { JumpToLatest } from './chat/JumpToLatest';
 import { isOwnSend } from './chat/ownSend';
 import { lineHostOf, useSuperUnread } from './super/useSuperUnread';
 import { useUnreadJump } from './super/useUnreadJump';
-import { answerRowAfter, followStep, ownAnchorIndex, shouldWrite } from './super/superScroll';
+import { haptic } from '../../lib/haptics';
+import { answerRowAfter, easeStep, followStep, ownAnchorIndex, shouldWrite } from './super/superScroll';
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
 import { requestRowDetail } from './super/agendaRowDetail';
@@ -733,6 +734,29 @@ function riseFromComposer(scroller: HTMLElement | null, itemId: string): void {
   });
 }
 
+/**
+ * THE STUCK DAY CHIP RESTS (owner 2026-12-12, phone-1797081203986: the "Today" chip sat on top of
+ * a message's text). The phone's newest day chip is sticky, so while the view rests it covered
+ * whatever line was under the top of the list. As in a phone's messages app it now shows only while
+ * HE scrolls, and fades a moment after he stops when it is stuck (in its own place, above the
+ * day's first message, it stays). A follow's own scroll never wakes it.
+ */
+const DAY_CHIP_REST_MS = 1000;
+const dayChipTimers = new WeakMap<HTMLElement, number>();
+function dayChipOnScroll(el: HTMLElement, byHim: boolean): void {
+  const chip = el.querySelector<HTMLElement>('.pg-day-chip--current');
+  if (!chip) return;
+  if (byHim) delete chip.dataset.rest;
+  window.clearTimeout(dayChipTimers.get(el));
+  dayChipTimers.set(el, window.setTimeout(() => {
+    const c = el.querySelector<HTMLElement>('.pg-day-chip--current');
+    if (!c) return;
+    const prev = c.previousElementSibling;
+    const stuck = prev ? prev.getBoundingClientRect().bottom < c.getBoundingClientRect().top - 12 : el.scrollTop > 16;
+    if (stuck) c.dataset.rest = ''; else delete c.dataset.rest;
+  }, byHim ? DAY_CHIP_REST_MS : 0));
+}
+
 /** Blur the composer's or the find bar's field when it holds the focus and the tap was elsewhere. */
 function blurTextField(target: Element): void {
   const held = document.activeElement;
@@ -744,6 +768,9 @@ function blurTextField(target: Element): void {
 /** No jobs, one array (a memo that returns it changes nothing). */
 const NO_PHONE_JOBS: readonly SuperJobWire[] = [];
 
+/** An answer's first words this long after his send still tick (`haptic('light')`); later ones
+ *  (a report hours on) are no answer he is waiting on. */
+const ANSWER_TICK_WINDOW_MS = 5 * 60_000;
 /** How long a touch scroll must be still before its React mirrors are applied (see `scrollMirror`). */
 const SCROLL_MIRROR_QUIET_MS = 120;
 /** A finger-only screen (a phone, a tablet): the scroll's React mirrors wait for it to stop. */
@@ -1161,6 +1188,27 @@ export function ChatPane({
   }, [itemRows]);
   /** `captureAnchor` is defined further down; the follow's stop re-takes the hold through this. */
   const captureAnchorRef = useRef<() => void>(() => {});
+  /** The follow's glide on a phone (`easeStep`): one loop, its target re-aimed by every step. Any
+   *  input of his ends it on the spot (the next frame finds `shouldWrite` false). */
+  const followEaseRef = useRef<{ frame: number; target: number }>({ frame: 0, target: 0 });
+  const easeFollowTo = useCallback((el: HTMLElement, target: number) => {
+    const f = followEaseRef.current;
+    f.target = target;
+    if (f.frame) return;
+    const tick = () => {
+      f.frame = 0;
+      const now = performance.now();
+      if (!el.isConnected || glideRef.current || !shouldWrite(el.scrollTop, f.target, lastActivityAtRef.current, now)) return;
+      // Never past the end: content may have shrunk under the glide.
+      const to = Math.min(f.target, el.scrollHeight - el.clientHeight);
+      el.scrollTop = easeStep(el.scrollTop, to);
+      prevTopRef.current = el.scrollTop;
+      restoreTopRef.current = el.scrollTop;
+      if (Math.abs(to - el.scrollTop) >= 1) f.frame = requestAnimationFrame(tick);
+    };
+    f.frame = requestAnimationFrame(tick);
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(followEaseRef.current.frame), []);
   /** One follow step of the Super chat: to the bottom, capped at the new answer's start; at the cap
    *  the follow ends and the view rests where it is. Writes nothing during his own gesture. */
   const superStep = useCallback((el: HTMLElement) => {
@@ -1172,16 +1220,20 @@ export function ChatPane({
       clearance: RAIL_CLEARANCE,
     });
     if (shouldWrite(el.scrollTop, top, lastActivityAtRef.current, performance.now())) {
-      el.scrollTop = top;
-      prevTopRef.current = el.scrollTop;
-      restoreTopRef.current = el.scrollTop;
+      // A phone glides there (`easeStep`); a computer's view lands at once, as before.
+      if (scrollMirrorsWait() && top > el.scrollTop) easeFollowTo(el, top);
+      else {
+        el.scrollTop = top;
+        prevTopRef.current = el.scrollTop;
+        restoreTopRef.current = el.scrollTop;
+      }
     }
     if (stop) {
       stickRef.current = false;
       setPinned(false);
       captureAnchorRef.current();
     }
-  }, [superAnchorTop]);
+  }, [superAnchorTop, easeFollowTo]);
 
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
@@ -2460,7 +2512,11 @@ export function ChatPane({
    *  else, a chip at the caret too whose block is the quote (owner 2026-10-30). His own message's words are its parts' words, never header text. */
   // The phone's swipe and its menu's Reply land here too: the same chip at the caret, never a strip
   // above the box (owner 2026-12-08: "yanıt vereceğin zaman çip olarak kompozörün içerisine katılır").
-  const handleQuote = useCallback((item: ChatUserItem | ChatTextItem) => {
+  // A long press's paragraph (owner 2026-12-12: "bir cümleye cevap verme şansım yok"): the reply
+  // quotes that part as selected words do, still tied to its message (`selectionHandler.comment`).
+  const commentRef = useRef<(text: string, id: string | null) => void>(() => {});
+  const handleQuote = useCallback((item: ChatUserItem | ChatTextItem, part?: string) => {
+    if (part && part.trim() && part.trim() !== item.text.trim()) { commentRef.current(part, item.id); return; }
     if (!superView) {
       // A chip at the caret, like every other attachment (owner 2026-10-30), its block the quote.
       const label = t(item.kind === 'user' ? 'super.ref.own' : 'chat.ref.claude');
@@ -2503,6 +2559,7 @@ export function ChatPane({
       requestAnimationFrame(() => session.focus());
     },
   };
+  commentRef.current = selectionHandler.comment;
   const handleNavApp = useCallback((page: ChatOpenPage, id: string, vault?: string) => {
     setSlideOver(null);
     onOpenAppPage?.(page, id, vault);
@@ -3465,6 +3522,22 @@ export function ChatPane({
   // `lastUserItem`: a failed event turn is what it sends again.
   const lastOwnItem = [...conv.items].reverse().find((it): it is ChatUserItem => it.kind === 'user' && isOwnSend(it));
 
+  // THE ANSWER STARTS: a light tick (owner 2026-12-12: "bana cevap vermeye başladığında bir haptic
+  // feedback yok"). Once per answer, when its first words land after his own send in this pane.
+  // Android buzzes; iOS 26.5+ lets no page buzz without a tap, so there it stays silent (haptics.ts).
+  const answerTickRef = useRef<string | null | undefined>(undefined);
+  // Keyed on HIS send: the first answer row after it ticks, a second text row of the same turn does not.
+  const ownAt = lastOwnItem ? conv.items.lastIndexOf(lastOwnItem) : -1;
+  const answerAfterSend = ownAt >= 0 && conv.items.slice(ownAt + 1).some((it) => it.kind === 'text') ? lastOwnItem!.id : null;
+  useEffect(() => {
+    const was = answerTickRef.current;
+    answerTickRef.current = answerAfterSend;
+    // The mount (a chat opened mid-answer, a resumed history) is no start.
+    if (was === undefined || !answerAfterSend || answerAfterSend === was) return;
+    if (Date.now() - (lastOwnItem?.ts ?? 0) > ANSWER_TICK_WINDOW_MS) return;
+    haptic('light');
+  }, [answerAfterSend, lastOwnItem?.ts]);
+
   // Sending is unambiguous intent to watch the answer, so it re-arms sticking: a reply that
   // streams in off-screen because you had scrolled up is a bug, not a feature. Keyed on the
   // newest user message instead of plumbed through the composer, so EVERY send path counts —
@@ -3565,6 +3638,7 @@ export function ChatPane({
           ref={scrollRef}
           onScroll={(e) => {
             const el = e.currentTarget;
+            dayChipOnScroll(el, draggingRef.current || performance.now() - lastActivityAtRef.current < 1500);
             const metrics = {
               scrollTop: el.scrollTop,
               scrollHeight: el.scrollHeight,

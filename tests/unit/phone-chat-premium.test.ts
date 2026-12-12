@@ -1,0 +1,170 @@
+/**
+ * The phone chat's premium pass (owner 2026-12-12 16:10-16:20, iPhone recordings): each item's
+ * root, proven where a unit can prove it. The motion itself is proven in the iOS Simulator.
+ *   5  opening a chat never raises the keyboard: a focus he did not tap for is soft (softFocus);
+ *   3  a streaming answer glides instead of jumping a line per frame (easeStep);
+ *   8  a long press picks the paragraph under the finger (pressedBlock), and Reply quotes it;
+ *   7  the menu closes with one tap (pointer release) and folds away;
+ *   6  the stuck day chip rests while the list rests;
+ *   9  the answer's start and the take's start buzz.
+ * Root vitest runs plain Node (no jsdom), so `window`/`document` are shimmed per test.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { softFocus, isTouchOnly } from '../../dashboard/src/lib/softFocus.js';
+import { easeStep, FOLLOW_EASE } from '../../dashboard/src/components/sleepy/super/superScroll.js';
+import { pressedBlock, blockText, MENU_CLOSE_MS } from '../../dashboard/src/components/sleepy/chat/PhoneMessageActions.js';
+
+const g = globalThis as unknown as { window?: unknown; document?: unknown };
+afterEach(() => { delete g.window; delete g.document; });
+
+function touchWorld(touch: boolean, active: unknown = null) {
+  g.window = { matchMedia: (q: string) => ({ matches: q === '(hover: none)' ? touch : false }) };
+  g.document = { activeElement: active };
+}
+
+describe('softFocus: only a tap raises the phone keyboard (item 5)', () => {
+  it('a phone never takes the focus for a field that does not hold it', () => {
+    touchWorld(true);
+    let focused = 0;
+    softFocus({ focus: () => { focused += 1; } } as unknown as HTMLElement);
+    expect(isTouchOnly()).toBe(true);
+    expect(focused).toBe(0);
+  });
+  it('a phone re-asserts a field that already holds the focus (the caret after an insert)', () => {
+    const el = { focus: () => { (el as { n: number }).n += 1; }, n: 0 };
+    touchWorld(true, el);
+    softFocus(el as unknown as HTMLElement);
+    expect(el.n).toBe(1);
+  });
+  it('a computer focuses as before', () => {
+    touchWorld(false);
+    let focused = 0;
+    softFocus({ focus: () => { focused += 1; } } as unknown as HTMLElement);
+    expect(focused).toBe(1);
+  });
+  it('every programmatic focus of the chat goes through it', () => {
+    expect(readFileSync('dashboard/src/components/sleepy/chatSession.ts', 'utf8')).toMatch(/focus: \(\) => \{ softFocus\(focusTarget\); \}/);
+    expect(readFileSync('dashboard/src/components/sleepy/transcriptSession.ts', 'utf8')).toMatch(/focus: \(\) => \{ softFocus\(focusTarget\); \}/);
+    const composer = readFileSync('dashboard/src/components/sleepy/chat/Composer.tsx', 'utf8');
+    expect(composer).toMatch(/if \(ta && !quietRefs\) \{\s*softFocus\(ta\);/);
+    expect(composer).toMatch(/if \(!want\.quiet \|\| document\.activeElement === ta\) softFocus\(ta\);/);
+  });
+});
+
+describe('easeStep: the follow glides on a phone (item 3)', () => {
+  it('closes a share of the distance per frame, never overshooting', () => {
+    expect(easeStep(0, 100)).toBeCloseTo(100 * FOLLOW_EASE, 5);
+    let at = 0;
+    for (let i = 0; i < 60; i++) {
+      const next = easeStep(at, 100);
+      expect(next).toBeGreaterThanOrEqual(at);
+      expect(next).toBeLessThanOrEqual(100);
+      at = next;
+    }
+    expect(at).toBe(100);
+  });
+  it('lands within a pixel and never stalls under one', () => {
+    expect(easeStep(99.4, 100)).toBe(100);
+    expect(easeStep(98, 100)).toBe(99);
+    expect(easeStep(95, 100)).toBeCloseTo(96.1, 5);
+  });
+  it('a line of 30 pt arrives over several frames, not one', () => {
+    const frames: number[] = [];
+    let at = 0;
+    while (at < 30) { at = easeStep(at, 30); frames.push(at); }
+    expect(frames.length).toBeGreaterThan(5);
+    expect(frames[0]).toBeLessThan(10);
+  });
+  it('only a phone glides; the computer lands at once', () => {
+    const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+    expect(pane).toMatch(/if \(scrollMirrorsWait\(\) && top > el\.scrollTop\) easeFollowTo\(el, top\);/);
+  });
+});
+
+/** A tiny element tree: enough of `closest`, `contains` and `querySelectorAll` for pressedBlock. */
+interface Fake { tag: string; cls: string[]; parent: Fake | null; kids: Fake[]; text: string }
+function el(tag: string, cls: string[] = [], text = '', kids: Fake[] = []): Fake {
+  const n: Fake = { tag, cls, parent: null, kids, text };
+  for (const k of kids) k.parent = n;
+  return n;
+}
+function matches(n: Fake, sel: string): boolean {
+  return sel.split(',').map((x) => x.trim()).some((s) => (s.startsWith('.') ? n.cls.includes(s.slice(1)) : n.tag === s));
+}
+function all(n: Fake): Fake[] { return n.kids.flatMap((k) => [k, ...all(k)]); }
+function wrap(n: Fake): unknown {
+  return {
+    _n: n,
+    closest: (sel: string) => { for (let c: Fake | null = n; c; c = c.parent) if (matches(c, sel)) return wrap(c); return null; },
+    contains: (o: { _n: Fake } | null) => { for (let c: Fake | null = o?._n ?? null; c; c = c.parent) if (c === n) return true; return false; },
+    querySelectorAll: (sel: string) => all(n).filter((k) => matches(k, sel)).map(wrap),
+    get innerText() { return n.text; },
+  };
+}
+const unwrap = (x: unknown) => (x as { _n: Fake } | null)?._n ?? null;
+
+describe('pressedBlock: the long press picks the paragraph under the finger (item 8)', () => {
+  const p1 = el('p', [], 'Önce şu oldu.');
+  const p2 = el('p', [], 'Kökü de belli: hesap yanlış.');
+  const word = el('strong', [], 'Kökü');
+  p2.kids.push(word); word.parent = p2;
+  const md = el('div', ['chat-md'], '', [p1, p2]);
+  const row = el('div', ['chat-row'], '', [md]);
+
+  it('the paragraph pressed, not the first one', () => {
+    const got = pressedBlock(wrap(word) as Element, wrap(row) as HTMLElement);
+    expect(unwrap(got)).toBe(p2);
+    expect(blockText(got as HTMLElement)).toBe('Kökü de belli: hesap yanlış.');
+  });
+  it('a one-paragraph message is the message as a whole', () => {
+    const only = el('p', [], 'Tek paragraf.');
+    const r = el('div', [], '', [el('div', ['chat-md'], '', [only])]);
+    expect(pressedBlock(wrap(only) as Element, wrap(r) as HTMLElement)).toBeNull();
+    expect(blockText(null)).toBe('');
+  });
+  it('a press outside the words (the time, the tick) picks nothing', () => {
+    const meta = el('span', ['meta']);
+    const r = el('div', [], '', [md, meta]);
+    expect(pressedBlock(wrap(meta) as Element, wrap(r) as HTMLElement)).toBeNull();
+  });
+  it('Reply and Select text act on the pressed paragraph; Reply quotes it tied to its message', () => {
+    const item = readFileSync('dashboard/src/components/sleepy/chat/TranscriptItem.tsx', 'utf8');
+    expect(item.match(/onQuote\(item, blockText\(gestures\.block\.current\) \|\| undefined\)/g)).toHaveLength(2);
+    expect(item.match(/selectMessageText\(gestures\.row\.current, gestures\.block\.current\)/g)).toHaveLength(2);
+    const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+    expect(pane).toMatch(/if \(part && part\.trim\(\) && part\.trim\(\) !== item\.text\.trim\(\)\) \{ commentRef\.current\(part, item\.id\); return; \}/);
+    expect(pane).toMatch(/commentRef\.current = selectionHandler\.comment;/);
+  });
+});
+
+describe('the long-press menu (item 7)', () => {
+  const src = readFileSync('dashboard/src/components/sleepy/chat/PhoneMessageActions.tsx', 'utf8');
+  const css = readFileSync('dashboard/src/components/phone/phoneChat.css', 'utf8');
+  it('one tap outside closes it: on the finger\'s release, not only on a click', () => {
+    expect(src).toMatch(/onPointerDown=\{onScrimDown\} onPointerUp=\{onScrimUp\}/);
+    expect(src).toMatch(/if \(!scrimDown\.current \|\| !e\.isPrimary\) return;/);
+  });
+  it('it folds away before it is dropped, and opens from the message with a visible motion', () => {
+    expect(MENU_CLOSE_MS).toBe(170);
+    expect(src).toMatch(/closeTimer\.current = window\.setTimeout\(\(\) => closeRef\.current\(\), reduce \? 0 : MENU_CLOSE_MS\);/);
+    expect(css).toMatch(/\.pg-msg-menu-layer\[data-closing\] \.pg-msg-menu-stack \{ animation: pg-msg-menu-out 170ms/);
+    expect(css).toMatch(/@keyframes pg-msg-menu-in \{ from \{ opacity: 0; transform: scale\(0\.86\); \}/);
+  });
+  it('a row darkens under the finger, and the scrim\'s tap ticks', () => {
+    expect(css).toMatch(/\.pg-msg-row:active \{ background:/);
+    expect(src).toMatch(/data-testid="pg-msg-scrim" data-haptic="light"/);
+  });
+});
+
+describe('the day chip and the haptics (items 6 and 9)', () => {
+  const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+  it('the stuck day chip rests while the list rests, and only his scroll wakes it', () => {
+    expect(pane).toMatch(/dayChipOnScroll\(el, draggingRef\.current \|\| performance\.now\(\) - lastActivityAtRef\.current < 1500\);/);
+    expect(readFileSync('dashboard/src/components/phone/phoneChat.css', 'utf8')).toMatch(/\.pg-day-chip--current\[data-rest\] span \{ opacity: 0;/);
+  });
+  it('the answer\'s first words after his send tick once', () => {
+    expect(pane).toMatch(/if \(was === undefined \|\| !answerAfterSend \|\| answerAfterSend === was\) return;/);
+    expect(pane).toMatch(/haptic\('light'\);\s*\}, \[answerAfterSend/);
+  });
+});

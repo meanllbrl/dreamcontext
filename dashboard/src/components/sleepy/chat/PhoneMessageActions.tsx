@@ -99,6 +99,9 @@ export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
 }) {
   const [open, setOpen] = useState(false);
   const rowRef = useRef<HTMLElement | null>(null);
+  /** The paragraph (list item, quote, code block) the long press landed on, when the message has
+   *  more than one: the menu's Reply and Select text act on it (`pressedBlock`). */
+  const blockRef = useRef<HTMLElement | null>(null);
   const press = useRef<{ id: number; x: number; y: number; timer: number; mode: 'swipe' | 'scroll' | null; armed: boolean; fired: boolean; row: HTMLElement } | null>(null);
   const replyRef = useRef(onReply);
   replyRef.current = onReply;
@@ -124,7 +127,7 @@ export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
   // Turned off while open: the menu is closed, so it never re-opens by itself when turned on again.
   useEffect(() => { if (!enabled) setOpen(false); }, [enabled]);
 
-  if (!enabled) return { rowProps: {}, open: false, setOpen, row: rowRef };
+  if (!enabled) return { rowProps: {}, open: false, setOpen, row: rowRef, block: blockRef };
 
   const rowProps = {
     'data-pg-msg': '',
@@ -142,6 +145,7 @@ export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
       end();
       const row = e.currentTarget;
       rowRef.current = row;
+      blockRef.current = pressedBlock(e.target as Element, row);
       const { clientX: x, clientY: y, pointerId: id } = e;
       press.current = {
         id, x, y, row, mode: null, armed: false, fired: false,
@@ -201,7 +205,7 @@ export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
     // iOS's own long-press menu (copy, look up) would open over ours.
     onContextMenu: (e: ReactMouseEvent<HTMLElement>) => { if (!e.currentTarget.hasAttribute('data-pg-select')) e.preventDefault(); },
   };
-  return { rowProps, open, setOpen, row: rowRef };
+  return { rowProps, open, setOpen, row: rowRef, block: blockRef };
 }
 
 /** The reply arrow the swipe reveals at the message's right edge. Drawn only on the phone. */
@@ -248,27 +252,57 @@ export function PhoneMessageMenu({ anchor, side, excerpt, lift, actions, rate, o
   // through a ref, so the open menu neither re-takes the focus nor re-binds its key each time.
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  // THE CLOSE IS A MOTION TOO (owner 2026-12-12: "kapanırken bir animasyon yok"): the menu shrinks
+  // back and the dim lifts over MENU_CLOSE_MS, then the caller drops it. A second close meanwhile
+  // is the same close.
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const closeTimer = useRef(0);
+  const close = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    closeTimer.current = window.setTimeout(() => closeRef.current(), reduce ? 0 : MENU_CLOSE_MS);
+  }, []);
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
     window.addEventListener('keydown', onKey);
     stackRef.current?.querySelector<HTMLElement>('.pg-msg-row')?.focus({ preventScroll: true });
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [close]);
 
   const pick = (a: MessageAction) => {
+    if (closingRef.current) return;
     if (a.sub) {
       setSub({ action: a, items: typeof a.sub === 'function' ? a.sub() : a.sub });
       requestAnimationFrame(() => stackRef.current?.querySelector<HTMLElement>('.pg-msg-row')?.focus({ preventScroll: true }));
       return;
     }
-    onClose();
+    close();
     a.run();
     if (a.typing) focusComposerOf(anchor);
   };
 
+  // ONE TAP OUTSIDE CLOSES IT (owner 2026-12-12: "kapatmak istiyorum, kapanmıyor, iki kere üç kere
+  // tıklamam gerekiyor"). The scrim closed on `click`, and iOS makes no click of a tap on a plain
+  // div that moved a hair or landed while the page was busy: the close now runs on the finger's
+  // release when the press began on the scrim, and the click that may still follow is swallowed so
+  // it never lands on the message behind.
+  const scrimDown = useRef(false);
+  const onScrimDown = (e: ReactPointerEvent<HTMLElement>) => { if (e.isPrimary) scrimDown.current = true; };
+  const onScrimUp = (e: ReactPointerEvent<HTMLElement>) => {
+    if (!scrimDown.current || !e.isPrimary) return;
+    scrimDown.current = false;
+    e.preventDefault();
+    close();
+  };
+
   return createPortal(
-    <div className="pg-msg-menu-layer" data-testid={testId} role="dialog" aria-modal="true" aria-label={t('phone.msg.title')}>
-      <div className="phone-agenda-backdrop pg-msg-menu-scrim" data-testid="pg-msg-scrim" onClick={onClose} />
+    <div className="pg-msg-menu-layer" data-testid={testId} role="dialog" aria-modal="true" aria-label={t('phone.msg.title')} data-closing={closing ? '' : undefined}>
+      <div className="phone-agenda-backdrop pg-msg-menu-scrim" data-testid="pg-msg-scrim" data-haptic="light"
+        onPointerDown={onScrimDown} onPointerUp={onScrimUp} onPointerCancel={() => { scrimDown.current = false; }} onClick={close} />
       <div
         ref={stackRef}
         className="pg-msg-menu-stack"
@@ -317,6 +351,28 @@ function RateRow({ session, run, onPick }: { session: { agent?: string | null; s
   return <MenuRow action={{ key: 'rate', label: t('phone.msg.rate'), icon: 'star', run }} onPick={onPick} />;
 }
 
+/** A message's blocks: what one long press picks out of an answer. */
+const BLOCKS = 'p, li, blockquote, pre, h1, h2, h3, h4, h5, h6, td, th';
+/**
+ * The block a press landed in, inside the message's own words (the rendered answer or his
+ * bubble), when there is more than one block to choose from; null: the message as a whole. The
+ * innermost block wins (a paragraph inside a list item is that paragraph).
+ */
+export function pressedBlock(target: Element | null, row: HTMLElement): HTMLElement | null {
+  const body = target?.closest('.chat-md, .chat-msg-user-bubble');
+  if (!target || !body || !row.contains(body)) return null;
+  if (body.querySelectorAll(BLOCKS).length < 2) return null;
+  const block = target.closest<HTMLElement>(BLOCKS);
+  return block && body.contains(block) && block !== body ? block : null;
+}
+/** The pressed block's words, for the menu's copy and the reply's quote; '' for none. */
+export function blockText(block: HTMLElement | null): string {
+  return (block?.innerText ?? block?.textContent ?? '').trim();
+}
+
+/** How long the menu takes to fold away before it is dropped (phoneChat.css pg-msg-menu-out). */
+export const MENU_CLOSE_MS = 170;
+
 /** The message's words for the menu's copy of it: the text, markdown marks out, a few lines. */
 export function messageExcerpt(text: string): string {
   const body = text.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[*_`]+/g, '').trim()).filter(Boolean).join('\n');
@@ -329,10 +385,12 @@ export function messageExcerpt(text: string): string {
  * gesture; this hands ONE message back to the browser's selection, its words selected, so the
  * selection bar's Copy and Comment work on part of it. A press anywhere outside it ends that.
  */
-export function selectMessageText(row: HTMLElement | null): void {
+export function selectMessageText(row: HTMLElement | null, block?: HTMLElement | null): void {
   if (!row) return;
   row.setAttribute('data-pg-select', '');
-  const body = row.querySelector('.chat-msg-user-bubble, .chat-md, p') ?? row;
+  // The paragraph he pressed, never the message's first one (owner 2026-12-12: "'Kökü de belli'
+  // ile başlayan paragrafı seçmeye çalışıyorum ama ... select text dediğimde de en üsttekini seçiyor").
+  const body = (block && row.contains(block) ? block : null) ?? row.querySelector('.chat-msg-user-bubble, .chat-md, p') ?? row;
   try {
     const range = document.createRange();
     range.selectNodeContents(body);

@@ -1,4 +1,5 @@
 import { useEmbed } from '../../embed/embedMode';
+import { softFocus } from '../../../lib/softFocus';
 import { haptic } from '../../../lib/haptics';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useMemo, type ReactNode } from 'react';
 import { McpPicker } from './McpPicker';
@@ -773,7 +774,8 @@ export function Composer({
     if (!want || !ta) return;
     pendingCaret.current = null;
     // A quiet insert (a board element's chip) places the caret without taking the keyboard.
-    if (!want.quiet || document.activeElement === ta) ta.focus();
+    // On a phone only a tap raises the keyboard: an insert keeps a focused box focused, nothing more.
+    if (!want.quiet || document.activeElement === ta) softFocus(ta);
     ta.setSelectionRange(want.pos, want.pos);
     if (want.scrollToEnd) ta.scrollTop = ta.scrollHeight;
   }, [draft]);
@@ -864,7 +866,7 @@ export function Composer({
       setNavBoth(NO_HISTORY_NAV);
       const ta = taRef.current;
       if (ta && !quietRefs) {
-        ta.focus();
+        softFocus(ta);
         // The caret follows an external append to the end of the text.
         requestAnimationFrame(() => { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* detached */ } });
       }
@@ -2513,6 +2515,9 @@ export function Composer({
     setVoiceNotice('');
     draftAtTakeRef.current = liveRef.current.draft;
     session.bargeInSpeech?.();
+    // The take starts: a confirmed press (owner 2026-12-12: "ses kaydı almaya başladığında haptic
+    // feedback yok"). Android buzzes from here; on iOS 26.5 the mic's own armed tap ticks (data-haptic).
+    haptic('medium');
     voice.start();
   }, [voiceEnabled, voice, session]);
 
@@ -2537,12 +2542,13 @@ export function Composer({
     setGlassRecState(next);
   }, []);
   useEffect(() => { if (voice.state !== 'recording' && glassRecRef.current) setGlassRec(null); }, [voice.state, setGlassRec]);
-  /** A hold let go before the device opened: the pause it asked for, applied once recording starts. */
-  const pausePendingRef = useRef(false);
+  /** A hold let go before the device opened: the end it asked for, applied once recording starts
+   *  (ending it while still opening would cancel it, and the words would be lost). */
+  const endPendingRef = useRef(false);
   const glassMicDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
-    // Every take starts with no pause waiting (one left by a take that never opened is dropped).
-    pausePendingRef.current = false;
+    // Every take starts with no end waiting (one left by a take that never opened is dropped).
+    endPendingRef.current = false;
     // A selection (or its copy bar) left from before must not survive the press.
     window.getSelection()?.removeAllRanges();
     setGlassRec({ x: e.clientX, y: e.clientY, locked: false, at: Date.now() });
@@ -2560,19 +2566,21 @@ export function Composer({
     if (!r) return;
     const release = recRelease(r.locked, Date.now() - r.at);
     if (release === 'wait') return;
-    setGlassRec({ ...r, locked: true });
-    // A hold let go: the take pauses into its preview. Still opening (a slow device, a permission
-    // sheet), there is nothing to pause yet: the pause waits for the take to start.
-    if (release === 'pause') {
-      if (voice.state === 'recording') voice.pause();
-      else pausePendingRef.current = true;
+    // A hold let go: the take ends and goes, no preview step (owner 2026-12-12; recGesture.ts). An
+    // empty box sends it, words or chips already there take it as a chip (`endTake`, the Mac's
+    // own release). Still opening (a slow device, a permission sheet): the end waits for it.
+    if (release === 'send') {
+      if (voice.state === 'recording') { setGlassRec(null); endTake(); }
+      else { setGlassRec({ ...r, locked: true }); endPendingRef.current = true; }
+      return;
     }
-  }, [voice, setGlassRec]);
+    setGlassRec({ ...r, locked: true });
+  }, [voice, setGlassRec, endTake]);
   useEffect(() => {
     if (voice.state !== 'recording') return;
-    if (pausePendingRef.current) { pausePendingRef.current = false; voice.pause(); }
-  }, [voice.state, voice]);
-  const glassCancel = useCallback(() => { pausePendingRef.current = false; setGlassRec(null); voice.cancel(); }, [voice, setGlassRec]);
+    if (endPendingRef.current) { endPendingRef.current = false; setGlassRec(null); endTake(); }
+  }, [voice.state, endTake, setGlassRec]);
+  const glassCancel = useCallback(() => { endPendingRef.current = false; setGlassRec(null); voice.cancel(); }, [voice, setGlassRec]);
   const glassLockedSend = useCallback(() => { setGlassRec(null); endTake(); }, [endTake, setGlassRec]);
   /** The preview of a paused take: its tape as audio and a waveform, taken once per pause. */
   const [recPreview, setRecPreview] = useState<TakePreview | null>(null);
