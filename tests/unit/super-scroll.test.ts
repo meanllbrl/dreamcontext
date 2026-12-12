@@ -110,7 +110,7 @@ describe('ONE scroll owner in the Super pane', () => {
     // An ordinary chat's resumed history is no send either: a send is stamped just now.
     expect(pane).toMatch(/&& \(superView \|\| Date\.now\(\) - \(lastOwnItem\?\.ts \?\? 0\) < FRESH_SEND_MS\);/);
     expect(pane).toMatch(/if \(!sent\) \{\n\s+if \(!superView\) \{ setStick\(true\); scrollToBottom\(\); \}\n\s+return;\n\s+\}/);
-    expect(pane).toMatch(/placeAtBottom\(lastUserItemId\);\n\s+\}, \[lastUserItemId/);
+    expect(pane).toMatch(/placeAtBottom\(lastUserItemId\);\n(?:\s+riseFromComposer\(scrollRef\.current, lastUserItemId\);\n)?\s+\}, \[lastUserItemId/);
     expect(pane).toMatch(/const lastOwnItem = \[\.\.\.conv\.items\]\.reverse\(\)\.find\(\(it\): it is ChatUserItem => it\.kind === 'user' && isOwnSend\(it\)\);/);
   });
   it('only HIS send stops the view, in every chat: a server prompt, an event, an echo or a drain never does', () => {
