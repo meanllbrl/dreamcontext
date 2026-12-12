@@ -692,6 +692,7 @@ A message the owner dictated reaches the agent with a server-written `<voice-tak
 | Command | What it does |
 |---|---|
 | `voice retry [ref] [--language <code>]` | Transcribe that take AGAIN, once, from the same audio, forced to `--language` (a code like `tr`, `en`) or the take's context language. Omit `ref` for this chat's latest take. Prints `{ ref, text, language, quality, reasons }`. |
+| `voice model [--id <tiny\|base\|small\|medium\|large-v3-turbo>]` | Print the path of the whisper.cpp model on this machine (any quantised variant counts; the best one wins). Exit 1 with the one command that fixes it when none exists; exit 2 on an unknown `--id`. |
 
 Only from a dreamcontext chat (its window token), only that chat's own takes in its own vault, never over the hands-free phone. Refusals exit 1: `not_a_chat` (401), `not_your_take` (403), `unknown_take` (404, unknown or older than 24 h), `bad_language` (400), `retry_capped` (429: 2 per take, 6 per minute). Rule: try it once when the text reads as nonsense, an unexpected language or a loop; act on the new text only if it reads sensibly (quote it in one line before anything irreversible); otherwise ask the owner to say it again.
 ## Super Agent — the project's lead chat after a hand-over

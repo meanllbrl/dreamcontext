@@ -106,8 +106,10 @@ function bars(ref: string, n = 28): number[] {
 }
 
 /** The own voice message: the audio, and under it the words the Mac wrote out (owner 2026-12-05:
- *  the transcript is shown with the audio). */
-export function PhoneVoiceBubble({ take, ts, text, children }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode }) {
+ *  the transcript is shown with the audio). `from="agent"` is an agent's spoken answer (a
+ *  `dream-voice` block, owner 2026-12-12): the same bubble on the answer's side, no sent tick;
+ *  `busy` while its voice is being made (the play button waits, the length reads "…"). */
+export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy = false }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode; from?: 'own' | 'agent'; busy?: boolean }) {
   const { t } = useI18n();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -129,21 +131,22 @@ export function PhoneVoiceBubble({ take, ts, text, children }: { take: BubbleTak
     if (a.paused) { void a.play().then(() => setPlaying(true)).catch(() => setPlaying(false)); } else { a.pause(); setPlaying(false); }
   };
   return (
-    <div className="chat-msg-user-bubble pg-voice-bubble" data-testid="pg-voice-bubble">
+    <div className={from === 'agent' ? 'pg-voice-bubble pg-voice-bubble--agent' : 'chat-msg-user-bubble pg-voice-bubble'} data-testid="pg-voice-bubble" data-from={from} data-busy={busy || undefined}>
       <div className="pg-voice-row">
-      <button type="button" className="pg-voice-play" aria-label={playing ? t('phone.chat.pause') : t('phone.chat.play')} onClick={toggle}>
-        {playing
+      <button type="button" className="pg-voice-play" data-haptic="light" aria-label={playing ? t('phone.chat.pause') : t('phone.chat.play')} onClick={toggle} disabled={busy} aria-busy={busy || undefined}>
+        {busy ? <span className="pg-voice-spin" aria-hidden="true" />
+          : playing
           ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z" /></svg>
           : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>}
       </button>
       <span className="pg-voice-wave" aria-hidden="true">
         {wave.map((v, i) => <i key={i} style={{ height: `${Math.round(v * 100)}%` }} data-on={i / wave.length < progress ? '' : undefined} />)}
       </span>
-      <span className="pg-voice-len">{clock(take.ms)}</span>
+      <span className="pg-voice-len">{busy ? '…' : clock(take.ms)}</span>
       </div>
       {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
       {children}
-      <PhoneBubbleMeta ts={ts} />
+      {from === 'own' && <PhoneBubbleMeta ts={ts} />}
       {url ? (
         <audio
           ref={audioRef}

@@ -325,7 +325,7 @@ import {
   handleVoiceRetranscribe,
   handleDictationStatus, handleDictationInstall,
 } from './routes/agent-voice.js';
-import { handleVoiceSummary } from './routes/voice-summary.js';
+import { handleVoiceSummary, handleVoiceSummaryAudio } from './routes/voice-summary.js';
 import { pruneTakes } from '../lib/voice/voiceLog.js';
 import { handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete, handleChipTakeKeep } from './routes/agent-voice-take.js';
 import { handleAgentDownload } from './routes/agent-download.js';
@@ -1053,8 +1053,9 @@ export function buildRouter(): Router {
   router.get('/api/agent/voice/take/:ref/audio', handleTakeAudio);
   router.delete('/api/agent/voice/take/:ref', handleTakeDelete);
   router.post('/api/agent/voice/tts', handleVoiceTts);
-  // A `dream-voice` card's play button: the whole summary as one WAV, the same speech Telegram gets.
+  // A `dream-voice` block as a voice message (Mac and phone): made once, stored, played by ranges.
   router.post('/api/agent/voice/summary', handleVoiceSummary);
+  router.get('/api/agent/voice/summary/:id/audio', handleVoiceSummaryAudio);
   router.post('/api/agent/voice/warm', handleVoiceWarm);
   // A chat's agent retranscribes a take it received (`dreamcontext voice retry`). Vault-
   // agnostic: the vault is the one the caller's window token names, never a `?vault=`.
