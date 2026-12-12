@@ -175,6 +175,8 @@ const CACHE = ${JSON.stringify(`dc-hf-offline-${version}`)};
 const OFFLINE = ${JSON.stringify(OFFLINE_PATH)};
 const SURFACE = ${JSON.stringify(SURFACE_HEADER)};
 const TIMEOUTS = ${JSON.stringify(ATTEMPT_TIMEOUTS_MS)};
+// How many files of a kept list download at once (a browser opens about six per host).
+const KEEP_AT_ONCE = 6;
 const decide = (${swDecide.toString()});
 const intercepts = (${swIntercepts.toString()});
 const landingUrl = (${swLandingUrl.toString()});
@@ -320,15 +322,23 @@ function switchTo(list, write) {
   const gen = ++switchGen;
   const run = (async () => {
     const assets = await caches.open(ASSETS);
-    for (const f of list.files) {
-      const url = new URL(f, self.location.origin).href;
-      if (!cachesAsset('GET', url, self.location.origin)) continue;
-      if (await assets.match(url)) continue;
-      const res = await headersWithin(url, TIMEOUTS[0]);
-      // Incomplete: never switch to it (the next keep tries again, skipping what is here).
-      if (!res || res.status !== 200 || res.headers.get(SURFACE) !== 'mac') return false;
-      await assets.put(url, res);
-    }
+    // Several files at once, as a browser loads a page: one by one over a tunnel the list
+    // took seconds, and an app closed early left its tail for the next open.
+    let next = 0;
+    let whole = true;
+    const worker = async () => {
+      while (whole && next < list.files.length) {
+        const url = new URL(list.files[next++], self.location.origin).href;
+        if (!cachesAsset('GET', url, self.location.origin)) continue;
+        if (await assets.match(url)) continue;
+        const res = await headersWithin(url, TIMEOUTS[0]);
+        // Incomplete: never switch to it (the next keep tries again, skipping what is here).
+        if (!res || res.status !== 200 || res.headers.get(SURFACE) !== 'mac') { whole = false; return; }
+        await assets.put(url, res);
+      }
+    };
+    await Promise.all(Array.from({ length: KEEP_AT_ONCE }, worker));
+    if (!whole) return false;
     if (gen !== switchGen) return false;
     const shell = await caches.open(SHELL);
     const cur = await keptList(shell);
