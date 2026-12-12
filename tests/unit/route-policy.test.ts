@@ -67,6 +67,10 @@ describe('the route policy is exhaustive', () => {
       // checks a ref's or target's project with isMacExposed.
       'GET /api/threads', 'GET /api/threads/unread', 'GET /api/threads/targets', 'GET /api/threads/:ref',
       'POST /api/threads/read', 'POST /api/threads/say',
+      // The phone's Widgets board (widget-ekleme-2 G2, C6): one board over every exposed project;
+      // each handler checks an App record's or a dreamcontext widget's project with isMacExposed.
+      'GET /api/widgets/board', 'POST /api/widgets/board', 'POST /api/widgets/size', 'GET /api/widgets/gallery',
+      'POST /api/widgets/dc', 'POST /api/widgets/dc/install',
     ].sort());
     for (const k of ['POST /api/brain/team/fetch', 'GET /api/launcher/status', 'GET /api/launcher/federation-graph', 'GET /api/launcher/logo']) {
       expect(ROUTE_POLICY[k].allow, k).toBe(false);

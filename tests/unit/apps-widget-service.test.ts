@@ -469,7 +469,9 @@ describe('several widgets per App (widget-coklu-gorsel)', () => {
     const link = mintInstallLink(rec.hash);
     if ('error' in link) throw new Error(link.error);
     const page = await get(new URL(link.url).pathname);
-    expect(page.body).toContain("Ege widget'ları");
+    // widget-ekleme-2 D6: three steps, the Parameter list when more than one widget is on (en by default).
+    expect(page.body).toContain('Put “Ege” on your iPhone Home Screen');
+    expect(page.body).toContain('Copy script');
     expect(page.body).toContain('Bugün &lt;b&gt;');
     expect(page.body).not.toContain('Bugün <b>');
     expect(page.body).toContain('<code>kilo</code>');

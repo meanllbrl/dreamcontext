@@ -281,6 +281,16 @@ export interface PhoneGateCtx {
   onPublic: (req: IncomingMessage, res: ServerResponse, pathname: string) => void;
   /** A signed-in HTML navigation to `/`: true when it answered (a redirect into a chat). */
   landing: (req: IncomingMessage, res: ServerResponse) => boolean;
+  /** `/__widget/*` (widget-ekleme-2 G6): answered before any session check; true = answered. */
+  widgetRows?: (req: IncomingMessage, res: ServerResponse, pathname: string) => boolean;
+}
+
+type WidgetRows = NonNullable<PhoneGateCtx['widgetRows']>;
+let widgetRows: WidgetRows | null = null;
+
+/** index.ts hands in the board module's G6 rows (a setter: that module imports this one). */
+export function setPhoneWidgetRows(next: WidgetRows | null): void {
+  widgetRows = next;
 }
 
 /** The Mac phone listener's context; `match` is the main server's router (route-policy.ts). */
@@ -305,6 +315,13 @@ export function macGateCtx(match: RouteMatcher): PhoneGateCtx {
     }
   },
   landing: (req, res) => redirectToMacChat(req, res),
+  widgetRows: (req, res, pathname) => {
+    if (pathname !== '/__widget' && !pathname.startsWith('/__widget/')) return false;
+    // Nothing else answers under /__widget: no hook = the same 404 a wrong key gets.
+    if (widgetRows?.(req, res, pathname)) return true;
+    sendError(res, 404, 'not_found', 'Not found.');
+    return true;
+  },
   };
 }
 
@@ -324,12 +341,15 @@ export function phoneGate(req: IncomingMessage, res: ServerResponse, ctx: PhoneG
     res.end();
     return false;
   }
+  const pathname = phonePathname(req);
+  // G6 (widget-ekleme-2): the Home Screen copy's keyed rows, before the origin and session checks,
+  // no cookie read or set; any method but GET there is the same 404.
+  if (ctx.widgetRows?.(req, res, pathname)) return false;
   if (isWriteMethod(method) && !ctx.originAllowed(req)) {
     sendError(res, 403, 'forbidden', 'Cross-site request blocked.');
     return false;
   }
 
-  const pathname = phonePathname(req);
   // D9b: an API request another site's page made is refused, GETs included (SameSite=Lax would
   // still carry the cookie on a cross-site top-level GET). A request without the header is
   // judged by the Origin rule above.

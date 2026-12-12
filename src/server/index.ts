@@ -18,7 +18,7 @@ import { exec } from 'node:child_process';
 import { Router, type RouteHandler } from './router.js';
 import { refreshAll, type CatalogTool } from '../lib/model-catalog.js';
 import { timePhoneRequest } from '../lib/phone-request-log.js';
-import { handleCors, isCrossSiteWrite, isOwnerCardWrite, refuseForeignFrame, sendError, macPhoneGate, macUpgradeRefusal, rejectMacUpgrade } from './middleware.js';
+import { handleCors, isCrossSiteWrite, isOwnerCardWrite, refuseForeignFrame, sendError, macPhoneGate, macUpgradeRefusal, rejectMacUpgrade, setPhoneWidgetRows } from './middleware.js';
 import { handleProjectLogo } from './routes/project-logo.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
 import { checkNetworkAuth, generateNetworkToken } from './network-auth.js';
@@ -377,6 +377,7 @@ import {
   handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart, runAppReadTool, runAppReadBinary, appRuntimeOf,
 } from './routes/apps.js';
 import { handleWidgetConsent, handleWidgetInstall, handleWidgetPreview, handleWidgetRefresh, handleWidgetStatus, handleWidgetToggle } from './routes/apps-widget.js';
+import { handleWidgetBoardGet, handleWidgetBoardOrder, handleWidgetBoardSize, handleDcInstall, handleDcToggle, handleWidgetGalleryGet, phoneWidgetRows } from './apps/widget-board.js';
 import { setWidgetAddress, startWidgetService, stopWidgetService, syncWidgets, widgetImage, widgetInstallPage, widgetOnHashes, widgetSummary } from './apps/widget-service.js';
 import { APP_HOSTS_PER_SLUG as APP_HOSTS_CAP, AppHostStore } from './shares/app-hosts.js';
 import { createAppHostListener, type AppHostListener } from './shares/app-host-listener.js';
@@ -691,6 +692,13 @@ export function buildRouter(): Router {
   router.post('/api/apps/:slug/widget/refresh', handleWidgetRefresh);
   router.post('/api/apps/:slug/widget/preview', handleWidgetPreview);
   router.post('/api/apps/:slug/widget/consent', handleWidgetConsent);
+  // The phone's Widgets board (widget-ekleme-2 C2): every source, vault-agnostic.
+  router.get('/api/widgets/board', handleWidgetBoardGet);
+  router.post('/api/widgets/board', handleWidgetBoardOrder);
+  router.post('/api/widgets/size', handleWidgetBoardSize);
+  router.get('/api/widgets/gallery', handleWidgetGalleryGet);
+  router.post('/api/widgets/dc', handleDcToggle);
+  router.post('/api/widgets/dc/install', handleDcInstall);
   router.post('/api/apps/:slug/mcp-request', handleAppMcpRequest);
   router.post('/api/apps/:slug/schedules/:id', handleAppScheduleToggle);
   // Team data (app-veri-ortak K3, K7): the owner's consent, and a team pull's pause.
@@ -1418,7 +1426,7 @@ export function buildRouter(): Router {
  * `/api/super/v` (the Super Agent's verbs) is here for the same reason; the owner's
  * `/api/super/*` routes are not — the window names its vault.
  */
-const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/changes', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team', '/api/threads'];
+const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/changes', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team', '/api/threads', '/api/widgets'];
 
 /**
  * D4: adding, signing in or removing an account re-asks that tool's model lists right after the
@@ -1743,6 +1751,8 @@ export async function startPhoneListener(opts: { port?: number } = {}): Promise<
   if (!mainServer) throw new Error('startPhoneListener: the dashboard server is not running');
   const main = mainServer;
   const sockets = new Set<Duplex>();
+  // G6: dreamcontext's own Home Screen rows on this host (widget-ekleme-2).
+  setPhoneWidgetRows(phoneWidgetRows);
   const server = createServer(makeRequestHandler({
     // Every phone request is timed into ~/.dreamcontext/logs/phone-requests.log (phone-request-log.ts).
     gate: (req, res) => { timePhoneRequest(req, res); return macPhoneGate(req, res, (m, p) => main.router.match(m, p)); },

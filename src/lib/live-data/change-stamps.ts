@@ -87,6 +87,9 @@ export const GLOBAL_KIND_FILES: Readonly<Record<GlobalKind, readonly StampRoot[]
   supers: [],
   connections: [file('dc', 'mcp-connectors.json'), file('dc', 'mcp.json'), file('dc', 'linked-repos.json')],
   live: [file('dc', 'parked-tabs.json')],
+  // The phone's Widgets board (widget-ekleme-2 C4): the widget store (order, size, adds), the App
+  // registry (an App stopped) and the refresh counter; a vault's Super record is `supers`'s.
+  widgets: [file('dc', 'widgets/apps.json'), file('dc', 'apps/registry.json')],
 };
 
 /** What `threads`, `supers` and `vaults` read in EVERY registered vault (relative to its `_dream_context`). */
@@ -203,7 +206,7 @@ function shared(key: string, compute: () => Promise<string>): Promise<string> {
 }
 
 /** The counters a `live` kind folds in (the chat registry's and the App requests'). */
-export interface LiveCounters { live: () => number | string; apps: () => number | string }
+export interface LiveCounters { live: () => number | string; apps: () => number | string; widgets?: () => number | string }
 const noCounters: LiveCounters = { live: () => 0, apps: () => 0 };
 
 /** One vault kind's rev now. */
@@ -255,7 +258,7 @@ export function globalKindRev(kind: GlobalKind, contextRoots: readonly string[],
         for (const n of names) if (/^logo\.[a-z0-9]+$/i.test(n)) await stampRoot(cr, `logo${i}`, file('context', n), lines);
       }));
     }
-    const extra = kind === 'live' ? `live:${BOOT}:${counters.live()}` : '';
+    const extra = kind === 'live' ? `live:${BOOT}:${counters.live()}` : kind === 'widgets' ? `widgets:${BOOT}:${counters.widgets?.() ?? 0}` : '';
     return digest(lines, extra);
   });
 }

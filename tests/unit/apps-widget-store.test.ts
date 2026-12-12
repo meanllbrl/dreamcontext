@@ -93,7 +93,8 @@ describe('the store', () => {
     const e = readWidgetStore(home)[H];
     expect(e.widgets).toEqual({
       main: { on: true, consentAt: '2026-12-02T20:00:00.000Z', declSha: legacyMain.declSha },
-      kilo: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: kilo.declSha },
+      // A new widget goes on top of the board (widget-ekleme-2 C1); the legacy one keeps no order yet.
+      kilo: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: kilo.declSha, order: -1 },
     });
     expect(e.since).toBe('2026-12-02T20:00:00.000Z');
     // main's declaration changes after the map exists: changed (consent_needed), not silently served.
@@ -141,7 +142,7 @@ describe('the store', () => {
     const e = readWidgetStore(home)[H];
     expect(e.keySha256).toBe('a'.repeat(64));
     expect(e.since).toBe('2026-12-02T20:00:00.000Z');
-    expect(e.widgets).toEqual({ main: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: authoredMain.declSha } });
+    expect(e.widgets).toEqual({ main: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: authoredMain.declSha, order: -1 } });
   });
 
   it('turning off an id the map does not hold writes nothing', () => {

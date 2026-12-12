@@ -109,6 +109,8 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   on(['apps', 'request-card'], '/apps/requests', { vault: ['apps'] }),
   on(['apps', 'waiting'], '/apps/requests/waiting', { vault: ['apps'] }),
   on(['phone-apps'], '/apps', { vault: ['apps', 'automations'], global: ['agents', 'vaults'] }, false, 1),
+  // The phone's Widgets tab (widget-ekleme-2 C4): the board and the Add widget sheet, re-read on `widgets`.
+  on(['phone-widgets'], '/widgets', { global: ['widgets', 'supers', 'vaults'] }),
   out(['apps-install-status'], 'install job', OWN_JOB),
   out(['apps-shared'], 'shares service', 'the share service is remote; refreshed by its own buttons'),
   out(['app-store'], 'app store', 'a remote catalogue'),
