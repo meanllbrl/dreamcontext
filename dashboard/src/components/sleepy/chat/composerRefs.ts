@@ -651,14 +651,26 @@ function cardChipsIn(
 // and a paste in another composer stages them again. `text/plain` stays readable for anywhere
 // else (Notes, Slack): the chips as their glyph and name, never invisible characters.
 
-const COPY_KINDS: readonly string[] = ['image', 'video', 'file', 'folder', 'ref', 'element', 'about', 'card'];
-const COPY_FIELDS = ['kind', 'name', 'url', 'path', 'text', 'size', 'note', 'inline', 'chip', 'cardKind'] as const;
-/** Only the fields a chip is made of, whatever else the payload held. */
+const COPY_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+const COPY_FIELDS = ['kind', 'name', 'url', 'path', 'text', 'size', 'note', 'inline', 'chip', 'cardKind', 'comment', 'ms'] as const;
+/** The kinds drawn on the row above the words (composerScratch `isRowChip`, kept here without
+ *  the import: the scratch module imports this one). */
+const ROW_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder'];
+/** Only the fields a chip is made of, whatever else the payload held. A voice chip only with its
+ *  words (its take by ref when it has one): a copy never carries a recording still on its way. */
 const pick = (src: Attachment): Attachment => {
   const out: Record<string, unknown> = {};
   for (const f of COPY_FIELDS) if (src[f] !== undefined) out[f] = src[f];
+  if (typeof out.comment === 'string') out.comment = (out.comment as string).slice(0, 2000);
+  const v = src.voice;
+  if (src.kind === 'voice' && v && v.state === 'done' && typeof v.words === 'string' && v.words.trim()) {
+    out.voice = { ms: typeof v.ms === 'number' && Number.isFinite(v.ms) ? v.ms : 0, state: 'done', words: v.words, ...(typeof v.ref === 'string' ? { ref: v.ref } : {}) };
+  }
   return out as unknown as Attachment;
 };
+/** A row chip a copy can carry: it reached disk (a path), or a voice note with its words. */
+const rowCopyable = (a: Attachment): boolean =>
+  ROW_KINDS.includes(a.kind) && (a.kind === 'voice' ? a.voice?.state === 'done' && !!a.voice.words?.trim() : !!a.path);
 
 const STASH = 'dreamcontext-clip';
 /** The copy's content stays in THIS origin's storage; the clipboard carries only its one-time id. A
@@ -677,13 +689,15 @@ export function readStash(data: string): string | null {
 export const COMPOSER_CLIP_TYPE = 'application/x-dreamcontext-composer';
 
 /** What a copy of `[start, end)` puts on the clipboard; null when the range holds no chip (the
- *  browser's own copy is then right). */
+ *  browser's own copy is then right). `row`: the chips on the row above the words, carried when
+ *  the selection is the whole message (they are not in its text). */
 export function copyPayload(
-  draft: string, start: number, end: number, known: readonly Attachment[],
+  draft: string, start: number, end: number, known: readonly Attachment[], row: readonly Attachment[] = [],
 ): { plain: string; data: string; stash: string } | null {
   const raw = draft.slice(start, end);
   const spans = parseRefTokens(raw);
-  if (!spans.length) return null;
+  const rowRefs = row.filter(rowCopyable);
+  if (!spans.length && !rowRefs.length) return null;
   const byId = new Map(known.filter(isTokenRef).map((a) => [refTokenId(a), a] as const));
   const refs: Attachment[] = [];
   let plain = '';
@@ -698,11 +712,19 @@ export function copyPayload(
     pos = t.end;
   }
   plain += stripStray(raw.slice(pos));
+  // The row's chips in the readable words too, one a line after his words (a voice note: its words).
+  for (const a of rowRefs) {
+    const line = a.kind === 'voice'
+      ? `🎙 ${(a.voice?.words ?? '').replace(/\s+/g, ' ')}`
+      : `${a.kind === 'image' ? '🖼' : a.kind === 'video' ? '🎞' : a.kind === 'folder' ? '📁' : '📄'} ${(a.name || '').replace(/\s+/g, ' ')} (${a.path})`;
+    plain += `${plain.trim() ? '\n' : ''}${line}${a.comment ? `\n${a.comment}` : ''}`;
+  }
   // A blob: preview dies with its conversation; the path is what a paste draws from.
   // `tid`: the token id as THIS window wrote it (the id's nonce differs per window).
   const clean = refs.map(({ url, uploading, pending, flash, ...rest }) => ({ ...rest, tid: refTokenId(rest), ...(url && !url.startsWith('blob:') ? { url } : {}) }));
+  const rowClean = rowRefs.map((a) => { const out = pick(a); delete (out as { url?: string }).url; return out; });
   const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  return { plain, data: JSON.stringify({ v: 2, id }), stash: JSON.stringify({ v: 2, id, raw, refs: clean }) };
+  return { plain, data: JSON.stringify({ v: 2, id }), stash: JSON.stringify({ v: 2, id, raw, refs: clean, ...(rowClean.length ? { row: rowClean } : {}) }) };
 }
 
 /**
@@ -715,7 +737,7 @@ export function adoptCopied(
   data: string, known: readonly Attachment[], mint: () => string,
 ): { text: string; adopted: Attachment[] } | null {
   // `data` is the stash (`readStash`), never the clipboard's own bytes.
-  let p: { v?: number; raw?: unknown; refs?: unknown };
+  let p: { v?: number; raw?: unknown; refs?: unknown; row?: unknown };
   try { p = JSON.parse(data); } catch { return null; }
   if (p?.v !== 2 || typeof p.raw !== 'string' || !Array.isArray(p.refs)) return null;
   const raw = p.raw;
@@ -748,5 +770,21 @@ export function adoptCopied(
     if (!row) text += refToken(att);
   }
   text += raw.slice(pos);
+  // The row's chips (a whole message copied): each on this row under a new id, its note with it;
+  // one this box already holds (same file, same take) is not added twice.
+  if (Array.isArray(p.row)) {
+    for (const r of p.row as Attachment[]) {
+      if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || typeof r.name !== 'string') continue;
+      const att = pick(r);
+      if (!rowCopyable(att)) continue;
+      const dup = known.some((k) => k.kind === att.kind && (att.kind === 'voice'
+        ? !!k.voice && k.voice.words === att.voice?.words && k.voice.ref === att.voice?.ref
+        : k.path === att.path));
+      if (dup) continue;
+      const made2: Attachment = { ...att, id: mint(), pending: false };
+      delete made2.url;
+      adopted.push(made2);
+    }
+  }
   return { text, adopted };
 }

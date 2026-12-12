@@ -288,17 +288,19 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBo
         {picture && att.failed && <span className="chat-cmp-attachment-note">{att.note ?? t(att.kind === 'element' ? 'chat.chip.elementNoPicture' : 'chat.photo.notAttached')}</span>}
       </div>
       {onNote && (att.kind === 'image' || att.kind === 'video' || att.kind === 'voice') && (
-        <input
-          className="chat-cmp-ref-pop-note"
-          type="text"
-          value={note}
-          maxLength={MAX_CHIP_NOTE}
-          placeholder={t('chat.chip.addNote')}
-          aria-label={t('chat.chip.noteLabel')}
-          data-testid="chat-cmp-ref-note"
-          onChange={(e) => { setNote(e.target.value); onNote(e.target.value); }}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onClose(); } }}
-        />
+        <label className="chat-cmp-ref-pop-note-wrap">
+          <span className="chat-cmp-ref-pop-note-label">{t('chat.chip.noteLabel')}</span>
+          <input
+            className="chat-cmp-ref-pop-note"
+            type="text"
+            value={note}
+            maxLength={MAX_CHIP_NOTE}
+            placeholder={t('chat.chip.addNote')}
+            data-testid="chat-cmp-ref-note"
+            onChange={(e) => { setNote(e.target.value); onNote(e.target.value); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onClose(); } }}
+          />
+        </label>
       )}
       <div className="chat-cmp-ref-pop-actions">
         {onRetry && (

@@ -1,9 +1,12 @@
 /**
- * Nothing sits above the composer's text (owner 2026-10-30): everything he attaches — a picked
- * element from a web card, a file, a folder, a board item, a chat's ↩ — is a chip IN the text at
- * the caret, on the one token mechanism pictures and About lines already use, and the message
- * keeps each chip followed by the words he wrote after it. Only the Super dock's page context is
- * never a chip in the text (it is drawn in the toolbar).
+ * Chips in the composer's text (owner 2026-10-30) and, since 2026-12-12 ("Çipler üstte, yazı
+ * altta"), the row above it. What his sentence POINTS AT (a picked element from a web card, a
+ * board item, an About line, a chat's ↩, a card) is a chip IN the text at the caret, on the one
+ * token mechanism, and the message keeps each such chip followed by the words he wrote after it.
+ * What he ATTACHES (a photo, a video, a voice note, a file, a folder) is a chip on the row above his
+ * words, never a token; it goes on the wire after them (composer-attachments-row.test.ts). The
+ * Super dock's page context is neither (it is drawn in the toolbar). The token helpers still read
+ * an inline file or picture: a text written before the row can hold one.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -12,7 +15,7 @@ import {
   GLYPH_IMAGE, GLYPH_REPLY, isChatReply, isMediaRef, isTokenRef, parseRefTokens, reconcileRefs, refKey, refToken,
 } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import {
-  __resetScratchForTests, addAttachments, chatReplyRef, composeOutgoing, dropSentAttachments, insertRef, nextAttachmentId,
+  __resetScratchForTests, addAttachments, chatReplyRef, composeOutgoing, dropSentAttachments, insertRef, isRowChip, nextAttachmentId,
   readScratch, restoreRefs, stagePicked, stageRefs, stageUpload, type Attachment,
 } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 import { refMirrorSegments } from '../../dashboard/src/components/sleepy/chat/ComposerRefLayer.js';
@@ -25,7 +28,6 @@ const element = (over: Partial<Attachment> = {}): Attachment => ({
   id: nextAttachmentId(), kind: 'element', name: 'ProjectsPanel · “hf-sync”', text: BLOCK, url: 'data:image/png;base64,AA',
   inline: true, ...over,
 });
-const pic = (name: string, path?: string): Attachment => ({ id: nextAttachmentId(), kind: 'image', name, inline: true, ...(path ? { path } : {}) });
 const tok = (a: Attachment) => refToken({ ...a, chip: a.name });
 
 describe('which attachments are chips in the text', () => {
@@ -50,29 +52,41 @@ describe('which attachments are chips in the text', () => {
   });
 });
 
-describe('staging — every door stages inline and pending (the composer puts the chip at the caret)', () => {
-  it('a picked file and folder', () => {
+describe('staging — what he attaches goes on the row; what he points at, inline and pending at the caret', () => {
+  it('a picked file and folder: on the row, not inline, not pending', () => {
     stagePicked('c', ['/a/notes.pdf'], 'file', async () => null, (p) => p);
     stagePicked('c', ['/a/dir'], 'folder', async () => null, (p) => p);
-    expect(readScratch('c').attachments).toEqual([
-      expect.objectContaining({ kind: 'file', path: '/a/notes.pdf', inline: true, pending: true }),
-      expect.objectContaining({ kind: 'folder', path: '/a/dir', inline: true, pending: true }),
+    const staged = readScratch('c').attachments;
+    expect(staged).toEqual([
+      expect.objectContaining({ kind: 'file', path: '/a/notes.pdf' }),
+      expect.objectContaining({ kind: 'folder', path: '/a/dir' }),
     ]);
+    for (const a of staged) {
+      expect(a.inline).toBeUndefined();
+      expect(a.pending).toBeUndefined();
+      expect(isRowChip(a)).toBe(true);
+    }
   });
 
-  it('a dropped non-picture file', () => {
+  it('a dropped non-picture file: on the row while it uploads', () => {
     stageUpload('c', new File(['x'], 'brief.pdf', { type: 'application/pdf' }), () => new Promise(() => {}));
-    expect(readScratch('c').attachments[0]).toMatchObject({ kind: 'file', inline: true, pending: true, uploading: true });
+    const a = readScratch('c').attachments[0];
+    expect(a).toMatchObject({ kind: 'file', uploading: true });
+    expect(a.inline).toBeUndefined();
+    expect(a.pending).toBeUndefined();
   });
 
-  it('a web card element pick and the phone files (source)', () => {
+  it('a web card element pick stays inline and pending; the phone files go on the row (source)', () => {
     const src = (f: string) => readFileSync(join(import.meta.dirname, '../../dashboard/src', f), 'utf8');
     expect(src('components/sleepy/chat/elementChip.ts')).toMatch(/kind: 'element'[\s\S]{0,400}inline: true,\s*pending: true/);
     const composer = src('components/sleepy/chat/Composer.tsx');
-    expect(composer.match(/kind: 'file', name, size: file\.size[^\n]*inline: true, pending: true/g)).toHaveLength(2);
-    // The row above the text is gone: no attachment strip, no quote strip.
+    const phoneFiles = composer.match(/addAttachments\(convId, \[\{ id, kind, name, size: file\.size[^\n]*/g) ?? [];
+    expect(phoneFiles).toHaveLength(2);
+    for (const line of phoneFiles) expect(line).not.toMatch(/inline|pending/);
+    // The old attachment strip and quote strip stay gone; the row is the chip row.
     expect(composer).not.toMatch(/className="chat-cmp-attachments"/);
     expect(composer).not.toMatch(/className="chat-cmp-quote"/);
+    expect(composer).toMatch(/<ComposerChipRow chips=\{stagedRowChips\(attachments\.filter\(isRowChip\)/);
   });
 
   it('a chat ↩ is a chip at the caret; the same message twice is one chip', () => {
@@ -86,35 +100,36 @@ describe('staging — every door stages inline and pending (the composer puts th
   });
 });
 
-describe('the message: each chip followed by the words written after it', () => {
+describe('the message: each inline chip followed by the words written after it, the row after his words', () => {
   it('one element chip: its block, then his words', () => {
     const el = element({ path: '/d/element-button.png' });
     const { message } = composeOutgoing(`${tok(el)} make this wider`, [el], null, q, { superView: true });
     expect(message).toBe(`${BLOCK}\npicture: /d/element-button.png\n\nmake this wider`);
   });
 
-  it('a picture and an element mixed: strictly in the order they stand', () => {
-    const p = pic('shot.png', '/d/shot.png');
+  it('a picture on the row and an element in the words: his words with the element where it stands, then the picture and its note', () => {
+    const p: Attachment = { id: nextAttachmentId(), kind: 'image', name: 'shot.png', path: '/d/shot.png', comment: 'this is off' };
     const el = element({ path: '/d/el.png' });
-    const draft = `look ${tok(p)} this is off ${tok(el)} and this button too`;
+    const draft = `look ${tok(el)} and this button too`;
     const { message } = composeOutgoing(draft, [p, el], null, q, { superView: true });
-    expect(message).toBe(`look\n\n[Picture 1: /d/shot.png]\nthis is off\n\n${BLOCK}\npicture: /d/el.png\n\nand this button too`);
+    expect(message).toBe(`look\n\n${BLOCK}\npicture: /d/el.png\n\nand this button too\n\n[Picture 1: /d/shot.png]\nthis is off`);
   });
 
-  it('a file, a folder and a board item: each its path line, then his words', () => {
-    const f: Attachment = { id: nextAttachmentId(), kind: 'file', name: 'a b.pdf', path: '/x/a b.pdf', inline: true };
-    const d: Attachment = { id: nextAttachmentId(), kind: 'folder', name: 'dir', path: '/x/dir', inline: true };
+  it('a file and a folder on the row, a board item in the words: his words with the item, then the path lines', () => {
+    const f: Attachment = { id: nextAttachmentId(), kind: 'file', name: 'a b.pdf', path: '/x/a b.pdf' };
+    const d: Attachment = { id: nextAttachmentId(), kind: 'folder', name: 'dir', path: '/x/dir' };
     const r: Attachment = { id: nextAttachmentId(), kind: 'ref', name: 'Note', path: 'dcref:wb/q3/n1', inline: true };
-    const draft = `${tok(f)} read it ${tok(d)} and this ${tok(r)} and the note`;
+    const draft = `read it and this ${tok(r)} and the note`;
     expect(composeOutgoing(draft, [f, d, r], null, q).message)
-      .toBe("'/x/a b.pdf'\nread it\n\n/x/dir\nand this\n\ndcref:wb/q3/n1\nand the note");
+      .toBe("read it and this\n\ndcref:wb/q3/n1\nand the note\n\n'/x/a b.pdf'\n/x/dir");
   });
 
   it('an element with no picture goes out as its block; a file that failed to attach leaves only the words', () => {
     const el = element({ url: undefined });
-    const bad: Attachment = { id: nextAttachmentId(), kind: 'file', name: 'big.zip', failed: true, inline: true };
-    const { message } = composeOutgoing(`${tok(el)} why ${tok(bad)} and this`, [el, bad], null, q);
-    expect(message).toBe(`${BLOCK}\n\nwhy\n\nand this`);
+    const bad: Attachment = { id: nextAttachmentId(), kind: 'file', name: 'big.zip', failed: true };
+    const { message } = composeOutgoing(`${tok(el)} why and this`, [el, bad], null, q);
+    expect(message).toBe(`${BLOCK}\n\nwhy and this`);
+    expect(message).not.toContain('big.zip');
   });
 
   it("a chat reply chip with his words after it is today's quote bytes exactly", () => {
@@ -130,8 +145,8 @@ describe('a chat ↩ addressed to a peer (review finding)', () => {
     const reply = chatReplyRef('the plan', 'Claude:');
     const one = composeOutgoing(`${tok(reply)} @acme-pay do X`, [reply], null, q);
     expect(one.quoted).toBe('> the plan\n\n@acme-pay do X');
-    const p = pic('a.png', '/d/a.png');
-    const mixed = composeOutgoing(`${tok(reply)} @acme-pay do X ${tok(p)} see`, [reply, p], null, q);
+    const p: Attachment = { id: nextAttachmentId(), kind: 'image', name: 'a.png', path: '/d/a.png', comment: 'see' };
+    const mixed = composeOutgoing(`${tok(reply)} @acme-pay do X`, [reply, p], null, q);
     expect(mixed.quoted).toBe('> the plan\n\n@acme-pay do X\n\n[Picture 1: /d/a.png]\nsee');
     const about: Attachment = { id: nextAttachmentId(), kind: 'about', name: 'n', text: '[About agenda line note=n1 section=now]\nline: "x"' };
     expect(composeOutgoing(`${tok(about)} do Y`, [about], null, q, { superView: true }).quoted).toBe('do Y');

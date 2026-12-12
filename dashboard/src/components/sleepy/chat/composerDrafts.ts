@@ -200,7 +200,9 @@ export function restoreDraftBody(d: SavedDraft): { text: string; attachments: At
     delete att.inline;
     delete att.chip;
     let end = t.end;
-    if (att.kind === 'image' && t.glyph === GLYPH_IMAGE) {
+    // Only a picture that reached disk takes them: a failed one writes no marker, so a note on it
+    // would never be sent; his words stay his words.
+    if (att.kind === 'image' && t.glyph === GLYPH_IMAGE && att.path) {
       const next = i + 1 < spans.length ? spans[i + 1].start : text.length;
       // Only up to the next token of any kind, so an About chip's words stay in the text.
       const any = parseRefTokens(text).find((x) => x.start >= t.end);

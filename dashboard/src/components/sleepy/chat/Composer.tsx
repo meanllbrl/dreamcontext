@@ -9,7 +9,7 @@ import { bubbleOnTakeEvent, heldState, nextVoiceToSend, patchHeld, publishPendin
 import { clockOf, takeAudioUrl } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
-import { putTake } from '../../phone/phoneVoiceStore';
+import { getByRef, putTake } from '../../phone/phoneVoiceStore';
 import { recGesture, recRelease } from '../../phone/recGesture';
 import { PhoneRecorder } from '../../phone/PhoneRecorder';
 import { noteTakeStored } from '../../phone/PhoneVoiceBubble';
@@ -71,7 +71,7 @@ import {
 } from './composerScratch';
 import { ComposerChipRow, stagedRowChips } from './ComposerChipRow';
 import { drawVideoFrame } from '../../../lib/videoFrame';
-import { noteThreadSend, withThreadAbout } from '../super/superThreadFilter';
+import { noteThreadSend, threadFilterOf, withAbout, withThreadAbout } from '../super/superThreadFilter';
 import {
   GLYPH_IMAGE, deleteTokenAt, draftFromMessage, insertTakeAt, insertTokenAt, isChatReply, isMediaRef, isTokenRef, parseRefTokens, reconcileRefs, refLabel, refToken,
   refTokenId, sanitizePaste, copyPayload, adoptCopied, COMPOSER_CLIP_TYPE, stashCopy, readStash, snapSelection, stripTokens, tokensOnly,
@@ -80,7 +80,7 @@ import { MIRROR_TAIL, syncMirror } from './composerMirror';
 import { useOpenBoardRef } from './useOpenBoardRef';
 import { PictureChip, RefPopover, RefSrList, refMirrorSegments, refsInOrder } from './ComposerRefLayer';
 import { usePicturePeek } from './PicturePeek';
-import { persistDraft, readDraft, restoreDraftBody, subscribeDraft, type SavedDraft } from './composerDrafts';
+import { persistDraft, readDraft, restoreDraftBody, subscribeDraft, withHeld, type SavedDraft } from './composerDrafts';
 import { Popover } from '../SkillPickerPopover';
 import { ComposerModelPicker } from './model-picker/ComposerModelPicker';
 import { Chevron, ModeMenu, ModeTrigger, ModelMenu, UsageMenu, type AccountOption, type ToolPick } from './ComposerMenus';
@@ -1118,7 +1118,9 @@ export function Composer({
     const b = ta.selectionEnd ?? a;
     if (a === b) return;
     const sc = readScratch(convId);
-    const out = copyPayload(ta.value, a, b, [...sc.attachments, ...(sc.recent ?? [])]);
+    // The whole message selected: the chips on the row go with it (they are not in its text).
+    const whole = !ta.value.slice(0, a).trim() && !ta.value.slice(b).trim();
+    const out = copyPayload(ta.value, a, b, [...sc.attachments, ...(sc.recent ?? [])], whole ? sc.attachments.filter(isRowChip) : []);
     if (!out) return;
     stashCopy(out.stash);
     e.preventDefault();
@@ -1147,7 +1149,16 @@ export function Composer({
         carried = got.adopted.map((a) => (a.kind === 'image' && a.path ? { ...a, url: agentFileUrl(vault, a.path, { raw: true }) } : a));
       }
     }
-    const tokenish = superView ? /[\u2068\u2069\u2061-\u2064]/.test(pasted) : parseRefTokens(pasted).length > 0;
+    // Chips that sit on the row (a photo, a video, a voice note, a file): staged there at once; a
+    // video draws its first frame again. The words then paste through the same path, never the
+    // clipboard's readable copy (which names those chips too).
+    const rowCarried = carried.filter(isRowChip);
+    if (rowCarried.length) {
+      carried = carried.filter((a) => !isRowChip(a));
+      addAttachments(convId, rowCarried);
+      for (const v of rowCarried) if (v.kind === 'video' && v.path) drawStagedVideoFrame(convId, v.id, agentFileUrl(vault, v.path, { raw: true }));
+    }
+    const tokenish = rowCarried.length > 0 || (superView ? /[\u2068\u2069\u2061-\u2064]/.test(pasted) : parseRefTokens(pasted).length > 0);
     if (pasted && tokenish && !Array.from(items).some((it) => it.kind === 'file')) {
       e.preventDefault();
       const ta = e.currentTarget;
@@ -1729,6 +1740,9 @@ export function Composer({
       keptAppliedRef.current = true;
       const sc = readScratch(convId);
       if (liveRef.current.draft.trim() || sc.attachments.length || sc.quote) return;
+      // A message he sent that still waits for its voice notes' words is in this run's memory,
+      // and the kept draft carries it folded in (`withHeld`): only a NEW run takes it back.
+      if (readPendingVoice(session).some((p) => !!p.held)) return;
       const back = restoreDraftBody(d);
       if (back.attachments.length) addAttachments(convId, back.attachments);
       if (d.quote) setQuote(convId, d.quote);
@@ -1743,17 +1757,6 @@ export function Composer({
     // `session` is stable for a mounted pane (a respawn remounts it).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault, convId]);
-  // Mirror every change of the box into the kept draft; an emptied box (a send) clears it.
-  // The first commit is skipped only when the box is EMPTY: that is the pre-restore box, and
-  // writing it would wipe the very draft the effect above is about to put back. A box that
-  // mounts WITH content (a draft carried onto a new conversation id) is written at once.
-  const keptArmedRef = useRef(false);
-  useEffect(() => {
-    const first = !keptArmedRef.current;
-    keptArmedRef.current = true;
-    if (first && !draft.trim() && !attachments.some(wasSent) && !quote) return;
-    persistDraft(vault, convId, { text: draft, attachments, quote });
-  }, [vault, convId, draft, attachments, quote]);
   /** Guards the window between "⏎ pressed" and "upload settled" against a second submit. */
   const sendingRef = useRef(false);
   /** The next commit is a push-to-talk take sent untouched: it arms the read-aloud with the
@@ -1827,12 +1830,28 @@ export function Composer({
    *  the take is sent; the one being written out is `activeVoiceIdRef`. A failed one stays,
    *  audio and all, until he tries again or removes it. */
   const [pendingVoice, setVoiceBubbles] = useState<PendingVoice[]>(() => readPendingVoice(session));
+  // Mirror every change of the box into the kept draft; an emptied box (a send) clears it.
+  // The first commit is skipped only when the box is EMPTY: that is the pre-restore box, and
+  // writing it would wipe the very draft the effect above is about to put back. A box that
+  // mounts WITH content (a draft carried onto a new conversation id) is written at once.
+  // A message he sent that still waits for its voice notes' words is kept with it (`withHeld`):
+  // a reload before it went brings it back into the box, never loses it.
+  const keptArmedRef = useRef(false);
+  useEffect(() => {
+    const first = !keptArmedRef.current;
+    keptArmedRef.current = true;
+    const held = pendingVoice.flatMap((p) => (p.held ? [p.held] : []));
+    if (first && !draft.trim() && !attachments.some(wasSent) && !quote && !held.length) return;
+    persistDraft(vault, convId, withHeld({ text: draft, attachments, quote }, held));
+  }, [vault, convId, draft, attachments, quote, pendingVoice]);
   const activeVoiceIdRef = useRef<string | null>(null);
   /** A voice CHIP whose take the hook still reports on (it could not be detached in its tick, or
    *  it is being written out again): its id. */
   const activeChipRef = useRef<string | null>(null);
   /** `voiceChipPatch` (declared below, beside the take's listeners) for `onTranscript`. */
   const voiceChipPatchRef = useRef<(chipId: string, patch: Partial<VoiceChip> | null) => void>(() => {});
+  /** `keepChipRecording` (declared below) for `onTranscript`. */
+  const keepChipRecordingRef = useRef<(audio: TakeAudio) => string | undefined>(() => undefined);
   /** A held message as the box would have sent it (`commit`'s compose), set beside `commit`. */
   const composeHeldRef = useRef<(held: NonNullable<PendingVoice['held']>) => string>(() => '');
   /** `commit` (declared below), for the words of a voice message sent first. */
@@ -1979,7 +1998,8 @@ export function Composer({
       if (audio) chipAudio.set(id, audio);
       let url: string | undefined;
       if (audio?.blob) { try { url = URL.createObjectURL(audio.blob); } catch { /* no DOM */ } }
-      addAttachments(convId, [{ id, kind: 'voice', name: t('chat.chip.voice'), ...(url ? { url } : {}), voice: { ms: audio?.ms ?? 0, state: 'done', words: text, ...(take ? { ref: take } : {}) } }]);
+      const local = audio ? keepChipRecordingRef.current(audio) : undefined;
+      addAttachments(convId, [{ id, kind: 'voice', name: t('chat.chip.voice'), ...(url ? { url } : {}), voice: { ms: audio?.ms ?? 0, state: 'done', words: text, ...(take ? { ref: take } : {}), ...(local ? { local } : {}) } }]);
       return;
     }
     if (takeModeRef.current === 'paste') {
@@ -2110,12 +2130,42 @@ export function Composer({
         : { state: 'failed', ...(e.error ? { detail: e.error } : {}) });
     };
   };
+  /** A voice chip's recording kept on this device from its first second (the phone's voice
+   *  store, IndexedDB on the Mac's WebView too): a restart before its words brings the chip back
+   *  with Try again, never as lost (rule isme3ydlzb). Its key, or undefined with no bytes. */
+  const keepChipRecording = (audio: TakeAudio): string | undefined => {
+    if (!audio.blob || !convId) return undefined;
+    let local: string;
+    try { local = `vc_${Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')}`; } catch { return undefined; }
+    void putTake(local, { blob: audio.blob, ms: audio.ms, conversationId: convId, text: '' });
+    return local;
+  };
+  /** A voice chip's recording key, in the box or in a held message. */
+  const chipLocal = (chipId: string): string | undefined => {
+    const inBox = readScratch(convId).attachments.find((a) => a.id === chipId);
+    if (inBox) return inBox.voice?.local;
+    for (const p of pendingVoiceRef.current) {
+      const c = p.held?.chips.find((x) => x.id === chipId);
+      if (c) return c.voice?.local;
+    }
+    return undefined;
+  };
   /** Write a failed or garbled voice chip's take out again (its popover's Try again, a held
    *  message's). False when it cannot be (another take runs, no recording kept). */
   const retryChip = (chipId: string): boolean => {
     if (activeVoiceIdRef.current || activeChipRef.current) return false;
     const audio = chipAudio.get(chipId);
-    if (!audio) return false;
+    if (!audio) {
+      // After a restart: its recording comes back from this device's store, then is written out.
+      const local = chipLocal(chipId);
+      if (!local) return false;
+      void getByRef(local).then((v) => {
+        if (!v || chipAudio.has(chipId)) return;
+        chipAudio.set(chipId, { blob: v.blob, ms: v.ms });
+        retryChipRef.current(chipId);
+      });
+      return true;
+    }
     activeChipRef.current = chipId;
     if (!voice.retry(audio)) { activeChipRef.current = null; return false; }
     voiceChipPatch(session, convId, chipId, { state: 'transcribing', detail: undefined });
@@ -2123,6 +2173,7 @@ export function Composer({
   };
   const retryChipRef = useRef(retryChip);
   retryChipRef.current = retryChip;
+  keepChipRecordingRef.current = keepChipRecording;
   const detachTake = voice.detach;
   useEffect(() => {
     // A voice chip's take (one that could not be detached at once, or a retry): handed to its chip.
@@ -2168,7 +2219,8 @@ export function Composer({
         chipAudio.set(chipId, audio);
         let url: string | undefined;
         if (audio.blob) { try { url = URL.createObjectURL(audio.blob); } catch { /* no DOM */ } }
-        addAttachments(convId, [{ id: chipId, kind: 'voice', name: t('chat.chip.voice'), ...(url ? { url } : {}), voice: { ms: audio.ms, state: 'transcribing' } }]);
+        const local = keepChipRecording(audio);
+        addAttachments(convId, [{ id: chipId, kind: 'voice', name: t('chat.chip.voice'), ...(url ? { url } : {}), voice: { ms: audio.ms, state: 'transcribing', ...(local ? { local } : {}) } }]);
         if (detachTake(chipListenerRef.current(chipId))) return;
         activeChipRef.current = chipId;
         setBubbleAudio(audio);
@@ -2239,9 +2291,12 @@ export function Composer({
   // every voice chip has its words it is composed exactly as the box would have sent it and waits
   // its turn (`nextVoiceToSend`); one that failed or was not understood says so on its bubble.
   useEffect(() => {
+    if (!pendingVoice.some((p) => p.held && !p.queued && typeof p.text !== 'string')) return;
+    // Applied to the list as it is THEN: a chip's words or another bubble landing meanwhile stay.
+    setVoiceBubbles((list) => {
     let changed = false;
     const next: PendingVoice[] = [];
-    for (const p of pendingVoice) {
+    for (const p of list) {
       if (!p.held || p.queued || typeof p.text === 'string') { next.push(p); continue; }
       const h = heldState(p.held.chips);
       if (h.state === 'ready') {
@@ -2259,7 +2314,8 @@ export function Composer({
       const { detail: _d, ...rest } = p;
       next.push({ ...rest, status, ...(h.detail ? { detail: h.detail } : {}) });
     }
-    if (changed) setVoiceBubbles(next);
+    return changed ? next : list;
+    });
   }, [pendingVoice]);
   const removePendingVoice = useCallback((id: string) => {
     if (activeVoiceIdRef.current === id) return;
@@ -2608,8 +2664,9 @@ export function Composer({
   const composeHeld = (held: NonNullable<PendingVoice['held']>): string => {
     const out = composeOutgoing(held.draft, held.chips, held.quote, quotePath, { superView });
     if (!out.quoted.trim()) return '';
+    // The About of the row it was SENT from (read at the press), as the box send would have.
     return superView
-      ? withThreadAbout(session.claudeId, out.message, { slash: out.slash, ownAbout: held.chips.some((a) => a.kind === 'about' && !isChatReply(a) && !!a.text && out.message.includes(a.text)) })
+      ? withAbout(held.about, out.message, { slash: out.slash, ownAbout: held.chips.some((a) => a.kind === 'about' && !isChatReply(a) && !!a.text && out.message.includes(a.text)) })
       : out.message;
   };
   composeHeldRef.current = composeHeld;
@@ -2632,14 +2689,19 @@ export function Composer({
     const stays = new Set(readScratch(convId).attachments.map(refTokenId));
     const left = tokensOnly(draftNow, (sp) => stays.has(sp.id));
     const id = `hm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    setVoiceBubbles((list) => [...list, { id, audio: { ms: 0 }, status: 'transcribing', at: Date.now(), retryable: false, held: { draft: draftNow, chips, quote: quoteNow } }]);
+    const about = superView ? threadFilterOf(session.claudeId)?.about : undefined;
+    setVoiceBubbles((list) => [...list, { id, audio: { ms: 0 }, status: 'transcribing', at: Date.now(), retryable: false, held: { draft: draftNow, chips, quote: quoteNow, ...(about ? { about } : {}) } }]);
     prefilledRef.current = null;
     setDraft(left);
     session.syncDraft(left);
     setNavBoth(NO_HISTORY_NAV);
     setSlashQuery(null);
     onClearQuote();
-    persistDraft(vault, convId, { text: left, attachments: readScratch(convId).attachments, quote: readScratch(convId).quote });
+    // Kept at once with the message he just sent folded in (the mirror effect keeps it so after).
+    persistDraft(vault, convId, withHeld(
+      { text: left, attachments: readScratch(convId).attachments, quote: readScratch(convId).quote },
+      [...pendingVoiceRef.current.flatMap((p) => (p.held ? [p.held] : [])), { draft: draftNow, chips, quote: quoteNow }],
+    ));
     onSent?.();
     return true;
   };
@@ -2664,7 +2726,8 @@ export function Composer({
     const liveQuote = voiceOnly ? null : liveRef.current.quote;
     /** What is staged in the box: none of it goes with a voice message sent first. */
     const scratch = voiceOnly ? [] : readScratch(convId).attachments;
-    const spoken = voiceOnly ? true : spokenRef.current;
+    // A held message is typed words and chips, never a spoken take to read back.
+    const spoken = voiceOnly ? !voiceOnly.composed : spokenRef.current;
     if (!voiceOnly) spokenRef.current = false;
     const take = voiceOnly ? (voiceOnly.take ? { text, ref: voiceOnly.take } : null) : voiceTakeRef.current;
     if (!isConnected && !parked) return done(false);
@@ -2804,6 +2867,8 @@ export function Composer({
       // "had a path" rather than "was not failed" — see `dropSentAttachments`, which also clears
       // the quote, so this conversation's staged state settles in one write. A slash command
       // carried no About block, so the About chip stays for the next message.
+      // A voice chip that went: its kept recording is freed with it.
+      if (!slash) for (const a of readScratch(convId).attachments) if (a.kind === 'voice' && wasSent(a)) chipAudio.delete(a.id);
       dropSentAttachments(convId, { keepAbout: slash, keepInline: slash });
       onClearQuote();
       // A Super chat filtered to an agenda row (ajanda-filtre C3): a message sent without the
@@ -3218,7 +3283,7 @@ export function Composer({
                 {...(att.kind === 'image' || att.kind === 'video' || att.kind === 'voice'
                   ? { onNote: (note: string) => { patchAttachment(convId, att.id, { comment: clampNote(note).trim() ? clampNote(note) : undefined }); } }
                   : {})}
-                {...(att.kind === 'voice' && (att.voice?.state === 'failed' || att.voice?.state === 'garbled') && chipAudio.has(att.id)
+                {...(att.kind === 'voice' && (att.voice?.state === 'failed' || att.voice?.state === 'garbled') && (chipAudio.has(att.id) || !!att.voice?.local)
                   ? { onRetry: () => { retryChip(att.id); closeRefPop(); } }
                   : {})}
                 {...(chipMedia(att) ? { media: chipMedia(att) } : {})}

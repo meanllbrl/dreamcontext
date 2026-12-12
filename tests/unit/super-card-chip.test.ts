@@ -108,11 +108,11 @@ describe('on the wire: today\'s words, where the chip stands', () => {
     expect(splitAbout(message).text).toBe('compare with @card:img-9 “Mockup” please');
   });
 
-  it('beside a picture: the picture line as before, the card in his words', () => {
-    const p: Attachment = { id: nextAttachmentId(), kind: 'image', name: 'a.png', inline: true, path: '/v/a.png' };
+  it('beside a picture: the card in his words, then the picture line from the row', () => {
+    const p: Attachment = { id: nextAttachmentId(), kind: 'image', name: 'a.png', path: '/v/a.png' };
     const c = card('c1', 'T');
-    const { message } = composeOutgoing(`${tok(p)} like ${tok(c)}`, [p, c], null, q, { superView: true });
-    expect(message).toBe('[Picture 1: /v/a.png]\nlike @card:c1 “T”');
+    const { message } = composeOutgoing(`like ${tok(c)}`, [p, c], null, q, { superView: true });
+    expect(message).toBe('like @card:c1 “T”\n\n[Picture 1: /v/a.png]');
   });
 
   it('a card chip is gone after the send (a slash command\'s too: its words went out)', () => {

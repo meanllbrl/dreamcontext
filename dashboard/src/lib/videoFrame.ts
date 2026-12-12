@@ -39,7 +39,7 @@ export function drawVideoFrame(src: Blob | string): Promise<VideoFrame> {
     const timer = setTimeout(() => finish(ms !== undefined ? { ms } : {}), FRAME_TIMEOUT_MS);
     video.muted = true;
     video.playsInline = true;
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.crossOrigin = 'anonymous';
     video.onerror = () => finish(ms !== undefined ? { ms } : {});
     video.onloadedmetadata = () => {
@@ -60,6 +60,8 @@ export function drawVideoFrame(src: Blob | string): Promise<VideoFrame> {
         const side = Math.min(w, h);
         ctx.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, FRAME_SIDE, FRAME_SIDE);
         canvas.toBlob((b) => {
+          // Settled meanwhile (the time ran out): nobody would free this picture.
+          if (done) return;
           const poster = b ? safeObjectUrl(b) : null;
           finish({ ...(poster ? { poster } : {}), ...(ms !== undefined ? { ms } : {}) });
         }, 'image/jpeg', 0.8);

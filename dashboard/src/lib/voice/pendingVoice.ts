@@ -47,6 +47,9 @@ export interface HeldMessage {
   draft: string;
   chips: Attachment[];
   quote: string | null;
+  /** A filtered Super chat's About block as it stood when he pressed send (it opens the message
+   *  as a box send would have, even if the filter changed meanwhile). */
+  about?: string;
 }
 
 export interface PendingVoiceActions {

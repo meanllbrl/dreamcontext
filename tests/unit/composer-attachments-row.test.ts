@@ -10,8 +10,8 @@ import {
   __resetScratchForTests, addAttachments, composeOutgoing, readScratch, takeForHold, voicePending, wasSent, type Attachment,
 } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 import { splitPictureParts } from '../../dashboard/src/components/sleepy/chat/chatEntities.js';
-import { keptChips, restoreDraftBody } from '../../dashboard/src/components/sleepy/chat/composerDrafts.js';
-import { refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
+import { keptChips, restoreDraftBody, withHeld } from '../../dashboard/src/components/sleepy/chat/composerDrafts.js';
+import { adoptCopied, copyPayload, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import { heldState, patchHeld, nextVoiceToSend, type PendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
 import { quotePath } from '../../dashboard/src/lib/agentComposer.js';
 import { voiceMarkerRefs } from '../../src/lib/voice/voiceLog.js';
@@ -100,7 +100,9 @@ describe('a message held for its voice notes', () => {
       { id: 'pg', kind: 'page', name: 'Tasks', text: '[On page: Tasks]' },
     ]);
     const taken = takeForHold('c');
-    expect(taken.map((a) => a.id)).toEqual(['p1', 'v1']);
+    // The page goes with the message too (a copy: it never leaves the box), so a held send
+    // carries its [On page] context exactly as a box send would.
+    expect(taken.map((a) => a.id)).toEqual(['p1', 'v1', 'pg']);
     expect(taken[0].url).toBe('blob:keep');
     expect(readScratch('c').attachments.map((a) => a.id)).toEqual(['bad', 'pg']);
   });
@@ -147,6 +149,7 @@ describe('drafts and the row', () => {
       { id: 'm1', kind: 'video', name: 'c.mov', path: '/v/c.mov', ms: 12000 },
       { id: 'v1', kind: 'voice', name: 'Ses', voice: { ms: 7000, state: 'done', ref: REF1, words: 'merhaba' } },
       { id: 'v2', kind: 'voice', name: 'Ses', voice: { ms: 2000, state: 'transcribing' } },
+      { id: 'v3', kind: 'voice', name: 'Ses', voice: { ms: 3000, state: 'transcribing', local: `vc_${'c'.repeat(16)}` } },
     ];
     const saved = { text: 'söz', chips: keptChips(atts), quote: null, savedAt: 1 };
     const twice = server.coerceDraft(server.coerceDraft(saved));
@@ -157,5 +160,57 @@ describe('drafts and the row', () => {
     expect(back[2].voice).toEqual({ ms: 7000, state: 'done', ref: REF1, words: 'merhaba' });
     // One whose words had not come says it could not be kept, never silently gone.
     expect(back[3].voice).toEqual({ ms: 2000, state: 'lost' });
+    // One whose recording is kept on this device comes back with Try again.
+    expect(back[4].voice).toEqual({ ms: 3000, state: 'failed', local: `vc_${'c'.repeat(16)}` });
+  });
+
+  it('a message held for its voice notes is kept with the box, ahead of it, page chip not twice', () => {
+    const page: Attachment = { id: 'pg', kind: 'page', name: 'Pano', text: '[On page x]' } as Attachment;
+    const held = {
+      draft: 'ilk mesaj',
+      chips: [
+        { id: 'h1', kind: 'image', name: 'a.png', path: '/v/a.png', comment: 'not' },
+        { id: 'h2', kind: 'voice', name: 'Ses', voice: { ms: 2000, state: 'transcribing', local: `vc_${'d'.repeat(16)}` } },
+        { ...page, id: 'pg2' },
+      ] as Attachment[],
+      quote: null,
+    };
+    const box = { text: 'ikinci', attachments: [page], quote: null };
+    const out = withHeld(box, [held]);
+    expect(out.text).toBe('ilk mesaj\n\nikinci');
+    expect(out.attachments.map((a) => a.id)).toEqual(['h1', 'h2', 'pg']);
+    expect(withHeld(box, [])).toBe(box);
+    // Through the kept draft and back: words, the note and the recording key survive.
+    const back = restoreDraftBody({ text: out.text, chips: keptChips(out.attachments), quote: null, savedAt: 0 });
+    expect(back.text).toBe('ilk mesaj\n\nikinci');
+    expect(back.attachments[0]).toMatchObject({ kind: 'image', comment: 'not' });
+    expect(back.attachments[1].voice).toMatchObject({ state: 'failed', local: `vc_${'d'.repeat(16)}` });
+  });
+});
+
+describe('copy and paste carry the row', () => {
+  it('a whole message copied takes its row chips, notes and voice words into another composer', () => {
+    const row: Attachment[] = [
+      { id: 'p1', kind: 'image', name: 'a.png', path: '/v/a.png', url: 'blob:x', comment: 'not' },
+      { id: 'v1', kind: 'voice', name: 'Ses', voice: { ms: 7000, state: 'done', ref: REF1, words: 'merhaba' } },
+      { id: 'v2', kind: 'voice', name: 'Ses', voice: { ms: 2000, state: 'transcribing' } },
+      { id: 'f1', kind: 'image', name: 'b.png', failed: true },
+    ];
+    const out = copyPayload('selam', 0, 5, row, row)!;
+    expect(out).not.toBeNull();
+    expect(out.plain).toContain('selam');
+    expect(out.plain).toContain('/v/a.png');
+    expect(out.plain).toContain('merhaba');
+    let n = 0;
+    const got = adoptCopied(out.stash, [], () => `n${++n}`)!;
+    expect(got.text).toBe('selam');
+    expect(got.adopted).toHaveLength(2);
+    expect(got.adopted[0]).toMatchObject({ kind: 'image', path: '/v/a.png', comment: 'not' });
+    expect(got.adopted[0].url).toBeUndefined();
+    expect(got.adopted[1].voice).toEqual({ ms: 7000, state: 'done', words: 'merhaba', ref: REF1 });
+    // Pasted where they already are: nothing twice.
+    expect(adoptCopied(out.stash, row, () => 'x')!.adopted).toHaveLength(0);
+    // A part of the words with no chip in it: the browser's own copy.
+    expect(copyPayload('selam', 0, 3, row)).toBeNull();
   });
 });

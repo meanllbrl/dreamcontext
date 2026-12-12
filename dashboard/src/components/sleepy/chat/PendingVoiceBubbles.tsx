@@ -4,7 +4,7 @@ import { usePendingVoice, type PendingVoice, type PendingVoiceActions } from '..
 import { clockOf } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { PhoneVoiceBubble } from '../../phone/PhoneVoiceBubble';
-import { ComposerChipRow, stagedRowChips } from './ComposerChipRow';
+import { ChipNotes, ComposerChipRow, stagedChipNotes, stagedRowChips } from './ComposerChipRow';
 import { isRowChip } from './composerScratch';
 import { stripTokens } from './composerRefs';
 
@@ -100,6 +100,7 @@ function HeldBubble({ p, actions }: { p: PendingVoice; actions: PendingVoiceActi
       <div className="chat-msg-user-bubble chat-held-bubble">
         <ComposerChipRow sent chips={stagedRowChips(held.chips.filter(isRowChip), t)} testId="held-chip-row" />
         {words ? <p className="chat-held-words">{words}</p> : null}
+        <ChipNotes notes={stagedChipNotes(held.chips, t)} />
         {note ? <span className="chat-held-note" data-testid="pending-voice-note" title={!busy && p.detail ? p.detail : undefined}>{note}</span> : null}
         {!busy && actions ? (
           <span className="chat-queue-actions" role="group">
