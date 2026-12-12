@@ -356,6 +356,8 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     if (turnRead !== undefined && turnRead >= 0) child.turnReadAt = turnRead;
     const waitEnd = finite(c.waitTurnEnd);
     if (waitEnd !== undefined && waitEnd >= 0) child.waitTurnEnd = waitEnd;
+    const waitSince = finite(c.waitSince);
+    if (waitSince !== undefined && waitSince >= 0) child.waitSince = waitSince;
     if (typeof c.task === 'string' && TASK_SLUG_RE.test(c.task)) child.task = c.task;
     if (child.row === 'stuck' && oneOf(STUCK_REASONS, c.stuckReason)) child.stuckReason = c.stuckReason;
     if (child.row === 'stuck' && typeof c.startError === 'string') child.startError = c.startError.slice(0, MAX_START_ERROR);

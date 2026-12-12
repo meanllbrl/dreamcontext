@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { BACKGROUND_SILENT_MS, _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState } from '../../src/lib/super/types.js';
-import { BACKGROUND_WAKE_MS, _resetSuperInbox, _superInboxDrained, attachSuperInbox, startSuperInbox, type SuperEventFrame, type SuperInbox } from '../../src/lib/super/inbox.js';
+import { BACKGROUND_WAKE_MS, WAIT_RESULT_MAX_MS, _resetSuperInbox, _superInboxDrained, attachSuperInbox, startSuperInbox, type SuperEventFrame, type SuperInbox } from '../../src/lib/super/inbox.js';
 import { handedBack, transcriptHandedBack } from '../../src/lib/super/review-gate.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 
@@ -180,6 +180,27 @@ describe('a waiting turn end is no result (owner 2026-12-12)', { timeout: 60_000
     await advance(2 * STALE_SWEEP_MS, 5_000);
     expect(doneTexts(delivered)).toHaveLength(1);
     expect((await state()).children[SID].row).toBe('done');
+  });
+
+  it('a chain of wake turns never restarts the half-hour limit: one done comes once 30 min pass from the first held end (review 2026-12-12)', async () => {
+    const { h, delivered } = await boot(jsonl(text('Sırada bekliyorum.', Date.now() - 1000)));
+    roster(h, 1);
+    say(h, 'Sırada bekliyorum.');
+    h.observe({ type: 'result' });
+    const firstHeld = Date.now();
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(doneTexts(delivered)).toHaveLength(0);
+    // Woken every 8 minutes by its own work (never silent 10 min), nothing new each time.
+    while (doneTexts(delivered).length === 0 && Date.now() - firstHeld < WAIT_RESULT_MAX_MS + 10 * 60_000) {
+      await advance(8 * 60_000 - 2_000, 30_000);
+      say(h, 'Hâlâ sürüyor.');
+      await advance(1_000, 500);
+      h.observe({ type: 'result' });
+      await advance(DONE_SETTLE_MS + 3_000, 1_000);
+      if (Date.now() - firstHeld < WAIT_RESULT_MAX_MS) expect(doneTexts(delivered)).toHaveLength(0);
+    }
+    expect(doneTexts(delivered)).toHaveLength(1);
+    expect(Date.now() - firstHeld).toBeLessThan(WAIT_RESULT_MAX_MS + 10 * 60_000);
   });
 
   it('a turn end with no shells open is done as before, even with nothing committed', async () => {

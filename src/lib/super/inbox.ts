@@ -5381,12 +5381,12 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string, gat
   // `done`, no result owed (owner 2026-12-12). Its row keeps working; the sweep reads it again.
   const ended = turnEndOf(e, turnEndedAt);
   if (!stuck && waitsOnBackground(ch, sid, e, ended, now, gate)) {
-    if (ch.waitTurnEnd !== ended) { ch.waitTurnEnd = ended; ch.turnReadAt = ended; changed = true; }
+    if (ch.waitTurnEnd !== ended) { ch.waitTurnEnd = ended; ch.turnReadAt = ended; ch.waitSince ??= ended; changed = true; }
     if (setRow(ch, 'working', undefined, now)) changed = true;
     return { added: false, changed };
   }
   if (Number.isFinite(ended) && ch.turnReadAt !== ended) { ch.turnReadAt = ended; changed = true; }
-  if (ch.waitTurnEnd !== undefined) { delete ch.waitTurnEnd; changed = true; }
+  if (ch.waitTurnEnd !== undefined || ch.waitSince !== undefined) { delete ch.waitTurnEnd; delete ch.waitSince; changed = true; }
   // A reviewer FAILed, commits followed, no PASS on the final commit (review-gate.ts): asked
   // once to re-run it before done; still flagged after that, the done says so.
   const stale = !stuck && !!gate && gate.stale(sid);
@@ -5461,7 +5461,8 @@ function waitsOnBackground(ch: SuperChild, sid: string, e: ChatEntry | null, end
   const prompted = e.promptedEndedAt ? Date.parse(e.promptedEndedAt) : Number.NaN;
   if (e.lastTurn?.prompted || (Number.isFinite(prompted) && prompted > (ch.turnReadAt ?? 0))) return false;
   if (openBackground(e, now).length === 0) return false;
-  if (now - ended >= WAIT_RESULT_MAX_MS) return false;
+  // Counted from the FIRST held end since the last result: a chain of wake turns never restarts it.
+  if (now - (ch.waitSince ?? ended) >= WAIT_RESULT_MAX_MS) return false;
   if (ch.waitTurnEnd === ended) return true;
   return !gate.handedBack(sid, ch.turnReadAt ?? 0);
 }

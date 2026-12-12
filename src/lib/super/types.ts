@@ -912,6 +912,9 @@ export interface SuperChild {
    *  2026-12-12). Its row stays working until a turn hands back a result, that work closes, or
    *  WAIT_RESULT_MAX_MS passes. */
   waitTurnEnd?: number;
+  /** The end (epoch ms) of the FIRST turn held as a wait since the last result: WAIT_RESULT_MAX_MS
+   *  counts from it, so a chain of wake turns never restarts the limit. Cleared with a done. */
+  waitSince?: number;
   /** The task this job belongs to (`super brief --task`, `delegate --task`): a slug under state/. */
   task?: string;
   /** Why the row is `stuck`: an error turn, a working turn silent past the stale bar, or a child
