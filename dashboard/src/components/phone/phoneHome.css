@@ -21,14 +21,14 @@ body[data-phone-glass] .pg-home-host {
 body[data-phone-glass='phone'] .pg-home-host {
   --pg-nav-ease: var(--pg-ease-spring);
   background: var(--color-bg);
-  transition: transform 320ms var(--pg-nav-ease), opacity 320ms var(--pg-nav-ease), visibility 0s linear 0s;
+  transition: transform var(--pg-dur-slow) var(--pg-nav-ease), opacity var(--pg-dur-slow) var(--pg-nav-ease), visibility 0s linear 0s;
 }
 body[data-phone-glass='phone'] .pg-home-host[data-shown='false'] {
   transform: translateX(-30%);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: transform 320ms var(--pg-nav-ease), opacity 260ms var(--pg-nav-ease), visibility 0s linear 320ms;
+  transition: transform var(--pg-dur-slow) var(--pg-nav-ease), opacity var(--pg-dur-bar) var(--pg-nav-ease), visibility 0s linear var(--pg-dur-slow);
 }
 body[data-phone-glass='phone'] .pg-home-host[data-pull] {
   visibility: visible;
@@ -40,7 +40,7 @@ body[data-phone-glass='phone'] .pg-home-host[data-pull='drag'] { transition: non
    longer cancels the touch: its listener is passive so no finger ever waits for the script). */
 html[data-edge-pull] body[data-phone-glass='phone'] .chat-scroll { overflow-y: hidden; }
 body[data-phone-glass='phone'] .pg-home-host[data-pull='settle'] {
-  transition: transform 280ms var(--pg-nav-ease), opacity 280ms var(--pg-nav-ease), visibility 0s;
+  transition: transform var(--pg-dur-settle) var(--pg-nav-ease), opacity var(--pg-dur-settle) var(--pg-nav-ease), visibility 0s;
 }
 body[data-phone-glass='tablet'] .pg-home-host {
   position: relative;
@@ -105,10 +105,10 @@ body[data-phone-glass] .pg-home > .pg-app-header {
 body[data-phone-glass] .pg-home[data-tab='threads'] > .pg-app-header {
   transform: translate3d(-100%, 0, 0);
   visibility: hidden;
-  transition: transform var(--pg-dur-nav) var(--pg-ease-spring), visibility 0s linear 300ms;
+  transition: transform var(--pg-dur-nav) var(--pg-ease-spring), visibility 0s linear var(--pg-dur-nav);
 }
 /* The bar steps away (slides down) inside a thread, and while the keyboard is up in Threads. */
-body[data-phone-glass] .pg-tab-bar { transition: transform var(--pg-dur-bar) var(--pg-ease-spring), opacity 200ms ease-out; }
+body[data-phone-glass] .pg-tab-bar { transition: transform var(--pg-dur-bar) var(--pg-ease-spring), opacity var(--pg-dur-fade) var(--pg-ease); }
 body[data-phone-glass] .pg-tab-bar[data-away],
 body[data-phone-glass] .window-chrome[data-keyboard='true'] .pg-home[data-tab='threads'] .pg-tab-bar {
   transform: translate3d(0, calc(100% + 8px), 0);
@@ -359,9 +359,9 @@ body[data-phone-glass] .pg-shell-notice {
   body[data-phone-glass] .pg-tab-page {
     transform: none;
     opacity: 0;
-    transition: opacity 140ms linear, visibility 0s linear 140ms;
+    transition: opacity var(--pg-dur-fast) linear, visibility 0s linear var(--pg-dur-fast);
   }
-  body[data-phone-glass] .pg-tab-page[data-on] { opacity: 1; transition: opacity 140ms linear, visibility 0s; }
+  body[data-phone-glass] .pg-tab-page[data-on] { opacity: 1; transition: opacity var(--pg-dur-fast) linear, visibility 0s; }
   body[data-phone-glass] .pg-home > .pg-app-header,
   body[data-phone-glass] .pg-home[data-tab='threads'] > .pg-app-header,
   body[data-phone-glass] .pg-tab-bar { transition: none; }

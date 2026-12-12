@@ -311,7 +311,7 @@ body[data-phone-glass] .pg-tab-pill {
 }
 body[data-phone-glass] .pg-tab-bar-cap[data-pill] .pg-tab-item { position: relative; }
 body[data-phone-glass] .pg-tab-bar-cap[data-pill] .pg-tab-item--on { background: transparent; }
-body[data-phone-glass] .pg-tab-item { transition: color 200ms ease-out; }
+body[data-phone-glass] .pg-tab-item { transition: color var(--pg-dur-fade) var(--pg-ease); }
 @media (prefers-reduced-motion: reduce) {
   body[data-phone-glass] .pg-tab-pill,
   body[data-phone-glass] .pg-tab-item { transition: none; }
@@ -479,9 +479,9 @@ body[data-phone-glass] .pg-inapp {
   margin: 0 auto;
   transform-origin: 50% 0;
   animation: pg-inapp-in var(--pg-dur-pop-in) var(--pg-ease-overshoot) both;
-  transition: transform 120ms ease-out;
+  transition: transform var(--pg-dur-fast) var(--pg-ease);
 }
-body[data-phone-glass] .pg-inapp--leaving { animation: pg-inapp-out 200ms ease-in both; }
+body[data-phone-glass] .pg-inapp--leaving { animation: pg-inapp-out var(--pg-dur-fade) var(--pg-ease-pop-out) both; }
 /* Out of the island and back into it: narrow and high first, as the notch grows out of the pill. */
 @keyframes pg-inapp-in { from { transform: translateY(-28px) scaleX(0.55) scaleY(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes pg-inapp-out { to { transform: translateY(-28px) scaleX(0.55) scaleY(0.6); opacity: 0; } }

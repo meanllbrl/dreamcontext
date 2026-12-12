@@ -50,9 +50,27 @@ describe('phone motion uses the tokens', () => {
     }
     expect(hits).toEqual([]);
   });
+  it('no phone-scoped transition or animation writes a raw duration (an endless loop\'s period aside)', () => {
+    const files = allCss(DASH).filter((f) => f !== 'styles/tokens.css');
+    const hits: string[] = [];
+    for (const f of files) {
+      const css = read(f).replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!PHONE_SCOPE.test(m[1])) continue;
+        for (const decl of m[2].split(';')) {
+          // animation-duration only sets a loop's period (a spinner, reduced motion's 1ms): exempt.
+          if (!/^\s*(transition|animation|transition-duration|transition-delay|animation-delay)\s*:/.test(decl)) continue;
+          if (/\binfinite\b/.test(decl)) continue;
+          const raw = [...decl.matchAll(/(?<![\w(-])(\d*\.?\d+)(ms|s)\b/g)].filter((d) => Number(d[1]) !== 0);
+          if (raw.length) hits.push(`${f}: ${m[1].trim().slice(0, 60)} | ${decl.trim().slice(0, 90)}`);
+        }
+      }
+    }
+    expect(hits).toEqual([]);
+  });
   it('the tokens exist once, in tokens.css', () => {
     const tokens = read('styles/tokens.css');
-    for (const t of ['--pg-ease-spring', '--pg-ease-standard', '--pg-dur-nav', '--pg-dur-sheet', '--pg-dur-bar', '--pg-dur-kb', '--pg-ease-overshoot', '--pg-dur-pop-in', '--pg-dur-pop-out']) {
+    for (const t of ['--pg-ease-spring', '--pg-ease-standard', '--pg-dur-nav', '--pg-dur-sheet', '--pg-dur-bar', '--pg-dur-kb', '--pg-ease-overshoot', '--pg-dur-pop-in', '--pg-dur-pop-out', '--pg-dur-settle', '--pg-dur-fade', '--pg-dur-press']) {
       expect(tokens).toMatch(new RegExp(`${t}:\\s*[^;]+;`));
     }
   });

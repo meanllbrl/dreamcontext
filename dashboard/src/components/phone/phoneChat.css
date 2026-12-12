@@ -252,7 +252,7 @@ body[data-phone-glass] .pg-rec {
   backdrop-filter: var(--pg-glass-filter);
   -webkit-backdrop-filter: var(--pg-glass-filter);
   box-shadow: var(--pg-edge-shadow);
-  animation: pg-rec-in 240ms ease-out;
+  animation: pg-rec-in var(--pg-dur-base) var(--pg-ease);
 }
 body[data-phone-glass] .pg-rec-top { display: flex; align-items: center; gap: 10px; height: 32px; padding-right: 10px; min-width: 0; }
 body[data-phone-glass] .pg-rec-dot { flex: none; width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--pg-danger); animation: var(--dc-motion-status-name, pg-rec-pulse) 1.2s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }

@@ -475,6 +475,11 @@
   --pg-dur-sheet: 380ms;
   --pg-dur-bar: 260ms;
   --pg-dur-kb: 280ms;
+  /* A pulled page settling back, a fade or a colour change, a row's press tint (C5: phone CSS
+     names a duration token too, never a raw number, except an endless loop's period). */
+  --pg-dur-settle: 280ms;
+  --pg-dur-fade: 200ms;
+  --pg-dur-press: 80ms;
   /* The in-app banner's drop: a small overshoot, like an iOS notification banner. */
   --pg-ease-overshoot: cubic-bezier(0.2, 0.9, 0.3, 1.1);
 }

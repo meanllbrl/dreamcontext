@@ -34,7 +34,7 @@ body[data-phone-glass] .pg-wd-cell[data-lifted='true'] { position: relative; z-i
 /* The way out cross-fades: while the lifted copy fades (pg-wd-settle), the cell under it comes back
    to full in the same WIDGET_MENU_OUT_MS, so no frame jumps when the layer goes, also after a size
    pick or a menu that moved the copy (review r1). */
-body[data-phone-glass] .pg-wd-cell[data-lifted='out'] { position: relative; z-index: 2; opacity: 1; transition: transform var(--pg-dur-fast) var(--pg-ease), opacity 200ms var(--pg-ease); }
+body[data-phone-glass] .pg-wd-cell[data-lifted='out'] { position: relative; z-index: 2; opacity: 1; transition: transform var(--pg-dur-fast) var(--pg-ease), opacity var(--pg-dur-fade) var(--pg-ease); }
 body[data-phone-glass] .pg-wd-grid[data-dragging='true'] .pg-wd-cell[data-lifted='true'] { opacity: 1; transition: none; box-shadow: var(--pg-edge-shadow); }
 
 body[data-phone-glass] .pg-wd-card {
@@ -153,13 +153,13 @@ body[data-phone-glass] .pg-wd-lifted { box-shadow: var(--pg-edge-shadow); border
    (WIDGET_MENU_OUT_MS = 200 in PhoneWidgets.tsx). Only transform and opacity move. */
 body[data-phone-glass] .pg-wd-layer .pg-wd-menu-stack { animation: none; }
 body[data-phone-glass] .pg-wd-layer .pg-wd-lifted { transform-origin: center; animation: pg-wd-lift var(--pg-dur-slow) var(--pg-ease-spring) both; }
-body[data-phone-glass] .pg-wd-layer .pg-wd-menu { transform-origin: top left; animation: pg-wd-menu-grow var(--pg-dur-pop-in) var(--pg-ease-spring) 40ms both; }
-body[data-phone-glass] .pg-wd-layer .pg-msg-menu-scrim { animation: pg-wd-fade-in 240ms var(--pg-ease) both; }
+body[data-phone-glass] .pg-wd-layer .pg-wd-menu { transform-origin: top left; animation: pg-wd-menu-grow var(--pg-dur-pop-in) var(--pg-ease-spring) calc(var(--pg-dur-fast) / 3) both; }
+body[data-phone-glass] .pg-wd-layer .pg-msg-menu-scrim { animation: pg-wd-fade-in var(--pg-dur-base) var(--pg-ease) both; }
 body[data-phone-glass] .pg-wd-layer[data-out] { pointer-events: none; }
-body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-lifted { animation: pg-wd-settle 200ms var(--pg-ease-spring) both; }
-body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu { animation: pg-wd-menu-shrink 160ms var(--pg-ease) both; }
+body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-lifted { animation: pg-wd-settle var(--pg-dur-fade) var(--pg-ease-spring) both; }
+body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu { animation: pg-wd-menu-shrink var(--pg-dur-pop-out) var(--pg-ease) both; }
 body[data-phone-glass] .pg-wd-layer[data-out] .pg-msg-menu-scrim,
-body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu-hint { animation: pg-wd-fade-out 200ms var(--pg-ease) both; }
+body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu-hint { animation: pg-wd-fade-out var(--pg-dur-fade) var(--pg-ease) both; }
 @keyframes pg-wd-lift { from { transform: scale(1); } 60% { transform: scale(1.055); } to { transform: scale(1.04); } }
 @keyframes pg-wd-settle { from { transform: scale(1.04); opacity: 1; } to { transform: scale(1); opacity: 0; } }
 @keyframes pg-wd-menu-grow { from { opacity: 0; transform: translateY(-8px) scale(0.86); } to { opacity: 1; transform: none; } }
@@ -167,11 +167,11 @@ body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu-hint { animation: pg-w
 @keyframes pg-wd-fade-in { from { opacity: 0; } }
 @keyframes pg-wd-fade-out { to { opacity: 0; } }
 /* A press shows at once (owner: "basınca anında görsel tepki"): the row darkens, the segment dips. */
-body[data-phone-glass] .pg-wd-menu .pg-msg-row { transition: background-color 80ms linear, transform 120ms var(--pg-ease); }
+body[data-phone-glass] .pg-wd-menu .pg-msg-row { transition: background-color var(--pg-dur-press) linear, transform var(--pg-dur-fast) var(--pg-ease); }
 body[data-phone-glass] .pg-wd-menu .pg-msg-row:not(:disabled):active { background: var(--pg-fill); }
-body[data-phone-glass] .pg-wd-seg .pg-seg-b { transition: transform 120ms var(--pg-ease), background-color 120ms linear; }
+body[data-phone-glass] .pg-wd-seg .pg-seg-b { transition: transform var(--pg-dur-fast) var(--pg-ease), background-color var(--pg-dur-fast) linear; }
 body[data-phone-glass] .pg-wd-seg .pg-seg-b:not(:disabled):active { transform: scale(0.95); }
-body[data-phone-glass] .pg-wg-add { transition: transform 120ms var(--pg-ease), opacity 120ms linear; }
+body[data-phone-glass] .pg-wg-add { transition: transform var(--pg-dur-fast) var(--pg-ease), opacity var(--pg-dur-fast) linear; }
 body[data-phone-glass] .pg-wg-add:not(:disabled):active { transform: scale(0.94); opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) {
   body[data-phone-glass] .pg-wd-layer .pg-wd-lifted, body[data-phone-glass] .pg-wd-layer .pg-wd-menu,

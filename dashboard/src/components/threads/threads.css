@@ -376,7 +376,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window[data-tab] .th-layer--feed {
   z-index: 2;
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 70px);
-  transition: transform 320ms var(--th-nav-ease), opacity 320ms var(--th-nav-ease), visibility 0s linear 0s;
+  transition: transform var(--pg-dur-slow) var(--th-nav-ease), opacity var(--pg-dur-slow) var(--th-nav-ease), visibility 0s linear 0s;
 }
 .threads-window[data-tab] .th-layer--feed [data-phone-cmp] .chat-cmp { padding-bottom: 6px; }
 .window-chrome[data-keyboard='true'] .threads-window[data-tab] .th-layer--feed { padding-bottom: 0; }
@@ -386,7 +386,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: transform 320ms var(--th-nav-ease), opacity 260ms var(--th-nav-ease), visibility 0s linear 320ms;
+  transition: transform var(--pg-dur-slow) var(--th-nav-ease), opacity var(--pg-dur-bar) var(--th-nav-ease), visibility 0s linear var(--pg-dur-slow);
 }
 .threads-window[data-tab] .th-layer--feed[data-pull] {
   z-index: 2;
@@ -395,8 +395,8 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   opacity: var(--pg-pull, 0);
 }
 .threads-window[data-tab] .th-layer--feed[data-pull='drag'] { transition: none; }
-.threads-window[data-tab] .th-layer--feed[data-pull='settle'] { transition: transform 280ms var(--th-nav-ease), opacity 280ms var(--th-nav-ease), visibility 0s; }
-.threads-window[data-tab] .th-layer--thread { z-index: 1; animation: th-push-in 320ms var(--th-nav-ease) both; }
+.threads-window[data-tab] .th-layer--feed[data-pull='settle'] { transition: transform var(--pg-dur-settle) var(--th-nav-ease), opacity var(--pg-dur-settle) var(--th-nav-ease), visibility 0s; }
+.threads-window[data-tab] .th-layer--thread { z-index: 1; animation: th-push-in var(--pg-dur-slow) var(--th-nav-ease) both; }
 @keyframes th-push-in { from { transform: translate3d(100%, 0, 0); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .threads-window[data-tab] .th-layer--feed,
