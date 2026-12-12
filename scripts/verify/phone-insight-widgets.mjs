@@ -219,6 +219,14 @@ try {
   const { chromium, devices } = await import('@playwright/test');
   setupScratch();
   report.check('scratch insights synced from the CLI (the wau script ran once)', runs() === 1, `runs=${runs()}`);
+  // Two real unread Threads posts (THE posts writer, as phone-widgets.mjs does): the first board
+  // seeds the Threads widget, so the insight lands beside it (insight-widget on cut b).
+  const SEED = join(REPO, 'scripts', 'verify', 'phone-widgets-threads-seed.ts');
+  for (const [title, text, minAgo, prio] of [['Build yeşil', 'tsc temiz, testler geçti.', 20, false], ['Widget çizimi hazır', 'Üç boyut çizildi, onayını bekliyor.', 10, true]]) {
+    const input = { title, text, ...(prio ? { priority: 'priority' } : {}) };
+    const r = spawnSync('npx', ['--yes', 'tsx', SEED, join(PROJ, '_dream_context'), '_super', JSON.stringify(input), String(minAgo)], { cwd: REPO, env: { ...process.env, HOME }, encoding: 'utf-8' });
+    report.check(`Threads post seeded: ${title}`, r.status === 0, r.stderr || r.stdout);
+  }
   const port = await freePort();
   server = await startServer(port);
   report.check('Mac mode is set up', (await mac(port, 'POST', 'setup', {})).status === 200);
@@ -270,6 +278,36 @@ try {
   await shot(page, 'board-added-' + PHONE_W + '-dark');
   const KEY = await page.evaluate(() => document.querySelector('[data-testid="pg-wd-board"] .pg-wd-lab')?.dataset.testid?.replace('pg-wd-lab-', '') ?? '');
   report.check('the board item carries a 16-hex source key', /^[0-9a-f]{16}$/.test(KEY), KEY);
+
+  // ── Both kinds on one board (cut b): the real Threads widget beside the real insight
+  const ids = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="pg-wd-board"] .pg-wd-cell')].map((c) => `${c.dataset.testid}:${c.dataset.size}`));
+  report.check('the board holds the insight and the Threads widget (two unread posts)', await until(async () => {
+    const l = await ids();
+    return l.includes('pg-wd-dc-insight:medium') && l.includes('pg-wd-dc-threads:medium');
+  }, 8000) && /2/.test(await page.locator('[data-testid="pg-wd-dc-threads"] .pg-th-badge').first().textContent().catch(() => '')), JSON.stringify(await ids()));
+  await page.evaluate(() => document.querySelector('[data-testid="pg-wd-board"]')?.scrollIntoView({ block: 'start' }));
+  await shot(page, 'together-medium-' + PHONE_W + '-dark');
+  // Small and small: the two kinds share one row, as iOS puts two small widgets side by side.
+  const size = (key, id, s) => page.evaluate(async ([k2, i2, s2]) => (await fetch('/api/widgets/size', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: k2, id: i2, size: s2 }) })).status, [key, id, s]);
+  const THREADS_KEY = await page.evaluate(() => {
+    const c = document.querySelector('[data-testid="pg-wd-dc-threads"]');
+    return c?.dataset.wkey?.split(':')[0] ?? '';
+  });
+  report.check('resize both to small through the real route', (await size(KEY, 'insight', 'small')) === 200 && (await size(THREADS_KEY, 'threads', 'small')) === 200, THREADS_KEY);
+  report.check('the board follows: both small, side by side in one row', await until(async () => {
+    const boxes = await page.evaluate(() => ['insight', 'threads'].map((id) => {
+      const r = document.querySelector(`[data-testid="pg-wd-dc-${id}"]`)?.getBoundingClientRect();
+      return r ? { top: Math.round(r.top), left: Math.round(r.left), size: document.querySelector(`[data-testid="pg-wd-dc-${id}"]`).dataset.size } : null;
+    }));
+    return boxes.every((b) => b && b.size === 'small') && boxes[0].top === boxes[1].top && boxes[0].left !== boxes[1].left;
+  }, 10000), JSON.stringify(await ids()));
+  await shot(page, 'together-small-' + PHONE_W + '-dark');
+  await setTheme(page, 'light');
+  await shot(page, 'together-small-' + PHONE_W + '-light');
+  await setTheme(page, 'dark');
+  // Back to medium for the rest of the run (the steps below expect the insight's medium face).
+  report.check('back to medium', (await size(KEY, 'insight', 'medium')) === 200 && (await size(THREADS_KEY, 'threads', 'medium')) === 200);
+  await until(async () => (await ids()).includes('pg-wd-dc-insight:medium'), 8000);
 
   // ── IW-AC8: the cache rewritten from the CLI reaches the open board, no reload, no phone timer
   const navs = [];
@@ -359,8 +397,11 @@ try {
   await page.route(/\/api\/lab\/[^/]+$/, (route) => (route.request().method() === 'GET' && !/\/api\/lab\/sync/.test(route.request().url())
     ? route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not_found"}' }) : route.continue()));
   await page.waitForTimeout(5300);
-  await page.locator('[data-testid="pg-tab-chats"]').click();
-  await page.locator('[data-testid="pg-tab-widgets"]').click();
+  // Cut b keeps a tab's page mounted across switches (no re-read on a switch): a reload reads the
+  // stubbed board; the Widgets tab is kept in the session.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  for (let i = 0; i < 3; i++) { const x = page.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await page.waitForTimeout(300); }
+  if (!(await page.locator('[data-testid="pg-wd-board"]').count())) await page.locator('[data-testid="pg-tab-widgets"]').click().catch(() => {});
   report.check('states board drawn', await until(async () => (await page.locator('.pg-wd-lab').count()) === 9, 8000));
   const faces = await page.evaluate(() => [...document.querySelectorAll('.pg-wd-lab')].map((c) => ({
     key: c.dataset.testid.slice(-2), size: c.dataset.size, rf: c.querySelector('.pg-wd-rf')?.dataset.tone ?? null, foot: c.querySelector('.pg-wd-foot')?.textContent ?? '',
