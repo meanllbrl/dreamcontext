@@ -533,7 +533,7 @@ describe('the phone (criterion 16)', () => {
     expect(src('components/phone/PhoneHome.tsx')).not.toMatch(/pg-threads-entry/);
     expect(src('components/phone/PhoneHome.tsx')).toMatch(/<PhoneTabBar \{\.\.\.bar\} threads=\{\{ label: t\('threads\.row'\)/);
     expect(src('components/phone/glass/PhoneTabBar.tsx')).toMatch(/item\('threads', 'bell'/);
-    expect(src('components/layout/WindowChrome.tsx')).toMatch(/onThreads=\{openThreads\}\n\s+\/>/);
+    expect(src('components/layout/WindowChrome.tsx')).toMatch(/onThreads=\{openThreads\}\n\s+onThreadsAt=\{openThreadsAt\}\n\s+\/>/);
     expect(src('components/layout/WindowChrome.tsx')).toMatch(/phone=\{glass\}/);
   });
 
@@ -541,7 +541,7 @@ describe('the phone (criterion 16)', () => {
     const chrome = src('components/layout/WindowChrome.tsx');
     // Only the phone's floating home: an upright tablet's home is docked beside the chat already.
     expect(chrome).toMatch(/floatingHomeRef\.current = glass && phoneLayout === 'phone';/);
-    expect(chrome).toMatch(/const openThreads = useCallback\(\(\) => \{\n\s+threadsFromHomeRef\.current = floatingHomeRef\.current;/);
+    expect(chrome).toMatch(/const openThreadsAt = useCallback\(\(target: ThreadsTarget \| null\) => \{\n\s+threadsFromHomeRef\.current = floatingHomeRef\.current;/);
     expect(chrome).toMatch(/const leaveThreads = useCallback\(\(\) => \{\n\s+setThreadsShownState\(false\);\n\s+if \(threadsFromHomeRef\.current\) setFloatingOpen\(true\);/);
   });
 });
@@ -648,7 +648,7 @@ describe('wave check additions', () => {
     expect(sizes.has('--font-size-2xs')).toBe(false); // the AGENT tag stays at or above 11px
     expect(css).toMatch(/\.th-new span \{[^}]*color: var\(--color-error-ink\)/);
     // Initials sit on a tint darkened toward onyx (white text at 4.5:1 or better, both themes).
-    expect(css).toMatch(/\.th-tint-7 \{ background: color-mix\(in srgb, var\(--color-caution\) 50%, var\(--color-onyx\)\); \}/);
+    expect(css).toMatch(/\.th-tint-7 \{ background: var\(--agent-tint-7\); \}/);
   });
 
   it('Manage members with Threads in front waits for the project, like the Global window', () => {

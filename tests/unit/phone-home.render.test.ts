@@ -130,21 +130,23 @@ describe('the All list (pwa-02, D6)', () => {
 describe('the sliding tab deck (owner 2026-12-11)', () => {
   it('a page sits left of the selected tab, right of it, or on screen', () => {
     expect(tabPageOffset('chats', 'chats')).toBe(0);
-    expect(tabPageOffset('apps', 'chats')).toBe(1);
-    expect(tabPageOffset('chats', 'apps')).toBe(-1);
+    expect(tabPageOffset('widgets', 'chats')).toBe(1);
+    expect(tabPageOffset('apps', 'chats')).toBe(2);
+    expect(tabPageOffset('chats', 'apps')).toBe(-2);
   });
 
-  it('Chats on screen; the Apps page waits to its right, inert and not built before its first visit', () => {
+  it('Chats on screen; the Widgets and Apps pages wait to its right, inert and not built before their first visit', () => {
     const html = render();
     expect(html).toMatch(/<section class="pg-tab-page" data-page="chats" data-on="true" style="--pg-tab-off:0">/);
-    expect(html).toMatch(/<section class="pg-tab-page" data-page="apps" aria-hidden="true" inert="" style="--pg-tab-off:1"><\/section>/);
+    expect(html).toMatch(/<section class="pg-tab-page" data-page="widgets" aria-hidden="true" inert="" style="--pg-tab-off:1"><\/section>/);
+    expect(html).toMatch(/<section class="pg-tab-page" data-page="apps" aria-hidden="true" inert="" style="--pg-tab-off:2"><\/section>/);
   });
 
   it('opened on Apps: Apps on screen, Chats kept built one page to the left', () => {
     store.set('dc-phone-tab', 'apps');
     S.apps = { apps: [] };
     const html = render();
-    expect(html).toMatch(/data-page="chats" aria-hidden="true" inert="" style="--pg-tab-off:-1">.*data-testid="pg-pager"/s);
+    expect(html).toMatch(/data-page="chats" aria-hidden="true" inert="" style="--pg-tab-off:-2">.*data-testid="pg-pager"/s);
     expect(html).toMatch(/data-page="apps" data-on="true" style="--pg-tab-off:0"><div class="pg-home-scroll">/);
   });
 });
