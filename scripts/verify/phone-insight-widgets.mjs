@@ -388,6 +388,20 @@ try {
   await shot(page, 'refresh-results-' + PHONE_W + '-dark', { fullPage: true });
   await setTheme(page, 'light');
   await shot(page, 'refresh-results-' + PHONE_W + '-light', { fullPage: true });
+  await setTheme(page, 'dark');
+
+  // ── IW-AC6: Mac asleep (mockup-3): the phone's link check gets no answer; every insight face
+  // keeps its value, dims, and its foot reads "Mac asleep".
+  const PHONE_LINK = /\/api\/handsfree\/phone(\?|$)/;
+  await page.route(PHONE_LINK, (route) => route.abort());
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const wau = page.locator(`[data-testid="pg-wd-lab-${k(1)}"]`);
+  report.check('asleep: an insight face keeps its value, dims, and reads "Mac asleep"', await until(async () => /Mac asleep/.test((await wau.locator('.pg-wd-foot').textContent()) ?? '')
+    && (await wau.getAttribute('data-dim')) === 'true' && /126/.test((await wau.locator('[data-testid="pg-wd-lab-value"]').textContent()) ?? ''), 10000),
+  (await wau.textContent())?.slice(0, 160));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, 'asleep-' + PHONE_W + '-dark');
+  await page.unroute(PHONE_LINK);
 
   const real = errors.filter((e) => !/Failed to load resource|ERR_FAILED|net::/.test(e));
   report.check('no console errors', real.length === 0, real.join(' | '));
