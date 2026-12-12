@@ -9,10 +9,14 @@
     <meta name="description" content="dreamcontext is the persistent brain for your AI agents. Ask Sleepy anything about your project — grounded, local, no tokens." />
     <link rel="icon" type="image/png" href="/logo.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <!-- The first paint already knows the scheme (owner 2026-12-12: a light keyboard on a dark
-         phone, a black strip under the clock): `color-scheme` is what WebKit reads for the
-         keyboard's look and the canvas, `theme-color` per scheme for the status bar. Both are
-         then pinned to the app's own resolved theme by ThemeContext (`applyTheme`). -->
+    <!-- The first paint already knows the scheme (owner 2026-12-12: a black strip under the
+         clock): `color-scheme` is what WebKit reads for the canvas, the form controls and the
+         ^ v check pill above the keyboard, `theme-color` per scheme for the status bar. Both
+         are then pinned to the app's own resolved theme by ThemeContext (`applyTheme`).
+         NOT the keys: WebKit never sets a keyboard appearance, so the keyboard follows the
+         iPhone's own Light/Dark setting whatever this page declares (measured 13 Dec, iOS 26.5,
+         Safari tab and Home Screen app: meta, root, field and manifest all dark, iPhone Light,
+         light keys on every open). A page cannot pick the keyboard's colour. -->
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#14171f" />

@@ -23,11 +23,15 @@ function resolveTheme(theme: Theme): ResolvedTheme {
 }
 
 /**
- * Paint the theme, and tell the phone what it is (owner 2026-12-12: a light keyboard on a dark
- * phone, a black strip under the clock). WebKit draws the keyboard and the canvas from the
- * document's `color-scheme` meta, and the status bar from `theme-color`; index.html ships one per
- * system scheme for the first paint, and here BOTH follow the theme the app resolved (its own
+ * Paint the theme, and tell the phone what it is (owner 2026-12-12: a black strip under the
+ * clock). WebKit draws the canvas, the form controls and the ^ v check pill above the keyboard
+ * from the document's `color-scheme`, and the status bar from `theme-color`; index.html ships one
+ * per system scheme for the first paint, and here BOTH follow the theme the app resolved (its own
  * pick may differ from the phone's), so neither falls back to the system's black or white.
+ *
+ * The keyboard's keys are NOT ours to colour: WebKit leaves the keyboard appearance at its
+ * default, so the keys follow the iPhone's Light/Dark setting (measured 13 Dec, iOS 26.5; see
+ * index.html). An app theme that differs from the iPhone's always gets the iPhone's keys.
  */
 export function applyTheme(r: ResolvedTheme, doc: Document = document): void {
   const root = doc.documentElement;
