@@ -209,6 +209,8 @@ body[data-phone-glass] .pg-wg-thumb-big { font: 700 30px/1.1 var(--font-family-t
 body[data-phone-glass] .pg-wg-thumb-big[data-tone='waiting'] { color: var(--pg-waiting-ink); }
 body[data-phone-glass] .pg-wg-thumb-face { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: hidden; }
 body[data-phone-glass] .pg-wg-thumb-face .widget-prev__big { font-size: 22px; font-weight: 700; }
+body[data-phone-glass] .pg-wg-th-faces { flex: 1; display: grid; grid-template-columns: repeat(2, 22px); gap: 6px; place-content: center; }
+body[data-phone-glass] .pg-wg-th-faces .pg-th-av { width: 22px; height: 22px; }
 body[data-phone-glass] .pg-wg-thumb-none { color: var(--pg-ink-faint); font-size: 12px; }
 body[data-phone-glass] .pg-wg-tx { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 body[data-phone-glass] .pg-wg-tx b { font: 600 17px/22px var(--font-family-text); color: var(--pg-ink); }
