@@ -64,8 +64,10 @@ export function scrollRowIntoView(row: Element, block: ScrollLogicalPosition = '
   row.scrollIntoView({ block });
 }
 
-/** The glide's smallest step: its tail ends in a few frames instead of creeping a pixel a frame. */
-const GLIDE_MIN_STEP = 2;
+/** The glide's smallest step: its tail ends in a few frames instead of creeping a pixel a frame.
+ *  4, not 2 (Simulator 12 Dec, W2): the last ~20 px took 8 frames at 2 px and the follow caught
+ *  up in 333 ms (bar: <= 300); 4 px stays far under the 8 px/frame a line may move. */
+const GLIDE_MIN_STEP = 4;
 /** This close, the glide lands on the target. */
 const GLIDE_LAND_PX = 4;
 /** Up to this far (a paragraph, three or four lines: the stream lands a few lines at once) the step
@@ -83,7 +85,9 @@ const FOLLOW_FAR_SHARE = 0.25;
 export function glideStep(from: number, to: number, view = 0): number {
   const d = to - from;
   const a = Math.abs(d);
-  if (a <= GLIDE_LAND_PX || (view > 0 && a > view)) return to;
+  // Within one smallest step of landing, land (<= 8 px: never a sub-pixel remainder the follow's
+  // own at-the-bottom check could stop short on).
+  if (a <= GLIDE_LAND_PX + GLIDE_MIN_STEP || (view > 0 && a > view)) return to;
   const cap = FOLLOW_MAX_STEP + Math.max(0, a - GLIDE_LINE_PX) * FOLLOW_FAR_SHARE;
   return from + Math.sign(d) * Math.min(cap, Math.max(GLIDE_MIN_STEP, a * FOLLOW_EASE));
 }
