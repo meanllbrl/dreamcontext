@@ -113,8 +113,11 @@ command -v ffmpeg >/dev/null || { echo "ffmpeg not found (brew install ffmpeg)" 
 # transcription, so skipped with --frames-only.
 pick_model() {
   if [ -n "${WHISPER_MODEL:-}" ]; then printf '%s' "$WHISPER_MODEL"; return; fi
-  command -v dreamcontext >/dev/null 2>&1 || return 0
-  dreamcontext voice model 2>/dev/null || true
+  local m=""
+  command -v dreamcontext >/dev/null 2>&1 && m="$(dreamcontext voice model 2>/dev/null || true)"
+  # An old CLI without `voice model`: the one well-known path, so the script still works.
+  [ -n "$m" ] || m="$HOME/.cache/whisper.cpp/models/ggml-large-v3-turbo.bin"
+  printf '%s' "$m"
 }
 if [ "$FRAMES_ONLY" != "1" ]; then
   MODEL="$(pick_model)"
