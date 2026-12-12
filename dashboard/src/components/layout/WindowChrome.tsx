@@ -2043,6 +2043,10 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     void trackedIntent(vault, intent, { prepare: elsewhere }).then((r) => {
       const tab = openRef.current.find((o) => o.vault === vault);
       if (opens && !intentLands(r, !!tab && !tab.cold)) giveBackPhoneOpeningRef.current(vault);
+    }, (err) => {
+      // A mount that threw lands nothing: the list comes back at once, never a skeleton to its bound.
+      console.warn('[phone] could not open the chat:', err);
+      if (opens) giveBackPhoneOpeningRef.current(vault);
     });
     if (!homeDocked && (!elsewhere || opens)) closeOverlay();
   }, [trackedIntent, homeDocked, closeOverlay]);
@@ -2074,6 +2078,13 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const homeShown = glass && (homeDocked || drawerVisible);
   // A Home Screen insight link (insight-widget D13) opens the home over an open chat.
   const showHomeForLink = useCallback(() => { if (drawerFloatsRef.current) setFloatingOpen(true); }, []);
+  // The list back over a tapped chat still landing (the edge swipe, the iPhone's back): the owner
+  // left it, so the move ends with the layer, as the layer's own Back does.
+  useEffect(() => {
+    if (!homeShown || !phoneOpeningRef.current) return;
+    gate.cancel();
+    setPhoneOpening(null);
+  }, [homeShown, gate]);
   const homeHostRef = useRef<HTMLDivElement>(null);
   // From the chat, a finger from the left edge pulls the list back (usePhoneEdgeBack.ts); the step
   // back is the same history step the iPhone's own back takes, so the mark below unwinds as ever.
