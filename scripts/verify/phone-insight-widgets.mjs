@@ -32,6 +32,7 @@ const VALUES = join(SCRATCH, 'wau-values.json');
 const SHOTS = join(REPO, 'tmp', 'verify', 'phone-insight-widgets');
 const CLI = join(REPO, 'dist', 'index.js');
 const OUT_DIR = process.env.OUT_DIR || null;
+const PHONE_W = Number(process.env.PHONE_W) || 390;
 
 const report = {
   pass: 0, fails: [],
@@ -210,7 +211,7 @@ try {
   const qr = (await mac(port, 'POST', 'qr')).json.url;
 
   browser = await chromium.launch();
-  const phone = { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, colorScheme: 'dark' };
+  const phone = { ...devices['iPhone 13'], viewport: { width: PHONE_W, height: 844 }, deviceScaleFactor: 3, colorScheme: 'dark' };
   const ctx = await browser.newContext(phone);
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
@@ -230,18 +231,18 @@ try {
   // ── IW-AC7: the picker, real server (one project: the project step is skipped)
   await page.locator('[data-testid="pg-wd-add"]').click();
   report.check('Add widget: the Insight row in the dreamcontext group', await until(async () => (await page.locator('[data-testid="pg-wg-row-insight"]').count()) === 1, 8000));
-  await shot(page, 'picker-1-gallery-390-dark');
+  await shot(page, 'picker-1-gallery-' + PHONE_W + '-dark');
   await page.locator('[data-testid="pg-wi-choose"]').click();
   report.check('one project: straight to its insights (no project step)', await until(async () => (await page.locator('[data-testid="pg-wi-insights"]').count()) === 1, 8000)
     && (await page.locator('[data-testid="pg-wi-projects"]').count()) === 0);
   report.check('the insights list reads the project\'s Lab (6 rows)', await until(async () => (await page.locator('[data-testid^="pg-wi-pick-"]').count()) === 6, 8000));
   await page.locator('[data-testid="pg-wi-search"]').fill('aktif');
   report.check('search "aktif" leaves 4', await until(async () => (await page.locator('[data-testid^="pg-wi-pick-"]').count()) === 4, 4000));
-  await shot(page, 'picker-2-search-390-dark');
+  await shot(page, 'picker-2-search-' + PHONE_W + '-dark');
   await page.locator('[data-testid="pg-wi-pick-haftalik-aktif-ogretmen"] [data-testid="pg-wi-add"]').click();
   report.check('+ Add: the row moves under Added, the sheet stays', await until(async () => (await page.locator('[data-testid="pg-wi-added"] [data-testid="pg-wi-pick-haftalik-aktif-ogretmen"]').count()) === 1, 8000)
     && (await page.locator('[data-testid="pg-wd-gallery"]').count()) === 1);
-  await shot(page, 'picker-3-added-390-dark');
+  await shot(page, 'picker-3-added-' + PHONE_W + '-dark');
   await page.locator('[data-testid="pg-wd-gallery-close"]').click();
   await page.waitForTimeout(700);
   const firstCell = () => page.evaluate(() => {
@@ -250,7 +251,7 @@ try {
   });
   const top = await firstCell();
   report.check('the insight is on top of the board at medium', top?.id === 'pg-wd-dc-insight' && top?.size === 'medium' && /126/.test(top?.text ?? ''), JSON.stringify(top));
-  await shot(page, 'board-added-390-dark');
+  await shot(page, 'board-added-' + PHONE_W + '-dark');
   const KEY = await page.evaluate(() => document.querySelector('[data-testid="pg-wd-board"] .pg-wd-lab')?.dataset.testid?.replace('pg-wd-lab-', '') ?? '');
   report.check('the board item carries a 16-hex source key', /^[0-9a-f]{16}$/.test(KEY), KEY);
 
@@ -274,7 +275,7 @@ try {
   const foot = async () => (await page.locator(`[data-testid="pg-wd-lab-${KEY}"] [data-testid="pg-wd-lab-foot"]`).textContent().catch(() => '')) ?? '';
   report.check('↻: the source ran once and the face says it updated, showing 140', await until(async () => runs() === r0 + 1 && /pdated|güncellendi/.test(await foot()) && (await value()) === '140', 15000), JSON.stringify({ runs: runs() - r0, foot: await foot(), v: await value() }));
   report.check('↻ did not open the sheet or the menu', (await page.locator('[data-testid="pg-wi-sheet"], [data-testid="pg-wd-menu"]').count()) === 0);
-  await shot(page, 'refresh-updated-real-390-dark');
+  await shot(page, 'refresh-updated-real-' + PHONE_W + '-dark');
 
   // ── IW-AC9: the tap sheet (mockup-5)
   await page.waitForTimeout(4500);
@@ -282,9 +283,9 @@ try {
   report.check('tap: the sheet opens with the Lab chart and the meaning', await until(async () => (await page.locator('[data-testid="pg-wi-sheet"]').count()) === 1
     && (await page.locator('[data-testid="pg-wi-meaning"]').count()) === 1, 8000));
   await page.waitForTimeout(1200);
-  await shot(page, 'sheet-390-dark');
+  await shot(page, 'sheet-' + PHONE_W + '-dark');
   await setTheme(page, 'light');
-  await shot(page, 'sheet-390-light');
+  await shot(page, 'sheet-' + PHONE_W + '-light');
   await setTheme(page, 'dark');
   await page.locator('[data-testid="pg-wi-close"]').click();
   await page.waitForTimeout(600);
@@ -296,7 +297,7 @@ try {
     && (await page.locator('[data-testid="pg-wi-home-note"]').count()) === 1, JSON.stringify({ syncs: syncs.length - s1 }));
   report.check('deep link: the hash leaves the address', await until(async () => !(await page.evaluate(() => location.hash)), 3000));
   await page.waitForTimeout(1500);
-  await shot(page, 'deeplink-sheet-390-dark');
+  await shot(page, 'deeplink-sheet-' + PHONE_W + '-dark');
   await page.locator('[data-testid="pg-wi-close"]').click();
   await page.waitForTimeout(600);
   await page.evaluate((h) => { window.location.hash = h; }, `#widgets/insight/${KEY}/yenile`);
@@ -331,7 +332,7 @@ try {
     report.check('cold: after sign-in the same sheet opens and exactly one refresh starts', await until(async () => (await cq.locator('[data-testid="pg-wi-sheet"]').count()) === 1 && c2.length === 1, 30000), JSON.stringify({ url: cq.url(), syncs: c2.length }));
     await cq.waitForTimeout(2000);
     report.check('cold: still exactly one refresh', c2.length === 1, String(c2.length));
-    await shot(cq, 'cold-signin-sheet-390-dark');
+    await shot(cq, 'cold-signin-sheet-' + PHONE_W + '-dark');
     await cold2.close();
   }
 
@@ -355,9 +356,9 @@ try {
   report.check('gone and hidden: no ↻', f(8)?.rf === null && f(9)?.rf === null, JSON.stringify([f(8), f(9)]));
   report.check('hidden: no project name on the card', !/\bproj\b/.test((await page.locator(`[data-testid="pg-wd-lab-${k(9)}"]`).textContent()) ?? ''));
   await page.evaluate(() => window.scrollTo(0, 0));
-  await shot(page, 'states-390-dark', { fullPage: true });
+  await shot(page, 'states-' + PHONE_W + '-dark', { fullPage: true });
   await setTheme(page, 'light');
-  await shot(page, 'states-390-light', { fullPage: true });
+  await shot(page, 'states-' + PHONE_W + '-light', { fullPage: true });
   await setTheme(page, 'dark');
 
   // ── IW-AC11 (stubbed answers, mockup-7): running, updated, failed again, unreachable
@@ -374,7 +375,7 @@ try {
   report.check('running: spinner, disabled, "Refreshing…"', await until(async () => (await rf(4).getAttribute('data-state')) === 'running' && (await rf(4).isDisabled()) && /efresh|enileniyor/.test(await footOf(4)), 2000));
   await rf(4).click({ force: true }).catch(() => {});
   await page.locator(`[data-testid="pg-wd-lab-${k(4)}"]`).scrollIntoViewIfNeeded();
-  await shot(page, 'refresh-running-390-dark');
+  await shot(page, 'refresh-running-' + PHONE_W + '-dark');
   report.check('updated: the green line', await until(async () => /pdated|güncellendi/.test(await footOf(4)) && (await rf(4).getAttribute('data-state')) === 'ok', 6000), await footOf(4));
   mode = 'failed';
   await rf(5).click();
@@ -384,9 +385,9 @@ try {
   await rf(1).click();
   report.check('unreachable: "Can\'t reach the Mac"', await until(async () => /reach|ulaşılamıyor/.test(await footOf(1)), 4000), await footOf(1));
   await page.evaluate(() => window.scrollTo(0, 0));
-  await shot(page, 'refresh-results-390-dark', { fullPage: true });
+  await shot(page, 'refresh-results-' + PHONE_W + '-dark', { fullPage: true });
   await setTheme(page, 'light');
-  await shot(page, 'refresh-results-390-light', { fullPage: true });
+  await shot(page, 'refresh-results-' + PHONE_W + '-light', { fullPage: true });
 
   const real = errors.filter((e) => !/Failed to load resource|ERR_FAILED|net::/.test(e));
   report.check('no console errors', real.length === 0, real.join(' | '));
