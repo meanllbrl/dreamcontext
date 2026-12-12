@@ -127,6 +127,8 @@ function forgetChip(c: { id: string; voice?: { local?: string } } | undefined): 
 }
 
 const CONVERSATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** How long a touch send waits for its own click (iOS sends it ~40 ms after the lift). */
+const SEND_TAP_HOLD_MS = 600;
 
 /** The phone's last chat (C5): only a real conversation (a UUID; a feed or peer host has none),
  *  titled by its first message so the off page can name it. Best effort: a failed write is silent. */
@@ -1773,6 +1775,17 @@ export function Composer({
   // A respawned session (an account switch) carries no take from the one before.
   useEffect(() => { voiceTakeRef.current = null; }, [session]);
   const [awaitingUpload, setAwaitingUpload] = useState(false);
+  // A touch sends when the finger lifts (telefon-premium-cita F3): iOS delivers the tap's click
+  // ~40 ms later, so a send on click cleared the box three frames after the tap. The button stays
+  // mounted and enabled until that click (its iOS tick rides on it, lib/haptics.ts), which is
+  // then swallowed instead of sending twice. Cleared by the click, or after SEND_TAP_HOLD_MS when
+  // no click comes.
+  const [sendTapAt, setSendTapAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (sendTapAt === null) return undefined;
+    const t = window.setTimeout(() => setSendTapAt(null), SEND_TAP_HOLD_MS);
+    return () => window.clearTimeout(t);
+  }, [sendTapAt]);
 
   /** `auto` — ⏎ and the ↑ button: send, or steer into the running turn.
    *  `queue` — hold for the NEXT turn whatever is happening now. ⌥⏎ while a turn runs; its
@@ -3810,7 +3823,7 @@ export function Composer({
         {/* Two discs while a turn runs, Stop and Send: the hollow queue disc between them left
             (owner 2026-11-07, "on a phone it does not fit"). ⏎ and ↑ steer into the turn and
             fall back to the queue when the steer is refused, so nothing typed is lost. */}
-        {(!busy || hasSendableContent) && (
+        {(!busy || hasSendableContent || sendTapAt !== null) && (
           <button
             type="button"
             // Empty-handed it is an outline; with something to send it fills in — "can I send
@@ -3818,8 +3831,16 @@ export function Composer({
             className={`chat-cmp-send${!canWrite || !hasSendableContent || awaitingUpload ? '' : ' is-enabled'}`}
             // Held (not dropped) while a pasted image finishes attaching — `submit` is
             // already waiting on it, so a second press would only be a double-send.
-            disabled={!canWrite || !hasSendableContent || awaitingUpload}
-            onClick={() => submit('auto')}
+            disabled={(!canWrite || !hasSendableContent || awaitingUpload) && sendTapAt === null}
+            onPointerUp={(e) => {
+              if (e.pointerType !== 'touch' || sendTapAt !== null) return;
+              if (!canWrite || !hasSendableContent || awaitingUpload) return;
+              const r = e.currentTarget.getBoundingClientRect();
+              if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+              setSendTapAt(Date.now());
+              submit('auto');
+            }}
+            onClick={() => { if (sendTapAt !== null) { setSendTapAt(null); return; } submit('auto'); }}
             title={awaitingUpload ? 'Attaching the pasted image…'
               : busy ? 'Send into the running turn (⏎), picked up at the next step · ⌥⏎ holds it for the next turn'
                 : 'Send (⏎)'}
