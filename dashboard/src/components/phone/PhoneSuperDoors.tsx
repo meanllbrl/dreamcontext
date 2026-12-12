@@ -14,6 +14,8 @@ import { GlassButton } from './glass/GlassButton';
 import { PhoneSheet, PhoneSheetClose, usePhoneSheetDismiss } from '../sleepy/super/PhoneSheet';
 import type { SuperJobWire } from '../handsfree/macContract';
 import type { TodayJob } from '../sleepy/super/TodayJobs';
+import type { TodayCtl } from '../sleepy/super/TodayTabActions';
+import { AgendaFind } from '../sleepy/super/AgendaFind';
 import './phoneSuperDoors.css';
 
 /**
@@ -289,6 +291,12 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onWriteAbout, onThread, th
   const { t } = useI18n();
   const dismiss = usePhoneSheetDismiss();
   // The running jobs are the Agenda's own Working lines (the desktop's rows): a press opens that job's chat.
+  // The column has no search of its own (the Mac's tab row drives it): the sheet keeps the phone's search.
+  const [picked, setPicked] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [adding, setAdding] = useState(false);
+  const ctl = useMemo<TodayCtl>(() => ({ picked, searchOpen, query, adding, onPick: setPicked, onSearch: setSearchOpen, onQuery: setQuery, onAdding: setAdding }), [picked, searchOpen, query, adding]);
   const working = useMemo(() => ({
     jobs: jobs.filter(jobRuns).map((j): TodayJob => ({ sid: j.conversationId, title: j.title, startedAt: j.startedAt, ...(j.lastLine ? { lastLine: j.lastLine } : {}), asking: j.state === 'asking' })),
     canOpen: () => !!onJob,
@@ -305,6 +313,8 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onWriteAbout, onThread, th
         canOpenMember={false}
         remote
         working={working}
+        ctl={ctl}
+        head={<AgendaFind open={searchOpen} query={query} onOpen={() => setSearchOpen(true)} onClose={() => { setSearchOpen(false); setQuery(''); }} onQuery={setQuery} />}
         onShowChild={() => { /* the phone never shows a child */ }}
         onShowQuestion={() => dismiss()}
         onPadStatus={onPadStatus}
