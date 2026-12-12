@@ -48,7 +48,7 @@ import { PhoneHome } from '../phone/PhoneHome';
 import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { PhoneNotice } from '../phone/glass/PhoneNotice';
 import { PhoneInAppBanner } from '../phone/glass/PhoneInAppBanner';
-import { installAwayBeacon, installTapLanding, noticeLink, type NoticeTap } from '../handsfree/phone/inAppNotices';
+import { installAwayBeacon, installFrontBeat, installTapLanding, noticeLink, type NoticeTap } from '../handsfree/phone/inAppNotices';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
 import { useAppViewport } from '../../hooks/useAppViewport';
@@ -1590,6 +1590,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   useEffect(() => {
     if (!tunnel) return;
     installAwayBeacon();
+    // The app-in-front beat of its own, whatever the change hub is doing (owner 2026-12-12).
+    installFrontBeat((q) => new ApiClient(null).get(`/changes?${q}`));
     installTapLanding((tap) => openNoticeRef.current(tap));
   }, [tunnel]);
   // A Home Screen widget's tap lands here with `#threads/post/<ref>` or `#threads/unread` (it
