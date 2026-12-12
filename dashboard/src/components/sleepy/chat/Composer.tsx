@@ -106,17 +106,23 @@ import { rememberLastChat } from '../../handsfree/phone/phoneRecord';
  *  chip that has gone is freed. Set once for every composer: `stageUpload`/`stagePicked` call it. */
 function drawStagedVideoFrame(convId: string, id: string, src: Blob | string): void {
   framingVideos.add(id);
+  // A frame that will not come in time (a slow decoder, a stuck seek) never keeps the chip out of
+  // his words: after FRAMING_WAIT_MS it goes in reading "Video", its frame filled in when it comes.
+  const late = setTimeout(() => { if (framingVideos.delete(id)) patchAttachment(convId, id, {}); }, FRAMING_WAIT_MS);
   void drawVideoFrame(src).then((r) => {
+    clearTimeout(late);
     framingVideos.delete(id);
     // Always a patch, so a chip waiting for its frame goes into the text either way (`ms: 0`: its
     // length could not be read, the chip reads "Video").
     const patch: Partial<Attachment> = { ...(r.poster ? { url: r.poster } : {}), ms: r.ms ?? 0 };
     if (!patchAttachment(convId, id, patch) && r.poster) freePreview(r.poster);
-  }, () => { framingVideos.delete(id); patchAttachment(convId, id, { ms: 0 }); });
+  }, () => { clearTimeout(late); framingVideos.delete(id); patchAttachment(convId, id, { ms: 0 }); });
 }
 
 /** Videos whose first frame is being drawn: their chip goes into the text once it is. */
 const framingVideos = new Set<string>();
+/** The longest a video's chip waits for its first frame before it goes in anyway. */
+const FRAMING_WAIT_MS = 900;
 
 /** The words a picture's, video's or voice note's chip reads in the text (owner 2026-12-12: never
  *  a file name): "Fotoğraf", a length ("0:12"); a file or folder its own name. */
@@ -989,7 +995,8 @@ export function Composer({
     const chips: Record<string, string> = {};
     const noted: string[] = [];
     for (const a of pending) {
-      chips[a.id] = refLabel({ name: attachedLabel(a, t), chip: a.chip }, fits);
+      // The whole ref with its shown name: a board ref's label names its board from its text.
+      chips[a.id] = refLabel({ ...a, name: attachedLabel(a, t) }, fits);
       ({ draft: next, caret } = insertTokenAt(next, caret, refToken({ ...a, chip: chips[a.id] })));
       // A note a draft kept on it while attachments sat on a row (12 Dec): his words after it.
       const note = isAttachedKind(a.kind) ? (a.comment ?? '').trim() : '';
