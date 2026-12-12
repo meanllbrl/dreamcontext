@@ -80,7 +80,7 @@ const FOLLOW_FAR_SHARE = 0.25;
 /** Pure: one frame of the phone glide. Farther than one screen (`view`: an opening, a history
  *  landing, a re-home, a card taller than the view) it lands at once: only growth he can see
  *  glides. Else FOLLOW_EASE of the distance, at least GLIDE_MIN_STEP, at most FOLLOW_MAX_STEP for a
- *  paragraph (a growing share past that), landing exactly within GLIDE_LAND_PX (a step never
+ *  paragraph (a growing share past that), landing exactly within GLIDE_LAND_PX + GLIDE_MIN_STEP (a step never
  *  leaves it under 1 px short, so the loop always lands). */
 export function glideStep(from: number, to: number, view = 0): number {
   const d = to - from;

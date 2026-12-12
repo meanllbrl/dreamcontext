@@ -200,7 +200,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const r = event.request;
   if (cachesAsset(r.method || 'GET', r.url, self.location.origin)) { event.respondWith(asset(r)); return; }
-  if (!intercepts(r.mode, r.url, self.location.origin)) return;
+  if (!intercepts(r.mode, r.url, self.location.origin)) {
+    // A navigation left to the browser: let its preload settle rather than be cancelled.
+    if (r.mode === 'navigate' && event.preloadResponse) event.waitUntil(event.preloadResponse.catch(() => {}));
+    return;
+  }
   event.respondWith(navigate(r, event.preloadResponse));
 });
 
