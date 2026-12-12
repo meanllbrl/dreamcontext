@@ -138,7 +138,11 @@ export interface MacStatus {
   addressReason: MacAddressReason | null;
   /** The fixed address's hostname when one is set up, else null. */
   fixedHostname: string | null;
+  /** The phone link's URL whenever it is up, hands-free on or off (D11). */
   url: string | null;
+  /** The phone link (plan telefon-handsfree-ayir D11): up while a phone is paired and the app
+   *  runs, independent of hands-free. `reason` says why it is on quick or cannot come up. */
+  phone: MacPhoneLinkStatus;
   startedAt: string | null;
   battery: MacBattery;
   /** Sleep is allowed again (the battery threshold fired). */
@@ -154,6 +158,17 @@ export interface MacStatus {
   /** Bag mode: while Mac mode is on, the mode THIS run uses; while off, the remembered choice
    *  (what the panel's switch is pre-set from and what a start without the field uses). */
   bagMode: boolean;
+}
+
+/** The phone link as the panel's Telefon row shows it. */
+export interface MacPhoneLinkStatus {
+  phase: 'off' | 'starting' | 'up' | 'retrying';
+  url: string | null;
+  mode: MacTunnelMode | null;
+  reason: MacAddressReason | null;
+  /** The owner's "Telefon ekle" window is open (D10): its QR can be shown and used. The panel's
+   *  wait for the permanent address ends when this goes false. */
+  pairing: boolean;
 }
 
 /** One signed-in phone as the sheet lists it (never the session id). */
@@ -173,6 +188,9 @@ export interface MacDevice {
 /** The phone's own chip: GET /api/handsfree/phone on a phone socket. */
 export interface MacPhonePayload {
   mode: 'mac';
+  /** Hands-free is on (power, Telegram, push). The phone itself is connected either way; absent
+   *  (an older server, where the phone worked only during hands-free) reads as on. */
+  handsfree?: boolean;
   battery: MacBattery;
   sleepAllowed: boolean;
   thermal: MacThermal;
@@ -358,6 +376,8 @@ export const MAC_ROUTES = {
   fixedSetup: 'POST /api/handsfree/mac/tunnel/fixed',
   fixedRemove: 'DELETE /api/handsfree/mac/tunnel/fixed',
   uninstall: 'POST /api/handsfree/mac/uninstall',
+  pair: 'POST /api/handsfree/mac/pair',
+  pairCancel: 'POST /api/handsfree/mac/pair/cancel',
 } as const;
 
 // ─── The remote Super stage (hands-free sekmeler W1) ─────────────────────────

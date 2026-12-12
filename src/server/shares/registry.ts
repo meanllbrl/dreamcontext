@@ -33,7 +33,7 @@ import {
   binDir, ensureCloudflared, probeReachable, QUICK_DNS_GRACE_MS, QUICK_PROBE_BUDGET_MS,
   startQuickTunnel, startWatchdog, type QuickTunnelOptions, type RunningTunnel,
 } from '../../lib/handsfree/mac/tunnel.js';
-import { AwakeHold } from './awake.js';
+import { AwakeHold, processAwakeHold } from './awake.js';
 import { shareVerifier, type AppHostStore } from './app-hosts.js';
 import { edgeCopies, type CopyOpenInput, type CopyOpenResult, type CopySource } from '../../lib/shares/edge/publish.js';
 import type { CopyState, PublicShareCopy } from '../../lib/shares/edge/contract.js';
@@ -260,7 +260,7 @@ function realDeps(): ShareDeps {
     probe: (url, nonce, o) => probeReachable(url, nonce, o),
     watchdog: (s, t, b) => { try { return startWatchdog(s, t, b); } catch { return null; } },
     startListener: null,
-    awake: new AwakeHold(),
+    awake: processAwakeHold(),
     graceMs: CLOSE_GRACE_MS,
     killAfterMs: 3000,
     now: () => Date.now(),

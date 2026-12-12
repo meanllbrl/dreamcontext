@@ -93,6 +93,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/handsfree/mac/setup': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/start': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/stop': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/pair': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/pair/cancel': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/qr': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/password': deny(MAC_ADMIN),
   'GET /api/handsfree/mac/devices': deny(MAC_ADMIN),

@@ -179,7 +179,7 @@
 .hf-mac-adv-row { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) 0; }
 .hf-mac-adv-row + .hf-mac-adv-row, .hf-mac-bag-note + .hf-mac-adv-row { border-top: 1px solid var(--color-border); }
 .hf-mac-row.hf-mac-adv-row, .hf-mac-bag.hf-mac-adv-row { flex-direction: row; align-items: center; }
-.hf-mac .hf-card--hero.hf-mac-state { flex-direction: column; gap: var(--space-2); }
+.hf-mac-state-title { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .hf-mac-state .hf-card-row { margin-bottom: 0; }
 .hf-mac-state .hf-lead { margin: 0; }
 .hf-mac-risk { margin: 0; font-size: var(--font-size-xs); color: var(--color-warning-ink, var(--color-text-secondary)); }
@@ -188,9 +188,10 @@
 
 /* ─── The hands-free card language (shared with the phone's pages) ──────────
    One card shape for every block of the Mac panel: the theme surface, a 1px border, the large
-   card radius. The first card is the hero: the hands-free mark with a tinted surface (accent a
-   little way into the card, further into its border, body text on top; tinted-surface-not-
-   filled-swatch), the same tint the phone's sign-in card and badge wear. */
+   card radius. The first-time card is the hero: the hands-free mark with a tinted surface
+   (accent a little way into the card, further into its border, body text on top; tinted-surface-
+   not-filled-swatch), the same tint the phone's sign-in card and badge wear. Once a phone is
+   paired, the Telefon and Eller serbest cards are neutral, a visible title and a badge (drawing A). */
 .hf-sheet-brand { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .hf-mac .hf-card {
   display: flex;

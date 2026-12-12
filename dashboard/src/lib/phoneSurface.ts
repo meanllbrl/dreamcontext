@@ -42,6 +42,8 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/handsfree/mac/setup',
   'POST /api/handsfree/mac/start',
   'POST /api/handsfree/mac/stop',
+  'POST /api/handsfree/mac/pair',
+  'POST /api/handsfree/mac/pair/cancel',
   'POST /api/handsfree/mac/qr',
   'POST /api/handsfree/mac/password',
   'GET /api/handsfree/mac/devices',

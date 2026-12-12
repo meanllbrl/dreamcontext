@@ -7,6 +7,7 @@ import { isMacOriginAllowed, macProbeNonce } from './phone-origin.js';
 import { MAC_PROBE_HEADER, MAC_SURFACE_HEADER, MAC_WS_PATHS } from '../lib/handsfree/mac/contract.js';
 import { classifyMacRoute, type MacRouteClass, type RouteMatcher } from '../lib/handsfree/mac/route-policy.js';
 import { deviceCookieValue, hasValidDeviceSession, clearDeviceCookieHeader, deviceCookieHeader, macHandsfreeAuth, sha256Hex } from './handsfree-auth.js';
+import { notePhoneActivity } from './phone-activity.js';
 import { redirectToMacChat } from './handsfree-login.js';
 
 const MAX_BODY_SIZE = 1_048_576; // 1MB
@@ -368,6 +369,8 @@ export function phoneGate(req: IncomingMessage, res: ServerResponse, ctx: PhoneG
   // A kept device's expiry slides with use, at most once a day, with a fresh cookie (C4).
   const id = deviceCookieValue(req);
   if (id && macHandsfreeAuth().store.touchDevice(sha256Hex(id)) && !res.headersSent) res.setHeader('Set-Cookie', deviceCookieHeader(id));
+  // D8: a phone in use keeps an awake Mac awake (only here, after the session check passed).
+  notePhoneActivity(req);
   // `/` on the phone opens a chat, never the launcher.
   if (htmlNavigation && ctx.landing(req, res)) return false;
   return true;
@@ -381,6 +384,8 @@ export function macUpgradeRefusal(req: IncomingMessage): number | null {
   if (!MAC_WS_PATHS.includes(phonePathname(req))) return 403;
   if (!isMacOriginAllowed(req)) return 403;
   if (!hasValidDeviceSession(req)) return 401;
+  // D8: an authenticated phone socket opening keeps an awake Mac awake.
+  notePhoneActivity(req);
   return null;
 }
 

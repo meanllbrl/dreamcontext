@@ -120,6 +120,21 @@ describe('the off page wakes the Mac when the app opens', () => {
     expect(p.els.h.textContent).toBe(S.starting);
   });
 
+  // telefon-handsfree-ayir D3 (Superseded row "AC7 opening the app while a quick run is on…"):
+  // with a paired fixed address no run goes quick, so the verify no longer meets on_quick; the
+  // page's own on_quick line is held here instead.
+  it('a launch whose wake meets a link on a quick address: the quick line with Retry, no progress, no reload', async () => {
+    const p = openPage({ record: { v: 1, wakeKey: key } });
+    p.wakeAnswer = () => new Response(JSON.stringify({ result: 'on_quick' }), { status: 200 });
+    p.fireWin('pageshow');
+    await settle();
+    expect(p.wakes).toBe(1);
+    expect(p.els.h.textContent).toBe(S.quick);
+    expect(p.els.retry.hidden).toBe(false);
+    expect(p.els.prog.hidden).toBe(true);
+    expect(p.reloads).toBe(0);
+  });
+
   it('a reload never wakes by itself', async () => {
     const p = openPage({ record: { v: 1, wakeKey: key }, navType: 'reload' });
     await settle();

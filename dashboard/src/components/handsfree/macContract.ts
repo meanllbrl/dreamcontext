@@ -100,6 +100,8 @@ export interface MacStatus {
   addressReason?: MacAddressReason | null;
   fixedHostname: string | null;
   url: string | null;
+  /** The phone link, hands-free on or off (D11). Absent from an older server. */
+  phone?: MacPhoneLinkStatus;
   startedAt: string | null;
   battery: MacBattery;
   sleepAllowed: boolean;
@@ -111,6 +113,13 @@ export interface MacStatus {
   /** While on, this run's Bag mode; while off, the remembered choice the switch pre-sets from. */
   bagMode: boolean;
 }
+
+/** `pairing`: the owner's "Telefon ekle" window is open; absent from an older server. */
+export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null; pairing?: boolean }
+
+/** POST /api/handsfree/mac/pair (D10): the status, the owner-minted QR URL, the passphrase when
+ *  this tap minted one (shown once), and whether the permanent address could not be had now. */
+export interface MacPairAnswer extends MacStatus { url: string; qrUrl: string; passphrase: string | null; addressNote?: boolean }
 
 export interface MacDevice {
   id: string;
@@ -124,7 +133,7 @@ export interface MacDevice {
   wake?: boolean;
 }
 
-export interface MacPhonePayload { mode: 'mac'; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null; fixedHost?: boolean; wake?: boolean }
+export interface MacPhonePayload { mode: 'mac'; /** Hands-free on; absent (an older server) reads as on. */ handsfree?: boolean; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null; fixedHost?: boolean; wake?: boolean }
 
 /** The readings that mean "very hot": the panel's hot line and the phone's hot chip. */
 export const HEAT_HOT = ['serious', 'critical'] as const;
@@ -178,6 +187,8 @@ export const MAC_ROUTES = {
   fixedSetup: 'POST /api/handsfree/mac/tunnel/fixed',
   fixedRemove: 'DELETE /api/handsfree/mac/tunnel/fixed',
   uninstall: 'POST /api/handsfree/mac/uninstall',
+  pair: 'POST /api/handsfree/mac/pair',
+  pairCancel: 'POST /api/handsfree/mac/pair/cancel',
 } as const;
 
 // ─── The remote Super stage (src/lib/handsfree/mac/contract.ts) ─────────────

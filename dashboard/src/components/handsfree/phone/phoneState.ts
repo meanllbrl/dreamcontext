@@ -14,6 +14,9 @@ import { MAC_THERMAL_STATES, PHONE_WAKE_ON_LOAD_KEY, type MacThermal } from '../
  */
 
 export interface PhoneState {
+  /** Hands-free is on (power, Telegram, notifications); the phone link is up either way (D11).
+   *  An older server (no field) reads as on. */
+  handsfree: boolean;
   battery: { percent: number | null; charging: boolean };
   sleepAllowed: boolean;
   thermal: MacThermal;
@@ -30,12 +33,13 @@ export interface PhoneState {
 /** A `GET /api/handsfree/phone` body → the chip's state; null when it is not a Mac payload.
  *  Every field is type-checked: an older server (no `thermal`) reads as not slowing anything. */
 export function parsePhonePayload(body: unknown): PhoneState | null {
-  const b = body as { mode?: string; battery?: { percent?: unknown; charging?: unknown }; sleepAllowed?: unknown; thermal?: { state?: unknown; slowed?: unknown }; bagMode?: unknown; startedAt?: unknown; fixedHost?: unknown; wake?: unknown } | null;
+  const b = body as { mode?: string; battery?: { percent?: unknown; charging?: unknown }; sleepAllowed?: unknown; handsfree?: unknown; thermal?: { state?: unknown; slowed?: unknown }; bagMode?: unknown; startedAt?: unknown; fixedHost?: unknown; wake?: unknown } | null;
   if (b?.mode !== 'mac') return null;
   const percent = typeof b.battery?.percent === 'number' ? b.battery.percent : null;
   const ts = b.thermal?.state;
   const slowed = b.thermal?.slowed;
   return {
+    handsfree: b.handsfree !== false,
     battery: { percent, charging: b.battery?.charging !== false },
     sleepAllowed: b.sleepAllowed === true,
     thermal: {

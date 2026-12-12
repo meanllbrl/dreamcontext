@@ -45,8 +45,10 @@ describe('the panel reads the registration of this very tap', () => {
   const pair = PANEL.slice(PANEL.indexOf('const pair = async () => {'), PANEL.indexOf('/** The pairing QR on the address'));
 
   it('counts a registration that just succeeded and the state read after it', () => {
-    expect(pair).toMatch(/if \(r\.ok\) \{ registeredNow = true;/);
-    expect(pair).toMatch(/const hasPermanent = registeredNow \|\| !!offer\?\.registered \|\| !!now\?\.address\?\.hostname;/);
+    // telefon-handsfree-ayir D10 (Superseded row): registration runs inside `/pair`, so the gate
+    // reads the address, mode and reason from that very answer.
+    expect(pair).toMatch(/const hasPermanent = !!r\.value\.address\?\.hostname \|\| !!r\.value\.fixedHostname;/);
+    expect(pair).toMatch(/const mode = r\.value\.phone\?\.mode \?\? null;/);
     expect(pair).toMatch(/waitsForPermanent\(\{ hasPermanent, mode, reason \}\)/);
     // The pre-tap render's registeredHost no longer decides.
     expect(pair).not.toMatch(/registeredHost\) && mode/);
@@ -59,10 +61,24 @@ describe('the panel reads the registration of this very tap', () => {
     // tap's start (its refresh after an action is not awaited; it polls every 30 s while off).
     const effect = PANEL.slice(PANEL.indexOf('const waitRef = useRef(false);'), PANEL.indexOf('if (!status) return'));
     // A failed read (null, never the store's last value) decides nothing and asks again.
-    expect(effect).toMatch(/void readMacStatusFresh\(\)\.then\(\(fresh\) => \{\n\s*if \(!live \|\| !waitRef\.current\) return;\n\s*if \(!fresh\) \{ retry = setTimeout\(decide, 3_000\); return; \}\n\s*if \(fresh\.phase === 'on' \|\| fresh\.phase === 'starting'\) return;\n\s*setWaitPermanent\(false\);\n\s*setNotice\(t\('handsfree\.mac\.waitEnded'\)\);/);
+    // telefon-handsfree-ayir D10 (Superseded row, end review r1): the wait ends when the pairing
+    // WINDOW closes, not when the link goes down (a paired phone keeps it up) or a run ends.
+    expect(effect).toMatch(/void readMacStatusFresh\(\)\.then\(\(fresh\) => \{\n\s*if \(!live \|\| !waitRef\.current\) return;\n\s*if \(!fresh\) \{ retry = setTimeout\(decide, 3_000\); return; \}\n\s*if \(pairingWindowOpen\(fresh\.phone\)\) return;\n\s*setWaitPermanent\(false\);\n\s*setNotice\(t\('handsfree\.mac\.waitEnded'\)\);/);
     expect(effect).not.toMatch(/refreshMacStatus\(\)\.then/);
     expect(effect).toMatch(/return \(\) => \{ live = false; if \(retry\) clearTimeout\(retry\); \};/);
     expect(effect.match(/setNotice\(t\('handsfree\.mac\.waitEnded'\)\)/g)).toHaveLength(1);
+  });
+
+  // End review r1 (pairing-flow-outlives-pairing-window): the QR never outlives its window.
+  it('a QR with none minted pairs again (a fresh window), never /qr; the window, not the link, holds the wait', () => {
+    const showQr = PANEL.slice(PANEL.indexOf('const showQr = async'), PANEL.indexOf('showQrRef.current = '));
+    expect(showQr).toContain("macAction<MacPairAnswer>('post', 'pair', {}, { owner: true })");
+    expect(showQr).not.toMatch(/'post', 'qr'/);
+    const effect = PANEL.slice(PANEL.indexOf('const waitRef = useRef(false);'), PANEL.indexOf('if (!status) return'));
+    expect(effect).toMatch(/if \(windowOpen\) \{\n\s*if \(linkPhase === 'up' && linkMode === 'lease'\) void showQrRef\.current\?\.\(\);/);
+    expect(PANEL).toMatch(/function pairingWindowOpen\(p: MacPhoneLinkStatus \| undefined\): boolean \{\n\s*return p\?\.pairing \?\? \(p\?\.phase \?\? 'off'\) !== 'off';/);
+    // The temporary choice shows its own minted QR whatever the gate says.
+    expect(PANEL).toMatch(/data-testid="hf-mac-pair-temporary"[^\n]*onClick=\{\(\) => void showQr\(\)\}/);
   });
 
   it('no line says writing on the Mac closes hands-free', () => {

@@ -495,28 +495,29 @@ export function redirectToMacChat(req: IncomingMessage, res: ServerResponse): bo
   return true;
 }
 
-let macPhoneSource: () => MacPhonePayload = () => ({ mode: 'mac', battery: { percent: null, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null });
+let macPhoneSource: () => MacPhonePayload = () => ({ mode: 'mac', handsfree: false, battery: { percent: null, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null });
 
 /** The Mac session registers the reader of its battery/sleep state for the phone's chip. */
 export function setMacPhoneSource(source: (() => MacPhonePayload) | null): void {
-  macPhoneSource = source ?? (() => ({ mode: 'mac', battery: { percent: null, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null }));
+  macPhoneSource = source ?? (() => ({ mode: 'mac', handsfree: false, battery: { percent: null, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null }));
 }
 
 // ─── Offline page ───────────────────────────────────────────────────────────
 
 const OFFLINE_STRINGS = {
   en: {
-    title: 'Your Mac is off · dreamcontext',
+    title: 'Your Mac cannot be reached · dreamcontext',
     eyebrow: 'Hands-free · dreamcontext',
     checking: 'Reaching your Mac…',
-    down: 'Your Mac is off right now',
-    lead: 'Hands-free is off, or the Mac is asleep or offline. Open the dreamcontext app on your Mac and start Hands-free again.',
-    leadCompose: 'Write and send: your Mac opens by itself.',
-    leadWake: 'You can open your Mac from here.',
-    leadNoKey: 'This phone cannot open your Mac by itself yet. Start Hands-free on your Mac once and open this app while it is on.',
+    down: 'Your Mac cannot be reached right now',
+    lead: 'The Mac is asleep, offline, or dreamcontext is closed. When the Mac is back, the app connects by itself.',
+    leadCompose: 'The Mac is asleep, offline, or dreamcontext is closed. When the Mac is back, the app connects by itself.',
+    leadWake: 'The Mac is asleep, offline, or dreamcontext is closed. When the Mac is back, the app connects by itself.',
+    leadNoKey: 'The Mac is asleep, offline, or dreamcontext is closed. When the Mac is back, the app connects by itself. To wake it from here, connect this phone again on the Mac.',
+    note: 'To stay connected with the lid closed, turn Hands-free on on the Mac.',
     placeholder: 'Write to your Mac…',
     send: 'Send',
-    to: 'When you send, your Mac opens and the message goes to your last chat: ',
+    to: 'Your message waits here and goes to your last chat when the Mac is back: ',
     wake: 'Open without a message (Wake)',
     sending: 'Sending…',
     starting: 'Your Mac is opening…',
@@ -550,17 +551,18 @@ const OFFLINE_STRINGS = {
     first: 'Checking…',
   },
   tr: {
-    title: 'Mac\'in kapalı · dreamcontext',
+    title: 'Mac\'ine ulaşılamıyor · dreamcontext',
     eyebrow: 'Eller serbest · dreamcontext',
     checking: 'Mac\'ine ulaşılıyor…',
-    down: 'Mac\'in şu an kapalı',
-    lead: 'Eller serbest kapalı ya da Mac uyuyor veya çevrimdışı. Mac\'inde dreamcontext uygulamasını açıp Eller serbest\'i yeniden başlat.',
-    leadCompose: 'Yaz, gönder: Mac kendiliğinden açılır.',
-    leadWake: 'Mac\'i buradan açabilirsin.',
-    leadNoKey: 'Bu telefon Mac\'i henüz kendiliğinden açamıyor. Mac\'te Eller serbest\'i bir kez başlat ve açıkken bu uygulamayı aç.',
+    down: 'Mac\'ine şu an ulaşılamıyor',
+    lead: 'Mac uyuyor, internetsiz ya da dreamcontext kapalı. Mac açılınca uygulama kendiliğinden bağlanır.',
+    leadCompose: 'Mac uyuyor, internetsiz ya da dreamcontext kapalı. Mac açılınca uygulama kendiliğinden bağlanır.',
+    leadWake: 'Mac uyuyor, internetsiz ya da dreamcontext kapalı. Mac açılınca uygulama kendiliğinden bağlanır.',
+    leadNoKey: 'Mac uyuyor, internetsiz ya da dreamcontext kapalı. Mac açılınca uygulama kendiliğinden bağlanır. Buradan uyandırmak için bu telefonu Mac\'te yeniden bağla.',
+    note: 'Kapak kapalıyken de bağlı kalsın istersen Mac\'te Eller serbest\'i aç.',
     placeholder: 'Mac\'e yaz…',
     send: 'Gönder',
-    to: 'Gönderince Mac açılır, mesajın son sohbetine gider: ',
+    to: 'Mesajın burada bekler, Mac açılınca son sohbetine gider: ',
     wake: 'Mesajsız aç (Uyandır)',
     sending: 'Gönderiliyor…',
     starting: 'Mac açılıyor…',
@@ -671,7 +673,7 @@ const OFFLINE_JS = `(function(){
     },function(){return {error:'network'};});
   }
   function text(){return rec.pending?rec.pending.text:'';}
-  function clearUi(){show(card,false);show(why,false);show(cf,false);show(bub,false);show(wakeB,false);show(prog,false);show(retry,false);sendB.disabled=false;wakeB.disabled=false;retryFn=null;}
+  function clearUi(){show($('nt'),false);show(card,false);show(why,false);show(cf,false);show(bub,false);show(wakeB,false);show(prog,false);show(retry,false);sendB.disabled=false;wakeB.disabled=false;retryFn=null;}
   function composer(line){
     if(!canCompose()){show(wakeB,canWake());return;}
     show(cf,true);if(!tx.value&&rec.pending)tx.value=rec.pending.text;
@@ -679,7 +681,7 @@ const OFFLINE_JS = `(function(){
     show(wakeB,true);
   }
   function setOff(){
-    phase='off';clearUi();h.textContent=s.down;
+    phase='off';clearUi();h.textContent=s.down;show($('nt'),true);
     // On the permanent address without a key, the page says how this phone gets one.
     lead.textContent=canCompose()?s.leadCompose:canWake()?s.leadWake:(slug&&!rec.wakeKey)?s.leadNoKey:s.lead;
     composer(null);
@@ -837,6 +839,7 @@ ${HANDSFREE_MARK_SVG}
 <p class="hf-eyebrow" id="eb">${esc(s.eyebrow)}</p>
 <h1 id="h">${esc(s.checking)}</h1>
 <p id="lead"></p>
+<p class="small" id="nt" hidden>${esc(s.note)}</p>
 </header>
 <section id="card" class="hf-card hf-note" hidden>
 <p id="cardp"></p>

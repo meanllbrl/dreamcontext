@@ -29,6 +29,7 @@ import { serveMedia, etagMatches, fileEtag, REVALIDATE } from '../media.js';
 import { imagePreview, previewSizeFor } from '../image-preview.js';
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import { authFor, deviceIdHash, macHandsfreeAuth, onDeviceSessionsChanged } from '../handsfree-auth.js';
+import { notePhoneActivityHash } from '../phone-activity.js';
 import { isMacExposed, isMacOriginAllowed, isPhoneSocket, macExposedEpoch, macExposedVaults, phoneTranscriptRefused } from '../phone-origin.js';
 import { phoneMediaRoots, phoneMediaVerdict } from '../../lib/handsfree/mac/phone-media-roots.js';
 import { addPhoneFileGrant, hasPhoneFileGrant } from '../phone-file-grants.js';
@@ -1902,6 +1903,8 @@ export function answerAppPing(ws: { readyState: number; OPEN: number; send(d: st
   const pong = appPongOf(raw);
   if (pong === null) return false;
   if (ws.readyState === ws.OPEN) { try { ws.send(pong); } catch { /* closing */ } }
+  // D8: an open phone's liveness ping keeps an awake Mac awake (a device socket only).
+  notePhoneActivityHash(socketDevice.get(ws)?.idHash);
   return true;
 }
 

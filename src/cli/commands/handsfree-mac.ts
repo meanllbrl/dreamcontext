@@ -128,11 +128,30 @@ export function bagModeLine(s: Pick<MacStatus, 'phase' | 'bagMode'>): string {
   return s.bagMode ? 'bag mode: on (heavy processes slow down while the Mac is hot)' : 'bag mode: off (full performance)';
 }
 
+/** The phone link's line (plan telefon-handsfree-ayir D11): connected whatever hands-free does. */
+export function phoneLine(s: Pick<MacStatus, 'phone'>): string {
+  const p = s.phone;
+  if (!p || p.phase === 'off') return 'Telefon: bağlı değil';
+  if (p.phase === 'up') {
+    let host = '';
+    try { host = p.url ? new URL(p.url).host : ''; } catch { host = ''; }
+    return `Telefon: bağlı${host ? ` (${host})` : ''}`;
+  }
+  if (p.phase === 'starting') return 'Telefon: bağlanıyor';
+  return `Telefon: bağlanamıyor${p.reason ? ` (${p.reason})` : ''}`;
+}
+
+/** Hands-free on its own line: power, Telegram and notifications, never the phone link (D4). */
+export function handsfreeLine(s: Pick<MacStatus, 'phase'>): string {
+  const word = s.phase === 'on' ? 'açık' : s.phase === 'off' ? 'kapalı' : s.phase === 'starting' ? 'açılıyor' : 'kapanıyor';
+  return `Eller serbest: ${word}`;
+}
+
 export function printStatus(s: MacStatus, io: MacCliIo): void {
-  io.out(`  Mac mode: ${s.phase}${s.url ? `  ${s.url}` : ''}`);
+  io.out(`  ${phoneLine(s)}`);
+  io.out(`  ${handsfreeLine(s)}`);
   io.out(`  setup: sleep permission ${s.setup.sudoers ? 'installed' : 'missing'}, passphrase ${s.setup.passphrase ? 'set' : 'not set'}`);
   io.out(`  address: ${addressLine(s)}`);
-  if (s.phase !== 'off' && s.openedBy && s.openedBy !== 'mac') io.out(`  opened ${s.openedBy === 'phone' ? `from the phone${s.wokenBy ? ` (${s.wokenBy.deviceLabel})` : ''}` : 'for pairing'}: stays on until Return`);
   if (s.exposedVaults?.length) io.out(`  projects on the phone: ${s.exposedVaults.join(', ')}`);
   if (typeof s.bagMode === 'boolean') io.out(`  ${bagModeLine(s)}`);
   if (s.phase === 'on') {
