@@ -9,7 +9,9 @@
  * hatırlanmalı ve 1 saniyeden kısa sürede açılıyor olmalı"). IndexedDB, not localStorage: the
  * tails are large and localStorage's ~5 MB is shared with every other kept answer.
  *
- * Bounded by bytes, oldest write out first, so it never grows past `BUDGET_BYTES`.
+ * Bounded by bytes, oldest write out first, so it never grows past `BUDGET_BYTES`; and by age:
+ * a copy not written for `MAX_AGE_MS` is dropped when the phone opens, so chats he no longer
+ * opens stop taking the room of the ones he does.
  */
 import { isPhoneSurface } from './phoneSurface';
 
@@ -19,6 +21,8 @@ const DB = 'dc-phone-keep';
 const STORE = 'kv';
 /** What the phone keeps in all: a few dozen chats' tails. */
 export const BUDGET_BYTES = 6_000_000;
+/** A kept copy nobody wrote for this long is stale: the phone drops it when it opens. */
+export const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 /** The first render never waits longer than this for the store (a stuck IndexedDB). */
 const HYDRATE_WAIT_MS = 600;
 
@@ -42,6 +46,14 @@ function open(): Promise<IDBDatabase | null> {
   });
 }
 
+/** A stored copy too old to keep (a pinned picture never is). */
+export function isStaleKept(key: string, at: number, now = Date.now()): boolean {
+  return !key.startsWith(PINNED_PREFIX) && now - at > MAX_AGE_MS;
+}
+
+/** Keys read back stale: deleted from the database once it is open. */
+const stale: string[] = [];
+
 function readAll(d: IDBDatabase): Promise<void> {
   return new Promise((resolve) => {
     try {
@@ -52,7 +64,8 @@ function readAll(d: IDBDatabase): Promise<void> {
         const e = cur.value as Partial<Entry> | undefined;
         const k = String(cur.key);
         // A write made since the page started is newer than the stored copy.
-        if (e && typeof e.v === 'string' && typeof e.at === 'number' && !memory.has(k)) {
+        if (e && typeof e.at === 'number' && !memory.has(k) && isStaleKept(k, e.at)) stale.push(k);
+        else if (e && typeof e.v === 'string' && typeof e.at === 'number' && !memory.has(k)) {
           memory.set(k, { v: e.v, at: e.at });
           size += k.length + e.v.length;
           clock = Math.max(clock, e.at);
@@ -107,6 +120,7 @@ export function hydratePhoneKeep(): Promise<void> {
       await readAll(d);
       db = d;
       for (const [k, e] of early) write(k, e);
+      for (const k of stale.splice(0)) if (!memory.has(k)) write(k, null);
       trim();
     }
     opening = false;
@@ -131,4 +145,4 @@ export const phoneKeepStore: StorageLike = {
 };
 
 /** Tests only: forget everything kept (memory; the database is left to the test's fake). */
-export function resetPhoneKeepForTests(): void { memory.clear(); early.clear(); size = 0; clock = 0; db = null; hydrating = null; opening = false; }
+export function resetPhoneKeepForTests(): void { memory.clear(); early.clear(); stale.length = 0; size = 0; clock = 0; db = null; hydrating = null; opening = false; }
