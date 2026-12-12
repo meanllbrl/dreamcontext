@@ -13,6 +13,8 @@ const read = (p: string) => readFileSync(join(DASH, p), 'utf8');
 const PHONE_CSS = [
   ...readdirSync(join(DASH, 'components', 'phone')).filter((f) => f.endsWith('.css')).map((f) => `components/phone/${f}`),
   'components/sleepy/super/PhoneSheet.css',
+  // The phone's main stylesheet (r1: it was left out and still held two raw curves).
+  'styles/phoneGlass.css',
 ];
 
 describe('phone motion uses the tokens', () => {
@@ -25,7 +27,7 @@ describe('phone motion uses the tokens', () => {
   });
   it('the tokens exist once, in tokens.css', () => {
     const tokens = read('styles/tokens.css');
-    for (const t of ['--pg-ease-spring', '--pg-ease-standard', '--pg-dur-nav', '--pg-dur-sheet', '--pg-dur-bar', '--pg-dur-kb', '--pg-dur-pop-in', '--pg-dur-pop-out']) {
+    for (const t of ['--pg-ease-spring', '--pg-ease-standard', '--pg-dur-nav', '--pg-dur-sheet', '--pg-dur-bar', '--pg-dur-kb', '--pg-ease-overshoot', '--pg-dur-pop-in', '--pg-dur-pop-out']) {
       expect(tokens).toMatch(new RegExp(`${t}:\\s*[^;]+;`));
     }
   });

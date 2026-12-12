@@ -1201,7 +1201,8 @@ export function ChatPane({
    *  input of his ends it on the spot (the next frame finds `shouldWrite` false). */
   const easeFollowTo = useCallback((el: HTMLElement, target: number) => {
     glideScrollTo(el, target,
-      (from, to) => !glideRef.current && shouldWrite(from, to, lastActivityAtRef.current, performance.now()),
+      // A view he took (a find, a reply jump, the divider: stick released) is never pulled back.
+      (from, to) => stickRef.current && !glideRef.current && shouldWrite(from, to, lastActivityAtRef.current, performance.now()),
       (top) => { prevTopRef.current = top; restoreTopRef.current = top; });
   }, []);
   /** One follow step of the Super chat: to the bottom, capped at the new answer's start; at the cap

@@ -45,13 +45,13 @@ describe('one scroll engine (C4)', () => {
   it('the chat, Threads and the AI Team follow through the engine', () => {
     expect(read('dashboard/src/components/sleepy/ChatPane.tsx')).toContain('glideScrollTo(el, target,');
     expect(read('dashboard/src/components/threads/ThreadsFeed.tsx')).toContain('followBottom(el, { drawn: filled.current })');
-    expect(read('dashboard/src/components/aiteam/TeamConversation.tsx')).toContain('followBottom(el, { drawn: lastBox.current.height > 0 })');
+    expect(read('dashboard/src/components/aiteam/TeamConversation.tsx')).toContain('followBottom(el, { drawn: drawnRef.current });');
   });
 });
 
 describe('the phone glide (C4, flow 5)', () => {
   it('a line arriving glides: never more than FOLLOW_MAX_STEP a frame, and it lands exactly', () => {
-    for (const d of [26, 42, 120, 400]) {
+    for (const d of [26, 42, 80]) {
       let at = 0;
       const frames: number[] = [];
       while (at < d && frames.length < 200) { const next = glideStep(at, d); frames.push(next - at); at = next; }
@@ -63,6 +63,20 @@ describe('the phone glide (C4, flow 5)', () => {
     let at = 0; let n = 0;
     while (at < 42) { at = glideStep(at, 42); n++; }
     expect(n).toBeLessThanOrEqual(10);
+  });
+  it('farther than one screen lands at once: an opening, a history landing, a re-home (r1)', () => {
+    expect(glideStep(0, 6000, 700)).toBe(6000);
+    expect(glideStep(5200, 6000, 700)).toBe(6000);
+    // Within a screen but past two lines: a few frames, never a crawl.
+    let at = 0; let n = 0;
+    while (at < 600) { at = glideStep(at, 600, 700); n++; }
+    expect(n).toBeLessThanOrEqual(30);
+  });
+  it('a line or two still glides at <= FOLLOW_MAX_STEP with the view given', () => {
+    for (const d of [26, 42, 80]) {
+      let at = 0;
+      while (at < d) { const next = glideStep(at, d, 700); expect(next - at).toBeLessThanOrEqual(FOLLOW_MAX_STEP); at = next; }
+    }
   });
   it('never moves the wrong way and never overshoots upward either', () => {
     expect(glideStep(100, 40)).toBeGreaterThanOrEqual(100 - FOLLOW_MAX_STEP);
@@ -87,7 +101,7 @@ describe('glideScrollTo and followBottom', () => {
     const f = frames();
     const el = fakeList(1000, 400);
     let allow = true;
-    glideScrollTo(el, 600, () => allow);
+    glideScrollTo(el, 60, () => allow);
     expect(gliding(el)).toBe(true);
     f.run(3);
     expect(el.scrollTop).toBe(3 * FOLLOW_MAX_STEP);
@@ -111,6 +125,24 @@ describe('glideScrollTo and followBottom', () => {
     const mac = fakeList(1000, 400);
     followBottom(mac, { drawn: true });
     expect(mac.scrollTop).toBe(1000);
+  });
+  it('an empty-to-full first fill on a phone lands in one frame (r1)', () => {
+    const f = frames();
+    vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q === '(hover: none)' }) });
+    vi.stubGlobal('performance', { now: () => 10_000 });
+    const el = fakeList(6400, 700);
+    followBottom(el, { drawn: true });
+    f.run(1);
+    expect(el.scrollTop).toBe(5700);
+  });
+  it('reduced motion: the glide lands at once', () => {
+    const f = frames();
+    vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q === '(prefers-reduced-motion: reduce)' }) });
+    const el = fakeList(1000, 400);
+    el.scrollTop = 560;
+    glideScrollTo(el, 600);
+    f.run(1);
+    expect(el.scrollTop).toBe(600);
   });
   it('the first fill lands at once on a phone too', () => {
     frames();

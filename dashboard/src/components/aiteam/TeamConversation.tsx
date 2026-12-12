@@ -167,14 +167,19 @@ export function TeamConversation({
   /** The scroller's size when the reader last scrolled: a scroll event caused by the content or
    *  the pane changing size (a panel opening, a card unfolding) is not the reader leaving the end. */
   const lastBox = useRef({ height: 0, client: 0 });
+  /** The list has been drawn WITH messages: only then does what arrives glide (a phone). */
+  const drawnRef = useRef(false);
+  const hasItemsRef = useRef(false);
+  hasItemsRef.current = items.length > 0;
   const toEnd = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     // A phone glides to what arrived once the list was drawn (the one scroll engine).
-    followBottom(el, { drawn: lastBox.current.height > 0 });
+    followBottom(el, { drawn: drawnRef.current });
+    drawnRef.current = drawnRef.current || hasItemsRef.current;
     lastBox.current = { height: el.scrollHeight, client: el.clientHeight };
   }, []);
-  useEffect(() => { stick.current = true; }, [slug]);
+  useEffect(() => { stick.current = true; drawnRef.current = false; }, [slug]);
   useLayoutEffect(() => {
     if (stick.current) toEnd();
   }, [items, slug, toEnd]);

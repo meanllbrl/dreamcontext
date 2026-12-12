@@ -475,6 +475,8 @@
   --pg-dur-sheet: 380ms;
   --pg-dur-bar: 260ms;
   --pg-dur-kb: 280ms;
+  /* The in-app banner's drop: a small overshoot, like an iOS notification banner. */
+  --pg-ease-overshoot: cubic-bezier(0.2, 0.9, 0.3, 1.1);
 }
 
 /* ─── Dark Mode — ClickUp doesn't ship a canonical dark, so we derive:
