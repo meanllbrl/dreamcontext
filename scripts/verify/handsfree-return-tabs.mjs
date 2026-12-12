@@ -206,7 +206,9 @@ try {
   const paired = await mac(port, 'POST', 'pair', {}, true);
   report.check('the pairing brings the phone link up on the Mac\'s own domain, no run', paired.status === 200 && paired.json.phone?.phase === 'up' && paired.json.phase === 'off', JSON.stringify(paired.json).slice(0, 240));
   const qr = paired.json.url;
-  const phoneCtx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 } });
+  // On a fixed host iPhone Safari shows the install guide and spends no token (AC5): the phone
+  // signs in as an Android browser, like handsfree-fixed-address.mjs.
+  const phoneCtx = await browser.newContext({ ...devices['iPhone 13'], userAgent: devices['Pixel 7'].userAgent, viewport: { width: 390, height: 844 } });
   const phone = await phoneCtx.newPage();
   phone.on('pageerror', (e) => errors.push(`phone pageerror: ${String(e).slice(0, 200)}`));
   await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -262,6 +264,9 @@ try {
   report.check('a second phone chat starts', await until(() => spawns().length === before2 + 1, 15000), JSON.stringify(spawns().slice(before2)));
   const PHONE2 = spawns()[before2]?.sid;
   await until(() => rosterIds(PHONE_ROSTER).includes(PHONE2), 10000);
+  // As above: the window sees this run at its next status poll (30 s while off); a Return it
+  // never saw start is not one it re-reads the roster for.
+  report.check('the desktop window shows Mac mode on again', await until(async () => (await desk.locator('[data-testid="hf-button"][data-phase="mac"]').count()) > 0, 40000));
   await phoneCtx.close();
   await sleep(1500);
   const stop2 = cli(['handsfree', 'mac', 'stop']);
