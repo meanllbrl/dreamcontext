@@ -48,6 +48,16 @@ export interface PhoneScriptInput {
  *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again. */
 export const PHONE_SCRIPT_VERSION = 3 as const;
 
+/** A tap origin the script takes (else the copy sets no link of its own). */
+const tapTaken = (tap: string | null | undefined): tap is string => typeof tap === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(tap);
+
+/**
+ * The version an install records for the script it handed out: 3 only when that script really got
+ * the tap link. A copy made on a temporary address has none, so it records 2 and the board tells
+ * the owner to add it again once the fixed address is back (review r2).
+ */
+export const scriptVersionFor = (tap: string | null | undefined): 2 | 3 => (tapTaken(tap) ? PHONE_SCRIPT_VERSION : 2);
+
 /** The script's name in Scriptable, as the install page tells the owner to save it. */
 export function phoneScriptName(name: string): string {
   return `DC ${name}`.replace(/[/\\:]/g, ' ').slice(0, 60);
@@ -59,8 +69,7 @@ export function phoneScript(i: PhoneScriptInput): string {
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(i.key)) throw new Error('bad widget key');
   if (!/^[0-9a-f]{16}$/.test(i.appKey)) throw new Error('bad app key');
   if (i.first !== undefined && !WIDGET_ID_RE.test(i.first)) throw new Error('bad widget id');
-  const tapOk = typeof i.tap === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(i.tap);
-  const tap = tapOk ? `${i.tap}/#widgets/w/${i.appKey}/` : '';
+  const tap = tapTaken(i.tap) ?`${i.tap}/#widgets/w/${i.appKey}/` : '';
   const base = i.fixed ? `${i.origin}/__widget/` : `${i.origin}/w/${i.appKey}/`;
   const url0 = i.first ? `${base}${i.first}.json` : i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
   const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText, sparkMin: WIDGET_LIMITS.spark.min };

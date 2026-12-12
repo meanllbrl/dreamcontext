@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { phoneScript } from '../../src/lib/apps/widget/phone-script.js';
+import { phoneScript, scriptVersionFor } from '../../src/lib/apps/widget/phone-script.js';
 import { cutWidgetDoc } from '../../src/lib/apps/widget/doc.js';
 
 interface Node { kind: string; t?: string; color?: string; kids: Node[]; obj?: Record<string, unknown> }
@@ -725,5 +725,12 @@ describe('a Home Screen widget tap opens dreamcontext, never Scriptable (owner 2
       await run(phoneScript({ ...FIXED, tap }), s);
       expect((s.widget() as unknown as { url?: string }).url, String(tap)).toBeUndefined();
     }
+  });
+});
+
+describe('the version an install records (review r2: a copy without the tap link counts as old)', () => {
+  it('3 only when the script got a tap link', () => {
+    expect(scriptVersionFor('https://dc.example.com')).toBe(3);
+    for (const tap of [null, undefined, '', 'http://dc.example.com', 'https://dc.example.com/x']) expect(scriptVersionFor(tap), String(tap)).toBe(2);
   });
 });
