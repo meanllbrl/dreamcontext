@@ -122,7 +122,7 @@ import { requestRowDetail } from './super/agendaRowDetail';
 import { earlierNeeded, lineThread, type ThreadCard } from './super/lineThread';
 import { SuperThreadChip, SuperThreadEmpty } from './super/SuperThreadChip';
 import { anchorIndex, findAnchorRow, readThreadAnchor } from './super/threadAnchor';
-import { landingFor, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
+import { injectedTurnOf, landingFor, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
 import './super/SuperSurface.css';
 import './chat/cards.css';
 import './chat/overlays.css';
@@ -671,10 +671,10 @@ function SuperReadOnlyLine({ finished }: { finished: boolean }) {
 
 /** A turn the Super Agent's inbox opened: a small chip naming what happened, never a bubble
  *  the owner seems to have typed. Only the kind word is shown; the child's id stays out. */
-function SuperEventChip({ text }: { text: string }) {
+function SuperEventChip({ text, fresh }: { text: string; fresh?: boolean }) {
   const { t } = useI18n();
   const ev = superEventOf(text);
-  const kind = ev?.prefix === '[super recap]' ? 'recap'
+  const kind = fresh ? 'fresh' : ev?.prefix === '[super recap]' ? 'recap'
     : ev?.prefix === '[super handover]' ? 'handover'
       : ev?.prefix === '[super fresh]' ? 'fresh'
         : (ev?.rest.split(/\s+/)[0] ?? '');
@@ -2623,6 +2623,13 @@ export function ChatPane({
     // The owner's answer to a question card in the super chat: the card's receipt, never a bubble.
     if (item.kind === 'user' && superView && parseSuperAnswer(item.text)) {
       return <SuperAnswerReceipt key={item.id} text={item.text} itemId={item.id} />;
+    }
+    // Any other turn the server or the app wrote by itself (a rotation's handoff, a resume, a
+    // card receipt): never his bubble. A new session is one quiet line; the rest draw nothing.
+    if (item.kind === 'user') {
+      const injected = injectedTurnOf(item.text);
+      if (injected === 'fresh') return <SuperEventChip key={item.id} text={item.text} fresh />;
+      if (injected === 'hidden') return null;
     }
     if (item.kind === 'text' && doneRepeats.has(item.id)) return null;
     // `dreamcontext present` in a normal chat: one quiet row, the files themselves on the right.

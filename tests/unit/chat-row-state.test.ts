@@ -21,8 +21,10 @@ import { noteMemberTurnEnd, noteOwnerWrote } from '../../src/lib/super/inbox.js'
 import { superKey } from '../../src/lib/super/store.js';
 import { readReadMarks, unseenReplies } from '../../src/lib/super/read-marks.js';
 import { homeRows, phoneRowMark, activityRows } from '../../dashboard/src/components/sleepy/phoneHome.js';
-import { mergeMarks, ownerWroteAt, readFloor, readMarksOf, SERVER_WRITTEN_OPENINGS, serverWrote, unreadOf, type UnreadUnit } from '../../dashboard/src/components/sleepy/super/superUnread.js';
-import { isServerContinuationText, SERVER_CONTINUATION_OPENINGS } from '../../src/lib/usage-readers.js';
+import { injectedTurnOf, mergeMarks, ownerWroteAt, readFloor, readMarksOf, SERVER_WRITTEN_OPENINGS, serverWrote, unreadOf, type UnreadUnit } from '../../dashboard/src/components/sleepy/super/superUnread.js';
+import { humanTurn, isServerContinuationText, SERVER_CONTINUATION_OPENINGS } from '../../src/lib/usage-readers.js';
+import { handoffContinuePrompt } from '../../src/lib/context-watch.js';
+import { isOwnSend } from '../../dashboard/src/components/sleepy/chat/ownSend.js';
 import type { LiveChatsWire, SuperChatWire } from '../../dashboard/src/components/handsfree/macContract.js';
 import type { StackTab } from '../../dashboard/src/components/sleepy/phoneStack.js';
 import type { SuperState } from '../../src/lib/super/types.js';
@@ -146,6 +148,30 @@ describe('the chat\'s one read line (the Unread divider)', () => {
     for (const p of SERVER_WRITTEN_OPENINGS) expect(isServerContinuationText(`${p} x`), p).toBe(true);
     for (const p of SERVER_CONTINUATION_OPENINGS) expect(serverWrote(`${p} x`), p).toBe(true);
     expect(serverWrote('Selam')).toBe(false);
+  });
+  it('a rotation\'s handoff prompt is never his bubble: one "New session" line; his own messages stay bubbles', () => {
+    // Owner 2026-12-12 (phone screenshot): the English handoff prompt sat at the top of his Super chat.
+    const kinds = ['super', 'job', undefined] as const;
+    for (const kind of kinds) {
+      const prompt = handoffContinuePrompt({ task: 'x', title: 'X', kind });
+      expect(injectedTurnOf(prompt), String(kind)).toBe('fresh');
+      expect(serverWrote(prompt)).toBe(true);
+      expect(isServerContinuationText(prompt)).toBe(true);
+      expect(isOwnSend({ kind: 'user', id: 'h', text: prompt, ts: 1 })).toBe(false);
+      // Counted for nobody: no owner turn in the usage readers either.
+      expect(humanTurn({ type: 'user', timestamp: '2026-12-12T03:09:00Z', message: { role: 'user', content: [{ type: 'text', text: prompt }] } })).toBeNull();
+    }
+    // Every other server-written turn draws nothing; the super events and a card answer keep their own drawing.
+    expect(injectedTurnOf('The usage limit that stopped this chat has reset. Go on.')).toBe('hidden');
+    expect(injectedTurnOf('[dreamcontext] The app was restarted while you were working.')).toBe('hidden');
+    expect(injectedTurnOf('[super events] batch=a items=1\n- item=x')).toBeNull();
+    expect(injectedTurnOf('[super fresh] x')).toBeNull();
+    expect(injectedTurnOf('[super answer] item=abc A')).toBeNull();
+    // His real messages: plain, with an About or Reply header, with a picture path, Turkish.
+    for (const own of ['Selam', '[About agenda: Ses modeli]\nbunu yap', '[Reply to Super: "x"]\ntamam', '/Users/m/Desktop/a.png bu ne', 'Handoff notunu gördüm, düzelt']) {
+      expect(injectedTurnOf(own), own).toBeNull();
+      expect(isOwnSend({ kind: 'user', id: 'o', text: own, ts: 1 }), own).toBe(true);
+    }
   });
   it('the line travels on the wire and only ever rises in a merge', () => {
     const a = readMarksOf({ since: 1, read: [], seenAt: 300 })!;

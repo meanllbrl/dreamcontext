@@ -240,12 +240,29 @@ export const SERVER_WRITTEN_OPENINGS = [
   'The usage limit that stopped this chat has reset.', '[dreamcontext] The app was restarted while you were', '[server] ',
   '[secret submitted', 'Checklist: ', 'MCP connected: ', 'MCP skipped: ', 'Stop hook feedback:', '[super answer]', '[super owed]',
   '[super recap]', '[super handover]', '[super fresh]', '<dreamcontext-card-feedback>', '<super-undelivered>',
+  // A rotated pane's fresh session (context-watch.ts `handoffContinuePrompt`): an order to the agent.
+  'Handoff: ',
 ] as const;
 
 /** A user turn nobody typed (a super event or a server-written turn). */
 export function serverWrote(text: string): boolean {
   const words = text.trimStart();
   return !!superEventOf(words) || SERVER_WRITTEN_OPENINGS.some((p) => words.startsWith(p));
+}
+
+/**
+ * How the chat draws a user turn the server or the app wrote by itself, other than a `[super …]`
+ * event (its own chip, ChatPane) and a card answer (its receipt): `fresh`, the handoff of a rotated
+ * pane, is one quiet "New session" line; every other one is drawn as nothing. Null: a turn someone
+ * typed, drawn as his bubble. Owner 2026-12-12 (phone screenshot): the handoff prompt, English and
+ * meant for the agent, sat at the top of his Super chat as if he had written it. The agent still
+ * receives every one of these; only the drawing changes.
+ */
+export function injectedTurnOf(text: string): 'fresh' | 'hidden' | null {
+  const words = text.trimStart();
+  if (superEventOf(words) || words.startsWith('[super answer]')) return null;
+  if (!SERVER_WRITTEN_OPENINGS.some((p) => words.startsWith(p))) return null;
+  return words.startsWith('Handoff: ') ? 'fresh' : 'hidden';
 }
 
 /** When the owner last wrote in the chat: his newest own message (never a turn nobody typed). */
