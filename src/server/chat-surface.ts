@@ -318,7 +318,7 @@ A message with \`<voice-take ref=…>\` was dictated. Nonsense, an unexpected la
  *  comment per photo that the agent could not pair). Written by composerScratch.composeInline. */
 const BRIEFING_PICTURES = `## Pictures in a message
 
-His words come first; then each thing he attached is a line of its own with what he wrote about THAT one under it, up to the next such line: \`[Picture N: <path>]\` a picture, \`[Video N: <path>]\` a video, \`[Voice N: <ref>]\` a voice note whose lines under it are its spoken words (a \`<voice-take>\` block names the same ref; \`dreamcontext voice retry <ref>\` if they read as nonsense). Open each path, and answer each by its number.`;
+Each thing the user attached is a line of its own at the place they put it in the message, and everything after it, up to the next such line or \`[About\`/\`[Reply\` header, is what they wrote about THAT one: \`[Picture N: <path>]\` a picture, \`[Video N: <path>]\` a video, \`[Voice N: <ref>]\` a voice note whose lines under it are its spoken words (a \`<voice-take>\` block names the same ref; \`dreamcontext voice retry <ref>\` if they read as nonsense). Open each path, and answer each by its number.`;
 
 export const CHAT_SURFACE_BRIEFING = `${BRIEFING_HEAD}
 ${BRIEFING_DRAW_HTML}

@@ -1,9 +1,9 @@
 /**
- * The REAL composer with its attachments row (task composer-da-video-gercek-bir-ek-olur...,
- * owner 2026-12-12 "Çipler üstte, yazı altta"), the real held-message bubble and the real sent
+ * The REAL composer with every attachment a chip in his words (task composer-da-video-gercek-bir-ek-olur...,
+ * owner 2026-12-12 z6ksi9: inline at the caret), the real held-message bubble and the real sent
  * bubble (`ItemView`, the transcript's own row), under a short transcript. `?face=phone` draws the
  * phone's glass face, `?face=mac` the desktop one; `?theme=dark|light`, `?lang=tr`.
- * Drives nothing itself: scripts/verify/composer-ek-cip.mjs does.
+ * Drives nothing itself: scripts/verify/composer-inline-ek.mjs does.
  */
 import './stubs';
 import { useEffect, useMemo, useState } from 'react';
@@ -28,10 +28,12 @@ const phone = params.get('face') !== 'mac';
 const sent: string[] = [];
 (window as unknown as { __sent: string[] }).__sent = sent;
 const sentBus = new EventTarget();
+// The draft lives on the session, as a real one keeps it (the composer reads it back to put a chip in).
+let draft = '';
 const session: ComposerHost = {
   claudeId: '00000000-0000-4000-8000-0000000000e1',
-  getModel: () => ({ draft: '', draftEpoch: 0, history: [], items: [] }),
-  syncDraft: () => {},
+  getModel: () => ({ draft, draftEpoch: 0, history: [], items: [] }),
+  syncDraft: (d) => { draft = d; },
   setFocusTarget: () => {},
   send: (text) => { sent.push(text); sentBus.dispatchEvent(new Event('sent')); },
   steer: () => false,

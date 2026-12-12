@@ -31,14 +31,11 @@ describe('copy then paste in another composer', () => {
     const got = adoptCopied(out.stash, [], nextAttachmentId)!;
     expect(got.adopted).toHaveLength(2);
     expect(got.adopted.map((x) => x.id)).not.toContain(a.id);
-    // The About stays a token in the words; the picture is a chip on the row (owner 2026-12-12),
-    // no token left in the text.
     const ids = parseRefTokens(got.text).map((t) => t.id);
-    expect(ids).toEqual(got.adopted.filter((x) => x.kind === 'about').map(refTokenId));
-    expect(got.adopted.find((x) => x.kind === 'image')?.inline).toBeUndefined();
-    // The ordinary paste path then keeps the About as a chip; the picture is staged on the row.
+    expect(ids).toEqual(got.adopted.map(refTokenId));
+    // The ordinary paste path then keeps both as chips.
     const r = sanitizePaste(got.text, { draft: '', selStart: 0, selEnd: 0, staged: [], recent: got.adopted });
-    expect(r.restore).toHaveLength(1);
+    expect(r.restore).toHaveLength(2);
     expect(r.text).toBe(got.text);
   });
 

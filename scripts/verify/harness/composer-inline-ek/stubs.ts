@@ -4,7 +4,7 @@
  * so the take uses the page microphone and `/stt`). The microphone is Chromium's fake device.
  * `?stub=<ms>`: how long the stand-in Mac takes to write a take's words out. `?theme=dark|light`.
  * Picked, pasted and dropped files are kept here by name; the verify script serves them back
- * for `/api/agent/file` (page.route), as the Mac would.
+ * for `/api/agent/file` (a vite middleware), as the Mac would.
  */
 const w = window as unknown as Record<string, unknown>;
 const params = new URLSearchParams(location.search);
@@ -79,7 +79,7 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path.startsWith('/api/agent/drop')) {
     const name = decodeURIComponent(String((init?.headers as Record<string, string>)?.['X-Dreamcontext-Filename'] ?? 'photo.jpg'));
     await sleep(150);
-    return json({ path: `/tmp/ek-cip/${name}` });
+    return json({ path: `/tmp/composer-inline-ek/${name}` });
   }
   if (path.startsWith('/api/agent/voice/chip-take')) { t.__chipTakes = (t.__chipTakes ?? 0) + 1; return json({ ref: CHIP_REF }); }
   if (path.startsWith('/api/agent/voice/stt')) {

@@ -255,10 +255,8 @@ const asText = (t: Pick<RefTokenSpan, 'glyph' | 'label'>) => `${t.glyph === GLYP
 function unclaimed(t: RefTokenSpan, mint?: () => string): { rep: string; chip?: Attachment } {
   if (!mint || t.glyph !== GLYPH_IMAGE) return { rep: asText(t) };
   const name = t.label.replace(/\u00A0/g, ' ');
-  // An attached thing lives on the row above the text (owner 2026-12-12): its token leaves the
-  // words and the not-attached chip stands on the row.
-  const chip: Attachment = { id: mint(), kind: LOST_FILE_RE.test(name) ? 'file' : 'image', name, failed: true };
-  return { rep: '', chip };
+  const chip: Attachment = { id: mint(), kind: LOST_FILE_RE.test(name) ? 'file' : 'image', name, inline: true, failed: true, chip: t.label };
+  return { rep: refToken(chip), chip };
 }
 
 /** A lost chip's name that ends in a non-picture extension is a file; anything else (a clipped
@@ -653,9 +651,6 @@ function cardChipsIn(
 
 const COPY_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder', 'ref', 'element', 'about', 'card'];
 const COPY_FIELDS = ['kind', 'name', 'url', 'path', 'text', 'size', 'note', 'inline', 'chip', 'cardKind', 'comment', 'ms'] as const;
-/** The kinds drawn on the row above the words (composerScratch `isRowChip`, kept here without
- *  the import: the scratch module imports this one). */
-const ROW_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder'];
 /** Only the fields a chip is made of, whatever else the payload held. A voice chip only with its
  *  words (its take by ref when it has one): a copy never carries a recording still on its way. */
 const pick = (src: Attachment): Attachment => {
@@ -668,9 +663,6 @@ const pick = (src: Attachment): Attachment => {
   }
   return out as unknown as Attachment;
 };
-/** A row chip a copy can carry: it reached disk (a path), or a voice note with its words. */
-const rowCopyable = (a: Attachment): boolean =>
-  ROW_KINDS.includes(a.kind) && (a.kind === 'voice' ? a.voice?.state === 'done' && !!a.voice.words?.trim() : !!a.path);
 
 const STASH = 'dreamcontext-clip';
 /** The copy's content stays in THIS origin's storage; the clipboard carries only its one-time id. A
@@ -689,15 +681,13 @@ export function readStash(data: string): string | null {
 export const COMPOSER_CLIP_TYPE = 'application/x-dreamcontext-composer';
 
 /** What a copy of `[start, end)` puts on the clipboard; null when the range holds no chip (the
- *  browser's own copy is then right). `row`: the chips on the row above the words, carried when
- *  the selection is the whole message (they are not in its text). */
+ *  browser's own copy is then right). */
 export function copyPayload(
-  draft: string, start: number, end: number, known: readonly Attachment[], row: readonly Attachment[] = [],
+  draft: string, start: number, end: number, known: readonly Attachment[],
 ): { plain: string; data: string; stash: string } | null {
   const raw = draft.slice(start, end);
   const spans = parseRefTokens(raw);
-  const rowRefs = row.filter(rowCopyable);
-  if (!spans.length && !rowRefs.length) return null;
+  if (!spans.length) return null;
   const byId = new Map(known.filter(isTokenRef).map((a) => [refTokenId(a), a] as const));
   const refs: Attachment[] = [];
   let plain = '';
@@ -707,24 +697,19 @@ export function copyPayload(
     const att = byId.get(t.id);
     // A picture or file carries its path in the words too: where the dreamcontext type cannot be
     // read (another origin, another app), the agent still reaches the file.
-    plain += att ? `${t.glyph === GLYPH_IMAGE ? '🖼' : t.glyph} ${(att.name || t.label).replace(/\s+/g, ' ')}${att.path && att.kind !== 'about' ? ` (${att.path})` : ''}` : asText(t);
+    // A voice note reads as what he said; a video as its glyph and name.
+    plain += !att ? asText(t)
+      : att.kind === 'voice' ? `🎙 ${(att.voice?.state === 'done' ? att.voice.words ?? '' : t.label).replace(/\s+/g, ' ')}`
+        : `${att.kind === 'video' ? '🎞' : t.glyph === GLYPH_IMAGE ? '🖼' : t.glyph} ${(att.name || t.label).replace(/\s+/g, ' ')}${att.path && att.kind !== 'about' ? ` (${att.path})` : ''}`;
     if (att && !refs.includes(att)) refs.push(att);
     pos = t.end;
   }
   plain += stripStray(raw.slice(pos));
-  // The row's chips in the readable words too, one a line after his words (a voice note: its words).
-  for (const a of rowRefs) {
-    const line = a.kind === 'voice'
-      ? `🎙 ${(a.voice?.words ?? '').replace(/\s+/g, ' ')}`
-      : `${a.kind === 'image' ? '🖼' : a.kind === 'video' ? '🎞' : a.kind === 'folder' ? '📁' : '📄'} ${(a.name || '').replace(/\s+/g, ' ')} (${a.path})`;
-    plain += `${plain.trim() ? '\n' : ''}${line}${a.comment ? `\n${a.comment}` : ''}`;
-  }
   // A blob: preview dies with its conversation; the path is what a paste draws from.
   // `tid`: the token id as THIS window wrote it (the id's nonce differs per window).
   const clean = refs.map(({ url, uploading, pending, flash, ...rest }) => ({ ...rest, tid: refTokenId(rest), ...(url && !url.startsWith('blob:') ? { url } : {}) }));
-  const rowClean = rowRefs.map((a) => { const out = pick(a); delete (out as { url?: string }).url; return out; });
   const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  return { plain, data: JSON.stringify({ v: 2, id }), stash: JSON.stringify({ v: 2, id, raw, refs: clean, ...(rowClean.length ? { row: rowClean } : {}) }) };
+  return { plain, data: JSON.stringify({ v: 2, id }), stash: JSON.stringify({ v: 2, id, raw, refs: clean }) };
 }
 
 /**
@@ -737,7 +722,7 @@ export function adoptCopied(
   data: string, known: readonly Attachment[], mint: () => string,
 ): { text: string; adopted: Attachment[] } | null {
   // `data` is the stash (`readStash`), never the clipboard's own bytes.
-  let p: { v?: number; raw?: unknown; refs?: unknown; row?: unknown };
+  let p: { v?: number; raw?: unknown; refs?: unknown };
   try { p = JSON.parse(data); } catch { return null; }
   if (p?.v !== 2 || typeof p.raw !== 'string' || !Array.isArray(p.refs)) return null;
   const raw = p.raw;
@@ -754,37 +739,18 @@ export function adoptCopied(
     text += raw.slice(pos, t.start);
     pos = t.end;
     const src = srcById.get(t.id);
-    const usable = src && !have.has(t.id) && (src.kind === 'about' || src.kind === 'card' || !!src.path || !!src.text);
+    // A voice note goes with its words (a copy never carries a recording still on its way).
+    const usable = src && !have.has(t.id) && (src.kind === 'about' || src.kind === 'card' || !!src.path || !!src.text
+      || (src.kind === 'voice' && src.voice?.state === 'done' && !!src.voice.words?.trim()));
     if (!usable) { text += raw.slice(t.start, t.end); continue; }
     let att = made.get(t.id);
-    // A photo, a video, a file or a folder (a copy from before the row): a chip on the row, its
-    // token out of the words.
-    const row = src.kind === 'image' || src.kind === 'video' || src.kind === 'file' || src.kind === 'folder';
     if (!att) {
-      att = row
-        ? { ...pick(src), id: mint(), inline: undefined, pending: false }
-        : { ...pick(src), id: mint(), inline: src.kind === 'about' ? src.inline : true, pending: false, chip: t.label };
+      att = { ...pick(src), id: mint(), inline: src.kind === 'about' ? src.inline : true, pending: false, chip: t.label };
       made.set(t.id, att);
       adopted.push(att);
     }
-    if (!row) text += refToken(att);
+    text += refToken(att);
   }
   text += raw.slice(pos);
-  // The row's chips (a whole message copied): each on this row under a new id, its note with it;
-  // one this box already holds (same file, same take) is not added twice.
-  if (Array.isArray(p.row)) {
-    for (const r of p.row as Attachment[]) {
-      if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || typeof r.name !== 'string') continue;
-      const att = pick(r);
-      if (!rowCopyable(att)) continue;
-      const dup = known.some((k) => k.kind === att.kind && (att.kind === 'voice'
-        ? !!k.voice && k.voice.words === att.voice?.words && k.voice.ref === att.voice?.ref
-        : k.path === att.path));
-      if (dup) continue;
-      const made2: Attachment = { ...att, id: mint(), pending: false };
-      delete made2.url;
-      adopted.push(made2);
-    }
-  }
   return { text, adopted };
 }

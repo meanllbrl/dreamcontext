@@ -4,13 +4,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  GLYPH_BOARD, boardTags, boardTagsAsWords, insertTokenAt, parseRefTokens, refToken, stripTokens,
+  GLYPH_BOARD, boardTags, boardTagsAsWords, insertTokenAt, parseRefTokens, refLabel, refToken, stripTokens,
 } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import { composeOutgoing, type Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 import { inlineRuns } from '../../dashboard/src/components/sleepy/chat/chatEntities.js';
 import { refMirrorSegments } from '../../dashboard/src/components/sleepy/chat/ComposerRefLayer.js';
 import { elementRefText, groupRefText } from '../../dashboard/src/components/whiteboard/boardComposerLogic.js';
 import { commentsMessage } from '../../dashboard/src/components/whiteboard/commentsAskLogic.js';
+import { readFileSync } from 'node:fs';
 
 const ID = 'Cpb9y1XrNvmXCR0k_7D-C';
 const BLOCK = elementRefText('finans-design', { id: ID, kind: 'HTML', label: 'ekran-p-finans' });
@@ -43,5 +44,14 @@ describe('board reference chips', () => {
     expect(boardTags(commentsMessage('plan', ['caaaaaa1'])!)[0]).toMatchObject({ kind: 'comments', board: 'plan', ids: ['caaaaaa1'] });
     expect(inlineRuns(`see ${BLOCK}`)).toBeNull();
     expect(boardTagsAsWords(`${BLOCK} why`)).toBe(`${GLYPH_BOARD} ekran-p-finans why`);
+  });
+
+  it('a board ref put in at the caret keeps its board in its label (inline-geri review r1)', () => {
+    // The caret door labels a pending ref from the WHOLE ref (its text names the board), never
+    // from its name alone.
+    expect(refLabel({ ...att, name: att.name }).replace(/\u00a0/g, ' ')).toBe('ekran-p-finans · finans-design');
+    expect(refLabel({ name: att.name }).replace(/\u00a0/g, ' ')).toBe('ekran-p-finans');
+    const composer = readFileSync(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url), 'utf-8');
+    expect(composer).toContain('chips[a.id] = refLabel({ ...a, name: attachedLabel(a, t) }, fits);');
   });
 });

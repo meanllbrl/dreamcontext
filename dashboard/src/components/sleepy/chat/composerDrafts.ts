@@ -42,8 +42,8 @@
  * keeps the LAST version that fit rather than a truncated one: an earlier whole draft is honest,
  * a cut one is not.
  */
-import { MAX_CHIP_NOTE, VOICE_LOCAL_RE, isAttachedKind, nextAttachmentId, wasSent, type Attachment } from './composerScratch';
-import { GLYPH_IMAGE, isTokenRef, parseRefTokens, refToken, refTokenId, stripTokens } from './composerRefs';
+import { MAX_CHIP_NOTE, VOICE_LOCAL_RE, atCaret, isAttachedKind, nextAttachmentId, wasSent, type Attachment } from './composerScratch';
+import { isTokenRef, parseRefTokens, refToken, refTokenId } from './composerRefs';
 import { registerUnsentSource } from '../../../lib/unsentText';
 
 /** A chip as a draft keeps it: what a send needs, never an object URL or a data-URL picture. */
@@ -189,29 +189,18 @@ export function restoreDraftBody(d: SavedDraft): { text: string; attachments: At
     attachments.push(att);
     if (tid) byTid.set(tid, att);
   }
-  // A draft written before the row (owner 2026-12-12, decision 9): each photo, file and folder
-  // whose token stood in the text becomes a chip on the row, and the words he wrote after a
-  // picture's token (up to the next chip) become that picture's note. Nothing is dropped.
+  // Every chip whose token stood in the text comes back in it. An attached chip a draft kept with
+  // no token (written while attachments sat on a row above the text, 12 Dec) comes back staged for
+  // the caret (`atCaret`), its note with it: the composer writes that note after its chip.
   let text = d.text;
-  const spans = parseRefTokens(text).filter((t) => byTid.has(t.id));
-  for (let i = spans.length - 1; i >= 0; i--) {
-    const t = spans[i];
-    const att = byTid.get(t.id)!;
-    if (!isAttachedKind(att.kind)) { text = text.slice(0, t.start) + refToken(att) + text.slice(t.end); continue; }
-    delete att.inline;
-    delete att.chip;
-    let end = t.end;
-    // Only a picture that reached disk takes them: a failed one writes no marker, so a note on it
-    // would never be sent; his words stay his words.
-    if (att.kind === 'image' && t.glyph === GLYPH_IMAGE && att.path) {
-      const next = i + 1 < spans.length ? spans[i + 1].start : text.length;
-      // Only up to the next token of any kind, so an About chip's words stay in the text.
-      const any = parseRefTokens(text).find((x) => x.start >= t.end);
-      const stop = Math.min(next, any ? any.start : text.length);
-      const words = stripTokens(text.slice(t.end, stop)).trim();
-      if (words) { att.comment = [att.comment, words].filter(Boolean).join('\n').slice(0, MAX_CHIP_NOTE); end = stop; }
-    }
-    text = `${text.slice(0, t.start).replace(/[ \t]+$/, '')}${text.slice(0, t.start).trim() && text.slice(end).trim() ? ' ' : ''}${text.slice(end).replace(/^[ \t]+/, '')}`;
+  const spans = parseRefTokens(text).filter((t) => byTid.has(t.id)).reverse();
+  for (const t of spans) text = text.slice(0, t.start) + refToken(byTid.get(t.id)!) + text.slice(t.end);
+  const placed = new Set(spans.map((t) => byTid.get(t.id)));
+  for (let i = 0; i < attachments.length; i++) {
+    const a = attachments[i];
+    if (!isAttachedKind(a.kind) || placed.has(a)) continue;
+    const { inline: _i, chip: _c, ...rest } = a;
+    attachments[i] = atCaret(rest);
   }
   return { text, attachments };
 }
