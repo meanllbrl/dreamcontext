@@ -41,6 +41,10 @@ body[data-phone-glass] .pg-wd-card {
   height: 100%;
   padding: 14px 16px;
   border-radius: 22px;
+  /* The Apps tab's tile edge (appTile.css): in Light the card and the page are both white, so
+     without it a widget has no edge at all. */
+  border: 1px solid var(--color-border);
+  box-sizing: border-box;
   background: var(--color-bg-secondary);
   color: var(--pg-ink);
   overflow: hidden;

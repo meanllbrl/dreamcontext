@@ -227,10 +227,17 @@ function WidgetMenu({ m, homeScreen, asleep, now, busy, err, confirm, onSize, on
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); } };
-    window.addEventListener('keydown', onKey);
+    // Capture on window and stop it: Escape closes this menu only, never the home under it (the
+    // shell's own Escape listener closes the whole floating home), as PhoneSuperDoors' viewer does.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKey, true);
     stackRef.current?.querySelector<HTMLElement>('.pg-wd-menu button')?.focus({ preventScroll: true });
-    return () => window.removeEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, []);
   const it = m.item;
   const noFixed = it.source === 'dc' && homeScreen.dc === 'no_fixed_host';

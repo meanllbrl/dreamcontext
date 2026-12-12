@@ -218,6 +218,12 @@ try {
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       clipped: [...document.querySelectorAll('.pg-wd-rows li')].filter((li) => li.getBoundingClientRect().right > window.innerWidth).length,
       card: getComputedStyle(document.querySelector('.pg-wd-card')).borderRadius,
+      // A card shows where it ends against the page: its fill or its edge differs from the page.
+      edge: (() => {
+        const c = getComputedStyle(document.querySelector('.pg-wd-card'));
+        const page = getComputedStyle(document.body).backgroundColor;
+        return { fill: c.backgroundColor, border: `${c.borderTopWidth} ${c.borderTopColor}`, page, ok: c.backgroundColor !== page || (parseFloat(c.borderTopWidth) > 0 && c.borderTopColor !== page) };
+      })(),
     };
   });
   for (const theme of ['dark', 'light']) {
@@ -228,6 +234,7 @@ try {
     report.check(`${theme}: Now and Seri are small, side by side`, !!f.now && !!f.seri && Math.abs(f.now.y - f.seri.y) <= 1 && f.now.w < 200 && Math.abs(f.now.w - f.now.h) <= 2, JSON.stringify([f.now, f.seri]));
     report.check(`${theme}: nothing runs off the screen`, !f.overflow && f.clipped === 0, JSON.stringify({ overflow: f.overflow, clipped: f.clipped }));
     report.check(`${theme}: cards are styled`, f.card !== '0px', f.card);
+    report.check(`${theme}: a card's edge shows against the page`, f.edge.ok, JSON.stringify(f.edge));
     await shot(page, `widgets-390-${theme}`);
   }
   await setTheme(page, 'dark');
@@ -263,6 +270,12 @@ try {
     return at;
   };
   const lift = (sel, at) => touch(sel, 'pointerup', at?.x, at?.y);
+  // A menu action (a size, Escape) never leaves the home: the board and the tab bar are still on
+  // screen (Escape once reached the shell and closed the whole floating home).
+  const onBoard = (label) => page.evaluate(() => {
+    const vis = (sel) => { const el = document.querySelector(sel); if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+    return { board: vis('[data-testid="pg-wd-board"]'), tabs: vis('[data-testid="pg-tab-chats"]') };
+  }).then((v) => report.check(`${label}: still on the Widgets board`, v.board && v.tabs, JSON.stringify(v)));
   const w0 = await hold('[data-testid="pg-wd-dc-waiting"]');
   report.check('a long press opens the menu', await until(async () => (await page.locator('[data-testid="pg-wd-menu"]').count()) === 1, 3000));
   await lift('[data-testid="pg-wd-dc-waiting"]', w0);
@@ -274,9 +287,11 @@ try {
   await page.locator('[data-testid="pg-wd-size-large"]').click();
   report.check('Large is saved on the Mac', await until(async () => posts.some((p) => p.path === '/widgets/size' && p.body.size === 'large' && p.body.id === 'waiting'), 4000));
   report.check('the board shows it large', await until(async () => (await page.evaluate(() => document.querySelector('[data-testid="pg-wd-dc-waiting"]')?.dataset.size)) === 'large', 4000));
+  await onBoard('after Large');
   await page.keyboard.press('Escape');
   await until(async () => (await page.locator('[data-testid="pg-wd-menu"]').count()) === 0, 3000);
   await page.waitForTimeout(500);
+  await onBoard('after the menu closes');
 
   // ── R2-AC4: the menu keeps its own width on a small widget: Waiting at Small (three sizes) and a
   // small widget in the right column; every size button is whole and the menu stays on screen.
@@ -299,9 +314,12 @@ try {
     await page.waitForTimeout(500);
   };
   await openMenu('[data-testid="pg-wd-dc-waiting"]');
+  await onBoard('menu on Large Waiting');
   await page.locator('[data-testid="pg-wd-size-small"]').click();
   await until(async () => (await page.evaluate(() => document.querySelector('[data-testid="pg-wd-dc-waiting"]')?.dataset.size)) === 'small', 4000);
+  await onBoard('after Small');
   await closeMenuNow();
+  await onBoard('after Small, the menu closed');
   await openMenu('[data-testid="pg-wd-dc-waiting"]');
   const fitWaiting = await menuFits();
   report.check('Waiting at Small: the menu shows all three sizes whole, on screen', fitWaiting.ok, JSON.stringify(fitWaiting));
@@ -344,10 +362,15 @@ try {
   await shot(page, 'widgets-after-drag-390-dark');
 
   // ── R2-AC6: on a temporary address the Home Screen row for dreamcontext's widget is dimmed with its reason
+  // The stubbed board changes behind the app's back (no change hub on a stub): the board read is
+  // fresh for 5 s (the query client's staleTime), so wait it out, then come back to the tab.
+  const reloadBoard = async () => {
+    await page.waitForTimeout(5300);
+    await page.locator('[data-testid="pg-tab-chats"]').click();
+    await page.locator('[data-testid="pg-tab-widgets"]').click();
+  };
   BOARD = { ...BOARD, homeScreen: { dc: 'no_fixed_host' } };
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.locator('[data-testid="pg-tab-chats"]').click();
-  await page.locator('[data-testid="pg-tab-widgets"]').click();
+  await reloadBoard();
   await page.waitForTimeout(800);
   const w1 = await hold('[data-testid="pg-wd-dc-waiting"]');
   await lift('[data-testid="pg-wd-dc-waiting"]', w1);
@@ -371,8 +394,7 @@ try {
       { ...SERI, error: { code: 'tool_failed', text: 'down' } },
     ],
   };
-  await page.locator('[data-testid="pg-tab-chats"]').click();
-  await page.locator('[data-testid="pg-tab-widgets"]').click();
+  await reloadBoard();
   await until(async () => (await page.locator('[data-state="super_off"]').count()) === 1, 6000);
   const states = await page.evaluate(() => document.querySelector('[data-testid="pg-wd-board"]')?.textContent ?? '');
   report.check('states: Super is off, Needs your OK, App stopped, Couldn\'t refresh', /Super is off/.test(states) && /Needs your OK/.test(states) && /App stopped/.test(states) && /Couldn't refresh/.test(states), states.slice(0, 300));
@@ -381,8 +403,7 @@ try {
   await shot(page, 'widgets-states-390-light');
   await setTheme(page, 'dark');
   BOARD = { homeScreen: { dc: 'ok' }, items: [] };
-  await page.locator('[data-testid="pg-tab-chats"]').click();
-  await page.locator('[data-testid="pg-tab-widgets"]').click();
+  await reloadBoard();
   report.check('empty: No widgets · Tap + to add one', await until(async () => (await page.locator('[data-testid="pg-wd-empty"]').count()) === 1, 6000));
   await shot(page, 'widgets-empty-390-dark');
 
